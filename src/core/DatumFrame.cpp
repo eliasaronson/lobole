@@ -222,6 +222,52 @@ std::string WhyNotPublished(const Document& part, uint64_t id) {
   return {};
 }
 
+const Feature* Publisher(const Document& part, uint64_t id) {
+  for (const auto& f : part.GetFeatures())
+    if (const auto* t = dynamic_cast<const TemplateFeature*>(f.get()))
+      for (const FrameFeature* fr : t->PublishedFrames())
+        if (fr->GetId() == id)
+          return t;
+  return nullptr;
+}
+
+std::string DisplayName(const Document& part, uint64_t id) {
+  if (const Feature* t = Publisher(part, id))
+    if (const Feature* fr = FindById(part, id))
+      return t->GetName() + " / " + fr->GetName();
+  if (const Feature* f = FindById(part, id))
+    return f->GetName();
+  return {};
+}
+
+std::vector<Unpublished> UnpublishedFrames(const Document& part) {
+  std::vector<Unpublished> out;
+  for (size_t i = 0; i < part.FeatureCount(); i++) {
+    const auto* t = dynamic_cast<const TemplateFeature*>(part.GetFeature(i));
+    if (t == nullptr)
+      continue;
+    const bool off = part.EffectiveSuppressed(i);
+    if (!off && t->GetError().empty())
+      continue;
+    Unpublished u;
+    u.instance = t->GetId();
+    u.instanceName = t->GetName();
+    for (const nlohmann::json& row : t->ExpandedRows())
+      if (row.value("type", std::string{}) == "Frame")
+        u.frames.push_back(row.value("name", std::string{}));
+    if (u.frames.empty())
+      continue;
+    // The same words the {instance, name} form refuses with.
+    u.why = off ? "Template instance " + Quoted(t->GetName()) +
+                      " is suppressed, and publishes nothing"
+                : "Template instance " + Quoted(t->GetName()) +
+                      " did not build (" + t->GetError() +
+                      "), and publishes nothing";
+    out.push_back(std::move(u));
+  }
+  return out;
+}
+
 std::optional<glm::dmat4> JointFaceFrame(const CADShape& shape, int faceIndex,
                                          bool* planar) {
   glm::dvec3 origin, primary, xHint;

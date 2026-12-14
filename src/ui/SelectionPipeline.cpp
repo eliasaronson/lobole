@@ -28,6 +28,7 @@
 #include "ui/ViewportHandle.h"    // HitTestHandles
 #include "ui/ViewportInput.h"     // AlignToSurfacePoint
 
+#include "core/DatumFrame.h" // Publisher (a published Frame picked)
 #include "core/Occurrence.h" // AssemblyDocument, Occurrence
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/RevolveFeature.h"
@@ -565,6 +566,21 @@ std::optional<ArmedContext> ActiveArmedContext(AppState& state) {
   return std::nullopt;
 }
 
+// The Frame under the cursor names itself: a published one as "<instance>
+// / <name>" (docs/modeling/templates.md#in-the-gui), on an assembly tab
+// after its occurrence's name.
+static void FrameHoverTooltip(AppState& state) {
+  for (const FrameTriadInfo& t : VisibleFrameTriads(state))
+    if (t.occurrenceId == state.pick.hoverFrameOcc &&
+        t.frameId == state.pick.hoverFrameId &&
+        (t.occurrenceId == 0 ||
+         t.innerPath == state.pick.hoverFrameInnerPath)) {
+      if (const std::string label = FrameTriadLabel(state, t); !label.empty())
+        ImGui::SetTooltip("%s", label.c_str());
+      return;
+    }
+}
+
 void ClearHoverPreviews(AppState& state) {
   state.pick.edgeHover = false;
   state.pick.regionHoverIds.clear();
@@ -802,9 +818,11 @@ void HandleSelectionInput(AppState& state, bool overViewport,
       state.pick.hoverFrameOcc = top.item.id;
       state.pick.hoverFrameId = top.item.element.featureId;
       state.pick.hoverFrameInnerPath = top.item.innerPath;
+      FrameHoverTooltip(state);
     } else if (top.item.kind == SelectionItem::Kind::Feature) {
       state.pick.hoverFrameOcc = 0;
       state.pick.hoverFrameId = top.item.id;
+      FrameHoverTooltip(state);
     } else if (top.item.kind == SelectionItem::Kind::SketchCurve) {
       state.pick.hoverCurve = top.item.element;
       state.pick.hoverCurvePart = top.item.jobPartId;
@@ -1342,8 +1360,11 @@ void PruneSelection(AppState& state) {
           [&](const SelectionItem& it) {
             switch (it.kind) {
             case SelectionItem::Kind::Feature:
+              // A Frame a Template instance publishes is picked as the
+              // part's own are (docs/modeling/templates.md#in-the-gui).
               return !state.document ||
-                     state.document->FindFeatureById(it.id) == nullptr;
+                     (state.document->FindFeatureById(it.id) == nullptr &&
+                      datumframe::Publisher(*state.document, it.id) == nullptr);
             case SelectionItem::Kind::Occurrence: {
               const Occurrence* o =
                   state.assembly ? state.assembly->FindById(it.id) : nullptr;

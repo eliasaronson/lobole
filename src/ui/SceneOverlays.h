@@ -65,7 +65,15 @@ struct FrameTriadInfo {
   glm::dmat4 leafWorld{1.0};  // occurrence placement in assembly
   glm::dmat4 worldFrame{1.0}; // placed triad transform (with preview offset)
   bool emphasized = false;
+  // What its hover tooltip says when `doc` is not kept (the mate tool's
+  // Frames): "Pump: Barb / seat". Empty: FrameTriadLabel reads it off `doc`.
+  std::string label;
 };
+
+// What the hover tooltip names the triad: its Frame's name, a published
+// Frame as "<instance> / <name>" (docs/modeling/templates.md#in-the-gui),
+// after its occurrence's name ("Pump: ") on an assembly tab.
+std::string FrameTriadLabel(AppState& state, const FrameTriadInfo& t);
 
 // Part-space preview offset while dragging a skeleton Frame gizmo; zero when
 // idle or for other Frames.
@@ -74,7 +82,9 @@ glm::dvec3 FramePreviewDeltaFor(const AppState& state, uint64_t occId,
                                 uint64_t frameId);
 
 // All visible Frame triads in the active tab (part or assembly reference
-// geometry), incorporating any live drag preview offset.
+// geometry; while the mate tool is on, also the Frames of every placed part
+// near the cursor), incorporating any live drag preview offset. A part's
+// Template instances' published Frames are among them.
 std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state);
 
 float FrameTriadLength(AppState& state);

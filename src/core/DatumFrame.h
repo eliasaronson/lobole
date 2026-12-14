@@ -64,6 +64,29 @@ std::vector<const Feature*> Frames(const Document& part);
 // (the instance is suppressed, or did not build); empty otherwise.
 std::string WhyNotPublished(const Document& part, uint64_t id);
 
+// The Template instance of `part` that publishes Frame `id` now; null for
+// the part's own anchors and for an id no instance publishes.
+const Feature* Publisher(const Document& part, uint64_t id);
+
+// How a person is shown the anchor `id` of `part`: a published Frame as
+// "<instance> / <name>" (docs/modeling/templates.md#published-frames), the
+// part's own by its name. Empty when `part` has no such anchor.
+std::string DisplayName(const Document& part, uint64_t id);
+
+// A Template instance whose template carries Frames, and the reason it
+// publishes none of them now: what the GUI shows where those Frames would
+// be picked (docs/modeling/templates.md#in-the-gui).
+struct Unpublished {
+  uint64_t instance = 0;
+  std::string instanceName;
+  std::vector<std::string> frames; // the template's names for them
+  std::string why; // as {instance, name} refuses it: "... is suppressed, ..."
+};
+// Every instance of `part` that carries Frames and publishes none -- one
+// suppressed (by its own flag or the configuration's) or in error -- in
+// feature order.
+std::vector<Unpublished> UnpublishedFrames(const Document& part);
+
 // The frame a joint stands on face `faceIndex` of `shape`
 // (docs/assemblies/solver.md#connector-frames): on the face's SURFACE, not
 // at its centroid. A plane's is the part origin projected onto it, X from

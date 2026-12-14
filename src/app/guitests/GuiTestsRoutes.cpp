@@ -2,18 +2,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "app/guitests/GuiTestsCommon.h"
+#include "core/DatumFrame.h"
 #include "core/RouteSolve.h"
+#include "core/Template.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/TemplateFeature.h"
+#include "core/io/Serialization.h"
 #include "render/Camera.h"
 #include "ui/AssemblyActions.h"
 #include "ui/Commands.h" // RunCommand
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
+#include "ui/FeatureTreePanel.h" // LastPublishedFrameRefusal
 #include "ui/OpeningActions.h"
 #include "ui/OpeningTool.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteLive.h"
 #include "ui/RouteTool.h"
+#include "ui/SceneOverlays.h" // VisibleFrameTriads, FrameTriadLabel
 #include "ui/SelectionPipeline.h"
 #include "ui/ViewportHandle.h"
 
@@ -340,6 +346,147 @@ ClipRig BuildClipRig(ImGuiTestContext* ctx) {
   s_App->camera->SetUp(glm::vec3(0, 1, 0));
   s_App->camera->SetPosition(mid + glm::vec3(0.0f, 0.0f, 900.0f));
   ctx->Yield(3);
+  return r;
+}
+
+// A barb drawn as a feature template (docs/modeling/templates.md
+// #published-frames): an "Engine" part, a 40 x 20 x 10 block on the Top
+// plane, carries one instance "Barb" -- a boss D 8, L 12 on the block's top
+// and a Frame `seat` on its end, Z up, with a 20 mm route bore -- and a
+// "Radiator" part, a 40 mm block with an inlet pointing -X (20 mm bore),
+// stands 200 mm along X and 100 up, so a hose from it turns down onto the
+// seat in one bend. Seen from the side (-Y), so both ports' arrows lie
+// across the screen.
+struct BarbRig {
+  uint64_t engineOcc = 0, radOcc = 0;
+  uint64_t instance = 0, seat = 0, inlet = 0;
+  size_t engineSlot = 0, asmSlot = 0;
+};
+
+nlohmann::json BarbPlane() {
+  return {{"origin", {0.0, 0.0, 0.0}},
+          {"normal", {0.0, 0.0, 1.0}},
+          {"uAxis", {1.0, 0.0, 0.0}}};
+}
+
+uint64_t AddJson(Document& d, const nlohmann::json& j) {
+  d.AddFeature(DocumentIO::FeatureFromJson(j));
+  return d.GetFeature(d.FeatureCount() - 1)->GetId();
+}
+
+// A 40 x 20 block, 10 high, on Top: the extrude's id.
+uint64_t BarbBlock(Document& d) {
+  const auto line = [](double ax, double ay, double bx, double by) {
+    return nlohmann::json{{"type", "line"}, {"a", {ax, ay}}, {"b", {bx, by}}};
+  };
+  const uint64_t sk =
+      AddJson(d, {{"type", "Sketch"},
+                  {"name", "Block"},
+                  {"plane", BarbPlane()},
+                  {"entities",
+                   {line(-20, -10, 20, -10), line(20, -10, 20, 10),
+                    line(20, 10, -20, 10), line(-20, 10, -20, -10)}}});
+  return AddJson(d, {{"type", "Extrude"},
+                     {"name", "Block"},
+                     {"sketch_id", sk},
+                     {"distance", 10.0},
+                     {"mode", "new_body"}});
+}
+
+std::string TopOf(uint64_t extrude) {
+  return std::to_string(extrude) + "/cap1";
+}
+
+tmpl::Template BarbTemplate() {
+  Document src;
+  (void)src.SetParameter("D", "8");
+  (void)src.SetParameter("L", "12");
+  const uint64_t block = BarbBlock(src);
+  const uint64_t sk = AddJson(
+      src, {{"type", "Sketch"},
+            {"name", "Barb"},
+            {"plane", BarbPlane()},
+            {"face_ref", {{"feature_id", block}, {"element", TopOf(block)}}},
+            {"entities",
+             {{{"type", "circle"},
+               {"center", {0.0, 0.0}},
+               {"radius", 1.0},
+               {"r_expr", "D / 2"}}}}});
+  const uint64_t boss = AddJson(src, {{"type", "Extrude"},
+                                      {"name", "Barb"},
+                                      {"sketch_id", sk},
+                                      {"distance", 1.0},
+                                      {"distance_expr", "L"},
+                                      {"mode", "add"}});
+  const uint64_t seat = AddJson(
+      src, {{"type", "Frame"},
+            {"name", "seat"},
+            {"kind", "from_element"},
+            {"elements", {{{"feature_id", block}, {"element", TopOf(boss)}}}},
+            {"route", {{"bore_mm", 20.0}}}});
+  src.Regenerate();
+  tmpl::SaveSpec spec;
+  spec.name = "barb";
+  spec.featureIds = {sk, boss, seat};
+  return tmpl::FromFeatures(src, spec);
+}
+
+// From the side (-Y), the engine and the radiator's inlet in view.
+void BarbSideView(ImGuiTestContext* ctx) {
+  const glm::vec3 mid(100.0f, 0.0f, 50.0f);
+  s_App->camera->StopAnimation();
+  s_App->camera->SetTarget(mid);
+  s_App->camera->SetUp(glm::vec3(0, 0, 1));
+  s_App->camera->SetPosition(mid + glm::vec3(0.0f, -450.0f, 0.0f));
+  ctx->Yield(3);
+}
+
+BarbRig BuildBarbRig(ImGuiTestContext* ctx) {
+  BarbRig r;
+  ctx->SetRef("//##MainMenuBar");
+  ctx->MenuClick("File/New");
+  ctx->Yield();
+  s_App->parts[0].name = "Engine";
+  {
+    Document& d = *Doc();
+    const uint64_t block = BarbBlock(d);
+    const tmpl::Template t = BarbTemplate();
+    const nlohmann::json on = {{"feature_id", block},
+                               {"element", TopOf(block)}};
+    auto tf = std::make_unique<TemplateFeature>("Barb");
+    tf->templateName = t.name;
+    tf->definition = t;
+    tf->values = tmpl::ValuesFromRequest(t, {{"D", 8.0}, {"L", 12.0}}, &on);
+    tf->AssignIds([&] { return d.AllocateId(); });
+    d.AddFeature(std::move(tf));
+    d.Regenerate();
+    r.instance = d.GetFeature(d.FeatureCount() - 1)->GetId();
+    std::string listing;
+    const Feature* seat = datumframe::Find(
+        d, {{"instance", r.instance}, {"name", "seat"}}, listing, true);
+    r.seat = seat != nullptr ? seat->GetId() : 0;
+  }
+  const uint64_t engine = s_App->parts[0].id;
+  ui::AddPart(*s_App, "Radiator");
+  const glm::dvec3 rc = AddBlock(*Doc(), 40.0);
+  r.inlet =
+      AddFrame(*Doc(), "inlet", rc - glm::dvec3(20, 0, 0), {-1, 0, 0}, 20);
+  const uint64_t rad = s_App->parts[1].id;
+  r.asmSlot = static_cast<size_t>(ui::AddAssembly(*s_App, "Car"));
+  ui::SetActivePart(*s_App, static_cast<int>(r.asmSlot));
+  Occurrence e;
+  e.name = "Engine";
+  e.partId = engine;
+  e.fixed = true;
+  r.engineOcc = s_App->assembly->AddOccurrence(e);
+  Occurrence q;
+  q.name = "Radiator";
+  q.partId = rad;
+  q.position = glm::dvec3(200.0, -20.0, 80.0); // the inlet at (200, 0, 100)
+  r.radOcc = s_App->assembly->AddOccurrence(q);
+  ui::SolveActiveAssembly(*s_App);
+  ctx->Yield(3);
+  BarbSideView(ctx);
   return r;
 }
 
@@ -1575,5 +1722,203 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     Undo(ctx);
     Undo(ctx);
     IM_CHECK(s_App->assembly->FindRouteById(hose)->spans.empty());
+  };
+
+  // A Frame a Template instance publishes is a port as a Frame added by
+  // hand is (docs/modeling/templates.md#in-the-gui): the barb's seat names
+  // itself "Engine: Barb / seat" and a run dragged onto it ends there.
+  t = IM_REGISTER_TEST(engine, "routes", "a_run_ends_on_a_barbs_seat");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    IM_CHECK(r.seat != 0);
+    ToolbarClick(ctx, "###tb_route");
+    ctx->Yield(2);
+    const ui::RoutePort seat = PortOf(r.engineOcc, r.seat);
+    IM_CHECK_EQ(seat.at.occurrenceId, r.engineOcc);
+    IM_CHECK_STR_EQ(seat.label.c_str(), "Engine: Barb / seat");
+    IM_CHECK(seat.boreMm && std::abs(*seat.boreMm - 20.0) < 1e-9);
+    // Where the instance put it: on the boss's end, 10 + 12 up, Z up.
+    IM_CHECK(glm::length(seat.origin - glm::dvec3(0, 0, 22)) < 1e-6);
+    IM_CHECK(seat.z.z > 0.999);
+    // Aimed at, it is its arrow, and the one named.
+    ctx->MouseMoveToPos(WorldToWindow(*PortGrab(r.engineOcc, r.seat)));
+    ctx->Yield(2);
+    IM_CHECK(GlyphOf(r.engineOcc, r.seat) == ui::PortGlyph::Arrow);
+    IM_CHECK(PortShown(r.engineOcc, r.seat));
+    GuiShot(ctx, "routes_published_seat_hover");
+    const size_t undo0 = UndoDepth();
+    IM_CHECK(DragPortToPort(ctx, r.radOcc, r.inlet, r.engineOcc, r.seat));
+    ctx->LogInfo("Route window: %s", s_App->routeSession->message.c_str());
+    IM_CHECK_EQ(s_App->assembly->GetRoutes().size(), size_t{1});
+    const Route& h = s_App->assembly->GetRoutes()[0];
+    IM_CHECK_STR_EQ(h.error.c_str(), "");
+    IM_CHECK(h.solved != nullptr);
+    IM_CHECK_EQ(h.nodes.size(), size_t{2});
+    IM_CHECK_EQ(h.nodes.back().at.occurrenceId, r.engineOcc);
+    IM_CHECK_EQ(h.nodes.back().at.anchor.frameId, r.seat);
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    // The run ends at the seat, along its Z.
+    if (h.solved != nullptr && !h.solved->nodes.empty()) {
+      const auto& end = h.solved->nodes.back();
+      IM_CHECK(glm::length(end.at - glm::dvec3(0, 0, 22)) < 1e-3);
+      IM_CHECK(end.z && std::abs(end.z->z) > 0.999);
+    }
+    GuiShot(ctx, "routes_published_seat_run");
+  };
+
+  // The mate tool takes the same Frame as a connector: near the cursor it
+  // is drawn, named, and a click on it is connector A.
+  t = IM_REGISTER_TEST(engine, "assembly", "a_mate_takes_a_published_frame");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    ui::StartMateTool(*s_App, MateType::Fastened);
+    ctx->Yield(2);
+    const auto seatTriad = [&]() -> std::optional<ui::FrameTriadInfo> {
+      for (const ui::FrameTriadInfo& tr : ui::VisibleFrameTriads(*s_App))
+        if (tr.occurrenceId == r.engineOcc && tr.frameId == r.seat)
+          return tr;
+      return std::nullopt;
+    };
+    // Far from the cursor it is not drawn: a car has a hundred.
+    ctx->MouseMoveToPos(WorldToWindow(glm::vec3(150.0f, 0.0f, 30.0f)));
+    ctx->Yield(2);
+    IM_CHECK(!seatTriad().has_value());
+    // On it: drawn, hovered, named.
+    const glm::vec3 onZ(0.0f, 0.0f,
+                        22.0f + 0.6f * ui::FrameTriadLength(*s_App));
+    ctx->MouseMoveToPos(WorldToWindow(onZ));
+    ctx->Yield(2);
+    const auto tr = seatTriad();
+    IM_CHECK(tr.has_value());
+    IM_CHECK_EQ(s_App->pick.hoverFrameId, r.seat);
+    IM_CHECK_EQ(s_App->pick.hoverFrameOcc, r.engineOcc);
+    if (tr)
+      IM_CHECK_STR_EQ(ui::FrameTriadLabel(*s_App, *tr).c_str(),
+                      "Engine: Barb / seat");
+    GuiShot(ctx, "assembly_mate_published_frame_hover");
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK(s_App->mateTool.haveFirst);
+    IM_CHECK_EQ(s_App->mateTool.first.occurrenceId, r.engineOcc);
+    IM_CHECK_EQ(s_App->mateTool.first.anchor.frameId, r.seat);
+    ui::CancelMateTool(*s_App);
+    ctx->Yield();
+  };
+
+  // The tree lists the Frames an instance publishes under its row; a click
+  // on one picks it as a click on its triad does, and the triad under the
+  // cursor names itself "Barb / seat".
+  t = IM_REGISTER_TEST(engine, "templates", "the_tree_lists_published_frames");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    ui::SetActivePart(*s_App, static_cast<int>(r.engineSlot));
+    ctx->Yield(3);
+    const std::string row =
+        "//###Model/**/###pubframe_" + std::to_string(r.seat);
+    IM_CHECK(ctx->ItemExists(row.c_str()));
+    ctx->ItemClick(row.c_str());
+    ctx->Yield(2);
+    const ui::SelectionItem* sel =
+        s_App->selection.First(ui::SelectionItem::Kind::Feature);
+    IM_CHECK(sel != nullptr && sel->id == r.seat);
+    IM_CHECK_STR_EQ(ui::LastPublishedFrameRefusal().why.c_str(), "");
+    bool drawn = false;
+    for (const ui::FrameTriadInfo& tr : ui::VisibleFrameTriads(*s_App))
+      if (tr.frameId == r.seat) {
+        drawn = true;
+        IM_CHECK(tr.emphasized); // picked
+        IM_CHECK_STR_EQ(ui::FrameTriadLabel(*s_App, tr).c_str(), "Barb / seat");
+      }
+    IM_CHECK(drawn);
+    // A frame later the selection still holds it: the pick is not pruned.
+    ctx->Yield(2);
+    sel = s_App->selection.First(ui::SelectionItem::Kind::Feature);
+    IM_CHECK(sel != nullptr && sel->id == r.seat);
+    // In the viewport: hovered and picked like the part's own Frames.
+    {
+      const glm::vec3 mid(0.0f, 0.0f, 15.0f);
+      s_App->camera->StopAnimation();
+      s_App->camera->SetTarget(mid);
+      s_App->camera->SetUp(glm::vec3(0, 0, 1));
+      s_App->camera->SetPosition(mid + glm::vec3(40.0f, -120.0f, 30.0f));
+      ctx->Yield(3);
+    }
+    s_App->selection.Clear();
+    const glm::vec3 onZ(0.0f, 0.0f,
+                        22.0f + 0.6f * ui::FrameTriadLength(*s_App));
+    ctx->MouseMoveToPos(WorldToWindow(onZ));
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->pick.hoverFrameId, r.seat);
+    GuiShot(ctx, "templates_published_frame_hover");
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    sel = s_App->selection.First(ui::SelectionItem::Kind::Feature);
+    IM_CHECK(sel != nullptr && sel->id == r.seat);
+    GuiShot(ctx, "templates_published_frame_picked");
+  };
+
+  // An instance that did not build, or is suppressed, publishes nothing:
+  // its Frame's row is still listed, and a click on it is refused saying
+  // why; the Route window says why its Frames are not ports.
+  t = IM_REGISTER_TEST(engine, "templates",
+                       "a_failed_instances_frame_is_refused");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    ui::SetActivePart(*s_App, static_cast<int>(r.engineSlot));
+    ctx->Yield(2);
+    auto* inst =
+        dynamic_cast<TemplateFeature*>(Doc()->FindFeatureById(r.instance));
+    IM_CHECK_SILENT(inst != nullptr);
+    // Standing on a face the part does not have: the instance fails.
+    inst->values.at("on").ref = {{"feature_id", 999999},
+                                 {"element", "999999/cap1"}};
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    inst = dynamic_cast<TemplateFeature*>(Doc()->FindFeatureById(r.instance));
+    IM_CHECK(!inst->GetError().empty());
+    const std::string row =
+        "//###Model/**/###pubframe_" + std::to_string(r.seat);
+    IM_CHECK(ctx->ItemExists(row.c_str()));
+    s_App->selection.Clear();
+    ctx->ItemClick(row.c_str());
+    ctx->Yield(2);
+    IM_CHECK(s_App->selection.First(ui::SelectionItem::Kind::Feature) ==
+             nullptr);
+    IM_CHECK_EQ(ui::LastPublishedFrameRefusal().frameId, r.seat);
+    IM_CHECK(ui::LastPublishedFrameRefusal().why.find(
+                 "Template instance 'Barb' did not build") !=
+             std::string::npos);
+    GuiShot(ctx, "templates_failed_instance_frame_refused");
+    for (const ui::FrameTriadInfo& tr : ui::VisibleFrameTriads(*s_App))
+      IM_CHECK(tr.frameId != r.seat);
+    // On the assembly: no port, and the Route window says why.
+    ui::SetActivePart(*s_App, static_cast<int>(r.asmSlot));
+    ctx->Yield(3);
+    ToolbarClick(ctx, "###tb_route");
+    ctx->Yield(2);
+    IM_CHECK_EQ(PortOf(r.engineOcc, r.seat).at.occurrenceId, uint64_t{0});
+    const auto& notes = s_App->routeSession->unoffered;
+    IM_CHECK_EQ(notes.size(), size_t{1});
+    if (!notes.empty()) {
+      IM_CHECK(notes[0].find("Engine: Template instance 'Barb' did not "
+                             "build") != std::string::npos);
+      IM_CHECK(notes[0].find("'seat' not ports") != std::string::npos);
+    }
+    GuiShot(ctx, "routes_failed_instance_not_ports");
+    ui::CloseRouteTool(*s_App);
+    // Suppressed: the same refusal, saying so.
+    ui::SetActivePart(*s_App, static_cast<int>(r.engineSlot));
+    ctx->Yield(2);
+    inst = dynamic_cast<TemplateFeature*>(Doc()->FindFeatureById(r.instance));
+    inst->SetSuppressed(true);
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    ctx->ItemClick(row.c_str());
+    ctx->Yield(2);
+    IM_CHECK(ui::LastPublishedFrameRefusal().why.find(
+                 "Template instance 'Barb' is suppressed") !=
+             std::string::npos);
+    IM_CHECK(s_App->selection.First(ui::SelectionItem::Kind::Feature) ==
+             nullptr);
   };
 }

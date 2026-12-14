@@ -18,6 +18,7 @@
 #include "cad/CADMaterials.h"
 #include "cad/SketchPlane.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h" // UnpublishedFrames (published Frame rows)
 #include "core/Feature.h"
 #include "core/MassProps.h" // Measure::MassOfBodies (mass-props section)
 #include "core/features/DatumPlaneFeature.h"
@@ -26,6 +27,7 @@
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/TemplateFeature.h"
 #include "core/io/Serialization.h"
 #include "render/Camera.h"
 #include "ui/FeatureEditor.h" // ArmSlot (blend edge re-pick)
@@ -182,6 +184,64 @@ const char* FeatureIcon(const std::string& type) {
 
 // The rollback bar: a grabbable divider drawn where regeneration stops (or at
 // the end of the list). Sets `dragging` while the user holds it.
+PublishedFrameRefusal s_frameRefusal;
+
+// The Frames a Template instance publishes, one row each under its own
+// (docs/modeling/templates.md#in-the-gui): read off the definition, so an
+// instance that is off or did not build still says what it would publish.
+// A click selects the Frame as a click on its triad does; on an instance
+// that publishes nothing it is refused, the reason in red under the row.
+void PublishedFrameRows(AppState& state, const Document& doc,
+                        const TemplateFeature& t) {
+  std::vector<std::pair<uint64_t, std::string>> frames;
+  for (const nlohmann::json& row : t.ExpandedRows())
+    if (row.value("type", std::string{}) == "Frame")
+      frames.emplace_back(row.value("id", uint64_t{0}),
+                          row.value("name", std::string{}));
+  if (frames.empty())
+    return;
+  std::string why;
+  for (const datumframe::Unpublished& u : datumframe::UnpublishedFrames(doc))
+    if (u.instance == t.GetId())
+      why = u.why;
+  ImGui::Indent(ImGui::GetFontSize() * 1.2f);
+  for (const auto& [id, name] : frames) {
+    if (!why.empty())
+      ImGui::PushStyleColor(ImGuiCol_Text,
+                            ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextUnformatted(FeatureIcon("Frame"));
+    ImGui::SameLine();
+    const std::string label = name + "###pubframe_" + std::to_string(id);
+    if (ImGui::Selectable(
+            label.c_str(),
+            why.empty() &&
+                IsSelected(state, SelectionItem::Kind::Feature, id))) {
+      if (why.empty()) {
+        state.selection.Replace({SelectionItem::Kind::Feature, id, {}});
+        s_frameRefusal = {};
+      } else {
+        s_frameRefusal = {id, why};
+      }
+    }
+    if (!why.empty())
+      ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(
+          "%s", why.empty()
+                    ? (t.GetName() + " / " + name +
+                       ": published by the instance; an assembly names it "
+                       "{instance, name}")
+                          .c_str()
+                    : why.c_str());
+    if (s_frameRefusal.frameId == id && !s_frameRefusal.why.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+      ImGui::TextWrapped("%s", s_frameRefusal.why.c_str());
+      ImGui::PopStyleColor();
+    }
+  }
+  ImGui::Unindent(ImGui::GetFontSize() * 1.2f);
+}
+
 void RollbackBar(bool& dragging) {
   const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_NavCursor);
   ImGui::PushStyleColor(ImGuiCol_Button,
@@ -757,6 +817,8 @@ void DrawFeatureTreePanel(AppState& state) {
         }
         ImGui::EndPopup();
       }
+      if (templateFeat != nullptr)
+        PublishedFrameRows(state, *doc, *templateFeat);
     }
     gapY.push_back(ImGui::GetCursorScreenPos().y);
     if (count > 0 && rollback < 0)
@@ -1035,6 +1097,10 @@ void DrawFeatureTreePanel(AppState& state) {
   DrawMassPropertiesSection(state);
 
   ImGui::End();
+}
+
+const PublishedFrameRefusal& LastPublishedFrameRefusal() {
+  return s_frameRefusal;
 }
 
 } // namespace ui

@@ -48,8 +48,16 @@ struct RoutePort {
 };
 
 // The Frames of every part placed in the active assembly (into placed
-// sub-assemblies too), where they stand now. Route parts have none.
+// sub-assemblies too), where they stand now: each part's own and those its
+// Template instances publish, labelled "Pump: Barb / seat"
+// (docs/modeling/templates.md#published-frames). Route parts have none.
 std::vector<RoutePort> ActiveRoutePorts(AppState& state);
+
+// Why Frames a placed part carries are not ports: one line per Template
+// instance that publishes none now (suppressed, or did not build), "Pump:
+// Template instance 'Barb' is suppressed, and publishes nothing ('seat' not
+// ports)". What the Route window shows under its count.
+std::vector<std::string> UnofferedPortNotes(AppState& state);
 
 // The library type a new run of `kind` takes from a port of bore `boreMm`
 // (docs/ui/tool-sessions.md#defaults-and-refusals): the entries of that kind
@@ -129,6 +137,7 @@ struct RouteSession {
 
   // The ports as last listed, and what they were listed for.
   std::vector<RoutePort> ports;
+  std::vector<std::string> unoffered; // UnofferedPortNotes, listed with them
   uint64_t portsKey = 0;
   // How each was drawn in the last frame (`ports` order): what is published
   // as a handle (Arrow) and what the overlay draws (Dot, Target).

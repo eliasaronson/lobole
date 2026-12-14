@@ -325,10 +325,11 @@ void ArmMateConnector(AppState& state, bool second) {
   state.slotPick = {kMateSessionSlot,
                     static_cast<int>(second ? PickSlot::MateConnectorB
                                             : PickSlot::MateConnectorA),
-                    SelectionKindBit(SelectionItem::Kind::Connector),
+                    SelectionKindBit(SelectionItem::Kind::Connector) |
+                        SelectionKindBit(SelectionItem::Kind::RefFrame),
                     /*multi=*/false,
-                    second ? "Pick the second face (connector B)"
-                           : "Pick the first face (connector A)"};
+                    second ? "Pick the second face or Frame (connector B)"
+                           : "Pick the first face or Frame (connector A)"};
 }
 
 namespace {
@@ -336,6 +337,13 @@ namespace {
 Connector ConnectorFromItem(const SelectionItem& item) {
   Connector c;
   c.occurrenceId = item.id;
+  if (item.kind == SelectionItem::Kind::RefFrame) {
+    // A Frame of the part -- its own, or one a Template instance publishes
+    // (docs/modeling/templates.md#published-frames): the mate as designed.
+    c.anchor.frameId = item.element.featureId;
+    c.innerPath = item.innerPath;
+    return c;
+  }
   c.anchor.origin = false;
   c.anchor.face = item.element;
   c.anchor.snapEdge = item.snapElement;
@@ -376,7 +384,8 @@ void StartMateEdit(AppState& state, uint64_t mateId) {
 void MateConnectorPicked(AppState& state, const SelectionItem& item) {
   auto& tool = state.mateTool;
   if (!state.assembly || !tool.active ||
-      item.kind != SelectionItem::Kind::Connector) {
+      (item.kind != SelectionItem::Kind::Connector &&
+       item.kind != SelectionItem::Kind::RefFrame)) {
     return;
   }
   const bool slotB =

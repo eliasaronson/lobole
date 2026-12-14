@@ -1335,8 +1335,13 @@ panel `src/ui/RoutePanel.cpp`).
 - **The Route command** (`###tb_route`, `assembly.route`, `R` on an
   assembly tab) is a toggle with a tool window. While it is on, every
   Frame of every part placed (into placed sub-assemblies too, route parts
-  left out) is a **port**. The window chooses the kind (hose, cable, hard
-  line) and says what the last gesture did or why it was refused.
+  left out) is a **port** -- the part's own and those its Template
+  instances publish ([published
+  frames](../modeling/templates.md#published-frames)), named "Engine: Barb
+  / seat". The window chooses the kind (hose, cable, hard line), says what
+  the last gesture did or why it was refused, and names each placed
+  instance that publishes nothing now -- suppressed or not built -- and
+  the Frames that are therefore not ports (`ui::UnofferedPortNotes`).
 - **Port glyphs** (`ui::PortGlyph`) are sized in pixels at the port's own
   depth, from the font: the same on a five-frame rig and on a car with 136
   bored ports, and the same far from the camera's pivot as at it. A port
@@ -1615,6 +1620,9 @@ clip joint only: a spacer and a bolt are `clip_route`'s.
 The GUI (`src/app/guitests/GuiTestsRoutes.cpp`):
 `routes/drag_port_to_port_makes_a_hose` (a drag makes one hose, one undo
 step, and a drag released on a part goes on from a via),
+`routes/a_run_ends_on_a_barbs_seat` (a template instance's published Frame
+is a port, named "Engine: Barb / seat", and a run dragged onto it ends
+there),
 `defaults/route` (the type from the bore, the refusals without one),
 `routes/dropping_a_clip_on_a_hose_inserts_it`,
 `routes/dragging_a_clip_reroutes_live` (the live line passes the clip mid-drag

@@ -5,6 +5,7 @@
 
 #include "cad/FaceSelector.h"
 #include "core/AssemblySolve.h"
+#include "core/DatumFrame.h"
 #include "core/InputHash.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
@@ -113,6 +114,7 @@ const std::vector<RoutePort>& Ports(AppState& state) {
   const uint64_t key = PortsKey(state);
   if (key != s.portsKey) {
     s.ports = ActiveRoutePorts(state);
+    s.unoffered = UnofferedPortNotes(state);
     s.portsKey = key;
   }
   return s.ports;
@@ -452,8 +454,11 @@ std::vector<RoutePort> ActiveRoutePorts(AppState& state) {
     const Occurrence* root = state.assembly->FindById(inst.rootOccurrenceId);
     if (root == nullptr || state.assembly->OccurrenceSuppressed(root->id))
       continue;
-    for (const auto& f : inst.part->GetFeatures()) {
-      const auto* fr = dynamic_cast<const FrameFeature*>(f.get());
+    // Its own Frames and those its Template instances publish
+    // (docs/modeling/templates.md#published-frames): a barb's seat is a
+    // port as a Frame added by hand is.
+    for (const Feature* f : datumframe::Frames(*inst.part)) {
+      const auto* fr = dynamic_cast<const FrameFeature*>(f);
       if (fr == nullptr || !fr->GetError().empty() || fr->IsSuppressed())
         continue;
       RoutePort p;
@@ -471,9 +476,34 @@ std::vector<RoutePort> ActiveRoutePorts(AppState& state) {
       p.z = glm::normalize(glm::dvec3(world[2]));
       if (fr->route)
         p.boreMm = fr->route->boreMm.value;
-      p.label =
-          (inst.path.empty() ? root->name : inst.path) + ": " + fr->GetName();
+      p.label = (inst.path.empty() ? root->name : inst.path) + ": " +
+                datumframe::DisplayName(*inst.part, fr->GetId());
       out.push_back(std::move(p));
+    }
+  }
+  return out;
+}
+
+std::vector<std::string> UnofferedPortNotes(AppState& state) {
+  std::vector<std::string> out;
+  if (!state.assembly)
+    return out;
+  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+    if (inst.part == nullptr || !inst.visible ||
+        inst.part->RouteOwnerOf().IsSet())
+      continue;
+    const Occurrence* root = state.assembly->FindById(inst.rootOccurrenceId);
+    if (root == nullptr || state.assembly->OccurrenceSuppressed(root->id))
+      continue;
+    for (const datumframe::Unpublished& u :
+         datumframe::UnpublishedFrames(*inst.part)) {
+      std::string names;
+      for (const std::string& n : u.frames)
+        names += (names.empty() ? "'" : ", '") + n + "'";
+      std::string note = (inst.path.empty() ? root->name : inst.path) + ": " +
+                         u.why + " (" + names + " not ports)";
+      if (std::find(out.begin(), out.end(), note) == out.end())
+        out.push_back(std::move(note));
     }
   }
   return out;
@@ -1160,6 +1190,16 @@ void DrawRouteToolWindow(AppState& state) {
         "pass a via point there. %zu frame%s, %zu with a route bore (an "
         "orange dot; its arrow near the cursor).",
         ports.size(), ports.size() == 1 ? "" : "s", bored);
+  // A Template instance that publishes nothing now: its Frames are not
+  // ports, and the window says why rather than leave them missing
+  // (docs/modeling/templates.md#in-the-gui).
+  if (!s.unoffered.empty()) {
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+    for (const std::string& note : s.unoffered)
+      ImGui::TextWrapped("%s", note.c_str());
+    ImGui::PopStyleColor();
+  }
   if (!s.message.empty()) {
     ImGui::Spacing();
     if (s.refused)

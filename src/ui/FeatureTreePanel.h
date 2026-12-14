@@ -35,4 +35,15 @@ const char* FeatureRowBadge(const Feature& feature, bool rolledPast,
 // feature is not what was clicked.
 std::vector<uint64_t> FeaturesThatMadeThePick(const AppState& state);
 
+// Why the last click on a published Frame's row (under its Template
+// instance's) was refused -- the instance is suppressed or did not build,
+// so it publishes nothing (docs/modeling/templates.md#in-the-gui) -- and
+// which Frame's row it was: shown in red under that row until the next
+// click on one. {0, ""} when the last click was taken.
+struct PublishedFrameRefusal {
+  uint64_t frameId = 0;
+  std::string why;
+};
+const PublishedFrameRefusal& LastPublishedFrameRefusal();
+
 } // namespace ui

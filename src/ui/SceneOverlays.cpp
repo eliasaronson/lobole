@@ -40,6 +40,7 @@
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/TemplateFeature.h"
 #include "core/fem/FemTopo.h"
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
@@ -619,10 +620,32 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
                         fr->GetId() == selId;
       out.push_back(std::move(info));
     }
+    // The Frames its Template instances publish
+    // (docs/modeling/templates.md#published-frames): hovered and picked as
+    // the part's own are. An instance off or in error publishes none.
+    for (size_t i = 0; i < state.document->FeatureCount(); i++) {
+      const auto* t =
+          dynamic_cast<const TemplateFeature*>(state.document->GetFeature(i));
+      if (t == nullptr || state.document->EffectiveSuppressed(i))
+        continue;
+      for (const FrameFeature* fr : t->PublishedFrames()) {
+        if (!fr->GetError().empty())
+          continue;
+        FrameTriadInfo info;
+        info.frameId = fr->GetId();
+        info.doc = state.document.get();
+        info.worldFrame = datumframe::Matrix(*fr);
+        info.emphasized = (state.pick.hoverFrameOcc == 0 &&
+                           state.pick.hoverFrameId == fr->GetId()) ||
+                          fr->GetId() == selId;
+        out.push_back(std::move(info));
+      }
+    }
     return out;
   }
-  if (!state.assembly || !EffectiveShowReferenceGeometry(state))
+  if (!state.assembly)
     return out;
+  const bool showRef = EffectiveShowReferenceGeometry(state);
   // Memoize the subset of placed reference-part instances against the
   // assembly and slot document versions: assemblies with hundreds of parts and
   // zero reference parts (like the FS car) otherwise pay a full tree flatten
@@ -673,7 +696,7 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
     }
   }
   const assembly::PartResolver resolve = PartResolverFor(state);
-  for (size_t k = 0; k < s_refMemo.refs.size(); k++) {
+  for (size_t k = 0; showRef && k < s_refMemo.refs.size(); k++) {
     const assembly::FlatInstance& inst = s_refMemo.refs[k];
     const Occurrence* rootOcc = state.assembly->FindById(inst.rootOccurrenceId);
     if (rootOcc == nullptr)
@@ -692,11 +715,22 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
         DrawnLeafWorld(state, *rootOcc, world, inst.innerIds);
     const bool selectedOcc = state.selection.Has(
         SelectionItem{SelectionItem::Kind::Occurrence, inst.rootOccurrenceId});
+    // The part's own Frames, and those its Template instances publish
+    // (docs/modeling/templates.md#published-frames).
+    std::vector<const FrameFeature*> frames;
     for (size_t i = 0; i < part->FeatureCount(); i++) {
       if (part->EffectiveSuppressed(i))
         continue;
-      const auto* fr = dynamic_cast<const FrameFeature*>(part->GetFeature(i));
-      if (!fr || !fr->GetError().empty())
+      if (const auto* fr =
+              dynamic_cast<const FrameFeature*>(part->GetFeature(i)))
+        frames.push_back(fr);
+      else if (const auto* t =
+                   dynamic_cast<const TemplateFeature*>(part->GetFeature(i)))
+        for (const FrameFeature* p : t->PublishedFrames())
+          frames.push_back(p);
+    }
+    for (const FrameFeature* fr : frames) {
+      if (!fr->GetError().empty())
         continue;
       const glm::dvec3 delta = FramePreviewDeltaFor(
           state, inst.rootOccurrenceId, inst.innerIds, fr->GetId());
@@ -726,7 +760,115 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
       out.push_back(std::move(info));
     }
   }
+  // While the mate tool picks, a Frame of any placed part is a connector
+  // (docs/assemblies/README.md#gui): its own and
+  // those its Template instances publish. A car has a hundred, so a triad is
+  // drawn -- and offered -- only while the cursor is near it, as the Route
+  // command's ports are. Listed once per document state, as above.
+  if (state.mateTool.active && state.camera && ImGui::IsMousePosValid() &&
+      state.viewportSize.y > 0.0f) {
+    struct MateFramesMemo {
+      uint64_t projectGeneration = 0;
+      const AssemblyDocument* asmDoc = nullptr;
+      uint64_t stamp = ~0ull;
+      bool showRef = false;
+      struct Row {
+        FrameTriadInfo info; // doc not kept: see the memo above
+        glm::dmat4 frameM{1.0};
+        glm::dmat4 rootAt{1.0};
+      };
+      std::vector<Row> rows;
+    };
+    static MateFramesMemo s_mate;
+    if (s_mate.projectGeneration != state.projectGeneration ||
+        s_mate.asmDoc != state.assembly.get() || s_mate.stamp != refStamp ||
+        s_mate.showRef != showRef) {
+      s_mate.projectGeneration = state.projectGeneration;
+      s_mate.asmDoc = state.assembly.get();
+      s_mate.stamp = refStamp;
+      s_mate.showRef = showRef;
+      s_mate.rows.clear();
+      for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+        if (!inst.visible || inst.part == nullptr ||
+            inst.part->RouteOwnerOf().IsSet() ||
+            (showRef && inst.part->IsReference())) // listed above
+          continue;
+        const Occurrence* root =
+            state.assembly->FindById(inst.rootOccurrenceId);
+        if (root == nullptr ||
+            state.assembly->OccurrenceSuppressed(inst.rootOccurrenceId))
+          continue;
+        for (const Feature* f : datumframe::Frames(*inst.part)) {
+          if (!f->GetError().empty())
+            continue;
+          MateFramesMemo::Row row;
+          row.info.occurrenceId = inst.rootOccurrenceId;
+          row.info.innerPath = inst.innerIds;
+          row.info.frameId = f->GetId();
+          row.info.partId = inst.partId;
+          row.info.configurationId = inst.configurationId;
+          row.info.mirrored = inst.mirrored;
+          row.info.leafWorld = inst.world;
+          row.info.label = (inst.path.empty() ? root->name : inst.path) + ": " +
+                           datumframe::DisplayName(*inst.part, f->GetId());
+          row.frameM = datumframe::Matrix(*f);
+          if (inst.mirrored)
+            row.frameM = hand::MirroredFrame(row.frameM);
+          row.rootAt = OccurrenceMatrix(*root);
+          s_mate.rows.push_back(std::move(row));
+        }
+      }
+    }
+    const glm::vec2 mouse(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
+    const glm::vec3 eye = state.camera->GetPosition();
+    const glm::vec3 forward = state.camera->GetForward();
+    const float len = FrameTriadLength(state);
+    const float slack = 1.0f * ImGui::GetFontSize();
+    for (const MateFramesMemo::Row& row : s_mate.rows) {
+      const Occurrence* root = state.assembly->FindById(row.info.occurrenceId);
+      if (root == nullptr)
+        continue;
+      const glm::dmat4 rootNow = OccurrenceMatrix(*root);
+      const glm::dmat4 world =
+          rootNow == row.rootAt
+              ? row.info.leafWorld
+              : rootNow * glm::inverse(row.rootAt) * row.info.leafWorld;
+      const glm::dmat4 m = world * row.frameM;
+      const glm::vec3 o(m[3]);
+      if (glm::dot(o - eye, forward) <= 0.0f)
+        continue; // behind the camera
+      // Near: within the triad's own length on screen, and a little.
+      const glm::vec2 at = WorldToScreen(state, o);
+      float reach = 0.0f;
+      for (int a = 0; a < 3; a++) {
+        const glm::vec3 tip =
+            o + glm::normalize(glm::vec3(glm::dvec3(m[a]))) * len;
+        reach = std::max(reach, glm::length(WorldToScreen(state, tip) - at));
+      }
+      if (glm::length(at - mouse) > reach + slack)
+        continue;
+      FrameTriadInfo info = row.info;
+      info.leafWorld = world;
+      info.worldFrame = m;
+      info.emphasized = state.pick.hoverFrameOcc == info.occurrenceId &&
+                        state.pick.hoverFrameId == info.frameId &&
+                        state.pick.hoverFrameInnerPath == info.innerPath;
+      out.push_back(std::move(info));
+    }
+  }
   return out;
+}
+
+std::string FrameTriadLabel(AppState& state, const FrameTriadInfo& t) {
+  if (!t.label.empty())
+    return t.label;
+  if (t.doc == nullptr)
+    return {};
+  const std::string name = datumframe::DisplayName(*t.doc, t.frameId);
+  if (t.occurrenceId == 0 || !state.assembly)
+    return name;
+  const Occurrence* occ = state.assembly->FindById(t.occurrenceId);
+  return (occ != nullptr ? occ->name + ": " : std::string()) + name;
 }
 
 void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {

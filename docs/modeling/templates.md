@@ -266,6 +266,24 @@ built is refused.
 - An instance's row: amber with a tooltip when its template changed;
   **Update from template** and **Unlink template** in its context menu; its
   editor shows the revision, the status, its parameters and Unlink.
+- **Its published Frames** are rows under it (`###pubframe_<id>`), read
+  off the definition, so an instance that is off or did not build still
+  lists what it would publish. A click picks the Frame as a click on its
+  triad does (a `Feature` selection of its id, which the pipeline keeps
+  though no top-level feature has it). On an instance that is suppressed or
+  did not build the row is dimmed and a click is **refused**: the selection
+  stays, and the reason -- the words `{instance, name}` refuses with,
+  "Template instance 'Barb' did not build (...), and publishes nothing" --
+  shows in red under the row (`ui::LastPublishedFrameRefusal`).
+- **In the viewport** a published Frame is a triad like the part's own
+  (`ui::VisibleFrameTriads`), hovered and picked the same way, and the
+  triad under the cursor names itself in a tooltip as `<instance> /
+  <name>` -- after its occurrence's name on an assembly tab, "Engine: Barb
+  / seat" (`ui::FrameTriadLabel`, `datumframe::DisplayName`). On an
+  assembly it is a [route port](../assemblies/routing.md#in-the-gui) and a
+  [mate connector](../assemblies/README.md#gui) as any Frame of the part
+  is, and the Route window lists each placed instance that publishes
+  nothing now, saying why (`ui::UnofferedPortNotes`).
 
 ## RPCs
 
@@ -288,7 +306,14 @@ through an update and published again after a save and reopen in both
 forms); `tests/templates_smoke.py` (the RPC surface end to end,
 headless; a barb template on a pump's port face publishing its seat, a
 route taking it as a port and following it through an update, the file
-exported and imported); GUI `templates/*` and `defaults/template`; golden
+exported and imported); GUI `templates/*` and `defaults/template` --
+`templates/the_tree_lists_published_frames` (the seat's row under its
+instance, a click and a click on its triad picking it, the tooltip's
+"Barb / seat") and `templates/a_failed_instances_frame_is_refused` (the
+row of an instance that did not build, then of a suppressed one, refused
+in red saying which; the Route window naming the Frames that are not
+ports) -- and `routes/a_run_ends_on_a_barbs_seat`,
+`assembly/a_mate_takes_a_published_frame`; golden
 `v161-feature-template`. The pan/tilt head's bearing seats are instances of
 one template (`generators/pantilt/common.py`, `bearing_seat`).
 

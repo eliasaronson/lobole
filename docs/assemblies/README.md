@@ -2590,11 +2590,17 @@ step.
   `src/ui/Commands.cpp`): Insert (part or sub-assembly), one button per mate
   type (`###tb_mate_*`), Fastener, Exploded view, Motion study, Simulation,
   BOM — the viewport modes open a floating tool window, one at a time.
-- **Mate tool** (`src/ui/MateActions.cpp`): pick a face on each occurrence;
-  hovering shows the snap candidate a click would take (face centre, hole
-  centre, edge midpoint, corner — nearest wins) and the toolbar names it. After
-  the second pick the mate previews live; Accept, Flip, Rotate (all but ball)
-  or Cancel. An unnamed face cannot be mated.
+- **Mate tool** (`src/ui/MateActions.cpp`): pick a face or a Frame on each
+  occurrence; hovering shows the snap candidate a click would take (face
+  centre, hole centre, edge midpoint, corner — nearest wins) and the toolbar
+  names it. Every Frame of every placed part is a connector -- the part's
+  own and those its Template instances publish ([published
+  frames](../modeling/templates.md#published-frames)) -- drawn as its triad
+  only while the cursor is near it, as the Route command's ports are (a car
+  has a hundred), and named in a tooltip ("Engine: Barb / seat"); a click on
+  the triad is the connector `{frame}`, the mate as designed. After the
+  second pick the mate previews live; Accept, Flip, Rotate (all but ball) or
+  Cancel. An unnamed face cannot be mated.
 - **Occurrence panel** (`src/ui/OccurrencePanel.cpp`): occurrences, mates
   (status, Flip, Rotate 90°, DOF fields, re-pick connector), relations (ratio,
   phase, a freewheel's `lead` read-only, a contact relation's sense; Add
@@ -2818,7 +2824,10 @@ one.
   a PATH without ffmpeg, the pose put back, an async cancel;
   `assembly_video_smoke.py` (the same label): a sequence filmed.
 - GUI (`src/app/guitests/GuiTestsAssembly.cpp`, category `assembly`): mate
-  hover marker and snaps, re-pick connector, mate tool rotate, sub-assembly
+  hover marker and snaps, re-pick connector, mate tool rotate,
+  `a_mate_takes_a_published_frame` (in `GuiTestsRoutes.cpp`: a template
+  instance's Frame drawn near the cursor only, named, and picked as
+  connector A), sub-assembly
   insert/open/drag, relation and mate rows, BOM through a sub-assembly, motion
   scrub, a sequence played and stopped, `add_relation_cam_contact`,
   `a_weld_is_added_by_picking_two_faces` (Check attachment marks the tab,
