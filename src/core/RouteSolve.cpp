@@ -59,10 +59,19 @@ const Document* LeafPart(const AssemblyDocument& asmDoc, const Connector& c,
   return parts(o->partId, o->configurationId);
 }
 
+// A position in mm, to the nanometre a settled run is compared at
+// (SameRun): a placement re-solved, or read through a flexible
+// placement's inner poses, lands a few ULP off and is the same input
+// (docs/assemblies/routing.md#where-the-solve-runs).
 void HashVec(inputhash::Hasher& h, const glm::dvec3& v) {
-  h.F64(v.x);
-  h.F64(v.y);
-  h.F64(v.z);
+  for (int i = 0; i < 3; i++)
+    h.U64(static_cast<uint64_t>(std::llround(v[i] * 1e6)));
+}
+
+// A direction, to 1e-9.
+void HashDir(inputhash::Hasher& h, const glm::dvec3& v) {
+  for (int i = 0; i < 3; i++)
+    h.U64(static_cast<uint64_t>(std::llround(v[i] * 1e9)));
 }
 
 // The distance from `p` to the segment a-b, and the parameter of the
@@ -604,7 +613,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
     h.U64(n.at.anchor.frameId);
     h.U64(rn.stop ? 1 : 0);
     HashVec(h, rn.at);
-    HashVec(h, rn.z);
+    HashDir(h, rn.z);
     h.F64(rn.boreMm.value_or(-1.0));
     h.F64(rn.stubMm.value_or(-1.0));
     h.F64(rn.internalMm.value_or(-1.0));
@@ -612,7 +621,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
     h.F64(rn.swivelDeg);
     h.Str(n.about);
     if (rn.hasSwivelAxis)
-      HashVec(h, rn.swivelAxis);
+      HashDir(h, rn.swivelAxis);
     out.nodes.push_back(std::move(rn));
   }
   out.key = h.Digest();

@@ -480,9 +480,12 @@ void Leaves::Place(L& l) {
   h.U64(l.leaf.fitFor.size());
   for (const uint64_t r : l.leaf.fitFor)
     h.U64(r);
+  // where it stands, to the nanometre (and its axes to 1e-9) a settled run
+  // is compared at: re-placed a few ULP off, it is the same leaf
   for (int c = 0; c < 4; c++)
-    for (int rr = 0; rr < 4; rr++)
-      h.F64(w[c][rr]);
+    for (int rr = 0; rr < 3; rr++)
+      h.U64(
+          static_cast<uint64_t>(std::llround(w[c][rr] * (c == 3 ? 1e6 : 1e9))));
   l.identity = h.Digest();
 }
 

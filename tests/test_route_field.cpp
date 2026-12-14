@@ -606,3 +606,42 @@ TEST_CASE("A gap to a large flat panel is the gap, not less the body's "
   CHECK(kept->steered.empty());
   CHECK(RunHash(*kept) == RunHash(*blind));
 }
+
+TEST_CASE("A placement a few ULP off keys the same route and field",
+          "[route]") {
+  // A flexible placement's inner poses, or a solve from another start,
+  // land a few ULP off where the route read its ends and its neighbours:
+  // the same input, so nothing builds again
+  // (docs/assemblies/routing.md#where-the-solve-runs). A real move does.
+  Scene s({0, 0, 0}, {1, 0, 0}, {300, 0, 0}, {-1, 0, 0});
+  s.SetBlock({130, -10, -20}, {40, 30, 40});
+  for (const uint64_t id : {s.pOcc, s.bOcc}) {
+    s.a.FindById(id)->position = {10.0, 20.0, 5.0};
+    s.a.FindById(id)->orientation =
+        glm::angleAxis(0.25, glm::normalize(glm::dvec3(0.0, 0.3, 1.0)));
+  }
+  route::Reach all;
+  route::Box b;
+  b.Add(glm::dvec3(-1e4));
+  b.Add(glm::dvec3(1e4));
+  all.boxes.push_back(b);
+  const uint64_t key = s.Res().key;
+  const uint64_t field = route::Leaves(s.a, s.Parts(), nullptr).Key(all);
+  const auto nudge = [](double v, int ulps) {
+    for (int i = 0; i < ulps; i++)
+      v = std::nextafter(v, 1e300);
+    return v;
+  };
+  for (const uint64_t id : {s.pOcc, s.bOcc}) {
+    Occurrence* o = s.a.FindById(id);
+    o->position = {nudge(10.0, 3), nudge(20.0, 2), nudge(5.0, 4)};
+    o->orientation.w = nudge(o->orientation.w, 2);
+    o->orientation.z = nudge(o->orientation.z, 3);
+  }
+  CHECK(s.Res().key == key);
+  CHECK(route::Leaves(s.a, s.Parts(), nullptr).Key(all) == field);
+  s.a.FindById(s.pOcc)->position.x += 1e-3;
+  s.a.FindById(s.bOcc)->position.x += 1e-3;
+  CHECK(s.Res().key != key);
+  CHECK(route::Leaves(s.a, s.Parts(), nullptr).Key(all) != field);
+}

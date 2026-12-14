@@ -1122,6 +1122,13 @@ What a solve costs:
   is unchanged, so nothing is built, and the part is written only if
   something else changed it since the route last wrote it (and then only
   when it no longer holds that run).
+- **Positions are keyed to the nanometre.** A node's frame and a field
+  body's placement enter the keys rounded to 1e-6 mm (axes to 1e-9), the
+  tolerance a settled run is compared at: a placement solved again, or
+  read through a flexible placement's inner poses, lands a few ULP off and
+  builds nothing. On the Formula Student car each toggle of a
+  suspension's `flexible` or its configuration had re-solved 7-11 routes
+  on the frame (5-8 s, every one landing on the run it had).
 - **A route whose key changed** pays its build (microseconds a span, no
   kernel) and its part's regeneration of a Curve3D and a Pipe per
   branch.
