@@ -2449,7 +2449,13 @@ the driver as rods (a trunk of radius 100) and each source as at most
   from its farthest eyes only (2.3-2.6 m), past a cylinder along the
   frame graph's straight members; the real tube's bend stands higher over
   the lamp, and the app samples the whole lit face where the generator
-  cast to 96 points. Still a fail, as before.
+  cast to 96 points. Still a fail, as before. With the lamp at y -109
+  (EV 4.10.7, 2026-12-14): 280 seen, 80 hidden. No place EV 4.10.7
+  allows passes: the lamp must stand within 75 mm under the hoop's top,
+  where the 22 mm lens is under the top bar seen from behind (a line to
+  an eye 1.6 m up 3 m away rises 10 deg, 15 mm over the 87 mm to the
+  hoop's plane, and the lens's top is 43 mm under the bar's), so the rear
+  directions need a change to the frame or a second lamp.
 - **T 4.8.2 fails** (before: 3 850 944 rays, 0 missed). 22 of 23 sources
   (all but the TSMP socket) have lines to the driver that cross no firewall. The fasteners that
   clamp the TS bay's plates are most of the bay's: a line threads a 0.25
