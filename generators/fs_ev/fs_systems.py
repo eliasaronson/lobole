@@ -1827,15 +1827,14 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
 # ---------------------------------------------------------------------------
 # the TSAL's place (EV 4.10.7: lower than the main hoop's highest point and
 # no lower than 75 mm under it, in the RPE, clear of the helmet): its lens's
-# axis TSAL_DX ahead of the hoop's plane and at TSAL_Y, its foot
-# TSAL_BELOW_TOP under the hoop's highest point. Found by the EV 4.10.8
-# rays (the generator's before fs_sight) over dx -40..-100, y 0..140 (and
-# in the plane, and behind it), 41-44 mm: the fewest hidden directions
-# with the lamp inside the RPE (README, "The TSAL")
-TSAL_DX = -87.0
-TSAL_Y = -109.0    # (-115 put the cap's outboard rim 1.2 mm out of the RPE,
-#                    where the hull narrows over the hoop's bend: moved
-#                    with the lamp in place, 4 mm inboard was inside)
+# axis TSAL_DX behind the hoop's plane (2 mm off the top bar's rear face)
+# and at TSAL_Y, its foot TSAL_BELOW_TOP under the hoop's highest point.
+# Found by EV 4.10.8's lines per direction over the places EV 4.10.7
+# allows (ahead of the bar 2-100 mm, behind it 2-25, y -20..-160, the lens
+# 8-22 tall and 14-32 across): behind the bar with a 20 mm lens the fewest
+# hidden directions (README, "The TSAL and EV 4.10.8's reading")
+TSAL_DX = 27.0     # the bar's radius 15, 2 mm, the lens's radius 10
+TSAL_Y = -90.0
 TSAL_BELOW_TOP = 75.0
 
 # the fans' finger guards (T 7.3.5: no 12 mm object through; the TSAC's
@@ -2941,23 +2940,25 @@ def safety(D, g):
             "the button held in the panel by its M22-A adapter", mirror=True)
     out["side_buttons"] = [[bx, float(yp + 28.0), bz],
                            [bx, -float(yp + 28.0), bz]]
-    # --- TSAL (EV 4.10.1, 4.10.7, 4.10.8): ONE lamp, AHEAD of the main
-    # hoop's plane on the right, at EV 4.10.7's lowest (its foot 75 mm
+    # --- TSAL (EV 4.10.1, 4.10.7, 4.10.8): ONE lamp, just BEHIND the main
+    # hoop's top bar on the right, at EV 4.10.7's lowest (its foot 75 mm
     # under the hoop's highest point), carried from BELOW on an arm off the
     # hoop's right leg. EV 4.10.8 read per direction (stage_systems,
-    # TSAL_*): under the top bar, in the hoop's plane (the rounds before),
-    # the bar hid the lens's top from 10-20 deg off the plane and the plane
-    # V and the braces hid it from the other side; ahead of the plane by
-    # TSAL_DX the rear diagonals are still hidden (the hoop's bend on the
-    # lamp's side, the V on the other: README, "The TSAL"), the fewest of
-    # any place EV 4.10.7 allows. Nothing over the lens is wider than it
-    # (the cap is the lens's diameter): a line from the lens to an eye
-    # 1.6 m up only rises, so what holds it stays under it.
+    # TSAL_*): no place EV 4.10.7 allows sees every direction. Ahead of the
+    # bar a line from the lens to an eye behind the car climbs no steeper
+    # than the RPE's top ahead of the hoop, so the bar (and the V and the
+    # braces under it) hide the rear diagonals; behind it the bar hides the
+    # forward diagonals on the far side and the V the near side's rear
+    # quarter (README, "The TSAL and EV 4.10.8's reading"). Nothing over
+    # the lens is wider than it (the cap is the lens's diameter): a line
+    # from the lens to an eye 1.6 m up only rises, so what holds it stays
+    # under it.
     TL = "TSAL"
-    D.part(TL, "petg", made("printed", "PETG cap and a 4 mm foot (two M4 "
-           "heat-set inserts in bosses inside the lens), a 32 mm polycarbonate tube lens; the LED "
-           "board (red and green LEDs, EV 4.10.2/4.10.3) bought to the "
-           "team's drawing"), print_process=("fdm", "petg"))
+    D.part(TL, "petg", made("printed", "PETG cap and a 5 mm foot (two M4 "
+           "heat-set inserts from below, outside the lens), a 20 mm "
+           "polycarbonate tube lens; the LED board (red and green LEDs, EV "
+           "4.10.2/4.10.3) bought to the team's drawing"),
+           print_process=("fdm", "petg"))
     TT = "TSAL tab (frame weld-on)"
     D.part(TT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
@@ -2967,71 +2968,66 @@ def safety(D, g):
            "(a hole for its lead); drawing"), drawing=True)
     xm, ztop = g.lay["x_mh"], g.lay["z_mh_top"]
     hoop_hi = ztop + member(g, "Main hoop")["od"] / 2.0
-    cap_h, lens_h, foot_h, lens_r = 6.0, 22.0, 4.0, 16.0
+    cap_h, lens_h, foot_h, lens_r = 3.0, 12.0, 5.0, 10.0
     z0 = hoop_hi - TSAL_BELOW_TOP              # the foot's underside
     lc = (xm + TSAL_DX, TSAL_Y)
-    # the tab on the hoop's right leg, facing forward, reaching inboard
-    tb = tab(D, g, TT, "Main hoop", (xm, -180.0, z0 - 44.0), (-1, 0, 0),
+    # the tab on the hoop's right leg, facing aft, reaching inboard
+    tb = tab(D, g, TT, "Main hoop", (xm, -180.0, z0 - 44.0), (1, 0, 0),
              [24.0, 44.0], hole_a=(0.0,), size="M5", name="TSAL tab",
              b_hint=(0, 1, 0))
     face = float(tb["o"][0])
     hy = [float(h[1]) for h in tb["holes"]]
     hz = [float(h[2]) for h in tb["holes"]]
     ARM_T = 5.0
-    ARM_CORNER_R = 24.0
-    # the flange: on the tab's face, up to the shelf's underside
+    # the flange: on the tab's aft face, up to the shelf's underside
     fy0, fy1 = min(hy) - 11.0, max(hy) + 11.0
     fz0 = min(hz) - 11.0
-    D.body(TA, SH.rplate("flange", (face, fy0, fz0), (0, 0, 1), (0, 1, 0),
-                         rect(0, z0 - ARM_T - fz0, 0, fy1 - fy0), ARM_T,
-                         radii=[3.0, 0.0, 0.0, 3.0],
-                         holes=[(z_ - fz0, y_ - fy0, HOLE["M5"])
+    D.body(TA, SH.rplate("flange", (face, fy0, fz0), (0, 1, 0), (0, 0, 1),
+                         rect(0, fy1 - fy0, 0, z0 - ARM_T - fz0), ARM_T,
+                         radii=[3.0, 3.0, 0.0, 0.0],
+                         holes=[(y_ - fy0, z_ - fz0, HOLE["M5"])
                                 for y_, z_ in zip(hy, hz)]))
-    # the shelf: from the flange's top forward under the lamp
-    sx0, sx1 = lc[0] - 18.0, face
+    # the shelf: from the flange's top aft under the lamp
+    sx0, sx1 = face, lc[0] + 18.0
     sy0, sy1 = min(fy0, lc[1] - 18.0), max(fy1, lc[1] + 18.0)
-    scr = [(lc[0], lc[1] - 10.0), (lc[0], lc[1] + 10.0)]
+    scr = [(lc[0], lc[1] - 13.5), (lc[0], lc[1] + 13.5)]
+    # (its aft outboard corner cut on a diagonal from behind the flange to
+    # the lamp's outboard side: square, the corner stood 2.1 mm out of the
+    # RPE, where its hull narrows over the hoop's bend)
+    cut0 = ARM_T + 1.0
     D.body(TA, SH.rplate("shelf", (sx0, sy0, z0 - ARM_T), (1, 0, 0),
-                         (0, 1, 0), rect(0, sx1 - sx0, 0, sy1 - sy0), ARM_T,
-                         # (its front outboard corner rounded wide: on 10
-                         # it stood 1.6 mm out of the RPE, EV 4.10.7)
-                         radii=[ARM_CORNER_R, 0.0, 0.0, 10.0],
+                         (0, 1, 0), [(0.0, 0.0), (cut0, 0.0),
+                                     (sx1 - sx0, lc[1] - 18.0 - sy0),
+                                     (sx1 - sx0, sy1 - sy0),
+                                     (0.0, sy1 - sy0)], ARM_T,
+                         radii=[0.0, 3.0, 6.0, 10.0, 0.0],
                          holes=[(x_ - sx0, y_ - sy0, HOLE["M4"])
                                 for x_, y_ in scr]
-                         + [(lc[0] - sx0, lc[1] - sy0, 14.0)]))
+                         + [(lc[0] - sx0, lc[1] - sy0, 9.0)]))
     for y_, z_ in zip(hy, hz):
-        D.bolt((face - ARM_T, y_, z_), (1, 0, 0), ARM_T + tb["t"],
+        D.bolt((face + ARM_T, y_, z_), (-1, 0, 0), ARM_T + tb["t"],
                why="TSAL arm's flange to its tab on the main hoop's leg")
     # the lamp: foot, lens, cap, each the lens's diameter or less above it
-    # (the foot a disc, 34 dia, its two screws' holes and the lead's)
+    # (the foot a disc, 34 dia, under the lens: its two inserts and the
+    # lead's hole)
     D.body(TL, SH.rplate("foot", (lc[0] - 17.0, lc[1] - 17.0, z0), (1, 0, 0),
                          (0, 1, 0), rect(0.0, 34.0, 0.0, 34.0), foot_h,
-                         17.0 - 0.01,
-                         holes=[(x_ - lc[0] + 17.0, y_ - lc[1] + 17.0,
-                                 HOLE["M4"]) for x_, y_ in scr]
-                         + [(17.0, 17.0, 9.0)],
+                         17.0 - 0.01, holes=[(17.0, 17.0, 6.0)],
+                         taps=[(x_ - lc[0] + 17.0, y_ - lc[1] + 17.0, "M4",
+                                4.0, "near") for x_, y_ in scr],
                          look=SH.BLACK))
     zl = z0 + foot_h
-    # the lens a tube (1.5 mm wall), the LED board and the inserts' two
-    # bosses inside it: each boss 6 tall on the foot, its M4 insert's
-    # thread 5 deep from below (the screws come up through the shelf and
-    # the foot)
+    # the lens a tube (1.5 mm wall), the LED board inside it
     D.body(TL, SH.rev("lens", (lc[0], lc[1], zl), (0, 0, 1),
                       [(lens_r - 1.5, 0.0), (lens_r, 0.0), (lens_r, lens_h),
                        (lens_r - 1.5, lens_h)], look=SH.LENS_CLEAR))
-    for k, (x_, y_) in enumerate(scr):
-        D.body(TL, SH.rplate(f"insert boss {k + 1}", (x_ - 4.0, y_ - 4.0, zl),
-                             (1, 0, 0), (0, 1, 0), rect(0.0, 8.0, 0.0, 8.0),
-                             6.0, 4.0 - 0.01,
-                             taps=[(4.0, 4.0, "M4", 5.0, "near")],
-                             look=SH.BLACK))
     D.body(TL, SH.rev("cap", (lc[0], lc[1], zl + lens_h), (0, 0, 1),
-                      [(0.0, 0.0), (lens_r, 0.0), (lens_r, cap_h - 1.5, 1.5),
+                      [(0.0, 0.0), (lens_r, 0.0), (lens_r, cap_h - 1.0, 1.0),
                        (0.0, cap_h)], look=SH.BLACK))
     for x_, y_ in scr:
         D.bolt((x_, y_, z0 - ARM_T), (0, 0, 1), ARM_T, nut=False, size="M4",
-               length=12, why="TSAL's foot on its arm (heat-set inserts "
-               "in the two bosses inside the lens)")
+               length=8, why="TSAL's foot on its arm (heat-set inserts "
+               "in the foot, outside the lens)")
     zc = zl + lens_h / 2.0
     out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": lens_r, "axis": "z",
                    "half_h": lens_h / 2.0,
@@ -3040,7 +3036,7 @@ def safety(D, g):
                    # the lead leaves down through the shelf's hole
                    "lead": [lc[0], lc[1], z0 - ARM_T - 1.0],
                    "hoop_top": hoop_hi,
-                   "arm": {"x": [sx0, face], "y": [sy0, sy1],
+                   "arm": {"x": [face, sx1], "y": [sy0, sy1],
                            "z": [fz0, z0]}}
     # --- brake light (T 6.3): rear, on the centre line --------------------
     BL = "Brake light (Hella 2DA 980 887-411, 24 V)"

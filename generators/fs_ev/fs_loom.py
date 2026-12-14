@@ -325,12 +325,12 @@ def loom(D, g, info):
         ("junction box", "Switch junction", [(1355.0, -147.0, 455.0)],
          "Junction box"),
         # (up behind the main hoop's right leg over the firewall's top,
-        # forward through the hoop between its leg and the V's right leg,
-        # and up under the lamp's arm, ahead of the hoop)
+        # on up along the leg behind the arm's flange, then inboard and up
+        # into the lamp's lead under its shelf, behind the top bar)
         ("tsal", "Switch junction",
          [(1195.0, -205.0, 500.0), (1195.0, -195.0, 615.0),
-          (1186.0, -175.0, 800.0), (1153.0, -150.0, 905.0),
-          (1095.0, -125.0, 985.0)], "TSAL"),
+          (1190.0, -185.0, 800.0), (1188.0, -160.0, 930.0),
+          (1186.0, -100.0, 995.0)], "TSAL"),
     ]
     names = [r[0] for r in runs]
     hard_runs = {names.index(n) for n in HARD_RUNS}
