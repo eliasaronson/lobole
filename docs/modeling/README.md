@@ -3206,7 +3206,10 @@ sketch and its feature, then `undo`:
   (`fuzz_design.measured`), and nothing changed: the same revision for one
   call; for a batch, whose rollback is its edits and their undo, so its
   revision moves, the same features and bodies, and the next call is judged
-  from the revision the rollback left;
+  from the revision the rollback left. A single call that edited and then
+  refused, saying "The call was rolled back" (an edit to a route's output
+  part, [rpc](../scripting/rpc.md#a-refused-call-changes-nothing)), is held
+  to the batch's rule;
 - **fail**: accepted, and the feature is broken, warns or fails a check, or
   a refusal changed the part. A broken feature is never a refusal;
 - **finding**: a crash or a hang (60 s an action; the instance is killed by
@@ -3321,7 +3324,8 @@ ends with it, `--full` when the branch reaches what it covers
 release checklist,
 [packaging](../packaging/README.md#releasing)), and `action_matrix_selftest`, which
 feeds the classifier and the ratchet planted answers — a pass, a refusal, a
-refusal that moved the revision, a broken feature, a caught `OSD_SIGSEGV`, a
+refusal that moved the revision, one that rolled its edit back and one whose
+rollback left a feature, a broken feature, a caught `OSD_SIGSEGV`, a
 silent message, a hole that added, an undo that did not restore (asked
 with `get_state`, and as its own digest says), two ordinal
 pieces that swapped, a family that lost its pass and an unknown finding — and

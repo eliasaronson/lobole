@@ -3279,6 +3279,16 @@
    "edge:1/*;U*": "edge.chamfer*12 edge.fillet*12",
    "face:1/face*": "-face.delete*6 -face.delete_feature*6 face.draft*6 face.extrude_add*6 face.extrude_cut*6 face.frame*6 face.hole*6 face.offset_in*6 face.offset_out*6 face.replace*6 face.shell*6 face.sketch*6"
   },
+  "golden/v260-route-port-frame": {
+   "body:1": "-body.mirror -body.pattern_circular -body.pattern_linear -body.split",
+   "edge:1/*;U*": "-edge.chamfer*12 -edge.fillet*12",
+   "face:1/face*": "-face.delete*6 -face.delete_feature*6 -face.draft*6 -face.extrude_add*6 -face.extrude_cut*6 -face.frame*6 -face.hole*6 -face.offset_in*6 -face.offset_out*6 -face.replace*6 -face.shell*6 -face.sketch*6"
+  },
+  "golden/v261-hermite-curve": {
+   "body:2": "-body.mirror -body.pattern_circular -body.pattern_linear -body.split",
+   "edge:2/*;U*": "-edge.chamfer*4 -edge.fillet*4 -edge.frame*38",
+   "face:2/face*": "-curved.frame*4 -curved.thread*4 -face.delete*22 -face.delete_feature*13 -face.draft*2 -face.extrude_add*2 -face.extrude_cut*2 -face.frame*2 -face.hole*2 -face.move*1 -face.offset_in*6 -face.offset_out*6 -face.replace*2 -face.shell*2 -face.sketch*2"
+  },
   "golden/v265-materials-epp-foam": {
    "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
    "edge:1/*;U*": "edge.chamfer*12 edge.fillet*12",
@@ -3385,6 +3395,45 @@
    "face:2/g2": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g3": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
    "face:2/g4": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch"
+  },
+  "golden/v280-part-mass": {
+   "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "body:3": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "edge:1/*;U*": "edge.chamfer*12 edge.fillet*12",
+   "edge:2/*;U*": "edge.chamfer*12 edge.fillet*12",
+   "edge:3/*;U*": "edge.chamfer*12 edge.fillet*12",
+   "face:1/face*": "-face.delete*6 -face.delete_feature*6 face.draft*2 !face.draft*4 face.extrude_add*6 face.extrude_cut*6 face.frame*6 face.hole*6 face.offset_in*6 face.offset_out*6 face.replace*6 face.shell*6 face.sketch*6",
+   "face:2/face*": "-face.delete*6 -face.delete_feature*6 face.draft*6 face.extrude_add*6 face.extrude_cut*6 face.frame*6 face.hole*6 face.offset_in*6 face.offset_out*6 face.replace*6 face.shell*6 face.sketch*6",
+   "face:3/face*": "-face.delete*6 -face.delete_feature*6 face.draft*2 !face.draft*4 face.extrude_add*6 face.extrude_cut*6 face.frame*6 face.hole*6 face.offset_in*6 face.offset_out*6 face.replace*6 face.shell*6 face.sketch*6"
+  },
+  "golden/v281-fastener-class": {
+   "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "edge:1/*;U*": "edge.chamfer*22 edge.fillet*22 edge.frame*4",
+   "edge:2/*;U*": "edge.chamfer*22 edge.fillet*22 edge.frame*4",
+   "face:1/face*": "curved.frame*2 curved.thread*1 face.delete*7 -face.delete*5 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*8 -face.shell*2 face.sketch*10",
+   "face:2/face*": "curved.frame*2 curved.thread*2 face.delete*7 -face.delete*5 face.delete_feature*2 -face.delete_feature*3 face.draft*6 face.extrude_add*10 face.extrude_cut*10 face.frame*10 face.hole*10 face.move*2 face.offset_in*12 face.offset_out*12 face.replace*2 -face.replace*8 face.shell*8 -face.shell*2 face.sketch*10"
+  },
+  "golden/v282-fasteners-requirement": {
+   "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "edge:2/*;U*": "edge.chamfer*12 edge.fillet*12",
+   "face:2/cap0": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
+   "face:2/cap1": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
+   "face:2/g1": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
+   "face:2/g2": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
+   "face:2/g3": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch",
+   "face:2/g4": "-face.delete -face.delete_feature face.draft face.extrude_add face.extrude_cut face.frame face.hole face.offset_in face.offset_out face.replace face.shell face.sketch"
+  },
+  "golden/v283-opening-feature": {
+   "body:1": "body.mirror body.pattern_circular body.pattern_linear body.split",
+   "edge:1/*;U*": "edge.chamfer*8 -edge.chamfer*4 edge.fillet*8 -edge.fillet*4",
+   "edge:1/face0;G2": "edge.chamfer edge.fillet edge.frame",
+   "edge:1/face1;G2": "edge.chamfer edge.fillet edge.frame",
+   "face:1/face*": "-face.delete*4 -face.delete_feature*4 !face.draft*4 face.extrude_add*4 face.extrude_cut*4 face.frame*4 face.hole*4 face.offset_in*4 face.offset_out*4 face.replace*4 face.shell*4 face.sketch*4",
+   "face:1/face0;M*": "-face.delete*1 -face.delete_feature*1 face.draft*1 face.extrude_add*1 face.extrude_cut*1 face.frame*1 face.hole*1 face.offset_in*1 face.offset_out*1 face.replace*1 face.shell*1 face.sketch*1",
+   "face:1/face1;M*": "-face.delete*1 -face.delete_feature*1 face.draft*1 face.extrude_add*1 face.extrude_cut*1 face.frame*1 face.hole*1 face.offset_in*1 face.offset_out*1 face.replace*1 face.shell*1 face.sketch*1",
+   "face:2/*;U*": "curved.frame*1 face.delete*1 face.delete_feature*1 face.move*1 face.offset_in*1 face.offset_out*1"
   },
   "golden/v29-fem-study": {
    "body:2": "body.mirror body.pattern_circular body.pattern_linear body.split",

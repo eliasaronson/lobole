@@ -946,6 +946,11 @@ def run_action(src, act, ctx, record=True):
     return result, None
 
 
+# What a call that edited and then refused says of its rollback
+# (RemoteUiActions.cpp's rolledBack).
+ROLLED_BACK = "The call was rolled back ("
+
+
 def judge_refusal(src, e, batch, ctx):
     diag = getattr(e, "diagnostic", None) or {}
     msg = _message(e)
@@ -955,13 +960,18 @@ def judge_refusal(src, e, batch, ctx):
     if bad:
         return outcome("finding", bad, msg), "rebuild"
     # A refused call changes nothing. A batch's rollback is its edits and
-    # their undo, so its revision moves; what it holds must not.
+    # their undo, so its revision moves; what it holds must not. So is a
+    # single call's that edited and then refused, which says so (an edit to
+    # a route's output part,
+    # docs/scripting/rpc.md#a-refused-call-changes-nothing).
+    rolled_back = batch or ROLLED_BACK in msg
     try:
         st, now = bodies_of(src)
     except (ConnectionError, OSError) as x:
         return outcome("finding", "crash", f"get_state: {x}"), "restart"
     changed = None
-    if not batch and st.get("revision", {}).get("version") != ctx.revision:
+    if not rolled_back and \
+            st.get("revision", {}).get("version") != ctx.revision:
         changed = (f"the revision moved from {ctx.revision} to "
                    f"{st.get('revision', {}).get('version')}")
     elif len(st.get("features", [])) != ctx.features:
@@ -2108,6 +2118,24 @@ def self_test():
         raise Refused("fillet radius must be smaller than the edge it "
                       "rounds", {"code": "invalid_argument"})
     expect("a refusal", {"add_feature": refuse}, "refuse")
+
+    def edit_then_refuse(params, state):
+        state["revision"]["version"] += 2
+        raise Refused("this part is the output of route 2: an edit here "
+                      "would be lost at its next solve. The call was rolled "
+                      "back (1 edit(s) undone), so the document is as it "
+                      "was.", {"code": "invalid_argument"})
+    expect("a refusal that rolled its edit back", {
+        "add_feature": edit_then_refuse}, "refuse")
+
+    def roll_back_short(params, state):
+        state["revision"]["version"] += 2
+        state["features"].append({"id": 2, "type": "Fillet"})
+        raise Refused("refused. The call was rolled back (1 edit(s) "
+                      "undone), so the document is as it was.",
+                      {"code": "invalid_argument"})
+    expect("a rollback that left a feature", {
+        "add_feature": roll_back_short}, "fail", "refusal_changed")
     expect("a broken feature", {"add_feature": accepted(
         [{"name": "F", "error": "fillet radius 10 mm does not fit: the "
           "largest radius that fits is 7.49 mm — near (0.000, 7.500, "
@@ -2221,7 +2249,8 @@ def self_test():
             print("  - " + p)
         return 1
     print("action_matrix self-test: a pass, a refusal, a refusal that moved "
-          "the revision, a broken feature, a caught OSD_SIGSEGV, a silent "
+          "the revision, one that rolled its edit back (and one whose "
+          "rollback left a feature), a broken feature, a caught OSD_SIGSEGV, a silent "
           "message, a hole that added and an undo that did not undo were each "
           "judged right; swapped ordinal pieces are no regression, a lost "
           "pass and an unknown finding are; a family's close members in two "
