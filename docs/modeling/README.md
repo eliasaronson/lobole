@@ -539,11 +539,18 @@ refused naming it. A cut or Hole source still mirrors its tool, as above.
   that moves both ([mass overrides](../inspect/README.md#mass-overrides)).
   The geometry cache keeps `mirror_of` and `mass_shares`
   (`kGeometryFormat` 10).
+- **A ghost reflects as a ghost.** A reference body
+  ([ghosts](derived.md#reference-bodies-ghosts)) named as a source -- a
+  Derived reference copy, a reference envelope -- keeps its flag on its
+  reflection and on the two fused, so it is drawn on and never weighed;
+  `all_bodies` takes the part's matter only. A linear or circular pattern
+  of a ghost makes ghosts the same way.
 
 The SDK's `Part.mirror(sources=None, plane="yz", all_bodies=False)` builds
 one. `tests/test_pattern.cpp`: several seeds and `all_bodies` each kept
 and named, a `mass_g` kept on both hands and following an edit, a fused
-pair weighing both shares, the refusals and the round trip; golden
+pair weighing both shares, a ghost's reflection a ghost and left out of
+`all_bodies`, the refusals and the round trip; golden
 `v288-pattern-mirror-sources`.
 
 ### Rib

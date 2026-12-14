@@ -230,7 +230,8 @@ bodies (interference, the contact report, section caps, fastener fitting and
 checks), drawing views, and the assembly renderer. Baked geometry carries the flag, so
 a reloaded part does not weigh its ghost. In the part tab a ghost is drawn
 translucent (alpha 0.35), with no outline, still pickable. A source's own
-ghosts are never copied further.
+ghosts are never copied further. Within the part, a Pattern or mirror of a
+ghost makes ghosts ([mirror](README.md#mirror)).
 
 `reference: false` makes the copy an ordinary body of this part — the way to
 use one part as a cutting tool for another.

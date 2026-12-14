@@ -587,6 +587,31 @@ TEST_CASE("A mirror of all bodies leaves the ghosts out", "[pattern]") {
   CHECK_FALSE(bodies[2].reference);
 }
 
+// A linear or circular pattern replaces its seed with new bodies; of a ghost
+// they were matter, so repeating an envelope added its volume to the part.
+TEST_CASE("A pattern of a reference body is ghosts", "[pattern]") {
+  Document doc;
+  const uint64_t box = AddBox(doc, "Box", {2, 0, 0}, 2.0);
+  auto hull = std::make_unique<ConvexHullFeature>("Envelope",
+                                                  std::vector<uint64_t>{box});
+  hull->reference = true;
+  doc.AddFeature(std::move(hull));
+  const uint64_t env = doc.GetFeature(1)->GetId();
+  const double alone = MassOf(doc.GetBodies());
+  auto pat = std::make_unique<PatternFeature>("Arr", PatternKind::Linear, env);
+  pat->axis.kind = AxisRef::Kind::X;
+  pat->count = 3;
+  pat->spacing = 5.0;
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  const auto& bodies = doc.GetBodies();
+  REQUIRE(bodies.size() == 4u);
+  CHECK_FALSE(bodies[0].reference);
+  for (size_t i = 1; i < bodies.size(); i++)
+    CHECK(bodies[i].reference);
+  CHECK_THAT(MassOf(bodies), WithinRel(alone, 1e-9));
+}
+
 TEST_CASE("A mirror's sources round-trip, and a bad set is refused",
           "[pattern][serialization]") {
   Document doc;

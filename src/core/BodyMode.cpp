@@ -864,6 +864,12 @@ bool FuseInstancesReplacingSource(
     fusedMap = std::move(out);
   }
   std::vector<CADShape> solids = fused.SplitSolids();
+  // A pattern of a ghost is ghosts: an envelope repeated is still drawn on,
+  // never weighed, exported or cut by (docs/modeling/derived.md).
+  const bool ghost =
+      std::all_of(bodies.begin(), bodies.end(), [&](const Body& b) {
+        return b.createdBy != sourceId || b.reference;
+      });
 
   // Replace the seed body(ies) with the pattern's solids.
   bodies.erase(
@@ -880,6 +886,7 @@ bool FuseInstancesReplacingSource(
     bodies.push_back(
         {std::move(bodyName), std::move(solids[i]), material, ownerId});
     bodies.back().elementMap = std::move(pieceMap);
+    bodies.back().reference = ghost;
   }
   return true;
 }
