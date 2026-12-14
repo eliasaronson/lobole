@@ -1745,9 +1745,15 @@ def main():
         shutil.copytree(src, dst)
         ok(d.call("open_project", path=dst), "open")
         import fs_rules as FR
-        # the car's requirements are the car's: the rules report counts
-        # this project's own
-        inherited = FR.requirement_ids(FR.as_app(d))
+        # the car's requirements are the car's (car.lob states and checks
+        # them): copied here they would be carried unchecked, stale once
+        # this stage moves what they read, and counted in this project's
+        # roll-up. This project holds only the rows this stage states.
+        carried = sorted(FR.requirement_ids(FR.as_app(d)))
+        for rid in carried:
+            d.call("remove_requirement", id=rid)
+        data["car_requirements_dropped"] = len(carried)
+        inherited = set()
     with st.step("check_sources on Systems (car)"):
         r = d.call("check_sources", assembly=ASM)
         data["sources"] = {"ok": r["ok"], "by_source": r["by_source"],
