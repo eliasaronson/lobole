@@ -236,7 +236,7 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | module | what |
 |---|---|
 | `fs_spec.py` | the top-level choices, the targets (`TARGET`), the cell, the accumulator's envelope, the suspension's pickup envelope |
-| `fs_rules.py` | the rulebook as data: each checkable rule's ID, values, how it is checked and which module checks it |
+| `fs_rules.py` | the rulebook as data: every T, EV and IN design rule the digest lists, each with its values, its kind (a check, `doc`, `test` or `n/a`) and which module checks it; the design checks no rule asks (`DESIGN`); the digest's and rules.txt's ids ([the rules as requirements](#the-rules-as-requirements)) |
 | `fs_templates.py` | Percy (T 4.3), the cockpit opening and cross-section templates, the tire keep-out zones and the aero box, as bodies |
 | `fs_frame.py` (+ `fs_frame_sizes.json`) | the frame's node graph designed from the templates, the pickups and the accumulator, each member's role and its tube; built with the tube system |
 | `fs_frame_beam.py` | the frame's analysis on the app's beam study: the torsion, the car's design cases, every rule load case, the suspension's loads resolved to the pickups, the sizing |
@@ -256,7 +256,7 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods; T 2.3.1's origins inside the cockpit and where an escaping ray left |
 | `fs_hv.py` | the tractive system outside the TSAC: the TS junction box (the HVD, the officials' logger, the discharge circuit, the TSMPs' resistors), the HV DC runs through it, the TSMP leads, the front phase cables' firewalled duct and its footwell cover, the TS bay's skirt, the grounding; the checks that read them without the app (the rating walk, the discharge, the HVD's height and reach) and the rules rows (the RPE and the firewalls' lines are `fs_sight`'s) ([the tractive system outside the TSAC](#the-tractive-system-outside-the-tsac)) |
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
-| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`) |
+| `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`); the brake test's lock forces (`lock_forces`, IN 11.1.1: [the brake test](#the-brake-test-in-111)) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts, the pedal pivots, the clevis pins, the wing-stay turnbuckles and the accumulator's pre-drilled brackets/rivnuts/inserts stay direct `add_fastener` / point fits where pattern mates do not apply (mechanisms, blind inserts or pre-drilled parts shared across stage documents). Every pattern-compatible bolted joint across the bodywork panels/shells, cockpit (tabs and master cylinders), aero mounts, brakes, HV, loom, cooling and systems uses hole patterns: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` / `pattern_batch` draws each joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into each mating/spacer part (`facing: same`), mates them by `add_mate {patterns}` in the lowest assembly holding both and fills every hole there (the body panels' own patterns are `fs_bodywork`'s). Those pattern joints have no coordinate fallback: a refusal stops the build |
@@ -298,11 +298,14 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
 - `fs_ev.json` (`lobole.pipeline-summary/1`): per stage `ran`, `standing`,
   `wall_s`, study totals and `headline` numbers; the car's targets table; the
   rules report's totals.
-- `rules_report.md` / `.json`: every row of `fs_rules.py` with pass / fail /
-  unchecked / stale / not checked / not checkable and the stage and value
-  that decided it, and the rules the stages checked that `fs_rules.py` does
-  not carry: read from the projects' requirements (`rule_requirements`),
-  not from the lines in the receipts.
+- `rules_report.md` / `.json`: one table, every row of `fs_rules.py`
+  (the rulebook's, then the design checks) with its kind and its status
+  (a check's pass / fail / unchecked / stale / not checked, a document's
+  name, a test's prediction, why a rule does not apply), and the stage
+  and value that decided it, read from the projects' requirements
+  (`rule_requirements`), not from the lines in the receipts; its header
+  counts the rows by kind ([the rules as
+  requirements](#the-rules-as-requirements)).
 - `car.json`: the car's mass (as modelled and corrected), CoG, inertia,
   splits, tilt, ground clearance, the clash sweep, the BOM, the renders:
   the `car` stage's merge of its sub-stages' receipts (`car_parts.json` ..
@@ -371,12 +374,47 @@ car's rows at all: the stage removes them on opening the copy
 stale once the stage moved what they read), and the project holds only
 what the systems stage states; before it saves, it checks again what its
 later steps moved (the `sourced` rows, checked before the routes and the
-hulls), so `systems.lob` reopens with no row stale (`recheck`). `build.rules_report` reads only those: a clause is
-`fail` if any row fails, else `unchecked` (studies not run), `stale`, or
-`pass` with the stages and value that showed it; `fs_rules.COVERS` lets a
-row under `T 8.2` answer `T 8.2.1`-`.3`. The corner re-checks its own
-app-measured rows that went stale while it built the other axle before
-it records them.
+hulls), so `systems.lob` reopens with no row stale (`recheck`).
+`build.rules_report` reads only those: a check is `fail` if any row
+under it fails, else `unchecked` (studies not run), `stale`, or `pass`
+with the stages and value that showed it; `fs_rules.COVERS` lets a
+requirement under `T 8.2` answer `T 8.2.1`-`.3`. The corner re-checks its
+own app-measured rows that went stale while it built the other axle
+before it records them.
+
+**The table carries the rulebook, not what is checked.** Every T, EV and
+IN design rule the digest (`scratch/fs_ev/rules/digest.md`, from
+`rules.txt`; the rulebook is not in the repository) lists is a row of
+`fs_rules.RULES`, with a kind:
+
+- a check (`geo`, `koz`, `fem`, `mass`, `calc`): a stage reports it, or
+  the row is `not checked` and its `note` names the plan that will check
+  it, or says no plan holds it, or says what in the design meets it that
+  no row reads yet;
+- `doc`: a document the team submits, named in `note` (the SES, SE3D and
+  ASES, the IAD, the ESF);
+- `test`: a physical test at the event, `predicts` naming the check row
+  that predicts it (its status is that row's: `predicted pass`), or
+  `not predicted` with `note` saying why nothing in the model can
+  (egress in 5 s, the steering's free play, the firewall's screwdriver,
+  the rain test until fs-ts-wiring's prediction);
+- `n/a`: a rule that applies to no part of this car, `note` saying why (a
+  composite, CGS, pouch-cell or monocoque rule, an exemption).
+
+A row's `covers` lists the digest's ids it answers besides its own (a
+section it is the core of: `T 11.4` under `T 11.4.3`). `DESIGN` holds
+the checks no rule asks (the frame's design cases and the SES main hoop
+case, the dynamics' targets, the routes over the motion), rows of the
+same table, counted apart.
+
+`build.py` refuses three things before it writes the report: a rule the
+digest lists that no row carries (`fs_rules.check_against`, naming each:
+the table cannot fall behind the rulebook again), a row whose clause
+`rules.txt` does not state, and a project's requirement whose `rule` the
+table does not carry (a stage reports against the carried id: the
+pedal box's case is `T 6.1.10`, the brake hoses' `T 6.1.8`, not a
+qualified name a second table would list). The report's header counts
+the rows by kind and the checks, tests and design checks by status.
 
 What a row declared is what makes it stale: in `car.lob`, raising
 `susp_f_rc_height_mm` moves the input hash of the 32 dynamics rows and the
@@ -973,17 +1011,20 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 ### Rules
 
 `rules_report.md` (a build without studies, 2026-12-14, the lines of
-sight and envelopes the app's): of the 142 rows in
-`fs_rules.py` 127 pass, 3 are not checkable by the app, 9 are unchecked
-(their studies not run: the frame's beam cases, EV 5.5.8, T 4.5.3/4,
-T 5.5.2, T 5.7.3) and 3 fail: EV 4.10.8 (the TSAL, read per direction:
-[the TSAL](#the-tsal-and-ev-4108s-reading)), T 4.8.2 and T 7.2.3
-(the app's lines on the built car:
-[lines of sight and envelopes](#lines-of-sight-and-envelopes)); T 2.3.1
-passes.
-Of the rules the stages check beyond `fs_rules.py` 55 pass, 2 are not
-checked (T 2.8.4, T 6.1.13: the controls' lines, `unresolved` in the
-project) and 4 fail:
+sight and envelopes the app's): `fs_rules.py` carries 352 rules (184
+geo, 20 koz, 8 fem, 1 mass, 31 calc, 65 doc, 12 test, 31 n/a). Of the
+244 checks 162 pass, 74 are not checked (each names the plan that will
+check it, or says none holds it), 5 are unchecked (their studies not
+run: EV 5.5.8, T 4.5.3/4, T 5.5.2, T 5.7.3) and 3 fail: EV 4.10.8 (the
+TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)),
+T 4.8.2 and T 7.2.3 (the app's lines on the built car: [lines of sight
+and envelopes](#lines-of-sight-and-envelopes)); T 2.3.1 passes. Of the
+12 tests 2 are predicted to pass (IN 11.1 by the lock forces, [the brake
+test](#the-brake-test-in-111); IN 7 by T 2.9.3's tilt) and 10 are not
+predicted (IN 9 and EV 4.5.4 wait for fs-ts-wiring's rain prediction;
+egress, free play, the screwdriver and the rest no model can).
+Of the 29 design checks 21 pass, 4 are unchecked (the frame's three
+beam cases and the SES main hoop case) and 4 fail:
 two of the dynamics' targets (the front bar's span,
 the roll damping), and two from the real motor's rear end (the motor's
 packaging is the other plan's item 13, with the roll centres, which moves
@@ -2935,7 +2976,7 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   must reach with 2 % to spare over the shortest run keeping 2 in, bend no
   tighter than 2 in and keep 10 mm off the wheel. Front 400 mm against a
   reach of 388 at most, tightest bend 56.5 mm; rear 305 against 293, 60 mm.
-  `T 6.1.8 hoses` reads both that and the app's `route_report` of the hose
+  `T 6.1.8` reads both that and the app's `route_report` of the hose
   as built. It still reads its studies one at a time and takes the worst
   itself; `route_report {studies}` would read them at once
   ([the plan](../../docs/plans/motion-clearance-flexible.md)).
@@ -2949,6 +2990,56 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   stand on a shelf welded to the MC bracket (they stood on nothing); the
   bar's bearing sleeve is pressed into the pedal's bar bore, each clevis
   pinned to its cylinder's pushrod.
+
+### The brake test (IN 11.1)
+
+IN 11.1.1 asks all four wheels locked in a straight stop, with the TS
+switched off (IN 11.1.3: no regenerative torque). `fs_brakes.lock_forces`
+predicts it as the `calc` row `IN 11.1.1`, which the `test` row `IN 11.1`
+reads: from the controls' pedal ratio (4.12) and the two 5/8 in master
+cylinders (one a circuit, front on cylinder 1), the balance bar's range
+(`fs_controls.BIAS_RANGE`: the front circuit's share 0.40-0.60), the
+ISR 22-049 on every corner (one 25 mm piston a side), the disc's 88.5 mm
+effective radius, the pads' 0.45, the Hoosier's peak 1.60
+(`fs_laptime.MU`) at the loaded radius, and the car's mass, CoG height
+and front share with its driver (`car_mass`). Quasi-static and rigid:
+the first axle locks where its brake force meets mu of its load under
+the deceleration both brake, the second where its own meets mu of its
+load at mu g. `car_dynamics` computes it, `car_rules` reports it on `Car
+with driver`.
+
+The car (330.7 kg with its driver, CoG 260 mm high, 46.6 % on the front):
+
+| front share | locks first | rear locks at | front locks at | all four at |
+|---|---|---|---|---|
+| 0.40 (the bar's rear end) | rear | 386 N | 1158 N | 1158 N |
+| 0.50 | rear | 436 N | 926 N | 926 N |
+| 0.60 (the bar's front end) | rear | 501 N | 772 N | 772 N |
+
+Both axles lock under T 6.1.10's 2 kN at either end of the bar: the row
+passes at 772 N. Its negative control is the bar's rear end, where the
+rear locks first: the row must report the front's 1158 N there, not the
+rear's 386.
+
+What it shows beyond the test: **the rear locks first at every setting
+the bar allows.** Both axles lock together at a front share of 0.736
+(mu W h/L moves 27 % of the weight forward at the lock), and the bar
+reaches 0.60 with the same bore on both circuits. In the test that is
+only the order; braking hard on track it is a rear that slides before
+the front. The remedy is a larger rear cylinder than the front's (the
+front circuit's pressure higher for the same push), or larger front
+calipers; [open design questions](#open-design-questions).
+
+Writing it found the corner's sizing wrong by two: `fs_corner.brake_check`
+divided the clamp by both of the opposed caliper's pistons, where each pad
+is pushed by the one on its side. Fixed (`piston_area_a_side`): the line
+pressure for 1.5 g at the corner's design mass (280 kg) is 76 bar, not
+38, and the pedal force for it 732 N where the master cylinders were
+picked for 366 against a 450 N target; with the car as built (330.7 kg)
+1.5 g takes 590 N on both circuits' cylinders alike. No 76-series bore
+meets the target, so the pick keeps the smallest (5/8 in) and says so
+(`pedal_force_target_met: false` in `controls.json`); T 6.1.2's one
+circuit on the stop still reaches 242 bar against the 76 it needs.
 
 ### The driver's harness (T 4.5, T 5)
 
@@ -3814,7 +3905,7 @@ inboard, and `fs_corner.brake_layout` places it from three constraints:
 
 | constraint | sets |
 |---|---|
-| the disc's bell passes under the caliper's outboard half and over the upright's end wall (the ring gear's seat + 1 mm), 2 mm clear of each | the smallest disc: **204 mm** (was 190), r_eff 88.5 mm, 38 bar for the 1.5 g stop (was 41) |
+| the disc's bell passes under the caliper's outboard half and over the upright's end wall (the ring gear's seat + 1 mm), 2 mm clear of each | the smallest disc: **204 mm** (was 190), r_eff 88.5 mm, 76 bar for the 1.5 g stop (38 until 2026-12-14, with both pistons' area on one pad: [the brake test](#the-brake-test-in-111)) |
 | the caliper (ISR 22-049, 46 mm wide by estimate) 5.5 mm from the inner shell's section (T 2.6.4's 5 and 0.5 for facets) | its outboard face at u 39 |
 | the stage-1 gear wall (r 80.5) is wider than the caliper's inner radius (73), so the caliper sits wholly outboard of it, 2 mm clear | the whole stack (motor, bearings, planetary, end wall) **29 mm inboard** |
 
@@ -4480,6 +4571,16 @@ stages the round's edits made stale again, every study solved again):
   own part numbers marked `_verified: False`
   (the harness, the AIRs, the fuse, the precharge parts, the connectors,
   the plugs, the brake hoses and unions) are to confirm.
+- **The brakes' balance and pedal force** ([the brake test](#the-brake-test-in-111)):
+  the rear locks first at every setting the balance bar allows (both
+  together at a front share of 0.74, the bar reaches 0.60 with one bore
+  on both circuits), and 1.5 g takes 590 N on the pedal against the 450
+  N target. A larger rear master cylinder (or larger front calipers)
+  moves the balance into the bar's range; a longer pedal ratio than 4.1
+  (the bar 30 mm over the pivot is the least the web allows) or a
+  second caliper piston pair lowers the force. Neither is changed yet:
+  each moves the pedal box's layout, the BOTS's travel and T 6.1.2's
+  one-circuit stop.
 - **The accumulator's cooling** rests on two correlations past their
   data (the bank's pressure drop and the cells' conductance at a 1.04 D
   pitch along the lane): a cooling test of one compartment measures both

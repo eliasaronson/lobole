@@ -3,11 +3,11 @@
 A walk of every T, EV and IN rule of FS Rules 2027 v1.1
 (`scratch/fs_ev/rules/rules.txt`) against the car in `generators/fs_ev/`
 ([its README](../../generators/fs_ev/README.md)) left these plans, each
-one agent round on one area of the car:
+one agent round on one area of the car. Every one of those rules is
+already a row of `fs_rules.py` (a check not yet made names its plan in
+the row: [the rules as
+requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
 
-- [fs-rules-report](fs-rules-report.md): every design rule a row in
-  `fs_rules.py`, the physical tests as rows with what predicts them, the
-  brake test's lock forces, EV 2.2.
 - [fs-firewall-and-coolant](fs-firewall-and-coolant.md): T 4.8.2 and T
   7.2.3 against the app's lines of sight, the TS duct's footwell covers
   held, the catch cans (T 7.2.8, T 7.2.9), the vents at the tilt.

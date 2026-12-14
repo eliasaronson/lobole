@@ -54,8 +54,9 @@ can reach, and what holds each cable's end.
    TS connector outside an enclosure; every one a line reaches must have
    an IP rating of IPX4 or better (splashing from any direction: IN 9.2.6
    asks rain, not a jet) recorded in its `bought(...)` source from its
-   datasheet, or a cover. A row per opening; the `test` row for IN 9 in
-   [fs-rules-report](fs-rules-report.md) points here.
+   datasheet, or a cover. A row per opening; `fs_rules`' `test` rows for
+   IN 9 and EV 4.5.4 then name it in `predicts`
+   ([the rules as requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)).
 4. **EV 4.5.8**: each TS cable end's clamp or gland as a bought part with
    its retention force from its datasheet (a P-clip's, a gland's pull-out
    rating), a row that every end holds 200 N or more.
