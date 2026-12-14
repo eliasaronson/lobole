@@ -73,7 +73,7 @@ struct InnerMateDof {
 // shaft (a shoulder and the journal). Nothing in it is a fastener's: any
 // standard part seated on two named faces rides this way. `innerPath`
 // reaches a part inside a sub-assembly parent, as a Connector's does; with
-// no faces it is the part a rider with no seat sits on (vNEXT), its offset
+// no faces it is the part a rider with no seat sits on (v292), its offset
 // in that part's frame, so it follows the part as a flexible placement
 // moves it.
 struct AttachSeat {

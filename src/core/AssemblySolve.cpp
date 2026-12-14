@@ -1514,7 +1514,7 @@ int BindRidersToHoles(AssemblyDocument& asmDoc, const PartResolver& partById,
     if (parent == nullptr || parent->attachedTo != 0)
       continue; // ApplyAttachments leaves these alone too
     // Where the old offset puts it NOW: the parent may have moved since the
-    // rider's pose was written (and the part inside it it rides, vNEXT).
+    // rider's pose was written (and the part inside it it rides, v292).
     glm::dmat4 inner(1.0);
     if (!o.attachSeat.innerPath.empty()) {
       const auto frame = InnerPartFrame(*parent, o.attachSeat.innerPath, asmDoc,

@@ -87,7 +87,7 @@ json OccurrenceToJson(const Occurrence& o) {
         seat["inner_path"] = o.attachSeat.innerPath;
       j["attach_seat"] = std::move(seat);
     } else if (!o.attachSeat.innerPath.empty()) {
-      // vNEXT: no seat, but the part inside a sub-assembly it rides on; the
+      // v292: no seat, but the part inside a sub-assembly it rides on; the
       // offset is then in that part's frame, so it follows the part when a
       // flexible placement moves it (docs/parts/README.md#attached-and-mated).
       j["attach_inner_path"] = o.attachSeat.innerPath;
@@ -297,7 +297,7 @@ Occurrence OccurrenceFromJson(const json& j) {
       o.attachSeat.innerPath =
           it->at("inner_path").get<std::vector<uint64_t>>();
   }
-  if (const auto it = j.find("attach_inner_path"); it != j.end()) { // vNEXT
+  if (const auto it = j.find("attach_inner_path"); it != j.end()) { // v292
     if (j.contains("attach_seat"))
       throw std::runtime_error("occurrence '" + o.name +
                                "': attach_inner_path beside attach_seat -- a "

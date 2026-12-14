@@ -508,13 +508,13 @@ TEST_CASE("A rider with no seat on a moving inner part rides that part, "
   }
 }
 
-TEST_CASE("The vNEXT-rider-inner-path golden reads its rider's inner part "
+TEST_CASE("The v292-rider-inner-path golden reads its rider's inner part "
           "and round-trips",
           "[assembly][golden]") {
   namespace fs = std::filesystem;
   const fs::path dir =
       fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
-  const fs::path golden = dir / "vNEXT-rider-inner-path.json";
+  const fs::path golden = dir / "v292-rider-inner-path.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   REQUIRE(fs::exists(expectPath));

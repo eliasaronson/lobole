@@ -436,7 +436,7 @@ inch screw: its nut and washer toggles place the metric ones.
   seats every attached piece this way (`assembly::BindRiderToHole`); one
   placed off any hole rides its part's frame, says why in `attach_warning`,
   and `fit_fastener` lists it in `warnings`.
-- **Off a hole, on a part inside a sub-assembly** (format vNEXT). A piece
+- **Off a hole, on a part inside a sub-assembly** (format v292). A piece
   with no hole under it whose parent places a sub-assembly still sits on
   ONE part of it: the part whose box holds the piece's origin (the
   smallest, when several do -- a clip on a wheel inside its housing's box

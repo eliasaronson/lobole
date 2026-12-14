@@ -343,7 +343,7 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
     }
 
   // The parent's riders on a moving inner part -- seated on its faces, or
-  // riding its frame with no seat (vNEXT) -- ride on its twin: the seat's
+  // riding its frame with no seat (v292) -- ride on its twin: the seat's
   // frame, or the offset, is in that part's own space, so only the parent
   // changes. (Left on the root, it would resolve at the part's place in the
   // sub-assembly's own document, which the expansion no longer poses.)

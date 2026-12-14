@@ -76,7 +76,7 @@ struct OccurrenceRow {
   std::optional<std::array<double, 3>> attach_offset;
   std::optional<std::array<double, 4>> attach_rotation;
   std::optional<OccurrenceSeat> attach_seat;
-  // no seat, but the part inside the sub-assembly it rides (vNEXT)
+  // no seat, but the part inside the sub-assembly it rides (v292)
   std::optional<std::vector<uint64_t>> attach_inner_path;
   std::optional<uint64_t> attached_to;
   std::optional<bool> flexible;
