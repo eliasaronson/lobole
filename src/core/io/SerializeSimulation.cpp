@@ -112,7 +112,7 @@ json GeometryJson(const fem::SimGeometry& g) {
         rj["layup"] = DocumentIO::LayupToJson(r.layup);
       if (!r.tie.empty())
         rj["tie"] = r.tie;
-      // The body's fill meshed as tets (vNEXT).
+      // The body's fill meshed as tets (v290).
       if (r.fill)
         rj["fill"] = true;
       out["shells"].push_back(std::move(rj));

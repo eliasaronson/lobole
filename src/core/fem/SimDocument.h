@@ -158,7 +158,7 @@ struct ShellRegion {
   // solved with it as tet10 (#a-shell-tied-to-a-solid), by name.
   std::vector<std::string> tie;
   // The body's fill -- what its walls leave out, a filled root or trailing
-  // edge -- meshed as tet10 and tied to the walls (vNEXT,
+  // edge -- meshed as tet10 and tied to the walls (v290,
   // #a-fill-in-the-same-body). A body's, when any of its regions says so.
   bool fill = false;
   bool operator==(const ShellRegion& o) const {

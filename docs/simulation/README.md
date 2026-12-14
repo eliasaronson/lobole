@@ -5379,7 +5379,7 @@ plate), the `shell_laminate`, `shell_step`, `shell_solid_t` and
 `shell_pylon` reference cases and the golden
 `tests/golden/simulation/v252-shell-layup.json`; a fill: the `shell_fill`
 reference case and the golden
-`tests/golden/simulation/vNEXT-shell-fill.json`; a
+`tests/golden/simulation/v290-shell-fill.json`; a
 sandwich's core: `[shells]`'s `sandwich: ...` and `laminate: a core's ...`
 cases, the `shell_sandwich` reference case and the golden
 `tests/golden/simulation/v259-sandwich-core-strength.json`; the

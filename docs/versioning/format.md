@@ -420,6 +420,7 @@ here; the golden corpus and git history cover them.
 | 287 | `SweptVolume` feature (`assembly`, `studies`, `of` [occurrence ids or id chains], `frame`?, `clearance_mm`? + `_expr`, `resolution_mm`? + `_expr`, `reference`?, `snapshot` {`assembly_name`, `asset`, `source_key`, `refusal`?}); its snapshot is an asset `swept-<key>.bin` (bodies and poses, `motion::EncodeSwept`), its body a mesh named `<id>/mesh`. Golden `v287-swept-volume` |
 | 288 | A `Pattern` mirror takes `sources` [feature ids] or `all_bodies`: true in place of `source_id`, and KEEPS its seeds, adding each reflection as a body of its own (or fusing it into the seed it touches) ([mirror](../modeling/README.md#mirror)); more than one of the three, an empty list, or `sources` on a linear or circular pattern are refused. An assembly's route may carry `mirror_of` {`route`, `origin_mm`, `normal`}: the other hand of a route, its nodes derived from the source's ([a route's other hand](../assemblies/routing.md#a-routes-other-hand)); a route naming itself or a zero normal is refused. A `HoseClamp` feature (`size`, `clamp_d_mm` + `_expr`): a DIN 3017-1 worm-drive clamp ([hose clamps](../parts/README.md#hose-clamps)). Goldens `v288-pattern-mirror-sources`, `v288-hose-clamp`, `assembly/v288-route-mirror` |
 | 289 | A motion study may carry `holds` [{`mate`, `path`?, `dof` (`rotation`\|`offset`), `value` (rad or mm)}]: other mates held at a value for its run ([holding a second mate](../assemblies/README.md#holding-a-second-mate)); absent = none. Golden `assembly/v289-motion-holds` |
+| 290 | A simulation's shell region takes `fill` (the body's fill meshed as tet10 and tied to its walls: docs/simulation/README.md#a-fill-in-the-same-body); a shell result keeps `foot_nodes` (a thin wall tied over a thick one's foot) and `fill` {volume_mm3, tets, tied_nodes}. Golden `v290-shell-fill`. |
 
 ## Pending changes
 
@@ -429,7 +430,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A simulation's shell region takes `fill` (the body's fill meshed as tet10 and tied to its walls: docs/simulation/README.md#a-fill-in-the-same-body); a shell result keeps `foot_nodes` (a thin wall tied over a thick one's foot) and `fill` {volume_mm3, tets, tied_nodes}. Golden `vNEXT-shell-fill`. |
 
 ## Paths in a project
 

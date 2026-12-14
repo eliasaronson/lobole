@@ -1607,7 +1607,7 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
   }
   if (s.junctionNodes > 0)
     out["junction_nodes"] = s.junctionNodes;
-  // A thin wall tied over a thick one's foot, and the fill as tets (vNEXT).
+  // A thin wall tied over a thick one's foot, and the fill as tets (v290).
   if (s.footNodes > 0)
     out["foot_nodes"] = s.footNodes;
   if (s.fillTets > 0)
