@@ -3606,7 +3606,11 @@ for theirs, so that no plain ctest runs some two CPU-hours: `tools/ctest
 ends with it, `--full` when the branch reaches what it covers
 ([what a merge runs](../ui/testing.md#what-a-merge-runs)), and so does the
 release checklist,
-[packaging](../packaging/README.md#releasing)), and `action_matrix_selftest`, which
+[packaging](../packaging/README.md#releasing)), `action_matrix_body` (the
+four body actions on every design, under the same configuration with the
+label `body_actions`: a plain merge's share of the matrix,
+[what a merge runs](../ui/testing.md#the-action-matrixs-body-actions-of-a-plain-merge)),
+and `action_matrix_selftest`, which
 feeds the classifier and the ratchet planted answers — a pass, a refusal, a
 refusal that moved the revision, one that rolled its edit back and one whose
 rollback left a feature, a broken feature, a caught `OSD_SIGSEGV`, a

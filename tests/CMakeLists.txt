@@ -2462,6 +2462,16 @@ add_test(NAME action_matrix_determinism CONFIGURATIONS action_matrix
                  $<TARGET_FILE:designer> --determinism)
 set_tests_properties(action_matrix_determinism PROPERTIES
                      LABELS "slow;action_matrix" TIMEOUT 900)
+# The body actions (mirror, the two patterns, split) on every design: what a
+# plain merge runs when the branch reaches the matrix's ground
+# (docs/ui/testing.md#what-a-merge-runs). 69 s at four workers, 205 s of CPU,
+# on this machine (2026-12). Its label is not `action_matrix`, so the full
+# sweep (`-L action_matrix`, which holds these actions) does not run it again.
+add_test(NAME action_matrix_body CONFIGURATIONS action_matrix
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/action_matrix_smoke.py
+                 $<TARGET_FILE:designer> --body)
+set_tests_properties(action_matrix_body PROPERTIES
+                     LABELS "slow;body_actions" PROCESSORS 4 TIMEOUT 900)
 # The classifier and the ratchet against planted answers.
 add_test(NAME action_matrix_selftest
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/action_matrix_smoke.py

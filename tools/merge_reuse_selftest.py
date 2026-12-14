@@ -25,6 +25,11 @@ suite, code no category covers runs none; --full is unchanged. Every file
 under src/ui and src/core is covered by a row or NO_GUI. A worktree's GUI
 pass, whole or cut to categories that hold the merge's, is reused where
 main's difference from its tree reaches none of the merge's categories.
+
+And the action matrix's body actions (matrix_body): a plain merge runs them
+on the full matrix's ground and nowhere else; --full and --release leave
+them to the whole matrix. A pass of them, or of the full sweep, is reused
+where main's difference does not reach that ground.
 """
 import os
 import subprocess
@@ -114,8 +119,8 @@ def expect(name, got, want, paths=None, want_paths=None, log=""):
         print("ok   %s" % name)
 
 
-ALL = ("headless", "gui", "generators", "action_matrix", "reader_fuzz_all",
-       "fem_reference", "heavy_fem", "heavy_photo")
+ALL = ("headless", "gui", "generators", "action_matrix", "matrix_body",
+       "reader_fuzz_all", "fem_reference", "heavy_fem", "heavy_photo")
 
 
 def classify_cases():
@@ -160,6 +165,36 @@ def classify_cases():
          {"heavy_fem": "yes", "heavy_photo": "yes"}, no_skip=True)
     case("no changed paths runs every area", "fast", [],
          {"heavy_fem": "yes", "heavy_photo": "yes"})
+
+    # The action matrix's body actions, on the matrix's ground.
+    case("a feature's code runs the body actions", "fast",
+         ["src/core/features/PatternFeature.cpp"],
+         {"matrix_body": "yes", "action_matrix": "no"})
+    case("the RPC layer runs them", "fast", ["src/remote/RemoteModeling.cpp"],
+         {"matrix_body": "yes"})
+    case("the baseline runs them", "fast",
+         ["tests/action_matrix/baseline.json"], {"matrix_body": "yes"})
+    case("the matrix's tool runs them", "fast", ["tools/action_matrix.py"],
+         {"matrix_body": "yes"})
+    case("python/lobole runs them", "fast", ["python/lobole/client.py"],
+         {"matrix_body": "yes"})
+    case("CAM's code does not", "fast", ["src/core/cam/CamSetup.cpp",
+                                         "src/ui/CamPanel.cpp"],
+         {"matrix_body": "no"})
+    case("the renderers do not", "fast", ["src/render/MeshRenderer.cpp"],
+         {"matrix_body": "no"})
+    case("docs do not", "fast", ["docs/modeling/README.md"],
+         {"matrix_body": "no"})
+    case("another test file does not", "fast", ["tests/test_sketch.cpp"],
+         {"matrix_body": "no"})
+    case("--no-skip runs them", "fast", ["guide/a.md"],
+         {"matrix_body": "yes"}, no_skip=True)
+    case("no changed paths runs them", "fast", [], {"matrix_body": "yes"})
+    case("--full: the whole matrix holds them", "full",
+         ["src/core/features/PatternFeature.cpp"],
+         {"matrix_body": "no", "action_matrix": "yes"})
+    case("--release: the whole matrix holds them", "release", ["guide/a.md"],
+         {"matrix_body": "no", "action_matrix": "yes"})
 
     # The GUI categories of a plain merge.
     features = ",".join(sorted(set(merge_plan.MODELING +
@@ -239,6 +274,7 @@ def main():
                     ["-L", "heavy_photo"], ["gui-suite"],
                     ["-C", "generators", "-L", "generators"],
                     ["-C", "action_matrix", "-L", "action_matrix"],
+                    ["-C", "action_matrix", "-L", "body_actions"],
                     ["-C", "reader_fuzz", "-L", "reader_fuzz_all"],
                     ["-C", "fem_reference", "-L", "fem_reference"]):
             stamp(wt, s, *key)
@@ -264,7 +300,7 @@ def main():
         expect("python since: the python tests, and the generators run",
                got, {"headless": "subset", "gui": "yes",
                      "generators": "no", "action_matrix": "no",
-                     "reader_fuzz_all": "yes", "fem_reference": "yes",
+                     "matrix_body": "no", "reader_fuzz_all": "yes", "fem_reference": "yes",
                      "heavy_fem": "yes", "heavy_photo": "yes"},
                log=log)
 
@@ -272,7 +308,8 @@ def main():
         got, _, log = reuse(repo, "fast", wt, main, t)
         expect("code since: headless and GUI whole; heavy by their ground",
                got, {"headless": "no", "gui": "no", "generators": "no",
-                     "action_matrix": "no", "reader_fuzz_all": "yes",
+                     "action_matrix": "no", "matrix_body": "no",
+                     "reader_fuzz_all": "yes",
                      "fem_reference": "yes", "heavy_fem": "yes",
                      "heavy_photo": "yes"}, log=log)
 
@@ -356,7 +393,8 @@ def main():
                "cases", got,
                {"headless": "no", "reader_fuzz_all": "no", "heavy_fem": "no",
                 "heavy_photo": "no", "gui": "yes", "generators": "yes",
-                "action_matrix": "yes", "fem_reference": "yes"}, log=log)
+                "action_matrix": "yes", "matrix_body": "yes",
+                "fem_reference": "yes"}, log=log)
         if "LOBOLE_MALLOC_PERTURB=1" not in log:
             FAILS.append("an unfilled pass: the reason does not say how to "
                          "fill\n" + log)
@@ -397,6 +435,25 @@ def main():
         got, _, log = reuse(repo, "fast", wt, main, t, gui="sim")
         expect("the harness since: no category is reused", got,
                {"gui": "no"}, log=log)
+
+        # The body actions: the full sweep's pass holds them, and a pass of
+        # either is reused where main's difference misses the matrix's
+        # ground (CAM), not where it reaches it.
+        wt8 = build_dir(os.path.join(tmp, "wt8-build"), repo)
+        stamp(wt8, s, "-C", "action_matrix", "-L", "action_matrix")
+        got, _, log = reuse(repo, "fast", wt8, main, s)
+        expect("the full sweep's pass stands for the body actions", got,
+               {"matrix_body": "yes"}, log=log)
+        wt9 = build_dir(os.path.join(tmp, "wt9-build"), repo)
+        stamp(wt9, t, "-C", "action_matrix", "-L", "body_actions")
+        t = commit(repo, {"src/core/cam/CamStrategies.cpp": "1"})
+        got, _, log = reuse(repo, "fast", wt9, main, t)
+        expect("CAM since: the body actions' pass is reused", got,
+               {"matrix_body": "yes", "action_matrix": "no"}, log=log)
+        t = commit(repo, {"src/core/features/PatternFeature.cpp": "1"})
+        got, _, log = reuse(repo, "fast", wt9, main, t)
+        expect("a feature since: the body actions run", got,
+               {"matrix_body": "no"}, log=log)
 
         # The loader agrees with the stamp the writer made.
         assert suite_stamp.load(wt3, ["-LE", "gui"])["tree"] == s

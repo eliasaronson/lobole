@@ -20,7 +20,8 @@
 
 CHANGED is a file of repo-relative paths, one a line. M is `fast` (a plain
 merge: tools/test-fast.sh, the area suites whose ground the merge touches,
-and the GUI categories its code reaches, GUI_AREAS), `full` (the headless suite and the GUI suite, and the heavy
+the GUI categories its code reaches, GUI_AREAS, and the action matrix's body
+actions when it touches the matrix's ground), `full` (the headless suite and the GUI suite, and the heavy
 suites whose ground the merge touches) or `release` (every suite, whatever
 changed). --no-skip runs the mode's every suite, whatever changed.
 
@@ -62,6 +63,14 @@ ground (and always by `release`):
                    (tests/fem_reference/**), tools/fem_reference.py, the
                    simulation RPC (src/remote/RemoteSimulation*) and the
                    page it writes; only its own ground, as reader_fuzz_all
+
+The matrix's body actions (matrix_body): a plain merge runs the action
+matrix's mirror, linear and circular pattern and split on every design
+(`-C action_matrix -L body_actions`, about 70 s at four workers) when a
+path is in the full matrix's ground above, judged against the baseline's
+rows for those actions. A mirror regression on ghost bodies landed through
+a plain merge that ran no part of the matrix. --full and --release run the
+whole matrix on that ground instead, which holds them.
 
 The area suites: the few tests of half a minute or more that would set the
 fast lane's floor carry a label `heavy_<area>` where they are written (a
@@ -535,6 +544,15 @@ def classify(mode, no_skip, changed):
                 why.append("gui     none: no GUI category covers the code "
                            "changed (--full runs the suite)")
 
+    def ground_hits(ground, exclude=()):
+        return [p for p in changed
+                if (kind(p) == "code" and not match(p, exclude)) or
+                match(p, ground)]
+
+    def touches(hit):
+        return "touches its ground: " + " ".join(hit[:3]) + (
+            " ..." if len(hit) > 3 else "")
+
     def heavy(name, ground, exclude=()):
         if mode == "release":
             return "yes", "--release"
@@ -542,14 +560,11 @@ def classify(mode, no_skip, changed):
             return "no", "not a --full merge"
         if no_skip:
             return "yes", "--no-skip"
-        hit = [p for p in changed
-               if (kind(p) == "code" and not match(p, exclude)) or
-               match(p, ground)]
+        hit = ground_hits(ground, exclude)
         if not changed:
             return "yes", "no changed paths to judge by"
         if hit:
-            return "yes", "touches its ground: " + " ".join(hit[:3]) + (
-                " ..." if len(hit) > 3 else "")
+            return "yes", touches(hit)
         return "no", "nothing it covers changed"
 
     for name, ground, exclude in (
@@ -565,6 +580,25 @@ def classify(mode, no_skip, changed):
             v, r = heavy(name, ground, exclude)
         out[name] = v
         why.append("%-15s %-3s %s" % (name, v, r))
+
+    # The matrix's body actions: a plain merge's share of the matrix, on
+    # the full matrix's ground (which --full and --release run whole).
+    if mode != "fast":
+        v, r = "no", ("the full action matrix holds them"
+                      if out["action_matrix"] == "yes" else
+                      "nothing the action matrix covers changed")
+    elif no_skip:
+        v, r = "yes", "--no-skip"
+    elif not changed:
+        v, r = "yes", "no changed paths to judge by"
+    else:
+        hit = ground_hits(MATRIX_ALSO, MATRIX_NOT)
+        v, r = ("yes", touches(hit)) if hit else (
+            "no", "nothing the action matrix covers changed")
+    out["matrix_body"] = v
+    why.append("%-15s %-3s %s%s" % (
+        "matrix_body", v, r, "; the mirror, the patterns and the split on "
+        "every design, against the baseline" if v == "yes" else ""))
 
     for label in AREAS:
         if mode != "fast" and out["headless"] == "all":
@@ -759,6 +793,9 @@ STAMP_KEYS = {
     "gui": [["gui-suite"]],
     "generators": [["-C", "generators", "-L", "generators"]],
     "action_matrix": [["-C", "action_matrix", "-L", "action_matrix"]],
+    # The full sweep holds the body actions.
+    "matrix_body": [["-C", "action_matrix", "-L", "body_actions"],
+                    ["-C", "action_matrix", "-L", "action_matrix"]],
     "reader_fuzz_all": [["-C", "reader_fuzz", "-L", "reader_fuzz_all"]],
     "fem_reference": [["-C", "fem_reference", "-L", "fem_reference"]],
 }
@@ -822,7 +859,8 @@ def reuse(mode, stamps, build, tree, delta_path, gui_cats=None):
     out, why = {}, []
     diffs = {}
     for suite in ("headless", "gui", "generators", "action_matrix",
-                  "reader_fuzz_all", "fem_reference") + tuple(AREAS):
+                  "matrix_body", "reader_fuzz_all",
+                  "fem_reference") + tuple(AREAS):
         keys = STAMP_KEYS[suite]
         if isinstance(keys, dict):
             keys = keys[mode]
@@ -931,7 +969,8 @@ def reuse(mode, stamps, build, tree, delta_path, gui_cats=None):
                            % (label, what, " ".join(code[:3]),
                               " ..." if len(code) > 3 else ""))
             continue
-        if plan[suite] == "no":
+        # The body actions' ground is the full matrix's.
+        if plan["action_matrix" if suite == "matrix_body" else suite] == "no":
             out[suite] = "yes"
             why.append("reuse %s yes  %s; nothing it covers differs (%s)"
                        % (label, what, shown))

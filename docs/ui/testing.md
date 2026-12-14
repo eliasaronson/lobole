@@ -395,8 +395,11 @@ build tree overwrite each other's temp files.
 | anything else | everything the mode runs |
 
 The modes: plain (`tools/test-fast.sh`, the [area
-suites](#the-area-suites) the branch reaches, and the [GUI
-categories](#the-gui-categories-of-a-plain-merge) its code reaches),
+suites](#the-area-suites) the branch reaches, the [GUI
+categories](#the-gui-categories-of-a-plain-merge) its code reaches, and
+the action matrix's [body
+actions](#the-action-matrixs-body-actions-of-a-plain-merge) on the matrix's
+ground),
 `--full` (the headless suite and the GUI suite), `--release` (every suite,
 whatever changed), and `--no-skip` to run a mode's every suite unnarrowed. The heavy suites run on `--full`
 only when the branch reaches what they cover, and always on `--release`:
@@ -488,6 +491,32 @@ A worktree's GUI pass is reused as the other suites' are: a pass of the
 whole suite, or of `--categories` that hold the merge's (stamped under its
 categories), stands for the merge's run when main's tree after the pick
 differs from the stamped one only where those categories do not reach.
+
+### The action matrix's body actions of a plain merge
+
+A mirror that turned a ghost body inside out landed through a plain merge,
+which ran no part of the [action
+matrix](../modeling/README.md#action-matrix). A plain merge whose branch
+touches the full matrix's ground (the table above: code outside CAM, FEM,
+drawings, the renderers and the GUI tests, `python/lobole/**`, the corpus,
+the tool) now runs four of its actions -- `body.mirror`,
+`body.pattern_linear`, `body.pattern_circular` and `body.split` -- on every
+design: `action_matrix_body` (`tools/ctest -C action_matrix -L
+body_actions`; `tests/action_matrix_smoke.py --body`, four instances, fewer
+when free memory holds fewer). It is judged against the baseline's rows
+for those four actions alone (`run --actions`), so a pass that became a
+fail or a refusal fails the merge with the design, the entity and the
+action (`- <design> body:<n> body.mirror: pass -> fail`).
+It took 69 s on four instances (205 s of CPU) and caught the mirror
+regression. The plan prints it as `matrix_body` with the path that brought
+it in. `--full` and `--release` run the whole matrix on that ground, which
+holds these actions, so they do not run it again; its label is not
+`action_matrix`, so `-L action_matrix` does not either.
+
+Its pass is reused as a heavy suite's is: a stamp of `-L body_actions`, or
+of the whole sweep (`-L action_matrix`), stands for the merge's run when
+main's tree after the pick differs from the stamped one only off the
+matrix's ground.
 
 ## The area suites
 

@@ -7,8 +7,10 @@
 #   tools/merge-branch.sh BRANCH            # test-fast after the build,
 #                                           # the area suites (heavy_fem,
 #                                           # heavy_photo) whose ground the
-#                                           # branch touches, and the GUI
-#                                           # categories its code reaches
+#                                           # branch touches, the GUI
+#                                           # categories its code reaches,
+#                                           # and the action matrix's body
+#                                           # actions on the matrix's ground
 #   tools/merge-branch.sh BRANCH --full     # the headless suite and the GUI
 #                                           # suite, and the heavy suites
 #                                           # whose ground the branch touches
@@ -117,7 +119,7 @@ areas="$(echo "$plan" | sed -n 's/^\(heavy_[a-z0-9_]*\)=.*/\1/p')"
 if [ "$dry" = 1 ]; then
   echo "merge-branch: --dry-run: $(wc -l < "$changed_file") path(s) in" \
        "$(echo "${pending:-}" | sed '/^$/d' | wc -l) commit(s); would run:"
-  for k in build headless $areas gui generators action_matrix reader_fuzz_all fem_reference; do
+  for k in build headless $areas gui generators matrix_body action_matrix reader_fuzz_all fem_reference; do
     v="$(plan_get "$k")"
     [ "$k" != gui ] || [ -z "$gui_cats" ] || v="$v: $gui_cats"
     printf '  %-16s %s\n' "$k" "$v"
@@ -395,6 +397,21 @@ elif [ "$mode" != fast ]; then
   skipped+=("GUI suite: nothing the GUI tests run changed")
 else
   skipped+=("GUI suite: no GUI category covers what the branch changes (--full runs it)")
+fi
+if [ "$(plan_get matrix_body)" = yes ] && stamped matrix_body; then
+  :
+elif [ "$(plan_get matrix_body)" = yes ]; then
+  # A plain merge's share of the action matrix
+  # (docs/ui/testing.md#what-a-merge-runs): the mirror, the two patterns and
+  # the split on every design, against the baseline's rows for them; a
+  # regression names the design, the entity and the action. About 70 s on
+  # four instances.
+  "$root/tools/ctest" -C action_matrix -L body_actions --output-on-failure 2>&1 |
+    tee -a "$suite_log" |
+    grep -E 'tests passed|\(Failed\)|\(Timeout\)|FAILED|^  - '
+  ran+=("the action matrix's body actions")
+elif [ "$mode" = fast ]; then
+  skipped+=("the action matrix's body actions: $(echo "$plan" | sed -n 's/^merge-plan: matrix_body *no *//p')")
 fi
 if [ "$(plan_get action_matrix)" = yes ] && stamped action_matrix; then
   :
