@@ -27,10 +27,11 @@ and `fit_flare_adapter {port}` (a threaded port's Hole).
 The generator's clash lists, boxes and rays reflect body descriptors in
 numpy (`stage_equipment._mirror_body`, `group_bbox`,
 `fs_bodywork.systems_obstacles`, `fs_systems`' `cover`, the firewall and
-water rays). With [line of sight and hulls](line-of-sight-and-hulls.md),
+water rays). With the app's [lines of sight and
+envelopes](../../generators/fs_ev/README.md#lines-of-sight-and-envelopes),
 and `interference` / `mass_properties` boxes and the exact
 `list_occurrences {bounds}`, each check names occurrences and gets both
-hands because both are placed. Counted in that plan.
+hands because both are placed.
 
 ## The generator
 

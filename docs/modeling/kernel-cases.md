@@ -26,7 +26,8 @@ command or parameter Loböle has no counterpart for.
 | import | 35 | 21 | 5 | 9 |
 | tessellation | 14 | 11 | 1 | 2 |
 | crashes | 12 | 3 | 0 | 9 |
-| **all** | 877 | 401 | 152 | 324 |
+| hull | 33 | 33 | 0 | 0 |
+| **all** | 910 | 434 | 152 | 324 |
 
 ## Known failures
 

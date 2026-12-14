@@ -163,7 +163,7 @@ holds a spec to ([typed feature specs](../scripting/rpc.md#typed-feature-specs))
 | `DatumAxis` | two points (each a point or a Frame), a sketch line, or a global axis |
 | `Frame` | a named datum frame that mates anchor to (assemblies area): explicit, from elements, offset from another, or `through` points ([datums on datums](#datums-on-datums)) |
 | `Boolean` | `union`, `subtract` or `intersect` of two bodies by `createdBy`; both operands consumed into one result whose `createdBy` is the Boolean's own id, so booleans chain: the next names this one as its target. The result must pass BRepCheck and [the boolean check](#a-boolean-is-checked-before-it-is-kept) |
-| `ConvexHull` | 3D convex hull solid (or `reference: true` envelope) over `sources` (bodies incl. `Derived`/reference, `Sketch` points, `Frame` origins); `deflection_mm` (defaulting from sources' box) tessellates curved B-Rep faces inside the true hull, faces named `<id>/h<k>` (`src/core/mesh/Hull.{h,cpp}`, `src/core/features/ConvexHullFeature.{h,cpp}`, `sketch_hull` for 2D closed loops in a sketch, whose hull of entities holds their whole curves: a circle's or ellipse's tangent polygon, an arc's tangent chain, a spline's knot-refined control polygon) |
+| `ConvexHull` | 3D convex hull solid (or `reference: true` envelope) over `sources` (bodies incl. `Derived`/reference, `Sketch` points, `Frame` origins); `deflection_mm` (defaulting from sources' box) tessellates curved B-Rep faces inside the true hull ([how, worked through per class of shape](#hull-recipes)); a point within 1e-8 of the points' diagonal of the hull is taken as on it, and 1e-7, then 1e-6, where the faces fold or the solid fails its check at the one before (nodes a hair off a ruling, as a thread's crest makes); faces named `<id>/h<k>` (`src/core/mesh/Hull.{h,cpp}`, `src/core/features/ConvexHullFeature.{h,cpp}`, `sketch_hull` for 2D closed loops in a sketch, whose hull of entities holds their whole curves: a circle's or ellipse's tangent polygon, an arc's tangent chain, a spline's knot-refined control polygon) |
 | `Pattern` | `mirror` (about a base or datum plane), `linear`, `circular` of a source; see [Patterns](#patterns) |
 | `Fillet`, `Chamfer` | edges by `ElementRef`; blend faces named from the spine edge. Chamfers that meet three or more at a corner are built in stages (two at a vertex, then one more at a time), so the corner is mitred where the bevels' planes meet; OpenCASCADE's single build cuts it off flat with a triangle of its own |
 | `Shell` | hollows a body, `open_faces` by `ElementRef` |
@@ -3153,8 +3153,10 @@ calls on recorded bodies, not scripts), the body rebuilt from the
 description and the recorded vertices; where it needs a command with no
 translation (a fit-point spline, a surface loft, a coil of a sketch, a
 face split) the recipe still says it in SolidCraft's words and the case is
-untranslated. `LICENSES.txt` says what was taken and under which licence.
-The answer never comes from a kernel, theirs or ours.
+untranslated. `lobole/<area>/<id>/` holds cases written here from the
+start: the [hull recipes](#hull-recipes). `LICENSES.txt` says what was
+taken and under which licence. The answer never comes from a kernel,
+theirs or ours.
 
 **A recipe is translated at run time** (`tools/kernel_cases_translate.py`)
 into the steps [the reference parts](reference-parts.md) run, with its
@@ -3174,6 +3176,7 @@ into the steps [the reference parts](reference-parts.md) run, with its
 | `solid.revolve`, `solid.loft`, `solid.sweep`, `solid.thread` | Revolve (its axis pointed so a part turn goes toward the sketch's normal, as SolidCraft's does), Loft, Sweep, Thread |
 | `solid.pattern.*`, `solid.mirror`, `solid.split_body` | Pattern (a total `angle` divided into the step between copies), Split |
 | `parameters.add`, `construct.plane.offset` | nothing sent: an expression is evaluated, a plane kept as a frame |
+| `solid.convex_hull` (Loböle's own: the [hull recipes](#hull-recipes)) | a ConvexHull of the named `bodies` (every body, when none are), `deflection` as `deflection_mm`; the hull is the one body the case is graded on |
 | `file.insert_step`, `file.export` (STEP), `file.export_step`, `file.new` | `import_step` with `keep_origin` (a STEP or an IGES), `export_step`, `new_project`; `$CASE/` is the case's directory and `$OUT/` the run's scratch, and a body named before a `file.new` is the re-import's when it brings one body |
 
 A command or a parameter with no counterpart is not approximated: the case
@@ -3248,6 +3251,64 @@ now translates, a failing case with no row and a vendored case missing from
 the file. `bless` writes every row but the `known` ones, which are edited by
 hand, and refuses while a failing case has none; it also writes `slow.json`,
 the cases that took over 3 s.
+
+### Hull recipes
+
+`lobole/hull/` hulls each class of shape the ladder builds: primitives,
+booleans, analytic and spline profiles, holes, threads, fillets, chamfers,
+shells, patterns and the cumulative parts. A recipe is the ladder case
+as its `base` and one `solid.convex_hull`; the hull is graded alone
+(`mass_properties`, `list_elements` and `check_geometry` of that body),
+the shape it hulls left as it is. They run with `--ladder` (and so in the
+headless suite's `kernel_cases_ladder`), after its tiers, and are the area
+`hull`. Each `expected.json`'s `method` works the hull out from how the
+feature builds it, which is the rule below; where the nodes are not a
+structure to work by hand (a sphere's staggered grid, a torus, a spline
+face, a thread's crest) the volume is a range and the faces are not
+stated.
+
+**The rule.** ConvexHull hulls a body's B-Rep vertices and, where it has a
+curved face or edge, every node of `BRepMesh_IncrementalMesh` at the
+deflection d (0.002 of the sources' bounding-box diagonal, unless given)
+and 0.2 rad:
+
+- An edge is split at half of each (`BRepMesh_CurveTessellator`): a circle
+  or an arc of radius r and span D is ceil(D / min(0.1, 2 acos(1 - d/2r)))
+  equal chords from its start (`GCPnts_TangentialDeflection::PerformCircular`).
+  On every ladder radius the 0.1 rad bound governs: 63 chords for a circle,
+  32 for a half, 16 for a quarter, so a cylinder's hull is the prism on
+  its inscribed 63-gon, (63/2) r^2 sin(2 pi/63) h.
+- A cylinder face gets no node inside its edges
+  (`BRepMesh_CylinderRangeSplitter`'s rows are empty).
+- A cone face gets int(2 pi/Du) columns at u = 2 pi m/(columns + 1),
+  Du = min(2 acos(1 - d/R), 0.2) at its largest radius R, in rows along the
+  slant (`BRepMesh_ConeRangeSplitter`); a column between two vertices of the
+  63-gon stands out of the face they make, so a cone's hull has 31 more
+  facets in pairs or threes, each worked out (recipes 03 and 27).
+- Every node is on the surface, so the hull is inside the true one, and
+  within d of every point of it: a range is [the true hull less its area
+  times d, or the hull of the polygons the edges guarantee; the true hull].
+
+**What they found.** A modelled thread's hull was refused ("solid failed
+B-Rep validity check") on every thread of the ladder: the crest's nodes lie
+in columns along its rulings a hair either side of one line, which made
+(1) a hull vertex 1e-7 mm off a long edge, dropped from the face it is
+straight in but kept by the faces it is a corner of -- a T-junction -- and
+(2) sliver triangles whose normals were noise, folding a merged face's
+loop back over itself. `hull::Compute3D` now drops a straight vertex only
+where both faces at it do, gives a sliver to the face across its longest
+edge where its apex is on that face's plane, holds a merged face to 3e-8
+mm of its first triangle's plane, and takes the next tolerance where a
+face still folds or the solid still fails
+(`test_hull.cpp`, "closes its faces over columns of points" and "a
+modelled thread"). No other ladder shape's hull moved by more than 1e-9 of
+its volume or by a face. The car's rollover and surface envelopes are
+hulls of round tubes and tire points, so no envelope row was ever built on
+a wrong hull: a failure of this class refuses the envelope, which every
+`contained_in` row in it reads (EV 4.4.1, EV 4.7.1, EV 4.8.1, EV 4.10.7,
+T 11.7.2 and T 2.8.9 in the rollover envelope, T 6.1.9 and T 11.12.3 in
+the surface envelope;
+[lines of sight and envelopes](../../generators/fs_ev/README.md#lines-of-sight-and-envelopes)).
 
 ### Known rows that are not kernel defects
 
