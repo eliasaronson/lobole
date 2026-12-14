@@ -897,7 +897,7 @@ double IntermittentValue(const Relation& r, double aRad);
 double CamLift(const std::vector<std::pair<double, double>>& table,
                double angleRad, double* slopeOut = nullptr);
 
-// A mate a motion study HOLDS at a value for its run (vNEXT,
+// A mate a motion study HOLDS at a value for its run (v289,
 // docs/assemblies/README.md#holding-a-second-mate): a rack at full lock
 // while the wheel heaves, written and held on the run's copy as a
 // configuration's hold is, so a study needs no configuration made for it.
@@ -958,7 +958,7 @@ struct MotionStudy {
   static constexpr int kDefaultMaxRefine = 6;
   static constexpr int kMaxMaxRefine = 12;
   int maxRefine = kDefaultMaxRefine;
-  // vNEXT: other mates held at a value for the run.
+  // v289: other mates held at a value for the run.
   std::vector<MotionHold> holds;
 };
 

@@ -969,7 +969,7 @@ Code: `src/core/MotionStudy.{h,cpp}`, `src/remote/RemoteMotion.cpp`,
 
 ### Holding a second mate
 
-A study drives one mate; `holds` (vNEXT) holds others at a value for its
+A study drives one mate; `holds` (v289) holds others at a value for its
 run: `add_motion_study` / `set_motion_study {holds: [{mate, path?:
 [placement], value_deg | value_mm}]}` -- a rack at full lock while the
 wheel heaves, with no configuration made for it. Each hold is written and

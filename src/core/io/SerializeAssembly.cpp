@@ -2088,7 +2088,7 @@ json MotionStudyToJson(const MotionStudy& s) {
     j["configuration"] = *s.configuration; // v128; 0 = the base
   if (s.maxRefine != MotionStudy::kDefaultMaxRefine)
     j["max_refine"] = s.maxRefine; // v179; absent = the default
-  if (!s.holds.empty()) {          // vNEXT: mates held for the run
+  if (!s.holds.empty()) {          // v289: mates held for the run
     json hs = json::array();
     for (const MotionHold& h : s.holds) {
       json hj{{"mate", h.mate},
@@ -2143,7 +2143,7 @@ MotionStudy MotionStudyFromJson(const json& j) {
                                std::to_string(MotionStudy::kMaxMaxRefine));
     s.maxRefine = v.get<int>();
   }
-  for (const json& hj : j.value("holds", json::array())) { // vNEXT
+  for (const json& hj : j.value("holds", json::array())) { // v289
     readctx::RefuseUnknownKeys(hj, {"mate", "path", "dof", "value"},
                                "motion study hold");
     MotionHold h;

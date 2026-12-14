@@ -411,13 +411,13 @@ TEST_CASE("A motion value reads a point on a moving part inside a flexible "
   }
 }
 
-TEST_CASE("The vNEXT-motion-holds golden reads its study's hold and "
+TEST_CASE("The v289-motion-holds golden reads its study's hold and "
           "round-trips",
           "[motion][golden]") {
   namespace fs = std::filesystem;
   const fs::path dir =
       fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
-  const fs::path golden = dir / "vNEXT-motion-holds.json";
+  const fs::path golden = dir / "v289-motion-holds.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   REQUIRE(fs::exists(expectPath));
