@@ -1431,6 +1431,71 @@ std::span<const MethodDoc> AssemblyMethodDocs() { return AssemblyMethods; }
 
 namespace {
 
+// A placed part's EXACT world box, each body's tight box off its surfaces
+// (docs/assemblies/README.md#listing-occurrences). OCC's conservative
+// box (Measure::WorldBounds) grows by tolerances and bounds a B-spline face
+// by its control points: 0.023 mm a side on a lofted horn, and about 0.47 mm
+// on the mirrored occurrences of a car, where the checks need both hands to
+// agree. `source` is the part as modelled; `placed` the bodies the placement
+// shows -- its opposite hand (Document::Mirrored) when `mirrored`, body for
+// body -- and `rigid` the placement, a rotation and a translation. When the
+// rotation only permutes and flips axes (a mirror copy placed square, most
+// placements), the part's own memoized tight box, reflected about its XZ
+// plane on the opposite hand and turned, IS the placed box: exactly,
+// nothing evaluated. Any other turn bounds the placed bodies where they
+// stand (a location, its tight box remembered by identity and location).
+bool ExactPlacedBounds(const std::vector<Body>& source,
+                       const std::vector<Body>& placed, bool mirrored,
+                       const glm::dmat4& rigid, glm::dvec3& lo,
+                       glm::dvec3& hi) {
+  const glm::dmat3 basis(rigid);
+  bool square = source.size() == placed.size();
+  for (int c = 0; c < 3 && square; c++)
+    for (int r = 0; r < 3 && square; r++) {
+      const double v = std::abs(basis[c][r]);
+      square = v < 1e-12 || std::abs(v - 1.0) < 1e-12;
+    }
+  bool any = false;
+  const auto add = [&](const glm::dvec3& a, const glm::dvec3& b) {
+    lo = any ? glm::min(lo, a) : a;
+    hi = any ? glm::max(hi, b) : b;
+    any = true;
+  };
+  for (size_t i = 0; i < placed.size(); i++) {
+    if (placed[i].IsMesh()) {
+      // A mesh's vertices are its geometry: their box is the exact one.
+      for (const glm::dvec3& p : placed[i].mesh->positions) {
+        const glm::dvec3 w(rigid * glm::dvec4(p, 1.0));
+        add(w, w);
+      }
+      continue;
+    }
+    if (!placed[i].shape.IsValid())
+      continue;
+    glm::dvec3 a(0.0), b(0.0);
+    if (!square) {
+      placed[i].shape.Transformed(rigid).GetBoundingBox(a, b, /*tight=*/true);
+      add(a, b);
+      continue;
+    }
+    source[i].shape.GetBoundingBox(a, b, /*tight=*/true);
+    if (mirrored)
+      std::tie(a.y, b.y) = std::pair(-b.y, -a.y);
+    glm::dvec3 wa(0.0), wb(0.0);
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) {
+        // The one part axis that lands on world axis r: its two ends.
+        const double e = std::round(basis[c][r]);
+        if (e == 0.0)
+          continue;
+        wa[r] = std::min(e * a[c], e * b[c]) + rigid[3][r];
+        wb[r] = std::max(e * a[c], e * b[c]) + rigid[3][r];
+      }
+    add(wa, wb);
+  }
+  return any;
+}
+
 // An occurrence as list_occurrences lists it: the file's keys
 // (DocumentIO::OccurrenceToJson).
 OccurrenceRow OccurrenceRowOf(const Occurrence& o) {
@@ -5868,9 +5933,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       if (inst.visible) {
         leavesByRoot[inst.rootOccurrenceId].push_back(inst.path);
         glm::dvec3 lmn(0.0), lmx(0.0);
-        if (wantBounds && inst.part != nullptr &&
-            Measure::WorldBounds(inst.part->GetBodies(), inst.world, lmn,
-                                 lmx)) {
+        const Document* modelled =
+            wantBounds && inst.part != nullptr
+                ? (inst.mirrored ? ui::PartResolverFor(state)(
+                                       inst.partId, inst.configurationId)
+                                 : inst.part)
+                : nullptr;
+        if (modelled != nullptr &&
+            ExactPlacedBounds(modelled->GetBodies(), inst.part->GetBodies(),
+                              inst.mirrored, inst.world, lmn, lmx)) {
           const auto it = boundsByRoot.find(inst.rootOccurrenceId);
           if (it == boundsByRoot.end())
             boundsByRoot[inst.rootOccurrenceId] = {lmn, lmx};
@@ -5906,8 +5977,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             have = true;
           }
         } else if (const Document* pd = ui::OccurrencePartDoc(state, o)) {
-          have = Measure::WorldBounds(pd->GetBodies(), ui::OccurrenceMatrix(o),
-                                      bmn, bmx);
+          const Document* modelled =
+              o.mirror ? ui::PartResolverFor(state)(o.partId, o.configurationId)
+                       : pd;
+          have = modelled != nullptr &&
+                 ExactPlacedBounds(modelled->GetBodies(), pd->GetBodies(),
+                                   o.mirror, ui::OccurrenceMatrix(o), bmn, bmx);
         }
         if (have) {
           oj.bbox_min = Xyz(bmn);

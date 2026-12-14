@@ -15,7 +15,9 @@ is refused, changing nothing; a sub-assembly placed mirrored is
 counted as the other hand; in-context editing of the mirrored one is
 refused; STEP export writes two products, and the mirrored one re-imports
 as a valid solid of the same volume, its box reflected; a part drawing of
-the bracket carries the opposite-hand note.
+the bracket carries the opposite-hand note; and a mirrored occurrence's
+`list_occurrences {bounds}` box is the part's exact box reflected and
+placed, turned square or not.
 
 Usage: mirror_smoke.py <path-to-designer-binary>
 """
@@ -26,7 +28,7 @@ import tempfile
 from lobole.client import Client  # noqa: E402
 from lobole.errors import Refused  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
-from smoke_shapes import box  # noqa: E402
+from smoke_shapes import box, cylinder  # noqa: E402
 
 
 def expect(condition, message):
@@ -52,6 +54,80 @@ def occurrence(d, oid):
         if o["id"] == oid:
             return o
     raise AssertionError(f"no occurrence {oid}")
+
+
+def qrot(q, v):
+    """`v` turned by the unit quaternion q = [x, y, z, w]."""
+    x, y, z, w = q
+    u = (x, y, z)
+    uv = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+          u[0] * v[1] - u[1] * v[0])
+    uuv = (u[1] * uv[2] - u[2] * uv[1], u[2] * uv[0] - u[0] * uv[2],
+           u[0] * uv[1] - u[1] * uv[0])
+    return [v[i] + 2.0 * (w * uv[i] + uuv[i]) for i in range(3)]
+
+
+def exact_mirrored_box(d):
+    """A lever with a round boss and a lofted horn -- curved faces, which a
+    conservative box bounds loosely (0.023 mm here) -- placed a quarter turn
+    round, and its mirror copy. The copy's
+    box is the part's exact box (get_state's, measured off the surfaces)
+    reflected about the part's XZ plane, turned and moved; turned 30
+    degrees, it is what mass_properties measures of it alone."""
+    d.call("new_project")
+    d.call("add_part", name="lever")
+    box(d, (0, -4, 0), (40, 8, 6), "Arm")
+    cylinder(d, (40, 0, 0), "z", 9, 6, "Boss")
+    cylinder(d, (0, 3, 0), "z", 5, 14, "Pin")
+    # A lofted horn: a B-spline face, which a conservative box bounds by its
+    # control points.
+    up = d.call("add_feature", feature={
+        "type": "DatumPlane", "name": "up", "kind": "offset",
+        "base_plane": "xy", "offset": 20.0})["id"]
+    s1 = d.call("add_feature", feature={
+        "type": "Sketch", "name": "horn foot",
+        "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "entities": [{"type": "circle", "center": [20, 0], "radius": 6.0}]})
+    s2 = d.call("add_feature", feature={
+        "type": "Sketch", "name": "horn tip", "plane_ref": up,
+        "plane": {"origin": [0, 0, 20], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "entities": [{"type": "circle", "center": [28, 5], "radius": 3.0}]})
+    d.call("add_feature", feature={"type": "Loft", "name": "Horn",
+                                   "sketch_ids": [s1["id"], s2["id"]]})
+    st = d.call("get_state")
+    lo = [min(b["bbox_min"][i] for b in st["bodies"]) for i in range(3)]
+    hi = [max(b["bbox_max"][i] for b in st["bodies"]) for i in range(3)]
+    d.call("add_assembly", name="pair")
+    q = [0.0, 0.0, 0.7071067811865476, 0.7071067811865476]  # 90 deg about Z
+    left = d.call("add_occurrence", part="lever", fixed=True,
+                  transform={"position": [5, 60, 2], "orientation": q})["id"]
+    right = d.call("add_occurrence", name="lever R", fixed=True,
+                   mirror_of={"occurrence": left, "plane": "XZ"})["id"]
+    ro = occurrence(d, right)
+    t = ro["transform"]
+    corners = [qrot(t["orientation"], [x, -y, z])
+               for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
+               for z in (lo[2], hi[2])]
+    want_lo = [min(c[i] for c in corners) + t["position"][i]
+               for i in range(3)]
+    want_hi = [max(c[i] for c in corners) + t["position"][i]
+               for i in range(3)]
+    expect(close(ro["bbox_min"], want_lo) and close(ro["bbox_max"], want_hi),
+           f"the mirrored lever's box {ro['bbox_min']}..{ro['bbox_max']}, "
+           f"the part's exact box reflected and placed "
+           f"{want_lo}..{want_hi}")
+    # Turned 30 degrees: the box mass_properties measures of it alone.
+    d.call("set_occurrence_transform", id=right,
+           transform={"rotate": {"axis": [0, 0, 1], "angle_deg": 30}})
+    d.call("set_occurrence_visible", id=left, visible=False)
+    ro = occurrence(d, right)
+    mp = d.call("mass_properties")["bbox_mm"]
+    expect(close(ro["bbox_min"], mp["min"]) and
+           close(ro["bbox_max"], mp["max"]),
+           f"turned 30 degrees, {ro['bbox_min']}..{ro['bbox_max']} is the "
+           f"measured {mp}")
 
 
 def main():
@@ -204,6 +280,7 @@ def main():
         expect(reflected,
                f"one plate is the other reflected: {l0}..{l1} vs {r0}..{r1}")
 
+        exact_mirrored_box(d)
         print("mirror_smoke: OK")
     finally:
         app.terminate()

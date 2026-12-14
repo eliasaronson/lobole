@@ -2573,7 +2573,13 @@ step.
 sub-assembly with the paths of its `leaves`. `bounds: true` adds each one's
 world box (`bbox_min`, `bbox_max`): a part's from its bodies where it sits,
 a sub-assembly's the union of its leaves', since a sub-assembly has no part
-document to measure. The leaves are bounded only then. The listing bounded
+document to measure. The box is EXACT, each body's tight box off its
+surfaces, never OCC's conservative one (grown by tolerances, a B-spline
+face bounded by its control points): on the opposite hand it is the part's
+own tight box reflected about its XZ plane and placed, exactly when the
+placement turns by quarter turns, so the two hands of a mirrored pair
+report boxes that are each other's reflection. `mirror_smoke` holds a
+lofted lever and its mirror copy to the part's measured box. The leaves are bounded only then. The listing bounded
 every leaf of every sub-assembly on every call and read the boxes only when
 asked: a generator lists an assembly for its ids and names many times over,
 and the Formula Student car's stage spent 17 s of its 428 listings bounding
