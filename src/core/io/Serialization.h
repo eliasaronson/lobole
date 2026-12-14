@@ -262,6 +262,16 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // refused.
 nlohmann::json RouteToJson(const Route& route);
 Route RouteFromJson(const nlohmann::json& j);
+// A spring (vNEXT, docs/assemblies/README.md#springs): {type: "Spring", id,
+// name, kind, a, b, the kind's fields, max_length_mm?, material?, part_id,
+// occurrence}, an end {occurrence, inner_path?, frame | point_mm}. The
+// reader refuses an unknown key, an unknown kind and what spring::Refusal
+// refuses. ReadSpringFields reads the definition's keys that are there
+// (SpringFieldKeys, what add_spring takes), null clearing an optional one.
+nlohmann::json SpringToJson(const Spring& spring);
+Spring SpringFromJson(const nlohmann::json& j);
+const std::vector<std::string>& SpringFieldKeys();
+void ReadSpringFields(const nlohmann::json& j, Spring& s);
 // An opening (v283, docs/assemblies/routing.md#saved-form): its panel, what
 // passes, its clearance, shape and web. An unknown shape, a `through` that
 // names neither a route nor an occurrence (or both) and a negative

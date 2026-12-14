@@ -6,6 +6,7 @@
 #include "remote/RpcResult.h"
 #include "remote/results/AssemblyResults.h"
 #include "remote/results/CommonResults.h"
+#include "remote/results/SpringResults.h"
 
 // What the motion-study RPCs answer (src/remote/RemoteMotion.cpp,
 // docs/assemblies/motion.md). Result structs and their field lists only:
@@ -593,6 +594,7 @@ struct MotionResult {
   Receipt receipt;
   std::optional<std::vector<MotionTrace>> trace;
   std::optional<bool> last_clean;
+  std::optional<std::vector<MotionSpring>> springs;
 };
 LOBOLE_RESULT(MotionResult, clean, seated_contacts, appeared, samples,
               worst_sample, pairs_checked, pairs_cached, pairs_repeated,
@@ -601,7 +603,7 @@ LOBOLE_RESULT(MotionResult, clean, seated_contacts, appeared, samples,
               seconds, refined_samples, branch_jumps,
               samples_with_joints_held_apart, unit, table, deflection_mm,
               stopped_by, press_fits, snap_engagements, relieves, cancelled,
-              error, input_hash, receipt, trace, last_clean)
+              error, input_hash, receipt, trace, last_clean, springs)
 
 // run_motion_study: the result as MotionResult has it, with whether it was
 // reused and where the assembly was left; with `async`, only whether a job
@@ -648,6 +650,7 @@ struct MotionRun {
   std::optional<double> left_at_value;
   std::optional<uint64_t> left_solves;
   std::optional<std::vector<RequirementChange>> requirements;
+  std::optional<std::vector<MotionSpring>> springs;
 };
 LOBOLE_RESULT(MotionRun, started, running, job, kind, outlives_client, reused,
               clean, seated_contacts, appeared, samples, worst_sample,
@@ -657,7 +660,7 @@ LOBOLE_RESULT(MotionRun, started, running, job, kind, outlives_client, reused,
               branch_jumps, samples_with_joints_held_apart, unit, table,
               deflection_mm, stopped_by, press_fits, snap_engagements, relieves,
               cancelled, error, input_hash, receipt, trace, left_at,
-              left_at_value, left_solves, requirements)
+              left_at_value, left_solves, requirements, springs)
 
 // motion_status: the run in progress, and the stored result.
 struct MotionStatus {

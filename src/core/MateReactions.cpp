@@ -3,6 +3,8 @@
 
 #include "core/MateReactions.h"
 
+#include "core/Spring.h"
+
 #include "core/Conventions.h"
 #include "core/Handedness.h"
 #include "core/io/Serialization.h"
@@ -863,6 +865,20 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
     out.loads.push_back(std::move(pl));
   }
 
+  // Every spring's force is a load on its two ends
+  // (docs/assemblies/README.md#springs): one that does not stand cannot
+  // say what it pushes with.
+  for (const Spring& sp : asmDoc.GetSprings()) {
+    std::string why;
+    const auto ends = spring::ResolveEnds(asmDoc, sp, parts, asms, &why);
+    if (!ends)
+      Refuse(std::string(spring::KindName(sp.kind)) + " '" + sp.name +
+             "' does not stand (" + why +
+             "), so the force it puts on its ends is not known");
+    out.springs.push_back(
+        {sp, ends->occA, ends->occB, ends->localA, ends->localB});
+  }
+
   if (request.gravity || request.accelerationG != glm::dvec3(0.0)) {
     if (mass == nullptr)
       Refuse("internal: gravity or an acceleration needs the assembly's "
@@ -957,6 +973,35 @@ Problem At(const Prepared& prepared,
       l.momentNmm = pl.spec.momentNmm;
     }
     p.loads.push_back(std::move(l));
+  }
+  // Each spring at its length here, pushing its ends apart (or pulling
+  // them together), on the ends that are not ground. A damper is still in
+  // statics: it carries nothing.
+  for (const Prepared::PSpring& ps : prepared.springs) {
+    const glm::dvec3 a =
+        glm::dvec3(world.at(ps.occA) * glm::dvec4(ps.localA, 1.0));
+    const glm::dvec3 b =
+        glm::dvec3(world.at(ps.occB) * glm::dvec4(ps.localB, 1.0));
+    const double L = glm::length(b - a);
+    if (const std::string st = spring::StateWhy(ps.spring, L); !st.empty())
+      Refuse(st);
+    SpringLoad sl{ps.spring.id, ps.spring.name, L, 0.0};
+    if (ps.spring.kind == SpringKind::Spring) {
+      std::string why;
+      const auto f = spring::ForceN(ps.spring, L, &why);
+      if (!f)
+        Refuse(why);
+      sl.forceN = *f;
+    }
+    p.springs.push_back(sl);
+    if (sl.forceN == 0.0 || L < 1e-9)
+      continue;
+    const glm::dvec3 dir = (b - a) / L;
+    const std::string name = "spring '" + ps.spring.name + "'";
+    if (!body.at(ps.occA)->ground)
+      p.loads.push_back({ps.occA, name, a, -sl.forceN * dir, glm::dvec3(0.0)});
+    if (!body.at(ps.occB)->ground)
+      p.loads.push_back({ps.occB, name, b, sl.forceN * dir, glm::dvec3(0.0)});
   }
   // Gravity and the inertial load: each moving body's mass at its centre,
   // m (g - a), in newtons from grams and m/s^2.

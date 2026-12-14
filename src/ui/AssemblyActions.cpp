@@ -9,6 +9,7 @@
 #include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteTool.h"
+#include "ui/SpringActions.h"
 
 #include "core/cam/CamToolpath.h" // StockBounds (the placement snap)
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
@@ -121,6 +122,8 @@ std::set<uint64_t> RoutePartsOf(const AssemblyDocument& asmDoc) {
   std::set<uint64_t> out;
   for (const Route& r : asmDoc.GetRoutes())
     out.insert(r.partId);
+  for (const Spring& sp : asmDoc.GetSprings()) // written by the sync too
+    out.insert(sp.partId);
   return out;
 }
 } // namespace
@@ -144,10 +147,13 @@ void RestoreAssembly(AppState& state, AssemblyDocument restored) {
   // its run differs (docs/assemblies/routing.md#undo).
   const uint64_t slot = state.parts[static_cast<size_t>(state.activePart)].id;
   RestoreRouteParts(state, *state.assembly, slot);
-  if (assembly::EvaluateExprs(*state.assembly, state.projectSymbols))
+  RestoreSpringParts(state, *state.assembly, slot);
+  if (assembly::EvaluateExprs(*state.assembly, state.projectSymbols)) {
     (void)SolveActiveAssemblyReport(state);
-  else
+  } else {
     (void)SyncRoutes(state, *state.assembly, slot);
+    (void)SyncSprings(state, *state.assembly, slot);
+  }
 }
 } // namespace
 
@@ -392,6 +398,10 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   if (!RoutesHeldForDrag(state))
     (void)SyncRoutes(state, *state.assembly,
                      state.parts[static_cast<size_t>(state.activePart)].id);
+  // Springs follow their ends (docs/assemblies/README.md#springs): one
+  // test for an assembly with none.
+  (void)SyncSprings(state, *state.assembly,
+                    state.parts[static_cast<size_t>(state.activePart)].id);
   // Stamp the referenced parts' versions (A4): AssemblyPartsStale compares
   // against these, so a later part edit re-solves on tab activation. Stamped
   // at solve (not render sync) so propagation also works headless.
@@ -670,6 +680,9 @@ glm::dmat4 DisplayMatrix(const AppState& state, const Occurrence& o) {
   // Motion playback (docs/ui/panels.md#assembly-tab-the-model-panel): the pose
   // a run recorded stands in for the solved placement, for display only.
   glm::dmat4 played;
+  // A spring stretches between its ends' played positions.
+  if (SpringPlaybackWorld(state, o, played))
+    return glm::translate(glm::dmat4(1.0), ExplodeOffset(state, o.id)) * played;
   if (MotionPlaybackWorld(state, o.id, played))
     return glm::translate(glm::dmat4(1.0), ExplodeOffset(state, o.id)) * played;
   return glm::translate(glm::dmat4(1.0), ExplodeOffset(state, o.id)) *

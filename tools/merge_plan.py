@@ -241,7 +241,8 @@ GUI_AREAS = [
     ("motion", ["src/core/Motion*", "src/core/SequenceTimeline*",
                 "src/core/MotionClearance*", "src/ui/Motion*",
                 "src/ui/SequencePlayback*"], ["assembly", "capture"]),
-    ("routes", ["src/core/Route*", "src/ui/Route*", "src/ui/HarnessDrawing*"],
+    ("routes", ["src/core/Route*", "src/ui/Route*", "src/ui/HarnessDrawing*",
+                "src/core/Spring*", "src/ui/Spring*"],
      ["routes", "assembly"]),
     ("tolerances and printing", [
         "src/core/Tolerance*", "src/core/Fit*", "src/core/ThreadStandards*",

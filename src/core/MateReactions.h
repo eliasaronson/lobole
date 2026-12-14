@@ -99,11 +99,22 @@ struct Load {
   glm::dvec3 momentNmm{0.0};
 };
 
+// A spring's force at the pose (docs/assemblies/README.md#springs): put on
+// its two ends along the line between them, positive pushing them apart. A
+// damper carries none in statics.
+struct SpringLoad {
+  uint64_t spring = 0;
+  std::string name;
+  double lengthMm = 0.0;
+  double forceN = 0.0;
+};
+
 struct Problem {
   std::vector<Body> bodies;
   std::vector<Joint> joints;
   std::vector<Coupling> couplings;
   std::vector<Load> loads;
+  std::vector<SpringLoad> springs;
 };
 
 // ---- the answer -------------------------------------------------------------
@@ -170,6 +181,13 @@ struct Prepared {
   std::vector<PJoint> joints;
   std::vector<Coupling> couplings;
   std::vector<PLoad> loads;
+  // Every spring, its ends in their placements' coordinates.
+  struct PSpring {
+    Spring spring; // the definition
+    uint64_t occA = 0, occB = 0;
+    glm::dvec3 localA{0.0}, localB{0.0};
+  };
+  std::vector<PSpring> springs;
   bool gravity = false;
   glm::dvec3 accelerationG{0.0};
 };

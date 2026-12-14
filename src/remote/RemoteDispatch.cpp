@@ -70,6 +70,7 @@
 #include "remote/RemoteSheetMetal.h"
 #include "remote/RemoteSimulation.h"
 #include "remote/RemoteSources.h"
+#include "remote/RemoteSprings.h"
 #include "remote/RemoteTemplates.h"
 #include "remote/RemoteTube.h"
 #include "remote/ReturnsCheck.h"
@@ -102,6 +103,7 @@
 #include "ui/SettingsWindow.h"    // ApplySettings / the save debounce
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
+#include "ui/SpringActions.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
 
@@ -1051,6 +1053,7 @@ std::span<const MethodTable> AllMethodTables() {
       {"assembly", remote::AssemblyMethodDocs()},
       {"motion", remote::MotionMethodDocs()},
       {"motion", remote::ReactionsMethodDocs()},
+      {"motion", remote::SpringsMethodDocs()},
       {"routing", remote::RoutingMethodDocs()},
       {"measure", remote::MeasureMethodDocs()},
       {"measure", remote::ContactMethodDocs()},
@@ -2728,6 +2731,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     out.pending_feature_id = state.pendingFeatureId;
     if (stateDoc->IsReference())
       out.reference = true;
+    if (stateDoc->SpringOwnerOf().IsSet())
+      out.spring = ui::SpringOwnerLabel(state, *stateDoc);
     return remote::Answer(out);
   }
   if (m == "rt_build") {
@@ -3099,6 +3104,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (auto r = remote::HandleMotionRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleReactionsRpc(state, m, p))
+    return *r;
+  if (auto r = remote::HandleSpringsRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleRoutingRpc(state, m, p))
     return *r;
@@ -3950,6 +3957,8 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
       // its assembly's, inside a batch too.
       if (state.document.get() == subDoc) {
         std::string why = remote::RoutePartEditRefusal(state, subDoc, subStamp);
+        if (why.empty())
+          why = ui::SpringPartEditRefusal(state, subDoc, subStamp);
         if (why.empty())
           why = ui::OpeningEditRefusal(state, subDoc, subOpenings);
         if (!why.empty())

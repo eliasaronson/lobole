@@ -433,6 +433,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An assembly may carry `springs` (inline in the index, both forms): a spring or damper between two occurrences, `{type: "Spring", id, name, kind: spring \| damper, a, b, free_length_mm, rate_n_per_mm \| table [{length_mm, force_n}], preload_n?, wire_d_mm, coil_d_mm, coils}` or `{..., damping_n_s_per_mm, body_d_mm, body_length_mm, rod_d_mm}`, with `max_length_mm?`, `material?`, `part_id`, `occurrence`; an end `{occurrence, inner_path?, frame \| point_mm}` ([springs](../assemblies/README.md#springs)). A part may carry `spring: {assembly, spring}`, the spring it is the output of. An unknown key or kind, a spring stating both a rate and a table (or neither), a damper with a spring's fields, and a part owned by both a route and a spring are refused. Golden `assembly/vNEXT-springs` |
 
 ## Paths in a project
 

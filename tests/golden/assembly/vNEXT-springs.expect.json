@@ -1,0 +1,11 @@
+{
+  "springs": [
+    {"id": 3, "name": "Return", "kind": "spring", "a_frame": 7,
+     "b_point": true, "free_length_mm": 80.0, "rate_n_per_mm": 2.0,
+     "preload_n": 5.0, "solid_length_mm": 30.0, "max_length_mm": 120.0,
+     "part_id": 4, "occurrence": 4},
+    {"id": 5, "name": "Buffer", "kind": "damper", "a_frame": 0,
+     "b_point": false, "damping_n_s_per_mm": 0.5, "solid_length_mm": 50.0,
+     "max_length_mm": 100.0, "part_id": 5, "occurrence": 6}
+  ]
+}

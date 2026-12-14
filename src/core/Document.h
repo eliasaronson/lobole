@@ -244,6 +244,25 @@ public:
     MarkEdited();
   }
 
+  // The SPRING this part is the output of (docs/assemblies/README.md#springs,
+  // vNEXT): the assembly's slot id and the spring's id there, both 0 for a
+  // part of one's own. Its content is the spring's to write.
+  struct SpringOwner {
+    uint64_t assembly = 0;
+    uint64_t spring = 0;
+    bool IsSet() const { return spring != 0; }
+    bool operator==(const SpringOwner&) const = default;
+  };
+  const SpringOwner& SpringOwnerOf() const { return m_springOwner; }
+  void SetSpringOwner(SpringOwner owner) {
+    m_springOwner = owner;
+    MarkEdited();
+  }
+  // Written by an assembly object (a route or a spring), not modelled.
+  bool AssemblyOutput() const {
+    return m_routeOwner.IsSet() || m_springOwner.IsSet();
+  }
+
   const catalog::Json& GetCatalogs() const { return m_catalogs; }
   // Save scaffolding, like SetParametersRaw below: the project's catalogs go
   // in for a write and come straight back out, so neither stamps.
@@ -1008,6 +1027,7 @@ private:
   std::vector<Body> m_bodies;
   catalog::Json m_generator = nullptr;
   RouteOwner m_routeOwner; // saved; see RouteOwnerOf()
+  SpringOwner m_springOwner; // saved; see SpringOwnerOf()
   catalog::Json m_catalogs = catalog::Json::array();
   std::vector<lookuptable::Table> m_tables;
   nlohmann::json m_requirements = nlohmann::json::array();

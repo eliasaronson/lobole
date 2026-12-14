@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -603,6 +604,62 @@ struct Route {
         return &n;
     return nullptr;
   }
+};
+
+// A spring or a damper between two occurrences (docs/assemblies/README.md
+// #springs, vNEXT). Like a route it WRITES an ordinary part (`partId`,
+// placed once at `occurrenceId`, fixed): a helix and a pipe of the wire,
+// or a damper's body and rod, in the part's own frame -- its origin at end
+// a, its Z toward end b -- and the solve places the occurrence there and
+// rewrites the part when the length moves. The BOM, STEP and renders read
+// it with no change. The law and the ends are core/Spring.h.
+enum class SpringKind { Spring, Damper };
+// One end: a Frame of a part (`at.anchor.frameId`), or -- with `pointMm` --
+// a point in the part coordinates of `at.occurrenceId` (through
+// `at.innerPath`).
+struct SpringEnd {
+  Connector at;
+  std::optional<glm::dvec3> pointMm;
+};
+struct SpringTableRow {
+  double lengthMm = 0.0, forceN = 0.0;
+  bool operator==(const SpringTableRow&) const = default;
+};
+struct Spring {
+  uint64_t id = 0;  // stable, shares the assembly's id counter
+  std::string name; // display label; its part is named after it
+  SpringKind kind = SpringKind::Spring;
+  SpringEnd a, b;
+  // A spring: force = preloadN + rate (freeLength - length), positive
+  // pushing the ends apart; or its table, read linearly. Its coil: the
+  // wire, the MEAN coil diameter and the number of coils (solid at
+  // coils x wire).
+  double freeLengthMm = 0.0;
+  std::optional<double> rateNPerMm;
+  std::vector<SpringTableRow> table;
+  double preloadN = 0.0;
+  double wireDMm = 0.0, coilDMm = 0.0, coils = 0.0;
+  // A damper: force = -damping x stroke speed; its body (bottomed at its
+  // length) and its rod (as long as the body, out at twice it).
+  double dampingNsPerMm = 0.0;
+  double bodyDMm = 0.0, bodyLengthMm = 0.0, rodDMm = 0.0;
+  std::optional<double> maxLengthMm;
+  std::string material;      // a library slug; "" = none (unweighed)
+  uint64_t partId = 0;       // the part slot it writes
+  uint64_t occurrenceId = 0; // that part's placement here
+
+  // Transient (never saved), set by each sync (ui::SyncSprings): why it
+  // does not stand, its length now, where its ends resolved (each a
+  // top-level occurrence and a point in its placement coordinates), the
+  // length its part is built at, and its part's save stamp after the last
+  // write.
+  std::string error;
+  double lengthMm = std::numeric_limits<double>::quiet_NaN();
+  bool endsResolved = false;
+  uint64_t endOccA = 0, endOccB = 0;
+  glm::dvec3 endLocalA{0.0}, endLocalB{0.0};
+  double builtLengthMm = 0.0;
+  uint64_t writtenStamp = 0;
 };
 
 namespace opening {
@@ -1316,6 +1373,17 @@ public:
   Route* FindRouteById(uint64_t id);
   const Route* FindRouteById(uint64_t id) const;
 
+  // Springs (docs/assemblies/README.md#springs): the same id space and
+  // discipline.
+  const std::vector<Spring>& GetSprings() const { return m_springs; }
+  std::vector<Spring>& GetSprings() { return m_springs; }
+  uint64_t AddSpring(Spring spring);
+  // For the loader: keeps the spring's id.
+  void RestoreSpring(Spring spring);
+  bool RemoveSpring(uint64_t id);
+  Spring* FindSpringById(uint64_t id);
+  const Spring* FindSpringById(uint64_t id) const;
+
   // Openings (docs/assemblies/routing.md#openings): the same id space and
   // discipline.
   const std::vector<Opening>& GetOpenings() const { return m_openings; }
@@ -1502,6 +1570,7 @@ private:
   std::vector<MotionStudy> m_motionStudies;
   std::vector<ClearanceAssertion> m_assertions;
   std::vector<Route> m_routes;
+  std::vector<Spring> m_springs;
   std::vector<Opening> m_openings;
   std::vector<MassItem> m_massItems;
   std::vector<MassGroup> m_massGroups;

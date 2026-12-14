@@ -24,6 +24,7 @@
 #include "ui/RouteTool.h"
 #include "ui/SceneOverlays.h" // VisibleFrameTriads, FrameTriadLabel
 #include "ui/SelectionPipeline.h"
+#include "ui/SpringActions.h"
 #include "ui/ViewportHandle.h"
 
 #include <atomic>
@@ -696,6 +697,75 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(v.nodes.size(), size_t{3});
     IM_CHECK(v.nodes[1].kind == RouteNodeKind::Via);
     IM_CHECK_EQ(v.nodes[1].at.occurrenceId, r.clipOcc);
+  };
+
+  // The Route tool's Spring kind (docs/assemblies/README.md
+  // #springs-in-the-gui): a drag from a Frame to another makes a spring
+  // free at the length it spans, its sizes derived from that length; one
+  // released on a part ends at a point there. Each is one undo step.
+  t = IM_REGISTER_TEST(engine, "assembly", "spring_from_ports");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {150.0, 300.0, 20.0});
+    ToolbarClick(ctx, "###tb_route");
+    ctx->Yield(2);
+    IM_CHECK(ui::RouteToolOpen(*s_App));
+    ctx->ItemClick("//Route###ToolWindow/###route_kind_spring");
+    ctx->Yield();
+    IM_CHECK(s_App->routeSession->spring);
+    const size_t undo0 = UndoDepth();
+    const glm::dvec3 from = PortOf(r.pumpOcc, r.drain).origin;
+    const glm::dvec3 to = PortOf(r.radOcc, r.inlet).origin;
+    IM_CHECK(DragPortToPort(ctx, r.pumpOcc, r.drain, r.radOcc, r.inlet));
+    ctx->Yield(2);
+    ctx->LogInfo("Route window: %s", s_App->routeSession->message.c_str());
+    IM_CHECK_EQ(s_App->assembly->GetSprings().size(), size_t{1});
+    IM_CHECK(s_App->assembly->GetRoutes().empty());
+    {
+      const Spring& sp = s_App->assembly->GetSprings()[0];
+      IM_CHECK(sp.kind == SpringKind::Spring);
+      IM_CHECK(sp.error.empty());
+      IM_CHECK_EQ(sp.a.at.anchor.frameId, r.drain);
+      IM_CHECK_EQ(sp.b.at.anchor.frameId, r.inlet);
+      // Free where it stands: no force until something moves.
+      const double span = glm::length(to - from);
+      IM_CHECK(std::abs(sp.freeLengthMm - span) < 1e-6);
+      IM_CHECK(std::abs(sp.lengthMm - span) < 1e-6);
+      IM_CHECK(std::abs(sp.coilDMm - span / 4.0) < 1e-6);
+      IM_CHECK(sp.rateNPerMm && *sp.rateNPerMm > 0.0);
+      IM_CHECK(s_App->assembly->FindById(sp.occurrenceId) != nullptr);
+      IM_CHECK(ui::IsSpringPart(*s_App, sp.partId));
+    }
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    GuiShot(ctx, "spring_from_ports");
+
+    // Released on the clip block: its end b a point on the clip.
+    const auto a = PortGrab(r.radOcc, r.inlet);
+    IM_CHECK_SILENT(a.has_value());
+    const glm::vec3 onClip(140.0f, 288.0f, 35.0f);
+    ctx->MouseMoveToPos(WorldToWindow(*a));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 6; i++) {
+      ctx->MouseMoveToPos(WorldToWindow(glm::mix(*a, onClip, i / 6.0f)));
+      ctx->Yield();
+    }
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    ctx->LogInfo("Route window: %s", s_App->routeSession->message.c_str());
+    IM_CHECK_EQ(s_App->assembly->GetSprings().size(), size_t{2});
+    {
+      const Spring& sp = s_App->assembly->GetSprings()[1];
+      IM_CHECK_EQ(sp.b.at.occurrenceId, r.clipOcc);
+      IM_CHECK(sp.b.pointMm.has_value());
+    }
+    IM_CHECK(!ui::RouteDragActive(*s_App));
+
+    // Ctrl+Z takes the second back, spring and part.
+    ui::CloseRouteTool(*s_App);
+    ctx->Yield();
+    Undo(ctx);
+    IM_CHECK_EQ(s_App->assembly->GetSprings().size(), size_t{1});
   };
 
   // The defaults gate for the Route command (docs/ui/tool-sessions.md

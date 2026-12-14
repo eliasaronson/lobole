@@ -1985,6 +1985,8 @@ std::string NonDrillableReason(const Document* doc,
     return displayName + " is a standard part and cannot be drilled";
   if (doc->RouteOwnerOf().IsSet())
     return displayName + " is a route part and cannot be drilled";
+  if (doc->SpringOwnerOf().IsSet())
+    return displayName + " is a spring's part and cannot be drilled";
   if (doc->PartSource().kind == partsource::Kind::Bought) {
     const partsource::Source& src = doc->PartSource();
     std::string detail;

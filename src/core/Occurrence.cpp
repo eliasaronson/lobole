@@ -554,6 +554,43 @@ const Route* AssemblyDocument::FindRouteById(uint64_t id) const {
   return nullptr;
 }
 
+uint64_t AssemblyDocument::AddSpring(Spring spring) {
+  spring.id = m_nextId++;
+  m_springs.push_back(std::move(spring));
+  m_version++;
+  return m_springs.back().id;
+}
+
+void AssemblyDocument::RestoreSpring(Spring spring) {
+  EnsureNextIdAtLeast(spring.id + 1);
+  m_springs.push_back(std::move(spring));
+  m_version++;
+}
+
+bool AssemblyDocument::RemoveSpring(uint64_t id) {
+  const auto it = std::find_if(m_springs.begin(), m_springs.end(),
+                               [id](const Spring& s) { return s.id == id; });
+  if (it == m_springs.end())
+    return false;
+  m_springs.erase(it);
+  m_version++;
+  return true;
+}
+
+Spring* AssemblyDocument::FindSpringById(uint64_t id) {
+  for (Spring& s : m_springs)
+    if (s.id == id)
+      return &s;
+  return nullptr;
+}
+
+const Spring* AssemblyDocument::FindSpringById(uint64_t id) const {
+  for (const Spring& s : m_springs)
+    if (s.id == id)
+      return &s;
+  return nullptr;
+}
+
 uint64_t AssemblyDocument::AddOpening(Opening opening) {
   opening.id = m_nextId++;
   m_openings.push_back(std::move(opening));

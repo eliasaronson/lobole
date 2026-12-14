@@ -52,6 +52,7 @@
 #include "ui/RetainingRingActions.h"
 #include "ui/RouteActions.h"
 #include "ui/SphericalActions.h"
+#include "ui/SpringActions.h"
 #include <map>
 #include <set>
 
@@ -3684,6 +3685,13 @@ ParsedSetConnector ResolveConnectorForSetMate(ui::AppState& state,
                              c.at("occurrence").dump() +
                              " names nothing in this assembly. Occurrences: " +
                              OccurrenceCandidates(asmDoc));
+  if (ui::IsSpringPart(state, o->partId))
+    throw std::runtime_error(
+        prefix + ": '" + o->name + "' is " +
+        // the live part: the spring writes it, not a configuration
+        ui::SpringOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
+        "'s part, placed by its two ends: it takes no mate. Mate the parts "
+        "it joins, or move an end with set_spring");
   if (ui::IsRoutePart(state, o->partId))
     throw std::runtime_error(
         prefix + ": '" + o->name + "' is " +
@@ -5893,6 +5901,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           OccurrenceCandidates(*state.assembly));
     const uint64_t gone = p.contains("id") ? p.at("id").get<uint64_t>()
                                            : p.at("occurrence").get<uint64_t>();
+    // A spring's part goes with its spring
+    // (docs/assemblies/README.md#springs).
+    if (const Spring* sp = ui::SpringOfOccurrence(state, gone))
+      throw std::runtime_error(
+          "occurrence " + std::to_string(gone) + " is spring '" + sp->name +
+          "''s part: remove_spring {spring: " + std::to_string(sp->id) +
+          "} removes the spring and its part");
     // A route's part goes with its route (docs/assemblies/routing.md).
     for (const Route& r : state.assembly->GetRoutes())
       if (r.occurrenceId == gone)
@@ -5964,6 +5979,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     OccurrenceList out;
     for (const Occurrence& o : state.assembly->GetOccurrences()) {
       OccurrenceRow& oj = out.occurrences.emplace_back(OccurrenceRowOf(o));
+      if (const Spring* sp = ui::SpringOfOccurrence(state, o.id))
+        oj.spring = sp->id;
       if (!o.attachError.empty())
         oj.attach_error = o.attachError;
       if (!o.attachWarning.empty())
@@ -6029,6 +6046,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           ". Occurrences: " + OccurrenceCandidates(*state.assembly));
     // A route's part stands fixed at the origin: its run is in the
     // assembly's frame, placed by the parts it passes.
+    if (m == "set_occurrence_transform" || m == "set_occurrence_fixed")
+      if (const Spring* sp = ui::SpringOfOccurrence(state, occId))
+        throw std::runtime_error(
+            "'" + occ->name + "' is spring '" + sp->name +
+            "''s part, placed by its two ends: move what it joins, or "
+            "set_spring");
     if (m == "set_occurrence_transform" || m == "set_occurrence_fixed")
       for (const Route& r : state.assembly->GetRoutes())
         if (r.occurrenceId == occId)
@@ -6252,6 +6275,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // file that is not missing).
       // A route's part is placed by its stops, as a loop's closing mate is
       // an output (docs/assemblies/routing.md#the-route-part).
+      if (o != nullptr && ui::IsSpringPart(state, o->partId))
+        throw std::runtime_error(
+            "'" + o->name + "' is " +
+            // the live part: the spring writes it, not a configuration
+            ui::SpringOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
+            "'s part, placed by its two ends: it takes no mate. Mate the "
+            "parts it joins, or move an end with set_spring");
       if (o != nullptr && ui::IsRoutePart(state, o->partId))
         throw std::runtime_error(
             "'" + o->name + "' is " +

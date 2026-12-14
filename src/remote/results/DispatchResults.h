@@ -541,10 +541,13 @@ struct GetStateAnswer {
   remote::Nullable<StateSelection> selection;
   std::vector<StateSelectionItem> selection_items;
   int view_rollback;
+  // the spring this part is the output of (docs/assemblies/README.md#springs)
+  std::optional<std::string> spring;
 };
 LOBOLE_RESULT(GetStateAnswer, bodies, camera, can_redo, can_undo, features,
               pending_feature_id, reference, regen, revision, rollback,
-              selected_feature, selection, selection_items, view_rollback)
+              selected_feature, selection, selection_items, view_rollback,
+              spring)
 
 // --- get_settings -------------------------------------------------------
 

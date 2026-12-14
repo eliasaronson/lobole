@@ -138,7 +138,9 @@ them:
   inserts, rivets, dowel pins and spring washers.
 - **Relations with two inputs:** a relation reads one mate; a delivery valve
   whose timing follows both the camshaft and the rack cannot be expressed.
-- **Springs** that stretch between two occurrences and follow the motion.
+- **A spring's force in the motion.** Springs and dampers between occurrences
+  are built ([springs](assemblies/README.md#springs)) and are measured over a
+  study, but a study is kinematic: a spring does not move what it joins.
 - **Contact beyond a disc cam.** The `contact` relation solves a follower
   from a cam's shape in the planar case only, with the cam's axle and the
   follower's guide rigid to each other: a barrel or face cam, a follower

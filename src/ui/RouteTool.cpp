@@ -21,6 +21,7 @@
 #include "ui/SelectionPipeline.h" // SelectedOccurrenceId
 #include "ui/SketchInteraction.h" // WorldToScreen
 #include "ui/SketchOverlay.h"     // AppendPrimLine, AppendPrimDot
+#include "ui/SpringActions.h"
 #include "ui/ViewportHandle.h"
 #include "ui/ViewportHandleDraw.h" // AppendHandleRing
 
@@ -228,7 +229,8 @@ std::optional<BodyHit> BodyUnder(AppState& state, const Ray& ray) {
   if (rm == nullptr || rm->occurrenceId == 0)
     return std::nullopt;
   const Occurrence* occ = state.assembly->FindById(rm->occurrenceId);
-  if (occ == nullptr || IsRoutePart(state, occ->partId))
+  if (occ == nullptr || IsRoutePart(state, occ->partId) ||
+      IsSpringPart(state, occ->partId))
     return std::nullopt;
   std::string path = std::to_string(occ->id);
   for (const uint64_t id : rm->innerPath)
@@ -323,6 +325,50 @@ void LandPortDrag(AppState& state, const Ray& ray) {
   d.held = false;
   const std::vector<RoutePort>& ports = Ports(state);
   const int at = PortUnder(state, ray);
+  if (s.spring) {
+    // A spring: from the port the drag began at to a port, or to a point
+    // on a part (docs/assemblies/README.md#springs-in-the-gui).
+    SpringEnd a, b;
+    a.at = d.from.at;
+    std::string onto;
+    if (at >= 0) {
+      const RoutePort& to = ports[static_cast<size_t>(at)];
+      if (SamePort(to, d.from)) {
+        if (!d.moved)
+          return; // a click on the port: the spring follows the cursor
+        Refuse(s, "A spring cannot end on the Frame it starts from: release "
+                  "on another Frame, or on a part.");
+        return;
+      }
+      b.at = to.at;
+      onto = to.label;
+    } else if (const auto body = BodyUnder(state, ray)) {
+      b.at = body->at;
+      b.pointMm = body->local;
+      const Occurrence* o = state.assembly->FindById(body->at.occurrenceId);
+      onto = "a point on '" + (o ? o->name : std::string("the part")) + "'";
+    } else {
+      EndPortDrag(s);
+      Refuse(s, "Released over nothing: no spring made. Release on another "
+                "Frame, or on a part for a point end.");
+      return;
+    }
+    const std::string from = d.from.label;
+    EndPortDrag(s);
+    std::string why;
+    if (const uint64_t id = MakeSpringBetween(state, a, b, &why)) {
+      const Spring* sp = state.assembly->FindSpringById(id);
+      s.message = std::format(
+          "Made '{}' from {} to {}: free at {:.1f} mm, {:.3g} N/mm. Edit it "
+          "in the Model panel's Springs.",
+          sp ? sp->name : std::string("the spring"), from, onto,
+          sp ? sp->freeLengthMm : 0.0, sp ? sp->rateNPerMm.value_or(0.0) : 0.0);
+      s.refused = false;
+    } else {
+      Refuse(s, "No spring made: " + why);
+    }
+    return;
+  }
   if (at >= 0) {
     const RoutePort& to = ports[static_cast<size_t>(at)];
     if (SamePort(to, d.from)) {
@@ -448,8 +494,7 @@ std::vector<RoutePort> ActiveRoutePorts(AppState& state) {
   const assembly::PartResolver parts = PartResolverFor(state);
   const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
   for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
-    if (inst.part == nullptr || !inst.visible ||
-        inst.part->RouteOwnerOf().IsSet())
+    if (inst.part == nullptr || !inst.visible || inst.part->AssemblyOutput())
       continue;
     const Occurrence* root = state.assembly->FindById(inst.rootOccurrenceId);
     if (root == nullptr || state.assembly->OccurrenceSuppressed(root->id))
@@ -506,8 +551,7 @@ std::vector<std::string> UnofferedFrameNotes(AppState& state,
   if (!state.assembly)
     return out;
   for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
-    if (inst.part == nullptr || !inst.visible ||
-        inst.part->RouteOwnerOf().IsSet())
+    if (inst.part == nullptr || !inst.visible || inst.part->AssemblyOutput())
       continue;
     const Occurrence* root = state.assembly->FindById(inst.rootOccurrenceId);
     if (root == nullptr || state.assembly->OccurrenceSuppressed(root->id))
@@ -1204,11 +1248,24 @@ void DrawRouteToolWindow(AppState& state) {
   for (size_t i = 0; i < std::size(kinds); i++) {
     if (i > 0)
       ImGui::SameLine();
-    ImGui::BeginDisabled(s.kind == kinds[i].kind);
-    if (ImGui::Button(kinds[i].label))
+    ImGui::BeginDisabled(!s.spring && s.kind == kinds[i].kind);
+    if (ImGui::Button(kinds[i].label)) {
       s.kind = kinds[i].kind;
+      s.spring = false;
+    }
     ImGui::EndDisabled();
   }
+  ImGui::SameLine();
+  ImGui::BeginDisabled(s.spring);
+  if (ImGui::Button("Spring###route_kind_spring"))
+    s.spring = true;
+  ImGui::EndDisabled();
+  if (s.spring)
+    ImGui::TextWrapped(
+        "Drag from a Frame to another Frame, or onto a part for a point end. "
+        "The spring is made free at the length it spans, its coil a quarter "
+        "of that, its wire an eighth of the coil and its rate a steel coil's; "
+        "change them in the Model panel's Springs.");
   const std::vector<RoutePort>& ports = Ports(state);
   size_t bored = 0;
   for (const RoutePort& p : ports)

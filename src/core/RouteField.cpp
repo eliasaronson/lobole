@@ -444,8 +444,8 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
     return false;
   };
   for (const assembly::FlatInstance& inst : *flat) {
-    if (!inst.visible || inst.part == nullptr ||
-        inst.part->RouteOwnerOf().IsSet() || !under(inst))
+    if (!inst.visible || inst.part == nullptr || inst.part->AssemblyOutput() ||
+        !under(inst))
       continue;
     // A panel the assembly cuts openings in is measured as it is before
     // them: a run through its opening never depends on the cut

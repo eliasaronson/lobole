@@ -1,0 +1,102 @@
+{
+  "format": "designer-document",
+  "version": 294,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Rail",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Carriage",
+      "part_id": 3,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": false
+    },
+    {
+      "type": "Occurrence",
+      "id": 4,
+      "name": "Return",
+      "part_id": 4,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [-60.0, 0.0, 0.0],
+        "orientation": [0.0, 0.70710678118654757, 0.0, 0.70710678118654757]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 6,
+      "name": "Buffer",
+      "part_id": 5,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 20.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": [],
+  "springs": [
+    {
+      "type": "Spring",
+      "id": 3,
+      "name": "Return",
+      "kind": "spring",
+      "a": {"occurrence": 1, "frame": 7},
+      "b": {"occurrence": 2, "point_mm": [0.0, 0.0, 0.0]},
+      "free_length_mm": 80.0,
+      "rate_n_per_mm": 2.0,
+      "preload_n": 5.0,
+      "wire_d_mm": 3.0,
+      "coil_d_mm": 20.0,
+      "coils": 10.0,
+      "max_length_mm": 120.0,
+      "material": "steel",
+      "part_id": 4,
+      "occurrence": 4
+    },
+    {
+      "type": "Spring",
+      "id": 5,
+      "name": "Buffer",
+      "kind": "damper",
+      "a": {"occurrence": 1, "inner_path": [], "point_mm": [0.0, 20.0, 0.0]},
+      "b": {"occurrence": 2, "frame": 9},
+      "damping_n_s_per_mm": 0.5,
+      "body_d_mm": 16.0,
+      "body_length_mm": 50.0,
+      "rod_d_mm": 6.0,
+      "part_id": 5,
+      "occurrence": 6
+    }
+  ]
+}

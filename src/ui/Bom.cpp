@@ -14,6 +14,7 @@
 #include "ui/ProjectActions.h"
 #include "ui/RouteActions.h" // RouteOfPart (a route row's length)
 #include "ui/SelectionPipeline.h"
+#include "ui/SpringActions.h" // SpringOfPart (a spring row's designation)
 #include "ui/ViewActions.h"
 
 #include "ui/FeatureEditor.h" // PickSlot, kMateSessionSlot (U7c mate slots)
@@ -343,6 +344,11 @@ BomTable ComputeBomOf(AppState& state,
               part->FindConfiguration(inst.configurationId))
         fresh.configuration = cfg->name;
     StandardOf(part, fresh.standard, fresh.designation);
+    // A spring's part: what to order it as (docs/assemblies/README.md
+    // #springs), from the spring the live part is the output of.
+    if (const Document* live = PartDocById(state, inst.partId))
+      if (const Spring* sp = SpringOfPart(state, *live))
+        fresh.designation = SpringDesignation(*sp);
     // A route's part: its run's length (its route stamp is on
     // the live part; a configuration's copy may not carry it)
     if (const Document* live = PartDocById(state, inst.partId))

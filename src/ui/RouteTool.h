@@ -101,6 +101,10 @@ uint64_t MakeRouteBetween(AppState& state, const RoutePort& from,
 struct RouteSession {
   bool open = false;
   RouteKind kind = RouteKind::Hose;
+  // The drag makes a spring instead of a run
+  // (docs/assemblies/README.md#springs-in-the-gui): released on a port, a
+  // spring between the two Frames; on a part, its end a point there.
+  bool spring = false;
   // The type last made with, per kind: the default when it fits again.
   std::map<RouteKind, std::string> lastType;
   // What the last gesture did or why it was refused, shown in the tool

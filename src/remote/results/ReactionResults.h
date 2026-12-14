@@ -61,6 +61,16 @@ struct ReactionTotal {
 };
 LOBOLE_RESULT(ReactionTotal, force_n, moment_n_mm)
 
+// A spring's force at the pose, put on its two ends (positive pushing them
+// apart; docs/assemblies/README.md#springs).
+struct ReactionSpring {
+  uint64_t spring;
+  std::string name;
+  double length_mm;
+  double force_n;
+};
+LOBOLE_RESULT(ReactionSpring, spring, name, length_mm, force_n)
+
 struct ReactionPose {
   std::optional<size_t> sample;
   std::optional<double> driver;
@@ -71,9 +81,10 @@ struct ReactionPose {
   double residual_n_mm;
   bool determinate;
   std::vector<uint64_t> shared_among;
+  std::optional<std::vector<ReactionSpring>> springs;
 };
 LOBOLE_RESULT(ReactionPose, sample, driver, mates, applied, ground, residual_n,
-              residual_n_mm, determinate, shared_among)
+              residual_n_mm, determinate, shared_among, springs)
 
 // Per mate, the pose where its force is largest.
 struct MateReactionWorst {

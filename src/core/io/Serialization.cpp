@@ -461,6 +461,9 @@ json DocumentEnvelope(const Document& doc) {
   if (doc.RouteOwnerOf().IsSet()) // v260
     j["route"] = {{"assembly", doc.RouteOwnerOf().assembly},
                   {"route", doc.RouteOwnerOf().route}};
+  if (doc.SpringOwnerOf().IsSet()) // vNEXT
+    j["spring"] = {{"assembly", doc.SpringOwnerOf().assembly},
+                   {"spring", doc.SpringOwnerOf().spring}};
   if (doc.IsReference()) // v275: Skeleton Modelling stage 3
     j["reference"] = true;
   return j;
@@ -1231,6 +1234,7 @@ constexpr std::initializer_list<std::string_view> kPartEnvelopeKeys = {
     "source",
     "part_mass",
     "route",
+    "spring",
     "reference",
     "features",
     "studies",
@@ -1360,6 +1364,15 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     readctx::RefuseUnknownKeys(rj, {"assembly", "route"}, "route owner");
     doc.SetRouteOwner(
         {rj.at("assembly").get<uint64_t>(), rj.at("route").get<uint64_t>()});
+  }
+  if (j.contains("spring")) { // vNEXT: the spring this part is the output of
+    const json& sj = j.at("spring");
+    readctx::RefuseUnknownKeys(sj, {"assembly", "spring"}, "spring owner");
+    doc.SetSpringOwner(
+        {sj.at("assembly").get<uint64_t>(), sj.at("spring").get<uint64_t>()});
+    if (doc.RouteOwnerOf().IsSet())
+      throw std::runtime_error("a part is the output of a route or of a "
+                               "spring, not both");
   }
   if (j.contains("reference")) { // v275: whole-part reference flag
     const json& r = j.at("reference");
@@ -1736,6 +1749,11 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
       for (const ReactionCase& c : asmDoc.GetReactionCases())
         index["reaction_cases"].push_back(ReactionCaseToJson(c));
     }
+    if (!asmDoc.GetSprings().empty()) { // vNEXT
+      index["springs"] = json::array();
+      for (const Spring& sp : asmDoc.GetSprings())
+        index["springs"].push_back(SpringToJson(sp));
+    }
 
     // Configurations (v31): file-per-config + active id in the index; absent
     // when none so older assemblies stay byte-identical.
@@ -1785,7 +1803,8 @@ constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
     "studies",     "assertions",     "joints",
     "routes",      "configurations", "active_configuration",
     "sequence",    "exploded_views", "mass_items",
-    "mass_groups", "openings",       "reaction_cases"};
+    "mass_groups", "openings",       "reaction_cases",
+    "springs"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1984,6 +2003,8 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
         asmDoc->SetMassGroups(MassGroupsFromJson(index.at("mass_groups")));
       for (const json& x : index.value("reaction_cases", json::array()))
         asmDoc->RestoreReactionCase(ReactionCaseFromJson(x)); // v285
+      for (const json& x : index.value("springs", json::array()))
+        asmDoc->RestoreSpring(SpringFromJson(x));             // vNEXT
       asmDoc->SetUnits(UnitsFromEnvelope(index));             // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
@@ -2289,6 +2310,11 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const ReactionCase& c : asmDoc.GetReactionCases())
         j["reaction_cases"].push_back(ReactionCaseToJson(c));
     }
+    if (!asmDoc.GetSprings().empty()) { // vNEXT
+      j["springs"] = json::array();
+      for (const Spring& sp : asmDoc.GetSprings())
+        j["springs"].push_back(SpringToJson(sp));
+    }
     if (asmDoc.ActiveConfiguration() != 0) // v31
       j["active_configuration"] = asmDoc.ActiveConfiguration();
     if (!asmDoc.GetConfigurations().empty()) {
@@ -2409,6 +2435,9 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             asmDoc->SetMassGroups(MassGroupsFromJson(j.at("mass_groups")));
           each("reaction_cases", [&](const json& x) { // v285
             asmDoc->RestoreReactionCase(ReactionCaseFromJson(x));
+          });
+          each("springs", [&](const json& x) { // vNEXT
+            asmDoc->RestoreSpring(SpringFromJson(x));
           });
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64
           PrintsFrom(*asmDoc, j.value("version", 0));

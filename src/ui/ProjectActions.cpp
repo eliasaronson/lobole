@@ -1932,6 +1932,13 @@ ImportParts(AppState& state, const std::string& path,
     }
     // References to other documents: a copy (Derived, a hole pattern's)
     // names its source part, a route's output part its assembly.
+    if (d.SpringOwnerOf().IsSet()) {
+      const auto it = sourceNames.find(d.SpringOwnerOf().assembly);
+      return std::unexpected(
+          "part '" + p.name + "' is the output of a spring in assembly '" +
+          (it == sourceNames.end() ? std::string("?") : it->second) +
+          "', and is that spring's to write; import_parts copies parts");
+    }
     if (d.RouteOwnerOf().IsSet()) {
       const auto it = sourceNames.find(d.RouteOwnerOf().assembly);
       return std::unexpected(

@@ -790,7 +790,7 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
       s_mate.rows.clear();
       for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
         if (!inst.visible || inst.part == nullptr ||
-            inst.part->RouteOwnerOf().IsSet() ||
+            inst.part->AssemblyOutput() ||
             (showRef && inst.part->IsReference())) // listed above
           continue;
         const Occurrence* root =

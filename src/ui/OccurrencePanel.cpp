@@ -10,6 +10,7 @@
 #include "core/DatumFrame.h" // DisplayName (a published Frame connector)
 #include "core/Measure.h"
 #include "core/PatternMate.h"
+#include "core/Spring.h"
 #include "core/features/HolePatternFeature.h"
 #include "core/fem/SimDocument.h"
 #include "ui/AppActionsInternal.h" // SlotSim (a simulation lays a part up)
@@ -36,6 +37,7 @@
 #include "ui/RouteTool.h" // UnofferedConnectorNotes
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
+#include "ui/SpringActions.h"
 #include "ui/TextFit.h"
 #include "ui/Theme.h" // ElevatedWindowBorder
 #include "ui/ToleranceActions.h"
@@ -1221,6 +1223,19 @@ void DrawMotionBody(AppState& state) {
     ImGui::PushStyleColor(ImGuiCol_Text, colour);
     ImGui::TextWrapped("%s", v.text.c_str());
     ImGui::PopStyleColor();
+    // A spring solid or past its maximum at a sample refuses the run
+    // (docs/assemblies/README.md#springs), said under the verdict.
+    for (const Spring& sp : asmDoc.GetSprings()) {
+      if (!sp.endsResolved)
+        continue;
+      const spring::OverRun o = spring::Over(
+          sp, {sp.endOccA, sp.endOccB, sp.endLocalA, sp.endLocalB}, asmDoc, *r);
+      if (o.refused.empty())
+        continue;
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.4f, 0.4f, 1.0f));
+      ImGui::TextWrapped("Spring %s", o.refused.c_str());
+      ImGui::PopStyleColor();
+    }
     if (r->checkedClashes && !stale)
       ImGui::TextDisabled("Reused %zu pair results; executed %zu",
                           r->pairsCached, r->pairsChecked - r->pairsCached);
@@ -1930,6 +1945,7 @@ void DrawViewportOccurrenceMenu(AppState& state) {
 namespace {
 void DrawMassItemsSection(AppState& state);
 void DrawReactionCasesSection(AppState& state);
+void DrawSpringsSection(AppState& state);
 } // namespace
 
 void DrawOccurrencePanel(AppState& state) {
@@ -2037,6 +2053,7 @@ void DrawOccurrencePanel(AppState& state) {
 
   DrawMatesSection(state);
   DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
+  DrawSpringsSection(state);
   DrawMassItemsSection(state);
   DrawReactionCasesSection(state);
   DrawRelationsSection(state);
@@ -2138,6 +2155,104 @@ void DrawMassItemsSection(AppState& state) {
     SnapshotAssembly(state);
     asmDoc.RemoveMassItem(doomed);
     open = 0;
+  }
+}
+
+// The assembly's springs and dampers (docs/assemblies/README.md
+// #springs-in-the-gui): a row each with its length and force where it
+// stands (or why it does not stand); the open one edits its free length,
+// rate and preload (a damper's damping) through set_spring's action, and
+// removes it. The Route tool's Spring kind makes them.
+void DrawSpringsSection(AppState& state) {
+  AssemblyDocument& asmDoc = *state.assembly;
+  const std::vector<Spring>& springs = asmDoc.GetSprings();
+  if (!SectionHeader("Springs###springs_section",
+                     static_cast<int>(springs.size()), false))
+    return;
+  if (springs.empty()) {
+    TextDisabledWrapped("None. The Route tool's Spring kind makes one: drag "
+                        "from a Frame to another Frame or onto a part.");
+    return;
+  }
+  static uint64_t open = 0;
+  static std::string refusal;
+  uint64_t doomed = 0;
+  std::optional<Spring> changed;
+  for (const Spring& sp : springs) {
+    const std::string id = std::to_string(sp.id);
+    ListRowSpec row;
+    row.label = sp.name + "###spring_" + id;
+    row.selected = open == sp.id;
+    char tail[96];
+    const auto force = std::isfinite(sp.lengthMm)
+                           ? spring::ForceN(sp, sp.lengthMm, nullptr)
+                           : std::nullopt;
+    if (!sp.error.empty())
+      snprintf(tail, sizeof tail, "refused");
+    else if (force)
+      snprintf(tail, sizeof tail, "%.1f mm, %.1f N", sp.lengthMm, *force);
+    else
+      snprintf(tail, sizeof tail, "%.1f mm", sp.lengthMm);
+    row.tail = tail;
+    row.tooltip = !sp.error.empty() ? sp.error : SpringDesignation(sp);
+    const ListRowResult res = ListRow(row);
+    if (res.clicked) {
+      open = open == sp.id ? 0 : sp.id;
+      refusal.clear();
+    }
+    if (open != sp.id)
+      continue;
+    ImGui::Indent();
+    if (!sp.error.empty())
+      TextDisabledWrapped(sp.error.c_str());
+    Spring edit = sp;
+    bool edited = false;
+    const auto field = [&](const char* label, const char* key, double* v,
+                           const char* fmt) {
+      LeftLabel(label);
+      double x = *v;
+      const std::string wid = std::string("###spring_edit_") + key + "_" + id;
+      if (ExprInputDouble(state, wid.c_str(), &x, fmt) && std::isfinite(x) &&
+          x != *v) {
+        *v = x;
+        edited = true;
+      }
+    };
+    if (sp.kind == SpringKind::Spring) {
+      field("Free length (mm)", "free", &edit.freeLengthMm, "%.2f");
+      if (edit.rateNPerMm) {
+        double rate = *edit.rateNPerMm;
+        field("Rate (N/mm)", "rate", &rate, "%.4g");
+        edit.rateNPerMm = rate;
+        field("Preload (N)", "preload", &edit.preloadN, "%.2f");
+      } else {
+        TextDisabledWrapped("Its rate is a table: set_spring changes it.");
+      }
+    } else {
+      field("Damping (N*s/mm)", "damping", &edit.dampingNsPerMm, "%.4g");
+    }
+    if (edited)
+      changed = edit;
+    if (!refusal.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+      ImGui::TextWrapped("%s", refusal.c_str());
+      ImGui::PopStyleColor();
+    }
+    if (ImGui::SmallButton(("Remove###spring_remove_" + id).c_str()))
+      doomed = sp.id;
+    ImGui::Unindent();
+  }
+  if (changed) {
+    std::string why;
+    const uint64_t id = changed->id;
+    refusal = SetSpring(state, id, std::move(*changed), &why) ? "" : why;
+  }
+  if (doomed != 0) {
+    std::string why;
+    if (RemoveSpring(state, doomed, &why))
+      open = 0;
+    else
+      refusal = why;
   }
 }
 

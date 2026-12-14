@@ -1490,7 +1490,8 @@ handles' arrow shape (`AppendReactionCaseArrows`). A case is deleted there
 (one undo step) unless a study load reads it. The panel adds none: a load
 is never assumed, so `add_reaction_case` states them.
 
-Not here: springs and dampers with a rate (a held DOF stands in), friction,
+A [spring](#springs) puts its force on its two ends; a damper carries
+none in statics (a held DOF stands in for it). Not here: friction,
 dynamics beyond a stated acceleration, and reactions inside a flexible
 placement (ask in its own assembly).
 
@@ -1509,6 +1510,91 @@ refusals; the reaction cases' golden
 refusals. `tests/mate_reactions_smoke.py` drives the RPC, the cases
 included (saved, reopened, undone); the GUI test
 `assembly/reaction_cases_panel` opens a case and counts its arrows.
+
+## Springs
+
+A return spring, a gas strut or a coilover is an assembly object, `Spring`
+(`src/core/Occurrence.h`, the law in `src/core/Spring.{h,cpp}`), between
+two ends on two occurrences: a Frame of a part (`{occurrence, frame,
+inner_path?}`, the mate connector, `frame` the Frame's id) or a point in a
+part's coordinates (`{occurrence, point_mm, inner_path?}`). An end inside a
+flexible placement is refused, since a run does not pose its inner motion
+per sample, and so are an end on a route's or a spring's own part and two
+ends on one occurrence. `kind` is `spring` or `damper`; anything else is
+refused naming the two.
+
+- **A spring** states `free_length_mm`, then `rate_n_per_mm` or a force
+  `table` [{length_mm, force_n}] (lengths increasing; a length outside it
+  is refused at the pose), one of the two. `preload_n` (with a rate) is
+  the force at the free length, a close-wound extension spring's initial
+  tension. The force is `preload + rate (free - length)`, positive pushing
+  the ends apart. Its coil: `wire_d_mm`, `coil_d_mm` (mean), `coils`; it is
+  solid at `coils x wire_d_mm`, and a free length no longer than that is
+  refused.
+- **A damper** states `damping_n_s_per_mm` and its body: `body_d_mm`,
+  `body_length_mm`, `rod_d_mm`. It bottoms at the body's length and its
+  rod leaves the body at twice it. A spring's fields on a damper, or a
+  damper's on a spring, are refused. In statics it carries nothing; over a
+  motion its force is the damping times the stroke speed, against it.
+- **Either** may state `max_length_mm` (a damper's at most twice its body)
+  and `material`, a known slug.
+
+**Its part.** As a [route](routing.md) does, a spring writes an ordinary
+part, filed in a `Springs` folder and stamped with its owner (the part's
+`spring: {assembly, spring}`), placed once by a fixed occurrence standing
+at end a with Z toward end b. A spring's part is a helix `Curve3D` and a
+`Pipe` of the wire; a damper's is two straight `Pipe`s, body and rod.
+After every solve `ui::SyncSprings` (after `SyncRoutes`) resolves each
+spring's ends, places its occurrence and rewrites the part in place (its
+feature ids kept) only when the length moved, so a rigid move only
+re-places it. A spring that does not stand -- an end gone, or it stands
+solid or past its maximum -- keeps its part at its last good length and
+says why in `list_springs`' `error`. Motion playback stretches the drawn
+part along its axis between the two ends' played positions
+(`ui::SpringPlaybackWorld`, in `DisplayMatrix`), so it follows a run with
+no rebuild; a scrub or `leave_at` solves and rewrites it. A clash sweep
+leaves the part out. A mate to the part, an edit of it, drilling it,
+importing it, and moving, fixing or removing its occurrence are refused
+naming the spring; undo puts the part back with the spring.
+
+**Over a motion.** `run_motion_study`'s answer carries `springs`: per
+spring its length and force range, the samples where it is solid
+(`solid_at`) or past its maximum (`over_max_at`), and `refused`, the first
+of them worded. A spring refused at any sample makes the run not `clean`,
+and the Motion window writes the reason under the run's verdict.
+`spring_report {study, driver_speed?}` reads the stored, current run and
+answers per sample the length, `length_per_driver` (mm per degree or per mm
+of the driver, by central differences), the force and its state (`ok`,
+`solid`, `over_max`). A damper's force needs `driver_speed` (deg/s or
+mm/s); without it the force is null, saying why. The rows are computed at
+answer time from the run's stored poses, so a spring edit does not stale a
+run.
+
+**In mate reactions.** [`mate_reactions`](#mate-reactions) and a reaction
+case put each spring's force on its two ends as loads along the line
+between them (none on a fixed end), and a pose answers `springs`
+[{spring, name, length_mm, force_n}]. A spring solid or past its maximum
+at the pose is refused, naming it. A slide held against a return spring
+holds exactly the spring's force.
+
+**Interchange.** The part is an ordinary part: the [BOM](#bill-of-materials)
+has its row with a `designation` ("coil spring, wire 3 mm, coil 20 mm, 10
+coils, free 80 mm, 2 N/mm", or the damper's body, rod and damping), and
+STEP and renders take it where the assembly stands. `list_occurrences`
+marks its occurrence `spring`, and `get_state` on its part names the
+spring that owns it.
+
+### Springs in the GUI
+
+The Route tool has a Spring kind (`###route_kind_spring`): drag from a
+Frame to another Frame, or onto a part for a point end there, and the
+spring is made with defaults derived from what it spans -- free at the
+length it spans now, the coil a quarter of that, the wire an eighth of
+the coil, coils to a pitch of three wires, and the rate a steel coil's
+(`G d^4 / (8 D^3 n)`, G = 79.3 GPa). The Model panel's Springs section
+lists each with its length and force where it stands (or `refused`, the
+reason in its tooltip), edits the free length, rate and preload (a
+damper's damping) as one undo step each, and removes it.
 
 ## Assembly sequences
 
@@ -2717,6 +2803,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `motion_video_status`.
 - Statics: `mate_reactions` ([mate reactions](#mate-reactions)), in
   `src/remote/RemoteReactions.cpp`.
+- Springs: `add_spring`, `set_spring`, `remove_spring`, `list_springs`,
+  `spring_report` ([springs](#springs)), in `src/remote/RemoteSprings.cpp`.
 - Exploded views: `add_exploded_view`, `remove_exploded_view`,
   `list_exploded_views`, `set_explode_step`, `auto_explode`, `set_explode`.
 - Sequences: `set_assembly_sequence`, `get_assembly_sequence`;
@@ -2757,6 +2845,7 @@ one.
 | `src/core/MateLimits.cpp` | mate limits: what a type takes, `MateRangeProblem`, `RangeRefusal`, `ClampToRange`, `ClampToCone` |
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
 | `src/core/MateReactions.{h,cpp}` | [mate reactions](#mate-reactions): the request, the problem at a pose, the statics |
+| `src/core/Spring.{h,cpp}` | [springs](#springs): the law, the states, the ends resolved, a spring over a run; its part is written by `src/ui/SpringActions.{h,cpp}` |
 | `src/core/ContactFollower.{h,cpp}` | the contact relation: sections, the first touch, the table and its cache |
 | `src/core/FollowerCheck.{h,cpp}` | the follower check: the cuts across the width, pressure angle, deviation, gravity and drops |
 | `src/core/SequenceTimeline.{h,cpp}` | an assembly sequence's timeline: each step's parts in time along their path |
@@ -2896,6 +2985,17 @@ one.
   own; each undone with Ctrl+Z. `properties/part_source_from_the_panel`
   (`GuiTestsModeling.cpp`): a process picked, Bought declared once it names
   a vendor and a part number, each one undo step.
+- Springs: `tests/test_spring.cpp` (`-L spring`): the law (a rate with
+  preload, a table, a damper, solid and past the maximum, the definitions
+  refused), a slide's spring at every sample of a motion study against its
+  closed form, a damper's force at a driver speed, refusal at solid height
+  and past the maximum over a run, a held slide holding the spring's force
+  in mate reactions, and the golden (`assembly/vNEXT-springs.json`) with
+  the reader's refusals. `tests/spring_smoke.py`: the RPCs on a slide, the
+  BOM row, a run that goes solid (`springs`, `spring_report`),
+  `mate_reactions`, STEP, undo, save and reopen. GUI test
+  `assembly/spring_from_ports` (`GuiTestsRoutes.cpp`): the Route tool's
+  Spring kind between two Frames and onto a part, one undo step each.
 
 ## Not built
 
@@ -2917,6 +3017,12 @@ one.
   clash statically and over motion studies. A contact relation's follower
   check adds gravity and a steady drive speed (`check_followers`), not
   springs, friction or impact.
+- A spring's force acting in a motion study: a study is kinematic, so a
+  spring is measured over it and refuses it, but does not move it; a
+  spring's force in `check_followers`; a spring or damper end inside a
+  flexible placement; a nonlinear damper (a force table against speed); a
+  spring's buckling or its stress (`spring_report` gives the force, not
+  the wire's shear).
 - A follower in free fall in a study, its Play or its film. A study is
   kinematic: over a cam's drop its follower comes down the step face with
   the cam, which is not how fast it falls. The woodcutter's axe lands 58

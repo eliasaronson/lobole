@@ -20,6 +20,7 @@
 #include "core/features/CamProfileFeature.h"
 #include "core/io/Serialization.h"
 #include "remote/RemotePrint.h"
+#include "remote/RemoteSprings.h"
 #include "remote/results/MotionResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
@@ -953,6 +954,15 @@ MotionResult ResultOf(const AssemblyDocument& asmDoc, const motion::Result& r,
       out.appeared.push_back(PairOf(c));
     }
   out.clean = r.clean && r.checkedClashes && !r.cancelled && r.error.empty();
+  // A spring solid or past its maximum at a sample refuses the run
+  // (docs/assemblies/README.md#springs): read from the poses, so a stored
+  // run answers for the springs as they are defined now.
+  if (!asmDoc.GetSprings().empty()) {
+    out.springs = SpringsOverRun(asmDoc, r, false, std::nullopt);
+    for (const MotionSpring& ms : *out.springs)
+      if (ms.refused)
+        out.clean = false;
+  }
   out.seated_contacts = seated.size();
   out.worst_sample = r.worstSample;
   out.pairs_checked = r.pairsChecked;
@@ -1966,6 +1976,7 @@ MotionRun RunOf(MotionResult&& r) {
   out.input_hash = std::move(r.input_hash);
   out.receipt = std::move(r.receipt);
   out.trace = std::move(r.trace);
+  out.springs = std::move(r.springs);
   return out;
 }
 
@@ -2168,6 +2179,9 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
         const bool stale = ui::MotionResultStale(state, s.id);
         j.stale = stale;
         j.clean = r->clean && r->checkedClashes && !stale;
+        for (const MotionSpring& ms : SpringsOverRun(asmDoc, *r, false, {}))
+          if (ms.refused)
+            j.clean = false;
         j.collision_checked = r->checkedClashes;
       }
       j.running = running;

@@ -88,13 +88,15 @@ struct OccurrenceRow {
   std::optional<std::string> material;
   std::optional<std::string> attach_error;
   std::optional<std::string> attach_warning;
+  // the spring whose part this placement is (docs/assemblies/README.md#springs)
+  std::optional<uint64_t> spring;
 };
 LOBOLE_RESULT(OccurrenceRow, configuration_id, fixed, id, name, part_id,
               part_version, ref_kind, transform, type, visible, bbox_max,
               bbox_min, attach_offset, attach_rotation, attach_seat,
               attach_inner_path, attached_to, flexible, in_bom, inner_mate_dofs,
               inner_poses, leaf_count, leaves, material, attach_error,
-              attach_warning)
+              attach_warning, spring)
 
 struct OccurrenceList {
   std::vector<OccurrenceRow> occurrences;

@@ -43,7 +43,9 @@ constexpr MethodDoc ReactionsMethods[] = {
      "accelerating, in g (each moving part's mass against it); `hold`: "
      "[{mate}], mates whose free DOF the case holds (a damper). A free DOF "
      "the loads do work on is refused naming the mate and the force or "
-     "torque on it; a flexible placement, a mate in error or a relation "
+     "torque on it. Each spring's force is a load on its two ends "
+     "(`springs` per pose; one solid or past its maximum is refused); a "
+     "flexible placement, a mate in error or a relation "
      "that is not linear is refused. `study` with `sample` | `samples` "
      "(omitted: all) reads a stored run. Per pose, per mate: force_n and "
      "moment_n_mm (what a puts on b, at b's connector origin, world), axial_n "
@@ -187,6 +189,11 @@ ReactionPose PoseOf(const reactions::Prepared& prep,
   out.residual_n_mm = s.residualNmm;
   out.determinate = s.determinate;
   out.shared_among = s.sharedAmong;
+  if (!pr.springs.empty()) {
+    out.springs.emplace();
+    for (const reactions::SpringLoad& l : pr.springs)
+      out.springs->push_back({l.spring, l.name, l.lengthMm, l.forceN});
+  }
   return out;
 }
 

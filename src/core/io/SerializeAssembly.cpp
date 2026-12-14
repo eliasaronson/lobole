@@ -12,6 +12,7 @@
 #include "core/Opening.h"
 #include "core/PatternMate.h" // IsPatternMate
 #include "core/RouteSolve.h"
+#include "core/Spring.h"
 
 #include <nlohmann/json.hpp>
 
@@ -2027,6 +2028,206 @@ Route RouteFromJson(const json& j) {
 
 // An opening (v283, docs/assemblies/routing.md#saved-form): its panel, what
 // passes through it, its clearance, shape and web.
+// ---- springs (vNEXT, docs/assemblies/README.md#springs) ---------------------
+
+json SpringEndToJson(const SpringEnd& e) {
+  json j{{"occurrence", e.at.occurrenceId}};
+  if (!e.at.innerPath.empty())
+    j["inner_path"] = e.at.innerPath;
+  if (e.pointMm)
+    j["point_mm"] = Vec3ToJson(*e.pointMm);
+  else
+    j["frame"] = e.at.anchor.frameId;
+  return j;
+}
+
+SpringEnd SpringEndFromJson(const json& j, const std::string& what) {
+  if (!j.is_object())
+    throw std::runtime_error(what + " is {occurrence, inner_path?, frame | "
+                                    "point_mm}");
+  readctx::RefuseUnknownKeys(
+      j, {"occurrence", "inner_path", "frame", "point_mm"}, what);
+  SpringEnd e;
+  e.at.occurrenceId = j.at("occurrence").get<uint64_t>();
+  if (j.contains("inner_path"))
+    e.at.innerPath = j.at("inner_path").get<std::vector<uint64_t>>();
+  if (j.contains("frame") == j.contains("point_mm"))
+    throw std::runtime_error(what + " is a Frame of a part (`frame`) or a "
+                                    "point in its coordinates (`point_mm`), "
+                                    "one of the two");
+  if (j.contains("frame")) {
+    e.at.anchor.frameId = j.at("frame").get<uint64_t>();
+    if (e.at.anchor.frameId == 0)
+      throw std::runtime_error(what + ": `frame` is a Frame feature's id, "
+                                      "not 0");
+  } else {
+    e.pointMm = Vec3FromJson(j.at("point_mm"));
+  }
+  return e;
+}
+
+namespace {
+
+double SpringNumber(const json& j, const char* key) {
+  if (!j.is_number())
+    throw std::runtime_error(std::string(key) + " is a number");
+  return j.get<double>();
+}
+
+} // namespace
+
+const std::vector<std::string>& SpringFieldKeys() {
+  static const std::vector<std::string> keys = {"kind",
+                                                "a",
+                                                "b",
+                                                "name",
+                                                "free_length_mm",
+                                                "rate_n_per_mm",
+                                                "table",
+                                                "preload_n",
+                                                "wire_d_mm",
+                                                "coil_d_mm",
+                                                "coils",
+                                                "damping_n_s_per_mm",
+                                                "body_d_mm",
+                                                "body_length_mm",
+                                                "rod_d_mm",
+                                                "max_length_mm",
+                                                "material"};
+  return keys;
+}
+
+void ReadSpringFields(const json& j, Spring& s) {
+  if (j.contains("kind")) {
+    const std::string k = j.at("kind").get<std::string>();
+    const auto kind = spring::KindFromName(k);
+    if (!kind)
+      throw std::runtime_error("kind '" + k + "' is not one of spring, damper");
+    s.kind = *kind;
+  }
+  if (j.contains("a"))
+    s.a = SpringEndFromJson(j.at("a"), "end a");
+  if (j.contains("b"))
+    s.b = SpringEndFromJson(j.at("b"), "end b");
+  if (j.contains("name"))
+    s.name = j.at("name").get<std::string>();
+  const auto num = [&](const char* key, double& out) {
+    if (j.contains(key))
+      out = j.at(key).is_null() ? 0.0 : SpringNumber(j.at(key), key);
+  };
+  num("free_length_mm", s.freeLengthMm);
+  num("preload_n", s.preloadN);
+  num("wire_d_mm", s.wireDMm);
+  num("coil_d_mm", s.coilDMm);
+  num("coils", s.coils);
+  num("damping_n_s_per_mm", s.dampingNsPerMm);
+  num("body_d_mm", s.bodyDMm);
+  num("body_length_mm", s.bodyLengthMm);
+  num("rod_d_mm", s.rodDMm);
+  if (j.contains("rate_n_per_mm")) {
+    const json& r = j.at("rate_n_per_mm");
+    if (r.is_null())
+      s.rateNPerMm.reset();
+    else
+      s.rateNPerMm = SpringNumber(r, "rate_n_per_mm");
+  }
+  if (j.contains("max_length_mm")) {
+    const json& r = j.at("max_length_mm");
+    if (r.is_null())
+      s.maxLengthMm.reset();
+    else
+      s.maxLengthMm = SpringNumber(r, "max_length_mm");
+  }
+  if (j.contains("table")) {
+    s.table.clear();
+    const json& t = j.at("table");
+    if (!t.is_null()) {
+      if (!t.is_array())
+        throw std::runtime_error("table is [{length_mm, force_n}, ...]");
+      for (const json& row : t) {
+        if (!row.is_object())
+          throw std::runtime_error("a table row is {length_mm, force_n}");
+        readctx::RefuseUnknownKeys(row, {"length_mm", "force_n"},
+                                   "spring table row");
+        s.table.push_back({SpringNumber(row.at("length_mm"), "length_mm"),
+                           SpringNumber(row.at("force_n"), "force_n")});
+      }
+    }
+  }
+  if (j.contains("material"))
+    s.material =
+        j.at("material").is_null() ? "" : j.at("material").get<std::string>();
+}
+
+json SpringToJson(const Spring& s) {
+  json j;
+  j["type"] = "Spring";
+  j["id"] = s.id;
+  j["name"] = s.name;
+  j["kind"] = spring::KindName(s.kind);
+  j["a"] = SpringEndToJson(s.a);
+  j["b"] = SpringEndToJson(s.b);
+  if (s.kind == SpringKind::Spring) {
+    j["free_length_mm"] = s.freeLengthMm;
+    if (s.rateNPerMm)
+      j["rate_n_per_mm"] = *s.rateNPerMm;
+    if (!s.table.empty()) {
+      json t = json::array();
+      for (const SpringTableRow& r : s.table)
+        t.push_back({{"length_mm", r.lengthMm}, {"force_n", r.forceN}});
+      j["table"] = std::move(t);
+    }
+    if (s.preloadN != 0.0)
+      j["preload_n"] = s.preloadN;
+    j["wire_d_mm"] = s.wireDMm;
+    j["coil_d_mm"] = s.coilDMm;
+    j["coils"] = s.coils;
+  } else {
+    j["damping_n_s_per_mm"] = s.dampingNsPerMm;
+    j["body_d_mm"] = s.bodyDMm;
+    j["body_length_mm"] = s.bodyLengthMm;
+    j["rod_d_mm"] = s.rodDMm;
+  }
+  if (s.maxLengthMm)
+    j["max_length_mm"] = *s.maxLengthMm;
+  if (!s.material.empty())
+    j["material"] = s.material;
+  j["part_id"] = s.partId;
+  j["occurrence"] = s.occurrenceId;
+  return j;
+}
+
+Spring SpringFromJson(const json& j) {
+  readctx::RequireTag(j, "Spring", "spring");
+  std::vector<std::string> keys = SpringFieldKeys();
+  for (const char* k : {"type", "id", "part_id", "occurrence"})
+    keys.push_back(k);
+  for (auto it = j.begin(); it != j.end(); ++it)
+    if (std::find(keys.begin(), keys.end(), it.key()) == keys.end()) {
+      std::string list;
+      for (const std::string& k : keys)
+        list += (list.empty() ? "" : ", ") + k;
+      throw std::runtime_error("unknown spring key '" + it.key() +
+                               "' (accepted: " + list + ")");
+    }
+  Spring s;
+  s.id = j.at("id").get<uint64_t>();
+  const std::string what = "spring " + std::to_string(s.id);
+  if (!j.contains("kind") || !j.contains("a") || !j.contains("b"))
+    throw std::runtime_error(what + ": a spring states its kind and its two "
+                                    "ends a and b");
+  try {
+    ReadSpringFields(j, s);
+  } catch (const std::exception& e) {
+    throw std::runtime_error(what + ": " + e.what());
+  }
+  if (const std::string why = spring::Refusal(s); !why.empty())
+    throw std::runtime_error(what + " ('" + s.name + "'): " + why);
+  s.partId = j.at("part_id").get<uint64_t>();
+  s.occurrenceId = j.at("occurrence").get<uint64_t>();
+  return s;
+}
+
 json OpeningToJson(const Opening& o) {
   json j;
   j["type"] = "Opening";

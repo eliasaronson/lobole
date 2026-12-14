@@ -455,6 +455,7 @@ set(core_sources
     src/core/BentPath.cpp
     src/core/Route.cpp
     src/core/RouteSolve.cpp
+    src/core/Spring.cpp
     src/core/RouteField.cpp
     src/core/Opening.cpp
     src/core/RouteSites.cpp
@@ -1171,6 +1172,7 @@ set(app_sources
     src/ui/FastenerActions.cpp
     src/ui/BoltLoads.cpp
     src/ui/RouteActions.cpp
+    src/ui/SpringActions.cpp
     src/ui/OpeningActions.cpp
     src/ui/RouteClips.cpp
     src/ui/HarnessDrawing.cpp
@@ -1245,6 +1247,7 @@ set(app_sources
     src/remote/RemoteAssembly.cpp
     src/remote/RemoteMotion.cpp
     src/remote/RemoteReactions.cpp
+    src/remote/RemoteSprings.cpp
     src/remote/RemoteProject.cpp
     src/remote/RemoteTemplates.cpp
 )

@@ -39,6 +39,7 @@ add_executable(designer_tests
     test_opening.cpp
     test_route_motion.cpp
     test_route_pair.cpp
+    test_spring.cpp
     test_route_saved.cpp
     test_route_spans.cpp
     test_route_sites.cpp
@@ -893,6 +894,14 @@ add_test(NAME mate_reactions_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mate_reactions_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(mate_reactions_smoke PROPERTIES TIMEOUT 120)
+
+# Springs and dampers (docs/assemblies/README.md#springs) over the RPC: on a
+# slide, posed, through a motion study that goes solid, held in
+# mate_reactions, the BOM, STEP, undo and save/reopen.
+add_test(NAME spring_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/spring_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(spring_smoke PROPERTIES TIMEOUT 120)
 
 # Relations (v83): a gear pair's ratio derived from tooth counts and driven
 # from either side, a rack, the refusals — over the RPC, headless.

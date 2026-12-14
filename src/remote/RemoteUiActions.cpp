@@ -68,7 +68,8 @@
 #include "ui/SettingsWindow.h"    // ApplySettings / the save debounce
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
-#include "ui/Toolbar.h"           // RevealToolbarButton
+#include "ui/SpringActions.h"
+#include "ui/Toolbar.h" // RevealToolbarButton
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
 
@@ -1744,6 +1745,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         if (state.document.get() == docBefore) {
           std::string why =
               remote::RoutePartEditRefusal(state, docBefore, saveStampBefore);
+          if (why.empty())
+            why = ui::SpringPartEditRefusal(state, docBefore, saveStampBefore);
           // An assembly's openings are its own to write
           // (docs/assemblies/routing.md#the-opening-feature).
           if (why.empty())

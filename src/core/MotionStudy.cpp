@@ -931,8 +931,9 @@ std::vector<Placed> PlaceBodies(const AssemblyDocument& asmDoc,
     // A route's part is a fixed solid here while its clips move with the
     // mechanism: its clearance over the motion is route_report's
     // (docs/assemblies/routing.md#over-a-motion), not a clash of this sweep.
-    if (!inst.visible || inst.part == nullptr ||
-        inst.part->RouteOwnerOf().IsSet())
+    // A spring's is the same: its length over the motion is spring_report's
+    // (docs/assemblies/README.md#springs).
+    if (!inst.visible || inst.part == nullptr || inst.part->AssemblyOutput())
       continue;
     const Occurrence* root = asmDoc.FindById(inst.rootOccurrenceId);
     Key key{inst.rootOccurrenceId, 0};
