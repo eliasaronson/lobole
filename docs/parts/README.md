@@ -1200,7 +1200,7 @@ standard gives no masses, so a clamp weighs what its drawn steel does.
 
 **The clamp** (`HoseClampFeature`,
 `src/core/features/HoseClampFeature.{h,cpp}`, JSON type `HoseClamp`
-{size, clamp_d_mm}, vNEXT) is SIMPLIFIED: the band, b1 wide and s1 (the
+{size, clamp_d_mm}, v288) is SIMPLIFIED: the band, b1 wide and s1 (the
 range's upper value) thick, its inside on `clamp_d_mm` -- the diameter it
 is closed on, within its range, refused outside it -- and the housing as
 an envelope b2 by b2 by h1 on +X, the two housing sizes the standard
@@ -1239,7 +1239,7 @@ housing against its row, a hose between two barbs clamped at both ends
 on its axis (one BOM row of two, bought, weighed), a second clamp, a
 foreign band and a node that is no end refused changing nothing, and both
 clamps failing once the hose grows past their range. Golden
-`vNEXT-hose-clamp`.
+`v288-hose-clamp`.
 
 ## RPCs
 

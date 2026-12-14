@@ -541,7 +541,7 @@ The SDK's `Part.mirror(sources=None, plane="yz", all_bodies=False)` builds
 one. `tests/test_pattern.cpp`: several seeds and `all_bodies` each kept
 and named, a `mass_g` kept on both hands and following an edit, a fused
 pair weighing both shares, the refusals and the round trip; golden
-`vNEXT-pattern-mirror-sources`.
+`v288-pattern-mirror-sources`.
 
 ### Rib
 

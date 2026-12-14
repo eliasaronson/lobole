@@ -1305,7 +1305,7 @@ TEST_CASE(
   const fs::path dir =
       fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
   for (const char* name :
-       {"v279-route-spans", "v279-route-swivel", "vNEXT-route-mirror"}) {
+       {"v279-route-spans", "v279-route-swivel", "v288-route-mirror"}) {
     DYNAMIC_SECTION(name) {
       const fs::path golden = dir / (std::string(name) + ".json");
       fs::path expectPath = golden;

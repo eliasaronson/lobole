@@ -551,7 +551,7 @@ struct Route {
   std::optional<double> fill;
   uint64_t partId = 0;       // the part slot it writes
   uint64_t occurrenceId = 0; // that part's placement here
-  // vNEXT: the OTHER HAND of route `route`
+  // v288: the OTHER HAND of route `route`
   // (docs/assemblies/routing.md#a-routes-other-hand): its definition is the
   // source's, its nodes reflected about the plane (a point and a normal,
   // assembly frame) and each stop re-resolved on the Frame standing at its

@@ -351,7 +351,7 @@ gone errors naming it. Editing it is refused, naming its source
 (`set_route`, `insert_route_node`, moving or removing a node): edit the
 source. A mirror of a mirror is refused. Its `list_routes` row carries
 `mirror_of`. `tests/route_mirror_smoke.py`, golden
-`assembly/vNEXT-route-mirror`.
+`assembly/v288-route-mirror`.
 
 ## Wires and bundles
 

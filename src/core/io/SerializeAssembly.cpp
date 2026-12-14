@@ -1714,7 +1714,7 @@ json RouteToJson(const Route& r) {
     j["fill"] = *r.fill;
   j["part_id"] = r.partId;
   j["occurrence"] = r.occurrenceId;
-  if (r.mirrorOf) // vNEXT: the other hand of a route
+  if (r.mirrorOf) // v288: the other hand of a route
     j["mirror_of"] = {{"route", r.mirrorOf->route},
                       {"origin_mm", Vec3ToJson(r.mirrorOf->originMm)},
                       {"normal", Vec3ToJson(r.mirrorOf->normal)}};
@@ -1910,7 +1910,7 @@ Route RouteFromJson(const json& j) {
                                     "`max_unsupported_mm` are above 0");
   r.partId = j.at("part_id").get<uint64_t>();
   r.occurrenceId = j.at("occurrence").get<uint64_t>();
-  if (j.contains("mirror_of")) { // vNEXT
+  if (j.contains("mirror_of")) { // v288
     const json& m = j.at("mirror_of");
     readctx::RefuseUnknownKeys(m, {"route", "origin_mm", "normal"},
                                "route mirror_of");

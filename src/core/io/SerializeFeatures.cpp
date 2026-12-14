@@ -1697,7 +1697,7 @@ json FeatureToJson(const Feature& feature) {
                  dynamic_cast<const SphericalInnerRingFeature*>(&feature)) {
     j["designation"] = ball->designation; // v245
   } else if (auto* clamp = dynamic_cast<const HoseClampFeature*>(&feature)) {
-    j["size"] = clamp->size; // vNEXT
+    j["size"] = clamp->size; // v288
     WriteExpr(j, "clamp_d_mm", clamp->clampDMm);
   } else if (auto* ring = dynamic_cast<const RetainingRingFeature*>(&feature)) {
     j["standard"] = ring->standard; // v156
@@ -2508,9 +2508,9 @@ json FeatureToJson(const Feature& feature) {
   } else if (auto* pat = dynamic_cast<const PatternFeature*>(&feature)) {
     j["kind"] = PatternKindToString(pat->kind);
     j["source_id"] = pat->sourceId;
-    if (!pat->sources.empty()) // vNEXT
+    if (!pat->sources.empty()) // v288
       j["sources"] = pat->sources;
-    if (pat->allBodies) // vNEXT
+    if (pat->allBodies) // v288
       j["all_bodies"] = true;
     if (pat->kind == PatternKind::Mirror) {
       if (pat->planeId != 0)
@@ -2737,7 +2737,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "it into its bearing's row. Centre on the origin, bore axis +Z; faces "
      "<id>/bore, /sphere, /side_a|b",
      "designation:string"},
-    {"HoseClamp", kVersionNEXT,
+    {"HoseClamp", 288,
      "size: a DIN 3017-1 form A worm-drive clamp's range x band ('20-32x9'; "
      "list_hose_clamps lists them), clamp_d_mm (+_expr): the diameter it is "
      "closed on, within its range. Read from the table, never "
@@ -4245,7 +4245,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "SphericalInnerRing") { // v245
     out = std::make_unique<SphericalInnerRingFeature>(
         name, j.at("designation").get<std::string>());
-  } else if (type == "HoseClamp") { // vNEXT
+  } else if (type == "HoseClamp") { // v288
     auto clamp = std::make_unique<HoseClampFeature>(
         name, j.at("size").get<std::string>(), j.value("clamp_d_mm", 0.0));
     if (!ReadExpr(j, "clamp_d_mm", clamp->clampDMm))

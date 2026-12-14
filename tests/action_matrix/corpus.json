@@ -1327,14 +1327,14 @@
       "source": "tests/golden/v287-swept-volume.json"
     },
     {
-      "design": "golden/vNEXT-hose-clamp",
+      "design": "golden/v288-hose-clamp",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-hose-clamp.json"
+      "source": "tests/golden/v288-hose-clamp.json"
     },
     {
-      "design": "golden/vNEXT-pattern-mirror-sources",
+      "design": "golden/v288-pattern-mirror-sources",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-pattern-mirror-sources.json"
+      "source": "tests/golden/v288-pattern-mirror-sources.json"
     },
     {
       "design": "generator/gear",
