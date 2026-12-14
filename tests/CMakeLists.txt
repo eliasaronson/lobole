@@ -98,6 +98,7 @@ add_executable(designer_tests
     test_project_trust.cpp
     test_project_extension.cpp
     test_project_save_exact.cpp
+    test_import_parts.cpp
     test_project_release.cpp
     test_projectmerge.cpp
     test_projectstamp.cpp
@@ -1403,6 +1404,15 @@ add_test(NAME input_hashes_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/input_hashes_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(input_hashes_smoke PROPERTIES TIMEOUT 180)
+
+# import_parts (docs/modeling/README.md#importing-parts): parts copied from a
+# saved project hash as they did, read rather than built; their requirements
+# read current after the import and after a save and a reopen; each refusal
+# changes nothing. Headless.
+add_test(NAME import_parts_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/import_parts_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(import_parts_smoke PROPERTIES TIMEOUT 180)
 
 # lobole.stages (docs/scripting/sdk.md#staged-pipelines): skip-if-unchanged,
 # module traces with `rebuilt, unchanged` downstream short-circuit, param

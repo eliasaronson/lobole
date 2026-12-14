@@ -120,6 +120,20 @@ static constexpr MethodDoc ProjectMethods[] = {
      "A save to any other path is never refused for it.",
      "path:string, message?:string, force?:bool, overwrite_lossy?:bool",
      remote::NotInBatch, remote::Returns<remote::SaveProjectAnswer>()},
+    {"import_parts",
+     "Copy parts {path, parts: [name]} from the saved project at `path` "
+     "into this one, each under its name, with its features, baked bodies "
+     "(read, not built), materials, mass and source. Each keeps its "
+     "document id unless this project ever used that id, else takes the "
+     "next; a copy (Derived, a hole pattern's) follows its source to its "
+     "new id. Refused, changing nothing: a name the file does not hold "
+     "(naming its parts), one this project already has, a copy whose "
+     "source `parts` does not list, a project variable or table the part "
+     "reads that is missing here or has another value. Returns parts[] "
+     "{name, id, from_id, bodies, rebuilt, folder?} and failed_features "
+     "(docs/modeling/README.md#importing-parts).",
+     "path:string, parts:string[]", remote::NotInBatch,
+     remote::Returns<ImportPartsAnswer>()},
     {"validation_revision",
      "Session revision of all model tabs, plus unresolved occurrence "
      "references. "
@@ -1394,6 +1408,40 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
           failed[0].feature + ": " + failed[0].error +
           (failed.size() > 1 ? " (failed_features lists every one)" : "");
     SetRegen(out, state.document.get(), NothingBefore());
+    return remote::Answer(out);
+  }
+  if (m == "import_parts") {
+    const std::string path = p.at("path").get<std::string>();
+    const std::vector<std::string> names =
+        p.at("parts").get<std::vector<std::string>>();
+    auto imported = ui::ImportParts(state, path, names);
+    if (!imported)
+      throw std::runtime_error(imported.error());
+    ImportPartsAnswer out;
+    out.path = ui::NormalizeProjectPick(path);
+    for (const ui::ImportedPart& ip : *imported) {
+      ImportedPartRow row{ip.name,   ip.id,      ip.fromId,
+                          ip.bodies, ip.rebuilt, std::nullopt};
+      if (!ip.folder.empty())
+        row.folder = ip.folder;
+      out.parts.push_back(std::move(row));
+      for (size_t slot = 0; slot < state.parts.size(); slot++) {
+        const Document* d =
+            state.parts[slot].id == ip.id ? ui::SlotDoc(state, slot) : nullptr;
+        if (d == nullptr)
+          continue;
+        for (const auto& f : d->GetFeatures())
+          if (!f->GetError().empty())
+            out.failed_features.push_back(
+                {ip.name, f->GetName(), f->GetId(), f->GetError()});
+      }
+    }
+    if (const auto& failed = out.failed_features; !failed.empty())
+      out.warning =
+          std::to_string(failed.size()) +
+          " feature(s) failed to build: " + failed[0].part + " / " +
+          failed[0].feature + ": " + failed[0].error +
+          (failed.size() > 1 ? " (failed_features lists every one)" : "");
     return remote::Answer(out);
   }
   if (m == "checkpoint_create") {

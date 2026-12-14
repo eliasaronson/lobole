@@ -240,6 +240,21 @@ def main():
                         part, occ, setup = build_fixture(d, cam)
                         baselines = make_baselines()
                         tab, method, base = baselines[i]
+            # import_parts' baseline reads a saved project holding a part
+            # the open one does not have.
+            d.call("add_part", name="Import me")
+            d.call("save_project", path=path("src.lob"))
+            d.call("delete_part", part="Import me")
+            d.call("set_active_part", part=part["name"])
+            check("import_parts unknown part", "import_parts",
+                  {"path": path("src.lob"), "parts": ["Nope"]},
+                  needle="its parts are", tab=part["name"])
+            check("import_parts a name it has", "import_parts",
+                  {"path": path("src.lob"), "parts": [part["name"]]},
+                  needle="already has a document named", tab=part["name"])
+            check("import_parts missing path", "import_parts",
+                  {"path": path("none.lob"), "parts": ["Import me"]},
+                  needle="does not exist", tab=part["name"])
             # The baselines must be the real thing, or the variants above
             # proved nothing: each one, as written, is accepted.
             for tab, method, base in baselines:

@@ -2778,6 +2778,57 @@ fusing them one at a time is O(n²) in the accumulated tool. If any pair
 overlaps it fuses all the cutters, because a boolean against a compound whose
 pieces interfere fails outright.
 
+## Importing parts
+
+`import_parts {path, parts: [name]}` (`ui::ImportParts`,
+`src/ui/ProjectActions.cpp`; the row in `src/remote/RemoteProject.cpp`,
+`NotInBatch` because it reads a file) copies part documents from a saved
+project into the open one: a bracket drawn once, taken into every project
+that needs it. Each part comes whole -- its features with their parameters
+and expressions, its own variables and configurations, its baked bodies,
+materials and appearances, mass overrides, part mass and source -- under its
+name, and the tab in front stays in front. A source of one document (a lone
+`.lob` or `.json`) holds one part, named after its file; its variables come
+along as the part's own.
+
+**It reads, it does not build.** Each part is loaded as an open loads it,
+in its own project's scope, from its baked geometry where that still
+matches its features, then pointed at the open project's scope, where
+every feature is found cached. Its input hash
+([input hashes](../scripting/rpc.md#input-hashes)) is the one it had where
+it came from, so a requirement checked on it reads current, and still does
+after a save and a reopen. The reply's `rebuilt` says when a part was built
+instead: its saved geometry was not usable, or a copy in it was renumbered
+(below), which re-keys that feature.
+
+**Ids.** A part keeps its document id when the open project never handed
+that id out (it is at or above the project's allocator); otherwise it
+takes the next free one. An id below the allocator may still be named by a
+requirement or a simulation of a deleted document, which would then
+resolve to the import. A copy inside the imported parts -- a
+[Derived](derived.md), a hole pattern's copy -- names its source part by
+id, and follows it to its new one.
+
+**Refused, changing nothing** -- every check runs before the open project
+changes ([a refused call changes nothing](../scripting/rpc.md#a-refused-call-changes-nothing)):
+
+- a path that is not a project, a name the file does not hold (naming the
+  parts it holds), an assembly or other document named as a part;
+- a name the open project already has, or a name listed twice: names
+  address tabs, and two are never merged;
+- a copy whose source part `parts` does not list, naming it, and a part
+  that is a route's output (its assembly writes it);
+- a project variable the part reads that the open project lacks or gives
+  another value, and a table it reads that is missing here or holds other
+  cells: the part would build as another part under the same name;
+- a generated component whose namespace and key a part here already has;
+- a part that does not read whole (a lossy load, [a lossy
+  load](../versioning/README.md#a-lossy-load)).
+
+Its drawings, simulations, assemblies and requirements stay in the project
+it came from. `tests/test_import_parts.cpp` and `tests/import_parts_smoke.py`
+hold it to this, and `refused_calls_smoke` to its refusals.
+
 ## Code map
 
 | where | what |

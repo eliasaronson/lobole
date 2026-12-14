@@ -444,6 +444,11 @@ unmatched open studies keep what they already have, and a missing or invalid
 `path` is refused before anything is installed. `tests/refused_calls_smoke.py`
 and `tests/test_sim_storage.cpp` gate it.
 
+`import_parts {path, parts}` copies parts from a saved project the same
+way, read from their baked geometry rather than built, so each part's
+input hash here is the one it had there and a requirement checked on it
+reads current ([importing parts](../modeling/README.md#importing-parts)).
+
 ### A name names one thing
 
 A parameter that names an occurrence, a mate, a configuration, an exploded

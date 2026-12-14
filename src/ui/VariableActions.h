@@ -118,6 +118,9 @@ bool RemovePartVariable(AppState& state, Document& doc, const std::string& name,
                                              const std::string& name);
 [[nodiscard]] std::vector<std::string>
 ProjectTableReferences(AppState& state, const std::string& name);
+// Does expression `text` read table `name` (a lookup naming it, quoted)?
+[[nodiscard]] bool ExprReadsTable(const std::string& text,
+                                  const std::string& name);
 
 // Pushes ONE project-variable undo entry for an edit that is about to change
 // both the project variables and some features' fields: undo restores the

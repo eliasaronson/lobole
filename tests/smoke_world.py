@@ -264,6 +264,10 @@ def outside_baselines(part, setup, out, cam):
          {"command": "part.fillet", "chord": "Shift+B"}),
         (part["name"], "save_machine",
          {"machine": {"name": "Refusal test mill"}}),
+        # The source refused_calls_smoke saves before it runs this as
+        # written (a part the open project does not have).
+        (part["name"], "import_parts",
+         {"path": path("src.lob"), "parts": ["Import me"]}),
         ("Asm", "export_bom", {"path": path("bom.csv")}),
         ("Dwg", "export_drawing", {"path": path("d.svg")}),
         ("Job", "cam_post",

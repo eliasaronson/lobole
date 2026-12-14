@@ -322,6 +322,26 @@ LOBOLE_RESULT_EXTENDS(OpenProjectAnswer, ProjectEdit, autosave_available,
                       rebuild_reason, dropped, failed_features,
                       building_features, warning)
 
+// import_parts: each part copied in, its id here and where it came from,
+// and whether its features were built again rather than read.
+struct ImportedPartRow {
+  std::string name;
+  uint64_t id;
+  uint64_t from_id;
+  uint64_t bodies;
+  bool rebuilt;
+  std::optional<std::string> folder;
+};
+LOBOLE_RESULT(ImportedPartRow, name, id, from_id, bodies, rebuilt, folder)
+
+struct ImportPartsAnswer {
+  std::string path;
+  std::vector<ImportedPartRow> parts;
+  std::vector<OpenFailedFeature> failed_features;
+  std::optional<std::string> warning;
+};
+LOBOLE_RESULT(ImportPartsAnswer, path, parts, failed_features, warning)
+
 // checkpoint_create: a named version (`ref`, the project in git) or, with
 // no git, a snapshot of the active part (`path`, `part_only`).
 struct CheckpointCreated {

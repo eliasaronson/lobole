@@ -829,31 +829,33 @@ std::string SetProjectTable(AppState& state, lookuptable::Table table) {
   return {};
 }
 
-std::vector<std::string> ProjectTableReferences(AppState& state,
-                                                const std::string& name) {
+bool ExprReadsTable(const std::string& text, const std::string& name) {
   // A reference is a lookup whose table is this one, by its quoted name:
   // the text holds "name" or 'name' right after lookup( -- the parser's
   // own rule for a table, read without compiling every expression.
-  const auto references = [&](const std::string& text) {
-    for (size_t at = text.find("lookup"); at != std::string::npos;
-         at = text.find("lookup", at + 1)) {
-      size_t i = at + 6;
-      while (i < text.size() &&
-             std::isspace(static_cast<unsigned char>(text[i])))
-        i++;
-      if (i >= text.size() || text[i] != '(')
-        continue;
+  for (size_t at = text.find("lookup"); at != std::string::npos;
+       at = text.find("lookup", at + 1)) {
+    size_t i = at + 6;
+    while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i])))
       i++;
-      while (i < text.size() &&
-             std::isspace(static_cast<unsigned char>(text[i])))
-        i++;
-      if (i < text.size() && (text[i] == '"' || text[i] == '\'') &&
-          text.compare(i + 1, name.size(), name) == 0 &&
-          i + 1 + name.size() < text.size() &&
-          text[i + 1 + name.size()] == text[i])
-        return true;
-    }
-    return false;
+    if (i >= text.size() || text[i] != '(')
+      continue;
+    i++;
+    while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i])))
+      i++;
+    if (i < text.size() && (text[i] == '"' || text[i] == '\'') &&
+        text.compare(i + 1, name.size(), name) == 0 &&
+        i + 1 + name.size() < text.size() &&
+        text[i + 1 + name.size()] == text[i])
+      return true;
+  }
+  return false;
+}
+
+std::vector<std::string> ProjectTableReferences(AppState& state,
+                                                const std::string& name) {
+  const auto references = [&](const std::string& text) {
+    return ExprReadsTable(text, name);
   };
   std::vector<std::string> refs;
   for (const Parameter& p : state.projectParameters)
