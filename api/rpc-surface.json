@@ -183,6 +183,7 @@
   "history_log": ["limit"],
   "history_restore": ["commit"],
   "import_catalog": ["expected_hash", "options", "path"],
+  "import_parts": ["parts", "path"],
   "import_sketch": ["construction_layers", "keep_origin", "layers", "path", "plane", "sketch_id", "units"],
   "import_step": ["allow_large_mesh", "as_assembly", "keep_origin", "min_sides", "path", "placement", "representation", "scale", "turn_deg", "units", "up_axis"],
   "import_templates": ["path", "replace"],
