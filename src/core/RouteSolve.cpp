@@ -3080,14 +3080,21 @@ void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
     return;
   }
   const double horizon = *r.clearanceMm + kClearanceHorizonMm;
-  c = ClearanceCheck(r, field->Worst(r, solved, nodes, horizon), *r.clearanceMm,
-                     horizon);
-  if (c.status == "fail") {
+  c = ClearanceCheck(
+      r, field->Worst(r, solved, nodes, horizon, nullptr, Measure::Bodies),
+      *r.clearanceMm, horizon);
+  // The routes solved before it, when one is in its region
+  // (docs/assemblies/routing.md#routes-keep-clear-of-each-other): a row of
+  // their own, so the bodies' row reads as it did without them.
+  std::optional<Check> rc;
+  if (field->HasRoutes(r))
+    rc = RouteClearanceRow(r, *field, solved, nodes);
+  const auto tried = [&](Check& row) {
     if (r.kind == RouteKind::Rigid)
-      c.note += ": a hard line is bent where its via points are, not "
-                "steered -- move a via point";
+      row.note += ": a hard line is bent where its via points are, not "
+                  "steered -- move a via point";
     else
-      c.note +=
+      row.note +=
           ": " +
           (budget.kept == 0 ? std::string("no steering point moved it clear")
                             : std::to_string(budget.kept) + " steering point" +
@@ -3097,8 +3104,19 @@ void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
           std::to_string(budget.tried) +
           " tried; give it a via beyond, more length, or a smaller "
           "clearance";
-  }
+  };
+  if (c.status == "fail")
+    tried(c);
   solved.checks.push_back(c);
+  if (rc) {
+    if (rc->status == "fail") {
+      tried(*rc);
+      if (r.kind != RouteKind::Rigid)
+        rc->note += ", a higher priority than the other route, or bundled_with "
+                    "it if the two are meant to touch";
+    }
+    solved.checks.push_back(*rc);
+  }
 }
 
 std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,

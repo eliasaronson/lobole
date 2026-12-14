@@ -1304,8 +1304,8 @@ TEST_CASE(
   namespace fs = std::filesystem;
   const fs::path dir =
       fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
-  for (const char* name :
-       {"v279-route-spans", "v279-route-swivel", "v288-route-mirror"}) {
+  for (const char* name : {"v279-route-spans", "v279-route-swivel",
+                           "v288-route-mirror", "vNEXT-route-bundle"}) {
     DYNAMIC_SECTION(name) {
       const fs::path golden = dir / (std::string(name) + ".json");
       fs::path expectPath = golden;
@@ -1355,6 +1355,18 @@ TEST_CASE(
           CHECK(m->mirrorOf->normal.x == em.at("normal")[0].get<double>());
         }
       }
+      for (const char* key : {"priorities", "bundles"})
+        if (expect.contains(key))
+          for (const json& e : expect.at(key)) {
+            const Route* x =
+                (*loaded)->FindRouteById(e.at("route").get<uint64_t>());
+            REQUIRE(x != nullptr);
+            if (e.contains("priority"))
+              CHECK(x->priority == e.at("priority").get<int>());
+            if (e.contains("bundled_with"))
+              CHECK(x->bundledWith ==
+                    e.at("bundled_with").get<std::vector<uint64_t>>());
+          }
       // Round-trip Route through RouteToJson / RouteFromJson.
       for (const Route& each : (*loaded)->GetRoutes()) {
         const json rj = DocumentIO::RouteToJson(each);

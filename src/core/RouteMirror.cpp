@@ -240,6 +240,15 @@ bool DeriveMirror(const AssemblyDocument& asmDoc, Route& r,
   r.wires = src->wires;
   r.sleeve = src->sleeve;
   r.fill = src->fill;
+  // It yields as its source does, and is bundled with the other hands of
+  // the routes its source is bundled with (a route with no other hand
+  // stands on the source's side only).
+  r.priority = src->priority;
+  r.bundledWith.clear();
+  for (const uint64_t b : src->bundledWith)
+    for (const Route& x : asmDoc.GetRoutes())
+      if (x.mirrorOf && x.mirrorOf->route == b && x.id != r.id)
+        r.bundledWith.push_back(x.id);
   return true;
 }
 

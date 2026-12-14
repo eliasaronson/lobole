@@ -83,6 +83,10 @@ struct PoseRow {
   double minRadiusMm = 0.0; // 0: straight
   std::optional<double> clearanceMm;
   std::string nearest;
+  // the nearest other route built at this sample, and its gap
+  // (docs/assemblies/routing.md#routes-keep-clear-of-each-other)
+  std::optional<double> routeGapMm;
+  std::string nearestRoute;
   size_t steered = 0; // the steering points the run took at this sample
   // each stop with `swivel_deg`: its id, `z` as held, and `turnedDeg`
   std::vector<SolvedNode> turned;

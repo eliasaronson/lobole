@@ -51,6 +51,19 @@ namespace DocumentIO {
 
 namespace {
 
+// A route bundled with a route the assembly does not have is refused
+// (vNEXT, docs/assemblies/routing.md#routes-keep-clear-of-each-other):
+// remove_route takes its id out of the others' lists.
+void CheckRouteBundles(const std::vector<Route>& routes) {
+  for (const Route& r : routes)
+    for (const uint64_t b : r.bundledWith)
+      if (std::none_of(routes.begin(), routes.end(),
+                       [b](const Route& x) { return x.id == b; }))
+        throw std::runtime_error(
+            "route " + std::to_string(r.id) + ": `bundled_with` names route " +
+            std::to_string(b) + ", which the assembly does not have");
+}
+
 // Path classification (F3): a project folder name (`.lob`, or the old
 // `.dsgn`) or an existing directory is the directory format; picking the
 // index.json inside one opens the project.
@@ -1905,6 +1918,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
           }
         asmDoc->GetRoutes().push_back(std::move(rt));
       }
+      CheckRouteBundles(asmDoc->GetRoutes());
     }
     // Openings (v283).
     convertAll("openings", "openings", "opening", [&](const json& j) {
@@ -2375,6 +2389,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, rt.id);
             asmDoc->GetRoutes().push_back(std::move(rt));
           });
+          CheckRouteBundles(asmDoc->GetRoutes());
           each("openings", [&](const json& x) { // v283
             Opening o = OpeningFromJson(x);
             maxId = std::max(maxId, o.id);

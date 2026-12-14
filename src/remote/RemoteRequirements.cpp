@@ -3808,15 +3808,16 @@ Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
     if (!seen.count(w)) {
       // a check the route does not make is not a pass
       pass = false;
-      findings.push_back(
-          w + ": route '" + row.at("name").get<std::string>() +
-          "' makes no such check" +
-          (w == "clearance"      ? std::string(" (give it clearance_mm)")
-           : w == "clip_spacing" ? std::string(" (give it max_unsupported_mm)")
-           : w == "does_not_reach" || w == "length_change"
-               ? std::string(" (a hose's or cable's chain: "
-                             "fixed_length_mm, or a study)")
-               : std::string()));
+      findings.push_back(w + ": route '" + row.at("name").get<std::string>() +
+                         "' makes no such check" +
+                         (w == "clearance" || w == "route_clearance"
+                              ? std::string(" (give it clearance_mm)")
+                          : w == "clip_spacing"
+                              ? std::string(" (give it max_unsupported_mm)")
+                          : w == "does_not_reach" || w == "length_change"
+                              ? std::string(" (a hose's or cable's chain: "
+                                            "fixed_length_mm, or a study)")
+                              : std::string()));
     }
   if (row.contains("error"))
     findings.push_back(row.at("error"));

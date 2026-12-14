@@ -541,6 +541,13 @@ struct Route {
   // clearance check is not made (route_report measures it,
   // docs/assemblies/routing.md#clearance).
   std::optional<double> clearanceMm;
+  // vNEXT (docs/assemblies/routing.md#routes-keep-clear-of-each-other): a
+  // route keeping a clearance yields to the routes solved before it --
+  // those that do not steer, then higher `priority`, then lower id -- and
+  // is not measured against the routes it is bundled with (either names
+  // the other here, or the two pass through one stop).
+  int priority = 0;
+  std::vector<uint64_t> bundledWith;
   // The tree (docs/assemblies/routing.md#branching): pairs of node ids, one
   // per segment. Empty: the chain of `nodes` in order.
   std::vector<std::pair<uint64_t, uint64_t>> segments;

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -1706,6 +1707,12 @@ json RouteToJson(const Route& r) {
   // v263: the clearance it keeps (docs/assemblies/routing.md#clearance)
   if (r.clearanceMm)
     j["clearance_mm"] = *r.clearanceMm;
+  // vNEXT: how it yields to other routes
+  // (docs/assemblies/routing.md#routes-keep-clear-of-each-other)
+  if (r.priority != 0)
+    j["priority"] = r.priority;
+  if (!r.bundledWith.empty())
+    j["bundled_with"] = r.bundledWith;
   // v262: a tree's segments, and a loom's wires, sleeve and fill
   if (!r.segments.empty()) {
     json segs = json::array();
@@ -1761,13 +1768,29 @@ json RouteToJson(const Route& r) {
 
 Route RouteFromJson(const json& j) {
   readctx::RequireTag(j, "Route", "route");
-  readctx::RefuseUnknownKeys(
-      j,
-      {"type", "id", "name", "kind", "route_type", "section", "nodes",
-       "part_id", "occurrence", "slack_pct", "fixed_length_mm",
-       "max_unsupported_mm", "segments", "spans", "wires", "sleeve", "fill",
-       "clearance_mm", "mirror_of"},
-      "route");
+  readctx::RefuseUnknownKeys(j,
+                             {"type",
+                              "id",
+                              "name",
+                              "kind",
+                              "route_type",
+                              "section",
+                              "nodes",
+                              "part_id",
+                              "occurrence",
+                              "slack_pct",
+                              "fixed_length_mm",
+                              "max_unsupported_mm",
+                              "segments",
+                              "spans",
+                              "wires",
+                              "sleeve",
+                              "fill",
+                              "clearance_mm",
+                              "mirror_of",
+                              "priority",
+                              "bundled_with"},
+                             "route");
   Route r;
   r.id = j.at("id").get<uint64_t>();
   r.name = j.value("name", std::string{});
@@ -1882,6 +1905,39 @@ Route RouteFromJson(const json& j) {
     r.maxUnsupportedMm = j.at("max_unsupported_mm").get<double>();
   if (j.contains("clearance_mm"))
     r.clearanceMm = j.at("clearance_mm").get<double>();
+  if (j.contains("priority")) {
+    const nlohmann::json& v = j.at("priority");
+    if (!v.is_number_integer() ||
+        (v.is_number_unsigned()
+             ? v.get<uint64_t>() > INT_MAX
+             : v.get<int64_t>() < INT_MIN || v.get<int64_t>() > INT_MAX))
+      throw std::runtime_error(what +
+                               ": `priority` is a whole number in "
+                               "the int range, not " +
+                               v.dump());
+    r.priority = v.get<int>();
+  }
+  if (j.contains("bundled_with")) {
+    const json& b = j.at("bundled_with");
+    if (!b.is_array() || b.empty())
+      throw std::runtime_error(what + ": `bundled_with` is a non-empty list "
+                                      "of route ids");
+    for (const json& x : b) {
+      if (!x.is_number_unsigned())
+        throw std::runtime_error(what +
+                                 ": `bundled_with` lists route ids, "
+                                 "not " +
+                                 x.dump());
+      const uint64_t id = x.get<uint64_t>();
+      if (id == r.id || std::find(r.bundledWith.begin(), r.bundledWith.end(),
+                                  id) != r.bundledWith.end())
+        throw std::runtime_error(
+            what + ": `bundled_with` names " +
+            (id == r.id ? std::string("the route itself")
+                        : "route " + std::to_string(id) + " twice"));
+      r.bundledWith.push_back(id);
+    }
+  }
   if (j.contains("segments")) {
     for (const json& sj : j.at("segments")) {
       if (!sj.is_array() || sj.size() != 2)

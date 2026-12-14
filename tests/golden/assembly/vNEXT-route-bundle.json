@@ -1,0 +1,160 @@
+{
+  "format": "designer-document",
+  "version": 293,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Fitting",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 3,
+      "name": "Feed hose",
+      "part_id": 4,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 5,
+      "name": "Return hose",
+      "part_id": 6,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": [],
+  "routes": [
+    {
+      "type": "Route",
+      "id": 2,
+      "name": "Feed hose",
+      "kind": "hose",
+      "nodes": [
+        {
+          "id": 1,
+          "name": "Banjo",
+          "stop": {
+            "occurrence": 1,
+            "anchor": {
+              "frame": 1
+            }
+          }
+        },
+        {
+          "id": 2,
+          "name": "Hinge",
+          "stop": {
+            "occurrence": 1,
+            "anchor": {
+              "frame": 2
+            }
+          }
+        }
+      ],
+      "part_id": 4,
+      "occurrence": 3,
+      "section": {
+        "od_mm": 10.0,
+        "wall_mm": 2.0,
+        "min_bend_radius_mm": 30.0
+      },
+      "slack_pct": 15.0,
+      "clearance_mm": 5.0,
+      "priority": 2
+    },
+    {
+      "type": "Route",
+      "id": 4,
+      "name": "Return hose",
+      "kind": "hose",
+      "nodes": [
+        {
+          "id": 1,
+          "name": "Banjo",
+          "stop": {
+            "occurrence": 1,
+            "anchor": {
+              "frame": 1
+            }
+          }
+        },
+        {
+          "id": 2,
+          "name": "Hinge",
+          "stop": {
+            "occurrence": 1,
+            "anchor": {
+              "frame": 2
+            }
+          }
+        }
+      ],
+      "part_id": 6,
+      "occurrence": 5,
+      "section": {
+        "od_mm": 10.0,
+        "wall_mm": 2.0,
+        "min_bend_radius_mm": 30.0
+      },
+      "slack_pct": 15.0,
+      "clearance_mm": 5.0,
+      "bundled_with": [
+        2
+      ]
+    }
+  ]
+}

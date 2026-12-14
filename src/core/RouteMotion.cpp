@@ -218,6 +218,8 @@ bool WorseOverMotion(const Check& a, const Check& b) {
                           : b.value;
     return va < vb;
   }
+  if (a.name == "route_clearance") // the further under its pair's limit
+    return a.value - a.limit < b.value - b.limit;
   if (a.name == "does_not_reach")
     return a.limit > b.limit; // the larger reach to cover
   return a.value > b.value;   // clip_spacing: the longer
@@ -451,12 +453,32 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     }
   }
   const auto worse = WorseOverMotion;
+  // the worst of each row so far, by name and node
+  const auto keepWorst = [&](Per& p, Check c, size_t si) {
+    c.sample = static_cast<int>(si);
+    bool placed = false;
+    for (std::optional<Check>& w : p.worst)
+      if (w && w->name == c.name && w->node == c.node) {
+        if (worse(c, *w))
+          w = c;
+        placed = true;
+      }
+    if (!placed)
+      p.worst.push_back(c);
+  };
+  // In solve order at every sample, each route keeping a clearance steered
+  // against the runs built before it there as well as the bodies
+  // (docs/assemblies/routing.md#routes-keep-clear-of-each-other).
+  const std::vector<size_t> order = SolveOrder(in.routes);
   for (size_t si = 0; si < in.run->samples.size(); si++) {
     const motion::Sample& smp = in.run->samples[si];
     std::optional<AssemblyDocument> posed;
     std::optional<Neighbours> around;   // what the rows measure against
     std::optional<Leaves> steerAgainst; // what a run is steered against
-    for (size_t k = 0; k < in.routes.size(); k++) {
+    std::vector<Tube> tubes;            // the runs built here so far
+    std::vector<PairRoute> builtHere;
+    std::vector<size_t> builtK;
+    for (const size_t k : order) {
       RouteMotion& o = out[k];
       if (!o.error.empty())
         continue;
@@ -563,7 +585,9 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
             [&](const Reach& reads) -> std::shared_ptr<const Field> {
           if (!steerAgainst->Error().empty())
             return nullptr;
-          field = steerAgainst->Take(reads);
+          std::vector<FieldLeaf> others =
+              TubeLeaves(p.held, res.nodes, tubes, reads, nullptr);
+          field = WithTubes(steerAgainst->Take(reads), std::move(others));
           return field;
         };
         built = BuildAround(p.held, *p.section, res, &why, fieldFor, &seeds);
@@ -596,7 +620,8 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
         Neighbours::Gap g;
         if (in.clearanceTo.empty() && field) {
           // the solve's own row, against what it was steered against
-          g = field->Worst(r, *built, res.nodes, horizon);
+          g = field->Worst(r, *built, res.nodes, horizon, nullptr,
+                           Measure::Bodies);
           for (const Check& c : built->checks)
             if (c.name == "clearance")
               rows.push_back(c);
@@ -641,20 +666,35 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
           p.lastSteeredAt = si;
         }
       }
-      // the worst of each row so far, by name and node
-      for (Check c : rows) {
-        c.sample = static_cast<int>(si);
-        bool placed = false;
-        for (std::optional<Check>& w : p.worst)
-          if (w && w->name == c.name && w->node == c.node) {
-            if (worse(c, *w))
-              w = c;
-            placed = true;
-          }
-        if (!placed)
-          p.worst.push_back(c);
-      }
+      for (const Check& c : rows)
+        keepWorst(p, c, si);
       o.poses.push_back(row);
+      tubes.push_back(MakeTube(p.held, built));
+      builtHere.push_back({in.routes[k], built, res.nodes});
+      builtK.push_back(k);
+    }
+    // The routes' gaps to each other here, each pair measured from the
+    // later one's side as its solve measures it.
+    if (builtHere.size() > 1) {
+      const std::vector<PairGap> pairs = PairGaps(builtHere);
+      for (size_t b = 0; b < builtK.size(); b++) {
+        const size_t k = builtK[b];
+        const Route& r = *in.routes[k];
+        if (const std::optional<Check> c = RouteClearanceCheck(r, pairs))
+          keepWorst(per[k], *c, si);
+        PoseRow& row = out[k].poses.back();
+        for (const PairGap& pg : pairs)
+          if ((pg.earlier == r.id || pg.later == r.id) &&
+              (!row.routeGapMm || pg.gap.gapMm < *row.routeGapMm)) {
+            row.routeGapMm = pg.gap.gapMm;
+            row.nearestRoute =
+                pg.earlier == r.id ? pg.laterName : pg.earlierName;
+          }
+      }
+    } else if (builtK.size() == 1) {
+      const size_t k = builtK.front();
+      if (const std::optional<Check> c = RouteClearanceCheck(*in.routes[k], {}))
+        keepWorst(per[k], *c, si);
     }
   }
   (void)anyClearance;

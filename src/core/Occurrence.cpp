@@ -533,6 +533,9 @@ bool AssemblyDocument::RemoveRoute(uint64_t id) {
   if (it == m_routes.end())
     return false;
   m_routes.erase(it);
+  // no route stays bundled with one that is gone
+  for (Route& r : m_routes)
+    std::erase(r.bundledWith, id);
   m_version++;
   return true;
 }

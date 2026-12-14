@@ -432,6 +432,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A route takes `priority` (a whole number, written when not 0) and `bundled_with` [route ids] ([routes keep clear of each other](../assemblies/routing.md#routes-keep-clear-of-each-other)); a list naming the route itself, a route twice or a route the assembly does not have is refused. Golden `vNEXT-route-bundle` |
 
 ## Paths in a project
 

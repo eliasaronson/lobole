@@ -641,3 +641,100 @@ TEST_CASE("Per-span lengths and swivel_deg work over a motion study",
     CHECK(differs);
   }
 }
+
+TEST_CASE("Over a motion each route keeps clear of the runs built before it "
+          "at every sample, and keeps its worst gap",
+          "[route]") {
+  // The slider-crank's hose, and a second one 15 mm beside it along X:
+  // ten-millimetre hoses keeping 4 mm want 14 between centrelines, and
+  // the two loops lean together at the ends of the stroke.
+  auto sc = MakeSliderCrank();
+  AddFrame(*sc->ground, "port2", {135, 100, 0}, {0, 0, 1}, 12.0);
+  sc->ground->Regenerate();
+  AddFrame(*sc->slider, "port2", {15, 30, 0}, {0, 0, 1}, 12.0);
+  sc->slider->Regenerate();
+  MotionStudy study;
+  study.name = "half turn";
+  study.driverMate = sc->crankMate;
+  study.driverDof = MateDof::Rotation;
+  study.from = 0.0;
+  study.to = kPi;
+  study.samples = 9;
+  study.checkClash = false;
+  const motion::Result run =
+      motion::Run(sc->asmDoc, sc->Parts(), nullptr, study);
+  REQUIRE(run.error.empty());
+
+  const auto over = [&](std::optional<double> clearance) {
+    Route first = Hose(*sc, std::nullopt);
+    first.slackPct = 10.0;
+    Route second = first;
+    second.id = 101;
+    second.name = "Second";
+    second.nodes[0].at.anchor.frameId = FrameId(*sc->ground, 3);
+    second.nodes[1].at.anchor.frameId = FrameId(*sc->slider, 3);
+    second.clearanceMm = clearance;
+    std::string why;
+    for (Route* r : {&first, &second}) {
+      const auto sec = route::ResolveSection(*r, {}, &why);
+      REQUIRE(sec);
+      const route::Resolution res =
+          route::Resolve(sc->asmDoc, *r, *sec, sc->Parts(), nullptr);
+      r->solved = route::Build(*r, *sec, res, &why);
+      INFO(why);
+      REQUIRE(r->solved);
+    }
+    route::MotionIn in;
+    in.asmDoc = &sc->asmDoc;
+    in.parts = sc->Parts();
+    in.run = &run;
+    // listed later first: the order is the solve's, not the list's
+    in.routes = {&second, &first};
+    return route::OverMotion(in);
+  };
+  // Neither keeps a clearance: measured, not checked, and not moved.
+  const auto blind = over(std::nullopt);
+  REQUIRE(blind.size() == 2);
+  double blindLeast = std::numeric_limits<double>::infinity();
+  for (const route::PoseRow& p : blind[0].poses) {
+    REQUIRE(p.built);
+    REQUIRE(p.routeGapMm.has_value());
+    CHECK(p.nearestRoute == "Hose");
+    blindLeast = std::min(blindLeast, *p.routeGapMm);
+  }
+  CHECK(Find(blind[0], "route_clearance") == nullptr);
+  CHECK(blindLeast < 4.0); // they come nearer than the clearance asked
+
+  // The second keeps 4 mm: steered off the first wherever it can, its
+  // worst gap kept with the sample it is at -- and the first, which does
+  // not steer, answers the same pair.
+  const auto kept = over(4.0);
+  REQUIRE(kept.size() == 2);
+  double least = std::numeric_limits<double>::infinity();
+  size_t at = 0;
+  for (const route::PoseRow& p : kept[0].poses) {
+    REQUIRE(p.built);
+    REQUIRE(p.routeGapMm.has_value());
+    if (*p.routeGapMm < least) {
+      least = *p.routeGapMm;
+      at = p.index;
+    }
+  }
+  CHECK(least > blindLeast);
+  CHECK(least > 3.9); // steered off at every sample, to within its probes
+  for (size_t i = 0; i < kept[0].poses.size(); i++)
+    CHECK(*kept[0].poses[i].routeGapMm >= *blind[0].poses[i].routeGapMm - 1e-9);
+  const route::Check* c = Find(kept[0], "route_clearance");
+  REQUIRE(c != nullptr);
+  INFO(c->note);
+  // the row is the measure of the run as built, not of the solve's
+  // choices: a steer can land a few hundredths short, and says so
+  CHECK(c->status == (c->value >= c->limit ? "pass" : "fail"));
+  CHECK(c->value == least);
+  CHECK(c->sample == static_cast<int>(at));
+  CHECK_THAT(c->note, ContainsSubstring("route 'Hose'"));
+  const route::Check* other = Find(kept[1], "route_clearance");
+  REQUIRE(other != nullptr);
+  CHECK(other->value == least);
+  CHECK(other->status == c->status);
+}

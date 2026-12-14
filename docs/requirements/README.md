@@ -523,9 +523,11 @@ each check its worst over all of them, naming the study
 ([over several studies](#over-several-studies)). It passes when every
 check -- or
 every one `checks` lists -- passes or is unchecked and the route builds; a
-listed check the route does not make (`clearance` on a route with no
-`clearance_mm`, `clip_spacing` with no `max_unsupported_mm`) fails, naming
-what it needs, since a check nothing made is not a pass. Its detail holds
+listed check the route does not make (`clearance` or `route_clearance` on
+a route with no `clearance_mm`, `clip_spacing` with no
+`max_unsupported_mm`) fails, naming what it needs, since a check nothing
+made is not a pass. `route_clearance` is its gap to the nearest other
+route ([routes keep clear of each other](../assemblies/routing.md#routes-keep-clear-of-each-other)). Its detail holds
 the checks and each failing one's note. `clearance_to` narrows the bodies
 a clearance is measured against, as route_report's does. A study (or
 several) makes it a motion measure: a sweep does not take it.

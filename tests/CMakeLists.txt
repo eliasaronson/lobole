@@ -38,6 +38,7 @@ add_executable(designer_tests
     test_route_field.cpp
     test_opening.cpp
     test_route_motion.cpp
+    test_route_pair.cpp
     test_route_saved.cpp
     test_route_spans.cpp
     test_route_sites.cpp
@@ -1239,6 +1240,12 @@ add_test(NAME route_spans_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_spans_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(route_spans_smoke PROPERTIES LABELS "route"
+                     TIMEOUT 300)
+
+add_test(NAME route_pair_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_pair_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_pair_smoke PROPERTIES LABELS "route"
                      TIMEOUT 300)
 
 add_test(NAME route_mirror_smoke

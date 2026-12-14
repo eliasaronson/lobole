@@ -950,7 +950,16 @@ void UpdateLiveRoutes(AppState& state) {
     leavesPlaced = true;
     return s.liveLeaves->Error().empty() ? s.liveLeaves.get() : nullptr;
   };
-  for (const Route& stored : state.assembly->GetRoutes()) {
+  // In solve order, each route keeping a clearance against the document
+  // runs of the routes before it (docs/assemblies/routing.md
+  // #routes-keep-clear-of-each-other).
+  std::vector<route::Tube> tubes;
+  const Route* before = nullptr;
+  for (const size_t oi : route::SolveOrder(state.assembly->GetRoutes())) {
+    if (before != nullptr && before->solved)
+      tubes.push_back(route::MakeTube(*before, before->solved));
+    const Route& stored = state.assembly->GetRoutes()[oi];
+    before = &stored;
     const Route& r =
         s.via.active && s.via.route == stored.id ? s.via.working : stored;
     RouteSession::Live& L = s.live[stored.id];
@@ -973,8 +982,14 @@ void UpdateLiveRoutes(AppState& state) {
         r.clearanceMm && stored.solved && !stored.solved->reads.Empty()
             ? leaves()
             : nullptr;
+    uint64_t tubeKey = 0;
+    std::vector<route::FieldLeaf> others;
+    if (around)
+      others = route::TubeLeaves(r, res.nodes, tubes, stored.solved->reads,
+                                 &tubeKey);
     const uint64_t fieldKey =
-        around ? around->Key(stored.solved->reads) : uint64_t{0};
+        around ? route::CombineKeys(around->Key(stored.solved->reads), tubeKey)
+               : uint64_t{0};
     if ((res.key == L.shownKey && fieldKey == L.shownFieldKey) ||
         (s.solver && s.solver->InFlight(stored.id) == res.key &&
          s.solver->InFlightField(stored.id) == fieldKey))
@@ -995,7 +1010,8 @@ void UpdateLiveRoutes(AppState& state) {
     if (around) {
       // meshes fetched here, on the main thread, only for the routes about
       // to solve; the worker reads them and nothing else
-      field.field = around->Take(stored.solved->reads);
+      field.field = route::WithTubes(around->Take(stored.solved->reads),
+                                     std::move(others));
       field.key = fieldKey;
     }
     // Latest wins: this replaces a solve of the route still waiting.

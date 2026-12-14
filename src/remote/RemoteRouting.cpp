@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <set>
 
 using nlohmann::json;
 
@@ -81,7 +82,11 @@ static constexpr MethodDoc RoutingMethods[] = {
      "place of `body`) -- and its `clearance` check says the gap it keeps, "
      "or fails naming the body where no clear run is within reach (a rigid "
      "line is measured, not steered; docs/assemblies/routing.md"
-     "#clearance). "
+     "#clearance) -- and of the routes solved before it (those that do not "
+     "steer, then higher `priority`, then lower id), the pair keeping the "
+     "larger clearance, its `route_clearance` check naming the route; "
+     "`bundled_with` [routes] names those it may touch (a shared stop "
+     "bundles too). "
      "`segments` [[a, b], ...] (node ids, 1 = the first of `nodes`, or "
      "names) makes a hose or cable a TREE: a breakout is a via point with "
      "three or more segments, its first two its trunk "
@@ -108,6 +113,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
      "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
+     "priority?:int, bundled_with?:any[], "
      "segments?:any[], spans?:object[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
      NotInBatch, Returns<RouteAnswer>()},
@@ -130,6 +136,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
      "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
+     "priority?:int, bundled_with?:any[], "
      "segments?:any[], spans?:object[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
      NoFlags, Returns<RouteAnswer>()},
@@ -183,7 +190,11 @@ static constexpr MethodDoc RoutingMethods[] = {
      "body's mesh, less its deflection (none to a plane, which meshes "
      "exactly), not within a stop's stub of it -- "
      "the measure the solve keeps it clear by; `nearest` names the closest "
-     "bodies) -- its length_mm, length_mode, "
+     "bodies), route_clearance (with a clearance on it or the other: the "
+     "tightest pair with another route, named, measured from the later "
+     "one's side; `least_route_gap` {routes, names, gap_mm, at_mm, "
+     "limit_mm?, status} is the assembly's nearest pair) -- its length_mm, "
+     "length_mode, "
      "taut_mm and reach_mm, and segments {from, to, length_mm, taut_mm, "
      "reach_mm, min_radius_mm, tightest_at_mm?, diameter_mm, branch, span?}, "
      "`configuration`, `error` (docs/assemblies/routing.md#checks); a "
@@ -215,7 +226,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "clearance_mm is steered at every sample as its solve would steer it "
      "there, starting from the sample before's steering points. `poses` "
      "per sample {sample, t, driver, built, length_mm, min_radius_mm, "
-     "taut_mm, reach_mm, clearance_mm?, nearest?, steered?, error?}, "
+     "taut_mm, reach_mm, clearance_mm?, nearest?, route_gap_mm?, "
+     "nearest_route?, steered?, error?}, "
      "`moves` and `held_length_mm`. `studies` [ids] instead of `study`: "
      "each check is its worst over all of them, naming the `study` and "
      "sample, `poses` per study's sample with its `study`, `studies` "
@@ -750,6 +762,8 @@ void ReadRouteFields(const RpcParams& p, Route& r, bool whole) {
     r.maxUnsupportedMm = p.at("max_unsupported_mm").get<double>();
   if (p.contains("clearance_mm"))
     r.clearanceMm = p.at("clearance_mm").get<double>();
+  if (p.contains("priority")) // higher: solved first, the others yield
+    r.priority = IntParam(p.at("priority"), "priority");
   bool sectionGiven = p.contains("type");
   for (const char* k : kSectionKeys)
     sectionGiven = p.contains(k) || sectionGiven;
@@ -813,6 +827,30 @@ const Route& RouteArg(const AssemblyDocument& a, const json& v) {
         (have.empty() ? std::string("none") : KnownList(have)));
   }
   return *r;
+}
+
+// `bundled_with` [route ids or names]: the routes `r` is not measured
+// against (docs/assemblies/routing.md#routes-keep-clear-of-each-other).
+// A route that is not there, `r` itself, or one named twice is refused.
+void ReadBundles(const RpcParams& p, const AssemblyDocument& a, Route& r) {
+  if (!p.contains("bundled_with"))
+    return;
+  const json& v = p.at("bundled_with");
+  if (!v.is_array())
+    throw std::runtime_error("`bundled_with` is a list of route ids or names "
+                             "(`[]` clears it)");
+  std::vector<uint64_t> ids;
+  for (const json& e : v) {
+    const Route& o = RouteArg(a, e);
+    if (o.id == r.id)
+      throw std::runtime_error("`bundled_with` names route '" + o.name +
+                               "' itself: a route is bundled with others");
+    if (std::find(ids.begin(), ids.end(), o.id) != ids.end())
+      throw std::runtime_error("`bundled_with` names route '" + o.name +
+                               "' twice");
+    ids.push_back(o.id);
+  }
+  r.bundledWith = std::move(ids);
 }
 
 // --- openings ---------------------------------------------------------------
@@ -1195,6 +1233,10 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
   j.fixed_length_mm = r.fixedLengthMm;
   j.max_unsupported_mm = r.maxUnsupportedMm;
   j.clearance_mm = r.clearanceMm;
+  if (r.priority != 0)
+    j.priority = r.priority;
+  if (!r.bundledWith.empty())
+    j.bundled_with = r.bundledWith;
   if (!r.spans.empty()) {
     std::vector<RouteSpanRow> sp;
     for (const RouteSpan& s : r.spans)
@@ -1836,6 +1878,36 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
       else
         j.driver_mm = v;
     };
+    // Over a motion, the routes those reported yield to are built with
+    // them at every sample (docs/assemblies/routing.md
+    // #routes-keep-clear-of-each-other): each earlier in solve order whose
+    // run, where the parts stand, is in the region a reported one's read --
+    // and theirs in turn. Only the reported are answered (they come first).
+    std::vector<const Route*> built = which;
+    if (!over.empty() && which.size() < a.GetRoutes().size()) {
+      const std::vector<size_t> order = route::SolveOrder(a.GetRoutes());
+      std::set<uint64_t> in;
+      for (const Route* r : which)
+        in.insert(r->id);
+      for (size_t q = order.size(); q-- > 0;) {
+        const Route& r = a.GetRoutes()[order[q]];
+        if (!in.count(r.id) || !r.solved || !r.clearanceMm)
+          continue;
+        for (size_t e = 0; e < q; e++) {
+          const Route& y = a.GetRoutes()[order[e]];
+          if (in.count(y.id) || !y.solved)
+            continue;
+          const route::Tube t = route::MakeTube(y, y.solved);
+          bool meets = false;
+          for (const route::Box& b : t.boxes)
+            meets = meets || r.solved->reads.Meets(b);
+          if (meets) {
+            in.insert(y.id);
+            built.push_back(&y);
+          }
+        }
+      }
+    }
     for (OverStudy& os : over) {
       route::MotionIn in;
       in.asmDoc = &a;
@@ -1843,9 +1915,29 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
       in.assemblies = ui::AssemblyResolverFor(state);
       in.run = os.run;
       in.projectTypes = state.projectRouteTypes;
-      in.routes = which;
+      in.routes = built;
       in.clearanceTo = to;
       os.motions = route::OverMotion(in);
+    }
+    // Where the parts stand: every pair of the assembly's routes, measured
+    // from the later one's side as its solve measures it.
+    std::vector<route::PairGap> pairs;
+    if (over.empty()) {
+      std::vector<route::PairRoute> pr;
+      for (const Route& r : a.GetRoutes()) {
+        route::PairRoute& x = pr.emplace_back();
+        x.route = &r;
+        x.run = r.solved;
+        std::string why;
+        if (const auto sec =
+                route::ResolveSection(r, state.projectRouteTypes, &why)) {
+          route::Resolution res =
+              route::Resolve(a, r, *sec, ui::PartResolverFor(state),
+                             ui::AssemblyResolverFor(state));
+          x.nodes = std::move(res.nodes);
+        }
+      }
+      pairs = route::PairGaps(pr, which.size() == 1 ? which.front()->id : 0);
     }
     std::optional<route::Neighbours> around;
     RouteReport out;
@@ -1873,8 +1965,9 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
       if (over.empty()) {
         if (r->solved)
           for (const route::Check& c : r->solved->checks) {
-            if (c.name == "clearance")
-              continue; // measured below, against `clearance_to`'s bodies
+            if (c.name == "clearance" || c.name == "route_clearance")
+              continue; // measured below: `clearance_to`'s bodies, and
+                        // every pair of routes
             pass = pass && c.status != "fail";
             checks.push_back(CheckOf(c));
           }
@@ -1916,6 +2009,13 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
             row.nearest = std::move(nj);
           }
         }
+        // its tightest pair with another route, either side of it
+        if (r->solved)
+          if (const std::optional<route::Check> c =
+                  route::RouteClearanceCheck(*r, pairs)) {
+            pass = pass && c->status != "fail";
+            checks.push_back(CheckOf(*c));
+          }
       } else {
         if (!several)
           row.study = over.front().study->id;
@@ -1983,6 +2083,10 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
               pj.clearance_mm = *pr.clearanceMm;
               pj.nearest = pr.nearest;
             }
+            if (pr.routeGapMm) {
+              pj.route_gap_mm = *pr.routeGapMm;
+              pj.nearest_route = pr.nearestRoute;
+            }
             if (pr.steered > 0)
               pj.steered = pr.steered;
             if (!pr.turned.empty()) {
@@ -2019,6 +2123,23 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
       all = all && pass;
     }
     out.pass = all;
+    // the two routes nearest each other
+    const route::PairGap* least = nullptr;
+    for (const route::PairGap& pg : pairs)
+      if (!least || pg.gap.gapMm < least->gap.gapMm)
+        least = &pg;
+    if (least) {
+      RouteGap g;
+      g.routes = {least->earlier, least->later};
+      g.names = {least->earlierName, least->laterName};
+      g.gap_mm = least->gap.gapMm;
+      g.at_mm = Xyz(least->gap.at);
+      g.limit_mm = least->limitMm;
+      g.status = !least->limitMm                              ? "unchecked"
+                 : least->gap.gapMm + 1e-9 >= *least->limitMm ? "pass"
+                                                              : "fail";
+      out.least_route_gap = std::move(g);
+    }
     if (over.size() == 1)
       out.study =
           RouteReportStudy{over.front().study->id, over.front().study->name,
@@ -2214,6 +2335,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     r.kind = KindArg(p.at("kind"));
     r.nodes = NodesArg(state, a, p.at("nodes"));
     ReadRouteFields(p, r, true);
+    ReadBundles(p, a, r);
     std::string why;
     const uint64_t id = ui::AddRoute(state, std::move(r), &why);
     if (id == 0)
@@ -2231,6 +2353,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
       r.segments.clear(); // a chain again, unless `segments` says otherwise
     }
     ReadRouteFields(p, r, false);
+    ReadBundles(p, a, r);
     // New nodes keep the route's stated spans (by node id); one they no
     // longer fit is refused, not dropped.
     if (p.contains("nodes") && !p.contains("spans") && !r.spans.empty())

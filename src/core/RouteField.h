@@ -24,6 +24,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,29 @@ namespace route {
 
 struct ResolvedNode;
 struct Resolution;
+
+// Another route's run as an obstacle
+// (docs/assemblies/routing.md#routes-keep-clear-of-each-other): one
+// branch's sampled centreline and its radius, its distance the polyline's
+// -- no mesh, no kernel. `padMm` is what the pair asks beyond the clearance
+// of the route measuring it (the larger of the two routes' clearances
+// less its own); `deflectionMm` how far the run may be off the polyline
+// between two samples (the sagitta c^2 / 8R of its longest chord on its
+// tightest radius).
+struct TubeLine {
+  std::vector<glm::dvec3> points;
+  double radiusMm = 0.0, padMm = 0.0, deflectionMm = 0.0;
+  // the points in runs of kChunk segments, each run's box: what a distance
+  // skips a run by
+  static constexpr size_t kChunk = 16;
+  std::vector<Box> chunks;
+  TubeLine(std::vector<glm::dvec3> pts, double radius, double pad,
+           double deflection);
+  // The distance from `p` to the centreline, looked for under `below`
+  // (infinity when nothing is nearer); `at`, when given, the nearest point.
+  double Distance(const glm::dvec3& p, double below, glm::dvec3* at = nullptr,
+                  glm::dvec3* along = nullptr) const;
+};
 
 // One body near a route.
 struct FieldLeaf {
@@ -56,7 +80,16 @@ struct FieldLeaf {
   // (docs/assemblies/routing.md#allowance-and-the-grommet): Own marks it 1
   // for them, as the fitting a stop is in.
   std::vector<uint64_t> fitFor;
+  // Another route's branch (`route`, its id; `path` "route 'Name'",
+  // `body` the branch) rather than a body: no mesh.
+  std::shared_ptr<const TubeLine> tube;
+  uint64_t route = 0;
 };
+
+// What a measure of a route's run reads (Field::Own): every leaf, the
+// bodies only (the `clearance` row), or the other routes only (the
+// `route_clearance` row).
+enum class Measure { All, Bodies, Routes };
 
 // A run's gap to the bodies: its tube's surface to theirs, less the mesh's
 // deflection (negative: in it).
@@ -90,7 +123,10 @@ public:
   // marked 2, the panels an opening lets it through, which it does not
   // measure where it crosses them (docs/assemblies/routing.md
   // #a-route-through-its-opening).
-  std::vector<char> Own(const Route& r) const;
+  // With `m`, the leaves it does not read are marked 1 too.
+  std::vector<char> Own(const Route& r, Measure m = Measure::All) const;
+  // Whether a leaf of another route is in it and not bundled with `r`.
+  bool HasRoutes(const Route& r) const;
 
   // The least gap of `pts` to the bodies, looked for within `horizonMm` of
   // the tube's surface (none nearer: `any` false); leaves marked in `own`
@@ -119,7 +155,8 @@ public:
   // nearest few bodies, one row each.
   FieldGap Worst(const Route& r, const Solved& s,
                  const std::vector<ResolvedNode>& nodes, double horizonMm,
-                 std::vector<FieldGap>* nearest = nullptr) const;
+                 std::vector<FieldGap>* nearest = nullptr,
+                 Measure m = Measure::All) const;
 
 private:
   std::vector<FieldLeaf> m_leaves;
@@ -205,6 +242,83 @@ private:
 // Hands a solve the field of the box it reads (core/RouteSolve.h).
 using FieldFor =
     std::function<std::shared_ptr<const Field>(const Reach& reads)>;
+
+// Routes against each other
+// (docs/assemblies/routing.md#routes-keep-clear-of-each-other).
+
+// Whether `r` is steered clear of what is around it: a hose or a cable
+// keeping a clearance. Nothing moves a rigid line or a run keeping none.
+bool Steers(const Route& r);
+// The order the routes are solved in, as indices into `routes`: those that
+// do not steer, then the rest; within each higher `priority` first, then
+// lower id. A route keeping a clearance is held clear of the runs before
+// it, never after: a later route yields.
+std::vector<size_t> SolveOrder(const std::vector<const Route*>& routes);
+std::vector<size_t> SolveOrder(const std::vector<Route>& routes);
+
+// One route's run, as the routes after it are measured against it.
+struct Tube {
+  uint64_t route = 0;
+  std::string name;
+  std::optional<double> clearanceMm;
+  std::vector<uint64_t> bundledWith;
+  std::shared_ptr<const Solved> run;
+  // per branch: its centreline and radius (TubeLine without the pad)
+  std::vector<std::shared_ptr<const TubeLine>> lines;
+  std::vector<Box> boxes; // per branch, grown by its radius and deflection
+  // a hash of the route id and its run, to the nanometre
+  uint64_t identity = 0;
+};
+Tube MakeTube(const Route& r, std::shared_ptr<const Solved> run);
+// Whether `r` (its nodes resolved as `nodes`) is bundled with `t`: either
+// names the other in `bundled_with`, or a stop of each stands at one point
+// along one axis -- one bore holds both runs.
+bool Bundled(const Route& r, const std::vector<ResolvedNode>& nodes,
+             const Tube& t);
+// The leaves of the tubes among `before` that `r` is measured against
+// within `reads` (not bundled with it), and their key: a hash over each
+// one's identity, branch and pad, 0 when there are none.
+std::vector<FieldLeaf> TubeLeaves(const Route& r,
+                                  const std::vector<ResolvedNode>& nodes,
+                                  const std::vector<Tube>& before,
+                                  const Reach& reads, uint64_t* key);
+// A field key over bodies and tubes: the bodies' alone when no tube is in
+// reach, so a run with no other route near keeps the key it had.
+uint64_t CombineKeys(uint64_t bodies, uint64_t tubes);
+// `bodies` with `tubes` added (null stays null: nothing to measure).
+std::shared_ptr<const Field> WithTubes(std::shared_ptr<const Field> bodies,
+                                       std::vector<FieldLeaf> tubes);
+
+// The gap between two routes, measured from the later one's side as its
+// solve measures it: its run's probes (outside its own stops' stubs)
+// against the earlier one's tube. `limitMm` the larger clearance the two
+// keep (none: measured, not checked).
+struct PairGap {
+  uint64_t earlier = 0, later = 0;
+  std::string earlierName, laterName;
+  FieldGap gap; // gapMm the true gap, the pad added back
+  std::optional<double> limitMm;
+};
+struct PairRoute {
+  const Route* route = nullptr;
+  std::shared_ptr<const Solved> run;
+  std::vector<ResolvedNode> nodes;
+};
+// Every pair of `routes` (in SolveOrder) within the horizon of the larger
+// clearance, bundled pairs left out. `only`, when not 0, only the pairs
+// with that route in them.
+std::vector<PairGap> PairGaps(const std::vector<PairRoute>& routes,
+                              uint64_t only = 0);
+// The route_clearance row of route `id` from the pairs it is in: the
+// tightest against its limit (fail before pass), or nullopt when no pair
+// of it is checked and it keeps no clearance.
+std::optional<Check> RouteClearanceCheck(const Route& r,
+                                         const std::vector<PairGap>& pairs);
+// The solve's own route_clearance row: `solved` against the routes in
+// `field` (Measure::Routes), each pair's limit its pad over r's clearance.
+Check RouteClearanceRow(const Route& r, const Field& field,
+                        const Solved& solved,
+                        const std::vector<ResolvedNode>& nodes);
 
 // How far past its `clearanceMm` a clearance looks for the nearest body:
 // one further than that is reported as "nothing within" it.

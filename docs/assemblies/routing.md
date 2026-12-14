@@ -61,7 +61,11 @@ everything else. It holds:
 - `clearance_mm`, optional: the gap its tube keeps to every other body.
   The solve keeps it -- a hose or cable that comes nearer a body is built
   clear of it, or its `clearance` check fails naming the body -- and
-  `route_report` measures it the same way ([clearance](#clearance)).
+  `route_report` measures it the same way ([clearance](#clearance)); and
+  to the routes solved before it.
+- `priority` (a whole number, 0 unset) and `bundled_with` [route ids]:
+  which routes it yields to and which it may touch
+  ([routes keep clear of each other](#routes-keep-clear-of-each-other)).
 - `segments`, optional: pairs of node ids, the route's [tree](#branching).
   None: the nodes in order are a chain.
 - a cable's `wires`, `sleeve` and `fill` ([wires](#wires-and-bundles)).
@@ -432,6 +436,7 @@ design finding, not an error: the line is built.
 | `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point, a breakout too, holds nothing) |
 | `does_not_reach` | with `fixed_length_mm`: the cut length against the [reach](#reach) here (failing it at the route's own pose is an error, not a row) |
 | `clearance` | with `clearance_mm`, at every solve: the [clearance](#clearance) of its tube to the bodies around it; a hose or cable is built to keep it, and the row fails, naming the body and what was tried, where no run within reach does; `unchecked` from a solve given no bodies (the live preview) |
+| `route_clearance` | with `clearance_mm`, when a route solved before it runs in its region: its tube's gap to the other route's, against the larger clearance of the two, naming it ([routes keep clear of each other](#routes-keep-clear-of-each-other)); `route_report` gives the row to both routes of every checked pair |
 
 `route_report {route?}` answers them per route with an overall `pass`,
 the segments ({from, to, length_mm, taut_mm, reach_mm, min_radius_mm,
@@ -467,8 +472,8 @@ clear is clear by exactly what the report measures.
 
 **The measure.** `route::Leaves` flattens the assembly: every visible
 non-reference body but the route parts', each with its world box (route
-parts stay out: a run steered by another's would depend on the order they
-solve in). A `route::Field` is the leaves inside one box with their
+parts stay out: another route is measured as its run, by the rule of
+[routes keeping clear of each other](#routes-keep-clear-of-each-other)). A `route::Field` is the leaves inside one box with their
 meshes, ordered by path, immutable -- what a solve is handed and may ask
 from any thread. The run is measured as its branches' centrelines at
 2 mm at most, each point's distance to every body whose box is within
@@ -612,6 +617,85 @@ A failing row is in the answer of the call that caused it: `add_route` and
 carries `errored_mates` (a move's in its `solve`) carries `failing_routes`
 [{id, name, checks}] beside `errored_routes` when a route's solve has a
 failing row (`tests/regen_honesty_smoke.py`).
+
+### Routes keep clear of each other
+
+A route keeping a `clearance_mm` is held clear of the other routes too --
+not all of them: the routes **solved before it**. `route::SolveOrder` puts
+first the routes that do not steer (a rigid line, a hose or cable keeping
+no clearance: nothing moves them), then the rest; within each, the higher
+`priority` first (a whole number, 0 unset), then the lower id. A route is
+measured and steered against the bodies and the runs before it, never
+after, so the later of two routes yields. Each run is still a pure
+function of what it reads: its key, the bodies in its region and the runs
+before it there. A new route has the highest id and moves no run already
+there; an edit moves only the routes after it whose region its run is in.
+(A joint relaxation of every route against every other would make each
+answer depend on all of them, and any edit move them all.)
+
+- **The measure.** An earlier route's run is a leaf of the later route's
+  field: each branch's sampled centreline and its radius (`route::Tube`,
+  `route::TubeLine`), its distance the polyline's -- no mesh, no kernel --
+  less a deflection taken from the branch itself (the sagitta `c^2/8R` of
+  its longest chord on its tightest radius). The gap is the later tube's
+  surface to the earlier's: centreline to centreline less both radii. The
+  pair keeps the larger of the two routes' clearances: the earlier tube is
+  padded by what it asks beyond the later route's own. Steering reads such
+  a leaf as any body (`Field::Away` points off its centreline), so a hose
+  crossing another goes over it.
+- **Bundled pairs are not measured**: either route naming the other in
+  `bundled_with` [route ids or names], or a stop of each standing at one
+  point along one axis -- one bore holds both runs (`route::Bundled`).
+  `bundled_with` naming the route itself, a route twice, or a route that
+  is not there is refused; `remove_route` takes the id out of every other
+  route's list.
+- **The rows.** The solve's `clearance` row stays the bodies'. A route
+  whose region holds a run solved before it answers `route_clearance`
+  beside it: the tightest pair, its value the true gap, its limit the
+  pair's, its note naming the other route and which of the two yields; a
+  failing one adds what to try (a via, more length, a smaller clearance, a
+  higher priority, or `bundled_with`). `route_report` measures every pair
+  of the assembly's routes from the later one's side -- the solve's own
+  measure, so the value is the solve's -- and gives each route keeping a
+  clearance, and each route a checked pair reaches, a `route_clearance`
+  row: the earlier route of a pair answers it too. The answer's
+  `least_route_gap` {routes (the earlier first), names, gap_mm, at_mm,
+  limit_mm?, status} is the nearest pair (with `route`, its nearest);
+  a pair where neither keeps a clearance is measured, `unchecked`. The
+  `route` requirement reads the row as any check
+  (`checks: ["route_clearance"]`), and a failing row is in the mutating
+  call's `failing_routes`, as `clearance` is.
+- **Over a motion** the routes are built in solve order at every sample,
+  each steered against the posed bodies and the runs built before it
+  there; the pairs are measured per sample, each route keeping its worst
+  `route_clearance` with the sample, and each pose answering
+  `route_gap_mm` and `nearest_route`. With `route`, the routes it yields
+  to are built with it: each earlier in solve order whose run, where the
+  parts stand, is in its region, and theirs in turn
+  (`tests/test_route_motion.cpp`).
+- **The keys stay fine-grained.** A route's field key is the bodies' key
+  over its region combined with a key over the runs before it there (each
+  one's route, branch, samples to the nanometre, radius and pad,
+  `route::TubeLeaves`); with no run in reach it is the bodies' key alone,
+  so a saved solution with no other route near it still matches. One
+  route's edit changes its run, and only a later route whose region that
+  run meets -- before the edit or after -- has a new key and solves.
+- **Off the frame**, the open's job solves in waves: the routes that do
+  not steer, then each route keeping a clearance once every one before it
+  whose region meets its own has landed, every wave on every core; then it
+  walks the order once more, and a route whose runs before it are not the
+  ones it was solved against (a run that left its region after all) is
+  solved again there. A route the frame would keep, but behind one the job
+  solves, goes to the job with its run and is kept when its key still
+  matches. The runs land as an in-place solve has them
+  (`tests/test_route_pair.cpp`). A **live** solve during a drag reads the
+  other routes' document runs.
+
+What it costs: an assembly whose routes keep no clearance pays nothing;
+one that does pays, per route, a hash over the runs before it in its
+region, and a solve only where one moved. With a run before it in reach,
+a steered solve's field holds a few more leaves, each a polyline distance
+(boxes over every 16 samples, then the segments).
 
 ### Over a motion
 
@@ -1311,7 +1395,8 @@ An assembly writes `routes/`, one file per route, its ids in the index's
 `routes` (inline `routes` in the single-file form), each
 `{type: "Route", id, name, kind, route_type | section, nodes,
 slack_pct? | fixed_length_mm?, spans?, max_unsupported_mm?, clearance_mm?,
-segments?, wires?, sleeve?, fill?, part_id, occurrence}` (a loom writes
+priority?, bundled_with?, segments?, wires?, sleeve?, fill?, part_id,
+occurrence}` (a loom writes
 neither `route_type` nor `section`), a node `{id, name?, stop: <mate
 connector>, swivel_deg?, about? | via: {occurrence, inner_path?, point_mm, radius_mm?}}`, a wire `{name, from, to,
 wire_type? | od_mm + kg_per_m, gauge_mm2?, colour?, part_number?}`. A
@@ -1580,10 +1665,21 @@ panel `src/ui/RoutePanel.cpp`).
   it again scored against the bodies near the blind run, and steering
   starts from there. A turn that would take the run outside that region
   is scored against what is in it.
-- **Only a route that states `clearance_mm` keeps clear**, and only of
-  bodies: routes do not avoid each other (a run steered by another's
-  would depend on the order they solve in). A dodge larger than the steer
-  reach (twice the minimum bend radius) wants a via point.
+- **Only a route that states `clearance_mm` keeps clear**, and of other
+  routes only of those solved before it: the earlier of two routes does
+  not move for the later, so a pair the later cannot clear within its
+  reach is its failing row, not a compromise of both. Raise its priority,
+  or give it a via. A dodge larger than the steer reach (twice the minimum
+  bend radius) wants a via point.
+- **Bundling is all or nothing.** A bundled pair, named or through a
+  shared stop, is not measured anywhere along it: two hoses through one
+  clip that part ways later are not held apart after it.
+- **A drag's live line yields to the other routes' document runs**, not to
+  their live ones: two routes moved by one drag are kept apart on release.
+- **Over a motion, `route_report {route}` builds the routes it yields to
+  as they stand now**: an earlier route whose run comes into its region
+  only at another pose is not built with it; the report of every route
+  builds them all. A stop's swivel is chosen against the bodies alone.
 - **The live line reads the region its document run read.** A drag that
   takes a run far from where it was solved steers it against the bodies
   near the old run only; the run written on release reads its own. The
@@ -1716,6 +1812,23 @@ held by the body of it that holds the run, not a nearer edge; a hard
 line's clip over that leaning plate along its straight, its spacer
 leaning with it; a site over a tube answering its stand-off to the exact
 surface.
+`tests/test_route_pair.cpp` (`[route]`): two hoses crossing in a slot end
+up at least their clearance apart, centreline to centreline, the later
+one steered off the earlier and the earlier as it was alone, bit for
+bit, route_report's `least_route_gap` and both rows the solve's value; a
+hose held through a hard via on another's run fails its row naming it and
+is in `failing_routes`; a pair `bundled_with` or through one stop is not
+measured (the later run as it is alone), a removed route leaves no list
+naming it; the order (what does not steer, priority, id) in any listing,
+a priority that turns who yields; an edit to the later route solves
+neither the earlier nor a route far off, one to the earlier solves the
+later; and an open's job landing every run as an in-place solve has it.
+`tests/test_route_motion.cpp` also: two hoses on the slider-crank, the
+later keeping 4 mm, its worst gap over the samples kept with its sample
+and answered by the earlier too. `tests/route_pair_smoke.py`: the same
+over the RPC, the refusals, a clash in the mutating call's own answer,
+and `priority` and `bundled_with` saved; golden
+`assembly/vNEXT-route-bundle`.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
 flight it joins its worker; clearing drops the one in flight and the one

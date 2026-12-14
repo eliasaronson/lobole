@@ -178,13 +178,19 @@ struct RouteRow {
   // The route this one is the other hand of
   // (docs/assemblies/routing.md#a-routes-other-hand).
   std::optional<uint64_t> mirror_of;
+  // How it yields to other routes
+  // (docs/assemblies/routing.md#routes-keep-clear-of-each-other): its
+  // priority (absent: 0) and the routes it is bundled with by name.
+  std::optional<int> priority;
+  std::optional<std::vector<uint64_t>> bundled_with;
 };
 LOBOLE_RESULT(RouteRow, id, name, kind, nodes, part_id, occurrence,
               configuration, diameter_mm, wall_mm, min_bend_radius_mm,
               length_mm, former_radius_mm, min_radius_mm, bends, checks, type,
               section, error, length_mode, segments, slack_pct, fixed_length_mm,
               max_unsupported_mm, clearance_mm, taut_mm, reach_mm, branches,
-              wires, sleeve, fill, mass_g, steered, spans, mirror_of)
+              wires, sleeve, fill, mass_g, steered, spans, mirror_of, priority,
+              bundled_with)
 
 // A route of the assembly that does not build where its parts stand.
 struct ErroredRoute {
@@ -266,6 +272,9 @@ struct RoutePose {
   std::optional<double> reach_mm;
   std::optional<double> clearance_mm;
   std::optional<std::string> nearest;
+  // the nearest other route built at this sample, and the gap to it
+  std::optional<double> route_gap_mm;
+  std::optional<std::string> nearest_route;
   std::optional<size_t> steered;
   std::optional<std::vector<RoutePoseStop>> nodes;
   // over several studies: whose sample
@@ -273,7 +282,7 @@ struct RoutePose {
 };
 LOBOLE_RESULT(RoutePose, sample, t, built, driver_deg, driver_mm, error,
               length_mm, min_radius_mm, taut_mm, reach_mm, clearance_mm,
-              nearest, steered, nodes, study)
+              nearest, route_gap_mm, nearest_route, steered, nodes, study)
 
 // Direction advice for a stop ending a failing or folded span: the
 // direction, the angle from where it points now, and the tightest radius
@@ -331,15 +340,33 @@ struct RouteReportStudy {
 };
 LOBOLE_RESULT(RouteReportStudy, id, name, samples)
 
+// The two routes nearest each other where the parts stand
+// (docs/assemblies/routing.md#routes-keep-clear-of-each-other): measured
+// from the later one's side, as its solve measures it; `limit_mm` the
+// larger clearance of the two (absent, and `status` unchecked, when
+// neither keeps one).
+// `routes`: the earlier in solve order first.
+struct RouteGap {
+  std::array<uint64_t, 2> routes;
+  std::array<std::string, 2> names;
+  double gap_mm;
+  std::array<double, 3> at_mm;
+  std::optional<double> limit_mm;
+  std::string status;
+};
+LOBOLE_RESULT(RouteGap, routes, names, gap_mm, at_mm, limit_mm, status)
+
 struct RouteReport {
   std::vector<RouteReportRow> routes;
   bool pass;
   std::optional<RouteReportStudy> study;
   // `studies`: every study it was checked over, in the order asked
   std::optional<std::vector<RouteReportStudy>> studies;
+  std::optional<RouteGap> least_route_gap;
   std::vector<ErroredRoute> errored_routes;
 };
-LOBOLE_RESULT(RouteReport, routes, pass, study, studies, errored_routes)
+LOBOLE_RESULT(RouteReport, routes, pass, study, studies, least_route_gap,
+              errored_routes)
 
 // --- the route-type library -----------------------------------------------
 

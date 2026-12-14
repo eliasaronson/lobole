@@ -1,0 +1,25 @@
+{
+  "routes": 2,
+  "priorities": [
+    {
+      "route": 2,
+      "priority": 2
+    },
+    {
+      "route": 4,
+      "priority": 0
+    }
+  ],
+  "bundles": [
+    {
+      "route": 2,
+      "bundled_with": []
+    },
+    {
+      "route": 4,
+      "bundled_with": [
+        2
+      ]
+    }
+  ]
+}

@@ -363,13 +363,29 @@ struct RouteJobInput {
   route::Resolution res;
   bool clearance = false;
   bool unchecked = false; // the bodies did not flatten: no field, as in place
+  // A route whose own key did not change, here because a route before it
+  // is solved by the job: its run, kept when its field's key is too.
+  std::shared_ptr<const route::Solved> kept;
+  uint64_t keptFieldKey = 0;
+  // the run its part holds, which the routes after it keep clear of when
+  // this solve does not build
+  std::shared_ptr<const route::Solved> prior;
 };
 struct RouteJobOutput {
   std::shared_ptr<const route::Solved> solved;
   std::string why;
-  uint64_t fieldKey = 0;
+  uint64_t fieldKey = 0, bodyKey = 0, tubeKey = 0;
+  route::Reach reads;
   std::vector<size_t> leaves; // the field's, by index
   bool ran = false;
+  bool kept = false; // RouteJobInput::kept, unchanged
+};
+// The routes in solve order as the job sees them
+// (docs/assemblies/routing.md#routes-keep-clear-of-each-other): one it
+// solves (`input`), or one whose run is fixed (`fixed`).
+struct RouteJobSlot {
+  size_t input = SIZE_MAX;
+  route::Tube fixed;
 };
 struct RouteJob {
   uint64_t asmSlot = 0, stamp = 0;
@@ -381,7 +397,9 @@ struct RouteJob {
   std::vector<char> built; // per leaf: meshed here, to file when it lands
   std::vector<RouteJobInput> inputs;
   std::vector<RouteJobOutput> outputs;
+  std::vector<RouteJobSlot> slots;
   std::atomic<size_t> landed{0};
+  size_t again = 0; // solved again in the walk after the waves
   double prepareMs = 0.0, meshMs = 0.0, solveMs = 0.0;
   size_t meshedCount = 0;
 };
@@ -437,8 +455,13 @@ void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
     const RouteJobInput& in = job.inputs[i];
     if (!in.clearance || bg.cancel.load())
       return;
-    const route::Reach reads = route::BlindReads(in.route, in.section, in.res);
-    job.outputs[i].fieldKey = route::KeyOver(job.leaves, job.identity, reads);
+    // a kept run's region is the one its blind run gives: the same key
+    const route::Reach reads =
+        in.kept ? in.kept->reads
+                : route::BlindReads(in.route, in.section, in.res);
+    job.outputs[i].reads = reads;
+    job.outputs[i].bodyKey = route::KeyOver(job.leaves, job.identity, reads);
+    job.outputs[i].fieldKey = job.outputs[i].bodyKey;
     if (!in.unchecked)
       job.outputs[i].leaves = route::Meeting(job.leaves, reads);
   });
@@ -471,34 +494,127 @@ void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
   });
   job.meshedCount = meshed.load();
   job.meshMs = MsSince(t0);
-  // The solves.
+  // The solves, in waves (docs/assemblies/routing.md
+  // #routes-keep-clear-of-each-other): the routes that do not steer first,
+  // then each route keeping a clearance once every one before it whose
+  // region meets its own has landed -- then the order walked once more,
+  // and a route whose runs before it differ from those it was solved
+  // against (a run that left its region after all) solved again there. The
+  // answer is the one a solve in place gives.
   const auto t1 = std::chrono::steady_clock::now();
-  parallel::For(n, [&](size_t i) {
-    if (bg.cancel.load())
-      return;
+  std::vector<size_t> pos(n, 0);
+  for (size_t k = 0; k < job.slots.size(); k++)
+    if (job.slots[k].input != SIZE_MAX)
+      pos[job.slots[k].input] = k;
+  const auto meets = [](const route::Reach& a, const route::Reach& b) {
+    for (const route::Box& x : a.boxes)
+      if (b.Meets(x))
+        return true;
+    return false;
+  };
+  std::vector<int> level(n, 0);
+  int levels = n > 0 ? 1 : 0;
+  for (const RouteJobSlot& sl : job.slots) {
+    const size_t i = sl.input;
+    if (i == SIZE_MAX || !job.inputs[i].clearance)
+      continue;
+    level[i] = 1;
+    for (const RouteJobSlot& before : job.slots) {
+      if (&before == &sl)
+        break;
+      const size_t j = before.input;
+      if (j != SIZE_MAX && job.inputs[j].clearance &&
+          meets(job.outputs[j].reads, job.outputs[i].reads))
+        level[i] = std::max(level[i], level[j] + 1);
+    }
+    levels = std::max(levels, level[i] + 1);
+  }
+  // each slot's run once its turn is over
+  std::vector<std::optional<route::Tube>> tubeAt(job.slots.size());
+  for (size_t k = 0; k < job.slots.size(); k++)
+    if (job.slots[k].input == SIZE_MAX)
+      tubeAt[k] = job.slots[k].fixed;
+  const auto tubeOf = [&](size_t i) -> std::optional<route::Tube> {
+    const auto& run =
+        job.outputs[i].solved ? job.outputs[i].solved : job.inputs[i].prior;
+    if (!run)
+      return std::nullopt;
+    return route::MakeTube(job.inputs[i].route, run);
+  };
+  const auto solveOne = [&](size_t i, const std::vector<route::Tube>& before) {
     const RouteJobInput& in = job.inputs[i];
     RouteJobOutput& out = job.outputs[i];
+    out.solved = nullptr;
+    out.why.clear();
+    out.kept = false;
     if (!in.clearance) {
       out.solved = route::Build(in.route, in.section, in.res, &out.why);
-    } else {
-      std::shared_ptr<const route::Field> field;
-      if (!in.unchecked) {
-        std::vector<route::FieldLeaf> leaves;
-        for (const size_t l : out.leaves) {
-          route::FieldLeaf f = job.leaves[l];
-          f.mesh = job.meshes[l];
-          leaves.push_back(std::move(f));
-        }
-        field = std::make_shared<const route::Field>(std::move(leaves));
-      }
-      out.solved =
-          route::BuildAround(in.route, in.section, in.res, &out.why,
-                             [&](const route::Reach&) { return field; });
+      return;
     }
-    out.ran = true;
-    const size_t landed = ++job.landed;
-    bg.fraction.store(static_cast<double>(landed) / static_cast<double>(n));
-  });
+    std::vector<route::FieldLeaf> others = route::TubeLeaves(
+        in.route, in.res.nodes, before, out.reads, &out.tubeKey);
+    out.fieldKey = route::CombineKeys(out.bodyKey, out.tubeKey);
+    if (in.kept && out.fieldKey == in.keptFieldKey) {
+      out.solved = in.kept;
+      out.kept = true;
+      return;
+    }
+    std::shared_ptr<const route::Field> field;
+    if (!in.unchecked) {
+      std::vector<route::FieldLeaf> leaves;
+      for (const size_t l : out.leaves) {
+        route::FieldLeaf f = job.leaves[l];
+        f.mesh = job.meshes[l];
+        leaves.push_back(std::move(f));
+      }
+      field = route::WithTubes(
+          std::make_shared<const route::Field>(std::move(leaves)),
+          std::move(others));
+    }
+    out.solved = route::BuildAround(in.route, in.section, in.res, &out.why,
+                                    [&](const route::Reach&) { return field; });
+  };
+  for (int lv = 0; lv < levels && !bg.cancel.load(); lv++) {
+    std::vector<size_t> now;
+    std::vector<std::vector<route::Tube>> before;
+    for (const RouteJobSlot& sl : job.slots)
+      if (sl.input != SIZE_MAX && level[sl.input] == lv) {
+        now.push_back(sl.input);
+        std::vector<route::Tube>& b = before.emplace_back();
+        for (size_t k = 0; k < pos[sl.input]; k++)
+          if (tubeAt[k])
+            b.push_back(*tubeAt[k]);
+      }
+    parallel::For(now.size(), [&](size_t q) {
+      if (bg.cancel.load())
+        return;
+      solveOne(now[q], before[q]);
+      job.outputs[now[q]].ran = true;
+      const size_t landed = ++job.landed;
+      bg.fraction.store(static_cast<double>(landed) / static_cast<double>(n));
+    });
+    for (const size_t i : now)
+      if (job.outputs[i].ran)
+        tubeAt[pos[i]] = tubeOf(i);
+  }
+  // the walk: each route keeping a clearance against the runs before it as
+  // they finally are
+  std::vector<route::Tube> walked;
+  for (size_t k = 0; k < job.slots.size() && !bg.cancel.load(); k++) {
+    const size_t i = job.slots[k].input;
+    if (i != SIZE_MAX && job.inputs[i].clearance && job.outputs[i].ran) {
+      uint64_t tk = 0;
+      (void)route::TubeLeaves(job.inputs[i].route, job.inputs[i].res.nodes,
+                              walked, job.outputs[i].reads, &tk);
+      if (tk != job.outputs[i].tubeKey) {
+        solveOne(i, walked);
+        tubeAt[k] = tubeOf(i);
+        job.again++;
+      }
+    }
+    if (tubeAt[k])
+      walked.push_back(*tubeAt[k]);
+  }
   job.solveMs = MsSince(t1);
 }
 
@@ -509,6 +625,7 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
 // pass's flattened assembly when a route keeping a clearance is among them.
 void StartRouteJob(AppState& state, AssemblyDocument& asmDoc,
                    uint64_t asmSlotId, std::vector<RouteJobInput> inputs,
+                   std::vector<RouteJobSlot> slots,
                    const route::Leaves* leaves) {
   const auto t0 = std::chrono::steady_clock::now();
   auto job = std::make_shared<RouteJob>();
@@ -533,6 +650,7 @@ void StartRouteJob(AppState& state, AssemblyDocument& asmDoc,
     job->built.assign(n, 0);
   }
   job->inputs = std::move(inputs);
+  job->slots = std::move(slots);
   job->outputs.resize(job->inputs.size());
   job->prepareMs = MsSince(t0);
   auto bg = std::make_unique<BackgroundJob>();
@@ -571,8 +689,9 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
     if (job.built[l] && job.meshes[l])
       collide::Adopt(job.shapes[l], job.meshes[l]);
   LOG_INFO("routes: off the frame, {} bodies meshed in {:.1f} ms, {} routes "
-           "solved in {:.1f} ms",
-           job.meshedCount, job.meshMs, job.landed.load(), job.solveMs);
+           "solved in {:.1f} ms ({} again in order)",
+           job.meshedCount, job.meshMs, job.landed.load(), job.solveMs,
+           job.again);
   const uint64_t slot = ActiveSlotId(state);
   if (!state.assembly || slot != job.asmSlot ||
       state.assembly.get() != job.asmDoc) {
@@ -599,8 +718,8 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
     const RouteJobInput& in = job.inputs[i];
     const RouteJobOutput& out = job.outputs[i];
     Route* r = asmDoc.FindRouteById(in.id);
-    if (r == nullptr || !out.ran)
-      continue;
+    if (r == nullptr || !out.ran || out.kept)
+      continue; // a kept run is the one the route has
     solved++;
     if (!out.solved) {
       r->error = out.why;
@@ -927,30 +1046,53 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     }
     return *leaves;
   };
+  // The other hands first: a mirror's clearance and priority are its
+  // source's, and the order reads them.
+  std::set<uint64_t> unmirrored;
   for (Route& r : asmDoc.GetRoutes()) {
     std::string why;
-    // The other hand of a route takes its source's definition, reflected,
-    // before anything reads it (docs/assemblies/routing.md
-    // #a-routes-other-hand).
     if (r.mirrorOf &&
         !route::DeriveMirror(asmDoc, r, parts, assemblies, &why)) {
       r.error = why;
       report.errored++;
-      continue;
+      unmirrored.insert(r.id);
     }
+  }
+  // In solve order (docs/assemblies/routing.md
+  // #routes-keep-clear-of-each-other): a route keeping a clearance is held
+  // clear of the runs before it, `tubes` -- each route's run as it stands
+  // once its turn is over (solved now, kept, or the last good one its part
+  // holds). Once one is left to the job, every later route keeping a
+  // clearance goes too, with the run it has: the job keys it against the
+  // runs before it as they land, and keeps it when nothing it reads moved.
+  std::vector<route::Tube> tubes;
+  std::vector<RouteJobSlot> slots; // the job's view of the order
+  bool behindJob = false;
+  // The field a route keeping a clearance reads within `reads`: the bodies
+  // there and the runs before it, and the key over both.
+  const auto fieldKeyOf = [&](const Route& r, const route::Resolution& res,
+                              const route::Reach& reads) {
+    uint64_t tk = 0;
+    (void)route::TubeLeaves(r, res.nodes, tubes, reads, &tk);
+    return route::CombineKeys(allLeaves().Key(reads), tk);
+  };
+  const auto syncOne = [&](Route& r) {
+    std::string why;
+    if (unmirrored.count(r.id))
+      return;
     const auto section =
         route::ResolveSection(r, state.projectRouteTypes, &why);
     if (!section) {
       r.error = why;
       report.errored++;
-      continue;
+      return;
     }
     const route::Resolution res =
         route::Resolve(asmDoc, r, *section, parts, assemblies);
     if (!res.error.empty()) {
       r.error = res.error;
       report.errored++;
-      continue;
+      return;
     }
     // The route writes the document itself, which no configuration copies:
     // the live part
@@ -960,24 +1102,25 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       r.error = "its part (slot " + std::to_string(r.partId) +
                 ") is gone: remove the route and add it again";
       report.errored++;
-      continue;
+      return;
     }
-    // Nothing it reads moved -- with a clearance, nor a body in the box its
-    // solve could read: no solve. Its run is the one it has (this session's,
-    // or the one saved with the project:
+    const bool toJob = g_offFrame && behindJob && r.clearanceMm.has_value();
+    // Nothing it reads moved -- with a clearance, nor a body or a run before
+    // it in the region its solve could read: no solve. Its run is the one it
+    // has (this session's, or the one saved with the project:
     // docs/assemblies/routing.md#a-saved-solution); the part is written
     // only when something else changed it since, and then only if it no
     // longer holds that run.
-    if (r.solved && res.key == r.solvedKey &&
+    if (!toJob && r.solved && res.key == r.solvedKey &&
         (!r.clearanceMm ||
-         allLeaves().Key(r.solved->reads) == r.solvedFieldKey)) {
+         fieldKeyOf(r, res, r.solved->reads) == r.solvedFieldKey)) {
       r.error.clear();
       if (part->SaveStamp() != r.writtenStamp) {
         if (WriteSettled(state, *part, r, *r.solved))
           report.written++;
         r.writtenStamp = part->SaveStamp();
       }
-      continue;
+      return;
     }
     if (g_offFrame) {
       // Left to the job: the run it has stays meanwhile.
@@ -988,10 +1131,18 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       in.section = *section;
       in.res = res;
       in.clearance = r.clearanceMm.has_value();
+      in.prior = r.solved;
+      if (r.solved && res.key == r.solvedKey) {
+        // its own key unchanged: the job keeps this run if the field's is
+        in.kept = r.solved;
+        in.keptFieldKey = r.solvedFieldKey;
+      }
       if (in.clearance)
         (void)allLeaves(); // flattened here, handed to the job by value
+      slots.push_back({deferred.size(), {}});
       deferred.push_back(std::move(in));
-      continue;
+      behindJob = true;
+      return;
     }
     built++;
     uint64_t fieldKey = 0;
@@ -1003,15 +1154,18 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                   [&](const route::Reach& reads)
                       -> std::shared_ptr<const route::Field> {
                     const route::Leaves& all = allLeaves();
-                    fieldKey = all.Key(reads);
+                    uint64_t tk = 0;
+                    std::vector<route::FieldLeaf> others =
+                        route::TubeLeaves(r, res.nodes, tubes, reads, &tk);
+                    fieldKey = route::CombineKeys(all.Key(reads), tk);
                     if (!all.Error().empty())
                       return nullptr; // unchecked, and the row says so
-                    return all.Take(reads);
+                    return route::WithTubes(all.Take(reads), std::move(others));
                   });
     if (!solved) {
       r.error = why;
       report.errored++;
-      continue;
+      return;
     }
     r.error.clear();
     r.solved = solved;
@@ -1020,12 +1174,23 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     if (WriteSettled(state, *part, r, *solved))
       report.written++;
     r.writtenStamp = part->SaveStamp();
+  };
+  for (const size_t oi : route::SolveOrder(asmDoc.GetRoutes())) {
+    Route& r = asmDoc.GetRoutes()[oi];
+    const size_t jobBefore = deferred.size();
+    syncOne(r);
+    if (deferred.size() > jobBefore)
+      continue; // its run is the job's to say
+    if (r.solved) {
+      tubes.push_back(route::MakeTube(r, r.solved));
+      slots.push_back({SIZE_MAX, tubes.back()});
+    }
   }
   if (report.written > 0)
     asmDoc.BumpVersion(); // what it places changed shape: resync
   if (!deferred.empty())
     StartRouteJob(state, asmDoc, asmSlotId, std::move(deferred),
-                  leaves ? &*leaves : nullptr);
+                  std::move(slots), leaves ? &*leaves : nullptr);
   else // with routes still solving, when their job lands
     (void)SyncOpenings(state, asmDoc, asmSlotId);
   if (built > 0)
