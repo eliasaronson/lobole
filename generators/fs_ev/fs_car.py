@@ -68,6 +68,7 @@ CONTROLS_MATERIALS = {   # stage_controls.main's table (its parts' materials)
     "Seat": "carbon_fibre",
     "Firewall insulator (FR4, driver side)": "fr4",
     "Firewall aluminium (TS side)": "aluminum_6061_t6",
+    "Firewall grommets (split silicone, round the tubes)": "rubber",
     "Head restraint pad": "rubber",
     "Head restraint support": "aluminum_6061_t6",
     "Rack mount": "aluminum_6061_t6"}
@@ -352,9 +353,13 @@ def build_controls(d, g, out):
     SC.build_head_restraint(d, hr)
     SC.build_rack_mount(d, rm)
     import fs_controls as C
+    import fs_systems as SY
     for pn, mat in CONTROLS_MATERIALS.items():
         set_part_material(d, pn, mat)
         C.body_materials(d, pn)
+        if pn.startswith("Firewall"):      # T 7.2.3's covers too
+            SY.set_service(d, pn, mat, SY.SILICONE_SERVICE
+                           if pn.startswith("Firewall grommets") else None)
     d.call("add_assembly", name="Cockpit (car)")
     d.call("set_active_part", part="Cockpit (car)")
     for pn in CONTROLS_MATERIALS:
@@ -409,6 +414,16 @@ BODY_PANELS = "Bodywork: panels"
 BODY_SHELLS = "Bodywork: undertray, nose, sidepods"
 
 
+# the coolant cover panels' layup (fs_bodywork.COOLANT_COVER_PANELS): faces
+# of a 120 C-cure epoxy prepreg, Tg >= 120 C, rated 20 C under it; Rohacell
+# IG-F core (to 130 C). The layup is specified for T 7.2.3; the rating is
+# the class's, to confirm on the chosen prepreg's sheet
+PANEL_SERVICE = (100.0, "120 C-cure epoxy prepreg faces (Tg >= 120 C, "
+                 "service to Tg - 20 C) on Rohacell IG-F (to 130 C): the "
+                 "layup specified, its class's rating; to confirm on the "
+                 "chosen prepreg's sheet")
+
+
 def build_bodywork(d, g, out):
     """fs_bodywork's undertray, nose, sidepods (CFRP), the body panels,
     the floor closeout and the panels' tabs, in 'Bodywork (car)' with the
@@ -436,6 +451,12 @@ def build_bodywork(d, g, out):
     rep = B.build_body_panels(d, DB, lambda dd, pn, mat:
                               set_part_material(dd, pn, mat))
     panels = B.body_parts(DB)
+    # T 7.2.3's cover panels: their layup's rating on the part (fs_sight
+    # reads it; a panel with none covers nothing)
+    import fs_systems as SY
+    for pn in panels:
+        if pn.startswith(B.COOLANT_COVER_PANELS):
+            SY.set_service(d, pn, rating=PANEL_SERVICE)
     # two sub-assemblies: the body panels (with their tabs, floor and
     # screws) and the aero bodies (undertray, nose, sidepods: their screws
     # come with the mounting round, fs_car_mount)

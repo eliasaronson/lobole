@@ -237,16 +237,136 @@ def leaves_named(T, prefixes, exclude=()):
             and not lf["part"].startswith(tuple(exclude))}
 
 
+def _seats(d, asm, kinds, idpath=()):
+    """Every visible leaf under `asm` as (its id chain, the id chain of
+    the leaf it rides or None): a fastener in its hole is `attached_to` an
+    occurrence of the same assembly, `attach_seat.inner_path` the part
+    inside that one."""
+    d.call("set_active_part", part=asm)
+    out = []
+    for o in d.call("list_occurrences")["occurrences"]:
+        if not o.get("visible", True):
+            continue
+        ids = idpath + (o["id"],)
+        pn = kinds["by_id"][o["part_id"]]
+        if kinds["type"].get(pn) == "assembly":
+            out += _seats(d, pn, kinds, ids)
+            continue
+        seat = None
+        if o.get("attached_to") is not None:
+            inner = (o.get("attach_seat") or {}).get("inner_path") or []
+            seat = idpath + (o["attached_to"],) + tuple(inner)
+        out.append((ids, seat))
+    return out
+
+
+PASS_GAP_MM = 1.0   # a fastener this near the panel passes its hole
+
+
+def _bolted(d, asm, kinds, idpath=()):
+    """Every bolted mate under `asm` as a pair of id chains (each side's
+    occurrence and the part inside it)."""
+    d.call("set_active_part", part=asm)
+    out = []
+    for m in d.call("list_mates")["mates"]:
+        if m.get("type") == "fastened" and m.get("bolted"):
+            out.append(tuple(idpath + (s["occurrence"],) +
+                             tuple(s.get("inner_path") or [])
+                             for s in (m["a"], m["b"])))
+    d.call("set_active_part", part=asm)
+    for o in d.call("list_occurrences")["occurrences"]:
+        pn = kinds["by_id"][o["part_id"]]
+        if kinds["type"].get(pn) == "assembly":
+            out += _bolted(d, pn, kinds, idpath + (o["id"],))
+            d.call("set_active_part", part=asm)
+    return out
+
+
+def riding(d, asm, targets):
+    """The id chains of every leaf of `asm` that rides one of `targets`
+    (id chains of leaves: a fastener seated in a hole of it or of a part
+    bolted to it, a nut or a washer on that fastener, and so on): a panel's
+    own fasteners, picked by
+    the occurrence each is seated on, never by the part's name (an ISO 7380
+    M5 holds the firewall and the body panels alike)."""
+    parts = d.call("list_parts")["parts"]
+    kinds = {"by_id": {p["id"]: p["name"] for p in parts},
+             "type": {p["name"]: p["type"] for p in parts}}
+    allv = _seats(d, asm, kinds)
+    bolts = _bolted(d, asm, kinds)
+    d.call("set_active_part", part=asm)
+    on = {tuple(int(i) for i in str(t).split("/")) for t in targets}
+    # what hangs from one of them by bolts alone (a clip's stand-off, the
+    # clip on it: bolted to the panel and to each other and to nothing
+    # else) is a carrier, not itself counted; a fastener seated on a
+    # carrier is the panel's where it passes through the panel's hole
+    # (within PASS_GAP_MM of the panel it hangs from), as a clip's bolt
+    # does, and a bolt holding a box to its carrier does not
+    partners = {}
+    for a, b in bolts:
+        partners.setdefault(a, set()).add(b)
+        partners.setdefault(b, set()).add(a)
+    root = {t: t for t in on}
+    grew = True
+    while grew:
+        grew = False
+        for y, ps in partners.items():
+            if y in root:
+                continue
+            hung = [p_ for p_ in ps if p_ in root]
+            if hung and all(p_ in root or partners.get(p_) == {y}
+                            for p_ in ps):
+                root[y] = root[hung[0]]
+                grew = True
+    near = {}
+
+    def passes(ids, carrier):
+        k = (ids, root[carrier])
+        if k not in near:
+            r = d.request("interference", {
+                "a": "/".join(str(i) for i in ids),
+                "b": "/".join(str(i) for i in root[carrier])}, timeout=600)
+            near[k] = float(r.get("distance", 1e9)) <= PASS_GAP_MM
+        return near[k]
+    out = set()
+    grew = True
+    while grew:
+        grew = False
+        for ids, seat in allv:
+            if not seat or ids in on:
+                continue
+            seat = tuple(seat)
+            if seat in on or (seat in root and passes(ids, seat)):
+                on.add(ids)
+                out.add(ids)
+                grew = True
+    return sorted("/".join(str(i) for i in c) for c in out)
+
+
+def firewall_members(d):
+    """The frame members the firewall's layers are cut round: the bodies
+    its `Pipe` holes are named for (stage_controls.build_firewall, '<member>
+    hole'), read from the built parts."""
+    out = set()
+    for nm in FIREWALL_LAYERS:
+        d.call("set_active_part", part=nm)
+        for f in d.call("get_state")["features"]:
+            if f.get("type") == "Pipe" and not f.get("suppressed") \
+                    and (f.get("name") or "").endswith(" hole"):
+                out.add(f["name"][:-len(" hole")])
+    return sorted(out)
+
+
 def blocked_rows(d, doc, sources, driver, z_cut, by, rule, what,
                  spacing_mm, why):
     """A `line_of_sight` requirement per source (name -> region): every
     line from it to the driver's matter under z_cut crosses one of `by`
-    (occurrences, by id chain). Returns the rows (name, rule, source,
-    id)."""
+    (occurrences, by id chain, or regions {occurrence, bodies}). Returns
+    the rows (name, rule, source, id)."""
     to = {"occurrence": driver,
           "clip": {"origin_mm": [0.0, 0.0, float(z_cut)],
                    "normal": [0.0, 0.0, -1.0]}}
-    by_ = [{"occurrence": k} for k in by]
+    by_ = [k if isinstance(k, dict) else {"occurrence": k} for k in by]
     rows = []
     for name, region in sources.items():
         nm = f"{rule}: {name} {what}"
@@ -286,7 +406,10 @@ TSAL_LEAF = "Car/Systems (car)/Shutdown circuit and lights/TSAL"
 DRIVER = "Driver"
 # T 4.8.2's firewalls: two layers each (T 4.8.7), every one a leaf of the
 # car; the TS parts' lines to the driver must cross one
+FIREWALL_LAYERS = ("Firewall aluminium (TS side)",
+                   "Firewall insulator (FR4, driver side)")
 FIREWALLS = ("Firewall aluminium (TS side)", "Firewall insulator (FR4",
+             "Firewall grommet",
              "TS bay front plate", "TS bay lid", "TS bay side skirt",
              "TS duct (", "TS duct footwell cover")
 # T 7.2.3's covers for the plain water: the firewalls, the coolant shields
@@ -296,6 +419,29 @@ WATER_COVERS = FIREWALLS + ("Coolant shield", "Inverter hose shroud",
                             "Catch can guard", "Side panel front",
                             "Slant panel", "Side panel rear")
 WATER_COVER_EXCLUDE = ("Coolant shield tabs", "Coolant shield spacers")
+COVER_MIN_C = 100.0     # T 7.2.3: "Permanently rated for at least 100 C"
+
+
+def is_cover(part):
+    """Whether `part` is one of T 7.2.3's covers by name (its rating is
+    read from the part: rated_covers)."""
+    return part.startswith(WATER_COVERS) and \
+        not part.startswith(WATER_COVER_EXCLUDE)
+
+
+def rated_covers(d, parts):
+    """Each part's recorded `service_max_c` (fs_systems.set_service), None
+    where it has none."""
+    out = {}
+    for pn in sorted(set(parts)):
+        d.call("set_active_part", part=pn)
+        v = None
+        for x in d.call("list_variables").get("variables", []):
+            if x.get("name") == "service_max_c" and \
+                    x.get("scope", "part") == "part":
+                v = x.get("value")
+        out[pn] = v
+    return out
 # the plain water (T 7.2.3): the radiators, the pumps, the header tanks,
 # the catch cans, the fittings in the hoses and the hoses; the wheel
 # motors' hoses and fittings are the rule's exception
@@ -375,6 +521,20 @@ def systems_sight(d, g, D):
     # (by id chain: a leaf's name may repeat in its sub-assembly)
     src = {k: {"occurrence": _chain(lf)} for k, lf in sorted(ts.items())}
     fw = [_chain(lf) for lf in fw.values()]
+    # T 4.8.2: the firewalls' own fasteners are the firewall (each seated
+    # in its hole: picked by the occurrence it rides)
+    fw_own = riding(d, WITH_DRIVER, fw)
+    out["firewall_fasteners"] = len(fw_own)
+    fw = fw + fw_own
+    # and the frame's tubes where they pass through it (T 4.8.8 lets the
+    # chassis through the TS firewall; T 4.8.5 seals the pass-through):
+    # each member the firewall's own holes are cut round, by body, so a
+    # tube counts only because the firewall is cut for it
+    through = firewall_members(d)
+    out["firewall_members"] = through
+    if through:
+        fw = fw + [{"occurrence": _chain(TW[f"Car/{FRAME_LEAF}"]),
+                    "bodies": through}]
     rows += blocked_rows(
         d, wd[WITH_DRIVER], src, DRIVER, z, fw, "T 4.8.2",
         "behind a firewall from the driver", SIGHT_SPACING_MM,
@@ -383,12 +543,22 @@ def systems_sight(d, g, D):
         "crosses a two-layer firewall; the outboard wheel motors' leads "
         "are outside the RPE (T 4.8.9)")
     wc = leaves_named(TW, WATER_COVERS, WATER_COVER_EXCLUDE)
+    # only a cover permanently rated for 100 C (T 7.2.3), as recorded on
+    # its part; the rest are named in the receipt and cover nothing
+    rate = rated_covers(d, [lf["part"] for lf in wc.values()])
+    out["cover_ratings_c"] = rate
+    wc = [_chain(lf) for lf in wc.values()
+          if (rate.get(lf["part"]) or 0.0) >= COVER_MIN_C]
+    # and the covers' own (each seated in its hole)
+    wc_own = riding(d, WITH_DRIVER, wc)
+    out["cover_fasteners"] = len(wc_own)
+    wc = wc + wc_own
     wa = {k: lf for k, lf in sorted(TW.leaves.items())
           if is_water(lf["part"])}
     rows += blocked_rows(
         d, wd[WITH_DRIVER], {k: {"occurrence": _chain(lf)}
                              for k, lf in wa.items()}, DRIVER,
-        z, [_chain(lf) for lf in wc.values()], "T 7.2.3",
+        z, wc, "T 7.2.3",
         "covered from the driver",
         SIGHT_SPACING_MM,
         "every straight line from the plain-water part to the tallest "
@@ -453,17 +623,22 @@ def summary_rows(sight):
 COCKPIT_DIRECTIONS = 96
 # what closes the cockpit (a ray that meets anything else, a pedal or the
 # seat, still passes: an opening behind a part is an opening)
-COCKPIT_CLOSES = ("Firewall aluminium", "Firewall insulator", "AIP ")
+COCKPIT_CLOSES = ("Firewall aluminium", "Firewall insulator",
+                  "Firewall grommet", "AIP ")
+# the cockpit's side walls inside the sidepods: the coolant shields' 1 mm
+# aluminium, from the sidepod's front to the main hoop (its own part, not
+# its tabs or spacers); the radiators and the seat close nothing
+COCKPIT_WALLS = ("Coolant shield", "Coolant shield (R)")
 COCKPIT_BODYWORK = "Bodywork (car)/"
 
 
 def _closes(key, part):
     """The frame, the bodywork's panels and skins (not its fasteners and
-    tabs), the firewall and the AIP."""
+    tabs), the firewall, the AIP and the coolant shields' walls."""
     if part.startswith(("ISO ", "Bodywork tabs")):
         return False
     return key.startswith(COCKPIT_BODYWORK) or part == "Frame" or \
-        part.startswith(COCKPIT_CLOSES)
+        part.startswith(COCKPIT_CLOSES) or part in COCKPIT_WALLS
 
 
 def cockpit(d, g, car="Car"):

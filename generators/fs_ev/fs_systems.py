@@ -41,6 +41,37 @@ SHIELD_T = 1.0        # the coolant shield's sheet (T 7.2.3: coolant_shield)
 # ISO 273 medium, but M12 from its fine series (13.0; its medium is 13.5,
 # which the app's clearance table refused until it was ISO 273's)
 HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M12": 13.0}
+# The service temperature a part is permanently rated for, by its
+# material, with its basis: recorded on the part as its `service_max_c`
+# variable (set_service), which T 7.2.3's covers are read by (fs_sight:
+# "permanently rated for at least 100 C"). A material not here has no
+# rating recorded and covers nothing for that rule.
+SERVICE_C = {
+    # ASM / Alcoa typical tensile properties at temperature, the lowest
+    # after 10 000 h held there: 6061-T6 yield 262 MPa at 100 C against
+    # 276 at 24 C (the 5052-H32 the sheets are cut from keeps more)
+    "aluminum_6061_t6": (100.0, "6061-T6 after 10 000 h at 100 C: yield "
+                         "262 of 276 MPa (ASM typical properties at "
+                         "temperature)"),
+    # FR-4 (NEMA LI 1) laminate: its UL 746B relative thermal index
+    "fr4": (130.0, "FR-4 laminate, UL 746B relative thermal index 130 C "
+            "(NEMA LI 1 grade FR-4)"),
+}
+SILICONE_SERVICE = (200.0, "silicone rubber's continuous service limit, "
+                    "200 C (VMQ, ISO 1629 / ASTM D2000 class FC)")
+
+
+def set_service(d, part, material=None, rating=None):
+    """Record `part`'s service rating as its variable `service_max_c`
+    (SERVICE_C by `material`, or `rating` (C, basis)); nothing when there
+    is none."""
+    r = rating or SERVICE_C.get(material)
+    if r is None:
+        return None
+    d.call("set_active_part", part=part)
+    d.call("set_variable", name="service_max_c", expression=f"{r[0]:g}",
+           comment=f"C, permanently rated: {r[1]}", scope="part")
+    return r
 # the lock nuts' heights (susp_hardware.lock_nut: ISO 7042 from M5, ISO
 # 7040 at M4; T 10.2.2), and the plain nut's where a fastener is not
 # critical (NUT_H_PLAIN: the LV units on their plate)

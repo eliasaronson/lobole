@@ -378,6 +378,9 @@ def build_part(d, p, log=print):
         d.request("batch", {"calls": calls}, timeout=300.0)
     src = {k: v for k, v in p["source"].items() if not k.startswith("_")}
     ok(d.call("set_part_source", part=p["name"], **src), p["name"] + " src")
+    import fs_sight as FS
+    if FS.is_cover(p["name"]):
+        SY.set_service(d, p["name"], p["material"])
     if p.get("mass_g") and n:
         split = p.get("mass_split")
         per = [b.get("mass_g") for b in p["bodies"]]

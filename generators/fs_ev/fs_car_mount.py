@@ -1297,6 +1297,9 @@ SOURCES = [
     ("Firewall insulator", _m("machined", "1.5 mm FR4, routed")),
     ("Firewall aluminium", _m("sheet", "0.5 mm aluminium",
                               ("aluminum_6061_t6", "0.5mm"))),
+    ("Firewall grommets", _b("generic", "split silicone sleeve, 3 mm wall, "
+                             "to each tube's OD, bonded with RTV",
+                             why="T 4.8.5: the seal of each tube's hole")),
     ("Head restraint pad", _b("Kirkey (via Summit Racing)", "KIR-99405 "
                               "SFI 45.2 foam sheet, cut to the pad",
                               why="T 4.x: SFI 45.2 or Confor CF-45")),

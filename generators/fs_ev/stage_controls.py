@@ -848,9 +848,91 @@ def build_firewall(d, fw, g):
             add(d, {"type": "Extrude", "name": n["mount"] + " notch",
                     "sketch_id": sk, "distance": float(t) + 2.0,
                     "mode": "cut", "end_mode": "blind"})
+    build_tube_grommets(d, fw, g, holes)
 
 
 PAD_FOAM_KG_M3 = 80.0
+
+
+FW_GROMMET_PART = "Firewall grommets (split silicone, round the tubes)"
+FW_GROMMET_LIP = 1.0     # each lip's reach past the layers' faces
+
+
+def build_tube_grommets(d, fw, g, holes):
+    """The seal in each tube's hole (T 4.8.5): split silicone, the tubes'
+    OD inside, the holes' outside (C.FW_GROMMET thick), cut to the two
+    layers' stack plus a lip each side and to the firewall's outline (a
+    hole at its edge is a notch: the seal stops there too). One part, a
+    body per hole; tubes whose holes run into one share one seal, the
+    union of their sleeves less every tube through it."""
+    if not holes:
+        return
+    part(d, FW_GROMMET_PART)
+    od = {m["name"]: m["od"] for m in g.members}
+    xa = fw["x"] - FW_GROMMET_LIP
+    span = C.FW_INSULATOR + C.FW_AL + 2 * FW_GROMMET_LIP
+    xm = fw["x"] + (C.FW_INSULATOR + C.FW_AL) / 2.0
+
+    def axis(h, r):
+        """A straight path along the member through the stack, long
+        enough that a sleeve of radius r spans the slab."""
+        a, b = (np.asarray(v, float) for v in h["segment"])
+        u = (b - a) / np.linalg.norm(b - a)
+        cx = max(abs(float(u[0])), 0.05)
+        half = (span / 2.0 + 2.0) / cx + r * math.sqrt(1 - cx * cx) / cx
+        m = a + (xm - a[0]) / (b[0] - a[0]) * (b - a)
+        return [list(m - u * half), list(m + u * half)]
+
+    def pipe(h, dia, tag):
+        cv = add(d, {"type": "Curve3D", "name": f"{h['member']} {tag} axis",
+                     "kind": "bent_path", "radius": 10.0,
+                     "points": axis(h, dia / 2.0)})
+        return add(d, {"type": "Pipe", "name": f"{h['member']} {tag}",
+                       "path_id": cv, "outer_diameter": float(dia),
+                       "wall_thickness": 0.0, "mode": "new_body"})
+
+    # the holes that run into one another (the sleeves' ellipses in the
+    # plane, each within its long semi-axis of its crossing point)
+    ro = {h["member"]: od[h["member"]] / 2.0 + C.FW_GROMMET for h in holes}
+
+    def reach(h):
+        a, b = (np.asarray(v, float) for v in h["segment"])
+        cx = max(abs(float((b - a)[0])) / float(np.linalg.norm(b - a)), 0.05)
+        return ro[h["member"]] / cx
+
+    groups = []
+    for h in holes:
+        y, z = h["at_yz"]
+        hit = [gr for gr in groups if any(
+            math.hypot(y - q["at_yz"][0], z - q["at_yz"][1])
+            < reach(h) + reach(q) for q in gr)]
+        merged = [h]
+        for gr in hit:
+            merged += gr
+            groups.remove(gr)
+        groups.append(merged)
+    for gr in groups:
+        name = " + ".join(h["member"] for h in gr)
+        body = pipe(gr[0], 2 * ro[gr[0]["member"]], "sleeve")
+        for h in gr[1:]:
+            tool = pipe(h, 2 * ro[h["member"]], "sleeve")
+            body = add(d, {"type": "Boolean", "name": f"{name} sleeves",
+                           "op": "union", "target_id": body,
+                           "tool_id": tool})
+        sk = add(d, {"type": "Sketch", "name": f"{name} grommet span",
+                     "plane": T._plane_yz(xa),
+                     "entities": T._poly(fw["outline"])})
+        slab = add(d, {"type": "Extrude", "name": f"{name} grommet slab",
+                       "sketch_id": sk, "distance": float(span),
+                       "mode": "new_body", "end_mode": "blind"})
+        body = add(d, {"type": "Boolean", "name": f"{name} grommet span cut",
+                       "op": "intersect", "target_id": body,
+                       "tool_id": slab})
+        for h in gr:
+            tool = pipe(h, od[h["member"]], "bore")
+            body = add(d, {"type": "Boolean", "name": f"{name} grommet",
+                           "op": "subtract", "target_id": body,
+                           "tool_id": tool})
 
 
 def build_head_restraint(d, hr):
@@ -1397,6 +1479,7 @@ def main():
             "Seat": "carbon_fibre",
             "Firewall insulator (FR4, driver side)": "epoxy",
             "Firewall aluminium (TS side)": "aluminum_6061_t6",
+            FW_GROMMET_PART: "rubber",
             "Head restraint pad": "rubber",
             "Head restraint support": "aluminum_6061_t6",
             "Rack mount": "aluminum_6061_t6"}
