@@ -1828,7 +1828,7 @@ later keeping 4 mm, its worst gap over the samples kept with its sample
 and answered by the earlier too. `tests/route_pair_smoke.py`: the same
 over the RPC, the refusals, a clash in the mutating call's own answer,
 and `priority` and `bundled_with` saved; golden
-`assembly/vNEXT-route-bundle`.
+`assembly/v293-route-bundle`.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
 flight it joins its worker; clearing drops the one in flight and the one

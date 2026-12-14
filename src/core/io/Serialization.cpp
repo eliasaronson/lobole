@@ -52,7 +52,7 @@ namespace DocumentIO {
 namespace {
 
 // A route bundled with a route the assembly does not have is refused
-// (vNEXT, docs/assemblies/routing.md#routes-keep-clear-of-each-other):
+// (v293, docs/assemblies/routing.md#routes-keep-clear-of-each-other):
 // remove_route takes its id out of the others' lists.
 void CheckRouteBundles(const std::vector<Route>& routes) {
   for (const Route& r : routes)

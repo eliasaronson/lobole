@@ -423,6 +423,7 @@ here; the golden corpus and git history cover them.
 | 290 | A simulation's shell region takes `fill` (the body's fill meshed as tet10 and tied to its walls: docs/simulation/README.md#a-fill-in-the-same-body); a shell result keeps `foot_nodes` (a thin wall tied over a thick one's foot) and `fill` {volume_mm3, tets, tied_nodes}. Golden `v290-shell-fill`. |
 | 291 | A template's `features` may hold `Frame`s, which its instances publish ([published frames](../modeling/templates.md#published-frames)); a mate's or a route's anchor `frame` may name the id of a Frame a Template instance publishes. A template Frame placed by coordinates (`explicit`, an `offset` from the part origin, a `through` point given as numbers) and two template Frames of one name are refused. An older build would read a route or a mate on a published Frame as standing on nothing. Golden `v291-template-frame` |
 | 292 | An attached occurrence with no `attach_seat` may carry `attach_inner_path` [ids]: the part inside the sub-assembly it rides on, its `attach_offset` in that part's frame, so it follows the part when a flexible placement moves it ([attached, and mated](../parts/README.md#attached-and-mated)); absent = it rides the placement. Refused beside `attach_seat` or without `attached_to`. Golden `assembly/v292-rider-inner-path` |
+| 293 | A route takes `priority` (a whole number, written when not 0) and `bundled_with` [route ids] ([routes keep clear of each other](../assemblies/routing.md#routes-keep-clear-of-each-other)); a list naming the route itself, a route twice or a route the assembly does not have is refused. Golden `v293-route-bundle` |
 
 ## Pending changes
 
@@ -432,7 +433,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A route takes `priority` (a whole number, written when not 0) and `bundled_with` [route ids] ([routes keep clear of each other](../assemblies/routing.md#routes-keep-clear-of-each-other)); a list naming the route itself, a route twice or a route the assembly does not have is refused. Golden `vNEXT-route-bundle` |
 
 ## Paths in a project
 

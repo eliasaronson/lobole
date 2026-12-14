@@ -541,7 +541,7 @@ struct Route {
   // clearance check is not made (route_report measures it,
   // docs/assemblies/routing.md#clearance).
   std::optional<double> clearanceMm;
-  // vNEXT (docs/assemblies/routing.md#routes-keep-clear-of-each-other): a
+  // v293 (docs/assemblies/routing.md#routes-keep-clear-of-each-other): a
   // route keeping a clearance yields to the routes solved before it --
   // those that do not steer, then higher `priority`, then lower id -- and
   // is not measured against the routes it is bundled with (either names

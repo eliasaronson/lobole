@@ -1707,7 +1707,7 @@ json RouteToJson(const Route& r) {
   // v263: the clearance it keeps (docs/assemblies/routing.md#clearance)
   if (r.clearanceMm)
     j["clearance_mm"] = *r.clearanceMm;
-  // vNEXT: how it yields to other routes
+  // v293: how it yields to other routes
   // (docs/assemblies/routing.md#routes-keep-clear-of-each-other)
   if (r.priority != 0)
     j["priority"] = r.priority;
