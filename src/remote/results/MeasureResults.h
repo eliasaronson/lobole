@@ -28,11 +28,12 @@ struct GeometryLooseTolerance {
   std::string kind;
   std::optional<std::string> element;
   double tolerance_mm;
+  double reach_mm;
   std::optional<std::array<double, 3>> vertex_mm;
   std::string reason;
 };
-LOBOLE_RESULT(GeometryLooseTolerance, kind, element, tolerance_mm, vertex_mm,
-              reason)
+LOBOLE_RESULT(GeometryLooseTolerance, kind, element, tolerance_mm, reach_mm,
+              vertex_mm, reason)
 
 // Deep self-interference check (BOPAlgo_ArgumentAnalyzer on a copy).
 struct GeometryDeepCheck {

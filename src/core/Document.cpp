@@ -8,6 +8,7 @@
 #include "core/ElementOrigin.h"
 #include "core/FitBands.h"
 #include "core/HeavyBuild.h"
+#include "core/Measure.h"
 #include "core/features/CopeFeature.h"
 #include "core/features/CradleFeature.h"
 #include "core/features/DerivedFeature.h"
@@ -146,7 +147,11 @@ static bool ExecuteNoting(Feature& feature, RegenContext& ctx) {
   PositionalLookups positional;
   if (const int ms = TestRegenDelayMs(); ms > 0)
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+  const std::vector<CADShape> before = Measure::BrepShapes(ctx.bodies);
   const bool ok = feature.Execute(ctx);
+  if (ok)
+    Measure::NoteToleranceGrowth(feature, before,
+                                 Measure::BrepShapes(ctx.bodies));
   if (ok && !positional.Names().empty()) {
     std::set<std::string> seen;
     std::string names;

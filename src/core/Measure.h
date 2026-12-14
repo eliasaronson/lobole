@@ -349,16 +349,20 @@ struct ShellReport {
 };
 ShellReport AnalyzeWatertight(const CADShape& shape);
 
-// What a vertex or edge tolerance past 100 * Precision::Confusion() reaches
-// without bounding it: recorded by CheckGeometry without failing validity.
+// What a vertex or edge tolerance past kLooseWatchFloorMm reaches without
+// bounding it: recorded by CheckGeometry with GeometryChecks::tolerances,
+// and failing validity there (docs/inspect/README.md#geometry-checks).
 struct LooseTolerance {
   std::string kind; // "vertex" | "edge"
   int index = -1;   // edge index (MapShapes 0-based), -1 for vertex
   double toleranceMm = 0.0;
   std::optional<glm::dvec3> vertexMm; // vertex position (vertex only)
   glm::dvec3 atMm{0.0};               // position reported in reason
-  std::string targetKind;             // "face" | "edge"
-  int targetIndex = -1;               // FaceAt / EdgeAt 0-based index
+  // How far the sub-shape is from the element it reaches (never more than
+  // toleranceMm: a sub-shape farther than its tolerance reaches nothing).
+  double reachMm = 0.0;
+  std::string targetKind; // "face" | "edge"
+  int targetIndex = -1;   // FaceAt / EdgeAt 0-based index
   std::string reason;
 };
 
@@ -391,7 +395,7 @@ struct GeometryReport {
 // check_geometry RPC for the tolerance watch always and `deep` when told.
 struct GeometryChecks {
   // maxToleranceMm and `loose`: O(k (F + E)) distance queries over the k
-  // vertices and edges past 100 x confusion.
+  // vertices and edges past kLooseWatchFloorMm.
   bool tolerances = false;
   // BOPAlgo_ArgumentAnalyzer's self-interference test, under a budget.
   bool deep = false;
@@ -421,6 +425,37 @@ std::optional<LooseTolerance> LooseGapAt(const CADShape& shape, double floorMm);
 // builder's approximation; past it, on the blends and the draft the
 // geometry record found, the solid crossed itself where the tolerance was.
 inline constexpr double kBuilderGapFloorMm = 1e-3;
+
+// The watch's floor: a vertex or edge tolerance at or under it is not
+// looked at. Just over 100 * Precision::Confusion() (1e-5 mm), the
+// tolerance a STEP writer stamps on every vertex, which a reader stores a
+// hair over it.
+inline constexpr double kLooseWatchFloorMm = 1.5e-5;
+// The largest vertex, edge or face tolerance of `shape` (mm); 0 for a null
+// shape.
+double MaxToleranceMm(const CADShape& shape);
+// The widest gap a body's tolerances actually cover (mm): the largest
+// distance from an edge's 3D curve to its curves on its faces, or from a
+// vertex to the ends of those curves (ShapeAnalysis_Edge). A builder may
+// stamp a tolerance wider than any gap; this is what it had to close.
+double RealGapMm(const CADShape& shape);
+// A regeneration warns when a feature that replaced or consumed bodies
+// leaves one whose tolerance is at least kGrowthWarnMm, closing a real gap
+// (RealGapMm) that wide, AND kGrowthWarnFactor times its inputs' largest
+// tolerance (docs/inspect/README.md#geometry-checks). A feature that
+// consumed nothing (an import, a new body) has no inputs to grow from.
+inline constexpr double kGrowthWarnMm = 0.1;
+inline constexpr double kGrowthWarnFactor = 100.0;
+// The warning, or empty: `before` are the bodies' shapes before a feature
+// ran, `after` after it.
+std::string ToleranceGrowth(const std::vector<CADShape>& before,
+                            const std::vector<CADShape>& after);
+// The B-Rep bodies' shapes (mesh bodies left out): ToleranceGrowth's
+// `before` and `after`.
+std::vector<CADShape> BrepShapes(const std::vector<Body>& bodies);
+// Appends ToleranceGrowth's warning, if any, to `feature`'s.
+void NoteToleranceGrowth(Feature& feature, const std::vector<CADShape>& before,
+                         const std::vector<CADShape>& after);
 
 // Tolerance (mm) stored on the edge at `edgeIndex` (MapShapes 0-based).
 std::optional<double> EdgeToleranceAt(const Body& body, int edgeIndex);

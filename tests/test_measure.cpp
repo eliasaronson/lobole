@@ -2233,7 +2233,7 @@ TEST_CASE("A clash in two pieces apart names each piece where it is",
   }
 }
 
-TEST_CASE("check_geometry reports loose tolerances without failing validity",
+TEST_CASE("check_geometry reports loose tolerances, failing validity",
           "[measure]") {
   const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
   const Measure::GeometryChecks watch{.tolerances = true};
@@ -2243,7 +2243,7 @@ TEST_CASE("check_geometry reports loose tolerances without failing validity",
   CHECK(cleanRep.loose.empty());
 
   // Set one vertex's tolerance past the opposite face/edge (10 mm away):
-  // reported in `loose`, without failing `valid`.
+  // reported in `loose`, and the body is not valid.
   BRepBuilderAPI_Copy copy(clean.GetShape(), true, false);
   TopoDS_Shape looseShape = copy.Shape();
   BRep_Builder bb;
@@ -2259,7 +2259,7 @@ TEST_CASE("check_geometry reports loose tolerances without failing validity",
   }
   REQUIRE(updated);
   const auto looseRep = Measure::CheckGeometry(CADShape(looseShape), watch);
-  CHECK(looseRep.valid);
+  CHECK_FALSE(looseRep.valid);
   CHECK_THAT(looseRep.maxToleranceMm, WithinAbs(10.5, 1e-6));
   REQUIRE(looseRep.loose.size() == 1);
   CHECK(looseRep.loose[0].kind == "vertex");
@@ -2267,6 +2267,7 @@ TEST_CASE("check_geometry reports loose tolerances without failing validity",
   REQUIRE(looseRep.loose[0].vertexMm.has_value());
   CHECK(looseRep.loose[0].reason.find("which it does not bound") !=
         std::string::npos);
+  CHECK_THAT(looseRep.loose[0].reachMm, WithinAbs(10.0, 1e-9));
 
   // What a regeneration asks: validity only, no tolerance watch.
   const auto plainRep = Measure::CheckGeometry(CADShape(looseShape));
@@ -2463,4 +2464,127 @@ TEST_CASE("SignedMinCurvatureRadiusAt tells a bulge from a hollow on "
   REQUIRE_FALSE(ringBs.empty());
   for (const double r : ringBs)
     CHECK_THAT(r, WithinRel(5.0, 1e-4));
+}
+namespace {
+// A 10 x 10 x `thick` plate with its corner vertex at the origin given a
+// tolerance of `tol`: the face `thick` above it is one it does not bound.
+TopoDS_Shape PlateWithLooseCorner(double thick, double tol) {
+  BRepBuilderAPI_Copy copy(BRepPrimAPI_MakeBox(10.0, 10.0, thick).Shape(), true,
+                           false);
+  TopoDS_Shape s = copy.Shape();
+  BRep_Builder bb;
+  for (TopExp_Explorer ex(s, TopAbs_VERTEX); ex.More(); ex.Next()) {
+    const TopoDS_Vertex& v = TopoDS::Vertex(ex.Current());
+    if (BRep_Tool::Pnt(v).Distance(gp_Pnt(0, 0, 0)) < 1e-9)
+      bb.UpdateVertex(v, tol);
+  }
+  return s;
+}
+} // namespace
+
+// Every loose entry fails `valid` (docs/inspect/README.md#geometry-checks):
+// in the corpus record, every body with one failed the deep check too. A
+// tolerance that reaches nothing it does not bound, however wide, does not.
+TEST_CASE("a loose entry fails validity at any width; a wide tolerance that "
+          "reaches nothing does not",
+          "[measure]") {
+  const Measure::GeometryChecks watch{.tolerances = true};
+  // The plate is 0.05 mm thick: its corner reaches the face above at any
+  // tolerance past 0.05 mm, and reach_mm says how far that face is.
+  const auto onThin = [&](double tol) {
+    return Measure::CheckGeometry(CADShape(PlateWithLooseCorner(0.05, tol)),
+                                  watch);
+  };
+  for (const double tol : {0.0501, 0.1, 1.0}) {
+    INFO(tol);
+    const auto r = onThin(tol);
+    REQUIRE(r.loose.size() == 1);
+    CHECK_THAT(r.loose[0].reachMm, WithinAbs(0.05, 1e-9));
+    CHECK_FALSE(r.valid);
+    REQUIRE(r.reasons.size() == 1);
+    CHECK(r.reasons[0].find("reaches a face it does not bound") !=
+          std::string::npos);
+  }
+  // Just short of the face: no entry, valid.
+  const auto under = onThin(0.0499);
+  CHECK(under.loose.empty());
+  CHECK(under.valid);
+
+  // 0.05 mm on a 1 mm plate reaches nothing: no entry, valid.
+  const auto clear =
+      Measure::CheckGeometry(CADShape(PlateWithLooseCorner(1.0, 0.05)), watch);
+  CHECK(clear.loose.empty());
+  CHECK(clear.valid);
+  CHECK_THAT(clear.maxToleranceMm, WithinAbs(0.05, 1e-12));
+
+  // The check a regeneration runs (no tolerance watch) still passes it.
+  CHECK(
+      Measure::CheckGeometry(CADShape(PlateWithLooseCorner(0.05, 1.0))).valid);
+}
+
+TEST_CASE("the tolerance watch's floor sits just over a STEP writer's 1e-5 mm",
+          "[measure]") {
+  const Measure::GeometryChecks watch{.tolerances = true};
+  // A plate thinner than the tolerances, so either one reaches the face
+  // above: only the floor decides.
+  const auto loose = [&](double tol) {
+    return Measure::CheckGeometry(CADShape(PlateWithLooseCorner(1e-6, tol)),
+                                  watch)
+        .loose;
+  };
+  CHECK(loose(1.0000001e-5).empty());
+  CHECK(loose(Measure::kLooseWatchFloorMm).empty());
+  CHECK(loose(Measure::kLooseWatchFloorMm * 1.01).size() == 1);
+}
+
+namespace {
+// A 10 x 10 x 5 box whose corner vertex at the origin is moved `gap` out
+// along -X, away from the curves that end there, with a tolerance just
+// over it to close the gap: a real gap, reaching no face it does not bound.
+CADShape BoxWithGap(double gap) {
+  BRepBuilderAPI_Copy copy(BRepPrimAPI_MakeBox(10.0, 10.0, 5.0).Shape(), true,
+                           false);
+  TopoDS_Shape s = copy.Shape();
+  BRep_Builder bb;
+  for (TopExp_Explorer ex(s, TopAbs_VERTEX); ex.More(); ex.Next()) {
+    const TopoDS_Vertex& v = TopoDS::Vertex(ex.Current());
+    if (BRep_Tool::Pnt(v).Distance(gp_Pnt(0, 0, 0)) < 1e-9)
+      bb.UpdateVertex(v, gp_Pnt(-gap, 0, 0), gap * 1.001);
+  }
+  return CADShape(s);
+}
+} // namespace
+
+TEST_CASE("a regeneration warns when a feature leaves a real gap past "
+          "kGrowthWarnMm and kGrowthWarnFactor times its inputs' tolerance",
+          "[measure]") {
+  using Measure::kGrowthWarnMm;
+  const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 5.0).Shape());
+  CHECK_THAT(Measure::RealGapMm(BoxWithGap(0.3)), WithinAbs(0.3, 1e-6));
+  CHECK(Measure::RealGapMm(clean) < 1e-6);
+  // From a clean input (Confusion): the gap's width decides.
+  const std::string warned =
+      Measure::ToleranceGrowth({clean}, {BoxWithGap(kGrowthWarnMm * 1.01)});
+  CHECK(warned.find("close a gap of 0.101 mm") != std::string::npos);
+  CHECK(Measure::ToleranceGrowth({clean}, {BoxWithGap(kGrowthWarnMm * 0.99)})
+            .empty());
+  // From a looser input the factor decides: 0.101 mm is 112 times 9e-4 mm
+  // and 92 times 1.1e-3 mm.
+  CHECK_FALSE(Measure::ToleranceGrowth({BoxWithGap(9e-4)},
+                                       {BoxWithGap(kGrowthWarnMm * 1.01)})
+                  .empty());
+  CHECK(Measure::ToleranceGrowth({BoxWithGap(1.1e-3)},
+                                 {BoxWithGap(kGrowthWarnMm * 1.01)})
+            .empty());
+  // A tolerance stamped wide over no gap at all: nothing to warn of.
+  CHECK(Measure::ToleranceGrowth({clean},
+                                 {CADShape(PlateWithLooseCorner(5.0, 1.0))})
+            .empty());
+  // Nothing consumed (an import, a new body from a sketch): no inputs to
+  // have grown from.
+  CHECK(Measure::ToleranceGrowth({}, {BoxWithGap(1.0)}).empty());
+  // A body the feature did not touch is not its result.
+  const CADShape gapped = BoxWithGap(1.0);
+  CHECK(Measure::ToleranceGrowth({gapped, clean}, {gapped, BoxWithGap(1e-4)})
+            .empty());
 }

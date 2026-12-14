@@ -10,7 +10,9 @@ and the action matrix, and each tool's own result row must carry what
 
 - `loose`: a 10 x 10 x 1 box whose corner vertex was given a tolerance of
   1.5 mm in its BREP, past the face 1 mm above it, which it does not bound:
-  a `loose` entry, `max_tolerance_mm` 1.5.
+  a `loose` entry, `max_tolerance_mm` 1.5, and not valid
+  (docs/inspect/README.md#the-thresholds): the kernel case and the matrix
+  action fail as invalid with their record, the fuzz design at its step.
 - `coil`: a 5 mm circle swept along a spline through the points of a helix
   of pitch 3, its turns running through each other
   (tests/fixtures/occ/sweep-coil-turns-meet.brep: the app's own sweeps
@@ -153,10 +155,13 @@ def kernel_cases(binary, plants, work):
             inst.deadline = kc.time.time() + 120
             got = kc.run_case(inst.d, f"planted/{which}", inst.scratch)
             row = got.to_json()
-            expect(row["status"] == "pass",
-                   f"kernel_cases: the planted {which} case passes (the "
-                   f"record moves no outcome): {row['status']} "
-                   f"{row['detail']}")
+            # The loose vertex fails `valid` on the check the case makes
+            # anyway (docs/inspect/README.md#the-thresholds); the deep
+            # check, which is only the record's, moves no outcome.
+            want = "fail: invalid" if which == "loose" else "pass"
+            expect(row["status"] == want,
+                   f"kernel_cases: the planted {which} case is {want}: "
+                   f"{row['status']} {row['detail']}")
             check("kernel_cases", which, row.get("geometry"), kc.DEEP)
     finally:
         inst.stop()
@@ -175,6 +180,15 @@ def fuzz(binary, plants):
                                "path": os.path.join(plants, which + ".brep"),
                                "keep_origin": True}}}]}]
             outcome = fd.run_design(d, design)
+            if which == "loose":
+                # Failed by the step's own check: the design ends there,
+                # before the end checks that take the record.
+                expect(outcome["class"] == "invalid" and
+                       "reaches a face it does not bound" in
+                       outcome.get("message", ""),
+                       f"fuzz: the planted loose design is invalid: "
+                       f"{outcome}")
+                continue
             expect(outcome["class"] == "clean",
                    f"fuzz: the planted {which} design is clean: {outcome}")
             check("fuzz", which, outcome.get("geometry"))
@@ -203,7 +217,9 @@ def action_matrix(binary, plants, work):
                    f"action_matrix: the split of the {which} body carries "
                    f"a record: {[(r['outcome'], r['class']) for r in rows]}")
             if which == "loose":
-                built = [r for r in split if r["outcome"] == "pass"]
+                # Failed by its own check, the loose piece, and recorded.
+                built = [r for r in split if r["outcome"] == "fail" and
+                         r["class"] == "invalid"]
                 expect(built and len(built[0]["geometry"]["bodies"]) == 2,
                        "action_matrix: the split's record holds its two "
                        f"pieces: {split}")

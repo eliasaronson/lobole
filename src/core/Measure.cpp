@@ -77,6 +77,7 @@
 #include <Geom_Curve.hxx>
 #include <Geom_Surface.hxx>
 #include <Precision.hxx>
+#include <ShapeAnalysis_Edge.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -107,6 +108,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
@@ -2749,7 +2751,7 @@ private:
 // face or edge it does not bound; the first only when `firstOnly`.
 std::vector<LooseTolerance>
 CollectLooseTolerances(const TopoDS_Shape& s,
-                       const double kLooseTol = 100.0 * Precision::Confusion(),
+                       const double kLooseTol = kLooseWatchFloorMm,
                        const bool firstOnly = false) {
   TopTools_IndexedMapOfShape vertices;
   TopTools_IndexedMapOfShape edges;
@@ -2898,6 +2900,7 @@ CollectLooseTolerances(const TopoDS_Shape& s,
     item.toleranceMm = tol;
     item.vertexMm = vertexPos;
     item.atMm = atPt;
+    item.reachMm = bestDist;
     item.targetKind = std::move(targetKind);
     item.targetIndex = targetIndex;
     item.reason = buf;
@@ -3040,13 +3043,11 @@ GeometryReport CheckGeometry(const CADShape& shape,
       out.deep = DeepGeometryReport{false, {"null shape"}};
     return out;
   }
+  bool looseFails = false;
   if (checks.tolerances) {
-    try {
-      ShapeAnalysis_ShapeTolerance tol;
-      out.maxToleranceMm = std::max(0.0, tol.Tolerance(s, 1));
-    } catch (const Standard_Failure&) {
-    }
+    out.maxToleranceMm = MaxToleranceMm(shape);
     out.loose = CollectLooseTolerances(s);
+    looseFails = !out.loose.empty();
   }
 
   BRepCheck_Analyzer ana(s);
@@ -3063,7 +3064,20 @@ GeometryReport CheckGeometry(const CADShape& shape,
     out.freeEdges += CountFreeEdges(sh.Current());
 
   std::set<std::string> reasons;
-  if (!out.valid || escapes || out.freeEdges > 0) {
+  // A loose entry fails the body, BRepCheck or not: a tolerance reaching a
+  // face or edge it does not bound is where the solid touches or crosses
+  // itself (every body the corpus record found with one failed the deep
+  // check too: docs/inspect/README.md#geometry-checks).
+  if (looseFails) {
+    out.valid = false;
+    const LooseTolerance& l = out.loose.front();
+    char buf[128];
+    std::snprintf(buf, sizeof buf,
+                  "a tolerance of %.3g mm reaches a%s it does not bound",
+                  l.toleranceMm, l.targetKind == "face" ? " face" : "n edge");
+    reasons.insert(buf);
+  }
+  if (!ana.IsValid() || escapes || out.freeEdges > 0) {
     out.valid = false;
     if (escapes)
       reasons.insert("a cavity reaches outside the body");
@@ -3110,6 +3124,107 @@ GeometryReport CheckGeometry(const CADShape& shape,
   }
   out.reasons.assign(reasons.begin(), reasons.end());
   return out;
+}
+
+double MaxToleranceMm(const CADShape& shape) {
+  const TopoDS_Shape& s = shape.GetShape();
+  if (s.IsNull())
+    return 0.0;
+  try {
+    ShapeAnalysis_ShapeTolerance tol;
+    return std::max(0.0, tol.Tolerance(s, 1));
+  } catch (const Standard_Failure&) {
+    return 0.0;
+  }
+}
+
+double RealGapMm(const CADShape& shape) {
+  const TopoDS_Shape& s = shape.GetShape();
+  if (s.IsNull())
+    return 0.0;
+  double gap = 0.0;
+  try {
+    ShapeAnalysis_Edge sae;
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(s, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    for (int i = 1; i <= edgeFaces.Extent(); i++) {
+      const TopoDS_Edge& e = TopoDS::Edge(edgeFaces.FindKey(i));
+      if (BRep_Tool::Degenerated(e))
+        continue;
+      double dev = 0.0;
+      if (sae.CheckSameParameter(e, dev))
+        gap = std::max(gap, dev);
+      for (const TopoDS_Shape& f : edgeFaces(i)) {
+        double t1 = 0.0, t2 = 0.0;
+        sae.CheckVertexTolerance(e, TopoDS::Face(f), t1, t2);
+        gap = std::max({gap, t1, t2});
+      }
+    }
+  } catch (const Standard_Failure&) {
+  }
+  return gap;
+}
+
+std::string ToleranceGrowth(const std::vector<CADShape>& before,
+                            const std::vector<CADShape>& after) {
+  const auto among = [](const TopoDS_Shape& s,
+                        const std::vector<CADShape>& in) {
+    return std::any_of(in.begin(), in.end(), [&](const CADShape& o) {
+      return o.GetShape().IsSame(s);
+    });
+  };
+  // The inputs: what the feature replaced or consumed. A feature that
+  // consumed nothing (an import, a new body from a sketch) has nothing to
+  // have grown from: an imported file's tolerances are the file's.
+  double inputs = 0.0;
+  bool consumed = false;
+  for (const CADShape& b : before)
+    if (!b.GetShape().IsNull() && !among(b.GetShape(), after)) {
+      consumed = true;
+      inputs = std::max(inputs, MaxToleranceMm(b));
+    }
+  if (!consumed)
+    return {};
+  inputs = std::max(inputs, Precision::Confusion());
+  double worst = 0.0;
+  for (const CADShape& a : after) {
+    if (a.GetShape().IsNull() || among(a.GetShape(), before))
+      continue;
+    // The stamped tolerance first (cheap), then the gap it closes: a
+    // builder stamps some vertices ten times wider than any gap there.
+    if (MaxToleranceMm(a) < std::max(kGrowthWarnMm, kGrowthWarnFactor * inputs))
+      continue;
+    const double gap = RealGapMm(a);
+    if (gap >= kGrowthWarnMm && gap >= kGrowthWarnFactor * inputs)
+      worst = std::max(worst, gap);
+  }
+  if (worst == 0.0)
+    return {};
+  char buf[320];
+  std::snprintf(buf, sizeof buf,
+                "left a body whose tolerances close a gap of %.3g mm, %.3g "
+                "times its inputs' (%.3g mm): a gap that wide is where a "
+                "later boolean or an export goes wrong",
+                worst, worst / inputs, inputs);
+  return buf;
+}
+
+std::vector<CADShape> BrepShapes(const std::vector<Body>& bodies) {
+  std::vector<CADShape> out;
+  out.reserve(bodies.size());
+  for (const Body& b : bodies)
+    if (!b.IsMesh())
+      out.push_back(b.shape);
+  return out;
+}
+
+void NoteToleranceGrowth(Feature& feature, const std::vector<CADShape>& before,
+                         const std::vector<CADShape>& after) {
+  const std::string growth = ToleranceGrowth(before, after);
+  if (growth.empty())
+    return;
+  const std::string& had = feature.GetWarning();
+  feature.SetWarning(had.empty() ? growth : had + "; " + growth);
 }
 
 std::optional<LooseTolerance> LooseGapAt(const CADShape& shape,

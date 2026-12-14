@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/HeavyBuild.h"
+#include "core/Measure.h"
 
 #include "cad/CADKernel.h"
 #include "common/Logger.h"
@@ -115,11 +116,14 @@ std::optional<Result> Run(Request& request, const std::atomic<bool>* cancel,
   built->ClearError();
   built->ClearWarning();
   bool ok = false;
+  const std::vector<CADShape> before = Measure::BrepShapes(bodies);
   try {
     ok = built->Execute(ctx);
   } catch (const std::exception& e) {
     built->SetError(e.what());
   }
+  if (ok)
+    Measure::NoteToleranceGrowth(*built, before, Measure::BrepShapes(bodies));
   // A cancel the builder saw ends in a refusal that is not the feature's:
   // nothing of it is kept.
   if (cancelled())

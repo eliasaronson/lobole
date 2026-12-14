@@ -923,6 +923,12 @@ TEST_CASE("A round of an opening with sides far shorter than it is refused",
     CHECK_THAT(r.deep->reasons.empty() ? std::string() : r.deep->reasons[0],
                ContainsSubstring("self-intersecting"));
     CHECK(r.maxToleranceMm > 0.3);
+    // The panel round the car once kept: the tolerance watch fails it on
+    // its own, deep check or not
+    // (docs/inspect/README.md#geometry-checks).
+    REQUIRE_FALSE(r.loose.empty());
+    CHECK_FALSE(r.valid);
+    CHECK_FALSE(Measure::CheckGeometry(out, {.tolerances = true}).valid);
   }
   {
     auto [body, opening] = PlateWithOpening("fillet-hole-sides-merged.brep");
@@ -940,6 +946,7 @@ TEST_CASE("A round of an opening with sides far shorter than it is refused",
     CHECK(r.deep->checked);
     CHECK(r.deep->reasons.empty());
     CHECK(r.loose.empty());
+    CHECK(r.valid);
   }
 }
 

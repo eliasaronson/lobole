@@ -431,8 +431,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "one face uses (`free_edges`) is not valid: it is open, as "
      "check_print's shells item says. Each B-Rep body also reports "
      "`max_tolerance_mm` (mm) and `loose` (vertices or edges whose tolerance "
-     "exceeds 100 x confusion and reaches a face or edge it does not bound; "
-     "diagnostic only, does not change `valid`). Passing `deep: true` runs "
+     "exceeds 1.5e-5 mm and reaches a face or edge it does not bound, "
+     "`reach_mm` away; any fails `valid`). Passing `deep: true` runs "
      "BOPAlgo_ArgumentAnalyzer's self-interference check on a copy under a "
      "budget, adding `deep: {checked, reasons}` per body and on the answer "
      "(failures fail `valid`; over budget `checked: false` with reason). On a "
@@ -3044,6 +3044,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             item.element = *en;
         }
         item.tolerance_mm = lt.toleranceMm;
+        item.reach_mm = lt.reachMm;
         if (lt.vertexMm)
           item.vertex_mm = Xyz(*lt.vertexMm);
         const std::string* targetName =
