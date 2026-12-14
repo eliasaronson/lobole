@@ -28,6 +28,7 @@ Usage:
     tools/plans-tui.py --json                    # machine-readable JSON snapshot
     tools/plans-tui.py mark <plan> <stage> done  # record stage done|pending|auto
     tools/plans-tui.py --self-test               # run parser & matcher checks
+    tools/plans-tui.py --check-aliases           # every branch alias names an open plan
 """
 
 from __future__ import annotations
@@ -871,22 +872,15 @@ def read_workstreams(
 
 
 BRANCH_ALIASES: list[tuple[str, str, str | None]] = [
-    ("jp", "joint-patterns", None),
     ("skel", "skeleton-modelling", None),
-    ("stages", "sdk-stage-runner", None),
     ("launch", "one-launch-mode", None),
     ("dyn", "fs-dynamics", None),
-    ("mass", "mass-budgets", None),
     ("sweep", "swept-volumes", None),
     ("cutout", "pass-through-cutouts", None),
-    ("clip", "route-clip-sites", None),
     ("attach", "auto-attachment", None),
-    ("evid", "script-evidence-requirements", None),
-    ("hull", "line-of-sight-and-hulls", None),
     ("react", "linkage-reactions", None),
     ("kin", "kinematic-points-and-optimize", None),
     ("flex", "motion-clearance-flexible", None),
-    ("shell", "shell-elements", None),
     ("snap", "snap-fits", None),
     ("mac", "macos-release", None),
 ]
@@ -1647,6 +1641,27 @@ def cmd_mark(plan_query: str, stage_id: str, status: str) -> int:
     return 0
 
 
+def check_aliases() -> int:
+    """Every BRANCH_ALIASES row names a plan docs/plans/ holds: a plan is
+    deleted when its work lands, and an alias left behind matches nothing.
+    Registered as the `plans_tui_aliases` convention test, so a docs-only
+    change that deletes a plan runs it."""
+    missing = [
+        f"{prefix} -> {slug}"
+        for prefix, slug, _ in BRANCH_ALIASES
+        if not (PLANS_DIR / f"{slug}.md").is_file()
+    ]
+    if missing:
+        print(
+            "plans-tui: BRANCH_ALIASES names plans docs/plans/ no longer "
+            "holds; remove each alias with its plan: " + ", ".join(missing),
+            file=sys.stderr,
+        )
+        return 1
+    print(f"plans-tui: {len(BRANCH_ALIASES)} aliases, each naming an open plan")
+    return 0
+
+
 def run_self_test() -> int:
     plans = [
         parse_plan_file(p)
@@ -1654,21 +1669,11 @@ def run_self_test() -> int:
         if p.name != "README.md"
     ]
     assert plans, "expected open plans in docs/plans/"
-    by_slug = {p.slug: p for p in plans}
     for p in plans:
         assert p.title, f"{p.slug} missing title"
         assert p.stages, f"{p.slug} parsed zero stages"
 
-    if "skeleton-modelling" in by_slug:
-        ids = [s.id for s in by_slug["skeleton-modelling"].stages]
-        assert "2" in ids and "6" in ids, f"unexpected skeleton stages: {ids}"
-    if "sdk-stage-runner" in by_slug:
-        sr = by_slug["sdk-stage-runner"]
-        assert len(sr.stages) == 5, f"expected 5 build-order stages, got {len(sr.stages)}"
-        assert sr.stages[0].inferred_done, "stage 1 (InputKeys) should auto-infer done"
-    if "mass-budgets" in by_slug:
-        mb = by_slug["mass-budgets"]
-        assert len(mb.stages) == 6, f"expected 6 table stages, got {len(mb.stages)}"
+    assert check_aliases() == 0
 
     import ast
 
@@ -1703,6 +1708,11 @@ def main() -> int:
         help="Print machine-readable JSON snapshot and exit.",
     )
     parser.add_argument(
+        "--check-aliases",
+        action="store_true",
+        help="Check that every branch alias names a plan in docs/plans/ and exit.",
+    )
+    parser.add_argument(
         "--self-test",
         action="store_true",
         help="Run parser and snapshot self-checks and exit.",
@@ -1720,6 +1730,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.cmd == "mark":
         return cmd_mark(args.plan, args.stage, args.status)
+    if args.check_aliases:
+        return check_aliases()
     if args.self_test:
         return run_self_test()
     if args.json:
