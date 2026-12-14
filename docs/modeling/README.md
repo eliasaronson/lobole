@@ -2445,8 +2445,13 @@ intersection of two offset faces asked no progress indicator, and a 0.02 mm
 wall on the worm (`golden/v146-worm`) spent minutes there past the budget;
 `occt-offset-inter3d-progress.patch` passes the indicator down to it
 (nix/patches/upstream/offset-inter3d-progress.md), so that shell now gives
-up within about a second of its 46 s budget (the replay answered in 47 s;
-it took 96 s on a quiet machine before, and three minutes on a busy one).
+up within about a second of its budget (it took 96 s on a quiet machine
+before, and three minutes on a busy one). That budget is 79.5 s since the
+per-face allowance went to 1.5 s (30 s and 33 faces), and the matrix's
+row for it takes 80 s: the wall is the Shell default's, a tenth of the
+body's thinnest wall (`thinnest_wall_mm` 0.25, so 0.02 mm), and the
+worm's thread leaves faces of 0.0002 mm² and edges of 2e-5 mm where it runs
+out through the end faces. A 0.1 mm or 1 mm wall is refused in under 10 s.
 `test_shell`'s "A shell builds the same wherever its input lives in memory"
 shells 60 copies of that box and requires one solid with one set of names.
 
