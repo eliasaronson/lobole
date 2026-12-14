@@ -50,7 +50,10 @@ struct InputBody {
 // has no source edge — only the face whose horizon it is. A Bend line is not
 // projected at all: it is a flat sheet-metal crease, drawn from the bend the
 // feature recorded, because a flat blank has no edge there to project.
-enum class CurveKind { Sharp, Smooth, Sewn, Outline, Bend };
+// Phantom: a mesh body's outline or section (a swept envelope, a scan),
+// drawn at assembly and never saved with the projection
+// (docs/drawings/README.md#mesh-bodies). It has no edge to dimension to.
+enum class CurveKind { Sharp, Smooth, Sewn, Outline, Bend, Phantom };
 
 // Where a projected curve came from, in *index* space: edge indices follow
 // the deduplicated TopExp::MapShapes(TopAbs_EDGE) order and face indices the

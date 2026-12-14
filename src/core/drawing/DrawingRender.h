@@ -55,11 +55,17 @@ inline constexpr double kHiddenDashMM[] = {1.6, 1.2};
 // A chain line (long dash, gap, dot, gap): the drafting convention for a
 // centreline, and what a flat pattern's bend lines are drawn with.
 inline constexpr double kBendDashMM[] = {6.0, 1.2, 0.6, 1.2};
+// A phantom line (long dash, two dots): the drafting convention for an
+// alternate position or an adjacent part -- here a mesh body, such as the
+// space a mechanism sweeps (docs/drawings/README.md#mesh-bodies).
+inline constexpr double kPhantomDashMM[] = {9.0, 1.2, 1.5, 1.2, 1.5, 1.2};
 
 // How a projected curve is drawn, from what it IS.
 [[nodiscard]] inline LineStyle StyleOf(const SheetCurve& c) {
   if (c.kind == CurveKind::Bend)
     return {kBendDashMM, 0.25};
+  if (c.kind == CurveKind::Phantom)
+    return {kPhantomDashMM, 0.25};
   if (!c.visible)
     return {kHiddenDashMM, 0.25};
   return {{}, 0.35};

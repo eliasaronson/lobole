@@ -554,9 +554,8 @@ void DrawViews(ImDrawList* dl, AppState& state) {
       if (style.dash.empty())
         StrokePolyline(dl, state, c.points, visible, 1.6f);
       else
-        StrokeDashed(dl, state, c.points,
-                     c.kind == drawing::CurveKind::Bend ? visible : hidden,
-                     1.0f, style.dash);
+        StrokeDashed(dl, state, c.points, c.visible ? visible : hidden, 1.0f,
+                     style.dash);
     }
     // Centre marks on visible circles (v66) — same rule as the exporters.
     for (const drawing::SheetCurve& c : sv.curves) {

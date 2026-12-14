@@ -18,7 +18,8 @@ by a study. Then:
   `measure` reads between the two bodies; in exact mode it is refused
   naming the mesh; `contained_in` reads the arm inside it over the run;
   and `motion_clearance` by default leaves it out, so the arm does not
-  clash with its own envelope.
+  clash with its own envelope;
+- a drawing view of the envelope: its outline's extents are the body's box.
 
 Usage: swept_clearance_smoke.py <path-to-designer-binary>
 """
@@ -169,6 +170,26 @@ def main():
         expect(not named,
                f"no default measures the envelope: {alone['pairs']}")
 
+        # ---- The envelope on a sheet ------------------------------------
+        d.call("set_active_part", part="envelope")
+        box = body(d, "Reach")
+        d.call("create_drawing", name="reach sheet",
+               sheet={"size": "a3", "landscape": True})
+        view = d.call("add_drawing_view", source="envelope",
+                      orientation="top", scale=1.0,
+                      position=[200, 150])["id"]
+        d.call("update_drawing")
+        views = d.call("list_drawing_views")["views"]
+        v = [x for x in views if x["id"] == view][0]
+        expect(v.get("bbox"), f"the view draws the envelope: {v}")
+        (x0, y0), (x1, y1) = v["bbox"]
+        lo, hi = box["bbox_min"], box["bbox_max"]
+        for got, want, what in ((x1 - x0, hi[0] - lo[0], "width"),
+                                (y1 - y0, hi[1] - lo[1], "height")):
+            expect(abs(got - want) <= 1e-3,
+                   f"the outline's {what} is the body's box: {got} vs {want}")
+        print(f"sheet: outline {x1 - x0:.4f} x {y1 - y0:.4f}, body "
+              f"{hi[0] - lo[0]:.4f} x {hi[1] - lo[1]:.4f}")
         print("swept_clearance_smoke: ok")
     finally:
         app.terminate()

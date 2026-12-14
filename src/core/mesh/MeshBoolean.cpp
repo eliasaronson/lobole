@@ -3,6 +3,7 @@
 
 #include "core/mesh/MeshBoolean.h"
 
+#include <manifold/cross_section.h>
 #include <manifold/manifold.h>
 #include <manifold/polygon.h>
 
@@ -136,6 +137,39 @@ bool TriangulatePolygons(const std::vector<std::vector<glm::dvec2>>& loops,
     return false;
   }
   return !out.empty();
+}
+
+std::vector<std::vector<glm::dvec2>>
+Outline(const std::vector<glm::dvec2>& points,
+        const std::vector<std::array<uint32_t, 3>>& triangles) {
+  // Every triangle counter-clockwise, so the Positive rule's union of them
+  // is the region any one covers. A triangle seen edge-on covers nothing.
+  manifold::Polygons tris;
+  tris.reserve(triangles.size());
+  for (const auto& t : triangles) {
+    const glm::dvec2 &a = points[t[0]], &b = points[t[1]], &c = points[t[2]];
+    const double area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (area == 0.0)
+      continue;
+    manifold::SimplePolygon poly{{a.x, a.y}, {b.x, b.y}, {c.x, c.y}};
+    if (area < 0.0)
+      std::swap(poly[1], poly[2]);
+    tris.push_back(std::move(poly));
+  }
+  std::vector<std::vector<glm::dvec2>> out;
+  if (tris.empty())
+    return out;
+  const manifold::CrossSection shadow(
+      tris, manifold::CrossSection::FillRule::Positive);
+  for (const manifold::SimplePolygon& loop : shadow.ToPolygons()) {
+    std::vector<glm::dvec2> pts;
+    pts.reserve(loop.size());
+    for (const manifold::vec2& q : loop)
+      pts.emplace_back(q.x, q.y);
+    if (pts.size() >= 3)
+      out.push_back(std::move(pts));
+  }
+  return out;
 }
 
 const char* BooleanLibrary() { return "manifold " LOBOLE_MANIFOLD_VERSION; }

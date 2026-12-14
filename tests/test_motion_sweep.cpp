@@ -20,6 +20,7 @@
 #include "core/Occurrence.h"
 #include "core/features/SweptVolumeFeature.h"
 #include "core/io/Serialization.h"
+#include "core/mesh/MeshBoolean.h"
 #include "core/mesh/MeshBvh.h"
 
 #include <catch2/catch_approx.hpp>
@@ -604,4 +605,49 @@ TEST_CASE("containment in a mesh body reads its triangles", "[motion][mesh]") {
   // Exact mode names the mesh body it cannot read.
   CHECK_THAT(meshmeasure::ExactRefusal(volume),
              ContainsSubstring("'envelope' is a mesh"));
+}
+
+TEST_CASE("a mesh's outline along a view is its shadow's boundary",
+          "[motion][mesh][drawing]") {
+  // A box turned 45 degrees about Z, seen down Z: a square on its corner,
+  // reaching the half-diagonal each way, one loop.
+  const auto box = MeshBox(glm::dvec3(-5.0), glm::dvec3(5.0));
+  const glm::dmat4 turn =
+      glm::rotate(glm::dmat4(1.0), kPi / 4.0, glm::dvec3(0.0, 0.0, 1.0));
+  std::vector<glm::dvec2> pts;
+  for (const glm::dvec3& p : box->positions) {
+    const glm::dvec3 w(turn * glm::dvec4(p, 1.0));
+    pts.emplace_back(w.x, w.y);
+  }
+  const auto loops = mesh::Outline(pts, box->triangles);
+  REQUIRE(loops.size() == 1);
+  glm::dvec2 lo(1e9), hi(-1e9);
+  for (const glm::dvec2& q : loops.front()) {
+    lo = glm::min(lo, q);
+    hi = glm::max(hi, q);
+  }
+  const double h = 5.0 * std::sqrt(2.0);
+  CHECK(lo.x == Approx(-h).margin(1e-6));
+  CHECK(hi.x == Approx(h).margin(1e-6));
+  CHECK(lo.y == Approx(-h).margin(1e-6));
+  CHECK(hi.y == Approx(h).margin(1e-6));
+  // A ring (a box with a box-shaped hole through it, seen down the hole)
+  // has its hole as a second loop.
+  auto ring = std::make_shared<mesh::TriMesh>();
+  const auto addBox = [&](glm::dvec3 a, glm::dvec3 b) {
+    const auto m = MeshBox(a, b);
+    const auto base = static_cast<uint32_t>(ring->positions.size());
+    ring->positions.insert(ring->positions.end(), m->positions.begin(),
+                           m->positions.end());
+    for (const auto& t : m->triangles)
+      ring->triangles.push_back({t[0] + base, t[1] + base, t[2] + base});
+  };
+  addBox({0, 0, 0}, {10, 2, 1});
+  addBox({0, 8, 0}, {10, 10, 1});
+  addBox({0, 0, 0}, {2, 10, 1});
+  addBox({8, 0, 0}, {10, 10, 1});
+  std::vector<glm::dvec2> rp;
+  for (const glm::dvec3& p : ring->positions)
+    rp.emplace_back(p.x, p.y);
+  CHECK(mesh::Outline(rp, ring->triangles).size() == 2);
 }

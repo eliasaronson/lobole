@@ -94,6 +94,10 @@ std::optional<ViewProjection> ProjectInputs(const ProjectionInputs& in,
   out.viewDir = in.viewDir;
   out.up = in.up;
   out.sectioned = in.section;
+  // Only mesh bodies, which are drawn beside the projection rather than
+  // projected (docs/drawings/README.md#mesh-bodies): nothing to project.
+  if (in.bodies.empty())
+    return out;
   std::vector<InputBody> bodies;
   if (!in.section) {
     bodies = in.bodies;

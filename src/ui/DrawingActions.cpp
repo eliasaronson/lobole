@@ -52,6 +52,8 @@
 #include "core/io/ProjectStamp.h"
 #include "core/io/RecentProjects.h"
 #include "core/io/Serialization.h"
+#include "core/mesh/MeshBoolean.h"
+#include "core/mesh/Slice.h"
 #include "render/Camera.h"
 #include "render/FieldRenderer.h"
 #include "render/IBLTextures.h"
@@ -144,32 +146,36 @@ struct SourceBody {
   std::shared_ptr<const drawing::SectionCut> cut;
 };
 
+// A mesh body of a view's source (docs/drawings/README.md#mesh-bodies): no
+// edges to project, so it is drawn beside the projection as its outline
+// seen along the view, or its cut in a section view, in phantom line.
+struct MeshSource {
+  std::shared_ptr<const mesh::TriMesh> mesh;
+  glm::dmat4 transform{1.0};
+  uint64_t refId = 0; // the occurrence (assembly) or body owner (part)
+};
+
 // Appends one part document's bodies at the given world placement, less any
 // whose creating feature is in `hidden` (a part view's `hidden`; null for an
-// assembly's occurrences, which leave whole parts off before this).
-// Returns why it cannot (a mesh body on the sheet), or "".
-std::string AppendBodies(const Document& doc, const glm::dmat4& xf,
-                         uint64_t occId, std::vector<SourceBody>& out,
-                         const std::vector<uint64_t>* hidden = nullptr) {
+// assembly's occurrences, which leave whole parts off before this). Its mesh
+// bodies, reference ones included (an envelope is drawn on the sheet it
+// constrains), go to `meshes`.
+void AppendBodies(const Document& doc, const glm::dmat4& xf, uint64_t occId,
+                  std::vector<SourceBody>& out, std::vector<MeshSource>& meshes,
+                  const std::vector<uint64_t>* hidden = nullptr) {
   for (const Body& body : doc.GetBodies()) {
-    // A Derived ghost or reference-part body is not the drawing's matter:
-    // skip before MeshBodyRefusal so a reference mesh never fails a view.
-    if (body.reference)
-      continue;
-    // A mesh body has no edges to project: refused by name, not left off
-    // the sheet as if it were not there
-    // (docs/interchange/README.md#mesh-bodies).
-    if (const std::string why = MeshBodyRefusal(body, "a drawing view");
-        !why.empty() &&
-        (hidden == nullptr || std::find(hidden->begin(), hidden->end(),
-                                        body.createdBy) == hidden->end()))
-      return why + " (leave it off the view with hidden)";
-    if (body.shape.GetShape().IsNull())
-      continue;
     // Left off this sheet: the ground under a house, a fixture beside the
     // casting (docs/drawings/README.md#leaving-bodies-off-a-view).
     if (hidden != nullptr && std::find(hidden->begin(), hidden->end(),
                                        body.createdBy) != hidden->end())
+      continue;
+    if (body.IsMesh()) {
+      if (!body.mesh->triangles.empty())
+        meshes.push_back({body.mesh, xf, occId ? occId : body.createdBy});
+      continue;
+    }
+    // A Derived ghost or reference-part body is not the drawing's matter.
+    if (body.reference || body.shape.GetShape().IsNull())
       continue;
     SourceBody sb;
     sb.input.shape = body.shape.GetShape();
@@ -187,7 +193,6 @@ std::string AppendBodies(const Document& doc, const glm::dmat4& xf,
     sb.whole = sb.input.shape;
     out.push_back(std::move(sb));
   }
-  return "";
 }
 
 // How far an exploded view moves a leaf at full factor: its top-level
@@ -215,8 +220,9 @@ static glm::dvec3 ExplodedOffset(const AssemblyDocument& asmDoc,
 // solved transform, tagged with the occurrence id). Returns false and sets
 // *error when the source can't be resolved.
 bool GatherSourceBodies(AppState& state, const DrawingView& view,
-                        std::vector<SourceBody>& out, uint64_t* sourceVersion,
-                        std::string* error) {
+                        std::vector<SourceBody>& out,
+                        std::vector<MeshSource>& meshes,
+                        uint64_t* sourceVersion, std::string* error) {
   for (size_t i = 0; i < state.parts.size(); i++) {
     if (state.parts[i].id != view.sourceDocId)
       continue;
@@ -236,12 +242,7 @@ bool GatherSourceBodies(AppState& state, const DrawingView& view,
       if (!doc)
         return false;
       *sourceVersion = SlotDoc(state, i)->Version();
-      if (std::string why =
-              AppendBodies(*doc, glm::dmat4(1.0), 0, out, &view.hidden);
-          !why.empty()) {
-        *error = why;
-        return false;
-      }
+      AppendBodies(*doc, glm::dmat4(1.0), 0, out, meshes, &view.hidden);
       return true;
     }
     if (view.configuration != 0) {
@@ -299,12 +300,7 @@ bool GatherSourceBodies(AppState& state, const DrawingView& view,
                                                 inst.rootOccurrenceId,
                                                 inst.innerIds)) *
                   world;
-        if (std::string why =
-                AppendBodies(*inst.part, world, inst.rootOccurrenceId, out);
-            !why.empty()) {
-          *error = why;
-          return false;
-        }
+        AppendBodies(*inst.part, world, inst.rootOccurrenceId, out, meshes);
       }
       return true;
     }
@@ -346,6 +342,94 @@ void ThreadDecorations(AppState& state, const DrawingView& view,
 void ClipToDetail(const DrawingView& view, drawing::SheetView& sheet);
 void DetailCircles(AppState& state, const DrawingView& view,
                    drawing::SheetView& sheet);
+
+// The outline a mesh casts along a view, in the view plane at 1:1
+// (mesh::Outline over its triangles projected), kept for the next assembly
+// of the same view: a sheet is assembled again on every update, and an
+// envelope is tens of thousands of triangles.
+std::vector<std::vector<glm::dvec2>>
+MeshOutline(const MeshSource& m, const glm::dvec3& dir, const glm::dvec3& up) {
+  struct Entry {
+    std::shared_ptr<const mesh::TriMesh> mesh; // holds the key's address
+    glm::dmat4 transform;
+    glm::dvec3 dir, up;
+    std::vector<std::vector<glm::dvec2>> loops;
+  };
+  static std::vector<Entry> memo;
+  for (const Entry& e : memo)
+    if (e.mesh == m.mesh && e.transform == m.transform && e.dir == dir &&
+        e.up == up)
+      return e.loops;
+  std::vector<glm::dvec2> pts;
+  pts.reserve(m.mesh->positions.size());
+  for (const glm::dvec3& p : m.mesh->positions)
+    pts.push_back(drawing::ProjectPoint(
+        glm::dvec3(m.transform * glm::dvec4(p, 1.0)), dir, up));
+  Entry e{m.mesh, m.transform, dir, up, mesh::Outline(pts, m.mesh->triangles)};
+  constexpr size_t kKept = 16;
+  if (memo.size() >= kKept)
+    memo.erase(memo.begin());
+  memo.push_back(std::move(e));
+  return memo.back().loops;
+}
+
+// A view's mesh bodies on the sheet (docs/drawings/README.md#mesh-bodies):
+// seen along the view, the outline of each; in a section view, where the
+// plane cuts it. Phantom lines with no source edge or face, so nothing is
+// hidden behind them and no dimension attaches to them.
+void MeshCurves(AppState& state, const DrawingView& view,
+                const std::vector<MeshSource>& meshes,
+                drawing::SheetView& sheet) {
+  if (meshes.empty())
+    return;
+  glm::dvec3 dir, up;
+  ViewAxes(view, dir, up);
+  const double s = view.scale != 0.0 ? view.scale : 1.0;
+  const glm::dvec2 pos = DrawingFoldedPosition(state, view).pos;
+  glm::dvec2 lo = sheet.hasGeometry ? sheet.bboxMin : glm::dvec2(1e30);
+  glm::dvec2 hi = sheet.hasGeometry ? sheet.bboxMax : glm::dvec2(-1e30);
+  const auto add = [&](uint64_t refId, std::vector<glm::dvec2> loop,
+                       bool closed) {
+    if (loop.size() < 2)
+      return;
+    drawing::SheetCurve c;
+    c.kind = drawing::CurveKind::Phantom;
+    c.sourceId = refId;
+    c.closed = closed;
+    for (glm::dvec2& q : loop) {
+      q = pos + s * q;
+      lo = glm::min(lo, q);
+      hi = glm::max(hi, q);
+    }
+    if (closed)
+      loop.push_back(loop.front());
+    c.points = std::move(loop);
+    sheet.curves.push_back(std::move(c));
+  };
+  for (const MeshSource& m : meshes) {
+    if (!view.section.on) {
+      for (std::vector<glm::dvec2>& loop : MeshOutline(m, dir, up))
+        add(m.refId, std::move(loop), true);
+      continue;
+    }
+    const glm::dmat4 inv = glm::inverse(m.transform);
+    const glm::dvec3 p(inv * glm::dvec4(view.section.point, 1.0));
+    const glm::dvec3 n = glm::normalize(glm::dvec3(inv * glm::dvec4(dir, 0.0)));
+    for (const mesh::SlicePolyline& pl : mesh::Slice(*m.mesh, p, n).polylines) {
+      std::vector<glm::dvec2> loop;
+      loop.reserve(pl.points.size());
+      for (const glm::dvec3& q : pl.points)
+        loop.push_back(drawing::ProjectPoint(
+            glm::dvec3(m.transform * glm::dvec4(q, 1.0)), dir, up));
+      add(m.refId, std::move(loop), pl.closed);
+    }
+  }
+  if (hi.x >= lo.x && hi.y >= lo.y) {
+    sheet.hasGeometry = true;
+    sheet.bboxMin = lo;
+    sheet.bboxMax = hi;
+  }
+}
 
 // ---- Projection off the frame
 // (docs/drawings/README.md#projection-off-the-frame)
@@ -435,6 +519,7 @@ void PruneShapeMemo(AppState& state) {
 struct PreparedView {
   DrawingView view; // effective (a detail is its parent's)
   std::vector<SourceBody> bodies;
+  std::vector<MeshSource> meshes; // drawn beside the projection
   drawing::ProjectionInputs inputs;
   bool copies = false;
   uint64_t sourceVersion = 0;
@@ -473,10 +558,10 @@ PreparedView PrepareView(AppState& state, const DrawingView& asked,
   if (!eff)
     return pv;
   pv.view = *eff;
-  if (!GatherSourceBodies(state, pv.view, pv.bodies, &pv.sourceVersion,
-                          &pv.error))
+  if (!GatherSourceBodies(state, pv.view, pv.bodies, pv.meshes,
+                          &pv.sourceVersion, &pv.error))
     return pv;
-  if (pv.bodies.empty()) {
+  if (pv.bodies.empty() && pv.meshes.empty()) {
     pv.error = "source has no geometry to project";
     return pv;
   }
@@ -534,6 +619,7 @@ drawing::SheetView AssembleFromProjection(AppState& state,
   ViewAxes(pv.view, dir, up);
   const drawing::ProjectionResult turned = drawing::TurnedTo(vp, up);
   drawing::SheetView sheet = AssembleSheetView(state, pv.view, bodies, turned);
+  MeshCurves(state, pv.view, pv.meshes, sheet);
   sheet.sectioned = pv.view.section.on;
   SectionDecorations(state, pv.view, bodies, sheet);
   ThreadDecorations(state, pv.view, bodies, sheet);
@@ -726,14 +812,22 @@ bool EstimateViewBox(AppState& state, const DrawingView& asked, glm::dvec2& lo,
   if (!eff)
     return false;
   std::vector<SourceBody> bodies;
+  std::vector<MeshSource> meshes;
   uint64_t version = 0;
-  if (!GatherSourceBodies(state, *eff, bodies, &version, &error) ||
-      bodies.empty())
+  if (!GatherSourceBodies(state, *eff, bodies, meshes, &version, &error) ||
+      (bodies.empty() && meshes.empty()))
     return false;
   glm::dvec3 dir, up;
   ViewAxes(*eff, dir, up);
   lo = glm::dvec2(1e300);
   hi = glm::dvec2(-1e300);
+  for (const MeshSource& m : meshes)
+    for (const glm::dvec3& p : m.mesh->positions) {
+      const glm::dvec2 q = drawing::ProjectPoint(
+          glm::dvec3(m.transform * glm::dvec4(p, 1.0)), dir, up);
+      lo = glm::min(lo, q);
+      hi = glm::max(hi, q);
+    }
   for (const SourceBody& sb : bodies) {
     glm::dvec3 mn, mx;
     sb.shape.GetBoundingBox(mn, mx);

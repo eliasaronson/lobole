@@ -35,6 +35,15 @@ bool Boolean(const TriMesh& a, const TriMesh& b, BooleanOp op, TriMesh& out,
 bool TriangulatePolygons(const std::vector<std::vector<glm::dvec2>>& loops,
                          std::vector<std::array<uint32_t, 3>>& out);
 
+// The outline of triangles laid flat (each a triple of indices into
+// `points`, either winding): the boundary loops of the region any of them
+// covers, outer loops counter-clockwise and holes clockwise. What a mesh
+// body's silhouette in a drawing view is: its triangles projected onto the
+// view's plane (docs/drawings/README.md#mesh-bodies).
+std::vector<std::vector<glm::dvec2>>
+Outline(const std::vector<glm::dvec2>& points,
+        const std::vector<std::array<uint32_t, 3>>& triangles);
+
 // "manifold 3.5.4": what a build carries, for `ping`'s features and logs.
 const char* BooleanLibrary();
 
