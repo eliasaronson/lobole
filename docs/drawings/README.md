@@ -167,6 +167,22 @@ off used to take a configuration that suppressed it.
   and the kept-projection equality (`SameProjectedDefinition`) both see the
   change, and the title block's derived MATERIAL reads only what is drawn.
 
+### Mesh bodies
+
+A mesh body -- a [swept volume](../assemblies/README.md#reading-an-envelope),
+a scan -- has no edges for the projection to trace, so a view draws it
+from its triangles: the outline of their shadow on the view's plane
+(`mesh::Outline`, the union of the projected triangles through manifold's
+`CrossSection`), and in a section view its cut by the section plane
+(`mesh::Slice`). Both are drawn in the phantom line type (long dash, two
+dots, `kPhantomDashMM`), the drafting line for the space something else
+occupies, with no hidden lines and nothing for a dimension or a balloon to
+attach to. A reference mesh body is drawn; a reference B-Rep is not. They
+are added when the sheet view is assembled (`MeshCurves` in
+`src/ui/DrawingActions.cpp`), never saved with the projection, and a view
+of nothing but mesh bodies projects no B-Rep at all. `hidden` leaves one
+off as it does any body.
+
 ### Exploded views
 
 A view of an assembly with an `exploded_view` (the id of one of its
@@ -909,6 +925,10 @@ which writes once the views have landed); the format is chosen by extension and 
 
 ## Tests
 
+- A mesh body's view: `tests/test_motion_sweep.cpp` (`mesh::Outline` of a
+  turned box and of a ring, its hole a second loop) and
+  `tests/swept_clearance_smoke.py` (an envelope's view, its extents the
+  body's box).
 - `tests/test_drawing_hlr.cpp` (`[drawing][hlr]`): every curve of a box
   traced to a source edge, silhouettes attributed to their face, blind-bore
   hidden lines, instances hiding each other, closed conics, cost attribution

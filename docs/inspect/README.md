@@ -339,6 +339,10 @@ geometry, so what is measured on it is exact to the mesh
   their triangles with manifold (the B-Rep side tessellated as above), so
   the volume is exact to the mesh; `mode: mesh` and `tolerance_mm` say so.
   An open mesh is refused.
+- **Exact mode** anywhere -- `measure`, a `clearance` requirement,
+  `motion_clearance` -- refuses a mesh body by name
+  (`meshmeasure::ExactRefusal`). A reference mesh body is measured when
+  `measure` names it by `feature_id`.
 - **The Measure tool** keeps the point clicked on a mesh body (a `Point`
   measurable, like a corner), and measures point to point or point to
   anything.
@@ -955,9 +959,18 @@ fall between any fixed samples (`test_hull.cpp`).
 The requirement kind `contained_in`
 ([requirements](../requirements/README.md#inside-a-volume)) bounds
 `protrusion_mm`, off the frame on copies. A `b` that places no matter --
-a reference part's envelope -- is read as its `ConvexHull` bodies
-(`ui::OccurrenceChainVolume`), so a rollover envelope kept out of the
-mass and the clash sweep still bounds what must lie inside it.
+a reference part's envelope -- is read as its `ConvexHull` bodies and its
+mesh bodies (`ui::OccurrenceChainVolume`), so a rollover envelope kept out
+of the mass and the clash sweep still bounds what must lie inside it.
+
+**Against a mesh body** (a [swept
+volume](../assemblies/README.md#reading-an-envelope)) on either side there
+is no boolean: every vertex and triangle centroid of `a` is asked of `b`'s
+winding number (inside past a half), and the one outside reaches by its
+distance to `b`'s triangles (`meshmeasure::Containment`); the outside
+volume is `a`'s less its manifold intersection with `b` when `a` closes.
+The answer says `mode: mesh` and `tolerance_mm`, the B-Rep side's
+tessellation. An open mesh `b` bounds nothing and is refused.
 
 ### Insertion
 

@@ -233,6 +233,13 @@ origin that misses the body. Examples in the code:
   (`defaults/cradle`; [modeling](../modeling/README.md#cradle)). Ticking
   *Own clearance* seeds it from the last build, else a five-hundredth of
   the scan's diagonal.
+- A Swept volume takes the first assembly with a motion study, all its
+  studies, what their driving mates move and the assembly's frame; its
+  clearance is the print gap a side when the part has a print process,
+  else none -- the swept surface itself is a sensible envelope, unlike a
+  Cradle with no gap. With no assembly to sweep it opens refusing, saying
+  so (`defaults/swept_volume`;
+  [assemblies](../assemblies/README.md#reading-an-envelope)).
 - The Align tool's floor tolerance is a five-hundredth of the import's
   bounding diagonal, as `align_import`'s; ticking *Own tolerance* seeds the
   field with it. Its scale's true distance starts as the distance measured

@@ -1021,7 +1021,10 @@ nearest first, up to `limit` (10), with `pairs_within`, `pairs_screened`,
 study whose result is missing or stale is run first. Refused: a study it
 does not have, one that cannot run, an unsolved sample, a chain that does
 not resolve or places no visible matter, and a request where nothing named
-moves relative to what it is measured against. The `motion_clearance`
+moves relative to what it is measured against. An occurrence that places no
+matter but a [reference envelope](#reading-an-envelope) is measured as that
+envelope when named in `of` or `against`, and is never in either default;
+`exact` mode refuses a mesh body, naming it. The `motion_clearance`
 requirement kind holds the same measure with a bound
 ([nearest approach](../requirements/README.md#nearest-approach-over-a-motion)).
 
@@ -1275,6 +1278,47 @@ motion rebuilds nothing.
 
 The farthest reach without a body is a number: `motion_value`'s `extent`
 reading ([motion values](../requirements/README.md#motion-values)).
+
+### Reading an envelope
+
+An envelope is read where it is placed: a part holding a swept volume,
+placed in the assembly at the frame it was taken in, is the space the
+motion needs, and the assembly's checks measure against it.
+
+- **Clearance.** A `clearance` requirement, `contained_in`,
+  `check_containment` and `motion_clearance` take a mesh body on a side in
+  mesh mode: the gap is `mesh::Bvh`'s distance between the two sets of
+  triangles (`collide::MeshBodyDistance`; a B-Rep side as its cached
+  tessellation, whose deflection is the answer's tolerance), 0 when one
+  lies inside the other, and a containment in a closed mesh is decided by
+  its winding number (`meshmeasure::Containment`). `exact` mode refuses a
+  mesh body by name (`meshmeasure::ExactRefusal`): its triangles are its
+  geometry, there is no B-Rep to be exact about.
+- **Named, never by default.** A reference envelope is not matter: an
+  occurrence that places none is measured as its reference envelopes (hulls
+  and mesh bodies, `assembly::IsReferenceEnvelope`) when a side names it,
+  and no default -- "everything that moves", "every visible leaf" -- takes
+  one, so an arm is never measured against its own envelope.
+- **`reference: false`** makes the envelope matter, so a mesh Boolean cuts
+  it from a block: the sweep of a pin in the block's frame, grown by a
+  clearance, leaves the slot the pin runs in.
+- **On a sheet** a mesh body draws as its outline, in the phantom line
+  type ([drawings](../drawings/README.md#mesh-bodies)).
+- **The tool.** *Swept volume* on the part toolbar opens on the first
+  assembly with a motion study, all its studies, what their driving mates
+  move (not this part, not a fixed occurrence) and the assembly's frame;
+  the window picks each, and the frame among the occurrences. The
+  clearance defaults to the part's print gap a side (half its `Gap`
+  allowance at the swept bodies' size) when the part has a print process,
+  else none. With no assembly the window says so and Accept stays off
+  ([defaults](../ui/tool-sessions.md#defaults-and-refusals)).
+
+Tests: `tests/test_motion_sweep.cpp` (a mesh box's distance to a B-Rep, to
+another mesh and from inside; containment and its open-mesh refusal; a
+mesh's outline), `tests/swept_clearance_smoke.py` (the slotted block, a
+clearance requirement reading `measure`'s gap, exact refused, the arm in
+its envelope, the defaults leaving it out, the sheet's outline), the
+`defaults/swept_volume` GUI case.
 
 Code: `src/core/MotionSweep.{h,cpp}` (collecting, the screw, the plan, the
 field, the snapshot's bytes), `src/core/features/SweptVolumeFeature.{h,cpp}`,

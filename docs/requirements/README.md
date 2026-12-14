@@ -480,7 +480,10 @@ rename, so a name or a name path is refused when the requirement is
 written (`req::OccurrenceChain`). A side is the visible matter at or under
 the occurrence it names, at the solved placements
 (`ui::OccurrenceChainBodies`); `a` and `b` the same, or one inside the
-other, are refused. The answer is kept under each side's chain, its
+other, are refused. A side that places no matter is its reference
+envelopes -- hulls and mesh bodies such as a [swept
+volume](../assemblies/README.md#reading-an-envelope) -- so an envelope part
+is measured when named, and never by a default. The answer is kept under each side's chain, its
 top-level placement and everything that placement holds, so a leaf moved
 inside its sub-assembly makes it stale; a step of the chain gone leaves it
 unresolved, naming the step. An `insertion` with no `mate` takes the one
@@ -500,7 +503,11 @@ part](../modeling/derived.md#reference-parts) (a rollover envelope over a
 Derived copy of the frame) places no matter -- it weighs and clashes
 nothing -- so when `b` places none, its reference hulls are the volume,
 and nothing else of that part is (`ui::OccurrenceChainVolume`;
-`check_containment` reads `b` the same way). Over a `motion_study` (or
+`check_containment` reads `b` the same way). A [swept
+volume](../assemblies/README.md#reading-an-envelope) is such an envelope:
+a mesh body, read by its triangles (`detail.mode: mesh`), so "the arm
+stays in its reach" is this requirement bounded by the sweep's
+`deviation_mm`. Over a `motion_study` (or
 `studies`) it is the worst reach outside over the samples, `a` moving as
 its leaves do; the detail says where (`worst_at_*`, `samples`).
 
