@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/02-booleans/015-knife-edge-wedge-cut",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

@@ -7,10 +7,13 @@
 tests/kernel_cases/ holds small cases whose answers were worked out by hand,
 most of them at a coincidence, a tangency or a geometric limit: SolidCraft's
 kernel rig, copied unchanged, and solidcore's later cases beside recipes
-written here. A case is a command script (recipe.json) and its right answer
-(expected.json). This tool turns each recipe into RPC calls at run time
-(tools/kernel_cases_translate.py), builds it in a headless instance, grades
-it, and holds the whole corpus to tests/kernel_cases/status.json.
+written here; lobole/ holds cases of our own (lobole/hull/: a ConvexHull
+of each class of shape the ladder builds, graded on the hull alone). A
+case is a command script (recipe.json, which may name a `base` case whose
+commands run first) and its right answer (expected.json). This tool turns
+each recipe into RPC calls at run time (tools/kernel_cases_translate.py),
+builds it in a headless instance, grades it, and holds the whole corpus to
+tests/kernel_cases/status.json.
 
     tools/kernel_cases.py vendor --from SOLIDCRAFT [--solidcore SOLIDCORE]
     tools/kernel_cases.py run BINARY [--ladder [--quick] | --area A ...]
@@ -76,6 +79,10 @@ from kernel_cases_translate import Untranslated  # noqa: E402
 # construction, history, inspect, continuity).
 AREAS = ("ladder", "booleans", "fillets", "shell", "sweeps", "solids",
          "threads", "import", "tessellation", "crashes")
+# The areas written here, under lobole/: `hull` is a ConvexHull of each
+# class of shape the ladder builds, on its `base` chain, with the hull's
+# answer worked out by hand. They run with the ladder.
+OWN_AREAS = ("hull",)
 SOLIDCRAFT_URL = "https://github.com/tangency-labs/solidcraft"
 SOLIDCORE_URL = "https://github.com/tangency-labs/solidcore"
 # The classes a failing case has. `refused` is a clean refusal of a case
@@ -238,7 +245,7 @@ def vendor(args):
 def all_cases():
     """Every case, as its path under tests/kernel_cases, sorted."""
     out = []
-    for origin in ("solidcraft", "solidcore"):
+    for origin in ("solidcraft", "solidcore", "lobole"):
         base = os.path.join(CORPUS, origin)
         for d, _, names in os.walk(base):
             if "recipe.json" in names:
@@ -251,12 +258,14 @@ def area_of(case):
 
 
 def ladder_order():
-    """The ladder's cases in tier order, as ladder.json lists them."""
+    """The ladder's cases in tier order, as ladder.json lists them, then
+    the hulls of its shapes (lobole/hull/, in their own order)."""
     with open(os.path.join(CORPUS, "solidcraft", "ladder",
                            "ladder.json")) as f:
         tiers = json.load(f)["tiers"]
     return ["solidcraft/" + c for t in tiers for c in t["cases"]
-            if c.startswith("ladder/")]
+            if c.startswith("ladder/")] + [
+        c for c in all_cases() if c.startswith("lobole/hull/")]
 
 
 def load_recipe(case):
@@ -463,13 +472,16 @@ def stl_watertight(path, weld_mm):
     return tight, len({find(t) for t in parent})
 
 
-def whole_faces(d):
+def whole_faces(d, body_index=None):
     """The faces as the cases count them: a whole analytic surface once.
     Two faces that share an edge and lie on one plane, cylinder or sphere
     (the edge smooth, the kind and radius the same) are one; a seam bounds
-    one face twice and joins nothing."""
+    one face twice and joins nothing. Every body's, or the one at
+    `body_index`."""
     total = 0
-    for body in d.call("list_elements", max_faces=1000000)["bodies"]:
+    one = {} if body_index is None else {"body": body_index}
+    for body in d.call("list_elements", max_faces=1000000,
+                       **one)["bodies"]:
         faces = {f["name"]: f for f in body["faces"]
                  if f.get("area_mm2", 1.0) > 0.0}
         parent = {n: n for n in faces}
@@ -496,10 +508,45 @@ def whole_faces(d):
     return total
 
 
-def measure(d, exp, scratch, digest):
-    """What the case is graded on, from the instance."""
+def graded_index(d, graded):
+    """The index get_state gives the one body made by `graded`."""
+    found = [i for i, b in enumerate(d.call("get_state")["bodies"])
+             if b["created_by"] == graded]
+    if len(found) != 1:
+        raise CorpusError(f"the graded feature {graded} made {len(found)} "
+                          "bodies, not one")
+    return found[0]
+
+
+def measure_one(d, index):
+    """reference_parts.measure for the body at `index` alone."""
+    b = d.call("mass_properties", body=index)["bodies"][0]
+    return {"bodies": 1, "volume": b["volume_mm3"],
+            "center_of_mass": b["center_of_mass_mm"],
+            "area": b["surface_area_mm2"],
+            "volume_uncertainty": b.get("volume_uncertainty_mm3", 0.0),
+            "area_uncertainty": b.get("area_uncertainty_mm2", 0.0),
+            "bbox": [b["bbox_min"], b["bbox_max"]]}
+
+
+def measure(d, exp, scratch, digest, graded=None):
+    """What the case is graded on, from the instance: every body, or with
+    `graded` (a feature id) the one body it made -- a hull, graded apart
+    from the bodies it hulls."""
     import reference_parts as rp
     from lobole.errors import Refused
+    if graded is not None:
+        index = graded_index(d, graded)
+        out = measure_one(d, index)
+        out["body_count"] = sum(b.get("solids", 1) for b in
+                                (digest or {}).get("bodies", [])
+                                if b["created_by"] == graded)
+        if "faces" in exp:
+            out["faces"] = whole_faces(d, index)
+        if exp.get("watertight") or "shells" in exp:
+            raise CorpusError("a graded body's shells and watertightness "
+                              "are not read: its STL would be every body's")
+        return out
     try:
         out = dict(rp.measure(d))
     except Refused as e:
@@ -531,10 +578,12 @@ def measure(d, exp, scratch, digest):
     return out
 
 
-def validity(d, answers=None):
+def validity(d, answers=None, graded=None):
     """'' when every body is valid and closed, else why not. The answer
-    goes into `answers` when given (the cheap geometry record reads it)."""
-    g = d.call("check_geometry")
+    goes into `answers` when given (the cheap geometry record reads it).
+    With `graded`, the one body that feature made, and every feature."""
+    one = {} if graded is None else {"body": graded_index(d, graded)}
+    g = d.call("check_geometry", **one)
     if answers is not None:
         answers.append(g)
     bad = []
@@ -684,7 +733,7 @@ def run_case(d, case, scratch):
                        calls=tr.log)
     if run["refusal"] is None:
         answers = []
-        run["invalid"] = validity(d, answers)
+        run["invalid"] = validity(d, answers, tr.graded)
         # The tolerance watch, and with --deep the deep check, recorded
         # beside the outcome, which they do not change
         # (docs/inspect/README.md#the-record-of-real-parts). Without it the
@@ -692,7 +741,7 @@ def run_case(d, case, scratch):
         run["geometry"] = geometry_record.record(
             getattr(d, "record_request", d.request)) if DEEP else \
             geometry_record.from_answer(answers[0])
-        run["measured"] = measure(d, exp, scratch, tr.digest)
+        run["measured"] = measure(d, exp, scratch, tr.digest, tr.graded)
     else:
         # A refused call leaves the bodies as they were (a feature that
         # was added and failed to build holds none).
@@ -1052,10 +1101,10 @@ def select(args):
         cases = order
     areas = getattr(args, "area", None)
     if areas:
-        unknown = set(areas) - set(AREAS)
+        unknown = set(areas) - set(AREAS) - set(OWN_AREAS)
         if unknown:
             raise CorpusError(f"no area {sorted(unknown)}; the areas are "
-                              f"{list(AREAS)}")
+                              f"{list(AREAS + OWN_AREAS)}")
         cases = [c for c in cases if area_of(c) in areas]
     if getattr(args, "only", None):
         with open(args.only) as f:

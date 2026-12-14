@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of two 60x40x20 boxes overlapping 30x20 in plan",
+ "source": "analytic",
+ "method": "planar: the plan outline (0,0) (60,0) (60,20) (90,20) (90,60) (30,60) (30,40) (0,40) loses its two reflex corners: the hexagon (0,0) (60,0) (90,20) (90,60) (30,60) (0,40), area (shoelace) 9600/2 = 4800; V = 4800*20; faces: 6 sides + top + bottom",
+ "body_count": 1,
+ "volume_mm3": 96000,
+ "faces": 8
+}

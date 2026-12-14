@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the U a 40x20 notch through the height leaves",
+ "source": "analytic",
+ "method": "planar: the U keeps all 8 corners of the stock (its arms run to x=60 at y 0..10 and 30..40), so its hull is the stock: 48000, 6 faces",
+ "body_count": 1,
+ "volume_mm3": 48000,
+ "faces": 6
+}

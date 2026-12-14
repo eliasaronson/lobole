@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a cylinder r10 h20 with a 2 mm chamfer on its top edge",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the circles r10 at z=0 and 18 and r8 at z=20 are 63-gons from +X; the chamfer's cone face (BRepMesh_ConeRangeSplitter: R = 10, Du = 0.2, slant 2 sqrt 2 over the scale 0.2*10 is nbV = 1, Dv = slant/2) gets one row of 31 nodes at u = 2 pi m/32 on its middle circle r9 z19. Each stands out of its own trapezoid (b_j, b_j+1 at r10 z18; t_j+1, t_j at r8 z20), none shares one: V = K (1800 + 2/3 (100 + 80 + 64)) = 6155.677 (K = 31.5 sin(2 pi/63)) + sum over m of the pyramids on the trapezoids = 6155.825163920; faces: bottom, top, 63 + 63 sides, each of 31 trapezoids split in four: 128 + 3*31",
+ "body_count": 1,
+ "volume_mm3": 6155.82516392,
+ "faces": 221
+}

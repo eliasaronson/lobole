@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of four pins r3 h10, 10 apart along X, as four bodies",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): each pin's circles are 63 chords from +X, vertices at 2 pi k/63; the hull runs from the first pin's vertex k=16 round the -X side to k=47 and the last pin's from 47 round the +X side to 16, all 63 edges once, and along the tops and bottoms y = +-3 sin(32 pi/63); the middle pins are inside. A = 9 K + 30 * 6 sin(32 pi/63), K = 31.5 sin(2 pi/63); V = 10 A = 2081.715372701; faces: 63 + 2 long sides + 2 ends",
+ "body_count": 1,
+ "volume_mm3": 2081.715372701,
+ "faces": 67
+}

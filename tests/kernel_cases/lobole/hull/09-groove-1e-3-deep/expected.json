@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock with a groove 1e-3 deep along its top",
+ "source": "analytic",
+ "method": "the groove's lips are on the top face, so the hull bridges it: the stock, 48000, 6 faces; the hull rule (docs/modeling/README.md#hull-recipes): the groove's cylinder nodes are all below z=20",
+ "body_count": 1,
+ "volume_mm3": 48000,
+ "faces": 6
+}

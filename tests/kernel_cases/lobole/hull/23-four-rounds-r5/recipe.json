@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/07-fillets/002-four-vertical-edges-r5",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

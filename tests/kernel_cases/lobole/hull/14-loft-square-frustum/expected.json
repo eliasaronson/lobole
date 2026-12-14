@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a loft between a 40 square at z=0 and a 20 square at z=30",
+ "source": "analytic",
+ "method": "the loft's sides are ruled B-spline faces (meshed, so their nodes are hulled) that lie on planes: the hull is the frustum of a square pyramid, V = h/3 (A1 + A2 + sqrt(A1 A2)) = 10 (1600 + 400 + 800); the nodes on each side merge into one face: 6",
+ "body_count": 1,
+ "volume_mm3": 28000,
+ "faces": 6
+}

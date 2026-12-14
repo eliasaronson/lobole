@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/10-patterns-and-mirrors/007-pattern-bodies",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

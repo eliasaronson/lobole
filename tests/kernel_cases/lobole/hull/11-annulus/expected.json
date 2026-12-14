@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of an annulus r20/r10 extruded 15",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the outer circle is 63 chords (the inner one inside); V = 31.5*400*sin(2 pi/63)*15 = 18818.323006609; faces: 63 + 2",
+ "body_count": 1,
+ "volume_mm3": 18818.323006609,
+ "faces": 65
+}

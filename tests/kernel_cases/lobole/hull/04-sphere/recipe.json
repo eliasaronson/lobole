@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/01-primitives/005-sphere",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

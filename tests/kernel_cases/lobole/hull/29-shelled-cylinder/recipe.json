@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/09-shells-and-offsets/002-cylinder-open-top-t1",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

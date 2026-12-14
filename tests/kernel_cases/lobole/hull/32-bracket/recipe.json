@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/11-cumulative-parts/001-bracket",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

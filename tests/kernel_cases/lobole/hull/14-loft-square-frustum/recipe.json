@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/04-spline-profiles/005-loft-square-frustum",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

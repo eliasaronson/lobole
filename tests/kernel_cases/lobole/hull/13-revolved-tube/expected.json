@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a 10x30 rectangle 10 off the axis revolved 360 deg: a tube r10..20",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the revolve's outer face is a cylinder, its end circles 63 chords from the seam: V = 31.5*400*sin(2 pi/63)*30 = 37636.646013219; faces 63 + 2",
+ "body_count": 1,
+ "volume_mm3": 37636.646013219,
+ "faces": 65
+}

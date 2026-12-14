@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/08-chamfers/001-equal-5",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

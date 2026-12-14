@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/06-threads/002-external-m10x1-fine",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

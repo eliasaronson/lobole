@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a cone r10 h30",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the base circle is 63 chords; the cone face (BRepMesh_ConeRangeSplitter, Du = min(2 acos(1 - d/R), 0.2) = 0.2 at d = 0.0825, R = 10) gets int(2 pi/0.2) = 31 columns at u = 2 pi m/32, m = 1..31, in rows at j/7 of the slant (nbV = int(31.62/2/ln 15.81) = 5, Dv = slant/7), each column on the generator through the apex. No column falls on a base vertex (63m/32 is never whole) and one at most falls in a base sector, so each lifts the pyramid's face (apex, b_j, b_j+1) to its lowest node n_m = (60/7 at u, z 30/7), the rows above it on the edge apex-n_m: V = the pyramid on the 63-gon K r^2 h/3 = 3136.389 + sum over m of the tetrahedra (apex, b_j, b_j+1, n_m) = 3137.519040627; faces: the base + 63 sides, each of 31 split in three: 64 + 2*31",
+ "body_count": 1,
+ "volume_mm3": 3137.519040627,
+ "faces": 126
+}

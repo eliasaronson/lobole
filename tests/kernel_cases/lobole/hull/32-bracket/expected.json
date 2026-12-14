@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the L bracket (r5 inner round, 5 mm outer chamfer, a hole in each leg)",
+ "source": "analytic",
+ "method": "planar outline: the section (0,0) (60,0) (60,8) (8,8) (8,50) (0,50) with the chamfer's (5,0) (0,5) for (0,0) loses its reflex corner (8,8) and the round inside it: the hexagon (5,0) (60,0) (60,8) (8,50) (0,50) (0,5), area (shoelace) 3791/2 = 1895.5; V = 1895.5 * 40; the holes are inside; faces: 6 sides + 2 ends",
+ "body_count": 1,
+ "volume_mm3": 75820,
+ "faces": 8
+}

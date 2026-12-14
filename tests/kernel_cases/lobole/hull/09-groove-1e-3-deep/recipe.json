@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/02-booleans/009-near-tangent-overlap-1e-3",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

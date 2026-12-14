@@ -1,0 +1,21 @@
+{
+ "sources": [],
+ "what": "the hull of a cylinder r10 h30",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): each end circle is 63 chords from its start at +X (ceil(2 pi / 0.1)) and the side gets no node, so the hull is the prism on the inscribed 63-gon: V = (63/2) r^2 sin(2 pi/63) h = 31.5*100*sin(2 pi/63)*30 = 9409.161503305 (the cylinder's 9424.777960769 less 15.616); faces: 63 sides + 2 ends; bbox x from -r cos(pi/63), y within r sin(32 pi/63)",
+ "body_count": 1,
+ "volume_mm3": 9409.161503305,
+ "faces": 65,
+ "bbox": {
+  "min": [
+   -9.987569212,
+   -9.99689182,
+   0
+  ],
+  "max": [
+   10,
+   9.99689182,
+   30
+  ]
+ }
+}

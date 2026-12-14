@@ -1,4 +1,6 @@
 [
+ "lobole/hull/20-m10-thread",
+ "lobole/hull/21-m10x1-fine-thread",
  "solidcore/fillets/16654-fillet-tube-joint-across-a-chamfer-crease-r1",
  "solidcraft/booleans/1140-hollow-lofted-tube-cut-in-half-and-joined",
  "solidcraft/booleans/3455-join-of-64-separate-pegs",

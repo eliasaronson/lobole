@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock with an r5 round on its top front edge",
+ "source": "analytic",
+ "method": "convex; the hull rule (docs/modeling/README.md#hull-recipes): the quarter arcs at the ends are ceil((pi/2)/0.1) = 16 chords and the round's cylinder face gets no node, so the section loses its corner square 5x5 less the fan of 16 triangles (1/2) 5^2 sin(pi/32) from the round's axis: V = 48000 - 60 (25 - 200 sin(pi/32)) = 47676.205683955; faces: the 6 of the stock + 16 chords",
+ "body_count": 1,
+ "volume_mm3": 47676.205683955,
+ "faces": 22
+}

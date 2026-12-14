@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the flange (r40 x 10 flange, r15 hub to z=30, 1.5 hub chamfer, r3 root round, six bolt holes)",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): every circle is 63 chords from the revolve's seam (2 acos(1 - d/2r) >= 0.15 at d = 0.234), so the polygons are similar and aligned and the hull is the solid of revolution of the hull of the section's corners, scaled by the 63-gon: of (40,0) (40,10) (15,28.5) (13.5,30) the point (15,28.5) is under the line from (40,10) to (13.5,30) (z = 28.868 at r = 15), and the round is concave, the holes inside: a prism on the r40 polygon 10 high and a frustum to the r13.5 polygon 20 high: V = K (1600*10 + 20/3 (1600 + 40*13.5 + 13.5^2)) = 98738.695353290, K = 31.5 sin(2 pi/63); the chamfer cone gets no row (its slant 2.1 is under the scale 0.2*15); faces: 2 ends + 63 + 63",
+ "body_count": 1,
+ "volume_mm3": 98738.69535329,
+ "faces": 128
+}

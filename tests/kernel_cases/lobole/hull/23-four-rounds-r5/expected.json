@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock with r5 rounds on its four vertical edges",
+ "source": "analytic",
+ "method": "convex; the hull rule (docs/modeling/README.md#hull-recipes): each round's quarter arcs are 16 chords: the plan loses 4 (25 - 200 sin(pi/32)); V = 20 (2400 - 4 (25 - 200 sin(pi/32))) = 47568.274245273; faces: top, bottom, 4 flats, 4*16 chords",
+ "body_count": 1,
+ "volume_mm3": 47568.274245273,
+ "faces": 70
+}

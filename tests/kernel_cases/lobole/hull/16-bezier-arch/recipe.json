@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/04-spline-profiles/001-extrude-bezier-arch",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

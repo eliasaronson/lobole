@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a cylinder r10 h30 shelled 1 mm, open at the top",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the outer circles are 63 chords from +X, the inner r9 ones inside: the cylinder's hull, 31.5*100*sin(2 pi/63)*30 = 9409.161503305, 65 faces",
+ "body_count": 1,
+ "volume_mm3": 9409.161503305,
+ "faces": 65
+}

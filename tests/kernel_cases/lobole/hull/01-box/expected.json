@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the 60x40x20 box",
+ "source": "analytic",
+ "method": "no curved face or edge: the hull of the box's 8 vertices is the box; V = 60*40*20, 6 faces",
+ "body_count": 1,
+ "volume_mm3": 48000,
+ "faces": 6
+}

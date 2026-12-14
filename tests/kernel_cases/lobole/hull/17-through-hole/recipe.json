@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/05-holes-and-taps/001-simple-through",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

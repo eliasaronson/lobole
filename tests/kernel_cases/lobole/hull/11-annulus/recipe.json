@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/03-analytic-profiles/002-extrude-annulus",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

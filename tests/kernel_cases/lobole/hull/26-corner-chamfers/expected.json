@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock with 3 mm chamfers on the three edges at a corner",
+ "source": "analytic",
+ "method": "planar and convex: the hull is the part, the case's 47480.25 with its 9 faces",
+ "body_count": 1,
+ "volume_mm3": 47480.25,
+ "faces": 9
+}

@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/02-booleans/002-coplanar-overlap-join",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

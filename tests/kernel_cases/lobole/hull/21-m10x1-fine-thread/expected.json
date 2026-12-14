@@ -1,0 +1,11 @@
+{
+ "sources": [],
+ "what": "the hull of a modelled M10x1 thread over a d10 x 30 rod",
+ "source": "analytic",
+ "method": "the crest is what is left of the d10 rod, a helical band at r = 5, so the hull is inside the rod: V <= pi 5^2 30 = 2356.194490. the hull rule (docs/modeling/README.md#hull-recipes): the crest's edges are split every 0.1 rad round the axis at most (the halved angular deflection), so between the end turns, z in [P, 30 - P], P = 1.0, every direction has crest nodes a turn above and below within 0.05 rad, and the hull holds the cylinder r 5 cos 0.05; each end face holds the root disk, at least r = d3/2 = (d - 1.226869 P)/2 = 4.38657 (ISO 965's deepest external root) within the same 0.05 rad, so the hull holds the frustum from it to the crest cylinder over P: V >= pi (5 cos .05)^2 (30 - 2P) + 2 pi P/3 (a^2 + a c + c^2), a = 4.38657 cos .05, c = 5 cos .05 = 2331.871593. Faces are not stated: the crest's columns of nodes along the rulings make a hull of slivers, not a count to work by hand",
+ "body_count": 1,
+ "volume_mm3": [
+  2331.871592935,
+  2356.194490193
+ ]
+}

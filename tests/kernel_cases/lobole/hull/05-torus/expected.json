@@ -1,0 +1,11 @@
+{
+ "sources": [],
+ "what": "the hull of a torus R20 r5",
+ "source": "analytic",
+ "method": "the torus's own hull is the solid swept by the section's outer half and the two disks r = R at z = +-r: V_H = pi int (R + sqrt(r^2 - z^2))^2 dz = pi (2 r R^2 + pi R r^2 + 4 r^3/3) = 18024.771591, its area S_H = 2 pi r (pi R + 2 r) + 2 pi R^2 = 4801.354268. the hull rule (docs/modeling/README.md#hull-recipes): the nodes are on the torus and within d = 0.002 * sqrt(50^2 + 50^2 + 10^2) = 0.142829 of every point of it, so the hull is inside V_H and holds V_H's body moved in by d: V in [V_H - S_H d, V_H]. Faces are not stated: the triangles of BRepMesh_TorusRangeSplitter's grid",
+ "body_count": 1,
+ "volume_mm3": [
+  17339.001033138,
+  18024.771590503
+ ]
+}

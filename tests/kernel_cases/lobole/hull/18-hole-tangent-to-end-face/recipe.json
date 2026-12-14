@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/05-holes-and-taps/010-hole-tangent-to-end-face",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock shelled 2 mm, open at the top",
+ "source": "analytic",
+ "method": "planar: the shell keeps the stock's 8 outer corners, the inner ones are inside: the stock, 48000, 6 faces",
+ "body_count": 1,
+ "volume_mm3": 48000,
+ "faces": 6
+}

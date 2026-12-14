@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/07-fillets/001-single-edge-r5",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/10-patterns-and-mirrors/002-circular-pattern-holes",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

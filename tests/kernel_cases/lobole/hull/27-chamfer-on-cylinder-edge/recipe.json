@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/08-chamfers/006-curved-edge-2",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

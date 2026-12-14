@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/02-booleans/019-notch-flush-with-end-face",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

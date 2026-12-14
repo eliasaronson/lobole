@@ -1,0 +1,11 @@
+{
+ "sources": [],
+ "what": "the hull of a sphere r10",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): every node is on the sphere, so the hull is inside it; every point of the sphere is within the deflection d = 0.002 * 20 sqrt 3 = 0.0692820 of the mesh, so the hull holds the ball of radius r - d: V in [4/3 pi (10 - d)^3, 4/3 pi 10^3]. Faces are not stated: they are the triangles of BRepMesh_SphereRangeSplitter's staggered grid (rows offset by half a step) and the seam's own nodes, not a structure to count by hand",
+ "body_count": 1,
+ "volume_mm3": [
+  4102.329628094,
+  4188.790204787
+ ]
+}

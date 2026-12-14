@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock with a 5 mm chamfer on its top front edge",
+ "source": "analytic",
+ "method": "planar and convex: the hull is the part, 48000 - 12.5*60, 7 faces",
+ "body_count": 1,
+ "volume_mm3": 47250,
+ "faces": 7
+}

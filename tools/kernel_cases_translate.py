@@ -357,6 +357,9 @@ class Translator:
         self.features = {}     # the recipe's feature name -> its record
         self.body_serial = 0
         self.sketch_serial = 0
+        # The one body the case is graded on, where it is not every body
+        # (a hull, beside the bodies it hulls): its created_by.
+        self.graded = None
 
     # -- sending -----------------------------------------------------------
 
@@ -1482,3 +1485,32 @@ class Translator:
                       "base_plane": base, "offset": offset})
         # Both pieces carry the Split's created_by: neither can be named.
         del self.bodies[p["body"]]
+
+    # -- hulls (Loböle's own command) --------------------------------------
+
+    def c_solid_convex_hull(self, p):
+        """`solid.convex_hull` is no SolidCraft command: the hull recipes
+        (tests/kernel_cases/lobole/hull/) end in it, after the `base` chain
+        of the ladder case whose shape they hull. A ConvexHull of the named
+        `bodies` (every body there is, when none are named); the hull is the
+        body the case is graded on (`graded`), its sources left as they
+        are."""
+        self.only(p, {"bodies", "deflection", "body_name"},
+                  "solid.convex_hull")
+        if "bodies" in p:
+            names = p["bodies"]
+            if not isinstance(names, list) or not names:
+                raise Untranslated("`solid.convex_hull` whose `bodies` are "
+                                   "not a list of names")
+            sources = [self.body(n) for n in names]
+        else:
+            sources = self.live()
+        sources = list(dict.fromkeys(sources))
+        if not sources:
+            raise Untranslated("a hull with no body to hull")
+        spec = {"type": "ConvexHull", "name": p.get("body_name") or "Hull",
+                "sources": sources}
+        if "deflection" in p:
+            spec["deflection_mm"] = self.num(p["deflection"])
+        self.graded = self.feature(spec)
+        self.bodies[self.named(p)] = self.graded

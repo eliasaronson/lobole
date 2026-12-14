@@ -1,0 +1,11 @@
+{
+ "sources": [],
+ "what": "the hull of a cylinder r10 h20 with an r2 round on its top edge",
+ "source": "analytic",
+ "method": "convex, so the hull is inside it: V <= 6231.659467358 (the case's own answer). the hull rule (docs/modeling/README.md#hull-recipes): the circles r10 at z=0 and z=18 and r8 at z=20 (the round's edges) are 63-gons of area K r^2, K = 31.5 sin(2 pi/63), so the hull holds the prism 18 * 100 K and, whatever the circles' phases, the hull of the two top polygons, at least 2/6 (100 K + 64 K + 4 sqrt(100*64) K) (Brunn-Minkowski on the middle section): V >= K (1800 + 484/3) = 6151.500698383. Faces are not stated: the round's torus face is meshed by BRepMesh_TorusRangeSplitter's grid",
+ "body_count": 1,
+ "volume_mm3": [
+  6151.500698382,
+  6231.659467358
+ ]
+}

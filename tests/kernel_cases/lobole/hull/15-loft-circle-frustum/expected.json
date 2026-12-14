@@ -1,0 +1,11 @@
+{
+ "sources": [],
+ "what": "the hull of a loft between circles r20 at z=0 and r10 at z=30",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): both circles are 63 chords from +X, so the hull holds the frustum on the two inscribed 63-gons, 30/3 (400 + 200 + 100) K = 21954.710174378 (K = 31.5 sin(2 pi/63)); the loft face's nodes are on the true cone, so it is inside the frustum pi 10 (400 + 200 + 100) = 21991.148575129. Faces are not stated: the loft's B-spline face is meshed by BRepMesh_NURBSRangeSplitter, whose nodes stand out between the chords",
+ "body_count": 1,
+ "volume_mm3": [
+  21954.710174377,
+  21991.148575129
+ ]
+}

@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a 60x40 profile with a semicircular end r20, extruded 20",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the arc is ceil(pi/0.1) = 32 chords from its start, the half cylinder gets no node, the profile is convex: A = 60*40 + 32 triangles (1/2) 20^2 sin(pi/32) = 2400 + 6400 sin(pi/32); V = 20 A = 60546.193962184; faces: 2 ends + 3 flat sides + 32 chords",
+ "body_count": 1,
+ "volume_mm3": 60546.193962184,
+ "faces": 37
+}

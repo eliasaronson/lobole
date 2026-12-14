@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/09-shells-and-offsets/001-box-open-top-t2",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

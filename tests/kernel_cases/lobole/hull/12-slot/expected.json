@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a slot (centres 40 apart, width 20) extruded 10",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): each end is ceil(pi/0.1) = 32 chords; A = 40*20 + 2 * 16 * 10^2 sin(pi/32); V = 10 A = 11136.548490546; faces: 2 ends + 2 flats + 64 chords",
+ "body_count": 1,
+ "volume_mm3": 11136.548490546,
+ "faces": 68
+}

@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the stock with a d10 through hole tangent to the end face x=0",
+ "source": "analytic",
+ "method": "the holes take no corner of the stock and their nodes are inside it (or on its face, for the tangent one): the hull is the stock, 48000, 6 faces; the holes' nodes merge into nothing",
+ "body_count": 1,
+ "volume_mm3": 48000,
+ "faces": 6
+}

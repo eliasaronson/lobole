@@ -72,7 +72,7 @@ class Fake:
             self.bodies = [b for b in self.bodies
                            if b not in (f["target_id"], f["tool_id"])]
             self.bodies.append(fid)
-        elif f.get("mode") == "new_body":
+        elif f.get("mode") == "new_body" or f["type"] == "ConvexHull":
             self.bodies.append(fid)
         elif f["type"] in ("Split", "Pattern") and \
                 f.get("source_id", f.get("body_id")) in self.bodies:

@@ -1,0 +1,11 @@
+{
+ "sources": [],
+ "what": "the hull of a profile closed by a cubic Bezier arch, extruded 10",
+ "source": "analytic",
+ "method": "the profile is convex (the arch turns one way from (40,10) to (0,10) and meets the sides turning the same way), so the hull is the solid less what the arch's chords cut: at most its length L = 52.683655 (Gauss) times the edge's chord deflection d/2, d = 0.002 * sqrt(40^2 + 25^2 + 10^2) = 0.0964365 (the hull rule (docs/modeling/README.md#hull-recipes)); the side's nodes are on the arch and cut nothing. V in [10 (820 - L d/2), 8200]. Faces are not stated: the arch is split by GCPnts_TangentialDeflection's curvature walk and the extrusion face adds rows of its own",
+ "body_count": 1,
+ "volume_mm3": [
+  8174.59686131,
+  8200
+ ]
+}

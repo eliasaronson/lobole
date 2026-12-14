@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/03-analytic-profiles/001-extrude-rect-with-arc-end",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

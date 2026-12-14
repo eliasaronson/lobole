@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of the wedge left by a cut down to a knife edge",
+ "source": "analytic",
+ "method": "planar and convex: the hull is the wedge 60x40x20/2, its knife edge at x=0, z=0; 5 faces",
+ "body_count": 1,
+ "volume_mm3": 24000,
+ "faces": 5
+}

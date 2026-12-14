@@ -263,5 +263,18 @@
     {"method": "new_project", "params": {}},
     {"method": "import_step", "params": {"path": "/OUT/a.step", "keep_origin": true}},
     {"type": "Fillet", "name": "Fillet", "radius": 1.0, "edges": [{"$pick": "edge", "at": [0.0, 0.0, 5.0]}]},
-    {"method": "import_step", "params": {"path": "/CASE/input.step", "keep_origin": true}}]}
+    {"method": "import_step", "params": {"path": "/CASE/input.step", "keep_origin": true}}]},
+  {"row": "solid.convex_hull",
+   "recipe": [
+    {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10, "body_name": "Cube"}},
+    {"command": "solid.cylinder", "params": {"base": [20, 0, 0], "radius": 2, "height": 5, "body_name": "Pin"}},
+    {"command": "solid.convex_hull", "params": {"bodies": ["Cube", "Pin"], "deflection": 0.05}},
+    {"command": "solid.convex_hull", "params": {"body_name": "Whole"}}],
+   "calls": [
+    {"type": "Sketch", "name": "Box", "plane": {"origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]}, "entities": [{"type": "line", "id": 1, "a": [0.0, 0.0], "b": [10.0, 0.0]}, {"type": "line", "id": 2, "a": [10.0, 0.0], "b": [10.0, 10.0]}, {"type": "line", "id": 3, "a": [10.0, 10.0], "b": [0.0, 10.0]}, {"type": "line", "id": 4, "a": [0.0, 10.0], "b": [0.0, 0.0]}]},
+    {"type": "Extrude", "name": "Box", "sketch_id": {"$ref": 1}, "distance": 10.0, "mode": "new_body"},
+    {"type": "Sketch", "name": "Cylinder", "plane": {"origin": [20.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]}, "entities": [{"type": "circle", "id": 1, "center": [0.0, 0.0], "radius": 2.0}]},
+    {"type": "Extrude", "name": "Cylinder", "sketch_id": {"$ref": 3}, "distance": 5.0, "mode": "new_body"},
+    {"type": "ConvexHull", "name": "Hull", "sources": [2, 4], "deflection_mm": 0.05},
+    {"type": "ConvexHull", "name": "Whole", "sources": [2, 4, 5]}]}
 ]}

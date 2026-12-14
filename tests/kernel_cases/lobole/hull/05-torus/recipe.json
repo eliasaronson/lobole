@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/01-primitives/006-torus",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

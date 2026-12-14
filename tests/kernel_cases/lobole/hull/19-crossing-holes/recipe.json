@@ -1,0 +1,9 @@
+{
+ "base": "../../../solidcraft/ladder/05-holes-and-taps/011-crossing-holes-steinmetz",
+ "commands": [
+  {
+   "command": "solid.convex_hull",
+   "params": {}
+  }
+ ]
+}

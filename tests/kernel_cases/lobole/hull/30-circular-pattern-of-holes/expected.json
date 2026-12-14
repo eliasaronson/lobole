@@ -1,0 +1,9 @@
+{
+ "sources": [],
+ "what": "the hull of a disk r30 h10 with 8 patterned d6 holes",
+ "source": "analytic",
+ "method": "the hull rule (docs/modeling/README.md#hull-recipes): the disk's circles are 63 chords (2 acos(1 - d/2r) = 0.15 > 0.1 at d = 0.171, r = 30), the holes inside: V = 31.5*900*sin(2 pi/63)*10 = 28227.484509914; 65 faces",
+ "body_count": 1,
+ "volume_mm3": 28227.484509914,
+ "faces": 65
+}
