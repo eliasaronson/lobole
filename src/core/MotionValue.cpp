@@ -81,6 +81,21 @@ uint64_t OccurrenceId(const json& j, const char* key, const std::string& what) {
   return o.get<uint64_t>();
 }
 
+// `path` [placement, occurrence]: a moving occurrence inside a flexible
+// placement, as a study's trace names one.
+std::pair<uint64_t, uint64_t> PathOf(const json& j, const std::string& what) {
+  const json& p = j.at("path");
+  if (!p.is_array() || p.size() != 2 ||
+      !std::all_of(p.begin(), p.end(), [](const json& v) {
+        return v.is_number_integer() && v.get<int64_t>() > 0;
+      }))
+    Refuse(what, "`path` is [placement, occurrence]: a flexible placement's "
+                 "id and the id of a moving occurrence of its sub-assembly, "
+                 "not " +
+                     p.dump());
+  return {p[0].get<uint64_t>(), p[1].get<uint64_t>()};
+}
+
 Connector AnchorOf(uint64_t occurrence, const json& anchor,
                    const std::string& what) {
   try {
@@ -257,17 +272,26 @@ Point PointOf(const json& j, const std::string& what) {
     m.plane = PlaneOf(sub.at("plane"), what + ".mirror.plane");
     return Point{std::move(m)};
   }
-  if (!j.contains("occurrence"))
+  if (!j.contains("occurrence") && !j.contains("path"))
     badShape();
-  OnlyKeys(j, {"occurrence", "point_mm", "anchor"}, what);
+  OnlyKeys(j, {"occurrence", "path", "point_mm", "anchor"}, what);
   Point::Fixed p;
-  p.occurrence = OccurrenceId(j, "occurrence", what);
+  if (j.contains("occurrence") == j.contains("path"))
+    Refuse(what, "names ONE of `occurrence` (a top-level occurrence) and "
+                 "`path` ([placement, occurrence] inside a flexible "
+                 "placement)");
+  if (j.contains("path"))
+    std::tie(p.occurrence, p.inner) = PathOf(j, what);
+  else
+    p.occurrence = OccurrenceId(j, "occurrence", what);
   if (j.contains("point_mm") == j.contains("anchor"))
     Refuse(what, "takes ONE of `point_mm` (in the part's coordinates) and "
                  "`anchor` (a mate anchor: its origin)");
   if (j.contains("anchor")) {
     p.anchored = true;
     p.connector = AnchorOf(p.occurrence, j.at("anchor"), what);
+    if (p.inner != 0)
+      p.connector.innerPath = {p.inner};
   } else {
     p.local = Vec3(j.at("point_mm"), what + ".point_mm", false);
   }
@@ -350,17 +374,26 @@ Direction DirectionOf(const json& j, const std::string& what) {
     m.plane = PlaneOf(sub.at("plane"), what + ".mirror.plane");
     return Direction{std::move(m)};
   }
-  if (!j.contains("occurrence"))
+  if (!j.contains("occurrence") && !j.contains("path"))
     badShape();
-  OnlyKeys(j, {"occurrence", "direction", "anchor"}, what);
+  OnlyKeys(j, {"occurrence", "path", "direction", "anchor"}, what);
   Direction::Occurrence d;
-  d.occurrence = OccurrenceId(j, "occurrence", what);
+  if (j.contains("occurrence") == j.contains("path"))
+    Refuse(what, "names ONE of `occurrence` (a top-level occurrence) and "
+                 "`path` ([placement, occurrence] inside a flexible "
+                 "placement)");
+  if (j.contains("path"))
+    std::tie(d.occurrence, d.inner) = PathOf(j, what);
+  else
+    d.occurrence = OccurrenceId(j, "occurrence", what);
   if (j.contains("direction") == j.contains("anchor"))
     Refuse(what, "takes ONE of `direction` (in the part's coordinates) and "
                  "`anchor` (a mate anchor: its Z)");
   if (j.contains("anchor")) {
     d.anchored = true;
     d.connector = AnchorOf(d.occurrence, j.at("anchor"), what);
+    if (d.inner != 0)
+      d.connector.innerPath = {d.inner};
   } else {
     d.vec = Vec3(j.at("direction"), what + ".direction", true);
   }
@@ -455,6 +488,10 @@ std::string UnitOf(const Reading& r, const AssemblyDocument& asmDoc) {
 void OccurrencesIn(const Point& p, std::vector<uint64_t>& out);
 void OccurrencesIn(const Direction& d, std::vector<uint64_t>& out);
 
+// While WhyNot collects: the placements a `path` enters, which must be
+// flexible. One collection at a time per thread.
+thread_local std::vector<uint64_t>* t_pathRoots = nullptr;
+
 void OccurrencesIn(const Plane& pl, std::vector<uint64_t>& out) {
   OccurrencesIn(*pl.normal, out);
   if (pl.through)
@@ -475,6 +512,8 @@ void OccurrencesIn(const Point& p, std::vector<uint64_t>& out) {
         using T = std::decay_t<decltype(v)>;
         if constexpr (std::is_same_v<T, Point::Fixed>) {
           out.push_back(v.occurrence);
+          if (v.inner != 0 && t_pathRoots)
+            t_pathRoots->push_back(v.occurrence);
         } else if constexpr (std::is_same_v<T, Point::Intersect>) {
           OccurrencesIn(v.a, out);
           OccurrencesIn(v.b, out);
@@ -503,6 +542,8 @@ void OccurrencesIn(const Direction& d, std::vector<uint64_t>& out) {
         if constexpr (std::is_same_v<T, Direction::World>) {
         } else if constexpr (std::is_same_v<T, Direction::Occurrence>) {
           out.push_back(v.occurrence);
+          if (v.inner != 0 && t_pathRoots)
+            t_pathRoots->push_back(v.occurrence);
         } else if constexpr (std::is_same_v<T, Direction::Velocity>) {
           OccurrencesIn(*v.of, out);
           if (v.relativeTo)
@@ -561,7 +602,21 @@ struct Frames {
       throw std::runtime_error(
           what + "'s anchor on occurrence " + std::to_string(c.occurrenceId) +
           " does not resolve" + (why.empty() ? std::string() : ": " + why));
-    return *f;
+    if (c.innerPath.size() != 1)
+      return *f;
+    // On a moving part of a flexible placement: the frame resolves in the
+    // placement's own space, at the part's pose there; carried back into
+    // the part's own coordinates, which the run moves.
+    const Occurrence* F = asmDoc.FindById(c.occurrenceId);
+    const AssemblyDocument* sub =
+        F && assemblies ? assemblies(F->partId) : nullptr;
+    const Occurrence* k = sub ? sub->FindById(c.innerPath.front()) : nullptr;
+    if (k == nullptr)
+      throw std::runtime_error(what + ": occurrence " +
+                               std::to_string(c.innerPath.front()) +
+                               " is not in the placement " +
+                               std::to_string(c.occurrenceId) + " names");
+    return glm::inverse(assembly::InnerPlacement(*F, *k)) * *f;
   }
 };
 
@@ -583,6 +638,9 @@ struct EvalContext {
   std::unordered_map<const void*, std::vector<std::optional<glm::dvec3>>>
       dirCache;
 
+  // Every moving occurrence inside a flexible placement, by its path.
+  std::vector<std::map<std::pair<uint64_t, uint64_t>, glm::dmat4>> leaves;
+
   const glm::dmat4& World(uint64_t occ, size_t i,
                           const std::string& what) const {
     const auto it = worlds[i].find(occ);
@@ -590,6 +648,27 @@ struct EvalContext {
       throw std::runtime_error(what + ": the run does not place occurrence " +
                                std::to_string(occ));
     return it->second;
+  }
+  // ...or, with `inner`, the moving occurrence of that placement. One the
+  // run does not move inside its placement is refused, naming those it
+  // does: it rides on the placement, which is what to name.
+  const glm::dmat4& World(uint64_t occ, uint64_t inner, size_t i,
+                          const std::string& what) const {
+    if (inner == 0)
+      return World(occ, i, what);
+    const auto it = leaves[i].find({occ, inner});
+    if (it != leaves[i].end())
+      return it->second;
+    std::string moving;
+    for (const auto& [key, w] : leaves[i])
+      if (key.first == occ)
+        moving += (moving.empty() ? "" : ", ") + std::to_string(key.second);
+    throw std::runtime_error(
+        what + ": occurrence " + std::to_string(inner) +
+        " does not move inside placement " + std::to_string(occ) +
+        " over this run, so it rides on the placement: name the placement "
+        "itself (moving inside it: " +
+        (moving.empty() ? std::string("none") : moving) + ")");
   }
 };
 
@@ -767,7 +846,7 @@ glm::dvec3 EvalPoint(const Point& p, size_t i, EvalContext& ctx,
         if constexpr (std::is_same_v<T, Point::Fixed>) {
           const glm::dvec3 local =
               v.anchored ? ctx.anchorPoint.at(&v.connector) : v.local;
-          return glm::dvec3(ctx.World(v.occurrence, i, what) *
+          return glm::dvec3(ctx.World(v.occurrence, v.inner, i, what) *
                             glm::dvec4(local, 1.0));
         } else if constexpr (std::is_same_v<T, Point::Intersect>) {
           const EvalPlane pl = EvaluatePlane(v.plane, i, ctx, what + ".plane");
@@ -887,8 +966,9 @@ glm::dvec3 EvalDirection(const Direction& d, size_t i, EvalContext& ctx,
         } else if constexpr (std::is_same_v<T, Direction::Occurrence>) {
           const glm::dvec3 local =
               v.anchored ? ctx.anchorDir.at(&v.connector) : v.vec;
-          return glm::normalize(glm::dvec3(ctx.World(v.occurrence, i, what) *
-                                           glm::dvec4(local, 0.0)));
+          return glm::normalize(
+              glm::dvec3(ctx.World(v.occurrence, v.inner, i, what) *
+                         glm::dvec4(local, 0.0)));
         } else if constexpr (std::is_same_v<T, Direction::Velocity>) {
           const size_t n = ctx.samples.size();
           if (n < 3)
@@ -1188,8 +1268,11 @@ Spec ParseSpec(const json& m, bool needTake) {
 std::string WhyNot(const AssemblyDocument& asmDoc, const Spec& spec) {
   std::vector<uint64_t> occs;
   std::vector<uint64_t> mates;
+  std::vector<uint64_t> pathRoots;
   const auto collect = [&](const Reading& r) {
+    t_pathRoots = &pathRoots;
     Occurrences(r, occs);
+    t_pathRoots = nullptr;
     Mates(r, mates);
   };
   if (spec.reading)
@@ -1203,6 +1286,18 @@ std::string WhyNot(const AssemblyDocument& asmDoc, const Spec& spec) {
       return "occurrence " + std::to_string(id) +
              " is not a top-level occurrence of the assembly (list "
              "occurrences)";
+  for (uint64_t id : pathRoots)
+    if (const Occurrence* o = asmDoc.FindById(id); o && !o->flexible) {
+      std::string flexible;
+      for (const Occurrence& f : asmDoc.GetOccurrences())
+        if (f.flexible)
+          flexible += (flexible.empty() ? "" : ", ") + std::to_string(f.id) +
+                      " (" + f.name + ")";
+      return "a path enters placement " + std::to_string(id) + " (" + o->name +
+             "), which is not flexible, so nothing inside it moves on its "
+             "own: name the placement itself (flexible placements: " +
+             (flexible.empty() ? std::string("none") : flexible) + ")";
+    }
   for (uint64_t id : mates)
     if (asmDoc.FindMateById(id) == nullptr)
       return "mate " + std::to_string(id) + " is gone";
@@ -1220,7 +1315,7 @@ Series Evaluate(const AssemblyDocument& asmDoc,
     throw std::runtime_error("motion study " + std::to_string(study.id) +
                              " did not run: " + result.error);
   const Frames frames{asmDoc, parts, assemblies};
-  EvalContext ctx{frames, {}, {}, {}, {}, {}, {}, {}};
+  EvalContext ctx{frames, {}, {}, {}, {}, {}, {}, {}, {}};
   const bool turns = study.driverDof == MateDof::Rotation;
   size_t unsolved = 0;
   for (const motion::Sample& s : result.samples) {
@@ -1235,6 +1330,10 @@ Series Evaluate(const AssemblyDocument& asmDoc,
     for (const auto& [occ, w] : s.worlds)
       worlds.emplace(occ, w);
     ctx.worlds.push_back(std::move(worlds));
+    std::map<std::pair<uint64_t, uint64_t>, glm::dmat4> leaves;
+    for (const motion::Sample::LeafWorld& l : s.leaves)
+      leaves[{l.root, l.occurrence}] = l.world;
+    ctx.leaves.push_back(std::move(leaves));
   }
   if (unsolved > 0)
     throw std::runtime_error(std::to_string(unsolved) + " of " +

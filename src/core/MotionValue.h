@@ -16,8 +16,9 @@
 // Base points and directions ride on occurrences: a point in the part's own
 // coordinates, or a mate anchor (a Frame, a face, snap edges), which
 // ConnectorLocalFrame resolves exactly as a mate does, so a face moved in its
-// part moves the reading. Only top-level placements are followed, as a
-// clearance over a study follows them.
+// part moves the reading. A point or direction may also ride on a MOVING
+// occurrence inside a flexible placement, named by its path [placement,
+// occurrence] as a study's trace names one.
 
 #include "core/AssemblySolve.h"
 #include "core/Expression.h"
@@ -65,6 +66,10 @@ struct Circle {
 struct Point {
   struct Fixed {
     uint64_t occurrence = 0;
+    // A moving occurrence of the flexible placement `occurrence`, by its id
+    // in that sub-assembly (the path [occurrence, inner]); 0 = the
+    // placement itself. `local` is then in the inner part's coordinates.
+    uint64_t inner = 0;
     bool anchored = false;
     Connector connector; // when anchored (its occurrenceId = occurrence)
     glm::dvec3 local{0.0};
@@ -98,6 +103,7 @@ struct Direction {
   };
   struct Occurrence {
     uint64_t occurrence = 0;
+    uint64_t inner = 0; // as Point::Fixed's
     bool anchored = false;
     Connector connector;
     glm::dvec3 vec{0.0};
@@ -163,7 +169,8 @@ inline constexpr const char* kLineForms =
 Spec ParseSpec(const nlohmann::json& m, bool needTake);
 
 // Why the spec's references do not resolve in `asmDoc` (an occurrence or a
-// mate that is gone, a nested occurrence), or empty.
+// mate that is gone, a nested occurrence, a path into a placement that is
+// not flexible, naming the flexible ones), or empty.
 std::string WhyNot(const AssemblyDocument& asmDoc, const Spec& spec);
 
 // One reading per solved sample, in sample order.
