@@ -1,0 +1,10 @@
+{
+  "holds": [
+    {
+      "study": 5,
+      "mate": 6,
+      "dof": "offset",
+      "value": 7.5
+    }
+  ]
+}

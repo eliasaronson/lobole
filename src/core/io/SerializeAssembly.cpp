@@ -15,8 +15,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -2086,6 +2088,18 @@ json MotionStudyToJson(const MotionStudy& s) {
     j["configuration"] = *s.configuration; // v128; 0 = the base
   if (s.maxRefine != MotionStudy::kDefaultMaxRefine)
     j["max_refine"] = s.maxRefine; // v179; absent = the default
+  if (!s.holds.empty()) {          // vNEXT: mates held for the run
+    json hs = json::array();
+    for (const MotionHold& h : s.holds) {
+      json hj{{"mate", h.mate},
+              {"dof", MateDofToString(h.dof)},
+              {"value", h.value}};
+      if (!h.path.empty())
+        hj["path"] = h.path;
+      hs.push_back(std::move(hj));
+    }
+    j["holds"] = std::move(hs);
+  }
   return j;
 }
 
@@ -2096,7 +2110,7 @@ MotionStudy MotionStudyFromJson(const json& j) {
       {"type", "id", "name", "driver_mate", "driver_dof", "driver_path", "from",
        "from_expr", "to", "to_expr", "samples", "samples_expr", "check_clash",
        "clash_mode", "clash_deflection_mm", "clash_deflection_mm_expr",
-       "configuration", "max_refine"},
+       "configuration", "max_refine", "holds"},
       "motion study");
   MotionStudy s;
   s.id = j.at("id").get<uint64_t>();
@@ -2128,6 +2142,20 @@ MotionStudy MotionStudyFromJson(const json& j) {
                                " is not a number of halvings from 0 to " +
                                std::to_string(MotionStudy::kMaxMaxRefine));
     s.maxRefine = v.get<int>();
+  }
+  for (const json& hj : j.value("holds", json::array())) { // vNEXT
+    readctx::RefuseUnknownKeys(hj, {"mate", "path", "dof", "value"},
+                               "motion study hold");
+    MotionHold h;
+    h.mate = hj.at("mate").get<uint64_t>();
+    if (hj.contains("path"))
+      h.path = hj.at("path").get<std::vector<uint64_t>>();
+    h.dof = MateDofFromString(hj.at("dof").get<std::string>());
+    h.value = hj.at("value").get<double>();
+    if (!std::isfinite(h.value))
+      throw std::runtime_error("motion study '" + s.name +
+                               "': a hold's value is not a finite number");
+    s.holds.push_back(std::move(h));
   }
   if (j.contains("clash_deflection_mm") ||
       j.contains("clash_deflection_mm_expr")) { // v167

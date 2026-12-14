@@ -897,6 +897,17 @@ double IntermittentValue(const Relation& r, double aRad);
 double CamLift(const std::vector<std::pair<double, double>>& table,
                double angleRad, double* slopeOut = nullptr);
 
+// A mate a motion study HOLDS at a value for its run (vNEXT,
+// docs/assemblies/README.md#holding-a-second-mate): a rack at full lock
+// while the wheel heaves, written and held on the run's copy as a
+// configuration's hold is, so a study needs no configuration made for it.
+struct MotionHold {
+  uint64_t mate = 0;
+  std::vector<uint64_t> path; // as MotionStudy::driverPath
+  MateDof dof = MateDof::Rotation;
+  double value = 0.0; // radians or mm, the DOF's own unit
+};
+
 // A motion study (v87, docs/assemblies/README.md#motion-studies): ONE mate's
 // degree of freedom driven from `from` to `to` in `samples` steps, the assembly
 // solved at each, and every occurrence pair checked for a clash. The definition
@@ -947,6 +958,8 @@ struct MotionStudy {
   static constexpr int kDefaultMaxRefine = 6;
   static constexpr int kMaxMaxRefine = 12;
   int maxRefine = kDefaultMaxRefine;
+  // vNEXT: other mates held at a value for the run.
+  std::vector<MotionHold> holds;
 };
 
 // Why `study`'s clash_deflection_mm cannot stand, or empty when it can: it

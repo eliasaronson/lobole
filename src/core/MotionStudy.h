@@ -267,6 +267,16 @@ double ValueAt(const MotionStudy& study, double t);
 std::string WhyNot(const AssemblyDocument& asmDoc, const MotionStudy& study,
                    const assembly::AssemblyResolver& assemblies = nullptr);
 
+// Why `study`'s hold `k` cannot stand (docs/assemblies/README.md
+// #holding-a-second-mate), or empty: a mate that is gone or has no such
+// DOF, the driver itself, a mate that does not move in the run (both its
+// sides fixed, or folded into a flexible placement), one the study's
+// configuration (or the placement's) already holds, or the same DOF held
+// twice. Naming what can be held.
+std::string WhyNotHold(const AssemblyDocument& asmDoc, const MotionStudy& study,
+                       size_t k, const assembly::PartResolver& parts,
+                       const assembly::AssemblyResolver& assemblies);
+
 // A point TRACED through a run (docs/assemblies/README.md#tracing-a-point):
 // a point fixed on one occurrence, in that occurrence's own (part)
 // coordinates, followed through every sample. What a linkage is FOR is

@@ -1338,12 +1338,119 @@ void RecordMates(const AssemblyDocument& doc, const std::vector<uint64_t>& path,
       v.rotation = assembly::MateDofValue(*m, MateDof::Rotation);
     if (slides)
       v.offset = assembly::MateDofValue(*m, MateDof::Offset);
+    // A DOF the run holds (its configuration's, or the study's `holds`)
+    // stood at the hold: the solve puts the authored value back after.
+    if (const MateOverride* o = doc.MateOverrideFor(m->id)) {
+      if (turns && o->rotation)
+        v.rotation = *o->rotation;
+      if (slides && o->offset)
+        v.offset = *o->offset;
+    }
     s.mates.push_back(std::move(v));
   }
-  (void)doc;
 }
 
 } // namespace
+
+std::string WhyNotHold(const AssemblyDocument& asmDocIn,
+                       const MotionStudy& study, size_t k,
+                       const assembly::PartResolver& parts,
+                       const assembly::AssemblyResolver& assemblies) {
+  const MotionHold& h = study.holds.at(k);
+  const std::string dofWord =
+      h.dof == MateDof::Rotation ? "rotation" : "offset";
+  const std::string what =
+      "hold on mate " + std::to_string(h.mate) +
+      (h.path.empty() ? std::string()
+                      : " in placement " + std::to_string(h.path[0]));
+  AssemblyDocument asmDoc = asmDocIn;
+  if (study.configuration)
+    asmDoc.SetActiveConfigurationRaw(*study.configuration);
+  // Every moving mate the run expands: what can be held.
+  assembly::FlexibleExpansion ex =
+      assemblies ? assembly::ExpandFlexible(asmDoc, parts, assemblies)
+                 : assembly::FlexibleExpansion{asmDoc};
+  const auto movingMates = [&] {
+    std::string names;
+    const auto add = [&](const std::string& s) {
+      names += (names.empty() ? "" : ", ") + s;
+    };
+    for (const Mate& m : asmDoc.GetMates()) {
+      if (asmDoc.MateSuppressed(m.id) ||
+          !(assembly::MateHasDof(m.type, MateDof::Rotation) ||
+            assembly::MateHasDof(m.type, MateDof::Offset)))
+        continue;
+      const Occurrence* a = asmDoc.FindById(m.a.occurrenceId);
+      const Occurrence* b = asmDoc.FindById(m.b.occurrenceId);
+      if (a && b && a->fixed && b->fixed)
+        continue;
+      add(std::to_string(m.id) + " (" + m.name + ")");
+    }
+    for (const assembly::FlexibleUnit& u : ex.units)
+      if (u.error.empty() && u.sub)
+        for (uint64_t mid : u.mates)
+          if (const Mate* m = u.sub->FindMateById(mid))
+            add(std::to_string(mid) + " (" + m->name + ") with path [" +
+                std::to_string(u.root) + "]");
+    return names.empty() ? std::string("none") : names;
+  };
+  const Mate* m = nullptr;
+  std::string why;
+  if (h.path.empty())
+    m = asmDoc.FindMateById(h.mate);
+  else
+    m = assembly::MateAtPath(asmDoc, h.path, h.mate, assemblies, &why);
+  if (m == nullptr)
+    return what + ": " + (why.empty() ? "no such mate" : why) +
+           "; mates that move: " + movingMates();
+  if (!assembly::MateHasDof(m->type, h.dof))
+    return what + " (" + m->name + "): it has no " + dofWord +
+           " to hold -- a revolute or cylindrical mate turns, a slider or "
+           "cylindrical mate slides";
+  if (h.mate == study.driverMate && h.path == study.driverPath &&
+      h.dof == study.driverDof)
+    return what + " (" + m->name +
+           "): it is the study's driver, which the "
+           "study moves; hold another mate";
+  for (size_t j = 0; j < k; j++)
+    if (study.holds[j].mate == h.mate && study.holds[j].path == h.path &&
+        study.holds[j].dof == h.dof)
+      return what + " (" + m->name + "): its " + dofWord +
+             " is held twice; hold it once";
+  const auto heldBy = [&](const Configuration* c) {
+    if (c == nullptr)
+      return false;
+    const MateOverride* o = c->OverrideForMate(h.mate);
+    return o && ((h.dof == MateDof::Rotation && o->rotation) ||
+                 (h.dof == MateDof::Offset && o->offset));
+  };
+  if (h.path.empty()) {
+    if (heldBy(asmDoc.ActiveConfig()))
+      return what + " (" + m->name +
+             "): the configuration the study runs "
+             "under already holds its " +
+             dofWord;
+    const Occurrence* a = asmDoc.FindById(m->a.occurrenceId);
+    const Occurrence* b = asmDoc.FindById(m->b.occurrenceId);
+    if (asmDoc.MateSuppressed(m->id) || (a && b && a->fixed && b->fixed))
+      return what + " (" + m->name + "): it does not move in this study (" +
+             (asmDoc.MateSuppressed(m->id) ? "out of its configuration"
+                                           : "both its sides are fixed") +
+             "); mates that move: " + movingMates();
+    return {};
+  }
+  const Occurrence* F = asmDoc.FindById(h.path.front());
+  const AssemblyDocument* sub =
+      F && assemblies ? assemblies(F->partId) : nullptr;
+  if (sub && heldBy(sub->ConfigurationFor(F->configurationId)))
+    return what + " (" + m->name + "): the configuration '" + F->name +
+           "' runs under already holds its " + dofWord;
+  if (ex.MateId(h.path, h.mate) == 0)
+    return what + " (" + m->name + "): it does not move in this study (its " +
+           "sides fold into the placement, or the placement stays rigid); " +
+           "mates that move: " + movingMates();
+  return {};
+}
 
 Result Run(const AssemblyDocument& asmDocIn,
            const assembly::PartResolver& parts,
@@ -1370,6 +1477,42 @@ Result Run(const AssemblyDocument& asmDocIn,
   assembly::FlexibleExpansion ex =
       assemblies ? assembly::ExpandFlexible(asmDoc, parts, assemblies)
                  : assembly::FlexibleExpansion{asmDoc};
+  // The study's holds (docs/assemblies/README.md#holding-a-second-mate):
+  // held as a configuration holds a mate, on the run's copy alone.
+  for (size_t k = 0; k < study.holds.size(); k++) {
+    if (std::string why = WhyNotHold(asmDocIn, study, k, parts, assemblies);
+        !why.empty()) {
+      out.error = why;
+      return out;
+    }
+    const MotionHold& h = study.holds[k];
+    const uint64_t id = ex.MateId(h.path, h.mate);
+    Configuration* active =
+        ex.doc.ActiveConfiguration() != 0
+            ? ex.doc.FindConfiguration(ex.doc.ActiveConfiguration())
+            : nullptr;
+    if (active == nullptr) {
+      Configuration c;
+      c.id = (uint64_t{1} << 57) + 1;
+      c.name = "(motion study holds)";
+      ex.doc.GetConfigurations().push_back(std::move(c));
+      ex.doc.SetActiveConfigurationRaw(ex.doc.GetConfigurations().back().id);
+      active = &ex.doc.GetConfigurations().back();
+    }
+    MateOverride* o = nullptr;
+    for (MateOverride& cand : active->mateOverrides)
+      if (cand.mate == id)
+        o = &cand;
+    if (o == nullptr) {
+      active->mateOverrides.push_back({});
+      o = &active->mateOverrides.back();
+      o->mate = id;
+    }
+    if (h.dof == MateDof::Rotation)
+      o->rotation = ExprAngle::FromRadians(h.value);
+    else
+      o->offset = ExprValue(h.value);
+  }
   const uint64_t driverId = ex.MateId(study.driverPath, study.driverMate);
   Mate* driver = ex.doc.FindMateById(driverId);
   if (driver == nullptr) {
@@ -1447,7 +1590,7 @@ Result Run(const AssemblyDocument& asmDocIn,
       std::vector<const Mate*> own;
       for (const Mate& m : solved.GetMates())
         own.push_back(&m);
-      RecordMates(solved, {}, own, s);
+      RecordMates(ex.doc, {}, own, s); // ex.doc: the holds the run applied
       for (const assembly::FlexibleUnit& u : ex.units) {
         if (!u.error.empty())
           continue;

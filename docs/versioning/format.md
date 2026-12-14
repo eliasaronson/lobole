@@ -428,6 +428,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A motion study may carry `holds` [{`mate`, `path`?, `dof` (`rotation`\|`offset`), `value` (rad or mm)}]: other mates held at a value for its run ([holding a second mate](../assemblies/README.md#holding-a-second-mate)); absent = none. Golden `assembly/vNEXT-motion-holds` |
 
 ## Paths in a project
 
