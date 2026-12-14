@@ -1016,7 +1016,18 @@ would otherwise face.
   damper, the rocker with its pushrod, drop link and ARB), the bay one (a
   pickup's tab), the TS cover six (the bolted struts and braces, the rear
   wing's pylons, the rear rockers' tabs). The slant, the top and the
-  surrounds have none.
+  surrounds have none. A hull of discs has sides of a few micrometres
+  where two discs' points nearly meet, and the app refuses the outer
+  face's R3.2 round over such an opening. The builder closed that corner
+  with a 0.32 mm tolerance reaching the inner face, a solid that crosses
+  itself ([the modeling docs](../../docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused)).
+  So each side shorter than the round is merged into its neighbours
+  (`fs_bodywork._no_short_sides`): the opening grows by a fraction of a
+  millimetre, and the front side panels' rounds take 121 edges, not 218,
+  and the TS cover's 166, not 209. A round that is not made, or that leaves an edge out,
+  fails the stage, naming the panel and the app's refusal
+  (`build_panel`). An edge rounded alone under R3.2 is listed in the
+  receipt's `panel_build` (aero) and `bodywork.panel_rounds` (car_parts).
 - **Fasteners**: 61 M5 ISO 7380 button heads through the panels into M5
   weld nuts on steel tabs welded to the tubes under them (a 2 mm plate,
   and a 2 mm web down to the tube where it sits deeper), 3-8 a panel,
@@ -1458,12 +1469,11 @@ nose brackets stop short of the side front panel's outer skin outboard of
 its inner face: the panel's outline is drawn on its inner face at the
 bulkhead's face and the panel leans 4.5 degrees forward, so its skin
 stands 0.28 mm ahead of that face (6.5 mm3 into the left bracket). The
-side rear panel's front edge meets the side front's at the front hoop the
-same way (0.2 mm3 a side): drawing it the lean of its thickness behind
-the hoop moves `fs_bodywork`, whose rebuild of the aero stage now fails
-T 2.4.1 (the app's rounds of the side and TS cover panels are refused
-since rounds that leave a crossing solid are no longer kept), so those
-two pairs stay to resolve.
+side rear panel's front edge met the side front's at the front hoop
+(0.2 mm3 a side) while the side front panel stood unrounded (L) or with
+173 of its edges left out (R), its rounds refused. Rounded whole, the two
+panels are clear of each other at the hoop, and nothing is left to
+resolve.
 
 ### Folders
 

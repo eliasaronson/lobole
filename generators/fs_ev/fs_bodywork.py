@@ -1362,7 +1362,44 @@ def _hull2(pts):
         while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
             hi.pop()
         hi.append(p)
-    return lo[:-1] + hi[:-1]
+    return _no_short_sides(lo[:-1] + hi[:-1], PANEL_R)
+
+
+def _no_short_sides(poly, side):
+    """A convex polygon with each side shorter than `side` merged away:
+    its two neighbours run on to where they meet, which lies outside it, so
+    the opening only grows (by a fraction of a millimetre on a hull of
+    discs). The hull of two discs' points that nearly meet has sides of a
+    few micrometres, and the outer face's round (PANEL_R) of an opening
+    with one closes that corner with a vertex whose tolerance reaches the
+    panel's inner face: a solid that crosses itself, which the app refuses
+    (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused;
+    tests/fixtures/occ/fillet-hole-short-sides.brep is one)."""
+    P = [tuple(p) for p in poly]
+    while len(P) > 3:
+        n = len(P)
+        for i in sorted(range(n),
+                        key=lambda i: math.dist(P[i], P[(i + 1) % n])):
+            A, B = P[i], P[(i + 1) % n]
+            if math.dist(A, B) >= side:
+                return P
+            a, b = P[i - 1], P[(i + 2) % n]
+            d1 = (A[0] - a[0], A[1] - a[1])
+            d2 = (B[0] - b[0], B[1] - b[1])
+            den = d1[0] * d2[1] - d1[1] * d2[0]
+            if abs(den) < 1e-12:
+                continue
+            t = ((b[0] - a[0]) * d2[1] - (b[1] - a[1]) * d2[0]) / den
+            X = (a[0] + t * d1[0], a[1] + t * d1[1])
+            if t < 1.0 - 1e-9 or \
+                    max(math.dist(X, A), math.dist(X, B)) > side:
+                continue   # its neighbours meet far off: the side stays
+            P[i] = X
+            del P[(i + 1) % n]
+            break
+        else:
+            return P
+    return P
 
 
 def _inside2(pt, poly):
@@ -2448,15 +2485,19 @@ def _fillet_misfits(d, name, eds, radius, owner, budget=None):
 def _fillet_retry(d, name, eds, radius, owner, tries=16):
     """A fillet over these edges; an edge the kernel refuses (no blend,
     or the radius does not fit there) is left out, named, and the rest
-    tried again. Returns (feature id or None, edges left out)."""
+    tried again. Returns (feature id or None, edges left out, notes):
+    notes["refusals"] the app's refusals in order, notes["reduced"] {edge:
+    radius} for the edges rounded alone under `radius`. What is left out
+    is the caller's to report (build_panel fails on it)."""
     import re
     dropped = []
     misfit = []
+    notes = {"refusals": [], "reduced": {}}
     eds = list(eds)
     budget = [MISFIT_TRIALS]
     for _ in range(tries):
         if not eds:
-            return None, dropped
+            return None, dropped, notes
         try:
             with S.probe_muted(d):
                 r = d.call("add_feature", feature={
@@ -2464,6 +2505,7 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
                     "edges": [_ref(e, owner) for e in eds]})
         except Exception as ex:  # noqa: BLE001 - the refusal names the edge
             msg = str(ex)
+            notes["refusals"].append(msg[:400])
             m = re.search(r"edge '([^']+)'", msg)
             if m and any(e["name"] == m.group(1) for e in eds):
                 dropped.append(m.group(1))
@@ -2501,6 +2543,8 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
                         d.call("add_feature", feature={
                             "type": "Fillet", "name": name + " (short edge)",
                             "radius": float(rr), "edges": [_ref(e, owner)]})
+                    if rr < radius:
+                        notes["reduced"][e["name"]] = round(rr, 3)
                     break
                 except Exception as ex:  # noqa: BLE001 - its radius said
                     m = re.search(r"largest radius that fits is "
@@ -2509,8 +2553,8 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
                         dropped.append(e["name"])
                         break
                     rr = 0.95 * float(m.group(1))
-        return r["id"], dropped
-    return None, dropped
+        return r["id"], dropped, notes
+    return None, dropped, notes
 
 
 def build_panel(d, name, p, thick=PANEL_T, rounds=True):
@@ -2543,9 +2587,29 @@ def build_panel(d, name, p, thick=PANEL_T, rounds=True):
             and e.get("kind") == "line"
             and abs(e.get("length_mm", 0.0) - thick) < 0.05
             and _outline_dist(pl.st(e["midpoint"]), poly) < 0.5]
+    rep["reduced"] = {}
+
+    def kept(what, fid, dr, notes, n):
+        # a round not made, or made without some of its edges, fails the
+        # stage here, naming the panel and the app's refusal: left to the
+        # rules' rows, a panel unrounded read as one with no forward-facing
+        # edge, and a drop showed nowhere
+        if fid is None or dr:
+            why = notes["refusals"][0] if notes["refusals"] else "?"
+            raise SystemExit(
+                f"{name}: its {what} round "
+                + ("was not made" if fid is None else
+                   f"left {len(dr)} of {n} edges out ({', '.join(dr[:4])}"
+                   + (", ..." if len(dr) > 4 else "") + ")")
+                + f"; the app said: {why}")
+        rep["reduced"].update(notes["reduced"])
+        for e, rr in notes["reduced"].items():
+            print(f"   {name}: edge {e} rounded R{rr:g}, under its "
+                  f"{what} round's")
     if vert:
-        fid, dr = _fillet_retry(d, f"{name} notch corners", vert,
-                                PLAN_R / 2.0, owner)
+        fid, dr, notes = _fillet_retry(d, f"{name} notch corners", vert,
+                                       PLAN_R / 2.0, owner)
+        kept(f"R{PLAN_R / 2.0:g} notch corners", fid, dr, notes, len(vert))
         rep["dropped"] += dr
         bod = [b for b in d.call("list_elements")["bodies"]
                if b.get("created_by") == owner]
@@ -2555,8 +2619,9 @@ def build_panel(d, name, p, thick=PANEL_T, rounds=True):
     names = {f["name"] for f in outer}
     eds = [e for e in bod[0]["edges"] if names.intersection(e.get("faces", []))
            and not e.get("smooth")]
-    fid, dr = _fillet_retry(d, f"{name} outer edges R{PANEL_R:g}", eds,
-                            PANEL_R, owner)
+    fid, dr, notes = _fillet_retry(d, f"{name} outer edges R{PANEL_R:g}",
+                                   eds, PANEL_R, owner)
+    kept(f"R{PANEL_R:g} outer edges", fid, dr, notes, len(eds))
     rep["dropped"] += dr
     rep["rounded"] = fid is not None
     rep["edges"] = len(eds)

@@ -456,7 +456,11 @@ def build_bodywork(d, g, out):
     parts += panels
     out["bodywork"] = {"parts": list(parts), "ride_z_mm": B.RIDE_Z,
                        "fasteners": n,
-                       "panel_rounds": {k: v.get("rounded")
+                       # (a round not made, or an edge left out of it,
+                       # fails build_panel, naming the panel)
+                       "panel_rounds": {k: {"rounded": v.get("rounded"),
+                                            "edges": v.get("edges"),
+                                            "reduced": v.get("reduced", {})}
                                         for k, v in rep.items()}}
     return list(parts)
 
