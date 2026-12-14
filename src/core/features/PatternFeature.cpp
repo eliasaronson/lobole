@@ -426,6 +426,12 @@ bool PatternFeature::Execute(RegenContext& ctx) {
 // with another seed's body: two bodies that touch stay two bodies, as they
 // were before the mirror.
 bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
+  // A ghost (Body::reference) named as a source reflects as a ghost: an
+  // envelope or a Derived reference copy for the other hand. all_bodies
+  // takes the part's matter only, as MirrorSeeds does.
+  const auto Reflects = [this](const Body& b) {
+    return !(b.reference && allBodies);
+  };
   const std::vector<uint64_t> seeds = MirrorSeeds(ctx.bodies);
   if (seeds.empty()) {
     SetError(allBodies ? "all_bodies: the part has no body before this "
@@ -447,7 +453,7 @@ bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
     }
     bool any = false;
     for (const Body& b : ctx.bodies) {
-      if (b.createdBy != id || b.reference)
+      if (b.createdBy != id || !Reflects(b))
         continue;
       any = true;
       if (b.IsMesh() || !b.shape.IsValid()) {
@@ -479,7 +485,7 @@ bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
   const size_t before = ctx.bodies.size();
   for (size_t i = 0; i < before; i++) {
     Body& seed = ctx.bodies[i];
-    if (seed.reference ||
+    if (!Reflects(seed) ||
         std::find(seeds.begin(), seeds.end(), seed.createdBy) == seeds.end())
       continue;
     SeedMarks marks{seed.holes, seed.threads, seed.threadRegions};
@@ -527,6 +533,7 @@ bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
     copy.material = m_material.empty() ? seed.material : m_material;
     copy.createdBy = GetId();
     copy.mirrorOf = seed.createdBy;
+    copy.reference = seed.reference; // a ghost's reflection is a ghost
     copy.massShares = seed.massShares;
     copy.elementMap = std::move(reflectedMap);
     copy.appearance = seed.appearance;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -10,6 +11,7 @@
 #include "core/ElementHistory.h"
 #include "core/Feature.h"
 #include "core/MassProps.h"
+#include "core/features/ConvexHullFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/PatternFeature.h"
@@ -525,6 +527,64 @@ TEST_CASE("A seed fused with its reflection stays the seed's and weighs both "
   for (const auto& [i, n] : fused.elementMap.names)
     renamed += n.ends_with(modified) && n.find("#m") == std::string::npos;
   CHECK(renamed == 4);
+}
+
+// A ghost named as a mirror's source reflects as a ghost. The mirror once
+// refused it with "has no body here to mirror" while the body was there (the
+// action matrix's golden/v84-derived-servo and v277-convex-hull rows).
+TEST_CASE("A mirror of a reference body keeps the seed and reflects a ghost",
+          "[pattern]") {
+  Document doc;
+  // Clear of the plane: the reflection is a body of its own. On it: the
+  // reflection touches its seed and fuses into it.
+  const bool touching = GENERATE(false, true);
+  const uint64_t box = AddBox(doc, "Box", {touching ? 0.f : 2.f, 0, 0}, 2.0);
+  auto hull = std::make_unique<ConvexHullFeature>("Envelope",
+                                                  std::vector<uint64_t>{box});
+  hull->reference = true;
+  doc.AddFeature(std::move(hull));
+  const uint64_t env = doc.GetFeature(1)->GetId();
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, env);
+  pat->basePlane = PlaneType::YZ;
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  const Feature* mir = doc.GetFeature(2);
+  INFO(mir->GetError());
+  REQUIRE(mir->GetError().empty());
+
+  const auto& bodies = doc.GetBodies();
+  REQUIRE(bodies.size() == (touching ? 2u : 3u));
+  CHECK_FALSE(bodies[0].reference); // the box is matter, untouched
+  CHECK(bodies[1].createdBy == env);
+  CHECK(bodies[1].reference);
+  if (touching) {
+    CHECK_THAT(bodies[1].shape.Volume(), WithinRel(16.0, 1e-6));
+  } else {
+    CHECK(bodies[2].createdBy == mir->GetId());
+    CHECK(bodies[2].mirrorOf == env);
+    CHECK(bodies[2].reference);
+    CHECK_THAT(bodies[2].shape.Volume(), WithinRel(8.0, 1e-6));
+  }
+  // Ghosts weigh nothing: the part is the box alone, as before the mirror.
+  CHECK_THAT(MassOf(bodies), WithinRel(MassOf({bodies[0]}), 1e-9));
+}
+
+TEST_CASE("A mirror of all bodies leaves the ghosts out", "[pattern]") {
+  Document doc;
+  const uint64_t box = AddBox(doc, "Box", {2, 0, 0}, 2.0);
+  auto hull = std::make_unique<ConvexHullFeature>("Envelope",
+                                                  std::vector<uint64_t>{box});
+  hull->reference = true;
+  doc.AddFeature(std::move(hull));
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, 0);
+  pat->basePlane = PlaneType::YZ;
+  pat->allBodies = true;
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  const auto& bodies = doc.GetBodies();
+  REQUIRE(bodies.size() == 3u);
+  CHECK(bodies[2].mirrorOf == box);
+  CHECK_FALSE(bodies[2].reference);
 }
 
 TEST_CASE("A mirror's sources round-trip, and a bad set is refused",
