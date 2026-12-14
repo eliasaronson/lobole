@@ -129,7 +129,7 @@ chain:
 
 | stage | what | opens -> saves | hands on |
 |---|---|---|---|
-| `car_parts` | the suspension's materials, then the frame, accumulator, cockpit, wings, bodywork, driver and the systems' parts, from the stages' build functions | `corner_on_suspension.lob` -> `cache/car_parts.lob` | the project; the systems' part and occurrence ids (`ids`) |
+| `car_parts` | the suspension's materials, the frame, the cockpit's parts and the wings imported from their stages' projects (`import_parts`), then the accumulator, bodywork, driver and the systems' parts from the stages' build functions | `corner_on_suspension.lob` -> `cache/car_parts.lob` | the project; the systems' part and occurrence ids (`ids`) |
 | `car_assemble` | `Car` and `Car with driver`, the stand-ins hidden, the parts the motors carry, the systems' tabs welded to the frame | -> `cache/car_premount.lob` | the project |
 | `car_mount` | `fs_car_mount.mount_car`: what holds every part, and every part's source | -> `cache/car_mount.lob` | the project |
 | `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders, the mass budget's groups and requirements ([the mass budget](#the-mass-budget)); then every requirement the car's stages moved checked again (the suspension's and the corner's rows, checked where they were made, are about parts the car later gives materials, masses, sources and fittings) | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
@@ -206,9 +206,30 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
   but the systems, 1559 s; `car_mass` to `car_present` reused (the car's
   input hash had not moved).
 
-The parts' step is what is left: `car_parts` rebuilds the frame, the wings
-and the cockpit that the earlier stages saved (~160 s), because a project
-cannot take parts from another ([importing parts](../../docs/plans/import-parts.md)).
+- **The parts imported** (2026-12-14, load 12-22): `car_parts` takes
+  `Frame` from `frame.lob`, the wings from `aero.lob` and the controls'
+  fifteen parts from `controls.lob` by `import_parts`
+  ([importing parts](../../docs/modeling/README.md#importing-parts)), read
+  from their baked geometry: the three steps 24 + 34 + 91 s -> 2.2 + 7.5 +
+  4.4 s, `car_parts` 439 -> 338 s, no part rebuilt (`imported` in the
+  receipt names any that was), each imported part's input hash the one the
+  built part had and `car.json` the same. The stages those projects come
+  from save once no heavy feature builds off the frame (`S.save_built`),
+  so what the car imports holds its geometry.
+- **Where the car stages' time goes** (each step's `app_cpu_s`, the app's
+  CPU on every thread, beside its wall time; same day): `car_joints` 729 s
+  wall, of which the clips 333 s (903 s CPU, the app's clip sites on every
+  run) and the requirements checked again 100 s (663 s CPU); `car_checks`
+  464 s with the old Python wheel check run beside the new one for the
+  comparison (289 s wall, 408 CPU), the new one 85 s (168 CPU); `systems`
+  763 s, the routes over the travel 296 s (325 CPU) and the envelopes and
+  lines of sight 290 s (2240 CPU). The wall times of a loaded machine
+  (load 15-30) are mostly the load: the same steps' CPU is what moved.
+  Part of what moved was the app's: every toggle of a suspension's
+  `flexible` or its configuration re-solved 7-11 routes on the frame
+  (5-8 s each, every one landing on the run it had), 467 s over the build;
+  a route now keys its inputs to the nanometre
+  ([where the solve runs](../../docs/assemblies/routing.md#where-the-solve-runs)).
 
 ## Modules
 
@@ -344,7 +365,13 @@ Each stage puts `rule_requirements` in its receipt: its project's rows
 that carry a rule, as `list_requirements` answered them after the
 reporting, and the `rules` roll-up. Rows a project inherited from the one
 it opened (the corner's in `car.lob`) are left out, so a rule is counted
-where it was checked. `build.rules_report` reads only those: a clause is
+where it was checked. `systems.lob`, a copy of the car, does not carry the
+car's rows at all: the stage removes them on opening the copy
+(`car_requirements_dropped` in its receipt; they were 400-odd rows read
+stale once the stage moved what they read), and the project holds only
+what the systems stage states; before it saves, it checks again what its
+later steps moved (the `sourced` rows, checked before the routes and the
+hulls), so `systems.lob` reopens with no row stale (`recheck`). `build.rules_report` reads only those: a clause is
 `fail` if any row fails, else `unchecked` (studies not run), `stale`, or
 `pass` with the stages and value that showed it; `fs_rules.COVERS` lets a
 row under `T 8.2` answer `T 8.2.1`-`.3`. The corner re-checks its own
@@ -2378,6 +2405,36 @@ the lamp ahead. The frame decides it (the hoop's top and its V and
 braces); a second lamp is not allowed (EV 4.10.1), so passing needs a
 change to the frame.
 
+**A crown on the main hoop does not pass.** The frame change tried: the
+hoop's top bar raised C mm at its middle (a crown, its ends at the top
+corners), the lamp on the centreline just aft of and under the apex, the
+braces' and the V's heads at y +-b on the crown, read by the search's
+lines against the frame's capsules (which hide today's lamp in the same
+63 directions as the app). Behind the hoop the RPE's top falls 1.42 mm
+per mm aft (to the rearmost top member), so the lens's top sits 55-63 mm
+under the apex wherever it clears the bar, and the crown's sides rise
+between it and the forward diagonals just outside the 10 deg its plane
+is excused:
+
+| crown C | heads at y +-b | lamp aft | hidden (deg) | foot under the top | |
+|---|---|---|---|---|---|
+| 0, 40, 80 | 0 (today) | 27 | - | 72-78 | the lens stands in the braces' heads (-8 mm) |
+| 40 / 80 | 60 | 27 | 80 / 80 | 75.0 / 77.6 | |
+| 80 / 120 | 100 | 27 | 76 / 96 | 77.6 / 80.2 | over EV 4.10.7's 75 mm |
+| 20 / 40 / 60 | 160 | 27 | 32 / 48 / 64 | 73.6 / 75.0 / 76.3 | |
+| 0 (flat) | 100 / 120 / 140 / 160 | 27 | 32 / 26 / 20 / 16 | 72.3 | |
+| 0 (flat) | 160 | 30 / 32 | 18 / 20 | 76.5 / 79.3 | over 75 mm |
+| 0 / 40 / 80 | 160 | 27 ahead | 162 | 40-43 | the bar hides the rear |
+
+Every crown hides more than the flat top with the same heads, more the
+higher it is, and past about 45 mm the lamp under the RPE is lower than
+EV 4.10.7's 75 mm (it is EV 4.10.7 and EV 4.10.8 the crown cannot hold
+together). The least found is the flat top with the braces and the V
+moved out to the top corners and the lamp centred: 16 deg hidden (100-108
+and 252-260, the hoop and the braces 10-18 deg off its plane), against
+63 today; still a fail, and the braces leaving the apex for the corners
+moves the load path the beam study checks. The frame is unchanged.
+
 ### Route clearance
 
 Every hose and cable of the car states the clearance the app's solve keeps
@@ -2879,7 +2936,8 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   tighter than 2 in and keep 10 mm off the wheel. Front 400 mm against a
   reach of 388 at most, tightest bend 56.5 mm; rear 305 against 293, 60 mm.
   `T 6.1.8 hoses` reads both that and the app's `route_report` of the hose
-  as built.
+  as built. It keeps its studies one by one in the stage: `route_report`
+  reads one study, not several as `motion_clearance` does.
 - **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
   reservoirs' -4 feed hoses and the balance bar (Tilton 72-250) are each
   their own part now (`Master cylinders` was two cylinders and two
@@ -3808,10 +3866,16 @@ the web's edge in cornering (1.79); the target is >= 2.
 `corner_motion.py` holds each corner (wheel, upright, motor, end cap,
 caliper, disc) off everything that moves relative to its upright. Front:
 the rack from stop to stop at full rebound, ride height and full bump
-(`lock_*` studies). Rear: over travel and roll. Pairs are screened by box
-over the study's poses, then clearance requirements check them: the wheel
-to 5 mm (T 2.6.4, T 2.8.3), the rest of the corner to 2 mm. The least
-wheel gap is 6.2 mm (front lower wishbone at bump and lock).
+(`lock_*` studies). Rear: over travel and roll. Per side, two
+`motion_clearance` requirements of the suspension over the axle's studies
+([nearest approach over a motion](../../docs/assemblies/README.md#nearest-approach-over-a-motion)):
+the wheel to 5 mm (T 2.6.4, T 2.8.3), the rest of the corner to 2 mm, the
+upright excepted against the links and the joints' outer rings it meets
+at the ball joints. The app drops the pairs that never move relative to
+each other (123 for a wheel, 300 for the rest) and measures 12-51 a side;
+the eight requirements stand for the 534 per-pair requirements the box
+screen in Python made, with the same least gaps (7.36 mm a wheel, 2.19 the
+rest).
 
 **The motor's rear end is an obstacle of the search.** The motor is
 AMK's own envelope (`fs_corner.MOTOR`, from the R25 STEP: the housing
@@ -3866,8 +3930,18 @@ showed 0-30 and 150-180 deg clear at both axles). The ring's own
 fastening is open: three screws into lugs on the sleeve's end met the
 lower wishbone and the tie rod's end at full rebound and lock.
 In the car, `car_wheels_over_motion` does the same against the wings,
-bodywork and frame by posing the car, since a requirement does not follow
-a flexible placement's inner poses.
+bodywork, frame and systems: each suspension flexible in `Car`, one heave
+study per rack position (both stops and straight ahead) holding the rack
+by `holds`, and two `motion_clearance` requirements of `Car` over those
+studies (exact), checked and removed. 85-112 s where the Python's
+configuration per rack, box screen and `leave_at` + `interference` loop
+took 289-434 s. Its least gaps are lower than the Python's (a wheel 6.58
+mm against 7.35, the rest 16.55 against 19.95, both the rear's against
+the undertray and the phase cable): the Python measured each pair only at
+the sample its boxes came nearest (5 and 8), the app at every sample that
+can hold the minimum (8 and 3). No part rides on the corner from outside
+the suspension: what the motor carries is placed in the suspension
+(`stage_systems.place_on_motors`).
 
 ### The right-hand corners are mirrored occurrences
 
