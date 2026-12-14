@@ -213,7 +213,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
      "id, in_bom, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     remote::Returns<OccurrenceEdited>(), 1, "bom"},
     {"set_occurrence_fixed",
      "Fix/free an occurrence for the solver. Takes `occurrence` as well as "
      "`id`."
@@ -755,7 +755,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "washer, an inch screw and a size its standard does not cover.",
      "drive, length, name, orientation, position, property_class, size, "
      "standard",
-     remote::NotInBatch, remote::Returns<PartPlaced>()},
+     remote::NotInBatch, remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"fit_fastener",
      "Derive a fastener from a picked hole RIM and place it "
      "(docs/parts/README.md). `rim` is a circular EDGE — the one the head sits "
@@ -874,7 +874,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "along, drive, dry_run, far_end, fit, holes, name, nut, pattern, "
      "property_class, rim, size, standard, through, washer, washer_under_head, "
      "washer_under_nut",
-     remote::NotInBatch, remote::Returns<FastenerFitted>()},
+     remote::NotInBatch, remote::Returns<FastenerFitted>(), 1,
+     "standard_parts"},
     {"bom",
      "Bill of materials (aggregated part counts, masses): one row per (part, "
      "configuration, material) placed, carrying `configuration` (its name; "
@@ -917,7 +918,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "wires, length_mm, mass_g, routes}]: each wire type, colour and part "
      "number's cut lengths summed, the spool usage "
      "(docs/assemblies/routing.md#the-bom).",
-     "", remote::NoFlags, remote::Returns<BomAnswer>()},
+     "", remote::NoFlags, remote::Returns<BomAnswer>(), 1, "bom"},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
      "is wrong with it (docs/parts/README.md). A length derived from other "
@@ -954,7 +955,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "fails or is unchecked. `occurrences` [top-level ids or names] "
      "judges only the screws under them (a mirrored unit on its own).",
      "loads, slip_friction, occurrences", remote::NoFlags,
-     remote::Returns<FastenerCheckAnswer>()},
+     remote::Returns<FastenerCheckAnswer>(), 1, "standard_parts"},
     {"set_fastener_preload",
      "States how a placed screw is tightened. "
      "{occurrence, preload_n? (N) | torque_n_m? (N m) with friction? "
@@ -964,7 +965,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "a screw, both a preload and a torque, or a torque without its "
      "friction.",
      "clear, friction, occurrence, preload_n, torque_n_m", remote::NoFlags,
-     remote::Returns<FastenerTightened>()},
+     remote::Returns<FastenerTightened>(), 1, "standard_parts"},
     {"check_attachment",
      "What HOLDS each part to the ground "
      "(docs/assemblies/README.md#joints-and-attachment). A mate places a "
@@ -1022,7 +1023,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "what you usually want. `name` names the occurrence (the BOM row stays "
      "the designation).",
      "designation, name, orientation, position", remote::NotInBatch,
-     remote::Returns<PartPlaced>()},
+     remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"list_bearings",
      "The ISO 15 table this build carries, before anything is placed "
      "(docs/parts/README.md#bearings): {series?, min_bore_mm?} answers the "
@@ -1039,7 +1040,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "d_a_max_mm for the shaft shoulder, D_a_max_mm for the housing's, "
      "r_a_max_mm for either fillet; SKF's, null where SKF prints none), so "
      "the shoulders are modelled inside them.",
-     "min_bore_mm, series", remote::NoFlags, remote::Returns<BearingList>()},
+     "min_bore_mm, series", remote::NoFlags, remote::Returns<BearingList>(), 1,
+     "standard_parts"},
     {"list_spherical_bearings",
      "The radial spherical plain bearings this build carries "
      "(docs/parts/README.md#spherical-plain-bearings-and-rod-ends): ISO "
@@ -1050,7 +1052,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "alpha_deg (tilt angle), r1_min_mm, r2_min_mm, mass_kg (the "
      "catalogue's)}. A bore past the largest is refused saying how far the "
      "table reaches.",
-     "min_bore_mm", remote::NoFlags, remote::Returns<SphericalBearingList>()},
+     "min_bore_mm", remote::NoFlags, remote::Returns<SphericalBearingList>(), 1,
+     "standard_parts"},
     {"add_spherical_bearing",
      "Place a radial spherical plain bearing in the active assembly where "
      "told (docs/parts/README.md#spherical-plain-bearings-and-rod-ends). "
@@ -1067,7 +1070,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "names the outer ring's occurrence and the ball \"<name> inner ring\" "
      "(the BOM row stays the designation).",
      "designation, name, orientation, position", remote::NotInBatch,
-     remote::Returns<SwivelPlaced>()},
+     remote::Returns<SwivelPlaced>(), 1, "standard_parts"},
     {"list_rod_ends",
      "The rod ends this build carries "
      "(docs/parts/README.md#rod-ends): ISO 12240-4 dimension series K (SKF "
@@ -1081,7 +1084,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "end), thread_length_mm (l1 male, l3 female), alpha_deg, mass_kg}, "
      "smallest bore first.",
      "male, min_bore_mm, right_hand, thread", remote::NoFlags,
-     remote::Returns<RodEndList>()},
+     remote::Returns<RodEndList>(), 1, "standard_parts"},
     {"add_rod_end",
      "Place a rod end in the active assembly where told "
      "(docs/parts/README.md#rod-ends). `designation` as list_rod_ends "
@@ -1098,7 +1101,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the housing's occurrence and the ball \"<name> inner ring\" (the BOM "
      "row stays the designation).",
      "designation, name, orientation, position", remote::NotInBatch,
-     remote::Returns<SwivelPlaced>()},
+     remote::Returns<SwivelPlaced>(), 1, "standard_parts"},
     {"fit_rod_end",
      "Screw a rod end into (or onto) a picked THREADED face "
      "(docs/parts/README.md#rod-ends): `thread` is {feature_id, element, "
@@ -1115,7 +1118,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "ball and `Swivel`. {dry_run: true} derives without placing. `name` "
      "names the housing and its ball as add_rod_end's does.",
      "designation, dry_run, name, series, thread", remote::NotInBatch,
-     remote::Returns<RodEndFitAnswer>()},
+     remote::Returns<RodEndFitAnswer>(), 1, "standard_parts"},
     {"add_hose_clamp",
      "Place a DIN 3017-1 form A worm-drive hose clamp in the active "
      "assembly where told (docs/parts/README.md#hose-clamps): `size` its "
@@ -1126,7 +1129,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the band centred on z = 0. fit_hose_clamp sizes and places one on a "
      "hose's end; this places one where told.",
      "clamp_d_mm, name, orientation, position, size", remote::NotInBatch,
-     remote::Returns<PartPlaced>()},
+     remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"fit_hose_clamp",
      "Clamp a HOSE route's end (docs/parts/README.md#hose-clamps): `node` "
      "(id or name, an end stop) or `end` ('start' | 'end' of a chain). The "
@@ -1147,7 +1150,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "`fits_od_mm` narrows to the ranges holding that diameter, `band_mm` "
      "to one band.",
      "band_mm, fits_od_mm", remote::Deferrable,
-     remote::Returns<HoseClampList>()},
+     remote::Returns<HoseClampList>(), 1, "standard_parts"},
     {"add_retaining_ring",
      "Place a DIN 471 (external, for a shaft) or DIN 472 (internal, for a "
      "bore) retaining ring in the active assembly where told "
@@ -1166,7 +1169,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "told. `name` names the occurrence (the BOM row stays the "
      "designation).",
      "name, orientation, position, size, standard", remote::NotInBatch,
-     remote::Returns<PartPlaced>()},
+     remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"fit_retaining_ring",
      "Put the retaining ring a GROOVE takes into it "
      "(docs/parts/README.md#a-ring-in-its-groove). `groove` is {feature_id, "
@@ -1188,7 +1191,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "`dry_run` works it out without placing. `name` names the occurrence "
      "(the BOM row stays the designation).",
      "dry_run, groove, name", remote::NotInBatch,
-     remote::Returns<RetainingRingFitAnswer>()},
+     remote::Returns<RetainingRingFitAnswer>(), 1, "standard_parts"},
     {"list_retaining_rings",
      "The DIN 471 / DIN 472 table this build carries "
      "(docs/parts/README.md#retaining-rings): {standard, min_size_mm?} "
@@ -1202,7 +1205,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "m + n past a shoulder) before cutting it. An unknown standard is "
      "refused naming din471 and din472.",
      "min_size_mm, standard", remote::NoFlags,
-     remote::Returns<RetainingRingList>()},
+     remote::Returns<RetainingRingList>(), 1, "standard_parts"},
     {"fit_bearing",
      "Put a bearing on a picked SEAT and mate it there "
      "(docs/parts/README.md#bearings). `seat` is {feature_id, element, "
@@ -1233,7 +1236,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "without placing. `name` names the bearing's occurrence (the BOM row "
      "stays the designation).",
      "designation, dry_run, mate_other, name, seat, series", remote::NotInBatch,
-     remote::Returns<BearingFitAnswer>()},
+     remote::Returns<BearingFitAnswer>(), 1, "standard_parts"},
     {"check_seat",
      "Check a PLACED bearing's seats against the bearing "
      "(docs/parts/README.md#bearings): its d, D, B and r_s min come from the "
@@ -1263,7 +1266,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "unverified with a reason; a ring with no seat found is unverified, "
      "never a pass.",
      "catalog, designation, hash, occurrence, revision", remote::NoFlags,
-     remote::Returns<SeatCheck>()},
+     remote::Returns<SeatCheck>(), 1, "standard_parts"},
     {"set_hand_names",
      "What a part's two hands are called where they are listed apart -- the "
      "BOM, balloons, a drawing's opposite-hand note {part: name|id, "
@@ -1272,7 +1275,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mirrored row without a name reads \"<part> (mirrored)\" "
      "(docs/assemblies/README.md#mirrored-occurrences).",
      "part:string|int, as_modelled?:string, mirrored?:string",
-     remote::NotInBatch, remote::Returns<HandNamesAnswer>()},
+     remote::NotInBatch, remote::Returns<HandNamesAnswer>(), 1, "bom"},
     {"export_bom",
      "Export the BOM as CSV {path}: the bom rows, with a `configuration` "
      "column after `part` and `hand` (as_modelled | mirrored) after it; "
@@ -1283,7 +1286,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(the printed parts holding Derived copies of it: \"plate 1 x16\"). "
      "The total row's printed column is the whole as made: printed rows "
      "printed, the rest solid.",
-     "path", remote::NoFlags, remote::Returns<BomExported>()},
+     "path", remote::NoFlags, remote::Returns<BomExported>(), 1, "bom"},
     {"edit_in_context",
      "Enter in-context editing of a part within the assembly.", "occurrence",
      remote::NotInBatch, remote::Returns<InContextAnswer>()},
@@ -1332,7 +1335,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "basis, an inertia that is not a symmetric 3x3. One undo step.",
      "name:string, mass_g:number>0, basis?:string, note?:string, "
      "at?:object, spread_over?:any[], inertia_g_mm2?:any[]",
-     remote::NoFlags, remote::Returns<MassItemAnswer>()},
+     remote::NoFlags, remote::Returns<MassItemAnswer>(), 1, "bom"},
     {"set_mass_item",
      "Change a mass item of the active assembly: {id, and any of "
      "add_mass_item's fields}; the fields given replace those, `at` and "
@@ -1342,16 +1345,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "id:int>=0, name?:string, mass_g?:number>0, basis?:string, "
      "note?:string, at?:object, spread_over?:any[], "
      "inertia_g_mm2?:any[]|null",
-     remote::NoFlags, remote::Returns<MassItemAnswer>()},
+     remote::NoFlags, remote::Returns<MassItemAnswer>(), 1, "bom"},
     {"delete_mass_item",
      "Delete a mass item of the active assembly: {id}. One undo step.",
-     "id:int>=0", remote::NoFlags, remote::Returns<MassItemDeleted>()},
+     "id:int>=0", remote::NoFlags, remote::Returns<MassItemDeleted>(), 1,
+     "bom"},
     {"list_mass_items",
      "The active assembly's mass items as add_mass_item states them, each "
      "with `world_mm`, where it is now (the solved placement of what it "
      "rides on), or `why` it cannot be placed. A sub-assembly's own items "
      "are its own (open it), and are weighed through each placement of it.",
-     "", remote::NoFlags, remote::Returns<MassItemsList>()},
+     "", remote::NoFlags, remote::Returns<MassItemsList>(), 1, "bom"},
     {"set_mass_groups",
      "State the groups the active assembly's mass is read in "
      "(docs/assemblies/README.md#mass-groups): {groups: [{id?, name, members: "
@@ -1371,11 +1375,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "name, two with one, the name 'ungrouped', a group holding nothing, a "
      "member that is gone, an id that is not a group's, an occurrence or "
      "an item held twice. One undo step.",
-     "groups:object[]", remote::NoFlags, remote::Returns<MassGroupsAnswer>()},
+     "groups:object[]", remote::NoFlags, remote::Returns<MassGroupsAnswer>(), 1,
+     "bom"},
     {"get_mass_groups",
      "The active assembly's mass groups as set_mass_groups states them, "
      "each member with its name.",
-     "", remote::NoFlags, remote::Returns<MassGroupsAnswer>()},
+     "", remote::NoFlags, remote::Returns<MassGroupsAnswer>(), 1, "bom"},
     {"set_assembly_sequence",
      "State the order the active assembly goes together in, and how "
      "(docs/assemblies/README.md#assembly-sequences): {steps: [{occurrence: "

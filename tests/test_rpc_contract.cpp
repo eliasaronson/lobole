@@ -339,6 +339,12 @@ TEST_CASE("every method is in an area of describe's index",
       rows++;
     }
   CHECK(rows > 100);
+  // assembly outgrew its describe cap and was split by what the methods do
+  // (docs/scripting/rpc.md#describe): placements and mates stay in it.
+  CHECK(std::string_view(MethodArea("add_mate")) == "assembly");
+  CHECK(std::string_view(MethodArea("add_fastener")) == "standard_parts");
+  CHECK(std::string_view(MethodArea("bom")) == "bom");
+  CHECK(std::string_view(MethodArea("set_part_source")) == "bom");
   // An area nothing is filed under is a heading over nothing; CAM's is
   // empty only in a build without it.
   for (const std::string& a : methodAreas) {

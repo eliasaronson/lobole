@@ -44,7 +44,8 @@ import lobole.mcp  # noqa: E402
 # method: measured 13025 with 418 methods, and the cap leaves room for about
 # 60 more. An area's rows were measured largest in `assembly` at 12487
 # (feature_types 10299, the rest under 8100); the cap is that plus ~12 %, so
-# an area that outgrows it is one to split, not a number to raise.
+# an area that outgrows it is one to split, not a number to raise: at 12904
+# `assembly` gave its bought parts to `standard_parts` and its BOM to `bom`.
 DESCRIBE_INDEX_LIMIT = 15000
 DESCRIBE_AREA_LIMIT = 14000
 

@@ -129,9 +129,15 @@ table naming an area `DescribeAreas()` does not have throws `logic_error`
 naming it; `tests/test_rpc_contract.cpp` ("every method is in an area")
 fails first, and on an area nothing is filed under. The areas, in the
 index's order, are `session`, `project`, `io`, `modeling`, `sketch`,
-`measure`, `assembly`, `motion`, `routing`, `catalog`, `configurations`,
-`drawings`, `print`, `sheet_metal`, `tubes`, `studies`, `requirements`,
-`cam`, `view` and `gui`.
+`measure`, `assembly`, `standard_parts`, `bom`, `motion`, `routing`,
+`catalog`, `configurations`, `drawings`, `print`, `sheet_metal`, `tubes`,
+`studies`, `requirements`, `cam`, `view` and `gui`. An area that outgrows
+`mcp_smoke`'s cap is split by what its methods do rather than the cap
+raised: `assembly` keeps placements, mates, relations and solving, and its
+bought parts (`standard_parts`: fasteners, bearings, rod ends, retaining
+rings, hose clamps) and its bill of materials (`bom`: the BOM, part
+sources and mass, mass items) are areas of their own, filed by each row's
+`area` column.
 
 The **vocabulary areas** publish what an agent otherwise has to guess:
 `feature_types` (each feature type with its field list and its typed

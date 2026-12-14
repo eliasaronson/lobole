@@ -955,9 +955,16 @@ std::span<const DescribeAreaDef> DescribeAreas() {
        "comparisons, interference, insertion, seal and line-of-sight checks.",
        false},
       {"assembly",
-       "Assemblies: occurrences, mates, relations, solving, fasteners, "
-       "bearings, rod ends, retaining rings, hose clamps, BOM, exploded "
-       "views, mass items, assembly sequence, part sources.",
+       "Assemblies: occurrences, mates, relations, patterns, solving, "
+       "attachment, edit in context, exploded views, assembly sequence.",
+       false},
+      {"standard_parts",
+       "Fasteners, bearings, rod ends, retaining rings and hose clamps in "
+       "an assembly: sizes, place, fit, preload, seat checks.",
+       false},
+      {"bom",
+       "The bill of materials: BOM and its export, part sources, part mass, "
+       "reference parts, hand names, mass items and groups.",
        false},
       {"motion",
        "Motion studies, poses and videos, and the loads mates carry "
@@ -1048,7 +1055,7 @@ std::span<const MethodTable> AllMethodTables() {
       {"configurations", remote::ConfigurationMethodDocs()},
       {"sheet_metal", remote::SheetMetalMethodDocs()},
       {"tubes", remote::TubeMethodDocs()},
-      {"assembly", remote::SourcesMethodDocs()},
+      {"bom", remote::SourcesMethodDocs()},
       {"print", remote::PrintMethodDocs()},
       {"studies", remote::SimulationMethodDocs()},
       {"requirements", remote::RequirementMethodDocs()}};
