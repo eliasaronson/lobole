@@ -371,12 +371,21 @@ def bearing_life_check(axle="front"):
     return out
 
 
+def piston_area_a_side():
+    """The pistons' area on ONE side of the disc (mm^2): an opposed
+    caliper's pistons push the two pads, half of them each, so the clamp on
+    each face is the line pressure on half the pistons. (Until 2026-12-14
+    this was all the pistons' area, which halved the line pressure and the
+    pedal force the brakes were sized at.)"""
+    return CALIPER["pistons"] / 2 * math.pi * CALIPER["piston_d"] ** 2 / 4
+
+
 def brake_check():
     """Pressure for the braking case's torque at the effective radius."""
     lc = load_cases("front")["braking"]
     r_eff = DISC_OD / 2 - CALIPER["swept_h"] / 2
-    area = CALIPER["pistons"] * math.pi * CALIPER["piston_d"] ** 2 / 4
-    # two pad faces, each pushed by the opposed pistons' area
+    area = piston_area_a_side()
+    # two pad faces, each pushed by the pistons on its side
     f_clamp = lc["brake_torque_nm"] * 1000 / (2 * MU_PAD * r_eff)
     return {"r_eff_mm": r_eff, "torque_nm": lc["brake_torque_nm"],
             "clamp_N": f_clamp, "line_bar": f_clamp / area * 10,

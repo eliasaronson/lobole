@@ -1435,6 +1435,7 @@ def main():
             "arm_driver_mm", "arm_mc_mm", "ratio", "line_bar_1_5g",
             "bar_wall_mm",
             "bore_rows", "bore_in", "bore_area_mm2", "pedal_n_1_5g",
+            "pedal_force_target_met",
             "line_bar_at_2kn", "mc_front_x", "noncrush_gap_mm")}
         data["pedals"]["master_cylinder"] = C.MC
         data["pedals"]["pedal_force_target_n"] = C.PEDAL_FORCE_TARGET

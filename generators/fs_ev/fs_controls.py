@@ -454,8 +454,11 @@ def pedals(L):
                      "pedal_n_at_1_5g": round(f, 1)})
     # the largest bore (shortest pedal travel for the calipers' fluid)
     # whose pedal force at 1.5 g is within the target
-    pick = max((rw for rw in rows if rw["pedal_n_at_1_5g"]
-                <= PEDAL_FORCE_TARGET), key=lambda rw: rw["bore_in"])
+    ok = [rw for rw in rows if rw["pedal_n_at_1_5g"] <= PEDAL_FORCE_TARGET]
+    # none within the target: the smallest bore, its force stated
+    # (pedal_force_target_met) rather than a target quietly moved
+    pick = (max(ok, key=lambda rw: rw["bore_in"]) if ok
+            else min(rows, key=lambda rw: rw["bore_in"]))
     a = pick["area_mm2"]
     mc_front = aip_x + NONCRUSH_MIN + NONCRUSH_DESIGN
     flange = mc_front + MC["plug_mm"] + MC["body_ahead_of_flange_mm"]
@@ -466,6 +469,7 @@ def pedals(L):
             "ratio": ratio, "line_bar_1_5g": bar_p, "bar_wall_mm": bar_wall, "bore_rows": rows,
             "bore_in": pick["bore_in"], "bore_area_mm2": a,
             "pedal_n_1_5g": pick["pedal_n_at_1_5g"],
+            "pedal_force_target_met": bool(ok),
             "line_bar_at_2kn": round(p2k * 10.0, 1),
             "mc_front_x": mc_front, "mc_flange_x": flange,
             "mc_bracket_x": (flange - MC_BRACKET_T, flange),
