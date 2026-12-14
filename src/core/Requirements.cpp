@@ -824,8 +824,22 @@ void ValidateValues(const std::string& kind, const json& m) {
                                    "] is a body name or non-negative index");
       }
     };
+    const auto checkPlane = [&](const json& cl, const std::string& what) {
+      if (!cl.is_object())
+        throw std::runtime_error(what + " is {origin_mm, normal}");
+      readctx::RefuseUnknownKeys(cl, {"origin_mm", "normal"}, what);
+      if (!cl.contains("origin_mm") || !cl.contains("normal"))
+        throw std::runtime_error(what + " requires `origin_mm` and `normal`");
+      vec3(cl.at("origin_mm"), what + ".origin_mm");
+      vec3(cl.at("normal"), what + ".normal");
+      const json& n = cl.at("normal");
+      if (std::hypot(n[0].get<double>(), n[1].get<double>(),
+                     n[2].get<double>()) <= 1e-12)
+        throw std::runtime_error(what + ".normal must be non-zero");
+    };
     const auto checkTargets = [&](const json& arr, bool allowEmpty,
-                                  const std::string& what) {
+                                  const std::string& what,
+                                  bool allowClip = false) {
       if (!arr.is_array() || (!allowEmpty && arr.empty()))
         throw std::runtime_error(what + " is a " +
                                  (allowEmpty ? "" : "non-empty ") +
@@ -834,12 +848,27 @@ void ValidateValues(const std::string& kind, const json& m) {
         const json& e = arr[i];
         const std::string label = what + "[" + std::to_string(i) + "]";
         if (e.is_object()) {
-          readctx::RefuseUnknownKeys(e, {"occurrence", "bodies"}, label);
+          if (allowClip)
+            readctx::RefuseUnknownKeys(e, {"occurrence", "bodies", "clip"},
+                                       label);
+          else
+            readctx::RefuseUnknownKeys(e, {"occurrence", "bodies"}, label);
           if (!e.contains("occurrence"))
             throw std::runtime_error(label + " requires `occurrence`");
           (void)OccurrenceChain(e.at("occurrence"), label + ".occurrence");
           if (e.contains("bodies"))
             checkBodies(e.at("bodies"), label);
+          if (e.contains("clip")) {
+            const json& cl = e.at("clip");
+            if (cl.is_array()) {
+              if (cl.empty())
+                throw std::runtime_error(label + ".clip must not be empty");
+              for (size_t k = 0; k < cl.size(); k++)
+                checkPlane(cl[k], label + ".clip[" + std::to_string(k) + "]");
+            } else {
+              checkPlane(cl, label + ".clip");
+            }
+          }
         } else {
           (void)OccurrenceChain(e, label);
         }
@@ -927,7 +956,7 @@ void ValidateValues(const std::string& kind, const json& m) {
     if (m.contains("ignore"))
       checkTargets(m.at("ignore"), true, "line_of_sight.ignore");
     if (m.contains("by"))
-      checkTargets(m.at("by"), false, "line_of_sight.by");
+      checkTargets(m.at("by"), false, "line_of_sight.by", true);
     checkRegions(m.at("to"), "line_of_sight.to");
     const json& fromVal = m.at("from");
     if (fromVal.is_object() && fromVal.contains("groups")) {

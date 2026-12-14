@@ -236,6 +236,35 @@ def main():
         expect(los_shield_ok["pass"] and los_shield_ok["failing"] == 0,
                los_shield_ok)
 
+        # A `by` target's clip counts only its matter on the kept side: the
+        # Post (x 95..105) as a shield within x >= 90 blocks the lines through
+        # the Plate's hole, and within x >= 120 (none of its matter) does not.
+        post_in = d.request("line_of_sight", {
+            "from": {"points_mm": [[200, 0, 0]]},
+            "to": lens_region, "expect": "blocked",
+            "by": ["Plate", {"occurrence": "Post", "clip": [
+                {"origin_mm": [90, 0, 0], "normal": [1, 0, 0]}]}],
+            "spacing_mm": 2.0})
+        expect(post_in["pass"], post_in)
+        post_out = d.request("line_of_sight", {
+            "from": {"points_mm": [[200, 0, 0]]},
+            "to": lens_region, "expect": "blocked",
+            "by": ["Plate", {"occurrence": "Post", "clip": {
+                "origin_mm": [120, 0, 0], "normal": [1, 0, 0]}}],
+            "spacing_mm": 2.0})
+        expect(not post_out["pass"]
+               and post_out["failing"] == los_shield_fail["failing"], post_out)
+        refused(d, "line_of_sight", "unknown key 'clip'", {
+            "from": {"points_mm": [[200, 0, 0]]},
+            "to": lens_region, "expect": "blocked", "by": ["Plate"],
+            "ignore": [{"occurrence": "Post", "clip": {
+                "origin_mm": [120, 0, 0], "normal": [1, 0, 0]}}]})
+        refused(d, "line_of_sight", "name each clipped body once", {
+            "from": {"points_mm": [[200, 0, 0]]},
+            "to": lens_region, "expect": "blocked",
+            "by": ["Post", {"occurrence": "Post", "clip": {
+                "origin_mm": [120, 0, 0], "normal": [1, 0, 0]}}]})
+
         # Groups with per-group ignore + clip plane on `to`.
         los_grp = d.request("line_of_sight", {
             "from": {"groups": [

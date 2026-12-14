@@ -406,15 +406,83 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
   });
 }
 
+// Where segment [a, a + dir] first runs inside `item`'s matter on the kept
+// side of every plane (`t` in [0, 1]), or nothing. The stretches inside the
+// matter are read off the mesh's crossings in order, the segment's start
+// taken as outside (a line leaves a sample on another part); a crossing
+// count left odd runs inside to the segment's end. Each plane keeps a
+// t-interval of the line, and the first stretch that overlaps all of them
+// by more than a micrometre blocks.
+std::optional<double> ClippedMatterEntry(const Scene::Item& item,
+                                         const glm::dvec3& pLoc,
+                                         const glm::dvec3& qLoc,
+                                         const glm::dvec3& a,
+                                         const glm::dvec3& dir,
+                                         const std::vector<ClipPlane>& planes) {
+  double lo = 0.0, hi = 1.0;
+  for (const ClipPlane& pl : planes) {
+    const double s0 = glm::dot(a - pl.origin, pl.normal);
+    const double ds = glm::dot(dir, pl.normal);
+    if (std::abs(ds) < 1e-15) {
+      if (s0 < 0.0)
+        return std::nullopt;
+      continue;
+    }
+    const double tz = -s0 / ds;
+    if (ds > 0.0)
+      lo = std::max(lo, tz);
+    else
+      hi = std::min(hi, tz);
+  }
+  const double len = glm::length(dir);
+  const double eps = len > 0.0 ? 1e-3 / len : 0.0;
+  if (hi - lo <= eps)
+    return std::nullopt;
+  std::vector<double> ts;
+  if (item.meshBvh) {
+    // a mesh body: its crossings one at a time along the segment
+    double from = 0.0;
+    for (int guard = 0; guard < 256 && from < 1.0; guard++) {
+      const glm::dvec3 p0 = pLoc + (qLoc - pLoc) * from;
+      const mesh::Bvh::Hit h = item.meshBvh->Ray(p0, qLoc - p0, 1.0);
+      if (!h.hit)
+        break;
+      const double t = from + (1.0 - from) * h.t;
+      ts.push_back(t);
+      from = t + eps;
+    }
+  } else if (item.collideMesh) {
+    for (const collide::Mesh::RayHit& h :
+         item.collideMesh->SegmentAll(pLoc, qLoc))
+      ts.push_back(h.t);
+  } else {
+    return std::nullopt;
+  }
+  std::sort(ts.begin(), ts.end());
+  // two triangles meeting on the crossed edge report one crossing twice
+  ts.erase(std::unique(ts.begin(), ts.end(),
+                       [&](double x, double y) { return y - x <= eps * 1e-3; }),
+           ts.end());
+  for (size_t i = 0; i < ts.size(); i += 2) {
+    const double in = ts[i];
+    const double out = i + 1 < ts.size() ? ts[i + 1] : 1.0;
+    const double s = std::max(in, lo), e = std::min(out, hi);
+    if (e - s > eps)
+      return s;
+  }
+  return std::nullopt;
+}
+
 // Evaluates [a, b] against a flat list of items (for `by` shields when small
 // or when `by` explicitly includes reference items).
 template <typename IgnorePred>
-void MeshEvalList(const std::vector<Scene::Item>& items,
-                  const std::vector<size_t>& targetItems, const glm::dvec3& a,
-                  const glm::dvec3& b, IgnorePred&& isIgnored,
-                  RawHit& solidBest, std::vector<GrazeCandidate>& grazes,
-                  std::vector<uint32_t>& faceScratch,
-                  const EndpointGrazeGuard* guard = nullptr) {
+void MeshEvalList(
+    const std::vector<Scene::Item>& items,
+    const std::vector<size_t>& targetItems, const glm::dvec3& a,
+    const glm::dvec3& b, IgnorePred&& isIgnored, RawHit& solidBest,
+    std::vector<GrazeCandidate>& grazes, std::vector<uint32_t>& faceScratch,
+    const EndpointGrazeGuard* guard = nullptr,
+    const std::map<size_t, std::vector<ClipPlane>>* clips = nullptr) {
   solidBest = RawHit{};
   grazes.clear();
   const glm::dvec3 dir = b - a;
@@ -434,6 +502,20 @@ void MeshEvalList(const std::vector<Scene::Item>& items,
       continue;
     const glm::dvec3 pLoc = glm::dvec3(item.invWorld * glm::dvec4(a, 1.0));
     const glm::dvec3 qLocEnd = glm::dvec3(item.invWorld * glm::dvec4(b, 1.0));
+    if (clips != nullptr) {
+      if (const auto ci = clips->find(idx); ci != clips->end()) {
+        if (const auto t =
+                ClippedMatterEntry(item, pLoc, qLocEnd, a, dir, ci->second);
+            t && *t <= solidBest.t) {
+          solidBest.hit = true;
+          solidBest.t = *t;
+          solidBest.itemIndex = idx;
+          solidBest.face = 0;
+          solidBest.point = a + dir * *t;
+        }
+        continue;
+      }
+    }
     if (item.meshBvh) {
       const glm::dvec3 dirLoc = qLocEnd - pLoc;
       const mesh::Bvh::Hit h = item.meshBvh->Ray(pLoc, dirLoc, solidBest.t);
@@ -1676,7 +1758,8 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
         }
       } else {
         MeshEvalList(m_items, activeBy, a, b, isIgnored, solidBest, grazes,
-                     faceScratch, &guard);
+                     faceScratch, &guard,
+                     query.byClips.empty() ? nullptr : &query.byClips);
         if (!grazes.empty()) {
           out.grazeTasks.push_back(
               {pi, ti, a, b, solidBest, std::move(grazes)});

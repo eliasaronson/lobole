@@ -676,7 +676,10 @@ static constexpr MethodDoc ContactMethods[] = {
      "the active assembly (docs/inspect/README.md#line-of-sight), in "
      "millimetres: `expect` is 'clear' (nothing may stand on a line) or "
      "'blocked' (every line must cross one of `by`, occurrences or "
-     "{occurrence, bodies}). Each region is {points_mm: [...]}, {occurrence}, "
+     "{occurrence, bodies, clip?}: a `by` target's `clip`, one "
+     "{origin_mm, normal} or a list, counts only its matter on the kept "
+     "side of every plane, on its mesh). Each region is {points_mm: [...]}, "
+     "{occurrence}, "
      "{occurrence, bodies}, or {occurrence, faces: [{feature_id, element}]}, "
      "with optional `clip: {origin_mm, normal}`, or a list of regions (their "
      "union). `from` may also be {groups: [{name?, points_mm, ignore?}]}; a "
@@ -2598,12 +2601,18 @@ void ParseBodyFilterList(const json& bodiesVal,
   }
 }
 
-std::vector<size_t> ResolveSightTargets(ui::AppState& state,
-                                        const AssemblyDocument& asmDoc,
-                                        const sight::Scene& scene,
-                                        const json& listVal, bool allowEmpty,
-                                        bool requireMatter,
-                                        const std::string& what) {
+sight::ClipPlane ParseClipPlane(const json& v, const std::string& what);
+
+// `clips`, when given, takes a target's `clip` (one plane or a list: the
+// matter on the kept side of every one blocks) into the map by item;
+// without it a `clip` key is refused as unknown. An item named twice where
+// either names a clip is refused: which of its matter blocks would be
+// ambiguous.
+std::vector<size_t> ResolveSightTargets(
+    ui::AppState& state, const AssemblyDocument& asmDoc,
+    const sight::Scene& scene, const json& listVal, bool allowEmpty,
+    bool requireMatter, const std::string& what,
+    std::map<size_t, std::vector<sight::ClipPlane>>* clips = nullptr) {
   if (!listVal.is_array())
     throw std::runtime_error(what + " must be a list");
   if (!allowEmpty && listVal.empty())
@@ -2621,8 +2630,26 @@ std::vector<size_t> ResolveSightTargets(ui::AppState& state,
     std::vector<size_t> bodyIndices;
     bool hasBodyFilter = false;
     std::string dispLabel;
+    std::vector<sight::ClipPlane> entryClips;
     if (entry.is_object()) {
-      SightCheckAllowedKeys(entry, {"occurrence", "bodies"}, label);
+      if (clips != nullptr)
+        SightCheckAllowedKeys(entry, {"occurrence", "bodies", "clip"}, label);
+      else
+        SightCheckAllowedKeys(entry, {"occurrence", "bodies"}, label);
+      if (clips != nullptr && entry.contains("clip")) {
+        const json& cl = entry.at("clip");
+        if (cl.is_object()) {
+          entryClips.push_back(ParseClipPlane(cl, label + ".clip"));
+        } else if (cl.is_array() && !cl.empty()) {
+          for (size_t k = 0; k < cl.size(); k++)
+            entryClips.push_back(ParseClipPlane(
+                cl[k], label + ".clip[" + std::to_string(k) + "]"));
+        } else {
+          throw std::runtime_error(
+              label +
+              ".clip is {origin_mm, normal} or a non-empty list of them");
+        }
+      }
       if (!entry.contains("occurrence"))
         throw std::runtime_error(label + " requires 'occurrence'");
       chain =
@@ -2646,9 +2673,19 @@ std::vector<size_t> ResolveSightTargets(ui::AppState& state,
                              hasBodyFilter, dispLabel);
       if (!r)
         throw std::runtime_error(what + ": " + r.error());
-      for (size_t idx : *r)
-        if (std::find(items.begin(), items.end(), idx) == items.end())
+      for (size_t idx : *r) {
+        const bool seen =
+            std::find(items.begin(), items.end(), idx) != items.end();
+        if (clips != nullptr &&
+            ((seen && (!entryClips.empty() || clips->contains(idx)))))
+          throw std::runtime_error(
+              label + ": names a body another target already names, and one "
+                      "of them carries a `clip`; name each clipped body once");
+        if (!seen)
           items.push_back(idx);
+        if (!entryClips.empty())
+          (*clips)[idx] = entryClips;
+      }
     } else {
       // `ignore`: allow hidden/empty occurrences as long as the occurrence
       // exists, and validate body filter if any visible leaf matches.
@@ -3106,8 +3143,9 @@ PreparedLineOfSight PrepareLineOfSightWith(ui::AppState& state,
         ResolveSightTargets(state, asmDoc, scene, p.at("ignore"), true, false,
                             "line_of_sight ignore");
   if (p.contains("by"))
-    query.byItems = ResolveSightTargets(state, asmDoc, scene, p.at("by"), false,
-                                        true, "line_of_sight by");
+    query.byItems =
+        ResolveSightTargets(state, asmDoc, scene, p.at("by"), false, true,
+                            "line_of_sight by", &query.byClips);
 
   // Parse and resolve `to` before `from` or any cast.
   const std::vector<sight::ResolvedRegion> toRegs =

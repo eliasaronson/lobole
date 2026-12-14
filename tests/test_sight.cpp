@@ -287,6 +287,91 @@ TEST_CASE("Holed plate passes only lines through the hole", "[sight]") {
   CHECK(shieldRes->failing == expectedClear);
 }
 
+TEST_CASE("A clipped `by` body blocks only with its matter inside the clip",
+          "[sight]") {
+  // A rod (r 10, x 0..100) through a plate's hole (r 15, the plate x
+  // 45..55): a cable through its grommet. With the rod counted only
+  // within the plate's slab, a line through the hole's annulus that met
+  // the rod before the plate is not blocked; one through the rod inside
+  // the slab is.
+  World w;
+  auto plate = std::make_unique<Document>();
+  auto box = std::make_unique<BoxFeature>("Plate", glm::dvec3(45, -50, -50), 10,
+                                          100, 100);
+  Feature* boxPtr = box.get();
+  plate->AddFeature(std::move(box));
+  auto hole = std::make_unique<CylinderFeature>(
+      "HoleTool", glm::dvec3(40, 0, 0), glm::dvec3(1, 0, 0), 15.0, 20.0);
+  Feature* holePtr = hole.get();
+  plate->AddFeature(std::move(hole));
+  plate->AddFeature(std::make_unique<BooleanFeature>(
+      "HoledPlate", boxPtr->GetId(), holePtr->GetId(), BooleanOp::Subtract));
+  plate->Regenerate();
+  w.parts[1] = std::move(plate);
+  auto rod = std::make_unique<Document>();
+  rod->AddFeature(std::make_unique<CylinderFeature>(
+      "Rod", glm::dvec3(0, 0, 0), glm::dvec3(1, 0, 0), 10.0, 100.0));
+  rod->Regenerate();
+  w.parts[2] = std::move(rod);
+
+  AssemblyDocument top;
+  const uint64_t plateOcc =
+      top.AddOccurrence(Place("Plate", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const uint64_t rodOcc =
+      top.AddOccurrence(Place("Rod", 2, OccurrenceRef::Part, {0, 0, 0}));
+  const auto scene = sight::Scene::Build(top, w.PartById(), w.AsmById());
+  REQUIRE(scene);
+
+  // From (-50, 0, 0) to a grid at x 150: a line's radius at x is
+  // r_t (x + 50) / 200. Through the hole iff r_t < 28.57; inside the rod
+  // somewhere along x 0..100 iff r_t < 40; inside it within the slab
+  // (x 45..55) iff r_t < 21.05.
+  sight::SightQuery q;
+  q.fromSamples.push_back({{-50, 0, 0}, {}, false, 0.0, 0});
+  size_t annulus = 0;
+  for (int iy = -3; iy <= 3; iy++) {
+    for (int iz = -3; iz <= 3; iz++) {
+      const double y = 12.0 * iy, z = 12.0 * iz;
+      const double r = std::hypot(y, z);
+      if ((r > 27.0 && r < 33.0) || (r > 19.0 && r < 23.0))
+        continue;
+      if (r > 21.05 && r < 28.57)
+        annulus++;
+      q.toSamples.push_back({{150, y, z}, {}, false, 0.0, 0});
+    }
+  }
+  REQUIRE(annulus > 0);
+  const auto plateItems =
+      scene->ResolveItems({plateOcc}, {}, {}, false, false, "Plate");
+  const auto rodItems =
+      scene->ResolveItems({rodOcc}, {}, {}, false, false, "Rod");
+  REQUIRE(plateItems);
+  REQUIRE(rodItems);
+  REQUIRE(rodItems->size() == 1);
+  q.expect = sight::SightExpect::Blocked;
+  q.byItems = *plateItems;
+  q.byItems.push_back(rodItems->front());
+
+  // the whole rod: every line through the hole met it
+  const auto whole = scene->EvaluateLineOfSight(q);
+  REQUIRE(whole);
+  CHECK(whole->failing == 0);
+
+  // the rod within the slab: the annulus's lines get through
+  q.byClips[rodItems->front()] = {{{45, 0, 0}, {1, 0, 0}},
+                                  {{55, 0, 0}, {-1, 0, 0}}};
+  const auto slab = scene->EvaluateLineOfSight(q);
+  REQUIRE(slab);
+  CHECK(slab->failing == annulus);
+
+  // a clip the rod's matter never reaches: the hole's every line gets
+  // through, the plate still blocks the rest
+  q.byClips[rodItems->front()] = {{{120, 0, 0}, {1, 0, 0}}};
+  const auto none = scene->EvaluateLineOfSight(q);
+  REQUIRE(none);
+  CHECK(none->failing > annulus);
+}
+
 TEST_CASE("Mirrored occurrence, sub-assembly path, and reference bodies",
           "[sight]") {
   World w;

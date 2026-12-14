@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -110,6 +111,14 @@ struct SightQuery {
   bool toIsGeometry = false;
   SightExpect expect = SightExpect::Clear;
   std::vector<size_t> byItems;
+  // A `by` item listed here blocks only with its matter on the kept side
+  // (dot(p - origin, normal) >= 0) of every plane: a line blocks when the
+  // stretch of it inside the item's mesh overlaps that region. A cable's
+  // piece inside a grommet's bore, the rest of its run not counted.
+  // Answered on the mesh alone (no B-Rep graze refinement): a convex
+  // face's chords lie inside it, so the mesh never blocks a line the true
+  // surface lets through.
+  std::map<size_t, std::vector<ClipPlane>> byClips;
   std::vector<size_t> ignoreItems;
   double spacingMm = 0.0;
   double deflectionMm = 0.0;

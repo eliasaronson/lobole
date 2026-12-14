@@ -1959,7 +1959,15 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   `to` (`expect: "clear"` or `"blocked"` against `by`, with optional `ignore`
   and `spacing_mm`). Regions may be `{points_mm}`, `{occurrence}`,
   `{occurrence, bodies}`, `{occurrence, faces: [{feature_id, element}]}`, or a
-  list union, each with an optional `clip {origin_mm, normal}`. `from` may also
+  list union, each with an optional `clip {origin_mm, normal}`. A `by`
+  target `{occurrence, bodies?, clip}` takes one plane or a list: only its
+  matter on the kept side of every plane blocks, so a cable counts as the
+  firewall only for its piece inside the grommet's bore. A line blocks there
+  when the stretch of it inside the body's mesh overlaps that region
+  (`ClippedMatterEntry`); it is answered on the mesh without graze
+  refinement, and a convex face's chords lie inside it, so the mesh never
+  blocks a line the true surface lets through. A body named twice in `by`
+  with a clip on either is refused. `from` may also
   be `groups: [{name?, points_mm, ignore?}]`, where a group holds when any of
   its points holds against the whole of `to`; its eyes are asked in order
   and those after the first that holds on the meshes alone are not counted
