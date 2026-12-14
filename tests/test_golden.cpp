@@ -936,7 +936,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
                        tf->GetError().empty()});
     CHECK(got == expect.at("template_instances"));
   }
-  // vNEXT: the Frames each instance publishes, by its name and the
+  // v291: the Frames each instance publishes, by its name and the
   // template's, and where they stand.
   if (expect.contains("template_frames")) {
     nlohmann::json got = nlohmann::json::array();

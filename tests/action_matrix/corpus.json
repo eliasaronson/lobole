@@ -1337,9 +1337,9 @@
       "source": "tests/golden/v288-pattern-mirror-sources.json"
     },
     {
-      "design": "golden/vNEXT-template-frame",
+      "design": "golden/v291-template-frame",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-template-frame.json"
+      "source": "tests/golden/v291-template-frame.json"
     },
     {
       "design": "generator/gear",
