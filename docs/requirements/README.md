@@ -211,8 +211,9 @@ parts do, each its own way. The detail names the sample
 ### Over several studies
 
 Where a requirement takes `motion_study` (`clearance`, `seal`,
-`contained_in`) it also takes `studies: [ids]` -- one or the other, both
-is refused -- and reads the worst over every solved sample of all of them:
+`contained_in`), or `study` (`motion_clearance`, `route`), it also takes
+`studies: [ids]` -- one or the other, both is refused -- and reads the
+worst over every solved sample of all of them:
 a wheel's clearance with the rack held at full lock either way and at
 centre, three studies of one heave ([holding a second
 mate](../assemblies/README.md#holding-a-second-mate)). The detail adds the
@@ -517,14 +518,17 @@ A `route` requirement is a route's checks as `route_report` answers them
 ([checks](../assemblies/routing.md#checks)): where its parts stand, or with
 `study` over that motion study's run
 ([over a motion](../assemblies/routing.md#over-a-motion), the study run
-first when its result is not current). It passes when every check -- or
+first when its result is not current), or with `studies` over several,
+each check its worst over all of them, naming the study
+([over several studies](#over-several-studies)). It passes when every
+check -- or
 every one `checks` lists -- passes or is unchecked and the route builds; a
 listed check the route does not make (`clearance` on a route with no
 `clearance_mm`, `clip_spacing` with no `max_unsupported_mm`) fails, naming
 what it needs, since a check nothing made is not a pass. Its detail holds
 the checks and each failing one's note. `clearance_to` narrows the bodies
-a clearance is measured against, as route_report's does. A study makes it
-a motion measure: a sweep does not take it.
+a clearance is measured against, as route_report's does. A study (or
+several) makes it a motion measure: a sweep does not take it.
 
 ### Mass budgets
 

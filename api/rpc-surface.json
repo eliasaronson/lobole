@@ -318,7 +318,7 @@
   "report_evidence": ["rows"],
   "reset_layout": [],
   "route_clip_sites": ["bore_mm", "clip", "from", "keep_clear", "max_stand_off_mm", "on", "reach_mm", "rejected", "route", "spacing_mm", "study", "to", "width_mm"],
-  "route_report": ["centreline", "clearance_to", "directions", "route", "study"],
+  "route_report": ["centreline", "clearance_to", "directions", "route", "studies", "study"],
   "rt_build": [],
   "run_motion_study": ["async", "include_poses", "leave_at", "leave_at_deg", "leave_at_mm", "outlive_client", "recompute", "study", "trace"],
   "run_study": ["async", "converge", "id", "layer_normal", "outlive_client", "recompute", "simulation", "study", "timeout_s"],

@@ -668,6 +668,23 @@ each route at every sample
   points it took (`steered`), each turned stop (`nodes`), or why it did
   not build.
 
+**Over several studies.** `route_report {studies: [ids]}` (instead of
+`study`; both is refused, as is an id listed twice) checks the routes over
+each study as above and keeps, per check (by name, node and span), the
+worst of them by the rule a study keeps its worst sample by
+(`route::WorseOverMotion`: a fail first, then the smallest radius or
+clearance, the largest reach to cover, the largest of the rest), naming
+its `study` beside its `sample`; a route passes only where it passes over
+every study. `poses` holds every study's samples, each with its `study`;
+`directions` rows name theirs; the answer lists `studies`. Each study is
+checked from where the parts stand: steering and a turned stop are chosen
+per study, never carried from one into the next. A route that cannot be
+checked over one study is that study's error. A wheel's hose over a heave
+with the rack held at full lock either way and at centre is three studies
+of one heave ([holding a second
+mate](README.md#holding-a-second-mate)). The `route` requirement takes
+`studies` the same way.
+
 The route parts are left out of a motion study's own clash sweep: there
 they are fixed solids while their clips move, and their clearance over the
 motion is this check's.

@@ -161,7 +161,7 @@ const std::vector<KindSpec>& Specs() {
       {"route",
        false,
        "assembly",
-       {"document", "route", "study", "checks", "clearance_to"},
+       {"document", "route", "study", "studies", "checks", "clearance_to"},
        {"document", "route"}},
       // A reading over a motion study's samples, and one number of its
       // curve (docs/requirements/README.md#motion-values).

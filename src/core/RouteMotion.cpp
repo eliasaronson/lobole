@@ -204,6 +204,25 @@ Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,
   return res;
 }
 
+bool WorseOverMotion(const Check& a, const Check& b) {
+  if (a.status == "fail" && b.status != "fail")
+    return true;
+  if (b.status == "fail" && a.status != "fail")
+    return false;
+  if (a.name == "bend_radius" || a.name == "clearance") {
+    const double va = a.value <= 0.0 && a.name == "bend_radius"
+                          ? std::numeric_limits<double>::infinity()
+                          : a.value;
+    const double vb = b.value <= 0.0 && b.name == "bend_radius"
+                          ? std::numeric_limits<double>::infinity()
+                          : b.value;
+    return va < vb;
+  }
+  if (a.name == "does_not_reach")
+    return a.limit > b.limit; // the larger reach to cover
+  return a.value > b.value;   // clip_spacing: the longer
+}
+
 std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   std::vector<RouteMotion> out(in.routes.size());
   const AssemblyDocument& asmDoc = *in.asmDoc;
@@ -431,23 +450,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
           }
     }
   }
-  const auto worse = [](const Check& a, const Check& b) {
-    // whether a is the worse of two rows of one check
-    if (a.status == "fail" && b.status != "fail")
-      return true;
-    if (b.status == "fail" && a.status != "fail")
-      return false;
-    if (a.name == "bend_radius" || a.name == "clearance") {
-      const double va = a.value <= 0.0 && a.name == "bend_radius"
-                            ? std::numeric_limits<double>::infinity()
-                            : a.value;
-      const double vb = b.value <= 0.0 && b.name == "bend_radius"
-                            ? std::numeric_limits<double>::infinity()
-                            : b.value;
-      return va < vb;
-    }
-    return a.value > b.value; // clip_spacing: the longer
-  };
+  const auto worse = WorseOverMotion;
   for (size_t si = 0; si < in.run->samples.size(); si++) {
     const motion::Sample& smp = in.run->samples[si];
     std::optional<AssemblyDocument> posed;

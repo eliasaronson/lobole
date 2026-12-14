@@ -139,6 +139,70 @@ def over_a_motion(binary):
             expect(0.0 < r["angle_deg"] <= 90.0 + 1e-6,
                    f"a turn within 90 degrees: {r}")
 
+        # Over several studies: each check is its worst over both, naming
+        # the study and the sample, as each study's own report has it.
+        far = d.call("add_motion_study", driver=axle, **{"from": 0}, to=170,
+                     samples=9, name="swing far")["id"]
+        d.call("run_motion_study", study=far)
+        d.call("run_motion_study", study=sid)  # adding `far` edited the rig
+        one = {s: d.call("route_report", route="Hose",
+                         study=s)["routes"][0] for s in (sid, far)}
+        both = d.call("route_report", route="Hose", studies=[sid, far],
+                      directions=True)
+        expect([x["id"] for x in both.get("studies", [])] == [sid, far],
+               f"the report lists both studies: {both.get('studies')}")
+        row = both["routes"][0]
+        expect(len(row["poses"]) == 7 + 9 and
+               {p["study"] for p in row["poses"]} == {sid, far},
+               "a pose per sample of each, naming its study")
+        for c in row["checks"]:
+            if "sample" not in c:
+                continue
+            expect(c.get("study") in (sid, far),
+                   f"check {c['name']} names its study: {c}")
+            mine = next(x for x in one[c["study"]]["checks"]
+                        if x["name"] == c["name"] and
+                        x.get("node") == c.get("node") and
+                        x.get("span") == c.get("span"))
+            expect(mine["value"] == c["value"] and
+                   mine.get("sample") == c["sample"],
+                   f"{c['name']} is study {c['study']}'s own worst "
+                   f"({mine} vs {c})")
+            for other_sid in (sid, far):
+                theirs = next((x for x in one[other_sid]["checks"]
+                               if x["name"] == c["name"] and
+                               x.get("node") == c.get("node") and
+                               x.get("span") == c.get("span")), None)
+                if theirs and theirs["status"] == "fail":
+                    expect(c["status"] == "fail",
+                           f"{c['name']}: a fail in either is a fail")
+        expect(row["pass"] == (one[sid]["pass"] and one[far]["pass"]),
+               "it passes only where both pass")
+        for r in row.get("directions") or []:
+            expect(r.get("study") in (sid, far),
+                   f"each direction row names its study: {r}")
+        for bad, needle in (({"study": sid, "studies": [far]}, "not both"),
+                            ({"studies": [sid, sid]}, "twice"),
+                            ({"studies": [987654]}, "987654"),
+                            ({"studies": []}, "one or more")):
+            try:
+                d.call("route_report", route="Hose", **bad)
+                raise AssertionError(f"route_report {bad} was accepted")
+            except Exception as e:  # noqa: BLE001 -- the words are the test
+                expect(needle in str(e), f"{bad} refused: {e}")
+        # The route requirement takes them too: its checks are the report's.
+        rig = [p for p in d.call("list_parts")["parts"]
+               if p["type"] == "assembly"][0]["id"]
+        d.call("add_requirement", name="hose over both",
+               measure={"kind": "route", "document": rig,
+                        "route": hose["id"], "studies": [sid, far]},
+               bound={"kind": "pass"})
+        got = next(x for x in d.call("check_requirements")["requirements"]
+                   if x["name"] == "hose over both")
+        expect(got["detail"].get("studies") == [sid, far] and
+               got["state"] == ("pass" if row["pass"] else "fail"),
+               f"the route requirement over both studies: {got}")
+
         line = d.call("add_route", kind="rigid", name="Line", od_mm=6.0,
                       wall_mm=1.0, min_bend_radius_mm=12.0,
                       nodes=[{"stop": {"occurrence": ground,

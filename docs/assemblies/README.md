@@ -2909,7 +2909,3 @@ one.
 - More than one level of flexibility; a GUI drag of a flexible unit's
   planar or ball mates (`set_mate` with a path poses a turn and a slide
   only).
-- A study's `holds` have no row in the Motion window yet (RPC only);
-  `motion_clearance` answers on the frame, not as a job; `route` and
-  `route_report` take one study, not `studies`; a rider attached to a
-  moving inner part WITHOUT a seat rides on the placement.

@@ -32,9 +32,9 @@ but generators/fs_ev still does that work in Python:
   upright (seat `inner_path` on the moving upright) rides on it; a part of
   another unit that belongs on the upright is mated from the car by
   `inner_path` and lifted.
-- `routes_over_motion` keeps its three studies in Python until `route` and
-  `route_report` take `studies` (not built), but its ends can sit on the
-  fittings once those ride on the upright.
+- `routes_over_motion` takes its three studies as `route_report {studies}`
+  (each check its worst over them, naming the study and sample), and its
+  ends sit on the fittings once those ride on the upright.
 
 ## Files
 

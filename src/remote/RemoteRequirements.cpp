@@ -1264,6 +1264,16 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
           return 0;
         h.U64(MotionStudyKey(state, *a, *study));
       }
+      for (uint64_t sid : m.contains("studies") ? StudiesOf(m, "study")
+                                                : std::vector<uint64_t>{}) {
+        const MotionStudy* s = a->FindMotionStudyById(sid);
+        if (s == nullptr) {
+          why = "motion study " + std::to_string(sid) + " is gone from '" +
+                state.parts[*slot].name + "'";
+          return 0;
+        }
+        h.U64(MotionStudyKey(state, *a, *s));
+      }
     } else if (study) {
       if (kind == "line_of_sight")
         h.U64(AssemblyKey(state, *a));
@@ -3762,6 +3772,15 @@ Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
       return t;
     params["study"] = sid;
   }
+  if (m.contains("studies")) {
+    // over several (docs/requirements/README.md#over-several-studies):
+    // each run current first, then route_report's worst over them all
+    const std::vector<uint64_t> sids = StudiesOf(m, "study");
+    for (uint64_t sid : sids)
+      if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
+        return t;
+    params["studies"] = sids;
+  }
   if (m.contains("clearance_to"))
     params["clearance_to"] = m.at("clearance_to");
   const json rep = RouteReportJson(state, params);
@@ -3809,6 +3828,8 @@ Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
     t.detail["reason"] = findings.at(0);
   if (m.contains("study"))
     t.detail["study"] = m.at("study");
+  if (m.contains("studies"))
+    t.detail["studies"] = m.at("studies");
   return t;
 }
 
@@ -5446,7 +5467,8 @@ PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
       if (why.empty())
         activeAssemblies.insert(asmId);
     } else if (kind == "follower" || kind == "motion_clearance" ||
-               (kind == "route" && r.measure.contains("study"))) {
+               (kind == "route" && (r.measure.contains("study") ||
+                                    r.measure.contains("studies")))) {
       why = "a " + kind + " requirement is not swept";
     } else if (kind == "cam_verify") {
       why = "a CAM job's verification per point is minutes";

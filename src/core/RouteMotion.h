@@ -117,6 +117,13 @@ struct RouteMotion {
 };
 std::vector<RouteMotion> OverMotion(const MotionIn& in);
 
+// Whether `a` is the worse of two rows of one check over a motion: a fail
+// before anything else, then the smaller bend radius or clearance, the
+// larger reach a cut length must cover (does_not_reach), and the larger
+// value of the rest (clip_spacing, length_change, moves, builds). What
+// OverMotion keeps per sample, and route_report {studies} per study.
+bool WorseOverMotion(const Check& a, const Check& b);
+
 // The held route resolved at a pose, its turned stops pointing as the
 // motion holds them (swivel spent): what OverMotion builds at that sample.
 Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,

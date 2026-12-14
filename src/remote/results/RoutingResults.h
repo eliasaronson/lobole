@@ -115,9 +115,11 @@ struct RouteCheck {
   std::optional<double> driver_deg;
   std::optional<double> driver_mm;
   std::optional<std::array<uint64_t, 2>> span;
+  // over several studies: the study its worst sample is in
+  std::optional<uint64_t> study;
 };
 LOBOLE_RESULT(RouteCheck, name, status, value, limit, note, node, at_mm, sample,
-              t, driver_deg, driver_mm, span)
+              t, driver_deg, driver_mm, span, study)
 
 // A point the solve steered the run off a body by, or one that opened a
 // bend tighter than the section allows (`for: "bend_radius"`).
@@ -266,10 +268,12 @@ struct RoutePose {
   std::optional<std::string> nearest;
   std::optional<size_t> steered;
   std::optional<std::vector<RoutePoseStop>> nodes;
+  // over several studies: whose sample
+  std::optional<uint64_t> study;
 };
 LOBOLE_RESULT(RoutePose, sample, t, built, driver_deg, driver_mm, error,
               length_mm, min_radius_mm, taut_mm, reach_mm, clearance_mm,
-              nearest, steered, nodes)
+              nearest, steered, nodes, study)
 
 // Direction advice for a stop ending a failing or folded span: the
 // direction, the angle from where it points now, and the tightest radius
@@ -280,9 +284,11 @@ struct RouteDirectionAdvice {
   double angle_deg;
   std::optional<double> radius_mm;
   std::optional<int> sample;
+  // over several studies: whose sample
+  std::optional<uint64_t> study;
 };
 LOBOLE_RESULT(RouteDirectionAdvice, node, direction, angle_deg, radius_mm,
-              sample)
+              sample, study)
 
 struct RouteReportRow {
   uint64_t id;
@@ -329,9 +335,11 @@ struct RouteReport {
   std::vector<RouteReportRow> routes;
   bool pass;
   std::optional<RouteReportStudy> study;
+  // `studies`: every study it was checked over, in the order asked
+  std::optional<std::vector<RouteReportStudy>> studies;
   std::vector<ErroredRoute> errored_routes;
 };
-LOBOLE_RESULT(RouteReport, routes, pass, study, errored_routes)
+LOBOLE_RESULT(RouteReport, routes, pass, study, studies, errored_routes)
 
 // --- the route-type library -----------------------------------------------
 

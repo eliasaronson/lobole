@@ -378,8 +378,9 @@ struct ReqRoute {
   std::optional<std::vector<std::string>> findings;
   std::optional<std::string> reason;
   std::optional<uint64_t> study;
+  std::optional<std::vector<uint64_t>> studies;
 };
-LOBOLE_RESULT(ReqRoute, route, checks, findings, reason, study)
+LOBOLE_RESULT(ReqRoute, route, checks, findings, reason, study, studies)
 
 // motion_clean: what the run checked, and what was not clean.
 struct ReqMotionClean {
