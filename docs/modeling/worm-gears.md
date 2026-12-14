@@ -49,6 +49,24 @@ The removed volume is exact. The cut is screw-invariant, so it removes
 2π·r̄·A per axial pitch (Pappus for a screw motion), and the test holds it to
 that within 0.2 %.
 
+**The cut runs fuzzy at the sweep's tolerance.** The tooth space is a
+helical sweep with one edge of the path per turn. Each turn's faces are
+`MakePipeShell`'s B-spline approximation to `kHelicalSweepTolMm` (1e-4 mm,
+`src/core/HelicalSweep.h`), so two neighbouring turns meet only that
+closely. Cut exactly, every seam between turns crossed the blank's
+outside as a split of its intersection curve, and where the thread runs
+out through an end face it left faces of 0.0002 mm² and edges down to
+2e-5 mm. On `golden/v146-worm` that came to 33 faces (2 under 0.01 mm²) and
+195 edges (18 under 0.01 mm), and a 0.02 mm Shell of it ran its 80 s budget
+and failed. The cut now takes OpenCASCADE's fuzzy option at that tolerance
+(`CheckedBooleanNamed`'s `fuzzy`, which also floors its retry). The same
+worm comes out with 31 faces, the smallest 11 mm², and 75 edges, the
+shortest 1.49 mm. Its volume moves from 12329.3422 to 12329.3457 mm³, and
+the cut takes 0.7 s instead of 1.75 s. Both bodies pass the deep check,
+with no `loose` entry (largest tolerance 7.7e-5 mm before, 5.3e-5 mm after).
+`tests/test_worm.cpp`: "The worm's thread leaves no sliver faces where it
+runs out".
+
 Refused, naming what is accepted: an unknown hand; starts outside 1–8; a
 pressure angle outside 10–30°; a pitch diameter that leaves no root; a lead
 angle over 45° (that is a crossed helical gear); a backlash that brings the

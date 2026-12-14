@@ -41,6 +41,11 @@
 #include <TopoDS_Compound.hxx>
 #include <gp_Circ.hxx>
 
+#include "TestIO.h"
+#include "TestPaths.h"
+#include <BRepAdaptor_Curve.hxx>
+#include <BRep_Tool.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -738,4 +743,42 @@ TEST_CASE("An undone wheel edit comes back from its inputs", "[worm][slow]") {
   CHECK(doc->GetBodies().at(0).shape.Volume() == v0);
   CHECK(doc->GetBodies().at(0).elementMap.names == names0.names);
   CHECK(doc->GetBodies().at(0).elementMap.edgeNames == names0.edgeNames);
+}
+
+// golden/v146-worm: the thread runs out through both end faces. Each turn
+// of the tool is the pipe's own B-spline approximation, and neighbouring
+// turns meet only within its 1e-4 mm, so the exact cut left the seam
+// between two turns on the blank's outside and its ends as faces of
+// 0.0002 mm2 and edges down to 2e-5 mm (33 faces, 195 edges); a shell of it
+// ran to its 80 s budget. Cut at the sweep's tolerance there are none, and
+// the volume moved by 0.003 mm3.
+TEST_CASE("The worm's thread leaves no sliver faces where it runs out",
+          "[worm]") {
+  auto doc = testio::Load(std::string(TestSourceDir()) +
+                          "/tests/golden/v146-worm.json");
+  REQUIRE(doc != nullptr);
+  REQUIRE(doc->Regenerate());
+  const TopoDS_Shape& s = doc->GetBodies().at(0).shape.GetShape();
+  double least = 1e9, shortest = 1e9;
+  int faces = 0;
+  for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next(), faces++) {
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(ex.Current(), g);
+    least = std::min(least, g.Mass());
+  }
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(s, TopAbs_EDGE, edges);
+  for (int i = 1; i <= edges.Extent(); i++) {
+    const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+    if (!BRep_Tool::Degenerated(e))
+      shortest = std::min(shortest,
+                          GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(e)));
+  }
+  CHECK(faces == 31);
+  CHECK(edges.Extent() == 75);
+  CHECK(least > 1.0);    // mm2
+  CHECK(shortest > 1.0); // mm
+  CHECK_THAT(doc->GetBodies().at(0).shape.Volume(),
+             WithinAbs(12329.3457, 1e-3));
+  CHECK(BRepCheck_Analyzer(s).IsValid());
 }

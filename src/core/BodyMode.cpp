@@ -449,7 +449,8 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
                     const ElementMap& targetMap, const CADShape& tool,
                     const ElementMap& toolMap, uint64_t featureTag,
                     const std::function<std::string(const CADShape&)>& extra,
-                    const topo::RefineResult& refine, bool extraChecksWhole) {
+                    const topo::RefineResult& refine, bool extraChecksWhole,
+                    double fuzzyFirst) {
   CheckedBoolean out;
   // The caller's check and BooleanRefusal side by side: both only READ the
   // result (and BooleanRefusal the operands), and neither waits on the
@@ -481,8 +482,9 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
     }
     return std::string();
   };
-  out.shape = topo::BooleanNamed(op, target, targetMap, tool, toolMap,
-                                 featureTag, out.map, &out.error, 0.0, refine);
+  out.shape =
+      topo::BooleanNamed(op, target, targetMap, tool, toolMap, featureTag,
+                         out.map, &out.error, fuzzyFirst, refine);
   if (!out.shape.IsValid())
     return out; // the kernel failed outright; the caller reports that
   const std::string exact = check(out.shape);
@@ -490,7 +492,7 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
     return out;
 
   // Refused: once more, fuzzy, without touching the operands.
-  const double fuzzy = FuzzyTolerance(target, tool);
+  const double fuzzy = std::max(FuzzyTolerance(target, tool), fuzzyFirst);
   ElementMap map;
   std::string err;
   CADShape retry = topo::BooleanNamed(op, target, targetMap, tool, toolMap,

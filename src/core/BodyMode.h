@@ -101,13 +101,18 @@ struct CheckedBoolean {
 // (optional) cleans each attempt's result up before it is named and checked
 // (topo::RefineResult). `extraChecksWhole`: `extra` refuses any result
 // BRepCheck finds invalid as a whole, so BooleanRefusal need not check the
-// faces again (its `wholeChecked`).
+// faces again (its `wholeChecked`). `fuzzy` > 0 runs the first attempt
+// with OCC's fuzzy option at that tolerance, for a tool the caller knows is
+// only that close to itself (a helical sweep's turns, each the pipe's own
+// B-spline approximation: docs/modeling/worm-gears.md#the-worm); the
+// retry then takes the larger of it and FuzzyTolerance.
 CheckedBoolean CheckedBooleanNamed(
     const std::string& feature, BooleanOp op, const std::string& body,
     const CADShape& target, const ElementMap& targetMap, const CADShape& tool,
     const ElementMap& toolMap, uint64_t featureTag,
     const std::function<std::string(const CADShape&)>& extra = {},
-    const topo::RefineResult& refine = {}, bool extraChecksWhole = false);
+    const topo::RefineResult& refine = {}, bool extraChecksWhole = false,
+    double fuzzy = 0.0);
 
 // The fuzzy retry's tolerance: 1e-5 of the SMALLER operand's (tight)
 // bounding-box diagonal, so it scales with the feature and never swallows a

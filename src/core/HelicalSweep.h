@@ -67,6 +67,12 @@ struct HelicalSweepSpec {
   std::vector<gp_Pnt2d> profile;
 };
 
+// How close a helical sweep is to the true screw surface: MakePipeShell's
+// default 3D tolerance, to which it approximates each turn's faces. Two
+// neighbouring turns meet only that close, so a boolean with the sweep runs
+// fuzzy at it (docs/modeling/worm-gears.md#the-worm).
+inline constexpr double kHelicalSweepTolMm = 1e-4;
+
 // The profile swept along the helix by a pure screw motion (MakePipeShell in
 // binormal mode with the axis as binormal, which keeps the section in the
 // axial plane), every start, clipped at its squared ends. The result is a solid

@@ -7,6 +7,7 @@
 #include "core/Angles.h"
 #include "core/BodyMode.h"
 #include "core/ElementHistory.h"
+#include "core/HelicalSweep.h" // kHelicalSweepTolMm
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -102,13 +103,13 @@ std::string Fmt(const char* fmt, double a, double b = 0.0) {
 // every body boolean. False with the reason on a failure; the body is left
 // as it was.
 bool CutBody(Feature& f, Body& body, const CADShape& tool,
-             const std::string& tag, std::string& why) {
+             const std::string& tag, std::string& why, double fuzzy = 0.0) {
   const auto t0 = std::chrono::steady_clock::now();
   ElementMap toolMap;
   topo::NamePrimitiveElements(tool, tag, toolMap);
   CheckedBoolean cut = CheckedBooleanNamed(
       f.GetName(), BooleanOp::Subtract, body.name, body.shape, body.elementMap,
-      tool, toolMap, f.GetId());
+      tool, toolMap, f.GetId(), {}, {}, false, fuzzy);
   if (!cut.refusal.empty() || !cut.shape.IsValid()) {
     why = cut.refusal.empty() ? cut.error : cut.refusal;
     return false;
@@ -343,7 +344,13 @@ bool WormFeature::Execute(RegenContext& ctx) {
       SetError("the worm could not be built (" + why + ")");
       return false;
     }
-    if (!CutBody(*this, *blank.body, tool, std::to_string(GetId()), why)) {
+    // At the sweep's own tolerance: each turn of the tool is the pipe's
+    // B-spline approximation, and neighbouring turns meet only that close.
+    // Cut exactly, the seam between two turns crossed the blank's outside
+    // and its end faces as edges of 2e-5 mm and faces of 0.0002 mm2
+    // (docs/modeling/worm-gears.md#the-worm).
+    if (!CutBody(*this, *blank.body, tool, std::to_string(GetId()), why,
+                 kHelicalSweepTolMm)) {
       SetError("cutting the worm failed (" + why + ")");
       return false;
     }
