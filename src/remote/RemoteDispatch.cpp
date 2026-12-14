@@ -593,7 +593,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "window's Check attachment: what the waiting call is waiting for; "
      "cancelled, it is refused and the marks stay), `join` (add_mate {joint} "
      "joining sets of parts: what the waiting call is waiting for; "
-     "cancelled, nothing is joined). Empty when "
+     "cancelled, nothing is joined), `motion_clearance` (motion_clearance, "
+     "or the Motion window's Nearest approach: runs a study not current "
+     "first, then measures; cancelled, nothing is answered). Empty when "
      "nothing is running. Not the "
      "CAM "
      "job document -- that is list_job_parts.",

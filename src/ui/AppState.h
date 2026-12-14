@@ -1051,6 +1051,7 @@ public:
 
 // A motion video export's outcome (MotionActions.h).
 struct MotionVideoResult;
+struct MotionClearanceOutcome;
 struct SequenceShow;
 
 struct RenderJob {
@@ -1877,6 +1878,10 @@ struct AppState {
   // not put the assembly back: the scrubbed pose is where you left it.
   bool motionToolOpen = false;
   std::string motionAddRefusal; // why Add/Run refused, shown in the panel
+  // The Motion window's last Nearest approach (MotionActions.h), and the
+  // study it was asked for.
+  std::shared_ptr<const MotionClearanceOutcome> motionClearanceLast;
+  uint64_t motionClearanceStudy = 0;
   std::shared_ptr<collide::ExactContactCache> motionContacts;
   // The ACTIVE assembly's results by study id, and the revisions they ran at;
   // stashed on its PartSlot while another tab is active.

@@ -20,6 +20,8 @@ import math
 import os
 import sys
 import tempfile
+import threading
+import time
 
 import lobole.sdk as sdk  # noqa: E402
 from lobole.client import Client  # noqa: E402
@@ -56,7 +58,11 @@ def main():
     env.pop("WAYLAND_DISPLAY", None)
     env["XDG_STATE_HOME"] = tmp
     env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
-    proc = launch_app(binary, env=env)
+    # Every job lands no sooner than 300 ms after it starts, so the one the
+    # cancel below reads is still there when it looks (as the GUI suite's
+    # slow-job runs do: docs/ui/testing.md).
+    proc = launch_app(binary, extra_args=("--gui-test-job-latency-ms", "300"),
+                      env=env)
     try:
         app = sdk.App(Client.wait_for(proc.port))
         app.new()
@@ -182,6 +188,51 @@ def main():
               for sm in run["samples"]]
         expect(abs((zs[-1] - zs[0]) - 20.0) < 1e-6,
                f"a screw seated in the moving wheel heaves with it ({zs})")
+
+        # motion_clearance is a job: a study never run is run first, off
+        # the frame, and the call answers when the measure lands.
+        s3 = car.motion(unit.mate(heave), dof="offset", **{"from": 0.0},
+                        to=10.0, samples=3, check_clash=False)
+        near = app.call("motion_clearance", study=s3["id"], within_mm=50.0,
+                        of=[unit.id], against=[wl.id], mode="exact")
+        expect(abs(near["pairs"][0]["gap_mm"] - 25.0) < 1e-3,
+               f"a study never run is run first and measured ({near})")
+        status = app.call("motion_status", study=s3["id"])
+        expect(status.get("has_result"),
+               f"and its run is kept as the study's ({status})")
+
+        # ...listed while the call waits, and cancelled: refused, saying so.
+        slow = car.motion(unit.mate(heave), dof="offset", **{"from": 0.0},
+                          to=20.0, samples=5, check_clash=False)
+        other = Client.wait_for(proc.port)
+        out = {}
+
+        def go():
+            try:
+                out["answer"] = app.call("motion_clearance",
+                                         study=slow["id"], within_mm=50.0,
+                                         of=[unit.id])
+            except Exception as e:  # noqa: BLE001 -- read for its words
+                out["error"] = str(e)
+
+        worker = threading.Thread(target=go)
+        worker.start()
+        job, deadline = None, time.time() + 60
+        while job is None:
+            job = next((x for x in other.call("background_jobs")["jobs"]
+                        if x["kind"] == "motion_clearance"), None)
+            if job is None:
+                expect(worker.is_alive() and time.time() < deadline,
+                       f"no motion_clearance job while the call waited: "
+                       f"{out}")
+                time.sleep(0.02)
+        expect(job["cancellable"] is True, job)
+        asked = other.call("cancel_background_job", kind="motion_clearance")
+        expect(asked.get("asked", 0) >= 1, asked)
+        worker.join(120)
+        expect(not worker.is_alive(), "the cancelled call never answered")
+        expect("cancelled" in out.get("error", ""), out)
+        other.close()
 
         # Refusals.
         refused(lambda: app.call("set_motion_study", study=s1["id"],

@@ -5,14 +5,17 @@
 
 #include "core/MotionClearance.h"
 #include "remote/RemoteHelpers.h"
+#include "remote/RemoteParking.h"
 #include "remote/RpcParams.h"
 #include "remote/results/MotionResults.h"
 #include <nlohmann/json.hpp>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+class AssemblyDocument;
 namespace ui {
 struct AppState;
 }
@@ -47,6 +50,18 @@ struct NearestCall {
   motion::NearestAsk ask;
 };
 NearestCall ReadNearestCall(const nlohmann::json& p, const char* one);
+// Every study there and able to run, every chain resolving: the refusals a
+// motion_clearance makes before anything runs.
+void CheckNearestCall(ui::AppState& state, const AssemblyDocument& asmDoc,
+                      const NearestCall& call);
+
+// A motion_clearance waits on its `motion_clearance` job instead of
+// measuring on the frame (docs/architecture.md#requests-that-wait); null
+// when the call is refused (the handler then refuses it in its own words)
+// or is not one.
+std::unique_ptr<Parking> ParkMotionRequest(ui::AppState& state,
+                                           const std::string& method,
+                                           const RpcParams& params);
 
 // The measured pairs as motion_clearance answers them.
 MotionClearanceAnswer NearestAnswerOf(const NearestCall& call,

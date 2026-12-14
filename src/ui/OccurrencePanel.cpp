@@ -883,6 +883,75 @@ std::string OccurrenceLabel(const AppState& state,
 
 namespace {
 
+// The Motion window's Nearest approach (docs/assemblies/README.md
+// #nearest-approach-over-a-motion): the study's moving parts against every
+// visible one, as a `motion_clearance` job. While it runs the button is its
+// bar and Cancel; once landed, the nearest pairs with their gap and where.
+void DrawMotionNearest(AppState& state, const MotionStudy& sel) {
+  if (BackgroundJob* job = FindBackgroundJob(state, "motion_clearance")) {
+    JobProgress bar;
+    bar.status = job->label;
+    bar.fraction = job->fraction.load();
+    bar.cancelAsked = job->cancel.load();
+    bar.cancelId = "###motion_nearest_cancel";
+    bar.cancelTip = "Stops the measure (and a run it started); nothing is "
+                    "answered.";
+    if (DrawJobProgress(bar))
+      job->cancel.store(true);
+    return;
+  }
+  const std::string whyNot =
+      motion::WhyNot(*state.assembly, sel, AssemblyResolverFor(state));
+  ImGui::BeginDisabled(!whyNot.empty());
+  if (ImGui::SmallButton("Nearest approach###motion_nearest")) {
+    std::string err;
+    if (!StartMotionClearanceFromPanel(state, sel.id, &err))
+      state.motionAddRefusal = err;
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("%s", !whyNot.empty()
+                                ? whyNot.c_str()
+                                : "What comes nearest to what over this "
+                                  "study, with the gap: every moving part "
+                                  "against every visible one, within a "
+                                  "tenth of the assembly's size. Runs the "
+                                  "study first when its run is not current.");
+  const auto& last = state.motionClearanceLast;
+  if (!last || state.motionClearanceStudy != sel.id)
+    return;
+  if (!last->error.empty()) {
+    TextDisabledWrapped(
+        ("Nearest approach not measured: " + last->error).c_str());
+    return;
+  }
+  const motion::NearestIn& in = *last->in;
+  const units::System u = state.ActiveUnits();
+  if (last->out.pairs.empty()) {
+    TextDisabledWrapped(("Nothing comes within " +
+                         units::FormatLength(in.withinMm, u) +
+                         " over the study.")
+                            .c_str());
+    return;
+  }
+  for (const motion::NearestPair& p : last->out.pairs) {
+    const std::string where =
+        "sample " + std::to_string(p.sample) + " (" +
+        (p.turns ? units::FormatAngle(angles::ToDegrees(p.driver), u)
+                 : units::FormatLength(p.driver, u)) +
+        ")";
+    const std::string text =
+        in.leaves[p.a].name + " / " + in.leaves[p.b].name + ": " +
+        (p.clash ? "CLASH, " + units::FormatVolume(p.volumeMm3, u)
+                 : units::FormatLength(p.gapMm, u)) +
+        " at " + where;
+    if (p.clash)
+      ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "%s", text.c_str());
+    else
+      TextDisabledWrapped(text.c_str());
+  }
+}
+
 // Motion studies (G2): the list, an Add that picks the first mate with a
 // degree of freedom, and for the active study a driver combo, a scrub
 // slider, Run (a background job) and the last result's verdict. The range
@@ -1128,6 +1197,7 @@ void DrawMotionBody(AppState& state) {
     ImGui::TextWrapped("Not run yet: Preview solves every sample, Validate "
                        "also checks collisions.");
   }
+  DrawMotionNearest(state, *sel);
 
   // A video of the study (docs/assemblies/README.md#motion-video). It needs
   // no run — the frames are posed, not replayed — so it sits outside the

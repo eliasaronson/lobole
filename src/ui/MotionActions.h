@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/MotionClearance.h"
 #include "core/MotionStudy.h"
 #include "ui/BackgroundJobs.h"
 
@@ -10,6 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -67,6 +69,37 @@ bool StartMotionRun(AppState& state, uint64_t studyId, std::string* error,
 // (cancelled) when `state.rpcCallerGone` says its caller has gone.
 motion::Result RunMotionNow(AppState& state, uint64_t studyId,
                             JobStart* job = nullptr);
+
+// --- Nearest approach as a job
+// (docs/assemblies/README.md#nearest-approach-over-a-motion) ----------------
+//
+// A job of kind "motion_clearance", sliced on the main thread until its
+// measure starts: each study whose stored run is missing or stale is run
+// first, as a "motion" job of its own (one at a time, waiting for one
+// already running), then the leaves are gathered (motion::PrepareNearest,
+// the bodies copied) and motion::Nearest measures them on a worker.
+// Cancellable: nothing is answered, the study runs it started are cancelled
+// too. `done` runs on the main thread once, with the outcome.
+struct MotionClearanceOutcome {
+  std::vector<uint64_t> studies;
+  std::shared_ptr<const motion::NearestIn> in; // set when measured
+  motion::NearestOut out;
+  std::string error; // a refusal; "cancelled" when cancelled
+};
+using MotionClearanceDone =
+    std::function<void(AppState&, const MotionClearanceOutcome&)>;
+// False with `error` when a study is not there or cannot run (motion::WhyNot);
+// `owner` is the connection the job dies with (0: none). `jobId` gets the
+// started job's id.
+bool StartMotionClearance(AppState& state, std::vector<uint64_t> studies,
+                          motion::NearestAsk ask, MotionClearanceDone done,
+                          std::string* error, uint64_t owner = 0,
+                          uint64_t* jobId = nullptr);
+// The Motion window's Nearest approach for one study: every moving part
+// against every visible one, within a tenth of the assembly's size. Its
+// outcome lands in `state.motionClearanceLast`.
+bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
+                                   std::string* error);
 
 // Leave the live assembly where sample `sample` of `result` has it: every
 // placement and moving mate value the run recorded there, written in, and

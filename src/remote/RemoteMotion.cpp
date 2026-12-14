@@ -357,8 +357,10 @@ constexpr MethodDoc MotionMethods[] = {
      "`pairs` [{a, b, a_name, b_name, gap_mm | clash with volume_mm3 (an "
      "overlap is a clash, never a negative gap), study, sample, driver_deg "
      "| driver_mm}], clashes first, then nearest first, `pairs_within` "
-     "(all of them before `limit`). A study whose stored run is missing or "
-     "stale is run first; an unsolved sample, an occurrence that does not "
+     "(all of them before `limit`). A job (`motion_clearance`, "
+     "background_jobs): a study whose stored run is missing or stale is run "
+     "first, then the pairs are measured off the frame, and the call "
+     "answers when it lands; an unsolved sample, an occurrence that does not "
      "resolve or places no matter, and a request that leaves nothing moving "
      "relative to anything are refused naming why.",
      "within_mm:number>0, study?:int>=0, studies?:int[], of?:any[], "
@@ -1427,6 +1429,99 @@ RangesOf(const std::vector<follower::Range>& rs) {
 
 } // namespace
 
+void CheckNearestCall(ui::AppState& state, const AssemblyDocument& asmDoc,
+                      const NearestCall& call) {
+  const auto asms = ui::AssemblyResolverFor(state);
+  // Every study there and able to run, before any of them runs.
+  for (uint64_t sid : call.studies) {
+    const MotionStudy* s = asmDoc.FindMotionStudyById(sid);
+    if (s == nullptr) {
+      std::vector<std::string> have;
+      for (const MotionStudy& o : asmDoc.GetMotionStudies())
+        have.push_back(std::to_string(o.id) + " (" + o.name + ")");
+      throw std::runtime_error("motion_clearance: no motion study " +
+                               std::to_string(sid) +
+                               "; motion studies: " + KnownList(have));
+    }
+    if (const std::string why = motion::WhyNot(asmDoc, *s, asms); !why.empty())
+      throw std::runtime_error("motion_clearance: study " +
+                               std::to_string(sid) + " cannot run: " + why);
+  }
+  for (const auto& chains : {call.ask.of, call.ask.against})
+    for (const std::vector<uint64_t>& c : chains) {
+      std::string why;
+      if (assembly::OccurrenceAtChain(asmDoc, c, asms, &why) == nullptr)
+        throw std::runtime_error("motion_clearance: occurrence " +
+                                 req::OccurrenceChainText(c) +
+                                 " does not resolve: " + why);
+    }
+}
+
+namespace {
+// A motion_clearance parked on its `motion_clearance` job: answered when it
+// lands (docs/architecture.md#requests-that-wait).
+class ClearanceWait : public Parking {
+public:
+  struct Run {
+    bool done = false;
+    NearestCall call;
+    ui::MotionClearanceOutcome outcome;
+  };
+  explicit ClearanceWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams&, json& answer) override {
+    if (!m_run->done)
+      return Next::Wait;
+    const ui::MotionClearanceOutcome& o = m_run->outcome;
+    if (o.error == "cancelled")
+      throw std::runtime_error(
+          "motion_clearance was cancelled (cancel_background_job): nothing "
+          "was measured");
+    if (!o.error.empty())
+      throw std::runtime_error("motion_clearance: " + o.error);
+    answer = Answer(NearestAnswerOf(m_run->call, *o.in, o.out));
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "its motion_clearance job (the studies' runs, then the measure)";
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
+} // namespace
+
+std::unique_ptr<Parking> ParkMotionRequest(ui::AppState& state,
+                                           const std::string& m,
+                                           const RpcParams& p) {
+  if (m != "motion_clearance" || !state.assembly)
+    return nullptr;
+  try {
+    // Read and checked on the frame, so a refused call starts no job.
+    NearestCall call = ReadNearestCall(p.raw_view(), "study");
+    for (const char* k : {"study", "studies", "of", "against", "except",
+                          "within_mm", "mode", "limit"})
+      if (p.contains(k))
+        (void)p.at(k);
+    if (!p.UnknownKeys().empty())
+      return nullptr; // refused by the server, against what was read
+    CheckNearestCall(state, *state.assembly, call);
+    auto wait = std::make_shared<ClearanceWait::Run>();
+    wait->call = call;
+    std::string why;
+    if (!ui::StartMotionClearance(
+            state, call.studies, call.ask,
+            [wait](ui::AppState&, const ui::MotionClearanceOutcome& o) {
+              wait->outcome = o;
+              wait->done = true;
+            },
+            &why, state.rpcConnection))
+      return nullptr; // the handler refuses it, in its own words
+    return std::make_unique<ClearanceWait>(std::move(wait));
+  } catch (...) {
+    return nullptr; // the handler refuses it, in its own words
+  }
+}
+
 NearestCall ReadNearestCall(const json& p, const char* one) {
   NearestCall c;
   const auto refuse = [](const std::string& why) {
@@ -2253,31 +2348,9 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       if (p.contains(k))
         (void)p.at(k);
     const auto asms = ui::AssemblyResolverFor(state);
-    // Every study there and able to run, before any of them runs.
-    for (uint64_t sid : call.studies) {
-      const MotionStudy* s = asmDoc.FindMotionStudyById(sid);
-      if (s == nullptr) {
-        std::vector<std::string> have;
-        for (const MotionStudy& o : asmDoc.GetMotionStudies())
-          have.push_back(std::to_string(o.id) + " (" + o.name + ")");
-        throw std::runtime_error("motion_clearance: no motion study " +
-                                 std::to_string(sid) +
-                                 "; motion studies: " + KnownList(have));
-      }
-      if (const std::string why = motion::WhyNot(asmDoc, *s, asms);
-          !why.empty())
-        throw std::runtime_error("motion_clearance: study " +
-                                 std::to_string(sid) + " cannot run: " + why);
-    }
-    for (const auto& chains : {call.ask.of, call.ask.against})
-      for (const std::vector<uint64_t>& c : chains) {
-        std::string why;
-        if (assembly::OccurrenceAtChain(asmDoc, c, asms, &why) == nullptr)
-          throw std::runtime_error("motion_clearance: occurrence " +
-                                   req::OccurrenceChainText(c) +
-                                   " does not resolve: " + why);
-      }
-    // Each run current, or run now.
+    CheckNearestCall(state, asmDoc, call);
+    // Each run current, or run now: the synchronous path, which a `batch`
+    // takes (any other call parks on the job, ParkMotionRequest).
     std::vector<motion::StudyRun> runs;
     for (uint64_t sid : call.studies) {
       if (!ui::MotionResultFor(state, sid) || ui::MotionResultStale(state, sid))

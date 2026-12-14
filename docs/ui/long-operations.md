@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"`, `"motion_clearance"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -123,6 +123,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `deviation` | nothing: a comparison changes nothing; the waiting `compare_scan` or `set_scan_deviation` is refused saying so and no map is shown, and the Compare to scan tool says it was cancelled | `scan_align_smoke.py::cancel_compare` |
 | `attachment` | nothing: a report on some of the parts would read as the report on all of them; the waiting `check_attachment` is refused saying so, and the marks the last check left stay. Answers already measured stay in the check's cache | `attachment_smoke.py::main` |
 | `join` | nothing: no mates are added and the waiting `add_mate {joint}` is refused saying so; answers already measured stay in the attachment cache | `attachment_smoke.py::main` |
+| `motion_clearance` | nothing: a nearest approach over some of the pairs would read as the nearest over all of them; the waiting `motion_clearance` is refused saying so, and a study run it started is cancelled (keeping what a cancelled run keeps) | `motion_clearance_flexible_smoke.py::main` |
 
 ## Cancel, quit and close
 
@@ -519,6 +520,21 @@ runs it in place. The copies and every answer are kept in one cache
 between checks, keyed on the body and its placement, so a check after an
 edit copies and measures only what the edit moved. An `attached`
 requirement runs the same graph on its measure's worker.
+
+## Nearest approach over a motion
+
+`motion_clearance` and the Motion window's Nearest approach are a
+`motion_clearance` job, one per ask
+([nearest approach](../assemblies/README.md#nearest-approach-over-a-motion)).
+The call's studies and chains are checked on the frame (a refused call
+starts no job). The job has no registry thread at first: its `finish` is
+called every tick and brings each study up to date in turn -- one current
+is skipped, one already running elsewhere is waited for, the rest started
+as a `motion` job each (the label says which, and half the bar is theirs)
+-- then gathers the leaves on the main thread (`motion::PrepareNearest`,
+its bodies copied) and starts a worker of its own on `motion::Nearest`,
+whose fraction is the other half. A synchronous call parks on it; a
+`batch` runs it in place.
 
 ## A design sweep
 

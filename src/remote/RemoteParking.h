@@ -12,7 +12,8 @@
 // requests wait on their toolpath passes (remote/RemoteCam.h), the drawing
 // ones on a projection (remote/RemoteDrawings.h), an exact interference of
 // two named sides on its boolean (remote/RemoteContact.h), a
-// check_attachment on its job (remote/RemoteAssembly.h), a synchronous
+// check_attachment on its job (remote/RemoteAssembly.h), a motion_clearance
+// on its job (remote/RemoteMotion.h), a synchronous
 // requirements check or design sweep on its job
 // (remote/RemoteRequirements.h), an import_step on the import job
 // (remote/RemoteProject.h), an align_import best_fit on its align job

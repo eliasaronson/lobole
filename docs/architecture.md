@@ -367,7 +367,7 @@ calling `ImGui::IsAnyItemActive()`.
 
 **Long operations run off the frame.** Each (STEP import, FEM mesh and solve,
 topology optimization, git sync, CAM toolpath passes, verification and the
-playback's starting stock, motion studies, the offline render) has a worker and a `Poll…` that applies its result on the
+playback's starting stock, motion studies and their nearest approach, the offline render) has a worker and a `Poll…` that applies its result on the
 main thread. `ui::PollBackgroundJobs` (`ui/BackgroundJobs.h`) is called once
 per iteration by each of the two loops — windowed and `--headless` — and
 never from a panel, so whether an operation can finish
@@ -440,7 +440,7 @@ PARKED instead (`RemoteServer::Parked`, `remote::Parking` in
 `RemoteParking.h`): the work goes to background jobs, `PollParked` asks it
 once a tick, after `ReapBackgroundJobs`, whether it is done, and the answer
 -- or a refusal, or the request put back at the head of the queue to run its
-handler from the caches -- goes out then. Seven domains park: CAM, on its
+handler from the caches -- goes out then. These domains park: CAM, on its
 toolpath passes ([cam/README.md](cam/README.md#requests-that-wait));
 drawings, on their views' projection, except on `--headless`, where the
 synchronous handler holds no frame
@@ -448,7 +448,11 @@ synchronous handler holds no frame
 `interference` of two named sides, on its boolean, in every mode
 ([inspect](inspect/README.md#threads)); a `check_attachment`, on its
 `attachment` job ([long
-operations](ui/long-operations.md#the-attachment-check)); a synchronous
+operations](ui/long-operations.md#the-attachment-check)); a
+`motion_clearance`, on its job, which runs a study that is not current
+first ([long
+operations](ui/long-operations.md#nearest-approach-over-a-motion)); a
+synchronous
 `check_requirements` with something to measure, on the check's job
 ([requirements](requirements/README.md#checking-is-a-job)), and a
 synchronous `design_sweep`, on its job

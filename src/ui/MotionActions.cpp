@@ -15,6 +15,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/RendererSync.h" // FollowPlaybackCaps
 #include "ui/SequencePlayback.h"
+#include "ui/ViewActions.h" // VisibleSceneBounds
 
 #include "cad/CADKernel.h" // ArmOccSignalHandlers
 
@@ -1003,6 +1004,243 @@ bool MotionPlaybackLocal(AppState& state, const Occurrence& root,
       docLocal;
   local = glm::inverse(Blend(ra, rb, f)) * Blend(la, lb, f) * rest;
   return true;
+}
+
+// --- Nearest approach as a job ----------------------------------------------
+
+namespace {
+
+// The sliced job's own state: the studies still to bring up to date, the
+// study run it is waiting for, then the measure on its worker. The worker
+// touches only `in` (the bodies copied) and its own atomics.
+struct ClearanceJob {
+  std::vector<uint64_t> studies;
+  motion::NearestAsk ask;
+  MotionClearanceDone done;
+  const AssemblyDocument* against = nullptr;
+  uint64_t owner = 0;
+  size_t next = 0;
+  uint64_t waitingJob = 0; // the "motion" job it started, 0 = none
+  std::shared_ptr<motion::NearestIn> in;
+  motion::NearestOut out;
+  std::thread worker;
+  std::atomic<bool> cancel{false};
+  std::atomic<bool> finished{false};
+  std::atomic<double> fraction{0.0};
+  bool delivered = false;
+  ~ClearanceJob() {
+    cancel.store(true);
+    if (worker.joinable())
+      worker.join();
+  }
+  void Deliver(AppState& s, std::string error) {
+    if (delivered)
+      return;
+    delivered = true;
+    MotionClearanceOutcome o;
+    o.studies = studies;
+    o.error = std::move(error);
+    if (o.error.empty()) {
+      o.in = in;
+      o.out = out;
+    }
+    if (done)
+      done(s, o);
+  }
+  // One tick on the main thread; true once it has delivered.
+  bool Tick(AppState& s, BackgroundJob& job) {
+    if (s.assembly.get() != against) {
+      if (waitingJob != 0)
+        (void)CancelBackgroundJobById(s, waitingJob,
+                                      "its motion_clearance's tab was left");
+      Deliver(s, "the assembly it measures is no longer the active tab");
+      return true;
+    }
+    if (!in) {
+      if (job.cancel.load()) {
+        if (waitingJob != 0)
+          (void)CancelBackgroundJobById(s, waitingJob,
+                                        "its motion_clearance was cancelled");
+        Deliver(s, "cancelled");
+        return true;
+      }
+      while (next < studies.size()) {
+        const uint64_t sid = studies[next];
+        const MotionStudy* study = s.assembly->FindMotionStudyById(sid);
+        if (study == nullptr) {
+          Deliver(s, "motion study " + std::to_string(sid) + " is gone");
+          return true;
+        }
+        if (waitingJob != 0) {
+          if (BackgroundJob* run = FindBackgroundJobById(s, waitingJob)) {
+            job.label =
+                "Nearest approach: running study '" + study->name + "' first";
+            job.fraction.store(run->fraction.load() >= 0.0
+                                   ? 0.5 * run->fraction.load()
+                                   : -1.0);
+            return false;
+          }
+          waitingJob = 0;
+          const motion::Result* r = MotionResultFor(s, sid);
+          if (r == nullptr || !r->error.empty()) {
+            Deliver(s, "study " + std::to_string(sid) + " did not run" +
+                           (r ? ": " + r->error : std::string()));
+            return true;
+          }
+          if (r->cancelled) {
+            Deliver(s, "the run of study " + std::to_string(sid) +
+                           " was cancelled");
+            return true;
+          }
+          next++;
+          continue;
+        }
+        if (MotionResultFor(s, sid) && !MotionResultStale(s, sid)) {
+          next++;
+          continue;
+        }
+        if (BackgroundJobRunning(s, "motion")) {
+          job.label = "Nearest approach: waiting for the motion run under way";
+          job.fraction.store(-1.0);
+          return false;
+        }
+        JobStart js;
+        js.owner = owner;
+        std::string why;
+        if (!StartMotionRun(s, sid, &why, nullptr, &js)) {
+          Deliver(s, "study " + std::to_string(sid) + " cannot run: " + why);
+          return true;
+        }
+        if (js.reused)
+          continue; // a stored run answered: it is current now
+        waitingJob = js.jobId;
+        return false;
+      }
+      // Every run current: gather on the main thread, measure on a worker.
+      std::vector<motion::StudyRun> runs;
+      for (const uint64_t sid : studies) {
+        const motion::Result* r = MotionResultFor(s, sid);
+        if (r == nullptr || !r->error.empty() || r->cancelled) {
+          Deliver(s, "study " + std::to_string(sid) + " has no usable run" +
+                         (r && !r->error.empty() ? ": " + r->error
+                                                 : std::string()));
+          return true;
+        }
+        runs.push_back({sid,
+                        s.assembly->FindMotionStudyById(sid)->driverDof ==
+                            MateDof::Rotation,
+                        r});
+      }
+      in = std::make_shared<motion::NearestIn>();
+      if (const auto ok = motion::PrepareNearest(
+              *s.assembly, PartResolverFor(s), AssemblyResolverFor(s), runs,
+              ask, /*copies=*/true, *in);
+          !ok) {
+        in.reset();
+        Deliver(s, ok.error());
+        return true;
+      }
+      job.label = "Nearest approach: measuring " +
+                  std::to_string(in->leaves.size()) + " parts over " +
+                  std::to_string(in->samples.size()) + " samples";
+      worker = std::thread([this] {
+        ArmOccSignalHandlers();
+        out = motion::Nearest(*in, cancel, fraction);
+        finished.store(true); // last
+      });
+      return false;
+    }
+    if (job.cancel.load())
+      cancel.store(true);
+    job.fraction.store(0.5 + 0.5 * fraction.load());
+    if (!finished.load())
+      return false;
+    worker.join();
+    if (cancel.load()) {
+      Deliver(s, "cancelled");
+      return true;
+    }
+    if (out.pairsScreened == 0) {
+      Deliver(s, "nothing it names moves relative to what it is measured "
+                 "against over the studies (" +
+                     std::to_string(out.pairsRigid) +
+                     " pairs stay rigid to each other), so no motion brings "
+                     "anything nearer; name the moving parts with `of`, or "
+                     "another study");
+      return true;
+    }
+    Deliver(s, {});
+    return true;
+  }
+};
+
+} // namespace
+
+bool StartMotionClearance(AppState& state, std::vector<uint64_t> studies,
+                          motion::NearestAsk ask, MotionClearanceDone done,
+                          std::string* error, uint64_t owner, uint64_t* jobId) {
+  const auto fail = [&](std::string why) {
+    if (error)
+      *error = std::move(why);
+    return false;
+  };
+  if (!state.assembly)
+    return fail("no assembly tab is active");
+  if (studies.empty())
+    return fail("no motion study named");
+  for (const uint64_t sid : studies) {
+    const MotionStudy* s = state.assembly->FindMotionStudyById(sid);
+    if (s == nullptr)
+      return fail("no motion study " + std::to_string(sid));
+    if (std::string why =
+            motion::WhyNot(*state.assembly, *s, AssemblyResolverFor(state));
+        !why.empty())
+      return fail("study " + std::to_string(sid) + " cannot run: " + why);
+  }
+  auto cj = std::make_shared<ClearanceJob>();
+  cj->studies = std::move(studies);
+  cj->ask = std::move(ask);
+  cj->done = std::move(done);
+  cj->against = state.assembly.get();
+  cj->owner = owner;
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = "motion_clearance";
+  bg->label = "Nearest approach";
+  bg->cancellable = true;
+  bg->owner = owner;
+  bg->done.store(true); // sliced: `finish` is called every tick
+  BackgroundJob* raw = bg.get();
+  bg->finish = [cj, raw](AppState& s) { return cj->Tick(s, *raw); };
+  BackgroundJob& started = StartBackgroundJob(state, std::move(bg));
+  if (jobId)
+    *jobId = started.id;
+  return true;
+}
+
+bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
+                                   std::string* error) {
+  if (BackgroundJobRunning(state, "motion_clearance")) {
+    if (error)
+      *error = "a nearest approach is already being measured";
+    return false;
+  }
+  glm::vec3 lo, hi;
+  if (!VisibleSceneBounds(state, lo, hi)) {
+    if (error)
+      *error = "nothing visible to measure";
+    return false;
+  }
+  motion::NearestAsk ask;
+  // Near enough to matter: a tenth of the assembly's size.
+  ask.withinMm = std::max(1e-3, 0.1 * glm::length(glm::dvec3(hi - lo)));
+  ask.limit = 5;
+  state.motionClearanceStudy = studyId;
+  return StartMotionClearance(
+      state, {studyId}, std::move(ask),
+      [](AppState& s, const MotionClearanceOutcome& o) {
+        s.motionClearanceLast = std::make_shared<MotionClearanceOutcome>(o);
+      },
+      error);
 }
 
 } // namespace ui

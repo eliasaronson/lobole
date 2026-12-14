@@ -1017,8 +1017,23 @@ sample put it (`motion::MovesOver`: `route::PosedAt` then `Flatten`).
 The answer is `pairs [{a, b, a_name, b_name, gap_mm | clash +
 volume_mm3, study, sample, driver_deg | driver_mm}]`, clashes first then
 nearest first, up to `limit` (10), with `pairs_within`, `pairs_screened`,
-`pairs_measured`, `pairs_rigid` and, in mesh mode, `deflection_mm`. A
-study whose result is missing or stale is run first. Refused: a study it
+`pairs_measured`, `pairs_rigid` and, in mesh mode, `deflection_mm`.
+
+**It is a job** (`motion_clearance`, `ui::StartMotionClearance`), and the
+call waits for it parked, the frame running on
+([requests that wait](../architecture.md#requests-that-wait)): a study
+whose result is missing or stale is run first, each as a `motion` job of
+its own (kept as the study's result, as `run_motion_study` keeps it),
+then the leaves are gathered on the main thread -- the bodies copied --
+and measured on a worker. Cancelled (`cancel_background_job`, or the
+bar's Cancel), nothing is answered and a study run it started is
+cancelled too. Inside a `batch` it runs in place. The Motion window's
+**Nearest approach** is the same job for the study in front: every part
+that moves against every visible one, within a tenth of the assembly's
+size, its bar in place of the button while it runs and the nearest pairs
+(gap or clash, the sample and the driver) under it once it lands.
+
+Refused: a study it
 does not have, one that cannot run, an unsolved sample, a chain that does
 not resolve or places no visible matter, and a request where nothing named
 moves relative to what it is measured against. An occurrence that places no
