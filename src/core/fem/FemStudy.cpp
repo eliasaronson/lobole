@@ -325,9 +325,10 @@ bool SolverFromString(const std::string& s, Solver& out) {
 
 std::string SolverRefusal(Solver solver, AnalysisType type) {
   if (solver == Solver::Calculix && type != AnalysisType::Static &&
-      type != AnalysisType::Buckling && type != AnalysisType::Thermal)
+      type != AnalysisType::Buckling && type != AnalysisType::Thermal &&
+      type != AnalysisType::Modal)
     return std::string("CalculiX solves static, buckling and thermal studies "
-                       "here; a ") +
+                       "here, and a shell model's modes; a ") +
            AnalysisTypeToString(type) +
            " study is solved in-house (solver auto or in_house)";
   return {};
@@ -4081,10 +4082,18 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       *error = m;
     return false;
   };
-  // CalculiX solves static studies only, and a study set to it is never
-  // solved in-house instead (docs/simulation/README.md#calculix).
+  // CalculiX solves what SolverRefusal accepts, and a study set to it is
+  // never solved in-house instead (docs/simulation/README.md#calculix).
   if (const std::string why = SolverRefusal(in.solver, in.type); !why.empty())
     return fail(why);
+  // Its modes are a shell model's
+  // (docs/simulation/README.md#a-shell-study-on-calculix).
+  if (in.solver == Solver::Calculix && in.type == AnalysisType::Modal)
+    for (const StudyJobBody& jb : in.bodies)
+      if (!jb.shell)
+        return fail("body '" + jb.bodyName +
+                    "': a solid's modes are solved in-house (solver: auto "
+                    "or in_house); CalculiX runs a shell model's");
   if (in.solver == Solver::Calculix && !options.calculix)
     return fail("this study solves on CalculiX, and this run was given no "
                 "ccx to run it with");

@@ -1,7 +1,7 @@
 {
   "title": "A cross-ply plate under pressure, as a laminated shell",
   "procedure": "static shell",
-  "calculix": false,
+  "calculix": true,
   "model": "a 100 x 100 x 1 mm plate, its top face a [0/90/90/0] laminate of four 0.25 mm plies of Reddy's material (E1 250, E2 10, G12 = G13 5, G23 2 GPa, nu12 0.25; Xt 1500, Xc 1200, Yt 50, Yc 250, S 70 MPa), the fibre reference along x, simply supported (each rim held across the plate), 0.01 MPa on its top; 4 mm elements; the middle's deflection and the bottom 0-degree ply's fibre stress and Tsai-Wu index (as the inverse of the strength ratio)",
   "quantities": {
     "w_middle": {

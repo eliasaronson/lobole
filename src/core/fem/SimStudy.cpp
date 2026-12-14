@@ -461,6 +461,16 @@ bool PlanSimStudy(const SimContext& ctx, uint64_t studyId, StudyPlan& out,
                        error))
       return false;
   }
+  // CalculiX's modes are a shell model's
+  // (docs/simulation/README.md#a-shell-study-on-calculix).
+  if (route.study.solver == Solver::Calculix &&
+      route.study.type == AnalysisType::Modal)
+    for (const StudyBodyPlan& bp : out.bodies)
+      if (!bp.shell)
+        return Refuse(error, "body '" + bp.bodyName +
+                                 "': a solid's modes are solved in-house "
+                                 "(solver: auto or in_house); CalculiX runs "
+                                 "a shell model's");
   if (route.part && ctx.sim->Geometry().symmetry.On()) {
     CutPlane plane;
     if (!SymmetryOf(ctx, route, plane, error) ||

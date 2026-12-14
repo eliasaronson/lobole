@@ -2058,7 +2058,7 @@ library's material is a `scale` with its `scale_reason` (FV32's density).
 - `free_beam` is a steel beam with no support (`free: true`): its six rigid
   modes labelled and its first bending frequency against the free-free
   beam's closed form ([free-free modes](#free-free-modes)); in-house only,
-  CalculiX not being given modal studies. `bearing_lug` is the pin test's
+  CalculiX not being given a solid's modal study. `bearing_lug` is the pin test's
   lug clamped and pulled by a bearing load on its bore: the radial stress
   where it is pushed straight against the cosine pressure's peak `(4/pi) F
   / (d t)` and the clamp's reaction against the force, in-house and on
@@ -2105,10 +2105,11 @@ A study's `solver` is `auto`, `in_house` or `calculix` (`fem::Solver`;
 absent from the file when `auto`, v204). `auto` and `in_house` solve every
 linear analysis in-house; a [nonlinear](#nonlinear-static) study, or one
 with a [contact](#contact), on `auto` solves on CalculiX
-(`fem::EffectiveSolver`), and on `in_house` is refused. `calculix` solves a **static** (a [beam study](#a-beam-study-on-calculix) too), **buckling** or **thermal** study only:
-on a modal or topology study it is refused (`fem::SolverRefusal`) by
-`set_study`, by the panel, by the file reader and by the run, never quietly
-solved in-house. The
+(`fem::EffectiveSolver`), and on `in_house` is refused. `calculix` solves a **static** (a [beam study](#a-beam-study-on-calculix) too), **buckling** or **thermal** study, and a
+shell model's modes ([a shell study on CalculiX](#a-shell-study-on-calculix)):
+on a topology study it is refused (`fem::SolverRefusal`) by
+`set_study`, by the panel, by the file reader and by the run, and on a
+solid's modal study by the run, never quietly solved in-house. The
 serialized study carries the key, so the input hash moves with it only when it
 is not `auto`: every result saved before keeps its hash.
 
@@ -4760,7 +4761,7 @@ over the rim's area along its edge); gravity is the section's mass. Each
 support's reaction is the nodal internal force less the load over its
 nodes, with its moment. Refused, naming what is accepted
 (`fem::ShellStudyRefusal`): a buckling, thermal or topology study, a
-free-free one, a modal one on CalculiX, a nonlinear or thermally loaded one, and any other
+free-free one, a nonlinear or thermally loaded one, and any other
 load (torque, remote, bearing, pin, contact, a held support in a datum's
 frame or with a motion); a shell body in a bonded group, beside a contact,
 or under a symmetry cut (a roller on the cut face is the shell's way).
@@ -5159,8 +5160,9 @@ tied model +0.73 % over the finest -- and a built-in Timoshenko beam
 
 ### A shell study on CalculiX
 
-`solver: calculix` runs a static shell study on ccx as a second answer
-(`fem::ShellOnCalculix`, `src/core/fem/Calculix.cpp`), as a solid's runs
+`solver: calculix` runs a static or modal shell study on ccx as a second
+answer (`fem::ShellOnCalculix`, `fem::ShellModesOnCalculix`,
+`src/core/fem/Calculix.cpp`), as a solid's runs
 ([CalculiX](#calculix)): the model -- the mesh, the sections, the holds
 and the loads -- is the one the in-house solve takes, written as a deck.
 
@@ -5197,14 +5199,28 @@ and the loads -- is the one the in-house solve takes, written as a deck.
   moments are read from them as for the in-house answer. The reactions'
   forces are ccx's. The result's solver is ccx's (`calculix 2.23`), and
   its `in_house_agreement` says how far the in-house shell's answer is.
+- **A laminate** is `*SHELL SECTION, COMPOSITE`: each ply its own
+  material (`*ELASTIC, TYPE=ENGINEERING CONSTANTS`, E3 = E2, nu13 = nu23
+  = nu12) and its own `*ORIENTATION`, the fibre the section's reference
+  direction projected on the element and turned by the ply's angle about
+  its normal -- one ELSET a section and projected direction. ccx expands
+  the plies through the thickness; the plies' stresses and the failure
+  indices are read from this element's rotations as for any shell.
+- **A modal study** is a `*FREQUENCY` step: the frequencies and the
+  effective masses are ccx's (its `.dat`), each mode's translations ccx's
+  scaled to the largest 1 and its rotations this element's to them, as a
+  static answer's are. A section with no density is refused.
 - **Refused**, naming in_house (`fem::ShellCalculixRefusal`, and
-  `PlanSimShells` before anything is meshed): a laminate (ccx's composite
-  shell is a layered expansion of its own, not this section), a tie --
-  walls of different thickness meeting, two walls the solid joins, a tied
-  solid -- since an expanded shell has no rotation to carry it, a moment at
-  a node, and a modal study (ccx runs static studies here). The memory a
-  run takes is estimated from its expanded DOF (nine an S6 node) and
-  refused past what is free, as a solid's is.
+  `PlanSimShells` before anything is meshed): a sandwich's core (an
+  expanded shell would read it through its thickness, which the section
+  does not state), a tie -- walls of different thickness meeting, two
+  walls the solid joins -- a tied solid and a fill, a moment at a node,
+  and a solid's modal study. A tie stays refused because an expanded
+  shell node's rotation exists only in ccx's own mean-rotation MPC: an
+  `*EQUATION` on its rotational DOF, with or without the drilling one,
+  read the strip it tied as -5e7 mm, and a `*RIGID BODY` is refused on a
+  shell node. The memory a run takes is estimated from its expanded DOF
+  (nine an S6 node) and refused past what is free, as a solid's is.
 
 **Measured** (`[calculix][shells]`, structured meshes, the in-house
 element beside it): the simply supported plate 16 across 0.0040668 (ours
@@ -5213,7 +5229,15 @@ eighth 32 across, 1.8404e-5 (ours 1.7998e-5, published 1.8248e-5), and
 hemisphere, a quarter 32 across, 0.092708 (ours 0.092713, published
 0.094). Through the RPC, the `shell_plate` and `shell_roof` reference
 cases' CalculiX column: the plate simply supported -0.35 % and clamped
--1.06 %, the roof -0.12 %.
+-1.06 %, the roof -0.12 %. A laminate: `shell_laminate`'s [0/90/90/0]
+plate -0.41 % in deflection (ours +0.60 %) and -1.5 % in the bottom ply's
+fibre stress; a strip of one ply at 0, 90 and 30 degrees, clamped and
+pushed at its tip, within 0.8 % of the in-house laminate, the 30-degree
+one twisting the same way by 1 % more (`[calculix][shells]`), which a
+square cross-ply plate cannot tell from its fibres turned the wrong way.
+A modal study: `shell_modal`'s strip 84.24 Hz (ours 84.10,
+Euler-Bernoulli 83.55), its first mode's effective mass 61.09 % (ours
+61.15 %).
 
 ### Coarse tet10 on a thin wall
 
@@ -5344,8 +5368,8 @@ plane, through the study's own mesh and solve; the tied wedge tube and the
 T-beam against tet10, `[slow]`), `tests/shell_study_smoke.py` (the bracket
 through the RPCs: the sheet's side resolved, shell against tet10, the
 result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_roof` and
-`shell_modal` reference cases (the first two also on CalculiX, and
-`[calculix][shells]` the S6 deck's own), the point forces in
+`shell_modal` reference cases (all three also on CalculiX, and
+`[calculix][shells]` the S6 deck's own, a laminate's included), the point forces in
 `shell_study_smoke.py`, the `shell_pinched_cylinder` and
 `shell_hemisphere` reference cases and the golden
 `tests/golden/simulation/v286-shell-point-force.json`, and the golden
@@ -5395,13 +5419,11 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   [sandwich cores](#sandwich-cores)), interlaminar
   stresses, progressive ply failure and a ply's index drawn on the part
   ([laminates](#laminates)); a wall joined to another inside that one's
-  face (a web, a rib: left out and listed); shell and solid elements in one
-  body (a solid body tied to the shell is built:
-  [a shell tied to a solid](#a-shell-tied-to-a-solid)), a tie that bonds part of the touching area, or a shell beside a
-  bonded assembly neighbour or a contact; buckling and the CalculiX-only kinds, and
-  CalculiX itself (an S3 deck); point and torque loads; the convergence
-  check; and a Shell tool in the simulation toolbar (shells are set over
-  the RPC). Adaptive refinement over the whole field (the convergence check
+  face (a web, a rib: left out and listed); a tie that bonds part of the touching area, or a shell beside a
+  bonded assembly neighbour or a contact; buckling and the CalculiX-only
+  kinds; on CalculiX, ties, a tied solid or a fill and a sandwich's core
+  ([a shell study on CalculiX](#a-shell-study-on-calculix)); torque
+  loads. Adaptive refinement over the whole field (the convergence check
   refines only the faces its peaks lie on). On a beam
   study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
   flexibility and thinning, a requirement over a member subset (a

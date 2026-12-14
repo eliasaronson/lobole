@@ -193,11 +193,11 @@ them:
 - **Tolerances:** an inferred stack-up chain (`stack_up` sums a chain the
   caller states), and general-tolerance tables (ISO 2768).
 - **Shell studies, further** ([shell studies](simulation/README.md#shell-studies)):
-  laminates, zones of different walls, a shell tied to a solid body, a
-  CalculiX S6 run, forces at points, the convergence check and the Shell
-  tool are built; shell and solid elements in one body, a spread tie for
-  very different walls, and CalculiX on laminates, ties and modes are
-  planned ([plans/shell-elements.md](plans/shell-elements.md)).
+  laminates, zones of different walls, a shell tied to a solid body or
+  its own fill, a thick wall tied over its foot, a CalculiX S6 run
+  (laminates and modes too), forces at points, the convergence check and
+  the Shell tool are built; ties and a tied solid on CalculiX are not
+  ([a shell study on CalculiX](simulation/README.md#a-shell-study-on-calculix)).
 - **Beam studies, further** ([beam studies](simulation/README.md#beam-studies)):
   the result drawn on the tubes, the panel's model combo and tube picks,
   and CalculiX `B32R` as a cross-check are built; modal and buckling on

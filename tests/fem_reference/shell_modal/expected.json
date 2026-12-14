@@ -1,7 +1,7 @@
 {
   "title": "A cantilever strip's first frequency, as shells",
   "procedure": "modal shell",
-  "calculix": false,
+  "calculix": true,
   "model": "a 100 x 10 x 1 mm steel strip (E 210 GPa, nu 0.3, 7850 kg/m^3) clamped at x = 0, its top face solved as shell elements; 2 mm elements",
   "quantities": {
     "f1": {

@@ -304,15 +304,18 @@ TEST_CASE("no CalculiX: every way to install it is named, and nothing starts",
   CHECK(rt.bodies.empty());
 }
 
-TEST_CASE("CalculiX solves static and buckling studies only",
+TEST_CASE("CalculiX solves static, buckling and thermal studies, and a "
+          "shell model's modes",
           "[fem][calculix]") {
   CHECK(fem::SolverRefusal(fem::Solver::Calculix, fem::AnalysisType::Static)
             .empty());
   CHECK(fem::SolverRefusal(fem::Solver::Calculix, fem::AnalysisType::Buckling)
             .empty());
-  CHECK_THAT(
-      fem::SolverRefusal(fem::Solver::Calculix, fem::AnalysisType::Modal),
-      ContainsSubstring("modal study is solved in-house"));
+  // A modal study is a shell model's on CalculiX
+  // (docs/simulation/README.md#a-shell-study-on-calculix): the study takes
+  // the solver, and the run refuses a solid's.
+  CHECK(fem::SolverRefusal(fem::Solver::Calculix, fem::AnalysisType::Modal)
+            .empty());
   CHECK_THAT(
       fem::SolverRefusal(fem::Solver::Calculix, fem::AnalysisType::Topology),
       ContainsSubstring("topology study is solved in-house"));
@@ -341,6 +344,8 @@ TEST_CASE("CalculiX solves static and buckling studies only",
   CHECK(j.at("solver") == "calculix");
   CHECK(DocumentIO::StudyFromJson(j).solver == fem::Solver::Calculix);
   j["analysis"] = "modal";
+  CHECK(DocumentIO::StudyFromJson(j).solver == fem::Solver::Calculix);
+  j["analysis"] = "topology";
   CHECK_THROWS_WITH(DocumentIO::StudyFromJson(j),
                     ContainsSubstring("solved in-house"));
   j["analysis"] = "static";
@@ -3773,6 +3778,55 @@ TEST_CASE("CalculiX solves a shell model on S6: MacNeal and Harder's pinched "
   }
 }
 
+TEST_CASE("CalculiX solves a laminated shell: each ply's fibre where the "
+          "section turns it",
+          "[fem][calculix][shells]") {
+  REQUIRE_CCX(ccx);
+  Scratch scratch;
+  // A 100 x 20 strip of one ply, clamped at x = 0 and pushed up at its tip.
+  // Along x, across it and at 30 degrees its bending stiffness differs by
+  // E1/E2 = 25, and the 30-degree ply twists the strip as it bends, one way
+  // or the other with the angle's sign: CalculiX's translations agree with
+  // the in-house laminate's only where its *ORIENTATION turns the fibre the
+  // way the section does.
+  const int n = 16;
+  for (const double angle : {0.0, 90.0, 30.0}) {
+    ShellGrid g = MakeShellGrid(
+        n,
+        [](double u, double v) { return glm::dvec3(100.0 * u, 20.0 * v, 0); },
+        1.0, 0.3, 1.0);
+    fem::shell::PlyMaterial pm;
+    pm.e1 = 250000;
+    pm.e2 = 10000;
+    pm.g12 = pm.g13 = 5000;
+    pm.g23 = 2000;
+    pm.nu12 = 0.25;
+    g.model.sections = {fem::shell::Section::Laminate(
+        {pm}, {{0, 0.5, angle}, {0, 0.5, angle}}, glm::dvec3(1, 0, 0))};
+    std::vector<fem::shell::Hold> holds;
+    for (int j = 0; j <= n; ++j)
+      holds.push_back(ShellHold(g.Node(0, j), {0, 1, 2, 3, 4, 5}));
+    fem::shell::Case c;
+    c.nodal.push_back({g.Node(n, 0), {0, 0, 0.5, 0, 0, 0}});
+    c.nodal.push_back({g.Node(n, n), {0, 0, 0.5, 0, 0, 0}});
+    const ShellPair r =
+        SolveShellBoth(*ccx, scratch.dir / "runs", g.model, holds, c);
+    const double t0 = r.theirs.u[g.Node(n, 0)][2],
+                 t1 = r.theirs.u[g.Node(n, n)][2];
+    const double o0 = r.own.u[g.Node(n, 0)][2], o1 = r.own.u[g.Node(n, n)][2];
+    std::printf("calculix laminate strip at %g deg: tip %.6g / %.6g (S6), "
+                "%.6g / %.6g (in-house)\n",
+                angle, t0, t1, o0, o1);
+    CHECK(Rel(t0 + t1, o0 + o1) < 0.03);
+    if (angle == 30.0) {
+      // The twist: one edge's tip higher than the other's, the same edge on
+      // both.
+      CHECK((t0 - t1) * (o0 - o1) > 0.0);
+      CHECK(Rel(t0 - t1, o0 - o1) < 0.1);
+    }
+  }
+}
+
 TEST_CASE("CalculiX refuses a shell model it cannot write, naming what it "
           "runs",
           "[fem][calculix][shells]") {
@@ -3792,15 +3846,26 @@ TEST_CASE("CalculiX refuses a shell model it cannot write, naming what it "
     CHECK_FALSE(fem::WriteShellDeck(deck, g.model, {h}, c, "t", &err));
     CHECK_THAT(err, Catch::Matchers::ContainsSubstring("in-house"));
   }
-  SECTION("a laminate") {
+  SECTION("a laminate is a composite section; its core is refused") {
     fem::shell::PlyMaterial pm;
-    pm.e1 = pm.e2 = 1000;
+    pm.e1 = 2000;
+    pm.e2 = 1000;
     pm.g12 = pm.g13 = pm.g23 = 400;
     pm.nu12 = 0.3;
-    g.model.sections = {fem::shell::Section::Laminate({pm}, {{0, 1.0, 0.0}},
-                                                      glm::dvec3(1, 0, 0))};
+    g.model.sections = {fem::shell::Section::Laminate(
+        {pm}, {{0, 0.5, 0.0}, {0, 0.5, 90.0}}, glm::dvec3(1, 0, 0))};
+    std::ostringstream laminate;
+    REQUIRE(fem::WriteShellDeck(laminate, g.model, {h}, c, "t", &err));
+    // Each ply its own orientation: the second's fibre along y.
+    CHECK(laminate.str().find("COMPOSITE") != std::string::npos);
+    CHECK(laminate.str().find("TYPE=ENGINEERING CONSTANTS") !=
+          std::string::npos);
+    CHECK(laminate.str().find("SYSTEM=RECTANGULAR") != std::string::npos);
+    g.model.sections = {fem::shell::Section::Laminate(
+        {pm}, {{0, 0.2, 0.0}, {0, 0.6, 0.0, true}, {0, 0.2, 0.0}},
+        glm::dvec3(1, 0, 0))};
     CHECK_FALSE(fem::WriteShellDeck(deck, g.model, {h}, c, "t", &err));
-    CHECK_THAT(err, Catch::Matchers::ContainsSubstring("laminate"));
+    CHECK_THAT(err, Catch::Matchers::ContainsSubstring("core"));
   }
   SECTION("a moment at a node") {
     c.nodal.push_back({4, {0, 0, 0, 1.0, 0, 0}});

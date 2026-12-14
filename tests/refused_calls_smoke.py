@@ -1283,9 +1283,17 @@ def main():
             d.call("set_active_part", part=part["name"])
             static = d.call("add_study", name="On CalculiX")["id"]
             modal = d.call("add_study", name="Modes", type="modal")["id"]
-            check("calculix on a modal study", "set_study",
-                  {"id": modal, "solver": "calculix"},
-                  needle="solved in-house", tab=part["name"])
+            # A solid's modes: CalculiX runs a shell model's.
+            body0 = d.call("list_elements")["bodies"][0]
+            d.call("set_material", feature_id=body0["created_by"],
+                   material="steel")
+            d.call("add_load", study=modal, type="fixed",
+                   face={"feature_id": body0["created_by"],
+                         "element": body0["faces"][0]["name"]})
+            d.call("set_study", id=modal, solver="calculix")
+            check("calculix on a solid's modal study", "run_study",
+                  {"id": modal}, needle="solved in-house", tab=part["name"])
+            d.call("set_study", id=modal, solver="auto")
             check("a solver that is none", "set_study",
                   {"id": static, "solver": "ccx"},
                   needle="auto, in_house, calculix", tab=part["name"])

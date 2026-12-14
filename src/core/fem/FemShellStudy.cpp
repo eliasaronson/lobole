@@ -477,9 +477,6 @@ std::string ShellStudyRefusal(const Study& study) {
   if (study.freeFree)
     return "a free-free study is a solid's: a shell model is solved held "
            "by its supports";
-  if (study.solver == Solver::Calculix && study.type != AnalysisType::Static)
-    return "a shell model's modes solve in-house (solver: auto or "
-           "in_house): CalculiX runs a static one";
   if (study.nonlinear.On())
     return "a shell model is linear: large deformation, contact and "
            "plasticity are a solid's";
@@ -2062,9 +2059,52 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
   shell::SolveStats stats;
   if (in.type == AnalysisType::Modal) {
     double massKg = 0.0;
-    const auto modes = shell::SolveModes(
-        model ? *model : job.model, holds ? *holds : job.holds, in.numModes,
-        &err, so, &massKg, &stats);
+    std::optional<std::vector<shell::Mode>> modes;
+    const std::vector<shell::Hold>& hs = holds ? *holds : job.holds;
+    if (in.solver == Solver::Calculix) {
+      // On CalculiX (docs/simulation/README.md#a-shell-study-on-calculix):
+      // its frequencies, effective masses and translations, each shape's
+      // rotations this element's to them.
+      std::vector<ShellCalculixMode> cm;
+      if (!ShellModesOnCalculix(mod, hs, in.numModes, options, cm, &err))
+        return Refuse(error, who + err);
+      std::vector<shell::Given> given;
+      std::vector<shell::Case> none(cm.size());
+      for (ShellCalculixMode& c : cm) {
+        double peak = 0.0;
+        for (const glm::dvec3& u : c.translation)
+          peak = std::max(peak, glm::length(u));
+        shell::Given g;
+        for (glm::dvec3 u : c.translation)
+          g.translation.push_back(peak > 0.0 ? u / peak : u);
+        g.reactionN.assign(g.translation.size(), glm::dvec3(0.0));
+        given.push_back(std::move(g));
+      }
+      shell::Options go = so;
+      go.given = &given;
+      const auto shapes = shell::SolveStatic(mod, hs, none, &err, go, &stats);
+      if (!shapes)
+        return Refuse(error, who + err);
+      modes.emplace();
+      for (size_t i = 0; i < cm.size(); ++i) {
+        shell::Mode md;
+        md.frequencyHz = cm[i].frequencyHz;
+        md.effectiveMassKg = cm[i].effectiveMassKg;
+        md.shape = (*shapes)[i].u;
+        modes->push_back(std::move(md));
+      }
+      for (size_t e = 0; e < mod.tris.size(); ++e) {
+        const auto& t = mod.tris[e];
+        const double a =
+            0.5 * glm::length(glm::cross(mod.nodes[t[1]] - mod.nodes[t[0]],
+                                         mod.nodes[t[2]] - mod.nodes[t[0]]));
+        massKg += 1000.0 * a *
+                  mod.sections[mod.triSection.empty() ? 0 : mod.triSection[e]]
+                      .massPerArea;
+      }
+    } else
+      modes =
+          shell::SolveModes(mod, hs, in.numModes, &err, so, &massKg, &stats);
     if (!modes)
       return Refuse(error, who + err);
     if (modesOut)
@@ -2243,8 +2283,7 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
     if (!in.caseNames.empty())
       sbr.cases = std::move(results);
   }
-  if (in.solver == Solver::Calculix && in.type == AnalysisType::Static &&
-      options.calculix)
+  if (in.solver == Solver::Calculix && options.calculix)
     rt.solver = options.calculix->ccx.Name();
   else if (rt.solver.empty() || rt.solver == kDirectSolverName)
     rt.solver = shell::kShellSolverName;

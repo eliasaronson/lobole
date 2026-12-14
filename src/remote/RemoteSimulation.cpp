@@ -1682,10 +1682,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "static or modal, with fixed supports, forces, pressures and "
      "gravity on whole faces; a face of the wall's other side holds or loads "
      "the shell under it, a rim face the shell's edge. solver: calculix "
-     "runs a static shell on ccx's S6 (#a-shell-study-on-calculix): an "
-     "isotropic wall with no tie (no laminate, no walls of different "
-     "thickness meeting, no tied solid), refused naming in_house "
-     "otherwise.",
+     "runs it on ccx's S6, static or modal, laminates too "
+     "(#a-shell-study-on-calculix); a tie, tied solid, fill or core is "
+     "refused naming in_house.",
      "flip, part, shells, simulation, suppress, symmetry, unsuppress",
      remote::NoFlags, remote::Returns<SimGeometryEdited>()},
     {"check_sim_geometry",
@@ -1809,7 +1808,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "refused on another type unless the same call sets that type (type "
      "is applied first). `solver` is auto|in_house|calculix: auto and "
      "in_house solve every type in-house; calculix solves a STATIC study on "
-     "CalculiX (ccx, an external program: refused on modal or topology, and "
+     "CalculiX (ccx, an external program: refused on topology and a "
+     "solid's modes, and "
      "at run_study when no ccx is found, naming how to install one) on the "
      "same mesh, loads and supports, as a second, independent answer whose "
      "displacement is checked against this study's own stiffness "
@@ -3619,6 +3619,10 @@ BuildStudyResultOf(ui::AppState& state, Host& host, uint64_t id, bool isRun,
         std::move(bodies));
     out.free = s.freeFree;
     out.stale = host.Stale(id);
+    // ccx's when a shell model's modes ran there
+    // (docs/simulation/README.md#a-shell-study-on-calculix).
+    if (rt->solver.rfind("calculix", 0) == 0)
+      out.solver = rt->solver;
     if (!roles.empty())
       out.participants = std::move(roles);
     return stamp(std::move(out));

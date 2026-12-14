@@ -96,13 +96,17 @@ def main():
             # The refusals, before anything starts.
             refused(d, "run_study", "timeout_s bounds a CalculiX run",
                     id=own, timeout_s=10)
+            # CalculiX runs a shell model's modes, not a solid's: refused
+            # at the run, before ccx starts.
             modal = d.call("add_study", name="Modes", type="modal")["id"]
-            refused(d, "set_study", "solved in-house", id=modal,
-                    solver="calculix")
+            d.call("set_study", id=modal, solver="calculix")
+            d.call("add_load", study=modal, type="fixed",
+                   face={"feature_id": created_by, "element": end(-1.0)})
+            refused(d, "run_study", "solved in-house", id=modal)
             refused(d, "set_study", "auto, in_house, calculix", id=own,
                     solver="ccx")
             refused(d, "set_study", "set solver: auto", id=theirs,
-                    type="modal")
+                    type="topology")
             d.call("remove_study", id=modal)
 
             # The same study in-house first, then on CalculiX: the session

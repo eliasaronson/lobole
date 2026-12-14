@@ -453,14 +453,15 @@ bool BeamOnCalculix(const beam::FrameModel& model,
 // a shell into a layer of solid elements, and S3's wedges lock in bending
 // (a simply supported plate 16 across read 11 % of Timoshenko's
 // deflection; S6 0.15 % under it). Refused, before anything is written:
-// a laminate's section, a tie, solid elements, a moment at a node, a model
-// over its node count limits.
+// a sandwich's core, a tie, solid elements, a moment at a node, a model
+// over its node count limits. A laminate is *SHELL SECTION, COMPOSITE,
+// each ply its own orthotropic material and orientation.
 bool WriteShellDeck(std::ostream& out, const shell::Model& model,
                     const std::vector<shell::Hold>& holds,
                     const shell::Case& loads, const std::string& title,
                     std::string* error);
-// Why `model` does not solve on CalculiX, empty when it does: a laminate's
-// section, a tie, solid elements.
+// Why `model` does not solve on CalculiX, empty when it does: a sandwich's
+// core, a tie, solid elements.
 std::string ShellCalculixRefusal(const shell::Model& model);
 // Every case of a shell model solved on CalculiX, one run each in a run
 // directory of its own as a static run's: the corners' translations read
@@ -472,5 +473,21 @@ bool ShellOnCalculix(const shell::Model& model,
                      const std::vector<shell::Case>& cases,
                      const SolveOptions& options,
                      std::vector<shell::Given>& out, std::string* error);
+
+// A shell model's lowest `numModes` modes on CalculiX (S6, *FREQUENCY):
+// each one's frequency, effective mass along the world axes, and the
+// corners' translations, which shell::SolveStatic completes with the
+// rotations (shell::Options::given). Refused as the static run is, and
+// when a section has no mass.
+struct ShellCalculixMode {
+  double frequencyHz = 0.0;
+  glm::dvec3 effectiveMassKg{0.0};
+  std::vector<glm::dvec3> translation;
+};
+bool ShellModesOnCalculix(const shell::Model& model,
+                          const std::vector<shell::Hold>& holds, int numModes,
+                          const SolveOptions& options,
+                          std::vector<ShellCalculixMode>& out,
+                          std::string* error);
 
 } // namespace fem

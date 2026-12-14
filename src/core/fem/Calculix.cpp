@@ -5,6 +5,7 @@
 // ccx, writing the deck, running it and reading its answer back.
 
 #include "core/fem/Calculix.h"
+#include "core/Angles.h"
 #include "core/fem/FemBeam.h"
 #include "core/fem/FemShell.h"
 #include "core/fem/FemThermal.h"
@@ -3814,8 +3815,11 @@ bool BuildShellDeck(const shell::Model& m,
   return true;
 }
 
+// `modes` > 0: a *FREQUENCY step for that many modes instead of the
+// static one (its loads are not written).
 void WriteShellDeckMapped(std::ostream& out, const shell::Model& m,
-                          const ShellDeckMap& map, const std::string& title) {
+                          const ShellDeckMap& map, const std::string& title,
+                          int modes = 0) {
   out << "** " << title << "\n** written by lobole: S6 shells, mm N MPa\n";
   out << "*NODE, NSET=NALLSHELL\n";
   for (size_t i = 0; i < m.nodes.size(); ++i)
@@ -3833,18 +3837,88 @@ void WriteShellDeckMapped(std::ostream& out, const shell::Model& m,
       any = (m.triSection.empty() ? 0 : m.triSection[e]) == int(s);
     if (!any)
       continue;
-    out << "*ELEMENT, TYPE=S6, ELSET=SEC" << s + 1 << "\n";
-    for (size_t e = 0; e < m.tris.size(); ++e) {
-      if ((m.triSection.empty() ? 0 : m.triSection[e]) != int(s))
-        continue;
+    const shell::Section& sec = m.sections[s];
+    const auto element = [&](size_t e) {
       const std::array<int, 3>& t = map.order[e];
       out << e + 1 << ", " << t[0] + 1 << ", " << t[1] + 1 << ", " << t[2] + 1
           << ", " << map.Mid(t[0], t[1]) << ", " << map.Mid(t[1], t[2]) << ", "
           << map.Mid(t[2], t[0]) << "\n";
+    };
+    if (sec.Layered()) {
+      // A laminate (#laminates): *SHELL SECTION, COMPOSITE, each ply its
+      // thickness, material and orientation, bottom to top. A ply's axes
+      // are its fibre -- the reference direction projected onto the
+      // element, turned by the ply's angle about the element's top normal
+      // -- the line across it in the surface, and the normal; elements
+      // whose projected direction and normal agree share one ELSET.
+      for (size_t k = 0; k < sec.plyMaterials.size(); ++k) {
+        const shell::PlyMaterial& pm = sec.plyMaterials[k];
+        // Plane stress through a thin wall: E3, nu13 and nu23 set nothing
+        // the in-plane answer reads; they are the transverse isotropy's.
+        out << "*MATERIAL, NAME=PLY" << s + 1 << "_" << k + 1
+            << "\n*ELASTIC, TYPE=ENGINEERING CONSTANTS\n"
+            << Num(pm.e1) << ", " << Num(pm.e2) << ", " << Num(pm.e2) << ", "
+            << Num(pm.nu12) << ", " << Num(pm.nu12) << ", " << Num(pm.nu12)
+            << ", " << Num(pm.g12) << ", " << Num(pm.g13) << "\n"
+            << Num(pm.g23) << "\n";
+        if (pm.density > 0.0)
+          out << "*DENSITY\n" << Num(pm.density) << "\n";
+      }
+      std::map<std::array<long long, 6>, std::vector<size_t>> groups;
+      std::map<std::array<long long, 6>, std::pair<glm::dvec3, glm::dvec3>>
+          frameOf;
+      for (size_t e = 0; e < m.tris.size(); ++e) {
+        if ((m.triSection.empty() ? 0 : m.triSection[e]) != int(s))
+          continue;
+        const std::array<int, 3>& t = map.order[e];
+        const glm::dvec3 n = glm::normalize(glm::cross(
+            m.nodes[t[1]] - m.nodes[t[0]], m.nodes[t[2]] - m.nodes[t[0]]));
+        const glm::dvec3 r = sec.reference;
+        const glm::dvec3 d = glm::normalize(r - glm::dot(r, n) * n);
+        std::array<long long, 6> key{};
+        for (int q = 0; q < 3; ++q) {
+          key[q] = std::llround(d[q] * 1e6);
+          key[3 + q] = std::llround(n[q] * 1e6);
+        }
+        groups[key].push_back(e);
+        frameOf.emplace(key, std::pair{d, n});
+      }
+      int g = 0;
+      for (const auto& [key, list] : groups) {
+        ++g;
+        const std::string set =
+            "SEC" + std::to_string(s + 1) + "_" + std::to_string(g);
+        out << "*ELEMENT, TYPE=S6, ELSET=" << set << "\n";
+        for (const size_t e : list)
+          element(e);
+        const auto [d, n] = frameOf.at(key);
+        for (size_t p = 0; p < sec.plies.size(); ++p) {
+          const double a = angles::ToRadians(sec.plies[p].angleDeg);
+          const glm::dvec3 f = std::cos(a) * d + std::sin(a) * glm::cross(n, d);
+          const glm::dvec3 b = glm::cross(n, f);
+          out << "*ORIENTATION, NAME=OR" << set << "_" << p + 1
+              << ", SYSTEM=RECTANGULAR\n"
+              << Num(f.x) << ", " << Num(f.y) << ", " << Num(f.z) << ", "
+              << Num(b.x) << ", " << Num(b.y) << ", " << Num(b.z) << "\n";
+        }
+        out << "*SHELL SECTION, ELSET=" << set << ", COMPOSITE\n";
+        for (size_t p = 0; p < sec.plies.size(); ++p)
+          out << Num(sec.plies[p].thicknessMm) << ", , PLY" << s + 1 << "_"
+              << sec.plies[p].material + 1 << ", OR" << set << "_" << p + 1
+              << "\n";
+      }
+      continue;
     }
+    out << "*ELEMENT, TYPE=S6, ELSET=SEC" << s + 1 << "\n";
+    for (size_t e = 0; e < m.tris.size(); ++e)
+      if ((m.triSection.empty() ? 0 : m.triSection[e]) == int(s))
+        element(e);
     const Material& mat = m.sections[s].material;
     out << "*MATERIAL, NAME=MAT" << s + 1 << "\n*ELASTIC\n"
         << Num(mat.youngMPa) << ", " << Num(mat.poisson) << "\n";
+    if (m.sections[s].massPerArea > 0.0)
+      out << "*DENSITY\n"
+          << Num(m.sections[s].massPerArea / m.sections[s].thicknessMm) << "\n";
     out << "*SHELL SECTION, ELSET=SEC" << s + 1 << ", MATERIAL=MAT" << s + 1
         << "\n"
         << Num(m.sections[s].thicknessMm) << "\n";
@@ -3866,6 +3940,12 @@ void WriteShellDeckMapped(std::ostream& out, const shell::Model& m,
       for (int k = 0; k < 6; ++k)
         if (hd.dof[k])
           out << num << ", " << k + 1 << ", " << k + 1 << "\n";
+  }
+  if (modes > 0) {
+    out << "*STEP\n*FREQUENCY\n"
+        << modes << "\n"
+        << "*NODE PRINT, NSET=NCORNER, GLOBAL=YES\nU\n*END STEP\n";
+    return;
   }
   out << "*STEP\n*STATIC\n";
   bool cload = false;
@@ -3939,14 +4019,17 @@ bool ReadDatVectors(const std::string& path, const std::string& header,
 
 std::string ShellCalculixRefusal(const shell::Model& model) {
   for (const shell::Section& s : model.sections)
-    if (s.Layered())
-      return "a laminate solves in-house (solver: auto or in_house): "
-             "CalculiX runs an isotropic wall";
+    for (const shell::Ply& p : s.plies)
+      if (p.core)
+        return "a sandwich's core solves in-house (solver: auto or "
+               "in_house): CalculiX's expanded shell would read the core "
+               "through its thickness, which the section does not state";
   if (!model.ties.empty())
     return "this shell model ties walls together (walls of different "
            "thickness meeting, or two walls the solid joins), which solves "
            "in-house (solver: auto or in_house): CalculiX's expanded shells "
-           "carry no rotation to tie";
+           "reach a node's rotation only through its own mean-rotation MPC, "
+           "which an *EQUATION does not join and a *RIGID BODY is refused on";
   if (model.solid.On())
     return "a shell tied to a solid solves in-house (solver: auto or "
            "in_house)";
@@ -4073,6 +4156,147 @@ bool ShellOnCalculix(const shell::Model& model,
     out.push_back(std::move(g));
     fs::remove_all(dir, ec);
   }
+  return true;
+}
+
+bool ShellModesOnCalculix(const shell::Model& model,
+                          const std::vector<shell::Hold>& holds, int numModes,
+                          const SolveOptions& options,
+                          std::vector<ShellCalculixMode>& out,
+                          std::string* error) {
+  const auto fail = [&](const std::string& m) {
+    if (error)
+      *error = m;
+    return false;
+  };
+  if (!options.calculix)
+    return fail("this study solves on CalculiX, and the run was given none");
+  const CalculixRun& run = *options.calculix;
+  if (const std::string free = shell::FreeRigidMotion(model, holds);
+      !free.empty())
+    return fail("the shell " + free + ": hold it with another support");
+  for (const shell::Section& sec : model.sections)
+    if (!(sec.massPerArea > 0.0))
+      return fail("a shell section has no mass: its material states no "
+                  "density, which a modal study needs");
+  out.clear();
+  std::string err;
+  ShellDeckMap map;
+  if (!BuildShellDeck(model, holds, shell::Case{}, map, &err))
+    return fail(err);
+  const size_t dofs = 9 * (map.corners + map.mid.size());
+  const uint64_t estimate = CalculixStaticMemoryEstimate(dofs);
+  if (run.estimated)
+    run.estimated(estimate);
+  const uint64_t available =
+      run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
+  if (available > 0 && estimate > available)
+    return fail("CalculiX would need about " + Gb(estimate) + " for the " +
+                std::to_string(dofs) +
+                " degrees of freedom of its expanded shells, and " +
+                Gb(available) +
+                " is free: the run was not started. A coarser mesh_size, or "
+                "the in-house solver, solves it");
+  std::error_code ec;
+  fs::path dir;
+  if (!MakeRunDir(run, dir, &err))
+    return fail(err);
+  if (options.solving)
+    options.solving("calculix: writing the deck");
+  {
+    std::ofstream deck(dir / "job.inp");
+    WriteShellDeckMapped(deck, model, map, "shell modes", numModes);
+  }
+  if (options.solving)
+    options.solving("calculix: solving");
+  // The .dat: the eigenvalue table (cycles/time is Hz in s), the effective
+  // modal masses (t), and each mode's corners' translations in turn.
+  const auto read = [&](std::string* why) {
+    out.clear();
+    std::ifstream in(dir / "job.dat");
+    if (!in) {
+      *why = "CalculiX wrote no job.dat";
+      return false;
+    }
+    enum { None, Eigen, Mass, Shape } block = None;
+    std::string line;
+    int mode = -1;
+    while (std::getline(in, line)) {
+      if (line.find("E I G E N V A L U E   O U T P U T") != std::string::npos) {
+        block = Eigen;
+        continue;
+      }
+      if (line.find("E F F E C T I V E   M O D A L   M A S S") !=
+          std::string::npos) {
+        block = Mass;
+        continue;
+      }
+      if (line.find("P A R T I C I P A T I O N") != std::string::npos ||
+          line.find("T O T A L") != std::string::npos ||
+          line.find("F R A C T I O N") != std::string::npos) {
+        block = None;
+        continue;
+      }
+      if (const size_t at = line.find("E I G E N V A L U E    N U M B E R");
+          at != std::string::npos) {
+        mode = std::atoi(line.c_str() + at + 34) - 1;
+        block = None;
+        continue;
+      }
+      if (line.find("displacements (vx,vy,vz)") != std::string::npos) {
+        block = mode >= 0 ? Shape : None;
+        continue;
+      }
+      std::istringstream ls(line);
+      std::vector<std::string> w;
+      for (std::string x; ls >> x;)
+        w.push_back(x);
+      if (w.empty())
+        continue;
+      char* end = nullptr;
+      const long first = std::strtol(w[0].c_str(), &end, 10);
+      if (*end != '\0')
+        continue;
+      if (block == Eigen && w.size() >= 4) {
+        double hz = 0.0;
+        if (!ParseFortran(w[3], hz))
+          continue;
+        if (static_cast<long>(out.size()) == first - 1) {
+          ShellCalculixMode md;
+          md.frequencyHz = hz;
+          md.translation.assign(map.corners, glm::dvec3(0.0));
+          out.push_back(std::move(md));
+        }
+      } else if (block == Mass && w.size() >= 4 && first >= 1 &&
+                 first <= static_cast<long>(out.size())) {
+        glm::dvec3 mk(0.0);
+        for (int k = 0; k < 3; ++k)
+          ParseFortran(w[1 + k], mk[k]);
+        out[first - 1].effectiveMassKg = 1000.0 * mk; // t -> kg
+      } else if (block == Shape && w.size() >= 4 && mode >= 0 &&
+                 mode < static_cast<int>(out.size()) && first >= 1 &&
+                 first <= static_cast<long>(map.corners)) {
+        glm::dvec3 u(0.0);
+        for (int k = 0; k < 3; ++k)
+          ParseFortran(w[1 + k], u[k]);
+        out[mode].translation[first - 1] = u;
+      }
+    }
+    if (out.empty()) {
+      *why = "CalculiX's job.dat holds no eigenvalues";
+      return false;
+    }
+    return true;
+  };
+  bool keep = true;
+  if (!RunCcx(run, dir, options, keep, &err, read)) {
+    if (!keep) {
+      fs::remove_all(dir, ec);
+      return fail(err);
+    }
+    return fail(err + " (the run is kept in " + dir.string() + ")");
+  }
+  fs::remove_all(dir, ec);
   return true;
 }
 
