@@ -299,6 +299,7 @@ const char* SignalName(int sig) {
          : sig == SIGBUS  ? "SIGBUS"
          : sig == SIGFPE  ? "SIGFPE"
          : sig == SIGILL  ? "SIGILL"
+         : sig == SIGPIPE ? "SIGPIPE"
                           : "?";
 }
 
@@ -426,7 +427,7 @@ void OnFatalSignal(int sig, siginfo_t* info, void*) {
   if (child == 0) {
     // A fault here is the child's: it dies of it, unreported. Its own
     // alarm ends it should the parent be killed before it can.
-    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGALRM})
+    for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGPIPE, SIGALRM})
       signal(s, SIG_DFL);
     alarm(kSymbolizeDeadlineMs / 1000 + 5);
 #if defined(HAVE_STDCXX_STACKTRACE)
@@ -890,7 +891,11 @@ void InstallCrashHandler() {
   sa.sa_sigaction = OnFatalSignal;
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = SA_SIGINFO | (haveAlt ? SA_ONSTACK : 0);
-  for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL})
+  // SIGPIPE too: its default action ends the process with no core and no
+  // line anywhere, so a write to a hung-up peer that nothing guarded was a
+  // silent death (a socket client killed mid-answer, RemoteSession.cpp).
+  // Guarded writes fail with EPIPE instead; one that is not is reported.
+  for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGPIPE})
     sigaction(sig, &sa, nullptr);
   for (int sig : {SIGTERM, SIGINT, SIGHUP})
     signal(sig, OnTerminationSignal);

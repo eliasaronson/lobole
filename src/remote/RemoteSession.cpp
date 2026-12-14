@@ -116,6 +116,7 @@ inline long SockWrite(int fd, const void* b, size_t n) {
 // but not here: a headless instance asked to stop with a client still
 // connected waited in Stop() for good (seen under Wine). Cancelling the
 // socket's I/O ends the blocked recv, which then closes the socket itself.
+inline void SockNoSigpipe(int) {} // Windows has no SIGPIPE
 inline void SockWake(int fd) {
   ::shutdown(fd, SD_BOTH);
   CancelIoEx(reinterpret_cast<HANDLE>(static_cast<intptr_t>(fd)), nullptr);
@@ -133,8 +134,23 @@ namespace {
 inline int SockClose(int fd) { return ::close(fd); }
 inline long SockRead(int fd, void* b, size_t n) { return ::read(fd, b, n); }
 inline void SockWake(int fd) { ::shutdown(fd, SHUT_RDWR); }
+// A client that dies while its answer is being written (a stage script
+// killed at its cap_s) resets the connection, and the next write() to it
+// raised SIGPIPE, whose default action ended the app at once: no crash
+// report, no log line, the next client "not reachable"
+// (tests/client_vanishes_smoke.py). The write fails with EPIPE instead.
 inline long SockWrite(int fd, const void* b, size_t n) {
-  return ::write(fd, b, n);
+#if defined(MSG_NOSIGNAL)
+  return ::send(fd, b, n, MSG_NOSIGNAL);
+#else
+  return ::write(fd, b, n); // macOS: SO_NOSIGPIPE, set on accept
+#endif
+}
+inline void SockNoSigpipe([[maybe_unused]] int fd) {
+#if defined(SO_NOSIGPIPE)
+  int on = 1;
+  ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
 }
 } // namespace
 #endif
@@ -328,6 +344,7 @@ void RemoteServer::ReaderThread() {
     int client = ::accept(m_listenFd, nullptr, nullptr);
     if (client < 0)
       break;
+    SockNoSigpipe(client);
     std::lock_guard<std::mutex> lock(m_clientsMutex);
     if (m_clients.size() >= 8) { // runaway-connection backstop
       SockClose(client);
@@ -483,10 +500,20 @@ void RemoteServer::Send(int client, const json& message) {
   size_t sent = 0;
   while (sent < line.size()) {
     auto n = SockWrite(client, line.data() + sent, line.size() - sent);
-    if (n <= 0)
+    if (n <= 0) {
+      // Once per connection, not per answer: a client that queued hundreds
+      // of requests and left would fill the log.
+      if (client != m_lastDroppedFd)
+        LOG_INFO("Remote control: an answer was dropped, its client hung up "
+                 "({} of {} bytes sent)",
+                 sent, line.size());
+      m_lastDroppedFd = client;
       return;
+    }
     sent += static_cast<size_t>(n);
   }
+  if (client == m_lastDroppedFd)
+    m_lastDroppedFd = -1;
 }
 
 void RemoteServer::Respond(int client, const json& id, const json& result) {

@@ -769,6 +769,13 @@ add_test(NAME parked_reply_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(parked_reply_smoke PROPERTIES TIMEOUT 120)
 
+# A client that dies while its answer is written does not end the app: the
+# write raised SIGPIPE, which killed it without a word (stages_smoke's cap_s).
+add_test(NAME client_vanishes_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/client_vanishes_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(client_vanishes_smoke PROPERTIES TIMEOUT 120)
+
 # A reference image is a PNG, JPEG or BMP up to 16384 px a side; anything else
 # is refused (src/common/ImageLimits.h).
 add_test(NAME reference_image_formats_smoke

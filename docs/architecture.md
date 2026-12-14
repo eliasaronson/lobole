@@ -650,7 +650,7 @@ second's.
 
 ## Crashes and stalls
 
-- **A crash** (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL; on Windows an
+- **A crash** (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGPIPE; on Windows an
   unhandled SEH exception or `abort()`) is handled in `CrashHandler.cpp`, in
   an order that matters: it opens this session's crash file
   (`<state>/sessions/<started>-<pid>.crash`, a path copied into a fixed

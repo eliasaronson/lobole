@@ -227,6 +227,7 @@ private:
   std::ofstream m_recording; // open = recording (main thread only)
 
   std::mutex m_sendMutex;
+  int m_lastDroppedFd = -1; // the last fd an answer was dropped on (Send)
 
   // One in-flight UI action at a time (runs across frames in the engine)
   nlohmann::json m_uiActionId;
