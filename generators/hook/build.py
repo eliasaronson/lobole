@@ -438,7 +438,7 @@ def main():
                 material = p["material"]
         if material is None:
             raise SystemExit(f"hook: no print profile '{args.profile}'")
-    mats = d.call("describe")["materials"]
+    mats = d.call("describe", area="materials")["materials"]
     printed = sorted(k for k, v in mats.items() if v.get("interlayer_mpa"))
     mat = mats.get(material, {})
     if not mat.get("interlayer_mpa"):

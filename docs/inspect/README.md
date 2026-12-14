@@ -21,7 +21,7 @@ mass and geometry queries, sections), `src/remote/RemoteContact.cpp`
 `src/remote/RemotePrintFit.cpp` (print checks, tolerances and fits); the measure
 tool's GUI in `src/ui/MeasureActions.cpp` and `src/ui/MeasureOverlay.{h,cpp}`.
 `describe {method}` is the authority for any RPC's parameters and response
-shape; this page is what they mean.
+shape (`describe {area: "measure"}` lists them); this page is what they mean.
 
 Two rules run through all of it:
 

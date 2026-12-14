@@ -94,8 +94,30 @@ void TakeReportedEcho(ui::AppState& state, Document& doc, size_t index,
 void RefuseReportedKeys(const nlohmann::json& spec);
 } // namespace remote
 
-// Every module's MethodDoc table, in describe's order: the one list of them.
-std::span<const std::span<const remote::MethodDoc>> AllMethodTables();
+// One area of describe's index (docs/scripting/rpc.md#describe): a group of
+// methods, or a vocabulary (`vocabulary`: feature types, materials, enums).
+struct DescribeAreaDef {
+  const char* name;
+  const char* summary; // one line
+  bool vocabulary;
+};
+// Every area, in the index's order.
+std::span<const DescribeAreaDef> DescribeAreas();
+
+// A module's MethodDoc table and the area its rows are in, unless a row
+// names another (MethodDoc::area). Iterates as its rows.
+struct MethodTable {
+  const char* area;
+  std::span<const remote::MethodDoc> rows;
+  auto begin() const { return rows.begin(); }
+  auto end() const { return rows.end(); }
+};
+// Every module's table, in describe's order: the one list of them.
+std::span<const MethodTable> AllMethodTables();
+// The area `method` is in, or nullptr for no method. Throws logic_error,
+// naming the row, when a table or a row names an area that is not a method
+// area of DescribeAreas().
+const char* MethodArea(const std::string& method);
 
 // The request schema of `method` -- an inspection contract or a typed
 // MethodDoc row (docs/scripting/rpc.md#typed-contracts) -- or nullptr.

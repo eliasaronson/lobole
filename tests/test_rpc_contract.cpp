@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -305,4 +306,47 @@ TEST_CASE("every typed returns row parses, and the check holds it",
       CHECK(remote::returns::ReturnsSchemaOf(d.name) != nullptr);
     }
   CHECK(typed > 100);
+}
+
+// describe's index groups the surface by area
+// (docs/scripting/rpc.md#describe): every row is in a method area, so a new
+// method cannot be left out of the index, and every area is a name an agent
+// would type and one line it can afford to read.
+TEST_CASE("every method is in an area of describe's index",
+          "[remote][contract]") {
+  std::set<std::string> methodAreas, used, names;
+  for (const DescribeAreaDef& a : DescribeAreas()) {
+    INFO(a.name);
+    CHECK(names.insert(a.name).second); // listed once
+    const std::string name = a.name, summary = a.summary;
+    CHECK(name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") ==
+          std::string::npos);
+    CHECK(!summary.empty());
+    CHECK(summary.find('\n') == std::string::npos);
+    CHECK(summary.size() <= 200);
+    if (!a.vocabulary)
+      methodAreas.insert(a.name);
+  }
+  size_t rows = 0;
+  for (const MethodTable& table : AllMethodTables())
+    for (const remote::MethodDoc& d : table) {
+      INFO(d.name);
+      const char* area = nullptr;
+      REQUIRE_NOTHROW(area = MethodArea(d.name));
+      REQUIRE(area != nullptr);
+      CHECK(methodAreas.count(area) == 1);
+      used.insert(area);
+      rows++;
+    }
+  CHECK(rows > 100);
+  // An area nothing is filed under is a heading over nothing; CAM's is
+  // empty only in a build without it.
+  for (const std::string& a : methodAreas) {
+    INFO(a);
+#ifndef HAVE_CAM
+    if (a == "cam")
+      continue;
+#endif
+    CHECK(used.count(a) == 1);
+  }
 }

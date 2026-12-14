@@ -36,14 +36,17 @@ import lobole.mcp  # noqa: E402
 
 
 
-# describe() through the tool: the index form, as compact text, measured
-# 113957 characters; the whole answer, indented, was 825238. Plus 5%.
-# Raised to 121000 when main had grown to 119962 and set_fastener_preload
-# and the bolt-load parameters added 375 more: the cap guards the index's
-# size, and a method's one line is what the index is for. Raised to 123000
-# when the four opening verbs (add/set/remove/list_openings) and their
-# answers' shapes took it to 121866.
-DESCRIBE_LIMIT = 123000
+# describe() through the tool, as compact text (docs/scripting/rpc.md#describe).
+# One cap on the whole surface (123000 at the last raise, for the index form
+# that carried every method's first sentence and every table) was hit by
+# every few new verbs, so the surface is an index and its areas, each capped.
+# The index is the areas' lines and the method names, ~30 characters a
+# method: measured 13025 with 418 methods, and the cap leaves room for about
+# 60 more. An area's rows were measured largest in `assembly` at 12487
+# (feature_types 10299, the rest under 8100); the cap is that plus ~12 %, so
+# an area that outgrows it is one to split, not a number to raise.
+DESCRIBE_INDEX_LIMIT = 15000
+DESCRIBE_AREA_LIMIT = 14000
 
 
 def expect(condition, message):
@@ -268,7 +271,8 @@ async def run(port):
             # one row holding it, and that row is part of the whole text.
             app_types = [ft["type"] for ft in
                          lobole.client.Client(port).call(
-                             "describe")["feature_types"]]
+                             "describe", area="feature_types")[
+                                 "feature_types"]]
             many = await call("help", method="feature/" + ",".join(app_types))
             expect([e["type"] for e in many["types"]] == app_types,
                    "help('feature/A,B,...') answers each type")
@@ -288,25 +292,43 @@ async def run(port):
             # documented in FEATURE_FORMATS (the standing rule from
             # docs/scripting/mcp.md#format-documentation, enforced). `describe` is the app-side
             # truth; the module constant is the MCP-side prose.
-            # describe() through the tool is the index form: no schemas,
-            # each doc one sentence, and a size an agent can afford.
-            # describe(method) keeps the whole row.
+            # describe() through the tool is the index: the areas, each with
+            # a line and its method names, and a size an agent can afford.
+            # describe(area) is one area's rows, each doc one sentence and no
+            # schemas; describe(method) keeps the whole row.
             listed_desc = await session.call_tool("describe", {})
             size = sum(len(c.text) for c in listed_desc.content
                        if c.type == "text")
-            expect(size < DESCRIBE_LIMIT,
+            expect(size < DESCRIBE_INDEX_LIMIT,
                    f"describe() is {size} characters (limit "
-                   f"{DESCRIBE_LIMIT})")
+                   f"{DESCRIBE_INDEX_LIMIT})")
             idx = result(listed_desc)
-            expect(not any("request_schema" in r or "returns" in r
-                           for r in idx["methods"]),
-                   "describe() leaves the schemas to describe(method)")
+            expect("methods" not in idx and idx["areas"],
+                   "describe() is the index of areas")
+            for area in idx["areas"]:
+                got = await session.call_tool("describe",
+                                              {"area": area["name"]})
+                size = sum(len(c.text) for c in got.content
+                           if c.type == "text")
+                expect(size < DESCRIBE_AREA_LIMIT,
+                       f"describe(area='{area['name']}') is {size} "
+                       f"characters (limit {DESCRIBE_AREA_LIMIT})")
+                rows = result(got).get("methods", [])
+                expect(not any("request_schema" in r or "returns" in r
+                               for r in rows),
+                       "describe(area) leaves the schemas to describe(method)")
+            refused = await session.call_tool("describe", {"area": "sketchs"})
+            expect(refused.is_error and "sketch" in refused.content[0].text,
+                   "an unknown area is refused naming the areas")
+            found = await call("describe", query="mate")
+            expect("add_mate" in {r["name"] for r in found["methods"]},
+                   "describe(query) searches the methods")
             mate = (await call("describe", method="add_mate"))["methods"][0]
             expect("request_schema" in mate,
                    "describe('add_mate') carries its schemas")
             # The prose checks need every name the app publishes: the whole
             # answer, from the app.
-            desc = lobole.client.Client(port).call("describe")
+            desc = lobole.client.Client(port).call("describe", all=True)
             # Narrowed describe: its RPC parameter is named `method`, which
             # collided with _call's own first argument the first time an
             # agent used it (positional-only `/` is the fix). Pin it.

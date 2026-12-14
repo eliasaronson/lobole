@@ -237,7 +237,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "allow_large_mesh, as_assembly, keep_origin, min_sides, path, "
      "placement, representation, scale, turn_deg, units, up_axis",
      remote::NeedsPart | remote::NotInBatch,
-     remote::Returns<ImportStepAnswer>()},
+     remote::Returns<ImportStepAnswer>(), 1, "io"},
     {"export_step",
      "Export to STEP {path}: the active part (or {part}, from any tab), or — "
      "on an assembly tab — the assembly at its SOLVED placements. The file "
@@ -250,7 +250,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "(assembly) — placed body shapes — plus {products} and {instances}. "
      "No `deflection`: STEP is exact, so it is refused.",
      "path:string, part?:string|int, body?:int", remote::NotInBatch,
-     remote::Returns<remote::StepExportAnswer>()},
+     remote::Returns<remote::StepExportAnswer>(), 1, "io"},
     {"export_stl",
      "Export to STL {path, stl_deflection_mm?, body?}. On an ASSEMBLY tab "
      "it writes every visible placed body at its solved placement, as "
@@ -273,12 +273,12 @@ static constexpr MethodDoc ProjectMethods[] = {
      "re-meshed: `mesh_bodies` and `mesh_note` say so "
      "(docs/interchange/README.md#mesh-bodies).",
      "body, path, stl_deflection_mm", remote::NotInBatch,
-     remote::Returns<ExportStlAnswer>()},
+     remote::Returns<ExportStlAnswer>(), 1, "io"},
     {"export_brep",
      "Export to BREP {path}: the exact solid, so no `deflection` (that is "
      "export_stl's tessellation tolerance).",
      "body, path", remote::NeedsPart | remote::NotInBatch,
-     remote::Returns<remote::BrepExportAnswer>()},
+     remote::Returns<remote::BrepExportAnswer>(), 1, "io"},
     {"export_visual",
      "Export a visual-quality mesh (glTF/OBJ by extension) of "
      "the part or whole assembly. glTF is written in METRES and Y-up, as "
@@ -288,7 +288,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "ignore it. Answers {path, items, document, kind}: which tab it "
      "wrote (the active one) and whether it is a part or an assembly.",
      "deflection_mm, path", remote::NotInBatch,
-     remote::Returns<remote::VisualExportAnswer>()},
+     remote::Returns<remote::VisualExportAnswer>(), 1, "io"},
     {"checkpoint_create",
      "Name the current state of the whole project a version {name}.", "name",
      remote::NotInBatch, remote::Returns<remote::CheckpointCreated>()},

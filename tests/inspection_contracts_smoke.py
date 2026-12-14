@@ -92,7 +92,7 @@ def main():
                 pass
             snap.validate()
             # Request and response conform to the same published schema.
-            docs = raw.call('describe')
+            docs = raw.call('describe', all=True)
             methods = {row['name']: row for row in docs['methods']}
             for method in ('geometry_snapshot', 'validate_snapshot'):
                 assert set(methods[method]['params']) == set(

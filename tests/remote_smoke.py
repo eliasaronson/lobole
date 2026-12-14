@@ -1233,7 +1233,7 @@ def main():
         # listed method must be dispatchable (anything reaching a handler
         # errors on params/state, never "unknown method"), counts only grow,
         # and the newest dialect entries are present.
-        desc = d.call("describe")
+        desc = d.call("describe", all=True)
         names = [meth["name"] for meth in desc["methods"]]
         expect(len(names) == len(set(names)), "describe lists each method once")
         expect(len(names) >= 136, f"method count ratchet: {len(names)}")

@@ -125,7 +125,7 @@
   "delete_variable": ["name", "scope"],
   "derive_occurrence": ["bodies", "body_names", "name", "occurrence", "reference"],
   "derive_pattern": ["face", "name", "occurrence", "pattern"],
-  "describe": ["method"],
+  "describe": ["all", "area", "method", "query"],
   "design_sweep": ["async", "corners", "documents", "from_requirements", "max_points", "motion_budget_s", "outlive_client", "refine", "samples", "study_budget_s", "variables"],
   "design_sweep_result": ["job"],
   "dissolve_folder": ["folder"],

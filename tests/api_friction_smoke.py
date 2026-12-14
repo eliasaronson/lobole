@@ -62,7 +62,7 @@ def part_checks(d):
     refused(d, "add_feature", ["custom {origin"], feature={
         "type": "Revolve", "name": "Bad", "sketch_id": sk,
         "axis": {"kind": "diagonal"}, "angle_deg": 90, "mode": "new_body"})
-    kinds = d.call("describe")["axis_kinds"]
+    kinds = d.call("describe", area="enums")["axis_kinds"]
     expect("custom" in kinds and "datum_axis" in kinds, f"axis kinds: {kinds}")
 
     # A helix told to start a quarter turn round: its first point is on +Y.
@@ -204,9 +204,51 @@ def client_checks(port):
     expect([r["name"] for r in row["methods"]] == ["add_mate"]
            and "feature_types" not in row and "material_slugs" not in row,
            f"describe(method=) returns the one row: {sorted(row)}")
-    full = d.call("describe")
+    # describe() is the index (docs/scripting/rpc.md#describe): the areas,
+    # each with its method names, and none of the rows.
+    index = d.call("describe")
+    expect("methods" not in index and "feature_types" not in index,
+           f"describe() is the index, not the catalogue: {sorted(index)}")
+    full = d.call("describe", all=True)
     expect(len(full["methods"]) > 100 and "feature_types" in full,
-           "describe() with no method is still the whole catalogue")
+           "describe(all=True) is the whole catalogue")
+    listed = [n for a in index["areas"] for n in a.get("methods", [])]
+    expect(sorted(listed) == sorted(r["name"] for r in full["methods"]),
+           "the index names every method exactly once")
+    expect(all(a["count"] == len(a.get("methods", a.get("entries", [])))
+               and "\n" not in a["summary"] for a in index["areas"]),
+           "each area counts what it lists, in one line")
+    areas = {a["name"] for a in index["areas"]}
+    expect({"modeling", "sketch", "assembly", "routing", "drawings",
+            "studies", "io", "feature_types", "materials", "enums"} <= areas,
+           f"the areas an agent would guess: {sorted(areas)}")
+    sketch = d.call("describe", area="sketch")
+    expect({r["area"] for r in sketch["methods"]} == {"sketch"}
+           and "add_constraint" in {r["name"] for r in sketch["methods"]},
+           "describe(area=) answers that area's rows")
+    mats = d.call("describe", area="materials")
+    expect("pla" in mats["materials"] and "methods" not in mats,
+           "a vocabulary area answers its tables")
+    try:
+        d.call("describe", area="sketches")
+        raise AssertionError("describe accepted an unknown area")
+    except RuntimeError as e:
+        expect("unknown area 'sketches'" in str(e) and "sketch" in str(e)
+               and "modeling" in str(e),
+               f"an unknown area is refused naming the areas: {e}")
+    hits = d.call("describe", query="FILLET")
+    expect("fillet" in {r["name"] for r in hits["methods"]}
+           and "Fillet" in {t["type"] for t in hits["feature_types"]},
+           "describe(query=) finds methods and feature types, case ignored")
+    stl = {r["name"] for r in d.call("describe", query="export stl")["methods"]}
+    expect("export_stl" in stl and "export_step" not in stl,
+           f"every word of a query must match: {sorted(stl)}")
+    try:
+        d.call("describe", area="sketch", query="fillet")
+        raise AssertionError("describe took two narrowings")
+    except RuntimeError as e:
+        expect("one of method, area, query or all" in str(e),
+               f"two narrowings are refused: {e}")
     try:
         d.call("describe", method="add_mat")
         raise AssertionError("describe accepted an unknown method")

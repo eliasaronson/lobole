@@ -60,6 +60,8 @@ One row per method (`src/remote/RemoteHelpers.h`):
 | `params` | accepted top-level keys, comma-separated; `""` for none; `"*"` for a free-form spec the handler reads opaquely. The dispatcher refuses any other key before the handler runs; under `"*"` the handler checks its own. A row may type its keys, and is then a [contract](#typed-contracts) |
 | `flags` | what the dispatcher needs to know (below) |
 | `returns` | the response's shape in the [result grammar](#typed-results), required for every `list_*`, `get_*` and `check_*` method: the text, or the answer's struct, `remote::Returns<T>()` ([below](#an-answer-is-a-struct)) |
+| `since` | the `kApiVersion` it arrived in ([below](#the-api-version)); 1 when left out |
+| `area` | its area of [`describe`'s index](#describe), only where it is not its table's; left out otherwise |
 
 The flags are stated only where they differ from the default:
 
@@ -92,23 +94,61 @@ the part document, or the test records why it is gated anyway).
 
 ## `describe`
 
-`describe` returns every method with its `doc`, `params` (or
-`params_free_form: true`), `requires_part_doc` and `returns`, and a
-`request_schema` for a method with a [contract](#typed-contracts). `{method}`
-narrows the answer to that one row, with only `app`, `api_version` and
-`document_format_version` beside it, and refuses an unknown name naming the
-close matches. Without it, `describe` also publishes the vocabularies an agent otherwise has
-to guess: `feature_types` (each with its field list and its typed `contract`,
-[below](#typed-feature-specs)) and `sketch_entity_types` (each with its field
-list), `constraint_kinds`, `constraint_value_units`, `mate_types`,
-`relation_kinds`, `extrude_modes`, `extrude_end_modes`, `axis_kinds`,
-`drawing_dim_kinds`, `material_slugs` and `materials` (each slug's density,
-modulus, Poisson's ratio, yield and interlayer strength, a field the library
-does not know left out), `views`, the `document_format_version`, and the
-`inspection_contract` version and hash (below). The vocabularies come from
-the same tables the parsers refuse against, so `describe` cannot list a value
-the parser rejects. A feature type the parser accepts but `describe` does not
-list fails `FeatureFromJson` itself (`test_serialization.cpp`).
+The whole surface is most of a megabyte, and every new verb grows it, so
+`describe` answers it in parts, the way a large CLI's `help` does: a small
+index that is always affordable, and the details by area or by name.
+
+- **`describe` with no argument is the index**: `areas`, each with its
+  `name`, a one-line `summary`, a `count`, and its `methods` (their names)
+  or, for a vocabulary, its `entries`; beside them `app`, `api_version`,
+  `document_format_version`, the `inspection_contract` version and hash
+  (below), and `next`, which says how to go on.
+- **`{area}`** answers that area: its rows, each with its `doc`, `params`
+  (or `params_free_form: true`), `requires_part_doc`, `returns`, `since`,
+  `area`, and a `request_schema` for a method with a
+  [contract](#typed-contracts); or, for a vocabulary area, its tables. An
+  unknown area is refused naming the areas.
+- **`{query}`** answers the rows whose name or first sentence holds every
+  word of it, case ignored, with the feature types whose name does
+  (`{query: "chamfer"}` finds the type, which no method is named after).
+- **`{method}`** narrows the answer to that one row, with only `app`,
+  `api_version` and `document_format_version` beside it, and refuses an
+  unknown name naming the close matches.
+- **`{all: true}`** is everything at once: the index, every row and every
+  vocabulary. It is for a program that types itself from the surface (the
+  SDK at connect time, the gates), not for reading.
+
+One of the four at most; two are refused.
+
+The **method areas** come from the [tables](#the-methoddoc-table):
+`AllMethodTables` (`src/remote/RemoteDispatch.cpp`) names the area of each
+module's table, and a row of another area in it says so in its own last
+column (`MethodDoc::area`: the modeling table's sketch rows). So a new
+method is in its table's area without a line anywhere else, and a row or
+table naming an area `DescribeAreas()` does not have throws `logic_error`
+naming it; `tests/test_rpc_contract.cpp` ("every method is in an area")
+fails first, and on an area nothing is filed under. The areas, in the
+index's order, are `session`, `project`, `io`, `modeling`, `sketch`,
+`measure`, `assembly`, `motion`, `routing`, `catalog`, `configurations`,
+`drawings`, `print`, `sheet_metal`, `tubes`, `studies`, `requirements`,
+`cam`, `view` and `gui`.
+
+The **vocabulary areas** publish what an agent otherwise has to guess:
+`feature_types` (each feature type with its field list and its typed
+`contract`, [below](#typed-feature-specs), and `sketch_entity_types`, each
+with its field list), `materials` (`material_slugs`, and `materials`: each
+slug's density, modulus, Poisson's ratio, yield and interlayer strength, a
+field the library does not know left out) and `enums` (`constraint_kinds`,
+`constraint_value_units`, `mate_types`, `relation_kinds`, `joint_kinds`,
+`route_kinds`, `route_type_kinds`, `opening_shapes`, `extrude_modes`,
+`extrude_end_modes`, `axis_kinds`, `drawing_dim_kinds`, `views`). The
+vocabularies come from the same tables the parsers refuse against, so
+`describe` cannot list a value the parser rejects. A feature type the
+parser accepts but `describe` does not list fails `FeatureFromJson` itself
+(`test_serialization.cpp`).
+
+To look something up, call `describe` for the index, then `describe
+{area}` for the area it names; `{query}` when the name is a guess.
 
 ### The API version
 

@@ -343,7 +343,7 @@ def main():
     if not prof.get("bed_mm") or not prof.get("layer_height_mm"):
         fail(f"'{args.profile}' states no bed or layer: the printed parts "
              "cannot be weighed or laid out")
-    describe = d.call("describe")
+    describe = d.call("describe", area="materials")
     library_matches(describe)
     mat = prof["material"]
     service = describe["materials"][mat].get("service_max_c") or fail(

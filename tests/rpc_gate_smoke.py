@@ -109,7 +109,7 @@ def main():
     problems = []
     try:
         d = Client.wait_for(app.port)
-        gated = sorted(m["name"] for m in d.call("describe")["methods"]
+        gated = sorted(m["name"] for m in d.call("describe", all=True)["methods"]
                        if m.get("requires_part_doc"))
         bodies = handler_bodies()
 

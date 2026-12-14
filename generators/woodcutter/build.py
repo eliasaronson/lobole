@@ -957,7 +957,7 @@ def main():
     # need to come apart (docs/tolerances/README.md).
     # The material's strength, as the studies read it: the crank end is
     # sized from it for the lean (woodcutter_spec.lean_sizes).
-    strength = d.call("describe")["materials"].get(mat)
+    strength = d.call("describe", area="materials")["materials"].get(mat)
     if not strength or not all(strength.get(k) for k in
                                ("yield_mpa", "interlayer_mpa")):
         fail(f"the app states no yield and interlayer strength for "

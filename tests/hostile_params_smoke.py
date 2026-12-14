@@ -945,7 +945,7 @@ def run(binary, work, args):
     t0 = time.time()
     sw = Sweep(binary, work)
     try:
-        described = sw.d.call("describe")
+        described = sw.d.call("describe", all=True)
         rows = {m["name"]: m for m in described["methods"]}
         feature_types = [t["type"] for t in described["feature_types"]]
         fixture_types = {f["type"] for f in sw.features}

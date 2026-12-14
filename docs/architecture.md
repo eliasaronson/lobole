@@ -394,7 +394,10 @@ RPC handlers keep their own poll so they answer from a finished result.
   `returns` (every row names its answer's C++ struct via
   `remote::Returns<T>()`, declared in `src/remote/results/`, which the
   handler fills and answers with `remote::Answer`:
-  [rpc.md](scripting/rpc.md#an-answer-is-a-struct)).
+  [rpc.md](scripting/rpc.md#an-answer-is-a-struct)). The table's area
+  of `describe`'s index is named once, in `AllMethodTables`; a row of
+  another area says so in its `area` column
+  ([rpc.md](scripting/rpc.md#describe)).
 - **The `flags` column is the gate**, stated on the row rather than kept in a
   list apart from the handler: `NeedsPart` (refuses unless a part tab is
   active), `NotInBatch` (reaches outside the document, or makes an edit no

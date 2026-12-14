@@ -247,7 +247,7 @@ def main():
         # so it cannot drift again either way: a claim with no branch fails,
         # and a branch nobody documented fails too.
         row = None
-        for mrow in d.call("describe")["methods"]:
+        for mrow in d.call("describe", area="measure")["methods"]:
             if mrow["name"] == "measure":
                 row = mrow["doc"].lower()
         expect(row is not None, "describe has a measure row")

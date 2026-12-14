@@ -688,7 +688,9 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   (docs/modeling/README.md#features)."""),
 ]
 
-FEATURE_TAIL = f"""Call the `describe` tool for the authoritative method/type/enum lists.
+FEATURE_TAIL = f"""The `describe` tool has the authoritative lists: describe() the areas
+and their methods, describe(area='feature_types') every type's fields,
+describe(area='enums') the enum values.
 
 {AXIS_REF}
 
@@ -820,7 +822,9 @@ The loop that works — follow it every time:
    Never guess ids — read them from tool results or get_state. Read a
    type's format before its first use: help('feature/<Type>'), several in
    one call (help('feature/Sketch,Extrude,Fillet')); help('features')
-   lists the types. Unknown fields ERROR instead of vanishing, so trust
+   lists the types. A method you cannot name: describe() lists the areas
+   and their methods, describe(area='sketch') one area's methods with
+   their keys, describe(query='mirror') searches. Unknown fields ERROR instead of vanishing, so trust
    the error text — it names the accepted vocabulary.
 4. VERIFY after every mutating step — the order is EXECUTE, MEASURE, then
    RENDER. Measure first: every call that rebuilds the part answers `regen`
@@ -1257,7 +1261,7 @@ INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "conversational surface; EVERY other RPC (assemblies, drawings, studies, "
     "configurations, sketch constraints, imports and exports, raw GUI "
     "actions) is reached with rpc('<method>', {...}) and documented by "
-    "help('<method>'). For a part built with loops or computed arguments, "
+    "help('<method>'); describe() lists them by area. For a part built with loops or computed arguments, "
     "execute_script (python with the client pre-bound as `d`) beats a tool "
     "call per step. For many edits at once, rpc('batch', {'calls': [...]}) "
     "runs them as ONE transaction — one regeneration, one undo step, and a "
@@ -1813,66 +1817,92 @@ def _first_sentence(doc, cap=120):
     return out
 
 
-def describe_index(desc):
-    """describe() as the tool answers it: each method's name, first
-    sentence and parameter keys, and every type and enum table as the app
-    gives it but the feature types' contracts. The full answer is most of
-    a megabyte, nearly all of it the methods' prose, `returns` and
-    schemas, which describe(method) still has
+def describe_rows(desc):
+    """describe(area=...) and describe(query=...) as the tool answers them:
+    each method's name, first sentence and parameter keys, and a feature
+    type's fields in words. The rest of a row -- its whole prose,
+    `returns`, the request and result schemas -- is describe(method=...)'s,
+    and a feature type's contract is help('feature/<Type>')'s
     (docs/scripting/mcp.md#the-tool-surface)."""
     out = dict(desc)
-    methods = []
-    for row in desc.get("methods", []):
-        short = {"name": row["name"],
-                 "doc": _first_sentence(row.get("doc", ""))}
-        if row.get("params_free_form"):
-            short["params_free_form"] = True
-        elif row.get("params"):
-            short["params"] = row["params"]
-        if row.get("requires_part_doc"):
-            short["requires_part_doc"] = True
-        methods.append(short)
-    out["methods"] = methods
-    # A feature type's fields in words; its typed contract is in
-    # help('feature/<Type>') beside its format.
-    out["feature_types"] = [{"type": ft["type"], "params": ft.get("params", "")}
-                            for ft in desc.get("feature_types", [])]
-    out["index"] = ("each method's doc cut to its first sentence; "
-                    "describe(method) is the whole row with its request and "
-                    "result schemas, help('<method>') its prose, "
-                    "help('feature/<Type>') a feature type's format and "
-                    "contract")
+    if "methods" in desc:
+        methods = []
+        for row in desc["methods"]:
+            short = {"name": row["name"],
+                     "doc": _first_sentence(row.get("doc", ""))}
+            if row.get("params_free_form"):
+                short["params_free_form"] = True
+            elif row.get("params"):
+                short["params"] = row["params"]
+            if row.get("requires_part_doc"):
+                short["requires_part_doc"] = True
+            methods.append(short)
+        out["methods"] = methods
+    if "feature_types" in desc:
+        # A type's field NAMES, from its contract: the prose of every field
+        # and its unit is most of the table (36 KB of it), and
+        # help('feature/<Type>') serves it beside the format, which is read
+        # before a type's first use anyway.
+        import re
+        out["feature_types"] = [
+            {"type": ft["type"],
+             "fields": [k for k in re.findall(
+                 r"(?:^|,\s*)([a-z_0-9]+)\??:", ft.get("contract", ""))
+                 if k not in _SPEC_COMMON_KEYS]}
+            for ft in desc["feature_types"]]
+        out["feature_fields"] = (
+            "each type's own keys; every spec also takes "
+            + ", ".join(sorted(_SPEC_COMMON_KEYS - {"type"}))
+            + ". help('feature/<Type>') has each field's unit and meaning")
+    out["rows"] = ("each method's doc cut to its first sentence; "
+                   "describe(method=...) is the whole row with its request "
+                   "and result schemas, help('<method>') its prose, "
+                   "help('feature/<Type>') a feature type's format, fields "
+                   "and contract")
     return out
 
 
-@_tool("The app's own tables: every method (name, one-line doc, the "
-       "`params` keys it accepts), feature_types and "
-       "sketch_entity_types (each field and its unit), and the enums "
-       "(constraint_kinds, mate_types, material_slugs, ...). With no "
-       "argument it is the index; describe(method) is that method's whole "
-       "row, request and result schemas included -- read it before "
-       "guessing a key, since an unrecognised key is REFUSED, not ignored.",
-       more="Top-level keys: methods (name + doc + the `params` keys it "
-       "accepts + requires_part_doc), feature_types and "
-       "sketch_entity_types (each with a `params` string naming every "
-       "field AND its unit, and its typed `contract`), constraint_kinds, "
-       "constraint_value_units (what the number beside each dimensional "
-       "kind means), mate_types, relation_kinds, extrude_modes, "
-       "extrude_end_modes, axis_kinds, material_slugs, drawing_dim_kinds, "
-       "inspection_contract, document_format_version. The index form "
-       "(no `method`) cuts each method's doc to its first sentence and "
-       "leaves out `returns`, request_schema and result_schema, which "
-       "together are most of a megabyte (describe(method) has them), and "
-       "the feature types' `contract` (help('feature/<Type>') has it). A "
-       "method with params_free_form: true reads its params object "
-       "opaquely, so the prose (help('<method>')) is the only guide "
-       "there. A feature type's format in prose is "
-       "help('feature/<Type>').")
-def describe(method: str = "") -> dict:
+# The keys every feature spec may carry beside its type's own
+# (docs/scripting/rpc.md#typed-feature-specs).
+_SPEC_COMMON_KEYS = {"type", "name", "id", "material", "appearance",
+                     "face_appearance", "suppressed"}
+
+
+@_tool("The API by area. describe(): the areas (modeling, sketch, ..., "
+       "feature_types, materials) and their methods. "
+       "area='sketch': its methods and their keys. query='fillet': search. "
+       "method='add_mate': the whole row; read it before guessing a key "
+       "(an unknown one is REFUSED).",
+       more="Give one of method, area, query at most. An unknown area is "
+       "refused naming the areas. The rows of describe(area) and "
+       "describe(query) cut each doc to its first sentence and leave out "
+       "`returns`, request_schema and result_schema (describe(method) has "
+       "them). The vocabulary areas: feature_types (each feature type's "
+       "field names -- help('feature/<Type>') has each field's unit -- and "
+       "sketch_entity_types, each with a `params` string naming every "
+       "field AND its unit), materials (material_slugs, and materials: "
+       "each slug's density, modulus, Poisson's ratio, strengths), enums "
+       "(constraint_kinds, constraint_value_units -- what the number beside "
+       "each dimensional kind means -- mate_types, relation_kinds, "
+       "joint_kinds, route_kinds, route_type_kinds, opening_shapes, "
+       "extrude_modes, extrude_end_modes, axis_kinds, drawing_dim_kinds, "
+       "views). A method with params_free_form: true reads its params "
+       "object opaquely, so the prose (help('<method>')) is the only guide "
+       "there. A feature type's format in prose is help('feature/<Type>').")
+def describe(method: str = "", area: str = "", query: str = "") -> dict:
+    given = [k for k, v in (("method", method), ("area", area),
+                            ("query", query)) if v]
+    if len(given) > 1:
+        raise ValueError("describe takes one of method, area or query; it "
+                         f"was given {' and '.join(given)}")
     if method:
         out = _call("describe", method=method)
+    elif area:
+        out = describe_rows(_call("describe", area=area))
+    elif query:
+        out = describe_rows(_call("describe", query=query))
     else:
-        out = describe_index(_call("describe"))
+        out = _call("describe")
     # Which instance answered. Everything below describes an app; this says
     # WHICH app, so a session cannot quietly be about the wrong window.
     out["attached"] = attached_to()
@@ -3297,7 +3327,9 @@ _reference("ui_action", _UI_ACTION_DOC)
        more="Importing a file: rpc('import_step', {path}) reads EVERY 3D "
        "format (STEP, IGES, STL, OBJ, PLY, glTF, BREP), "
        "rpc('import_sketch', {path}) a DXF or SVG into a sketch. "
-       "describe() lists the methods. Prefer this over guessing.")
+       "describe() lists the areas and their methods, "
+       "describe(area='<area>') one area's rows, describe(query='<word>') "
+       "searches them. Prefer this over guessing.")
 def rpc(method: str, params: dict | None = None,
         precise: bool = False, sheet: bool = False) -> dict | str | tuple:
     if method == "render_sheet":
@@ -3665,7 +3697,8 @@ def help(method: str = "", example: str = "") -> dict:
                               "served": served_documents()},
                 "examples": [e["name"] for e in EXAMPLES],
                 "hint": "help('add_mate') for one; describe() for the "
-                        "app's own authoritative type tables; "
+                        "app's areas, then describe(area='enums') or "
+                        "describe(area='feature_types') for its tables; "
                         "help('docs/simulation/README.md#buckling') for a "
                         "document's section; help('examples') for builds "
                         "that run."}
@@ -3699,7 +3732,9 @@ def _app_feature_types():
     if key not in _feature_cache:
         _feature_cache.clear()
         _feature_cache[key] = {ft["type"]: ft
-                               for ft in _call("describe")["feature_types"]}
+                               for ft in _call("describe",
+                                               area="feature_types")[
+                                                   "feature_types"]}
     return _feature_cache[key]
 
 

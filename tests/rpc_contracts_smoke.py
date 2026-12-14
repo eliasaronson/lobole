@@ -235,7 +235,7 @@ def check_revision_guard(raw):
     assert rev['part_id'] == raw.call('list_parts')['active_id'], rev
     snap = raw.call('geometry_snapshot', part_id=rev['part_id'], body=0)
     assert snap['revision'] == rev, (snap['revision'], rev)
-    slug = raw.call('describe')['material_slugs'][0]
+    slug = raw.call('describe', area='materials')['material_slugs'][0]
     body = state['bodies'][0]['created_by']
 
     out = raw.call('set_material', feature_id=body, material=slug,
@@ -329,7 +329,7 @@ def check_feature_contracts(raw):
     class for the code, the diagnostic the SDK's preflight gives, and
     nothing built."""
     app = App(raw)
-    types = {t["type"]: t for t in raw.call("describe")["feature_types"]}
+    types = {t["type"]: t for t in raw.call("describe", area="feature_types")["feature_types"]}
     expected = generate_rpc_contracts.feature_contracts()
     assert set(types) == set(expected), set(types) ^ set(expected)
     # The four element fields that take a query in place of their list
@@ -505,7 +505,7 @@ def main():
             raw = running.client
             raw.call('new_project')
             raw.call('add_part', name='probe')
-            docs = raw.call('describe')
+            docs = raw.call('describe', all=True)
             rows, typed = check_schemas(raw, docs)
             check_refusals(raw, rows, typed)
             check_uncontracted(raw)

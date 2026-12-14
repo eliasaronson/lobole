@@ -279,7 +279,7 @@ def main():
         from lobole.client import Client
         d = Client.wait_for(app.port)
         try:
-            desc = d.call("describe")
+            desc = d.call("describe", all=True)
             has_cam = d.call("ping").get("features", {}).get("cam", True)
         finally:
             d.close()
@@ -348,6 +348,11 @@ def main():
         # An older spelling the app still accepts, which a tool has no
         # reason to offer beside the current one.
         keys -= {"delete_feature": {"id"}}.get(name, set())
+        # describe's `all` is the whole surface at once, a megabyte, for a
+        # program that types itself from it (the SDK): never an answer for
+        # a conversation, whose way in is the index and its areas
+        # (docs/scripting/rpc.md#describe).
+        keys -= {"describe": {"all"}}.get(name, set())
         if takes != keys:
             problems.append(
                 f"tool {name}: takes {sorted(takes - keys)} the app does "

@@ -129,12 +129,15 @@ reached with **`rpc(method, params)`** and documented by **`help(method)`**.
   description, beside the app's row for a tool in front of an RPC.
   `add_feature`'s description carries `FEATURE_INDEX`, every feature type
   in a few words, not the formats ([format documentation](#format-documentation)).
-- `describe()` through the tool is the index form (`describe_index`):
-  each method's name, its doc cut to the first sentence, its parameter
-  keys, the feature types' `params`, and every enum table. The app's whole
-  answer is most of a megabyte, nearly all of it the methods' prose,
-  `returns` and schemas; `describe(method)` keeps the whole row, schemas
-  included, and a feature type's `contract` is in `help('feature/<Type>')`.
+- `describe()` through the tool is the app's index
+  ([rpc.md](rpc.md#describe)): the areas, each with one line and its
+  method names. `describe(area=...)` and `describe(query=...)` answer rows
+  cut down by `describe_rows`: each method's name, its doc to the first
+  sentence, its parameter keys, and a feature type's `params`; the whole
+  row, `returns` and schemas included, is `describe(method=...)`'s, and a
+  feature type's `contract` is in `help('feature/<Type>')`. An agent that
+  needs a method it cannot name calls `describe()`, then
+  `describe(area=...)` for the area it names.
 - `screenshot` and `render_still` return the image inline, and so does
   `rpc('render_sheet')`; `sheet=True` on `rpc` and `execute_script` adds
   one after the call ([build and see](#build-and-see)).
@@ -526,8 +529,9 @@ through the transport and holds each answer to its own row.
   neither a tool nor an RPC. Through the transport it also holds
   `help('feature/<Type>')` to its row for every type, a typo to a refusal
   naming the type, a refused `add_feature` to naming the format,
-  `help('<tool>')` to the tool's whole prose, and `describe()` to its
-  index form under `DESCRIBE_LIMIT`; skips without the `mcp` SDK. It runs
+  `help('<tool>')` to the tool's whole prose, `describe()` to the index
+  under `DESCRIBE_INDEX_LIMIT` and each `describe(area=...)` under
+  `DESCRIBE_AREA_LIMIT`; skips without the `mcp` SDK. It runs
   `--headless` with a renderer (`renders=True`) and checks
   [build and see](#build-and-see): a batch and a script with
   `sheet=True` answer one image whose footer volume is the final one, a

@@ -417,10 +417,13 @@ def method_help(call, method="", reference=None):
     """
     reference = reference or {}
     if not method:
-        rows = call("describe")["methods"]
-        return {"methods": sorted({r["name"] for r in rows} | set(reference)),
+        # The index names every method, area by area.
+        names = {n for area in call("describe")["areas"]
+                 for n in area.get("methods", [])}
+        return {"methods": sorted(names | set(reference)),
                 "hint": "help('add_mate') for one method; describe() for "
-                        "the app's type tables and enums"}
+                        "the app's areas, describe(area='enums') or "
+                        "describe(area='feature_types') for its tables"}
     try:
         row = call("describe", method=method)["methods"][0]
     except Refused as e:

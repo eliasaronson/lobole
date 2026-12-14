@@ -96,7 +96,7 @@ def main():
             mesher = features.get("mesher", True)
             part, occ, setup = build_fixture(d, cam)
             world = World(d, app, work)
-            methods = d.call("describe")["methods"]
+            methods = d.call("describe", all=True)["methods"]
             tabs = [part["name"], "Asm", "Dwg"] + (["Job"] if cam else [])
 
             def note(cond, msg):

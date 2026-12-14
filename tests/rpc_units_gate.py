@@ -152,6 +152,9 @@ ALLOW_RESULT = {
     # A bimetal's tolerance on specific curvature: a dimensionless fraction
     # (0.04 = +/- 4 %, CADMaterials.h), not a length.
     ("describe", "specific_curvature_tolerance"),
+    # The name of an area of describe's index (session, modeling, ...;
+    # docs/scripting/rpc.md#describe), not a surface's area.
+    ("describe", "area"),
 }
 
 

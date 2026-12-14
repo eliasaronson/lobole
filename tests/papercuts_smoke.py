@@ -43,7 +43,7 @@ def main():
         d.call("new_project")
 
         # --- describe: every feature type documents its dialect -----------
-        desc = d.call("describe")
+        desc = d.call("describe", area="feature_types")
         undocumented = [f["type"] for f in desc["feature_types"]
                         if not f.get("params")]
         expect(not undocumented, f"feature types without params: "

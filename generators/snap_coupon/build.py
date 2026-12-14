@@ -684,7 +684,7 @@ def main():
                          "between, e.g. 0.5,1,1.5")
     if not fractions or fractions[0] <= 0.0:
         raise SystemExit("snap_coupon: --fractions are more than 0")
-    mats = d.call("describe")["materials"]
+    mats = d.call("describe", area="materials")["materials"]
     mat = mats.get(prof["material"], {})
     if not mat.get("yield_strain_pct"):
         known = sorted(k for k, v in mats.items()

@@ -345,7 +345,7 @@ class App(_RpcSurface):
 
     def __init__(self, remote):
         self._remote = remote
-        d = remote.call("describe")
+        d = remote.call("describe", all=True)
         self._schemas = {m["name"]: m["request_schema"] for m in d["methods"]
                          if "request_schema" in m}
         self._inspection_contract = d.get("inspection_contract", {})

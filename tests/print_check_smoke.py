@@ -313,7 +313,7 @@ def main():
             "undercut_mm": 0.5})
         expect(hook["regen"]["ok"], f"the hook built: {hook['regen']}")
         rep = hook["report"]
-        pla = d.call("describe")["materials"]["pla"]
+        pla = d.call("describe", area="materials")["materials"]["pla"]
         stress = pla["young_gpa"] * 1000 * rep["root_strain_pct"] / 100
         # Printed as modelled the hook stands UP the print direction: all of
         # its root's bending stress pulls its layers apart.

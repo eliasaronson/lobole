@@ -1881,8 +1881,10 @@ optional axis alignment.
 
 ## RPCs
 
-In `src/remote/RemoteModeling.cpp` (`describe` lists `sketch_entity_types`,
-`constraint_kinds`, `constraint_value_units`):
+In `src/remote/RemoteModeling.cpp`, in `describe`'s `sketch` area
+(`describe {area: "sketch"}`; `{area: "feature_types"}` lists
+`sketch_entity_types`, `{area: "enums"}` `constraint_kinds` and
+`constraint_value_units`):
 
 | method | params | notes |
 |---|---|---|

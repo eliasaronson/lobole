@@ -25,7 +25,8 @@ instance's binary has been rebuilt since it started (`ping`'s
 ## The generated layer
 
 The RPC surface is not written by hand. At connect time `App` reads
-`describe` and every documented method becomes an attribute:
+`describe {all: true}` (the whole surface, [rpc.md](rpc.md#describe)) and
+every documented method becomes an attribute:
 `app.add_feature(...)`, `app.contact_report(...)`, `app.frame(...)`. Keyword
 arguments are checked against the row's parameter list before the round
 trip, and a wrong one is refused naming the keys the method does take

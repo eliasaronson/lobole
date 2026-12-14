@@ -598,7 +598,7 @@ stresses and moduli MPa) with mass in tonnes, so frequencies come out in Hz.
 The material library (`src/cad/CADMaterials.h`) stores `youngGPa`, `poisson`,
 `yieldMPa`, `interlayerMPa` (a printed material's strength across its
 layers, [printed layers](#printed-layers)) and `density` (kg/m³), each 0
-when unknown; `describe` lists them as `materials` (with the thermal
+when unknown; `describe {area: "materials"}` lists them as `materials` (with the thermal
 numbers, `conductivity_w_mk`, `expansion_per_k` and `service_max_c`, and a
 bimetal's constants under `bimetal`; a field the library does not know is
 left out). A body whose material

@@ -479,7 +479,7 @@ def strain_on_a_face(d, study, face, res):
            f"a static result's largest principal strain: {top}")
     # Never more than the largest stress over the modulus stretches a bar
     # with every other stress helping: (1 + nu) sigma_1 / E bounds it loosely.
-    pla = d.call("describe")["materials"]["pla"]
+    pla = d.call("describe", area="materials")["materials"]["pla"]
     bound = 100 * (1 + 2 * pla["poisson"]) * res["max_von_mises_mpa"]["value"] \
         * 3 / (pla["young_gpa"] * 1000)
     expect(top["value"] < bound, f"a strain of the stress's size: {top}")
@@ -578,7 +578,7 @@ def printed_layers(d, study, created_by, fixed_face, res):
     expect(abs(r["interlayer_factor_of_safety"] - 17.0 / across) < 1e-6,
            f"against PLA's interlayer strength: {r}")
     strain_on_a_face(d, study, face, r)
-    mats = d.call("describe")["materials"]
+    mats = d.call("describe", area="materials")["materials"]
     expect(mats["pla"]["yield_strain_pct"] == 2.9
            and "Prusament" in mats["pla"]["yield_strain_source"]
            and mats["petg"]["yield_strain_pct"] == 5.1

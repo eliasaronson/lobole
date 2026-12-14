@@ -80,7 +80,7 @@ def main():
         expect(seed.returncode == 0, f"the profiles seed: {seed.stderr}")
         proc = {"profile": "K5 PLA on P1S"}
         # The crank end is sized for a lean against the material's strength.
-        mat = d.call("describe")["materials"]["pla"]
+        mat = d.call("describe", area="materials")["materials"]["pla"]
         strength = {k: mat[k] for k in ("yield_mpa", "interlayer_mpa")}
         s0 = S.solve(120.0, 0.0, 0.0, strength)
         gap = d.call("print_allowance", kind="gap", size_mm=s0["d_rod"],

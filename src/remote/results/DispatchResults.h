@@ -1038,6 +1038,8 @@ LOBOLE_RESULT(RenderSheetAnswer, path, views, footer, warnings)
 // documents, made from the row's grammar.
 struct DescribeMethod {
   std::string name;
+  // Its area of the index (DescribeAreas, docs/scripting/rpc.md#describe).
+  std::string area;
   std::string doc;
   bool requires_part_doc;
   std::optional<bool> params_free_form;
@@ -1048,9 +1050,9 @@ struct DescribeMethod {
   std::optional<remote::AnyValue> returns_schema;
   std::optional<remote::AnyValue> result_schema;
 };
-LOBOLE_RESULT(DescribeMethod, name, doc, requires_part_doc, params_free_form,
-              params, returns, since, request_schema, returns_schema,
-              result_schema)
+LOBOLE_RESULT(DescribeMethod, name, area, doc, requires_part_doc,
+              params_free_form, params, returns, since, request_schema,
+              returns_schema, result_schema)
 
 struct DescribeInspectionContract {
   int version;
@@ -1107,12 +1109,31 @@ LOBOLE_RESULT(DescribeMaterial, name, density_kg_m3, young_gpa, poisson,
               yield_strain_source, conductivity_w_mk, expansion_per_k,
               service_max_c, bimetal)
 
-// The methods; without `method`, also every vocabulary a call takes.
+// One area of the index: a group of methods (`methods`, their names) or a
+// vocabulary (`entries`: the feature and entity types, the material slugs,
+// or the enum tables' names), with how many.
+struct DescribeArea {
+  std::string name;
+  std::string summary;
+  int count;
+  std::optional<std::vector<std::string>> methods;
+  std::optional<std::vector<std::string>> entries;
+};
+LOBOLE_RESULT(DescribeArea, name, summary, count, methods, entries)
+
+// With no argument, the index: the areas, each with its method names
+// (docs/scripting/rpc.md#describe). {area} is that area's rows or its
+// vocabulary tables, {query} the rows that match, {method} one row, and
+// {all: true} everything at once: every row and every vocabulary.
 struct DescribeAnswer {
   std::string app;
   int api_version;
   int document_format_version;
-  std::vector<DescribeMethod> methods;
+  std::optional<std::string> area;
+  std::optional<std::string> query;
+  std::optional<std::vector<DescribeArea>> areas;
+  std::optional<std::string> next;
+  std::optional<std::vector<DescribeMethod>> methods;
   std::optional<DescribeInspectionContract> inspection_contract;
   std::optional<std::vector<DescribeFeatureType>> feature_types;
   std::optional<std::vector<DescribeEntityType>> sketch_entity_types;
@@ -1132,10 +1153,10 @@ struct DescribeAnswer {
   std::optional<std::map<std::string, DescribeMaterial>> materials;
   std::optional<std::vector<std::string>> views;
 };
-LOBOLE_RESULT(DescribeAnswer, app, api_version, document_format_version,
-              methods, inspection_contract, feature_types, sketch_entity_types,
-              constraint_kinds, mate_types, relation_kinds, joint_kinds,
-              route_kinds, route_type_kinds, opening_shapes,
+LOBOLE_RESULT(DescribeAnswer, app, api_version, document_format_version, area,
+              query, areas, next, methods, inspection_contract, feature_types,
+              sketch_entity_types, constraint_kinds, mate_types, relation_kinds,
+              joint_kinds, route_kinds, route_type_kinds, opening_shapes,
               constraint_value_units, extrude_modes, extrude_end_modes,
               drawing_dim_kinds, axis_kinds, material_slugs, materials, views)
 

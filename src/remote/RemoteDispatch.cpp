@@ -115,6 +115,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <thread>
 
 #include "imgui.h"
@@ -356,10 +357,11 @@ bool ApplyStandardView(ui::AppState& state, const std::string& name, bool fit,
   return true;
 }
 
-// The methods RemoteServer dispatches itself (viewport, camera, selection,
-// project tabs, UI events). describe: one row per `m ==` branch — extend
-// together. `screenshot` and the UI actions are dispatched outside
-// HandleSemantic but are part of the same surface.
+// The methods RemoteServer dispatches itself, a table per area of
+// describe's index (AllMethodTables): the session here, then the viewport,
+// the settings, the project's tabs and the UI events. describe: one row per
+// `m ==` branch — extend together. `screenshot` and the UI actions are
+// dispatched outside HandleSemantic but are part of the same surface.
 static constexpr remote::MethodDoc kServerMethods[] = {
     {"batch",
      "Run {calls: [{method, params}]} as ONE transaction: one regeneration "
@@ -405,12 +407,19 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "expect?:object, rollback_on?:'regen'|'expect'|'both'",
      remote::NoFlags, remote::Returns<remote::BatchAnswer>()},
     {"describe",
-     "This endpoint: methods (each with the parameter keys it accepts, and "
-     "a request_schema where the row is typed), "
-     "feature/entity/constraint types, enums, and the document format "
-     "version. {method} narrows the answer to that method's row alone "
-     "(no type tables); an unknown method is refused naming close matches.",
-     "method?:string", remote::NoFlags,
+     "This endpoint, in parts (docs/scripting/rpc.md#describe): with no "
+     "argument the index -- the areas (session, modeling, sketch, assembly, "
+     "studies, cam, ..., and the vocabularies feature_types, materials and "
+     "enums), each with one line and its method or entry names. {area} "
+     "answers that area's rows (doc, params, requires_part_doc, returns, "
+     "request_schema) or its vocabulary tables; an unknown area is refused "
+     "naming the areas. {query} answers the rows whose name or first "
+     "sentence holds every word of it, case ignored, and the feature types "
+     "it names. {method} narrows to that method's row alone; an unknown "
+     "method is refused naming close matches. {all: true} is every row and "
+     "every vocabulary at once, for a program that reads the whole surface. "
+     "One of the four at most.",
+     "method?:string, area?:string, query?:string, all?:bool", remote::NoFlags,
      remote::Returns<remote::DescribeAnswer>()},
     {"ping",
      "Liveness check; returns {ok, app, port, pid, mode, ui_actions, "
@@ -623,6 +632,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "Redo one step; on a part tab with the bodies' `digest`, "
      "`feature_count` and `revision`, as undo.",
      "", remote::NotInBatch, remote::Returns<remote::RedoAnswer>()},
+};
+
+// The viewport: camera, picks, captures and renders.
+static constexpr remote::MethodDoc kViewMethods[] = {
     {"view",
      "Orient the camera to a named view {name: front|back|left|right|top|"
      "bottom|iso}. Answers where it stands: `position` and `target` (mm), "
@@ -744,6 +757,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "GPU idle enough to drop its clocks.",
      "hud, renders, reset, window", remote::NeedsRenderer,
      remote::Returns<remote::FrameStatsAnswer>()},
+};
+
+// The user's preferences, keymap and layout.
+static constexpr remote::MethodDoc kSettingsMethods[] = {
     {"get_settings",
      "Read the user preferences (docs/ui/settings.md). `devices` (the "
      "graphics devices this machine offers) is empty on a --headless "
@@ -778,6 +795,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      remote::Returns<remote::KeybindingAnswer>()},
     {"reset_layout", "Reset the dock layout.", "", remote::NotInBatch,
      remote::Returns<remote::Done>()},
+};
+
+// The project's tabs.
+static constexpr remote::MethodDoc kTabMethods[] = {
     {"add_part", "Add a new empty part tab.", "name?:string",
      remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
     {"add_assembly", "Add an assembly tab.", "name?:string", remote::NotInBatch,
@@ -791,6 +812,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "", remote::NoFlags, remote::Returns<remote::ListPartsAnswer>()},
     {"rename_part", "Rename a part.", "new_name:string, part:string|int",
      remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
+};
+
+// Driving the GUI as a user does: each goes on the ImGui queue (UiAction).
+static constexpr remote::MethodDoc kUiMethods[] = {
     {"menu_click", "Drive a menu item by path, e.g. \"Edit/Undo\".", "path",
      remote::UiAction, remote::Returns<remote::Done>()},
     {"menu_items",
@@ -892,31 +917,170 @@ static constexpr remote::MethodDoc kServerMethods[] = {
 // methods that DO NOT EXIST (export_mesh, move_feature, rename_feature): dead
 // entries a list apart from its handlers accumulates in silence.
 // docs/architecture.md#the-remote-json-rpc.
-// Every module's table, in describe's order: the one list of them.
-std::span<const std::span<const remote::MethodDoc>> AllMethodTables() {
-  static const std::span<const remote::MethodDoc> tables[] = {
-      kServerMethods,
-      remote::ModelingMethodDocs(),
-      remote::ProjectMethodDocs(),
-      remote::TemplateMethodDocs(),
-      remote::AssemblyMethodDocs(),
-      remote::MotionMethodDocs(),
-      remote::ReactionsMethodDocs(),
-      remote::RoutingMethodDocs(),
-      remote::MeasureMethodDocs(),
-      remote::ContactMethodDocs(),
-      remote::PrintFitMethodDocs(),
-      remote::CatalogMethodDocs(),
-      remote::CamMethodDocs(),
-      remote::DrawingMethodDocs(),
-      remote::ConfigurationMethodDocs(),
-      remote::SheetMetalMethodDocs(),
-      remote::TubeMethodDocs(),
-      remote::SourcesMethodDocs(),
-      remote::PrintMethodDocs(),
-      remote::SimulationMethodDocs(),
-      remote::RequirementMethodDocs()};
+// The areas describe's index groups the surface by
+// (docs/scripting/rpc.md#describe), in the index's order: the method areas
+// AllMethodTables files every row under, then the vocabularies. An agent
+// reads this list first, so a name is the word it would guess and a summary
+// is one line.
+std::span<const DescribeAreaDef> DescribeAreas() {
+  static constexpr DescribeAreaDef areas[] = {
+      {"session",
+       "The connection and the app: batch (many calls as one transaction), "
+       "describe, ping, get_state, undo/redo, background jobs, crash "
+       "reports, settings and keymap.",
+       false},
+      {"project",
+       "The project and its history: new/open/save, part and assembly tabs, "
+       "variables, tables, units, folders, checkpoints, branches and merges, "
+       "git remotes, autosave, generated components.",
+       false},
+      {"io",
+       "Files in and out: import_step reads every 3D format, import_sketch a "
+       "DXF or SVG into a sketch; STEP, STL, BREP and visual exports (an "
+       "area's own exporters stay in it: describe(query='export')).",
+       false},
+      {"modeling",
+       "Part features: add, modify, delete, suppress, roll back, preview; "
+       "derived copies, feature templates, materials and appearance, mass "
+       "overrides, literal lint.",
+       false},
+      {"sketch",
+       "Sketch editing beyond add_feature: constraints, "
+       "fillet/split/offset/mirror/pattern/hull, projected and traced "
+       "geometry, scan candidates, reference images.",
+       false},
+      {"measure",
+       "Measuring and checking geometry: check_geometry, mass_properties, "
+       "measure, list_elements, sections, primitive fits, snapshots and "
+       "comparisons, interference, insertion, seal and line-of-sight checks.",
+       false},
+      {"assembly",
+       "Assemblies: occurrences, mates, relations, solving, fasteners, "
+       "bearings, rod ends, retaining rings, BOM, exploded views, mass items, "
+       "assembly sequence, part sources.",
+       false},
+      {"motion",
+       "Motion studies, poses and videos, and the loads mates carry "
+       "(reaction cases).",
+       false},
+      {"routing",
+       "Routed hoses, pipes and wires: routes, nodes, route types, clips, "
+       "openings, cut lists.",
+       false},
+      {"catalog", "Part catalogues: preview, import, query and export them.",
+       false},
+      {"configurations",
+       "Configurations of a part or an assembly: add, set, activate, list.",
+       false},
+      {"drawings",
+       "2D drawings: sheets, views, dimensions, notes, balloons, weld notes, "
+       "harness views, export.",
+       false},
+      {"print",
+       "3D printing and fits: printability, print profiles and processes, "
+       "per-body print settings, print jobs, allowances, tolerances, "
+       "stack-ups.",
+       false},
+      {"sheet_metal",
+       "Sheet metal: rules, checks, bends and the DXF flat pattern.", false},
+      {"tubes",
+       "Tube frames: rules, member checks, cut lists and bend schedules.",
+       false},
+      {"studies",
+       "FEM studies: simulation geometry, loads, refinements, mesh, run, "
+       "results, probes, topology optimisation.",
+       false},
+      {"requirements",
+       "Requirements, assertions, evidence, design sweeps and optimisation.",
+       false},
+      {"cam",
+       "CAM jobs: machines, job parts and fixtures, setups, operations, "
+       "toolpaths, verify, simulate, post.",
+       false},
+      {"view",
+       "The viewport: camera, named views, face picks, screenshots, "
+       "render_sheet, path-traced stills, render options.",
+       false},
+      {"gui",
+       "Driving the GUI as a user does: menus, items, popups, keys, viewport "
+       "clicks and drags (needs a window).",
+       false},
+      {"feature_types",
+       "Every add_feature type and sketch entity type, each field with its "
+       "unit, and the type's typed contract (help('feature/<Type>') has its "
+       "format).",
+       true},
+      {"materials",
+       "The material library: each slug's density, modulus, Poisson's ratio, "
+       "strengths and thermal data.",
+       true},
+      {"enums",
+       "The other vocabularies a call takes: constraint kinds and their "
+       "value units, mate types, relation and joint kinds, route kinds, "
+       "opening shapes, extrude modes, axis kinds, drawing dim kinds, views.",
+       true}};
+  return areas;
+}
+
+// Every module's table and its area, in describe's order: the one list of
+// them. A table's rows are in its area unless a row names another
+// (MethodDoc::area), so a new method cannot be left out of the index.
+std::span<const MethodTable> AllMethodTables() {
+  static const MethodTable tables[] = {
+      {"session", kServerMethods},
+      {"view", kViewMethods},
+      {"session", kSettingsMethods},
+      {"project", kTabMethods},
+      {"gui", kUiMethods},
+      {"modeling", remote::ModelingMethodDocs()},
+      {"project", remote::ProjectMethodDocs()},
+      {"modeling", remote::TemplateMethodDocs()},
+      {"assembly", remote::AssemblyMethodDocs()},
+      {"motion", remote::MotionMethodDocs()},
+      {"motion", remote::ReactionsMethodDocs()},
+      {"routing", remote::RoutingMethodDocs()},
+      {"measure", remote::MeasureMethodDocs()},
+      {"measure", remote::ContactMethodDocs()},
+      {"print", remote::PrintFitMethodDocs()},
+      {"catalog", remote::CatalogMethodDocs()},
+      {"cam", remote::CamMethodDocs()},
+      {"drawings", remote::DrawingMethodDocs()},
+      {"configurations", remote::ConfigurationMethodDocs()},
+      {"sheet_metal", remote::SheetMetalMethodDocs()},
+      {"tubes", remote::TubeMethodDocs()},
+      {"assembly", remote::SourcesMethodDocs()},
+      {"print", remote::PrintMethodDocs()},
+      {"studies", remote::SimulationMethodDocs()},
+      {"requirements", remote::RequirementMethodDocs()}};
   return tables;
+}
+
+const char* MethodArea(const std::string& method) {
+  static const std::map<std::string, const char*> byName = [] {
+    const auto isMethodArea = [](const char* name) {
+      for (const DescribeAreaDef& a : DescribeAreas())
+        if (!a.vocabulary && std::string_view(a.name) == name)
+          return true;
+      return false;
+    };
+    std::map<std::string, const char*> out;
+    for (const MethodTable& table : AllMethodTables()) {
+      if (!isMethodArea(table.area))
+        throw std::logic_error(std::string("AllMethodTables: '") + table.area +
+                               "' is not a method area");
+      for (const remote::MethodDoc& d : table) {
+        const char* area = d.area ? d.area : table.area;
+        if (!isMethodArea(area))
+          throw std::logic_error(std::string("MethodDoc row '") + d.name +
+                                 "': area '" + area +
+                                 "' is not a method area of DescribeAreas()");
+        out.emplace(d.name, area);
+      }
+    }
+    return out;
+  }();
+  const auto it = byName.find(method);
+  return it == byName.end() ? nullptr : it->second;
 }
 
 const remote::MethodDoc* FindMethod(const std::string& m) {
@@ -1885,97 +2049,269 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   }
 
   if (m == "describe") {
-    // API introspection: every method with a one-line doc, the feature/entity/
-    // constraint dialects, and enum values — so clients (agents, the MCP
-    // wrapper) discover the surface without grepping the source. Static
-    // metadata only; safe with no document.
-    // `method` narrows to one entry. Three separate dogfooding agents
-    // reached for describe{method: ...} and found describe took no arguments
-    // at all, so the whole 195-method surface came back every time — and
-    // still without saying what any of them takes.
+    // API introspection (docs/scripting/rpc.md#describe), safe with no
+    // document. The whole surface is most of a megabyte and every new verb
+    // grows it, so with no argument it is the INDEX: the areas, each with a
+    // line and its method names. {area} answers one area's rows or its
+    // vocabulary tables, {query} the rows whose name or first sentence
+    // holds every word, {method} one row (three separate dogfooding agents
+    // reached for it before it existed), and {all: true} everything, for a
+    // program that types itself from it (the SDK, the gates).
     const std::string only = p.value("method", std::string{});
+    const std::string areaName = p.value("area", std::string{});
+    const std::string query = p.value("query", std::string{});
+    const bool all = p.value("all", false);
+    {
+      std::vector<std::string> given;
+      if (p.contains("method"))
+        given.push_back("method");
+      if (p.contains("area"))
+        given.push_back("area");
+      if (p.contains("query"))
+        given.push_back("query");
+      if (p.contains("all"))
+        given.push_back("all");
+      if (given.size() > 1)
+        throw std::runtime_error(
+            "describe takes one of method, area, query or all; it was given " +
+            given[0] + " and " + given[1]);
+    }
+    if (p.contains("method") && only.empty())
+      throw std::runtime_error("describe: `method` is empty; name a method, "
+                               "or call describe() for the index");
+    if (p.contains("query") &&
+        query.find_first_not_of(" \t") == std::string::npos)
+      throw std::runtime_error("describe: `query` is empty; give a word of a "
+                               "method's name or doc, e.g. {query: 'fillet'}");
+    if (p.contains("all") && !all)
+      throw std::runtime_error(
+          "describe: `all` is only ever true (the whole surface); leave it "
+          "out for the index");
+    const DescribeAreaDef* area = nullptr;
+    if (p.contains("area")) {
+      std::vector<std::string> names;
+      for (const DescribeAreaDef& a : DescribeAreas()) {
+        names.emplace_back(a.name);
+        if (areaName == a.name)
+          area = &a;
+      }
+      if (area == nullptr) {
+        std::string msg =
+            "describe: unknown area '" + areaName + "'; the areas are ";
+        for (size_t i = 0; i < names.size(); i++)
+          msg += (i ? ", " : "") + names[i];
+        throw std::runtime_error(msg);
+      }
+    }
+    // A method's first sentence, lower-cased: what {query} searches beside
+    // its name, and the line an index row shows.
+    const auto lower = [](std::string text) {
+      for (char& c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return text;
+    };
+    const auto firstSentence = [](const std::string& doc) {
+      for (size_t i = 0; i < doc.size(); i++)
+        if ((doc[i] == '.' || doc[i] == '!' || doc[i] == '?') &&
+            (i + 1 == doc.size() ||
+             std::isspace(static_cast<unsigned char>(doc[i + 1]))))
+          return doc.substr(0, i + 1);
+      return doc;
+    };
+    std::vector<std::string> words;
+    {
+      std::istringstream in(lower(query));
+      for (std::string w; in >> w;)
+        words.push_back(w);
+    }
+    const auto matches = [&](const std::string& name, const std::string& doc) {
+      const std::string hay = lower(name) + " " + lower(firstSentence(doc));
+      for (const std::string& w : words)
+        if (hay.find(w) == std::string::npos)
+          return false;
+      return true;
+    };
+
     remote::DescribeAnswer out;
     out.app = "lobole";
     out.api_version = remote::kApiVersion;
     out.document_format_version = DocumentIO::DocumentFormatVersion();
-    const auto addDocs = [&](std::span<const remote::MethodDoc> docs) {
-      for (const auto& d : docs) {
-        if (!only.empty() && only != d.name)
-          continue;
-        remote::DescribeMethod& entry = out.methods.emplace_back();
-        entry.name = d.name;
-        entry.doc = d.doc;
-        entry.requires_part_doc = (d.flags & remote::NeedsPart) != 0;
-        // "" = takes nothing; "*" = a free-form spec read opaquely, where
-        // the strict unknown-key check is off and prose is the only guide.
-        const std::string ps = d.params ? d.params : "";
-        if (ps == "*")
-          entry.params_free_form = true;
-        else // the names alone; the types are in `request_schema`
-          entry.params = remote::contract::ParamNames(ps);
-        // What comes BACK, as the row states it: its nesting is the half a
-        // caller gets wrong (tests/rpc_returns_gate.py).
-        entry.returns = std::string(d.returns.Text());
-        entry.since = d.since;
-        // A typed method's request contract
-        // (docs/scripting/rpc.md#typed-contracts), and an inspection
-        // method's result schema too.
-        if (const json* schema = RequestSchemaOf(d.name))
-          entry.request_schema = remote::AnyValue{*schema};
-        // Narrowed to the method, the schema its answer is held to
-        // (remote/ReturnsCheck.h): rpc_contracts_smoke holds it equal to
-        // the Python reading the SDK is generated from.
-        if (!only.empty())
-          if (const json* schema = remote::returns::ReturnsSchemaOf(d.name))
-            entry.returns_schema = remote::AnyValue{*schema};
-        const auto& contracts = remote::InspectionContracts().at("methods");
-        if (contracts.contains(d.name))
-          entry.result_schema = remote::AnyValue{contracts[d.name]["result"]};
-      }
+    const auto addRow = [&](const remote::MethodDoc& d) {
+      remote::DescribeMethod& entry = out.methods.value().emplace_back();
+      entry.name = d.name;
+      entry.area = MethodArea(d.name);
+      entry.doc = d.doc;
+      entry.requires_part_doc = (d.flags & remote::NeedsPart) != 0;
+      // "" = takes nothing; "*" = a free-form spec read opaquely, where
+      // the strict unknown-key check is off and prose is the only guide.
+      const std::string ps = d.params ? d.params : "";
+      if (ps == "*")
+        entry.params_free_form = true;
+      else // the names alone; the types are in `request_schema`
+        entry.params = remote::contract::ParamNames(ps);
+      // What comes BACK, as the row states it: its nesting is the half a
+      // caller gets wrong (tests/rpc_returns_gate.py).
+      entry.returns = std::string(d.returns.Text());
+      entry.since = d.since;
+      // A typed method's request contract
+      // (docs/scripting/rpc.md#typed-contracts), and an inspection
+      // method's result schema too.
+      if (const json* schema = RequestSchemaOf(d.name))
+        entry.request_schema = remote::AnyValue{*schema};
+      // Narrowed to the method, the schema its answer is held to
+      // (remote/ReturnsCheck.h): rpc_contracts_smoke holds it equal to
+      // the Python reading the SDK is generated from.
+      if (!only.empty())
+        if (const json* schema = remote::returns::ReturnsSchemaOf(d.name))
+          entry.returns_schema = remote::AnyValue{*schema};
+      const auto& contracts = remote::InspectionContracts().at("methods");
+      if (contracts.contains(d.name))
+        entry.result_schema = remote::AnyValue{contracts[d.name]["result"]};
     };
-    const auto tables = AllMethodTables();
-    for (const auto& t : tables)
-      addDocs(t);
-    if (!only.empty() && out.methods.empty())
-      throw std::runtime_error(UnknownMethodError(only));
-    // Narrowed: that method's row, and not the catalogue around it. A
-    // caller asking about add_mate wants add_mate, not every feature type.
-    if (!only.empty())
-      return remote::Answer(out);
-    out.inspection_contract = remote::DescribeInspectionContract{
-        remote::InspectionContracts()["version"].get<int>(), // checked: ours
-        std::string(remote::kInspectionContractHash),
-        remote::InspectionContracts()["dialect"].get<std::string>()};
-    auto& featureTypes = out.feature_types.emplace();
-    for (const auto& ft : DocumentIO::FeatureTypes())
-      featureTypes.push_back(
-          {ft.type, ft.sinceVersion, ft.params, FeatureContractColumn(ft)});
-    auto& entityTypes = out.sketch_entity_types.emplace();
-    for (const auto& et : DocumentIO::SketchEntityTypes())
-      entityTypes.push_back({et.type, et.sinceVersion, et.params});
-    out.constraint_kinds = remote::ConstraintKindNames();
-    out.mate_types = ContractVocabulary("mate_types")->values;
-    out.relation_kinds = ContractVocabulary("relation_kinds")->values;
-    out.joint_kinds = DocumentIO::JointKindNames();
-    out.route_kinds = ContractVocabulary("route_kinds")->values;
-    out.route_type_kinds = ContractVocabulary("route_type_kinds")->values;
-    out.opening_shapes = ContractVocabulary("opening_shapes")->values;
-    {
+    const auto featureTypes = [&] {
+      auto& rows = out.feature_types.emplace();
+      for (const auto& ft : DocumentIO::FeatureTypes())
+        if (words.empty() || matches(ft.type, ""))
+          rows.push_back(
+              {ft.type, ft.sinceVersion, ft.params, FeatureContractColumn(ft)});
+    };
+    const auto entityTypes = [&] {
+      auto& rows = out.sketch_entity_types.emplace();
+      for (const auto& et : DocumentIO::SketchEntityTypes())
+        rows.push_back({et.type, et.sinceVersion, et.params});
+    };
+    const auto materials = [&] {
+      out.material_slugs = ContractVocabulary("material_slugs")->values;
+      out.materials = remote::MaterialsMap();
+    };
+    // The enums area: every table, keyed by its name in the answer. The
+    // index lists these names, so they are written once.
+    static const char* const kEnumTables[] = {"constraint_kinds",
+                                              "constraint_value_units",
+                                              "mate_types",
+                                              "relation_kinds",
+                                              "joint_kinds",
+                                              "route_kinds",
+                                              "route_type_kinds",
+                                              "opening_shapes",
+                                              "extrude_modes",
+                                              "extrude_end_modes",
+                                              "drawing_dim_kinds",
+                                              "axis_kinds",
+                                              "views"};
+    const auto enums = [&] {
+      out.constraint_kinds = remote::ConstraintKindNames();
+      out.mate_types = ContractVocabulary("mate_types")->values;
+      out.relation_kinds = ContractVocabulary("relation_kinds")->values;
+      out.joint_kinds = DocumentIO::JointKindNames();
+      out.route_kinds = ContractVocabulary("route_kinds")->values;
+      out.route_type_kinds = ContractVocabulary("route_type_kinds")->values;
+      out.opening_shapes = ContractVocabulary("opening_shapes")->values;
       std::map<std::string, std::string>& units =
           out.constraint_value_units.emplace();
       for (const auto& [kind, unit] : remote::ConstraintValueUnits())
         units[kind] = unit;
+      out.extrude_modes = std::vector<std::string>{"new_body", "add", "cut"};
+      out.extrude_end_modes = std::vector<std::string>{
+          "blind", "symmetric", "two_sided", "up_to_face", "through_all"};
+      const std::vector<const char*> dimKinds = DrawingDimKindNames();
+      out.drawing_dim_kinds.emplace(dimKinds.begin(), dimKinds.end());
+      out.axis_kinds = std::vector<std::string>{
+          "x", "y", "z", "sketch_line", "datum_axis", "custom"};
+      out.views = ContractVocabulary("views")->values;
+    };
+    const auto inspection = [&] {
+      out.inspection_contract = remote::DescribeInspectionContract{
+          remote::InspectionContracts()["version"].get<int>(), // checked: ours
+          std::string(remote::kInspectionContractHash),
+          remote::InspectionContracts()["dialect"].get<std::string>()};
+    };
+
+    if (!only.empty()) {
+      // Narrowed: that method's row, and not the catalogue around it.
+      if (const remote::MethodDoc* d = FindMethod(only)) {
+        out.methods.emplace();
+        addRow(*d);
+        return remote::Answer(out);
+      }
+      throw std::runtime_error(UnknownMethodError(only));
     }
-    out.extrude_modes = std::vector<std::string>{"new_body", "add", "cut"};
-    out.extrude_end_modes = std::vector<std::string>{
-        "blind", "symmetric", "two_sided", "up_to_face", "through_all"};
-    const std::vector<const char*> dimKinds = DrawingDimKindNames();
-    out.drawing_dim_kinds.emplace(dimKinds.begin(), dimKinds.end());
-    out.axis_kinds = std::vector<std::string>{
-        "x", "y", "z", "sketch_line", "datum_axis", "custom"};
-    out.material_slugs = ContractVocabulary("material_slugs")->values;
-    out.materials = remote::MaterialsMap();
-    out.views = ContractVocabulary("views")->values;
+    if (area != nullptr) {
+      out.area = area->name;
+      const std::string_view a = area->name;
+      if (a == "feature_types") {
+        featureTypes();
+        entityTypes();
+      } else if (a == "materials") {
+        materials();
+      } else if (a == "enums") {
+        enums();
+      } else {
+        out.methods.emplace();
+        for (const MethodTable& t : AllMethodTables())
+          for (const remote::MethodDoc& d : t)
+            if (a == MethodArea(d.name))
+              addRow(d);
+      }
+      return remote::Answer(out);
+    }
+    if (!query.empty()) {
+      // Every word, anywhere in the name or the first sentence: the
+      // feature types too, since add_feature is how most of a part is made
+      // and "chamfer" is a type, not a method.
+      out.query = query;
+      out.methods.emplace();
+      for (const MethodTable& t : AllMethodTables())
+        for (const remote::MethodDoc& d : t)
+          if (matches(d.name, d.doc))
+            addRow(d);
+      featureTypes();
+      return remote::Answer(out);
+    }
+
+    // The index, which {all: true} carries too.
+    auto& areas = out.areas.emplace();
+    for (const DescribeAreaDef& a : DescribeAreas()) {
+      remote::DescribeArea& row = areas.emplace_back();
+      row.name = a.name;
+      row.summary = a.summary;
+      std::vector<std::string> names;
+      const std::string_view an = a.name;
+      if (an == "feature_types") {
+        for (const auto& ft : DocumentIO::FeatureTypes())
+          names.push_back(ft.type);
+        for (const auto& et : DocumentIO::SketchEntityTypes())
+          names.push_back(et.type);
+      } else if (an == "materials") {
+        names = ContractVocabulary("material_slugs")->values;
+      } else if (an == "enums") {
+        names.assign(std::begin(kEnumTables), std::end(kEnumTables));
+      } else {
+        for (const MethodTable& t : AllMethodTables())
+          for (const remote::MethodDoc& d : t)
+            if (an == MethodArea(d.name))
+              names.emplace_back(d.name);
+      }
+      row.count = static_cast<int>(names.size());
+      (a.vocabulary ? row.entries : row.methods) = std::move(names);
+    }
+    inspection();
+    if (!all) {
+      out.next = "describe {area} for an area's rows (each method's doc, its "
+                 "params and what it returns) or its vocabulary; {query} "
+                 "for the rows whose name or first sentence holds every "
+                 "word; {method} for one row whole; help('<method>') for "
+                 "its prose";
+      return remote::Answer(out);
+    }
+    out.methods.emplace();
+    for (const MethodTable& t : AllMethodTables())
+      for (const remote::MethodDoc& d : t)
+        addRow(d);
+    featureTypes();
+    entityTypes();
+    enums();
+    materials();
     return remote::Answer(out);
   }
 

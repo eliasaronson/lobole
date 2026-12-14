@@ -106,7 +106,7 @@ def arch_study(d, part, mat, L, h, b, eps, p0, mesh, timeout_s,
 def snap_case(d, out, timeout_s):
     """The latch: PETG, 60 between its pins, 1.2 deep and wide (span over
     depth 50, the [nonlinear] arch's), eps 4."""
-    mats = d.call("describe")["materials"]
+    mats = d.call("describe", area="materials")["materials"]
     E = mats["petg"]["young_gpa"] * 1000.0
     L, h, b, eps = 60.0, 1.2, 1.2, 4.0
     q = S.arch_limit_q(E, b, h, L, eps)          # N/mm of span
@@ -199,7 +199,7 @@ def bracket_run(d, s, faces, load_n, nonlinear, timeout_s):
 
 
 def plastic_case(d, out, timeout_s):
-    mats = d.call("describe")["materials"]
+    mats = d.call("describe", area="materials")["materials"]
     st = mats["steel"]
     E, fy = st["young_gpa"] * 1000.0, st["yield_mpa"]
     H = E / 99.0                        # EN 1993-1-5 C.6(2): Et = E/100

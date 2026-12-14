@@ -1080,7 +1080,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "path:string, sketch_id?:int>=0, plane?:any, units?:string, "
      "layers?:string[], construction_layers?:string[], keep_origin?:bool",
      remote::NeedsPart | remote::NotInBatch,
-     remote::Returns<SketchImportAnswer>()},
+     remote::Returns<SketchImportAnswer>(), 1, "io"},
     {"split_for_printing",
      "Cut a body into pieces that fit a printer's bed, each piece its own "
      "part {bed_mm: [x, y, z], body?, part?, cuts?: [{axis: x|y|z, at_mm}], "
@@ -1354,7 +1354,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(docs/sketching/README.md#projecting-an-imported-part). kind: "
      "face | edge; anything else is refused.",
      "element, feature_id, kind, sketch_id", remote::NeedsPart,
-     remote::Returns<GeometryProjected>()},
+     remote::Returns<GeometryProjected>(), 1, "sketch"},
     {"project_section",
      "Draw where a sketch's plane cuts the bodies before it -- a scan's mesh "
      "body or a B-Rep -- into the sketch as locked construction geometry "
@@ -1384,7 +1384,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "over it.",
      "sketch_id:int>=1, bodies?:any[], tolerance_mm?:number>0, "
      "fit?:string, detail?:number",
-     remote::NeedsPart, remote::Returns<ProjectSectionAnswer>()},
+     remote::NeedsPart, remote::Returns<ProjectSectionAnswer>(), 1, "sketch"},
     {"trace_section",
      "Trace a sketch's section (`section`: its external_index, as "
      "project_section returned it) as REAL lines and arcs: the pieces fit "
@@ -1401,7 +1401,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "a sketch with no section, a `section` that is not one of its "
      "sections, a detail outside 0 to 1, a section with no cut.",
      "sketch_id:int>=1, section:int>=0, detail?:number", remote::NeedsPart,
-     remote::Returns<TraceSectionAnswer>()},
+     remote::Returns<TraceSectionAnswer>(), 1, "sketch"},
     {"section_fit",
      "How far a sketch's current section cut stands from each entity "
      "traced over it (docs/sketching/README.md#tracing-a-section): per "
@@ -1413,8 +1413,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(its chain's own scatter), on_cut (the pieces fit's own three tests "
      "still pass)}. A traced entity whose section was removed is not "
      "listed. Read-only. Refused for a sketch with no section.",
-     "sketch_id:int>=1", remote::NeedsPart,
-     remote::Returns<SectionFitAnswer>()},
+     "sketch_id:int>=1", remote::NeedsPart, remote::Returns<SectionFitAnswer>(),
+     1, "sketch"},
     {"sketch_candidates",
      "What the geometry traced over a sketch's section nearly is "
      "(docs/sketching/README.md#relations-the-scan-supports): each traced "
@@ -1434,7 +1434,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "listed. Read-only. Refused for a sketch with no section, or nothing "
      "traced over it (trace_section).",
      "sketch_id:int>=1, max_sigmas?:number>0", remote::NeedsPart,
-     remote::Returns<SketchCandidatesAnswer>()},
+     remote::Returns<SketchCandidatesAnswer>(), 1, "sketch"},
     {"accept_candidates",
      "Add sketch_candidates' rows as ordinary constraints and driving "
      "dimensions (each at its nominal), relations before sizes and each "
@@ -1451,7 +1451,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "digest}.",
      "sketch_id:int>=1, max_sigmas?:number>0, max_move_mm?:number>0, "
      "only?:string[]",
-     remote::NeedsPart, remote::Returns<AcceptCandidatesAnswer>()},
+     remote::NeedsPart, remote::Returns<AcceptCandidatesAnswer>(), 1, "sketch"},
     {"add_reference_image",
      "Attach an image underlay to a sketch from an image file (`path`: PNG, "
      "JPEG or BMP, up to 16384 px a side; anything else is refused). "
@@ -1465,7 +1465,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Returns image_id, and the placement as both `at` and `origin`.",
      "at, opacity, origin, path, rotation, rotation_deg, show_always, "
      "sketch_id, units_per_pixel",
-     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>()},
+     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"set_reference_image",
      "Update an underlay's placement, opacity or visibility (`hidden`; "
      "`show_always` draws it outside sketch edit and in quick stills) by "
@@ -1476,15 +1476,15 @@ static constexpr MethodDoc ModelingMethods[] = {
      "the placement as both `at` and `origin`.",
      "at, hidden, image_id, opacity, origin, rotation, rotation_deg, "
      "show_always, sketch_id, units_per_pixel",
-     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>()},
+     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"calibrate_reference_image",
      "Scale an underlay so two picked image points span a given distance, in "
      "sketch MILLIMETRES — which is what sets its units_per_pixel.",
      "align, distance, image_id, p1, p2, sketch_id", remote::NeedsPart,
-     remote::Returns<ReferenceImageAnswer>()},
+     remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"delete_reference_image", "Remove an underlay by {sketch_id, image_id}.",
      "image_id, sketch_id", remote::NeedsPart,
-     remote::Returns<ReferenceImageAnswer>()},
+     remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"add_constraint",
      "Append one sketch constraint {sketch_id, kind, refs, value?/expr?}; "
      "kinds in constraint_kinds; solves once. `value` is MILLIMETRES for "
@@ -1518,19 +1518,19 @@ static constexpr MethodDoc ModelingMethods[] = {
      "and add_constraint with `expr` naming it: one undo step with "
      "set_variable's scope \"part\"; a project variable is undone on its "
      "own, a second step.",
-     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>()},
+     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>(), 1, "sketch"},
     {"add_constraints",
      "Append MANY constraints in one solve+regen+undo step: "
      "{sketch_id, constraints: [...]}, each spec as add_constraint's. "
      "Judged over the whole list: one refused spec adds nothing and the "
      "error names its index (constraints[i]). `measured` (when any spec is "
      "driven) lists each spec's measure, null for a driving one.",
-     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>()},
+     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>(), 1, "sketch"},
     {"delete_entity",
      "Delete a sketch entity by {sketch_id, entity_id}, "
      "dropping constraints that reference it.",
      "entity_id, sketch_id", remote::NeedsPart,
-     remote::Returns<EntityDeleted>()},
+     remote::Returns<EntityDeleted>(), 1, "sketch"},
     {"fillet",
      "Sketch fillet: round the corner two curves make at a shared end "
      "{sketch_id, entity1, entity2, radius (mm), near?: [u, v] (sketch mm)} "
@@ -1546,7 +1546,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "text} for a pole's expression; `text` says it as the sketch shows "
      "it).",
      "entity1, entity2, near, radius, sketch_id", remote::NeedsPart,
-     remote::Returns<SketchOpAnswer>()},
+     remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"split",
      "Sketch split: cut a line, an arc, a circle, an ellipse, an elliptical "
      "arc or a spline into pieces that stay one curve {sketch_id, "
@@ -1572,19 +1572,19 @@ static constexpr MethodDoc ModelingMethods[] = {
      "first keeps the id; of a spline's pieces the longest does), dropped, "
      "dof, regen, digest.",
      "at, crossing, entity_id, sketch_id", remote::NeedsPart,
-     remote::Returns<EntitySplit>()},
+     remote::Returns<EntitySplit>(), 1, "sketch"},
     {"offset",
      "Offset a closed sketch chain {sketch_id, chain: [entity ids], distance "
      "(mm; the sign picks the side), join_arc?}. entity1/entity2/near/"
      "radius are `fillet`'s, which shares this branch.",
      "chain, distance, entity1, entity2, join_arc, near, radius, sketch_id",
-     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"mirror",
      "Mirror sketch entities across a line {sketch_id, "
      "sources: [entity ids], axis: <line entity id>, link?}. entity1/"
      "entity2/near/radius are `fillet`'s, which shares this branch.",
      "axis, entity1, entity2, link, near, radius, sketch_id, sources",
-     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"pattern",
      "Sketch pattern of entities: linear {step: [du, dv] mm} or circular "
      "{circular: true, center: [u, v], angle (RADIANS) or angle_deg, never "
@@ -1601,7 +1601,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "angle, angle_deg, angle_deg_expr, center, center_expr, circular, count, "
      "count_expr, entity1, entity2, link, near, radius, sketch_id, sources, "
      "step, step_expr",
-     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"sketch_hull",
      "Add the 2D convex hull of `points` ([[u, v], ...] in sketch mm) or "
      "existing sketch `entities` ([entity ids]; the hull holds their whole "
@@ -1611,7 +1611,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Returns generated (line entity ids), dof, regen, digest.",
      "construction?:bool, entities?:int[], points?:any[], "
      "sketch?:int>=1, sketch_id?:int>=1",
-     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"check_literals",
      "ADVISORY lint for numbers that should be expressions "
      "(docs/variables/README.md#literals-that-should-be-expressions); it "

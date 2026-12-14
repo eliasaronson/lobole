@@ -164,6 +164,14 @@ struct MethodDoc {
   // surface states it; tests/api_surface_gate.py fails a new method that
   // does not.
   int since = 1;
+
+  // The area of describe's index this method is in
+  // (docs/scripting/rpc.md#describe), when it is not its table's: a module
+  // table names one area in AllMethodTables, and a row of another area in
+  // it says so here ("sketch" in the modeling table). A name that is not a
+  // method area of DescribeAreas() throws logic_error at the first describe
+  // and fails tests/test_rpc_contract.cpp.
+  const char* area = nullptr;
 };
 
 // The columns above, as a bitmask.
