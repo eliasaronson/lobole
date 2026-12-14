@@ -513,7 +513,11 @@ TEST_CASE("ConvexHull builds valid solids across kernel shape classes",
   const Body* hb = FindHullBody(doc, hull->GetId());
   REQUIRE(hb != nullptr);
   CHECK(hb->shape.IsValid());
-  CHECK(hb->shape.Volume() > boxBody->shape.Volume() - 1000.0);
+  // Regenerate rebuilds the body list, so the pointer taken before it
+  // dangles: read the filleted body afresh (the crash this once was).
+  const Body* filleted = FindHullBody(doc, box->GetId());
+  REQUIRE(filleted != nullptr);
+  CHECK(hb->shape.Volume() > filleted->shape.Volume() - 1000.0);
 }
 
 TEST_CASE("hull::Compute2D and AddSketchHull close a 2D polygon cleanly",
