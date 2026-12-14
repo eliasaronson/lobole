@@ -1678,7 +1678,7 @@ def round4_rules(D, g, rr=None, motion=None):
         {"id": "T 5.5.5", "summary": "shoulder strap +10 to -20 deg",
          "result": "pass" if -20.0 <= h["shoulder_deg"] <= 10.0 else
          "FAIL", "value": h["shoulder_deg"]},
-        route_rule(rr, "T 6.1.8 hoses", "brake flex hoses: the app's "
+        route_rule(rr, "T 6.1.8", "brake flex hoses: the app's "
                    "routes as built (each bend no tighter than the hose's "
                    "2 in, each end in its fitting, cut long enough to "
                    "reach) and, over the travel and the lock, the app's "
@@ -1889,7 +1889,7 @@ def main():
     ck = D["info"]["dash"]["cockpit"]
     data["cockpit"] = ck
     data["extra_rules"].append({
-        "id": "T 11.4.4 (reach)", "summary": "the cockpit shutdown button "
+        "id": "T 11.4.4", "summary": "the cockpit shutdown button "
         ">= 24 mm, in easy reach of the belted driver, alongside the wheel "
         "and unobstructed by it", "result": "pass" if
         ck["shutdown_button"]["pass"] else "FAIL",

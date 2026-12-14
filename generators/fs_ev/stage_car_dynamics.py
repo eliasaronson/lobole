@@ -7,7 +7,9 @@
 
 Needs no app and no car: fs_dynamics.check() runs on car_mass's receipt
 (the mass, CoG and roll inertia, the front wing's lowest point) and the
-suspension's. Writes dynamics.json, a rules row per target
+suspension's; the brake test's lock forces (fs_brakes.lock_forces) on the
+same numbers, the controls' pedals and the corner's brake. Writes
+dynamics.json, a rules row per target
 (`extra_rules`), and holds every achieved value to its target
 (fs_dynamics.TARGETS) as a requirement row in the receipt: the bound the
 car's `dyn_*` requirements had, judged the way the app judges one
@@ -24,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import car_stage as CS            # noqa: E402
+import fs_brakes as FB            # noqa: E402
 import fs_dynamics as DY          # noqa: E402
 
 
@@ -97,6 +100,9 @@ def main():
     with st.step("dynamics (fs_dynamics: ride, roll, damping, balance)"):
         out = DY.check(car=car)
     rows = requirements(out)
+    with st.step("the brake test: the pedal force that locks each axle"):
+        lock = FB.lock_forces(car, CS.data_of("controls")["pedals"],
+                              CS.data_of("corner")["brake"])
     states = {}
     for r in rows:
         states[r["state"]] = states.get(r["state"], 0) + 1
@@ -107,7 +113,9 @@ def main():
                      "failing": {k: v for k, v in out["rows"].items()
                                  if not all(x["pass"] for x in v)},
                      "lat_grip": out["lat_grip"]},
-        "requirement_rows": rows})
+        "requirement_rows": rows,
+        # IN 11.1.1 (fs_brakes.lock_forces), reported by car_rules
+        "brake_lock": lock, "rules": [FB.lock_line(lock)]})
 
 
 if __name__ == "__main__":

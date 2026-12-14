@@ -482,6 +482,39 @@ assert max(POWER_MAP[k] for k in POWER_MAP if k.endswith("_kw")) \
     <= POWER_MAX_KW
 
 
+def ev_2_2():
+    """EV 2.2.1 and EV 2.2.2 at the TSAC's outlet from the power map the
+    inverters hold (POWER_MAP) and the pack (ACCUMULATOR_PLAN, CELL_P50B):
+    the map's highest power against 80 kW; the pack's peak current, the
+    larger of what the map's power draws at the pack's lowest voltage
+    (every cell at the datasheet's 2.5 V) and the AMS's discharge limit
+    (the current the AMS opens the SDC above), against 500 A."""
+    c, n_s = CELL_P50B, ACCUMULATOR_PLAN["series"]
+    peak_kw = max(v for k, v in POWER_MAP.items() if k.endswith("_kw"))
+    v_min = n_s * c["v_min"]
+    i_at_peak = peak_kw * 1000.0 / v_min
+    i_ams = POWER_MAP["ams_discharge_a"]
+    return {
+        "power": {"peak_kw": peak_kw, "limit_kw": POWER_MAX_KW,
+                  "by_event_kw": {k: v for k, v in POWER_MAP.items()
+                                  if k.endswith("_kw")},
+                  "pass": peak_kw <= POWER_MAX_KW,
+                  "how": "the power map's highest event (the inverters' "
+                  "DC power limit at the TSAC's outlet); the officials' "
+                  "logger judges its 500 ms average (D 10.4), so the "
+                  "inverters' control must hold the map's 80 kW without "
+                  "overshoot"},
+        "current": {"peak_a": round(max(i_at_peak, i_ams), 1),
+                    "at_peak_power_v_min_a": round(i_at_peak, 1),
+                    "v_min": round(v_min, 1), "ams_limit_a": i_ams,
+                    "limit_a": 500.0,
+                    "pass": max(i_at_peak, i_ams) <= 500.0,
+                    "how": f"the larger of {peak_kw:.0f} kW at {n_s} x "
+                    f"{c['v_min']} V (a bound: the map's current limit "
+                    "holds the draw under it) and the map's current limit "
+                    "(the AMS's 3 x 60 A less 5 %)"}}
+
+
 # --- wheels and tires: bought (scratch/fs_ev/wheels.md) ---------------------
 # The car's wheel (the corner stage models it: corner_wheel.py); the
 # envelope numbers every stage reads are set from these below.

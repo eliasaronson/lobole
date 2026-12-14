@@ -55,13 +55,6 @@ def _digest(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str)
                           .encode()).hexdigest()
 
-# who owns what is not checked by any receipt (the plan's phases)
-OWNER_IF_UNCHECKED = {
-    "T 3.10.5": "documentation (SES): not checkable in CAD",
-    "SES": "documentation (SES): not checkable in CAD",
-}
-
-
 def build_pipeline(out_dir=None):
     """Build and return the fs_ev ``Pipeline``."""
     out = out_dir or S.out_dir()
@@ -96,7 +89,8 @@ def build_pipeline(out_dir=None):
     p.stage("car_mass", script="stage_car_mass.py",
             after=("car_joints", "frame"), cap_s=900)
     p.stage("car_dynamics", script="stage_car_dynamics.py",
-            after=("car_mass", "suspension", "aero"), app=False, cap_s=900)
+            after=("car_mass", "suspension", "aero", "controls", "corner"),
+            app=False, cap_s=900)
     p.stage("car_checks", script="stage_car_checks.py",
             after=("car_joints",), cap_s=1800)
     # what they computed, as requirements of the car: car_joints' project
@@ -165,70 +159,125 @@ def _evidence(stage, row):
             "note": note or f"{row['name']} ({who})"}
 
 
-def rules_report(out_dir=None):
-    """Every rule fs_rules.py carries, and every other clause a project's
-    requirement names, decided from the projects' requirements as the app
-    answered them: each stage records its project's rows that carry a
-    `rule` (fs_rules.record: the app's measurements and the stage's
-    `reported` lines alike, a project's inherited rows left to the project
-    that stated them). A rule fails if any row fails, else is unchecked if
-    any row is, else stale, else passes; a rule only documentation can
-    show is listed from the table."""
+CHECKS = ("geo", "koz", "fem", "mass", "calc")
+RULES_DIR = os.path.join(ROOT, "scratch", "fs_ev", "rules")
+
+
+def check_table(rules_dir=None):
+    """Refuse a rule the digest lists that fs_rules.py does not carry, and
+    a row whose clause rules.txt does not state (fs_rules.check_against).
+    The rulebook is not in the repository: without it there is nothing to
+    hold the table to, which is refused too."""
     import fs_rules as R
+    d = rules_dir or RULES_DIR
+    digest = os.path.join(d, "digest.md")
+    if not os.path.exists(digest):
+        raise SystemExit(f"no rules digest at {digest}: the rules report "
+                         "holds fs_rules.py to it (README: the rules as "
+                         "requirements)")
+    txt = os.path.join(d, "rules.txt")
+    R.check_against(digest, txt if os.path.exists(txt) else None)
+
+
+def _decide(r, evidence):
+    """A check row's status from its evidence, worst first."""
+    res = {e["result"] for e in evidence}
+    worst = next((x for x in ORDER if x in res), None)
+    if worst == "FAIL":
+        return "fail", ""
+    if worst == UNCHECKED:
+        # a study-backed row whose study was not run: never pass
+        return UNCHECKED, "; ".join(sorted({e["note"] for e in evidence
+                                            if e["result"] == UNCHECKED}))
+    if worst is not None:
+        return worst, ""
+    return "not checked", ("; ".join(e["note"] for e in evidence)
+                           or r.note or "no project's requirement carries "
+                           "it")
+
+
+def rules_report(out_dir=None, rules_dir=None):
+    """Every row fs_rules.py carries (the rulebook's T, EV and IN design
+    rules, and the design checks no rule asks) as ONE table, decided from
+    the projects' requirements as the app answered them: each stage records
+    its project's rows that carry a `rule` (fs_rules.record: the app's
+    measurements and the stage's `reported` lines alike, a project's
+    inherited rows left to the project that stated them). A check row
+    fails if any requirement under it fails, else is unchecked if any is,
+    else stale, else passes; a `doc` row names its document, a `test` row
+    the row that predicts it (and reads that row's status), an `n/a` row
+    why it applies to nothing here. Refuses a requirement whose rule the
+    table does not carry, and a table the digest has outgrown."""
+    import fs_rules as R
+    check_table(rules_dir)
     out = out_dir or OUT
     os.makedirs(out, exist_ok=True)
     recs = {s: _load(f"{s}.json", out) for s in NAMES}
-    rows = {r.id: {"id": r.id, "summary": r.summary, "kind": r.kind,
-                   "module": r.module, "evidence": []} for r in R.RULES}
-    extra = {}
+    table = R.RULES + R.DESIGN
+    ev = {r.id: [] for r in table}
+    stray = {}
     unrecorded = [s for s, rec in recs.items()
                   if "rule_requirements" not in rec]
     for stage, rec in recs.items():
         for row in (rec.get("rule_requirements") or {}).get("rows") or []:
             e = _evidence(stage, row)
-            rid = row["rule"]
-            under = [k for k in R.COVERS.get(rid, ()) if k in rows]
-            if rid in rows:
-                rows[rid]["evidence"].append(e)
-            elif under:
-                for k in under:
-                    rows[k]["evidence"].append(e)
-            else:
-                extra.setdefault(rid, {"id": rid, "summary": None,
-                                       "evidence": []})["evidence"].append(e)
-    # decide each row
-    for r in list(rows.values()) + list(extra.values()):
-        res = {e["result"] for e in r["evidence"]}
-        worst = next((x for x in ORDER if x in res), None)
-        if worst == "FAIL":
-            r["status"] = "fail"
-        elif worst == UNCHECKED:
-            # a study-backed row whose study was not run: never pass
-            r["status"] = UNCHECKED
-            r["why"] = "; ".join(sorted({e["note"] for e in r["evidence"]
-                                         if e["result"] == UNCHECKED}))
-        elif worst is not None:
-            r["status"] = worst
-        elif r.get("kind") == "doc" or r["id"] in OWNER_IF_UNCHECKED:
-            r["status"] = "not checkable by the app"
-            r["why"] = OWNER_IF_UNCHECKED.get(r["id"], "documentation only")
+            under = R.row_of(row["rule"])
+            if not under:
+                stray.setdefault(row["rule"], []).append(
+                    f"{stage}: {row['name']}")
+            for k in under:
+                ev[k].append(e)
+    if stray:
+        raise SystemExit(
+            "requirements under a rule fs_rules.py does not carry (add the "
+            "row, or report under the carried id): " + "; ".join(
+                f"{k!r} ({', '.join(v[:3])})" for k, v in sorted(
+                    stray.items())))
+    rows = {}
+    for r in table:
+        row = {"id": r.id, "summary": r.summary, "kind": r.kind,
+               "module": r.module, "design": r.id not in R.RULE_IDS,
+               "evidence": ev[r.id]}
+        if r.kind in CHECKS:
+            row["status"], row["why"] = _decide(r, ev[r.id])
+        elif r.kind == "doc":
+            row["status"], row["why"] = "document", r.note
+        elif r.kind == "n/a":
+            row["status"], row["why"] = "n/a", r.note
+        rows[r.id] = row
+    for r in table:                      # a test reads what predicts it
+        if r.kind != "test":
+            continue
+        row = rows[r.id]
+        if r.predicts:
+            p = rows[r.predicts]
+            row["status"] = f"predicted {p['status']}"
+            row["why"] = f"{r.predicts}: {r.note}"
+            row["predicted_by"] = r.predicts
         else:
-            r["status"] = "not checked"
-            r["why"] = "; ".join(e["note"] for e in r["evidence"]) or \
-                "no project's requirement carries it"
-        r["proved_by"] = sorted({e["stage"] for e in r["evidence"]
-                                 if e["result"] == "pass"})
-    tot = {}
-    for r in rows.values():
-        tot[r["status"]] = tot.get(r["status"], 0) + 1
-    rep = {"rules_edition": R.RULES and "FS Rules 2027 v1.1",
-           "fs_rules_rows": len(rows), "totals": tot,
-           "extra_rules_totals": {s: sum(1 for r in extra.values()
-                                         if r["status"] == s)
-                                  for s in sorted({r["status"] for r in
-                                                   extra.values()})},
+            row["status"], row["why"] = "not predicted", r.note
+    for row in rows.values():
+        row["proved_by"] = sorted({e["stage"] for e in row["evidence"]
+                                   if e["result"] == "pass"})
+
+    def totals(rs):
+        t = {}
+        for x in rs:
+            t[x["status"]] = t.get(x["status"], 0) + 1
+        return dict(sorted(t.items()))
+    rule_rows = [rows[r.id] for r in R.RULES]
+    design_rows = [rows[r.id] for r in R.DESIGN]
+    by_kind = {}
+    for x in rule_rows:
+        by_kind[x["kind"]] = by_kind.get(x["kind"], 0) + 1
+    rep = {"rules_edition": "FS Rules 2027 v1.1",
+           "fs_rules_rows": len(rule_rows), "by_kind": dict(sorted(
+               by_kind.items())),
+           "totals": totals(x for x in rule_rows if x["kind"] in CHECKS),
+           "tests": totals(x for x in rule_rows if x["kind"] == "test"),
+           "design_totals": totals(design_rows),
            "stages_without_rows": unrecorded,
-           "rules": list(rows.values()), "extra_rules": list(extra.values())}
+           "rules": rule_rows, "design": design_rows}
     with open(os.path.join(out, "rules_report.json"), "w") as fh:
         json.dump(rep, fh, indent=1, default=str)
     write_md(rep, out)
@@ -237,7 +286,11 @@ def rules_report(out_dir=None):
 
 def _short(v, n=110):
     s = json.dumps(v, default=str) if not isinstance(v, str) else v
-    return s if len(s) <= n else s[:n - 1] + "…"
+    return s if len(s) <= n else s[:n - 1] + "\u2026"
+
+
+def _counts(d):
+    return ", ".join(f"{v} {k}" for k, v in d.items()) or "none"
 
 
 def write_md(rep, out_dir=None):
@@ -245,43 +298,49 @@ def write_md(rep, out_dir=None):
     L = ["# Formula Student EV: the rules report", "",
          f"FS Rules 2027 v1.1. Generated by generators/fs_ev/build.py from "
          f"the requirements of every stage's project in scratch/fs_ev/, as "
-         f"the app answered them. {rep['fs_rules_rows']} "
-         f"rules carried by fs_rules.py: " + ", ".join(
-             f"{v} {k}" for k, v in sorted(rep["totals"].items())) + ".", "",
-         "A rule passes when a project's requirement under it passes and "
+         f"the app answered them, against fs_rules.py, which carries every "
+         f"T, EV and IN design rule the digest "
+         f"(scratch/fs_ev/rules/digest.md) lists.", "",
+         f"**{rep['fs_rules_rows']} rules** by kind: "
+         f"{_counts(rep['by_kind'])}.", "",
+         f"- the checks (geo, koz, fem, mass, calc): "
+         f"{_counts(rep['totals'])};",
+         f"- the physical tests at the event: {_counts(rep['tests'])};",
+         f"- {rep['by_kind'].get('doc', 0)} documents and "
+         f"{rep['by_kind'].get('n/a', 0)} rules that apply to no part of "
+         f"this car, each saying which or why;",
+         f"- and {len(rep['design'])} design checks no rule asks (the "
+         f"frame's design cases, the dynamics' targets, the routes over "
+         f"the motion): {_counts(rep['design_totals'])}.", "",
+         "A check passes when a project's requirement under it passes and "
          "none fails; the proof is the stage and the value. A requirement "
          "the app measures and one a stage computed and reported (its "
          "`reported` rows, stale once what they declare they read moves) "
          "count alike. Several rows of one rule (a load case per direction, "
-         "a clearance per part) are summarised by the first passing one."]
+         "a clearance per part) are summarised by the first failing one, "
+         "else the first passing one. A test reads the status of the row "
+         "that predicts it."]
     if rep.get("stages_without_rows"):
         L += ["", "**Not recorded** (a receipt from before the rules were "
               "requirements, or none): " + ", ".join(
                   rep["stages_without_rows"]) + "."]
-    L += ["",
-         "| rule | status | proved by | value | note |",
-         "|---|---|---|---|---|"]
-    for r in rep["rules"]:
+    L += ["", "| rule | kind | status | proved by | value | note |",
+          "|---|---|---|---|---|---|"]
+    for r in rep["rules"] + rep["design"]:
         ev = [e for e in r["evidence"] if e["result"] in ("pass", "FAIL")]
         e0 = next((e for e in ev if e["result"] == "FAIL"), ev[0] if ev
                   else None)
-        L.append("| {} | {} | {} | {} | {} |".format(
-            r["id"], r["status"], ", ".join(r["proved_by"]) or "-",
-            _short(e0["value"]) if e0 else "-",
+        if r.get("predicted_by"):
+            p = next(x for x in rep["rules"] if x["id"] == r["predicted_by"])
+            pe = [e for e in p["evidence"] if e["result"] in ("pass",
+                                                              "FAIL")]
+            e0 = next((e for e in pe if e["result"] == "FAIL"),
+                      pe[0] if pe else None)
+        L.append("| {} | {} | {} | {} | {} | {} |".format(
+            r["id"], r["kind"] + (" (design)" if r["design"] else ""),
+            r["status"], ", ".join(r["proved_by"]) or "-",
+            _short(e0["value"]).replace("|", "/") if e0 else "-",
             _short(r.get("why") or (e0 or {}).get("note") or "", 90)
-            .replace("|", "/")))
-    L += ["", "## Rules checked by a stage that fs_rules.py does not carry",
-          "", "| rule | status | stage | value | note |", "|---|---|---|---|"
-          "---|"]
-    for r in sorted(rep["extra_rules"], key=lambda r: r["id"]):
-        ev = r["evidence"]
-        e0 = next((e for e in ev if e["result"] == "FAIL"), ev[0] if ev
-                  else None)
-        L.append("| {} | {} | {} | {} | {} |".format(
-            r["id"], r["status"], ", ".join(sorted({e["stage"] for e in ev})),
-            _short(e0["value"]) if e0 else "-",
-            _short((r.get("summary") or "") + " " + ((e0 or {}).get("note")
-                                                     or ""), 90)
             .replace("|", "/")))
     with open(os.path.join(out, "rules_report.md"), "w") as fh:
         fh.write("\n".join(L) + "\n")
@@ -371,8 +430,8 @@ def main(argv=None):
             print("  report: ready", flush=True)
             return 0
         rep = rules_report(out)
-        print("rules:", rep["totals"], "extra:", rep["extra_rules_totals"],
-              flush=True)
+        print("rules:", rep["by_kind"], "checks:", rep["totals"], "tests:",
+              rep["tests"], "design:", rep["design_totals"], flush=True)
         return 0
 
     rc = p.main(pipe_argv)
@@ -393,11 +452,12 @@ def main(argv=None):
                                       ROOT),
                 "json": os.path.relpath(os.path.join(out, "rules_report.json"),
                                         ROOT),
-                "totals": rep["totals"],
-                "extra_rules": rep["extra_rules_totals"],
+                "by_kind": rep["by_kind"], "totals": rep["totals"],
+                "tests": rep["tests"], "design": rep["design_totals"],
             }
-            print("rules:", rep["totals"],
-                  "extra:", rep["extra_rules_totals"], flush=True)
+            print("rules:", rep["by_kind"], "checks:", rep["totals"],
+                  "tests:", rep["tests"], "design:", rep["design_totals"],
+                  flush=True)
         car = _load("car.json", out)
         if car:
             summary["targets"] = car.get("targets")

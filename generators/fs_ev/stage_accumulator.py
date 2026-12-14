@@ -1263,6 +1263,17 @@ def main():
                      "limit_c": 60.0, "how": "fs_acc_thermal: the last row "
                      "at the end of endurance with the derate OFF"},
     }
+    # EV 2.2 at the TSAC's outlet: the power map and the pack's peak
+    # current (fs_spec.ev_2_2, no app)
+    e22 = S.ev_2_2()
+    data["ev_2_2"] = e22
+    rules.append(R.report("EV 2.2.1", e22["power"]["pass"], {
+        "peak_kw": e22["power"]["peak_kw"],
+        **e22["power"]["by_event_kw"]}, e22["power"]["how"], by="fs_spec"))
+    rules.append(R.report("EV 2.2.2", e22["current"]["pass"], {
+        k: e22["current"][k] for k in ("peak_a", "at_peak_power_v_min_a",
+                                       "v_min", "ams_limit_a")},
+        e22["current"]["how"], by="fs_spec"))
     data["rules"] = rules
     data["rules_summary"] = {r["id"]: r["result"] for r in rules}
     data["tab_folders"] = FF.file_tabs(d)

@@ -577,7 +577,7 @@ def main():
         le_min = min(r["le_min_convex_r_mm"] for r in sec_rows)
         data["extra_rules"] = [{
             "id": "T 2.4.1", "summary": "edges a pedestrian could touch: "
-            "R >= 3 mm forward-facing, >= 1 mm others (not in fs_rules)",
+            "R >= 3 mm forward-facing, >= 1 mm others",
             "result": "pass" if (le_min >= A.EDGE_R_FORWARD and
                                  A.TE_ROUND >= A.EDGE_R_OTHER and
                                  A.PLATE_ROUND >= A.EDGE_R_OTHER and
@@ -1093,7 +1093,7 @@ def main():
     data["extra_rules"].append({
         "id": "T 2.3.4", "summary": "bodywork ahead of the front wheels "
         "whose surface faces more than 45 deg forward: R >= 38 mm on the "
-        "top, sides and bottom of its edges (not in fs_rules)",
+        "top, sides and bottom of its edges",
         "result": "pass" if ok234 else "FAIL",
         "value": {"tip_perimeter_fillet_mm": N["edge_r"],
                   "section_corner_r_mm": N["corner_r"],

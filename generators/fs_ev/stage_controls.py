@@ -1682,7 +1682,7 @@ def main():
                               "bbox of each body", by="fs_controls"))
         extra.append({"id": "T 4.8.7", "summary": "TS firewall: 0.5 mm Al "
                       "on the TS side, an insulating fire-retardant non-"
-                      "CFRP layer on the driver's (not in fs_rules)",
+                      "CFRP layer on the driver's",
                       "result": "pass" if C.FW_AL >= C.FIREWALL_AL_MIN
                       else "FAIL",
                       "value": fw["layers"], "how": "as built; the 250 N "
@@ -1696,7 +1696,7 @@ def main():
         hq = rq("T 5.7.2")[0]
         extra.append({"id": "T 5.7.2", "summary": "head restraint: >= 40 "
                       "mm pad, >= 150 x 150, <= 25 mm from the helmet, "
-                      "contact >= 50 mm from an edge (not in fs_rules)",
+                      "contact >= 50 mm from an edge",
                       "result": "pass" if pad_ok and hq["state"] == "pass"
                       else "FAIL",
                       "value": {"pad_mm": [pad["x"][1] - pad["x"][0],
@@ -1765,7 +1765,7 @@ def main():
         data["studies"] = studies
     sp = data["studies"][0]
     extra.append({"id": "T 6.1.10", "summary": "brake pedal and its "
-                  "face carry 2 kN without failure (not in fs_rules)",
+                  "face carry 2 kN without failure",
                   "result": UNCHECKED if sp.get("state") == UNCHECKED
                   else "pass" if sp["factor_of_safety"]
                   and sp["factor_of_safety"] >= 1.0 else "FAIL",
@@ -1777,9 +1777,9 @@ def main():
                             "solver": sp["solver"]},
                   "how": "app static study (7075-T6)"})
     sb = data["studies"][2]
-    extra.append({"id": "T 6.1.10 (pedal box)", "summary": "the tray, "
+    extra.append({"id": "T 6.1.10", "summary": "the tray, "
                   "the MC bracket and the pivot's clevises carry the "
-                  "2 kN case's 8.4 kN at FoS >= %.1f (not in fs_rules)"
+                  "2 kN case's 8.4 kN at FoS >= %.1f (the pedal box)"
                   % PEDAL_BOX_FOS,
                   "result": UNCHECKED if sb.get("state") == UNCHECKED
                   else "pass" if sb.get("factor_of_safety_structural")
@@ -1817,14 +1817,8 @@ def main():
     if sh.get("state") == UNCHECKED:
         r573["result"] = UNCHECKED
     rules.append(r573)
-    extra.append({"id": "T 2.8.4", "summary": "steering free play <= 7 deg",
-                  "result": "not checked", "note": "a property of the "
-                  "built joints and rack, not of the model"})
-    extra.append({"id": "T 6.1.13",
-                  "summary": "regen-only first 90 % of pedal travel",
-                  "result": "not checked",
-                  "note": "the VCU's map, not the model (the BOTS and the "
-                  "return springs are fs_cov2's rows: T 6.2.1, T 11.8.4)"})
+    # T 2.8.4 (free play) and T 6.1.13 (the VCU's map) are fs_rules' own
+    # rows, a test and a document: the model has nothing to report on them
     data["rules"] = rules
     data["extra_rules"] = extra
     data["not_built"] = ["harness mounts: the frame phase models the "

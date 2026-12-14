@@ -10,13 +10,13 @@ car_mass and car_checks computed from (the project's input hash each
 recorded as it opened it: a car that moved since is refused, never
 reported on), then states what they and car_dynamics computed as
 `reported` requirements (docs/requirements/README.md#reported): the tilt,
-the ground clearance, the wheels at lock x travel, the lock nuts, and a
-number per dynamics target the app judges against its bound. Each declares
-what it was read from (the car with its driver, the car, the suspension's
-roll centre and anti numbers as the car's variables, the hardpoints
-they came from), so an edit to any of
-them in the app turns the row stale. Saves car.lob: the car as built, with
-its rules.
+the ground clearance, the wheels at lock x travel, the lock nuts, the
+brake test's lock forces (IN 11.1.1), and a number per dynamics target
+the app judges against its bound. Each declares what it was read from
+(the car with its driver, the car, the suspension's roll centre and anti
+numbers as the car's variables, the hardpoints they came from), so an
+edit to any of them in the app turns the row stale. Saves car.lob: the
+car as built, with its rules.
 
 The rows live here rather than in the stages that compute them: those read
 car_joints' project and save nothing, so a picture or a check that changed
@@ -87,6 +87,10 @@ def main():
         R.publish(app, checks["rules"], {"documents": ["Car"]}, "car_checks")
         R.publish_numbers(app, dynamics_numbers(dyn["requirement_rows"]),
                           "car_dynamics")
+        # IN 11.1.1: the brake test's lock forces on the car with its
+        # driver (the mass, the CoG, the front share)
+        R.publish(app, dyn["rules"], {"documents": [WITH_DRIVER]},
+                  "car_dynamics")
         rec = R.record(app, inherited)
     CS.finish(st, {"rule_requirements": rec, "project": now})
 

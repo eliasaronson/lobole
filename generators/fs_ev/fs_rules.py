@@ -1,27 +1,43 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The rulebook (FS Rules 2027 v1.1) as data: every rule a model can check.
+"""The rulebook (FS Rules 2027 v1.1) as data: every T, EV and IN design rule.
 
-Each rule is an ID, a one-line summary, its values with their units, HOW it
-is checked and WHICH module checks it. A module reports against these ids
+Each rule is an ID, a one-line summary, its values with their units, its
+KIND and WHICH module checks it. A module reports against these ids
 (`report(id, passed, value, note)`), so the rules report in build.py is one
-table: every rule here, pass, fail, or not checked and why.
+table: every rule here, pass, fail, or not checked and why. `build.py`
+refuses a rule scratch/fs_ev/rules/digest.md lists that this table does
+not carry (`digest_ids`, `carries`), a row whose clause rules.txt does not
+have (`clause_ids`), and a stage's requirement whose rule is not a row.
 
-Check kinds:
+Kinds:
   geo   a geometric measurement on the model (distance, angle, height)
   koz   a keep-out body or template and a clearance / contact requirement
   fem   a load case (an app study, or the generator's beam model, said which)
   mass  a mass property
   calc  a computation from the parts' datasheet values (a rating, a time)
-  doc   documentation only (SES, IAD): listed, not checkable in CAD
+  doc   a document the team submits (`note` names it): listed, not a check
+  test  a physical test at the event: `predicts` names the row whose check
+        predicts it, or is None and `note` says why nothing in the model can
+  n/a   a rule that applies to no part of this car: `note` says why
+
+A check row no stage checks yet says in `note` which plan will (or that
+none holds it). `covers` lists the digest's ids a row answers besides its
+own (a clause's sub-clauses, the section it is the core of).
+
+DESIGN holds the checks no rule asks (the frame's design cases, the
+dynamics' targets, the routes over the motion): rows of the same table,
+counted apart.
 
 Values come from scratch/fs_ev/rules/digest.md, checked against rules.txt;
 figure-only numbers (Fig. 11, 13) were read from the rendered pages.
 """
 from collections import namedtuple
 
-Rule = namedtuple("Rule", "id summary values kind module")
+Rule = namedtuple("Rule", "id summary values kind module note covers "
+                  "predicts", defaults=("", (), None))
+KINDS = ("geo", "koz", "fem", "mass", "calc", "doc", "test", "n/a")
 
 RULES = [
     # --- T 2: vehicle configuration ----------------------------------------
@@ -140,27 +156,6 @@ RULES = [
     Rule("T 4.5.3", "shoulder and lap anchorages 13 kN, anti-sub 6.5 kN",
          {"shoulder_n": 13000.0, "lap_n": 13000.0, "antisub_n": 6500.0},
          "fem", "fs_frame_beam"),
-    # the frame's own design cases: no rule asks them, a row each so a
-    # frame that stops holding its suspension's loads shows in the report
-    # (stage_frame; fs_frame_beam.car_cases, judged at 4130's yield over
-    # DESIGN_FOS, stress and Euler buckling)
-    Rule("Frame design braking 1.5 g", "the frame under the car's braking "
-         "at 1.5 g (every corner's tire forces through its links, the sprung "
-         "car's inertia): FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
-         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
-    Rule("Frame design cornering 1.6 g", "the frame under the car's "
-         "cornering at 1.6 g: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
-         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
-    Rule("Frame design bump 3 g", "the frame under a 3 g bump on all four "
-         "wheels: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
-         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
-    Rule("SES MH", "the SES main hoop case (6 kN lateral, 5 kN fore-aft, 9 kN "
-         "down at the top) on the whole frame: no yield at the welds, top "
-         "deflection <= 25 mm (a design requirement here; the load is the "
-         "SES's, not the rules text's)", {"n": (5000.0, 6000.0, -9000.0),
-                                         "allowable_mpa": 180.0,
-                                         "max_mm": 25.0}, "fem",
-         "fs_frame_beam"),
     Rule("T 3.16.1", "each bolted primary-structure attachment CARRIES 30 "
          "kN in any direction (its capacity along and across the tube, not "
          "the beam study's demand)", {"n": 30000.0}, "calc", "fs_joints"),
@@ -303,7 +298,8 @@ RULES = [
     Rule("T 13.2.5", "the university's name on the jacks, high contrast",
          {}, "geo", "fs_equipment"),
     Rule("EV 7.1.2", "the charger's mains side accredited (CE); the rest "
-         "to the TS's electrical rules", {}, "doc", "fs_equipment"),
+         "to the TS's electrical rules", {}, "doc", "fs_equipment",
+         note="the charger's CE declaration, and the ESF", covers=("EV 7",)),
     Rule("EV 7.1.4", "TS charging leads orange", {}, "geo", "fs_equipment"),
     Rule("EV 7.1.5", "the charger: a push-type emergency stop >= 40 mm, "
          "IMD and AMS indicator lights, TSMPs on its TS output, a green "
@@ -389,13 +385,748 @@ RULES = [
     # --- documentation only ----------------------------------------------
     Rule("T 3.10.5", "front hoop equivalency to 180 kN (6 x 30 kN); a welded "
          "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",
-         "fs_frame"),
-    Rule("SES", "hoop, SIS and bulkhead load cases live in the SES "
-         "spreadsheet, not the rules text", {}, "doc", "fs_frame_beam"),
+         "fs_frame", note="the SES"),
+    # --- moved from the stages' own table (the stages report these ids) --
+    Rule("T 2.1.4", "variable keep-out: two 75 x 250 mm cuboids ahead of "
+         "the front tires, inside their outer planes, left free",
+         {"cuboid_mm": (75.0, 250.0)}, "koz", "stage_aero"),
+    Rule("T 2.3.3", "two >= 25 mm vents at the lowest point of a closed "
+         "structure between the chassis and the ground", {"d_mm": 25.0},
+         "geo", "stage_aero"),
+    Rule("T 2.3.4", "bodywork ahead of the front wheels more than 45 deg "
+         "to the forward direction: edges R >= 38 mm", {"r_mm": 38.0},
+         "geo", "stage_aero"),
+    Rule("T 2.4.1", "edges a pedestrian could touch: R >= 3 mm facing "
+         "forward, >= 1 mm others", {"fwd_mm": 3.0, "other_mm": 1.0},
+         "geo", "stage_aero"),
+    Rule("T 3.17.1", "an IA assembly: the IA and its AIP", {}, "geo",
+         "stage_systems"),
+    Rule("T 3.17.3", "AIP 1.5 mm steel (4 mm Al); welded: to the tubes' "
+         "centrelines, never past the bulkhead's outside", {"steel_mm": 1.5},
+         "geo", "stage_systems"),
+    Rule("T 3.17.5", "IA to AIP: >= 4 x M8 8.8, or a bond carrying 60 kN "
+         "in any direction", {"bolts": 4, "n": 60000.0}, "calc",
+         "stage_systems"),
+    Rule("T 3.19.1", "the IA absorbs >= 7350 J at <= 20 g average, <= 40 g "
+         "peak (the standard IA's test data)", {"j": 7350.0}, "calc",
+         "stage_systems"),
+    Rule("T 3.19.4", "aero ahead of the bulkhead: the standard IA's 95 kN "
+         "and the mounts' failure load <= 120 kN", {"n": 120000.0}, "calc",
+         "stage_aero"),
+    Rule("T 3.20.2", "aero and sensors ahead of the AIP: their chassis "
+         "attachments behind it", {}, "geo", "stage_aero"),
+    Rule("T 4.3", "Percy (T 4.3.2, T 4.3.3: 200/200/300 mm circles, 490 and "
+         "280 mm links) seated on the seat", {}, "koz", "stage_controls",
+         covers=("T 4.3.2", "T 4.3.3")),
+    Rule("T 4.7", "a floor closeout from the bulkhead to the firewall, "
+         "solid, gaps <= 3 mm", {"gap_mm": 3.0}, "geo", "stage_aero"),
+    Rule("T 5.7.2", "head restraint: >= 40 mm padding, >= 150 x 150 mm, "
+         "<= 25 mm from the helmet", {"max_mm": 25.0}, "koz",
+         "stage_controls"),
+    Rule("T 6.1.8", "the brake system protected from the drivetrain, from "
+         "touching any moving part and from minor collisions", {}, "geo",
+         "stage_systems"),
+    Rule("T 6.1.10", "the brake pedal, its face and its mounting, and the "
+         "pedal box: 2 kN without failure", {"n": 2000.0}, "fem",
+         "stage_controls"),
+    Rule("T 6.3.3", "the brake light: vertical, between the wheel centre "
+         "and the shoulders, near the centreline", {}, "koz",
+         "stage_systems"),
+    Rule("T 7.3.2", "a rotating final drive's scatter shield >= 3 mm Al "
+         "6061-T6 (2 mm steel)", {"al_mm": 3.0}, "geo", "corner_assembly"),
+    Rule("T 7.3.4", "a tractive motor's housing (or shield) >= 2 mm Al "
+         "6061-T6", {"al_mm": 2.0}, "geo", "corner_assembly"),
+    Rule("T 8.3.1", "every aero device: 200 N over >= 225 cm2, deflection "
+         "<= 10 mm", {"n": 200.0, "max_mm": 10.0}, "fem", "stage_aero"),
+    Rule("T 8.3.2", "every aero device: 50 N at any point in any direction, "
+         "deflection <= 25 mm", {"n": 50.0, "max_mm": 25.0}, "fem",
+         "stage_aero"),
+    Rule("EV 4.10.7", "the TSAL under the main hoop's top, no lower than "
+         "75 mm below it, inside the RPE", {"below_mm": 75.0}, "koz",
+         "stage_systems"),
+    Rule("EV 5.3.3", "out of the car, every segment out of the TSAC "
+         "without moving it, < 15 min each", {"min": 15.0}, "geo",
+         "stage_accumulator"),
+    Rule("EV 5.4.7", "maintenance plugs separating both poles of every "
+         "segment, without tools (EV 5.4.8)", {}, "geo",
+         "stage_accumulator"),
+    Rule("EV 5.5.11", "sections separated by internal walls up to the lid",
+         {}, "geo", "stage_accumulator"),
+    Rule("EV 5.5.14", "cell stress <= 0.05 MPa shear, <= 1.0 MPa "
+         "compression; no load through the high current path (EV 5.5.13), "
+         "no friction mounting (EV 5.5.15)",
+         {"shear_mpa": 0.05, "compression_mpa": 1.0}, "calc",
+         "stage_accumulator"),
+    Rule("EV 5.5.17", "the AIRs and main fuse behind a solid insulating "
+         "fire-retardant barrier from the cells", {}, "geo",
+         "stage_accumulator"),
+    Rule("EV 5.5.18", "holes < 25 % of each wall; external openings not "
+         "pointing at the driver (EV 5.5.19)", {"max_fraction": 0.25},
+         "geo", "stage_accumulator"),
+    Rule("EV 5.8.4", "the hottest cell <= 60 C", {"max_c": 60.0}, "calc",
+         "fs_acc_thermal"),
+    Rule("T 10.1.4", "bolted primary joints and the TSAC's brackets: edge "
+         "distance e/D >= 1.5", {"e_over_d": 1.5}, "geo",
+         "stage_accumulator"),
+    Rule("T 11.2.2", "the master switches: right side, near the main hoop, "
+         "at the shoulder's height, next to each other", {}, "koz",
+         "stage_systems"),
+    Rule("T 11.4.3", "a shutdown button each side behind the cockpit at "
+         "head height, >= 40 mm", {"d_mm": 40.0}, "koz", "stage_systems"),
+    Rule("T 11.4.4", "the cockpit shutdown button >= 24 mm, alongside the "
+         "wheel, unobstructed, in easy reach", {"d_mm": 24.0}, "koz",
+         "stage_systems"),
+    # --- the brake test and EV 2.2 (this round's calc rows) ---------------
+    Rule("IN 11.1.1", "every wheel locks, regeneration off (IN 11.1.3), "
+         "under T 6.1.10's 2 kN at some setting the balance bar allows: "
+         "the pedal force that locks each axle at both ends of the bar",
+         {"max_n": 2000.0}, "calc", "fs_brakes", covers=("IN 11.1.3",)),
+    Rule("EV 2.2.1", "the TS power at the TSAC's outlet <= 80 kW: the power "
+         "map's highest", {"max_kw": 80.0}, "calc", "fs_spec"),
+    Rule("EV 2.2.2", "the TS current at the TSAC's outlet <= 500 A: the "
+         "pack's peak", {"max_a": 500.0}, "calc", "fs_spec"),
+    # --- the physical tests at the event -----------------------------------
+    Rule("IN 11.1", "the brake test: all four wheels locked, straight, the "
+         "TS off", {}, "test", "fs_brakes", predicts="IN 11.1.1",
+         note="IN 11.1.1's lock forces"),
+    Rule("IN 7", "the tilt test at 60 deg, the tallest driver, the fluids "
+         "full, no leak, no wheel off the table", {"angle_deg": 60.0},
+         "test", "fs_tilt", predicts="T 2.9.3", covers=(
+             "IN 7.1", "IN 7.1.1", "IN 7.1.2", "IN 7.1.3"),
+         note="T 2.9.3's tilt; no leak is not modelled"),
+    Rule("IN 9", "the rain test: TS active, driven wheels off, sprayed "
+         "120 s from every direction, then 120 s, the IMD not tripped", {},
+         "test", "fs_hv", note="nothing predicts it yet: the rain "
+         "prediction is fs-ts-wiring's"),
+    Rule("EV 4.5.4", "TS components and enclosures protected from rain and "
+         "puddles (IN 9)", {}, "test", "fs_hv", note="nothing predicts it "
+         "yet: the rain prediction is fs-ts-wiring's"),
+    Rule("T 2.8.4", "steering free play <= 7 deg at the wheel; no "
+         "excessive deformation", {"max_deg": 7.0}, "test", "fs_controls",
+         note="not predictable by the model: a property of the built "
+         "joints' and rack's lash, which the model does not hold"),
+    Rule("T 4.11.1", "every driver out to the side in < 5 s", {"s": 5.0},
+         "test", "fs_controls", note="not predictable by the model: a "
+         "person's time (the opening template, T 4.1.1, is what the model "
+         "holds)"),
+    Rule("T 4.8.7 screwdriver", "the TS firewall's insulating layer stops "
+         "a 4 mm screwdriver at 250 N", {"n": 250.0}, "test",
+         "stage_controls", note="not predictable by the model: a "
+         "material's puncture, which no datasheet the model reads states"),
+    Rule("T 3.2.7", "weld seams not mechanically altered", {}, "test",
+         "fs_frame", note="not predictable by the model: inspected on the "
+         "built frame"),
+    Rule("IN 5.1.1", "the pedal box inspected with only the push bar's "
+         "tools", {}, "test", "fs_controls", note="not predictable by the "
+         "model: no row holds the tools' reach"),
+    Rule("IN 11.1.7", "the brake test's tire pressure <= cold + 1 bar", {},
+         "test", "fs_brakes", note="not predictable by the model: an "
+         "operating condition"),
+    Rule("IN 3", "accumulator inspection (the officials' temperature "
+         "logger, the TSAC opened)", {}, "test", "fs_accumulator",
+         note="not predictable by the model: an inspection"),
+    Rule("IN 4", "electrical inspection (the insulation test at 500 V "
+         "and up)", {}, "test", "fs_hv", note="not predictable by the "
+         "model: the insulation's resistance"),
+    # --- T 2: the rest of the vehicle's configuration -----------------------
+    Rule("T 2.1.2", "open wheels, one seat, open cockpit, four wheels not "
+         "in a line", {}, "geo", "fs_spec",
+         note="not checked: met by the layout (fs_spec), no row reads it"),
+    Rule("T 2.1.3a", "each wheel unobstructed in side view", {}, "koz",
+         "fs_templates", note="not checked: fs-bodywork-sight-markings "
+         "(T 2.1.3 on the whole car)"),
+    Rule("T 2.2.2", "no sliding skirts, no aero touching the track", {},
+         "geo", "fs_bodywork", note="not checked: the undertray has no "
+         "skirt; T 2.2.1's 30 mm is what would catch one touching"),
+    Rule("T 2.3.2", "no external concave radii in side sections ahead of "
+         "the opening, outside T 8.2's box; gaps minimal", {}, "geo",
+         "fs_bodywork", note="not checked: fs-bodywork-sight-markings"),
+    Rule("T 2.5.2", "every suspension mounting point visible at "
+         "inspection", {}, "geo", "fs_suspension", note="not checked: no "
+         "plan holds it"),
+    Rule("T 2.6.1", "a single wheel nut needs a device against loosening",
+         {}, "n/a", "corner_wheel", note="the wheel is on six M8 to the "
+         "hub's flange, not a single nut"),
+    Rule("T 2.6.2", "lug bolts, pegs and studs steel or titanium, solid, "
+         "shown strong enough by calculation", {}, "calc", "corner_wheel",
+         note="not checked: no plan holds it (the six M8's)"),
+    Rule("T 2.6.3", "aluminium wheel nuts hard anodised", {}, "geo",
+         "corner_wheel", note="not checked: no plan holds it (the six "
+         "M8's nuts)"),
+    Rule("T 2.7.1", "dry and wet tires; wet tread >= 2.4 mm", {}, "geo",
+         "corner_wheel", note="not checked: the wet tires are not "
+         "modelled"),
+    Rule("T 2.7.2", "one manufacturer, size and compound an axle", {},
+         "geo", "corner_wheel", note="not checked: met by the design (the "
+         "one Hoosier 43075 all round), no row reads it"),
+    Rule("T 2.8.1", "no cable or belt steering", {}, "geo", "fs_controls",
+         note="not checked: met by the design (rack and pinion), no row "
+         "reads it"),
+    Rule("T 2.8.2", "the wheel mechanically actuates the front wheels", {},
+         "geo", "fs_controls", note="not checked: met by the design (the "
+         "column, U-joints, rack), no row reads it"),
+    Rule("T 2.8.5", "a quick disconnect operable with gloves", {}, "geo",
+         "fs_controls", note="not checked: met by the bought XAP ME0001, no "
+         "row reads it"),
+    Rule("T 2.8.10", "the column's joints mechanical and visible", {},
+         "geo", "fs_controls", note="not checked: no plan holds it"),
+    Rule("T 2.8.11", "rear steering with stops <= 6 deg", {}, "n/a",
+         "fs_suspension", note="no rear steering: the rear toe links are "
+         "fixed"),
+    Rule("T 8.2.4", "the aero box with the wheels straight, any setup, with "
+         "or without a driver", {}, "koz", "fs_templates",
+         note="not checked: fs-bodywork-sight-markings (the box is checked "
+         "at the static ride height only)"),
+    # --- T 3: the rest of the chassis ---------------------------------------
+    Rule("T 3.1.1", "two braced roll hoops, a bulkhead with its support "
+         "and IA, side impact structures", {}, "geo", "fs_frame",
+         note="not checked as one row: T 3.9-T 3.17's rows check each part"),
+    Rule("T 3.2.2", "steel tube: C <= 0.3 %, Mn <= 1.7 %, any other <= "
+         "0.6 %, else an alternative material", {}, "geo", "fs_frame",
+         note="not checked: fs-frame-rules (the steel's grade)"),
+    Rule("T 3.2.3", "holes in primary members (but inspection holes) "
+         "considered in the SES", {}, "doc", "fs_frame", note="the SES"),
+    Rule("T 3.2.4", "the SES's steel: 200 GPa, 305/365 MPa, welded "
+         "180/300 MPa", {}, "doc", "fs_frame_beam", note="the SES"),
+    Rule("T 3.2.6", "a bent or multi-piece primary member supported at its "
+         "largest deviation by a tube of its size, <= 30 deg off its plane",
+         {"max_deg": 30.0}, "geo", "fs_frame",
+         note="not checked: fs-frame-rules"),
+    Rule("T 3.2.8", "bonded joints at half their values, in the SES", {},
+         "n/a", "fs_frame", note="no bonded joint a rule governs: the IA is "
+         "bolted to the AIP (T 3.17.5's row)"),
+    Rule("T 3.4.1", "alternative materials: the main hoop and its bracing "
+         "steel, the front hoop metal, welded structure steel", {}, "n/a",
+         "fs_frame", note="no alternative material in the primary "
+         "structure or the TSAC (steel tubes; aluminium is EV 5.5.5's own)"),
+    Rule("T 3.4.4", "no anisotropic additive parts in the steering, brakes "
+         "or suspension", {}, "geo", "fs_car_mount",
+         note="not checked: no row reads those parts' process (each part's "
+         "source carries it)"),
+    Rule("T 3.5", "composite structures", {}, "n/a", "fs_frame",
+         note="no composite primary structure or TSAC (the wings' and the "
+         "undertray's laminates are not primary structure)"),
+    Rule("T 3.6", "laminate testing", {}, "n/a", "fs_frame",
+         note="no composite primary structure or TSAC"),
+    Rule("T 3.7.1", "the SES, the SE3D and the ASES submitted", {}, "doc",
+         "fs_frame_beam", note="the SES, SE3D and ASES (fs-documents); the "
+         "hoop, SIS and bulkhead load cases live in the SES, not the rules"),
+    Rule("T 3.7.3", "the SE3D: the chassis' primary members and their "
+         "attachments, the TSACs and theirs", {}, "doc", "fs_frame",
+         note="the SE3D (fs-documents)"),
+    Rule("T 3.8.1", "both hoops integrated by node-to-node triangulation",
+         {}, "geo", "fs_frame", note="not checked: the frame's graph "
+         "triangulates them (fs_frame); no row states it"),
+    Rule("T 3.8.6", "a 4.5 mm inspection hole in each hoop, its tube free "
+         "180 deg round there", {"d_mm": 4.5}, "geo", "fs_frame",
+         note="not checked: fs-frame-rules"),
+    Rule("T 3.8.7", "items outside the RPE on the main hoop or its braces "
+         "braced against rollover bending", {}, "geo", "fs_frame",
+         note="not checked: fs-frame-rules"),
+    Rule("T 3.9.3", "side-view bends of the main hoop above its upper "
+         "attachment braced to the bracing support", {}, "n/a", "fs_frame",
+         note="the main hoop is plane and vertical (T 3.9.2's row, 0 deg): "
+         "it has no bend in side view"),
+    Rule("T 3.10.1", "the front hoop one continuous closed section", {},
+         "geo", "fs_frame", note="not checked: fs_frame bends it from one "
+         "tube; T 3.9.1's check reads the main hoop only"),
+    Rule("T 3.10.2", "a multi-piece front hoop triangulated", {}, "n/a",
+         "fs_frame", note="the front hoop is one piece"),
+    Rule("T 3.12.6", "openings in a composite front hoop bracing or "
+         "bulkhead support <= 625 cm2", {}, "n/a", "fs_frame",
+         note="steel tubes, no composite panel"),
+    Rule("T 3.13.1", "an alternative-material bulkhead equals 1.5 mm steel "
+         "in perimeter shear", {}, "n/a", "fs_frame",
+         note="the bulkhead is steel tube"),
+    Rule("T 3.16.5", "the AIP to the bulkhead, and bolted primary panels: "
+         "one M8 8.8 per 200 mm of perimeter", {}, "n/a", "fs_frame",
+         note="the AIP is welded to the bulkhead (T 3.17.3's row); no "
+         "bolted primary panel"),
+    Rule("T 3.16.6", "blind inserts or other backing only by a 15 kN "
+         "physical test", {}, "n/a", "fs_joints",
+         note="no blind insert in a primary joint: through bolts with "
+         "backing plates (T 3.16.3's row)"),
+    Rule("T 3.19.2", "the IA test's fixture and the AIP's permanent "
+         "deflection <= 25 mm", {}, "doc", "stage_systems",
+         note="the IAD (the standard IA's data, T 3.17.7)"),
+    Rule("T 3.19.3", "a structural nose bypassing the AIP: the AIP tested "
+         "at 120 kN", {}, "n/a", "stage_systems",
+         note="the IA bears on the AIP, not on the bulkhead"),
+    Rule("T 3.19.6", "the IA test's deceleration from raw data", {},
+         "doc", "stage_systems", note="the IAD"),
+    # --- T 4, T 5: the rest of the cockpit and the restraint ----------------
+    Rule("T 4.2.3", "the driver's feet and legs inside the primary "
+         "structure in side and front views", {}, "geo", "fs_frame",
+         note="not checked: fs-frame-rules"),
+    Rule("T 4.4.1", "a member alongside the driver's neck: a tube or sheet "
+         "so the shoulders cannot pass under it", {}, "geo", "fs_frame",
+         note="not checked: fs-frame-rules"),
+    Rule("T 4.5.1", "harness to a monocoque: one M10 or two M8 with 2 mm "
+         "backing", {}, "n/a", "fs_joints", note="a tube frame: T 4.5.2's "
+         "brackets apply"),
+    Rule("T 4.5.5", "harness tabs not steel >= 1.6 mm: physically tested",
+         {}, "n/a", "fs_safety", note="the anchors' tabs are steel, 5 mm "
+         "and up (fs_safety)"),
+    Rule("T 4.8.6", "a firewall of several panels: >= 5 mm overlap, "
+         "sealed", {"overlap_mm": 5.0}, "geo", "fs_controls",
+         note="not checked: no plan holds it (the firewall and the TS "
+         "duct's footwell covers)"),
+    Rule("T 4.8.8", "no conductive part through the TS firewall uninsulated "
+         "on the driver's side", {}, "geo", "fs_hv", note="not checked: no "
+         "plan holds it"),
+    Rule("T 4.9.1", "every control operated inside the side impact "
+         "structure's outer planes", {}, "geo", "fs_controls",
+         note="not checked: no plan holds it"),
+    Rule("T 4.10.1", "field of vision >= 100 deg to either side", {
+        "deg": 100.0}, "geo", "fs_sight", note="not checked: "
+         "fs-bodywork-sight-markings"),
+    Rule("T 5.1.1", "6-point harness: lap >= 50 mm, shoulder >= 75 mm (50 "
+         "with an FHR), anti-sub >= 50 mm", {}, "geo", "fs_safety",
+         note="not checked: met by the bought Schroth Profi II-6 FHR "
+         "(fs_safety), no row reads it"),
+    Rule("T 5.3.2", "every harness attachment on the driver's side of any "
+         "firewall", {}, "geo", "fs_safety", note="not checked: no plan "
+         "holds it"),
+    Rule("T 5.4.3", "the lap belt pivots freely (shouldered or eye bolt)",
+         {}, "geo", "fs_safety", note="not checked: no plan holds it"),
+    Rule("T 5.4.4", "upright seat: lap belt 45-65 deg", {}, "n/a",
+         "fs_frame", note="the seat is reclined (T 5.1.3's row): T 5.4.5 "
+         "applies"),
+    Rule("T 5.4.6", "upright seat: the lap belt 0-76 mm ahead of the seat's "
+         "junction (a should)", {}, "n/a", "fs_frame",
+         note="the seat is reclined, where the belt may sit rearward too"),
+    Rule("T 5.5.1", "the shoulder harness to primary-spec structure behind "
+         "the driver, not to the main hoop bracing unbraced", {}, "geo",
+         "fs_frame", note="not checked as its own row: the harness bar is "
+         "T 3.2.1 hoop's member"),
+    # --- T 6: the rest of the brakes -----------------------------------------
+    Rule("T 6.1.1", "hydraulic brakes on all four wheels, one control", {},
+         "geo", "fs_brakes", note="not checked: met by the design (fs_brakes"
+         "' two circuits to four calipers), no row reads it"),
+    Rule("T 6.1.6", "no brake-by-wire in manual mode", {}, "geo",
+         "fs_controls", note="not checked: met by the design (the pedal "
+         "pushes the master cylinders), no row reads it"),
+    Rule("T 6.1.7", "no unarmoured plastic brake lines", {}, "geo",
+         "fs_brakes", note="not checked: met by the design (Cunifer lines, "
+         "PTFE hoses in braid), no row reads it"),
+    Rule("T 6.1.11", "the brake pedal and face steel or aluminium "
+         "(fabricated or machined) or titanium", {}, "geo", "fs_controls",
+         note="not checked: met by the design (7075-T6, machined), no row "
+         "reads it"),
+    Rule("T 6.1.12", "adjustable pedals with a positive stop", {}, "n/a",
+         "fs_controls", note="the pedals are not adjustable"),
+    Rule("T 6.1.13", "the first 90 % of the pedal's travel may be regen "
+         "only; the last 10 % acts on the hydraulics", {}, "doc",
+         "fs_controls", note="the VCU's pedal map, in the ESF (the BOTS "
+         "and the return springs are T 6.2.1's and T 11.8.4's rows)"),
+    # --- T 7, T 9, T 10, T 11, T 12: the rest -------------------------------
+    Rule("T 7.2.6", "a plain-water vent's catch can >= max(10 %, 100 mL)",
+         {"min_ml": 100.0}, "calc", "fs_systems", note="not checked: no "
+         "plan holds it (the catch can is 0.5 L)"),
+    Rule("T 7.2.7", "every part of the motors' cooling and its mounts "
+         "rated >= 100 C", {"min_c": 100.0}, "calc", "fs_systems",
+         note="not checked: the covers' rating is T 7.2.3's (fs_sight); the "
+         "hoses' and mounts' no row reads"),
+    Rule("T 7.2.8", "catch cans behind the firewall, below the shoulders",
+         {}, "geo", "fs_systems", note="not checked: "
+         "fs-firewall-and-coolant"),
+    Rule("T 7.2.9", "catch cans vent through >= 3 mm hose to the chassis' "
+         "bottom, outside the bodywork", {"id_mm": 3.0}, "geo",
+         "fs_systems", note="not checked: fs-firewall-and-coolant"),
+    Rule("T 7.3.3", "chains and belts covered", {}, "n/a", "fs_corner",
+         note="no chain or belt: hub motors through a planetary"),
+    Rule("T 9.2.2", "a CGS or HPHS inside the RPE, protected", {}, "n/a",
+         "fs_systems", note="no compressed gas or high-pressure hydraulic "
+         "system (no pneumatic shift, no DV EBS)"),
+    Rule("T 9.2.3", "CGS/HPHS shielding >= 1 mm steel or aluminium", {},
+         "n/a", "fs_systems", note="no CGS or HPHS"),
+    Rule("T 9.3.2", "a CGS <= 10 bar", {}, "n/a", "fs_systems",
+         note="no CGS or HPHS"),
+    Rule("T 9.3.6", "gas cylinders mounted to T 3.3.1, not aimed at the "
+         "driver", {}, "n/a", "fs_systems", note="no gas cylinder"),
+    Rule("T 10.1.2", "critical fasteners steel, >= M4 8.8, hex or socket "
+         "head", {}, "geo", "fs_fit", covers=(
+             "T 10.1.1", "EV 2.1.2", "EV 5.5.16"),
+         note="not checked: fs-fasteners-and-bom"),
+    Rule("T 10.1.5", "critical fasteners on the chassis do not touch the "
+         "ground before the chassis, at full jounce or a failed "
+         "suspension", {}, "geo", "fs_fit",
+         note="not checked: fs-fasteners-and-bom"),
+    Rule("T 10.2.5", "rod ends and spherical bearings in double shear or "
+         "captured by a washer over the housing's bore", {}, "geo",
+         "susp_hardware", note="not checked: fs-fasteners-and-bom"),
+    Rule("T 10.2.6", "adjustable tie-rod ends jam-nutted", {}, "geo",
+         "susp_hardware", note="not checked: no plan holds it"),
+    Rule("T 11.3.2", "the LVMS on a red >= 50 mm disc", {"d_mm": 50.0},
+         "geo", "fs_systems", covers=("T 11.3",),
+         note="not checked: fs-bodywork-sight-markings"),
+    Rule("EV 6.2.3", "the TSMS on an orange >= 50 mm disc", {"d_mm": 50.0},
+         "geo", "fs_systems", note="not checked: "
+         "fs-bodywork-sight-markings"),
+    Rule("T 11.5", "the inertia switch (8-11 g) in the SDC", {}, "doc",
+         "fs_systems", note="the ESF (the Sensata switch is placed, "
+         "fs_systems)"),
+    Rule("T 11.9", "system critical signals and their safe states", {},
+         "doc", "fs_systems", note="the ESF"),
+    Rule("T 11.8.5", "at least two APPS sensors", {}, "geo", "fs_systems",
+         note="not checked: met by the dual-track Variohm sensor, no row "
+         "reads it"),
+    Rule("T 11.11.1", "every air mover's rated power together <= 500 W",
+         {"max_w": 500.0}, "calc", "fs_systems", note="not checked: no row "
+         "sums the fans"),
+    Rule("T 11.12.2", "no sensor or component touches the helmet", {},
+         "geo", "fs_systems", note="not checked: no plan holds it"),
+    Rule("T 11.12.4", "passive antennas < 100 mm may leave the surface "
+         "envelope, not their mounts", {}, "n/a", "fs_systems",
+         note="an exemption: the car carries no antenna outside the "
+         "envelope (T 11.12.3's rows)"),
+    Rule("T 12.1.2", "car numbers front and both sides, >= 150 mm", {
+        "h_mm": 150.0}, "geo", "fs_bodywork", note="not checked: "
+         "fs-bodywork-sight-markings"),
+    Rule("T 12.3.2", "the university's name both sides ahead of the main "
+         "hoop, >= 50 mm", {"h_mm": 50.0}, "geo", "fs_bodywork",
+         note="not checked: fs-bodywork-sight-markings"),
+    # --- EV 2-EV 9: the rest of the tractive system --------------------------
+    Rule("EV 2.1.1", "only electric motors", {}, "geo", "fs_corner",
+         note="not checked: met by the design (four hub motors), no row "
+         "reads it"),
+    Rule("EV 2.1.4", "the motors fed through a motor controller", {}, "doc",
+         "fs_systems", note="the ESF (the AMK inverters)"),
+    Rule("EV 2.2.3", "regeneration unrestricted in power", {}, "n/a",
+         "fs_spec", note="a permission: it asks nothing"),
+    Rule("EV 2.2.4", "wheels never spun in reverse", {}, "doc",
+         "fs_systems", note="the VCU's software, in the ESF"),
+    Rule("EV 3.1.5", "the wheels' rotating parts need no ground", {}, "n/a",
+         "fs_hv", note="an exemption EV 3.1.4's row applies"),
+    Rule("EV 4.3.3", "TS and LV not in one conduit or connector (but "
+         "interlocks)", {}, "geo", "fs_loom", note="not checked: no plan "
+         "holds it"),
+    Rule("EV 4.3.4", "inside a TS enclosure, TS and LV 20 mm apart or "
+         "behind a barrier", {"mm": 20.0}, "geo", "fs_hv",
+         note="not checked: no plan holds it"),
+    Rule("EV 4.3.5", "movable parts restrained to keep the spacing", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.3.6", "TS and LV on one PCB: Table 3's spacing", {}, "doc",
+         "fs_hv", note="the ESF (PCB layouts)"),
+    Rule("EV 4.4.3", "outboard motors: interlocks along the TS wiring and a "
+         "suspension member, the wiring cannot reach the driver, minimum "
+         "length outside the RPE", {}, "geo", "fs_hv",
+         note="not checked: fs-ts-wiring (the reach), formula-student-ev "
+         "(the interlocks along the TS wiring)"),
+    Rule("EV 4.5.3", "TS wiring and its parts rated >= 85 C", {
+        "min_c": 85.0}, "calc", "fs_hv", note="not checked: no plan holds "
+         "it (EV 3.2.2's rating walk reads current only)"),
+    Rule("EV 4.5.8", "TS wiring outside enclosures orange, held at each "
+         "end against 200 N", {"n": 200.0}, "geo", "fs_hv",
+         note="not checked: fs-ts-wiring"),
+    Rule("EV 4.5.10", "every TS connector outside an enclosure carries an "
+         "interlock pilot in the SDC", {}, "geo", "fs_hv",
+         note="not checked: formula-student-ev (the interlocks)"),
+    Rule("EV 4.5.11", "TS connections never conduct through steel bolts",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.5.13", "high-current fasteners positively locked", {}, "doc",
+         "fs_hv", note="the ESF"),
+    Rule("EV 4.10.10", "a green 'TS off' light in the cockpit", {}, "geo",
+         "fs_cockpit", note="not checked: placed on the cowl (fs_cockpit), "
+         "no row reads its visibility"),
+    Rule("EV 5.8.12", "a red 'AMS' light seen inside and outside the "
+         "cockpit", {}, "geo", "fs_cockpit",
+         note="not checked: fs-bodywork-sight-markings"),
+    Rule("EV 6.3.8", "a red 'IMD' light seen inside and outside the "
+         "cockpit", {}, "geo", "fs_cockpit",
+         note="not checked: fs-bodywork-sight-markings"),
+    Rule("EV 4.11.2", "the driver switches the TS on and off from the "
+         "cockpit", {}, "doc", "fs_systems", note="the ESF"),
+    Rule("EV 4.11", "activating the TS (R2D)", {}, "doc", "fs_systems",
+         note="the ESF"),
+    Rule("EV 1.2.1", "galvanic isolation's definition", {}, "doc", "fs_hv",
+         note="the ESF"),
+    Rule("EV 4.1.2", "every TS component rated for the TS's maximum "
+         "voltage", {}, "doc", "fs_hv", note="the ESF (the datasheets)"),
+    Rule("EV 4.1.3", "every component rated for its temperature", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.2.1", "TS enclosures labelled ISO 7010-W012", {}, "geo",
+         "fs_hv", note="not checked: fs-bodywork-sight-markings"),
+    Rule("EV 4.3.1", "TS and LVS galvanically isolated", {}, "doc", "fs_hv",
+         note="the ESF"),
+    Rule("EV 4.3.2", "TS links to external devices isolated", {}, "doc",
+         "fs_hv", note="the ESF"),
+    Rule("EV 4.3.7", "spacing demonstrated on team-built equipment", {},
+         "doc", "fs_hv", note="the ESF (spare boards at the event)"),
+    Rule("EV 4.5.2", "insulation rated for the TS voltage; no tape alone",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.5.5", "every TS wire's gauge, rating and insulation provable",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.5.6", "TS wiring to professional standards, strain relieved",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.5.7", "TS wiring out of the way of snagging", {}, "doc",
+         "fs_hv", note="the ESF"),
+    Rule("EV 4.5.9", "a shielded TS cable's shield grounded", {}, "doc",
+         "fs_hv", note="the ESF"),
+    Rule("EV 4.5.12", "TS connections' stack-ups keep their pressure", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.5.14", "positive locking demonstrated", {}, "doc", "fs_hv",
+         note="the ESF (photographs)"),
+    Rule("EV 4.5.15", "soldered TS high-current connections only on PCBs",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.6.5", "the logger's voltage sense on the most positive AIR",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.7.2", "the TSMPs on the DC link with the HVD out", {}, "doc",
+         "fs_hv", note="the ESF"),
+    Rule("EV 4.7.4", "the TSMPs marked TS+ and TS- on orange", {}, "geo",
+         "fs_hv", note="not checked: no plan holds it"),
+    Rule("EV 4.7.7", "the TSMPs' connections positively locked", {}, "doc",
+         "fs_hv", note="the ESF"),
+    Rule("EV 4.8.4", "the HVD marked 'HVD'", {}, "geo", "fs_hv",
+         note="not checked: no plan holds it"),
+    Rule("EV 4.10.2", "the TSAL's red light: 2-5 Hz while any DC link is "
+         "over 60 V", {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.3", "the TSAL's green light: the AIRs open, no voltage",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.5", "the relays' states are their mechanical states", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.6", "the red and green detection circuits independent",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.11", "the TSAL's signals are SCS", {}, "doc", "fs_hv",
+         note="the ESF"),
+    Rule("EV 4.10.12", "the red light's detection need not detect an open "
+         "circuit", {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.13", "the green light's relay detection and its latch",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.14", "the green light's voltage detection and its latch",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.10.15", "the latch never trips in normal operation", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 4.12.1", "the R2D sound 1-3 s", {}, "doc", "fs_systems",
+         note="the ESF"),
+    Rule("EV 4.12.3", "the R2D sound recognisable, not offensive", {},
+         "doc", "fs_systems", note="the ESF"),
+    Rule("EV 4.12.4", "no other sound like the R2D sound", {}, "doc",
+         "fs_systems", note="the ESF"),
+    Rule("EV 5.2.1", "every cell inside a TSAC", {}, "geo",
+         "fs_accumulator", note="not checked: met by the design (420 cells "
+         "in the one TSAC), no row reads it"),
+    Rule("EV 5.2.4", "no molten salt or thermal batteries", {}, "n/a",
+         "fs_accumulator", note="lithium-ion cells (Molicel P50B)"),
+    Rule("EV 5.2.5", "no fuel cells", {}, "n/a", "fs_accumulator",
+         note="lithium-ion cells (Molicel P50B)"),
+    Rule("EV 5.3.2", "the TSAC opened for inspection", {}, "geo",
+         "fs_accumulator", note="not checked: its lid is bolted "
+         "(fs_accumulator), no row reads it"),
+    Rule("EV 5.3.5", "the car's number, university and ESO phone on the "
+         "lid, >= 20 mm", {"h_mm": 20.0}, "geo", "fs_accumulator",
+         note="not checked: fs-bodywork-sight-markings"),
+    Rule("EV 5.4.1", "every TSAC: a fuse and two AIRs", {}, "geo",
+         "fs_accumulator", note="not checked: met by the AIR box "
+         "(fs_accumulator), no row reads it"),
+    Rule("EV 5.4.2", "a voltage indicator on every TSAC, seen in sunlight",
+         {}, "geo", "fs_accumulator", note="not checked: no plan holds it"),
+    Rule("EV 5.4.3", "the indicator seen while disconnecting, marked "
+         "'Voltage Indicator'", {}, "geo", "fs_accumulator",
+         note="not checked: no plan holds it"),
+    Rule("EV 5.4.4", "the indicator hard-wired, fed from the vehicle side "
+         "of the AIRs", {}, "doc", "fs_accumulator", note="the ESF"),
+    Rule("EV 5.4.5", "no LVS in the TSAC but what it needs", {}, "doc",
+         "fs_accumulator", note="the ESF"),
+    Rule("EV 5.4.6", "every wire in the TSAC to EV 4.5.2/4.5.3/4.5.5", {},
+         "doc", "fs_accumulator", note="the ESF"),
+    Rule("EV 5.4.9", "a rigid fire-retardant insulating cover on each "
+         "segment", {}, "geo", "fs_accumulator", note="not checked: no row "
+         "reads the segments' covers' material"),
+    Rule("EV 5.5.3", "the TSAC's materials fire retardant; the calculations "
+         "at 60 C", {}, "doc", "fs_accumulator", note="the ASES"),
+    Rule("EV 5.5.6", "a composite TSAC's tests and backing plates", {},
+         "n/a", "fs_accumulator", note="an aluminium TSAC"),
+    Rule("EV 5.5.7", "a conductive TSAC's insulation protected from "
+         "penetration", {}, "geo", "fs_accumulator", note="not checked: the "
+         "Nomex separators are placed (fs_accumulator), no row reads them"),
+    Rule("EV 5.5.10", "additive structural parts in the TSAC physically "
+         "tested to EV 5.5.8", {}, "doc", "fs_accumulator",
+         note="the ASES (the cell holders' process)"),
+    Rule("EV 5.5.12", "pouch cells fixed by their large faces", {}, "n/a",
+         "fs_accumulator", note="cylindrical cells"),
+    Rule("EV 5.5.20", "accumulators that may vent an explosive gas "
+         "ventilated", {}, "doc", "fs_accumulator",
+         note="the ASES (the fans and the slots, EV 5.5.18's row)"),
+    Rule("EV 5.5.21", "a completely sealed TSAC needs a relief valve", {},
+         "n/a", "fs_accumulator", note="the TSAC is not sealed: fans and "
+         "slots (EV 5.5.18's row)"),
+    Rule("EV 5.5.22", "an ISO 7010-W012 'Always Energized' sticker >= 100 "
+         "mm on every TSAC", {"mm": 100.0}, "geo", "fs_accumulator",
+         note="not checked: fs-bodywork-sight-markings"),
+    Rule("EV 5.6", "the AIRs", {}, "doc", "fs_accumulator", note="the ESF"),
+    Rule("EV 5.7", "the pre-charge circuit (>= 95 %)", {}, "doc",
+         "fs_accumulator", note="the ESF"),
+    Rule("EV 5.8.1", "the AMS monitors the pack whenever the LVS is on or "
+         "it charges", {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 5.8.2", "every TSAC holds its full AMS and its SDC stage", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 5.8.8", "one temperature sensor for several cells only if it "
+         "meets EV 5.8.5-5.8.7 for each", {}, "doc", "fs_hv",
+         note="the ESF (EV 5.8.5's row places one per cell)"),
+    Rule("EV 5.8.10", "the AMS opens the SDC on a critical voltage, "
+         "temperature or current for 500 ms", {}, "doc", "fs_hv",
+         note="the ESF (the power map's current limit, fs_spec, is set "
+         "under it)"),
+    Rule("EV 5.8.11", "AMS sense inputs may be rated below the TS voltage",
+         {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 5.8.13", "AMS signals are SCS", {}, "doc", "fs_hv",
+         note="the ESF"),
+    Rule("EV 5.8.14", "the AMS's sense paths can be interrupted to show "
+         "each violation", {}, "doc", "fs_hv", note="the ESF"),
+    Rule("EV 5.8.15", "the AMS reads out every value in one overview", {},
+         "doc", "fs_hv", note="the ESF"),
+    Rule("EV 5.8.9", "the officials' temperature logger on the warmest "
+         "negative terminal: reachable", {"mm": 30.0}, "geo",
+         "fs_accumulator", note="not checked: no plan holds it"),
+    Rule("EV 9", "the Electrical System Form", {}, "doc", "fs_hv",
+         note="the ESF (fs-documents)"),
 ]
 
-BY_ID = {r.id: r for r in RULES}
-assert len(BY_ID) == len(RULES), "a rule id appears twice"
+DESIGN = [
+    # the frame's own design cases: no rule asks them, a row each so a
+    # frame that stops holding its suspension's loads shows in the report
+    # (stage_frame; fs_frame_beam.car_cases, judged at 4130's yield over
+    # DESIGN_FOS, stress and Euler buckling)
+    Rule("Frame design braking 1.5 g", "the frame under the car's braking "
+         "at 1.5 g (every corner's tire forces through its links, the sprung "
+         "car's inertia): FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+    Rule("Frame design cornering 1.6 g", "the frame under the car's "
+         "cornering at 1.6 g: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+    Rule("Frame design bump 3 g", "the frame under a 3 g bump on all four "
+         "wheels: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+    Rule("SES MH", "the SES main hoop case (6 kN lateral, 5 kN fore-aft, 9 kN "
+         "down at the top) on the whole frame: no yield at the welds, top "
+         "deflection <= 25 mm (a design requirement here; the load is the "
+         "SES's, not the rules text's)", {"n": (5000.0, 6000.0, -9000.0),
+                                         "allowable_mpa": 180.0,
+                                         "max_mm": 25.0}, "fem",
+         "fs_frame_beam"),
+    Rule("EV 5.5.8 design mass", "the frame's EV 5.5.8 case carries at "
+         "least the pack as built (fs_frame_beam.TSAC_KG)", {}, "mass",
+         "stage_accumulator"),
+    Rule("lateral (design)", "each wing under its lateral case (the stays' "
+         "and the mounts' load)", {}, "fem", "stage_aero"),
+    Rule("corner in motion (packaging)", "each corner's moving parts clear "
+         "of what is still, over the lock and the travel", {}, "koz",
+         "stage_corner"),
+    Rule("dash (design)", "the dash under the eye's line over the front "
+         "hoop, the screen seen over the wheel, every dash part over T 4.2's "
+         "template", {}, "geo", "stage_systems"),
+    Rule("T 6.1 lines (design)", "the brake lines as the app's routes: "
+         "bends, clips, ends on their ports", {}, "geo", "stage_systems"),
+    Rule("T 7.2 (hoses, design)", "the coolant hoses as routes, and each "
+         "motor's over the travel and the lock", {}, "geo", "stage_systems"),
+    Rule("phase cables over the motion (design)", "each motor's phase "
+         "cables at their cut length over the travel and the lock", {},
+         "geo", "stage_systems"),
+    # the dynamics' targets (fs_dynamics.TARGETS; stage_car_dynamics.UNITS
+    # is their list): a number each, the app judging it against its bound
+    Rule("dyn ride_hz_front",
+         "fs_dynamics target ride_hz_front", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn ride_hz_rear",
+         "fs_dynamics target ride_hz_rear", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn jounce_braking_mm",
+         "fs_dynamics target jounce_braking_mm", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn wing_clearance_braking_mm",
+         "fs_dynamics target wing_clearance_braking_mm", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn roll_gradient_deg_per_g",
+         "fs_dynamics target roll_gradient_deg_per_g", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn lltd_front_pct",
+         "fs_dynamics target lltd_front_pct", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn arb_span_front_pct",
+         "fs_dynamics target arb_span_front_pct", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn zeta_ls_rebound",
+         "fs_dynamics target zeta_ls_rebound", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn zeta_ls_compression",
+         "fs_dynamics target zeta_ls_compression", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn zeta_hs",
+         "fs_dynamics target zeta_hs", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn zeta_hop",
+         "fs_dynamics target zeta_hop", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn zeta_roll",
+         "fs_dynamics target zeta_roll", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn understeer_deg_per_g",
+         "fs_dynamics target understeer_deg_per_g", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn limit_front_first_pct",
+         "fs_dynamics target limit_front_first_pct", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn spring_clear_of_solid_mm",
+         "fs_dynamics target spring_clear_of_solid_mm", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn collar_on_thread_mm",
+         "fs_dynamics target collar_on_thread_mm", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn bar_shear_mpa",
+         "fs_dynamics target bar_shear_mpa", {}, "calc",
+         "fs_dynamics"),
+    Rule("dyn setup_is_the_solve",
+         "fs_dynamics target setup_is_the_solve", {}, "calc",
+         "fs_dynamics"),
+]
+
+# the digest's ids a carried row answers besides its own (Rule.covers),
+# for the rows above whose literal predates the field
+_COVERS = {
+    "T 3.11.3": ("T 3.11.1",), "T 5.1.3": ("T 5.1.4",),
+    "T 4.8.2": ("T 4.8.1", "T 4.8.9"), "T 10.2.1": ("T 10.2",),
+    "T 6.2.1": ("T 6.2",), "T 7.3.4": ("EV 2.1.3",),
+    "T 11.2.2": ("T 11.2", "EV 6.2"), "EV 5.4.7": ("EV 5.4.8",),
+    "EV 5.5.14": ("EV 5.5.13", "EV 5.5.15"), "EV 5.5.18": ("EV 5.5.19",),
+    "EV 5.8.5": ("EV 5.8.6", "EV 5.8.7"),
+    "EV 4.6.4": ("EV 4.6.1", "EV 4.6.2", "EV 4.6.3", "EV 4.6.6"),
+    "EV 8.1.2": ("EV 8.1",), "EV 3.1.2": ("EV 3.1.3",),
+    "EV 3.2.2": ("EV 3.2",), "EV 4.7.1": ("EV 4.7.3",),
+    "EV 4.9.1": ("EV 4.9",), "EV 6.1.5": ("EV 6.1",),
+    "EV 6.3.6": ("EV 6.3",), "T 11.1.7": ("T 11.1",),
+    "T 11.4.3": ("T 11.4",), "T 11.6.9": ("T 11.6",),
+    "T 11.7.2": ("T 11.7",), "T 11.8.4": ("T 11.8",),
+    "T 11.10.1": ("T 11.10",), "T 13.1.1": ("T 13.1",),
+}
+RULES = [r._replace(covers=tuple(r.covers) + _COVERS.get(r.id, ()))
+         for r in RULES]
+del _COVERS
+
+BY_ID = {r.id: r for r in RULES + DESIGN}
+assert len(BY_ID) == len(RULES) + len(DESIGN), "a rule id appears twice"
+RULE_IDS = frozenset(r.id for r in RULES)
+
+
+def _check_table():
+    """Every row names a kind; doc, test and n/a rows say why in `note`;
+    a test's `predicts` is a carried check row."""
+    for r in RULES + DESIGN:
+        if r.kind not in KINDS:
+            raise ValueError(f"rule {r.id!r}: kind {r.kind!r}; one of "
+                             f"{KINDS}")
+        if r.kind in ("doc", "test", "n/a") and not r.note:
+            raise ValueError(f"rule {r.id!r} ({r.kind}) says nothing in "
+                             "`note`: the document, what predicts it, or "
+                             "why it does not apply")
+        if r.predicts is not None and (r.kind != "test" or BY_ID.get(
+                r.predicts, Rule("", "", {}, "test", "")).kind in (
+                    "doc", "test", "n/a")):
+            raise ValueError(f"rule {r.id!r}: predicts {r.predicts!r}, "
+                             "which is no check row (or the row is no test)")
+
+
+_check_table()
 
 
 def rule(rid):
@@ -414,6 +1145,143 @@ COVERS = {
     "T 4.1": ("T 4.1.1",),
     "T 8.2": ("T 8.2.1", "T 8.2.2", "T 8.2.3"),
 }
+
+# ---------------------------------------------------------------------------
+# the table against the rulebook: the digest's ids, the clauses of rules.txt
+import re as _re                                     # noqa: E402
+
+_ID = r"(?:T|EV|IN) \d+(?:\.\d+)*"
+_CLAUSE = _re.compile(r"^(" + _ID + r")")
+
+
+def _expand(cell, prev=None):
+    """The ids one digest cell names: "T 5.1.3/4" is T 5.1.3 and T 5.1.4,
+    "EV 5.8.5-5.8.7" three ids, "T 2.1.3 a" is T 2.1.3a. Returns (ids, the
+    last prefix, for a bare number in the next cell)."""
+    out = []
+    cell = cell.replace("**", "").strip()
+    for part in _re.split(r"\s*/\s*|\s*,\s*", cell):
+        m = _re.match(r"^((?:T|EV|IN) )?(\d+(?:\.\d+)*)(?: ?([a-c]))?"
+                      r"(?:\s*[\u2013-]\s*(?:(?:T|EV|IN) )?(\d+(?:\.\d+)*))?",
+                      part.strip())
+        if not m:
+            continue
+        if m.group(1):
+            prev = m.group(1).strip()
+        elif prev is None:
+            continue
+        a, letter, b = m.group(2), m.group(3), m.group(4)
+        if not m.group(1) and out and "." not in a:
+            # "T 5.1.3/4": a bare number replaces the last component
+            a = ".".join(out[-1].split(" ", 1)[1].split(".")[:-1] + [a])
+        if b:
+            pa, pb = a.split("."), b.split(".")
+            if len(pb) < len(pa):
+                pb = pa[:len(pa) - len(pb)] + pb
+            for k in range(int(pa[-1]), int(pb[-1]) + 1):
+                out.append(f"{prev} " + ".".join(pa[:-1] + [str(k)]))
+        else:
+            out.append(f"{prev} {a}" + (letter or ""))
+    return out, prev
+
+
+def digest_ids(path):
+    """Every T, EV and IN id the digest's rule tables name (sections 1-4;
+    the definitions, the load cases' summary, the scoring and the changelog
+    restate them), and the ids its list of purely electrical rules names,
+    in order, each once."""
+    with open(path, encoding="utf-8") as fh:
+        txt = fh.read()
+    ids, sec = [], ""
+    skip = ("## 0", "## 5", "## 6", "## 7", "## Ambig")
+    for line in txt.splitlines():
+        if line.startswith("## "):
+            sec = line
+        if sec.startswith(skip):
+            continue
+        if line.startswith("| ") and not line.startswith(("| ID", "|---")):
+            ids += _expand(line.split("|")[1])[0]
+        elif line.startswith("**T "):
+            ids += _expand(line.split("**")[1])[0]
+    m = _re.search(r"### 4\.5.*?\n\n(.*?)\nEnergy", txt, _re.S)
+    if not m:
+        raise ValueError(f"{path}: no '### 4.5' list of electrical rules")
+    prev = None
+    for tok in _re.split(r",\s*(?![^()]*\))", m.group(1).replace("\n", " ")):
+        got, prev = _expand(_re.sub(r"\(.*?\)", "", tok).strip()
+                            .rstrip("."), prev)
+        ids += got
+    seen = []
+    for i in ids:
+        if i not in seen:
+            seen.append(i)
+    return seen
+
+
+def clause_ids(path):
+    """Every clause id rules.txt states (a line that starts with one)."""
+    out = set()
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            m = _CLAUSE.match(line)
+            if m:
+                out.add(m.group(1))
+    return out
+
+
+def clause_of(rid):
+    """The rulebook clause a row's id names ("T 3.2.1 hoop" -> T 3.2.1,
+    "T 2.1.3b" -> T 2.1.3); None for a design row's."""
+    m = _re.match(r"^(" + _ID + r")(?:[a-c])?(?:\s|$)", rid)
+    return m.group(1) if m else None
+
+
+def carries(did):
+    """The row that carries digest id `did`, or None: the row of that id,
+    one that lists it in `covers`, its lettered parent (T 8.2.1 for
+    T 8.2.1a), or its qualified or lettered children (T 3.2.1 hoop, T
+    4.3.1a for T 4.3.1)."""
+    if did in BY_ID and did in RULE_IDS:
+        return did
+    for r in RULES:
+        if did in r.covers:
+            return r.id
+    parent = _re.sub(r"(?<=\d)[a-c]$", "", did)
+    if parent != did and parent in RULE_IDS:
+        return parent
+    kids = [r.id for r in RULES if r.id.startswith(did + " ")
+            or _re.fullmatch(_re.escape(did) + r"[a-c]", r.id)]
+    return kids[0] if kids else None
+
+
+def check_against(digest_path, rules_path=None):
+    """Refuse a digest id no row carries, and (rules.txt given) a row whose
+    clause the rulebook does not state, naming them."""
+    missing = [i for i in digest_ids(digest_path) if carries(i) is None]
+    if missing:
+        raise SystemExit(
+            f"fs_rules carries no row for {len(missing)} rule(s) the digest "
+            f"lists ({digest_path}): {', '.join(missing)}; add each to "
+            "fs_rules.RULES with its kind (a check, doc, test or n/a)")
+    if rules_path:
+        have = clause_ids(rules_path)
+        bad = [r.id for r in RULES if clause_of(r.id) not in have]
+        if bad:
+            raise SystemExit(f"fs_rules rows whose clause {rules_path} does "
+                             f"not state: {', '.join(bad)}")
+
+
+def row_of(rule_):
+    """The rows a project requirement's `rule` counts under: the row of
+    that id, COVERS' rows for a whole clause, its lettered parent. An
+    empty list is a rule the table does not carry."""
+    if rule_ in BY_ID:
+        return [rule_]
+    if rule_ in COVERS:
+        return [k for k in COVERS[rule_] if k in BY_ID]
+    parent = _re.sub(r"(?<=\d)[a-c]$", "", rule_)
+    return [parent] if parent != rule_ and parent in BY_ID else []
+
 
 UNCHECKED = "unchecked (studies not run)"
 RESULTS = ("pass", "FAIL", "not checked", UNCHECKED)
@@ -445,7 +1313,8 @@ def report(rid, passed, value=None, note="", by=None):
 
 def lines(data, stage, restated=()):
     """A stage's lines in `report`'s shape: data["rules"], then its
-    `extra_rules` and `extra_checks` (rules the table does not carry).
+    `extra_rules` and `extra_checks` (each under a row the table
+    carries: build.rules_report refuses one it does not).
     `restated`: rule ids whose data["rules"] line only summarises the
     app's own requirements, which carry the rule themselves (left out:
     the app's rows are the evidence). Refuses a result it does not know,

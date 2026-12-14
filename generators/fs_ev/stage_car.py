@@ -80,7 +80,9 @@ def merge(sub):
     data = {"rules_edition": S.RULES, "build": build, "built": True}
     for k in ("mass", "splits", "tilt"):
         data[k] = mass[k]
-    data["rules"] = list(mass["rules"]) + list(checks["rules"])
+    data["rules"] = list(mass["rules"]) + list(checks["rules"]) + list(
+        dyn.get("rules") or [])
+    data["brake_lock"] = dyn.get("brake_lock")
     for k in ("ground_clearance", "ride_height"):
         data[k] = mass[k]
     data["extra_rules"] = dyn["extra_rules"]
