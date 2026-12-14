@@ -141,7 +141,9 @@ features, and fills the row.
 - **Anchor.** `anchor: {face: {feature_id, element}}`, a flat face, or
   `{frame: id}`, a Frame, DatumPlane or DatumAxis (`datumframe::Find`; over
   the RPC the frame may be named, and a name or id that is none of those is
-  refused listing the part's). A face that is not flat is refused naming
+  refused listing the part's; a Frame a Template instance publishes is one,
+  by id, name or `{instance, name}`:
+  [published frames](templates.md#published-frames)). A face that is not flat is refused naming
   what it is ("is cylindrical"); one a later feature split is refused
   saying to anchor on a Frame; a mesh body's face is refused. Flat
   lofted or B-spline faces (`GeomLib_IsPlanarSurface`) and circular spline
@@ -271,7 +273,12 @@ sent back with unless the source changed. `get_state`'s row carries
 
 **Hole pattern** (`###tb_hole_pattern`, beside Hole) is the Hole tool's flow
 on an anchor: pick a flat face in the viewport, or a Frame or datum plane in
-the tree (a base plane is refused — no joint shares one), click the centres
+the tree (a base plane is refused — no joint shares one), or start it with a
+Frame already picked; a Frame a Template instance publishes is one too, its
+row under the instance's ([published
+frames](templates.md#in-the-gui)), and one whose instance is suppressed or
+did not build is refused in the tool's window
+(`ui::HolePatternOnFrame`), click the centres
 on it (the tool makes the sketch), and Enter. The pattern goes in as the
 preview's companion and a through Hole on it is the preview; the window
 offers the thread from the clearance table's sizes — derived at first as the

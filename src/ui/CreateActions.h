@@ -240,6 +240,13 @@ void StartHoleTool(AppState& state);
 // then a HolePattern and a Hole on it; refused visibly on a part with no
 // flat face and no Frame.
 void StartHolePatternTool(AppState& state);
+// The armed Hole pattern tool standing on Frame `frameId` of the active
+// part -- its own, or one a Template instance publishes
+// (docs/modeling/templates.md#published-frames): the centre session on the
+// Frame's XY plane, or the chosen pattern copied onto it. Empty when it
+// started; else why not, a Frame its instance does not publish now in the
+// words `{instance, name}` refuses with -- also the tool's message.
+std::string HolePatternOnFrame(AppState& state, uint64_t frameId);
 
 // The features in [0, beforeIndex) that produce a body (primitives, imports,
 // extrude/revolve in NewBody mode, and earlier booleans), as {featureId,

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/SketchFeature.h"
+
+#include "core/DatumFrame.h"
 #include "core/ElementHistory.h"
 #include "core/ModelSpace.h"
 #include "core/features/DerivedFeature.h"
@@ -2717,8 +2719,12 @@ bool SketchFeature::Execute(RegenContext& ctx) {
     // or failed one is this sketch's error -- never the world plane.
     const Feature* ref = ctx.FindById(planeRef);
     if (ref == nullptr) {
+      const std::string unpublished =
+          datumframe::WhyNotPublished(ctx, planeRef);
       SetError("the plane this sketch is on (feature " +
-               std::to_string(planeRef) + ") is gone or suppressed");
+               std::to_string(planeRef) + ") is " +
+               (unpublished.empty() ? std::string("gone or suppressed")
+                                    : "not published: " + unpublished));
       return false;
     }
     if (!ref->GetError().empty()) {

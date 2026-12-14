@@ -169,7 +169,13 @@ bool HolePatternFeature::Execute(RegenContext& ctx) {
       }
       SetError(
           (fr == nullptr
-               ? "frame " + std::to_string(frameId) + " is gone or suppressed"
+               ? "frame " + std::to_string(frameId) +
+                     [&]() -> std::string {
+                       const std::string w =
+                           datumframe::WhyNotPublished(ctx, frameId);
+                       return w.empty() ? " is gone or suppressed"
+                                        : " is not published: " + w;
+                     }()
                : "'" + fr->GetName() + "' is a " + fr->TypeName() +
                      ", not a Frame, DatumPlane or DatumAxis") +
           "; the frames before this pattern: " +

@@ -36,6 +36,19 @@ bool DrawFitButton(AppState& state, Feature& feature, size_t index,
 // longer the one read.
 std::string ScanSeedNote(const AppState& state, const Feature& feature);
 
+// Why the last choice in a feature editor's Frame combo -- a Frame's
+// Parent, a point's "at" -- was refused: the Frame is one a Template
+// instance would publish and does not, the instance suppressed or not built
+// (docs/modeling/templates.md#in-the-gui), in the words `{instance, name}`
+// refuses with. Shown in red under that row until the next choice there.
+// {0, "", ""} when the last choice was taken.
+struct FrameComboRefusal {
+  uint64_t featureId = 0;
+  std::string row; // the combo's label: "Parent", "Origin at"
+  std::string why;
+};
+const FrameComboRefusal& LastFrameComboRefusal();
+
 // Dialog pick slots (U3): which reference field of the edited feature an
 // armed SlotPickState fills. One global enum — slots are feature-specific
 // but ids need only be unique. Only append: tests address rows as

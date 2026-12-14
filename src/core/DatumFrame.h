@@ -63,6 +63,11 @@ std::vector<const Feature*> Frames(const Document& part);
 // Why anchor `id` is not there when a Template instance of `part` owns it
 // (the instance is suppressed, or did not build); empty otherwise.
 std::string WhyNotPublished(const Document& part, uint64_t id);
+// The same during a regeneration, among the features before the one
+// executing (a feature of the part naming a published Frame by id: a Frame
+// offset from it, a sketch or a hole pattern on it), the configuration's
+// suppression counted.
+std::string WhyNotPublished(const RegenContext& ctx, uint64_t id);
 
 // The Template instance of `part` that publishes Frame `id` now; null for
 // the part's own anchors and for an id no instance publishes.

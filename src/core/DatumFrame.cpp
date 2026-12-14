@@ -4,6 +4,7 @@
 #include "core/DatumFrame.h"
 
 #include "cad/CADKernel.h"
+#include "core/Configuration.h"
 #include "core/Document.h"
 #include "core/FrameMath.h"
 #include "core/features/DatumAxisFeature.h"
@@ -211,6 +212,32 @@ std::string WhyNotPublished(const Document& part, uint64_t id) {
     if (!owns)
       continue;
     if (t->IsSuppressed())
+      return "Template instance " + Quoted(t->GetName()) +
+             ", which publishes it, is suppressed";
+    if (!t->GetError().empty())
+      return "Template instance " + Quoted(t->GetName()) +
+             ", which publishes it, did not build: " + t->GetError();
+    return "Template instance " + Quoted(t->GetName()) +
+           " owns it, but it is no Frame the instance publishes";
+  }
+  return {};
+}
+
+std::string WhyNotPublished(const RegenContext& ctx, uint64_t id) {
+  for (size_t i = 0; i < ctx.currentIndex && i < ctx.features.size(); i++) {
+    const auto* t = dynamic_cast<const TemplateFeature*>(ctx.features[i].get());
+    if (t == nullptr)
+      continue;
+    bool owns = false;
+    t->VisitOwnedIds([&](uint64_t o) { owns = owns || o == id; });
+    if (!owns)
+      continue;
+    const bool off =
+        (t->IsSuppressed() || (ctx.configuration != nullptr &&
+                               ctx.configuration->Suppresses(t->GetId()))) &&
+        !(ctx.configuration != nullptr &&
+          ctx.configuration->Unsuppresses(t->GetId()));
+    if (off)
       return "Template instance " + Quoted(t->GetName()) +
              ", which publishes it, is suppressed";
     if (!t->GetError().empty())

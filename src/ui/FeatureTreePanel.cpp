@@ -4,6 +4,7 @@
 #include "ui/FeatureTreePanel.h"
 #include "core/Units.h"
 #include "ui/BackgroundJobs.h"
+#include "ui/CreateActions.h" // HolePatternOnFrame
 #include "ui/DerivedActions.h"
 #include "ui/DockLayout.h" // PanelHeading
 #include "ui/ExprInput.h"
@@ -216,11 +217,21 @@ void PublishedFrameRows(AppState& state, const Document& doc,
             label.c_str(),
             why.empty() &&
                 IsSelected(state, SelectionItem::Kind::Feature, id))) {
+      // The armed Hole pattern tool takes it as its anchor, as it takes a
+      // row of the part's own Frames; refused, the tool says why too.
+      const bool anchor =
+          state.sketchEdit.pickingPlane &&
+          state.sketchEdit.purpose == SketchPurpose::HolePattern;
       if (why.empty()) {
-        state.selection.Replace({SelectionItem::Kind::Feature, id, {}});
         s_frameRefusal = {};
+        if (anchor)
+          (void)HolePatternOnFrame(state, id);
+        else
+          state.selection.Replace({SelectionItem::Kind::Feature, id, {}});
       } else {
         s_frameRefusal = {id, why};
+        if (anchor)
+          state.sketchEdit.actionMsg = "Hole pattern: " + why;
       }
     }
     if (!why.empty())
@@ -540,20 +551,9 @@ void DrawFeatureTreePanel(AppState& state) {
                    dynamic_cast<FrameFeature*>(feature) != nullptr) {
           // A Frame row is the Hole pattern tool's anchor: the centres are
           // clicked on its XY plane -- or, from another part, the chosen
-          // pattern is copied onto it.
-          if (state.patternCopy.patternId != 0) {
-            // Features are added at the end; the rows drawn stay valid.
-            if (const std::string why =
-                    BeginPatternCopy(state, nullptr, nullptr, feature->GetId());
-                !why.empty())
-              state.sketchEdit.actionMsg = why;
-          } else {
-            state.sketchEdit.pickingPlane = false;
-            const int n = static_cast<int>(doc->FeatureCount()) + 1;
-            BeginSketchOnFrame(state, *dynamic_cast<FrameFeature*>(feature),
-                               "Pattern points " + std::to_string(n),
-                               SketchPurpose::HolePattern);
-          }
+          // pattern is copied onto it. Features are added at the end; the
+          // rows drawn stay valid.
+          (void)HolePatternOnFrame(state, feature->GetId()); // or says why
         } else if (datum && state.sketchEdit.pickingPlane) {
           // A datum row IS the pick while one is armed, exactly as the base
           // planes are (U10) — a named plane in the tree beats hunting its

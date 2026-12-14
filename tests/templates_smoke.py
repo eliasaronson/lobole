@@ -11,7 +11,8 @@ the ids; the library exports, imports and survives a save and an open.
 A barb saved with its seat Frame and placed on a port face publishes the
 seat: a route takes it as a port, it keeps its id through an update, and it
 travels with the template through an export and an import
-(docs/modeling/templates.md#published-frames). A clip drawn as a
+(docs/modeling/templates.md#published-frames). The part's own Frames and
+hole patterns stand on a published Frame and follow it; a clip drawn as a
 template is placed by clip_route on its published bore and seat; a route
 between published Frames mirrors onto the other hands' ones.
 """
@@ -202,6 +203,57 @@ def published_frames(d, tmp):
     d.call("open_project", path=proj)
     d.call("set_active_part", name="Rig")
     expect(abs(port_z() - 55.0) < 1e-6, "opened, the route is on the seat")
+
+
+def features_on_published_frames(d):
+    """A part's own features name a published Frame by its id: a Frame
+    offset from the barb's seat and a hole pattern on it follow the
+    instance, and when the instance is suppressed each says why."""
+    d.call("new_project")
+    _, sk, boss, seat = barb_source(d)
+    d.call("save_template", name="barb", feature_ids=[sk, boss, seat])
+    d.call("add_part", name="Pump")
+    body = box(d, (-30, -30, 0), (60, 60, 40), "Pump")["id"]
+    barb = d.call("add_feature", feature={
+        "type": "Template", "template": "barb", "name": "Barb",
+        "on": {"feature_id": body, "element": f"{body}/cap1"},
+        "parameters": {"D": 8, "L": 12}})
+    seat_id = next(f["id"] for f in barb["features"] if f["type"] == "Frame")
+    above = d.call("add_feature", feature={
+        "type": "Frame", "name": "above", "kind": "offset",
+        "parent_id": seat_id, "offset": [0, 0, 5]})
+    expect(above["regen"]["ok"], above)
+    expect(near(d.call("frame", frame="above")["origin"], [0, 0, 57]),
+           "offset from the seat")
+    pat = d.call("add_feature", feature={
+        "type": "HolePattern", "name": "Holes",
+        "anchor": {"frame": seat_id}, "points_mm": [[1, 1]]})
+    expect(pat["regen"]["ok"], pat)
+    # The boss 3 longer: the Frame on the seat follows.
+    row = next(f for f in d.call("get_state")["features"]
+               if f["id"] == barb["id"])
+    row["parameters"]["L"] = 15
+    d.call("modify_feature", feature_id=barb["id"], feature={
+        k: v for k, v in row.items()
+        if k not in ("index", "error", "warning")})
+    expect(near(d.call("frame", frame="above")["origin"], [0, 0, 60]),
+           "the offset Frame follows the instance")
+    r = d.call("suppress_feature", feature_id=barb["id"], suppressed=True)
+    failed = {f["name"]: f["error"] for f in r["regen"]["failed"]}
+    for name in ("above", "Holes"):
+        expect("Template instance 'Barb', which publishes it, is suppressed"
+               in failed.get(name, ""), r["regen"])
+    # By {instance, name} too, as an assembly names it.
+    d.call("suppress_feature", feature_id=barb["id"], suppressed=False)
+    by_name = d.call("add_feature", feature={
+        "type": "HolePattern", "name": "More holes",
+        "anchor": {"frame": {"instance": "Barb", "name": "seat"}},
+        "points_mm": [[-1, -1]]})
+    expect(by_name["regen"]["ok"], by_name)
+    refused(d, "add_feature", "publishes no Frame 'port'", feature={
+        "type": "HolePattern", "name": "No holes",
+        "anchor": {"frame": {"instance": "Barb", "name": "port"}},
+        "points_mm": [[-1, -1]]})
 
 
 def clip_source(d):
@@ -517,6 +569,7 @@ def main():
         expect(d.call("delete_template", name="bearing seat") == {}, "")
         expect(all(x["template_changed"] is None for x in rows(d)), rows(d))
         published_frames(d, tmp)
+        features_on_published_frames(d)
         published_clips_and_mirror(d)
         print("templates_smoke: ok")
     finally:

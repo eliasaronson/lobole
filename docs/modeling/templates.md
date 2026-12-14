@@ -155,6 +155,17 @@ list it with `type: "Frame"`.
   stored anchor is the id, so `assembly::ConnectorLocalFrame`,
   `RouteSolve` and `mirror_of` resolve it with `datumframe::FindById`; an
   anchor on an instance that is suppressed or did not build says so.
+- **The part's own features stand on it** by its id, as on a Frame of
+  the part: a Frame offset from it or through it, a sketch on its XY
+  plane, a hole pattern anchored on it. `RegenContext::FindById` finds an
+  earlier instance's published Frames after the part's own features, and
+  the regeneration follows the instance (`Document::Regenerate` keys a
+  reference to an id an instance owns on the instance's). The RPC takes
+  one as a hole pattern's `anchor: {frame}` and a datum point's `{frame}`
+  by id, by name or as `{instance, name}`. While its instance is
+  suppressed or did not build, each says so in its error
+  (`datumframe::WhyNotPublished`): "Template instance 'Barb', which
+  publishes it, is suppressed".
 - **Through an update.** `update_template_instances` gives a published
   Frame the id the instance's Frame OF THAT NAME had, wherever the new
   revision puts it, and gives no other feature an id a Frame held; a Frame
@@ -283,7 +294,21 @@ built is refused.
   assembly it is a [route port](../assemblies/routing.md#in-the-gui) and a
   [mate connector](../assemblies/README.md#gui) as any Frame of the part
   is, and the Route window lists each placed instance that publishes
-  nothing now, saying why (`ui::UnofferedPortNotes`).
+  nothing now, saying why (`ui::UnofferedPortNotes`); the mate tool's
+  window does the same ("('seat' not connectors)",
+  `ui::UnofferedConnectorNotes`) and names a connector on one
+  "Barb / seat".
+- **In the part's tools** a published Frame is taken where a Frame of the
+  part is: the Hole pattern tool's anchor (its row clicked while the tool
+  waits for the pick, or picked before the tool starts;
+  `ui::HolePatternOnFrame`), and a Frame's Parent and a datum point's "at"
+  combos in the feature editor, listed "Frame Barb / seat". One whose
+  instance publishes nothing now is listed "(not published)" and refused
+  -- the combo keeps its value and says why in red under it
+  (`ui::LastFrameComboRefusal`); the Hole pattern tool says why in its
+  window -- in the words `{instance, name}` refuses with. A clip drawn as
+  a template is a clip part as a hand-made one is
+  ([routing](../assemblies/routing.md#in-the-gui)).
 
 ## RPCs
 
@@ -312,8 +337,20 @@ instance, a click and a click on its triad picking it, the tooltip's
 "Barb / seat") and `templates/a_failed_instances_frame_is_refused` (the
 row of an instance that did not build, then of a suppressed one, refused
 in red saying which; the Route window naming the Frames that are not
-ports) -- and `routes/a_run_ends_on_a_barbs_seat`,
-`assembly/a_mate_takes_a_published_frame`; golden
+ports), `templates/a_hole_pattern_stands_on_a_published_frame` (the
+seat's row as the anchor, the holes on its plane; refused on an instance
+that did not build), `templates/a_frame_offsets_from_a_published_frame`
+(the Parent combo; refused while suppressed) -- and
+`routes/a_run_ends_on_a_barbs_seat`, `routes/a_template_clip_is_offered`,
+`routes/a_dropped_template_clip_joins_the_hose`,
+`assembly/a_mate_takes_a_published_frame`,
+`assembly/a_failed_instances_frames_are_not_connectors`;
+`tests/test_templates.cpp` "a part's features stand on a Frame its
+Template instance publishes" (a Frame offset from and through it, a sketch
+and a hole pattern on it, following the instance, each refusing while it
+is suppressed); `templates_smoke.py` also runs the same over the RPC, a
+template clip placed by `clip_route` on its published bore and seat, and
+a route between published Frames mirrored; golden
 `v161-feature-template`. The pan/tilt head's bearing seats are instances of
 one template (`generators/pantilt/common.py`, `bearing_seat`).
 

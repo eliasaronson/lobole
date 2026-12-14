@@ -279,10 +279,19 @@ void ResolveHolePatternFrame(const Document& doc, json& fj) {
       !fj.at("anchor").contains("frame"))
     return;
   json& frame = fj["anchor"]["frame"];
-  if (!frame.is_string() && !frame.is_number_integer())
+  if (!frame.is_string() && !frame.is_number_integer() && !frame.is_object())
     return; // the reader refuses it in its own words
+  // A Frame a Template instance publishes too, by id, name or {instance,
+  // name} (docs/modeling/templates.md#published-frames).
   std::string anchors;
-  const Feature* fr = datumframe::Find(doc, frame, anchors);
+  const Feature* fr = nullptr;
+  try {
+    fr = datumframe::Find(doc, frame, anchors, /*published=*/true);
+  } catch (const std::exception& e) {
+    throw std::runtime_error(
+        "HolePattern refused: anchor frame: " + std::string(e.what()) +
+        ". The document is unchanged");
+  }
   if (fr == nullptr)
     throw std::runtime_error(
         "HolePattern refused: anchor frame " + frame.dump() +
@@ -311,30 +320,31 @@ void ResolveDatumPointFrames(const Document& doc, json& fj) {
         points.push_back(&p);
   }
   for (json* p : points) {
-    if (!p->is_object() || !p->contains("frame") || !p->at("frame").is_string())
+    if (!p->is_object() || !p->contains("frame") ||
+        !(p->at("frame").is_string() || p->at("frame").is_object()))
       continue;
-    const std::string want = p->at("frame").get<std::string>();
+    // The part's own Frames and those its Template instances publish, by
+    // name or as {instance, name}
+    // (docs/modeling/templates.md#published-frames).
+    const json want = p->at("frame");
     std::string frames;
-    const Feature* found = nullptr;
-    int count = 0;
-    for (const auto& f : doc.GetFeatures()) {
-      if (dynamic_cast<const FrameFeature*>(f.get()) == nullptr)
-        continue;
+    for (const Feature* f : datumframe::Frames(doc))
       frames += (frames.empty() ? "" : ", ") + std::to_string(f->GetId()) +
-                " (" + f->GetName() + ")";
-      if (f->GetName() == want) {
-        found = f.get();
-        count++;
-      }
+                " (" + datumframe::DisplayName(doc, f->GetId()) + ")";
+    const Feature* found = nullptr;
+    try {
+      std::string listing;
+      found = datumframe::Find(doc, want, listing, /*published=*/true);
+    } catch (const std::exception& e) {
+      throw std::runtime_error(type + " refused: a point's frame: " + e.what() +
+                               ". The document is unchanged");
     }
-    if (count != 1)
-      throw std::runtime_error(
-          type + " refused: a point's frame '" + want + "' " +
-          (count == 0
-               ? "is no Frame of this part"
-               : "names " + std::to_string(count) + " Frames; give the id") +
-          "; its Frames: " + (frames.empty() ? std::string("none") : frames) +
-          ". The document is unchanged");
+    if (found == nullptr || dynamic_cast<const FrameFeature*>(found) == nullptr)
+      throw std::runtime_error(type + " refused: a point's frame " +
+                               want.dump() +
+                               " is no Frame of this part; its Frames: " +
+                               (frames.empty() ? std::string("none") : frames) +
+                               ". The document is unchanged");
     (*p)["frame"] = found->GetId();
   }
 }

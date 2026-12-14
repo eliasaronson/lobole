@@ -306,7 +306,10 @@ pickup A toward pickup B" is a datum, not an expression.
   the point, so `get_state` and the editor show where it resolved; a point
   on a Frame takes no expression of its own. Over the RPC `{frame}` may be
   the Frame's name, stored as its id; a name no Frame of the part has, or
-  two have, is refused listing them.
+  two have, is refused listing them. A Frame an earlier Template instance
+  publishes is one too, by id, name or `{instance, name}` ([published
+  frames](templates.md#published-frames)), as it is an offset Frame's
+  `parent_id`.
 - **A `Frame` of kind `through`** stands on three points: `origin`,
   `toward` (Z aims from origin at it) and, optionally, `beside` (X points
   to its side of the XZ plane: its offset from the origin, square to Z).

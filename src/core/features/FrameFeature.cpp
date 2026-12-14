@@ -3,6 +3,7 @@
 
 #include "core/features/FrameFeature.h"
 
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/FrameMath.h"
 #include "core/Measure.h"
@@ -64,9 +65,14 @@ bool frame::PointOnFrame(const RegenContext& ctx, uint64_t frameId,
   const Feature* f = ctx.FindById(frameId);
   const auto* fr = dynamic_cast<const FrameFeature*>(f);
   if (fr == nullptr) {
+    // One a Template instance would publish says why it does not.
+    const std::string unpublished =
+        f == nullptr ? datumframe::WhyNotPublished(ctx, frameId) : "";
     why = "frame " + std::to_string(frameId) + " is " +
           (f != nullptr ? "a " + f->TypeName() + " ('" + f->GetName() + "')"
-                        : std::string("not an earlier Frame of this part")) +
+           : !unpublished.empty()
+               ? "not published: " + unpublished
+               : std::string("not an earlier Frame of this part")) +
           "; a point stands on an earlier Frame: " +
           FramesAmong(ctx.features, ctx.currentIndex);
     return false;
@@ -91,12 +97,22 @@ bool frame::PointOnFrame(const Document& doc, const Feature& self,
       }
   size_t at = 0;
   const Feature* f = doc.FindFeatureById(frameId, &at);
+  if (f == nullptr) {
+    // A Frame a Template instance publishes stands where the instance does
+    // (docs/modeling/templates.md#published-frames).
+    f = datumframe::FindById(doc, frameId);
+    if (const Feature* t = datumframe::Publisher(doc, frameId))
+      (void)doc.FindFeatureById(t->GetId(), &at);
+  }
   const auto* fr = dynamic_cast<const FrameFeature*>(f);
   if (fr == nullptr || at >= end || fr->IsSuppressed()) {
     std::string what;
-    if (f == nullptr)
-      what = "frame " + std::to_string(frameId) + " is no feature of this part";
-    else if (fr == nullptr)
+    if (f == nullptr) {
+      const std::string unpublished = datumframe::WhyNotPublished(doc, frameId);
+      what = "frame " + std::to_string(frameId) +
+             (unpublished.empty() ? " is no feature of this part"
+                                  : " is not published: " + unpublished);
+    } else if (fr == nullptr)
       what = "feature " + std::to_string(frameId) + " ('" + f->GetName() +
              "') is a " + f->TypeName() + ", not a Frame";
     else if (fr->IsSuppressed())
@@ -130,7 +146,7 @@ std::string frame::PointLabel(const std::string& role, uint64_t frameId,
   if (frameId == 0)
     return role + " " + Coords(at);
   const Feature* f = ctx != nullptr   ? ctx->FindById(frameId)
-                     : doc != nullptr ? doc->FindFeatureById(frameId)
+                     : doc != nullptr ? datumframe::FindById(*doc, frameId)
                                       : nullptr;
   return role + " (frame " +
          (f != nullptr ? "'" + f->GetName() + "'" : std::to_string(frameId)) +
@@ -354,8 +370,12 @@ bool FrameFeature::Execute(RegenContext& ctx) {
             frames += std::to_string(ctx.features[i]->GetId()) + " (" +
                       ctx.features[i]->GetName() + ")";
           }
+        const std::string unpublished =
+            pf == nullptr ? datumframe::WhyNotPublished(ctx, parentId) : "";
         SetError("parent " + std::to_string(parentId) +
-                 " is not an earlier Frame; frames before this one: " +
+                 (unpublished.empty() ? " is not an earlier Frame"
+                                      : " is not published: " + unpublished) +
+                 "; frames before this one: " +
                  (frames.empty() ? std::string("none (0 = the part origin)")
                                  : frames));
         return false;

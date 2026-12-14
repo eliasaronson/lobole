@@ -55,6 +55,7 @@
 #include "core/features/NormalCutFeature.h"
 #include "core/features/RefoldFeature.h"
 #include "core/features/SweptVolumeFeature.h"
+#include "core/features/TemplateFeature.h"
 #include "core/features/UnfoldFeature.h"
 #include "core/fem/FemTopo.h"
 #include "core/io/Autosaver.h"
@@ -1361,7 +1362,8 @@ void StartHolePatternTool(AppState& state) {
     return;
   state.patternCopy = {}; // the tool draws its own layout until told
 
-  bool anchor = false;
+  // A Frame a Template instance publishes is an anchor as the part's own.
+  bool anchor = !datumframe::Frames(*state.document).empty();
   for (const auto& f : state.document->GetFeatures())
     anchor =
         anchor || (datumframe::IsAnchor(*f) &&
@@ -1378,10 +1380,23 @@ void StartHolePatternTool(AppState& state) {
       }
     }
   }
+  // Select-first: a picked Frame -- the part's own or a published one --
+  // is the anchor.
+  const Feature* pickedFrame = nullptr;
+  if (const SelectionItem* item =
+          state.selection.First(SelectionItem::Kind::Feature))
+    pickedFrame = dynamic_cast<const FrameFeature*>(
+        datumframe::FindById(*state.document, item->id));
   std::string refusal;
   if (!anchor) {
     refusal = "Hole pattern: this part has no flat face and no Frame to stand "
               "a pattern on - model the part, or add a Frame, first.";
+  } else if (pickedFrame != nullptr) {
+    state.sketchEdit = SketchEditState{};
+    state.sketchEdit.pickingPlane = true;
+    state.sketchEdit.purpose = SketchPurpose::HolePattern;
+    (void)HolePatternOnFrame(state, pickedFrame->GetId()); // or says why
+    return;
   } else if (const SelectionItem* item =
                  state.selection.First(SelectionItem::Kind::Face)) {
     // Select-first, as the Hole tool: a picked flat face is the anchor.
@@ -1398,6 +1413,44 @@ void StartHolePatternTool(AppState& state) {
   state.sketchEdit.pickingPlane = true;
   state.sketchEdit.purpose = SketchPurpose::HolePattern;
   state.sketchEdit.actionMsg = refusal;
+}
+
+std::string HolePatternOnFrame(AppState& state, uint64_t frameId) {
+  if (!state.document)
+    return "Hole pattern: no part is active";
+  const auto* fr = dynamic_cast<const FrameFeature*>(
+      datumframe::FindById(*state.document, frameId));
+  std::string why;
+  if (fr == nullptr) {
+    // One a Template instance would publish: the words its {instance,
+    // name} is refused with (datumframe::UnpublishedFrames).
+    for (const datumframe::Unpublished& u :
+         datumframe::UnpublishedFrames(*state.document)) {
+      bool owns = false;
+      if (const auto* t = dynamic_cast<const TemplateFeature*>(
+              state.document->FindFeatureById(u.instance)))
+        t->VisitOwnedIds([&](uint64_t o) { owns = owns || o == frameId; });
+      if (owns)
+        why = "Hole pattern: " + u.why;
+    }
+    if (why.empty())
+      why = "Hole pattern: frame " + std::to_string(frameId) +
+            " is no Frame of this part";
+  } else if (!fr->GetError().empty()) {
+    why = "Hole pattern: frame '" + fr->GetName() +
+          "' did not resolve: " + fr->GetError();
+  } else if (state.patternCopy.patternId != 0) {
+    // From another part: the chosen pattern copied onto the Frame.
+    why = BeginPatternCopy(state, nullptr, nullptr, frameId);
+  } else {
+    state.sketchEdit.pickingPlane = false;
+    const int n = static_cast<int>(state.document->FeatureCount()) + 1;
+    BeginSketchOnFrame(state, *fr, "Pattern points " + std::to_string(n),
+                       SketchPurpose::HolePattern);
+  }
+  if (!why.empty())
+    state.sketchEdit.actionMsg = why;
+  return why;
 }
 
 } // namespace ui

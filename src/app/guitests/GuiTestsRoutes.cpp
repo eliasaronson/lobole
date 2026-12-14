@@ -6,6 +6,8 @@
 #include "core/RouteSolve.h"
 #include "core/Template.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/HolePatternFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/features/TemplateFeature.h"
 #include "core/io/Serialization.h"
 #include "render/Camera.h"
@@ -27,6 +29,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -590,6 +593,25 @@ TemplateClip AddTemplateClip() {
         f != nullptr ? f->GetId() : 0;
   }
   return c;
+}
+
+// Picks the item of the open combo `combo` whose label starts with
+// `label`: a published Frame's "Barb / seat" holds the path separator, which
+// ComboClick's wildcard lookup does not unescape.
+bool ComboPick(ImGuiTestContext* ctx, const char* combo,
+               const std::string& label) {
+  ctx->ItemClick(combo);
+  ImGuiTestItemList items;
+  ctx->GatherItems(&items, "//$FOCUSED");
+  for (const ImGuiTestItemInfo& it : items)
+    if (label.compare(0, std::min(label.size(), sizeof(it.DebugLabel) - 1),
+                      it.DebugLabel) == 0 &&
+        std::strlen(it.DebugLabel) ==
+            std::min(label.size(), sizeof(it.DebugLabel) - 1)) {
+      ctx->ItemClick(it.ID);
+      return true;
+    }
+  return false;
 }
 
 int ChosenSites() {
@@ -2132,6 +2154,140 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(UndoDepth(), undo0 + 1);
     GuiShot(ctx, "routes_template_clip_dropped");
   };
+
+  // The Hole pattern tool stands on a published Frame picked in the tree
+  // (docs/modeling/templates.md#in-the-gui): the centres are clicked on
+  // the seat's XY plane and the pattern names the seat. On an instance
+  // that did not build the pick is refused, the tool saying why.
+  t = IM_REGISTER_TEST(engine, "templates",
+                       "a_hole_pattern_stands_on_a_published_frame");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    ui::SetActivePart(*s_App, static_cast<int>(r.engineSlot));
+    ctx->Yield(3);
+    const std::string row =
+        "//###Model/**/###pubframe_" + std::to_string(r.seat);
+    s_App->selection.Clear();
+    ToolbarClick(ctx, "###tb_hole_pattern");
+    ctx->Yield();
+    IM_CHECK(s_App->sketchEdit.pickingPlane);
+    ctx->ItemClick(row.c_str());
+    ctx->Yield(2);
+    IM_CHECK(s_App->sketchEdit.IsEditing());
+    IM_CHECK(s_App->sketchEdit.purpose == ui::SketchPurpose::HolePattern);
+    const auto* sk = dynamic_cast<const SketchFeature*>(
+        Doc()->FindFeatureById(s_App->sketchEdit.activeSketchId));
+    IM_CHECK_SILENT(sk != nullptr);
+    IM_CHECK_EQ(sk->planeRef, r.seat);
+    IM_CHECK(std::abs(sk->plane.GetOrigin().z - 22.0) < 1e-9);
+    s_App->camera->FinishAnimation();
+    ctx->Yield(2);
+    const glm::vec3 a(-2.5f, 1.5f, 22.0f), b(2.5f, -1.5f, 22.0f);
+    ctx->MouseMoveToPos(WorldToWindow(a));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(b));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->KeyPress(ImGuiKey_Enter);
+    ctx->Yield(3);
+    IM_CHECK(ui::HasPendingFeature(*s_App));
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+    const HolePatternFeature* pat = nullptr;
+    for (const auto& f : Doc()->GetFeatures())
+      if (const auto* hp = dynamic_cast<const HolePatternFeature*>(f.get()))
+        pat = hp;
+    IM_CHECK_SILENT(pat != nullptr);
+    IM_CHECK_STR_EQ(pat->GetError().c_str(), "");
+    IM_CHECK_EQ(pat->Holes().size(), size_t{2});
+    for (const PatternHole& h : pat->Holes())
+      IM_CHECK(std::abs(h.position.z - 22.0) < 1e-6);
+    GuiShot(ctx, "templates_hole_pattern_on_published_frame");
+
+    // The instance standing on a face the part does not have: refused.
+    auto* inst =
+        dynamic_cast<TemplateFeature*>(Doc()->FindFeatureById(r.instance));
+    IM_CHECK_SILENT(inst != nullptr);
+    inst->values.at("on").ref = {{"feature_id", 999999},
+                                 {"element", "999999/cap1"}};
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    ToolbarClick(ctx, "###tb_hole_pattern");
+    ctx->Yield();
+    IM_CHECK(s_App->sketchEdit.pickingPlane);
+    ctx->ItemClick(row.c_str());
+    ctx->Yield(2);
+    IM_CHECK(s_App->sketchEdit.pickingPlane); // still armed
+    IM_CHECK(s_App->sketchEdit.actionMsg.find(
+                 "Hole pattern: Template instance 'Barb' did not build") !=
+             std::string::npos);
+    GuiShot(ctx, "templates_hole_pattern_refused");
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield();
+  };
+
+  // A Frame offset from a published Frame, chosen in the editor's Parent
+  // combo as "Frame Barb / seat"; with the instance suppressed the same
+  // choice is refused in red, in the words {instance, name} refuses with.
+  t = IM_REGISTER_TEST(engine, "templates",
+                       "a_frame_offsets_from_a_published_frame");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    ui::SetActivePart(*s_App, static_cast<int>(r.engineSlot));
+    ctx->Yield(3);
+    s_App->selection.Clear();
+    ToolbarClick(ctx, "###tb_frame");
+    ctx->Yield();
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Type/Offset");
+    ctx->Yield(2);
+    IM_CHECK(ComboPick(ctx, "###Parent", "Frame Barb / seat"));
+    ctx->Yield(2);
+    ctx->SetRef("//##MainMenuBar");
+    auto* fr = dynamic_cast<FrameFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK_EQ(fr->parentId, r.seat);
+    IM_CHECK_STR_EQ(fr->GetError().c_str(), "");
+    IM_CHECK(glm::length(fr->Origin() - glm::dvec3(0, 0, 22)) < 1e-9);
+    IM_CHECK(fr->ZAxis().z > 0.999);
+    const uint64_t onSeat = fr->GetId();
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+    GuiShot(ctx, "templates_frame_on_published_frame");
+
+    // Suppressed: the Frame on it says why, and a new one cannot choose it.
+    auto* inst =
+        dynamic_cast<TemplateFeature*>(Doc()->FindFeatureById(r.instance));
+    IM_CHECK_SILENT(inst != nullptr);
+    inst->SetSuppressed(true);
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    IM_CHECK(Doc()->FindFeatureById(onSeat)->GetError().find(
+                 "Template instance 'Barb', which publishes it, is "
+                 "suppressed") != std::string::npos);
+    ToolbarClick(ctx, "###tb_frame");
+    ctx->Yield();
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Type/Offset");
+    ctx->Yield(2);
+    IM_CHECK(ComboPick(ctx, "###Parent", "Frame Barb / seat (not published)"));
+    ctx->Yield(2);
+    ctx->SetRef("//##MainMenuBar");
+    fr = dynamic_cast<FrameFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK_EQ(fr->parentId, uint64_t{0});
+    IM_CHECK_EQ(ui::LastFrameComboRefusal().featureId, fr->GetId());
+    IM_CHECK(ui::LastFrameComboRefusal().why.find(
+                 "Template instance 'Barb' is suppressed, and publishes "
+                 "nothing") != std::string::npos);
+    GuiShot(ctx, "templates_frame_parent_refused");
+    ui::CancelPendingFeature(*s_App);
+    ctx->Yield();
+  };
+
   // The mate tool names the Frames an instance that did not build would
   // publish and does not, as the Route window does, rather than leave
   // their triads missing without a word.

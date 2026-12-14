@@ -25,6 +25,7 @@
 #include "core/Feature.h"
 #include "core/Template.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/TemplateFeature.h"
 #include "core/io/Serialization.h"
 
@@ -711,6 +712,90 @@ TEST_CASE("a template's Frames are published by its instances, by the "
       fs::remove_all(path, ec);
     }
   }
+}
+
+// The part's own features name a published Frame by its id, as they name
+// the part's own: a Frame offset from it, a Frame through it, a sketch and
+// a hole pattern standing on it. They follow the instance when it changes,
+// and when it publishes nothing they say why.
+TEST_CASE("a part's features stand on a Frame its Template instance "
+          "publishes",
+          "[templates]") {
+  auto src = MakeBarb();
+  const tmpl::Template t = SaveBarb(*src);
+  Document doc;
+  doc.SetTemplatesRaw({t});
+  const uint64_t block = Block(doc, 60.0, 30.0, "20");
+  const uint64_t inst =
+      Place(doc, t, {{"D", 8.0}, {"L", 12.0}},
+            {{"feature_id", block}, {"element", Cap(block, 1)}});
+  REQUIRE(doc.Regenerate());
+  const uint64_t seat = Instance(doc, inst).IdOf(3);
+  const uint64_t above = Add(doc, {{"type", "Frame"},
+                                   {"name", "above"},
+                                   {"kind", "offset"},
+                                   {"parent_id", seat},
+                                   {"offset", {0.0, 0.0, 5.0}}});
+  const uint64_t through = Add(doc, {{"type", "Frame"},
+                                     {"name", "through"},
+                                     {"kind", "through"},
+                                     {"origin", {{"frame", seat}}},
+                                     {"toward", {{"frame", above}}}});
+  const uint64_t sketch = Add(
+      doc, {{"type", "Sketch"},
+            {"name", "On seat"},
+            {"plane", Plane()},
+            {"plane_ref", seat},
+            {"entities", {{{"type", "point"}, {"id", 1}, {"p", {2.0, 0.0}}}}}});
+  const uint64_t pattern = Add(doc, {{"type", "HolePattern"},
+                                     {"name", "Holes"},
+                                     {"anchor", {{"frame", seat}}},
+                                     {"points_mm", {{1.0, 1.0}}}});
+  REQUIRE(doc.Regenerate());
+  const auto frameAt = [&](uint64_t id) {
+    const auto* f = dynamic_cast<const FrameFeature*>(doc.FindFeatureById(id));
+    REQUIRE(f != nullptr);
+    INFO(f->GetError());
+    REQUIRE(f->GetError().empty());
+    return f->Origin();
+  };
+  const auto holeAt = [&] {
+    const auto* hp =
+        dynamic_cast<const HolePatternFeature*>(doc.FindFeatureById(pattern));
+    REQUIRE(hp != nullptr);
+    INFO(hp->GetError());
+    REQUIRE(hp->GetError().empty());
+    REQUIRE(hp->Holes().size() == 1);
+    return hp->Holes()[0].position;
+  };
+  CHECK_THAT(frameAt(above).z, WithinRel(37.0, 1e-9));
+  CHECK_THAT(frameAt(through).z, WithinRel(32.0, 1e-9));
+  CHECK(doc.FindFeatureById(sketch)->GetError().empty());
+  CHECK_THAT(holeAt().z, WithinRel(32.0, 1e-9));
+  const auto* sk = doc.FindFeatureById(sketch);
+  CHECK_THAT(DocumentIO::FeatureToJson(*sk)["plane"]["origin"][2].get<double>(),
+             WithinRel(32.0, 1e-9));
+
+  // The instance's boss 3 longer: everything on the seat follows it.
+  Instance(doc, inst).values.at("L").number = 15.0;
+  doc.Regenerate();
+  CHECK_THAT(frameAt(above).z, WithinRel(40.0, 1e-9));
+  CHECK_THAT(frameAt(through).z, WithinRel(35.0, 1e-9));
+  CHECK_THAT(holeAt().z, WithinRel(35.0, 1e-9));
+  CHECK_THAT(DocumentIO::FeatureToJson(
+                 *doc.FindFeatureById(sketch))["plane"]["origin"][2]
+                 .get<double>(),
+             WithinRel(35.0, 1e-9));
+
+  // Suppressed, it publishes nothing, and each says so.
+  Instance(doc, inst).SetSuppressed(true);
+  doc.Regenerate();
+  const std::string why = "Template instance 'barb', which publishes it, is "
+                          "suppressed";
+  CHECK_THAT(doc.FindFeatureById(above)->GetError(), ContainsSubstring(why));
+  CHECK_THAT(doc.FindFeatureById(through)->GetError(), ContainsSubstring(why));
+  CHECK_THAT(doc.FindFeatureById(sketch)->GetError(), ContainsSubstring(why));
+  CHECK_THAT(doc.FindFeatureById(pattern)->GetError(), ContainsSubstring(why));
 }
 
 TEST_CASE("a template refuses a Frame that would stand still and two Frames "

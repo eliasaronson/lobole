@@ -1185,6 +1185,12 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
     bool restart = false;
 
     std::unordered_map<uint64_t, size_t> depKeys;
+    std::unordered_map<uint64_t, uint64_t> ownerOf; // owned id -> owner's
+    for (const auto& feat : m_features)
+      feat->VisitOwnedIds([&](uint64_t o) {
+        if (o != feat->GetId())
+          ownerOf.emplace(o, feat->GetId());
+      });
     std::unordered_map<uint64_t, const Feature*> featuresById;
     std::unordered_map<uint64_t, size_t> bodyKeys;
 
@@ -1267,7 +1273,12 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
       HashMixU64(key, feat.GetId());
       HashMixStr(key, evalJson[idx]);
       const auto mixDepKey = [&](uint64_t refId) {
-        const auto dit = depKeys.find(refId);
+        auto dit = depKeys.find(refId);
+        // An id a Template instance owns (a Frame it publishes) changes
+        // with the instance.
+        if (dit == depKeys.end())
+          if (const auto o = ownerOf.find(refId); o != ownerOf.end())
+            dit = depKeys.find(o->second);
         HashMixU64(key, dit != depKeys.end() ? 1ULL : 0ULL);
         if (dit != depKeys.end())
           HashMixU64(key, dit->second);

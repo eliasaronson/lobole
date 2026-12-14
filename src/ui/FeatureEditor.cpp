@@ -22,6 +22,7 @@
 
 #include "cad/CADMaterials.h"
 #include "cad/SketchPlane.h"
+#include "core/DatumFrame.h" // published Frames in the Frame combos
 #include "core/DirectEdit.h"
 #include "core/Expression.h"
 #include "core/Feature.h"
@@ -65,6 +66,7 @@
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
 #include "core/features/SweptVolumeFeature.h"
+#include "core/features/TemplateFeature.h"
 #include "core/features/ThreadFeature.h"
 #include "core/features/UnfoldFeature.h"
 #include "core/features/WormFeature.h"
@@ -413,19 +415,60 @@ void ExprVec3(AppState& state, Feature& feature, size_t index, bool commit,
   }
 }
 
-// A datum's point (docs/modeling/README.md#datums-on-datums): "At" picks
-// Coordinates or an earlier Frame of the part (feature `index`'s history);
-// coordinates show their expression rows, a Frame where it resolved.
-void DatumPointRow(AppState& state, Feature& feature, size_t index, bool commit,
-                   const char* label, uint64_t& frameId, glm::dvec3& at,
-                   Vec3Exprs& texts) {
-  std::vector<std::string> names{"Coordinates"};
-  std::vector<uint64_t> ids{0};
-  for (size_t i = 0; i < index && i < state.document->FeatureCount(); i++)
-    if (auto* fr = dynamic_cast<FrameFeature*>(state.document->GetFeature(i))) {
-      names.push_back("Frame " + fr->GetName());
-      ids.push_back(fr->GetId());
+FrameComboRefusal s_frameComboRefusal;
+
+// A Frame a feature at `index` may stand on: the part's own earlier Frames,
+// and those the earlier Template instances publish, "Barb / seat"
+// (docs/modeling/templates.md#published-frames). An instance that publishes
+// nothing now (suppressed, or not built) still lists its Frames, with `why`
+// -- a choice the combo refuses, saying so.
+struct FrameChoice {
+  uint64_t id = 0;
+  std::string label; // after "Frame "
+  std::string why;
+};
+std::vector<FrameChoice> EarlierFrames(const Document& doc, size_t index) {
+  std::vector<FrameChoice> out;
+  const std::vector<datumframe::Unpublished> off =
+      datumframe::UnpublishedFrames(doc);
+  for (size_t i = 0; i < index && i < doc.FeatureCount(); i++) {
+    const Feature* f = doc.GetFeature(i);
+    if (dynamic_cast<const FrameFeature*>(f) != nullptr) {
+      out.push_back({f->GetId(), f->GetName(), {}});
+      continue;
     }
+    const auto* t = dynamic_cast<const TemplateFeature*>(f);
+    if (t == nullptr)
+      continue;
+    std::string why;
+    for (const datumframe::Unpublished& u : off)
+      if (u.instance == t->GetId())
+        why = u.why;
+    for (const nlohmann::json& row : t->ExpandedRows())
+      if (row.value("type", std::string{}) == "Frame")
+        out.push_back({row.value("id", uint64_t{0}),
+                       t->GetName() + " / " + row.value("name", std::string{}),
+                       why});
+  }
+  return out;
+}
+
+// A combo of "Part origin" or "Coordinates" (id 0) and the Frames a
+// feature at `index` may stand on; a choice of one an instance does not
+// publish now is refused, the reason in red under it. True when `frameId`
+// changed.
+bool FrameCombo(AppState& state, const Feature& feature, size_t index,
+                const char* label, const char* none, uint64_t& frameId) {
+  const std::vector<FrameChoice> frames = EarlierFrames(*state.document, index);
+  std::vector<std::string> names{none};
+  std::vector<uint64_t> ids{0};
+  std::vector<std::string> whys{""};
+  for (const FrameChoice& c : frames) {
+    names.push_back("Frame " + c.label +
+                    (c.why.empty() ? "" : " (not published)"));
+    ids.push_back(c.id);
+    whys.push_back(c.why);
+  }
   int sel = 0;
   for (size_t i = 1; i < ids.size(); i++)
     if (ids[i] == frameId)
@@ -433,16 +476,48 @@ void DatumPointRow(AppState& state, Feature& feature, size_t index, bool commit,
   if (frameId != 0 && sel == 0) { // a Frame gone or later: say so, keep it
     names.push_back("Frame " + std::to_string(frameId) + " (missing)");
     ids.push_back(frameId);
+    whys.emplace_back();
     sel = static_cast<int>(ids.size() - 1);
   }
   std::vector<const char*> items;
   for (const std::string& n : names)
     items.push_back(n.c_str());
+  bool changed = false;
+  if (LabeledCombo(label, &sel, items.data(), static_cast<int>(items.size()))) {
+    const size_t k = static_cast<size_t>(sel);
+    if (!whys[k].empty() && ids[k] != frameId) {
+      s_frameComboRefusal = {feature.GetId(), label, whys[k]};
+    } else {
+      if (s_frameComboRefusal.featureId == feature.GetId() &&
+          s_frameComboRefusal.row == label)
+        s_frameComboRefusal = {};
+      changed = ids[k] != frameId;
+      frameId = ids[k];
+    }
+  }
+  if (s_frameComboRefusal.featureId == feature.GetId() &&
+      s_frameComboRefusal.row == label && !s_frameComboRefusal.why.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+    ImGui::TextWrapped("%s", s_frameComboRefusal.why.c_str());
+    ImGui::PopStyleColor();
+  }
+  return changed;
+}
+
+// A datum's point (docs/modeling/README.md#datums-on-datums): "At" picks
+// Coordinates or an earlier Frame of the part (feature `index`'s history);
+// coordinates show their expression rows, a Frame where it resolved.
+void DatumPointRow(AppState& state, Feature& feature, size_t index, bool commit,
+                   const char* label, uint64_t& frameId, glm::dvec3& at,
+                   Vec3Exprs& texts) {
   const std::string comboLabel = std::string(label) + " at";
-  if (LabeledCombo(comboLabel.c_str(), &sel, items.data(),
-                   static_cast<int>(items.size()))) {
-    nlohmann::json before = DocumentIO::FeatureToJson(feature);
-    frameId = ids[static_cast<size_t>(sel)];
+  const uint64_t was = frameId;
+  if (FrameCombo(state, feature, index, comboLabel.c_str(), "Coordinates",
+                 frameId)) {
+    const uint64_t now = frameId;
+    frameId = was; // the feature as it was, for the undo step
+    const nlohmann::json before = DocumentIO::FeatureToJson(feature);
+    frameId = now;
     if (frameId != 0)
       texts = {}; // a point on a Frame has no numbers of its own
     CommitDiscrete(state, feature, before, index, commit);
@@ -884,26 +959,13 @@ void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
     HandleEdit(state, fr, ImGui::Checkbox("Flip Z", &fr.flip), index, commit);
     break;
   case FrameKind::Offset: {
-    // Parent: the part origin or any earlier Frame.
-    std::vector<std::string> names{"Part origin"};
-    std::vector<uint64_t> ids{0};
-    for (size_t i = 0; i < index; i++)
-      if (auto* other =
-              dynamic_cast<FrameFeature*>(state.document->GetFeature(i))) {
-        names.push_back(other->GetName());
-        ids.push_back(other->GetId());
-      }
-    std::vector<const char*> items;
-    for (const std::string& n : names)
-      items.push_back(n.c_str());
-    int sel = 0;
-    for (size_t i = 0; i < ids.size(); i++)
-      if (ids[i] == fr.parentId)
-        sel = static_cast<int>(i);
-    if (LabeledCombo("Parent", &sel, items.data(),
-                     static_cast<int>(items.size()))) {
-      nlohmann::json before = DocumentIO::FeatureToJson(fr);
-      fr.parentId = ids[static_cast<size_t>(sel)];
+    // Parent: the part origin or any earlier Frame, a published one too.
+    const uint64_t was = fr.parentId;
+    if (FrameCombo(state, fr, index, "Parent", "Part origin", fr.parentId)) {
+      const uint64_t now = fr.parentId;
+      fr.parentId = was; // the feature as it was, for the undo step
+      const nlohmann::json before = DocumentIO::FeatureToJson(fr);
+      fr.parentId = now;
       CommitDiscrete(state, fr, before, index, commit);
     }
     ExprDim(state, fr, index, commit, "Offset X", fr.offsetExpr[0],
@@ -4081,5 +4143,7 @@ bool DrawFitButton(AppState& state, Feature& feature, size_t index,
   CommitDiscrete(state, feature, before, index, commit);
   return true;
 }
+
+const FrameComboRefusal& LastFrameComboRefusal() { return s_frameComboRefusal; }
 
 } // namespace ui

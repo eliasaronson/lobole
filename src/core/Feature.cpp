@@ -9,6 +9,8 @@
 #include "core/Configuration.h"
 #include "core/ElementHistory.h"
 #include "core/ModelSpace.h"
+#include "core/features/FrameFeature.h"
+#include "core/features/TemplateFeature.h"
 #include "core/mesh/TriMesh.h"
 
 #include <algorithm>
@@ -67,6 +69,20 @@ const Feature* RegenContext::FindById(uint64_t id) const {
         features[i]->IsSuppressed() ||
         (configuration != nullptr && configuration->Suppresses(id));
     return suppressed ? nullptr : features[i].get();
+  }
+  // A Frame an earlier Template instance publishes
+  // (docs/modeling/templates.md#published-frames): a Frame offset from it, a
+  // point on it, a sketch or a hole pattern standing on it name it by its
+  // id, as they name the part's own. None from an instance that is off.
+  for (size_t i = 0; i < currentIndex && i < features.size(); i++) {
+    const auto* t = dynamic_cast<const TemplateFeature*>(features[i].get());
+    if (t == nullptr ||
+        (configuration != nullptr && !configuration->Unsuppresses(t->GetId()) &&
+         configuration->Suppresses(t->GetId())))
+      continue;
+    for (const FrameFeature* fr : t->PublishedFrames())
+      if (fr->GetId() == id)
+        return fr;
   }
   return nullptr;
 }
