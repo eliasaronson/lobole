@@ -76,20 +76,42 @@ ClearanceInputs::~ClearanceInputs() {
 
 namespace {
 
+// Each side's bodies where a pose puts them: placed copies, for the
+// kernel's calls that take one placement a side.
+std::vector<Body> Placed(const std::vector<Body>& side,
+                         const std::vector<glm::dmat4>& per) {
+  std::vector<Body> out;
+  out.reserve(side.size());
+  for (size_t i = 0; i < side.size(); i++)
+    out.push_back(PlacedBody(side[i], per[i]));
+  return out;
+}
+
+const glm::dmat4& Of(const std::vector<glm::dmat4>& per, size_t i,
+                     const glm::dmat4& all) {
+  return per.empty() ? all : per[i];
+}
+
 std::optional<double>
-Gap(const std::vector<Body>& A, const glm::dmat4& xa,
-    const std::vector<Body>& B, const glm::dmat4& xb, bool mesh,
+Gap(const std::vector<Body>& A, const glm::dmat4& xa0,
+    const std::vector<Body>& B, const glm::dmat4& xb0, bool mesh,
     double* overlap = nullptr,
     double below = std::numeric_limits<double>::infinity(),
-    std::vector<collide::Mesh::TriSeed>* seeds = nullptr) {
+    std::vector<collide::Mesh::TriSeed>* seeds = nullptr,
+    const std::vector<glm::dmat4>& perA = {},
+    const std::vector<glm::dmat4>& perB = {}) {
   if (mesh) {
     double best = std::numeric_limits<double>::infinity();
     bool known = false;
     if (seeds != nullptr)
       seeds->resize(A.size() * B.size());
     size_t k = 0;
-    for (const Body& ba : A)
-      for (const Body& bb : B) {
+    for (size_t ia = 0; ia < A.size(); ia++)
+      for (size_t ib = 0; ib < B.size(); ib++) {
+        const Body& ba = A[ia];
+        const Body& bb = B[ib];
+        const glm::dmat4& xa = Of(perA, ia, xa0);
+        const glm::dmat4& xb = Of(perB, ib, xb0);
         collide::Mesh::TriSeed* seed = seeds ? &(*seeds)[k] : nullptr;
         ++k;
         const collide::Gap t =
@@ -108,7 +130,12 @@ Gap(const std::vector<Body>& A, const glm::dmat4& xa,
     return best;
   }
   const std::optional<Measure::SetContact> c =
-      Measure::ContactBetween(A, xa, B, xb, true);
+      perA.empty() && perB.empty()
+          ? Measure::ContactBetween(A, xa0, B, xb0, true)
+          : Measure::ContactBetween(perA.empty() ? A : Placed(A, perA),
+                                    perA.empty() ? xa0 : glm::dmat4(1.0),
+                                    perB.empty() ? B : Placed(B, perB),
+                                    perB.empty() ? xb0 : glm::dmat4(1.0), true);
   if (!c || !c->distanceKnown)
     return std::nullopt;
   if (c->volume > 1e-9) {
@@ -120,13 +147,18 @@ Gap(const std::vector<Body>& A, const glm::dmat4& xa,
 }
 
 double MeshFloor(const std::vector<Body>& A, const glm::dmat4& xa,
-                 const std::vector<Body>& B, const glm::dmat4& xb) {
+                 const std::vector<Body>& B, const glm::dmat4& xb,
+                 const std::vector<glm::dmat4>& perA = {},
+                 const std::vector<glm::dmat4>& perB = {}) {
   double floor = std::numeric_limits<double>::infinity();
-  for (const Body& ba : A)
-    for (const Body& bb : B) {
+  for (size_t ia = 0; ia < A.size(); ia++)
+    for (size_t ib = 0; ib < B.size(); ib++) {
+      const Body& ba = A[ia];
+      const Body& bb = B[ib];
       if (ba.shape.GetShape().IsNull() || bb.shape.GetShape().IsNull())
         continue;
-      const collide::Gap g = collide::Distance(ba.shape, xa, bb.shape, xb);
+      const collide::Gap g = collide::Distance(ba.shape, Of(perA, ia, xa),
+                                               bb.shape, Of(perB, ib, xb));
       if (!g.known)
         return -std::numeric_limits<double>::infinity();
       floor = std::min(floor, g.distance - g.tolerance);
@@ -151,7 +183,8 @@ void SmallestGap(const ClearanceInputs& in, ClearanceReading& out,
     double overlap = 0.0;
     const auto g =
         Gap(in.A, p.xa, in.B, p.xb, in.mesh, &overlap,
-            in.mesh ? worst : std::numeric_limits<double>::infinity(), &seeds);
+            in.mesh ? worst : std::numeric_limits<double>::infinity(), &seeds,
+            p.perA, p.perB);
     if (!g)
       return;
     measured++;
@@ -193,7 +226,8 @@ void SmallestGap(const ClearanceInputs& in, ClearanceReading& out,
             const double b = best.load(std::memory_order_relaxed);
             const double below =
                 std::isfinite(b) ? b + std::abs(b) * 1e-9 + 1e-12 : b;
-            got[i] = Gap(in.A, p.xa, in.B, p.xb, true, nullptr, below, &own);
+            got[i] = Gap(in.A, p.xa, in.B, p.xb, true, nullptr, below, &own,
+                         p.perA, p.perB);
             if (got[i]) {
               double seen = best.load(std::memory_order_relaxed);
               while (*got[i] < seen &&
@@ -220,7 +254,8 @@ void SmallestGap(const ClearanceInputs& in, ClearanceReading& out,
     std::vector<double> floors(n, 0.0);
     if (n > 0) {
       stopped();
-      floors[0] = MeshFloor(in.A, in.poses[0].xa, in.B, in.poses[0].xb);
+      floors[0] = MeshFloor(in.A, in.poses[0].xa, in.B, in.poses[0].xb,
+                            in.poses[0].perA, in.poses[0].perB);
     }
     if (n > 1)
       parallel::For(
@@ -229,7 +264,7 @@ void SmallestGap(const ClearanceInputs& in, ClearanceReading& out,
             if (cancel.load())
               return;
             const ClearanceInputs::Pose& p = in.poses[k + 1];
-            floors[k + 1] = MeshFloor(in.A, p.xa, in.B, p.xb);
+            floors[k + 1] = MeshFloor(in.A, p.xa, in.B, p.xb, p.perA, p.perB);
           },
           threads);
     stopped();
@@ -278,11 +313,15 @@ void SmallestGap(const ClearanceInputs& in, ClearanceReading& out,
   out.detail["samples"] = in.mesh ? measured : n;
   if (!in.mesh)
     out.detail["exact_samples"] = exact;
-  const double at = in.poses[worstAt].driver;
-  if (in.turns)
-    out.detail["smallest_at_driver_deg"] = angles::ToDegrees(at);
+  const ClearanceInputs::Pose& w = in.poses[worstAt];
+  if (in.manyStudies ? w.turns : in.turns)
+    out.detail["smallest_at_driver_deg"] = angles::ToDegrees(w.driver);
   else
-    out.detail["smallest_at_driver_mm"] = at;
+    out.detail["smallest_at_driver_mm"] = w.driver;
+  if (in.manyStudies) {
+    out.detail["smallest_at_study"] = w.study;
+    out.detail["smallest_at_sample"] = w.sample;
+  }
 }
 
 std::vector<Chunk> PlanChunks(const Spec& spec) {

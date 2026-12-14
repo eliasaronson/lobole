@@ -121,9 +121,13 @@ struct ReqClearance {
   std::optional<size_t> exact_samples;
   std::optional<double> smallest_at_driver_deg;
   std::optional<double> smallest_at_driver_mm;
+  // over several studies: which one, and its sample
+  std::optional<uint64_t> smallest_at_study;
+  std::optional<size_t> smallest_at_sample;
 };
 LOBOLE_RESULT(ReqClearance, mode, clash, overlap_volume_mm3, reason, samples,
-              exact_samples, smallest_at_driver_deg, smallest_at_driver_mm)
+              exact_samples, smallest_at_driver_deg, smallest_at_driver_mm,
+              smallest_at_study, smallest_at_sample)
 
 // contact: the pair's state, as interference judged it.
 struct ReqContact {
@@ -141,9 +145,12 @@ LOBOLE_RESULT(ReqContact, state, volume_mm3, distance, press_fits)
 struct ReqSeal : SealAnswer {
   std::optional<double> worst_at_driver_deg;
   std::optional<double> worst_at_driver_mm;
+  // over several studies
+  std::optional<uint64_t> worst_at_study;
+  std::optional<size_t> worst_at_sample;
 };
 LOBOLE_RESULT_EXTENDS(ReqSeal, SealAnswer, worst_at_driver_deg,
-                      worst_at_driver_mm)
+                      worst_at_driver_mm, worst_at_study, worst_at_sample)
 
 // seal where nothing touched: no ring, and why.
 struct ReqSealNone {
@@ -153,9 +160,24 @@ struct ReqSealNone {
   std::optional<double> worst_at_driver_deg;
   std::optional<double> worst_at_driver_mm;
   std::optional<size_t> samples;
+  std::optional<uint64_t> worst_at_study;
+  std::optional<size_t> worst_at_sample;
 };
 LOBOLE_RESULT(ReqSealNone, sealed, least_width_mm, why, worst_at_driver_deg,
-              worst_at_driver_mm, samples)
+              worst_at_driver_mm, samples, worst_at_study, worst_at_sample)
+
+// contained_in over a motion: check_containment's answer at the worst
+// sample, where it is, and how many samples were read.
+struct ReqContainedIn : ContainmentAnswer {
+  std::optional<double> worst_at_driver_deg;
+  std::optional<double> worst_at_driver_mm;
+  std::optional<uint64_t> worst_at_study;
+  std::optional<size_t> worst_at_sample;
+  std::optional<size_t> samples;
+};
+LOBOLE_RESULT_EXTENDS(ReqContainedIn, ContainmentAnswer, worst_at_driver_deg,
+                      worst_at_driver_mm, worst_at_study, worst_at_sample,
+                      samples)
 
 struct ReqFitFinding {
   std::string mate;
@@ -429,9 +451,9 @@ struct RequirementRow {
       SequenceAnswer, ReqCheckFits, ReqFitClass, ReqCheckSeat, ReqBearingBore,
       ReqSectionArea, ReqCheckFasteners, ReqFasteners, ReqSourced, ReqAttached,
       ReqCheckLiterals, FollowerRelationCore, ReqMotionValue, MinRadiusRow,
-      ContainmentAnswer, LineOfSightAnswer, ReqLineOfSightOverStudy, ReqRoute,
-      ReqMotionClean, ReqCamVerify, ReqMateReaction, ReqExpression,
-      ReqReported>>
+      ReqContainedIn, LineOfSightAnswer, ReqLineOfSightOverStudy, ReqRoute,
+      ReqMotionClean, ReqCamVerify, ReqMateReaction, ReqExpression, ReqReported,
+      MotionClearanceAnswer>>
       detail;
   std::optional<int> evidence_revision;
   std::optional<std::string> input_hash;

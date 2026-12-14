@@ -600,6 +600,7 @@ set(core_sources
     src/core/io/RecognitionJson.cpp
     src/core/MotionStudy.cpp
     src/core/MotionValue.cpp
+    src/core/MotionClearance.cpp
     src/core/MotionSweep.cpp
     src/core/MateReactions.cpp
     src/core/InputHash.cpp

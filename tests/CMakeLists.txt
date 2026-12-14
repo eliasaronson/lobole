@@ -216,6 +216,7 @@ add_executable(designer_tests
     test_frame.cpp
     test_meshcollide.cpp
     test_flexible_subassembly.cpp
+    test_motion_clearance.cpp
     test_motion.cpp
     test_revolve.cpp
     test_element_origin.cpp
@@ -2359,6 +2360,17 @@ add_test(NAME flexible_subassembly_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/flexible_subassembly_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(flexible_subassembly_smoke PROPERTIES TIMEOUT 180)
+
+# Clearance over a motion through a flexible placement
+# (docs/assemblies/README.md#nearest-approach-over-a-motion): a wheel corner
+# heaving under a wall while a study holds the rack; motion_clearance, a
+# clearance over two studies, motion_value by path, a lifted part, and the
+# refusals. Headless.
+add_test(NAME motion_clearance_flexible_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/motion_clearance_flexible_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(motion_clearance_flexible_smoke PROPERTIES
+                     LABELS "motion;assembly;requirements" TIMEOUT 180)
 
 # --- Hostile parameters and random designs -----------------------------------
 # (docs/scripting/rpc.md#the-hostile-sweep, docs/modeling/README.md#random-designs)

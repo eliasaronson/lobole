@@ -150,15 +150,25 @@ struct ClearanceInputs {
   struct Pose {
     glm::dmat4 xa{1.0}, xb{1.0};
     double driver = 0.0;
+    // Per body of A and of B, when a side's bodies move apart -- a whole
+    // flexible placement, whose parts move on their own -- the matrix that
+    // carries each from where it stands now; empty = xa / xb for every one.
+    std::vector<glm::dmat4> perA, perB;
+    // Where it was taken, when over several studies: the study, the sample
+    // and whether its driver turns.
+    uint64_t study = 0;
+    size_t sample = 0;
+    bool turns = false;
   };
   std::vector<Pose> poses;
   bool mesh = true;
   bool copies = false;
   bool overStudy = false;
-  bool turns = false;    // the driver is a rotation, held in radians
-  uint64_t studyId = 0;  // for the messages
-  int holdMs = 0;        // TestHoldMs
-  size_t maxThreads = 0; // 0 = parallel::MachineWorkers()
+  bool turns = false;       // the driver is a rotation, held in radians
+  uint64_t studyId = 0;     // for the messages
+  bool manyStudies = false; // name the study and sample of the smallest
+  int holdMs = 0;           // TestHoldMs
+  size_t maxThreads = 0;    // 0 = parallel::MachineWorkers()
   ClearanceInputs() = default;
   ClearanceInputs(const ClearanceInputs&) = delete;
   ClearanceInputs& operator=(const ClearanceInputs&) = delete;

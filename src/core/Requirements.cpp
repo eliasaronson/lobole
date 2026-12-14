@@ -53,7 +53,7 @@ const std::vector<KindSpec>& Specs() {
       {"clearance",
        true,
        "assembly",
-       {"document", "a", "b", "mode", "motion_study"},
+       {"document", "a", "b", "mode", "motion_study", "studies"},
        {"document", "a", "b"}},
       {"contact",
        false,
@@ -63,7 +63,7 @@ const std::vector<KindSpec>& Specs() {
       {"seal",
        true,
        "assembly",
-       {"document", "a", "b", "motion_study"},
+       {"document", "a", "b", "motion_study", "studies"},
        {"document", "a", "b"}},
       {"insertion",
        false,
@@ -183,8 +183,17 @@ const std::vector<KindSpec>& Specs() {
       {"contained_in",
        true,
        "assembly",
-       {"document", "a", "b"},
+       {"document", "a", "b", "motion_study", "studies"},
        {"document", "a", "b"}},
+      // The least gap between what moves and what is around it over one or
+      // several motion studies (docs/requirements/README.md
+      // #nearest-approach-over-a-motion).
+      {"motion_clearance",
+       true,
+       "assembly",
+       {"document", "study", "studies", "of", "against", "except", "within_mm",
+        "mode", "limit"},
+       {"document"}},
       // Straight-line visibility / shielding across a placed assembly
       // (docs/inspect/README.md#line-of-sight).
       {"line_of_sight",
@@ -310,10 +319,10 @@ void ValidateTypes(const std::string& kind, const char* document,
   for (const char* k :
        {"offset", "resolution", "allowance_mm", "lead_in_mm", "speed_rpm",
         "max_pressure_angle_deg", "within_deg", "deflection_mm", "fold_deg",
-        "permissible_strain_pct", "design_factor", "spacing_mm"})
+        "permissible_strain_pct", "design_factor", "spacing_mm", "within_mm"})
     if (m.contains(k) && !m.at(k).is_number())
       refuse(k, "a number");
-  for (const char* k : {"samples", "rotations"})
+  for (const char* k : {"samples", "rotations", "limit"})
     if (m.contains(k) &&
         !(m.at(k).is_number_integer() && m.at(k).get<int64_t>() >= 1))
       refuse(k, "a whole number");
@@ -375,6 +384,58 @@ void ValidateValues(const std::string& kind, const json& m) {
     throw std::runtime_error(kind + ": unknown " + key + " '" + v +
                              "' (accepted: " + list + ")");
   };
+  // Over one motion study or several (docs/requirements/README.md
+  // #over-several-studies): one key or the other, never both.
+  if (m.contains("studies")) {
+    if (m.contains("motion_study") || m.contains("study"))
+      throw std::runtime_error(
+          kind + ": one study (`" +
+          (kind == "motion_clearance" ? "study" : "motion_study") +
+          "`) or several (`studies`), not both");
+    const json& st = m.at("studies");
+    if (!st.is_array() || st.empty())
+      throw std::runtime_error(kind + ": `studies` is a list of motion study "
+                                      "ids (list_motion_studies), one or more");
+    for (const json& v : st)
+      if (!v.is_number_unsigned())
+        throw std::runtime_error(kind +
+                                 ": `studies` lists motion study ids "
+                                 "(list_motion_studies), not " +
+                                 v.dump());
+  }
+  if (kind == "motion_clearance") {
+    if (!m.contains("study") && !m.contains("studies"))
+      throw std::runtime_error("motion_clearance reads over a motion study "
+                               "(`study`) or several (`studies`)");
+    if (!m.contains("within_mm") || !(m.at("within_mm").get<double>() > 0.0))
+      throw std::runtime_error("motion_clearance needs `within_mm` (mm, more "
+                               "than 0): how near a pair must come to be "
+                               "measured");
+    oneOf("mode", {"mesh", "exact"});
+    for (const char* key : {"of", "against"})
+      if (m.contains(key)) {
+        if (!m.at(key).is_array() || m.at(key).empty())
+          throw std::runtime_error(std::string("motion_clearance: `") + key +
+                                   "` is a list of occurrence ids or id "
+                                   "chains (\"2/17\")");
+        for (const json& v : m.at(key))
+          (void)OccurrenceChain(v, key);
+      }
+    if (m.contains("except")) {
+      if (!m.at("except").is_array())
+        throw std::runtime_error("motion_clearance: `except` is a list of "
+                                 "pairs [a, b] of occurrence ids or chains");
+      for (const json& pr : m.at("except")) {
+        if (!pr.is_array() || pr.size() != 2)
+          throw std::runtime_error("motion_clearance: `except` is a list of "
+                                   "pairs [a, b] of occurrence ids or "
+                                   "chains, not " +
+                                   pr.dump());
+        (void)OccurrenceChain(pr[0], "except");
+        (void)OccurrenceChain(pr[1], "except");
+      }
+    }
+  }
   if (kind == "bbox" || kind == "centre_of_mass")
     oneOf("axis", {"x", "y", "z"});
   if (kind == "moment_of_inertia")

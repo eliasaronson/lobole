@@ -16,6 +16,7 @@
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
+#include "core/Requirements.h"
 #include "core/features/CamProfileFeature.h"
 #include "core/io/Serialization.h"
 #include "remote/RemotePrint.h"
@@ -72,7 +73,11 @@ constexpr MethodDoc MotionMethods[] = {
      "runs — so a study that measures one load or one variant should name "
      "it), max_refine? (how many times a step may be halved where a free "
      "joint jumps between samples, 0..12, default 6: down to a 64th of the "
-     "step; docs/assemblies/README.md#branch-jumps), name?}. Returns the "
+     "step; docs/assemblies/README.md#branch-jumps), holds? ([{mate, "
+     "path?: [placement], value_deg | value_mm}]: other mates held at a "
+     "value for the run, a rack at lock while the wheel heaves; the driver, "
+     "a mate that does not move or one the configuration holds is refused; "
+     "docs/assemblies/README.md#holding-a-second-mate), name?}. Returns the "
      "study and, if it cannot run, `why_not` -- among them a from..to that "
      "crosses the driver's own limit (docs/assemblies/README.md"
      "#mate-limits), which run_motion_study then refuses. Nothing "
@@ -94,19 +99,21 @@ constexpr MethodDoc MotionMethods[] = {
      "(docs/assemblies/README.md#numbers-that-are-expressions); the study "
      "answers each beside its number.",
      "check_clash, clash_deflection_mm, clash_mode, configuration, dof, "
-     "driver, driver_path, from, max_refine, name, samples, to, from_expr, "
+     "driver, driver_path, from, holds, max_refine, name, samples, to, "
+     "from_expr, "
      "to_expr, samples_expr, clash_deflection_mm_expr",
      remote::NoFlags, remote::Returns<MotionStudyEdited>()},
     {"set_motion_study",
      "Edit a study {study, name?, from?, to?, samples?, check_clash?, "
      "clash_mode?, clash_deflection_mm? (mm, null = derived per body "
      "again), configuration? (an id, 0 = the base, null = whichever "
-     "is active), max_refine? (0..12)}; a stored "
+     "is active), max_refine? (0..12), holds? (as add_motion_study; [] "
+     "holds none)}; a stored "
      "result is dropped, since it described the old definition. from_expr, "
      "to_expr, samples_expr, clash_deflection_mm_expr as add_motion_study "
      "takes them; a number alone unbinds.",
      "check_clash, clash_deflection_mm, clash_mode, configuration, from, "
-     "max_refine, name, samples, study, to, from_expr, to_expr, "
+     "holds, max_refine, name, samples, study, to, from_expr, to_expr, "
      "samples_expr, clash_deflection_mm_expr",
      remote::NoFlags, remote::Returns<MotionStudyEdited>()},
     {"remove_motion_study", "Remove a study by id.", "study", remote::NoFlags,
@@ -333,6 +340,30 @@ constexpr MethodDoc MotionMethods[] = {
      "study:int>=0, reading?:object, readings?:object, expression?:string, "
      "unit?:string, against?:object, take?:string, at?:number",
      remote::NoFlags, remote::Returns<MotionValueAnswer>()},
+    {"motion_clearance",
+     "What comes nearest to what over one or several motion studies, "
+     "through flexible placements (docs/assemblies/README.md"
+     "#nearest-approach-over-a-motion): {study | studies: [ids], of?: "
+     "[occurrence ids or id chains \"2/17\"] (default: every part that "
+     "moves over the runs), against?: [the same] (default: every visible "
+     "part), except?: [[a, b], ...] pairs left out, within_mm: how near a "
+     "pair must come to be measured, mode?: mesh (default) | exact, limit?: "
+     "how many pairs to answer (default 10)}. Pairs rigid to each other "
+     "over the runs are dropped (pairs_rigid); the rest are screened on "
+     "their boxes at every sample (pairs_screened), and those within "
+     "within_mm measured (pairs_measured): mesh distances with each "
+     "tessellation's deflection subtracted, or in exact mode the kernel at "
+     "the samples whose mesh floor can still hold the least gap. Answers "
+     "`pairs` [{a, b, a_name, b_name, gap_mm | clash with volume_mm3 (an "
+     "overlap is a clash, never a negative gap), study, sample, driver_deg "
+     "| driver_mm}], clashes first, then nearest first, `pairs_within` "
+     "(all of them before `limit`). A study whose stored run is missing or "
+     "stale is run first; an unsolved sample, an occurrence that does not "
+     "resolve or places no matter, and a request that leaves nothing moving "
+     "relative to anything are refused naming why.",
+     "within_mm:number>0, study?:int>=0, studies?:int[], of?:any[], "
+     "against?:any[], except?:any[], mode?:'mesh'|'exact', limit?:int>=1",
+     remote::NoFlags, remote::Returns<MotionClearanceAnswer>()},
     {"set_motion_pose",
      "Scrub: drive the study's mate to {t} (0..1 along the range) and "
      "re-solve, so the viewport and every query show that pose. No undo "
@@ -456,6 +487,66 @@ void ReadMaxRefine(const RpcParams& p, MotionStudy& s) {
   s.maxRefine = static_cast<int>(v.get<int64_t>());
 }
 
+// `holds` [{mate, path?, value_deg | value_mm}]: other mates held at a
+// value for the run (docs/assemblies/README.md#holding-a-second-mate), each
+// checked as the run will see it; [] holds none.
+void ReadHolds(ui::AppState& state, const AssemblyDocument& asmDoc,
+               const RpcParams& p, MotionStudy& s) {
+  if (!p.contains("holds"))
+    return;
+  const json& v = p.at("holds");
+  if (!v.is_array())
+    throw std::runtime_error("holds is a list of {mate, path?, value_deg | "
+                             "value_mm}, not " +
+                             v.dump());
+  std::vector<MotionHold> holds;
+  for (const json& hj : v) {
+    if (!hj.is_object() || !hj.contains("mate") ||
+        !hj.at("mate").is_number_unsigned())
+      throw std::runtime_error("a hold is {mate: a mate id, path?: "
+                               "[placement], value_deg | value_mm}, not " +
+                               hj.dump());
+    for (const auto& [k, x] : hj.items())
+      if (k != "mate" && k != "path" && k != "value_deg" && k != "value_mm")
+        throw std::runtime_error("hold: unknown key '" + k +
+                                 "' (accepted: mate, path, value_deg, "
+                                 "value_mm)");
+    if (hj.contains("value_deg") == hj.contains("value_mm"))
+      throw std::runtime_error(
+          "hold on mate " + hj.at("mate").dump() +
+          ": ONE of value_deg (its rotation, degrees) and value_mm (its "
+          "offset, mm)");
+    MotionHold h;
+    h.mate = hj.at("mate").get<uint64_t>();
+    if (hj.contains("path")) {
+      const json& pj = hj.at("path");
+      if (!pj.is_array() || pj.size() != 1 || !pj[0].is_number_unsigned())
+        throw std::runtime_error("hold path is [placement]: the flexible "
+                                 "placement the mate is inside, not " +
+                                 pj.dump());
+      h.path = pj.get<std::vector<uint64_t>>();
+    }
+    const json& val =
+        hj.contains("value_deg") ? hj.at("value_deg") : hj.at("value_mm");
+    if (!val.is_number() || !std::isfinite(val.get<double>()))
+      throw std::runtime_error("hold on mate " + std::to_string(h.mate) +
+                               ": the value is a number, not " + val.dump());
+    h.dof = hj.contains("value_deg") ? MateDof::Rotation : MateDof::Offset;
+    h.value = h.dof == MateDof::Rotation ? angles::ToRadians(val.get<double>())
+                                         : val.get<double>();
+    holds.push_back(std::move(h));
+  }
+  MotionStudy probe = s;
+  probe.holds = holds;
+  for (size_t k = 0; k < holds.size(); k++)
+    if (const std::string why =
+            motion::WhyNotHold(asmDoc, probe, k, ui::PartResolverFor(state),
+                               ui::AssemblyResolverFor(state));
+        !why.empty())
+      throw std::runtime_error(why);
+  s.holds = std::move(holds);
+}
+
 // The numbers a motion study takes that may be expressions: `from` and `to`
 // in degrees for a rotation, as their numbers are.
 const std::vector<std::string> kMotionExprKeys = {"from", "to", "samples",
@@ -524,6 +615,20 @@ MotionStudyRow MotionStudyRowOf(ui::AppState& state,
   j.from = rot ? angles::ToDegrees(s.from) : s.from.value;
   j.to = rot ? angles::ToDegrees(s.to) : s.to.value;
   j.max_refine = s.maxRefine;
+  if (!s.holds.empty()) {
+    std::vector<MotionHoldRow>& hs = j.holds.emplace();
+    for (const MotionHold& h : s.holds) {
+      MotionHoldRow r{};
+      r.mate = h.mate;
+      if (!h.path.empty())
+        r.path = h.path;
+      if (h.dof == MateDof::Rotation)
+        r.value_deg = angles::ToDegrees(h.value);
+      else
+        r.value_mm = h.value;
+      hs.push_back(std::move(r));
+    }
+  }
   const std::string why =
       motion::WhyNot(asmDoc, s, ui::AssemblyResolverFor(state));
   if (!why.empty())
@@ -558,7 +663,8 @@ MotionStudyEdited StudyEditedOf(ui::AppState& state,
                            .samples_expr = r.samples_expr,
                            .clash_deflection_mm_expr =
                                r.clash_deflection_mm_expr,
-                           .requirements = {}};
+                           .requirements = {},
+                           .holds = r.holds};
 }
 
 // A side inside a flexible placement (v129) also says its path, {root,
@@ -1321,6 +1427,115 @@ RangesOf(const std::vector<follower::Range>& rs) {
 
 } // namespace
 
+NearestCall ReadNearestCall(const json& p, const char* one) {
+  NearestCall c;
+  const auto refuse = [](const std::string& why) {
+    throw std::runtime_error("motion_clearance: " + why);
+  };
+  if (p.contains("studies") == p.contains(one))
+    refuse(std::string("one study (`") + one +
+           "`, its id) or several (`studies`, their ids): exactly one");
+  if (p.contains("studies")) {
+    const json& st = p.at("studies");
+    if (!st.is_array() || st.empty())
+      refuse("`studies` is a list of motion study ids, one or more");
+    for (const json& v : st) {
+      if (!v.is_number_unsigned())
+        refuse("`studies` lists motion study ids, not " + v.dump());
+      c.studies.push_back(v.get<uint64_t>());
+    }
+  } else {
+    if (!p.at(one).is_number_unsigned())
+      refuse(std::string("`") + one + "` is a motion study id, not " +
+             p.at(one).dump());
+    c.studies.push_back(p.at(one).get<uint64_t>());
+  }
+  if (!p.contains("within_mm") || !p.at("within_mm").is_number() ||
+      !(p.at("within_mm").get<double>() > 0.0))
+    refuse("`within_mm` (mm, more than 0) says how near a pair must come to "
+           "be measured" +
+           (p.contains("within_mm") ? ", not " + p.at("within_mm").dump()
+                                    : std::string()));
+  c.ask.withinMm = p.at("within_mm").get<double>();
+  if (p.contains("mode")) {
+    const json& md = p.at("mode");
+    if (!md.is_string() || (md != "mesh" && md != "exact"))
+      refuse("unknown mode " + md.dump() + " (accepted: mesh, exact)");
+    c.ask.exact = md == "exact";
+  }
+  if (p.contains("limit")) {
+    const json& l = p.at("limit");
+    if (!l.is_number_integer() || l.get<int64_t>() < 1)
+      refuse("`limit` is how many pairs to answer, a whole number of 1 or "
+             "more, not " +
+             l.dump());
+    c.ask.limit = static_cast<size_t>(l.get<int64_t>());
+  }
+  for (const auto& [key, to] :
+       {std::pair{"of", &c.ask.of}, std::pair{"against", &c.ask.against}})
+    if (p.contains(key)) {
+      const json& v = p.at(key);
+      if (!v.is_array() || v.empty())
+        refuse(std::string("`") + key +
+               "` is a list of occurrence ids or id chains (\"2/17\")");
+      for (const json& e : v)
+        to->push_back(req::OccurrenceChain(e, key));
+    }
+  if (p.contains("except")) {
+    const json& v = p.at("except");
+    if (!v.is_array())
+      refuse("`except` is a list of pairs [a, b] of occurrence ids or id "
+             "chains");
+    for (const json& pr : v) {
+      if (!pr.is_array() || pr.size() != 2)
+        refuse("`except` is a list of pairs [a, b] of occurrence ids or id "
+               "chains, not " +
+               pr.dump());
+      c.ask.except.emplace_back(req::OccurrenceChain(pr[0], "except"),
+                                req::OccurrenceChain(pr[1], "except"));
+    }
+  }
+  return c;
+}
+
+MotionClearanceAnswer NearestAnswerOf(const NearestCall& call,
+                                      const motion::NearestIn& in,
+                                      const motion::NearestOut& out) {
+  MotionClearanceAnswer a{};
+  a.studies = call.studies;
+  a.mode = in.exact ? "exact" : "mesh";
+  a.within_mm = in.withinMm;
+  a.pairs_within = out.pairsWithin;
+  a.pairs_screened = out.pairsScreened;
+  a.pairs_measured = out.pairsMeasured;
+  a.pairs_rigid = out.pairsRigid;
+  if (!in.exact && out.pairsMeasured > 0)
+    a.deflection_mm = out.deflectionMm;
+  for (const motion::NearestPair& np : out.pairs) {
+    MotionClearancePair r{};
+    r.a = req::OccurrenceChainText(in.leaves[np.a].key);
+    r.b = req::OccurrenceChainText(in.leaves[np.b].key);
+    r.a_name = in.leaves[np.a].name;
+    r.b_name = in.leaves[np.b].name;
+    if (np.clash) {
+      r.clash = true;
+      r.volume_mm3 = np.volumeMm3;
+    } else {
+      r.gap_mm = np.gapMm;
+    }
+    r.study = np.study;
+    r.sample = np.sample;
+    if (np.turns)
+      r.driver_deg = angles::ToDegrees(np.driver);
+    else
+      r.driver_mm = np.driver;
+    a.pairs.push_back(std::move(r));
+  }
+  if (!out.pairs.empty() && out.pairs.front().clash)
+    a.clash = true;
+  return a;
+}
+
 std::span<const MethodDoc> MotionMethodDocs() { return MotionMethods; }
 
 FollowerCheckAnswer CheckFollowersOf(ui::AppState& state, uint64_t studyId,
@@ -1770,6 +1985,7 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     s.name = p.value("name", std::string{});
     if (s.name.empty())
       s.name = "Motion " + std::to_string(asmDoc.GetMotionStudies().size() + 1);
+    ReadHolds(state, asmDoc, p, s);
     BindMotion(ex, s, state.projectSymbols);
     ui::SnapshotAssembly(state);
     const uint64_t id = asmDoc.AddMotionStudy(std::move(s));
@@ -1826,6 +2042,7 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
         s.configuration = c;
       }
     }
+    ReadHolds(state, asmDoc, p, s);
     BindMotion(ex, s, state.projectSymbols);
     ui::SnapshotAssembly(state);
     live = s;
@@ -2026,6 +2243,74 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       out.at_driver = series.driver[v.sample];
     }
     return remote::Answer(out);
+  }
+  if (m == "motion_clearance") {
+    // rpc-params: study, studies, of, against, except, within_mm, mode, limit
+    AssemblyDocument& asmDoc = NeedAssembly(state);
+    const NearestCall call = ReadNearestCall(p.raw_view(), "study");
+    for (const char* k : {"study", "studies", "of", "against", "except",
+                          "within_mm", "mode", "limit"})
+      if (p.contains(k))
+        (void)p.at(k);
+    const auto asms = ui::AssemblyResolverFor(state);
+    // Every study there and able to run, before any of them runs.
+    for (uint64_t sid : call.studies) {
+      const MotionStudy* s = asmDoc.FindMotionStudyById(sid);
+      if (s == nullptr) {
+        std::vector<std::string> have;
+        for (const MotionStudy& o : asmDoc.GetMotionStudies())
+          have.push_back(std::to_string(o.id) + " (" + o.name + ")");
+        throw std::runtime_error("motion_clearance: no motion study " +
+                                 std::to_string(sid) +
+                                 "; motion studies: " + KnownList(have));
+      }
+      if (const std::string why = motion::WhyNot(asmDoc, *s, asms);
+          !why.empty())
+        throw std::runtime_error("motion_clearance: study " +
+                                 std::to_string(sid) + " cannot run: " + why);
+    }
+    for (const auto& chains : {call.ask.of, call.ask.against})
+      for (const std::vector<uint64_t>& c : chains) {
+        std::string why;
+        if (assembly::OccurrenceAtChain(asmDoc, c, asms, &why) == nullptr)
+          throw std::runtime_error("motion_clearance: occurrence " +
+                                   req::OccurrenceChainText(c) +
+                                   " does not resolve: " + why);
+      }
+    // Each run current, or run now.
+    std::vector<motion::StudyRun> runs;
+    for (uint64_t sid : call.studies) {
+      if (!ui::MotionResultFor(state, sid) || ui::MotionResultStale(state, sid))
+        (void)ui::RunMotionNow(state, sid);
+      const motion::Result* r = ui::MotionResultFor(state, sid);
+      if (r == nullptr || !r->error.empty())
+        throw std::runtime_error("motion_clearance: study " +
+                                 std::to_string(sid) + " did not run" +
+                                 (r ? ": " + r->error : std::string()));
+      if (r->cancelled)
+        throw std::runtime_error("motion_clearance: the run of study " +
+                                 std::to_string(sid) + " was cancelled");
+      runs.push_back(
+          {sid, asmDoc.FindMotionStudyById(sid)->driverDof == MateDof::Rotation,
+           r});
+    }
+    motion::NearestIn in;
+    if (const auto ok =
+            motion::PrepareNearest(asmDoc, ui::PartResolverFor(state), asms,
+                                   runs, call.ask, false, in);
+        !ok)
+      throw std::runtime_error("motion_clearance: " + ok.error());
+    std::atomic<bool> never{false};
+    std::atomic<double> fraction{0.0};
+    const motion::NearestOut out = motion::Nearest(in, never, fraction);
+    if (out.pairsScreened == 0)
+      throw std::runtime_error(
+          "motion_clearance: nothing it names moves relative to what it is "
+          "measured against over the studies (" +
+          std::to_string(out.pairsRigid) +
+          " pairs stay rigid to each other), so no motion brings anything "
+          "nearer; name the moving parts with `of`, or another study");
+    return remote::Answer(NearestAnswerOf(call, in, out));
   }
   if (m == "check_followers") {
     // rpc-params: study, relations, speed_rpm, max_pressure_angle_deg

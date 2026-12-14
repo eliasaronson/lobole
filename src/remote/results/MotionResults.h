@@ -17,6 +17,16 @@ namespace remote {
 // A motion study as the file holds it (DocumentIO::MotionStudyToJson), in
 // the surface's units (`from`/`to` in degrees for a rotation), and whether
 // it has a result and a run in progress.
+// A mate a study holds for its run (docs/assemblies/README.md
+// #holding-a-second-mate): degrees for a rotation, mm for an offset.
+struct MotionHoldRow {
+  uint64_t mate;
+  std::optional<std::vector<uint64_t>> path;
+  std::optional<double> value_deg;
+  std::optional<double> value_mm;
+};
+LOBOLE_RESULT(MotionHoldRow, mate, path, value_deg, value_mm)
+
 struct MotionStudyRow {
   bool check_clash;
   std::string clash_mode;
@@ -43,12 +53,13 @@ struct MotionStudyRow {
   std::optional<std::string> to_expr;
   std::optional<std::string> samples_expr;
   std::optional<std::string> clash_deflection_mm_expr;
+  std::optional<std::vector<MotionHoldRow>> holds;
 };
 LOBOLE_RESULT(MotionStudyRow, check_clash, clash_mode, driver_dof, driver_mate,
               driver_path, from, has_result, id, max_refine, name, running,
               samples, to, type, unit, clean, collision_checked, stale,
               clash_deflection_mm, configuration, why_not, from_expr, to_expr,
-              samples_expr, clash_deflection_mm_expr)
+              samples_expr, clash_deflection_mm_expr, holds)
 
 struct MotionStudyList {
   std::vector<MotionStudyRow> studies;
@@ -281,6 +292,48 @@ LOBOLE_RESULT(MotionValueAnswer, study, driver_unit, x_unit, y_unit, x_range,
               y_range, samples, points_mm, take, at, value, unit, sample,
               at_driver)
 
+// motion_clearance (docs/assemblies/README.md#nearest-approach-over-a-motion):
+// a pair's nearest approach over the studies -- its gap, or a clash with
+// the overlap's volume, never a negative gap -- and where it is.
+struct MotionClearancePair {
+  // id chains, "2/17"
+  std::string a;
+  std::string b;
+  std::string a_name;
+  std::string b_name;
+  std::optional<double> gap_mm;
+  std::optional<bool> clash;
+  std::optional<double> volume_mm3;
+  uint64_t study;
+  size_t sample;
+  std::optional<double> driver_deg;
+  std::optional<double> driver_mm;
+};
+LOBOLE_RESULT(MotionClearancePair, a, b, a_name, b_name, gap_mm, clash,
+              volume_mm3, study, sample, driver_deg, driver_mm)
+
+struct MotionClearanceAnswer {
+  std::vector<uint64_t> studies;
+  std::string mode;
+  double within_mm;
+  // Nearest first, up to `limit`; `pairs_within` all of them before the
+  // limit, `pairs_screened` those that move relative to each other,
+  // `pairs_measured` those whose boxes came within within_mm,
+  // `pairs_rigid` those dropped as never moving relative to each other.
+  // `deflection_mm`: mesh mode's coarsest tolerance; `clash`: the nearest
+  // pair overlaps.
+  std::vector<MotionClearancePair> pairs;
+  size_t pairs_within;
+  size_t pairs_screened;
+  size_t pairs_measured;
+  size_t pairs_rigid;
+  std::optional<double> deflection_mm;
+  std::optional<bool> clash;
+};
+LOBOLE_RESULT(MotionClearanceAnswer, studies, mode, within_mm, pairs,
+              pairs_within, pairs_screened, pairs_measured, pairs_rigid,
+              deflection_mm, clash)
+
 // --- the study edits ---------------------------------------------------------
 
 // add_motion_study, set_motion_study: the study as list_motion_studies lists
@@ -307,12 +360,13 @@ struct MotionStudyEdited {
   std::optional<std::string> samples_expr;
   std::optional<std::string> clash_deflection_mm_expr;
   std::optional<std::vector<RequirementChange>> requirements;
+  std::optional<std::vector<MotionHoldRow>> holds;
 };
 LOBOLE_RESULT(MotionStudyEdited, check_clash, clash_mode, driver_dof,
               driver_mate, driver_path, from, id, max_refine, name, samples, to,
               type, unit, clash_deflection_mm, configuration, why_not,
               from_expr, to_expr, samples_expr, clash_deflection_mm_expr,
-              requirements)
+              requirements, holds)
 
 // remove_motion_study: the study's id.
 struct MotionStudyRemoved {

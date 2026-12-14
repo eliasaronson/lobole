@@ -30,6 +30,7 @@
 #include "core/MeasureContainment.h"
 #include "core/MeasureSeal.h"
 #include "core/MeshCollide.h"
+#include "core/MotionClearance.h"
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
@@ -154,7 +155,9 @@ const MethodDoc RequirementMethods[] = {
      "assembly, a, b: occurrence ids, each a top-level id or an id chain "
      "into a sub-assembly (\"2/17\"), here and in contact, seal, insertion "
      "and contained_in; mode?: mesh|exact, motion_study?: the "
-     "smallest gap over that study's samples}, contact {document, a, b, "
+     "smallest gap over that study's samples, a side inside a flexible "
+     "placement moving as its parts do; studies?: [ids], the worst over "
+     "several, here and in seal and contained_in}, contact {document, a, b, "
      "expect: clear|touching|not_clashing}, seal {document: assembly, a, "
      "b: occurrence ids, motion_study?: the worst of its samples} (mm: the "
      "widest ring a and b's contact closes round its axis, by its narrowest "
@@ -247,7 +250,12 @@ const MethodDoc RequirementMethods[] = {
      "way reads the "
      "largest number there is: min_radius), contained_in {document: "
      "assembly, a, b: occurrence ids or id chains} (mm: how far a reaches "
-     "outside the volume b, 0 inside, bounded at_most; check_containment), "
+     "outside the volume b, 0 inside, bounded at_most; check_containment; "
+     "motion_study?: the worst sample), motion_clearance {document: "
+     "assembly, study | studies, within_mm, of?, against?, except?, mode?, "
+     "limit?} (mm: the nearest any part comes to another over the motion, "
+     "as the motion_clearance RPC; a clash fails; "
+     "docs/requirements/README.md#nearest-approach-over-a-motion), "
      "line_of_sight {document: assembly, from, to, expect: clear|blocked, "
      "by?, ignore?, spacing_mm?, motion_study?} (count of failing lines, or "
      "failing groups when `from` has `groups`; default bound at_most 0; over "
@@ -767,6 +775,18 @@ const fem::SimDocument* SimulationHolding(ui::AppState& state, uint64_t docId,
 
 std::atomic<uint64_t> g_reportedHashesTaken{0};
 
+// The motion studies a requirement reads over: `motion_study` (`study` for
+// motion_clearance) or `studies`, one or the other (Requirements.cpp says
+// so when it is written); empty = none.
+std::vector<uint64_t> StudiesOf(const json& m,
+                                const char* one = "motion_study") {
+  if (m.contains("studies"))
+    return m.at("studies").get<std::vector<uint64_t>>();
+  if (m.contains(one))
+    return {m.at(one).get<uint64_t>()};
+  return {};
+}
+
 uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
                      std::string& why) {
   why.clear();
@@ -963,6 +983,36 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
         kind == "insertion" || kind == "contained_in") {
       if (!needOcc("a") || !needOcc("b"))
         return 0;
+    }
+    // Over a motion, read body by body (docs/requirements/README.md
+    // #over-several-studies): every study's inputs, which cover every
+    // placement, inner pose and part, and the parts a motion_clearance
+    // names.
+    if (kind == "motion_clearance" ||
+        ((kind == "clearance" || kind == "seal" || kind == "contained_in") &&
+         (m.contains("studies") || m.contains("motion_study")))) {
+      for (const char* key : {"of", "against"})
+        if (m.contains(key))
+          for (const json& v : m.at(key))
+            if (!needOcc(key, &v))
+              return 0;
+      if (m.contains("except"))
+        for (const json& pr : m.at("except"))
+          for (const json& v : pr)
+            if (!needOcc("except", &v))
+              return 0;
+      const std::vector<uint64_t> sids =
+          StudiesOf(m, kind == "motion_clearance" ? "study" : "motion_study");
+      for (uint64_t sid : sids) {
+        const MotionStudy* s = a->FindMotionStudyById(sid);
+        if (s == nullptr) {
+          why = "motion study " + std::to_string(sid) + " is gone from '" +
+                state.parts[*slot].name + "'";
+          return 0;
+        }
+        h.U64(MotionStudyKey(state, *a, *s));
+      }
+      return h.Digest();
     }
     if (kind == "line_of_sight") {
       const auto parts = ui::PartResolverFor(state);
@@ -2369,71 +2419,111 @@ void SmallestGap(const ClearanceInputs& in, Taken& t,
   t.detail = std::move(cr.detail);
 }
 
-// Where a motion study puts occurrences a and b, as the matrices that carry
-// each from where it stands now, at every sample, and whether the driver
-// turns. A study job to wait for when the study is not current (nothing
-// filled then). Throws when a sample did not solve: the answer there is
-// unknown, not the best of the rest.
-uint64_t StudyPoses(ui::AppState& state, const std::vector<uint64_t>& sideA,
-                    const std::vector<uint64_t>& sideB, uint64_t sid,
-                    const Ctx& ctx, std::vector<ClearanceInputs::Pose>& poses,
-                    bool& turns) {
-  // A side inside a sub-assembly moves with its top-level placement
-  // (docs/requirements/README.md#pairs-of-occurrences); inside a flexible
-  // one it may move on its own, which the samples do not carry here.
-  for (const std::vector<uint64_t>* side : {&sideA, &sideB}) {
-    bool flexible = false;
-    (void)ui::OccurrenceAtChain(state, *state.assembly, *side, nullptr,
-                                &flexible);
-    if (flexible)
-      throw std::runtime_error(
-          "occurrence " + req::OccurrenceChainText(*side) +
-          " is inside a flexible placement, where it moves on its own; a "
-          "requirement over a motion study names it by its top-level "
-          "placement or a rigid one");
+// Each study run (run first when its result is not current: the job to
+// wait for), as motion::StudyRun reads it. Throws for a study that is gone
+// or has no result.
+uint64_t StudyRuns(ui::AppState& state, const std::vector<uint64_t>& sids,
+                   const Ctx& ctx, std::vector<motion::StudyRun>& runs) {
+  for (uint64_t sid : sids)
+    if (const uint64_t job =
+            RunStudy(state, "run_motion_study", "study", sid, ctx))
+      return job;
+  for (uint64_t sid : sids) {
+    const motion::Result* res = ui::MotionResultFor(state, sid);
+    const MotionStudy* study = state.assembly->FindMotionStudyById(sid);
+    if (!res || !study)
+      throw std::runtime_error("motion study " + std::to_string(sid) +
+                               " has no result");
+    runs.push_back({sid, study->driverDof == MateDof::Rotation, res});
   }
-  const uint64_t a = sideA.front(), b = sideB.front();
-  if (const uint64_t job =
-          RunStudy(state, "run_motion_study", "study", sid, ctx))
-    return job;
-  const motion::Result* res = ui::MotionResultFor(state, sid);
-  if (!res)
-    throw std::runtime_error("motion study " + std::to_string(sid) +
-                             " has no result");
-  const MotionStudy* study = state.assembly->FindMotionStudyById(sid);
-  turns = study && study->driverDof == MateDof::Rotation;
-  const Occurrence* oa = state.assembly->FindById(a);
-  const Occurrence* ob = state.assembly->FindById(b);
-  const glm::dmat4 nowA = ui::OccurrenceMatrix(*oa);
-  const glm::dmat4 nowB = ui::OccurrenceMatrix(*ob);
-  const auto worldOf = [](const motion::Sample& s,
-                          uint64_t id) -> std::optional<glm::dmat4> {
-    for (const auto& [occ, w] : s.worlds)
-      if (occ == id)
-        return w;
-    return std::nullopt;
-  };
-  size_t unsolved = 0;
-  for (const motion::Sample& s : res->samples) {
-    if (!s.solved) {
-      unsolved++;
-      continue;
+  return 0;
+}
+
+// A side's bodies where it stands now, each with the leaf it rides on: what
+// a reading over a motion moves body by body, since inside a flexible
+// placement each part moves on its own.
+motion::ChainBodies SideBodies(ui::AppState& state,
+                               const std::vector<uint64_t>& chain,
+                               bool volume = false) {
+  motion::ChainBodies out =
+      motion::BodiesUnder(*state.assembly, ui::PartResolverFor(state),
+                          ui::AssemblyResolverFor(state), chain);
+  if (out.bodies.empty() && volume) {
+    // An envelope: a reference part's hull, as contained_in takes it; it
+    // rides on the one leaf under the chain.
+    for (Body& b : ui::OccurrenceChainVolume(state, chain)) {
+      out.bodies.push_back(std::move(b));
+      out.leaves.push_back(chain);
     }
-    const auto wa = worldOf(s, a), wb = worldOf(s, b);
-    if (!wa || !wb)
-      continue;
-    poses.push_back(
-        {*wa * glm::inverse(nowA), *wb * glm::inverse(nowB), s.value});
   }
-  if (unsolved > 0)
-    throw std::runtime_error(std::to_string(unsolved) + " of " +
-                             std::to_string(res->samples.size()) +
-                             " samples of motion study " + std::to_string(sid) +
-                             " did not solve, so the answer there is unknown");
+  return out;
+}
+
+// Where the studies put the bodies of a and b, as the matrices that carry
+// each from where it stands now, at every solved sample, body by body when
+// a side's bodies move apart (a flexible placement's parts). A study job to
+// wait for when one is not current (nothing filled then). Throws when a
+// sample did not solve: the answer there is unknown, not the best of the
+// rest.
+uint64_t StudyPoses(ui::AppState& state, const motion::ChainBodies& A,
+                    const motion::ChainBodies& B,
+                    const std::vector<uint64_t>& sids, const Ctx& ctx,
+                    std::vector<ClearanceInputs::Pose>& poses, bool& turns) {
+  std::vector<motion::StudyRun> runs;
+  if (const uint64_t job = StudyRuns(state, sids, ctx, runs))
+    return job;
+  turns = runs.front().turns;
+  std::vector<motion::LeafKey> keys(A.leaves.begin(), A.leaves.end());
+  keys.insert(keys.end(), B.leaves.begin(), B.leaves.end());
+  std::sort(keys.begin(), keys.end());
+  keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+  const auto moves =
+      motion::MovesOver(*state.assembly, ui::PartResolverFor(state),
+                        ui::AssemblyResolverFor(state), runs, keys);
+  if (!moves)
+    throw std::runtime_error(moves.error());
+  // One matrix for a side whose bodies move together, else one per body.
+  const auto side = [](const motion::Moves::At& at,
+                       const std::vector<motion::LeafKey>& leaves,
+                       glm::dmat4& all, std::vector<glm::dmat4>& per) {
+    per.clear();
+    bool same = true;
+    for (const motion::LeafKey& k : leaves) {
+      const auto it = at.move.find(k);
+      per.push_back(it != at.move.end() ? it->second : glm::dmat4(1.0));
+      same = same && per.back() == per.front();
+    }
+    all = per.empty() ? glm::dmat4(1.0) : per.front();
+    if (same)
+      per.clear();
+  };
+  for (const motion::Moves::At& at : moves->samples) {
+    ClearanceInputs::Pose p;
+    side(at, A.leaves, p.xa, p.perA);
+    side(at, B.leaves, p.xb, p.perB);
+    p.driver = at.driver;
+    p.study = at.study;
+    p.sample = at.sample;
+    p.turns = at.turns;
+    poses.push_back(std::move(p));
+  }
   if (poses.empty())
     throw std::runtime_error("no sample of motion study " +
-                             std::to_string(sid) + " could be measured");
+                             std::to_string(sids.front()) +
+                             " could be measured");
   return 0;
+}
+
+// The bodies a measure over a motion reads, the worker's own copies when it
+// runs off the frame.
+void TakeSide(const motion::ChainBodies& from, bool copies,
+              std::vector<Body>& to) {
+  for (const Body& body : from.bodies) {
+    Body nb = body;
+    if (copies)
+      nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
+    to.push_back(std::move(nb));
+  }
 }
 
 Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
@@ -2451,26 +2541,32 @@ Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   in->holdMs = TestHoldMs();
   if (!ctx.async)
     in->maxThreads = PosesCap();
-  for (const auto& [chain, side] :
-       {std::pair{&a, &in->A}, std::pair{&b, &in->B}})
-    for (const Body& body : ui::OccurrenceChainBodies(state, *chain)) {
-      Body nb = body;
-      if (in->copies)
-        nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
-      side->push_back(std::move(nb));
-    }
+  const std::vector<uint64_t> sids = StudiesOf(m);
+  motion::ChainBodies sa, sb;
+  if (sids.empty()) {
+    for (const Body& body : ui::OccurrenceChainBodies(state, a))
+      sa.bodies.push_back(body);
+    for (const Body& body : ui::OccurrenceChainBodies(state, b))
+      sb.bodies.push_back(body);
+  } else {
+    sa = SideBodies(state, a);
+    sb = SideBodies(state, b);
+  }
+  TakeSide(sa, in->copies, in->A);
+  TakeSide(sb, in->copies, in->B);
   if (in->A.empty() || in->B.empty())
     throw std::runtime_error("one side places no visible matter (hidden, or a "
                              "part with no bodies), so there is no gap");
-  if (!m.contains("motion_study")) {
+  if (sids.empty()) {
     in->poses.push_back({});
   } else {
-    // The smallest gap over a motion study's samples: each side moved from
+    // The smallest gap over the studies' samples: each body moved from
     // where it stands now to where the study put it.
-    in->studyId = m.at("motion_study").get<uint64_t>();
+    in->studyId = sids.front();
     in->overStudy = true;
+    in->manyStudies = sids.size() > 1;
     if ((t.waitJob =
-             StudyPoses(state, a, b, in->studyId, ctx, in->poses, in->turns)))
+             StudyPoses(state, sa, sb, sids, ctx, in->poses, in->turns)))
       return t;
   }
   if (ctx.async) {
@@ -2535,11 +2631,38 @@ Taken MeasureContact(ui::AppState& state, const json& m, const Ctx& ctx) {
 struct SealInputs {
   std::vector<Body> A, B;
   std::vector<ClearanceInputs::Pose> poses;
-  bool copies = false, turns = false, overStudy = false;
+  bool copies = false, turns = false, overStudy = false, manyStudies = false;
   SealInputs() = default;
   SealInputs(const SealInputs&) = delete;
   SealInputs& operator=(const SealInputs&) = delete;
 };
+
+// A side's bodies where a pose puts them: placed copies when its bodies
+// move apart (a flexible placement's parts), else the side as it is.
+std::vector<Body> PosedSide(const std::vector<Body>& side,
+                            const std::vector<glm::dmat4>& per) {
+  std::vector<Body> out;
+  if (per.empty())
+    return out;
+  out.reserve(side.size());
+  for (size_t i = 0; i < side.size(); i++)
+    out.push_back(PlacedBody(side[i], per[i]));
+  return out;
+}
+
+// Where a reading over several studies was worst: the study and sample,
+// and the driver value in its own unit.
+void NoteWorstAt(json& detail, const ClearanceInputs::Pose& p, bool turns,
+                 bool many) {
+  if (turns)
+    detail["worst_at_driver_deg"] = angles::ToDegrees(p.driver);
+  else
+    detail["worst_at_driver_mm"] = p.driver;
+  if (many) {
+    detail["worst_at_study"] = p.study;
+    detail["worst_at_sample"] = p.sample;
+  }
+}
 
 void SealOver(const SealInputs& in, Taken& t, const std::atomic<bool>& cancel,
               std::atomic<double>& fraction) {
@@ -2547,7 +2670,12 @@ void SealOver(const SealInputs& in, Taken& t, const std::atomic<bool>& cancel,
   double worst = std::numeric_limits<double>::infinity();
   for (size_t i = 0; i < in.poses.size(); i++) {
     const auto& p = in.poses[i];
-    const auto r = Measure::Seal(in.A, p.xa, in.B, p.xb, 720, 1e-3, &cancel);
+    const std::vector<Body> pa = PosedSide(in.A, p.perA),
+                            pb = PosedSide(in.B, p.perB);
+    const auto r = Measure::Seal(
+        p.perA.empty() ? in.A : pa, p.perA.empty() ? p.xa : glm::dmat4(1.0),
+        p.perB.empty() ? in.B : pb, p.perB.empty() ? p.xb : glm::dmat4(1.0),
+        720, 1e-3, &cancel);
     if (cancel.load())
       throw std::runtime_error("cancelled");
     // Nothing touching is no seal: a reading of 0, and why.
@@ -2559,12 +2687,9 @@ void SealOver(const SealInputs& in, Taken& t, const std::atomic<bool>& cancel,
                    : json{{"sealed", false},
                           {"least_width_mm", 0.0},
                           {"why", r.error()}};
-      if (in.overStudy) {
-        if (in.turns)
-          t.detail["worst_at_driver_deg"] = angles::ToDegrees(p.driver);
-        else
-          t.detail["worst_at_driver_mm"] = p.driver;
-      }
+      if (in.overStudy)
+        NoteWorstAt(t.detail, p, in.manyStudies ? p.turns : in.turns,
+                    in.manyStudies);
     }
     fraction.store(static_cast<double>(i + 1) /
                    static_cast<double>(in.poses.size()));
@@ -2581,24 +2706,27 @@ Taken MeasureSeal(ui::AppState& state, const json& m, const Ctx& ctx) {
                               b = req::OccurrenceChain(m.at("b"), "b");
   auto in = std::make_shared<SealInputs>();
   in->copies = ctx.async;
-  for (const auto& [chain, side] :
-       {std::pair{&a, &in->A}, std::pair{&b, &in->B}})
-    for (const Body& body : ui::OccurrenceChainBodies(state, *chain)) {
-      Body nb = body;
-      if (in->copies)
-        nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
-      side->push_back(std::move(nb));
-    }
+  const std::vector<uint64_t> sids = StudiesOf(m);
+  motion::ChainBodies sa, sb;
+  if (sids.empty()) {
+    sa.bodies = ui::OccurrenceChainBodies(state, a);
+    sb.bodies = ui::OccurrenceChainBodies(state, b);
+  } else {
+    sa = SideBodies(state, a);
+    sb = SideBodies(state, b);
+  }
+  TakeSide(sa, in->copies, in->A);
+  TakeSide(sb, in->copies, in->B);
   if (in->A.empty() || in->B.empty())
     throw std::runtime_error("one side places no visible matter (hidden, or a "
                              "part with no bodies), so there is no seal");
-  if (!m.contains("motion_study")) {
+  if (sids.empty()) {
     in->poses.push_back({});
   } else {
     in->overStudy = true;
+    in->manyStudies = sids.size() > 1;
     if ((t.waitJob =
-             StudyPoses(state, a, b, m.at("motion_study").get<uint64_t>(), ctx,
-                        in->poses, in->turns)))
+             StudyPoses(state, sa, sb, sids, ctx, in->poses, in->turns)))
       return t;
   }
   if (ctx.async) {
@@ -3380,49 +3508,139 @@ Taken MeasureMinRadius(ui::AppState& state, const json& m) {
 // worker's copies, as a clearance is: the cut writes into its arguments.
 struct ContainmentInputs {
   std::vector<Body> A, B;
+  // Over a motion: each pose's placement of a and of b.
+  std::vector<ClearanceInputs::Pose> poses;
+  bool turns = false, manyStudies = false;
 };
 
 void ContainmentOf(const ContainmentInputs& in, Taken& t,
-                   const std::atomic<bool>& cancel) {
-  const auto r = Measure::Containment(in.A, in.B, &cancel);
-  if (!r)
-    throw std::runtime_error("contained_in: " + r.error());
+                   const std::atomic<bool>& cancel,
+                   std::atomic<double>& fraction) {
   t.unit = "mm";
-  t.value = r->protrusionMm;
-  t.detail = ContainmentJson(*r);
+  if (in.poses.empty()) {
+    const auto r = Measure::Containment(in.A, in.B, &cancel);
+    if (!r)
+      throw std::runtime_error("contained_in: " + r.error());
+    t.value = r->protrusionMm;
+    t.detail = ContainmentJson(*r);
+    return;
+  }
+  // The worst reach outside the volume over the samples.
+  double worst = -std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < in.poses.size(); i++) {
+    const ClearanceInputs::Pose& p = in.poses[i];
+    const auto place = [](const std::vector<Body>& side, const glm::dmat4& all,
+                          const std::vector<glm::dmat4>& per) {
+      std::vector<Body> out;
+      for (size_t k = 0; k < side.size(); k++)
+        out.push_back(PlacedBody(side[k], per.empty() ? all : per[k]));
+      return out;
+    };
+    const auto r = Measure::Containment(place(in.A, p.xa, p.perA),
+                                        place(in.B, p.xb, p.perB), &cancel);
+    if (cancel.load())
+      throw std::runtime_error("cancelled");
+    if (!r)
+      throw std::runtime_error("contained_in at sample " +
+                               std::to_string(p.sample) + ": " + r.error());
+    if (r->protrusionMm > worst) {
+      worst = r->protrusionMm;
+      t.detail = ContainmentJson(*r);
+      NoteWorstAt(t.detail, p, in.manyStudies ? p.turns : in.turns,
+                  in.manyStudies);
+    }
+    fraction.store(static_cast<double>(i + 1) /
+                   static_cast<double>(in.poses.size()));
+  }
+  t.detail["samples"] = in.poses.size();
+  t.value = worst;
 }
 
 Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
   Taken t;
   t.unit = "mm";
   auto in = std::make_shared<ContainmentInputs>();
-  for (const auto& [key, side] :
-       {std::pair{"a", &in->A}, std::pair{"b", &in->B}}) {
+  const std::vector<uint64_t> sids = StudiesOf(m);
+  const std::vector<uint64_t> ca = req::OccurrenceChain(m.at("a"), "a"),
+                              cb = req::OccurrenceChain(m.at("b"), "b");
+  motion::ChainBodies sa, sb;
+  if (sids.empty()) {
+    sa.bodies = ui::OccurrenceChainBodies(state, ca);
     // the volume may be an envelope: a reference part's hull
-    const std::vector<uint64_t> chain = req::OccurrenceChain(m.at(key), key);
-    for (const Body& body : side == &in->B
-                                ? ui::OccurrenceChainVolume(state, chain)
-                                : ui::OccurrenceChainBodies(state, chain)) {
-      Body nb = body;
-      if (ctx.async)
-        nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
-      side->push_back(std::move(nb));
-    }
+    sb.bodies = ui::OccurrenceChainVolume(state, cb);
+  } else {
+    sa = SideBodies(state, ca);
+    sb = SideBodies(state, cb, /*volume=*/true);
   }
+  TakeSide(sa, ctx.async, in->A);
+  TakeSide(sb, ctx.async, in->B);
   if (in->A.empty() || in->B.empty())
     throw std::runtime_error("one side places no visible matter (hidden, or "
                              "a part with no bodies), so nothing is inside "
                              "anything");
+  if (!sids.empty()) {
+    in->manyStudies = sids.size() > 1;
+    if ((t.waitJob =
+             StudyPoses(state, sa, sb, sids, ctx, in->poses, in->turns)))
+      return t;
+  }
   if (ctx.async) {
     t.work = [in](Taken& out, const std::atomic<bool>& cancel,
                   std::atomic<double>& fraction) {
-      ContainmentOf(*in, out, cancel);
+      ContainmentOf(*in, out, cancel, fraction);
       fraction.store(1.0);
     };
     return t;
   }
   std::atomic<bool> never{false};
-  ContainmentOf(*in, t, never);
+  std::atomic<double> fraction{0.0};
+  ContainmentOf(*in, t, never, fraction);
+  return t;
+}
+
+// The least gap between what moves and what is around it over one or
+// several motion studies (docs/requirements/README.md
+// #nearest-approach-over-a-motion): motion_clearance's nearest pair. Nothing
+// within within_mm reads within_mm, and says so: the gap is at least that.
+Taken MeasureMotionClearance(ui::AppState& state, const json& m,
+                             const Ctx& ctx) {
+  Taken t;
+  t.unit = "mm";
+  const NearestCall call = ReadNearestCall(m, "study");
+  std::vector<motion::StudyRun> runs;
+  if ((t.waitJob = StudyRuns(state, call.studies, ctx, runs)))
+    return t;
+  auto in = std::make_shared<motion::NearestIn>();
+  if (const auto ok = motion::PrepareNearest(
+          *state.assembly, ui::PartResolverFor(state),
+          ui::AssemblyResolverFor(state), runs, call.ask, ctx.async, *in);
+      !ok)
+    throw std::runtime_error(ok.error());
+  const auto over = [in, call](Taken& out, const std::atomic<bool>& cancel,
+                               std::atomic<double>& fraction) {
+    const motion::NearestOut got = motion::Nearest(*in, cancel, fraction);
+    if (cancel.load())
+      throw std::runtime_error("cancelled");
+    if (got.pairsScreened == 0)
+      throw std::runtime_error(
+          "nothing it names moves relative to what it is measured against "
+          "over the studies, so no motion brings anything nearer");
+    out.unit = "mm";
+    out.detail = remote::Answer(NearestAnswerOf(call, *in, got));
+    if (!got.pairs.empty() && got.pairs.front().clash) {
+      out.pass = false;
+      out.value.reset();
+      return;
+    }
+    out.value = got.pairs.empty() ? in->withinMm : got.pairs.front().gapMm;
+  };
+  if (ctx.async) {
+    t.work = over;
+    return t;
+  }
+  std::atomic<bool> never{false};
+  std::atomic<double> fraction{0.0};
+  over(t, never, fraction);
   return t;
 }
 
@@ -3845,6 +4063,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureMinRadius(state, m);
   if (kind == "contained_in")
     return MeasureContainedIn(state, m, ctx);
+  if (kind == "motion_clearance")
+    return MeasureMotionClearance(state, m, ctx);
   if (kind == "line_of_sight")
     return MeasureLineOfSight(state, m, ctx);
   if (kind == "cam_verify")
@@ -4192,7 +4412,8 @@ bool AnyStudyJobRunning(ui::AppState& state, uint64_t except) {
 // main thread reading and measuring the model.
 bool CopiesItsInputs(const std::string& kind) {
   return kind == "clearance" || kind == "seal" || kind == "insertion" ||
-         kind == "contained_in" || kind == "contact" || kind == "line_of_sight";
+         kind == "contained_in" || kind == "contact" ||
+         kind == "line_of_sight" || kind == "motion_clearance";
 }
 
 // The requirements a check may start while workers of the kinds above are
@@ -5203,7 +5424,9 @@ PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
         else if (assembly::OccurrenceAtChain(*asmDoc, b, asms, &whyB, &flexB) ==
                  nullptr)
           why = whyB;
-        else if (r.measure.contains("motion_study")) {
+        else if (r.measure.contains("studies")) {
+          why = "a clearance over several studies is not swept";
+        } else if (r.measure.contains("motion_study")) {
           if (flexA || flexB) {
             why = "an occurrence inside a flexible placement moves on its own";
           } else {
@@ -5214,7 +5437,7 @@ PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
       }
       if (why.empty())
         activeAssemblies.insert(asmId);
-    } else if (kind == "follower" ||
+    } else if (kind == "follower" || kind == "motion_clearance" ||
                (kind == "route" && r.measure.contains("study"))) {
       why = "a " + kind + " requirement is not swept";
     } else if (kind == "cam_verify") {

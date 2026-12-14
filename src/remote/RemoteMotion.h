@@ -3,8 +3,10 @@
 
 #pragma once
 
+#include "core/MotionClearance.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RpcParams.h"
+#include "remote/results/MotionResults.h"
 #include <nlohmann/json.hpp>
 
 #include <optional>
@@ -35,5 +37,20 @@ nlohmann::json CheckFollowers(ui::AppState& state, uint64_t study,
                               const std::vector<uint64_t>& relations,
                               std::optional<double> speedRpm,
                               std::optional<double> maxPressureDeg);
+
+// motion_clearance's parameters (docs/assemblies/README.md
+// #nearest-approach-over-a-motion), read and checked before anything runs:
+// the studies (`one`, or `studies`, not both) and what to measure. Throws a
+// refusal naming the key and what it takes.
+struct NearestCall {
+  std::vector<uint64_t> studies;
+  motion::NearestAsk ask;
+};
+NearestCall ReadNearestCall(const nlohmann::json& p, const char* one);
+
+// The measured pairs as motion_clearance answers them.
+MotionClearanceAnswer NearestAnswerOf(const NearestCall& call,
+                                      const motion::NearestIn& in,
+                                      const motion::NearestOut& out);
 
 } // namespace remote
