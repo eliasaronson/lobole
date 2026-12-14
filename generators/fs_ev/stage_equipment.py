@@ -120,8 +120,11 @@ def against_bodywork(d, EQD, data, aero_lob):
     for p in ("Front wing", "Rear wing", "Undertray", "Nose"):
         if p not in parts:
             continue
-        d.call("set_active_part", part=p)
-        fids[p] = [b.get("created_by") for b in d.call("get_state")["bodies"]]
+        # a part's first visit waits on its off-frame builds (aero.lob's
+        # rounds), past the connection's 60 s on a loaded machine
+        d.request("set_active_part", {"part": p}, timeout=900.0)
+        fids[p] = [b.get("created_by") for b in
+                   d.request("get_state", {}, timeout=900.0)["bodies"]]
     d.call("add_part", name="Equipment probe")
     d.call("set_active_part", part="Equipment probe")
     rows = []
