@@ -201,6 +201,7 @@ out_arg = str(Path(__file__).resolve().parent / "out_script")
 pipe = Pipeline("spipe", out=out_arg)
 pipe.stage("good", script="good_script.py", saves="stages/good.lob")
 pipe.stage("slow", script="slow_script.py", cap_s=0.35, saves="stages/slow.lob")
+pipe.stage("raises", script="raises_script.py", app=False)
 
 if __name__ == "__main__":
     pipe.main()
@@ -226,6 +227,17 @@ st = stages.current()
 assert st is not None
 st.app.part("Temp").box("Top", width=10, depth=10, height=10)
 time.sleep(5.0)
+"""
+
+# Raises with data a stage would flatten only at its end: the receipt must
+# still be written, carrying the error (it once died in json.dump instead,
+# and the stage's own failure was lost).
+RAISES_SCRIPT_PY = """\
+from lobole import stages
+
+st = stages.current()
+st.data["harness"] = {"bolts": [complex(1.0, 2.0)]}
+raise RuntimeError("the harness did not fit")
 """
 
 
@@ -339,6 +351,8 @@ def main() -> int:
         (pkg / "script_pipe.py").write_text(SCRIPT_PIPE_PY, encoding="utf-8")
         (pkg / "good_script.py").write_text(GOOD_SCRIPT_PY, encoding="utf-8")
         (pkg / "slow_script.py").write_text(SLOW_SCRIPT_PY, encoding="utf-8")
+        (pkg / "raises_script.py").write_text(RAISES_SCRIPT_PY,
+                                              encoding="utf-8")
         for fname, text in (("chain_pipe.py", CHAIN_PIPE_PY),
                             ("chain_base.py", CHAIN_BASE_PY),
                             ("chain_calc.py", CHAIN_CALC_PY),
@@ -622,6 +636,15 @@ def main() -> int:
             rsc = read_json(pkg / "out_script" / "slow.json")
             expect(rsc["standing"] == "failed" and rsc["wall_s"] < 4.0, rsc)
             expect(any("cap_s" in str(f) for f in rsc["failures"]), rsc)
+
+            res = run_cli(work, pkg / "script_pipe.py", port, cfg_path,
+                          "--only", "raises")
+            expect(res.returncode != 0, "a raising script must fail")
+            rr = read_json(pkg / "out_script" / "raises.json")
+            expect(rr["standing"] == "failed", rr)
+            expect(any("the harness did not fit" in str(f)
+                       for f in rr["failures"]), rr["failures"])
+            expect(rr["data"]["harness"]["bolts"] == ["(1+2j)"], rr["data"])
 
             # 11. `LOBOLE_SCRATCH` redirects relative `scratch/...` output.
             scratch_custom = work / "my_scratch"

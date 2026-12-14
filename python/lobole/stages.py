@@ -92,6 +92,16 @@ def _safe_filename(name: str) -> str:
     return out or "memo"
 
 
+def _plain_default(obj: Any) -> Any:
+    """json.dumps' fallback for a receipt whose data is not plain: an
+    array or a numpy scalar as its value, anything else as its repr."""
+    if hasattr(obj, "tolist"):
+        return obj.tolist()
+    if isinstance(obj, (set, frozenset)):
+        return sorted(obj, key=repr)
+    return repr(obj)
+
+
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.",
@@ -2457,6 +2467,10 @@ def _finalize_build_receipt(
     except (TypeError, ValueError) as exc:
         st.fail("data", f"the receipt's data is not plain JSON: {exc}")
         outputs["data"] = None
+        # The receipt is still written, its data made plain, so the
+        # failure that left it so (a stage that raised before flattening
+        # its data) reaches the receipt instead of dying in json.dump.
+        st.data = json.loads(json.dumps(st.data, default=_plain_default))
     standing = st.standing
     output_file = (_stamp_output(saves_p, receipt_path.parent)
                    if saves_p is not None and standing != "failed" else None)
