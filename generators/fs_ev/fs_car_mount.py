@@ -761,6 +761,8 @@ FW_BLOCK_UNDER_GUARD = 15.0
 FW_BLOCK_W = 22.0
 AERO_MOUNTS = "Wing mounts (frame weld-on)"
 FW_BLOCKS = "Firewall stand-offs (frame weld-on)"
+# the tubes' grommets in the firewall (stage_controls.FW_GROMMET_PART)
+FW_GROMMETS = "Firewall grommets (split silicone, round the tubes)"
 NOSE_BRACKETS = "Nose brackets (frame weld-on)"
 EDGE_GAP = 0.1   # mm: a bracket short of a panel's skin
 UT_TABS = "Undertray tabs (frame weld-on)"
@@ -1160,6 +1162,9 @@ def mount_body_aero(d, T, fr, P):
         weld_part_bodies(d, T2, fr, f"Frame (car)/{part}", rows)
     soft(M.join_touching, d, "bond", "firewall: FR4 and aluminium",
          T2[f"Cockpit (car)/{fw_fr4}"], T2[f"Cockpit (car)/{fw_al}"])
+    # the tubes' split grommets, bonded with RTV in the layers' holes
+    soft(M.join_touching, d, "bond", "firewall grommets in their holes",
+         T2[f"Cockpit (car)/{FW_GROMMETS}"], T2[f"Cockpit (car)/{fw_fr4}"])
     # the rod ends screwed into the stays' inserts
     soft(M.join_touching, d, "clamp", "rear wing stays: rod ends in their "
          "inserts", T2["Aero (car)/Rear wing stay rod ends (SKF SAKAC 6 M)"],
