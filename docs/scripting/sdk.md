@@ -606,6 +606,13 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
   into the active stage's `failures`, failing its receipt, exit code, and next
   run's freshness. The pipeline writes `<out>/<name>.json` and ends
   `<out>/<name>.log` with `done` or `failed`.
+- **A copied output directory is still fresh.** A receipt names its saved
+  project relative to `<out>` (`output_file.path`, `outputs.saves`), and the
+  project's stamp is its files' names, sizes and modification times, which
+  `rsync -a` and `cp -a` keep. So `<out>` copied to another checkout (a
+  worktree's scratch) reuses every stage whose inputs there are the same. A
+  receipt written before the paths were relative is judged by its files and
+  rewritten with the relative path when it is reused.
 - **CLI.** `--port`, `--only`, `--from`, `--skip`, `--force`, `--studies`,
   `--recompute`, `--check`, `--dry-run`, `--keep-going`; `LOBOLE_SCRATCH` moves
   relative `scratch/` outputs. Unknown stage names are refused naming what

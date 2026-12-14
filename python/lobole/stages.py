@@ -142,14 +142,48 @@ def _resolve_out(name: str, out: str | os.PathLike[str] | None,
     return resolved
 
 
-def _stamp_output(path: Path | None) -> dict[str, Any] | None:
-    """Lightweight disk stamp of a stage's saved project (.lob or .json)."""
+def _portable(path: Path | None, root: Path | None) -> str | None:
+    """A path a receipt stores: relative to the pipeline's output directory
+    (`root`) when it lies inside it, so a copied scratch directory reads its
+    receipts as its own; absolute only for a path outside it."""
+    if path is None:
+        return None
+    if root is not None:
+        try:
+            return path.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            pass
+    return str(path)
+
+
+def _same_output(prev: Any, cur: dict[str, Any]) -> bool:
+    """Whether a receipt's stamp of its saved project still matches the disk.
+
+    The files (names, sizes, mtimes) decide it. The path is compared only
+    when both stamps carry it relative to the output directory: a receipt
+    from before paths were relative carries an absolute one, which names
+    where the scratch directory was, not what is in it."""
+    if not isinstance(prev, dict):
+        return False
+    if prev.get("files") != cur.get("files"):
+        return False
+    pp, cp = prev.get("path"), cur.get("path")
+    if (isinstance(pp, str) and isinstance(cp, str)
+            and not Path(pp).is_absolute() and not Path(cp).is_absolute()):
+        return pp == cp
+    return True
+
+
+def _stamp_output(path: Path | None,
+                  base: Path | None = None) -> dict[str, Any] | None:
+    """Lightweight disk stamp of a stage's saved project (.lob or .json),
+    its path relative to `base` (the pipeline's output directory)."""
     if path is None or not path.exists():
         return None
     if path.is_file():
         st = path.stat()
         return {
-            "path": str(path),
+            "path": _portable(path, base),
             "files": [{"rel": path.name, "size": st.st_size,
                        "mtime_ns": st.st_mtime_ns}],
         }
@@ -169,7 +203,7 @@ def _stamp_output(path: Path | None) -> dict[str, Any] | None:
                 "mtime_ns": st.st_mtime_ns,
             })
     files.sort(key=lambda r: r["rel"])
-    return {"path": str(path), "files": files}
+    return {"path": _portable(path, base), "files": files}
 
 
 @dataclass
@@ -1504,7 +1538,8 @@ class Pipeline:
                     continue
             saves_p = self._saves_path(self._by_name[dep])
             if saves_p is not None and saves_p.exists():
-                out[dep] = _sha256_text(_canonical_json(_stamp_output(saves_p)))
+                out[dep] = _sha256_text(_canonical_json(
+                    _stamp_output(saves_p, self.out)))
             else:
                 out[dep] = "missing"
         return out
@@ -1560,10 +1595,10 @@ class Pipeline:
 
         saves_p = self._saves_path(stage)
         if saves_p is not None:
-            cur_stamp = _stamp_output(saves_p)
+            cur_stamp = _stamp_output(saves_p, self.out)
             if cur_stamp is None:
                 moved.append(f"saved:{stage.saves} (missing)")
-            elif prev.get("output_file") != cur_stamp:
+            elif not _same_output(prev.get("output_file"), cur_stamp):
                 moved.append(f"saved:{stage.saves}")
 
         return len(moved) == 0, moved, params_val, params_hash, prev
@@ -1626,10 +1661,10 @@ class Pipeline:
                     if (isinstance(row.result, dict)
                             and isinstance(row.result.get("receipt"), dict)):
                         st.check(row.result)
-            outputs = _safe_input_hashes(app, saves_p, st)
+            outputs = _safe_input_hashes(app, saves_p, st, self.out)
         except BaseException as exc:
             st.fail(stage.name, str(exc))
-            outputs = _safe_input_hashes(app, saves_p, st)
+            outputs = _safe_input_hashes(app, saves_p, st, self.out)
         finally:
             pop_observer(st._observe_rpc)
             app._remote.observer = None
@@ -1642,7 +1677,7 @@ class Pipeline:
                        else {})
         prev_out_file = (copy.deepcopy(prev_receipt["output_file"])
                          if prev_receipt and "output_file" in prev_receipt
-                         else _stamp_output(saves_p))
+                         else _stamp_output(saves_p, self.out))
         receipt = _build_receipt(
             stage_name=stage.name,
             mode="check",
@@ -1851,6 +1886,7 @@ class Pipeline:
                 after_h=after_h,
                 params_hash=params_hash,
                 saves_p=saves_p,
+                root=self.out,
                 what="cap_s",
                 error=f"stage '{stage.name}' exceeded cap_s={stage.cap_s:g} s; "
                       "stopped",
@@ -1877,6 +1913,7 @@ class Pipeline:
             after_h=after_h,
             params_hash=params_hash,
             saves_p=saves_p,
+            root=self.out,
             what=stage.name,
             error=f"stage exited with status {rc} without writing a receipt",
         )
@@ -2029,6 +2066,7 @@ class Pipeline:
                             stage_name=sd.name, mode=mode, wall_s=0.0,
                             after_h=self._after_hashes(sd),
                             params_hash="", saves_p=self._saves_path(sd),
+                            root=self.out,
                             what="upstream", error=f"not run: {why}",
                             ran="skipped"))
                     summary_stages[sd.name] = {
@@ -2053,6 +2091,15 @@ class Pipeline:
                         updated["ran"] = "reused"
                         updated["mode"] = mode
                         updated["wall_s"] = 0.0
+                        # the stamp as this directory names it (a receipt
+                        # copied from elsewhere named its own)
+                        reused_p = self._saves_path(sd)
+                        if reused_p is not None:
+                            updated["output_file"] = _stamp_output(
+                                reused_p, self.out)
+                            if isinstance(updated.get("outputs"), dict):
+                                updated["outputs"]["saves"] = _portable(
+                                    reused_p, self.out)
                         _atomic_write_json(self._receipt_path(sd.name), updated)
                         totals = updated.get("totals") or {
                             how: sum(1 for r in updated.get("studies", [])
@@ -2212,20 +2259,21 @@ class Pipeline:
 
 
 def _safe_input_hashes(app: App, saves_p: Path | None,
-                       st: StageContext) -> dict[str, Any]:
+                       st: StageContext,
+                       root: Path | None) -> dict[str, Any]:
     try:
         ih = app.input_hashes()
         return {
             "project": ih.get("project"),
             "documents": ih.get("documents", []),
-            "saves": str(saves_p) if saves_p is not None else None,
+            "saves": _portable(saves_p, root),
         }
     except Exception as exc:
         st.fail("input_hashes", str(exc))
         return {
             "project": None,
             "documents": [],
-            "saves": str(saves_p) if saves_p is not None else None,
+            "saves": _portable(saves_p, root),
         }
 
 
@@ -2273,6 +2321,7 @@ def _empty_failed_receipt(
     after_h: dict[str, str],
     params_hash: str,
     saves_p: Path | None,
+    root: Path | None,
     what: str,
     error: str,
     ran: str = "built",
@@ -2296,7 +2345,7 @@ def _empty_failed_receipt(
         "outputs": {
             "project": None,
             "documents": [],
-            "saves": str(saves_p) if saves_p else None,
+            "saves": _portable(saves_p, root),
         },
         "steps": [],
         "studies": [],
@@ -2335,7 +2384,7 @@ def _finalize_build_receipt(
         app.save_project(path=str(saves_p), force=True)
 
     if app is not None:
-        outputs = _safe_input_hashes(app, saves_p, st)
+        outputs = _safe_input_hashes(app, saves_p, st, receipt_path.parent)
     else:
         outputs = {"project": None, "documents": [], "saves": None}
     try:
@@ -2344,7 +2393,7 @@ def _finalize_build_receipt(
         st.fail("data", f"the receipt's data is not plain JSON: {exc}")
         outputs["data"] = None
     standing = st.standing
-    output_file = (_stamp_output(saves_p)
+    output_file = (_stamp_output(saves_p, receipt_path.parent)
                    if saves_p is not None and standing != "failed" else None)
 
     key = "project" if saves_p is not None else "data"

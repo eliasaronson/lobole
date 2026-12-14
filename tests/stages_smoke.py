@@ -403,6 +403,44 @@ def main() -> int:
             expect(read_json(out_dir / "s1.json")["ran"] == "reused", "s1 reused")
             expect(read_json(out_dir / "s2.json")["ran"] == "reused", "s2 reused")
 
+            # 2b. The receipts name their saved projects relative to the
+            # output directory, so a copy of it (another worktree's scratch)
+            # reuses every stage; a receipt from before, whose stamp names an
+            # absolute path elsewhere, is judged by its files, reused, and
+            # rewritten with the relative path.
+            r1 = read_json(out_dir / "s1.json")
+            expect(r1["output_file"]["path"] == "stages/s1.lob" and
+                   r1["outputs"]["saves"] == "stages/s1.lob", r1)
+            out_copy = pkg / "out_copied"
+            shutil.copytree(out_dir, out_copy)
+            legacy = read_json(out_copy / "s2.json")
+            legacy["output_file"]["path"] = "/elsewhere/scratch/stages/s2.lob"
+            legacy["outputs"]["saves"] = "/elsewhere/scratch/stages/s2.lob"
+            (out_copy / "s2.json").write_text(json.dumps(legacy),
+                                              encoding="utf-8")
+            res = run_cli(work, pipe_py, port, cfg_path,
+                          extra_env={"STAGES_SMOKE_OUT": str(out_copy)})
+            expect(res.returncode == 0, res.stdout + res.stderr)
+            for name in ("s1", "s2"):
+                rc_ = read_json(out_copy / f"{name}.json")
+                expect(rc_["ran"] == "reused",
+                       f"{name} in a copied scratch dir: {rc_['ran']}\n"
+                       + res.stdout)
+                expect(rc_["output_file"]["path"] == f"stages/{name}.lob",
+                       rc_["output_file"])
+            # a saved project that changed is still caught in the copy
+            lob = out_copy / "stages" / "s1.lob"
+            victim = (lob / "project.json") if lob.is_dir() else lob
+            if victim.is_dir() or not victim.exists():
+                victim = next(p for p in lob.rglob("*") if p.is_file())
+            os.utime(victim, ns=(victim.stat().st_atime_ns,
+                                 victim.stat().st_mtime_ns + 10**9))
+            dry = run_cli(work, pipe_py, port, cfg_path, "--dry-run",
+                          extra_env={"STAGES_SMOKE_OUT": str(out_copy)})
+            expect("s1: stale (" in dry.stdout and "saved:" in dry.stdout,
+                   dry.stdout)
+            shutil.rmtree(out_copy)
+
             # 3. Comment in s1's module -> --dry-run names module -> s1 rebuilds
             # with `rebuilt, unchanged`, s2 does not run (`reused`).
             (pkg / "mod_s1.py").write_text(
