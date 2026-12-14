@@ -828,8 +828,12 @@ def build_firewall(d, fw, g):
         # the harness and the hoses through it (fs_systems' snapshot,
         # read by fs_bodywork): a grommeted hole each (T 4.8.5)
         import fs_snapshots
+        # (the routes the car's openings let through, with their grommets,
+        # are the car's: stage_systems.firewall_openings)
+        import stage_systems as SS
         sh = [h for h in fs_snapshots.systems_snapshot().get(
-            "firewall_holes", []) if h[2] > 10.0]
+            "firewall_holes", []) if h[2] > 10.0
+            and h[3] not in SS.FIREWALL_OPENING_ROUTES]
         if sh:
             sk = add(d, {"type": "Sketch", "name": nm + " harness holes",
                          "plane": T._plane_yz(xa - 1.0),

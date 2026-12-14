@@ -86,6 +86,12 @@ def main():
     with st.step("systems: the clips, where the app finds them"):
         s["clips"] = CL.place_routes(d, D_sys)
         d.call("set_active_part", part="Car")
+    with st.step("systems: the firewall's grommets and openings"):
+        s["firewall_openings"] = SS.firewall_openings(d, "Car")
+        for r in s["firewall_openings"]:
+            if r["errors"] or r["fit"] != "pass":
+                st.fail("firewall_openings", r)
+        d.call("set_active_part", part="Car")
     with st.step("systems: the accelerator's pivot"):
         s["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
         s["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)

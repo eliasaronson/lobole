@@ -198,6 +198,8 @@ def group_of(lf):
                     ("Aero", "aero"), ("Bodywork", "bodywork")):
         if top.startswith(pre):
             return g_
+    if not lf["path"] and part.startswith("Firewall grommet"):
+        return "controls"     # a run's grommet in the firewall, its seal
     if not lf["path"] and SY.group_of(part) not in ("other", "fasteners"):
         # a route's own part (docs/assemblies/routing.md#the-route-part),
         # placed in the car itself: its system's group by its name

@@ -762,6 +762,131 @@ def _along(pts, P):
     return best[1]
 
 
+# the routes through the main firewall that pass through a grommet in an
+# opening the car cuts
+# (docs/assemblies/routing.md#allowance-and-the-grommet): the FR4 layer's
+# hole the grommet's, seated on its driver-side face; the aluminium's the
+# grommet's barrel, round the same run
+FIREWALL_OPENING_ROUTES = ("LV harness", "Brake line rear trunk")
+FW_GROMMET_WALL = 4.0      # the grommet's barrel, radially (hole - run)
+FW_GROMMET_BORE = 1.0      # its bore over the run's diameter
+FW_AL_HOLE_EXTRA = 0.3     # the aluminium's hole over the barrel, radially
+
+
+def firewall_openings(d, top="Car"):
+    """A grommet and two openings (the firewall's two layers) where each
+    FIREWALL_OPENING_ROUTES branch crosses the firewall inside its
+    outline. Each grommet a bought part with its Frame (route:
+    panel_hole_mm, bore_mm), placed in `top`; the app seats it and cuts
+    the holes (stage_car_joints, after the routes and their clips).
+    Returns a row per crossing: the openings' ids, the grommet's fit and
+    the gap the run has in the aluminium's hole."""
+    import math
+    import fs_controls as C
+    import fs_shapes as SHP
+    layers = {}
+    for nm in ("Firewall insulator (FR4, driver side)",
+               "Firewall aluminium (TS side)"):
+        d.call("set_active_part", part=nm)
+        layers[nm] = d.call("mass_properties")["bbox_mm"]
+    fr4_box = layers["Firewall insulator (FR4, driver side)"]
+    x_fw = float(fr4_box["min"][0])
+    z_top = float(fr4_box["max"][2])
+    d.call("set_active_part", part=top)
+    occ = {o["name"]: o["id"] for o in
+           d.call("list_occurrences")["occurrences"]}
+    ck = occ["Cockpit (car)"]
+    d.call("set_active_part", part="Cockpit (car)")
+    cocc = {o["name"]: o["id"] for o in
+            d.call("list_occurrences")["occurrences"]}
+    fr4 = cocc["Firewall insulator (FR4, driver side)"]
+    al = cocc["Firewall aluminium (TS side)"]
+    d.call("set_active_part", part=top)
+    rows = []
+    for rt in d.call("list_routes")["routes"]:
+        if rt["name"] not in FIREWALL_OPENING_ROUTES:
+            continue
+        nodes = {n["id"]: n["at_mm"] for n in rt["nodes"]}
+        for bi, br in enumerate(rt.get("branches") or [{"nodes": [
+                n["id"] for n in rt["nodes"]],
+                "diameter_mm": rt["diameter_mm"]}]):
+            P = [nodes[k] for k in br["nodes"]]
+            for a, b in zip(P, P[1:]):
+                if (a[0] - x_fw) * (b[0] - x_fw) >= 0:
+                    continue
+                t = (x_fw - a[0]) / (b[0] - a[0])
+                z = a[2] + t * (b[2] - a[2])
+                if z > z_top:
+                    continue            # over the firewall's top
+                run = float(br.get("diameter_mm") or rt["diameter_mm"])
+                # (a run crossing at an angle: its section in the panel's
+                # plane is run / cos, and across the grommet's length it
+                # walks L tan further)
+                ab = [b[i] - a[i] for i in range(3)]
+                cos_ = abs(ab[0]) / math.sqrt(sum(c * c for c in ab))
+                st = C.FW_INSULATOR + C.FW_AL
+                g_len = st + 1.5 + 2.0
+                walk = g_len * math.sqrt(max(1.0 - cos_ * cos_, 0.0)) / cos_
+                bore = round(run / cos_ + walk + FW_GROMMET_BORE, 1)
+                hole = round(bore - FW_GROMMET_BORE + 2 * FW_GROMMET_WALL, 1)
+                gname = f"Firewall grommet ({rt['name']})"
+                d.call("add_part", name=gname)
+                d.call("set_active_part", part=gname)
+                rb, rh = bore / 2.0, hole / 2.0
+                # (its Z out of the FR4's driver-side face: a lip there,
+                # the barrel through both layers, a lip behind them)
+                build_body(d, SHP.rev("grommet", (0.0, 0.0, 0.0),
+                                      (0.0, 0.0, 1.0),
+                                      [(rb, -st - 1.5), (rh + 1.5, -st - 1.5),
+                                       (rh + 1.5, -st), (rh, -st), (rh, 0.0),
+                                       (rh + 3.0, 0.0), (rh + 3.0, 2.0),
+                                       (rb, 2.0)]))
+                add(d, {"type": "Frame", "name": "panel", "kind": "explicit",
+                        "origin": [0.0, 0.0, 0.0], "z_axis": [0.0, 0.0, 1.0],
+                        "x_axis": [1.0, 0.0, 0.0],
+                        "route": {"bore_mm": bore, "panel_hole_mm": hole}},
+                    gname + " frame")
+                d.call("set_material", body=0, material="rubber")
+                ok(d.call("set_part_source", part=gname, source="bought",
+                          vendor="generic", part_number=(
+                              f"silicone grommet, {hole:g} mm panel hole, "
+                              f"{bore:g} mm bore, {st:g} mm panel")),
+                   gname + " src")
+                SY.set_service(d, gname, rating=SY.SILICONE_SERVICE)
+                d.call("set_active_part", part=top)
+                g = ok(d.call("add_occurrence", part=gname, name=gname,
+                              fixed=False), gname)
+                thr = [{"route": rt["id"], "branch": bi}] \
+                    if rt.get("branches") else [{"route": rt["id"]}]
+                a1 = d.request("add_opening", {
+                    "panel": {"occurrence": ck, "inner_path": [fr4]},
+                    "name": f"{rt['name']} through the firewall's FR4",
+                    "through": thr,
+                    "allowance": {"for": "grommet", "part": g["id"]}},
+                    timeout=1200)
+                a2 = d.request("add_opening", {
+                    "panel": {"occurrence": ck, "inner_path": [al]},
+                    "name": f"{rt['name']} through the firewall's aluminium",
+                    "through": thr, "shape": "round",
+                    "clearance_mm": (hole - run / cos_) / 2.0
+                    + FW_AL_HOLE_EXTRA},
+                    timeout=1200)
+                o1, o2 = a1.get("opening") or {}, a2.get("opening") or {}
+                rows.append({
+                    "route": rt["name"], "branch": bi,
+                    "at_mm": [round(v, 1) for v in (x_fw, a[1] + t * (
+                        b[1] - a[1]), z)],
+                    "run_mm": round(run, 2), "panel_hole_mm": hole,
+                    "angle_deg": round(math.degrees(math.acos(cos_)), 1),
+                    "bore_mm": bore, "openings": [o1.get("id"), o2.get("id")],
+                    "fit": (o1.get("grommet") or {}).get("fit"),
+                    "gap_mm": [round(c["gap_mm"], 2)
+                               for c in o2.get("crossings", [])],
+                    "errors": (a1.get("errored_openings") or [])
+                    + (a2.get("errored_openings") or [])})
+    return rows
+
+
 def make_routes(d, D, built, top, systems_path):
     """Every route the design declares (Design.app_route) as add_route in
     the assembly `top` (docs/assemblies/routing.md), and the right hand's
