@@ -25,7 +25,7 @@ reviews asked for that is not built yet.
   the rear diagonals are hidden by the hoop's bend and the plane V and
   braces, wherever EV 4.10.7 lets it hang. A wide top with the braces at
   its corners overloads the top in the SES main hoop case (575 MPa
-  against 180): fs-coverage B5.
+  against 180).
 - **The car is 254.5 kg (255.2 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
@@ -60,8 +60,8 @@ fixed by its owner.
 10. **The TSAL**: the frame's part of it (the lamp's place is searched,
     `fs_systems.TSAL_*`): first where the SES puts the main hoop's load
     (the top's centre or where the braces land); then the plane V's apex
-    off the top's centre, or the wide top of fs-coverage B5 if it holds
-    that load, re-checked by the rays (`stage_systems.tsal_visibility`).
+    off the top's centre, or a wide top with the braces at its corners if
+    it holds that load, re-checked by the rays (`stage_systems.tsal_visibility`).
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.
 12. **Mass, what is left**: the frame tabs checked and lightened (an

@@ -15,7 +15,8 @@ What is not built yet (the inverter's vendor STEP, the envelopes the
 datasheets corrected, the TSAL's visibility) is in [the plan](../../docs/plans/formula-student-ev.md);
 what the dynamics round left (the front roll centre's migration, the roll
 damping and the bars' span, the front coolant tails and motor lead over
-the motion) in [its own](../../docs/plans/fs-dynamics.md).
+the motion) in [its own](../../docs/plans/fs-dynamics.md); the rules no
+row checks yet, by area, in [the coverage plans](../../docs/plans/fs-coverage.md).
 
 ## Running it
 
@@ -2081,8 +2082,7 @@ frame against the straight line from where it leaves (`systems.json`
 
 ### The tractive system outside the TSAC
 
-(`fs_hv.py`; the plan's fs-coverage A1-A4, A8, B1-B3.) Until this round
-the TS between the TSAC and the inverters was two cables and a plug.
+(`fs_hv.py`.)
 
 - **The connector and the fuse (EV 3.2.2).** TE's HVA280 on the TSAC is
   a 2.8 mm terminal system, 40 A at 85 C, and it sat under a 200 A
@@ -2115,7 +2115,7 @@ the TS between the TSAC and the inverters was two cables and a plug.
     clear. Nothing of the bodywork is over it (it stands on the TS cover's
     level).
     The lid is marked "HVD"; its dummy is Amphenol's dust cap C270006809,
-    carried on the push bar (equipment: fs-coverage A9).
+    carried on the push bar ([team equipment](#team-equipment-t-13-ev-71-ev-81)).
   - **the officials' data logger** (EV 4.6; FSG's Data Logger
     Specification: 100 x 100 x 59 mm, ~800 g, an IVT-500 inside, only its
     two Dual Lock strips may hold it, in a TS enclosure): a volume kept
@@ -2194,7 +2194,7 @@ the TS between the TSAC and the inverters was two cables and a plug.
 
 ### The rules the cov2 round added
 
-(docs/plans/fs-coverage.md, "Closed by the cov2 round"; `fs_cov2.py`,
+(`fs_cov2.py`,
 `fs_joints.py`, `fs_controls.bots` / `return_springs`, the rows in
 `fs_rules.py`.)
 
@@ -3001,7 +3001,7 @@ the team's equipment, in their own project
 ### Team equipment (T 13, EV 7.1, EV 8.1)
 
 `fs_equipment.py` and `stage_equipment.py` (receipt
-`scratch/fs_ev/equipment.json`, project `equipment.lob`; fs-coverage A9).
+`scratch/fs_ev/equipment.json`, project `equipment.lob`).
 The push bar, the two jacks, the TSAC hand cart and the charger, each a
 sub-assembly of `Team equipment`, never in the car's project or its mass.
 They are designed from the car's numbers: the eyes and the jacking points
