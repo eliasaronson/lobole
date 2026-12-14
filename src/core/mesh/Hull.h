@@ -23,6 +23,10 @@ struct Face {
 struct Hull {
   std::vector<glm::dvec3> vertices; // unique hull vertices referenced by faces
   std::vector<Face> faces; // merged planar polygon faces, normal-sorted
+  // How far outside the hull a point may lie and be taken as on it, as a
+  // fraction of the points' bounding-box diagonal: the first of 1e-8, 1e-7,
+  // 1e-6 whose faces close without a boundary turning back on itself.
+  double tolerance = 0.0;
 };
 
 // The order Compute3D sorts its faces in, and so names them by: outward
@@ -33,9 +37,14 @@ bool FaceOrderLess(const Face& a, const Face& b);
 
 // Computes the 3D convex hull of `points` in double precision. Merges coplanar
 // triangles into single planar polygon faces and sorts them deterministically
-// by outward normal. Refuses fewer than 4 non-coplanar points.
+// by outward normal. A point within `tolerance` of the hull is taken as on
+// it, so the hull may lie inside the points' by that much. Refuses fewer
+// than 4 non-coplanar points, and points so nearly degenerate that no
+// tolerance closes the faces. `fromTolerance` skips the tolerances below
+// it: a caller whose solid would not build on the faces one gave asks for
+// the next (ConvexHullFeature).
 std::expected<Hull, std::string>
-Compute3D(const std::vector<glm::dvec3>& points);
+Compute3D(const std::vector<glm::dvec3>& points, double fromTolerance = 0.0);
 
 // Computes the 2D convex hull of `points` (Andrew's monotone chain, CCW,
 // collinear interior points removed). Refuses fewer than 3 non-collinear

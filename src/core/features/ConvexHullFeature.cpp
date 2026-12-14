@@ -45,6 +45,7 @@
 #include <cfloat>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -255,17 +256,24 @@ bool ConvexHullFeature::Execute(RegenContext& ctx) {
     }
   }
 
-  const auto hullRes = hull::Compute3D(points);
-  if (!hullRes) {
-    SetError("ConvexHull: needs at least 4 non-coplanar points (" + summary +
-             ": " + hullRes.error() + ")");
-    return false;
-  }
-
-  try {
+  // The solid on a hull's faces, or why none was built.
+  struct Built {
+    TopoDS_Solid solid;
+    std::vector<TopoDS_Face> rawFaces;
+    std::vector<glm::dvec3> faceCentroids;
+    std::unique_ptr<BRepBuilderAPI_Sewing> sew;
+    std::string error;
+    bool invalid = false; // built, and failed the validity check
+  };
+  const auto build = [](const hull::Hull& h) {
+    Built out;
+    const auto fail = [&](const std::string& why) {
+      out.error = "ConvexHull: " + why;
+      return std::move(out);
+    };
     std::vector<TopoDS_Vertex> occVerts;
-    occVerts.reserve(hullRes->vertices.size());
-    for (const glm::dvec3& v : hullRes->vertices)
+    occVerts.reserve(h.vertices.size());
+    for (const glm::dvec3& v : h.vertices)
       occVerts.push_back(
           BRepBuilderAPI_MakeVertex(gp_Pnt(v.x, v.y, v.z)).Vertex());
 
@@ -282,68 +290,87 @@ bool ConvexHullFeature::Execute(RegenContext& ctx) {
       return a < b ? it->second : TopoDS::Edge(it->second.Reversed());
     };
 
-    std::vector<TopoDS_Face> rawFaces;
-    rawFaces.reserve(hullRes->faces.size());
-    std::vector<glm::dvec3> faceCentroids;
-    faceCentroids.reserve(hullRes->faces.size());
-
-    BRepBuilderAPI_Sewing sew(1e-4);
-    for (const hull::Face& hf : hullRes->faces) {
+    out.rawFaces.reserve(h.faces.size());
+    out.faceCentroids.reserve(h.faces.size());
+    out.sew = std::make_unique<BRepBuilderAPI_Sewing>(1e-4);
+    for (const hull::Face& hf : h.faces) {
       BRepBuilderAPI_MakeWire mw;
       glm::dvec3 centroid(0.0);
       for (size_t i = 0; i < hf.loop.size(); i++) {
         const uint32_t u = hf.loop[i];
         const uint32_t v = hf.loop[(i + 1) % hf.loop.size()];
         mw.Add(edgeFor(u, v));
-        centroid += hullRes->vertices[u];
+        centroid += h.vertices[u];
       }
       centroid /= static_cast<double>(hf.loop.size());
-      faceCentroids.push_back(centroid);
-      if (!mw.IsDone()) {
-        SetError("ConvexHull: failed to build face wire");
-        return false;
-      }
+      out.faceCentroids.push_back(centroid);
+      if (!mw.IsDone())
+        return fail("failed to build face wire");
       const gp_Pln pln(gp_Pnt(centroid.x, centroid.y, centroid.z),
                        gp_Dir(hf.normal.x, hf.normal.y, hf.normal.z));
       BRepBuilderAPI_MakeFace mf(pln, mw.Wire(), Standard_True);
       if (!mf.IsDone())
         mf = BRepBuilderAPI_MakeFace(mw.Wire(), Standard_True);
-      if (!mf.IsDone()) {
-        SetError("ConvexHull: failed to build planar face");
-        return false;
-      }
-      rawFaces.push_back(mf.Face());
-      sew.Add(mf.Face());
+      if (!mf.IsDone())
+        return fail("failed to build planar face");
+      out.rawFaces.push_back(mf.Face());
+      out.sew->Add(mf.Face());
     }
 
-    sew.Perform();
-    const TopoDS_Shape sewed = sew.SewedShape();
+    out.sew->Perform();
+    const TopoDS_Shape sewed = out.sew->SewedShape();
     TopoDS_Shell shell;
     for (TopExp_Explorer ex(sewed, TopAbs_SHELL); ex.More(); ex.Next()) {
       shell = TopoDS::Shell(ex.Current());
       break;
     }
-    if (shell.IsNull()) {
-      SetError("ConvexHull: sewing hull faces produced no shell");
-      return false;
-    }
+    if (shell.IsNull())
+      return fail("sewing hull faces produced no shell");
 
     BRepBuilderAPI_MakeSolid makeSolid(shell);
-    if (!makeSolid.IsDone()) {
-      SetError("ConvexHull: failed to build closed solid from hull");
-      return false;
-    }
-    TopoDS_Solid solid = makeSolid.Solid();
-    BRepLib::OrientClosedSolid(solid);
+    if (!makeSolid.IsDone())
+      return fail("failed to build closed solid from hull");
+    out.solid = makeSolid.Solid();
+    BRepLib::OrientClosedSolid(out.solid);
 
-    if (cad::VolumeOf(solid) <= 1e-12) {
-      SetError("ConvexHull: resulting solid has zero volume");
+    if (cad::VolumeOf(out.solid) <= 1e-12)
+      return fail("resulting solid has zero volume");
+    if (!BRepCheck_Analyzer(out.solid).IsValid()) {
+      out.invalid = true;
+      return fail("solid failed B-Rep validity check");
+    }
+    return out;
+  };
+
+  try {
+    // A solid that fails the validity check on the faces one tolerance
+    // gave is built again on the next one's (hull::Hull::tolerance): which
+    // near-degenerate points make a fold OCC refuses depends on rounding
+    // in the last digits of the nodes.
+    auto hullRes = hull::Compute3D(points);
+    if (!hullRes) {
+      SetError(hullRes.error().starts_with("the points are too nearly")
+                   ? "ConvexHull: " + summary + ": " + hullRes.error()
+                   : "ConvexHull: needs at least 4 non-coplanar points (" +
+                         summary + ": " + hullRes.error() + ")");
       return false;
     }
-    if (!BRepCheck_Analyzer(solid).IsValid()) {
-      SetError("ConvexHull: solid failed B-Rep validity check");
+    Built built = build(*hullRes);
+    while (built.invalid) {
+      auto next = hull::Compute3D(points, hullRes->tolerance * 10.0);
+      if (!next)
+        break;
+      hullRes = std::move(next);
+      built = build(*hullRes);
+    }
+    if (!built.error.empty()) {
+      SetError(built.error);
       return false;
     }
+    TopoDS_Solid& solid = built.solid;
+    const std::vector<TopoDS_Face>& rawFaces = built.rawFaces;
+    const std::vector<glm::dvec3>& faceCentroids = built.faceCentroids;
+    BRepBuilderAPI_Sewing& sew = *built.sew;
 
     Body body;
     body.name = GetName();

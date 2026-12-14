@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <queue>
@@ -18,7 +20,16 @@ namespace hull {
 namespace {
 
 constexpr double kEpsDedup = 1e-9;
-constexpr double kEpsPlane = 1e-10;
+// How far outside the hull so far (in units of the points' bounding-box
+// diagonal) a point must lie to be added, tried in this order. A point
+// nearer than that is taken as on the hull. Nodes along a ruled surface's
+// rulings (a thread's crest) lie a hair either side of one line; with the
+// first tolerance at 1e-10 each made a sliver triangle whose normal was
+// noise, and the merged face's loop folded back on itself (an OCC
+// "self-intersecting wire"). When the faces still come out folded the next
+// tolerance is tried: the hull then lies inside the points' by at most
+// that tolerance, 1e-6 of the diagonal at the last.
+constexpr std::array<double, 3> kEpsPlaneTries = {1e-8, 1e-7, 1e-6};
 constexpr double kEpsVis = 1e-11;
 
 struct TriFace {
@@ -199,8 +210,11 @@ bool FaceOrderLess(const Face& a, const Face& b) {
   return keyOf(a) < keyOf(b);
 }
 
+namespace {
+
+// One quickhull at the tolerance `kEpsPlane` (see kEpsPlaneTries).
 std::expected<Hull, std::string>
-Compute3D(const std::vector<glm::dvec3>& points) {
+Compute3DAt(const std::vector<glm::dvec3>& points, const double kEpsPlane) {
   for (size_t i = 0; i < points.size(); i++)
     if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) ||
         !std::isfinite(points[i].z))
@@ -542,8 +556,11 @@ Compute3D(const std::vector<glm::dvec3>& points) {
 
   // 2. Merge coplanar adjacent triangles into single planar polygon faces.
   // Keep vertex deviation in world space <= 1e-7 mm (Precision::Confusion) so
-  // OpenCASCADE sews every merged polygon onto an exact plane.
-  const double coplanarPlaneTol = std::min(1e-8, 1e-7 / std::max(scale, 1.0));
+  // OpenCASCADE sews every merged polygon onto an exact plane. A vertex is
+  // held to 3e-8 mm of the first triangle's plane: the face's own plane is
+  // fitted to its loop afterwards, and a twisted quad whose corners sat 1e-7
+  // either side of the first plane lay 1.65e-7 off the fitted one.
+  const double coplanarPlaneTol = std::min(1e-8, 3e-8 / std::max(scale, 1.0));
   const double coplanarNormalDot = 1.0 - 1e-9;
 
   std::vector<uint8_t> merged(faces.size(), 0);
@@ -551,11 +568,47 @@ Compute3D(const std::vector<glm::dvec3>& points) {
   for (uint32_t i = 0; i < N; i++)
     worldPts[i] = center + scale * P[i];
 
-  Hull out;
-  std::vector<uint32_t> vertRemap(N, UINT32_MAX);
+  struct RawFace {
+    std::vector<uint32_t> loop;
+    glm::dvec3 refN{0.0};
+  };
+  std::vector<RawFace> raw;
 
-  for (uint32_t seed = 0; seed < faces.size(); seed++) {
-    if (!faces[seed].alive || merged[seed])
+  // A triangle with no area to speak of -- its apex on the line of its
+  // longest edge, as a point a hair off a column of others makes -- has a
+  // normal that is noise, so no plane test merges it, and as a face of its
+  // own it folds the boundary back. Where its apex is on the plane of the
+  // face across its longest edge (as near as a merge holds a vertex) it
+  // goes to that face: its loop gains the apex as a straight corner, which
+  // the faces across the sliver's other two edges end their edges at. One
+  // whose apex is off that plane stays a thin triangle of its own.
+  std::vector<uint32_t> host(faces.size(), UINT32_MAX);
+  for (uint32_t t = 0; t < faces.size(); t++) {
+    if (!faces[t].alive)
+      continue;
+    int longest = 0;
+    double l2max = -1.0;
+    for (int e = 0; e < 3; e++) {
+      const glm::dvec3 d = P[faces[t].v[(e + 1) % 3]] - P[faces[t].v[e]];
+      if (glm::dot(d, d) > l2max) {
+        l2max = glm::dot(d, d);
+        longest = e;
+      }
+    }
+    const glm::dvec3 cr = glm::cross(P[faces[t].v[1]] - P[faces[t].v[0]],
+                                     P[faces[t].v[2]] - P[faces[t].v[0]]);
+    const uint32_t h = faces[t].adj[longest];
+    const glm::dvec3& apex = P[faces[t].v[(longest + 2) % 3]];
+    if (l2max > 0.0 && glm::length(cr) / std::sqrt(l2max) < kEpsPlane &&
+        std::abs(glm::dot(faces[h].n, apex) - faces[h].d) <= coplanarPlaneTol)
+      host[t] = h;
+  }
+
+  // Seeds with an area first: a sliver is taken in by its host's region.
+  for (uint32_t k = 0; k < 2 * faces.size(); k++) {
+    const uint32_t seed = k % static_cast<uint32_t>(faces.size());
+    if (!faces[seed].alive || merged[seed] ||
+        (k < faces.size() && host[seed] != UINT32_MAX))
       continue;
     merged[seed] = 1;
     std::vector<uint32_t> region{seed};
@@ -571,6 +624,12 @@ Compute3D(const std::vector<glm::dvec3>& points) {
         const uint32_t nb = faces[f].adj[e];
         if (!faces[nb].alive || merged[nb])
           continue;
+        if (host[nb] == f) {
+          merged[nb] = 1;
+          region.push_back(nb);
+          q.push(nb);
+          continue;
+        }
         if (glm::dot(refN, faces[nb].n) < coplanarNormalDot)
           continue;
         bool onPlane = true;
@@ -618,34 +677,72 @@ Compute3D(const std::vector<glm::dvec3>& points) {
     }
     if (loop.size() < 3 || cur != startV)
       return std::unexpected("coplanar merge produced unclosed polygon");
+    raw.push_back({std::move(loop), refN});
+  }
 
-    // Simplify collinear boundary vertices.
-    bool changed = true;
-    while (changed && loop.size() > 3) {
-      changed = false;
-      for (size_t i = 0; i < loop.size() && loop.size() > 3; i++) {
-        const glm::dvec3& a =
-            worldPts[loop[(i + loop.size() - 1) % loop.size()]];
-        const glm::dvec3& b = worldPts[loop[i]];
-        const glm::dvec3& c = worldPts[loop[(i + 1) % loop.size()]];
-        const glm::dvec3 ab = b - a;
-        const glm::dvec3 bc = c - b;
-        const double lab = glm::length(ab);
-        const double lbc = glm::length(bc);
-        if (lab <= 1e-12 || lbc <= 1e-12) {
-          loop.erase(loop.begin() + static_cast<ptrdiff_t>(i));
-          changed = true;
-          break;
-        }
-        const glm::dvec3 u = ab / lab;
-        const glm::dvec3 v = bc / lbc;
-        if (glm::length(glm::cross(u, v)) < 1e-7 && glm::dot(u, v) > 0.0) {
-          loop.erase(loop.begin() + static_cast<ptrdiff_t>(i));
-          changed = true;
-          break;
-        }
+  // A vertex that lies on a straight run of a face's boundary is dropped
+  // from the loops only where EVERY face holding it drops it: when exactly
+  // two faces meet at it (the two sides of one hull edge), and it is
+  // collinear with its neighbours there, which the two loops share. Where a
+  // third face has it as a corner -- a hull vertex 1e-7 mm off the line of
+  // a long edge, as the columns of nodes along a thread's crest make --
+  // dropping it from the face it is straight in left that face's edge
+  // passing a vertex its neighbours' edges end at: a T-junction, edges
+  // used once, and a solid that failed its validity check.
+  std::vector<uint32_t> valence(N, 0);
+  for (const RawFace& rf : raw)
+    for (uint32_t vi : rf.loop)
+      valence[vi]++;
+  std::vector<uint8_t> drop(N, 0);
+  for (const RawFace& rf : raw) {
+    const std::vector<uint32_t>& loop = rf.loop;
+    for (size_t i = 0; i < loop.size(); i++) {
+      if (valence[loop[i]] != 2)
+        continue;
+      const glm::dvec3& a = worldPts[loop[(i + loop.size() - 1) % loop.size()]];
+      const glm::dvec3& b = worldPts[loop[i]];
+      const glm::dvec3& c = worldPts[loop[(i + 1) % loop.size()]];
+      const glm::dvec3 ab = b - a;
+      const glm::dvec3 bc = c - b;
+      const double lab = glm::length(ab);
+      const double lbc = glm::length(bc);
+      if (lab <= 1e-12 || lbc <= 1e-12) {
+        drop[loop[i]] = 1;
+        continue;
       }
+      const glm::dvec3 u = ab / lab;
+      const glm::dvec3 v = bc / lbc;
+      if (glm::length(glm::cross(u, v)) < 1e-7 && glm::dot(u, v) > 0.0)
+        drop[loop[i]] = 1;
     }
+  }
+  // Keep every loop a polygon: a face that would lose all but two corners
+  // keeps its vertices, and so does its neighbour, which holds them too.
+  for (bool again = true; again;) {
+    again = false;
+    for (const RawFace& rf : raw) {
+      size_t kept = 0;
+      for (uint32_t vi : rf.loop)
+        kept += drop[vi] ? 0 : 1;
+      if (kept >= 3)
+        continue;
+      for (uint32_t vi : rf.loop)
+        if (drop[vi]) {
+          drop[vi] = 0;
+          again = true;
+        }
+    }
+  }
+
+  Hull out;
+  std::vector<uint32_t> vertRemap(N, UINT32_MAX);
+  for (RawFace& rf : raw) {
+    std::vector<uint32_t> loop;
+    loop.reserve(rf.loop.size());
+    for (uint32_t vi : rf.loop)
+      if (!drop[vi])
+        loop.push_back(vi);
+    const glm::dvec3 refN = rf.refN;
 
     // Newell normal in world space, oriented outward matching refN.
     glm::dvec3 newell(0.0);
@@ -691,6 +788,62 @@ Compute3D(const std::vector<glm::dvec3>& points) {
   }
 
   return out;
+}
+
+// '' when no face's boundary turns back along itself (to within 1e-7 mm,
+// the tolerance the solid is built to) and every edge pairs
+// with one neighbour's edge the other way, else what is wrong. A corner
+// may be reflex by what a tolerance let in (a sliver taken into its host
+// face, a point within the tolerance of the hull); turning back is a
+// boundary that crosses itself, which no solid is built on.
+std::string FoldIn(const Hull& h) {
+  const double tol = 1e-7; // mm: Precision::Confusion, what OCC holds
+  std::map<std::pair<uint32_t, uint32_t>, int> uses;
+  for (size_t fi = 0; fi < h.faces.size(); fi++) {
+    const Face& f = h.faces[fi];
+    const size_t n = f.loop.size();
+    for (size_t i = 0; i < n; i++) {
+      const glm::dvec3& a = h.vertices[f.loop[i]];
+      const glm::dvec3& b = h.vertices[f.loop[(i + 1) % n]];
+      const glm::dvec3& c = h.vertices[f.loop[(i + 2) % n]];
+      const glm::dvec3 u = b - a;
+      const glm::dvec3 v = c - b;
+      // The boundary turns back at b: on, or a hair off, the line through
+      // a and c, and heading back the way it came.
+      const double ac = glm::length(c - a);
+      const double out =
+          ac > 0.0 ? glm::dot(glm::cross(u, v), f.normal) / ac : 0.0;
+      if (glm::dot(u, v) < 0.0 && std::abs(out) < tol)
+        return "face " + std::to_string(fi) + " folds back on itself";
+      uses[{f.loop[i], f.loop[(i + 1) % n]}]++;
+    }
+  }
+  for (const auto& [e, count] : uses)
+    if (count != 1 || !uses.contains({e.second, e.first}))
+      return "an edge is not two faces' edge";
+  return "";
+}
+
+} // namespace
+
+std::expected<Hull, std::string>
+Compute3D(const std::vector<glm::dvec3>& points, const double fromTolerance) {
+  std::string why =
+      "no tolerance from " + std::to_string(fromTolerance) + " is left to try";
+  for (const double eps : kEpsPlaneTries) {
+    if (eps < fromTolerance * (1.0 - 1e-9))
+      continue;
+    auto h = Compute3DAt(points, eps);
+    if (!h)
+      return h; // a refusal of the points, not of the tolerance
+    why = FoldIn(*h);
+    if (why.empty()) {
+      h->tolerance = eps;
+      return h;
+    }
+  }
+  return std::unexpected("the points are too nearly degenerate to hull: " +
+                         why);
 }
 
 } // namespace hull

@@ -13,19 +13,24 @@
 #include "core/Occurrence.h"
 #include "core/features/ConvexHullFeature.h"
 #include "core/features/DerivedFeature.h"
+#include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/ImportFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/ThreadFeature.h"
 #include "core/mesh/Hull.h"
 #include "core/sketch/SketchProfile.h"
 #include "ui/SketchInteraction.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRepTools.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
 #include <TopoDS_Shape.hxx>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -33,8 +38,10 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
@@ -127,6 +134,115 @@ TEST_CASE("hull::FaceOrderLess is a strict weak ordering", "[hull]") {
         if (equiv(a, b) && equiv(b, c))
           CHECK(equiv(a, c));
       }
+  }
+}
+
+// Every edge of the hull is two faces' edge, once each way, and no face's
+// boundary turns back on itself: the faces are built on shared edges and
+// sewn into one closed shell. Columns of points a hair either side of a
+// cylinder's rulings -- the nodes along a modelled thread's crest -- broke
+// both: a hull vertex 1e-7 mm off a long edge was dropped from the face it
+// is straight in and kept by the faces it is a corner of (a T-junction),
+// and a sliver triangle's noisy normal folded a merged face's loop (OCC's
+// "self-intersecting wire"). Either way the thread's ConvexHull was
+// refused as an invalid solid.
+TEST_CASE("hull::Compute3D closes its faces over columns of points a hair "
+          "off a cylinder's rulings",
+          "[hull]") {
+  for (const double hair : {1e-9, 1e-8, 1e-7, 1e-6, 1e-5}) {
+    DYNAMIC_SECTION("pushed out by up to " << 19 * hair << " mm") {
+      std::vector<glm::dvec3> pts;
+      for (int k = 0; k < 36; k++) {
+        const double th = 2.0 * M_PI * k / 36.0;
+        for (int j = 0; j <= 20; j++) {
+          const double r = 5.0 + hair * ((k * 7 + j * 13) % 20);
+          pts.emplace_back(r * std::cos(th), r * std::sin(th), 1.5 * j);
+        }
+      }
+      const auto res = hull::Compute3D(pts);
+      REQUIRE(res.has_value());
+      std::map<std::pair<uint32_t, uint32_t>, int> uses;
+      size_t folds = 0;
+      for (const hull::Face& f : res->faces) {
+        const size_t n = f.loop.size();
+        for (size_t i = 0; i < n; i++) {
+          uses[{f.loop[i], f.loop[(i + 1) % n]}]++;
+          const glm::dvec3 u =
+              res->vertices[f.loop[(i + 1) % n]] - res->vertices[f.loop[i]];
+          const glm::dvec3 v = res->vertices[f.loop[(i + 2) % n]] -
+                               res->vertices[f.loop[(i + 1) % n]];
+          if (glm::dot(u, v) < 0.0 &&
+              glm::length(glm::cross(u, v)) < 1e-6 * glm::length(u))
+            folds++;
+        }
+      }
+      size_t unpaired = 0;
+      for (const auto& [e, n] : uses)
+        if (n != 1 || !uses.contains({e.second, e.first}))
+          unpaired++;
+      CHECK(unpaired == 0);
+      CHECK(folds == 0);
+      // Closed: V - E + F = 2.
+      CHECK(res->vertices.size() + res->faces.size() == uses.size() / 2 + 2);
+      // Every point is inside, to the tolerance the hull was taken at.
+      const double diag = std::sqrt(10.0 * 10.0 * 2 + 30.0 * 30.0);
+      double out = 0.0;
+      for (const glm::dvec3& p : pts)
+        for (const hull::Face& f : res->faces)
+          out = std::max(out, glm::dot(f.normal, p) - f.offset);
+      CHECK(out <= 2.0 * res->tolerance * diag + 1e-9);
+    }
+  }
+}
+
+// The same, end to end: a modelled thread's ConvexHull is a valid solid
+// inside the d10 stock and holding its crests (the kernel cases' hull
+// recipes 20 and 21 work the bounds out).
+TEST_CASE("ConvexHull of a modelled thread is a valid solid", "[hull][slow]") {
+  for (const auto& [designation, pitch, right] :
+       {std::tuple{"M10", 1.5, true}, std::tuple{"M10x1", 1.0, true},
+        std::tuple{"M10", 1.5, false}}) {
+    DYNAMIC_SECTION(designation << (right ? " right" : " left") << "-hand") {
+      Document doc;
+      auto sk = std::make_unique<SketchFeature>(
+          "Rod", SketchPlane(glm::vec3(0, 0, 0), glm::vec3(0, 0, 1),
+                             glm::vec3(1, 0, 0)));
+      sk->AddEntity(sketch::Circle{{0, 0}, 5.0});
+      auto* skf = Add(doc, std::move(sk));
+      auto* rod =
+          Add(doc, std::make_unique<ExtrudeFeature>("Rod", skf->GetId(), 30.0,
+                                                    ExtrudeMode::NewBody));
+      doc.Regenerate();
+      const Body* body = FindHullBody(doc, rod->GetId());
+      REQUIRE(body != nullptr);
+      std::string face;
+      int i = 0;
+      for (TopExp_Explorer ex(body->shape.GetShape(), TopAbs_FACE); ex.More();
+           ex.Next(), i++)
+        if (BRepAdaptor_Surface(TopoDS::Face(ex.Current())).GetType() ==
+            GeomAbs_Cylinder)
+          face = body->elementMap.names.at(i);
+      REQUIRE(!face.empty());
+      auto th = std::make_unique<ThreadFeature>(
+          "Thread", ElementRef{rod->GetId(), face}, designation, pitch);
+      th->modeled = true;
+      th->rightHanded = right;
+      auto* thread = Add(doc, std::move(th));
+      auto* hull = Add(doc, std::make_unique<ConvexHullFeature>(
+                                "Hull", std::vector<uint64_t>{rod->GetId()}));
+      doc.Regenerate();
+      INFO(thread->GetError());
+      REQUIRE(thread->GetError().empty());
+      INFO(hull->GetError());
+      REQUIRE(hull->GetError().empty());
+      const Body* hb = FindHullBody(doc, hull->GetId());
+      REQUIRE(hb != nullptr);
+      CHECK(hb->shape.IsValid());
+      // Inside the stock; at least the crest cylinder's polygon between
+      // the end turns (recipe 20's lower bound, P = 1.5, loosely).
+      CHECK(hb->shape.Volume() <= M_PI * 25.0 * 30.0 + 1e-6);
+      CHECK(hb->shape.Volume() >= M_PI * 4.99 * 4.99 * 27.0);
+    }
   }
 }
 
