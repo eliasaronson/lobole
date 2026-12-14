@@ -58,6 +58,12 @@ std::vector<RoutePort> ActiveRoutePorts(AppState& state);
 // Template instance 'Barb' is suppressed, and publishes nothing ('seat' not
 // ports)". What the Route window shows under its count.
 std::vector<std::string> UnofferedPortNotes(AppState& state);
+// The same for the mate tool: "... ('seat' not connectors)", listed again
+// when the assembly or a part changes (docs/assemblies/README.md#gui).
+const std::vector<std::string>& UnofferedConnectorNotes(AppState& state);
+// Both, `role` the word for what the Frames are not ("ports").
+std::vector<std::string> UnofferedFrameNotes(AppState& state,
+                                             const std::string& role);
 
 // The library type a new run of `kind` takes from a port of bore `boreMm`
 // (docs/ui/tool-sessions.md#defaults-and-refusals): the entries of that kind

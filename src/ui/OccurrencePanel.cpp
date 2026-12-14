@@ -7,6 +7,7 @@
 #include "core/Angles.h"
 #include "core/AssemblySolve.h"
 #include "core/ContactFollower.h"
+#include "core/DatumFrame.h" // DisplayName (a published Frame connector)
 #include "core/Measure.h"
 #include "core/PatternMate.h"
 #include "core/features/HolePatternFeature.h"
@@ -32,6 +33,7 @@
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame (mate session window)
 #include "ui/ReactionActions.h"
 #include "ui/RoutePanel.h"
+#include "ui/RouteTool.h" // UnofferedConnectorNotes
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
 #include "ui/TextFit.h"
@@ -2257,10 +2259,15 @@ void DrawMateToolWindow(AppState& state) {
       std::string fname = (c.anchor.patternId != 0 ? "pattern " : "frame ") +
                           std::to_string(id);
       if (const Occurrence* o = asmDoc.FindById(c.occurrenceId))
-        if (const Document* part = OccurrencePartDoc(state, *o))
+        if (const Document* part = OccurrencePartDoc(state, *o)) {
           for (const auto& f : part->GetFeatures())
             if (f->GetId() == id)
               fname = f->GetName();
+          // A Frame a Template instance publishes: "Barb / seat".
+          if (c.anchor.patternId == 0)
+            if (std::string n = datumframe::DisplayName(*part, id); !n.empty())
+              fname = std::move(n);
+        }
       s += " @ " + fname;
     } else if (c.anchor.snapEdge.IsSet())
       s += " (snapped)";
@@ -2318,6 +2325,16 @@ void DrawMateToolWindow(AppState& state) {
 
   if (!tool.message.empty())
     ImGui::TextDisabled("%s", tool.message.c_str());
+  // A Template instance that publishes nothing now: its Frames are not
+  // connectors, and the window says why rather than leave them undrawn
+  // (docs/modeling/templates.md#in-the-gui), as the Route window does.
+  if (const std::vector<std::string>& notes = UnofferedConnectorNotes(state);
+      !notes.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+    for (const std::string& note : notes)
+      ImGui::TextWrapped("%s", note.c_str());
+    ImGui::PopStyleColor();
+  }
 
   Mate* live = editM != nullptr ? editM : pm;
   if (live != nullptr) {

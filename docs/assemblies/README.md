@@ -2640,7 +2640,11 @@ step.
   frames](../modeling/templates.md#published-frames)) -- drawn as its triad
   only while the cursor is near it, as the Route command's ports are (a car
   has a hundred), and named in a tooltip ("Engine: Barb / seat"); a click on
-  the triad is the connector `{frame}`, the mate as designed. After the
+  the triad is the connector `{frame}`, the mate as designed. A placed
+  Template instance that publishes nothing now (suppressed, or not built)
+  is named in red in the tool's window with the Frames that are therefore
+  not connectors (`ui::UnofferedConnectorNotes`), as the Route window
+  names them. After the
   second pick the mate previews live; Accept, Flip, Rotate (all but ball) or
   Cancel. An unnamed face cannot be mated.
 - **Occurrence panel** (`src/ui/OccurrencePanel.cpp`): occurrences, mates
@@ -2869,7 +2873,8 @@ one.
   hover marker and snaps, re-pick connector, mate tool rotate,
   `a_mate_takes_a_published_frame` (in `GuiTestsRoutes.cpp`: a template
   instance's Frame drawn near the cursor only, named, and picked as
-  connector A), sub-assembly
+  connector A), `a_failed_instances_frames_are_not_connectors` (the mate
+  window names the Frames of an instance that did not build), sub-assembly
   insert/open/drag, relation and mate rows, BOM through a sub-assembly, motion
   scrub, a sequence played and stopped, `add_relation_cam_contact`,
   `a_weld_is_added_by_picking_two_faces` (Check attachment marks the tab,

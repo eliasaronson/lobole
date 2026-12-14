@@ -2132,4 +2132,45 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(UndoDepth(), undo0 + 1);
     GuiShot(ctx, "routes_template_clip_dropped");
   };
+  // The mate tool names the Frames an instance that did not build would
+  // publish and does not, as the Route window does, rather than leave
+  // their triads missing without a word.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_failed_instances_frames_are_not_connectors");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const BarbRig r = BuildBarbRig(ctx);
+    ui::StartMateTool(*s_App, MateType::Fastened);
+    ctx->Yield(2);
+    IM_CHECK(ui::UnofferedConnectorNotes(*s_App).empty());
+    ui::CancelMateTool(*s_App);
+    ui::SetActivePart(*s_App, static_cast<int>(r.engineSlot));
+    ctx->Yield(2);
+    auto* inst =
+        dynamic_cast<TemplateFeature*>(Doc()->FindFeatureById(r.instance));
+    IM_CHECK_SILENT(inst != nullptr);
+    inst->values.at("on").ref = {{"feature_id", 999999},
+                                 {"element", "999999/cap1"}};
+    Doc()->Regenerate();
+    ui::SetActivePart(*s_App, static_cast<int>(r.asmSlot));
+    ctx->Yield(3);
+    ui::StartMateTool(*s_App, MateType::Fastened);
+    ctx->Yield(2);
+    const std::vector<std::string>& notes = ui::UnofferedConnectorNotes(*s_App);
+    IM_CHECK_EQ(notes.size(), size_t{1});
+    if (!notes.empty()) {
+      IM_CHECK(notes[0].find("Engine: Template instance 'Barb' did not "
+                             "build") != std::string::npos);
+      IM_CHECK(notes[0].find("'seat' not connectors") != std::string::npos);
+    }
+    // Near where the seat would be, nothing is drawn to pick.
+    const glm::vec3 onZ(0.0f, 0.0f,
+                        22.0f + 0.6f * ui::FrameTriadLength(*s_App));
+    ctx->MouseMoveToPos(WorldToWindow(onZ));
+    ctx->Yield(2);
+    for (const ui::FrameTriadInfo& tr : ui::VisibleFrameTriads(*s_App))
+      IM_CHECK(tr.frameId != r.seat);
+    GuiShot(ctx, "assembly_mate_failed_instance_frames");
+    ui::CancelMateTool(*s_App);
+    ctx->Yield();
+  };
 }

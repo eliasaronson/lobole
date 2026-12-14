@@ -485,6 +485,23 @@ std::vector<RoutePort> ActiveRoutePorts(AppState& state) {
 }
 
 std::vector<std::string> UnofferedPortNotes(AppState& state) {
+  return UnofferedFrameNotes(state, "ports");
+}
+
+const std::vector<std::string>& UnofferedConnectorNotes(AppState& state) {
+  // Listed again when the assembly or a part changes, as the ports are.
+  static uint64_t key = 0;
+  static std::vector<std::string> notes;
+  const uint64_t now = PortsKey(state);
+  if (now != key) {
+    notes = UnofferedFrameNotes(state, "connectors");
+    key = now;
+  }
+  return notes;
+}
+
+std::vector<std::string> UnofferedFrameNotes(AppState& state,
+                                             const std::string& role) {
   std::vector<std::string> out;
   if (!state.assembly)
     return out;
@@ -501,7 +518,7 @@ std::vector<std::string> UnofferedPortNotes(AppState& state) {
       for (const std::string& n : u.frames)
         names += (names.empty() ? "'" : ", '") + n + "'";
       std::string note = (inst.path.empty() ? root->name : inst.path) + ": " +
-                         u.why + " (" + names + " not ports)";
+                         u.why + " (" + names + " not " + role + ")";
       if (std::find(out.begin(), out.end(), note) == out.end())
         out.push_back(std::move(note));
     }
