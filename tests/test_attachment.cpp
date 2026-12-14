@@ -555,6 +555,25 @@ TEST_CASE("A weld's face survives a hole drilled through it afterwards",
   CHECK_THAT(*g.mm, WithinAbs(0.0, 1e-6));
 }
 
+TEST_CASE("A face is followed past a wall a later cut generated from it",
+          "[assembly][attachment]") {
+  // An opening cut through a plate names its wall by the faces it runs
+  // between, so the wall's name begins with the cap's: the cap is still
+  // one face, modified (here twice, by the two openings of one feature).
+  ElementMap map;
+  const std::string cap = "2/cap0;M4;M39";
+  map.names[0] = cap + ";M42;M47;M47";
+  map.names[1] = cap + ";M42;G47,2/cap1;M4;M39;M42;G47;L";
+  map.names[2] = "2/cap1;M4;M39;M42;M47;M47";
+  const auto followed = assembly::FollowedFace(map, cap);
+  REQUIRE(followed.has_value());
+  CHECK(*followed == 0);
+  // Two pieces of it are still no one face.
+  map.names[3] = cap + ";M42;M47.1";
+  map.names[0] = cap + ";M42;M47.0";
+  CHECK_FALSE(assembly::FollowedFace(map, cap).has_value());
+}
+
 TEST_CASE("A fastener mate's face survives a hole drilled through it "
           "afterwards; an unmarked mate's does not",
           "[assembly][attachment]") {

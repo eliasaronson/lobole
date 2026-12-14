@@ -2693,7 +2693,7 @@ one.
   welded tab reaching the frame, ground by id and path through a
   sub-assembly's weld, joint mates' file form and an old file's joints read
   as joint mates, a weld's face followed through
-  a hole drilled after it, the faces two parts touch on found (and the
+  a hole drilled after it, and past an opening's wall named from it, the faces two parts touch on found (and the
   gap, and two pairs alike), `occurrences` limiting the work it counts, a
   second check reusing the first's answers, one thread against many, and
   the cost on 402 bolted leaves, a weld's weld and its refusals, a v269

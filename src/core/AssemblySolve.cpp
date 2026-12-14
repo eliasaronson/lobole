@@ -795,19 +795,42 @@ void TakePrints(Connector& c, const ConnectorPrints& p) {
 
 } // namespace
 
+// Whether `later` (a descendant of `name`) is a face a later feature
+// generated from it: whole ";M<tag>" steps, then a ";G<tag>" one.
+static bool GeneratedFrom(const std::string& name, const std::string& later) {
+  size_t at = name.size();
+  while (at + 2 < later.size() && later[at] == ';') {
+    const char k = later[at + 1];
+    if (!std::isdigit(static_cast<unsigned char>(later[at + 2])))
+      return false;
+    if (k == 'G')
+      return true;
+    if (k != 'M')
+      return false;
+    at = later.find(';', at + 1);
+    if (at == std::string::npos)
+      return false;
+  }
+  return false;
+}
+
 std::optional<int> FollowedFace(const ElementMap& map, const std::string& name,
                                 uint64_t* splitBy) {
   if (const auto exact = map.Resolve(name))
     return exact;
   // The one face whose name is this one plus whole, unsplit `;M<tag>`
   // steps. Any other descendant beside it (a split piece) and there is no
-  // one face.
+  // one face. A face a later feature GENERATED from it (";G<tag>...": an
+  // opening's wall, named by the faces it runs between) is a new face, not
+  // a piece of this one.
   int descendants = 0;
   std::optional<int> modified;
   for (const auto& [idx, later] : map.names) {
     uint64_t by = 0;
     const Descent d = DescentOf(name, later, &by);
     if (d == Descent::None)
+      continue;
+    if (d == Descent::Other && GeneratedFrom(name, later))
       continue;
     ++descendants;
     if (d == Descent::Modified)
