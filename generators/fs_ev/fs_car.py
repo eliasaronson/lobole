@@ -126,11 +126,34 @@ def systems_design():
 
 
 # ---------------------------------------------------------------------------
+def import_from(d, stage, parts, out):
+    """`parts` copied from stage `stage`'s saved project (`import_parts`,
+    docs/modeling/README.md#importing-parts): read from its baked geometry,
+    not built. A part the app had to build (its geometry stale, as after a
+    geometry format bump) is named in `out["imported"][stage]["rebuilt"]`."""
+    path = S.saved_project(stage)
+    r = d.request("import_parts", {"path": str(path), "parts": list(parts)},
+                  timeout=1800.0)
+    if r.get("failed_features"):
+        raise SystemExit(f"import from {stage}: {r['failed_features']}")
+    out.setdefault("imported", {})[stage] = {
+        "parts": len(r["parts"]),
+        "rebuilt": [p["name"] for p in r["parts"] if p.get("rebuilt")]}
+    return r
+
+
 def build_frame(d, g, out):
-    import stage_frame as SF
-    rec_d = {}
-    SF.build_frame(d, g, rec_d)     # renames the document's first (empty) part
-    out["frame_build"] = rec_d.get("frame_build")
+    """stage_frame's `Frame`, imported from frame.lob; the document's first
+    (empty) part goes, as the build renamed it to the frame."""
+    first = d.call("list_parts")["parts"][0]
+    import_from(d, "frame", ["Frame"], out)
+    if first["name"] != "Frame" and first.get("type", "part") == "part":
+        d.call("set_active_part", part=first["name"])
+        if not d.call("get_state")["features"]:
+            d.call("delete_part", part=first["name"])
+    d.call("set_active_part", part="Frame")
+    out["frame_build"] = {"members": len(g.members),
+                          "bodies": len(d.call("get_state")["bodies"])}
 
 
 def build_accumulator(d, g, out):
@@ -346,14 +369,8 @@ def controls_design(g):
 
 
 def build_controls(d, g, out):
-    import stage_controls as SC
     st, pd, se, fw, hr, rm = controls_design(g)
-    SC.build_steering(d, st)
-    SC.build_pedals(d, pd, g.lay)
-    SC.build_seat(d, se)
-    SC.build_firewall(d, fw, g)
-    SC.build_head_restraint(d, hr)
-    SC.build_rack_mount(d, rm)
+    import_from(d, "controls", list(CONTROLS_MATERIALS), out)
     import fs_controls as C
     import fs_systems as SY
     for pn, mat in CONTROLS_MATERIALS.items():
@@ -398,10 +415,8 @@ def weigh_laid_up(d, part):
 def build_aero(d, out):
     import fs_aero as AE
     D = AE.design()
-    for wn, dw in D.items():
-        d.call("add_part", name=wn)
-        d.call("set_active_part", part=wn)
-        AE.build_wing(d, dw, log=lambda *a: None)
+    import_from(d, "aero", list(D), out)
+    for wn in D:
         set_part_material(d, wn, "carbon_fibre")
         weigh_laid_up(d, wn)
     d.call("add_assembly", name="Aero (car)")
