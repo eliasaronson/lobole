@@ -315,8 +315,7 @@ without fields the strict client now requires, so run it with
 only under `--offscreen`, so its side of `first-render/*` is a wrapper that
 turns `--headless` into `--offscreen`; 0.4.0's headless AppImage cannot
 render on NixOS at all (its loader, inside the AppImage's own `/nix`, sees no
-driver), so that comparison is made against v0.4.0 built from its tag
-instead.
+driver), so on NixOS that side needs v0.4.0 built from its tag.
 
 ## Injected slowdowns
 
