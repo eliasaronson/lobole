@@ -39,13 +39,21 @@ LeftOutRows(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l) {
 
 std::string
 LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
-            double modelled, double body, double filled = -1.0) {
+            double modelled, double body, double filled = -1.0,
+            double fill = 0.0) {
   char buf[600];
-  const double share = body > 0 ? 100.0 * modelled / body : 0.0;
+  const double share = body > 0 ? 100.0 * (modelled + fill) / body : 0.0;
   std::snprintf(buf, sizeof buf,
                 "the shell models %.4g mm^3 of the body's %.4g mm^3 (%.0f %%)",
-                modelled, body, share);
+                modelled + fill, body, share);
   std::string s = buf;
+  if (fill > 0.0) {
+    std::snprintf(buf, sizeof buf,
+                  ": its walls %.4g mm^3 and its fill, as tet10 tied to "
+                  "them, %.4g",
+                  modelled, fill);
+    s += buf;
+  }
   if (share < 95.0) {
     std::snprintf(buf, sizeof buf,
                   "; the other %.0f %% of its material is not in the model "
@@ -54,7 +62,7 @@ LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
                   "root under a junction, many times the part's)",
                   100.0 - share);
     s += buf;
-    if (filled > 0.01 * body) {
+    if (filled > 0.01 * body && fill <= 0.0) {
       std::snprintf(buf, sizeof buf,
                     "; %.4g mm^3 of it (%.0f %% of the body) is solid under "
                     "the picked faces thicker than their walls (over_fill "
@@ -102,9 +110,12 @@ SimShellPlan ShellPlanOf(const Document& part, const fem::ResolvedShell& r) {
   out.modelled_volume_mm3 = r.plan.modelledVolumeMm3;
   out.body_volume_mm3 = r.plan.bodyVolumeMm3;
   out.filled_volume_mm3 = r.plan.filledVolumeMm3;
+  if (r.plan.fill)
+    out.fill_volume_mm3 = r.plan.fillVolumeMm3;
   out.left_out = LeftOutRows(r.plan.leftOut);
   out.note = LeftOutNote(r.plan.leftOut, r.plan.modelledVolumeMm3,
-                         r.plan.bodyVolumeMm3, r.plan.filledVolumeMm3);
+                         r.plan.bodyVolumeMm3, r.plan.filledVolumeMm3,
+                         r.plan.fill ? r.plan.fillVolumeMm3 : 0.0);
   return out;
 }
 
@@ -124,7 +135,8 @@ SimShellBodyResult ShellBodyOf(const Document* part,
   out.modelled_volume_mm3 = s.modelledVolumeMm3;
   out.body_volume_mm3 = s.bodyVolumeMm3;
   out.left_out = LeftOutRows(s.leftOut);
-  out.note = LeftOutNote(s.leftOut, s.modelledVolumeMm3, s.bodyVolumeMm3);
+  out.note = LeftOutNote(s.leftOut, s.modelledVolumeMm3, s.bodyVolumeMm3, -1.0,
+                         s.fillTets > 0 ? s.fillVolumeMm3 : 0.0);
   // Each surface's peak: the top is the side the faces were picked on.
   const fem::FemResults& r = b.Case(k);
   if (!r.stressTop.empty() && r.stressTop.size() == b.mesh.nodes.size()) {
@@ -151,6 +163,10 @@ SimShellBodyResult ShellBodyOf(const Document* part,
   }
   if (s.junctionNodes > 0)
     out.junction_nodes = s.junctionNodes;
+  if (s.footNodes > 0)
+    out.foot_nodes = s.footNodes;
+  if (s.fillTets > 0)
+    out.fill = SimShellFill{s.fillVolumeMm3, s.fillTets, s.fillTiedNodes};
   // Each laminate's plies (docs/simulation/README.md#laminates): what it
   // is, and each ply's peaks in its own axes for case `k`.
   if (!s.laminates.empty()) {

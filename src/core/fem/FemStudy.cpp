@@ -4112,7 +4112,7 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
     StudyBodyResult sbr;
     sbr.bodyIndex = jb.bodyIndex;
     sbr.bodyName = jb.bodyName;
-    if (jb.shell && !jb.shell->tiedBodies.empty()) {
+    if (jb.shell && (!jb.shell->tiedBodies.empty() || jb.shell->fill)) {
       std::vector<StudyJobBody*> solids;
       for (const int t : jb.shell->tiedBodies)
         for (StudyJobBody& o : in.bodies)

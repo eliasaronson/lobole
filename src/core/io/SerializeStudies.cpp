@@ -1607,6 +1607,13 @@ json ShellToJson(const fem::StudyBodyResult::Shell& s) {
   }
   if (s.junctionNodes > 0)
     out["junction_nodes"] = s.junctionNodes;
+  // A thin wall tied over a thick one's foot, and the fill as tets (vNEXT).
+  if (s.footNodes > 0)
+    out["foot_nodes"] = s.footNodes;
+  if (s.fillTets > 0)
+    out["fill"] = {{"volume_mm3", s.fillVolumeMm3},
+                   {"tets", s.fillTets},
+                   {"tied_nodes", s.fillTiedNodes}};
   return out;
 }
 
@@ -1615,11 +1622,11 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
   const std::string at = what + ": a shell model";
   if (!j.is_object())
     throw std::runtime_error(at + " is not an object");
-  readctx::RefuseUnknownKeys(j,
-                             {"elements", "nodes", "faces",
-                              "modelled_volume_mm3", "body_volume_mm3",
-                              "left_out", "laminates", "junction_nodes"},
-                             at);
+  readctx::RefuseUnknownKeys(
+      j,
+      {"elements", "nodes", "faces", "modelled_volume_mm3", "body_volume_mm3",
+       "left_out", "laminates", "junction_nodes", "foot_nodes", "fill"},
+      at);
   fem::StudyBodyResult::Shell s;
   s.on = true;
   s.elements = j.value("elements", 0);
@@ -1644,6 +1651,15 @@ fem::StudyBodyResult::Shell ShellFromJson(const json& j,
     s.leftOut.push_back(std::move(lo));
   }
   s.junctionNodes = j.value("junction_nodes", 0);
+  s.footNodes = j.value("foot_nodes", 0);
+  if (j.contains("fill")) {
+    const json& fj = j.at("fill");
+    readctx::RefuseUnknownKeys(fj, {"volume_mm3", "tets", "tied_nodes"},
+                               at + ".fill");
+    s.fillVolumeMm3 = fj.value("volume_mm3", 0.0);
+    s.fillTets = fj.value("tets", 0);
+    s.fillTiedNodes = fj.value("tied_nodes", 0);
+  }
   for (const json& lj : j.value("laminates", json::array())) {
     readctx::RefuseUnknownKeys(lj,
                                {"faces", "reference", "plies",

@@ -2439,6 +2439,13 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             for (int k = 0; k < 3; ++k)
               CHECK(l->point[k] == row[2][k].get<double>());
           }
+        // vNEXT: a shell region's fill meshed as tets, [region, fill].
+        if (expect.contains("shell_fill"))
+          for (const nlohmann::json& row : expect.at("shell_fill")) {
+            const size_t r = row[0].get<size_t>();
+            REQUIRE(r < sim.Geometry().shells.size());
+            CHECK(sim.Geometry().shells[r].fill == row[1].get<bool>());
+          }
         if (expect.contains("spread_point_exprs"))
           for (const nlohmann::json& row : expect.at("spread_point_exprs")) {
             const fem::Load* l =

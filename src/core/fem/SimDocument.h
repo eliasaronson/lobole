@@ -157,12 +157,16 @@ struct ShellRegion {
   // Solid bodies of the part bonded to this shell's body where they touch,
   // solved with it as tet10 (#a-shell-tied-to-a-solid), by name.
   std::vector<std::string> tie;
+  // The body's fill -- what its walls leave out, a filled root or trailing
+  // edge -- meshed as tet10 and tied to the walls (vNEXT,
+  // #a-fill-in-the-same-body). A body's, when any of its regions says so.
+  bool fill = false;
   bool operator==(const ShellRegion& o) const {
     if (body != o.body || smooth != o.smooth ||
         faces.size() != o.faces.size() ||
         thickness.value != o.thickness.value ||
         thickness.expr != o.thickness.expr || !(layup == o.layup) ||
-        tie != o.tie)
+        tie != o.tie || fill != o.fill)
       return false;
     for (size_t i = 0; i < faces.size(); ++i)
       if (faces[i].featureId != o.faces[i].featureId ||

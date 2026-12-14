@@ -429,6 +429,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A simulation's shell region takes `fill` (the body's fill meshed as tet10 and tied to its walls: docs/simulation/README.md#a-fill-in-the-same-body); a shell result keeps `foot_nodes` (a thin wall tied over a thick one's foot) and `fill` {volume_mm3, tets, tied_nodes}. Golden `vNEXT-shell-fill`. |
 
 ## Paths in a project
 

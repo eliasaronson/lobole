@@ -826,6 +826,8 @@ uint64_t GeometryHash(const SimGeometry& geometry) {
         for (const std::string& b : r.tie)
           h.Str(b);
       }
+      if (r.fill)
+        h.Str("fill");
     }
   }
   const uint64_t d = h.Digest();

@@ -112,6 +112,9 @@ json GeometryJson(const fem::SimGeometry& g) {
         rj["layup"] = DocumentIO::LayupToJson(r.layup);
       if (!r.tie.empty())
         rj["tie"] = r.tie;
+      // The body's fill meshed as tets (vNEXT).
+      if (r.fill)
+        rj["fill"] = true;
       out["shells"].push_back(std::move(rj));
     }
   }
@@ -206,8 +209,8 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
         throw std::runtime_error(at + " is not an object");
       readctx::RefuseUnknownKeys(rj,
                                  {"body", "faces", "thickness_mm",
-                                  "thickness_mm_expr", "smooth", "layup",
-                                  "tie"},
+                                  "thickness_mm_expr", "smooth", "layup", "tie",
+                                  "fill"},
                                  at);
       fem::ShellRegion r;
       if (rj.contains("body")) {
@@ -248,6 +251,11 @@ fem::SimGeometry GeometryFromJson(const json& j, fem::SubjectKind subject) {
             throw std::runtime_error(at + ": `tie` is a list of body names");
           r.tie.push_back(b.get<std::string>());
         }
+      }
+      if (rj.contains("fill")) {
+        if (!rj.at("fill").is_boolean())
+          throw std::runtime_error(at + ": fill is true or false");
+        r.fill = rj.at("fill").get<bool>();
       }
       g.shells.push_back(std::move(r));
     }

@@ -1217,6 +1217,8 @@ SimGeometryRow SimGeometryOf(ui::AppState& state, const fem::SimDocument& sim) {
       row.layup = LayupOf(r.layup);
     if (!r.tie.empty())
       row.tie = r.tie;
+    if (r.fill)
+      row.fill = true;
     // What it resolves to: its body's shell, every region of that body
     // together (several regions of one body are its zones).
     const fem::ResolvedShell* mine = nullptr;
@@ -1666,7 +1668,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(max stress, Tsai-Wu) in study_results' shell block; tie?: [names of "
      "solid bodies of the part] solved with the shell as tet10, bonded where "
      "they touch, the shell's rotations carried into them "
-     "(#a-shell-tied-to-a-solid; static only)}. Several entries may name "
+     "(#a-shell-tied-to-a-solid; static only); fill?: true models what the "
+     "walls leave of the body (a root, a filled trailing edge) as tet10 tied "
+     "to them (#a-fill-in-the-same-body)}. Several entries may name "
      "one body: zones of it, each its own faces and wall or layup, a node "
      "where two walls meet split onto each wall's mid-surface and tied "
      "(#thick-to-thin-junctions); a face in two entries is refused. "
@@ -3290,13 +3294,15 @@ fem::SimGeometry SimGeometryEditOf(ui::AppState& state, Host& host,
         for (const auto& [k, x] : e.items())
           if (k != "faces" && k != "body" && k != "thickness_mm" &&
               k != "thickness_mm_expr" && k != "smooth" && k != "layup" &&
-              k != "tie")
+              k != "tie" && k != "fill")
             throw std::runtime_error(at + ": unknown key '" + k +
                                      "' (accepted: faces, body, "
                                      "thickness_mm, thickness_mm_expr, "
-                                     "smooth, layup, tie)");
+                                     "smooth, layup, tie, fill)");
         if (e.contains("smooth") && !e.at("smooth").is_boolean())
           throw std::runtime_error(at + ": smooth is true or false");
+        if (e.contains("fill") && !e.at("fill").is_boolean())
+          throw std::runtime_error(at + ": fill is true or false");
         fem::ShellRegion r;
         if (e.contains("body")) {
           if (!e.at("body").is_string())
@@ -3385,6 +3391,7 @@ fem::SimGeometry SimGeometryEditOf(ui::AppState& state, Host& host,
             r.tie.push_back(b.get<std::string>());
           }
         }
+        r.fill = e.value("fill", false);
         g.shells.push_back(std::move(r));
       }
   }

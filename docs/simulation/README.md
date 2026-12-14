@@ -4627,7 +4627,9 @@ the worse of top and bottom, top, mid-surface or bottom), as
   to now (`resolved`: body, faces and walls with each one's `over_fill`,
   the volumes and `filled_volume_mm3`, `left_out` and a note), and so does
   every result's body (`shell`, without the fill). What is left out does
-  not stiffen the model, so its stiffness is a lower bound.
+  not stiffen the model, so its stiffness is a lower bound. An entry with
+  `fill: true` models that fill as tets in the same body ([a fill in the
+  same body](#a-fill-in-the-same-body)).
 - `check_study` does not estimate a shell body's tets (no `mesh_memory`)
   and says what a shell refuses instead.
 - Several entries may name one body, each its own faces and wall or
@@ -4664,10 +4666,11 @@ cavity to the rest of the plate across the skin that cuts it (an
 endplate behind an element's hollow). A held node is never tied. Every
 piece of the mesh must reach a support, or the model is refused naming
 the faces of the piece that does not (a face that meets the rest only at
-a corner, or not at all). Mixed shell and solid elements in one body are
-not built: a fill is left out ([what the faces
-model](#which-faces-and-how-thick)); a solid BODY tied to the shell is
-([a shell tied to a solid](#a-shell-tied-to-a-solid)).
+a corner, or not at all). A thin wall that meets a much thicker one
+square to it is tied over the thick one's footprint
+([a thick wall on a thin one](#a-thick-wall-on-a-thin-one)). A fill is left
+out unless the entry asks for it as tets ([a fill in the same
+body](#a-fill-in-the-same-body)).
 
 ### The element
 
@@ -5036,6 +5039,69 @@ can see: the wall under it is the median of what is measured across it,
 and its `over_fill` says how much of it lies over solid half again
 thicker. Pick the stepped side, or the faces of each zone.
 
+### A thick wall on a thin one
+
+A wall that stands on another, its foot on the far side of the skin (a
+pylon on a skin, a web on a flange), is joined by the free-edge ties
+above: each node of its open edge carried by the nearest node of the
+skin. Where the standing wall is much the thicker (over 1.2 times, the
+two nearly square), that ties the skin along one line under the middle of
+a foot that is solid all the way across, and the skin bends under the
+whole foot: the answer is the line moment's, and it softens as the mesh
+refines. So every node of the thin wall within the thick one's footprint
+-- along the foot's line, no further past its ends than half an element,
+within half the thin wall of its mid-surface, inside the thick wall's
+half-thickness of the line -- is tied to the nearer end of the
+foot's nearest segment (`fem::MeshShellBody`), and the skin is held
+straight under the foot as the solid holds it. The result's shell block
+says how many nodes were tied that way (`foot_nodes`).
+
+**Measured** (the `shell_pylon` reference case: an 8 mm steel pylon 60
+tall on a 1.2 mm skin 200 long, clamped at its ends, plane strain, 10 N
+at the top), the top's motion against beam theory with the foot rigid,
+0.29524 mm:
+
+| tie | 4 mm elements | 2 mm | 1 mm |
+|---|---|---|---|
+| over the footprint | +5.8 % | +3.1 % | +1.3 % |
+| node to nearest node along the foot's line (before) | +16 % | +18 % | -- |
+| tet10 of the whole body | -0.1 % | +2.0 % | -- |
+
+The footprint tie converges on the rigid foot's answer; the line tie on
+the line moment's (0.3465, a foot of no width).
+
+### A fill in the same body
+
+`fill: true` on a shell entry models what the walls leave of the body --
+a root block under a junction, a filled trailing edge -- as tet10 in the
+same model (`fem::ResolveShells`, `FillOf`): each picked face is given a
+slab its wall thick (1.2 walls, into the body), the body is cut by them,
+and what is left past a wall's cube is the fill (refused when nothing is,
+or the cut fails). The fill is meshed by the solid mesher at the study's
+size and joined to the shell exactly as [a tied solid
+body](#a-shell-tied-to-a-solid) is: each tet10 node on a face the cut made
+against a slab is carried by the nearest shell node. A load on a face the
+fill owns goes to the fill; a support there holds the fill's nodes. The
+display mesh draws the fill's faces on the body's beside the shell's
+triangles, and the result's stresses read each node's own element. The
+plan's and the result's shell blocks say what was modelled
+(`fill_volume_mm3`; `fill` {volume_mm3, tets, tied_nodes}), and the note
+counts the fill in the share the model holds: a filled body's
+stiffness stops being a lower bound by the fill's share. A fill is
+in-house only (refused on CalculiX, as a tied solid is).
+
+**Measured** (the `shell_fill` reference case: `shell_pylon`'s T with a
+20 x 3 mm root round the pylon's foot, 1 mm elements), the top's motion:
+
+| model | top, mm | against |
+|---|---|---|
+| fill left out (`over_fill` on the skin, 2.8 k of 30.2 k mm^3 not modelled: 92 %) | 0.3022 | foot rigid only, 0.29497: +2.5 % |
+| `fill: true` (2208 mm^3, 11.8 k tets, 5034 nodes tied: 99 %) | 0.2330 | root rigid, 0.22844: +2.0 % |
+| tet10 of the whole body, 4 / 2 mm | 0.2302 / 0.2345 | |
+
+The fill takes 23 % off the deflection, and the filled shell model meets
+the whole body's tet10 at 2 mm to 0.6 %.
+
 ### A shell tied to a solid
 
 `tie: [BODY, ...]` on a shell region: solid bodies of the part (touching
@@ -5285,8 +5351,11 @@ result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_
 `tests/golden/simulation/v286-shell-point-force.json`, and the golden
 `tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
 and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
-plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference
-cases and the golden `tests/golden/simulation/v252-shell-layup.json`; a
+plate), the `shell_laminate`, `shell_step`, `shell_solid_t` and
+`shell_pylon` reference cases and the golden
+`tests/golden/simulation/v252-shell-layup.json`; a fill: the `shell_fill`
+reference case and the golden
+`tests/golden/simulation/vNEXT-shell-fill.json`; a
 sandwich's core: `[shells]`'s `sandwich: ...` and `laminate: a core's ...`
 cases, the `shell_sandwich` reference case and the golden
 `tests/golden/simulation/v259-sandwich-core-strength.json`; the

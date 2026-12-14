@@ -1,0 +1,24 @@
+{
+  "title": "A thick wall standing on a thin one, tied over its foot",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "an 8 mm steel pylon 60 tall on a 1.2 mm skin 200 long, both 40 wide, one body; the skin's outer face and one side of the pylon the shell (the pylon's foot on the skin's far side, tied over its footprint); the skin clamped at both ends, every face square to y on a roller (plane strain); 10 N along the skin at the pylon's top; 2 and 1 mm elements; the top's motion along the skin",
+  "quantities": {
+    "tip_2mm": {
+      "kind": "theory",
+      "source": "plane strain beams: the pylon a Timoshenko cantilever from the skin's top, its foot rigid; each half of the skin a beam clamped at its far end and built into the foot's edge 4 mm from the middle, turned theta and moved theta c by it, M = 2 E'I/a^3 (4 a^2 + 12 a c + 12 c^2) theta; plus the skin's stretch",
+      "value": 0.29524,
+      "unit": "mm",
+      "tolerance": 0.04,
+      "reason": "the skin is tied to the foot at the nodes within it, so the free span starts at the last such node, up to an element inside the foot's edge: soft by about the span's share of half an element (+3.1 % at 2 mm). Tied node to nearest node along the foot's middle line, as before, the skin bent under the whole foot: 0.3415 and 0.3485 mm at 4 and 2 mm (+16 %, +18 %), the line-moment answer c = 0, softening with the mesh. tet10 of the same body reads 0.2950 and 0.3012 at 4 and 2 mm, rising: the solid's root turns a little in the skin under it, which the rigid foot leaves out"
+    },
+    "tip_1mm": {
+      "kind": "theory",
+      "source": "as tip_2mm",
+      "value": 0.29524,
+      "unit": "mm",
+      "tolerance": 0.025,
+      "reason": "as tip_2mm, half the element: +1.3 %, converging on the rigid foot's answer (4 mm +5.8 %, 2 mm +3.1 %)"
+    }
+  }
+}

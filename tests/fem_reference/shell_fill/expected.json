@@ -1,0 +1,24 @@
+{
+  "title": "Shell and solid elements in one body: a pylon's filled root",
+  "procedure": "static shell",
+  "calculix": false,
+  "model": "shell_pylon's T (an 8 mm steel pylon 60 tall on a 1.2 mm skin 200 long, both 40 wide) with a 20 x 3 mm root block round the pylon's foot, one body; the skin's outer face and the pylon's side the shell; the skin clamped at both ends, every face square to y on a roller (plane strain); 10 N along the skin at the pylon's top; 1 mm elements; the top's motion along the skin with the root left out of the model and with it meshed as tet10 tied to the walls (shells: [{faces, fill: true}])",
+  "quantities": {
+    "tip_filled": {
+      "kind": "theory",
+      "source": "plane strain beams, as shell_pylon's: the pylon a Timoshenko cantilever from the root's top (57 mm free), the root rigid, each half of the skin a beam clamped at its far end and built into the root's edge 10 mm from the middle, M = 2 E'I/a^3 (4 a^2 + 12 a c + 12 c^2) theta; plus the skin's stretch",
+      "value": 0.228443,
+      "unit": "mm",
+      "tolerance": 0.04,
+      "reason": "+2.0 %: the root is not rigid, and the skin is tied to it at the nodes on its cut faces, an element inside its edge. tet10 of the whole body reads 0.2302 and 0.2345 mm at 4 and 2 mm, rising, which the filled shell model meets to 0.6 % with 11.8 k tets of root against the whole body's 44 k nodes; the same model with the root left out reads 0.3022 (tip_left_out), so the fill takes 23 % off the deflection"
+    },
+    "tip_left_out": {
+      "kind": "theory",
+      "source": "as tip_filled with only the pylon's foot rigid (c = 4 mm), the pylon free from the root's top: what the shell model leaves out it does not stiffen",
+      "value": 0.294975,
+      "unit": "mm",
+      "tolerance": 0.04,
+      "reason": "+2.5 %, the tie over the foot's footprint at 1 mm (shell_pylon, +1.3 %) plus the pylon's lower 3 mm carried by its tie arm across the root rather than by the root itself; the model's note says it is an upper bound and names the 8 % of the body left out"
+    }
+  }
+}

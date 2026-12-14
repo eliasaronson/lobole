@@ -17,11 +17,15 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -31,6 +35,7 @@
 #include <GeomAbs_SurfaceType.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <Precision.hxx>
+#include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -371,6 +376,94 @@ int RollerAxis(const TopoDS_Face& face) {
     if (std::abs(std::abs(c[k]) - 1.0) < 1e-9)
       return k;
   return -1;
+}
+
+// The body's fill (docs/simulation/README.md#a-fill-in-the-same-body): the
+// body less a slab under each picked face, the face thickened inward by its
+// wall and a fifth more (a wall a little off its measure would otherwise
+// leave a sliver of fill over the whole face, which no mesh resolves).
+// Pieces smaller than a cube of the mean wall (a nub where two slabs meet
+// at a corner) are left out. Into `plan.fillShape`, `plan.slabs` and
+// `plan.fillVolumeMm3`; false with `why` when the cut fails or leaves no
+// fill.
+bool FillOf(const TopoDS_Shape& body, const std::vector<TopoDS_Face>& all,
+            const std::vector<int>& faces, ShellPlan& plan, std::string* why) {
+  BRep_Builder bb;
+  TopoDS_Compound slabs;
+  bb.MakeCompound(slabs);
+  TopTools_ListOfShape tools;
+  BRepClass3d_SolidClassifier inBody(body);
+  for (size_t i = 0; i < faces.size(); ++i) {
+    // A copy: an offset or a boolean writes onto its argument's edges.
+    const TopoDS_Shape face = BRepBuilderAPI_Copy(all[faces[i]]).Shape();
+    const double depth = 1.2 * plan.thickness[i];
+    TopoDS_Shape slab;
+    // Thickened along the face's normal, inward: the side whose middle
+    // lies in the body.
+    for (const double sign : {-1.0, 1.0}) {
+      try {
+        BRepOffsetAPI_MakeThickSolid mk;
+        mk.MakeThickSolidBySimple(face, sign * depth);
+        if (!mk.IsDone())
+          continue;
+        const TopoDS_Shape s = mk.Shape();
+        const glm::dvec3 c = cad::Integrate(s).centerOfMass;
+        inBody.Perform(gp_Pnt(c.x, c.y, c.z), Precision::Confusion());
+        if (inBody.State() == TopAbs_IN) {
+          slab = s;
+          break;
+        }
+      } catch (const Standard_Failure&) {
+      }
+    }
+    if (slab.IsNull()) {
+      *why = "the wall under face " + std::to_string(faces[i]) +
+             " could not be thickened into the solid to cut its fill out";
+      return false;
+    }
+    tools.Append(slab);
+    bb.Add(slabs, slab);
+  }
+  TopoDS_Shape cutShape;
+  try {
+    TopTools_ListOfShape args;
+    args.Append(BRepBuilderAPI_Copy(body).Shape());
+    BRepAlgoAPI_Cut cut;
+    cut.SetArguments(args);
+    cut.SetTools(tools);
+    cut.SetNonDestructive(Standard_True);
+    cut.Build();
+    if (cut.IsDone())
+      cutShape = cut.Shape();
+  } catch (const Standard_Failure&) {
+  }
+  if (cutShape.IsNull()) {
+    *why = "the body less its walls (its fill) could not be cut";
+    return false;
+  }
+  const double tm = plan.meanWallMm;
+  TopoDS_Compound fill;
+  bb.MakeCompound(fill);
+  double volume = 0.0;
+  int pieces = 0;
+  for (TopExp_Explorer ex(cutShape, TopAbs_SOLID); ex.More(); ex.Next()) {
+    const double v = cad::Integrate(ex.Current()).volume;
+    if (v < tm * tm * tm)
+      continue;
+    bb.Add(fill, ex.Current());
+    volume += v;
+    ++pieces;
+  }
+  if (pieces == 0) {
+    *why = "its walls leave no fill to mesh (each picked face's wall and a "
+           "fifth more take all of the body): leave fill out";
+    return false;
+  }
+  plan.fillShape = fill;
+  plan.slabs = slabs;
+  plan.fillVolumeMm3 = volume;
+  LOG_INFO("fem shell: the fill is {} piece(s), {:.4g} mm^3", pieces, volume);
+  return true;
 }
 
 } // namespace
@@ -782,7 +875,18 @@ bool ResolveShells(const Document& part, const SimGeometry& geometry,
     const double tMean =
         pickedArea > 0.0 ? rs.plan.modelledVolumeMm3 / pickedArea : 0.0;
     rs.plan.meanWallMm = tMean;
-    if (rs.plan.modelledVolumeMm3 < 0.5 * rs.plan.bodyVolumeMm3) {
+    // The fill meshed as tet10 (#a-fill-in-the-same-body), when a region of
+    // the body asks.
+    for (const Zone& z : zones[bodyIndex])
+      rs.plan.fill = rs.plan.fill || geometry.shells[z.region].fill;
+    if (rs.plan.fill) {
+      std::string why;
+      if (!FillOf(shape, all, faces, rs.plan, &why))
+        return Refuse(error, what + ": fill: " + why);
+    }
+    // A fill modelled counts with the walls.
+    if (rs.plan.modelledVolumeMm3 + rs.plan.fillVolumeMm3 <
+        0.5 * rs.plan.bodyVolumeMm3) {
       char buf[400];
       std::snprintf(buf, sizeof buf,
                     "%s: its faces model %.4g mm^3 of body '%s''s %.4g mm^3 "
@@ -851,17 +955,21 @@ bool PlanSimShells(const Document& part, const SimGeometry& geometry,
                                  "' is a shell, and a shell is solved alone: "
                                  "not in a bonded group or beside a contact");
       if (study.solver == Solver::Calculix) {
-        if (std::any_of(rs.plan.faceLayup.begin(), rs.plan.faceLayup.end(),
-                        [](int l) { return l >= 0; }))
-          return Refuse(error, "body '" + bp.bodyName +
-                                   "' is a shell with a laminate, which "
-                                   "solves in-house (solver: auto or "
-                                   "in_house): CalculiX runs an isotropic "
-                                   "wall");
-        if (!rs.plan.tied.empty())
-          return Refuse(error, "body '" + bp.bodyName +
-                                   "' is a shell tied to a solid, which "
-                                   "solves in-house (solver: auto or "
+        for (const Layup& lay : rs.plan.layups)
+          for (const PlySpec& p : lay.plies)
+            if (p.core)
+              return Refuse(error, "body '" + bp.bodyName +
+                                       "' is a sandwich, whose core solves "
+                                       "in-house (solver: auto or "
+                                       "in_house): CalculiX's expanded "
+                                       "shell would read the core through "
+                                       "its thickness, which the section "
+                                       "does not state");
+        if (!rs.plan.tied.empty() || rs.plan.fill)
+          return Refuse(error, "body '" + bp.bodyName + "' is a shell " +
+                                   (rs.plan.fill ? "with its fill as tets"
+                                                 : "tied to a solid") +
+                                   ", which solves in-house (solver: auto or "
                                    "in_house)");
       }
       bp.shell = std::make_shared<const ShellPlan>(rs.plan);
@@ -902,6 +1010,66 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
   auto job = std::make_shared<ShellJob>();
   shell::Model& m = job->model;
   const size_t nn = surf->nodes.size();
+  // The fill (#a-fill-in-the-same-body): planned and meshed as a solid of
+  // its own -- tet10, the body's material, the study's supports and loads
+  // on the body's faces it lies on -- and tied to the walls at the solve.
+  // `fillFaceOf` each of its faces' face of the body (-1: a face the cut
+  // made, against a wall's slab).
+  std::vector<int> fillFaceOf;
+  std::set<int> fillOwns; // the body's faces the fill lies on
+  if (sp.fill) {
+    const std::vector<TopoDS_Face> fillFaces = FacesOf(sp.fillShape);
+    fillFaceOf.assign(fillFaces.size(), -1);
+    std::set<int> picked(sp.faces.begin(), sp.faces.end());
+    double scale = 1.0;
+    for (const double t : sp.thickness)
+      scale = std::max(scale, t);
+    for (size_t j = 0; j < fillFaces.size(); ++j) {
+      const std::optional<glm::dvec3> p = PointInside(fillFaces[j]);
+      if (!p)
+        continue;
+      for (size_t f = 0; f < all.size(); ++f) {
+        if (picked.count(static_cast<int>(f)))
+          continue;
+        Bnd_Box fb;
+        BRepBndLib::Add(all[f], fb);
+        fb.Enlarge(1e-4 * scale);
+        if (fb.IsOut(gp_Pnt(p->x, p->y, p->z)))
+          continue;
+        if (Distance(*p, all[f]) <= 1e-4 * scale) {
+          fillFaceOf[j] = static_cast<int>(f);
+          fillOwns.insert(static_cast<int>(f));
+          break;
+        }
+      }
+    }
+    StudyPlan fp;
+    fp.type = plan.type;
+    fp.solver = plan.solver;
+    fp.caseNames = plan.caseNames;
+    fp.numModes = plan.numModes;
+    fp.gravity = plan.gravity;
+    StudyBodyPlan fb;
+    fb.bodyIndex = bp.bodyIndex;
+    fb.bodyName = bp.bodyName + "'s fill";
+    fb.shape = sp.fillShape;
+    fb.settings = bp.settings;
+    fb.settings.faceSizes.clear();
+    fb.settings.walls.reset();
+    fb.mat = bp.mat;
+    for (const auto& [face, load] : bp.loads)
+      for (size_t j = 0; j < fillFaceOf.size(); ++j)
+        if (fillFaceOf[j] == face)
+          fb.loads.push_back({static_cast<int>(j), load});
+    fp.bodies.push_back(std::move(fb));
+    StudyJobInput fin;
+    std::string err;
+    if (!MeshPlannedStudy(fp, fin, &err) || fin.bodies.size() != 1)
+      return Refuse(error, who + "its fill: " + err);
+    job->fill = std::make_shared<StudyJobBody>(std::move(fin.bodies[0]));
+    job->fillTouch = sp.slabs;
+    job->fillFaceOf = fillFaceOf;
+  }
   std::map<int, double> faceT;
   std::map<int, int> faceLayup;
   for (size_t i = 0; i < sp.faces.size(); ++i) {
@@ -1155,7 +1323,18 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
       return Refuse(error, who + kAccepted + "; load " +
                                std::to_string(load.id) + " is a " +
                                LoadTypeToString(load.type));
+    // A face the fill lies on (#a-fill-in-the-same-body): the fill takes
+    // its force or pressure whole; a support holds the fill there and the
+    // shell nodes it reaches, if any.
+    const bool toFill = fillOwns.count(face) > 0;
+    const bool isSupport = load.type == LoadType::Fixed ||
+                           load.type == LoadType::Held ||
+                           load.type == LoadType::Roller;
+    if (toFill && !isSupport)
+      continue;
     const Reach r = reach(face, load.region);
+    if (r.nodes.empty() && toFill)
+      continue;
     if (r.nodes.empty())
       return Refuse(error,
                     who + LoadTypeToString(load.type) + " " +
@@ -1477,6 +1656,110 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
         break;
       }
     }
+    // A thick wall standing on a thinner one (a pylon on a skin: a T) meets
+    // it over its whole foot, not along a line. Tied node to nearest node,
+    // the thin wall was free to bend under the foot and took the thick
+    // one's moment along one row. So each thin node under the foot --
+    // within half the thick wall of its mid-surface, along the free edge
+    // the thick wall ends at -- is carried by the nearest of that edge's
+    // nodes, which become masters: the foot is as rigid as the solid
+    // there, many thin walls thick.
+    {
+      // A free-edge node tied onto a wall under 1/1.2 of its own, the two
+      // more than 60 degrees apart (a step's walls lie parallel and keep
+      // their ties).
+      std::vector<char> foot(nn, 0);
+      for (const shell::Tie& t : m.ties)
+        if (wall[t.slave] > 1.2 * wall[t.master] &&
+            std::abs(glm::dot(m.normals[t.slave], m.normals[t.master])) < 0.5)
+          foot[t.slave] = 1;
+      // The foot's edge: free edges both of whose nodes are so tied, and
+      // such a node alone where it has no such neighbour.
+      std::vector<std::pair<int, int>> segs;
+      std::vector<char> inSeg(nn, 0);
+      for (const auto& [e, n] : uses)
+        if (n == 1 && foot[e.first] && foot[e.second]) {
+          segs.push_back(e);
+          inSeg[e.first] = inSeg[e.second] = 1;
+        }
+      for (size_t i = 0; i < nn; ++i)
+        if (foot[i] && !inSeg[i])
+          segs.push_back({int(i), int(i)});
+      std::vector<int> footMaster(nn, -1);
+      std::vector<double> footDist(nn, 0.0);
+      for (const auto& [a, b] : segs) {
+        const glm::dvec3 &xa = m.nodes[a], &xb = m.nodes[b];
+        const glm::dvec3 ab = xb - xa;
+        const double len2 = glm::dot(ab, ab);
+        // The thin wall's normal: the node the edge was tied onto's.
+        const glm::dvec3 thinN = m.normals[masterOf[a]];
+        const auto c0 = cell(0.5 * (surf->nodes[a] + surf->nodes[b]));
+        for (long long dx = -1; dx <= 1; ++dx)
+          for (long long dy = -1; dy <= 1; ++dy)
+            for (long long dz = -1; dz <= 1; ++dz) {
+              const auto it = grid.find({c0[0] + dx, c0[1] + dy, c0[2] + dz});
+              if (it == grid.end())
+                continue;
+              for (const int p : it->second) {
+                if (foot[p] || isHeld[p] || role[p] == 2)
+                  continue;
+                // A node of the thin wall (the thick wall's own lie across
+                // its normal).
+                if (std::abs(glm::dot(m.normals[p], thinN)) < 0.5)
+                  continue;
+                const glm::dvec3& x = m.nodes[p];
+                // Along the edge, past its ends by half the segment: each
+                // node carries the thin wall half way to its neighbours.
+                const double s = len2 > 0.0 ? glm::dot(x - xa, ab) / len2 : 0.0;
+                if (s < -0.5 || s > 1.5)
+                  continue;
+                const glm::dvec3 y = xa + std::clamp(s, 0.0, 1.0) * ab;
+                const int end = s < 0.5 ? a : b;
+                if (std::abs(glm::dot(x - y, m.normals[end])) >
+                        0.5 * wall[end] * (1.0 + 1e-6) ||
+                    glm::length(x - y) > reach)
+                  continue;
+                const double dn = glm::length(x - m.nodes[end]);
+                if (footMaster[p] < 0 || dn < footDist[p]) {
+                  footMaster[p] = end;
+                  footDist[p] = dn;
+                }
+              }
+            }
+      }
+      int spread = 0;
+      std::vector<char> footHolds(nn, 0);
+      for (size_t p = 0; p < nn; ++p)
+        if (footMaster[p] >= 0) {
+          ++spread;
+          footHolds[footMaster[p]] = 1;
+        }
+      if (spread > 0) {
+        // The foot's edge nodes that carry a thin node are masters now, the
+        // thin nodes under the foot (and whatever was tied to them) their
+        // slaves; a foot node that carries none keeps its first tie.
+        std::vector<int> slaveOf(nn, -1);
+        for (const shell::Tie& t : m.ties)
+          if (!footHolds[t.slave])
+            slaveOf[t.slave] = t.master;
+        for (size_t p = 0; p < nn; ++p)
+          if (footMaster[p] >= 0)
+            slaveOf[p] = footMaster[p];
+        // A master that is a slave: carried by the end of its chain.
+        for (size_t i = 0; i < nn; ++i)
+          for (int hops = 0;
+               slaveOf[i] >= 0 && slaveOf[slaveOf[i]] >= 0 && hops < 8; ++hops)
+            slaveOf[i] = slaveOf[slaveOf[i]];
+        m.ties.clear();
+        for (size_t i = 0; i < nn; ++i)
+          if (slaveOf[i] >= 0 && slaveOf[i] != int(i))
+            m.ties.push_back({int(i), slaveOf[i]});
+        LOG_INFO("fem shell: {} nodes of a thin wall tied over the foot of a "
+                 "thicker one",
+                 spread);
+      }
+      job->report.footNodes = spread;
+    }
     if (!m.ties.empty())
       LOG_INFO("fem shell: {} nodes of the shell's open edges tied across "
                "the solid between them",
@@ -1502,7 +1785,7 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     std::set<int> heldPieces;
     for (const shell::Hold& h : job->holds)
       heldPieces.insert(find(h.node));
-    std::map<int, std::set<int>> freeFaces; // piece -> its faces
+    std::map<int, std::set<int>> freeFaces;              // piece -> its faces
     std::map<int, std::pair<glm::dvec3, double>> freeAt; // area-weighted
     for (size_t t = 0; t < tris.size(); ++t) {
       const int piece = find(tris[t][0]);
@@ -1516,7 +1799,9 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
         freeAt[piece].second += a;
       }
     }
-    if (!job->holds.empty() && !freeFaces.empty()) {
+    // (With a fill, a piece may be held through it: the solve names a
+    // motion the supports leave free.)
+    if (!job->holds.empty() && !freeFaces.empty() && !job->fill) {
       // Each free piece by where it is and how big, and its faces: an
       // index alone sent a generator to list_elements and a script.
       std::string names;
@@ -1644,11 +1929,56 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
     bt.faceIndex = surf->triFace[t];
     d.boundary.push_back(bt);
   }
+  // The fill's tets drawn beside the shell: its nodes are the model's
+  // from the shell's last (SolveTiedShell numbers the fill first), and its
+  // surface where it lies on the body's faces (the faces the cut made lie
+  // inside the body, against the walls).
+  int fillTets = 0;
+  if (job->fill) {
+    const FemMesh& fm = job->fill->mesh;
+    const int base = static_cast<int>(d.nodes.size());
+    const int model0 = static_cast<int>(m.nodes.size());
+    for (size_t i = 0; i < fm.nodes.size(); ++i) {
+      d.nodes.push_back(fm.nodes[i]);
+      job->displayOf.push_back({model0 + int(i), model0 + int(i)});
+    }
+    for (std::array<int, 10> q : fm.tets) {
+      for (int& v : q)
+        v += base;
+      d.tets.push_back(q);
+    }
+    for (FemMesh::BoundaryTri bt : fm.boundary) {
+      if (bt.faceIndex < 0 || bt.faceIndex >= int(fillFaceOf.size()) ||
+          fillFaceOf[bt.faceIndex] < 0)
+        continue;
+      for (int& v : bt.nodes)
+        v += base;
+      bt.faceIndex = fillFaceOf[bt.faceIndex];
+      d.boundary.push_back(bt);
+    }
+    fillTets = static_cast<int>(fm.tets.size());
+    // Its supports' nodes join the shell's, by load, for the reactions.
+    for (const SupportFacets& sf : job->fill->supports) {
+      std::set<int> once;
+      for (const int t : sf.tris)
+        for (const int v : fm.boundary[t].nodes)
+          once.insert(model0 + v);
+      bool merged = false;
+      for (ShellJob::Support& have : job->supports)
+        if (have.id == sf.id && sf.id != 0) {
+          have.nodes.insert(have.nodes.end(), once.begin(), once.end());
+          merged = true;
+        }
+      if (!merged)
+        job->supports.push_back(
+            {sf.id, sf.type, std::vector<int>(once.begin(), once.end())});
+    }
+  }
   d.stats.nodeCount = d.nodes.size();
-  d.stats.tetCount = 0;
-  d.stats.worstQuality = 1.0;
+  d.stats.tetCount = fillTets;
+  d.stats.worstQuality = job->fill ? job->fill->mesh.stats.worstQuality : 1.0;
   d.stats.shapeVolumeMm3 = sp.bodyVolumeMm3;
-  d.stats.volumeMm3 = sp.modelledVolumeMm3;
+  d.stats.volumeMm3 = sp.modelledVolumeMm3 + sp.fillVolumeMm3;
 
   StudyBodyResult::Shell& rep = job->report;
   rep.on = true;
@@ -1660,6 +1990,8 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
   rep.bodyVolumeMm3 = sp.bodyVolumeMm3;
   rep.leftOut = sp.leftOut;
   rep.junctionNodes = static_cast<int>(job->copies.size());
+  rep.fillVolumeMm3 = sp.fill ? sp.fillVolumeMm3 : 0.0;
+  rep.fillTets = fillTets;
   for (size_t l = 0; l < sp.layups.size(); ++l) {
     const Layup& lay = sp.layups[l];
     StudyBodyResult::Shell::Laminate lam;
@@ -1706,6 +2038,7 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
                     std::vector<shell::CaseResult>* allOut,
                     std::vector<shell::Mode>* modesOut = nullptr) {
   const ShellJob& job = *jb.shell;
+  const shell::Model& mod = model ? *model : job.model;
   const std::string who = "body '" + jb.bodyName + "': ";
   shell::Options so;
   const uint64_t available =
@@ -1774,7 +2107,7 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
     const double yield = jb.mat.yieldMPa;
     // A node of a laminate's element has no yield to read (its plies'
     // failure indices are its strength): no factor of safety there.
-    std::vector<char> layered(job.model.nodes.size(), 0);
+    std::vector<char> layered(mod.nodes.size(), 0);
     for (size_t e = 0; e < job.model.tris.size(); ++e)
       if (job.model.sections[job.model.triSection[e]].Layered())
         for (const int n : job.model.tris[e])
@@ -1824,12 +2157,20 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
       r.displacement = onDisplay(
           [&](int n) { return glm::dvec3(cr.u[n][0], cr.u[n][1], cr.u[n][2]); },
           glm::dvec3(0.0));
+      // A fill's node (#a-fill-in-the-same-body) reads its solid stress
+      // at both surfaces.
       const auto stressOn = [&](const std::vector<Stress>& s) {
         std::vector<Stress> out(nd);
         for (size_t k = 0; k < nd; ++k) {
           const auto [a, b] = job.displayOf[k];
+          const Stress& sa = mod.IsSolidNode(a)
+                                 ? cr.solidStress[a - mod.solid.firstNode]
+                                 : s[a];
+          const Stress& sb = mod.IsSolidNode(b)
+                                 ? cr.solidStress[b - mod.solid.firstNode]
+                                 : s[b];
           for (int q = 0; q < 6; ++q)
-            out[k][q] = 0.5 * (s[a][q] + s[b][q]);
+            out[k][q] = 0.5 * (sa[q] + sb[q]);
         }
         return out;
       };
@@ -1878,7 +2219,7 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
           const glm::dvec3 mo(cr.reaction[n][3], cr.reaction[n][4],
                               cr.reaction[n][5]);
           rr.forceN += f;
-          rr.momentNmm += glm::cross(job.model.nodes[n], f) + mo;
+          rr.momentNmm += glm::cross(mod.nodes[n], f) + mo;
         }
         r.reactions.push_back(rr);
       }
@@ -1951,18 +2292,85 @@ bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
   std::iota(shellMaster.begin(), shellMaster.end(), 0);
   for (const shell::Tie& t : m.ties)
     shellMaster[t.slave] = t.master;
-  Bnd_Box box;
-  BRepBndLib::Add(job.shape, box);
   double meanWall = 0.0;
   for (const auto& [f, t] : job.report.faceThickness)
     meanWall = std::max(meanWall, t);
   const double tol = 0.02 * meanWall + 1e-4;
-  box.Enlarge(tol);
+  // The shell's nodes by cell, for the nearest one to each solid node.
+  double cellMm = meanWall;
+  {
+    double sum = 0.0;
+    for (const auto& t : m.tris)
+      sum += glm::length(m.nodes[t[1]] - m.nodes[t[0]]);
+    if (!m.tris.empty())
+      cellMm = std::max(cellMm, sum / m.tris.size());
+  }
+  std::map<std::array<long long, 3>, std::vector<int>> grid;
+  const auto cellOf = [&](const glm::dvec3& p) {
+    return std::array<long long, 3>{(long long)std::floor(p.x / cellMm),
+                                    (long long)std::floor(p.y / cellMm),
+                                    (long long)std::floor(p.z / cellMm)};
+  };
+  for (int q = 0; q < shellNodes; ++q)
+    grid[cellOf(m.nodes[q])].push_back(q);
+  const auto nearestShellNode = [&](const glm::dvec3& p) {
+    const auto c = cellOf(p);
+    int best = -1;
+    double bd = 0.0;
+    // Rings out until the next ring lies beyond the best found.
+    for (long long ring = 0; ring < 64; ++ring) {
+      if (best >= 0 && (ring - 1) * cellMm > bd)
+        break;
+      for (long long dx = -ring; dx <= ring; ++dx)
+        for (long long dy = -ring; dy <= ring; ++dy)
+          for (long long dz = -ring; dz <= ring; ++dz) {
+            if (std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) != ring)
+              continue;
+            const auto it = grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
+            if (it == grid.end())
+              continue;
+            for (const int q : it->second) {
+              const double d = glm::length(m.nodes[q] - p);
+              if (best < 0 || d < bd) {
+                best = q;
+                bd = d;
+              }
+            }
+          }
+    }
+    if (best < 0)
+      for (int q = 0; q < shellNodes; ++q) {
+        const double d = glm::length(m.nodes[q] - p);
+        if (best < 0 || d < bd) {
+          best = q;
+          bd = d;
+        }
+      }
+    return best;
+  };
+  // The body's own fill first (#a-fill-in-the-same-body: the drawn mesh
+  // numbers its nodes from the shell's last), tied where it touches the
+  // walls' slabs; then each tied body, where it touches the shell body.
+  struct Tied {
+    StudyJobBody* body;
+    const TopoDS_Shape* touch;
+    bool fill;
+  };
+  std::vector<Tied> list;
+  if (job.fill)
+    list.push_back({job.fill.get(), &job.fillTouch, true});
+  for (StudyJobBody* sp : solids)
+    list.push_back({sp, &job.shape, false});
   std::vector<int> offsets, tiedCount;
-  for (StudyJobBody* sp : solids) {
-    StudyJobBody& s = *sp;
-    const std::string sw =
-        "body '" + s.bodyName + "' (tied to '" + jb.bodyName + "'): ";
+  int fillTied = 0;
+  for (const Tied& entry : list) {
+    StudyJobBody& s = *entry.body;
+    Bnd_Box box;
+    BRepBndLib::Add(*entry.touch, box);
+    box.Enlarge(tol);
+    const std::string sw = entry.fill ? "body '" + jb.bodyName + "''s fill: "
+                                      : "body '" + s.bodyName + "' (tied to '" +
+                                            jb.bodyName + "'): ";
     if (!s.pins.empty() || !s.contacts.empty() || !s.stabilized.empty() ||
         !s.rigidPartners.empty())
       return Refuse(error, sw + "a tied solid takes fixed and held supports, "
@@ -2039,36 +2447,48 @@ bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
     }
     // The tie: every surface node touching the shell body, carried by the
     // nearest shell node (its master) as a rigid link.
+    // The fill's: the nodes of the faces the cut made, against the walls'
+    // slabs (a face of the body that only touches a slab, where a slab runs
+    // past its wall's far side, is not tied).
     std::set<int> surface;
-    for (const FemMesh::BoundaryTri& bt : s.mesh.boundary)
+    for (const FemMesh::BoundaryTri& bt : s.mesh.boundary) {
+      if (entry.fill &&
+          (bt.faceIndex < 0 || bt.faceIndex >= int(job.fillFaceOf.size()) ||
+           job.fillFaceOf[bt.faceIndex] >= 0))
+        continue;
       for (const int v : bt.nodes)
         surface.insert(v);
+    }
     int count = 0;
     for (const int v : surface) {
       if (held[v])
         continue;
       const glm::dvec3& p = s.mesh.nodes[v];
-      if (box.IsOut(gp_Pnt(p.x, p.y, p.z)) || Distance(p, job.shape) > tol)
+      if (!entry.fill &&
+          (box.IsOut(gp_Pnt(p.x, p.y, p.z)) || Distance(p, *entry.touch) > tol))
         continue;
-      int best = -1;
-      double bd = 0.0;
-      for (int q = 0; q < shellNodes; ++q) {
-        const double d = glm::length(m.nodes[q] - p);
-        if (best < 0 || d < bd) {
-          best = q;
-          bd = d;
-        }
-      }
+      const int best = nearestShellNode(p);
       if (best < 0)
         continue;
       m.ties.push_back({v + offset, shellMaster[best]});
       ++count;
     }
     if (count == 0)
-      return Refuse(error, sw + "none of its surface touches '" + jb.bodyName +
-                               "' (within " + Mm(tol) +
-                               "), so nothing ties them; a tie bonds bodies "
-                               "where they touch");
+      return Refuse(
+          error,
+          sw + (entry.fill ? "none of its surface touches the walls (within " +
+                                 Mm(tol) + "), so nothing ties it to them"
+                           : "none of its surface touches '" + jb.bodyName +
+                                 "' (within " + Mm(tol) +
+                                 "), so nothing ties them; a tie bonds "
+                                 "bodies where they touch"));
+    if (entry.fill) {
+      fillTied = count;
+      offsets.erase(offsets.end() - 1);
+      LOG_INFO("fem shell: '{}''s fill tied to its walls at {} nodes",
+               jb.bodyName, count);
+      continue;
+    }
     tiedCount.push_back(count);
     LOG_INFO("fem shell: '{}' tied to '{}' at {} of its surface nodes",
              s.bodyName, jb.bodyName, count);
@@ -2078,6 +2498,7 @@ bool SolveTiedShell(const StudyJobInput& in, StudyJobBody& jb,
   if (!SolveShellWith(in, jb, sbr, rt, options, error, &m, &holds, &cases, &all,
                       &modes))
     return false;
+  sbr.shell.fillTiedNodes = fillTied;
   if (modal) {
     // Each solid's mode shapes from its nodes in the model (the shell's are
     // drawn by SolveShellWith); the frequencies are the system's.

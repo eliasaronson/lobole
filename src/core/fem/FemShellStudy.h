@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,14 @@ struct ShellPlan {
   // that no left-out face names.
   std::vector<double> overFill;
   double filledVolumeMm3 = 0.0;
+  // The body's fill meshed as tet10 and tied (ShellRegion::fill,
+  // docs/simulation/README.md#a-fill-in-the-same-body): the body less a
+  // slab under each picked face (its wall and a fifth more, so a wall a
+  // little off its measure leaves no sliver), `slabs` what its nodes are
+  // tied where they touch, and its volume (mm^3).
+  bool fill = false;
+  TopoDS_Shape fillShape, slabs;
+  double fillVolumeMm3 = 0.0;
 };
 
 struct ShellJob {
@@ -75,6 +84,14 @@ struct ShellJob {
   std::vector<int> tiedBodies;
   TopoDS_Shape shape;
   StudyBodyResult::Shell report;
+  // The body's fill as a solid of its own (ShellPlan::fill): its tet10
+  // mesh, supports and loads, numbered in the model from the shell's last
+  // node and drawn beside the shell's triangles, and the walls' slabs.
+  std::shared_ptr<StudyJobBody> fill;
+  TopoDS_Shape fillTouch;
+  // Each of the fill's faces' face of the body, -1 for a face the cut made
+  // against a wall's slab: what the fill is tied by.
+  std::vector<int> fillFaceOf;
 };
 
 // Why `study` cannot be solved with a shell body, naming what is accepted;

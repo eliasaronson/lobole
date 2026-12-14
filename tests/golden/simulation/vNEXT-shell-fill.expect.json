@@ -1,0 +1,6 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Rooted pylon"},
+  "studies": [[10, "Filled", true]],
+  "shell_fill": [[0, true]],
+  "next_id_above": 11
+}

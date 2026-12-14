@@ -1020,6 +1020,16 @@ struct StudyBodyResult {
     // Nodes split where two zones' walls meet (#thick-to-thin-junctions),
     // each copy on its own wall's mid-surface and tied to the thickest's.
     int junctionNodes = 0;
+    // Nodes of a thin wall tied over the foot of a thicker one standing on
+    // it (vNEXT, #thick-to-thin-junctions).
+    int footNodes = 0;
+    // The body's fill -- what its walls leave out, a filled root or
+    // trailing edge -- meshed as tet10 in the same model and tied to the
+    // walls (vNEXT, #a-fill-in-the-same-body): its volume, its tets and
+    // the fill's nodes tied. 0 tets when the fill is left out.
+    double fillVolumeMm3 = 0.0;
+    int fillTets = 0;
+    int fillTiedNodes = 0;
   };
   Shell shell;
   // A shell and the solids tied to it (docs/simulation/README.md

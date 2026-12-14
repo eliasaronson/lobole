@@ -156,11 +156,13 @@ struct SimShellPlan {
   double modelled_volume_mm3;
   double body_volume_mm3;
   double filled_volume_mm3;
+  // The fill meshed as tets (fill: true), its volume.
+  std::optional<double> fill_volume_mm3;
   std::vector<SimShellLeftOut> left_out;
   std::string note;
 };
 LOBOLE_RESULT(SimShellPlan, body, faces, modelled_volume_mm3, body_volume_mm3,
-              filled_volume_mm3, left_out, note)
+              filled_volume_mm3, fill_volume_mm3, left_out, note)
 
 // A shell region as set, and what it resolves to (or why it does not).
 struct SimShellRow {
@@ -172,11 +174,12 @@ struct SimShellRow {
   std::optional<bool> smooth;
   std::optional<SimLayup> layup;
   std::optional<std::vector<std::string>> tie;
+  std::optional<bool> fill;
   std::optional<SimShellPlan> resolved;
   std::optional<std::string> error;
 };
 LOBOLE_RESULT(SimShellRow, body, faces, thickness_mm, thickness_mm_expr,
-              measured, smooth, layup, tie, resolved, error)
+              measured, smooth, layup, tie, fill, resolved, error)
 
 struct SimGeometryRow {
   std::vector<SimSuppressedRow> suppressed;
@@ -1054,6 +1057,14 @@ struct SimShellLaminateResult {
 LOBOLE_RESULT(SimShellLaminateResult, faces, reference_direction, thickness_mm,
               mass_per_area_kg_m2, plies, core, governing, note)
 
+// A shell body's fill meshed as tet10 and tied to its walls.
+struct SimShellFill {
+  double volume_mm3;
+  int tets;
+  int tied_nodes;
+};
+LOBOLE_RESULT(SimShellFill, volume_mm3, tets, tied_nodes)
+
 struct SimShellBodyResult {
   int elements;
   int nodes;
@@ -1064,11 +1075,13 @@ struct SimShellBodyResult {
   std::string note;
   std::optional<SimShellSurfaces> surfaces;
   std::optional<int> junction_nodes;
+  std::optional<int> foot_nodes;
+  std::optional<SimShellFill> fill;
   std::optional<std::vector<SimShellLaminateResult>> laminates;
 };
 LOBOLE_RESULT(SimShellBodyResult, elements, nodes, faces, modelled_volume_mm3,
               body_volume_mm3, left_out, note, surfaces, junction_nodes,
-              laminates)
+              foot_nodes, fill, laminates)
 
 // --- beam studies (RemoteBeam.cpp, run_study, study_results) -----------------
 
