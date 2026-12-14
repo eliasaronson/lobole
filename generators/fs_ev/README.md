@@ -239,7 +239,7 @@ cannot take parts from another ([importing parts](../../docs/plans/import-parts.
 | `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts, the pedal pivots, the clevis pins, the wing-stay turnbuckles and the accumulator's pre-drilled brackets/rivnuts/inserts stay direct `add_fastener` / point fits where pattern mates do not apply (mechanisms, blind inserts or pre-drilled parts shared across stage documents). Every pattern-compatible bolted joint across the bodywork panels/shells, cockpit (tabs and master cylinders), aero mounts, brakes, HV, loom, cooling and systems uses hole patterns: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` / `pattern_batch` draws each joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into each mating/spacer part (`facing: same`), mates them by `add_mate {patterns}` in the lowest assembly holding both and fills every hole there (the body panels' own patterns are `fs_bodywork`'s). Those pattern joints have no coordinate fallback: a refusal stops the build |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the hoops' plates; stage_systems reports them (the TSAL's visibility, the envelopes' contents and the plain water's lines are `fs_sight`'s) |
-| `fs_sight.py` | the rules the app answers on the built car by lines of sight and convex hulls: the RPE (T 1.1.16) and the surface envelope (T 1.1.18) as `ConvexHull`s of a Derived copy of the frame's primary tubes in reference parts, a `contained_in` row per part a rule keeps inside one, EV 4.10.8's eyes, T 4.8.2's and T 7.2.3's lines to the driver (`line_of_sight` requirements), T 2.3.1's rays from inside the cockpit (`ray_cast`); stage_systems adds and checks them ([lines of sight and envelopes](#lines-of-sight-and-envelopes)) |
+| `fs_sight.py` | the rules the app answers on the built car by lines of sight and convex hulls: the RPE (T 1.1.16) and the surface envelope (T 1.1.18) as `ConvexHull`s of a Derived copy of the frame's primary tubes in reference parts, a `contained_in` row per part a rule keeps inside one, EV 4.10.8's eyes, T 4.8.2's and T 7.2.3's lines to the driver (`line_of_sight` requirements; a firewall's and a cover's own fasteners picked by the occurrence each rides, `riding`; the tubes the firewall is cut round, `firewall_members`; a cover's rating read from its part, `rated_covers`), T 2.3.1's rays from inside the cockpit (`ray_cast`); stage_systems adds and checks them ([lines of sight and envelopes](#lines-of-sight-and-envelopes)) |
 | `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); the `car_dynamics` stage reports it ([Dynamics](#dynamics)) |
 | `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); the `car_mass` stage reports it |
 | `corner_motion.py` | each corner held off what moves relative to its upright over the lock and the travel (T 2.6.4, T 2.8.3), in the corner stage, and in the car against the wings, the bodywork and the frame |
@@ -608,7 +608,11 @@ systems joint (`Design.joint`) is the same call on its two parts
   release (a clip); the head restraint's stand-offs clamped round the
   main hoop's V legs, its pad bonded to the plate; the firewall's two
   layers bonded and screwed (M5) to seven stand-offs welded to the main
-  hoop, its base and the plane cross.
+  hoop, its base and the plane cross; each tube through them in a split
+  silicone grommet (`Firewall grommets`, one body a tube:
+  `stage_controls.build_tube_grommets`), the tube's OD inside and the
+  hole's outside (`fs_controls.FW_GROMMET`, 3 mm), a 1 mm lip past each
+  face (T 4.8.5).
 - **Wings**: the front pylons each on a bracket welded to the lower front
   rail at x -500 (a web over the rail, a flange on the pylon's inner
   face), two M6 a side: one at the pylon's fix -- the point the aero
@@ -940,17 +944,18 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (a build without studies, 2026-12-13, the lines of
+`rules_report.md` (a build without studies, 2026-12-14, the lines of
 sight and envelopes the app's): of the 142 rows in
-`fs_rules.py` 126 pass, 3 are not checkable by the app, 9 are unchecked
+`fs_rules.py` 127 pass, 3 are not checkable by the app, 9 are unchecked
 (their studies not run: the frame's beam cases, EV 5.5.8, T 4.5.3/4,
-T 5.5.2, T 5.7.3) and 4 fail: EV 4.10.8 (the TSAL, read per direction:
-[the TSAL](#the-tsal-and-ev-4108s-reading)), T 4.8.2, T 7.2.3 and T 2.3.1
-(the app's lines and rays on the built car:
-[lines of sight and envelopes](#lines-of-sight-and-envelopes)).
-Of the rules the stages check beyond `fs_rules.py` 54 pass, 2 are not
+T 5.5.2, T 5.7.3) and 3 fail: EV 4.10.8 (the TSAL, read per direction:
+[the TSAL](#the-tsal-and-ev-4108s-reading)), T 4.8.2 and T 7.2.3
+(the app's lines on the built car:
+[lines of sight and envelopes](#lines-of-sight-and-envelopes)); T 2.3.1
+passes.
+Of the rules the stages check beyond `fs_rules.py` 55 pass, 2 are not
 checked (T 2.8.4, T 6.1.13: the controls' lines, `unresolved` in the
-project) and 5 fail: EV 4.10.7 (the TSAL just outside the app's RPE),
+project) and 4 fail:
 two of the dynamics' targets (the front bar's span,
 the roll damping), and two from the real motor's rear end (the motor's
 packaging is the other plan's item 13, with the roll centres, which moves
@@ -1060,12 +1065,12 @@ would otherwise face.
   against a 3 mm bound.
 - **T 2.3.1** is the app's now, cast in the systems stage on the built
   car ([lines of sight and envelopes](#lines-of-sight-and-envelopes)):
-  71 040 rays, 621 (0.87 %) leak low at the sides, where the panels the
-  generator cast as slabs leave paths into the sidepods; fails. The
-  generator's own cast (74 400 rays against the panels as slabs, 6 leaks,
-  0.008 %) closed its gaps by taking the sidepods to 1 mm of the main
-  hoop (an 8 mm slot was open behind them), their inner edge 12 mm off
-  the side tubes and their top to the surround.
+  71 040 rays, 24 (0.034 %) leak; passes, with the coolant shields among
+  the cockpit's closers (before them, 621 leaked low at the sides into
+  the sidepods). The generator's own cast (74 400 rays against the panels
+  as slabs, 6 leaks, 0.008 %) closed its gaps by taking the sidepods to
+  1 mm of the main hoop (an 8 mm slot was open behind them), their inner
+  edge 12 mm off the side tubes and their top to the surround.
 - **T 2.3.4 [reading]**: the footwell's panels start ahead of the front
   wheels; their forward-facing ends (3.5 mm, R 3.2) lie inside the nose's
   rear section in front view, so the nose meets a pedestrian first. Below
@@ -1779,9 +1784,14 @@ helmet." Checked by the app's lines
 radiators, the pumps, the header tanks, the catch cans, the fittings in
 the hoses and every hose but the motors' (the rule's exception) to the
 tallest driver's body under that plane, against the TS firewalls and the
-covers below (`fs_sight.WATER_COVERS`). On the built car it fails: the
-covers below, as parts, leave lines past their edges that the polygons
-the generator cast against closed.
+covers below (`fs_sight.WATER_COVERS`), each counted only with its
+rating recorded on its part (`service_max_c`: the aluminium 100 C, the FR-4
+130 C, the silicone 200 C, the cover panels' layup 100 C). On the built car
+it fails: the covers below, as parts, leave lines past their edges that
+the polygons the generator cast against closed (through the shield's
+cut-outs round the radiator's tabs, low, and over its top through the
+unrated sidepod skin and cockpit surround: [lines of sight and
+envelopes](#lines-of-sight-and-envelopes)).
 
 - **The coolant shield** (`fs_systems.coolant_shield`, one part a side):
   1 mm 5052-H32, bent and riveted. Its wall stands on the faces of tabs on
@@ -1861,7 +1871,7 @@ the accumulator put them.
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: listed |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
-| TSAL | printed PETG cap and foot, a 32 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, 87 mm ahead of its plane at y -109, z 1056-1090 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
+| TSAL | printed PETG cap and foot, a 20 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, just behind the top bar (its axis 27 mm aft of the hoop's plane) at y -90, z 1056-1076 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -1940,7 +1950,9 @@ estimate; the motor's M20 gland closes on the trefoil.
 connectors and the fuse block) up to a junction over the VCU's plugs,
 forward along the right of the cockpit to a junction behind the dash (the
 AiM's plug; along the bulkhead's upper support to the APPS), and back
-through the firewall's grommet to a junction that sends it aft to the
+through the firewall's grommet (a bought one seated in the app's openings
+through both layers, `stage_systems.firewall_openings`) to a junction
+that sends it aft to the
 brake light, up through the TS cover to the master switches (and on up
 the hoop to the TSAL) and across the firewall's TS face to the TSAC's LV
 connector. Its wire list is the car's circuits, a gauge per circuit
@@ -2324,35 +2336,47 @@ directions) and what hid each.
 **The lamp** (EV 4.10.7: lower than the main hoop's highest point and no
 lower than 75 mm under it, it and its mounting inside the RPE, clear of
 the helmet; the zone requirement checks the heights, a `contained_in`
-row the RPE): a 32 mm lens 22
-mm tall, its cap no wider than the lens (the old 52 mm cap hid the lens's
-top band from every eye above it), on a 4 mm foot screwed down to a
-machined 6061 arm bolted to a tab on the main hoop's right leg, 87 mm
-ahead of the hoop's plane at y -109, its foot 75 mm under the hoop's top
-(the helmet 186 mm off). At y -115, the search's best, the cap's outboard
-rim stood 1.2 mm out of the RPE where the hull narrows over the hoop's
-bend, and the arm's front outboard corner 1.6 mm: the lamp 6 mm inboard
-(4 was inside, moved in place against the app's `contained_in`) and that
-corner rounded on 24 mm. The brake light's tab on the rear top is its own
-part (`Brake light tab (frame weld-on)`): it was the TSAL tab's part, so
-EV 4.10.7 held it inside the RPE too (3.1 mm out). Nothing over the lens
-is wider than it, and what holds it is under it.
+row the RPE): a 20 mm polycarbonate tube lens 12 mm tall, its 3 mm cap
+no wider than the lens, on a 5 mm foot (two M4 heat-set inserts from
+below, outside the lens) screwed to the shelf of a machined 6061 arm
+bolted to a tab on the main hoop's right leg's aft face. It stands just
+behind the top bar: its axis 27 mm aft of the hoop's plane (2 mm off the
+bar's rear face) at y -90, its foot 75 mm under the hoop's top, the lens
+from 70 to 58 mm under it. The shelf's aft outboard corner is cut on a
+diagonal from behind the flange to the lamp's side: square, it stood 2.1
+mm out of the RPE where the hull narrows over the hoop's bend. Nothing
+over the lens is wider than it, and what holds it is under it. The loom's
+branch to it runs up the leg behind the arm's flange and into the lead
+from below.
 
-**The search** (`fs_systems.TSAL_*`; offline over the reading's rays): in
-the hoop's plane under the top bar (the rounds before) no height or y
-passes: the bar hides the lens's top from 10-20 deg off the plane, outside
-the 10 deg allowance, and the plane V's legs (at y +-17 at the lamp's
-height) hide it from the other side (the lamp as it was: 233 directions
-seen, 19 excused, 108 hidden without its 52 mm cap; with the cap, which
-overhung the lens, none); behind the plane it leaves the RPE; ahead
-of it (40-100 mm, y 0-140, its top 20-44 mm under the hoop's) the best is
-87 mm ahead at y +-115 at the 75 mm limit: **299 of 360 directions seen,
-61 hidden** (32-59 and 316-348 deg, the rear diagonals: the hoop's bend
-on the lamp's side, the plane V and the braces on the other), none
-excused. The stricter reading of the rounds before: 69 % of the eye
-points (51 % as it was, its cap left out). **EV 4.10.8 fails**: the frame (the main hoop's
-top and its V) decides it, and this round did not change the frame (the
-wide top of the frame round broke the SES main hoop case).
+**The search** (`fs_systems.TSAL_*`): the reading's lines, cast first
+against the frame's tubes as capsules (bends included) over every place
+EV 4.10.7 allows -- ahead of the bar 2-100 mm off it, behind it 2-25, y
+-20 to -160, the lens 8-22 tall and 14-32 across, its bottom 71 to its
+top 3 mm under the hoop's top, each inside the RPE by its hull's support
+over 20 000 directions -- then the best in the app. No place passes:
+
+- **Ahead of the bar** the best hides 82 directions in the search (30-84
+  and 280-306 deg; the lamp as it was, 87 mm ahead at y -109, 80 in the
+  app). A line from the
+  lens to an eye behind the car climbs at most 0.52-0.55 (1.6 m up over
+  the eyes' 3 m), and the RPE's top ahead of the hoop falls from the
+  hoop's top to the front hoop's at 0.515: inside it the lens is under
+  the line from the bar's top to that eye, so the bar, the V and the
+  braces under it hide the rear diagonals.
+- **Behind the bar** the best hides 63 directions in the app (100-124
+  and 223-260 deg): the lamp sees forward under the bar, but the bar
+  hides the forward diagonals on the far side (the hoop itself, outside
+  the 10 deg its plane is excused) and the V and the braces the near
+  side's rear quarter. A smaller lens hides fewer (a 14 mm one 48 deg
+  in the search), at a lit face too small to read in sunlight; the 20 mm
+  lens is the one taken.
+
+**EV 4.10.8 fails**: 74 directions hidden on the built car (the row
+counts each degree not seen, the excused ones excepted), against 80 for
+the lamp ahead. The frame decides it (the hoop's top and its V and
+braces); a second lamp is not allowed (EV 4.10.1), so passing needs a
+change to the frame.
 
 ### Route clearance
 
@@ -2421,11 +2445,31 @@ points sampled off its own descriptors.
 - **T 4.8.2 and T 7.2.3**: a `line_of_sight` requirement per source,
   `expect: "blocked"`, `from` the part's occurrence, `to` the driver's
   body clipped at 100 mm over the helmet's bottom, `by` the firewalls
-  (`fs_sight.FIREWALLS`: the main firewall's two layers, the TS bay's lid,
-  front plate and skirt, the front duct and its footwell cover) and, for
-  the plain water, the covers (`WATER_COVERS`: the coolant shields, the
-  inverter hoses' shrouds, the catch cans' guards and the side panels
-  rated past 100 C). The sources are every TS part inside the RPE (the
+  (`fs_sight.FIREWALLS`: the main firewall's two layers and its grommets,
+  the TS bay's lid, front plate and skirt, the front duct and its
+  footwell cover) and, for the plain water, the covers (`WATER_COVERS`:
+  the coolant shields, the inverter hoses' shrouds, the catch cans'
+  guards and the footwell's side and slant panels). Read as the
+  team reads them:
+  - **a firewall's or a cover's own fasteners are firewall or cover**:
+    the leaves riding one (`attached_to`, followed through a stack:
+    `fs_sight.riding`), picked by occurrence, never by a part's name. The
+    seat is neither.
+  - **the tubes the firewall is cut round are firewall where they pass
+    it** (T 4.8.5: a pass-through sealed round it; T 4.8.8: the chassis may
+    protrude through it): `by` takes the frame's leaf with only those
+    members' bodies (`firewall_members`: the members a "<member> hole"
+    cut is made round), and each hole's annulus is closed by a split
+    silicone grommet bonded round the tube (`Firewall grommets`,
+    `stage_controls.build_tube_grommets`).
+  - **a cover counts only if permanently rated for 100 C** (T 7.2.3), as
+    recorded on its part: the variable `service_max_c` with its basis in
+    the comment (`fs_systems.set_service`; 6061-T6 100 C, FR-4 130 C, the
+    silicone 200 C, the panels' layup 100 C: `fs_car.PANEL_SERVICE`, the
+    class's figure for the layup specified, to confirm on the prepreg's
+    sheet). `cover_ratings_c` in the receipt names each, and a part with
+    none covers nothing.
+  The sources are every TS part inside the RPE (the
   outboard wheel motors' leads are EV 4.4.3's) and the TSAC's walls and
   lid; the plain water's are the radiators, pumps, header tanks, catch
   cans, the fittings and every hose but the wheel motors'. Each is
@@ -2459,61 +2503,70 @@ the driver as rods (a trunk of radius 100) and each source as at most
   from its farthest eyes only (2.3-2.6 m), past a cylinder along the
   frame graph's straight members; the real tube's bend stands higher over
   the lamp, and the app samples the whole lit face where the generator
-  cast to 96 points. Still a fail, as before. With the lamp at y -109
-  (EV 4.10.7, 2026-12-14): 280 seen, 80 hidden. No place EV 4.10.7
-  allows passes: the lamp must stand within 75 mm under the hoop's top,
-  where the 22 mm lens is under the top bar seen from behind (a line to
-  an eye 1.6 m up 3 m away rises 10 deg, 15 mm over the 87 mm to the
-  hoop's plane, and the lens's top is 43 mm under the bar's), so the rear
-  directions need a change to the frame or a second lamp.
-- **T 4.8.2 fails** (before: 3 850 944 rays, 0 missed). 22 of 23 sources
-  (all but the TSMP socket) have lines to the driver that cross no firewall. The fasteners that
-  clamp the TS bay's plates are most of the bay's: a line threads a 0.25
-  mm clearance hole beside its bolt and then the bolt, washer or nut,
-  which is not a firewall (counted as one, the inverters and the HV plug
-  go to 0 failing lines, the LV battery's case from 865 to 86). The rest
-  pass the firewall's top corners and the main hoop's legs (where the
-  plates end at the tubes; counting the frame as well leaves the TSAC
-  lid 14 085 of 2.68 M lines, the HV DC cables 8 298, the junction box
-  2 377, the HVD 1 331), and reach the driver's shoulders and upper arms,
-  which the rods did not reach.
-- **T 7.2.3 fails** (before: 1 148 736 rays, 0 missed): every plain-water
-  source, 0.03-17 % of its lines (the catch cans, the hose clamps, the
-  radiators and the header tanks the most; the bulkhead unions' 134 go
-  with the fasteners counted), past
-  the coolant shields' and side panels' edges and through the seat, to
-  the trunk and thighs low beside the seat, where the shield's polygon
-  reached and its part does not.
-- **T 2.3.1 fails** (before: 74 400 rays, 13 leaks, 0.018 %): 621 of
-  71 040 rays leak (0.87 %), low (z 100-300) at the sides: aft between
-  the seat and the TS bay, outboard past the main hoop's legs into the
-  sidepods' open rear, and forward through the radiators into the
-  sidepods' ducts. Nothing of the bodywork or the frame closes those
-  paths in the built car (the coolant shields, the radiators and the TS
-  bay stand in them, and are not the cockpit's closers); the generator's
-  panel slabs did.
-- **EV 4.10.7 fails** (before: the lamp 0.7 mm inside): the lamp 1.2 mm
-  outside the RPE (its lens's top outboard edge, at (1056, -126, 1086)),
-  the arm 1.6 mm, the `TSAL tab (frame weld-on)` part 3.1 mm (at (1732,
-  -52, 296)). The generator's RPE was the hull of the tubes' centrelines
-  with each face pushed out by the tube's radius, which reaches past the
-  tubes at the hull's edges; the app's is the hull of the tubes
-  themselves, round at the main hoop's top corner over the lamp. The
-  zone row still passes.
+  cast to 96 points. With the lamp behind the bar (2026-12-14, [the
+  TSAL](#the-tsal-and-ev-4108s-reading)): 74 hidden.
+- **T 4.8.2 fails** (before: 3 850 944 rays, 0 missed). On the build of
+  2026-12-13, 22 of 23 sources had lines to the driver that crossed no
+  firewall: through the clearance beside the TS bay's and the firewall's
+  bolts, past the tubes through the firewall's holes, and through the
+  holes' gaps. With those readings ([above](#lines-of-sight-and-envelopes):
+  the fasteners, the tubes where they pass, the tubes' grommets) and the
+  routes' grommets, **11 of 23 pass** (the TSAC lid 28 812 failing lines
+  -> 2 595, the junction box 24 947 -> 795, the HVD 15 704 -> 0, the cable
+  gland 17 123 -> 0). What is left (2026-12-14), by where the lines cross:
+  - through the **LV loom's own section in its grommet** at (y -80, z 327):
+    the TSAC lid and wall, the junction box, the data logger and its
+    fuse, the BSPD sensor, the TSMP resistor. The grommet is the
+    firewall; the run in its bore is not counted, because a route's part
+    is one body along its whole run and `by` cannot take only the piece
+    in the panel (docs/plans/pass-through-cutouts.md).
+  - through the **HV DC cables' own sections** where they pass the
+    firewall low on the left (y 205-236, z 130-160; 4 480 lines): the
+    cables are generator parts, not routes, so their holes have no
+    grommet or gland yet (the same plan).
+  - **inside the TS bay**, never crossing the main firewall: the LV
+    battery (86 lines; out past the skirt's top to the left upper arm)
+    and the inverters (245 and 230; past the bolts of the inverter
+    enclosure's centre rib and the LV plate's stand-offs).
+  The firewall's outline was not extended: no line of these crosses its
+  plane past its edges, at the top corners or outboard of the hoop's
+  legs.
+- **T 7.2.3 fails** (before: 1 148 736 rays, 0 missed): 26 of 28 sources,
+  0.2-14 % of their lines. The bulkhead unions pass (134 and 138 -> 0,
+  the shields' own fasteners counted). A cover counts only with its
+  recorded rating, so every cover is as before; the rest are within 1-3 %
+  of main's (the catch can 199 374 -> 188 817 of its lines, the
+  radiator 104 774 -> 104 599, the hose clamps 192 373 -> 186 453). The
+  shields were not extended. The paths, traced on the radiator: low,
+  through the shield's cut-outs round the radiator's weld-on tabs (each
+  tab fills its cut-out but for the margin, and is no cover), and
+  inboard to the thighs and feet; high, over the shield's top (z 382)
+  through the sidepod's skin and the cockpit surround, which carry no
+  rating, to the upper arms and trunk.
+- **T 2.3.1 passes** (before: 74 400 rays, 13 leaks, 0.018 %; on the
+  build of 2026-12-13, 621 of 71 040, 0.87 %): 24 of 71 040 rays leak
+  (0.034 %, under `B.LEAK_MAX` 0.1 %). The coolant shields close the
+  cockpit's sides between the seat and the radiators
+  (`fs_sight.COCKPIT_WALLS`), as the firewall's grommets close its holes.
+- **EV 4.10.7 passes** for the lamp, the arm and the tab (on the build of
+  2026-12-13 the lamp stood 1.2 mm out of the RPE, the arm 1.6 mm and the
+  tab 3.1 mm): the lamp behind the bar ([the
+  TSAL](#the-tsal-and-ev-4108s-reading)).
 - The other envelope rows pass as before (EV 4.4.1, EV 4.7.1, EV 4.8.1,
   T 11.7.2, T 2.8.9, T 6.1.9, T 11.12.3).
 
-The sight step adds its rows in 14 s and checks them in 178 s (each
-`line_of_sight` row builds its scene); the cockpit's cast takes 27 s, the
-systems stage 432 s. The step runs after the runs over the motion: their
-study and temporary routes change the car, and a row checked before them
-is recorded stale.
+The sight step adds and checks its rows in 284 s (each `line_of_sight`
+row builds its scene; the riding fasteners' search included); the
+cockpit's cast takes 28 s, the systems stage 712 s (2026-12-14, on a
+machine loaded past its cores). The step runs after the runs over the
+motion: their study and temporary routes change the car, and a row
+checked before them is recorded stale.
 
 ### What is checked, and where
 
-- **Clashes**: the car stage's sweep (`car.json` `clash`), every systems
-  part among the car's: **0 pairs to resolve** (79 designed, 1019
-  touching; 2026-12-08).
+- **Clashes**: the car_checks stage's sweep (`car_checks.json` `clash`),
+  every systems part among the car's: **0 pairs to resolve** (1144 leaf
+  clashes, 14 designed, 1077 touching; 2026-12-14).
 - **Sources** (`systems.json` `sources`): 222 rows, 0 failing; the car's
   486, 0 failing.
 - **Attachment** (`systems.json` `attachment`): 767 checked, 765 held
@@ -2532,7 +2585,7 @@ is recorded stale.
   requirement's `source`): all 11 pass.
 - **Lines of sight and envelopes** (EV 4.10.8, T 4.8.2, T 7.2.3, T 2.3.1
   and the RPE's and surface envelope's rows), the app's on the built car:
-  EV 4.10.8, T 4.8.2, T 7.2.3, T 2.3.1 and EV 4.10.7 fail
+  EV 4.10.8, T 4.8.2 and T 7.2.3 fail
   ([lines of sight and envelopes](#lines-of-sight-and-envelopes)).
 - **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
   than the straight line from where they leave.
