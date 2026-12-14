@@ -2048,7 +2048,7 @@ json FeatureToJson(const Feature& feature) {
     if (ch->hasDeflection)
       WriteExpr(j, "deflection_mm", ch->deflectionMm);
   } else if (auto* sv = dynamic_cast<const SweptVolumeFeature*>(&feature)) {
-    // vNEXT
+    // v287
     const auto chain = [](const std::vector<uint64_t>& c) -> json {
       if (c.size() == 1)
         return c.front();
@@ -3129,7 +3129,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "clearance_mm_expr?:string, direction?:number[3], "
      "direction_expr?:string[], sweep?:bool, "
      "resolution_mm?:number, resolution_mm_expr?:string"},
-    {"SweptVolume", kVersionNEXT,
+    {"SweptVolume", 287,
      "assembly (an assembly slot id), studies (its motion study ids: the "
      "union of their runs), of (occurrence ids or id chains \"2/17\": what "
      "moves), frame? (an occurrence id or chain: every pose is taken "
@@ -4861,7 +4861,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       cr->resolutionMm.expr = ReadExprText(j, "resolution_mm");
     }
     out = std::move(cr);
-  } else if (type == "SweptVolume") { // vNEXT
+  } else if (type == "SweptVolume") { // v287
     auto sv = std::make_unique<SweptVolumeFeature>(name);
     sv->assembly = IdField(j, "assembly", true);
     if (!j.contains("studies") || !j.at("studies").is_array())

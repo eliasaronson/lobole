@@ -1322,9 +1322,9 @@
       "source": "tests/golden/v283-opening-feature.json"
     },
     {
-      "design": "golden/vNEXT-swept-volume",
+      "design": "golden/v287-swept-volume",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-swept-volume.json"
+      "source": "tests/golden/v287-swept-volume.json"
     },
     {
       "design": "generator/gear",

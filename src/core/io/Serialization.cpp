@@ -612,7 +612,7 @@ std::set<std::string> ReferencedAssets(const Feature& f) {
   if (auto* d = dynamic_cast<const DerivedFeature*>(&f))
     for (const DerivedBody& b : d->snapshot)
       names.insert(b.asset);
-  // A SweptVolume's snapshot of the motion it sweeps (vNEXT).
+  // A SweptVolume's snapshot of the motion it sweeps (v287).
   if (auto* sv = dynamic_cast<const SweptVolumeFeature*>(&f);
       sv != nullptr && !sv->asset.empty())
     names.insert(sv->asset);
