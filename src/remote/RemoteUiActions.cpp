@@ -777,7 +777,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
   }
 
   m_uiActionId = request.id;
-  m_uiActionClient = request.client;
+  m_uiActionConnection = request.connection;
   m_uiActionMethod = request.method;
   // What every action answers unless it fills its own struct: no keys.
   m_uiActionResult = remote::Answer(remote::Done{});
@@ -812,7 +812,7 @@ struct RemoteServer::Parked {
 
 bool RemoteServer::ConnectionOpen(uint64_t connection) {
   std::lock_guard<std::mutex> lock(m_clientsMutex);
-  return m_openConnections.contains(connection);
+  return m_connections.contains(connection);
 }
 
 namespace {
@@ -1111,7 +1111,7 @@ void RemoteServer::PollParked(ui::AppState& state) {
       json message{{"id", parked.request.id}, {"error", caught.message}};
       if (!caught.diagnostic.is_null())
         message["diagnostic"] = caught.diagnostic;
-      Send(parked.request.client, message);
+      Send(parked.request.connection, message);
       it = m_parked.erase(it);
       continue;
     }
@@ -1142,7 +1142,7 @@ void RemoteServer::PollParked(ui::AppState& state) {
         parked.request.resumed = true;
       resume.push_back(std::move(parked.request));
     } else if (auto unknown = parked.params->UnknownKeys(); !unknown.empty()) {
-      RespondError(parked.request.client, parked.request.id,
+      RespondError(parked.request.connection, parked.request.id,
                    UnknownParamError(parked.request.method, unknown,
                                      parked.params->SeenKeys()));
     } else {
@@ -1153,7 +1153,7 @@ void RemoteServer::PollParked(ui::AppState& state) {
                     << "\n";
         m_recording.flush();
       }
-      RespondAnswer(parked.request.method, parked.request.client,
+      RespondAnswer(parked.request.method, parked.request.connection,
                     parked.request.id, answer);
     }
     it = m_parked.erase(it);
@@ -1279,13 +1279,13 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     m_uiActionInFlight = false;
     m_uiAction = nullptr;
     if (s_UiActionTest->Output.Status == ImGuiTestStatus_Success) {
-      RespondAnswer(m_uiActionMethod, m_uiActionClient, m_uiActionId,
+      RespondAnswer(m_uiActionMethod, m_uiActionConnection, m_uiActionId,
                     m_uiActionResult);
     } else {
       const std::string why = UiActionFailureReason(s_UiActionTest);
       LOG_ERROR("Remote UI action failed: {}",
                 why.empty() ? "no reason logged" : why);
-      RespondError(m_uiActionClient, m_uiActionId,
+      RespondError(m_uiActionConnection, m_uiActionId,
                    why.empty() ? "ui action failed"
                                : "ui action failed: " + why);
     }
@@ -1301,7 +1301,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       if (!ApplyStandardView(state, m_sheet.views[m_sheet.nextView], true,
                              m_sheet.hasFocus ? &m_sheet.focusMin : nullptr,
                              m_sheet.hasFocus ? &m_sheet.focusMax : nullptr)) {
-        RespondError(m_sheet.client, m_sheet.id,
+        RespondError(m_sheet.connection, m_sheet.id,
                      "unknown view: " + m_sheet.views[m_sheet.nextView] +
                          "; views: front, back, left, right, top, bottom, iso");
         for (const std::string& tile : m_sheet.tilePaths)
@@ -1330,10 +1330,10 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         resp.footer = m_sheet.footer;
         if (!m_sheet.warnings.empty())
           resp.warnings = m_sheet.warnings;
-        RespondAnswer("render_sheet", m_sheet.client, m_sheet.id,
+        RespondAnswer("render_sheet", m_sheet.connection, m_sheet.id,
                       remote::Answer(resp));
       } else {
-        RespondError(m_sheet.client, m_sheet.id, err);
+        RespondError(m_sheet.connection, m_sheet.id, err);
       }
       for (const std::string& tile : m_sheet.tilePaths)
         std::filesystem::remove(tile);
@@ -1383,9 +1383,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       try {
         remote::ValidateInspectionRequest(request.method, request.params);
       } catch (const remote::ContractError& e) {
-        Send(request.client, {{"id", request.id},
-                              {"error", e.what()},
-                              {"diagnostic", e.diagnostic}});
+        Send(request.connection, {{"id", request.id},
+                                  {"error", e.what()},
+                                  {"diagnostic", e.diagnostic}});
         continue;
       }
       std::optional<remote::ContractError> refusal =
@@ -1403,9 +1403,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         }
       }
       if (refusal) {
-        Send(request.client, {{"id", request.id},
-                              {"error", refusal->what()},
-                              {"diagnostic", refusal->diagnostic}});
+        Send(request.connection, {{"id", request.id},
+                                  {"error", refusal->what()},
+                                  {"diagnostic", refusal->diagnostic}});
         continue;
       }
     }
@@ -1417,7 +1417,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     // everything else still answers.
     if (state.renderer.lost && (remote::MethodFlagsOf(request.method) &
                                 (remote::NeedsRenderer | remote::UiAction))) {
-      Send(request.client,
+      Send(request.connection,
            {{"id", request.id},
             {"error", remote::DeviceLostMessage(request.method,
                                                 state.renderer.lostReason)},
@@ -1432,7 +1432,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     if (remote::MethodFlagsOf(request.method) & remote::NeedsRenderer) {
       std::string why;
       if (!remote::EnsureRenderer(state, &why)) {
-        Send(request.client,
+        Send(request.connection,
              {{"id", request.id},
               {"error", remote::NoRendererMessage(request.method, why)},
               {"diagnostic",
@@ -1664,7 +1664,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                          : " The call had already run: '" + request.method +
                                "' reaches outside the document, so it "
                                "cannot be rolled back.";
-          RespondError(request.client, request.id, message);
+          RespondError(request.connection, request.id, message);
           continue;
         }
         // A route's part is its route's to write
@@ -1678,7 +1678,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           if (why.empty())
             why = ui::OpeningEditRefusal(state, docBefore, openingsBefore);
           if (!why.empty()) {
-            RespondError(request.client, request.id,
+            RespondError(request.connection, request.id,
                          why + (marks ? rolledBack()
                                       : std::string(" The call had already "
                                                     "run and reaches outside "
@@ -1794,7 +1794,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           m_parked.push_back(std::move(parked));
           continue;
         }
-        RespondAnswer(request.method, request.client, request.id, result);
+        RespondAnswer(request.method, request.connection, request.id, result);
         continue;
       }
       if (request.method == "screenshot") {
@@ -1802,7 +1802,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         // capture deliberately excludes — returning the empty frame here
         // cost a real session an eyeball round on five blank PNGs.
         if (m_mode == RemoteMode::Headless && state.drawing) {
-          RespondError(request.client, request.id,
+          RespondError(request.connection, request.id,
                        "a drawing sheet renders in the GUI layer, which "
                        "--headless does not draw — export_drawing writes "
                        "the sheet as SVG/PDF, or screenshot from a windowed "
@@ -1816,14 +1816,14 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           if (!ApplyStandardView(state, view,
                                  request.params.value("fit", true))) {
             RespondError(
-                request.client, request.id,
+                request.connection, request.id,
                 "unknown view: " + view +
                     "; views: front, back, left, right, top, bottom, iso");
             continue;
           }
         }
         m_screenshotId = request.id;
-        m_screenshotClient = request.client;
+        m_screenshotConnection = request.connection;
         m_screenshotPath = request.params.at("path").get<std::string>();
         m_screenshotPending = true;
         m_screenshotHeldFrames = 0;
@@ -1841,7 +1841,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
             views.push_back(v.get<std::string>());
         }
         if (views.empty() || views.size() > 6) {
-          RespondError(request.client, request.id,
+          RespondError(request.connection, request.id,
                        "render_sheet takes 1..6 views");
           continue;
         }
@@ -1867,7 +1867,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           // bend-direction misread happened because the interesting part
           // was 40 pixels tall in a whole-dock tile.
           if (state.assembly == nullptr) {
-            RespondError(request.client, request.id,
+            RespondError(request.connection, request.id,
                          "focus frames an occurrence, so it needs an "
                          "assembly tab (see list_parts)");
             continue;
@@ -1884,14 +1884,14 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                   },
                   [](const Occurrence& x) { return x.id; });
             } catch (const std::exception& e) {
-              RespondError(request.client, request.id, e.what());
+              RespondError(request.connection, request.id, e.what());
               continue;
             }
           } else {
             found = state.assembly->FindById(f.get<uint64_t>());
           }
           if (found == nullptr) {
-            RespondError(request.client, request.id,
+            RespondError(request.connection, request.id,
                          "no occurrence " + f.dump() +
                              " to focus (see list_occurrences)");
             continue;
@@ -1901,7 +1901,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           if (pd == nullptr ||
               !Measure::WorldBounds(pd->GetBodies(),
                                     ui::OccurrenceMatrix(*found), lo, hi)) {
-            RespondError(request.client, request.id,
+            RespondError(request.connection, request.id,
                          "occurrence '" + found->name +
                              "' has no geometry to frame");
             continue;
@@ -1914,7 +1914,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                                 "FOCUS: " + found->name);
         }
         m_sheet.id = request.id;
-        m_sheet.client = request.client;
+        m_sheet.connection = request.connection;
         m_sheet.active = true;
         // the pump kicks tile 0 next frame; requests queue behind
         return activity + parkedActivity();
@@ -1926,7 +1926,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         // difference between "run it differently" and "build it
         // differently".
         RespondError(
-            request.client, request.id,
+            request.connection, request.id,
             m_mode == RemoteMode::Headless
                 ? "UI actions are unavailable in --headless — there is no "
                   "GUI to drive. The semantic RPCs and renders all work; "
@@ -1944,16 +1944,16 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       // Named close matches, as describe and help do: "unknown method:
       // import_stl" left a caller nowhere, and the rpc tool's description
       // promised the close matches it did not give.
-      RespondError(request.client, request.id,
+      RespondError(request.connection, request.id,
                    UnknownMethodError(request.method));
     } catch (const remote::ContractError& e) {
       json diagnostic = e.diagnostic;
       // RpcParams' missing-key refusal does not know its method.
       if (diagnostic.value("operation", "").empty())
         diagnostic["operation"] = request.method;
-      Send(request.client, {{"id", request.id},
-                            {"error", e.what() + rolledBack()},
-                            {"diagnostic", diagnostic}});
+      Send(request.connection, {{"id", request.id},
+                                {"error", e.what() + rolledBack()},
+                                {"diagnostic", diagnostic}});
     } catch (const json::type_error& e) {
       // A parameter of the wrong TYPE used to come back as nlohmann's own
       // words — "[json.exception.type_error.302] type must be string, but is
@@ -1962,7 +1962,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       // accepted") was honoured for enums and skipped for types. Say the
       // same thing a caller needs: which call, what it was handed, and where
       // the vocabulary is.
-      RespondError(request.client, request.id,
+      RespondError(request.connection, request.id,
                    TypeErrorMessage(request.method, request.params,
                                     params.SeenKeys(), e.what()) +
                        rolledBack());
@@ -1981,11 +1981,11 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           remote::DescribeCurrentException(request.method);
       const std::string message = caught.message + rolledBack();
       if (caught.diagnostic.is_null())
-        RespondError(request.client, request.id, message);
+        RespondError(request.connection, request.id, message);
       else
-        Send(request.client, {{"id", request.id},
-                              {"error", message},
-                              {"diagnostic", caught.diagnostic}});
+        Send(request.connection, {{"id", request.id},
+                                  {"error", message},
+                                  {"diagnostic", caught.diagnostic}});
     }
   }
 }

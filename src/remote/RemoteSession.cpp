@@ -322,9 +322,11 @@ void RemoteServer::Stop() {
     m_port = 0;
   }
   {
+    // A connection still in the map has not been closed: its thread forgets
+    // it before closing the fd, under this lock.
     std::lock_guard<std::mutex> lock(m_clientsMutex);
-    for (int fd : m_clients)
-      SockWake(fd);
+    for (const auto& [number, connection] : m_connections)
+      SockWake(connection->fd);
   }
   if (m_listenFd >= 0) {
     ::shutdown(m_listenFd, SHUT_RDWR);
@@ -346,16 +348,18 @@ void RemoteServer::ReaderThread() {
       break;
     SockNoSigpipe(client);
     std::lock_guard<std::mutex> lock(m_clientsMutex);
-    if (m_clients.size() >= 8) { // runaway-connection backstop
+    if (m_connections.size() >= 8) { // runaway-connection backstop
       SockClose(client);
       continue;
     }
-    m_clients.push_back(client);
     const uint64_t connection = m_nextConnection++;
-    m_openConnections.insert(connection);
+    auto open = std::make_shared<Connection>();
+    open->fd = client;
+    m_connections.emplace(connection, std::move(open));
     m_clientThreads.emplace_back(
         [this, client, connection] { ClientThread(client, connection); });
-    LOG_INFO("Remote control: client connected ({} active)", m_clients.size());
+    LOG_INFO("Remote control: client connected ({} active)",
+             m_connections.size());
   }
 }
 
@@ -383,7 +387,6 @@ void RemoteServer::ClientThread(int client, uint64_t connection) {
       }
 
       Request request;
-      request.client = client;
       request.connection = connection;
       try {
         // Refused past kMaxRequestDepth while it is parsed: nlohmann parses
@@ -401,7 +404,7 @@ void RemoteServer::ClientThread(int client, uint64_t connection) {
         request.method = msg.value("method", "");
         request.params = msg.value("params", json::object());
       } catch (const std::exception& e) {
-        Send(client,
+        Send(connection,
              {{"id", nullptr}, {"error", std::string("parse: ") + e.what()}});
         continue;
       }
@@ -420,22 +423,30 @@ void RemoteServer::ClientThread(int client, uint64_t connection) {
     if (hangUp)
       break;
   }
+  std::shared_ptr<Connection> closing;
   {
     std::lock_guard<std::mutex> lock(m_clientsMutex);
-    // Forgotten BEFORE the fd is closed. Closed first, the kernel could hand
-    // the same number to a client accepted in between, and the erase below
-    // then took THAT client's entry too: a request it parked (a synchronous
-    // check_requirements) was dropped as "nobody to answer" and its client
-    // waited on its socket for good (tests/parked_reply_smoke.py).
-    auto it = std::find(m_clients.begin(), m_clients.end(), client);
-    if (it != m_clients.end())
-      m_clients.erase(it);
+    // Forgotten BEFORE the fd is closed, so nothing can look this connection
+    // up and find an fd the kernel has already handed to the next client
+    // (tests/parked_reply_smoke.py, tests/answer_to_wrong_client_smoke.py).
+    auto it = m_connections.find(connection);
+    if (it != m_connections.end()) {
+      closing = it->second;
+      m_connections.erase(it);
+    }
     // The pump cancels the study jobs this connection started, unless they
     // were asked to outlive it.
-    m_openConnections.erase(connection);
     m_closedConnections.push_back(connection);
   }
-  SockClose(client);
+  if (closing) {
+    // And closed under its write lock: an answer Send looked up just before
+    // the erase finishes writing (or fails) before the number is reused.
+    std::lock_guard<std::mutex> lock(closing->write);
+    closing->closed = true;
+    SockClose(client);
+  } else {
+    SockClose(client);
+  }
   if (m_wake)
     m_wake();
   LOG_INFO("Remote control: client disconnected");
@@ -450,8 +461,14 @@ static std::string Dump(const json& message) {
   return message.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-void RemoteServer::Send(int client, const json& message) {
-  if (client < 0)
+void RemoteServer::NoteDropped(uint64_t connection, const char* why) {
+  if (m_lastDropped.exchange(connection) != connection)
+    LOG_INFO("Remote control: an answer for connection {} was dropped, {}",
+             connection, why);
+}
+
+void RemoteServer::Send(uint64_t connection, const json& message) {
+  if (connection == 0)
     return;
   // JSON has no NaN or infinity, and nlohmann writes them as `null`: a NaN
   // volume would reach the caller as a missing value, a default where the
@@ -478,7 +495,7 @@ void RemoteServer::Send(int client, const json& message) {
         r.erase("expect_failed");
       else
         r["expect"].erase("expect_failed");
-      return Send(client, lifted);
+      return Send(connection, lifted);
     }
   }
   std::string line;
@@ -496,45 +513,54 @@ void RemoteServer::Send(int client, const json& message) {
   } else {
     line = Dump(message) + "\n";
   }
-  std::lock_guard<std::mutex> lock(m_sendMutex);
+  // By the connection's number, never its fd: a queued answer for a client
+  // that has left reached whoever was given the same fd next
+  // (tests/answer_to_wrong_client_smoke.py).
+  std::shared_ptr<Connection> to;
+  {
+    std::lock_guard<std::mutex> lock(m_clientsMutex);
+    auto it = m_connections.find(connection);
+    if (it != m_connections.end())
+      to = it->second;
+  }
+  if (!to)
+    return NoteDropped(connection, "its client had disconnected");
+  std::lock_guard<std::mutex> lock(to->write);
+  if (to->closed)
+    return NoteDropped(connection, "its client had disconnected");
   size_t sent = 0;
   while (sent < line.size()) {
-    auto n = SockWrite(client, line.data() + sent, line.size() - sent);
+    auto n = SockWrite(to->fd, line.data() + sent, line.size() - sent);
     if (n <= 0) {
-      // Once per connection, not per answer: a client that queued hundreds
-      // of requests and left would fill the log.
-      if (client != m_lastDroppedFd)
-        LOG_INFO("Remote control: an answer was dropped, its client hung up "
-                 "({} of {} bytes sent)",
-                 sent, line.size());
-      m_lastDroppedFd = client;
-      return;
+      char why[96];
+      snprintf(why, sizeof why, "its client hung up (%zu of %zu bytes sent)",
+               sent, line.size());
+      return NoteDropped(connection, why);
     }
     sent += static_cast<size_t>(n);
   }
-  if (client == m_lastDroppedFd)
-    m_lastDroppedFd = -1;
 }
 
-void RemoteServer::Respond(int client, const json& id, const json& result) {
-  Send(client, {{"id", id}, {"result", result}});
+void RemoteServer::Respond(uint64_t connection, const json& id,
+                           const json& result) {
+  Send(connection, {{"id", id}, {"result", result}});
 }
 
-void RemoteServer::RespondAnswer(const std::string& method, int client,
+void RemoteServer::RespondAnswer(const std::string& method, uint64_t connection,
                                  const json& id, const json& result) {
   if (remote::returns::Active())
     if (auto drift = remote::returns::Check(method, result)) {
-      Send(client, {{"id", id},
-                    {"error", drift->what()},
-                    {"diagnostic", drift->diagnostic}});
+      Send(connection, {{"id", id},
+                        {"error", drift->what()},
+                        {"diagnostic", drift->diagnostic}});
       return;
     }
-  Respond(client, id, result);
+  Respond(connection, id, result);
 }
 
-void RemoteServer::RespondError(int client, const json& id,
+void RemoteServer::RespondError(uint64_t connection, const json& id,
                                 const std::string& error) {
-  Send(client, {{"id", id}, {"error", error}});
+  Send(connection, {{"id", id}, {"error", error}});
 }
 
 // ---------------------------------------------------------------------------
@@ -595,7 +621,7 @@ void RemoteServer::ScreenshotDone(bool ok, const std::string& error,
   if (m_sheet.active) {
     // A sheet tile: progress (and the final response) belong to the pump.
     if (!ok) {
-      RespondError(m_sheet.client, m_sheet.id,
+      RespondError(m_sheet.connection, m_sheet.id,
                    "render_sheet capture failed: " + error);
       for (const std::string& tile : m_sheet.tilePaths)
         std::filesystem::remove(tile);
@@ -624,9 +650,9 @@ void RemoteServer::ScreenshotDone(bool ok, const std::string& error,
     }
     if (!warnings.empty())
       resp.warnings = warnings;
-    RespondAnswer("screenshot", m_screenshotClient, m_screenshotId,
+    RespondAnswer("screenshot", m_screenshotConnection, m_screenshotId,
                   remote::Answer(resp));
   } else {
-    RespondError(m_screenshotClient, m_screenshotId, error);
+    RespondError(m_screenshotConnection, m_screenshotId, error);
   }
 }

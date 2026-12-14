@@ -88,7 +88,7 @@ def main():
                    f"round {k + 1}: the app died ({code}"
                    f"{', SIGPIPE' if code == -signal.SIGPIPE else ''})")
         log = app.log()
-        expect("an answer was dropped, its client hung up" in log,
+        expect("was dropped, its client hung up" in log,
                "the log says an answer was dropped")
     print("client_vanishes_smoke: OK")
 

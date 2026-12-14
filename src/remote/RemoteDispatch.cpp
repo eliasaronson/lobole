@@ -127,6 +127,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#ifndef _WIN32
+#include <unistd.h> // debug_crash sigpipe
+#endif
 
 using nlohmann::json;
 
@@ -501,11 +504,12 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "or heap_corruption (corrupts the C library's heap so its allocator "
      "aborts holding its own lock, where anything the crash handler "
      "allocated would wait for good; glibc builds without a sanitizer only, "
-     "refused elsewhere). "
+     "refused elsewhere), or sigpipe (writes to a pipe whose reader is "
+     "closed, without the guard the RPC socket has: refused on Windows). "
      "Otherwise there is no answer. Refused unless the app was started with "
      "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment.",
      "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|"
-     "'heap_corruption'",
+     "'heap_corruption'|'sigpipe'",
      remote::NotInBatch, remote::Returns<remote::DebugCrashAnswer>()},
     {"debug_fault",
      "Fail on purpose, the ways a handler can, so the tests that judge a "
@@ -1451,7 +1455,8 @@ enum class DebugCrashKind {
   Abort,
   Exception,
   SystemFault,
-  HeapCorruption
+  HeapCorruption,
+  Sigpipe
 };
 [[gnu::noinline]] [[noreturn]] void DebugCrash(DebugCrashKind kind) {
   LOG_WARN("debug_crash: crashing on purpose");
@@ -1466,6 +1471,18 @@ enum class DebugCrashKind {
     std::thread(platform::FaultInSystemCopy).join();
   } else if (kind == DebugCrashKind::HeapCorruption) {
     platform::CorruptHeapUnderLock();
+  } else if (kind == DebugCrashKind::Sigpipe) {
+#ifndef _WIN32
+    // What a client that vanished mid-answer did to the app before the
+    // socket was written with MSG_NOSIGNAL: a plain write() to a pipe with
+    // no reader raises SIGPIPE, whose default action is a silent exit.
+    int fds[2];
+    if (::pipe(fds) == 0) {
+      ::close(fds[0]);
+      const char byte = 0;
+      [[maybe_unused]] auto n = ::write(fds[1], &byte, 1);
+    }
+#endif
   }
   std::abort();
 }
@@ -2447,16 +2464,18 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     const std::string kind = p.at("kind").get<std::string>();
     const bool probe = kind == "system_probe";
     const bool heap = kind == "heap_corruption";
+    const bool sigpipe = kind == "sigpipe";
     const remote::DebugCrashKind how =
         kind == "segv"        ? remote::DebugCrashKind::Segv
         : kind == "abort"     ? remote::DebugCrashKind::Abort
         : kind == "exception" ? remote::DebugCrashKind::Exception
         : heap                ? remote::DebugCrashKind::HeapCorruption
+        : sigpipe             ? remote::DebugCrashKind::Sigpipe
         : kind == "system_fault" || probe
             ? remote::DebugCrashKind::SystemFault
             : throw std::runtime_error(
                   "debug_crash: kind is segv, abort, exception, "
-                  "system_fault, system_probe or heap_corruption");
+                  "system_fault, system_probe, heap_corruption or sigpipe");
     const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
     if (allow == nullptr || std::string(allow) != "1")
       throw std::runtime_error(
@@ -2482,6 +2501,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error("debug_crash: heap_corruption is refused: " +
                                  why + ". Nothing was done.");
     }
+#ifdef _WIN32
+    if (sigpipe)
+      throw std::runtime_error("debug_crash: sigpipe is refused: Windows has "
+                               "no SIGPIPE. Nothing was done.");
+#endif
     remote::DebugCrash(how);
   }
   if (m == "debug_fault") {

@@ -776,6 +776,13 @@ add_test(NAME client_vanishes_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(client_vanishes_smoke PROPERTIES TIMEOUT 120)
 
+# An answer queued for a client that left never reaches the client that was
+# given its fd next: answers are addressed by connection number.
+add_test(NAME answer_to_wrong_client_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/answer_to_wrong_client_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(answer_to_wrong_client_smoke PROPERTIES TIMEOUT 120)
+
 # A reference image is a PNG, JPEG or BMP up to 16384 px a side; anything else
 # is refused (src/common/ImageLimits.h).
 add_test(NAME reference_image_formats_smoke

@@ -24,6 +24,9 @@ else, so no planted session or report reaches the developer's real one:
   8. `debug_crash heap_corruption` (glibc's malloc aborting with its lock
      held) still ends the process by SIGABRT within a deadline, and is
      reported: the handler allocates nothing itself.
+  9. `debug_crash sigpipe` (a plain write to a pipe with no reader, what a
+     vanished RPC client did before the socket was guarded) is reported as
+     SIGPIPE rather than ending the process without a word.
 
 Usage: crash_report_smoke.py <path-to-designer-binary>
 """
@@ -239,6 +242,24 @@ def main():
                    "reported, with its raw frames")
             app.terminate()
             wait_exit(app)
+
+        # 9 -------------------------------------------------------------
+        app, d = launch()
+        try:
+            d.call("debug_crash", kind="sigpipe")
+        except Exception:
+            pass
+        code = wait_exit(app)
+        expect(code == -signal.SIGPIPE, f"it died by SIGPIPE ({code})")
+        app, d = launch()
+        reports = d.call("crash_reports")["reports"]
+        text = read(os.path.join(reports[0]["path"], "report.txt"))
+        expect(reports[0]["reason"] == "crashed: SIGPIPE" and
+               "DebugCrash" in text,
+               f"reported as SIGPIPE, naming the handler "
+               f"({reports[0]['reason']})")
+        app.terminate()
+        wait_exit(app)
 
         # 5 -------------------------------------------------------------
         if shutil.which("addr2line"):

@@ -13,6 +13,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -28,7 +29,7 @@ class RpcParams;
 class Parking;
 struct BatchAnswer;
 struct DebugFaultAnswer;
-}
+} // namespace remote
 
 // Opt-in JSON-RPC server (newline-delimited JSON over localhost TCP) that
 // exposes the application to scripts and AI assistants:
@@ -133,7 +134,7 @@ public:
     bool hasFocus = false;
     glm::vec3 focusMin{0.0f}, focusMax{0.0f};
     nlohmann::json id;
-    int client = -1;
+    uint64_t connection = 0; // who the answer goes to (Send)
   };
 
 private:
@@ -141,10 +142,13 @@ private:
     nlohmann::json id;
     std::string method;
     nlohmann::json params;
-    int client = -1; // fd the response goes back to
-    // The connection it came in on: a number never reused, unlike the fd,
-    // so a job owned by a connection cannot outlive it under a new client
-    // that got the same fd (docs/simulation/README.md#studies-as-jobs).
+    // The connection it came in on, and the one its answer goes back to: a
+    // number never reused, unlike the fd, which the kernel hands to the next
+    // client as soon as this one's is closed. Addressed by fd, an answer
+    // queued for a client that left reached whoever connected next
+    // (tests/answer_to_wrong_client_smoke.py); a job owned by a connection
+    // cannot outlive it under a new client either
+    // (docs/simulation/README.md#studies-as-jobs).
     uint64_t connection = 0;
     // Came back from parking (below): dispatch it, do not park it again.
     bool resumed = false;
@@ -173,18 +177,24 @@ private:
   // Accept loop (listen socket bound in Start) spawning one reader per
   // connection — several clients may be connected at once (e.g. the MCP
   // server plus a hand-driven python shell); requests interleave through the
-  // single main-thread queue and responses route back by fd.
+  // single main-thread queue and responses route back by CONNECTION number.
+  // An answer for a connection that has closed is dropped (and logged, once
+  // per connection), never written to the fd it used to have.
   void ReaderThread();
   void ClientThread(int fd, uint64_t connection);
-  void Send(int client, const nlohmann::json& message);
-  void Respond(int client, const nlohmann::json& id,
+  void Send(uint64_t connection, const nlohmann::json& message);
+  void Respond(uint64_t connection, const nlohmann::json& id,
                const nlohmann::json& result);
-  void RespondError(int client, const nlohmann::json& id,
+  void RespondError(uint64_t connection, const nlohmann::json& id,
                     const std::string& error);
   // Respond, after holding `result` to `method`'s returns row
   // (remote/ReturnsCheck.h): the one way a call's answer leaves.
-  void RespondAnswer(const std::string& method, int client,
+  void RespondAnswer(const std::string& method, uint64_t connection,
                      const nlohmann::json& id, const nlohmann::json& result);
+  // Note an answer to `connection` that was not delivered: once per
+  // connection, not per answer, since a client that queued hundreds of
+  // requests and left would fill the log.
+  void NoteDropped(uint64_t connection, const char* why);
 
   nlohmann::json HandleSemantic(const Request& request, ui::AppState& state,
                                 bool& handled, remote::RpcParams& p);
@@ -208,12 +218,19 @@ private:
   uint16_t m_port = 0;
   int m_listenFd = -1;
 
+  // An open connection: its socket, and the lock its writes and its close
+  // take, so the fd is never closed (and handed to a new client) while an
+  // answer is being written to it.
+  struct Connection {
+    int fd = -1;
+    std::mutex write;
+    bool closed = false; // under `write`
+  };
   std::mutex m_clientsMutex;
-  std::vector<int> m_clients;               // open connection fds (for Stop)
   // Connection numbers: the next to hand out, the open ones, and the ones
   // closed since the pump last looked -- whose study jobs it cancels.
   uint64_t m_nextConnection = 1;
-  std::set<uint64_t> m_openConnections;
+  std::map<uint64_t, std::shared_ptr<Connection>> m_connections;
   std::vector<uint64_t> m_closedConnections;
   std::vector<std::thread> m_clientThreads; // joined in Stop
 
@@ -226,12 +243,12 @@ private:
 
   std::ofstream m_recording; // open = recording (main thread only)
 
-  std::mutex m_sendMutex;
-  int m_lastDroppedFd = -1; // the last fd an answer was dropped on (Send)
+  // The last connection an answer was dropped for (NoteDropped).
+  std::atomic<uint64_t> m_lastDropped{0};
 
   // One in-flight UI action at a time (runs across frames in the engine)
   nlohmann::json m_uiActionId;
-  int m_uiActionClient = -1;
+  uint64_t m_uiActionConnection = 0;
   std::string m_uiActionMethod;
   // True while a `batch` is running its calls, so a nested one is refused
   // rather than opening a second transaction inside the first.
@@ -249,7 +266,7 @@ private:
 
   // Pending screenshot
   nlohmann::json m_screenshotId;
-  int m_screenshotClient = -1;
+  uint64_t m_screenshotConnection = 0;
   std::string m_screenshotPath;
   bool m_screenshotPending = false;
   // Frames a staged capture has waited for the camera to stop moving. A

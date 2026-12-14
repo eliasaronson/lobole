@@ -499,7 +499,16 @@ never half-applied, and the client's timeout says "do not send it again". "Disco
 connection's NUMBER (never reused), not its fd: a closing connection's fd was
 handed to the next client while the old one was still being forgotten, which
 dropped that client's parked answers and left it blocked on its socket
-(`tests/parked_reply_smoke.py`). A STUDY job is different: each connection is
+(`tests/parked_reply_smoke.py`). **Every answer is addressed the same way**
+(`RemoteServer::Send` takes the connection number, and so do the queued
+request, the UI action, the screenshot and the sheet in flight): the kernel
+hands a closed fd's number to the next connection, and an answer still
+queued for a client that had left went to whoever got it, a stranger's
+`ping` reading another script's results
+(`tests/answer_to_wrong_client_smoke.py`). The fd is closed under the
+connection's write lock, after the connection is forgotten, so no write can
+reach a number that has been handed on; an answer for a connection that
+has gone is dropped, and the log says so once per connection. A STUDY job is different: each connection is
 numbered, the pump sets `AppState::rpcConnection` around a dispatch,
 and a study job a connection started is cancelled when it closes, unless it
 was started with `outlive_client`
@@ -667,7 +676,7 @@ second's.
   alternate stack. `lobole --crash-test` crashes once the session marker
   exists and before there are any edits (or, windowed, a first frame: it is
   how a test makes a start that dies starting up); the
-  `debug_crash {kind: segv|abort|exception|system_fault|heap_corruption}` RPC crashes after
+  `debug_crash {kind: segv|abort|exception|system_fault|heap_corruption|sigpipe}` RPC crashes after
   them, and is refused unless the app was started with
   `LOBOLE_ALLOW_DEBUG_CRASH=1`; so is `debug_fault {kind}`, which fails the
   ways a handler can without crashing, for the hostile sweep's self-test
