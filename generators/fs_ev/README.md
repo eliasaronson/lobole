@@ -1453,7 +1453,17 @@ tube), none to resolve. The mounting round's own clashes, found by this
 sweep and fixed in `fs_car_mount`: the rack strip's nuts in the rails,
 the nose's top bracket in the top panel, the rim bolts' nuts 0.2 mm into
 the shell's flange, the master cylinders' bolts in each other and in the
-brake pedal's pivot bolt, an undertray tab on the rear floor diagonal.
+brake pedal's pivot bolt, an undertray tab on the rear floor diagonal. The
+nose brackets stop short of the side front panel's outer skin outboard of
+its inner face: the panel's outline is drawn on its inner face at the
+bulkhead's face and the panel leans 4.5 degrees forward, so its skin
+stands 0.28 mm ahead of that face (6.5 mm3 into the left bracket). The
+side rear panel's front edge meets the side front's at the front hoop the
+same way (0.2 mm3 a side): drawing it the lean of its thickness behind
+the hoop moves `fs_bodywork`, whose rebuild of the aero stage now fails
+T 2.4.1 (the app's rounds of the side and TS cover panels are refused
+since rounds that leave a crossing solid are no longer kept), so those
+two pairs stay to resolve.
 
 ### Folders
 
