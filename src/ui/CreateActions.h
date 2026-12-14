@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+
+class SweptVolumeFeature;
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,6 +74,19 @@ void CreateCradle(AppState& state);
 // Convex hull of selected bodies, sketches or frames; refuses visibly with
 // none selected (defaults/* suite).
 void CreateConvexHull(AppState& state);
+
+// The space moving parts pass through, as a tool: the first assembly with
+// a motion study, all its studies, what their driving mates move, in the
+// assembly's frame; the clearance the part's print gap a side when it has
+// a print process, else none. With no assembly to sweep it opens refusing,
+// saying so (docs/assemblies/README.md#reading-an-envelope).
+void CreateSweptVolume(AppState& state);
+// The assembly `assembly`'s defaults into `f`: all its studies, the
+// occurrences their driving mates move (top level, not fixed), its own frame.
+void SweepDefaults(AppState& state, SweptVolumeFeature& f, uint64_t assembly);
+// Takes `f`'s snapshot into the active part again (ui::TakeSweep); a refusal
+// is kept on the feature, which then fails saying why.
+void RetakeSweep(AppState& state, SweptVolumeFeature& f);
 
 // Starts a preview of a mirror / linear pattern of the most-recent body.
 void CreateMirror(AppState& state);

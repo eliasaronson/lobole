@@ -174,6 +174,7 @@ const char* FeatureIcon(const std::string& type) {
       {"Import", "file.import"},
       {"Derived", "part.derive"},
       {"Template", "part.template"},
+      {"SweptVolume", "part.swept_volume"},
   };
   const auto it = kCommandOf.find(type);
   return it == kCommandOf.end() ? kUnknownIcon : CommandIcon(it->second);

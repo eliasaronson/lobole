@@ -64,6 +64,7 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "core/features/ThreadFeature.h"
 #include "core/features/UnfoldFeature.h"
 #include "core/features/WormFeature.h"
@@ -2324,6 +2325,135 @@ void DrawDerivedParams(AppState& state, DerivedFeature& d, size_t index,
   }
 }
 
+// A swept volume's editor (docs/assemblies/README.md#swept-volumes): the
+// assembly, its studies, the occurrences swept and the frame, each change
+// taken again from the assembly; then the clearance and whether it is a
+// reference body.
+void DrawSweptVolumeParams(AppState& state, SweptVolumeFeature& sv,
+                           size_t index, bool commit) {
+  std::vector<const PartSlot*> assemblies;
+  for (const PartSlot& slot : state.parts)
+    if (slot.kind == DocKind::Assembly)
+      assemblies.push_back(&slot);
+  if (assemblies.empty()) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(ImVec4(0.85f, 0.75f, 0.40f, 1.0f),
+                       ICON_FA_TRIANGLE_EXCLAMATION
+                       " No assembly to sweep: add one with a motion study "
+                       "(File > New Assembly)");
+    ImGui::PopTextWrapPos();
+    return;
+  }
+  // Each change: the feature as it was, the edit, a take, the commit.
+  const auto change = [&](const auto& edit) {
+    const nlohmann::json before = DocumentIO::FeatureToJson(sv);
+    edit();
+    RetakeSweep(state, sv);
+    CommitDiscrete(state, sv, before, index, commit);
+  };
+  std::vector<std::string> names;
+  int sel = -1;
+  for (size_t i = 0; i < assemblies.size(); i++) {
+    names.push_back(assemblies[i]->name);
+    if (assemblies[i]->id == sv.assembly)
+      sel = static_cast<int>(i);
+  }
+  std::vector<const char*> items;
+  for (const std::string& n : names)
+    items.push_back(n.c_str());
+  if (LabeledCombo("Assembly", &sel, items.data(),
+                   static_cast<int>(items.size())) &&
+      sel >= 0) {
+    const uint64_t id = assemblies[sel]->id;
+    change([&] { SweepDefaults(state, sv, id); });
+    return;
+  }
+  const AssemblyDocument* a = AssemblyDocById(state, sv.assembly);
+  if (a == nullptr)
+    return;
+  ImGui::TextDisabled("Over the runs of:");
+  if (a->GetMotionStudies().empty())
+    ImGui::TextDisabled("  (the assembly has no motion study)");
+  for (const MotionStudy& study : a->GetMotionStudies()) {
+    bool on = std::find(sv.studies.begin(), sv.studies.end(), study.id) !=
+              sv.studies.end();
+    const std::string label =
+        study.name + "###sweep_study_" + std::to_string(study.id);
+    if (ImGui::Checkbox(label.c_str(), &on)) {
+      change([&] {
+        if (on)
+          sv.studies.push_back(study.id);
+        else
+          std::erase(sv.studies, study.id);
+      });
+      return;
+    }
+  }
+  ImGui::TextDisabled("Sweep:");
+  for (const Occurrence& o : a->GetOccurrences()) {
+    const std::vector<uint64_t> chain{o.id};
+    bool on = std::find(sv.of.begin(), sv.of.end(), chain) != sv.of.end();
+    const std::string label = o.name + "###sweep_of_" + std::to_string(o.id);
+    if (ImGui::Checkbox(label.c_str(), &on)) {
+      change([&] {
+        if (on)
+          sv.of.push_back(chain);
+        else
+          std::erase(sv.of, chain);
+      });
+      return;
+    }
+  }
+  // The frame: the assembly's, or an occurrence's -- the one that places
+  // this part lands the envelope in the part's own coordinates.
+  std::vector<std::string> frames{"Assembly"};
+  std::vector<uint64_t> frameIds{0};
+  int frame = 0;
+  for (const Occurrence& o : a->GetOccurrences()) {
+    frames.push_back(o.name);
+    frameIds.push_back(o.id);
+    if (sv.frame == std::vector<uint64_t>{o.id})
+      frame = static_cast<int>(frameIds.size()) - 1;
+  }
+  std::vector<const char*> frameItems;
+  for (const std::string& n : frames)
+    frameItems.push_back(n.c_str());
+  if (LabeledCombo("Frame", &frame, frameItems.data(),
+                   static_cast<int>(frameItems.size())) &&
+      frame >= 0) {
+    change([&] {
+      sv.frame.clear();
+      if (frameIds[frame] != 0)
+        sv.frame.push_back(frameIds[frame]);
+    });
+    return;
+  }
+  {
+    bool own = sv.hasClearance;
+    if (ImGui::Checkbox("Clearance###sweep_own_clearance", &own)) {
+      const nlohmann::json before = DocumentIO::FeatureToJson(sv);
+      sv.hasClearance = own;
+      CommitDiscrete(state, sv, before, index, commit);
+    }
+  }
+  if (sv.hasClearance)
+    ExprDim(state, sv, index, commit, "Clearance (mm)", sv.clearanceMm, 0.0);
+  else
+    ImGui::TextDisabled("No clearance: the swept surface itself");
+  HandleEdit(state, sv,
+             ImGui::Checkbox("Reference (drawn and measured, not this part's "
+                             "matter)###sweep_reference",
+                             &sv.reference),
+             index, commit);
+  const nlohmann::json report = sv.ReportJson();
+  if (report.is_object())
+    ImGui::TextDisabled("%zu poses, %.3g mm cells: within %.3g mm of the "
+                        "swept surface",
+                        report.value("poses", size_t{0}),
+                        report.value("resolution_mm", 0.0),
+                        report.value("deviation_mm", 0.0));
+}
+
 // A template instance's editor (docs/modeling/templates.md#in-the-gui):
 // which template (while it is a preview), whether the library has moved on,
 // what it stands on, and one row per parameter -- a number (a literal or an
@@ -2865,6 +2995,8 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     }
   } else if (auto* d = dynamic_cast<DerivedFeature*>(&feature)) {
     DrawDerivedParams(state, *d, index, commit);
+  } else if (auto* sw = dynamic_cast<SweptVolumeFeature*>(&feature)) {
+    DrawSweptVolumeParams(state, *sw, index, commit);
   } else if (auto* tf = dynamic_cast<TemplateFeature*>(&feature)) {
     DrawTemplateParams(state, *tf, index, commit);
   } else if (auto* sk = dynamic_cast<SketchFeature*>(&feature)) {

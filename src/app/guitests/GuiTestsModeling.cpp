@@ -424,21 +424,37 @@ PreviewExtent PendingPreviewExtent() {
   const std::vector<Body>* before =
       idx > 0 ? Doc()->CachedBodiesAfter(idx - 1) : nullptr;
   std::vector<const Body*> added, gone;
+  // A mesh body (a swept volume) has no shape: it is its triangles, and
+  // the ones the preview added are its box.
   const auto among = [](const Body& b, const std::vector<Body>* list) {
     if (list != nullptr)
       for (const Body& o : *list)
-        if (o.shape.SameGeometryAs(b.shape))
+        if (b.IsMesh() ? o.mesh == b.mesh
+                       : !o.IsMesh() && o.shape.SameGeometryAs(b.shape))
           return true;
     return false;
   };
+  WorldBox meshes;
   if (after != nullptr)
     for (const Body& b : *after)
-      if (!among(b, before))
-        added.push_back(&b);
+      if (!among(b, before)) {
+        if (b.IsMesh()) {
+          glm::dvec3 lo, hi;
+          b.mesh->Bounds(lo, hi);
+          meshes.Add(lo);
+          meshes.Add(hi);
+        } else {
+          added.push_back(&b);
+        }
+      }
   if (before != nullptr)
     for (const Body& b : *before)
-      if (!among(b, after))
+      if (!b.IsMesh() && !among(b, after))
         gone.push_back(&b);
+  if (!meshes.Empty()) {
+    out.box = meshes;
+    out.solid = true;
+  }
   if (!added.empty() || !gone.empty()) {
     const TopoDS_Compound a = CompoundOf(added), g = CompoundOf(gone);
     WorldBox change;
@@ -448,8 +464,8 @@ PreviewExtent PendingPreviewExtent() {
     // Re-cut but not moved (a split): the pieces it made are the preview.
     if (change.Empty())
       change = BoxOf(a);
-    out.box = change;
-    out.solid = !change.Empty();
+    out.box.Add(change);
+    out.solid = out.solid || !change.Empty();
   }
   std::vector<LineVertex3D> drawn;
   ui::AppendDatumPlaneQuads(*s_App, drawn);
@@ -2143,6 +2159,11 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
                              .c_str());
           ctx->Yield(2);
         }
+        // A heavy preview (a swept volume) builds off the frame: its
+        // bodies are what is measured, so wait for them.
+        IM_CHECK(WaitFor(
+            ctx, "the preview's build",
+            [] { return !ui::AnyFeatureBuildPending(*s_App); }, 60.0));
         IM_CHECK(ui::HasPendingFeature(*s_App));
         Feature* pending = ui::ResolvePendingFeature(*s_App);
         IM_CHECK(pending != nullptr);

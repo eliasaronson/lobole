@@ -240,7 +240,10 @@ enum class Needs {
   SheetCornered,
   // A template in the project's library (a block's sketch and extrude),
   // for the Insert template tool.
-  Template
+  Template,
+  // An assembly whose motion study turns an arm (another part) a quarter
+  // turn, with this part holding a box: for the swept volume tool.
+  MovingAssembly
 };
 enum class Expect {
   Changes,            // accept with defaults => the model is different
@@ -256,7 +259,7 @@ struct ToolCase {
   Needs needs;
   Expect expect;
 };
-extern const ToolCase kToolCases[49];
+extern const ToolCase kToolCases[50];
 const ToolCase* FindToolCase(const char* testName);
 
 // A file under tests/fixtures/ in the source tree ("images/checker16x12.png").

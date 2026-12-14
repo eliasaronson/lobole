@@ -30,6 +30,7 @@
 #include "core/Feature.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/PrintAllowance.h"
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
 #include "core/drawing/DrawingProjection.h"
@@ -52,6 +53,7 @@
 #include "core/features/JogFeature.h"
 #include "core/features/NormalCutFeature.h"
 #include "core/features/RefoldFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "core/features/UnfoldFeature.h"
 #include "core/fem/FemTopo.h"
 #include "core/io/Autosaver.h"
@@ -93,9 +95,10 @@
 #include "core/sketch/SketchCandidates.h"
 #include "core/sketch/SketchProfile.h"
 #include "ui/AssemblyActions.h"
-#include "ui/CamPlayback.h"   // SyncCamPlayback (SyncRenderersToDocument)
-#include "ui/FastenerTool.h"  // SyncFastenerGhost (SyncRenderersToDocument)
-#include "ui/FeatureEditor.h" // PickSlot (thread face slot)
+#include "ui/CamPlayback.h"    // SyncCamPlayback (SyncRenderersToDocument)
+#include "ui/DerivedActions.h" // TakeSweep
+#include "ui/FastenerTool.h"   // SyncFastenerGhost (SyncRenderersToDocument)
+#include "ui/FeatureEditor.h"  // PickSlot (thread face slot)
 #include "ui/Placement.h"
 #include "ui/PreviewFeature.h"
 #include "ui/PrimitiveTool.h"
@@ -514,6 +517,89 @@ void CreateCradle(AppState& state) {
   // half of it, refused visibly without a process.
   BeginPreviewFeature(state, std::make_unique<CradleFeature>(
                                  NextName(state, "Cradle"), target, tool));
+}
+
+void SweepDefaults(AppState& state, SweptVolumeFeature& f, uint64_t assembly) {
+  f.assembly = assembly;
+  f.studies.clear();
+  f.of.clear();
+  f.frame.clear();
+  const AssemblyDocument* a = AssemblyDocById(state, assembly);
+  if (a == nullptr)
+    return;
+  for (const MotionStudy& study : a->GetMotionStudies()) {
+    f.studies.push_back(study.id);
+    // What it drives: the placed side of its mate, else the other, when
+    // that side is not fixed (a mate inside a placement moves that one).
+    const Mate* mate =
+        study.driverPath.empty() ? a->FindMateById(study.driverMate) : nullptr;
+    uint64_t moved = study.driverPath.empty() ? 0 : study.driverPath.front();
+    // Not an occurrence of this part: a part cannot hold its own sweep.
+    const Document* host = state.document.get();
+    if (mate != nullptr)
+      for (uint64_t side : {mate->b.occurrenceId, mate->a.occurrenceId}) {
+        const Occurrence* o = a->FindById(side);
+        if (o == nullptr || o->fixed)
+          continue;
+        // the live part: only which part it is, never its geometry
+        if (PartDocById(state, o->partId) != host) {
+          moved = side;
+          break;
+        }
+      }
+    if (moved != 0 && std::find(f.of.begin(), f.of.end(),
+                                std::vector<uint64_t>{moved}) == f.of.end())
+      f.of.push_back({moved});
+  }
+}
+
+void RetakeSweep(AppState& state, SweptVolumeFeature& f) {
+  if (!state.document)
+    return;
+  f.refusal.clear();
+  if (const std::string why = TakeSweep(state, f, *state.document);
+      !why.empty()) {
+    f.refusal = why;
+    f.asset.clear();
+    f.sourceKey = 0;
+  }
+}
+
+void CreateSweptVolume(AppState& state) {
+  if (!state.document)
+    return;
+  auto f = std::make_unique<SweptVolumeFeature>(NextName(state, "Swept"));
+  for (const PartSlot& slot : state.parts)
+    if (slot.kind == DocKind::Assembly) {
+      const AssemblyDocument* a = AssemblyDocById(state, slot.id);
+      if (a != nullptr && !a->GetMotionStudies().empty()) {
+        SweepDefaults(state, *f, slot.id);
+        break;
+      }
+    }
+  // Taken only when it names what to sweep: an incomplete one says what it
+  // lacks (WhyIncomplete), which is what the window shows.
+  if (f->WhyIncomplete().empty())
+    RetakeSweep(state, *f);
+  // The clearance: the part's print gap a side, as a Cradle's, over the
+  // swept bodies' size; else none, the swept surface itself.
+  const auto& print = state.document->PrintProcess();
+  if (print && f->Snapshot()) {
+    double basic = 0.0;
+    for (const motion::SweptBody& b : *f->Snapshot()) {
+      glm::dvec3 lo, hi;
+      b.mesh->Bounds(lo, hi);
+      basic = std::max({basic, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+    }
+    std::string why;
+    const auto gap =
+        printfit::ForBasic(*print, printfit::Printed::Gap, basic, &why);
+    if (gap && gap->allowanceMm > 0.0) {
+      f->hasClearance = true;
+      f->clearanceMm = ExprValue{gap->allowanceMm / 2.0};
+    }
+  }
+  BeginPreviewFeature(state, std::move(f));
 }
 
 void CreateConvexHull(AppState& state) {

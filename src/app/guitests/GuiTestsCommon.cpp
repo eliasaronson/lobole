@@ -675,7 +675,7 @@ bool WaitForStudyResult(ImGuiTestContext* ctx, uint64_t studyId) {
   return false;
 }
 
-const ToolCase kToolCases[49] = {
+const ToolCase kToolCases[50] = {
     // The primitives stand on something: each arms a face/plane pick, and
     // the Top plane of an empty part is enough for its defaults.
     {"box", "###tb_box", Needs::Nothing, Expect::PickThenChanges},
@@ -770,6 +770,11 @@ const ToolCase kToolCases[49] = {
     // which profile rather than cutting the whole part away.
     {"normal_cut", "###tb_normal_cut", Needs::SheetBlank,
      Expect::RefusesUntilPicked},
+    // The assembly's one study, what it turns, in the assembly's frame: the
+    // arm's quarter turn lands in this part as a reference body
+    // (docs/assemblies/README.md#swept-volumes).
+    {"swept_volume", "###tb_swept_volume", Needs::MovingAssembly,
+     Expect::Changes},
 };
 
 const ToolCase* FindToolCase(const char* testName) {
@@ -1005,6 +1010,56 @@ void SetupFor(ImGuiTestContext* ctx, Needs needs, float k) {
     spec.featureIds = {block.sketchId, block.solidId};
     ui::SaveTemplate(*s_App, spec, /*replace=*/false, nullptr);
     IM_CHECK_SILENT(!s_App->projectTemplates.empty());
+    break;
+  }
+  case Needs::MovingAssembly: {
+    // Setup, not the tool: this part a box to be the size of; an Arm part,
+    // a cube of half its side centred on its origin; and an assembly
+    // turning one Arm a quarter turn about another, held fixed over this
+    // part's box, so what sweeps stands where the part is.
+    AddFixtureBox(ctx, k);
+    const size_t host = 0; // File/New's one part
+    const size_t armIdx = ui::AddPart(*s_App, "Arm");
+    const uint64_t armPart = s_App->parts[armIdx].id;
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::make_unique<BoxFeature>(
+            "Pin", glm::dvec3(-0.5 * k, -0.5 * k, 0.0), 1.0 * k, 1.0 * k,
+            1.0 * k)),
+        *Doc());
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Rig");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence base;
+    base.name = "Base";
+    base.partId = armPart;
+    base.fixed = true;
+    base.position = glm::dvec3(-3.0 * k, 1.0 * k, 0.0); // the box's middle
+    const uint64_t baseOcc = s_App->assembly->AddOccurrence(base);
+    Occurrence arm;
+    arm.name = "Arm";
+    arm.partId = armPart;
+    arm.position = base.position;
+    const uint64_t armOcc = s_App->assembly->AddOccurrence(arm);
+    Mate m;
+    m.type = MateType::Revolute;
+    m.name = "axle";
+    m.a.occurrenceId = baseOcc;
+    m.a.anchor.origin = true;
+    m.b.occurrenceId = armOcc;
+    m.b.anchor.origin = true;
+    m.flipped = false;
+    m.offset = 1.5 * k; // clear of the base by half its side
+    const uint64_t axle = s_App->assembly->AddMate(m);
+    ui::SolveActiveAssembly(*s_App);
+    MotionStudy study;
+    study.name = "quarter";
+    study.driverMate = axle;
+    study.from = 0.0;
+    study.to = 1.5707963267948966;
+    study.samples = 7;
+    study.checkClash = false;
+    s_App->assembly->AddMotionStudy(study);
+    ui::SetActivePart(*s_App, host);
+    ctx->Yield(2);
     break;
   }
   case Needs::ProfileAndPath:

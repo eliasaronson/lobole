@@ -647,7 +647,10 @@ void DrawModelToolbar(AppState& state) {
       {{"###tb_derive", "part.derive",
         "Derive (a copy of another part, to draw on)"},
        {"###tb_template", "part.template",
-        "Insert template (one of the project's saved feature templates)"}});
+        "Insert template (one of the project's saved feature templates)"},
+       {"###tb_swept_volume", "part.swept_volume",
+        "Swept volume (the space an assembly's moving parts pass through, "
+        "to design against)"}});
 
   Divider();
 

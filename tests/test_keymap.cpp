@@ -155,6 +155,9 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       // A hull is made a few times a design, as an envelope, from the
       // toolbar.
       "part.convex_hull",
+      // A swept volume is made a few times an assembly, as an envelope to
+      // design against, from the toolbar.
+      "part.swept_volume",
       // An opening is cut a few times an assembly, where a run or a part
       // passes a panel, from the toolbar or its row in the Model panel.
       "assembly.opening",

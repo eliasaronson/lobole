@@ -8,14 +8,17 @@
 #include "core/Command.h"
 #include "core/Measure.h"
 #include "core/PatternMate.h"
+#include "core/PrintAllowance.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/CreateActions.h"
 #include "ui/DerivedActions.h" // PointPatternAt
 #include "ui/DocumentSlots.h"
+#include "ui/FeatureBuildJob.h" // AnyFeatureBuildPending
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
 #include "ui/PatternMateActions.h"
@@ -4980,5 +4983,72 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->fitChecks[0].find("has to be the bore") !=
              std::string::npos);
     s_App->bomWindowOpen = false; // a floating window must not outlive its test
+  };
+
+  // The Swept volume tool (docs/assemblies/README.md#reading-an-envelope):
+  // with no assembly it opens refusing, saying so; with one it takes the
+  // study and what it turns, its clearance the part's print gap a side,
+  // and the window's frame picker takes the sweep again in that frame.
+  t = IM_REGISTER_TEST(engine, "assembly", "swept_volume_tool_defaults");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    AddFixtureBox(ctx);
+    ToolbarClick(ctx, "###tb_swept_volume");
+    ctx->Yield(2);
+    IM_CHECK(ui::HasPendingFeature(*s_App));
+    IM_CHECK((ctx->ItemInfo("//###ToolWindow/###tw_accept").ItemFlags &
+              ImGuiItemFlags_Disabled) != 0);
+    ui::CancelPendingFeature(*s_App);
+    ctx->Yield();
+
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    SetupFor(ctx, Needs::MovingAssembly);
+    Doc()->SetPrintProcess(printfit::Process{"fdm", "petg", std::nullopt});
+    ToolbarClick(ctx, "###tb_swept_volume");
+    ctx->Yield(2);
+    auto* sv = dynamic_cast<SweptVolumeFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK_SILENT(sv != nullptr);
+    const AssemblyDocument* rig = ui::AssemblyDocById(*s_App, sv->assembly);
+    IM_CHECK_SILENT(rig != nullptr);
+    IM_CHECK_EQ(sv->studies.size(), (size_t)1);
+    IM_CHECK_EQ(sv->of.size(), (size_t)1);
+    const Occurrence* moved = rig->FindById(sv->of[0][0]);
+    IM_CHECK(moved != nullptr && moved->name == "Arm");
+    IM_CHECK(sv->frame.empty());
+    IM_CHECK(sv->hasClearance);
+    IM_CHECK(sv->clearanceMm.value > 0.0);
+    IM_CHECK(!sv->asset.empty());
+    const std::string inAssembly = sv->asset;
+    // The frame: the Base, held fixed, under the arm turning about it -- a
+    // different snapshot.
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Frame/Base");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->Yield(2);
+    sv = dynamic_cast<SweptVolumeFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK_SILENT(sv != nullptr);
+    IM_CHECK_EQ(sv->frame.size(), (size_t)1);
+    IM_CHECK(rig->FindById(sv->frame[0])->name == "Base");
+    IM_CHECK(!sv->asset.empty() && sv->asset != inAssembly);
+    GuiShot(ctx, "swept_volume_tool");
+    IM_CHECK(WaitFor(
+        ctx, "the preview to build",
+        [] { return !ui::AnyFeatureBuildPending(*s_App); }, 60.0));
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield(2);
+    IM_CHECK(WaitFor(
+        ctx, "the envelope to build",
+        [] { return !ui::AnyFeatureBuildPending(*s_App); }, 60.0));
+    const Feature* made = Doc()->GetFeature(Doc()->FeatureCount() - 1);
+    IM_CHECK_STR_EQ(made->GetError().c_str(), "");
+    bool envelope = false;
+    for (const Body& b : Doc()->GetBodies())
+      envelope = envelope || (b.IsMesh() && b.reference);
+    IM_CHECK(envelope);
   };
 }

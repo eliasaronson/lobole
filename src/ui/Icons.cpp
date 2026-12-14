@@ -44,6 +44,7 @@ constexpr std::array kIcons = std::to_array<CommandIconEntry>({
     {"part.boolean", ICON_DS_BOOLEAN},
     {"part.cradle", ICON_FA_HAND_HOLDING},
     {"part.convex_hull", ICON_FA_DIAMOND},
+    {"part.swept_volume", ICON_FA_FAN},
     {"part.align", ICON_FA_ARROWS_TO_DOT},
     {"part.fit", ICON_FA_MAGNIFYING_GLASS_LOCATION},
     {"part.compare_scan", ICON_FA_CODE_COMPARE},

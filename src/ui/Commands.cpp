@@ -558,6 +558,10 @@ const std::vector<Command>& Table() {
     add(
         "part.convex_hull", [](AppState& s) { return Idle(s); },
         [](AppState& s) { CreateConvexHull(s); });
+    // The space an assembly's moving parts pass through
+    // (docs/assemblies/README.md#swept-volumes). Enabled on any part tab:
+    // with no assembly to sweep the window says so and Accept stays disabled.
+    add("part.swept_volume", Idle, [](AppState& s) { CreateSweptVolume(s); });
     add(
         "part.align",
         [](AppState& s) { return Idle(s) && HasImportToAlign(s); },
