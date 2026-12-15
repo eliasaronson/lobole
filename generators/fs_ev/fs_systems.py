@@ -1876,16 +1876,22 @@ def cooling(D, g):
 # T 7.2.9: each catch can vents through a hose (>= 3 mm bore) down to the
 # chassis' bottom and out of the bodywork: from the breather's barb up
 # over it, back behind the can to the rear bay's second diagonal, tied to
-# it, and straight down outboard of the rear lower rail to under its
-# bottom. Its end, and the bore (the 1/4 in hose of HOSE), are what
-# stage_systems.catch_can_rows checks
+# it, down outboard of it to over the hose to the rear motor, back over
+# that hose to where it has climbed away, and straight down outboard of
+# the rear lower rail through a hole in the undertray (stage_systems:
+# vent_openings) to the undertray's underside. Its end, and the bore (the
+# 1/4 in hose of HOSE), are what stage_systems.catch_can_rows checks
 VENT_PART = "Catch can vent hose (1/4 in silicone)"
-VENT_X = 1300.0               # the drop, behind the can (x <= 1288.5, the lid)
-VENT_UNDER = 4.0              # its end this far under the chassis' bottom
+VENT_X = 1300.0               # the tie, behind the can (x <= 1288.5, the lid)
+VENT_X2 = 1365.0              # the drop: the hose to the rear motor holds
+#                               y 318-336 at z 85-105 from x 1283 to 1345
+VENT_JOG_Z = 130.0            # the run back, over that hose (its top 105)
+VENT_PROUD = 0.5              # its end this far under the undertray
 VENT_TOP = 432.0              # its run over the barb's tip (411)
 
 
 def catch_can_vent(D, g, can, breather):
+    import fs_bodywork as B
     h = HOSE["1/4"]
     r = h["od"] / 2.0
     bx, by, bz = map(float, breather)
@@ -1893,15 +1899,18 @@ def catch_can_vent(D, g, can, breather):
     m = member(g, "Rear bay diagonal 2 L")
     a_, b_ = (np.asarray(m["points"][i], float) for i in (0, -1))
     t = (VENT_X - a_[0]) / (b_[0] - a_[0])
-    q = a_ + (b_ - a_) * t               # the diagonal's axis at the drop
+    q = a_ + (b_ - a_) * t               # the diagonal's axis at the tie
     # (its outboard side touching the diagonal there: tied to it; the
     # rails' outboard faces are 0.3-0.4 mm further in)
     yv = float(q[1] + m["od"] / 2.0 + r + 0.05)
     bottom = min(min(float(p_[2]) for p_ in mm["points"]) - mm["od"] / 2.0
                  for mm in g.members)
-    z_end = bottom - VENT_UNDER
+    # (flush under the undertray's underside, the car's lowest point:
+    # T 2.2.1's clearance less half a millimetre)
+    z_end = B.RIDE_Z - VENT_PROUD
     pts = [(bx, by, root), (bx, by, VENT_TOP), (VENT_X, yv, VENT_TOP),
-           (VENT_X, yv, z_end)]
+           (VENT_X, yv, VENT_JOG_Z), (VENT_X2, yv, VENT_JOG_Z),
+           (VENT_X2, yv, z_end)]
     D.route("catch can vent", "hose", pts, h["od"],
             wall=(h["od"] - h["id"]) / 2.0, part=VENT_PART, mirror=True,
             source=bought("Samco Sport class", "1/4 in (6.35 mm) bore "
@@ -1921,7 +1930,8 @@ def catch_can_vent(D, g, can, breather):
              "cylinder", m["od"] / 2.0, None),
             "the vent hose tied to the rear bay's diagonal", mirror=True)
     D._catch_can_vent = {"points": [list(map(float, p_)) for p_ in pts],
-                         "id_mm": h["id"], "end_z": z_end,
+                         "id_mm": h["id"], "od_mm": h["od"],
+                         "end_z": z_end,
                          "chassis_bottom_z": bottom, "part": VENT_PART}
 
 
@@ -2068,10 +2078,6 @@ def perforation(c, r, hole, pitch):
 # bay, and a guard plate in the main hoop's plane ahead of each catch can.
 # The cockpit's CFRP side panels ahead of it (fs_bodywork:
 # COOLANT_COVER_PANELS, their layup rated past 100 C) close the footwell.
-# the shield's cut-outs this far round what passes through them (a tab, a
-# foot, a tube), their edges sealed with a silicone edge trim (rated with
-# the grommets, SILICONE_SERVICE): 3 mm let T 7.2.3's lines through
-SHIELD_CUT_MARGIN = 0.5
 SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 382.4,
           # the elbow's recess: x from, x to, its ledge's z, its wall's y
           "recess": (560.0, 830.0, 335.0, 305.0),
@@ -2327,9 +2333,6 @@ def coolant_shield(D, g):
     the car's frame, both sides, for the rays."""
     import fs_bodywork as B
 
-    def _cut(*a, **kw):
-        # (its cut-outs closed round what passes: SHIELD_CUT_MARGIN)
-        return _sheet_cutouts(*a, margin=SHIELD_CUT_MARGIN, **kw)
     S = SHIELD
     T = SHIELD_T
     zb, zt = S["z0"], S["z_top"]
@@ -2442,7 +2445,7 @@ def coolant_shield(D, g):
     # down to the SIS upper's side through it, and the sidepods' top
     # screws into the surround: fs_bodywork.fasteners, fs_car_mount.
     # sidepod_screws)
-    lid_h, _ = _cut(D, (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
+    lid_h, _ = _sheet_cutouts(D, (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
                               (0, 0, 1), T, lid, skip, g=g, extra=beside)
     for xq in (450.0, 850.0, 1050.0):
         lid_h.append((xq, B.side_y(g, xq) + B.POD_GAP + 4.0, 18.0))
@@ -2528,7 +2531,7 @@ def coolant_shield(D, g):
             pts = [(Y(y0), sh_zb), (Y(yo_), sh_zb), (Y(yo_), sh_z + T),
                    (Y(y0), sh_z + T)]
             fpoly = [(z, y) for y, z in pts]
-            fh, who = _cut(D, (x_, 0.0, 0.0), (0, 0, 1),
+            fh, who = _sheet_cutouts(D, (x_, 0.0, 0.0), (0, 0, 1),
                                      (0, 1, 0), (-1, 0, 0), T, fpoly, skip,
                                      g=g)
             cut_log += who
@@ -2539,7 +2542,7 @@ def coolant_shield(D, g):
                   (0, 0, 1), pts, mirror=False)
         top = [(sh_x0 - T, Y(y_in)), (sh_x1, Y(y_in)), (sh_x1, Y(y_o1)),
                (sh_x0 - T, Y(yo))]
-        th, who = _cut(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
+        th, who = _sheet_cutouts(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
                                  (0, 0, 1), T, top, skip, g=g)
         cut_log += who
         th, tc = _split_openings(top, th)
@@ -2570,7 +2573,7 @@ def coolant_shield(D, g):
                             ih.append((float(q[0]), float(q[2]),
                                        r["od"] + 20.0))
         if side == "R":
-            ic, who = _cut(D, (0.0, -y_in, 0.0), (1, 0, 0),
+            ic, who = _sheet_cutouts(D, (0.0, -y_in, 0.0), (1, 0, 0),
                                      (0, 0, 1), (0, -1, 0), T, inn, skip,
                                      g=g)
             cut_log += who
@@ -2618,7 +2621,7 @@ def coolant_shield(D, g):
         top = rz if (xa >= rx0 - 1e-6 and xb <= rx1 + 1e-6) else zt
         poly = rect(0.0, Ln, zb, top)
         o = np.array([xa, ya, 0.0]) - n * T   # its outer face
-        holes, who = _cut(D, o, u, v, n, T, poly, skip, g=g,
+        holes, who = _sheet_cutouts(D, o, u, v, n, T, poly, skip, g=g,
                                     extra=beside)
         cut_log += who
         if xa <= sh_x0 < xb or xa < sh_x1 <= xb or (sh_x0 <= xa and
@@ -2644,7 +2647,7 @@ def coolant_shield(D, g):
              name="catch can guard tab", b_hint=(0, 1, 0), drilled=False)
     gx = float(tb["o"][0])
     gpoly = [(z, y) for y, z in S["guard"]]
-    holes, who = _cut(D, (gx + T, 0.0, 0.0), (0, 0, 1),
+    holes, who = _sheet_cutouts(D, (gx + T, 0.0, 0.0), (0, 0, 1),
                                 (0, 1, 0), (-1, 0, 0), T, gpoly,
                                 {GD, SH_, "Coolant shield tabs (frame "
                                  "weld-on)"}, g=g)
@@ -4050,8 +4053,8 @@ def bots_switch(D, pd):
         "name": "BOTS hinge to shelf", "owner": HG, "mate": "Pedal box",
         "origin": (0.0, 0.0, zs1), "z": (0.0, 0.0, -1.0),
         "x": (1.0, 0.0, 0.0),
-        "points": [(hx, -hy) for hx, hy in C.bots_hinge_holes(bt)],
-        "size": "M4", "std": "iso4762", "nut_std": "iso4032",
+        "points": [(hx, -hy) for hx, hy in C.bots_hinge_holes(bt, pd)],
+        "size": "M4", "std": "iso7380", "nut_std": "iso4032",
         "washer_under_nut": False, "owner_depth": hg["t"] + 0.5,
         "mate_depth": (C.SHELF_Z[1] - C.SHELF_Z[0]) + 0.5, "head": "owner"})
     for s_ in (-1, 1):

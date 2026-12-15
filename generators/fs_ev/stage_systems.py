@@ -776,6 +776,11 @@ FW_GROMMET_BORE = 0.0      # its bore over the run's diameter: none, its
 FW_AL_HOLE_EXTRA = 0.3     # the aluminium's hole over the barrel, radially
 
 
+# the vent hose's hole in the undertray: this much all round (a drilled
+# hole in the CFRP sandwich, its edge sealed)
+VENT_HOLE_CLEARANCE = 1.0
+
+
 def firewall_openings(d, top="Car"):
     """A grommet and two openings (the firewall's two layers) where each
     FIREWALL_OPENING_ROUTES branch crosses the firewall inside its
@@ -887,6 +892,44 @@ def firewall_openings(d, top="Car"):
                                for c in o2.get("crossings", [])],
                     "errors": (a1.get("errored_openings") or [])
                     + (a2.get("errored_openings") or [])})
+    return rows
+
+
+def vent_openings(d, top="Car"):
+    """A hole in the undertray where each catch can's vent hose passes it
+    to its end under the undertray (T 7.2.9: out of the bodywork), round,
+    VENT_HOLE_CLEARANCE all round. Returns a row per side: the opening's
+    id and its errors."""
+    def occ_ids(part):
+        d.call("set_active_part", part=part)
+        return {o["name"]: o["id"] for o in
+                d.call("list_occurrences")["occurrences"]}
+    # (a sub-assembly's part is not named as its occurrence is)
+    top_ = occ_ids(top)
+    body = occ_ids("Bodywork (car)")
+    under = occ_ids("Bodywork: undertray, nose, sidepods")
+    sysm = occ_ids("Systems (car)")
+    cool = occ_ids("Systems: Cooling")
+    # (the sandwich: the part's largest body, its inserts the rest)
+    d.call("set_active_part", part="Undertray")
+    sheet = max(d.call("get_state")["bodies"],
+                key=lambda b: b["volume_mm3"])["created_by"]
+    d.call("set_active_part", part=top)
+    rows = []
+    for nm in (SY.VENT_PART, SY.VENT_PART + " (R)"):
+        a = d.request("add_opening", {
+            "panel": {"occurrence": top_["Bodywork (car)"],
+                      "inner_path": [body["Undertray, nose and sidepods"],
+                                     under["Undertray"]],
+                      "body_id": sheet},
+            "name": f"{nm} through the undertray",
+            "through": [{"occurrence": top_["Systems (car)"],
+                         "inner_path": [sysm["Cooling"], cool[nm]]}],
+            "shape": "round", "clearance_mm": VENT_HOLE_CLEARANCE},
+            timeout=1200)
+        o = a.get("opening") or {}
+        rows.append({"part": nm, "opening": o.get("id"),
+                     "errors": a.get("errored_openings") or []})
     return rows
 
 
@@ -2120,29 +2163,41 @@ def catch_can_rows(d, D):
     end = np.asarray(v["points"][-1], float)
     car = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}["Car"]
     d.call("set_active_part", part=car)
-    hits = {}
+    hits, first = {}, {}
+    # (a ray down from just under the end meets nothing; one up from
+    # there, through the hose's wall, meets the hose first: an end inside
+    # a panel passed the first alone, its ray starting in the solid)
+    wall = (v["id_mm"] + v["od_mm"]) / 4.0
     for side, sg in (("L", 1.0), ("R", -1.0)):
         o = end * [1.0, sg, 1.0] - [0.0, 0.0, 0.5]
         r = d.request("ray_cast", {"rays": [{
             "origin_mm": [float(c) for c in o], "direction": [0, 0, -1],
-            "all": True}]}, timeout=120)
+            "all": True}, {
+            "origin_mm": [float(o[0] + wall), float(o[1]), float(o[2])],
+            "direction": [0, 0, 1]}]}, timeout=120)
         hits[side] = [h.get("occurrence") for h in
                       (r["rays"][0].get("hits") or [])]
+        first[side] = r["rays"][1].get("occurrence")
     below = v["end_z"] <= v["chassis_bottom_z"]
     clear = not any(hits.values())
-    ok_ = v["id_mm"] >= 3.0 and below and clear
+    # (the part's name holds a "/": its path's end, not its last piece)
+    out = all(f and f.endswith(("/" + v["part"], "/" + v["part"] + " (R)"))
+              for f in first.values())
+    ok_ = v["id_mm"] >= 3.0 and below and clear and out
     rows.append({"id": "T 7.2.9", "summary": "", "result": "pass" if ok_
                  else "FAIL",
                  "value": {"bore_mm": v["id_mm"],
                            "end_z_mm": round(v["end_z"], 1),
                            "chassis_bottom_z_mm":
                            round(v["chassis_bottom_z"], 1),
-                           "under_the_end": hits},
+                           "under_the_end": hits,
+                           "first_over_the_end": first},
                  "how": "fs_systems.catch_can_vent: each can's vent hose "
                  "from its breather, its bore, its end under the frame's "
-                 "lowest tube, and a ray down from the end (the app's "
-                 "ray_cast on the car) meeting nothing: it ends outside "
-                 "the bodywork"})
+                 "lowest tube, a ray down from the end (the app's "
+                 "ray_cast on the car) meeting nothing and one up from "
+                 "under it meeting the hose first: it ends outside the "
+                 "bodywork, through the undertray's hole (vent_openings)"})
     return rows
 
 

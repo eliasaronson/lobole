@@ -92,6 +92,12 @@ def main():
             if r["errors"] or r["fit"] != "pass":
                 st.fail("firewall_openings", r)
         d.call("set_active_part", part="Car")
+    with st.step("systems: the catch cans' vents through the undertray"):
+        s["vent_openings"] = SS.vent_openings(d, "Car")
+        for r in s["vent_openings"]:
+            if r["errors"] or r["opening"] is None:
+                st.fail("vent_openings", r)
+        d.call("set_active_part", part="Car")
     with st.step("systems: the accelerator's pivot"):
         s["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
         s["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)

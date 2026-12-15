@@ -862,12 +862,18 @@ def bots(pd):
         "its room to the stop"}
 
 
-def bots_hinge_holes(bt):
-    """The spring hinge's fixed leaf on the shelf: its two M4 (x, y)."""
-    xk = bt["flap_x"] - BOTS_FLAP["t"] - BOTS_HINGE["knuckle_r"]
-    # (on the pedal's line, between the cylinders: off it the screws' nuts
-    # met the cylinders' flange nuts under the shelf)
-    return [(xk + 11.0, BRAKE_Y), (xk + 18.5, BRAKE_Y)]
+BOTS_HINGE_DY = 9.0          # the fixed leaf's screws either side of it
+
+
+def bots_hinge_holes(bt, pd):
+    """The spring hinge's fixed leaf on the shelf: its two M4 (x, y),
+    across the leaf's width."""
+    # (on the shelf ahead of the MC bracket's face, their nuts 1.2 mm off
+    # it: further back they were in the bracket; across the pedal's line
+    # by BOTS_HINGE_DY, between the cylinders' flange nuts under the shelf,
+    # their button heads under the flap's foot)
+    x = pd["mc_bracket_x"][0] - 4.0 - 1.2
+    return [(x, BRAKE_Y - BOTS_HINGE_DY), (x, BRAKE_Y + BOTS_HINGE_DY)]
 
 
 # --- the accelerator's return springs (T 11.8.4) -----------------------------

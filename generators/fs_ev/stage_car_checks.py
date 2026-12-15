@@ -57,6 +57,11 @@ DESIGNED = [
     (("P-clip", "hose "), "a coolant hose through its P-clip: the clip's "
      "rubber liner (the 0.6 mm between its band and the hose, not "
      "modelled) takes the hose's curve across the clip's width"),
+    # (its bore is the run's section, stage_systems.FW_GROMMET_BORE: the
+    # lips seal on the run, up to a cubic millimetre where it crosses the
+    # firewall at an angle; the LV loom's grommet meets it nowhere)
+    (("Firewall grommet (Brake line rear trunk)", "Brake line rear trunk"),
+     "the grommet's lips sealing on the line it holds", 1.0),
     # (up to a cubic millimetre: a stand-off crossing a tube is not this)
     (("=Frame", "clip stand-off"), "a clip's stand-off welded on its tube, "
      "leaning with the line it holds: its foot's edge in the tube's wall, "
