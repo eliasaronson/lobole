@@ -1187,6 +1187,7 @@ set(app_sources
     src/ui/AssemblyCutTool.cpp
     src/ui/AttachTool.cpp
     src/ui/AssemblyCutActions.cpp
+    src/ui/AssemblyPartEdit.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
     src/ui/ReactionActions.cpp

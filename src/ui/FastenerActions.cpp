@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyPartEdit.h"
 
 #include "core/cam/CamToolpath.h" // StockBounds (the placement snap)
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
@@ -1797,216 +1798,6 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
 
 namespace {
 
-CommandStack* CommandsOfPart(AppState& state, Document& part) {
-  if (state.document.get() == &part)
-    return state.commands.get();
-  for (PartSlot& slot : state.parts)
-    if (slot.doc.get() == &part) {
-      if (!slot.commands)
-        slot.commands = std::make_unique<CommandStack>();
-      return slot.commands.get();
-    }
-  return nullptr;
-}
-
-struct BatchFeature {
-  std::unique_ptr<Feature> feature;
-  std::function<void(Feature&)> prepare;
-};
-
-class PreparedAddFeatureCommand : public Command {
-public:
-  PreparedAddFeatureCommand(std::unique_ptr<Feature> feature,
-                            std::function<void(Feature&)> prepare)
-      : m_feature(std::move(feature)), m_prepare(std::move(prepare)) {}
-
-  std::string Description() const override { return m_desc; }
-
-  bool Execute(Document& doc) override {
-    if (!m_prepared && m_prepare) {
-      m_prepare(*m_feature);
-      m_prepared = true;
-    }
-    m_desc = "Add " + m_feature->TypeName();
-    m_index = doc.FeatureCount();
-    doc.AddFeature(std::move(m_feature));
-    return true;
-  }
-
-  void Undo(Document& doc) override { m_feature = doc.RemoveFeature(m_index); }
-
-  void ShiftFeatureIndices(size_t at, int delta) override {
-    ShiftIndex(m_index, at, delta);
-  }
-
-private:
-  std::unique_ptr<Feature> m_feature;
-  std::function<void(Feature&)> m_prepare;
-  bool m_prepared = false;
-  std::string m_desc;
-  size_t m_index = 0;
-};
-
-bool ExecuteFeatureBatch(AppState& state, Document& doc,
-                         std::vector<BatchFeature> features,
-                         const std::string& label, std::string& why) {
-  CommandStack* cmds = CommandsOfPart(state, doc);
-  if (cmds == nullptr) {
-    why = "that part has no undo history";
-    return false;
-  }
-  const size_t beforeCount = doc.FeatureCount();
-  std::vector<std::unique_ptr<Command>> steps;
-  steps.reserve(features.size());
-  for (auto& item : features)
-    steps.push_back(std::make_unique<PreparedAddFeatureCommand>(
-        std::move(item.feature), std::move(item.prepare)));
-  auto composite = std::make_unique<CompositeCommand>(std::move(steps), label);
-  if (!cmds->Execute(std::move(composite), doc)) {
-    why = "could not add features to part";
-    return false;
-  }
-  if (!doc.Regenerate()) {
-    // Roll back on regen error.
-    (void)cmds->Undo(doc);
-    why = "hole regeneration failed";
-    return false;
-  }
-  for (size_t i = beforeCount; i < doc.FeatureCount(); i++) {
-    const Feature* f = doc.GetFeature(i);
-    if (f != nullptr && !f->GetError().empty()) {
-      why = f->GetError();
-      (void)cmds->Undo(doc);
-      return false;
-    }
-  }
-  return true;
-}
-
-// Everything one fit_fastener call changes -- holes on each part's own
-// stack, placements on the assembly's -- held as ONE edit
-// (docs/parts/README.md#placing-is-one-undo-step). Abandon() takes all of it
-// back and puts every redo stack as it was, so a refused or failed call
-// changes nothing; Commit() leaves one assembly step whose undo and redo take
-// the holes with it (AssemblyHistory::partSteps).
-class FastenerEdit {
-public:
-  explicit FastenerEdit(AppState& state)
-      : m_state(state), m_asmUndo(state.assemblyHistory.undo.size()),
-        m_asmRedo(state.assemblyHistory.redo),
-        m_asmRedoStamps(state.assemblyHistory.redoStamps) {}
-  FastenerEdit(const FastenerEdit&) = delete;
-  FastenerEdit& operator=(const FastenerEdit&) = delete;
-
-  // Before the first command on `doc`: where its stack stands.
-  void Touch(Document& doc) {
-    for (const Part& p : m_parts)
-      if (p.doc == &doc)
-        return;
-    CommandStack* cs = CommandsOfPart(m_state, doc);
-    if (cs == nullptr)
-      return;
-    uint64_t slotId = 0;
-    for (size_t i = 0; i < m_state.parts.size(); i++)
-      if (m_state.parts[i].doc.get() == &doc ||
-          (static_cast<int>(i) == m_state.activePart &&
-           m_state.document.get() == &doc))
-        slotId = m_state.parts[i].id;
-    m_parts.push_back({slotId, &doc, cs, cs->UndoDepth(), cs->MarkRedo()});
-  }
-
-  void Abandon() {
-    auto& h = m_state.assemblyHistory;
-    while (h.undo.size() > m_asmUndo && UndoAssembly(m_state)) {
-    }
-    h.redo = m_asmRedo;
-    h.redoStamps = m_asmRedoStamps;
-    bool any = false;
-    for (auto it = m_parts.rbegin(); it != m_parts.rend(); ++it) {
-      if (it->cs->RollbackSince(it->depth, *it->doc) > 0) {
-        it->doc->Regenerate();
-        any = true;
-      }
-      if (it->cs->UndoDepth() == it->depth)
-        (void)it->cs->RestoreRedo(it->redo);
-    }
-    if (any)
-      RefreshLinks(m_state, /*notice=*/false, /*follow=*/true);
-    m_parts.clear();
-  }
-
-  void Commit(const std::string& label) {
-    auto& h = m_state.assemblyHistory;
-    std::vector<std::pair<uint64_t, uint64_t>> steps;
-    // The assembly's steps since the mark become one: the state before the
-    // first, stamped as the last, carrying every part edit linked to any.
-    if (h.undo.size() > m_asmUndo) {
-      for (size_t i = m_asmUndo; i < h.undoStamps.size(); i++)
-        if (auto it = h.partSteps.find(h.undoStamps[i]);
-            it != h.partSteps.end()) {
-          steps.insert(steps.end(), it->second.begin(), it->second.end());
-          h.partSteps.erase(it);
-        }
-      const uint64_t last = h.undoStamps.back();
-      h.undo.resize(m_asmUndo + 1);
-      h.undoStamps.resize(m_asmUndo + 1);
-      h.undoStamps.back() = last;
-    }
-    for (const Part& p : m_parts) {
-      if (p.cs->UndoDepth() <= p.depth)
-        continue;
-      p.cs->CoalesceSince(p.depth, label);
-      steps.emplace_back(p.slotId, p.cs->TopUndoStamp());
-    }
-    if (h.undo.size() > m_asmUndo && !steps.empty())
-      h.partSteps[h.undoStamps.back()] = std::move(steps);
-    m_parts.clear();
-  }
-
-private:
-  struct Part {
-    uint64_t slotId;
-    Document* doc;
-    CommandStack* cs;
-    size_t depth;
-    CommandStack::RedoMark redo;
-  };
-  AppState& m_state;
-  size_t m_asmUndo;
-  std::vector<AssemblyDocument> m_asmRedo;
-  std::vector<uint64_t> m_asmRedoStamps;
-  std::vector<Part> m_parts;
-};
-
-std::string NonDrillableReason(const Document* doc,
-                               const std::string& displayName) {
-  if (doc == nullptr)
-    return displayName + " has no loaded part";
-  if (SoleFastenerOf(doc) != nullptr || SoleBearingOf(doc) != nullptr ||
-      SoleSphericalBearingOf(doc) != nullptr || SoleRodEndOf(doc) != nullptr ||
-      SoleInnerRingOf(doc) != nullptr || SoleRetainingRingOf(doc) != nullptr ||
-      SoleHoseClampOf(doc) != nullptr)
-    return displayName + " is a standard part and cannot be drilled";
-  if (doc->RouteOwnerOf().IsSet())
-    return displayName + " is a route part and cannot be drilled";
-  if (doc->SpringOwnerOf().IsSet())
-    return displayName + " is a spring's part and cannot be drilled";
-  if (doc->PartSource().kind == partsource::Kind::Bought) {
-    const partsource::Source& src = doc->PartSource();
-    std::string detail;
-    if (!src.vendor.empty() || !src.partNumber.empty())
-      detail = " (" + src.vendor +
-               (!src.vendor.empty() && !src.partNumber.empty() ? " " : "") +
-               src.partNumber + ")";
-    return displayName + " is a bought part" + detail +
-           " and cannot be drilled";
-  }
-  for (const Body& b : doc->GetBodies())
-    if (!b.reference && b.IsMesh())
-      return MeshBodyRefusal(b, "drilling " + displayName);
-  return {};
-}
-
 std::vector<parts::PlacedBody>
 BuildPlacedBodies(const std::vector<assembly::FlatInstance>& flat) {
   std::vector<parts::PlacedBody> placed;
@@ -2932,7 +2723,7 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
 
   // Commit phase: drill every pending part, then place: ONE edit, taken
   // back whole if any step of it fails.
-  FastenerEdit edit(state);
+  AssemblyPartEdit edit(state);
   bool drilled = false;
   for (const DrillPlan& dp : drillPlans) {
     // Edit the live part document when drilling holes.
@@ -3625,7 +3416,7 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& picked,
   if (along.holes == "require") {
     // All layers already have holes: place via FitFastenerThrough per site,
     // as ONE edit -- a later site refused takes the earlier ones back.
-    FastenerEdit edit(state);
+    AssemblyPartEdit edit(state);
     for (const KeptSite& ks : kept) {
       ThroughPick tp;
       tp.occurrence = along.occurrence;
@@ -3695,7 +3486,7 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& picked,
   }
 
   // The pattern, its copies, their holes and the fasteners: ONE edit.
-  FastenerEdit edit(state);
+  AssemblyPartEdit edit(state);
   const auto rollbackAll = [&] { edit.Abandon(); };
 
   std::vector<BatchFeature> ownerBatch;
