@@ -222,9 +222,8 @@ them:
 ## 5. Interchange
 
 - **PMI in STEP** (AP242 GD&T and tolerances); tolerances stay in the app.
-- **IGES export**, and **3MF** import and a
-  general 3MF export (a print job is written as
-  one, [print jobs](tolerances/README.md#print-jobs)).
+- **IGES export**, and **3MF import** (3MF is written:
+  [exporting 3MF](interchange/README.md#exporting-3mf)).
 - **Healing a STEP only when it needs it.** OpenCASCADE's read-time
   repair (`ShapeProcess`) runs on every import and is most of a large file's
   read time (about 0.6 s of 1.5 s on a 4.3 MB module). Running it only when a

@@ -908,7 +908,9 @@ infill weigh (`printmass::EstimatePrinted`, `src/core/PrintedMass.{h,cpp}`).
 
 `export_print_job {path, plates: [{part, name?}], slicer_config?, name?}`
 writes ONE 3MF Bambu Studio opens and slices (`src/core/io/
-PrintJob3mf.{h,cpp}`, `ui::BuildPrintJob`, `src/remote/RemotePrint.cpp`).
+PrintJob3mf.{h,cpp}` on the 3MF core writer `ThreeMf.{h,cpp}` that
+[`export_3mf`](../interchange/README.md#exporting-3mf) shares,
+`ui::BuildPrintJob`, `src/remote/RemotePrint.cpp`).
 A plate is a part whose bodies are the pieces where they lie on the bed --
 x and y from its front-left corner, as a generator places them.
 

@@ -23,6 +23,7 @@ like an import (`import_stl`, `import_mesh`) is refused naming both
 | glTF (`.glb`, `.gltf`) | [the default scene's meshes, placed](#ply-and-gltf), metres read as mm, Y up stood on Z; any `representation` | visual meshes with PBR materials, part or assembly, instanced |
 | DXF | into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) | a sheet-metal flat pattern (see [../sheetmetal/README.md](../sheetmetal/README.md)); a drawing sheet ([../drawings/README.md](../drawings/README.md#dxf)) |
 | SVG | into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) | drawing sheets (see [../drawings/README.md](../drawings/README.md)) |
+| 3MF (`.3mf`) | — (see [OBJ](#obj)) | [a part or an assembly as placed](#exporting-3mf): named objects, components, base-material colours, millimetres; a [print job](../tolerances/README.md#print-jobs) for Bambu Studio |
 | PDF | — | drawing sheets |
 
 Native SolidWorks files are not read: their feature tree is undocumented and
@@ -1079,9 +1080,9 @@ the file: a 2M-triangle project opens without re-parsing.
 **Export.** Every writer takes the triangles unchanged, through
 `cad::TriangulationShape` (`src/cad/MeshShape.{h,cpp}`): a shell of one face
 holding only a `Poly_Triangulation`, which BRepMesh leaves alone.
-- `export_stl` and `export_print_job` write the triangles as they are; the
-  reply's `mesh_bodies` / `mesh_note` say `stl_deflection_mm` did not apply
-  to them.
+- `export_stl`, `export_3mf` and `export_print_job` write the triangles as
+  they are; the reply's `mesh_bodies` / `mesh_note` say the chord
+  deviation did not apply to them.
 - `export_visual` (glTF, OBJ, PLY) and `export_brep` write them whole.
 - `export_step` writes a mesh body as a tessellated shell in AP242 with
   `write.step.tessellated` on, set for that write only. On OpenCASCADE older
@@ -1311,6 +1312,60 @@ defaults above are a part's, since an assembly is not printed. `body`
 picks one of a part's bodies and is refused on an assembly. BREP stays a
 part's.
 
+## Exporting 3MF
+
+`export_3mf {path, body?, deflection_mm?}` and File › Export to `.3mf`
+write the active part or assembly as the 3MF core specification has it,
+the mesh format slicers read in STL's place: a zip of XML holding meshes
+with a stated unit, named objects, their placements and their colours. No
+vendor metadata, so PrusaSlicer, Orca, Bambu Studio and Cura open it alike.
+Both come through `ui::Export3mf` (`src/ui/ThreeMfExport.{h,cpp}`), which
+writes through the 3MF core writer the [print job](../tolerances/README.md#print-jobs)
+also uses (`src/core/io/ThreeMf.{h,cpp}`: the model XML, the package
+parts and the zip, with no geometry of its own).
+
+- **The structure is STEP's.** The file is built from the same model
+  [STEP export](#exporting-step) builds (`BuildPartStepModel`,
+  `BuildAssemblyStepModel`): one product per part, configuration, material,
+  hand and assembly cut, so a part placed in two configurations is two
+  meshes and a mirrored placement the other hand's mesh, never a reflected
+  transform.
+- **A part** is one object whose components are its non-reference bodies,
+  each a mesh object of its own (not fused): a slicer loads one item made
+  of parts it can still tell apart. A one-body part is its mesh object.
+  `body` writes one body.
+- **An assembly** writes each product's mesh once. A sub-assembly is an
+  object of components, each with its placement, nested as the assembly
+  is; the top level's placements are the build items, each carrying its
+  occurrence's name as its `partnumber`. Hidden and suppressed occurrences
+  are left out, and nothing is exploded.
+- **Units and frame:** `unit="millimeter"`, the document's frame (Z up, as
+  3MF's build volume is). Transforms are written in full precision,
+  vertices as the shortest float that reads back.
+- **Colour:** one `basematerials` group; each mesh object wears the colour
+  STEP and glTF write (`ResolveBodyLook`), as sRGB, in a base material named
+  after the body's material (after the body when it has none). A face with
+  an appearance of its own gets a base material of its own (`… (face N)`)
+  on its triangles.
+- **The mesh** is the B-Rep meshed at `deflection_mm` on a copy (the
+  document's own triangulation is not touched), welded by exact position
+  and wound outward; a mesh body is written as its own triangles. Left out,
+  the chord deviation is `export_stl`'s (`ui::PartChordDeviation`): 0.1 mm
+  on an unprinted part and on an assembly, the print's on a printed part,
+  and a coarser one asked for on a printed part is written and warned about.
+- **Watertightness is reported, not mended.** 3MF asks every mesh to be
+  closed; a body whose source B-Rep is not watertight, or whose triangles
+  leave an edge not shared by exactly two, is written as it is and named in
+  `not_watertight`.
+- **Refused, nothing written:** a path that is a directory or in a folder
+  that does not exist, `body` on an assembly or past the bodies, a document
+  with nothing to write, `deflection_mm` outside [0.0001, 1000] mm, and
+  `deflection` (named as `deflection_mm`).
+- The answer: `objects` (of them `meshes`), `components`, `items`,
+  `triangles` (each mesh once, however often placed), `materials`, the
+  `deflection_mm` used and `deflection_from`, `watertight` and
+  `not_watertight`.
+
 ## Exporting visual meshes
 
 `export_visual {path, deflection_mm?}` and the Export dialog write glTF (`.glb`
@@ -1343,8 +1398,8 @@ OpenCASCADE's `RWGltf_CafWriter` / `RWObj_CafWriter` / `RWPly_CafWriter`).
 ## The Export dialog
 
 File > Export (`file.export`; `ui::ExportDialog` in `src/ui/FileDialogs.cpp`)
-offers STEP first. A part tab offers STEP, STL, BREP, glTF, OBJ and PLY; an
-assembly tab STEP, STL and the visual formats; a drawing tab SVG and PDF. After
+offers STEP first. A part tab offers STEP, 3MF, STL, BREP, glTF, OBJ and PLY; an
+assembly tab STEP, 3MF, STL and the visual formats; a drawing tab SVG and PDF. After
 the dialog everything is `ui::ExportActiveDocument(state, path)`, which the
 tests drive directly because a native dialog cannot be driven -- except a
 drawing tab's, which goes through `ui::ExportActiveDrawingWhenProjected` and
@@ -1389,6 +1444,7 @@ of the same part labelled as millimetres, and is not pinned.
 | `import_sketch {path, sketch_id? \| plane?, units?, layers?, construction_layers?, keep_origin?}` | RemoteModeling | a DXF or SVG into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) |
 | `export_step {path, part?, body?}` | RemoteProject | structured STEP of a part or the assembly |
 | `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | one shape of the active part; STL also every placed body of the assembly |
+| `export_3mf {path, body?, deflection_mm?}` | RemoteProject | [3MF](#exporting-3mf) of the part or the assembly as placed |
 | `export_visual {path, deflection_mm?}` | RemoteProject | glTF / OBJ / PLY of the part or assembly |
 | `export_members {dir}` | RemoteTube | one STEP per tube member |
 | `export_dxf` | RemoteSheetMetal | a flat pattern as R12 DXF |
@@ -1422,6 +1478,9 @@ of the same part labelled as millimetres, and is not pinned.
 | `tests/import_job_smoke.py` | `import_step` of a mesh as a job: listed with its triangles, its fraction moving, other calls answered; a cancel from another connection answers the call and leaves the part; a second import refused; past the limit refused naming the count, the time and `allow_large_mesh` (and `add_feature` naming `import_step`), with it started; `--file` cancellable, landing, and past the limit refused naming `--allow-large-mesh` |
 | GUI `import/a_mesh_import_runs_in_background`, `import/a_large_mesh_asks_first` | the modal says the triangles, lands, and its Cancel goes at once adding nothing; past the limit the ask's Cancel imports nothing and Import anyway starts the job |
 | `tests/visual_export_smoke.py` | parses the binary glTF: meshes, materials, instancing; an assembly's OBJ groups named by their occurrence paths; an assembly's STL read back: its triangle count and bounds, `body` refused |
+| `tests/test_three_mf.cpp` `[threemf]` | the 3MF model's structure (unit, base materials before the objects that wear them, a face's own material on its triangles, components and build transforms as row-vector matrices, names escaped); what the writer refuses; the zip read back entry by entry, every CRC; the print job's archive the bytes it was before the core writer moved out of it |
+| `tests/export_3mf_smoke.py` | a three-body part read back with zipfile and xml: one object of three components, each mesh's volume that body's `mass_properties` volume within the chords, closed; a body's material and a face's appearance as base materials; an assembly with a part placed twice and a sub-assembly: the part's mesh once, every placed centroid where `mass_properties` puts it; the refusals write nothing; Bambu Studio's CLI (and PrusaSlicer's, when installed) slices the part's file at its height |
+| GUI `interchange/a_3mf_from_file_export_is_the_rpcs` | File › Export to `.3mf` on a part and on an assembly writes the file the helper writes, and says so in the viewport |
 | `tests/part_configuration_smoke.py` | one part placed in two configurations and two materials exports as two products |
 
 `export_step` is an MCP tool, so a change to it is measured by the
@@ -1440,9 +1499,8 @@ benchmark's `reference.py`, `negative_controls.py` and `villain.py` too
   and morph targets (refused by name).
 - A SolidWorks IGES header from a real file: the IGES row of the `auto`
   table rests on the STEP files' and a modelled global section.
-- 3MF as an export of a part or an assembly (OpenCASCADE has no writer).
-  A print job is a 3MF of Loböle's own writing
-  ([print jobs](../tolerances/README.md#print-jobs)).
+- 3MF materials beyond a colour (the materials extension's PBR and
+  textures), and 3MF's beam lattices and slices.
 - A faster sewing of a mesh. The faces `BRepBuilderAPI_MakeShapeOnMesh`
   makes already share their edges, so a shell could be built from them
   directly, in linear time, instead of through the quilt. Unless it kept
