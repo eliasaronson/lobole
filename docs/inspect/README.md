@@ -894,7 +894,8 @@ both subtrees. Each side is an occurrence by id, name or path, a
 sub-assembly at any depth included. Every leaf under `a` is paired with
 every leaf under `b` whose box meets its own, and each pair is checked as
 the sweep checks a flagged pair's leaves: in the mode asked, on the sweep's
-workers, closest box first, within `max_pairs` and `deadline_s`. The
+workers, closest box first, within `max_pairs` and `deadline_s`, and on
+the frame as the sweep is rather than parked as a named exact pair is. The
 clashing pairs are listed under `leaf_clashes` [{a, b, a_ref, b_ref, the
 mode's site, and in exact mode the volume and depth}], and `clash` is true
 when there is one. The answer also carries the sweep's coverage

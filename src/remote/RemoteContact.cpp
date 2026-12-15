@@ -1610,12 +1610,16 @@ std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
   if (m != "interference")
     return nullptr;
   try {
-    // A named pair, asked exactly. The sweep (no pair) and mesh mode answer
-    // on the frame: the one is bounded by its deadline and the other is
-    // milliseconds. A guarded call is checked where it is dispatched.
+    // A named pair, asked exactly. The sweep (no pair), a named pair's
+    // leaves (bounded like the sweep) and mesh mode answer on the frame:
+    // the first two are bounded by their deadline and the last is
+    // milliseconds. Asked here, a leaves call would be answered in full by
+    // the trial below and then again on the frame. A guarded call is
+    // checked where it is dispatched.
     if (!request.is_object() || !request.contains("a") ||
         !request.contains("b") || request.contains("expect_revision") ||
-        request.value("mode", json("exact")) != json("exact"))
+        request.value("mode", json("exact")) != json("exact") ||
+        request.value("leaves", json(false)) == json(true))
       return nullptr;
     OffFrameInterference slot;
     g_offFrame = &slot;
