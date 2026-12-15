@@ -382,8 +382,11 @@ the mounts `nvidia-ctk cdi generate` and the NixOS module list, in both
 layouts above. In each, `ping.renderer` names the RTX 4060, a screenshot is
 byte-identical to a dev build's natively on it, and a topology study
 solves on it (`solver: gpu: NVIDIA …`); with the entry point that lacked
-libglvnd, both landed on lavapipe. That is a stand-in for the toolkit, not
-the toolkit: docs/plans/one-launch-mode.md holds the run with it.
+libglvnd, both landed on lavapipe. Under the toolkit itself, on NixOS
+(`hardware.nvidia-container-toolkit.enable`, Docker's CDI,
+`--device nvidia.com/gpu=all`), the same image needed no change:
+`renderer_start` names the RTX 4060 as a discrete device with ray tracing
+and no fallback, a fitted part renders, and a topology study solves on it.
 
 **The binary cache** is `eliasaronson.cachix.org`, which the flake's
 `nixConfig` names: Nix asks before using it, or `--accept-flake-config`
