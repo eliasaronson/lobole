@@ -565,6 +565,13 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
   rebuilds because a module changed and yields the exact same
   `input_hashes()["project"]`, it records `ran: "rebuilt, unchanged"` and
   unchanged downstream stages stay skipped.
+- **Where module names start.** A module is named relative to the git
+  checkout holding the pipeline, else to the pipeline directory. A `.git`
+  counts only when git would take it for a repository (a directory with a
+  `HEAD`, or a worktree's `.git` file): a sandbox mounts an empty one at
+  `/tmp/.git` for each command it runs, and taken for a checkout it renamed
+  every module of a pipeline under `/tmp` between two runs, so a fresh
+  stage read as stale with its modules `missing`.
 - **What a stage hands on.** A stage that saves a project hands the stages
   after it that project's input hash (`outputs.project`). One that saves
   none (`saves=None`: numbers read off a project another stage saved) hands

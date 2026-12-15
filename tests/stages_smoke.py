@@ -624,11 +624,17 @@ def main() -> int:
                    rgood)
             expect(len(rgood["claims"]) == 1 and rgood["data"].get("chip_id"),
                    rgood)
+            # An empty `.git` above the pipeline is not a repository: a
+            # sandbox mounts one in /tmp for each command it runs, and the
+            # runner took it for the repo root, which moved every module
+            # key between the two runs.
+            (work / ".git").mkdir()
             res = run_cli(work, pkg / "script_pipe.py", port, cfg_path,
                           "--only", "good")
+            (work / ".git").rmdir()
             expect(res.returncode == 0, res.stdout + res.stderr)
             expect(read_json(pkg / "out_script" / "good.json")["ran"]
-                   == "reused", "good script reused")
+                   == "reused", "good script reused:\n" + res.stdout)
 
             res = run_cli(work, pkg / "script_pipe.py", port, cfg_path,
                           "--only", "slow")

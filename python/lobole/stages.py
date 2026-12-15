@@ -120,10 +120,29 @@ def _atomic_write_json(path: Path, data: Any) -> None:
         raise
 
 
+def _is_git_checkout(d: Path) -> bool:
+    """Whether `d` holds a repository git itself would find: a `.git`
+    directory with a HEAD, or a `.git` file naming one (a worktree). An
+    empty `.git` is not one. A sandbox makes one in /tmp as a mount point
+    for each command it runs and removes it afterwards; taken for the repo
+    root, it moved every module key of a pipeline under /tmp between two
+    runs, and a fresh stage read as stale (its modules "missing")."""
+    marker = d / ".git"
+    try:
+        if marker.is_dir():
+            return (marker / "HEAD").is_file()
+        if marker.is_file():
+            with marker.open("r", encoding="utf-8", errors="replace") as f:
+                return f.read(8) == "gitdir: "
+    except OSError:
+        pass
+    return False
+
+
 def _find_repo_root(start: Path) -> Path | None:
     cur = start.resolve()
     for parent in (cur, *cur.parents):
-        if (parent / ".git").exists():
+        if _is_git_checkout(parent):
             return parent
     return None
 
