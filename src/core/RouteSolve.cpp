@@ -3279,7 +3279,8 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
     const double ang =
         std::atan2(glm::length(glm::cross(u, w)), glm::dot(u, w));
     const glm::dvec3 axis = glm::normalize(glm::cross(u, w));
-    const int steps = std::max(2, static_cast<int>(std::ceil(ang / 0.05)));
+    const int steps =
+        std::max(2, static_cast<int>(std::ceil(ang / bentpath::kArcSampleRad)));
     for (int k = 0; k <= steps; k++) {
       const double t = ang * k / steps;
       AddSample(*solved,

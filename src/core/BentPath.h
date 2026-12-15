@@ -36,6 +36,12 @@ struct Piece {
   double length = 0.0;
 };
 
+// The step a sampled arc takes (radians): a rigid route's run samples each
+// arc at least this finely and each straight at its two ends
+// (core/RouteSolve.cpp), so on a run of one former's radius a chord longer
+// than one step is a straight.
+constexpr double kArcSampleRad = 0.05;
+
 struct Plan {
   std::vector<Piece> pieces;
   std::vector<Bend> bends;

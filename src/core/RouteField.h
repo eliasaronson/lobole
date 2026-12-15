@@ -46,8 +46,8 @@ struct Resolution;
 // -- no mesh, no kernel. `padMm` is what the pair asks beyond the clearance
 // of the route measuring it (the larger of the two routes' clearances
 // less its own); `deflectionMm` how far the run may be off the polyline
-// between two samples (the sagitta c^2 / 8R of its longest chord on its
-// tightest radius).
+// between two samples (the sagitta c^2 / 8R of its longest curved chord on
+// its tightest radius; a rigid run's straights are on their line).
 struct TubeLine {
   std::vector<glm::dvec3> points;
   double radiusMm = 0.0, padMm = 0.0, deflectionMm = 0.0;

@@ -637,7 +637,9 @@ answer depend on all of them, and any edit move them all.)
   field: each branch's sampled centreline and its radius (`route::Tube`,
   `route::TubeLine`), its distance the polyline's -- no mesh, no kernel --
   less a deflection taken from the branch itself (the sagitta `c^2/8R` of
-  its longest chord on its tightest radius). The gap is the later tube's
+  its longest curved chord on its tightest radius: a rigid run's straight,
+  sampled at its two ends, is on its line, and only its arcs' chords
+  count). The gap is the later tube's
   surface to the earlier's: centreline to centreline less both radii. The
   pair keeps the larger of the two routes' clearances: the earlier tube is
   padded by what it asks beyond the later route's own. Steering reads such

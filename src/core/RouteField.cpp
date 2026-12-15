@@ -3,6 +3,7 @@
 
 #include "core/RouteField.h"
 
+#include "core/BentPath.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
 #include "core/MeshCollide.h"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <random>
 #include <tuple>
@@ -751,10 +753,23 @@ Tube MakeTube(const Route& r, std::shared_ptr<const Solved> run) {
       if (b.samples.empty())
         continue;
       // how far the run may be off its polyline between two samples: the
-      // sagitta of its longest chord on its tightest bend
+      // sagitta of its longest curved chord on its tightest bend. A rigid
+      // run is straights and arcs on its one former, each arc sampled every
+      // bentpath::kArcSampleRad and each straight at its ends: a chord
+      // longer than an arc's step is a straight, on its line (it was the
+      // longest chord, and a long straight's c^2/8R padded the tube by
+      // most of its length)
+      const double arcChord =
+          r.kind == RouteKind::Rigid && b.minRadiusMm > 0.0
+              ? 2.0 * b.minRadiusMm * std::sin(0.5 * bentpath::kArcSampleRad) +
+                    1e-6
+              : std::numeric_limits<double>::infinity();
       double chord = 0.0;
-      for (size_t i = 0; i + 1 < b.samples.size(); i++)
-        chord = std::max(chord, glm::length(b.samples[i + 1] - b.samples[i]));
+      for (size_t i = 0; i + 1 < b.samples.size(); i++) {
+        const double c = glm::length(b.samples[i + 1] - b.samples[i]);
+        if (c <= arcChord)
+          chord = std::max(chord, c);
+      }
       const double rad = 0.5 * b.diameterMm;
       const double defl =
           b.minRadiusMm > 0.0

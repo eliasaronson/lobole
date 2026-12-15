@@ -10,6 +10,7 @@
 // failing row naming the other route; and the job an open hands the routes
 // to lands the runs an in-place solve gives.
 
+#include "core/BentPath.h"
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
@@ -332,6 +333,41 @@ TEST_CASE("A bundled pair may touch: named, or through one stop", "[route]") {
                          route::MakeTube(R(g, one), R(g, one).solved)));
     CHECK(Row(R(g, id), "route_clearance") == nullptr);
   }
+}
+
+TEST_CASE("A rigid run's straight is on its line: its tube is padded by its "
+          "arcs' sagitta, not the straight's",
+          "[route]") {
+  // an 800 mm straight, then a quarter turn on a 15 mm former sampled as a
+  // rigid run is (bentpath::kArcSampleRad), then 50 mm on
+  const double R = 15.0;
+  auto run = std::make_shared<route::Solved>();
+  route::Solved::Branch b;
+  b.diameterMm = 4.75;
+  b.minRadiusMm = R;
+  b.samples.push_back({0, 0, 0});
+  b.samples.push_back({800, 0, 0});
+  const double quarter = 0.5 * 3.14159265358979323846;
+  const int steps =
+      static_cast<int>(std::ceil(quarter / bentpath::kArcSampleRad));
+  for (int k = 1; k <= steps; k++) {
+    const double t = quarter * k / steps;
+    b.samples.push_back({800 + R * std::sin(t), R - R * std::cos(t), 0});
+  }
+  b.samples.push_back({800 + R, R + 50, 0});
+  run->branches.push_back(b);
+  Route r;
+  r.id = 7;
+  r.kind = RouteKind::Rigid;
+  const route::Tube t = route::MakeTube(r, run);
+  REQUIRE(t.lines.size() == 1);
+  // an arc chord's sagitta: R (1 - cos(step / 2)), a few micrometres
+  const double step = quarter / steps;
+  CHECK(t.lines[0]->deflectionMm <= R * (1.0 - std::cos(0.5 * step)) + 1e-9);
+  CHECK(t.lines[0]->deflectionMm > 0.0);
+  // a hose sampled the same way may curve anywhere: its longest chord counts
+  r.kind = RouteKind::Hose;
+  CHECK(route::MakeTube(r, run).lines[0]->deflectionMm > 1.0);
 }
 
 TEST_CASE("Routes solve in order: what does not steer, then priority, then "
