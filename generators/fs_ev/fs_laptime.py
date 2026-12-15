@@ -175,6 +175,10 @@ RATIO = GEARS["ratio"]
 R_WHEEL = C.WHEEL_R_M
 T_MOTOR = C.MOTOR["T_max_nm"]           # 21 Nm, AMK datasheet A2370DD
 P_MOTOR = C.MOTOR["P_peak_kw"] * 1000   # 35 kW peak each
+# the power map's peak at the TSAC outlet for acceleration, skidpad and
+# autocross (fs_spec.POWER_MAP: 77.5 kW, EV 2.2.1's 80 less the margin for
+# the logger's and the car's sensors)
+P_MAP = S.POWER_MAP["acceleration_kw"] * 1e3
 N_MAX = C.MOTOR["n_max_rpm"]
 V_TOP = N_MAX / RATIO * 2 * math.pi / 60 * R_WHEEL
 ETA_GEAR = 0.97       # fs_corner's 0.97 (two meshes)
@@ -541,7 +545,7 @@ def acceleration(pk, p_limit):
 
 
 def skidpad(pk):
-    car = Car(pk, 80e3)
+    car = Car(pk, P_MAP)
     v = car.v_lat(1.0 / SKIDPAD_R)
     return {"time_s": round(2 * math.pi * SKIDPAD_R / v, 3),
             "v_kmh": round(v * 3.6, 1),
@@ -667,7 +671,7 @@ def with_and_without_lat_grip():
         pk = PACKS[0]
         e = endurance(pk, 35e3, 0.6)
         out[lab] = {"skidpad_s": skidpad(pk)["time_s"],
-                    "autocross_s": autocross(pk, 80e3)["time_s"],
+                    "autocross_s": autocross(pk, P_MAP)["time_s"],
                     "endurance_s": e["time_s"],
                     "endurance_lap_s": e["lap_s_mean"]}
     USE_LAT_GRIP = keep
@@ -687,10 +691,10 @@ def mass_price(tmin, ef_min, dm=(-10.0, 10.0),
     rows = []
     for d in (0.0,) + tuple(dm):
         q = dict(pk, d_mass_kg=pk["d_mass_kg"] + d)
-        pts = (score(acceleration(q, 80e3)["time_s"], tmin["accel"], 50,
+        pts = (score(acceleration(q, P_MAP)["time_s"], tmin["accel"], 50,
                      1.7, 0.05)
                + score(skidpad(q)["time_s"], tmin["skid"], 50, 1.35, 0.05)
-               + score(autocross(q, 80e3)["time_s"], tmin["ax"], 100, 1.4,
+               + score(autocross(q, P_MAP)["time_s"], tmin["ax"], 100, 1.4,
                        0.1))
         best = 0.0
         for p_kw, bf in maps:
@@ -712,10 +716,10 @@ def _points(q, tmin, ef_min, maps=((35, 0.4), (35, 0.5), (40, 0.4))):
     """Pack q's points over the five dynamic events against a fixed
     yardstick (mass_price's sum)."""
     efm = 2 * ef_min
-    pts = (score(acceleration(q, 80e3)["time_s"], tmin["accel"], 50, 1.7,
+    pts = (score(acceleration(q, P_MAP)["time_s"], tmin["accel"], 50, 1.7,
                  0.05)
            + score(skidpad(q)["time_s"], tmin["skid"], 50, 1.35, 0.05)
-           + score(autocross(q, 80e3)["time_s"], tmin["ax"], 100, 1.4, 0.1))
+           + score(autocross(q, P_MAP)["time_s"], tmin["ax"], 100, 1.4, 0.1))
     best = 0.0
     for p_kw, bf in maps:
         e = endurance(q, p_kw * 1e3, bf)
@@ -814,9 +818,9 @@ def main():
         row["p_out_max_full_kw"] = round(p_out_max(pk, 1.0, 1e9) / 1000, 1)
         row["p_out_max_soc20_kw"] = round(p_out_max(pk, 0.2, 1e9) / 1000, 1)
         row["p_regen_max_soc50_kw"] = round(p_regen_max(pk, 0.5) / 1000, 1)
-        row["accel"] = acceleration(pk, 80e3)
+        row["accel"] = acceleration(pk, P_MAP)
         row["skidpad"] = skidpad(pk)
-        row["autocross"] = autocross(pk, 80e3)
+        row["autocross"] = autocross(pk, P_MAP)
         row["endurance_sweep"] = [e for j, e in results if j == i]
         out["packs"].append(row)
 

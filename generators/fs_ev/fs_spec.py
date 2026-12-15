@@ -465,6 +465,32 @@ del _n
 
 # The power map the inverters hold at the TSAC outlet (EV 2.2.1 is the
 # ceiling; the AMS's current limit, less 5 % for the sensor, is the other).
+#
+# The map's peak stands POWER_MARGIN under EV 2.2.1's 80 kW, because the
+# rule is judged on the officials' logger (EV 4.6: an Isabellenhuette
+# IVT-500 in the DC- lead, FSG data logger datasheet v0.6) after a 500 ms
+# moving average (D 10.4.1), and a violation loses the run (D 10.4.2).
+# The car limits power on its own sensor, the TSAC's IVT-S-300 (EV 5.8.3,
+# fs_accumulator): the two can disagree by both sensors' errors at once,
+# and the limiter's 500 ms average can stand over its setpoint while it
+# settles. Each, worst case and added (a disqualified run costs more than
+# 0.6 kW):
+#   - the IVT-S's power, either sensor: current 0.4 % of reading total
+#     (Isabellenhuette's IVT-S datasheet), voltage 0.5 % (its series'
+#     figure as Rhopoint lists it; not on the datasheet the current is):
+#     0.9 % each, 1.8 % apart;
+#   - the limiter's 500 ms average over its setpoint: 1 % (a DESIGN
+#     LIMIT on the inverters' power loop, to measure on the first test
+#     day from the car's own logged 500 ms average);
+# 2.8 % of 80 kW is 2.24 kW: the map's peak 77.5 kW. The rest is the
+# car's own and goes the right way: the TSAC's sensor reads the pack's
+# side of the fuse, the AIRs and the connectors, whose drop the logger at
+# the outlet does not see, so the car over-reads its power slightly.
+POWER_MARGIN = {"sensor_each_pct": 0.4 + 0.5, "controller_pct": 1.0}
+POWER_MAP_PEAK_KW = 77.5
+assert POWER_MAP_PEAK_KW <= POWER_MAX_KW * (
+    1.0 - (2 * POWER_MARGIN["sensor_each_pct"]
+           + POWER_MARGIN["controller_pct"]) / 100.0)
 # Endurance at 35 kW with regen-first braking (the motors take the braking
 # up to the charge current, the driver brakes earlier, ~0.7 g): the lap
 # model's mean cell reaches 50 C from a 30 C start with the forced-air
@@ -472,7 +498,8 @@ del _n
 # hottest cell); 40 kW scores 4 points more and lands on the limit. The
 # derate makes a hot pack slow the car rather than open the SDC.
 POWER_MAP = {
-    "acceleration_kw": 80.0, "skidpad_kw": 80.0, "autocross_kw": 80.0,
+    "acceleration_kw": POWER_MAP_PEAK_KW, "skidpad_kw": POWER_MAP_PEAK_KW,
+    "autocross_kw": POWER_MAP_PEAK_KW,
     "endurance_kw": 35.0,
     "ams_discharge_a": 3 * CELL_P50B["i_cont_a"] * 0.95,       # 171 A
     "ams_charge_a": 3 * CELL_P50B["i_charge_max_a"] * 0.95,    # 71 A
@@ -498,12 +525,16 @@ def ev_2_2():
         "power": {"peak_kw": peak_kw, "limit_kw": POWER_MAX_KW,
                   "by_event_kw": {k: v for k, v in POWER_MAP.items()
                                   if k.endswith("_kw")},
+                  "margin_kw": round(POWER_MAX_KW - peak_kw, 2),
+                  "margin_pct": POWER_MARGIN,
                   "pass": peak_kw <= POWER_MAX_KW,
                   "how": "the power map's highest event (the inverters' "
-                  "DC power limit at the TSAC's outlet); the officials' "
-                  "logger judges its 500 ms average (D 10.4), so the "
-                  "inverters' control must hold the map's 80 kW without "
-                  "overshoot"},
+                  "DC power limit at the TSAC's outlet) under 80 kW by "
+                  "both power sensors' errors at once (the car's IVT-S "
+                  "and the officials' logger, 0.9 % each) and the "
+                  "limiter's 500 ms average over its setpoint (1 %, a "
+                  "design limit to measure): the logger judges its 500 ms "
+                  "average (D 10.4)"},
         "current": {"peak_a": round(max(i_at_peak, i_ams), 1),
                     "at_peak_power_v_min_a": round(i_at_peak, 1),
                     "v_min": round(v_min, 1), "ams_limit_a": i_ams,
