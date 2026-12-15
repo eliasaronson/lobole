@@ -7,6 +7,7 @@
 #include "core/Measure.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace asmquery {
@@ -78,6 +79,52 @@ std::vector<Pair> PairsWithin(const std::vector<Leaf>& leaves,
     return p.boxGap < q.boxGap;
   });
   return out;
+}
+
+Reach Distance(const Leaf& a, const Leaf& b, bool exact, double cutoff) {
+  Reach r;
+  // The meshes first, either way: a mode-exact pair they put past the
+  // cut-off needs no exact distance.
+  double best = std::numeric_limits<double>::infinity(), bestTol = 0.0;
+  bool any = false;
+  for (const Body& x : a.bodies)
+    for (const Body& y : b.bodies) {
+      if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
+        continue;
+      // Pruned at the cut-off plus this pair's own deflections (a mesh
+      // distance under that may be within), and at the best so far (a
+      // hair past it, as Measure::MeshGap asks).
+      double below = best * (1.0 + 1e-9) + 1e-12;
+      const auto ma = collide::Find(x.shape), mb = collide::Find(y.shape);
+      if (std::isfinite(cutoff) && ma && mb)
+        below = std::min(below, cutoff + ma->Deflection() + mb->Deflection() +
+                                    1e-9 * (1.0 + cutoff));
+      const collide::Gap g = collide::Distance(x.shape, glm::dmat4(1.0),
+                                               y.shape, glm::dmat4(1.0), below);
+      if (!g.known)
+        continue;
+      any = true;
+      if (g.distance < best) {
+        best = g.distance;
+        bestTol = g.tolerance;
+      }
+    }
+  if (!any)
+    return r;
+  if (!exact || !std::isfinite(best)) {
+    r.known = true;
+    r.distance = best;
+    r.tolerance = exact ? 0.0 : bestTol;
+    return r;
+  }
+  const Measure::Target ta{&a.bodies, glm::dmat4(1.0), {}};
+  const Measure::Target tb{&b.bodies, glm::dmat4(1.0), {}};
+  if (const auto d =
+          Measure::DistanceBetween(ta, tb, Measure::DistanceKind::Minimum)) {
+    r.known = true;
+    r.distance = d->distance;
+  }
+  return r;
 }
 
 } // namespace asmquery

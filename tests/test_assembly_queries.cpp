@@ -12,6 +12,7 @@
 #include "core/Occurrence.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 
@@ -127,4 +128,59 @@ TEST_CASE("A named pair of sub-assemblies is resolved to its leaf pairs",
   CHECK(std::any_of(pairs.begin(), pairs.end(), [&](const asmquery::Pair& p) {
     return p.a == r && p.b == tt;
   }));
+}
+
+// docs/inspect/README.md#near
+TEST_CASE("Near lists the parts within a distance of an occurrence",
+          "[measure][assembly]") {
+  const Tree t;
+  const std::vector<asmquery::Leaf> leaves = asmquery::Leaves(t.flat);
+  // S (37..47) is sunk into Q (30..40), 3 mm short of T (50..60), 13 short
+  // of R (60..70) and 27 of P (0..10).
+  const std::vector<size_t> of = asmquery::Under(leaves, {t.right, t.sId});
+  REQUIRE(of.size() == 1);
+  std::vector<size_t> others;
+  for (size_t i = 0; i < leaves.size(); ++i)
+    if (i != of[0])
+      others.push_back(i);
+  const auto within = [&](double mm, bool exact) {
+    size_t cleared = 0;
+    std::map<std::string, double> got;
+    for (const asmquery::Pair& p :
+         asmquery::PairsWithin(leaves, of, others, mm, cleared)) {
+      const asmquery::Reach r =
+          asmquery::Distance(leaves[p.a], leaves[p.b], exact);
+      REQUIRE(r.known);
+      if (exact)
+        CHECK(r.tolerance == 0.0);
+      if (r.distance - r.tolerance <= mm)
+        got[leaves[p.b].label] = r.distance;
+    }
+    return got;
+  };
+  for (const bool exact : {true, false}) {
+    INFO((exact ? "exact" : "mesh"));
+    const double tol = exact ? 1e-9 : 1e-6;
+    auto got = within(10.0, exact);
+    REQUIRE(got.size() == 2);
+    CHECK_THAT(got.at("Left/Inner/Q"), WithinAbs(0.0, tol));
+    CHECK_THAT(got.at("Right/T"), WithinAbs(3.0, tol));
+    got = within(15.0, exact);
+    REQUIRE(got.size() == 3);
+    CHECK_THAT(got.at("Left/R"), WithinAbs(13.0, tol));
+  }
+  // Past a cut-off only "further" is wanted: P, 27 mm off, answers no
+  // number under 10 in either mode, and its distance without one.
+  const size_t p = Named(leaves, "Left/Inner/P");
+  CHECK_THAT(asmquery::Distance(leaves[of[0]], leaves[p], false).distance,
+             WithinAbs(27.0, 1e-6));
+  for (const bool exact : {true, false}) {
+    const asmquery::Reach far =
+        asmquery::Distance(leaves[of[0]], leaves[p], exact, 10.0);
+    CHECK(far.known);
+    CHECK_FALSE(std::isfinite(far.distance));
+  }
+  const asmquery::Reach near = asmquery::Distance(
+      leaves[of[0]], leaves[Named(leaves, "Right/T")], true, 10.0);
+  CHECK_THAT(near.distance, WithinAbs(3.0, 1e-9));
 }

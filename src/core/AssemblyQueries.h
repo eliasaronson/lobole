@@ -9,14 +9,17 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
 // Questions put to the LEAVES of an assembly tree: which parts of one named
 // side clash with which of another
-// (docs/inspect/README.md#leaf-pairs-of-two-named-sides). The tree is the
-// flattened one (assembly::Flatten), each leaf at its solved placement; the
-// RPCs in src/remote/RemoteContact.cpp run the pairs on the sweep's workers.
+// (docs/inspect/README.md#leaf-pairs-of-two-named-sides), and what stands
+// within a distance of an occurrence (docs/inspect/README.md#near). The
+// tree is the flattened one (assembly::Flatten), each leaf at its solved
+// placement; the RPCs in src/remote/RemoteContact.cpp run the pairs on the
+// sweep's workers.
 
 namespace asmquery {
 
@@ -55,5 +58,21 @@ std::vector<Pair> PairsWithin(const std::vector<Leaf>& leaves,
                               const std::vector<size_t>& as,
                               const std::vector<size_t>& bs, double gap,
                               size_t& boxCleared);
+
+// The distance between two leaves: exact (Measure::DistanceBetween over the
+// two body sets, 0 when they touch or overlap), or off the cached meshes
+// (collide::Distance body pair by body pair, the nearest kept), good to
+// `tolerance` (both deflections). Past `cutoff` only "further" is wanted:
+// each mesh walk is pruned at the cut-off plus its pair's deflections, and
+// the exact distance is asked only of a pair the meshes put within it, so
+// a pair further than that answers an infinite distance. `known` false
+// when it could not be measured.
+struct Reach {
+  bool known = false;
+  double distance = 0.0;
+  double tolerance = 0.0; // 0 when exact
+};
+Reach Distance(const Leaf& a, const Leaf& b, bool exact,
+               double cutoff = std::numeric_limits<double>::infinity());
 
 } // namespace asmquery

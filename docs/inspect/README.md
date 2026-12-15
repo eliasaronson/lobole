@@ -17,7 +17,7 @@ them, and a [requirement](../requirements/README.md#measures) and a
 [design sweep](../requirements/README.md#design-sweep)'s point read them,
 so the three agree. The RPCs are in `src/remote/RemoteMeasure.cpp` (measure,
 mass and geometry queries, sections), `src/remote/RemoteContact.cpp`
-(interference, contact, insertion, seals, containment) and
+(interference, contact, near, insertion, seals, containment) and
 `src/remote/RemotePrintFit.cpp` (print checks, tolerances and fits); the measure
 tool's GUI in `src/ui/MeasureActions.cpp` and `src/ui/MeasureOverlay.{h,cpp}`.
 `describe {method}` is the authority for any RPC's parameters and response
@@ -912,6 +912,44 @@ resolved to its leaf pairs" holds a tree two levels deep on one side and
 one on the other to the one pair sunk 3 mm (its volume and depth by hand)
 and the seat beside it, which is not a clash; `contact_smoke` asks it over
 the socket.
+
+### Near
+
+`near {of, within_mm, against?, mode?, limit?, deadline_s?}` answers what
+stands within a distance of one occurrence: "what is within 20 mm of the
+pump", which was a sweep or one `measure` per guess. `of` is an occurrence
+by id, name or path, a sub-assembly included; `against` a list of the
+same, by default every visible part not under `of`. Every part whose box
+comes within `within_mm` of the box of a part of `of` is measured, on the
+sweep's workers, closest box first: in `mesh` mode (the default) off the
+cached triangles (`Measure::MeshGap`, ± `tolerance_mm`, the two
+deflections), in `exact` mode by the B-Rep (`Measure::DistanceBetween`).
+Those within are listed nearest first, `near` [{occurrence, ref,
+distance_mm, tolerance_mm, from, from_ref}], `from` being the part of `of`
+it is nearest to, up to `limit` (20) of `count`. A mesh row is listed when
+it may be within (its distance less its tolerance), so nothing within is
+left out. A distance of 0 is touching or overlapping; `interference` says
+which. The answer says what it measured (`leaves`, `pairs_checked`,
+`pairs_box_cleared`, `elapsed_s`) and, when `deadline_s` stopped it,
+`pairs_unchecked` and a `truncation` naming the nearest box left.
+Refused before anything is measured: a `within_mm` missing or below 0, a
+side that names nothing or places no matter, an `against` side that is
+`of` or inside it, a mode other than mesh or exact, a part tab.
+
+Only "further" is wanted past `within_mm`, so each mesh walk is pruned
+from the start at `within_mm` plus its pair's two deflections, and in exact
+mode the B-Rep is asked only of a pair the meshes put within that
+(`asmquery::Distance`'s cut-off). On the Formula Student car (about 1800
+parts), the accumulator within 20 mm (1415 pairs measured, 56 within) took
+3.7 s of wall and 56 CPU-s with full walks and takes 0.6 s and 3 CPU-s;
+exact, 15.9 s and 276 CPU-s before, 7.4 s and 61 after; the frame within
+5 mm (2325 pairs, 425 within) 26.7 s before, 7 s after, the same rows.
+
+`test_assembly_queries.cpp` "Near lists the parts within a distance of an
+occurrence" measures a block sunk into one part, 3 mm from another and
+13 mm from a third, in both modes, and a fourth 27 mm off past a 10 mm
+cut-off; `contact_smoke` asks it over the socket
+of a part and of a sub-assembly.
 
 ### How deep a clash goes
 

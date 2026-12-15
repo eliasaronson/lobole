@@ -265,6 +265,7 @@
   "motion_video_status": [],
   "move_cam_op": ["expect_revision", "id", "job", "to"],
   "move_to_folder": ["folder", "part"],
+  "near": ["against", "deadline_s", "limit", "mode", "of", "within_mm"],
   "new_project": [],
   "offset": ["chain", "distance", "join_arc", "sketch_id"],
   "open_project": ["path"],

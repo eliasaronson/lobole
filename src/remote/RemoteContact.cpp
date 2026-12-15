@@ -82,15 +82,11 @@ std::string ChainText(const std::vector<uint64_t>& chain) {
 // check_containment): a top-level occurrence id or name, or a path into a
 // sub-assembly -- an id chain "2/17" or names "Unit/Pod", as interference
 // reads one (docs/requirements/README.md#pairs-of-occurrences). Answers the
-// id chain it names; one id for a top-level occurrence.
-template <class Params>
-std::vector<uint64_t> CheckSide(ui::AppState& state, const Params& p,
-                                const char* key, const char* method) {
-  const std::string what = std::string(method) + ": " + key;
-  if (!p.contains(key))
-    throw std::runtime_error(what + " is missing: an occurrence id, name, "
-                                    "or a path into a sub-assembly");
-  const json& v = p.at(key);
+// id chain it names; one id for a top-level occurrence. CheckSideValue
+// reads one value, `what` naming it in a refusal ("near: against[2]");
+// CheckSide one key of the params.
+std::vector<uint64_t> CheckSideValue(ui::AppState& state, const json& v,
+                                     const std::string& what) {
   if (v.is_number_integer()) {
     if (v.get<int64_t>() < 0 ||
         state.assembly->FindById(v.get<uint64_t>()) == nullptr)
@@ -130,6 +126,15 @@ std::vector<uint64_t> CheckSide(ui::AppState& state, const Params& p,
     at = slash + 1;
   }
   return chain;
+}
+template <class Params>
+std::vector<uint64_t> CheckSide(ui::AppState& state, const Params& p,
+                                const char* key, const char* method) {
+  const std::string what = std::string(method) + ": " + key;
+  if (!p.contains(key))
+    throw std::runtime_error(what + " is missing: an occurrence id, name, "
+                                    "or a path into a sub-assembly");
+  return CheckSideValue(state, p.at(key), what);
 }
 // A pair of sides that are one thing: the same occurrence, or one inside
 // the other (a part and the sub-assembly that holds it).
@@ -811,6 +816,28 @@ static constexpr MethodDoc ContactMethods[] = {
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
      "confirm?:'exact'",
      remote::NoFlags, remote::Returns<InterferenceAnswer>()},
+    {"near",
+     "What stands within a distance of one occurrence "
+     "(docs/inspect/README.md#near) {of: an occurrence id, name or path "
+     "(\"2/17\", \"Unit/Pod\"), a sub-assembly included; within_mm: how "
+     "near, 0 or more; against?: a list of occurrences to look among "
+     "(default every visible part not under `of`); mode?: mesh (default, "
+     "off the cached triangles, good to tolerance_mm) | exact; limit?: rows "
+     "(default 20); deadline_s?: 20}. Every PART (leaf) whose box comes "
+     "within within_mm of a part of `of` is measured on the sweep's "
+     "workers, and those within it are listed nearest first: near "
+     "[{occurrence, ref, distance_mm, tolerance_mm (mesh), from, from_ref "
+     "(the part of `of` it is nearest)}], up to limit of `count`; a mesh "
+     "row is listed when it MAY be within (distance less tolerance). A "
+     "distance of 0 is touching or overlapping (interference says which). "
+     "Also leaves (the parts looked among), pairs_checked, "
+     "pairs_box_cleared, elapsed_s, and pairs_unchecked + truncation when "
+     "deadline_s stopped it. Refused before measuring: a missing or "
+     "negative within_mm, a side that names nothing or no matter, an "
+     "against side inside `of` or holding it, a part tab.",
+     "of:int|string, within_mm:number, against?:any[], "
+     "mode?:'mesh'|'exact', limit?:int, deadline_s?:number",
+     remote::NoFlags, remote::Returns<NearAnswer>()},
     {"contact_report",
      "Contact graph: connected components (len 1 = one connected "
      "structure), per-pair state/distance, near_misses (gap <= near_tol, "
@@ -4311,6 +4338,167 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     }
     return remote::Answer(ExactPair(va, vb, touchTol, InterferenceAnswer{},
                                     va[0].name + " / " + vb[0].name));
+  }
+  if (m == "near") {
+    // rpc-params: of, within_mm, against, mode, limit, deadline_s
+    // What stands within a distance of one occurrence
+    // (docs/inspect/README.md#near): every leaf whose box comes within
+    // within_mm of a leaf of `of` is measured, on the sweep's workers, and
+    // those within it listed nearest first. Every parameter is read and
+    // checked before the first measurement.
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("near runs on an assembly tab: it measures "
+                               "between placed occurrences");
+    const std::vector<uint64_t> of = CheckSide(state, p, "of", "near");
+    const double within = p.at("within_mm").get<double>();
+    if (!std::isfinite(within) || within < 0.0)
+      throw std::runtime_error("near: within_mm " + p.at("within_mm").dump() +
+                               " is not a distance of 0 or more");
+    const std::string mode = p.value("mode", std::string("mesh"));
+    if (mode != "mesh" && mode != "exact")
+      throw std::runtime_error("near mode '" + mode +
+                               "' is not one of: mesh, exact");
+    const int64_t limit = p.value("limit", int64_t{20});
+    if (limit < 1)
+      throw std::runtime_error("near: limit " + std::to_string(limit) +
+                               " is not a count of 1 or more");
+    const double deadline = p.value("deadline_s", 20.0);
+    std::vector<std::vector<uint64_t>> against;
+    if (p.contains("against")) {
+      const json& list = p.at("against");
+      if (!list.is_array() || list.empty())
+        throw std::runtime_error(
+            "near: against is a non-empty list of occurrences (ids, names "
+            "or paths); leave it out for every other visible part");
+      for (size_t k = 0; k < list.size(); ++k) {
+        against.push_back(CheckSideValue(
+            state, list[k], "near: against[" + std::to_string(k) + "]"));
+        RefuseSameSide(of, against.back());
+      }
+    }
+    const std::vector<asmquery::Leaf> leaves =
+        asmquery::Leaves(ui::FlattenActiveAssembly(state));
+    const std::vector<size_t> from = asmquery::Under(leaves, of);
+    if (from.empty())
+      throw std::runtime_error("near: '" + ChainText(of) +
+                               "' resolves to no geometry (missing, hidden "
+                               "or empty)");
+    std::vector<char> mine(leaves.size(), 0), wanted(leaves.size(), 0);
+    for (const size_t i : from)
+      mine[i] = 1;
+    if (against.empty()) {
+      for (size_t i = 0; i < leaves.size(); ++i)
+        wanted[i] = !mine[i];
+    } else {
+      for (const std::vector<uint64_t>& chain : against) {
+        const std::vector<size_t> under = asmquery::Under(leaves, chain);
+        if (under.empty())
+          throw std::runtime_error("near: '" + ChainText(chain) +
+                                   "' in against resolves to no geometry "
+                                   "(missing, hidden or empty)");
+        for (const size_t i : under)
+          wanted[i] = 1;
+      }
+    }
+    std::vector<size_t> others;
+    for (size_t i = 0; i < leaves.size(); ++i)
+      if (wanted[i])
+        others.push_back(i);
+    SweepPlan plan;
+    for (const asmquery::Pair& c :
+         asmquery::PairsWithin(leaves, from, others, within, plan.boxCleared)) {
+      plan.exact.emplace_back(c.a, c.b);
+      plan.gap.push_back(c.boxGap);
+    }
+    // The meshes first, side by side on every core: both modes read them
+    // (the exact distance asks them where to look).
+    {
+      std::vector<const CADShape*> shapes;
+      std::vector<char> planned(leaves.size(), 0);
+      for (const auto& [x, y] : plan.exact)
+        planned[x] = planned[y] = 1;
+      for (size_t i = 0; i < leaves.size(); ++i)
+        if (planned[i])
+          for (const Body& b : leaves[i].bodies)
+            if (b.shape.IsValid())
+              shapes.push_back(&b.shape);
+      collide::WarmAll(shapes);
+    }
+    const bool exact = mode == "exact";
+    // Per leaf of the others, its nearest leaf of `of`.
+    struct Best {
+      bool known = false;
+      asmquery::Reach reach;
+      size_t from = 0;
+    };
+    std::vector<Best> best(leaves.size());
+    RunSweep(
+        plan, deadline,
+        [&](size_t x, size_t y) {
+          return asmquery::Distance(leaves[x], leaves[y], exact, within);
+        },
+        [&](size_t x, size_t y, const asmquery::Reach& r) {
+          if (!r.known)
+            return;
+          Best& b = best[y];
+          if (!b.known || r.distance < b.reach.distance) {
+            b = {true, r, x};
+          }
+        },
+        nullptr, nullptr, /*booleans=*/false);
+    const auto refOf = [](const std::vector<uint64_t>& chain)
+        -> std::variant<uint64_t, std::string> {
+      if (chain.size() == 1)
+        return chain[0];
+      return ChainText(chain);
+    };
+    std::vector<NearLeaf> rows;
+    for (const size_t y : others) {
+      const Best& b = best[y];
+      // Within, to what the measure can say: a mesh distance is good to
+      // its tolerance, so a leaf that may be within is listed.
+      if (!b.known || !std::isfinite(b.reach.distance) ||
+          b.reach.distance - b.reach.tolerance > within)
+        continue;
+      NearLeaf row;
+      row.occurrence = leaves[y].label;
+      row.ref = refOf(leaves[y].chain);
+      row.distance_mm = b.reach.distance;
+      if (!exact)
+        row.tolerance_mm = b.reach.tolerance;
+      row.from = leaves[b.from].label;
+      row.from_ref = refOf(leaves[b.from].chain);
+      rows.push_back(std::move(row));
+    }
+    std::stable_sort(rows.begin(), rows.end(),
+                     [](const NearLeaf& a, const NearLeaf& b) {
+                       return a.distance_mm < b.distance_mm;
+                     });
+    NearAnswer out;
+    const json& ofv = p.at("of");
+    out.of = ofv.is_string() ? ofv.get<std::string>() : ChainText(of);
+    out.mode = mode;
+    out.within_mm = within;
+    out.count = rows.size();
+    if (rows.size() > static_cast<size_t>(limit))
+      rows.resize(static_cast<size_t>(limit));
+    out.near = std::move(rows);
+    out.leaves = others.size();
+    out.pairs_checked = plan.exact.size();
+    out.pairs_box_cleared = plan.boxCleared;
+    out.elapsed_s = plan.elapsed;
+    if (plan.overBudget != 0) {
+      out.pairs_unchecked = plan.overBudget;
+      out.truncation = "measured the " + std::to_string(plan.exact.size()) +
+                       " nearest pairs by box, then stopped at deadline_s " +
+                       std::to_string(deadline) + "; " +
+                       std::to_string(plan.overBudget) +
+                       " more were NOT measured, the nearest of them " +
+                       std::to_string(plan.overBudgetGap) +
+                       " mm apart by box. Raise deadline_s or name fewer "
+                       "in against.";
+    }
+    return remote::Answer(out);
   }
   if (m == "contact_report") {
     // V1: the whole-assembly connectivity gate. Box prefilter over every

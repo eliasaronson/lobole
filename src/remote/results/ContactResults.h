@@ -315,6 +315,41 @@ LOBOLE_RESULT(InterferenceAnswer, clash, mode, state, a, b, a_name, b_name,
               leaf_clashes, occurrences, pairs_checked, pairs_box_cleared,
               elapsed_s, truncated, pairs_unchecked, truncation, receipt)
 
+// --- near -------------------------------------------------------------------
+
+// A leaf within reach of `of`: its label and what a named call takes for
+// it, its distance (exact, or the meshes' +/- tolerance_mm) and the leaf of
+// `of` it is nearest to.
+struct NearLeaf {
+  std::string occurrence;
+  std::variant<uint64_t, std::string> ref;
+  double distance_mm;
+  std::optional<double> tolerance_mm;
+  std::string from;
+  std::variant<uint64_t, std::string> from_ref;
+};
+LOBOLE_RESULT(NearLeaf, occurrence, ref, distance_mm, tolerance_mm, from,
+              from_ref)
+
+// near: the leaves within within_mm of `of`, nearest first, up to `limit`
+// of `count`, and what was measured, box-cleared and left unmeasured.
+struct NearAnswer {
+  std::string of;
+  std::string mode;
+  double within_mm;
+  std::vector<NearLeaf> near;
+  size_t count;
+  size_t leaves;
+  size_t pairs_checked;
+  size_t pairs_box_cleared;
+  double elapsed_s;
+  std::optional<size_t> pairs_unchecked;
+  std::optional<std::string> truncation;
+};
+LOBOLE_RESULT(NearAnswer, of, mode, within_mm, near, count, leaves,
+              pairs_checked, pairs_box_cleared, elapsed_s, pairs_unchecked,
+              truncation)
+
 // --- contact_report ---------------------------------------------------------
 
 // A clash: solid in solid, where it is, and what was relieved of it. The
