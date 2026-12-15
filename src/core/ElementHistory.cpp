@@ -576,7 +576,8 @@ CADShape BooleanNamed(BooleanOp op, const CADShape& target,
                       const ElementMap& toolMap, uint64_t featureTag,
                       ElementMap& out, std::string* error, double fuzzy,
                       const RefineResult& refine,
-                      const Message_ProgressRange& progress) {
+                      const Message_ProgressRange& progress,
+                      BooleanOperands* ranOn) {
   out = {};
   if (!target.IsValid() || !tool.IsValid()) {
     if (error)
@@ -607,6 +608,8 @@ CADShape BooleanNamed(BooleanOp op, const CADShape& target,
       targetIn = copy.ModifiedShape(target.GetShape());
       toolIn = copy.ModifiedShape(tool.GetShape());
     }
+    if (ranOn)
+      *ranOn = {targetIn, toolIn};
     std::unique_ptr<BRepAlgoAPI_BooleanOperation> mk;
     if (fuzzy > 0.0) {
       // The retry: built by hand so the fuzzy value is set before it runs.
@@ -1561,6 +1564,11 @@ void ApplyFallbackPasses(const CADShape& shape, ElementMap& map) {
     return;
   }
   FallbackPasses(shape.GetShape(), map);
+}
+
+void ApplyFinishNames(const CADShape& shape, ElementMap& map) {
+  if (shape.IsValid())
+    FinishNames(shape.GetShape(), map);
 }
 
 int EdgeIndexOf(const TopoDS_Shape& shape, const TopoDS_Shape& edge) {

@@ -6,6 +6,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "CostCheck.h"
+#include "SameCore.h"
 #include "TestIO.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
@@ -21,6 +23,7 @@
 #include "core/features/SweepFeature.h"
 #include "core/io/Serialization.h"
 
+#include <ctime>
 #include <filesystem>
 
 using Catch::Matchers::WithinAbs;
@@ -778,4 +781,81 @@ TEST_CASE("A mirror's sources round-trip, and a bad set is refused",
   auto empty = j;
   empty["sources"] = nlohmann::json::array();
   CHECK_THROWS(DocumentIO::FeatureFromJson(empty));
+}
+
+// A pattern whose copies meet nowhere fuses nothing: each copy is a body as
+// it stands, in the order and with the names the fuse one by one gave them
+// (docs/performance/README.md#booleans-on-a-growing-body). The fuse added
+// each copy FIRST, the first two in their own order, and made the names
+// unique across the whole shape, so a pattern of a pattern renamed the row's
+// second copy "#1.1" beside the grid's own "#1".
+TEST_CASE("A pattern of copies apart keeps the fuse's body order and names",
+          "[pattern]") {
+  Document doc;
+  const uint64_t box = AddBox(doc, "A", {0, 0, 0}, 2.0);
+  auto row = std::make_unique<PatternFeature>("Row", PatternKind::Linear, box);
+  row->axis.kind = AxisRef::Kind::X;
+  row->count = 4;
+  row->spacing = 5.0;
+  doc.AddFeature(std::move(row));
+  const uint64_t rowId = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  auto grid =
+      std::make_unique<PatternFeature>("Grid", PatternKind::Linear, rowId);
+  grid->axis.kind = AxisRef::Kind::Y;
+  grid->count = 3;
+  grid->spacing = 5.0;
+  doc.AddFeature(std::move(grid));
+
+  struct Expect {
+    double x, y;
+    std::string suffix; // every face name ends with it ("" = no '#')
+  };
+  const std::vector<Expect> want = {
+      {5, 10, "#1#2"},  {5, 5, "#1#1"},  {0, 10, "#2"},    {0, 5, "#1"},
+      {10, 10, "#2#2"}, {10, 5, "#2#1"}, {15, 10, "#3#2"}, {15, 5, "#3#1"},
+      {5, 0, "#1.1"},   {0, 0, ""},      {15, 0, "#3"},    {10, 0, "#2.1"}};
+  const auto& bodies = doc.GetBodies();
+  REQUIRE(bodies.size() == want.size());
+  for (size_t i = 0; i < want.size(); i++) {
+    INFO("body " << i + 1 << " " << bodies[i].name);
+    CHECK(bodies[i].name == "Grid " + std::to_string(i + 1));
+    glm::dvec3 lo, hi;
+    bodies[i].shape.GetBoundingBox(lo, hi);
+    CHECK_THAT(lo.x, WithinAbs(want[i].x, 1e-6));
+    CHECK_THAT(lo.y, WithinAbs(want[i].y, 1e-6));
+    REQUIRE(bodies[i].elementMap.names.size() == 6);
+    for (const auto& [k, name] : bodies[i].elementMap.names) {
+      INFO(name);
+      if (want[i].suffix.empty())
+        CHECK(name.find('#') == std::string::npos);
+      else
+        CHECK(name.ends_with(want[i].suffix));
+    }
+  }
+}
+
+// Fused one by one, each union copied, integrated and checked the whole body
+// grown so far: n copies apart cost n^2. Four times the copies must cost
+// about four times the CPU, never the sixteen a quadratic gives.
+TEST_CASE("A pattern of copies apart costs n, not n^2", "[pattern]") {
+  const auto cpu = [](int n) {
+    Document doc;
+    const uint64_t box = AddBox(doc, "A", {0, 0, 0}, 2.0);
+    auto pat =
+        std::make_unique<PatternFeature>("Arr", PatternKind::Linear, box);
+    pat->axis.kind = AxisRef::Kind::X;
+    pat->count = n;
+    pat->spacing = 5.0;
+    const std::clock_t c0 = std::clock();
+    doc.AddFeature(std::move(pat));
+    const double s = double(std::clock() - c0) / CLOCKS_PER_SEC;
+    REQUIRE(doc.GetBodies().size() == static_cast<size_t>(n));
+    CHECK_THAT(TotalVolume(doc), WithinRel(8.0 * n, 1e-6));
+    return s;
+  };
+  SameCore hold;
+  (void)cpu(8); // warm what is made once
+  const double small = cpu(40), large = cpu(160);
+  INFO("40 copies " << small << " s CPU, 160 copies " << large << " s");
+  CHECK_COST(large < 8.0 * small + 0.05);
 }

@@ -72,12 +72,17 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
 // boolean made is skipped -- a valid whole has only valid faces, and an
 // invalid one is the caller's refusal. It was half of this check's time on a
 // plate's 400 cuts.
-[[nodiscard]] std::string BooleanRefusal(const std::string& feature,
-                                         BooleanOp op, const std::string& body,
-                                         const CADShape& target,
-                                         const CADShape& tool,
-                                         const CADShape& result,
-                                         bool wholeChecked = false);
+//
+// `ranOn`: the operands the kernel actually ran on, when they are not
+// `target` and `tool` themselves (topo::BooleanNamed runs on copies). A
+// face is the target's kept face by identity, so against the caller's
+// shapes none is, and every face of the result was checked: O(faces) a
+// boolean, O(n^2) over a pattern of n
+// (docs/performance/README.md#booleans-on-a-growing-body).
+[[nodiscard]] std::string BooleanRefusal(
+    const std::string& feature, BooleanOp op, const std::string& body,
+    const CADShape& target, const CADShape& tool, const CADShape& result,
+    bool wholeChecked = false, const topo::BooleanOperands* ranOn = nullptr);
 
 // A body boolean run through BooleanRefusal, with ONE retry when it is
 // refused (docs/modeling/README.md#a-refused-boolean-gets-one-fuzzy-retry).

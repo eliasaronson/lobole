@@ -508,6 +508,53 @@ same tree's binary before:
 The whole smoke went from close to its client's 60 s timeout on a loaded
 machine to 10 s.
 
+## Booleans on a growing body
+
+The scaling rows (`pattern/pins`, `pattern/fins`, `boolean/ring`,
+`boolean/grooves`) more than tripled when `n` doubled. Two causes, both
+ours:
+
+- **Every face of every result was BRepChecked.** `BooleanRefusal` skips
+  the faces a boolean kept whole from its target, by identity, and
+  `topo::BooleanNamed` runs on copies of both operands (so that a boolean
+  cannot write p-curves onto a cached body), so no face of a result was
+  ever the target's: each boolean checked the whole body it grew. The
+  boolean now hands back the copies it ran on (`topo::BooleanOperands`),
+  and the check compares against those.
+- **A pattern of new bodies fused its copies one by one**
+  (`FuseInstancesReplacingSource`): each union copied, integrated and
+  checked the whole compound so far. Copies whose boxes meet no other's are
+  now bodies as they stand (`AsFusedApart`), in the order and with the
+  names that fuse gave them: each union put the copy it added first (the
+  first two in their own order), and made names unique across the whole
+  shape, so a pattern of a pattern renamed the row's second copy `#1.1`
+  beside the grid's own `#1`. The naming passes are run on a compound in
+  that order only where a copy's names meet earlier ones. Copies that
+  touch still fuse. `[pattern]` `A pattern of copies apart keeps the
+  fuse's body order and names` and `... costs n, not n^2` (CPU, 40 against
+  160 copies) hold both.
+
+The instance's CPU seconds for the row at n = 32 and 64, two alternating
+runs each against main's binary at load 15 to 25:
+
+| row | before, 32 / 64 | after, 32 / 64 |
+|---|---|---|
+| `pattern/pins` (a grid of separate pins) | 0.79-0.85 / 2.8-3.2 s | 0.01-0.02 / 0.02 s (128: 14.9 s to 0.05 s) |
+| `pattern/fins` (copies added to a hub) | 2.0-2.3 / 10.2-10.6 s | 1.0-1.3 / 4.7-4.8 s |
+| `boolean/ring` (n `add` features) | 2.3-2.8 / 12.0-12.8 s | 1.2 / 4.9-6.0 s |
+| `boolean/grooves` (n cut features) | 2.1-2.9 / 8.5-9.4 s | 1.3-2.1 / 6.4-7.6 s |
+
+What stays super-linear is a body that grows by one boolean per feature or
+per copy (`fins`, `ring`, `grooves`): each boolean costs what the body is,
+in OpenCASCADE's builder (half the profile: the operand copy, the solid
+rebuild) and in the result's volume integral (a quarter: every face is a
+new copy, so no face's integral is reused). Doubling `n` there still about
+quadruples the time; the cure would be fewer booleans (a tool pattern's
+copies fused into one tool) or a volume reused per face, and neither is
+cheap. `blend/outline` was never super-linear above 16 corners (0.26 s at
+32 and 64), and at 64 corners the row's chamfer comes out 0.7 % heavy
+against its closed form, which the bench reports as a failure.
+
 ## Its own test
 
 `bench_harness_smoke` (headless suite, label `bench`) runs

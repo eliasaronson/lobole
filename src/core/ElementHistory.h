@@ -60,13 +60,20 @@ using RefineResult = std::function<TopoDS_Shape(const TopoDS_Shape& result,
 // cleans the result up before it is named (RefineResult). `progress`
 // (optional) is the range the kernel reports to and asks whether to stop:
 // a direct edit's deadline (directedit::MakeDeadline) ends a boolean that
-// outruns it, which then fails as one that did not complete.
+// outruns it, which then fails as one that did not complete. `ranOn`
+// (optional) receives the copies of the operands the kernel ran on: a face
+// of the result that the boolean kept whole is THEIR face, never the
+// caller's (BooleanRefusal skips the target's kept faces by that identity).
+struct BooleanOperands {
+  TopoDS_Shape target, tool;
+};
 CADShape BooleanNamed(BooleanOp op, const CADShape& target,
                       const ElementMap& targetMap, const CADShape& tool,
                       const ElementMap& toolMap, uint64_t featureTag,
                       ElementMap& out, std::string* error = nullptr,
                       double fuzzy = 0.0, const RefineResult& refine = {},
-                      const Message_ProgressRange& progress = {});
+                      const Message_ProgressRange& progress = {},
+                      BooleanOperands* ranOn = nullptr);
 
 // Names for `result` from a history the caller built itself, for a chain of
 // operations that stands for one boolean of `target` and `tool` (the worm
@@ -214,6 +221,11 @@ void NamesOfSubShape(const CADShape& whole, const ElementMap& wholeMap,
 // ";L". OCC history is genuinely incomplete for lower-dimensional elements,
 // so these are what give edges (fillet spines!) their stable names.
 void ApplyFallbackPasses(const CADShape& shape, ElementMap& map);
+
+// The fallback passes, then every name made unique (a repeated one takes
+// ".1", ".2"... in index order, the first keeping it): how every naming
+// operation ends (BooleanNamed's result included).
+void ApplyFinishNames(const CADShape& shape, ElementMap& map);
 
 // Why `name` does not resolve on `map`, as the error a feature reports:
 // "<what> '<name>' was split by <feature> into '<a>' and '<b>'; pick the one

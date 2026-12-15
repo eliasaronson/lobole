@@ -9,8 +9,10 @@
 
 #include <BOPTools_AlgoTools3D.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <IntTools_Context.hxx>
@@ -20,6 +22,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <gp_Pnt2d.hxx>
 
 #include <algorithm>
@@ -27,6 +30,7 @@
 #include <cstdio>
 #include <exception>
 #include <memory>
+#include <unordered_set>
 
 namespace {
 // Do two axis-aligned bounding boxes overlap?
@@ -243,7 +247,8 @@ bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
 std::string BooleanRefusal(const std::string& feature, BooleanOp op,
                            const std::string& body, const CADShape& target,
                            const CADShape& tool, const CADShape& result,
-                           bool wholeChecked) {
+                           bool wholeChecked,
+                           const topo::BooleanOperands* ranOn) {
   if (!result.IsValid())
     return {}; // a failed boolean is the caller's to report
   const double before = target.Volume();
@@ -304,8 +309,10 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
     Bnd_Box reach = toolBox;
     reach.Enlarge(ptol);
     TopTools_IndexedMapOfShape fromTarget, fromTool;
-    TopExp::MapShapes(target.GetShape(), TopAbs_FACE, fromTarget);
-    TopExp::MapShapes(tool.GetShape(), TopAbs_FACE, fromTool);
+    TopExp::MapShapes(ranOn ? ranOn->target : target.GetShape(), TopAbs_FACE,
+                      fromTarget);
+    TopExp::MapShapes(ranOn ? ranOn->tool : tool.GetShape(), TopAbs_FACE,
+                      fromTool);
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(result.GetShape(), TopAbs_FACE, faces);
 
@@ -464,16 +471,19 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   // other. The answer is the one the serial order gives -- the caller's
   // reason first, then the refusal's -- whichever finishes first; on one
   // thread (LOBOLE_SWEEP_THREADS=1, or a share of one) For runs them in turn.
+  // The copies the kernel ran on, for the kept faces' identity.
+  topo::BooleanOperands ranOn;
   const auto check = [&](const CADShape& result) {
     if (!extra)
-      return BooleanRefusal(feature, op, body, target, tool, result);
+      return BooleanRefusal(feature, op, body, target, tool, result, false,
+                            &ranOn);
     std::string why[2];
     std::exception_ptr thrown[2];
     parallel::For(2, [&](size_t k) {
       try {
         why[k] = k == 0 ? extra(result)
                         : BooleanRefusal(feature, op, body, target, tool,
-                                         result, extraChecksWhole);
+                                         result, extraChecksWhole, &ranOn);
       } catch (...) {
         thrown[k] = std::current_exception(); // a worker must not throw
       }
@@ -488,7 +498,7 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   };
   out.shape =
       topo::BooleanNamed(op, target, targetMap, tool, toolMap, featureTag,
-                         out.map, &out.error, fuzzyFirst, refine);
+                         out.map, &out.error, fuzzyFirst, refine, {}, &ranOn);
   if (!out.shape.IsValid())
     return out; // the kernel failed outright; the caller reports that
   const std::string exact = check(out.shape);
@@ -499,8 +509,9 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   const double fuzzy = std::max(FuzzyTolerance(target, tool), fuzzyFirst);
   ElementMap map;
   std::string err;
-  CADShape retry = topo::BooleanNamed(op, target, targetMap, tool, toolMap,
-                                      featureTag, map, &err, fuzzy, refine);
+  CADShape retry =
+      topo::BooleanNamed(op, target, targetMap, tool, toolMap, featureTag, map,
+                         &err, fuzzy, refine, {}, &ranOn);
   const std::string again =
       retry.IsValid() ? check(retry)
                       : "the kernel could not build it" +
@@ -831,6 +842,15 @@ bool ApplyBodyModeReporting(std::vector<Body>& bodies, CADShape shape,
   return ok;
 }
 
+namespace {
+std::vector<std::pair<CADShape, ElementMap>>
+AsFusedApart(std::vector<std::pair<CADShape, ElementMap>> instances);
+std::vector<std::pair<CADShape, ElementMap>>
+FuseAll(std::vector<std::pair<CADShape, ElementMap>> instances,
+        const std::string& name, uint64_t ownerId, std::string* error,
+        std::string* warning);
+} // namespace
+
 bool FuseInstancesReplacingSource(
     std::vector<Body>& bodies, uint64_t sourceId,
     std::vector<std::pair<CADShape, ElementMap>> instances,
@@ -849,6 +869,179 @@ bool FuseInstancesReplacingSource(
     return false;
   }
 
+  // Instances whose boxes reach no other's are each a body as they are: a
+  // union of shapes apart changes none of them, so there is nothing to fuse
+  // and no name to carry through a fuse. Fused one by one, each union copied,
+  // integrated and checked the whole body grown so far: a grid of 128 pins
+  // was quadratic in them
+  // (docs/performance/README.md#booleans-on-a-growing-body).
+  std::vector<std::pair<CADShape, ElementMap>> pieces;
+  if (
+      const std::vector<Bnd_Box> boxes =
+          [&] {
+            std::vector<Bnd_Box> out;
+            for (const auto& [shape, map] : instances) {
+              out.push_back(BoxOf(shape));
+              out.back().Enlarge(10.0 * Precision::Confusion());
+            }
+            return out;
+          }();
+      std::none_of(boxes.begin(), boxes.end(),
+                   [](const Bnd_Box& b) { return b.IsVoid(); }) &&
+      [&] {
+        // Sorted by their boxes' low x, each against those that start
+        // before it ends: n log n for a row, n^2 only for a pile.
+        std::vector<std::pair<double, size_t>> byX;
+        for (size_t i = 0; i < boxes.size(); i++)
+          byX.emplace_back(boxes[i].CornerMin().X(), i);
+        std::sort(byX.begin(), byX.end());
+        for (size_t a = 0; a < byX.size(); a++) {
+          const double xHi = boxes[byX[a].second].CornerMax().X();
+          for (size_t b = a + 1; b < byX.size() && byX[b].first <= xHi; b++)
+            if (!boxes[byX[a].second].IsOut(boxes[byX[b].second]))
+              return false;
+        }
+        return true;
+      }())
+    pieces = AsFusedApart(std::move(instances));
+  else
+    pieces = FuseAll(std::move(instances), name, ownerId, error, warning);
+  if (pieces.empty())
+    return false; // FuseAll said why
+  // A pattern of a ghost is ghosts: an envelope repeated is still drawn on,
+  // never weighed, exported or cut by (docs/modeling/derived.md).
+  const bool ghost =
+      std::all_of(bodies.begin(), bodies.end(), [&](const Body& b) {
+        return b.createdBy != sourceId || b.reference;
+      });
+
+  // Replace the seed body(ies) with the pattern's solids.
+  bodies.erase(
+      std::remove_if(bodies.begin(), bodies.end(),
+                     [&](const Body& b) { return b.createdBy == sourceId; }),
+      bodies.end());
+  for (size_t i = 0; i < pieces.size(); i++) {
+    std::string bodyName =
+        pieces.size() > 1 ? name + " " + std::to_string(i + 1) : name;
+    bodies.push_back(
+        {std::move(bodyName), std::move(pieces[i].first), material, ownerId});
+    bodies.back().elementMap = std::move(pieces[i].second);
+    bodies.back().reference = ghost;
+  }
+  return true;
+}
+
+namespace {
+// Instances whose boxes meet no other's, as the fuse one by one leaves them,
+// without a boolean: the bodies in its order, which is the numbering every
+// saved reference cites (each union put the instance it added first, the
+// first two in their own order), and each name as it made them. A union of
+// shapes apart keeps every name, and its result's names are then made
+// unique across the whole shape (topo::ApplyFinishNames): a pattern of a
+// pattern repeats "#1", and the fuse made the later one "#1.1". The same
+// passes run here, on a compound in the fuse's order at each step.
+std::vector<std::pair<CADShape, ElementMap>>
+AsFusedApart(std::vector<std::pair<CADShape, ElementMap>> instances) {
+  const size_t n = instances.size();
+  struct Counted {
+    int faces = 0, edges = 0;
+  };
+  std::vector<Counted> counts(n);
+  for (size_t i = 0; i < n; i++) {
+    // Each its own topology, as each piece of a fuse was: a copy is the
+    // seed's moved, and a kernel call that writes p-curves onto its argument
+    // must not write them onto every sibling.
+    instances[i].first = CADShape(
+        BRepBuilderAPI_Copy(instances[i].first.GetShape(), false, false)
+            .Shape());
+    TopTools_IndexedMapOfShape f, e;
+    TopExp::MapShapes(instances[i].first.GetShape(), TopAbs_FACE, f);
+    TopExp::MapShapes(instances[i].first.GetShape(), TopAbs_EDGE, e);
+    counts[i] = {f.Extent(), e.Extent()};
+    // What a split hands back: faces and edges, never aliases.
+    instances[i].second.edgeAliases.clear();
+  }
+  // Every name so far, faces and edges apart: a copy whose names meet none
+  // of them, and whose own fallback names are all there, changes nothing in
+  // the whole and needs no pass over it (a plain pattern; a pattern of a
+  // pattern repeats names and takes the passes).
+  std::unordered_set<std::string> faceNames, edgeNames;
+  const auto note = [&](const ElementMap& m) {
+    for (const auto& [k, name] : m.names)
+      faceNames.insert(name);
+    for (const auto& [k, name] : m.edgeNames)
+      edgeNames.insert(name);
+  };
+  std::vector<size_t> order{0};
+  for (size_t t = 1; t < n; t++) {
+    if (t == 1)
+      order.push_back(1);
+    else
+      order.insert(order.begin(), t);
+    if (t >= 2) {
+      ElementMap alone = instances[t].second;
+      topo::ApplyFallbackPasses(instances[t].first, alone);
+      bool clear =
+          alone.names.size() == instances[t].second.names.size() &&
+          alone.edgeNames.size() == instances[t].second.edgeNames.size();
+      for (const auto& [k, name] : alone.names)
+        clear = clear && !faceNames.contains(name);
+      for (const auto& [k, name] : alone.edgeNames)
+        clear = clear && !edgeNames.contains(name);
+      if (clear) {
+        note(alone);
+        continue;
+      }
+    }
+    TopoDS_Compound whole;
+    BRep_Builder bb;
+    bb.MakeCompound(whole);
+    ElementMap map;
+    int faceAt = 0, edgeAt = 0;
+    for (size_t i : order) {
+      bb.Add(whole, instances[i].first.GetShape());
+      for (const auto& [k, name] : instances[i].second.names)
+        map.names[faceAt + k] = name;
+      for (const auto& [k, name] : instances[i].second.edgeNames)
+        map.edgeNames[edgeAt + k] = name;
+      faceAt += counts[i].faces;
+      edgeAt += counts[i].edges;
+    }
+    topo::ApplyFinishNames(CADShape(whole), map);
+    faceAt = edgeAt = 0;
+    for (size_t i : order) {
+      ElementMap& own = instances[i].second;
+      own.names.clear();
+      own.edgeNames.clear();
+      for (auto it = map.names.lower_bound(faceAt);
+           it != map.names.end() && it->first < faceAt + counts[i].faces; ++it)
+        own.names[it->first - faceAt] = it->second;
+      for (auto it = map.edgeNames.lower_bound(edgeAt);
+           it != map.edgeNames.end() && it->first < edgeAt + counts[i].edges;
+           ++it)
+        own.edgeNames[it->first - edgeAt] = it->second;
+      faceAt += counts[i].faces;
+      edgeAt += counts[i].edges;
+    }
+    faceNames.clear();
+    edgeNames.clear();
+    for (size_t i : order)
+      note(instances[i].second);
+  }
+  std::vector<std::pair<CADShape, ElementMap>> out;
+  out.reserve(n);
+  for (size_t i : order)
+    out.push_back(std::move(instances[i]));
+  return out;
+}
+
+// Every instance fused into one shape, then split back into its connected
+// solids, each with its names; empty with `error` set when a fuse failed or
+// was refused.
+std::vector<std::pair<CADShape, ElementMap>>
+FuseAll(std::vector<std::pair<CADShape, ElementMap>> instances,
+        const std::string& name, uint64_t ownerId, std::string* error,
+        std::string* warning) {
   // Fuse all instances, then split back into connected solids. The union runs
   // through the naming boolean so each instance's names survive it: a face of
   // the fourth bar of a grate is then as referenceable as one of the first,
@@ -862,43 +1055,27 @@ bool FuseInstancesReplacingSource(
     if (!next.refusal.empty()) {
       Fail(error,
            "pattern instance " + std::to_string(i + 1) + ": " + next.refusal);
-      return false;
+      return {};
     }
     if (!next.shape.IsValid()) {
       Fail(error, "fusing pattern instance " + std::to_string(i + 1) +
                       " failed" +
                       (next.error.empty() ? std::string{} : ": " + next.error));
-      return false;
+      return {};
     }
     if (warning != nullptr && next.fuzzy > 0.0)
       *warning = std::move(next.warning);
     fused = std::move(next.shape);
     fusedMap = std::move(next.map);
   }
-  std::vector<CADShape> solids = fused.SplitSolids();
-  // A pattern of a ghost is ghosts: an envelope repeated is still drawn on,
-  // never weighed, exported or cut by (docs/modeling/derived.md).
-  const bool ghost =
-      std::all_of(bodies.begin(), bodies.end(), [&](const Body& b) {
-        return b.createdBy != sourceId || b.reference;
-      });
-
-  // Replace the seed body(ies) with the pattern's solids.
-  bodies.erase(
-      std::remove_if(bodies.begin(), bodies.end(),
-                     [&](const Body& b) { return b.createdBy == sourceId; }),
-      bodies.end());
-  for (size_t i = 0; i < solids.size(); i++) {
-    std::string bodyName =
-        solids.size() > 1 ? name + " " + std::to_string(i + 1) : name;
+  std::vector<std::pair<CADShape, ElementMap>> out;
+  for (CADShape& solid : fused.SplitSolids()) {
     // The pieces of the split share their faces with the shape they came out
     // of, so each one's names are a lookup, not a second history pass.
     ElementMap pieceMap;
-    topo::NamesOfSubShape(fused, fusedMap, solids[i], pieceMap);
-    bodies.push_back(
-        {std::move(bodyName), std::move(solids[i]), material, ownerId});
-    bodies.back().elementMap = std::move(pieceMap);
-    bodies.back().reference = ghost;
+    topo::NamesOfSubShape(fused, fusedMap, solid, pieceMap);
+    out.emplace_back(std::move(solid), std::move(pieceMap));
   }
-  return true;
+  return out;
 }
+} // namespace
