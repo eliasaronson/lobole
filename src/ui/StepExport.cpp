@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -140,10 +141,13 @@ BuildAssemblyStepModel(AppState& state) {
   // mirrored placement is a second product holding the reflected bodies,
   // placed by its rigid placement -- a receiving system sees the two real
   // parts the shop makes, never a reflected instance.
-  std::map<std::tuple<uint64_t, uint64_t, std::string, bool>, long> partIndex;
+  // And per assembly cut (docs/assemblies/README.md#assembly-cuts): a
+  // placement the assembly cuts is a product of its own, its bodies cut.
+  std::map<std::tuple<uint64_t, uint64_t, std::string, bool, uint64_t>, long>
+      partIndex;
   const auto partFor = [&](const assembly::FlatInstance& inst) -> long {
     const auto key = std::make_tuple(inst.partId, inst.configurationId,
-                                     inst.material, inst.mirrored);
+                                     inst.material, inst.mirrored, inst.cutKey);
     const auto it = partIndex.find(key);
     if (it != partIndex.end())
       return it->second;
@@ -166,6 +170,8 @@ BuildAssemblyStepModel(AppState& state) {
           name += " (" + c->name + ")";
       if (!inst.material.empty())
         name += " " + inst.material;
+      if (inst.cutKey != 0)
+        name += " (cut in assembly)";
       index = static_cast<long>(model.parts.size());
       model.parts.push_back({name, std::move(bodies)});
     }
@@ -177,7 +183,20 @@ BuildAssemblyStepModel(AppState& state) {
   // mirrored sub-assembly is the other hand's product, its parts placed by
   // their handed placements
   // (docs/assemblies/README.md#mirrored-sub-assemblies).
-  std::map<std::tuple<uint64_t, uint64_t, bool>, size_t> asmIndex;
+  // A placement of a sub-assembly whose parts a cut from above it cuts is
+  // not the same contents as another placement of it: it is a node of its
+  // own, keyed by its path (the occurrence ids down to it).
+  std::set<std::vector<uint64_t>> cutFromAbove;
+  for (const assembly::FlatInstance& inst : *flat)
+    for (const assembly::FlatInstance::CutHit& hit : inst.cuts)
+      for (size_t l = hit.level; l < inst.levels.size(); l++) {
+        std::vector<uint64_t> path;
+        for (size_t k = 0; k <= l; k++)
+          path.push_back(inst.levels[k].occurrenceId);
+        cutFromAbove.insert(std::move(path));
+      }
+  std::map<std::tuple<uint64_t, uint64_t, bool, std::vector<uint64_t>>, size_t>
+      asmIndex;
 
   for (const assembly::FlatInstance& inst : *flat) {
     if (!inst.visible)
@@ -186,9 +205,12 @@ BuildAssemblyStepModel(AppState& state) {
     if (part < 0)
       continue;
     size_t node = 0;
+    std::vector<uint64_t> path;
     for (const assembly::FlatInstance::Level& level : inst.levels) {
-      const auto key = std::make_tuple(level.assemblyId, level.configurationId,
-                                       level.mirrored);
+      path.push_back(level.occurrenceId);
+      const auto key = std::make_tuple(
+          level.assemblyId, level.configurationId, level.mirrored,
+          cutFromAbove.contains(path) ? path : std::vector<uint64_t>{});
       auto it = asmIndex.find(key);
       if (it == asmIndex.end()) {
         it = asmIndex.emplace(key, model.assemblies.size()).first;

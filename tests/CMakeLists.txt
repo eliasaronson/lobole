@@ -141,6 +141,7 @@ add_executable(designer_tests
     test_element_query.cpp
     test_mass_override.cpp
     test_mass_budget.cpp
+    test_assembly_cut.cpp
     test_tone_curve.cpp
     test_shell.cpp
     test_loft.cpp
@@ -1235,6 +1236,15 @@ add_test(NAME opening_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/opening_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(opening_smoke PROPERTIES LABELS "route;opening"
+                     TIMEOUT 120)
+
+# Assembly cuts over the RPCs: a hole through a stack, mass, the BOM, the
+# cut following its plate, the STEP read back, the refusals
+# (docs/assemblies/README.md#assembly-cuts). Headless.
+add_test(NAME assembly_cut_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/assembly_cut_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(assembly_cut_smoke PROPERTIES LABELS "assembly;assembly_cut"
                      TIMEOUT 120)
 
 add_test(NAME route_results_smoke

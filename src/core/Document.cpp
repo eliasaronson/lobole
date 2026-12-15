@@ -243,6 +243,63 @@ const Document& Document::Mirrored() const {
   return *m_mirrored;
 }
 
+Document::AssemblyCutCopy
+Document::CutByAssembly(const std::vector<assemblycut::Tool>& tools) const {
+  AssemblyCutCopy out;
+  out.key = assemblycut::KeyOf(tools);
+  std::lock_guard<std::mutex> lock(m_cutCopiesLock);
+  if (m_cutCopiesAt != m_version) {
+    m_cutCopies.clear();
+    m_cutCopiesAt = m_version;
+  }
+  auto it = m_cutCopies.find(out.key);
+  if (it == m_cutCopies.end()) {
+    // A bound, so a part dragged through a cut does not keep every pose's
+    // copy: the least recently used goes.
+    constexpr size_t kCutCopies = 32;
+    if (m_cutCopies.size() >= kCutCopies) {
+      auto oldest = m_cutCopies.begin();
+      for (auto e = m_cutCopies.begin(); e != m_cutCopies.end(); ++e)
+        if (e->second.lastUse < oldest->second.lastUse)
+          oldest = e;
+      m_cutCopies.erase(oldest);
+    }
+    CutCopyEntry entry;
+    assemblycut::Result cut = assemblycut::Cut(m_bodies, tools);
+    entry.removedMm3 = std::move(cut.removedMm3);
+    entry.error = std::move(cut.error);
+    const bool removed =
+        std::any_of(entry.removedMm3.begin(), entry.removedMm3.end(),
+                    [](double v) { return v > 0.0; });
+    if (removed && entry.error.empty()) {
+      // As the opposite hand is made (Mirrored): this part's features and
+      // everything it says of itself, its bodies the cut ones, at its
+      // Version so a stamp on the part restales with it; its InstanceId is
+      // its own.
+      std::unique_ptr<Document> copy = CopyWithGeometry(*this);
+      copy->m_bodies = std::move(cut.bodies);
+      copy->m_version = m_version;
+      copy->m_configurationsRevision = m_configurationsRevision;
+      entry.doc = std::move(copy);
+    }
+    it = m_cutCopies.emplace(out.key, std::move(entry)).first;
+  }
+  CutCopyEntry& e = it->second;
+  e.lastUse = ++m_cutCopiesClock;
+  if (e.doc) {
+    // Named, weighed and sourced as the part is now (none of it moves the
+    // Version).
+    e.doc->m_handNames = m_handNames;
+    e.doc->m_partSource = m_partSource;
+    e.doc->m_partMass = m_partMass;
+    e.doc->m_reference = m_reference;
+  }
+  out.doc = e.doc.get();
+  out.removedMm3 = e.removedMm3;
+  out.error = e.error;
+  return out;
+}
+
 void Document::AdoptEvaluations(const Document& other) {
   for (const auto& [hash, entry] : other.m_cache)
     if (entry.bodiesValid && entry.executed != nullptr &&

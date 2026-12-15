@@ -51,6 +51,7 @@ struct Plane {
   glm::dvec3 From(const glm::dvec2& uv) const {
     return origin + xDir * uv.x + YDir() * uv.y;
   }
+  bool operator==(const Plane&) const = default;
 };
 
 // A closed outline: a whole circle, or a polygon (counter-clockwise, the
@@ -60,6 +61,7 @@ struct Loop {
   glm::dvec2 center{0.0};
   double radius = 0.0;
   std::vector<glm::dvec2> points;
+  bool operator==(const Loop&) const = default;
 };
 
 // What one face of the panel body is cut by: the outlines on `plane`, cut

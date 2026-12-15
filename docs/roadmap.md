@@ -107,10 +107,11 @@ them:
 
 ## 3. Assemblies and cross-part design
 
-- **Assembly-level features:** a cut made in the assembly that goes through
-  several parts. Regeneration never crosses a document boundary, and the
-  `Derived` feature pulls geometry *into* a part; this case pushes a cut *out*
-  to several, and needs its own design.
+- **Assembly cuts beyond a prism and a hole.** An
+  [assembly cut](assemblies/README.md#assembly-cuts) is a hole or an
+  extruded outline through the parts where they stand; a counterbore or a
+  revolved groove made there, and pushing a cut into the parts as their own
+  features, are not built.
 - **Cross-part linked sketch copies.** A linked copy follows a sketch in the
   same part; across parts it falls back to a plain paste.
 - **Mesh bodies in an assembly's checks.** A

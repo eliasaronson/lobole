@@ -206,6 +206,9 @@ struct PartRenderKey {
   uint64_t configuration = 0;
   std::string material;
   bool mirrored = false; // the opposite hand is another shape (v246)
+  // Cut by the assembly (FlatInstance::cutKey; 0 = as designed): another
+  // shape too.
+  uint64_t cut = 0;
   bool operator==(const PartRenderKey&) const = default;
 };
 struct PartRenderKeyHash {
@@ -213,7 +216,8 @@ struct PartRenderKeyHash {
     return std::hash<uint64_t>()(k.part) ^
            (std::hash<uint64_t>()(k.configuration) * 0x9E3779B97F4A7C15ull) ^
            (std::hash<std::string>()(k.material) * 0xC2B2AE3D27D4EB4Full) ^
-           (k.mirrored ? 0x165667B19E3779F9ull : 0ull);
+           (k.mirrored ? 0x165667B19E3779F9ull : 0ull) ^
+           (std::hash<uint64_t>()(k.cut) * 0x27D4EB2F165667C5ull);
   }
 };
 
@@ -332,10 +336,13 @@ using PrewarmedParts =
 
 // Tessellates the given parts across threads, ahead of the sync loop that
 // consumes them. Work is GROUPED BY TSHAPE, so two threads can never mesh
-// shapes that share one -- see the comment on the definition.
-void PrewarmTessellations(AppState& state,
-                          const std::vector<PartRenderKey>& parts,
-                          PrewarmedParts& out);
+// shapes that share one -- see the comment on the definition. Each key
+// comes with the document it is drawn from (a placement's cut copy has no
+// slot to resolve it by).
+void PrewarmTessellations(
+    AppState& state,
+    const std::vector<std::pair<PartRenderKey, const Document*>>& parts,
+    PrewarmedParts& out);
 
 // The cached tessellation for a shape, built now if it is not there. Pass the
 // prewarmed CPU mesh when the prewarm already produced one; the GPU upload

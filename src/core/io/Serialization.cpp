@@ -1702,6 +1702,25 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     PruneCollection(openingDir, wantedOpening);
 
+    // Assembly cuts (vNEXT): file-per-cut under cuts/.
+    const fs::path cutDir = dir / "cuts";
+    if (!asmDoc.GetCuts().empty()) {
+      index["cuts"] = json::array();
+      fs::create_directories(cutDir);
+    }
+    std::set<std::string> wantedCut;
+    for (const AssemblyCut& c : asmDoc.GetCuts()) {
+      const std::string file =
+          std::to_string(IdForFile(c.id, "assembly cut", c.name)) + "-" +
+          LabelSlug(c.name) + ".json";
+      if (!WriteTextAtomic(cutDir / file, AssemblyCutToJson(c).dump(2) + "\n",
+                           error))
+        return false;
+      index["cuts"].push_back(c.id);
+      wantedCut.insert(file);
+    }
+    PruneCollection(cutDir, wantedCut);
+
     // Motion studies (v87) mirror relations: file-per-study under motion/.
     const fs::path motionDir = dir / "motion";
     if (!asmDoc.GetMotionStudies().empty()) {
@@ -1804,7 +1823,7 @@ constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
     "routes",      "configurations", "active_configuration",
     "sequence",    "exploded_views", "mass_items",
     "mass_groups", "openings",       "reaction_cases",
-    "springs"};
+    "springs",     "cuts"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1944,6 +1963,12 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       Opening o = OpeningFromJson(j);
       maxId = std::max(maxId, o.id);
       asmDoc->GetOpenings().push_back(std::move(o));
+    });
+    // Assembly cuts (vNEXT).
+    convertAll("cuts", "cuts", "assembly cut", [&](const json& j) {
+      AssemblyCut c = AssemblyCutFromJson(j);
+      maxId = std::max(maxId, c.id);
+      asmDoc->RestoreCut(std::move(c));
     });
     // Motion studies (v87); a result (v153) beside its study, read current
     // or stale by the app, which can resolve the parts its input hash reads
@@ -2296,6 +2321,11 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const Opening& o : asmDoc.GetOpenings())
         j["openings"].push_back(OpeningToJson(o));
     }
+    if (!asmDoc.GetCuts().empty()) { // absent when none (vNEXT)
+      j["cuts"] = json::array();
+      for (const AssemblyCut& c : asmDoc.GetCuts())
+        j["cuts"].push_back(AssemblyCutToJson(c));
+    }
     if (!asmDoc.GetSequence().Empty()) // v187
       j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
     if (!asmDoc.GetMassItems().empty()) { // v280
@@ -2420,6 +2450,11 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             Opening o = OpeningFromJson(x);
             maxId = std::max(maxId, o.id);
             asmDoc->GetOpenings().push_back(std::move(o));
+          });
+          each("cuts", [&](const json& x) { // vNEXT
+            AssemblyCut c = AssemblyCutFromJson(x);
+            maxId = std::max(maxId, c.id);
+            asmDoc->RestoreCut(std::move(c));
           });
           asmDoc->EnsureNextIdAtLeast(maxId + 1);
           each("configurations", [&](const json& x) { // v31

@@ -53,6 +53,7 @@
 #include "core/io/Settings.h"
 #include "core/sketch/SketchSolver.h"
 #include "remote/RemoteAssembly.h"
+#include "remote/RemoteAssemblyCuts.h"
 #include "remote/RemoteCam.h"
 #include "remote/RemoteConfigurations.h"
 #include "remote/RemoteContact.h"
@@ -964,7 +965,8 @@ std::span<const DescribeAreaDef> DescribeAreas() {
        false},
       {"assembly",
        "Assemblies: occurrences, mates, relations, patterns, solving, "
-       "attachment, edit in context, exploded views, assembly sequence.",
+       "attachment, edit in context, exploded views, assembly sequence, "
+       "assembly cuts.",
        false},
       {"standard_parts",
        "Fasteners, bearings, rod ends, retaining rings and hose clamps in "
@@ -1051,6 +1053,7 @@ std::span<const MethodTable> AllMethodTables() {
       {"project", remote::ProjectMethodDocs()},
       {"modeling", remote::TemplateMethodDocs()},
       {"assembly", remote::AssemblyMethodDocs()},
+      {"assembly", remote::AssemblyCutMethodDocs()},
       {"motion", remote::MotionMethodDocs()},
       {"motion", remote::ReactionsMethodDocs()},
       {"motion", remote::SpringsMethodDocs()},
@@ -2357,6 +2360,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   // checked over any assembly, from any tab.
   if (json srcOut; remote::HandleSourcesRpc(state, doc, m, p, srcOut))
     return srcOut;
+  // Assembly cuts (docs/assemblies/README.md#assembly-cuts).
+  if (json cutOut; remote::HandleAssemblyCutRpc(state, m, p, cutOut))
+    return cutOut;
   if (json printOut; remote::HandlePrintRpc(state, doc, m, p, printOut))
     return printOut;
   if (json smOut; remote::HandleSheetMetalRpc(state, doc, m, p, smOut))

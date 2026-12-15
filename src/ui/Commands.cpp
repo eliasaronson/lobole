@@ -4,6 +4,7 @@
 #include "ui/Commands.h"
 #include "core/fem/SimDocument.h"
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutTool.h"
 #include "ui/CamGenerate.h" // OpenCamGenerate
 #include "ui/CamPanel.h"    // RefreshCamToolpaths
 #include "ui/CamPlayback.h" // BeginCamPlayback
@@ -833,6 +834,15 @@ const std::vector<Command>& Table() {
             CloseOpeningTool(s);
           else
             OpenOpeningTool(s);
+        });
+    // docs/assemblies/README.md#assembly-cuts-in-the-gui: a toggle too.
+    add(
+        "assembly.cut", [](AppState& s) { return s.assembly != nullptr; },
+        [](AppState& s) {
+          if (AssemblyCutToolOpen(s))
+            CloseAssemblyCutTool(s);
+          else
+            OpenAssemblyCutTool(s);
         });
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).

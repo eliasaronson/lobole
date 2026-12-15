@@ -69,6 +69,13 @@ struct BomRow {
   // part's declared one (Document::HandNames), or "<part> (mirrored)".
   bool mirrored = false;
   int pair = -1;
+  // Cut in the assembly (docs/assemblies/README.md#assembly-cuts): the
+  // placements' cut copy's key (0 = as designed) and the cuts' names. A
+  // placement the assembly cuts is a row of its own, `partName` then
+  // "<part> (cut in assembly)"; placements cut alike in their own frames
+  // share one.
+  uint64_t cutKey = 0;
+  std::vector<std::string> cutInAssembly;
   int quantity = 0;
   std::string material;    // slug; "" = none, "mixed" when bodies differ
   double unitVolume = 0.0; // mm^3, all bodies of the part

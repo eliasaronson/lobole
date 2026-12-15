@@ -134,6 +134,9 @@ enum class PickSlot : int {
   // Fastener tool "Through a point" mode: a face click giving occurrence +
   // hit point where the bolt head bears.
   FastenerThroughPoint,
+  // The assembly Cut tool's face: where the cut is drawn, and where on it
+  // (docs/assemblies/README.md#assembly-cuts-in-the-gui).
+  AssemblyCutFace,
 };
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —
@@ -180,6 +183,9 @@ inline constexpr uint64_t kPatternMateToolSlot = ~8ull;
 // And the Opening tool (ui/OpeningTool.h): the panel, then each route or
 // part let through. SlotPickClicked routes these to OpeningToolPicked.
 inline constexpr uint64_t kOpeningToolSlot = ~9ull;
+// And the assembly Cut tool (ui/AssemblyCutTool.h): a face click places the
+// cut. SlotPickClicked routes these to AssemblyCutToolPicked.
+inline constexpr uint64_t kAssemblyCutToolSlot = ~10ull;
 
 // --- the tool-session registry ----------------------------------------------
 //

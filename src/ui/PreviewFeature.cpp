@@ -4,6 +4,7 @@
 #include "ui/PreviewFeature.h"
 #include "common/Logger.h"
 #include "ui/AlignTool.h"
+#include "ui/AssemblyCutTool.h"
 #include "ui/FitTool.h"
 #include "ui/FloatingWindow.h"
 #include "ui/OpeningTool.h"
@@ -703,6 +704,8 @@ void DrawToolWindow(AppState& state) {
           state); // docs/assemblies/README.md#pattern-mates
     else if (OpeningToolOpen(state))
       DrawOpeningToolWindow(state); // routing.md#openings-in-the-gui
+    else if (AssemblyCutToolOpen(state))
+      DrawAssemblyCutToolWindow(state); // assemblies#assembly-cuts-in-the-gui
     else if (RouteToolOpen(state))
       DrawRouteToolWindow(state); // docs/assemblies/routing.md#in-the-gui
     else if (state.assembly &&

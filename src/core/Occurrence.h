@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/AssemblyCut.h"
 #include "core/Configuration.h"
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
@@ -1393,6 +1394,15 @@ public:
   Opening* FindOpeningById(uint64_t id);
   const Opening* FindOpeningById(uint64_t id) const;
 
+  // Assembly cuts (docs/assemblies/README.md#assembly-cuts): the same id
+  // space and discipline. Restore keeps a saved id.
+  const std::vector<AssemblyCut>& GetCuts() const { return m_cuts; }
+  uint64_t AddCut(AssemblyCut cut);
+  void RestoreCut(AssemblyCut cut);
+  bool RemoveCut(uint64_t id);
+  AssemblyCut* FindCutById(uint64_t id);
+  const AssemblyCut* FindCutById(uint64_t id) const;
+
   const std::vector<MotionStudy>& GetMotionStudies() const {
     return m_motionStudies;
   }
@@ -1572,6 +1582,7 @@ private:
   std::vector<Route> m_routes;
   std::vector<Spring> m_springs;
   std::vector<Opening> m_openings;
+  std::vector<AssemblyCut> m_cuts;
   std::vector<MassItem> m_massItems;
   std::vector<MassGroup> m_massGroups;
   std::vector<ReactionCase> m_reactionCases;

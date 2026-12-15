@@ -1,0 +1,23 @@
+{
+  "cuts": [
+    {
+      "id": 4,
+      "kind": "hole",
+      "on": 3,
+      "through_all": true,
+      "targets": [
+        1,
+        3
+      ],
+      "loops": 2
+    },
+    {
+      "id": 5,
+      "kind": "extrude",
+      "on": 0,
+      "through_all": false,
+      "targets": [],
+      "loops": 2
+    }
+  ]
+}

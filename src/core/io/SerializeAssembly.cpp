@@ -3126,4 +3126,121 @@ motion::Result MotionResultFromJson(const json& j) {
   return r;
 }
 
+json AssemblyCutToJson(const AssemblyCut& c) {
+  json j;
+  j["type"] = "AssemblyCut";
+  j["id"] = c.id;
+  j["name"] = c.name;
+  j["kind"] = assemblycut::KindName(c.kind);
+  if (c.on != 0)
+    j["on"] = c.on;
+  j["plane"] = {{"origin", Vec3ToJson(c.plane.origin)},
+                {"normal", Vec3ToJson(c.plane.normal)},
+                {"x_dir", Vec3ToJson(c.plane.xDir)}};
+  if (c.kind == AssemblyCutKind::Extrude) {
+    json loops = json::array();
+    for (const opening::Loop& l : c.profile) {
+      if (l.circle) {
+        loops.push_back(
+            {{"circle",
+              {{"center", {l.center.x, l.center.y}}, {"radius", l.radius}}}});
+      } else {
+        json pts = json::array();
+        for (const glm::dvec2& q : l.points)
+          pts.push_back({q.x, q.y});
+        loops.push_back({{"points", std::move(pts)}});
+      }
+    }
+    j["profile"] = std::move(loops);
+  } else {
+    j["diameter_mm"] = c.holeDiameterMm;
+    if (!c.fitThread.empty())
+      j["fit"] = {{"thread", c.fitThread}, {"kind", c.fitKind}};
+    json pts = json::array();
+    for (const glm::dvec2& q : c.points)
+      pts.push_back({q.x, q.y});
+    j["points"] = std::move(pts);
+  }
+  if (c.throughAll) {
+    j["through_all"] = true;
+    if (c.bothSides)
+      j["both_sides"] = true;
+  } else {
+    j["depth_mm"] = c.depthMm;
+  }
+  if (!c.targets.empty())
+    j["targets"] = c.targets;
+  return j;
+}
+
+AssemblyCut AssemblyCutFromJson(const json& j) {
+  readctx::RequireTag(j, "AssemblyCut", "assembly cut");
+  readctx::RefuseUnknownKeys(
+      j,
+      {"type", "id", "name", "kind", "on", "plane", "profile", "diameter_mm",
+       "fit", "points", "through_all", "both_sides", "depth_mm", "targets"},
+      "assembly cut");
+  AssemblyCut c;
+  c.id = j.at("id").get<uint64_t>();
+  c.name = j.value("name", std::string{});
+  const std::string what = "assembly cut " + std::to_string(c.id);
+  const std::string kind = j.at("kind").get<std::string>();
+  if (!assemblycut::KindFromName(kind, c.kind))
+    throw std::runtime_error(what + ": unknown kind '" + kind +
+                             "' (expected extrude or hole)");
+  c.on = j.value("on", uint64_t{0});
+  const json& pj = j.at("plane");
+  readctx::RefuseUnknownKeys(pj, {"origin", "normal", "x_dir"},
+                             what + " plane");
+  c.plane.origin = Vec3FromJson(pj.at("origin"));
+  c.plane.normal = Vec3FromJson(pj.at("normal"));
+  c.plane.xDir = Vec3FromJson(pj.at("x_dir"));
+  const auto uv = [](const json& q) {
+    RequireArrayOf(q, 2, "[u, v]");
+    return glm::dvec2(q.at(0).get<double>(), q.at(1).get<double>());
+  };
+  if (j.contains("profile"))
+    for (const json& lj : j.at("profile")) {
+      readctx::RefuseUnknownKeys(lj, {"circle", "points"}, what + " profile");
+      opening::Loop l;
+      if (lj.contains("circle") == lj.contains("points"))
+        throw std::runtime_error(
+            what + ": a profile loop is a `circle` or `points`, one of them");
+      if (lj.contains("circle")) {
+        const json& k = lj.at("circle");
+        readctx::RefuseUnknownKeys(k, {"center", "radius"}, what + " circle");
+        l.circle = true;
+        l.center = uv(k.at("center"));
+        l.radius = k.at("radius").get<double>();
+      } else {
+        for (const json& q : lj.at("points"))
+          l.points.push_back(uv(q));
+      }
+      c.profile.push_back(std::move(l));
+    }
+  c.holeDiameterMm = j.value("diameter_mm", 0.0);
+  if (j.contains("fit")) {
+    const json& fj = j.at("fit");
+    readctx::RefuseUnknownKeys(fj, {"thread", "kind"}, what + " fit");
+    c.fitThread = fj.at("thread").get<std::string>();
+    c.fitKind = fj.at("kind").get<std::string>();
+  }
+  if (j.contains("points"))
+    for (const json& q : j.at("points"))
+      c.points.push_back(uv(q));
+  if (j.contains("through_all") == j.contains("depth_mm"))
+    throw std::runtime_error(what +
+                             ": it goes through_all or depth_mm, one of them");
+  c.throughAll = j.value("through_all", false);
+  if (j.contains("through_all") && !c.throughAll)
+    throw std::runtime_error(what + ": through_all is written only as true");
+  c.bothSides = j.value("both_sides", false);
+  c.depthMm = j.value("depth_mm", 0.0);
+  if (j.contains("targets"))
+    c.targets = j.at("targets").get<std::vector<uint64_t>>();
+  if (const std::string why = assemblycut::Refusal(c); !why.empty())
+    throw std::runtime_error(what + ": " + why);
+  return c;
+}
+
 } // namespace DocumentIO

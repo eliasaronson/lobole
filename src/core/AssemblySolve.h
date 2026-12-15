@@ -606,6 +606,23 @@ struct FlatInstance {
   std::vector<uint64_t> innerIds;
   bool visible = true; // every level's visibility, ANDed
   bool inBom = true;   // every level's Occurrence::inBom, ANDed
+  // The assembly cuts that cut this leaf
+  // (docs/assemblies/README.md#assembly-cuts): `part` is then the placed
+  // part's cut copy (Document::CutByAssembly). `level` says whose cut: 0 the
+  // flattened document's own, k the sub-assembly of `levels[k - 1]`.
+  struct CutHit {
+    uint64_t cut = 0;
+    size_t level = 0;
+    double removedMm3 = 0.0;
+  };
+  std::vector<CutHit> cuts;
+  // The cut copy's key, 0 when the leaf is as designed. A consumer that keys
+  // anything by `partId` and `mirrored` keys by this too: a part cut in the
+  // assembly is another shape.
+  uint64_t cutKey = 0;
+  // The kernel could not make a cut through this leaf: why. The leaf is then
+  // as designed, and CutsOf says so on the cut.
+  std::string cutError;
 
   // The tree `world` and `path` flatten away, for a consumer that writes the
   // tree back out (STEP export). `levels` are the sub-assembly placements
@@ -629,6 +646,25 @@ struct FlatInstance {
   glm::dmat4 local{1.0};
   std::string name;
 };
+
+// Where each of `top`'s own assembly cuts cuts, read off its flattened
+// leaves (`flat` = Flatten(top, ...)): the leaves it removed material from,
+// and, for one that removes nothing, why -- a target or the occurrence it is
+// drawn on that is not in the assembly, or the parts it misses where they
+// stand. Keyed by the cut's id.
+struct CutLeaf {
+  std::string path;
+  uint64_t rootOccurrenceId = 0;
+  std::vector<uint64_t> innerIds;
+  uint64_t partId = 0;
+  double removedMm3 = 0.0;
+};
+struct CutStatus {
+  std::vector<CutLeaf> leaves;
+  std::string error;
+};
+std::map<uint64_t, CutStatus> CutsOf(const AssemblyDocument& top,
+                                     const std::vector<FlatInstance>& flat);
 
 // The leaf parts of `top`, in document order, depth first.
 //

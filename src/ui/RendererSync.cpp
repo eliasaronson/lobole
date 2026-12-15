@@ -691,6 +691,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     uint64_t partVersion = 0;
     size_t bodyIndex = 0;
     bool mirrored = false; // the opposite hand: another cache entry
+    uint64_t cut = 0;      // cut by the assembly: another again
   };
   std::vector<RTItem> rtItems;
   // Section caps are computed per PART (Measure::SectionCaps takes a body
@@ -732,7 +733,8 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
           continue;
         rtItems.push_back({&bodies[bi], world, inst.partId,
                            inst.configurationId, inst.material,
-                           PartStamp(*inst.part), bi, inst.mirrored});
+                           PartStamp(*inst.part), bi, inst.mirrored,
+                           inst.cutKey});
       }
       pushCapSource(bodies, world);
     }
@@ -765,8 +767,8 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
       [&state](const RTItem& it) -> const BodyTessellation* {
     if (it.partId == 0 || !state.partRenderCache)
       return nullptr;
-    const auto entry = state.partRenderCache->parts.find(
-        PartRenderKey{it.partId, it.configuration, it.material, it.mirrored});
+    const auto entry = state.partRenderCache->parts.find(PartRenderKey{
+        it.partId, it.configuration, it.material, it.mirrored, it.cut});
     if (entry == state.partRenderCache->parts.end())
       return nullptr;
     // Version-checked, not merely present: a stale tessellation in a render
@@ -1628,8 +1630,9 @@ void FollowPlaybackCaps(AppState& state) {
             inst.innerIds != leaf.innerPath || !inst.visible ||
             inst.part == nullptr)
           continue;
-        const auto it = cache.parts.find(PartRenderKey{
-            inst.partId, inst.configurationId, inst.material, inst.mirrored});
+        const auto it = cache.parts.find(
+            PartRenderKey{inst.partId, inst.configurationId, inst.material,
+                          inst.mirrored, inst.cutKey});
         if (it == cache.parts.end())
           break;
         AddLeafCaps(state, *inst.part, it->second.bodies, glm::mat4(nowAt[i]),
@@ -1817,7 +1820,8 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
     state.gpu.documentMeshes.push_back(
         {meshId, outlineId, bi, occ.id,
          glm::inverse(OccurrenceMatrix(occ)) * inst.world, inst.partId,
-         inst.innerIds, sb.tess->edges, inst.configurationId, inst.mirrored});
+         inst.innerIds, sb.tess->edges, inst.configurationId, inst.mirrored,
+         inst.cutKey});
   }
 
   // Section caps (I3), recorded with where the leaf stood, so a playback
@@ -1893,7 +1897,7 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
         partOf;
     for (const assembly::FlatInstance& inst : flat) {
       const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
-                              inst.mirrored};
+                              inst.mirrored, inst.cutKey};
       if (!inst.visible || inst.part == nullptr ||
           (!showRef && inst.part->IsReference()) ||
           !partOf.emplace(key, inst.part).second)
@@ -1942,12 +1946,8 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
         for (const auto& [key, part] : uncovered)
           inFlight.insert(key);
       } else {
-        std::vector<PartRenderKey> keys;
-        keys.reserve(uncovered.size());
-        for (const auto& [key, part] : uncovered)
-          keys.push_back(key);
         const auto warmStart = SyncClock::now();
-        PrewarmTessellations(state, keys, prewarmed);
+        PrewarmTessellations(state, uncovered, prewarmed);
         prewarmMs = MsSince(warmStart);
       }
     }
@@ -1970,7 +1970,7 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
     if (!part || (!showRef && part->IsReference()))
       continue; // dangling reference (part deleted) or ref geometry hidden
     const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
-                            inst.mirrored};
+                            inst.mirrored, inst.cutKey};
     // The occurrence this leaf belongs to at the TOP level: what selection,
     // explode and picking address. A leaf inside a sub-assembly reports its
     // sub-assembly's occurrence, which is what makes it one unit.
@@ -2150,9 +2150,9 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
                 (EffectiveShowReferenceGeometry(state) ||
                  !flat[i].part->IsReference()))
               index
-                  .leavesOf[PartRenderKey{flat[i].partId,
-                                          flat[i].configurationId,
-                                          flat[i].material, flat[i].mirrored}]
+                  .leavesOf[PartRenderKey{
+                      flat[i].partId, flat[i].configurationId, flat[i].material,
+                      flat[i].mirrored, flat[i].cutKey}]
                   .push_back(i);
         }
         indexMs += MsSince(indexStart);
@@ -2311,7 +2311,7 @@ void SyncInContextGhosts(AppState& state) {
     if (!part || (!showRef && part->IsReference()))
       continue;
     const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
-                            inst.mirrored};
+                            inst.mirrored, inst.cutKey};
     auto it = byPart.find(key);
     if (it == byPart.end()) {
       // Cached by shape identity (AppActionsInternal.h): the neighbour was

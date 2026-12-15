@@ -1838,7 +1838,8 @@ flattened leaf parts by part, configuration, material and hand -- a pawn and a
 rook of one piece part are two lines, named `piece (pawn)`, and a part placed
 as modelled and [mirrored](#mirrored-occurrences) is a left and a right, each
 row's `hand` (`as_modelled` / `mirrored`) and `pair` (the other row's index)
-saying so -- so a
+saying so; placements an [assembly cut](#assembly-cuts) cuts are a row of
+their own, named "<part> (cut in assembly)" with `cut_in_assembly` -- so a
 sub-assembly placed twice doubles its parts' quantities; hidden or suppressed occurrences (at any level) are left
 out. A row carries `configuration` (its name, `""` for the part's active
 one) and `configuration_id`, quantity, material, unit and total mass (null
@@ -2071,6 +2072,88 @@ mass items riding on or placed through them. A mass item at a point of the
 assembly itself rides on nothing, so it is in a selection only when
 `occurrences` is absent. The car without its driver is
 `{excluding: [<driver>]}`. Every occurrence named is checked first.
+
+## Assembly cuts
+
+A hole drilled through a stack of plates once they are bolted together, a
+slot cut through a housing and its cover at once: one cut through several
+parts, made where they stand. An assembly holds **assembly cuts**
+(`AssemblyCut`, `src/core/AssemblyCut.h`, saved in its `cuts`), in its id
+space beside the occurrences, mates and openings, and taken back by
+assembly undo. Each is
+
+- `kind`: `hole` (a diameter, stated or derived from the clearance `fit
+  {thread, kind: close|normal|loose}` it is drilled for, at one or more
+  points on its plane) or `extrude` (closed outlines on its plane:
+  circles and polygons; a rectangle given by its size is a polygon);
+- its plane, an origin, a normal and an x direction, in the assembly's
+  frame or riding an occurrence (`on`), in that occurrence's frame. A cut
+  drawn on a part's face rides that part;
+- its extent: `through_all` (the default; with `both_sides` it cuts both
+  ways) or `depth_mm`, along the normal into the material (-normal);
+- `targets`, the occurrences it cuts (a sub-assembly placement: every part
+  under it); none, every part it passes through.
+
+**It is the assembly's, and the parts stay as designed.** What a cut cuts
+is a copy of the placed part with its bodies cut
+(`Document::CutByAssembly`, cached on the part as the [mirrored
+copy](#mirrored-occurrences) is, keyed by the tools in the part's frame),
+made by `assembly::Flatten`, which every geometry consumer reads: the
+viewport, picking, `mass_properties`, the BOM, the STEP export, drawing
+views, sections, clash and contact checks. Mates, connectors and the solve
+read the part as designed (`PlacedPartOf`), so a cut never feeds the solve
+that places it, and a face the cut made is not a mate's. A sub-assembly's
+own cuts cut its parts wherever it is placed, in its frame. A cut is never
+pushed into the parts: a part with a hole it should carry everywhere gets
+a Hole of its own (`fit_fastener {holes: drill}` writes those per part).
+
+**It follows the parts.** A cut is made where the occurrences stand now:
+move a target and it is cut where the tool now is; move the occurrence the
+cut is drawn on and the tool goes with it, so a match-drilled stack keeps
+its holes lined up. The copy is keyed by the tool in each part's frame (a
+round hole by its axis), so a part that turns about a hole's axis is not
+cut again. A motion study's poses are cut the same way, at each pose.
+
+**What follows it.** Mass and volume are the cut bodies'. In the BOM a
+part cut in the assembly is a row of its own, named "<part> (cut in
+assembly)", `cut_in_assembly` naming the cuts; placements cut alike in
+their own frames share one. In the STEP export a cut placement is its own
+product, named as that row. Drawings, sections, clashes and contact read
+the cut bodies.
+
+**Refused, nothing changed.** A cut that would remove nothing from what
+it names (or, with no targets, from any part) is refused when added or
+changed, naming the targets. Afterwards, when a target moved away, was
+deleted or its part changed, the cut keeps its definition and carries an
+`error` in `list_assembly_cuts`, the answers of the cut RPCs and the Model
+panel's row. An unknown kind or key, a hole with no size, an extrude with
+no outline, a target or `on` that is not an occurrence of the assembly, a
+`tapped` fit (an assembly drills clearance holes) and both a diameter and a
+fit are refused naming what is accepted.
+
+The RPCs (`src/remote/RemoteAssemblyCuts.cpp`): **`add_assembly_cut`**
+`{name?, kind, face {occurrence, point_mm} | plane {origin_mm, normal,
+x_dir?}, on?, profile? [{circle {center_mm, diameter_mm}} | {rect
+{center_mm?, width_mm, height_mm, angle_deg?}} | {polygon {points_mm}}],
+diameter_mm? | fit?, points_mm?, through_all?, both_sides?, depth_mm?,
+targets?}` (a hole's points default to the plane's origin),
+**`set_assembly_cut`** `{id, ...}`, **`delete_assembly_cut`** `{id}` and
+**`list_assembly_cuts`**. Each answers the cut with its plane where it is
+now and `cuts`, per part it cut, its `path`, `occurrence`, `part_id` and
+`removed_mm3`. `assembly_cut_smoke` drives them, reads the exported STEP
+back and checks its volume.
+
+### Assembly cuts in the GUI
+
+**Cut** on the assembly toolbar (`###tb_asm_cut`, `assembly.cut`,
+`src/ui/AssemblyCutTool.cpp`) opens the tool window: click a face of a
+placed part and a hole (or a rectangle) is put there, its outline drawn on
+the face before it is added; another click moves it. Its size is a tenth
+of the clicked part's smallest extent until one is typed. Through all or a
+depth, every part it passes through or the ones listed; Add is disabled
+with the reason while it would remove nothing. The Model panel lists the
+assembly's cuts under **Cuts**, each with how many parts it cuts or its
+error; a click opens one in the tool, the menu removes it.
 
 ## In-context editing
 
@@ -2716,7 +2799,8 @@ step.
 
 - **Assembly toolbar** (`src/ui/Toolbar.cpp`, commands in
   `src/ui/Commands.cpp`): Insert (part or sub-assembly), one button per mate
-  type (`###tb_mate_*`), Fastener, Exploded view, Motion study, Simulation,
+  type (`###tb_mate_*`), Fastener, Route, Opening, Cut ([assembly
+  cuts](#assembly-cuts-in-the-gui)), Exploded view, Motion study, Simulation,
   BOM — the viewport modes open a floating tool window, one at a time.
 - **Mate tool** (`src/ui/MateActions.cpp`): pick a face or a Frame on each
   occurrence; hovering shows the snap candidate a click would take (face
@@ -2819,6 +2903,9 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `get_mass_groups` ([mass groups](#mass-groups)); `set_part_mass` is in
   `src/remote/RemoteSources.cpp`.
 - Attachment: `check_attachment` (joints are mates: `add_mate {joint}`).
+- Cuts: `add_assembly_cut`, `set_assembly_cut`, `delete_assembly_cut`,
+  `list_assembly_cuts` ([assembly cuts](#assembly-cuts)), in
+  `src/remote/RemoteAssemblyCuts.cpp`.
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
   `verify_assertions` (requirements, in
   `src/remote/RemoteRequirements.cpp`).
@@ -2862,6 +2949,13 @@ one.
 
 ## Tests
 
+- Assembly cuts (`tools/ctest -L assembly_cut`): `test_assembly_cut.cpp`
+  (a hole through a stack takes the bore's volume from each plate and none
+  from the part; mass, the BOM row, the STEP export read back; the cut
+  following the plate it is drawn on and staying put when drawn in the
+  assembly's frame; a blind hole and a slot; the refusals; round trip and
+  golden `vNEXT-assembly-cuts`), `assembly_cut_smoke.py` (the RPCs end to
+  end), and the GUI test `assembly/cut_through_a_stack`.
 - Unit (`tools/ctest -L assembly`, `-L motion`): `test_assembly.cpp` (model,
   serialization, `set_mate {a?, b?}` re-anchoring keeping mate id across
   relations, studies, and configurations, single undo step, refusal naming part
@@ -3003,9 +3097,9 @@ one.
   a side; a joint names one face on each part. A weld's strength from its
   size; the U and J butts.
 
-- Assembly-level features (a cut through several parts at assembly time):
-  it would need per-occurrence geometry, which instancing and the
-  feature-less assembly document do not have.
+- An assembly cut pushed into the parts it cuts as their own features,
+  and an assembly cut other than a prism or a round hole (a counterbore,
+  a revolved groove, a fillet across parts).
 - References from a part to assembly geometry while editing in context.
 - A helper that finds a mate's range from where the parts first collide.
 - Editing into a sub-assembly from its parent.

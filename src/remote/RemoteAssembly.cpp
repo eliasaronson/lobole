@@ -902,7 +902,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "each the other's `pair` (its row index; absent when the part is "
      "placed in one hand), the mirrored one named by the part's hand_names "
      "or \"<part> (mirrored)\" "
-     "(docs/assemblies/README.md#mirrored-occurrences). Each row says where "
+     "(docs/assemblies/README.md#mirrored-occurrences). Placements an "
+     "assembly cut cuts are a row of their own, \"<part> (cut in "
+     "assembly)\", `cut_in_assembly` naming the cuts. Each row says where "
      "it comes from: `source` bought | made | unsourced (set_part_source; a "
      "standard part is bought under its designation), `vendor`, "
      "`part_number`, `process` and `output`, what makes a made part as "
@@ -8534,6 +8536,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       row.configuration = r.configuration;
       row.configuration_id = r.configurationId;
       row.hand = r.mirrored ? "mirrored" : "as_modelled";
+      if (!r.cutInAssembly.empty())
+        row.cut_in_assembly = r.cutInAssembly;
       row.quantity = r.quantity;
       row.material = r.material;
       row.standard = r.standard;

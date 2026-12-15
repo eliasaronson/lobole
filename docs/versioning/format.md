@@ -435,6 +435,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An assembly may carry `cuts`, one file each under `cuts/` (`type` `AssemblyCut`, `id`, `name`, `kind` `extrude`\|`hole`, `on`? [occurrence id], `plane` {`origin`, `normal`, `x_dir`}, `profile` [{`circle` {`center`, `radius`}} \| {`points`}] or `diameter_mm` + `fit`? {`thread`, `kind`} + `points`, `through_all`: true + `both_sides`? or `depth_mm`, `targets`? [occurrence ids]): a cut made in the assembly through the parts it places ([assembly cuts](../assemblies/README.md#assembly-cuts)); an unknown kind or key, both or neither of `through_all` and `depth_mm`, and a cut with no outline, no point or no size are refused. An older build would read the assembly with its parts uncut. Golden `assembly/vNEXT-assembly-cuts` |
 
 ## Paths in a project
 

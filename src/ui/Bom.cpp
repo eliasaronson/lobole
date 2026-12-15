@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutActions.h"
 
 #include "core/cam/CamToolpath.h" // StockBounds (the placement snap)
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
@@ -308,7 +309,7 @@ BomTable ComputeBomOf(AppState& state,
       if (table.rows[i].partId == inst.partId &&
           table.rows[i].configurationId == inst.configurationId &&
           table.rows[i].mirrored == inst.mirrored &&
-          rowWears[i] == inst.material) {
+          table.rows[i].cutKey == inst.cutKey && rowWears[i] == inst.material) {
         row = &table.rows[i];
         break;
       }
@@ -338,6 +339,11 @@ BomTable ComputeBomOf(AppState& state,
         fresh.partName = named;
       else if (inst.mirrored)
         fresh.partName += " (mirrored)";
+    }
+    fresh.cutKey = inst.cutKey;
+    if (inst.cutKey != 0) {
+      fresh.cutInAssembly = CutNamesOf(state, inst);
+      fresh.partName += " (cut in assembly)";
     }
     if (part != nullptr && inst.configurationId != 0)
       if (const Configuration* cfg =

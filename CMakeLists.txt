@@ -458,6 +458,7 @@ set(core_sources
     src/core/Spring.cpp
     src/core/RouteField.cpp
     src/core/Opening.cpp
+    src/core/AssemblyCut.cpp
     src/core/RouteSites.cpp
     src/core/RouteMirror.cpp
     src/core/RouteMotion.cpp
@@ -1179,6 +1180,8 @@ set(app_sources
     src/ui/RoutePanel.cpp
     src/ui/RouteLive.cpp
     src/ui/OpeningTool.cpp
+    src/ui/AssemblyCutTool.cpp
+    src/ui/AssemblyCutActions.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
     src/ui/ReactionActions.cpp
@@ -1228,6 +1231,7 @@ set(app_sources
     src/remote/RemoteTube.cpp
     src/remote/RemoteRouting.cpp
     src/remote/RemoteSources.cpp
+    src/remote/RemoteAssemblyCuts.cpp
     src/remote/RemotePrint.cpp
     src/remote/RemoteRequirements.cpp
     src/remote/RemoteRequirementDetail.cpp

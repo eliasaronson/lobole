@@ -15,6 +15,8 @@
 #include "core/fem/SimDocument.h"
 #include "ui/AppActionsInternal.h" // SlotSim (a simulation lays a part up)
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutActions.h"
+#include "ui/AssemblyCutTool.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DockLayout.h" // PanelHeading
 #include "ui/DocumentSlots.h"
@@ -1944,6 +1946,7 @@ void DrawViewportOccurrenceMenu(AppState& state) {
 // snapshot for undo; a drag is one undo step (snapshot on IsItemActivated).
 namespace {
 void DrawMassItemsSection(AppState& state);
+void DrawAssemblyCutsSection(AppState& state);
 void DrawReactionCasesSection(AppState& state);
 void DrawSpringsSection(AppState& state);
 } // namespace
@@ -2052,8 +2055,9 @@ void DrawOccurrencePanel(AppState& state) {
   }
 
   DrawMatesSection(state);
-  DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
+  DrawRoutesSection(state);       // docs/assemblies/routing.md#in-the-gui
   DrawSpringsSection(state);
+  DrawAssemblyCutsSection(state); // docs/assemblies/README.md#assembly-cuts
   DrawMassItemsSection(state);
   DrawReactionCasesSection(state);
   DrawRelationsSection(state);
@@ -2068,6 +2072,57 @@ namespace {
 // and note edited in place (each an undo step) and a delete. They are added
 // by add_mass_item, which says where: a position is never assumed, so the
 // panel has no "add here".
+// The assembly's cuts (docs/assemblies/README.md#assembly-cuts-in-the-gui):
+// what each cuts, an error said in the row; a click opens it in the Cut
+// tool, the menu removes it.
+void DrawAssemblyCutsSection(AppState& state) {
+  AssemblyDocument& a = *state.assembly;
+  if (!SectionHeader("Cuts###asm_cuts_section",
+                     static_cast<int>(a.GetCuts().size()), false))
+    return;
+  if (a.GetCuts().empty()) {
+    TextDisabledWrapped("None. Cut on the toolbar makes a hole or a slot "
+                        "through the parts here, each part left as "
+                        "designed.");
+    return;
+  }
+  const auto status = AssemblyCutStatus(state);
+  uint64_t remove = 0, open = 0;
+  for (const AssemblyCut& c : a.GetCuts()) {
+    const std::string sid = std::to_string(c.id);
+    ListRowSpec row;
+    row.glyph = ICON_FA_BORE_HOLE;
+    row.label = (c.name.empty() ? "Cut " + sid : c.name) + "###asm_cut_" + sid;
+    row.selected = AssemblyCutToolOpen(state) && state.assemblyCutSession &&
+                   state.assemblyCutSession->editing == c.id;
+    const auto it = status.find(c.id);
+    const size_t parts = it == status.end() ? 0 : it->second.leaves.size();
+    if (it != status.end() && !it->second.error.empty()) {
+      row.tail = "error";
+      row.labelColor = ImVec4(0.95f, 0.45f, 0.40f, 1.0f);
+      row.tooltip = it->second.error;
+    } else {
+      row.tail = std::to_string(parts) + (parts == 1 ? " part" : " parts");
+      for (const assembly::CutLeaf& leaf : it->second.leaves)
+        row.tooltip += (row.tooltip.empty() ? "Cuts " : ", ") + leaf.path;
+    }
+    row.tooltip += "\nClick to change it in the Cut tool";
+    row.menuId = "###asm_cut_ctx_" + sid;
+    row.menu = [&remove, id = c.id]() {
+      if (ImGui::MenuItem("Remove cut###asm_cut_rm"))
+        remove = id;
+    };
+    if (ListRow(row).clicked)
+      open = c.id;
+  }
+  if (open != 0)
+    EditAssemblyCutInTool(state, open);
+  if (remove != 0) {
+    std::string why;
+    (void)DeleteAssemblyCut(state, remove, &why);
+  }
+}
+
 void DrawMassItemsSection(AppState& state) {
   AssemblyDocument& asmDoc = *state.assembly;
   std::vector<MassItem>& items = asmDoc.GetMassItems();

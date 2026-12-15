@@ -3,6 +3,7 @@
 
 #include "ui/Toolbar.h"
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutTool.h"
 #include "ui/JobActions.h" // ActiveCamSetup
 #include "ui/OpeningTool.h"
 #include "ui/RouteTool.h"
@@ -1345,6 +1346,12 @@ void DrawAssemblyToolbar(AppState& state) {
                 "Opening (pick a panel, then what passes through it: the "
                 "hole is cut and follows it)",
                 OpeningToolOpen(state));
+  // A hole or a slot through the parts where they stand, the parts left as
+  // designed (docs/assemblies/README.md#assembly-cuts-in-the-gui).
+  CommandButton(state, "###tb_asm_cut", "assembly.cut",
+                "Cut (click a face: a hole or a slot through the parts, made "
+                "in the assembly only)",
+                AssemblyCutToolOpen(state));
   Divider();
   // The two viewport modes. They open the floating tool window rather than a
   // panel section, so they belong on the bar with the other tools that do

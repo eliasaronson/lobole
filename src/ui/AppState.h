@@ -83,15 +83,16 @@ struct GLFWwindow;
 
 namespace ui {
 
-struct OpenJob;          // ui/OpenJob.h
-struct TopoJob;          // ui/TopoJob.h
-struct StudyJob;         // ui/TopoJob.h
-struct MeshJob;          // ui/TopoJob.h
-struct RouteSession;     // ui/RouteTool.h
-struct PatternMateTool;  // ui/PatternMateActions.h
-struct OpeningSession;   // ui/OpeningTool.h
-struct JointToolSetPlan; // ui/JointTool.h
-class DiskPoller;        // ui/DiskPoller.h
+struct OpenJob;            // ui/OpenJob.h
+struct TopoJob;            // ui/TopoJob.h
+struct StudyJob;           // ui/TopoJob.h
+struct MeshJob;            // ui/TopoJob.h
+struct RouteSession;       // ui/RouteTool.h
+struct PatternMateTool;    // ui/PatternMateActions.h
+struct OpeningSession;     // ui/OpeningTool.h
+struct AssemblyCutSession; // ui/AssemblyCutTool.h
+struct JointToolSetPlan;   // ui/JointTool.h
+class DiskPoller;          // ui/DiskPoller.h
 
 // Per-part tessellation + GPU asset cache; see AppState::partRenderCache.
 // Defined in AppActionsInternal.h, where Vertex3D is complete.
@@ -140,6 +141,9 @@ struct DocumentRenderMesh {
   // That leaf is placed mirrored (v246): its faces are its part's opposite
   // hand's (Document::Mirrored), and a pick resolves them there.
   bool leafMirrored = false;
+  // That leaf is cut by the assembly (FlatInstance::cutKey, 0 = as
+  // designed): its faces are the cut copy's, and a pick resolves them there.
+  uint64_t leafCutKey = 0;
 };
 
 // What the viewport's navigation drag is doing this frame: the gesture table
@@ -2657,6 +2661,10 @@ struct AppState {
   // docs/assemblies/routing.md#openings-in-the-gui), behind a pointer as
   // the route session is.
   std::shared_ptr<OpeningSession> openingSession;
+
+  // The assembly Cut command (ui/AssemblyCutTool.h,
+  // docs/assemblies/README.md#assembly-cuts-in-the-gui), behind a pointer.
+  std::shared_ptr<AssemblyCutSession> assemblyCutSession;
 
   // The last "Check attachment" answer (docs/assemblies/README.md
   // #joints-and-attachment): each TOP-LEVEL occurrence holding a floating

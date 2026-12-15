@@ -1243,7 +1243,11 @@ file carries the same structure whichever way it was asked for.
   configuration (v135); a [mirrored occurrence](../assemblies/README.md#mirrored-occurrences)
   is a product of its own holding the reflected bodies (named by the part's
   `hand_names`, else `part (mirrored)`) placed rigidly, so a receiving
-  system sees the two real parts the shop makes; each
+  system sees the two real parts the shop makes; a placement an
+  [assembly cut](../assemblies/README.md#assembly-cuts) cuts is a product of
+  its own holding the cut bodies, `part (cut in assembly)`, and a
+  sub-assembly whose parts are cut from above it is written once per
+  placement; each
   (sub-assembly document, configuration) is one nested STEP assembly, since
   one sub-assembly in two configurations has two contents. Hidden and
   suppressed occurrences are left out.

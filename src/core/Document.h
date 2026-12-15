@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/AssemblyCut.h"
 #include "core/catalog/Catalog.h"
 
 #include "core/Configuration.h"
@@ -575,6 +576,21 @@ public:
   // features are this part's, its bodies the reflected ones, and nothing
   // regenerates it.
   const Document& Mirrored() const;
+  // The part as an ASSEMBLY CUT leaves it
+  // (docs/assemblies/README.md#assembly-cuts): a copy whose bodies have every
+  // tool (in this part's frame) subtracted, made as the opposite hand is --
+  // the features are this part's, nothing regenerates it, and it is built on
+  // first use and kept, per KeyOf(tools), until this document regenerates.
+  // `doc` is null when the tools remove nothing (the placement is then this
+  // part as designed); `removedMm3` is what each tool took, in order.
+  struct AssemblyCutCopy {
+    const Document* doc = nullptr;
+    uint64_t key = 0;
+    std::vector<double> removedMm3;
+    std::string error;
+  };
+  AssemblyCutCopy
+  CutByAssembly(const std::vector<assemblycut::Tool>& tools) const;
   // What the two hands are called where they are listed apart -- the BOM,
   // a balloon, a drawing's opposite-hand note ("upright LH" / "upright RH").
   // Both empty (the default) and the mirrored one reads "<part> (mirrored)".
@@ -1101,6 +1117,18 @@ private:
   mutable std::mutex m_mirroredLock;
   mutable std::unique_ptr<Document> m_mirrored;
   mutable uint64_t m_mirroredAt = 0;
+  // CutByAssembly()'s cache, by tool key, at m_cutCopiesAt's Version. Not
+  // copied, not saved; the least recently used goes past kCutCopies.
+  struct CutCopyEntry {
+    std::unique_ptr<Document> doc;
+    std::vector<double> removedMm3;
+    std::string error;
+    uint64_t lastUse = 0;
+  };
+  mutable std::mutex m_cutCopiesLock;
+  mutable std::map<uint64_t, CutCopyEntry> m_cutCopies;
+  mutable uint64_t m_cutCopiesAt = 0;
+  mutable uint64_t m_cutCopiesClock = 0;
 
   // Regeneration cache (R3): one entry per feature EVALUATION, keyed on the
   // chain hash of everything up to and including that feature, so an entry

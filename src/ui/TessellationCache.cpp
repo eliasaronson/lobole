@@ -463,9 +463,10 @@ uint64_t PartStamp(const Document& part) {
          (part.ConfigurationsRevision() * 0x9E3779B97F4A7C15ull);
 }
 
-void PrewarmTessellations(AppState& state,
-                          const std::vector<PartRenderKey>& parts,
-                          PrewarmedParts& out) {
+void PrewarmTessellations(
+    AppState& state,
+    const std::vector<std::pair<PartRenderKey, const Document*>>& parts,
+    PrewarmedParts& out) {
   // One work item per body, keyed by the TShape whose triangulation it writes.
   struct Item {
     PartRenderKey partId;
@@ -474,11 +475,8 @@ void PrewarmTessellations(AppState& state,
   };
   std::unordered_map<const void*, std::vector<Item>> byTShape;
   size_t bodies = 0;
-  const assembly::PartResolver resolve = PartResolverFor(state);
-  for (const PartRenderKey& partId : parts) {
-    const Document* part = resolve(partId.part, partId.configuration);
-    if (part != nullptr && partId.mirrored)
-      part = &part->Mirrored();
+  (void)state;
+  for (const auto& [partId, part] : parts) {
     if (part == nullptr)
       continue;
     const auto& partBodies = part->GetBodies();

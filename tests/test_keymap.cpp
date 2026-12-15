@@ -161,6 +161,9 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       // An opening is cut a few times an assembly, where a run or a part
       // passes a panel, from the toolbar or its row in the Model panel.
       "assembly.opening",
+      // An assembly cut is made a few times an assembly, through a stack
+      // where it stands, from the toolbar.
+      "assembly.cut",
       // An import is aligned once, after it arrives, from the toolbar or its
       // editor.
       "part.align",

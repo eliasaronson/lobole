@@ -278,6 +278,11 @@ void ReadSpringFields(const nlohmann::json& j, Spring& s);
 // clearance are refused.
 nlohmann::json OpeningToJson(const Opening& opening);
 Opening OpeningFromJson(const nlohmann::json& j);
+// An assembly cut (vNEXT, docs/assemblies/README.md#assembly-cuts): its kind,
+// plane, outlines or holes, extent and targets. An unknown kind or key and a
+// cut assemblycut::Refusal refuses are refused.
+nlohmann::json AssemblyCutToJson(const AssemblyCut& cut);
+AssemblyCut AssemblyCutFromJson(const nlohmann::json& j);
 // A joint as files before v269 held it (v250,
 // docs/assemblies/README.md#joints-and-attachment): a `Joint` object, read
 // as the joint MATE it is now -- fastened, its id kept, its pose derived at

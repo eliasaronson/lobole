@@ -734,6 +734,15 @@ const Document* OccurrencePartDoc(AppState& state, const Occurrence& occ) {
 
 const Document* MeshPartDoc(AppState& state, const DocumentRenderMesh& mesh,
                             const Occurrence& occ) {
+  // A leaf the assembly cuts is drawn from its cut copy, so its faces are
+  // named there (docs/assemblies/README.md#assembly-cuts): the leaf drawn
+  // with this key, found again.
+  if (mesh.leafCutKey != 0)
+    for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
+      if (inst.cutKey == mesh.leafCutKey &&
+          inst.rootOccurrenceId == mesh.occurrenceId &&
+          inst.innerIds == mesh.innerPath)
+        return inst.part;
   return mesh.leafPartId != 0 ? [&]() -> const Document* {
     const Document* part =
         PartResolverFor(state)(mesh.leafPartId, mesh.leafConfiguration);

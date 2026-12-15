@@ -203,6 +203,96 @@ bool DescendOccurrence(FlattenCtx& ctx, const Occurrence& occ,
   return ok;
 }
 
+// Where one occurrence of a level put its leaves in ctx.out, and its
+// placement in that level's frame.
+struct CutSpan {
+  uint64_t occ = 0;
+  size_t begin = 0, end = 0;
+  glm::dmat4 local{1.0};
+};
+
+// `asmDoc`'s own assembly cuts (docs/assemblies/README.md#assembly-cuts) on
+// the leaves this level put in ctx.out from `levelStart`: each leaf a cut
+// reaches is handed out as its part's cut copy. `parentWorld` is the level's
+// frame in the top's.
+void ApplyCuts(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
+               const glm::dmat4& parentWorld, size_t levelStart,
+               const std::vector<CutSpan>& spans) {
+  const size_t level = ctx.levels.size();
+  const auto spanOf = [&](uint64_t occ) -> const CutSpan* {
+    for (const CutSpan& s : spans)
+      if (s.occ == occ)
+        return &s;
+    return nullptr;
+  };
+  struct Pending {
+    std::vector<assemblycut::Tool> tools;
+    std::vector<uint64_t> cuts;
+  };
+  std::map<size_t, Pending> perLeaf;
+  for (const AssemblyCut& cut : asmDoc.GetCuts()) {
+    if (!assemblycut::Refusal(cut).empty())
+      continue; // CutsOf says why
+    glm::dmat4 planeWorld = parentWorld;
+    if (cut.on != 0) {
+      const CutSpan* on = spanOf(cut.on);
+      if (on == nullptr)
+        continue; // drawn on something no longer here: CutsOf says so
+      planeWorld = parentWorld * on->local;
+    }
+    std::vector<size_t> leaves;
+    if (cut.targets.empty()) {
+      for (size_t i = levelStart; i < ctx.out.size(); i++)
+        leaves.push_back(i);
+    } else {
+      for (const uint64_t t : cut.targets)
+        if (const CutSpan* s = spanOf(t))
+          for (size_t i = s->begin; i < s->end; i++)
+            leaves.push_back(i);
+    }
+    for (const size_t i : leaves) {
+      const FlatInstance& leaf = ctx.out[i];
+      if (leaf.part == nullptr || leaf.part->IsReference())
+        continue;
+      glm::dvec3 lo(1e300), hi(-1e300);
+      for (const Body& b : leaf.part->GetBodies()) {
+        if (b.reference || b.IsMesh() || !b.shape.IsValid())
+          continue;
+        // The tight box: the conservative one is grown by tolerances, which
+        // would key a plate the plane lies on apart from one it lies above.
+        glm::dvec3 blo, bhi;
+        b.shape.GetBoundingBox(blo, bhi, /*tight=*/true);
+        lo = glm::min(lo, blo);
+        hi = glm::max(hi, bhi);
+      }
+      if (lo.x > hi.x)
+        continue; // nothing to cut
+      assemblycut::Tool tool;
+      if (!assemblycut::ToolIn(cut, glm::inverse(leaf.world) * planeWorld, lo,
+                               hi, tool))
+        continue;
+      Pending& p = perLeaf[i];
+      p.tools.push_back(std::move(tool));
+      p.cuts.push_back(cut.id);
+    }
+  }
+  for (auto& [i, p] : perLeaf) {
+    FlatInstance& leaf = ctx.out[i];
+    const Document::AssemblyCutCopy copy = leaf.part->CutByAssembly(p.tools);
+    if (!copy.error.empty()) {
+      leaf.cutError = copy.error;
+      continue;
+    }
+    if (copy.doc == nullptr)
+      continue; // reached nothing of it
+    leaf.part = copy.doc;
+    leaf.cutKey = (leaf.cutKey * 0x100000001b3ULL) ^ copy.key;
+    for (size_t k = 0; k < p.cuts.size(); k++)
+      if (copy.removedMm3[k] > 0.0)
+        leaf.cuts.push_back({p.cuts[k], level, copy.removedMm3[k]});
+  }
+}
+
 bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
                  const glm::dmat4& parentWorld, uint64_t rootOccurrenceId,
                  bool parentVisible, int depth, uint64_t configurationId,
@@ -212,7 +302,12 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
                 std::to_string(ctx.maxDepth) + " levels";
     return false;
   }
+  const size_t levelStart = ctx.out.size();
+  std::vector<CutSpan> spans;
+  if (!asmDoc.GetCuts().empty())
+    spans.reserve(asmDoc.GetOccurrences().size());
   for (const Occurrence& occ : asmDoc.GetOccurrences()) {
+    const size_t occStart = ctx.out.size();
     // Suppression and visibility compose down the tree: hiding a
     // sub-assembly hides everything in it.
     // `configurationId` is the one the PLACEMENT asked for (v56); 0 means
@@ -241,6 +336,8 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
       if (!DescendOccurrence(ctx, occ, local, world, root, visible, depth,
                              handed.mirrored))
         return false;
+      if (!asmDoc.GetCuts().empty())
+        spans.push_back({occ.id, occStart, ctx.out.size(), local});
       continue;
     }
     const Document* part =
@@ -270,7 +367,11 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
     fi.local = local;
     fi.name = occ.name;
     ctx.out.push_back(std::move(fi));
+    if (!asmDoc.GetCuts().empty())
+      spans.push_back({occ.id, occStart, ctx.out.size(), local});
   }
+  if (!asmDoc.GetCuts().empty())
+    ApplyCuts(ctx, asmDoc, parentWorld, levelStart, spans);
   return true;
 }
 } // namespace
@@ -283,6 +384,69 @@ Flatten(const AssemblyDocument& top, const PartResolver& partById,
   if (!FlattenInto(ctx, top, glm::dmat4(1.0), 0, true, 0, 0, nullptr, mirrored))
     return std::unexpected(ctx.error);
   return ctx.out;
+}
+
+std::map<uint64_t, CutStatus> CutsOf(const AssemblyDocument& top,
+                                     const std::vector<FlatInstance>& flat) {
+  std::map<uint64_t, CutStatus> out;
+  for (const AssemblyCut& cut : top.GetCuts())
+    out[cut.id];
+  for (const FlatInstance& leaf : flat)
+    for (const FlatInstance::CutHit& hit : leaf.cuts)
+      if (hit.level == 0)
+        if (const auto it = out.find(hit.cut); it != out.end())
+          it->second.leaves.push_back({leaf.path, leaf.rootOccurrenceId,
+                                       leaf.innerIds, leaf.partId,
+                                       hit.removedMm3});
+  const auto nameOf = [&](uint64_t id) {
+    const Occurrence* o = top.FindById(id);
+    return o == nullptr
+               ? "occurrence " + std::to_string(id)
+               : "'" + (o->name.empty() ? std::to_string(id) : o->name) + "'";
+  };
+  for (const AssemblyCut& cut : top.GetCuts()) {
+    CutStatus& st = out[cut.id];
+    if (!st.leaves.empty())
+      continue;
+    if (std::string why = assemblycut::Refusal(cut); !why.empty()) {
+      st.error = why;
+      continue;
+    }
+    if (cut.on != 0 && top.FindById(cut.on) == nullptr) {
+      st.error = "it is drawn on occurrence " + std::to_string(cut.on) +
+                 ", which is not in this assembly";
+      continue;
+    }
+    for (const uint64_t t : cut.targets)
+      if (top.FindById(t) == nullptr) {
+        st.error = "it names occurrence " + std::to_string(t) +
+                   ", which is not in this assembly";
+        break;
+      }
+    if (!st.error.empty())
+      continue;
+    for (const FlatInstance& leaf : flat) {
+      const bool named = cut.targets.empty() ||
+                         std::find(cut.targets.begin(), cut.targets.end(),
+                                   leaf.rootOccurrenceId) != cut.targets.end();
+      if (named && !leaf.cutError.empty()) {
+        st.error = "cutting '" + leaf.path + "' failed: " + leaf.cutError;
+        break;
+      }
+    }
+    if (!st.error.empty())
+      continue;
+    std::string names;
+    for (size_t i = 0; i < cut.targets.size(); i++)
+      names += (i == 0                        ? ""
+                : i + 1 == cut.targets.size() ? " or "
+                                              : ", ") +
+               nameOf(cut.targets[i]);
+    st.error = "it removes nothing from " +
+               (names.empty() ? std::string("any part") : names) +
+               " where they stand: its outline does not pass through them";
+  }
+  return out;
 }
 
 namespace {

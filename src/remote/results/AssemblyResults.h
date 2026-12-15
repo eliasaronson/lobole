@@ -1503,12 +1503,15 @@ struct BomLine {
   std::optional<std::string> url;
   std::optional<double> catalogue_mass_g;
   std::optional<double> length_mm;
+  // The assembly cuts that cut these placements
+  // (docs/assemblies/README.md#assembly-cuts); absent when none does.
+  std::optional<std::vector<std::string>> cut_in_assembly;
 };
 LOBOLE_RESULT(BomLine, part_id, part, configuration, configuration_id, hand,
               quantity, material, standard, designation, unit_volume,
               unit_mass_g, total_mass_g, overridden, laid_up, printed, plates,
               pair, source, vendor, part_number, process, output, url,
-              catalogue_mass_g, length_mm)
+              catalogue_mass_g, length_mm, cut_in_assembly)
 
 struct BomBySource {
   size_t bought;

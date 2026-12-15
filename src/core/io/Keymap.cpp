@@ -389,6 +389,10 @@ const Binding kDefaults[] = {
     // passes through it.
     {"assembly.opening", Context::Assembly,
      "Opening (a hole where something passes through a panel)", "Routes", ""},
+    // docs/assemblies/README.md#assembly-cuts-in-the-gui: a face click.
+    {"assembly.cut", Context::Assembly,
+     "Cut (a hole or a slot through the parts, in the assembly only)",
+     "Assembly", ""},
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // "X" for the explode, "M" for motion; both open the floating tool window,

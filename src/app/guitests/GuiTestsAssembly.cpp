@@ -14,6 +14,7 @@
 #include "core/features/SweptVolumeFeature.h"
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutTool.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/CreateActions.h"
 #include "ui/DerivedActions.h" // PointPatternAt
@@ -39,6 +40,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <numbers>
 
 // Assembly GUI tests, carved out of the single 8,036-line RegisterGuiTests.
 //
@@ -3642,6 +3644,104 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK(!s_App->bearingTool.open);
     IM_CHECK_EQ(s_App->slotPick.featureId, (uint64_t)0);
+  };
+
+  // An assembly cut through a stack (docs/assemblies/README.md
+  // #assembly-cuts-in-the-gui): Cut on the toolbar, a click on the top
+  // plate's face puts a hole there with its size derived from the plate,
+  // drawn before Add; Add cuts both plates in the assembly and leaves the
+  // part as designed; the Model panel lists it, and its menu removes it.
+  t = IM_REGISTER_TEST(engine, "assembly", "cut_through_a_stack");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    Document& doc = *Doc();
+    doc.AddFeature(std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 40.0,
+                                                40.0, 10.0));
+    doc.Regenerate();
+    ctx->Yield(2);
+    const uint64_t partId = s_App->parts[0].id;
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Stack"));
+    Occurrence lower;
+    lower.name = "Lower";
+    lower.partId = partId;
+    lower.fixed = true;
+    const uint64_t a = s_App->assembly->AddOccurrence(lower);
+    Occurrence upper = lower;
+    upper.name = "Upper";
+    upper.position = glm::dvec3(0.0, 0.0, 10.0);
+    const uint64_t b = s_App->assembly->AddOccurrence(upper);
+    ctx->Yield(4);
+    const auto volumeOf = [&](uint64_t occ) {
+      double v = 0.0;
+      for (const assembly::FlatInstance& inst :
+           ui::FlattenActiveAssembly(*s_App))
+        if (inst.rootOccurrenceId == occ && inst.part != nullptr)
+          for (const Body& body : inst.part->GetBodies())
+            v += body.shape.Volume();
+      return v;
+    };
+    const double plate = 40.0 * 40.0 * 10.0;
+    IM_CHECK(std::abs(volumeOf(a) - plate) < 1e-6);
+
+    const glm::vec3 top(20.0f, 20.0f, 20.0f); // the upper plate's top
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(top);
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(top + glm::vec3(-60.0f, -50.0f, 70.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_asm_cut");
+    ctx->Yield(2);
+    IM_CHECK(ui::AssemblyCutToolOpen(*s_App));
+    IM_CHECK_EQ(s_App->slotPick.featureId, ui::kAssemblyCutToolSlot);
+    ctx->MouseMoveToPos(WorldToWindow(top));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    const ui::AssemblyCutSession& session = *s_App->assemblyCutSession;
+    IM_CHECK(session.placed);
+    IM_CHECK_EQ(session.on, b);
+    IM_CHECK(std::abs(session.plane.normal.z - 1.0) < 1e-6);
+    IM_CHECK(std::abs(session.plane.origin.z - 20.0) < 1e-3);
+    // A tenth of the plate's smallest extent (10 mm): derived, not typed.
+    IM_CHECK(std::abs(session.diameterMm - 1.0) < 1e-6);
+    // A bigger hole, typed: what Add makes.
+    s_App->assemblyCutSession->diameterMm = 8.0;
+    s_App->assemblyCutSession->sizeTyped = true;
+    IM_CHECK(WaitFor(ctx, "the outline before Add",
+                     [&] { return !session.loops.empty(); }));
+    IM_CHECK(session.previewError.empty());
+    GuiShot(ctx, "assembly_cut_preview");
+    ctx->ItemClick("//Cut###ToolWindow/###asmcut_add");
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetCuts().size(), size_t{1});
+    const uint64_t id = s_App->assembly->GetCuts().front().id;
+    const double hole = std::numbers::pi * 0.25 * 64.0 * 10.0;
+    IM_CHECK(std::abs(volumeOf(a) - (plate - hole)) < 1e-3);
+    IM_CHECK(std::abs(volumeOf(b) - (plate - hole)) < 1e-3);
+    // The part as designed.
+    const Document* part = ui::PartDocById(*s_App, partId);
+    IM_CHECK_SILENT(part != nullptr);
+    IM_CHECK(std::abs(part->GetBodies()[0].shape.Volume() - plate) < 1e-6);
+    ctx->ItemClick("//Cut###ToolWindow/###asmcut_done");
+    ctx->Yield(2);
+    IM_CHECK(!ui::AssemblyCutToolOpen(*s_App));
+    GuiShot(ctx, "assembly_cut_added");
+
+    // The Model panel lists it; its menu removes it.
+    const std::string row = "//###Model/###asm_cut_" + std::to_string(id);
+    if (!ctx->ItemExists(row.c_str()))
+      ctx->ItemClick("//###Model/###asm_cuts_section");
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemExists(row.c_str()));
+    ctx->ItemClick(row.c_str(), ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->ItemClick("//$FOCUSED/###asm_cut_rm");
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->GetCuts().empty());
+    IM_CHECK(std::abs(volumeOf(a) - plate) < 1e-6);
   };
 
   // A weld is added by picking two faces that touch

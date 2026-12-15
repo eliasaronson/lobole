@@ -445,6 +445,44 @@ std::string MassGroupsRefusal(const std::vector<MassGroup>& groups) {
   return {};
 }
 
+uint64_t AssemblyDocument::AddCut(AssemblyCut cut) {
+  cut.id = m_nextId++;
+  m_cuts.push_back(std::move(cut));
+  m_version++;
+  return m_cuts.back().id;
+}
+
+void AssemblyDocument::RestoreCut(AssemblyCut cut) {
+  EnsureNextIdAtLeast(cut.id + 1);
+  m_cuts.push_back(std::move(cut));
+  m_version++;
+}
+
+bool AssemblyDocument::RemoveCut(uint64_t id) {
+  const auto it =
+      std::find_if(m_cuts.begin(), m_cuts.end(),
+                   [id](const AssemblyCut& c) { return c.id == id; });
+  if (it == m_cuts.end())
+    return false;
+  m_cuts.erase(it);
+  m_version++;
+  return true;
+}
+
+AssemblyCut* AssemblyDocument::FindCutById(uint64_t id) {
+  for (AssemblyCut& c : m_cuts)
+    if (c.id == id)
+      return &c;
+  return nullptr;
+}
+
+const AssemblyCut* AssemblyDocument::FindCutById(uint64_t id) const {
+  for (const AssemblyCut& c : m_cuts)
+    if (c.id == id)
+      return &c;
+  return nullptr;
+}
+
 uint64_t AssemblyDocument::AddMassItem(MassItem item) {
   item.id = m_nextId++;
   m_massItems.push_back(std::move(item));

@@ -1532,7 +1532,8 @@ std::optional<BomTable> ViewBom(AppState& state, const DrawingView& view,
              std::to_string(inst.configurationId) + ":" + inst.material + ":" +
              std::to_string(inst.rootOccurrenceId) + ":" +
              (inst.visible ? "v" : "h") + (inst.mirrored ? "m" : "") +
-             (inst.inBom ? "" : "x");
+             (inst.inBom ? "" : "x") +
+             (inst.cutKey != 0 ? ":c" + std::to_string(inst.cutKey) : "");
       shown.push_back(std::move(inst));
     }
   static std::map<std::string, BomTable> cache;

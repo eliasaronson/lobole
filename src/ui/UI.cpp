@@ -3,6 +3,7 @@
 
 #include "ui/UI.h"
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutTool.h"
 #include "ui/DesignSweepPanel.h"
 #include "ui/DrawingPanel.h"
 #include "ui/OccurrencePanel.h"
@@ -1163,6 +1164,9 @@ void DrawUI(AppState& state) {
     // An opening's outline before it is added, and where a dragged run
     // crosses its panel (docs/assemblies/routing.md#openings-in-the-gui).
     AppendOpeningOverlay(state, gizmo);
+    // An assembly cut's outline before it is added
+    // (docs/assemblies/README.md#assembly-cuts-in-the-gui).
+    AppendAssemblyCutOverlay(state, gizmo);
     AppendStudyMarker(state, gizmo); // FEM peak-field cross (no-depth channel)
 
     // CAM's decision-time drawings (docs/cam/gui.md#what-the-viewport-draws):
