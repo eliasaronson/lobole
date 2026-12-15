@@ -39,12 +39,12 @@ namespace {
 // dimension referencing a silhouette.
 DrawingDocument SampleDrawing() {
   DrawingDocument dwg;
-  dwg.GetSheet().size = SheetSize::A3;
-  dwg.GetSheet().landscape = true;
-  dwg.GetSheet().titleBlock.project = "Gearbox";
-  dwg.GetSheet().titleBlock.document = "Bracket rev B";
-  dwg.GetSheet().titleBlock.author = "E. Aronsson";
-  dwg.GetSheet().titleBlock.date = "2026-07-14";
+  dwg.ActiveSheet().size = SheetSize::A3;
+  dwg.ActiveSheet().landscape = true;
+  dwg.ActiveSheet().titleBlock.project = "Gearbox";
+  dwg.ActiveSheet().titleBlock.document = "Bracket rev B";
+  dwg.ActiveSheet().titleBlock.author = "E. Aronsson";
+  dwg.ActiveSheet().titleBlock.date = "2026-07-14";
 
   DrawingView front;
   front.name = "Front";
@@ -78,10 +78,10 @@ DrawingDocument SampleDrawing() {
 }
 
 void CheckSampleFields(const DrawingDocument& dwg) {
-  CHECK(dwg.GetSheet().size == SheetSize::A3);
-  CHECK(dwg.GetSheet().landscape);
-  CHECK(dwg.GetSheet().titleBlock.project == "Gearbox");
-  CHECK(dwg.GetSheet().titleBlock.author == "E. Aronsson");
+  CHECK(dwg.ActiveSheet().size == SheetSize::A3);
+  CHECK(dwg.ActiveSheet().landscape);
+  CHECK(dwg.ActiveSheet().titleBlock.project == "Gearbox");
+  CHECK(dwg.ActiveSheet().titleBlock.author == "E. Aronsson");
 
   REQUIRE(dwg.ViewCount() == 2);
   const DrawingView& front = dwg.GetViews()[0];
@@ -495,9 +495,9 @@ TEST_CASE("SVG export writes the sheet, views, and title block",
   // and a hidden segment — plus a title block. The writer is GPU-free, so this
   // exercises the whole export path headlessly.
   DrawingDocument doc;
-  doc.GetSheet().size = SheetSize::A4;
-  doc.GetSheet().landscape = false; // A4 portrait -> viewBox 210 x 297
-  doc.GetSheet().titleBlock.project = "Widget & Co <v2>"; // XML-escaping
+  doc.ActiveSheet().size = SheetSize::A4;
+  doc.ActiveSheet().landscape = false; // A4 portrait -> viewBox 210 x 297
+  doc.ActiveSheet().titleBlock.project = "Widget & Co <v2>"; // XML-escaping
 
   drawing::SheetView view;
   view.viewId = 1;
@@ -575,9 +575,9 @@ TEST_CASE("SVG export writes the sheet, views, and title block",
 TEST_CASE("PDF export writes a valid single-page document",
           "[drawing][export]") {
   DrawingDocument doc;
-  doc.GetSheet().size = SheetSize::A3;
-  doc.GetSheet().landscape = true;
-  doc.GetSheet().titleBlock.project = "Gearbox";
+  doc.ActiveSheet().size = SheetSize::A3;
+  doc.ActiveSheet().landscape = true;
+  doc.ActiveSheet().titleBlock.project = "Gearbox";
 
   drawing::SheetView view;
   view.viewId = 1;
@@ -691,8 +691,8 @@ TEST_CASE("SheetChrome: one source for extent, border, and title block",
 TEST_CASE("ValidateDrawing flags layout problems and stays quiet when clean",
           "[drawing][validate]") {
   DrawingDocument dwg;
-  dwg.GetSheet().size = SheetSize::A3;
-  dwg.GetSheet().landscape = true; // extent 420 x 297, border 10..410/287
+  dwg.ActiveSheet().size = SheetSize::A3;
+  dwg.ActiveSheet().landscape = true; // extent 420 x 297, border 10..410/287
 
   DrawingView a;
   a.name = "front";
@@ -1361,7 +1361,7 @@ TEST_CASE("drawing notes resolve expressions and report stale references",
 
 TEST_CASE("drawing validator checks note bounds and overlaps", "[drawing]") {
   DrawingDocument doc;
-  const auto chrome = ChromeOf(doc.GetSheet());
+  const auto chrome = ChromeOf(doc.ActiveSheet());
   DrawingNote n;
   n.text = "Note";
   n.pos = (chrome.titleBlockMin + chrome.titleBlockMax) / 2.0;

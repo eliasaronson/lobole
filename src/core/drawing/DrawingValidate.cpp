@@ -109,21 +109,29 @@ std::string OutsideBy(const glm::dvec2& p, const glm::dvec2& min,
 
 } // namespace
 
+namespace {
+
+// One sheet's checks: `renders`, `dims` and `resolvedNotes` are already the
+// ones on `sheet`.
 std::vector<DrawingIssue>
-ValidateDrawing(const DrawingDocument& doc,
-                const std::map<uint64_t, SheetView>& renders,
-                const std::vector<ResolvedDim>& dims,
-                const std::map<uint64_t, bool>& staleViews,
-                const std::vector<ResolvedNote>& resolvedNotes) {
+ValidateSheet(const DrawingDocument& doc, const Sheet& sheet,
+              const std::map<uint64_t, SheetView>& renders,
+              const std::vector<ResolvedDim>& dims,
+              const std::map<uint64_t, bool>& staleViews,
+              const std::vector<ResolvedNote>& resolvedNotes) {
   std::vector<DrawingIssue> issues;
-  const SheetChrome chrome = ChromeOf(doc.GetSheet());
+  const SheetChrome chrome = ChromeOf(sheet);
+  std::vector<DrawingView> views;
+  for (const DrawingView& v : doc.GetViews())
+    if (v.sheetId == sheet.id)
+      views.push_back(v);
 
   const auto viewName = [&](uint64_t id) {
     const DrawingView* v = doc.FindView(id);
     return v ? "view '" + v->name + "'" : "view " + std::to_string(id);
   };
 
-  for (const DrawingView& v : doc.GetViews()) {
+  for (const DrawingView& v : views) {
     const auto it = renders.find(v.id);
     if (it == renders.end() || it->second.solvedSourceVersion == 0) {
       issues.push_back({"unprojected_view", v.id, 0, 0,
@@ -160,7 +168,6 @@ ValidateDrawing(const DrawingDocument& doc,
   }
 
   // Pairwise view overlaps, reported once per pair.
-  const auto& views = doc.GetViews();
   for (size_t i = 0; i < views.size(); ++i) {
     const auto a = renders.find(views[i].id);
     if (a == renders.end() || !a->second.hasGeometry)
@@ -247,6 +254,8 @@ ValidateDrawing(const DrawingDocument& doc,
   std::vector<ResolvedNote> notes = resolvedNotes;
   if (notes.empty())
     for (const auto& note : doc.GetNotes()) {
+      if (doc.SheetOf(note) != sheet.id)
+        continue;
       const auto it = renders.find(note.viewId);
       notes.push_back(
           ResolveNote(note, it == renders.end() ? nullptr : &it->second));
@@ -308,6 +317,58 @@ ValidateDrawing(const DrawingDocument& doc,
                           leaders[i].first->id});
     }
 
+  return issues;
+}
+
+} // namespace
+
+std::vector<DrawingIssue>
+ValidateDrawing(const DrawingDocument& doc,
+                const std::map<uint64_t, SheetView>& renders,
+                const std::vector<ResolvedDim>& dims,
+                const std::map<uint64_t, bool>& staleViews,
+                const std::vector<ResolvedNote>& resolvedNotes) {
+  std::vector<DrawingIssue> issues;
+  const bool several = doc.GetSheets().size() > 1;
+  // What the document does not hold (a caller's own resolved dimension or
+  // note, a render of no view) is judged on the active sheet.
+  const uint64_t active = doc.ActiveSheetId();
+  const auto viewSheet = [&](uint64_t id) {
+    const DrawingView* v = doc.FindView(id);
+    return v ? v->sheetId : active;
+  };
+  const auto dimSheet = [&](uint64_t id) {
+    const DrawingDim* d = doc.FindDim(id);
+    return d ? doc.SheetOf(*d) : active;
+  };
+  const auto noteSheet = [&](uint64_t id) {
+    for (const DrawingNote& note : doc.GetNotes())
+      if (note.id == id)
+        return doc.SheetOf(note);
+    return active;
+  };
+  for (const Sheet& sheet : doc.GetSheets()) {
+    std::map<uint64_t, SheetView> onRenders;
+    for (const auto& [id, sv] : renders)
+      if (viewSheet(id) == sheet.id)
+        onRenders.emplace(id, sv);
+    std::vector<ResolvedDim> onDims;
+    for (const ResolvedDim& d : dims)
+      if (dimSheet(d.id) == sheet.id)
+        onDims.push_back(d);
+    std::vector<ResolvedNote> onNotes;
+    for (const ResolvedNote& n : resolvedNotes)
+      if (noteSheet(n.id) == sheet.id)
+        onNotes.push_back(n);
+    std::vector<DrawingIssue> found =
+        ValidateSheet(doc, sheet, onRenders, onDims, staleViews, onNotes);
+    for (DrawingIssue& i : found) {
+      i.sheetId = sheet.id;
+      if (several)
+        i.detail = "sheet '" + sheet.name + "': " + i.detail;
+      issues.push_back(std::move(i));
+    }
+  }
   return issues;
 }
 

@@ -114,6 +114,9 @@ const exprprobe::Reasons kNotBindable = {
     {"notes/*/view", "an id"},
     {"notes/*/dim", "an id"},
     {"notes/*/leader/**", "a leader's reference: ids and an end"},
+    {"views/*/sheet", "an id"},
+    {"notes/*/sheet", "an id"},
+    {"sheets/*/id", "an id"},
     {"notes/*/pos/*",
      "where a note stands, placed by a drag or laid out (layout_balloons, "
      "AutoNotePosition), which rewrite it"},

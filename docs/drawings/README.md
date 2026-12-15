@@ -1,8 +1,8 @@
 # Drawings
 
-2D drafting output: a sheet of hidden-line projected views of a part or an
+2D drafting output: sheets of hidden-line projected views of a part or an
 assembly, with driven dimensions, callouts, notes and a title block, exported
-as SVG or PDF. The workflow, in the GUI and over RPC, is in
+as PDF, SVG or DXF. The workflow, in the GUI and over RPC, is in
 [guide.md](guide.md); this page is how it works.
 
 ## The model
@@ -10,9 +10,9 @@ as SVG or PDF. The workflow, in the GUI and over RPC, is in
 A drawing is the third document kind, `DocKind::Drawing`, beside parts and
 assemblies (`DrawingDocument`, `src/core/drawing/DrawingDocument.h`). It
 neither runs features nor places occurrences; it projects other documents
-onto one sheet. A project holds any number of drawings.
+onto its sheets ([sheets](#sheets)). A project holds any number of drawings.
 
-- **Sheet**: size (`a4`, `a3`, `a2`, `a1`, `a0`, `letter`, case-insensitive),
+- **Sheet** (`Sheet`): a name, a size (`a4`, `a3`, `a2`, `a1`, `a0`, `letter`, case-insensitive),
   `landscape`, and a title block (`project`, `document`, `material`,
   `scale`, `author`, `date`, `notes`). The border margin (10 mm) and
   title-block rectangle (160 × 48 mm, eight 6 mm rows, bottom-right) come
@@ -41,20 +41,55 @@ onto one sheet. A project holds any number of drawings.
   leader to projected geometry, or a generated table; drawn as text, a
   balloon, a datum feature symbol or a feature control frame (`style`).
 
-Views, dimensions and notes share one never-reused id counter. Undo is a
+Views, dimensions and notes share one never-reused id counter; sheets have
+their own. Undo is a
 full-document snapshot stack (`DrawingHistory`, `ui::SnapshotDrawing`).
 Unknown sheet sizes, orientations, dimension kinds and note tables are
 refused by name, on load and over RPC.
 
 **Measured values are derived, never stored, and projected geometry is
 derived and kept only as a cache.** A saved drawing is its setup:
-`drawings/<name>/index.json` with `kind: "drawing"`, the sheet inline and
+`drawings/<name>/index.json` with `kind: "drawing"`, the sheets inline and
 notes inline, and one file per view (`views/`) and per dimension (`dims/`)
 in the directory format (`src/core/io/Serialization.cpp`); beside each view,
 its last projection, keyed by the hash of its inputs
 ([saved projections](#saved-projections)). Opening a drawing installs a
 view's saved projection when its inputs still hash the same and projects
 the rest, off the frame.
+
+### Sheets
+
+A drawing is an ORDERED list of sheets (`DrawingDocument::GetSheets`), at
+least one; a new drawing has "Sheet 1". Each has its own size, orientation
+and title block, and a name unique in the drawing (a blank one is given the
+next free "Sheet n"; a taken or blank rename is refused, naming the sheets
+there are). A view names its sheet (`DrawingView::sheetId`), and so does a
+free note; a dimension, or a note on a view, is on its view's sheet
+(`SheetOf`). The lists of views, dimensions and notes stay flat, so every id
+lookup is the same with one sheet or ten.
+
+- **The active sheet** is the one the GUI shows and the one a view or free
+  note that names no sheet is added to. It is session state, not saved:
+  a drawing opens on its first sheet.
+- **Operations** (`AddSheet`, `RemoveSheet`, `MoveSheet`, `RenameSheet`,
+  `MoveViewToSheet`). A sheet is added after the active one unless an index
+  is given. Removing a sheet removes its views, their dimensions and every
+  note on it, and the last sheet is never removed. A view moves with
+  every view folded from it, transitively; a folded child alone is refused
+  (it stays aligned to its base, on the base's sheet).
+- **The title block numbers the sheet**: the UNITS row's right half reads
+  SHEET `n / N`, filled from the order at output, never typed.
+- **Placement and checks are per sheet.** A view placed, a dimension's or a
+  note's free spot, a detail's position and the validator's overlaps and
+  off-paper checks look only at what is on the same sheet; an issue
+  carries its sheet (and with more than one sheet its detail starts
+  `sheet 'Name':`). Balloon and weld-note layout run over the views of one
+  sheet. Units, datum letters and section letters are the drawing's: a
+  section's letter is unique across sheets, and its cutting plane is drawn
+  on its base view, wherever that is.
+- **On disk** the drawing's `sheets` array, in order, replaced the one
+  `sheet` object; a file with `sheet` loads as one sheet, "Sheet 1", holding
+  everything ([format](../versioning/format.md)).
 
 ### Orientations
 
@@ -886,10 +921,17 @@ uses).
 
 ## Export
 
-`DrawingExport::SaveSVG` and `SavePDF` (`src/core/drawing/DrawingExport.cpp`)
+`DrawingExport::WriteSVG`, `WritePDF` and `WriteDXF`
+(`src/core/drawing/DrawingExport.cpp`, `DrawingDxf.cpp`)
 are hand-written, GUI-free, and consume the same projected structures as the
-viewport, so export is testable headless without rendering. SVG uses mm user
-units, polylines and `<text>`; PDF is one vector page with base-14
+viewport (one `SheetOut` a sheet: the sheet, its number and the count, its
+views, dimensions and notes), so export is testable headless without
+rendering. **A PDF is every sheet, one page each** at the sheet's own size;
+an SVG or a DXF is one sheet a file, so a drawing of several sheets writes
+`<stem>-<n>.<ext>`, n its place in the order, and one sheet writes the path
+as given. `export_drawing {sheet}` writes that one sheet to the path in any
+format, and the answer lists the `files` written. SVG uses mm user
+units, polylines and `<text>`; PDF is vector pages with base-14
 Helvetica in WinAnsi (all of Latin-1, so Ø, °, × and a Swedish or German
 caption's letters, plus the dashes; anything else is `?`), centring text by Helvetica's
 widths (`drawing::TextWidthMM`, which also sizes a table's columns), and
@@ -900,7 +942,44 @@ view's `extras` (hatching, cutting planes, captions, threads), dimensions,
 notes with their balloons, datums and tables, and centre marks. `export_drawing {path}` and the toolbar's Export share
 `ui::ExportActiveDrawing` (the GUI's through `ExportActiveDrawingWhenProjected`,
 which writes once the views have landed); the format is chosen by extension and anything but
-`.svg` or `.pdf` is refused.
+`.svg`, `.pdf` or `.dxf` is refused.
+
+### DXF
+
+A sheet as a DXF (`DrawingExport::WriteDXF`, `src/core/drawing/DrawingDxf.cpp`)
+is for a CAD or CAM program to read the line work, so it is drawn as the
+sheet is, in sheet millimetres (`$INSUNITS` 4, `$MEASUREMENT` 1), the paper's
+lower-left at the origin, in model space. It is AutoCAD 2000 (`AC1015`), the
+oldest version with a table of handles and owners that every current reader
+takes; written here, a few hundred lines with no library (the flat pattern's
+R12 writer, `src/core/io/ExportDxf.cpp`, is the same idea one version
+older).
+
+- **Edges as exact entities where they are exact**: a straight edge is a
+  `LINE`, an edge on a circle seen square-on a `CIRCLE` or an `ARC` (every
+  sampled point within 1e-5 of its radius of the circle), anything else —
+  an ellipse, a spline, a silhouette — an `LWPOLYLINE` through the points
+  the viewport draws.
+- **Layers by kind**, each with its colour and line type: `VISIBLE`,
+  `HIDDEN` (`DASHED`), `CENTER` (centre marks and lines, `CENTER`),
+  `PHANTOM` (bend lines and phantom line work), `DIMENSIONS`, `TEXT`,
+  `ANNOTATION` (leaders, balloons, frames, hatching, cutting planes),
+  `TITLE` and `FRAME` (the paper's edge and the border). The line types'
+  dashes are the ones the SVG and PDF draw.
+- **Dimensions are exploded**: lines, filled arrowheads (`SOLID`) and
+  `TEXT`, on `DIMENSIONS`. A `DIMENSION` entity would measure the sheet —
+  a 2:1 view's 10 mm reads 20 — unless it carried a scale factor per view,
+  and every reader draws it from its anonymous block anyway; exploded, it
+  reads exactly as the PDF does, tolerances and all.
+- **Text** is `TEXT` in the `Standard` style, centred where the PDF centres
+  it; Ø, ° and ± as TEXT's own `%%c`, `%%d` and `%%p`, which every reader
+  draws, and anything else outside ASCII as `\U+XXXX`, so no code page is
+  guessed.
+- **One file a sheet**, not paper-space layouts: a sheet's paper is its own
+  size, the reader opens what it is given, and a DXF of a drawing's third
+  sheet is the third file.
+
+`drawing_sheets_smoke` reads it back with ezdxf, which must audit it clean.
 
 ## Where the code is
 
@@ -918,6 +997,7 @@ which writes once the views have landed); the format is chosen by extension and 
 | sheet-space render structures | `src/core/drawing/DrawingRender.h` |
 | validation | `src/core/drawing/DrawingValidate.{h,cpp}` |
 | SVG / PDF | `src/core/drawing/DrawingExport.{h,cpp}` |
+| DXF | `src/core/drawing/DrawingDxf.cpp` |
 | update, placement, folding, export glue | `src/ui/DrawingActions.{h,cpp}` |
 | panel, sheet viewport, dimension picking | `src/ui/DrawingPanel.cpp`, toolbar in `src/ui/Toolbar.cpp` |
 | datum, frame and detail sessions, balloon and weld note layout from the GUI | `src/ui/DrawingAnnotate.cpp` |
@@ -948,6 +1028,21 @@ which writes once the views have landed); the format is chosen by extension and 
   (parsed, never byte-compared, since HLR discretization is not stable across
   OCC versions), layout validation, auto-placement, note expressions,
   refusals of unknown enums.
+- `tests/test_drawing_sheets.cpp` (`[drawing][sheets]`): sheets added,
+  reordered, renamed, removed with what is on them and refused by name; a
+  view moved with its folded family; both file forms; a one-sheet file read
+  into "Sheet 1"; files naming a missing sheet refused; the
+  `vNEXT-sheets` golden; overlaps only within a sheet; the title block's
+  SHEET n / N; a three-sheet PDF as three pages at three sizes; and a
+  projected rounded plate's DXF read back by the sketch importer
+  (`dxfimport::Read`) as four `LINE`s, four quarter `ARC`s and a `CIRCLE`
+  at the view's coordinates, an ellipse as its polyline's points.
+  `tests/drawing_sheets_smoke.py`: the sheet RPCs and their refusals, a PDF
+  page a sheet, an SVG and a DXF file a sheet, and the DXF read by ezdxf
+  (an independent reader): audited clean, R2000 in mm, its layers, one
+  entity on `VISIBLE` for each visible edge `list_drawing_geometry`
+  reports, at its coordinates, the Ø on `DIMENSIONS`; a reopen and undo of
+  a removed sheet. GUI: `drawing/sheet_tabs`.
 - `tests/test_drawing_sheet.cpp` (`[drawing]`): a section cut names its
   edges by the source's (the bore's walls by its face), even-odd hatching,
   seams as silhouettes, balloons/datums/tables as `NoteGraphics`, leader
@@ -1033,7 +1128,6 @@ which writes once the views have landed); the format is chosen by extension and 
 - Broken, crop, offset-section and half-section views. A
   section plane is square to one of the seven orientations; a detail's
   boundary is a circle.
-- Multi-sheet drawings.
 - Surface-finish symbols; the U and J butts, a weld table, and weld notes
   on joints inside a placed sub-assembly (draw them on the weldment's own
   drawing); a datum target; a frame's composite
@@ -1041,7 +1135,10 @@ which writes once the views have landed); the format is chosen by extension and 
   styles (one ISO-style look, 3.5 mm text).
 - Balloons placed round several views at once as one problem: each view's
   ring is laid out in turn, clear of the ones before.
-- DXF of a sheet (DXF exists for flat patterns only).
+- DXF `DIMENSION` entities a reader could edit (they are exploded); a
+  drawing as one DXF with a paper-space layout a sheet.
+- Copying a view to another sheet (it moves); a view on one sheet folded
+  from a view on another.
 - Dragging a view on the sheet in the GUI, and folding a child or cutting a
   section from the GUI (`base_view` and `section` are RPC-only); adding free
   text notes in the GUI (the GUI adds bend tables, datums, frames and

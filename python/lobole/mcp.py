@@ -3223,10 +3223,11 @@ _reference("set_drawing_view", "Edit a view in place: position [x,y] sheet mm, s
           "was overridden.")
 
 
-_reference("set_drawing_sheet", "Edit the active drawing's sheet after creation: size "
-          "('a4'..'a0'|'letter', case-insensitive — unknown sizes ERROR), "
-          "landscape, title_block fields. Views keep their positions; run "
-          "check_drawing to see what no longer fits.")
+_reference("set_drawing_sheet", "Edit a sheet of the active drawing (`sheet`, name or "
+          "id; default the active one): name, index (its place), active, "
+          "size ('a4'..'a0'|'letter' — unknown sizes ERROR), landscape, "
+          "title_block. Views keep their positions; run check_drawing to see "
+          "what no longer fits.")
 
 
 _reference("check_drawing", "Validate the active drawing's sheet layout — the "
@@ -3249,12 +3250,12 @@ _reference("list_drawing_views", "List the active drawing's views with their ori
           "(source changed since last projection).")
 
 
-_reference("export_drawing", "Export the active drawing to a vector file (path ending "
-          ".svg or .pdf). Re-projects first so the file reflects the current "
-          "geometry, then writes the sheet — border, title block, every view's "
-          "visible (solid)/hidden (dashed) edges, and each resolved dimension. "
-          "Returns the path, view count, and the check_drawing issue list "
-          "(export never blocks on issues — read them).")
+_reference("export_drawing", "Export the active drawing (path ending .pdf, .svg or "
+          ".dxf). Re-projects first, then writes border, title block, views' "
+          "visible/hidden edges, dimensions and notes. A PDF holds every sheet "
+          "a page; SVG and DXF write a file a sheet (<stem>-<n>.<ext>); "
+          "`sheet` writes just that one. Returns the files and the "
+          "check_drawing issues (export never blocks on them — read them).")
 
 
 _reference("list_drawing_geometry", "List a projected view's dimensionable geometry: each "

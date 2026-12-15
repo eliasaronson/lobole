@@ -100,6 +100,7 @@ ALLOW = {
     # A fastener `size` is a designation ("M6"), a sheet `size` is "A4".
     ("add_fastener", "size"),
     ("set_drawing_sheet", "size"),
+    ("add_drawing_sheet", "size"),
     # A hose clamp's `size` is its designation's range x band, "20-32x9".
     ("add_hose_clamp", "size"),
     ("fit_hose_clamp", "size"),

@@ -1,0 +1,68 @@
+{
+  "format": "designer-document",
+  "version": 297,
+  "kind": "drawing",
+  "sheets": [
+    {
+      "id": 2,
+      "name": "Assembly",
+      "size": "a3",
+      "landscape": true,
+      "title_block": {
+        "project": "Gearbox",
+        "document": "D-101"
+      }
+    },
+    {
+      "id": 1,
+      "name": "Details",
+      "size": "a2",
+      "landscape": false,
+      "title_block": {
+        "project": "Gearbox",
+        "document": "D-102"
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": 3,
+      "name": "Front",
+      "sheet": 2,
+      "source": 7,
+      "orientation": "front",
+      "scale": 0.5,
+      "position": [120.0, 150.0],
+      "show_hidden": true,
+      "quality": "exact",
+      "hidden": []
+    },
+    {
+      "id": 4,
+      "name": "Iso",
+      "sheet": 1,
+      "source": 7,
+      "orientation": "iso",
+      "scale": 1.0,
+      "position": [200.0, 300.0],
+      "show_hidden": false,
+      "quality": "exact",
+      "hidden": []
+    }
+  ],
+  "dims": [],
+  "notes": [
+    {
+      "id": 5,
+      "text": "SEE SHEET 1 FOR THE ASSEMBLY",
+      "pos": [40.0, 60.0],
+      "sheet": 1
+    },
+    {
+      "id": 6,
+      "text": "FRONT",
+      "pos": [120.0, 210.0],
+      "view": 3
+    }
+  ]
+}

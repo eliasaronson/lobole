@@ -1429,44 +1429,71 @@ namespace {
 // caption, a cutting plane's letters, a detail circle's -- as boxes a
 // label or a balloon must stay off. A view's box is its lines', so
 // without these a dimension landed on SECTION A-A.
-void AvoidViewTexts(const AppState& state,
+void AvoidViewTexts(const AppState& state, uint64_t sheetId,
                     std::vector<std::pair<glm::dvec2, glm::dvec2>>& avoid) {
-  for (const auto& [vid, sv] : state.drawingRenders)
+  for (const auto& [vid, sv] : state.drawingRenders) {
+    const DrawingView* view = state.drawing->FindView(vid);
+    if (!view || view->sheetId != sheetId)
+      continue;
     for (const drawing::SheetText& t : sv.extras.texts) {
       const double w = drawing::TextWidthMM(t.text, t.heightMM);
       const double x0 = t.center ? t.pos.x - 0.5 * w : t.pos.x;
       avoid.push_back({{x0, t.pos.y - 0.3 * t.heightMM},
                        {x0 + w, t.pos.y + 0.8 * t.heightMM}});
     }
+  }
 }
-// Everything on the active sheet a new label must stay off: the title
-// block, every view's box and its words, every dimension's value and every
-// note. With the border, what auto-placement works inside.
-drawing::DimPlaceContext SheetPlaceContext(AppState& state) {
-  drawing::DimPlaceContext ctx;
-  const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
-  ctx.borderMin = chrome.borderMin;
-  ctx.borderMax = chrome.borderMax;
-  ctx.avoid.push_back({chrome.titleBlockMin, chrome.titleBlockMax});
-  for (const auto& [vid, sv] : state.drawingRenders)
-    if (sv.hasGeometry)
-      ctx.avoid.push_back({sv.bboxMin, sv.bboxMax});
-  AvoidViewTexts(state, ctx.avoid);
-  for (const DrawingDim& dm : state.drawing->GetDims()) {
+// What stands on sheet `sheetId` besides its views: the title block, the
+// views' words, every dimension's value and every note -- the boxes a new
+// label or balloon must stay off.
+void SheetTaken(AppState& state, uint64_t sheetId,
+                std::vector<std::pair<glm::dvec2, glm::dvec2>>& taken) {
+  const DrawingDocument& dwg = *state.drawing;
+  const SheetChrome chrome = ChromeOf(*dwg.FindSheet(sheetId));
+  taken.push_back({chrome.titleBlockMin, chrome.titleBlockMax});
+  AvoidViewTexts(state, sheetId, taken);
+  for (const DrawingDim& dm : dwg.GetDims()) {
+    if (dwg.SheetOf(dm) != sheetId)
+      continue;
     const drawing::ResolvedDim rd = ResolveDrawingDim(state, dm);
     if (!rd.resolved)
       continue;
     glm::dvec2 mn(0.0), mx(0.0);
     drawing::DimLabelBox(rd, mn, mx);
-    ctx.avoid.push_back({mn, mx});
+    taken.push_back({mn, mx});
   }
-  for (const auto& note : state.drawing->GetNotes()) {
-    const auto resolved = ResolveDrawingNote(state, note);
+  for (const DrawingNote& n : dwg.GetNotes()) {
+    if (dwg.SheetOf(n) != sheetId)
+      continue;
+    const auto rn = ResolveDrawingNote(state, n);
     glm::dvec2 mn, mx;
-    drawing::NoteBox(resolved, mn, mx);
-    ctx.avoid.push_back({mn, mx});
+    drawing::NoteBox(rn, mn, mx);
+    taken.push_back({mn, mx});
   }
+}
+// Everything on sheet `sheetId` a new label must stay off: the title block,
+// every view's box and its words, every dimension's value and every note.
+// With the border, what auto-placement works inside.
+drawing::DimPlaceContext SheetPlaceContext(AppState& state, uint64_t sheetId) {
+  drawing::DimPlaceContext ctx;
+  const SheetChrome chrome = ChromeOf(*state.drawing->FindSheet(sheetId));
+  ctx.borderMin = chrome.borderMin;
+  ctx.borderMax = chrome.borderMax;
+  for (const auto& [vid, sv] : state.drawingRenders)
+    if (const DrawingView* v = state.drawing->FindView(vid);
+        sv.hasGeometry && v && v->sheetId == sheetId)
+      ctx.avoid.push_back({sv.bboxMin, sv.bboxMax});
+  SheetTaken(state, sheetId, ctx.avoid);
   return ctx;
+}
+
+// The sheet a thing on view `viewId` -- or a free one naming `sheetId` --
+// stands on: the view's, else that sheet, else the active one.
+uint64_t SheetFor(const DrawingDocument& dwg, uint64_t viewId,
+                  uint64_t sheetId) {
+  if (const DrawingView* v = dwg.FindView(viewId))
+    return v->sheetId;
+  return dwg.FindSheet(sheetId) ? sheetId : dwg.ActiveSheetId();
 }
 
 // Is the box [mn, mx] on the sheet, inside the border, and off everything
@@ -1487,7 +1514,8 @@ glm::dvec2 AutoDimOffset(AppState& state, const DrawingDim& dim) {
   const auto it = state.drawingRenders.find(dim.viewId);
   if (it == state.drawingRenders.end() || !state.drawing)
     return {0.0, -12.0};
-  const drawing::DimPlaceContext ctx = SheetPlaceContext(state);
+  const drawing::DimPlaceContext ctx =
+      SheetPlaceContext(state, SheetFor(*state.drawing, dim.viewId, 0));
   // Resolved HERE, where the source document is reachable: a hole callout
   // that cannot be resolved cannot be placed, and it would fall back onto
   // the hole it names.
@@ -1849,11 +1877,16 @@ std::string ScaleRatio(double s) {
 
 } // namespace
 
-Sheet DrawingSheetForOutput(AppState& state) {
+Sheet DrawingSheetForOutput(AppState& state, uint64_t sheetId) {
   if (!state.drawing)
     return {};
-  Sheet sheet = state.drawing->GetSheet();
-  const std::vector<DrawingView>& views = state.drawing->GetViews();
+  if (!state.drawing->FindSheet(sheetId))
+    sheetId = state.drawing->ActiveSheetId();
+  Sheet sheet = *state.drawing->FindSheet(sheetId);
+  std::vector<DrawingView> views; // the ones on this sheet
+  for (const DrawingView& v : state.drawing->GetViews())
+    if (v.sheetId == sheetId)
+      views.push_back(v);
   if (views.empty())
     return sheet;
   const DrawingView& first = views.front();
@@ -1948,8 +1981,26 @@ bool ExportActiveDrawingWhenProjected(AppState& state, const std::string& path,
   return ExportActiveDrawing(state, path, error, /*update=*/false);
 }
 
+std::vector<std::string> DrawingExportFiles(const DrawingDocument& dwg,
+                                            const std::string& path,
+                                            uint64_t sheetId) {
+  std::string ext = std::filesystem::path(path).extension().string();
+  std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+  if (ext == ".pdf" || sheetId != 0 || dwg.GetSheets().size() == 1)
+    return {path};
+  const std::filesystem::path p(path);
+  std::vector<std::string> files;
+  for (size_t i = 0; i < dwg.GetSheets().size(); ++i)
+    files.push_back(
+        (p.parent_path() / (p.stem().string() + "-" + std::to_string(i + 1) +
+                            p.extension().string()))
+            .string());
+  return files;
+}
+
 bool ExportActiveDrawing(AppState& state, const std::string& path,
-                         std::string* error, bool update) {
+                         std::string* error, bool update, uint64_t sheetId,
+                         std::vector<std::string>* files) {
   if (update)
     RefreshLinks(state); // the gate (derived.md#copies-that-keep-up)
   if (!state.drawing) {
@@ -1957,42 +2008,72 @@ bool ExportActiveDrawing(AppState& state, const std::string& path,
       *error = "no active drawing";
     return false;
   }
-  if (update)
-    UpdateDrawingRendersNow(state); // export reflects current geometry
-  // The sheet as it goes out, its title block's blanks filled.
-  DrawingDocument out = *state.drawing;
-  out.GetSheet() = DrawingSheetForOutput(state);
-  std::vector<drawing::SheetView> views;
-  for (const DrawingView& v : state.drawing->GetViews()) {
-    const auto it = state.drawingRenders.find(v.id);
-    if (it != state.drawingRenders.end())
-      views.push_back(it->second);
+  const DrawingDocument& dwg = *state.drawing;
+  if (sheetId != 0 && !dwg.FindSheet(sheetId)) {
+    if (error)
+      *error = "no sheet " + std::to_string(sheetId) +
+               " (its sheets: " + dwg.SheetList() + ")";
+    return false;
   }
-  std::vector<drawing::ResolvedDim> dims;
-  for (const DrawingDim& dm : state.drawing->GetDims())
-    dims.push_back(ResolveDrawingDim(state, dm));
-  std::vector<drawing::ResolvedNote> notes;
-  for (const DrawingNote& n : state.drawing->GetNotes()) {
-    const auto resolved = ResolveDrawingNote(state, n);
-    if (!resolved.resolved) {
-      if (error)
-        *error = "note " + std::to_string(n.id) + ": " + resolved.error;
-      return false;
-    }
-    notes.push_back(resolved);
-  }
-  const units::System sheetUnits = ActiveDrawingUnits(state);
   std::string ext = std::filesystem::path(path).extension().string();
   std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-  if (ext == ".svg")
-    return DrawingExport::SaveSVG(out, views, dims, path, error, notes,
-                                  sheetUnits);
+  if (ext != ".svg" && ext != ".pdf" && ext != ".dxf") {
+    if (error)
+      *error =
+          "unsupported drawing format '" + ext + "' (use .svg, .pdf or .dxf)";
+    return false;
+  }
+  if (update)
+    UpdateDrawingRendersNow(state); // export reflects current geometry
+  // Each sheet as it goes out, its title block's blanks filled.
+  const int count = static_cast<int>(dwg.GetSheets().size());
+  std::vector<DrawingExport::SheetOut> sheets;
+  for (int i = 0; i < count; ++i) {
+    const Sheet& sheet = dwg.GetSheets()[i];
+    if (sheetId != 0 && sheet.id != sheetId)
+      continue;
+    DrawingExport::SheetOut so;
+    so.sheet = DrawingSheetForOutput(state, sheet.id);
+    so.number = i + 1;
+    so.count = count;
+    for (const DrawingView& v : dwg.GetViews()) {
+      if (v.sheetId != sheet.id)
+        continue;
+      const auto it = state.drawingRenders.find(v.id);
+      if (it != state.drawingRenders.end())
+        so.views.push_back(it->second);
+    }
+    for (const DrawingDim& dm : dwg.GetDims())
+      if (dwg.SheetOf(dm) == sheet.id)
+        so.dims.push_back(ResolveDrawingDim(state, dm));
+    for (const DrawingNote& n : dwg.GetNotes()) {
+      if (dwg.SheetOf(n) != sheet.id)
+        continue;
+      const auto resolved = ResolveDrawingNote(state, n);
+      if (!resolved.resolved) {
+        if (error)
+          *error = "note " + std::to_string(n.id) + ": " + resolved.error;
+        return false;
+      }
+      so.notes.push_back(resolved);
+    }
+    sheets.push_back(std::move(so));
+  }
+  const units::System sheetUnits = ActiveDrawingUnits(state);
+  const std::vector<std::string> out = DrawingExportFiles(dwg, path, sheetId);
+  if (files)
+    *files = out;
   if (ext == ".pdf")
-    return DrawingExport::SavePDF(out, views, dims, path, error, notes,
-                                  sheetUnits);
-  if (error)
-    *error = "unsupported drawing format '" + ext + "' (use .svg or .pdf)";
-  return false;
+    return DrawingExport::WritePDF(sheets, path, error, sheetUnits);
+  for (size_t i = 0; i < sheets.size(); ++i) {
+    const bool ok =
+        ext == ".svg"
+            ? DrawingExport::WriteSVG(sheets[i], out[i], error, sheetUnits)
+            : DrawingExport::WriteDXF(sheets[i], out[i], error, sheetUnits);
+    if (!ok)
+      return false;
+  }
+  return true;
 }
 
 uint64_t DrawingSourceVersion(AppState& state, uint64_t sourceDocId) {
@@ -2170,9 +2251,15 @@ namespace {
 void PlaceView(AppState& state, DrawingView& v, glm::dvec2 lo, glm::dvec2 hi,
                bool measured, bool chooseScale, uint64_t self) {
   DrawingDocument& dwg = *state.drawing;
-  const glm::dvec2 ext = ChromeOf(dwg.GetSheet()).extent;
+  if (v.sheetId == 0)
+    v.sheetId = dwg.ActiveSheetId();
+  const Sheet& onSheet = *dwg.FindSheet(v.sheetId);
+  const glm::dvec2 ext = ChromeOf(onSheet).extent;
   const glm::dvec2 size = measured ? hi - lo : glm::dvec2(0.0);
-  const auto others = [&](const DrawingView& o) { return o.id != self; };
+  // The views already on its sheet; the other sheets are other paper.
+  const auto others = [&](const DrawingView& o) {
+    return o.id != self && o.sheetId == v.sheetId;
+  };
 
   // Scale (only when the caller did not choose one). Views of the SAME part
   // share a scale: a right view at 2:1 beside a front view at 1:1 is a
@@ -2213,7 +2300,7 @@ void PlaceView(AppState& state, DrawingView& v, glm::dvec2 lo, glm::dvec2 hi,
   // model, so a left edge at `x` means pos.x = x - scale * lo.x.
   glm::dvec2 pos = ext * 0.5;
   if (measured) {
-    const SheetChrome chrome = ChromeOf(dwg.GetSheet());
+    const SheetChrome chrome = ChromeOf(onSheet);
     std::vector<Span> takenX;
     double lowest = 1e30, firstMidY = ext.y * 0.5;
     bool anyPlaced = false;
@@ -2264,7 +2351,7 @@ void PlaceView(AppState& state, DrawingView& v, glm::dvec2 lo, glm::dvec2 hi,
   // one scale per sheet is the drafting rule the block above already keeps).
   if (!measured)
     return;
-  const SheetChrome chrome = ChromeOf(dwg.GetSheet());
+  const SheetChrome chrome = ChromeOf(onSheet);
   const glm::dvec2 newMin = pos + v.scale.value * lo;
   const glm::dvec2 newMax = pos + v.scale.value * hi;
   bool collides =
@@ -2827,7 +2914,8 @@ std::string WhyDrawingNoteRefused(AppState& state, const DrawingNote& note) {
 glm::dvec2 AutoNotePosition(AppState& state, const DrawingNote& note) {
   if (!state.drawing)
     return note.pos;
-  const drawing::DimPlaceContext ctx = SheetPlaceContext(state);
+  const drawing::DimPlaceContext ctx = SheetPlaceContext(
+      state, SheetFor(*state.drawing, note.viewId, note.sheetId));
   // Where the leader lands, and which way is OUT of its view.
   glm::dvec2 anchor = note.pos;
   glm::dvec2 out(0.0, 1.0);
@@ -2925,7 +3013,7 @@ glm::dvec3 SheetPointToWorld(AppState& state, const DrawingView& view,
 double DefaultDetailScale(AppState& state, const DrawingView& parent,
                           double radiusMM) {
   const double parentScale = parent.scale > 0.0 ? parent.scale : 1.0;
-  const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
+  const SheetChrome chrome = ChromeOf(state.drawing->ActiveSheet());
   const glm::dvec2 room = chrome.borderMax - chrome.borderMin;
   const double fit = std::min(room.x, room.y) / 3.0;
   static const double kScales[] = {50.0, 20.0, 10.0, 5.0,  2.0,  1.0,
@@ -2941,7 +3029,8 @@ double DefaultDetailScale(AppState& state, const DrawingView& parent,
 glm::dvec2 AutoDetailPosition(AppState& state, const DrawingView& detail) {
   const DrawingView* parent =
       state.drawing->FindView(detail.detail.parentViewId);
-  const drawing::DimPlaceContext ctx = SheetPlaceContext(state);
+  const drawing::DimPlaceContext ctx =
+      SheetPlaceContext(state, SheetFor(*state.drawing, 0, detail.sheetId));
   const double R = detail.scale * detail.detail.radius;
   // Near where the circle is drawn on its parent.
   glm::dvec2 aim = 0.5 * (ctx.borderMin + ctx.borderMax);
@@ -3109,7 +3198,10 @@ bool LayoutDrawingBalloons(AppState& state,
   for (uint64_t id : viewIds) {
     const DrawingView* v = state.drawing->FindView(id);
     if (!v)
-      return fail("no view " + std::to_string(id) + " on this sheet");
+      return fail("no view " + std::to_string(id) + " on this drawing");
+    if (v->sheetId != state.drawing->FindView(viewIds.front())->sheetId)
+      return fail("the views are on different sheets; balloons are laid out "
+                  "round the views of one sheet");
     if (!AssemblyDocById(state, v->sourceDocId))
       return fail("view '" + v->name +
                   "' draws a part; balloons number an assembly's parts");
@@ -3209,24 +3301,10 @@ bool LayoutDrawingBalloons(AppState& state,
 
   // What the balloons must stay clear of, gathered once and grown as each
   // view's balloons land.
-  const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
+  const uint64_t sheetId = state.drawing->FindView(viewIds.front())->sheetId;
+  const SheetChrome chrome = ChromeOf(*state.drawing->FindSheet(sheetId));
   std::vector<std::pair<glm::dvec2, glm::dvec2>> taken;
-  taken.push_back({chrome.titleBlockMin, chrome.titleBlockMax});
-  AvoidViewTexts(state, taken);
-  for (const DrawingDim& dm : state.drawing->GetDims()) {
-    const drawing::ResolvedDim rd = ResolveDrawingDim(state, dm);
-    if (!rd.resolved)
-      continue;
-    glm::dvec2 mn, mx;
-    drawing::DimLabelBox(rd, mn, mx);
-    taken.push_back({mn, mx});
-  }
-  for (const DrawingNote& n : state.drawing->GetNotes()) {
-    const auto rn = ResolveDrawingNote(state, n);
-    glm::dvec2 mn, mx;
-    drawing::NoteBox(rn, mn, mx);
-    taken.push_back({mn, mx});
-  }
+  SheetTaken(state, sheetId, taken);
   for (uint64_t v : viewIds) {
     auto it = byView.find(v);
     if (it == byView.end())
@@ -3336,7 +3414,10 @@ bool LayoutDrawingWeldNotes(AppState& state,
   for (uint64_t id : viewIds) {
     const DrawingView* v = state.drawing->FindView(id);
     if (!v)
-      return fail("no view " + std::to_string(id) + " on this sheet");
+      return fail("no view " + std::to_string(id) + " on this drawing");
+    if (v->sheetId != state.drawing->FindView(viewIds.front())->sheetId)
+      return fail("the views are on different sheets; weld notes are laid "
+                  "out round the views of one sheet");
     if (!AssemblyDocById(state, v->sourceDocId))
       return fail("view '" + v->name +
                   "' draws a part; weld notes are an assembly's joints");
@@ -3533,24 +3614,10 @@ bool LayoutDrawingWeldNotes(AppState& state,
     state.drawing->BumpVersion();
   }
 
-  const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
+  const uint64_t sheetId = state.drawing->FindView(viewIds.front())->sheetId;
+  const SheetChrome chrome = ChromeOf(*state.drawing->FindSheet(sheetId));
   std::vector<std::pair<glm::dvec2, glm::dvec2>> taken;
-  taken.push_back({chrome.titleBlockMin, chrome.titleBlockMax});
-  AvoidViewTexts(state, taken);
-  for (const DrawingDim& dm : state.drawing->GetDims()) {
-    const drawing::ResolvedDim rd = ResolveDrawingDim(state, dm);
-    if (!rd.resolved)
-      continue;
-    glm::dvec2 mn, mx;
-    drawing::DimLabelBox(rd, mn, mx);
-    taken.push_back({mn, mx});
-  }
-  for (const DrawingNote& n : state.drawing->GetNotes()) {
-    const auto rn = ResolveDrawingNote(state, n);
-    glm::dvec2 mn, mx;
-    drawing::NoteBox(rn, mn, mx);
-    taken.push_back({mn, mx});
-  }
+  SheetTaken(state, sheetId, taken);
   for (uint64_t v : viewIds) {
     auto it = byView.find(v);
     if (it == byView.end())

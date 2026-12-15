@@ -12,7 +12,8 @@
 #include "ui/DrawingAnnotate.h"
 #include "ui/DrawingJob.h"
 #include "ui/DrawingSheet.h"
-#include "ui/ExprInput.h" // expression-capable numeric fields
+#include "ui/ExprInput.h"      // expression-capable numeric fields
+#include "ui/FloatingWindow.h" // RecordViewportObstacle
 #include "ui/HarnessDrawing.h"
 #include "ui/PanelLayout.h"
 #include "ui/PanelTitles.h"
@@ -84,7 +85,7 @@ namespace {
 void FitSheet(AppState& state) {
   if (!state.drawing)
     return;
-  const glm::dvec2 ext = SheetExtent(state.drawing->GetSheet());
+  const glm::dvec2 ext = SheetExtent(state.drawing->ActiveSheet());
   const double vpW = state.viewportSize.x, vpH = state.viewportSize.y;
   if (ext.x <= 0 || ext.y <= 0 || vpW <= 0 || vpH <= 0) {
     state.sheetView.scale = 1.0;
@@ -160,7 +161,10 @@ const drawing::SheetCurve* PickCurve(AppState& state, glm::dvec2 cursor,
                                      double maxDist, uint64_t& viewIdOut) {
   const drawing::SheetCurve* best = nullptr;
   double bestDist = maxDist;
+  const uint64_t onSheet = state.drawing->ActiveSheetId();
   for (const DrawingView& view : state.drawing->GetViews()) {
+    if (view.sheetId != onSheet)
+      continue; // another sheet's: not on this paper
     const auto it = state.drawingRenders.find(view.id);
     if (it == state.drawingRenders.end())
       continue;
@@ -350,7 +354,10 @@ void DrawDims(ImDrawList* dl, AppState& state) {
   ImGuiIO& io = ImGui::GetIO();
   const bool overPanel = io.WantCaptureMouse;
 
+  const uint64_t onSheet = state.drawing->ActiveSheetId();
   for (DrawingDim& dim : state.drawing->GetDims()) {
+    if (state.drawing->SheetOf(dim) != onSheet)
+      continue;
     const drawing::ResolvedDim d = ResolveDrawingDim(state, dim);
     if (!d.resolved && DrawingViewProjecting(state, dim.viewId)) {
       // Its view is still projecting: pending, drawn as such, never
@@ -474,6 +481,8 @@ void DrawDims(ImDrawList* dl, AppState& state) {
 
   // Notes (v66): text + optional leader, same resolution as the exporters.
   for (const DrawingNote& note : state.drawing->GetNotes()) {
+    if (state.drawing->SheetOf(note) != onSheet)
+      continue;
     const drawing::ResolvedNote rn = ResolveDrawingNote(state, note);
     const drawing::SheetGraphics g = drawing::NoteGraphics(rn);
     if (!g.empty()) { // a balloon, a datum, a table
@@ -518,6 +527,8 @@ void DrawViews(ImDrawList* dl, AppState& state) {
   static const double kPlaceholderDash[] = {3.0, 2.0};
   bool placeholderDrawn = false;
   for (const DrawingView& view : state.drawing->GetViews()) {
+    if (view.sheetId != state.drawing->ActiveSheetId())
+      continue;
     const bool projecting = DrawingViewProjecting(state, view.id);
     const auto it = state.drawingRenders.find(view.id);
     const bool hasGeometry =
@@ -687,12 +698,153 @@ void HandleSheetInput(AppState& state) {
   }
 }
 
+namespace {
+
+// The drawing's sheets as tabs across the top of the sheet viewport
+// (docs/drawings/README.md#sheets): a click shows one, `+` adds one after the
+// shown one (its paper and title block copied), and a tab's menu -- a right
+// click -- renames, moves or removes it. Each edit is one undo step.
+void DrawSheetTabs(AppState& state) {
+  DrawingDocument& dwg = *state.drawing;
+  ImGui::SetNextWindowPos(
+      ImVec2(state.viewportPos.x + 8.0f, state.viewportPos.y + 6.0f),
+      ImGuiCond_Always);
+  ImGui::SetNextWindowSize(
+      ImVec2(std::max(200.0f, state.viewportSize.x - 16.0f), 0.0f),
+      ImGuiCond_Always);
+  ImGui::SetNextWindowBgAlpha(0.0f);
+  const ImGuiWindowFlags flags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+      ImGuiWindowFlags_NoFocusOnAppearing |
+      ImGuiWindowFlags_NoBringToFrontOnFocus;
+  if (!ImGui::Begin("##DrawingSheetTabs", nullptr, flags)) {
+    ImGui::End();
+    return;
+  }
+  RecordViewportObstacle(state);
+  // Which tab ImGui shows follows the document's active sheet: an RPC or an
+  // undo may change it, and a tab clicked changes it back the other way.
+  static uint64_t shown = 0;
+  const uint64_t active = dwg.ActiveSheetId();
+  const bool follow = shown != active;
+  uint64_t clicked = 0, add = 0, remove = 0, moveId = 0, renameId = 0;
+  int moveTo = 0;
+  if (ImGui::BeginTabBar("###dwg_sheet_tabs",
+                         ImGuiTabBarFlags_FittingPolicyScroll)) {
+    const std::vector<Sheet>& sheets = dwg.GetSheets();
+    for (size_t i = 0; i < sheets.size(); ++i) {
+      const Sheet& sh = sheets[i];
+      const std::string label =
+          sh.name + "###dwg_sheet_tab_" + std::to_string(sh.id);
+      const ImGuiTabItemFlags tf =
+          follow && sh.id == active ? ImGuiTabItemFlags_SetSelected : 0;
+      if (ImGui::BeginTabItem(label.c_str(), nullptr, tf)) {
+        clicked = sh.id;
+        ImGui::EndTabItem();
+      }
+      if (ImGui::IsItemHovered() &&
+          ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        renameId = sh.id;
+      const std::string menu = "###dwg_sheet_menu_" + std::to_string(sh.id);
+      if (ImGui::BeginPopupContextItem(menu.c_str())) {
+        if (ImGui::MenuItem("Rename…###dwg_sheet_rename_item"))
+          renameId = sh.id;
+        if (ImGui::MenuItem("Move left###dwg_sheet_left", nullptr, false,
+                            i > 0)) {
+          moveId = sh.id;
+          moveTo = static_cast<int>(i) - 1;
+        }
+        if (ImGui::MenuItem("Move right###dwg_sheet_right", nullptr, false,
+                            i + 1 < sheets.size())) {
+          moveId = sh.id;
+          moveTo = static_cast<int>(i) + 1;
+        }
+        ImGui::Separator();
+        // Its views, their dimensions and its notes go with it.
+        if (ImGui::MenuItem("Remove sheet###dwg_sheet_remove", nullptr, false,
+                            sheets.size() > 1))
+          remove = sh.id;
+        ImGui::EndPopup();
+      }
+    }
+    if (ImGui::TabItemButton("+###dwg_sheet_add",
+                             ImGuiTabItemFlags_Trailing |
+                                 ImGuiTabItemFlags_NoTooltip))
+      add = 1;
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Add a sheet");
+    ImGui::EndTabBar();
+  }
+
+  // Renaming: a small popup holding the name, Enter to keep it.
+  static constexpr const char* kRenamePopup = "###dwg_sheet_rename";
+  static char renameBuf[128];
+  static uint64_t renaming = 0;
+  if (renameId != 0) {
+    renaming = renameId;
+    std::snprintf(renameBuf, sizeof renameBuf, "%s",
+                  dwg.FindSheet(renameId)->name.c_str());
+    ImGui::OpenPopup(kRenamePopup);
+  }
+  if (ImGui::BeginPopup(kRenamePopup)) {
+    if (ImGui::IsWindowAppearing())
+      ImGui::SetKeyboardFocusHere();
+    const bool enter = ImGui::InputText("###dwg_sheet_rename_name", renameBuf,
+                                        sizeof renameBuf,
+                                        ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string why = dwg.FindSheet(renaming)
+                                ? dwg.WhySheetNameRefused(renaming, renameBuf)
+                                : std::string("the sheet is gone");
+    if (!why.empty())
+      ImGui::TextColored(ImVec4(0.85f, 0.62f, 0.25f, 1.0f), "%s", why.c_str());
+    if (enter && why.empty()) {
+      if (dwg.FindSheet(renaming)->name != renameBuf) {
+        SnapshotDrawing(state);
+        (void)dwg.RenameSheet(renaming, renameBuf);
+      }
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::End();
+
+  if (follow)
+    shown = active; // ImGui selects it from the next frame
+  else if (clicked != 0 && clicked != active) {
+    dwg.SetActiveSheet(clicked);
+    shown = clicked;
+    state.sheetView.scale = 0.0; // refit: the paper may be another size
+  }
+  if (add != 0) {
+    SnapshotDrawing(state);
+    Sheet copy = dwg.ActiveSheet(); // a default from the sheet it follows
+    copy.name.clear();
+    uint64_t id = 0;
+    if (dwg.AddSheet(copy, -1, &id).empty())
+      dwg.SetActiveSheet(id);
+    state.sheetView.scale = 0.0;
+  }
+  if (moveId != 0) {
+    SnapshotDrawing(state);
+    (void)dwg.MoveSheet(moveId, moveTo);
+  }
+  if (remove != 0) {
+    SnapshotDrawing(state);
+    (void)dwg.RemoveSheet(remove);
+    ReassembleDrawingViews(state);
+    state.sheetView.scale = 0.0;
+  }
+}
+
+} // namespace
+
 void DrawSheet(AppState& state) {
   if (!state.drawing)
     return;
   if (state.sheetView.scale <= 0.0)
     FitSheet(state);
-  const Sheet& sheet = state.drawing->GetSheet();
+  const Sheet& sheet = state.drawing->ActiveSheet();
   const glm::dvec2 ext = SheetExtent(sheet);
 
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
@@ -726,8 +878,10 @@ void DrawSheet(AppState& state) {
   // the sheet sent to a shop have to agree about what its bare numbers are
   // in, and what it is made of.
   const std::vector<DrawingExport::TitleRow> fields =
-      DrawingExport::TitleBlockRows(DrawingSheetForOutput(state),
-                                    ActiveDrawingUnits(state));
+      DrawingExport::TitleBlockRows(
+          DrawingSheetForOutput(state), ActiveDrawingUnits(state),
+          state.drawing->SheetIndex(sheet.id) + 1,
+          static_cast<int>(state.drawing->GetSheets().size()));
   dl->AddRect(SheetToScreen(state, {x0, y0}),
               SheetToScreen(state, {x0 + tbW, y0 + tbH}), ink, 0.0f, 0, 1.5f);
   const double rowH = tbH / fields.size();
@@ -744,6 +898,18 @@ void DrawSheet(AppState& state) {
                   fields[i].label);
       const ImVec2 valPos = SheetToScreen(state, {x0 + 42.0, ry + rowH - 3.0});
       dl->AddText(font, fontPx, valPos, ink, fields[i].value.c_str());
+      if (fields[i].label2) {
+        dl->AddText(
+            font, fontPx,
+            SheetToScreen(state, {x0 + DrawingExport::kTitleCell2LabelMM,
+                                  ry + rowH - 3.0}),
+            IM_COL32(120, 120, 120, 255), fields[i].label2);
+        dl->AddText(
+            font, fontPx,
+            SheetToScreen(state, {x0 + DrawingExport::kTitleCell2ValueMM,
+                                  ry + rowH - 3.0}),
+            ink, fields[i].value2.c_str());
+      }
     }
   }
 
@@ -753,6 +919,8 @@ void DrawSheet(AppState& state) {
   HandleDrawingAnnotateTools(dl, state);
 
   dl->PopClipRect();
+
+  DrawSheetTabs(state);
 }
 
 // ---- The sheet-settings panel (Model dock for a drawing tab) ---------------
@@ -796,7 +964,7 @@ void AddBendTable(AppState& state, const DrawingView& view,
   glm::dvec2 mn, mx;
   drawing::LabelBox(n.pos, rn.text, mn, mx);
   const glm::dvec2 size = mx - mn;
-  const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
+  const SheetChrome chrome = ChromeOf(*state.drawing->FindSheet(view.sheetId));
   const double gap = drawing::kLabelLineMM;
   double left = render.bboxMax.x + gap;
   if (left + size.x > chrome.borderMax.x)
@@ -860,8 +1028,12 @@ void DrawViewsSection(AppState& state) {
       CancelDrawingJob(state);
   }
 
-  int stale = 0, errored = 0;
+  const uint64_t onSheet = state.drawing->ActiveSheetId();
+  int stale = 0, errored = 0, here = 0;
   for (const DrawingView& view : state.drawing->GetViews()) {
+    if (view.sheetId != onSheet)
+      continue;
+    ++here;
     const auto it = state.drawingRenders.find(view.id);
     if (DrawingViewProjecting(state, view.id))
       continue; // on its way, which the bar above says
@@ -872,8 +1044,9 @@ void DrawViewsSection(AppState& state) {
     if (it != state.drawingRenders.end() && !it->second.error.empty())
       ++errored;
   }
-  if (state.drawing->GetViews().empty())
-    ImGui::TextDisabled("No views. Add one with the toolbar's Add view.");
+  if (here == 0)
+    ImGui::TextDisabled("No views on this sheet. Add one with the toolbar's "
+                        "Add view.");
   else if (stale > 0)
     ImGui::TextColored(ImVec4(0.85f, 0.62f, 0.25f, 1.0f),
                        "%d stale: Update views on the toolbar", stale);
@@ -894,7 +1067,10 @@ void DrawViewsSection(AppState& state) {
   }
 
   uint64_t removeView = 0, balloonView = 0, weldView = 0;
+  uint64_t moveView = 0, moveTo = 0;
   for (const DrawingView& view : state.drawing->GetViews()) {
+    if (view.sheetId != onSheet)
+      continue;
     const auto it = state.drawingRenders.find(view.id);
     const bool rendered = it != state.drawingRenders.end();
     const bool failed = rendered && !it->second.error.empty();
@@ -928,8 +1104,25 @@ void DrawViewsSection(AppState& state) {
     const auto slot = SlotIndexById(state, view.sourceDocId);
     const bool ofAssembly = !view.detail.on && !projecting && slot &&
                             state.parts[*slot].kind == DocKind::Assembly;
-    row.menu = [&state, &removeView, &balloonView, &weldView, viewId,
-                canBendTable, canDetail, ofAssembly] {
+    const bool folded = view.baseViewId != 0;
+    row.menu = [&state, &removeView, &balloonView, &weldView, &moveView,
+                &moveTo, viewId, canBendTable, canDetail, ofAssembly, folded] {
+      // To another sheet, with the views folded from it; a folded view
+      // goes with its base (docs/drawings/README.md#sheets).
+      if (state.drawing->GetSheets().size() > 1 &&
+          ImGui::BeginMenu("Move to sheet###dwg_view_move", !folded)) {
+        for (const Sheet& sh : state.drawing->GetSheets()) {
+          if (sh.id == state.drawing->ActiveSheetId())
+            continue;
+          const std::string label =
+              sh.name + "###dwg_view_move_" + std::to_string(sh.id);
+          if (ImGui::MenuItem(label.c_str())) {
+            moveView = viewId;
+            moveTo = sh.id;
+          }
+        }
+        ImGui::EndMenu();
+      }
       if (ImGui::BeginMenu("Scale###dwg_view_scale")) {
         DrawingView* v = state.drawing->FindView(viewId);
         // Any scale, or an expression of the project's variables it stays
@@ -1014,6 +1207,16 @@ void DrawViewsSection(AppState& state) {
     state.drawing->RemoveView(removeView);
     ReassembleDrawingViews(state); // drops its render; nothing projects
   }
+  if (moveView != 0) {
+    SnapshotDrawing(state);
+    if (const std::string why =
+            state.drawing->MoveViewToSheet(moveView, moveTo);
+        !why.empty()) {
+      state.drawingMessage = why;
+      state.drawingMessageIsError = true;
+    }
+    ReassembleDrawingViews(state);
+  }
   if (balloonView != 0)
     LayOutBalloons(state, {balloonView});
   if (weldView != 0)
@@ -1027,12 +1230,19 @@ void DrawDimsSection(AppState& state) {
   ImGui::SeparatorText("Dimensions");
   if (state.dimTool.active)
     ImGui::TextDisabled("Picking dimension refs…"); // the session: Tool window
-  else if (state.drawing->GetDims().empty())
+  else if (std::none_of(state.drawing->GetDims().begin(),
+                        state.drawing->GetDims().end(),
+                        [&](const DrawingDim& d) {
+                          return state.drawing->SheetOf(d) ==
+                                 state.drawing->ActiveSheetId();
+                        }))
     ImGui::TextDisabled("No dimensions. The toolbar's dimension tools add "
                         "them.");
 
   uint64_t removeDim = 0;
   for (const DrawingDim& dim : state.drawing->GetDims()) {
+    if (state.drawing->SheetOf(dim) != state.drawing->ActiveSheetId())
+      continue;
     const drawing::ResolvedDim rd = ResolveDrawingDim(state, dim);
     ListRowSpec row;
     row.glyph = ICON_FA_RULER_COMBINED;
@@ -1076,9 +1286,36 @@ void DrawSheetPanel(AppState& state) {
   BeginModelPanel();
   PanelHeading(kPanelModel);
 
-  Sheet& sheet = state.drawing->GetSheet();
+  Sheet& sheet = state.drawing->ActiveSheet();
 
   ImGui::SeparatorText("Sheet");
+
+  {
+    // Its name, which its tab shows; a blank or taken one is refused
+    // (DrawingDocument::WhySheetNameRefused), the field keeping the text.
+    static char nameBuf[128];
+    static bool editing = false;
+    if (!editing) // shows the name, whoever renamed it, unless being typed
+      std::snprintf(nameBuf, sizeof nameBuf, "%s", sheet.name.c_str());
+    LeftLabel("Name");
+    ImGui::InputText("###dwg_sheet_name", nameBuf, sizeof nameBuf);
+    editing = ImGui::IsItemActive();
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+      const std::string name = nameBuf;
+      if (name != sheet.name) {
+        if (const std::string why =
+                state.drawing->WhySheetNameRefused(sheet.id, name);
+            why.empty()) {
+          SnapshotDrawing(state);
+          (void)state.drawing->RenameSheet(sheet.id, name);
+        } else {
+          state.drawingMessage = why;
+          state.drawingMessageIsError = true;
+          std::snprintf(nameBuf, sizeof nameBuf, "%s", sheet.name.c_str());
+        }
+      }
+    }
+  }
 
   int sizeIdx = static_cast<int>(sheet.size);
   LeftLabel("Sheet size");

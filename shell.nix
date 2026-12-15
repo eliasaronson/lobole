@@ -24,9 +24,10 @@ pkgs.mkShell {
     # compares pixels and would otherwise skip itself into uselessness;
     # setuptools for packaging_smoke, which builds the lobole wheel;
     # opencv4 and numpy are the package's `photo` extra, here so its tests
-    # run instead of skipping (docs/interchange/photos.md#tests).
+    # run instead of skipping (docs/interchange/photos.md#tests); ezdxf is
+    # the independent reader drawing_sheets_smoke reads an exported DXF with.
     (python3.withPackages (ps: [
-      ps.mcp ps.pillow ps.mypy ps.setuptools ps.opencv4 ps.numpy
+      ps.mcp ps.pillow ps.mypy ps.setuptools ps.opencv4 ps.numpy ps.ezdxf
     ]))
     git # submodules
     # export_motion_video encodes mp4/webm/gif by running ffmpeg (an external

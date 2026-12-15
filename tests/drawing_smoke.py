@@ -375,8 +375,9 @@ def main():
             idx = jsonlib.load(f)
         expect(idx["kind"] == "drawing", f"kind discriminator: {idx.get('kind')}")
         expect(idx["version"] >= 30, f"format >= v30 (drawings): {idx.get('version')}")
-        expect(idx["sheet"]["size"] == "a3", f"sheet persisted: {idx['sheet']}")
-        expect(idx["sheet"]["title_block"]["project"] == "Gearbox",
+        expect(idx["sheets"][0]["size"] == "a3",
+               f"sheet persisted: {idx['sheets']}")
+        expect(idx["sheets"][0]["title_block"]["project"] == "Gearbox",
                "title block persisted")
         expect(len(idx["views"]) == 3, f"three views persisted: {idx['views']}")
         expect(os.path.isdir(os.path.join(dwg_dir, "views")),

@@ -2029,8 +2029,8 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       for (const json& x : index.value("reaction_cases", json::array()))
         asmDoc->RestoreReactionCase(ReactionCaseFromJson(x)); // v285
       for (const json& x : index.value("springs", json::array()))
-        asmDoc->RestoreSpring(SpringFromJson(x));             // v294
-      asmDoc->SetUnits(UnitsFromEnvelope(index));             // v64
+        asmDoc->RestoreSpring(SpringFromJson(x)); // v294
+      asmDoc->SetUnits(UnitsFromEnvelope(index)); // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
     BoltedFromNames(*asmDoc, index.value("version", 0));
@@ -2513,15 +2513,35 @@ json SheetJson(const Sheet& s) {
     tb["material"] = t.material;
   if (!t.scale.empty()) // v147
     tb["scale"] = t.scale;
-  json j = {{"size", SheetSizeToString(s.size)}, {"landscape", s.landscape}};
+  json j = {{"id", s.id},
+            {"name", s.name},
+            {"size", SheetSizeToString(s.size)},
+            {"landscape", s.landscape}};
   if (!tb.empty())
     j["title_block"] = std::move(tb);
   return j;
 }
 
-Sheet SheetFromJson(const json& j) {
-  readctx::RefuseUnknownKeys(j, {"size", "landscape", "title_block"}, "sheet");
+// One sheet of `sheets` (vNEXT), or the lone `sheet` object of a drawing
+// written before it (`legacy`: no id or name, which the loader gives).
+Sheet SheetFromJson(const json& j, bool legacy) {
+  if (!j.is_object())
+    throw std::runtime_error("a sheet is an object {id, name, size, "
+                             "landscape, title_block}");
+  if (legacy)
+    readctx::RefuseUnknownKeys(j, {"size", "landscape", "title_block"},
+                               "sheet");
+  else
+    readctx::RefuseUnknownKeys(
+        j, {"id", "name", "size", "landscape", "title_block"}, "sheet");
   Sheet s;
+  if (!legacy) {
+    if (!j.contains("id") || !readctx::IsWhole(j.at("id")) ||
+        j.at("id").get<uint64_t>() == 0)
+      throw std::runtime_error("a sheet's `id` is a whole number above 0");
+    s.id = j.at("id").get<uint64_t>();
+    s.name = j.value("name", std::string{});
+  }
   // Unknown here used to leave `s.size` at its default: an A2 sheet loaded
   // as A4 with no complaint, and every view's placement and scale was then
   // relative to different paper. The dimension-kind loader below and
@@ -2584,10 +2604,77 @@ ProjRef ProjRefFromJson(const json& j) {
 // What a drawing's envelope may hold, in either form.
 void CheckDrawingEnvelope(const json& j) {
   CheckEnvelope(j, "drawing");
-  readctx::RefuseUnknownKeys(
-      j, {"format", "version", "kind", "sheet", "views", "dims", "notes"},
-      "drawing");
+  readctx::RefuseUnknownKeys(j,
+                             {"format", "version", "kind", "sheet", "sheets",
+                              "views", "dims", "notes"},
+                             "drawing");
   RequireLists(j, {{"views", 30}, {"dims", 30}});
+}
+
+json SheetsJson(const DrawingDocument& dwg) {
+  json a = json::array();
+  for (const Sheet& s : dwg.GetSheets())
+    a.push_back(SheetJson(s));
+  return a;
+}
+
+// The sheets of an envelope into `dwg` (vNEXT): `sheets`, or a drawing
+// written before them, whose one `sheet` becomes "Sheet 1" (`*legacy` is
+// set, and every view and note is then put on it).
+void SheetsFromJson(const json& j, DrawingDocument& dwg, bool* legacy) {
+  if (j.contains("sheet") && j.contains("sheets"))
+    throw std::runtime_error("a drawing has `sheets` or, written before "
+                             "them, one `sheet`; this one has both");
+  *legacy = !j.contains("sheets");
+  std::vector<Sheet>& sheets = dwg.GetSheets();
+  if (*legacy) {
+    Sheet s = SheetFromJson(j.value("sheet", json::object()), true);
+    s.id = sheets.front().id;
+    s.name = sheets.front().name;
+    sheets.front() = std::move(s);
+    return;
+  }
+  const json& a = j.at("sheets");
+  if (!a.is_array() || a.empty())
+    throw std::runtime_error("`sheets` is a list of at least one sheet");
+  sheets.clear();
+  uint64_t maxId = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    Sheet s = AtItem("sheets", i, [&] { return SheetFromJson(a[i], false); });
+    if (dwg.FindSheet(s.id))
+      throw std::runtime_error("two sheets have the id " +
+                               std::to_string(s.id));
+    if (const std::string why = dwg.WhySheetNameRefused(s.id, s.name);
+        !why.empty())
+      throw std::runtime_error("sheet " + std::to_string(s.id) + ": " + why);
+    maxId = std::max(maxId, s.id);
+    sheets.push_back(std::move(s));
+  }
+  dwg.EnsureNextSheetIdAtLeast(maxId + 1);
+}
+
+// After the views and notes are read: a legacy drawing's all go on its one
+// sheet; otherwise each must name a sheet the drawing has.
+void PlaceOnSheets(DrawingDocument& dwg, bool legacy) {
+  const uint64_t first = dwg.GetSheets().front().id;
+  const auto check = [&](uint64_t& sheet, const std::string& what) {
+    if (legacy) {
+      sheet = first;
+      return;
+    }
+    if (!dwg.FindSheet(sheet))
+      throw std::runtime_error(what +
+                               (sheet == 0
+                                    ? " names no `sheet`"
+                                    : " is on sheet " + std::to_string(sheet) +
+                                          ", which the drawing does not have") +
+                               " (its sheets: " + dwg.SheetList() + ")");
+  };
+  for (DrawingView& v : dwg.GetViews())
+    check(v.sheetId, "view " + std::to_string(v.id));
+  for (DrawingNote& n : dwg.GetNotes())
+    if (n.viewId == 0)
+      check(n.sheetId, "note " + std::to_string(n.id));
 }
 
 json DrawingEnvelope() {
@@ -2621,6 +2708,7 @@ std::vector<uint64_t> JointPathFromJson(const json& x, const char* what) {
 json DrawingViewToJson(const DrawingView& v) {
   json j = {{"id", v.id},
             {"name", v.name},
+            {"sheet", v.sheetId}, // vNEXT
             {"source", v.sourceDocId},
             {"orientation", ViewOrientationToString(v.orientation)},
             {"scale", v.scale},
@@ -2663,6 +2751,7 @@ DrawingView DrawingViewFromJson(const json& j) {
   readctx::RefuseUnknownKeys(j,
                              {"id",
                               "name",
+                              "sheet",
                               "source",
                               "orientation",
                               "scale",
@@ -2685,6 +2774,10 @@ DrawingView DrawingViewFromJson(const json& j) {
   DrawingView v;
   v.id = j.value("id", uint64_t{0});
   v.name = j.value("name", std::string{});
+  if (j.contains("sheet") && !readctx::IsWhole(j.at("sheet")))
+    throw std::runtime_error("a view's sheet " + j.at("sheet").dump() +
+                             " is not a sheet's id");
+  v.sheetId = j.value("sheet", uint64_t{0}); // vNEXT
   v.sourceDocId = j.value("source", uint64_t{0});
   const std::string orientStr = j.value("orientation", std::string("front"));
   if (!ViewOrientationFromString(orientStr, v.orientation))
@@ -2777,6 +2870,8 @@ json DrawingNoteToJson(const DrawingNote& n) {
   json j{{"id", n.id}, {"text", n.text}, {"pos", {n.pos.x, n.pos.y}}};
   if (n.viewId != 0)
     j["view"] = n.viewId;
+  else
+    j["sheet"] = n.sheetId; // vNEXT: a free note's sheet
   if (n.leader.edge.IsSet() || n.leader.silFace.IsSet())
     j["leader"] = ProjRefJson(n.leader);
   if (n.table != NoteTable::None) // v115
@@ -2805,8 +2900,8 @@ json DrawingNoteToJson(const DrawingNote& n) {
 
 DrawingNote DrawingNoteFromJson(const json& j) {
   readctx::RefuseUnknownKeys(j,
-                             {"id", "text", "pos", "view", "leader", "table",
-                              "style", "fcf", "dim", "joint"},
+                             {"id", "text", "pos", "view", "sheet", "leader",
+                              "table", "style", "fcf", "dim", "joint"},
                              "drawing note");
   DrawingNote n;
   n.id = j.value("id", uint64_t{0});
@@ -2814,6 +2909,15 @@ DrawingNote DrawingNoteFromJson(const json& j) {
   if (HasArrayOf(j, "pos", 2))
     n.pos = Vec2FromJson(j.at("pos"));
   n.viewId = j.value("view", uint64_t{0});
+  if (j.contains("sheet")) { // vNEXT
+    if (n.viewId != 0)
+      throw std::runtime_error("a note on a view is on the view's sheet; it "
+                               "names no `sheet` of its own");
+    if (!readctx::IsWhole(j.at("sheet")))
+      throw std::runtime_error("a note's sheet " + j.at("sheet").dump() +
+                               " is not a sheet's id");
+    n.sheetId = j.at("sheet").get<uint64_t>();
+  }
   if (j.contains("leader")) {
     n.leader = ProjRefFromJson(j.at("leader"));
     // A leader points at an edge or a silhouette; one that names neither
@@ -2910,7 +3014,7 @@ bool SaveDrawingDir(const DrawingDocument& dwg, const std::string& dirPath,
     fs::create_directories(dir);
 
     json index = DrawingEnvelope();
-    index["sheet"] = SheetJson(dwg.GetSheet());
+    index["sheets"] = SheetsJson(dwg);
 
     const fs::path viewDir = dir / "views";
     index["views"] = json::array();
@@ -2988,9 +3092,10 @@ std::unique_ptr<DrawingDocument> LoadDrawingDir(const std::string& dirPath,
     const json index = ParseProjectFile(dir, "index.json");
     auto dwg = std::make_unique<DrawingDocument>();
     uint64_t maxId = 0;
+    bool legacy = false;
     readctx::InFile("index.json", [&] {
       CheckDrawingEnvelope(index);
-      dwg->GetSheet() = SheetFromJson(index.value("sheet", json::object()));
+      SheetsFromJson(index, *dwg, &legacy);
     });
 
     // A view or a dimension the index lists and the directory lacks is
@@ -3031,6 +3136,7 @@ std::unique_ptr<DrawingDocument> LoadDrawingDir(const std::string& dirPath,
         maxId = std::max(maxId, n.id);
         dwg->GetNotes().push_back(std::move(n));
       }
+      PlaceOnSheets(*dwg, legacy);
     });
     dwg->EnsureNextIdAtLeast(maxId + 1);
     LOG_INFO("Loaded drawing ({} views, {} dims, {} notes) from {}",
@@ -3053,7 +3159,7 @@ static bool SaveDrawingImpl(const DrawingDocument& dwg, const std::string& path,
   }
   try {
     json j = DrawingEnvelope();
-    j["sheet"] = SheetJson(dwg.GetSheet());
+    j["sheets"] = SheetsJson(dwg);
     j["views"] = json::array();
     for (const DrawingView& v : dwg.GetViews())
       j["views"].push_back(DrawingViewToJson(v));
@@ -3092,7 +3198,8 @@ static std::unique_ptr<DrawingDocument> LoadDrawingImpl(const std::string& path,
           const json j = ParseFileText(path);
           CheckDrawingEnvelope(j);
           auto dwg = std::make_unique<DrawingDocument>();
-          dwg->GetSheet() = SheetFromJson(j.value("sheet", json::object()));
+          bool legacy = false;
+          SheetsFromJson(j, *dwg, &legacy);
           uint64_t maxId = 0;
           const json views = InlineList(j, "views");
           for (size_t i = 0; i < views.size(); i++) {
@@ -3115,6 +3222,7 @@ static std::unique_ptr<DrawingDocument> LoadDrawingImpl(const std::string& path,
             maxId = std::max(maxId, n.id);
             dwg->GetNotes().push_back(std::move(n));
           }
+          PlaceOnSheets(*dwg, legacy);
           dwg->EnsureNextIdAtLeast(maxId + 1);
           LOG_INFO("Loaded drawing ({} views, {} dims) from {}",
                    dwg->ViewCount(), dwg->DimCount(), path);
@@ -3410,7 +3518,7 @@ std::string JobFingerprint(const cam::JobDocument& job) {
 
 std::string DrawingFingerprint(const DrawingDocument& dwg) {
   json j;
-  j["sheet"] = SheetJson(dwg.GetSheet());
+  j["sheets"] = SheetsJson(dwg);
   j["views"] = json::array();
   for (const DrawingView& v : dwg.GetViews())
     j["views"].push_back(DrawingViewToJson(v));

@@ -30,9 +30,12 @@ struct DrawingIssue {
   uint64_t dimId = 0;       // 0 when not dim-scoped
   std::string detail;       // one human sentence with mm numbers
   uint64_t noteId = 0;
+  uint64_t sheetId = 0; // the sheet it is on; each sheet is checked alone
 };
 
-// `renders`: the per-view projection cache (views absent from it are
+// Every sheet is checked on its own: a view overlaps only views on its
+// sheet, and a dim or note is held to its own sheet's border and title
+// block. `renders`: the per-view projection cache (views absent from it are
 // reported "unprojected_view"). `dims`: every dim resolved against its view.
 // `staleViews`: viewId -> true when the source moved since projection.
 std::vector<DrawingIssue>

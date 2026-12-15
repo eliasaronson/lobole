@@ -19,8 +19,8 @@ namespace drawing {
 struct ViewProjection; // core/drawing/ViewProjection.h
 }
 
-// A drawing document (docs/drawings/README.md): one sheet holding
-// projected views of a source part or assembly, plus driven dimensions
+// A drawing document (docs/drawings/README.md): an ordered list of sheets
+// holding projected views of a source part or assembly, plus driven dimensions
 // measured off the projected geometry. A third DocKind alongside the part
 // feature-list Document and the AssemblyDocument — a drawing neither executes
 // features nor places occurrences; it projects other documents onto a sheet.
@@ -77,7 +77,13 @@ struct TitleBlock {
   std::string scale;    // v147; blank = the first view's scale ("1:2")
 };
 
+// One sheet of the drawing (docs/drawings/README.md#sheets): its paper, its
+// title block, and -- by their `sheetId` -- the views and free notes on it.
+// `id` comes from the document's own sheet counter, never reused; `name` is
+// unique in the drawing.
 struct Sheet {
+  uint64_t id = 0;
+  std::string name;
   SheetSize size = SheetSize::A4;
   bool landscape = true;
   TitleBlock titleBlock;
@@ -149,10 +155,12 @@ struct HarnessSpec {
 struct DrawingView {
   uint64_t id = 0;
   std::string name;
+  // The sheet it is drawn on (Sheet::id). 0 = the active one, when added.
+  uint64_t sheetId = 0;
   uint64_t sourceDocId = 0; // stable project-document id (part OR assembly)
   ViewOrientation orientation = ViewOrientation::Front;
-  uint64_t baseViewId = 0; // 0 = base view; else the base this folds from
-  ExprValue scale{1.0};    // drawing:model ratio (1:2 -> 0.5)
+  uint64_t baseViewId = 0;  // 0 = base view; else the base this folds from
+  ExprValue scale{1.0};     // drawing:model ratio (1:2 -> 0.5)
   glm::dvec2 position{0.0}; // sheet mm; a child moves only along its fold axis
   Vec2Exprs positionExpr;   // a text per coordinate
   bool showHidden = true;
@@ -292,7 +300,10 @@ struct DrawingNote {
   std::string text;
   glm::dvec2 pos{0.0}; // text anchor, sheet mm
   uint64_t viewId = 0; // 0 = free note; else the leader's view
-  ProjRef leader;      // unset = no leader line
+  // A free note's sheet (0 = the active one, when added); a note on a view
+  // is on its view's sheet, and this is not read (DrawingDocument::SheetOf).
+  uint64_t sheetId = 0;
+  ProjRef leader; // unset = no leader line
   NoteTable table = NoteTable::None;
   NoteStyle style = NoteStyle::Text;
   FeatureControlFrame fcf; // style Fcf only (v151)
@@ -318,15 +329,68 @@ struct DrawingExprProblem {
 // AssemblyDocument rule: an id names a thing unambiguously across the file).
 class DrawingDocument {
 public:
-  const Sheet& GetSheet() const { return m_sheet; }
-  Sheet& GetSheet() { return m_sheet; }
+  // A new drawing has one sheet, "Sheet 1" (A4 landscape).
+  DrawingDocument();
+
+  // The sheets, in order: sheet n of N is the n-th.
+  const std::vector<Sheet>& GetSheets() const { return m_sheets; }
+  std::vector<Sheet>& GetSheets() { return m_sheets; }
+  Sheet* FindSheet(uint64_t id);
+  const Sheet* FindSheet(uint64_t id) const;
+  // Its place in the list, 0-based; -1 when there is no such sheet.
+  int SheetIndex(uint64_t id) const;
+  // The sheet a name or a decimal id names; null when none does.
+  const Sheet* SheetNamed(const std::string& nameOrId) const;
+  // "'Sheet 1' (1), 'Details' (2)": what a refusal lists.
+  std::string SheetList() const;
+
+  // The sheet the GUI shows and an RPC that names none acts on. Session
+  // state: copied with the document (an undo snapshot), never saved, not
+  // part of its Version. A removed sheet's falls back to the first.
+  uint64_t ActiveSheetId() const;
+  const Sheet& ActiveSheet() const { return *FindSheet(ActiveSheetId()); }
+  Sheet& ActiveSheet() { return *FindSheet(ActiveSheetId()); }
+  bool SetActiveSheet(uint64_t id); // false when there is no such sheet
+
+  // The sheet operations (docs/drawings/README.md#sheets). Each refuses
+  // with a reason and changes nothing; "" = done.
+  //
+  // Inserts `sheet` at `index` (-1 = after the active sheet), giving it a
+  // fresh id; a blank name becomes the next free "Sheet n". `idOut` gets
+  // the id.
+  [[nodiscard]] std::string AddSheet(Sheet sheet, int index, uint64_t* idOut);
+  // Removes the sheet and everything on it: its views (with their dims and
+  // notes) and its free notes. The last sheet is refused.
+  [[nodiscard]] std::string RemoveSheet(uint64_t id);
+  // Moves the sheet to `index` in the list (clamped).
+  [[nodiscard]] std::string MoveSheet(uint64_t id, int index);
+  [[nodiscard]] std::string RenameSheet(uint64_t id, const std::string& name);
+  // Why `name` cannot name sheet `id` (blank, or another sheet's); "" = can.
+  [[nodiscard]] std::string WhySheetNameRefused(uint64_t id,
+                                                const std::string& name) const;
+  // Moves a base view to sheet `sheetId`, with every view folded from it
+  // (and from those) and the notes on them; their dims go along, being on
+  // their views. A view folded from a base is refused: it is aligned to
+  // its base, so the base moves.
+  [[nodiscard]] std::string MoveViewToSheet(uint64_t viewId, uint64_t sheetId);
+
+  // The sheet a view, a note or a dimension is on (0 when its view is gone).
+  uint64_t SheetOf(const DrawingView& view) const { return view.sheetId; }
+  uint64_t SheetOf(const DrawingNote& note) const;
+  uint64_t SheetOf(const DrawingDim& dim) const;
+  // Loader hook, like EnsureNextIdAtLeast, for the sheet counter.
+  void EnsureNextSheetIdAtLeast(uint64_t next) {
+    if (next > m_nextSheetId)
+      m_nextSheetId = next;
+  }
 
   const std::vector<DrawingView>& GetViews() const { return m_views; }
   std::vector<DrawingView>& GetViews() { return m_views; }
   size_t ViewCount() const { return m_views.size(); }
 
   // Appends a view, assigning a fresh stable id (the caller-supplied id is
-  // overwritten). Returns the assigned id.
+  // overwritten), on the active sheet when its sheetId is 0. Returns the
+  // assigned id.
   uint64_t AddView(DrawingView view);
   bool RemoveView(uint64_t id); // also removes dims that reference it
   DrawingView* FindView(uint64_t id);
@@ -399,7 +463,9 @@ public:
   }
 
 private:
-  Sheet m_sheet;
+  std::vector<Sheet> m_sheets;
+  uint64_t m_nextSheetId = 1;
+  uint64_t m_activeSheet = 0;
   std::vector<DrawingView> m_views;
   std::vector<DrawingDim> m_dims;
   std::vector<DrawingNote> m_notes;

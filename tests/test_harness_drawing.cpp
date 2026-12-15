@@ -380,7 +380,7 @@ TEST_CASE("A harness view is placed on its sheet with its tables, drawn at "
   Loom l;
   MakeLoom(l);
   ui::AddDrawing(l.state, "Harness");
-  l.state.drawing->GetSheet().size = SheetSize::A3;
+  l.state.drawing->ActiveSheet().size = SheetSize::A3;
   REQUIRE(l.state.drawing->ViewCount() == 0);
 
   // Refusals change nothing: a root that is not an end, a rigid route.
@@ -424,7 +424,7 @@ TEST_CASE("A harness view is placed on its sheet with its tables, drawn at "
   REQUIRE(sv.hasGeometry);
   // The drawing, its tables and the title block stand clear of each other
   // and inside the border.
-  const SheetChrome chrome = ChromeOf(l.state.drawing->GetSheet());
+  const SheetChrome chrome = ChromeOf(l.state.drawing->ActiveSheet());
   CHECK(sv.bboxMin.x >= chrome.borderMin.x);
   CHECK(sv.bboxMin.y >= chrome.borderMin.y);
   CHECK(sv.bboxMax.x <= chrome.borderMax.x);

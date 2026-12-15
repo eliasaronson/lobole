@@ -436,6 +436,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A drawing holds `sheets`, in order, in place of its one `sheet`: each `{id, name, size, landscape, title_block?}`, `id` from the sheets' own counter and `name` unique in the drawing. A view names the sheet it is on (`sheet`, a sheet's id), and so does a free note; a note on a view is on its view's sheet and names none. A file with the old `sheet` object loads as one sheet, "Sheet 1", holding every view and note ([sheets](../drawings/README.md#sheets)). Both `sheet` and `sheets`, an empty `sheets`, two sheets with one id or one name, and a view or free note on a sheet the drawing lacks are refused. Golden `drawing/vNEXT-sheets` |
 
 ## Paths in a project
 

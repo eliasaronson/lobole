@@ -335,7 +335,7 @@ uint64_t AddHarnessView(AppState& state, const HarnessRequest& req,
   }
   // Everything is read and checked before the sheet changes.
   HarnessPlan plan;
-  if (!PlanHarness(state, req, state.drawing->GetSheet(), plan, why))
+  if (!PlanHarness(state, req, state.drawing->ActiveSheet(), plan, why))
     return 0;
   const Route* r = plan.route;
   const std::optional<uint64_t> root = plan.root;

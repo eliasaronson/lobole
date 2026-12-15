@@ -1777,7 +1777,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(it->second.hasGeometry);
     IM_CHECK(it->second.error.empty());
     // Inside the sheet's border, at the scale that fits it.
-    const SheetChrome chrome = ChromeOf(s_App->drawing->GetSheet());
+    const SheetChrome chrome = ChromeOf(s_App->drawing->ActiveSheet());
     IM_CHECK(it->second.bboxMin.x >= chrome.borderMin.x);
     IM_CHECK(it->second.bboxMax.x <= chrome.borderMax.x);
     IM_CHECK(it->second.bboxMin.y >= chrome.borderMin.y);

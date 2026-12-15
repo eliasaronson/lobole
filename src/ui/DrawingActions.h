@@ -166,10 +166,11 @@ const Document* DrawingViewDocument(AppState& state, const DrawingView& view,
 // agree about it; they did not, and the numbers were mm regardless.
 units::System ActiveDrawingUnits(AppState& state);
 
-// The active drawing's sheet as it goes out: the title block's blank
-// MATERIAL and SCALE filled from the first view (its part's material, its
-// scale). What the viewport shows and what an export writes, so they agree.
-Sheet DrawingSheetForOutput(AppState& state);
+// A sheet of the active drawing as it goes out (`sheetId` 0 = the active
+// one): the title block's blank MATERIAL and SCALE filled from the sheet's
+// first view (its part's material, its scale). What the viewport shows and
+// what an export writes, so they agree.
+Sheet DrawingSheetForOutput(AppState& state, uint64_t sheetId = 0);
 
 // Where a view actually lands on the sheet: a folded child's shared axis is
 // locked to its base (design §2), so the stored position's x and/or y may be
@@ -192,13 +193,24 @@ drawing::ResolvedDim ResolveDrawingDim(AppState& state, const DrawingDim& dim);
 // The {0,-12} fallback covers an unprojected view.
 glm::dvec2 AutoDimOffset(AppState& state, const DrawingDim& dim);
 
-// Writes the active drawing to `path` (.svg or .pdf by extension), bringing
-// its views up to date first when `update`. The export_drawing RPC's path,
-// and the GUI Export dialog's through ExportActiveDrawingWhenProjected. Returns
-// false and fills *error on failure. `update` false writes the views as they
-// are (the caller has just brought them up to date, or a parked RPC's job has).
+// Writes the active drawing to `path` (.svg, .pdf or .dxf by extension),
+// bringing its views up to date first when `update`. A PDF is every sheet,
+// a page each; an SVG or a DXF is one sheet a file
+// (docs/drawings/README.md#export): `path` itself for a one-sheet drawing,
+// else `<stem>-<n>.<ext>` per sheet. `sheetId` (0 = all) writes only that
+// sheet, to `path`. `files` gets what was written. The export_drawing RPC's
+// path, and the GUI Export dialog's through ExportActiveDrawingWhenProjected.
+// Returns false and fills *error on failure. `update` false writes the views as
+// they are (the caller has just brought them up to date, or a parked RPC's job
+// has).
 bool ExportActiveDrawing(AppState& state, const std::string& path,
-                         std::string* error, bool update = true);
+                         std::string* error, bool update = true,
+                         uint64_t sheetId = 0,
+                         std::vector<std::string>* files = nullptr);
+// The files ExportActiveDrawing writes for `path` and `sheetId`.
+std::vector<std::string> DrawingExportFiles(const DrawingDocument& dwg,
+                                            const std::string& path,
+                                            uint64_t sheetId);
 
 // File > Export: writes now when nothing needs projecting, else when the
 // last view lands (the progress shown on the drawing panel); an export never

@@ -499,6 +499,7 @@ set(core_sources
     src/core/cam/CamSetupSheet.cpp
     src/core/cam/CamRotaryFeed.cpp
     src/core/drawing/DrawingExport.cpp
+    src/core/drawing/DrawingDxf.cpp
     src/core/drawing/DrawingDimension.cpp
     src/core/drawing/DrawingValidate.cpp
     src/core/drawing/DrawingCallout.cpp

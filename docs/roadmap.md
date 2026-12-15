@@ -27,7 +27,7 @@ command/document layer, of which the GUI is one client
 
 A drawing today has projected, section and detail views, driven
 dimensions, callouts, notes, a parts list with balloons, datum features and
-feature control frames, a title block and SVG/PDF export
+feature control frames, a title block, several sheets and PDF/SVG/DXF export
 ([drawings](drawings/README.md)). Missing, in the order a shop asks for
 them:
 
@@ -37,14 +37,11 @@ them:
 - **Title-block fields** for finish and a structured general tolerance
   (`TitleBlock` holds project, document, material, scale, author, date and
   free-text notes), and a revision block.
-- **Multi-sheet drawings** (a drawing document has one sheet).
 - **Symbols:** surface finish and welds; datum targets, composite frames,
   projected zones and datum modifiers (datum features and single frames
   exist).
 - Balloons laid out round several views as one problem (each view's ring
   is placed in turn).
-- **DXF export of a drawing** (`export_drawing` writes SVG and PDF; DXF exists
-  only for a sheet-metal flat pattern).
 - Exploded views on a drawing.
 
 ## 2. Making what the modeller designs

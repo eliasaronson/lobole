@@ -3,8 +3,8 @@
 How to make a 2D drawing of a part or assembly, in the GUI and over RPC/MCP.
 How it works underneath is in [README.md](README.md).
 
-A **drawing** is its own document kind beside parts and assemblies: one sheet
-of hidden-line **views** projected from a source part or assembly, plus
+A **drawing** is its own document kind beside parts and assemblies: one or
+more **sheets** of hidden-line **views** projected from a source part or assembly, plus
 driven **dimensions** measured off the projected geometry. Measured values
 are recomputed, never stored, so a drawing file is its setup (sheet, views,
 dimensions, notes) plus, in the directory form, each view's last projection
@@ -12,6 +12,12 @@ as a cache ([saved projections](README.md#saved-projections)).
 
 ## Concepts
 
+- **Sheet**: a piece of paper with its own size, orientation and title
+  block, and a name. A drawing has one or more, in order; each view and each
+  free note is on one, and a dimension or a note on a view is on its view's.
+  The title block numbers its sheet (SHEET 2 / 3) from the order. A PDF is
+  every sheet, a page each; an SVG or DXF is one sheet a file
+  ([sheets](README.md#sheets)).
 - **View**: a projection of a source document in a named orientation
   (`front` / `back` / `left` / `right` / `top` / `bottom` / `iso`), placed on
   the sheet at a scale and position. Visible edges draw solid, hidden edges
@@ -112,8 +118,14 @@ as a cache ([saved projections](README.md#saved-projections)).
    does Shift+scroll, and the toolbar's **Fit** recentres. The
    drawing toolbar holds Add view, Update views, the dimension tools, Fit and
    Export.
-2. **Sheet**: paper size (A4–A0, Letter), landscape, and the title block
-   fields (project, document, author, date). The UNITS row is filled in from
+2. **Sheets**: the tabs at the top of the sheet are its sheets; click one to
+   show it, **+** to add a sheet after it (the same size and title block,
+   named "Sheet n"), double-click to rename, and right-click for Move
+   left/right, Rename and Remove (which takes the sheet's views, dimensions
+   and notes with it, and is one undo step). A view row's **Move to sheet**
+   moves it, with every view folded from it. The **Sheet** section is the
+   shown sheet's: its name, paper size (A4–A0, Letter), landscape, and the
+   title block fields (project, document, author, date). The UNITS row is filled in from
    the source document and cannot be typed. Dimension lengths carry no unit
    suffix, as drafting practice wants, which is why that row exists; angles
    keep their `°`.
@@ -165,7 +177,8 @@ as a cache ([saved projections](README.md#saved-projections)).
    again, it replaces the balloons rather than adding more. The panel says
    how many it placed, and names any leaders crossing or rows with no clear
    edge.
-8. **Export** writes the sheet as SVG or PDF. It needs a system file dialog;
+8. **Export** writes every sheet as a PDF, or as SVG or DXF one file a
+   sheet (`name-1.svg`, `name-2.svg`; [export](README.md#export)). It needs a system file dialog;
    without one, use `export_drawing`.
 
 Folding a child from a base view, hiding occurrences or bodies, choosing `fast`, a
@@ -176,20 +189,25 @@ section view, and free text notes are set over RPC.
 ```
 create_drawing {name?, sheet?: {size, landscape, title_block: {project, document,
                 author, date, notes, material, scale}}}
-set_drawing_sheet {size?, landscape?, title_block?}
+set_drawing_sheet {sheet?, name?, index?, active?, size?, landscape?,
+                   title_block?}       # sheet: name or id; else the active one
+add_drawing_sheet {name?, index?, size?, landscape?, title_block?}
+                               # after the active sheet; becomes the active one
+remove_drawing_sheet {sheet}   # with its views, dimensions and notes
+list_drawing_sheets            # in order: id, name, size, active, counts
 add_drawing_view {source, orientation?, scale?, position?, base_view?,
                   configuration?, quality?: "exact"|"fast",
                   hidden?: [occurrence ids or names | body names or feature ids],
                   rotation_deg?, section?: {point: [x, y, z], label?},
                   exploded_view?: an assembly's exploded view, name or id,
-                  dry_run?}     # dry_run: the answer, nothing added
+                  sheet?, dry_run?}  # dry_run: the answer, nothing added
 add_drawing_view {detail: {view, center: [x, y, z], radius_mm, label?},
                   scale, position, name?}   # a detail of another view
 add_harness_view {route, root, source?, scale?, position?, tables?, name?}
                                # a route laid out flat, with its loom's tables
 set_drawing_view {id, position?, scale?, name?, show_hidden?, quality?,
                   base_view?, configuration?, hidden?, rotation_deg?, section?,
-                  exploded_view?}
+                  exploded_view?, sheet?}   # sheet: moves it, folded views too
 update_drawing {budget_s?, async?}  # re-project; per-view curve counts and errors
                                # (waits off the frame; async answers at once)
 list_drawing_views             # placement, stale, and what each projection cost
@@ -203,13 +221,14 @@ add_drawing_note {text, position: [x, y], view?, ref?: {feature_id, element}
                   style?: "text"|"balloon"|"datum"|"fcf",
                   table?: "bends"|"bom"|"wires"|"spools",
                   fcf?: {symbol, tolerance_mm, diameter?, modifier?: "mmc"|"lmc",
-                         datums?: ["A", "B"]}, dim?, dry_run?}
+                         datums?: ["A", "B"]}, dim?, sheet?, dry_run?}
 layout_balloons {views: [ids]} # a balloon on every parts-list row, none crossing
 layout_weld_notes {views: [ids]}       # a weld symbol on every weld joint shown
 set_weld_note {view, joint, shown}     # hide one, or show it again
 list_drawing_notes / remove_drawing_note {id}
 check_drawing {drawing?}       # stale views, dangling refs, overlapping labels
-export_drawing {path}          # .svg or .pdf
+export_drawing {path, sheet?}  # .pdf (every sheet), .svg or .dxf (a file a
+                               # sheet, <stem>-<n>.<ext>); `files` lists them
 ```
 
 `source` is the source document's name. Omit both `scale` and `position` on

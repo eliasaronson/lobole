@@ -315,6 +315,7 @@ add_executable(designer_tests
     test_drawing_hlr.cpp
     test_drawing.cpp
     test_drawing_sheet.cpp
+    test_drawing_sheets.cpp
     test_drawing_frames.cpp
     test_configuration.cpp
 )
@@ -828,6 +829,15 @@ add_test(NAME drawing_sheet_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/drawing_sheet_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(drawing_sheet_smoke PROPERTIES TIMEOUT 120)
+
+# Drawing sheets and DXF: sheets added, renamed, reordered and removed
+# through the RPC, a view moved between them, a PDF a page a sheet, an SVG or
+# a DXF a file a sheet, the DXF read back by ezdxf. Headless.
+add_test(NAME drawing_sheets_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/drawing_sheets_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(drawing_sheets_smoke PROPERTIES TIMEOUT 120
+                     SKIP_RETURN_CODE 77)
 
 # Drawings v151: feature control frames on datum features, a detail view,
 # values along their lines, balloons laid out by the app, an ASME B18.3

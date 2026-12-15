@@ -21,7 +21,7 @@ like an import (`import_stl`, `import_mesh`) is refused naming both
 | OBJ (`.obj`) | [each object a named, coloured body](#obj), sewn as an STL | visual meshes (below) |
 | PLY (`.ply`) | [ASCII or binary](#ply-and-gltf), polygons fanned, a uniform vertex colour kept; any `representation` | visual meshes (below) |
 | glTF (`.glb`, `.gltf`) | [the default scene's meshes, placed](#ply-and-gltf), metres read as mm, Y up stood on Z; any `representation` | visual meshes with PBR materials, part or assembly, instanced |
-| DXF | into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) | a sheet-metal flat pattern (see [../sheetmetal/README.md](../sheetmetal/README.md)) |
+| DXF | into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) | a sheet-metal flat pattern (see [../sheetmetal/README.md](../sheetmetal/README.md)); a drawing sheet ([../drawings/README.md](../drawings/README.md#dxf)) |
 | SVG | into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) | drawing sheets (see [../drawings/README.md](../drawings/README.md)) |
 | PDF | — | drawing sheets |
 
@@ -1443,7 +1443,6 @@ benchmark's `reference.py`, `negative_controls.py` and `villain.py` too
 - 3MF as an export of a part or an assembly (OpenCASCADE has no writer).
   A print job is a 3MF of Loböle's own writing
   ([print jobs](../tolerances/README.md#print-jobs)).
-- DXF of a drawing.
 - A faster sewing of a mesh. The faces `BRepBuilderAPI_MakeShapeOnMesh`
   makes already share their edges, so a shell could be built from them
   directly, in linear time, instead of through the quilt. Unless it kept

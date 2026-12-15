@@ -10,8 +10,209 @@
 #include <cctype>
 #include <cstdio>
 
+DrawingDocument::DrawingDocument() {
+  Sheet first;
+  first.id = m_nextSheetId++;
+  first.name = "Sheet 1";
+  m_sheets.push_back(std::move(first));
+}
+
+Sheet* DrawingDocument::FindSheet(uint64_t id) {
+  for (Sheet& s : m_sheets)
+    if (s.id == id)
+      return &s;
+  return nullptr;
+}
+
+const Sheet* DrawingDocument::FindSheet(uint64_t id) const {
+  for (const Sheet& s : m_sheets)
+    if (s.id == id)
+      return &s;
+  return nullptr;
+}
+
+int DrawingDocument::SheetIndex(uint64_t id) const {
+  for (size_t i = 0; i < m_sheets.size(); ++i)
+    if (m_sheets[i].id == id)
+      return static_cast<int>(i);
+  return -1;
+}
+
+const Sheet* DrawingDocument::SheetNamed(const std::string& nameOrId) const {
+  for (const Sheet& s : m_sheets)
+    if (s.name == nameOrId)
+      return &s;
+  if (!nameOrId.empty() &&
+      std::all_of(nameOrId.begin(), nameOrId.end(),
+                  [](unsigned char c) { return std::isdigit(c); })) {
+    try {
+      return FindSheet(std::stoull(nameOrId));
+    } catch (const std::exception&) {
+      return nullptr; // out of range: no sheet has that id
+    }
+  }
+  return nullptr;
+}
+
+std::string DrawingDocument::SheetList() const {
+  std::string out;
+  for (const Sheet& s : m_sheets) {
+    if (!out.empty())
+      out += ", ";
+    out += "'" + s.name + "' (" + std::to_string(s.id) + ")";
+  }
+  return out;
+}
+
+uint64_t DrawingDocument::ActiveSheetId() const {
+  if (FindSheet(m_activeSheet))
+    return m_activeSheet;
+  return m_sheets.front().id; // a drawing always has a sheet
+}
+
+bool DrawingDocument::SetActiveSheet(uint64_t id) {
+  if (!FindSheet(id))
+    return false;
+  m_activeSheet = id;
+  return true;
+}
+
+std::string
+DrawingDocument::WhySheetNameRefused(uint64_t id,
+                                     const std::string& name) const {
+  if (name.find_first_not_of(" \t") == std::string::npos)
+    return "a sheet's name cannot be blank";
+  for (const Sheet& s : m_sheets)
+    if (s.id != id && s.name == name)
+      return "this drawing already has a sheet named '" + name +
+             "' (its sheets: " + SheetList() + ")";
+  return {};
+}
+
+std::string DrawingDocument::AddSheet(Sheet sheet, int index, uint64_t* idOut) {
+  if (sheet.name.empty())
+    for (size_t n = m_sheets.size() + 1;; ++n) {
+      const std::string name = "Sheet " + std::to_string(n);
+      if (WhySheetNameRefused(0, name).empty()) {
+        sheet.name = name;
+        break;
+      }
+    }
+  if (std::string why = WhySheetNameRefused(0, sheet.name); !why.empty())
+    return why;
+  if (index < 0)
+    index = SheetIndex(ActiveSheetId()) + 1;
+  index = std::clamp(index, 0, static_cast<int>(m_sheets.size()));
+  sheet.id = m_nextSheetId++;
+  m_sheets.insert(m_sheets.begin() + index, std::move(sheet));
+  if (idOut)
+    *idOut = m_sheets[index].id;
+  BumpVersion();
+  return {};
+}
+
+std::string DrawingDocument::RemoveSheet(uint64_t id) {
+  const int index = SheetIndex(id);
+  if (index < 0)
+    return "no sheet " + std::to_string(id) + " (its sheets: " + SheetList() +
+           ")";
+  if (m_sheets.size() == 1)
+    return "a drawing keeps at least one sheet; '" + m_sheets[0].name +
+           "' is its last";
+  std::vector<uint64_t> gone;
+  for (const DrawingView& v : m_views)
+    if (v.sheetId == id)
+      gone.push_back(v.id);
+  std::erase_if(m_notes, [&](const DrawingNote& n) {
+    return SheetOf(n) == id ||
+           (n.viewId != 0 &&
+            std::find(gone.begin(), gone.end(), n.viewId) != gone.end());
+  });
+  for (uint64_t v : gone)
+    RemoveView(v);
+  m_sheets.erase(m_sheets.begin() + index);
+  BumpVersion();
+  return {};
+}
+
+std::string DrawingDocument::MoveSheet(uint64_t id, int index) {
+  const int from = SheetIndex(id);
+  if (from < 0)
+    return "no sheet " + std::to_string(id) + " (its sheets: " + SheetList() +
+           ")";
+  index = std::clamp(index, 0, static_cast<int>(m_sheets.size()) - 1);
+  if (index == from)
+    return {};
+  Sheet s = std::move(m_sheets[from]);
+  m_sheets.erase(m_sheets.begin() + from);
+  m_sheets.insert(m_sheets.begin() + index, std::move(s));
+  BumpVersion();
+  return {};
+}
+
+std::string DrawingDocument::RenameSheet(uint64_t id, const std::string& name) {
+  Sheet* s = FindSheet(id);
+  if (!s)
+    return "no sheet " + std::to_string(id) + " (its sheets: " + SheetList() +
+           ")";
+  if (std::string why = WhySheetNameRefused(id, name); !why.empty())
+    return why;
+  if (s->name != name) {
+    s->name = name;
+    BumpVersion();
+  }
+  return {};
+}
+
+std::string DrawingDocument::MoveViewToSheet(uint64_t viewId,
+                                             uint64_t sheetId) {
+  DrawingView* view = FindView(viewId);
+  if (!view)
+    return "no view " + std::to_string(viewId);
+  if (!FindSheet(sheetId))
+    return "no sheet " + std::to_string(sheetId) +
+           " (its sheets: " + SheetList() + ")";
+  if (view->baseViewId != 0) {
+    const DrawingView* base = FindView(view->baseViewId);
+    return "view '" + view->name + "' is folded from '" +
+           (base ? base->name : std::to_string(view->baseViewId)) +
+           "' and stays aligned to it: move '" +
+           (base ? base->name : std::string("its base")) + "' instead";
+  }
+  // The view and everything folded from it, transitively.
+  std::vector<uint64_t> family{viewId};
+  for (size_t i = 0; i < family.size(); ++i)
+    for (const DrawingView& v : m_views)
+      if (v.baseViewId == family[i])
+        family.push_back(v.id);
+  bool moved = false;
+  for (DrawingView& v : m_views)
+    if (std::find(family.begin(), family.end(), v.id) != family.end() &&
+        v.sheetId != sheetId) {
+      v.sheetId = sheetId;
+      moved = true;
+    }
+  if (moved)
+    BumpVersion();
+  return {};
+}
+
+uint64_t DrawingDocument::SheetOf(const DrawingNote& note) const {
+  if (note.viewId == 0)
+    return note.sheetId;
+  const DrawingView* v = FindView(note.viewId);
+  return v ? v->sheetId : 0;
+}
+
+uint64_t DrawingDocument::SheetOf(const DrawingDim& dim) const {
+  const DrawingView* v = FindView(dim.viewId);
+  return v ? v->sheetId : 0;
+}
+
 uint64_t DrawingDocument::AddView(DrawingView view) {
   view.id = m_nextId++;
+  if (view.sheetId == 0)
+    view.sheetId = ActiveSheetId();
   m_views.push_back(std::move(view));
   BumpVersion();
   return m_views.back().id;
@@ -68,6 +269,8 @@ bool DrawingDocument::RemoveDim(uint64_t id) {
 
 uint64_t DrawingDocument::AddNote(DrawingNote note) {
   note.id = m_nextId++;
+  if (note.viewId == 0 && note.sheetId == 0)
+    note.sheetId = ActiveSheetId();
   m_notes.push_back(std::move(note));
   BumpVersion();
   return m_notes.back().id;

@@ -231,6 +231,9 @@ jobs:
           # tag detector's present API.
           python3 -m pip install --user --break-system-packages \
             'opencv-python-headless>=4.7' 'numpy>=1.24'
+          # The independent reader drawing_sheets_smoke checks an exported
+          # DXF with.
+          python3 -m pip install --user --break-system-packages 'ezdxf>=1.1'
 
       # See the gui-suite job: the save half runs on failure too, so a red
       # test step still leaves a warm compile cache behind.

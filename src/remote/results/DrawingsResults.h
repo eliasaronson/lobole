@@ -39,8 +39,10 @@ struct DrawingIssueRow {
   std::optional<uint64_t> other_view;
   std::optional<uint64_t> dim;
   std::optional<uint64_t> note;
+  // The sheet it is on: each is checked alone.
+  uint64_t sheet;
 };
-LOBOLE_RESULT(DrawingIssueRow, detail, kind, view, other_view, dim, note)
+LOBOLE_RESULT(DrawingIssueRow, detail, kind, view, other_view, dim, note, sheet)
 
 struct DrawingCheckAnswer {
   size_t dims;
@@ -122,6 +124,8 @@ struct DrawingViewRow {
   std::vector<uint64_t> hidden;
   uint64_t id;
   std::string name;
+  // The id of the sheet it is drawn on.
+  uint64_t sheet;
   std::string orientation;
   std::vector<double> position;
   std::string quality;
@@ -141,9 +145,9 @@ struct DrawingViewRow {
   std::optional<DrawingViewHarness> harness;
 };
 LOBOLE_RESULT(DrawingViewRow, base_view, bbox, bend_lines, configuration, cost,
-              curves, has_geometry, hidden, id, name, orientation, position,
-              quality, scale, show_hidden, source_id, stale, section, detail,
-              exploded_view, warnings, error, rotation_deg, scale_expr,
+              curves, has_geometry, hidden, id, name, sheet, orientation,
+              position, quality, scale, show_hidden, source_id, stale, section,
+              detail, exploded_view, warnings, error, rotation_deg, scale_expr,
               position_expr, rotation_deg_expr, harness)
 
 struct DrawingViewsAnswer {
@@ -294,12 +298,14 @@ struct DrawingNoteRow {
   std::string table;
   std::string text;
   uint64_t view;
+  // A free note's sheet, else its view's.
+  uint64_t sheet;
   std::optional<DrawingFcf> fcf;
   std::optional<uint64_t> dim;
   std::optional<std::vector<uint64_t>> joint;
 };
 LOBOLE_RESULT(DrawingNoteRow, error, id, leader_resolved, pos, resolved,
-              resolved_text, style, table, text, view, fcf, dim, joint)
+              resolved_text, style, table, text, view, sheet, fcf, dim, joint)
 
 struct DrawingNotesAnswer {
   std::vector<DrawingNoteRow> notes;
@@ -319,13 +325,47 @@ struct DrawingCreated : ProjectEdit {
 };
 LOBOLE_RESULT_EXTENDS(DrawingCreated, ProjectEdit, index, name, id, size)
 
-// set_drawing_sheet: the paper as it now is; extent [w, h] in sheet mm.
+// set_drawing_sheet, add_drawing_sheet: the sheet as it now is, its place
+// (`index`, 0-based) and its paper; extent [w, h] in sheet mm.
 struct DrawingSheetSet : ProjectEdit {
+  uint64_t id;
+  std::string name;
+  size_t index;
+  bool active;
   std::string size;
   bool landscape;
   std::array<double, 2> extent;
 };
-LOBOLE_RESULT_EXTENDS(DrawingSheetSet, ProjectEdit, size, landscape, extent)
+LOBOLE_RESULT_EXTENDS(DrawingSheetSet, ProjectEdit, id, name, index, active,
+                      size, landscape, extent)
+
+// One sheet of the drawing, as list_drawing_sheets lists it.
+struct DrawingSheetInfo {
+  uint64_t id;
+  std::string name;
+  size_t index;
+  bool active;
+  std::string size;
+  bool landscape;
+  std::array<double, 2> extent;
+  size_t views;
+  size_t dims;
+  size_t notes;
+};
+LOBOLE_RESULT(DrawingSheetInfo, id, name, index, active, size, landscape,
+              extent, views, dims, notes)
+
+struct DrawingSheetsAnswer {
+  std::vector<DrawingSheetInfo> sheets;
+};
+LOBOLE_RESULT(DrawingSheetsAnswer, sheets)
+
+// remove_drawing_sheet: what went with it.
+struct DrawingSheetRemoved : ProjectEdit {
+  std::vector<uint64_t> views;
+  size_t notes;
+};
+LOBOLE_RESULT_EXTENDS(DrawingSheetRemoved, ProjectEdit, views, notes)
 
 // add_drawing_view: the view (no id on a dry run, which says so and lists
 // the check_drawing rows it would add), where it went and what it cost.
@@ -407,12 +447,16 @@ struct DrawingUpdated {
 };
 LOBOLE_RESULT(DrawingUpdated, views, job, job_id)
 
-// export_drawing: the file, its views, and check_drawing's rows.
+// export_drawing: the file, its views, and check_drawing's rows. `files`
+// is every file written -- one for a PDF, one a sheet for an SVG or a DXF
+// of several sheets -- and `sheets` how many sheets they hold.
 struct DrawingExported {
   std::string path;
   size_t views;
   std::vector<DrawingIssueRow> issues;
+  std::vector<std::string> files;
+  size_t sheets;
 };
-LOBOLE_RESULT(DrawingExported, path, views, issues)
+LOBOLE_RESULT(DrawingExported, path, views, issues, files, sheets)
 
 } // namespace remote

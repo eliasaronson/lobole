@@ -46,16 +46,41 @@ static constexpr MethodDoc DrawingMethods[] = {
      "name?:string, sheet?:object", remote::NotInBatch,
      remote::Returns<DrawingCreated>()},
     {"set_drawing_sheet",
-     "Edit the active drawing's sheet {size?, landscape?, title_block?}. "
-     "Answers the paper: `size` its name, `extent` [width, height] in mm.",
-     "landscape, size, title_block", remote::NoFlags,
+     "Edit a sheet of the active drawing {sheet?, name?, index?, active?, "
+     "size?, landscape?, title_block?}: `sheet` (name or id; default the "
+     "active one) is which, `name` renames it, `index` moves it in the "
+     "order (0-based; sheet n of N is the n-th) and `active: true` shows it "
+     "-- what a call naming no sheet then acts on. A name taken or blank, "
+     "and an unknown sheet or size, are refused naming the accepted ones "
+     "(docs/drawings/README.md#sheets). Answers the sheet and its paper: "
+     "`size` its name, `extent` [width, height] in mm.",
+     "active, index, landscape, name, sheet, size, title_block",
+     remote::NoFlags, remote::Returns<DrawingSheetSet>()},
+    {"add_drawing_sheet",
+     "Add a sheet to the active drawing {name?, index?, size?, landscape?, "
+     "title_block?}, after the active one unless `index` says where. Its "
+     "paper and title block start as the active sheet's; `name` defaults "
+     "to the next free \"Sheet n\". It becomes the active sheet. Answers "
+     "as set_drawing_sheet: `extent` [width, height] in mm.",
+     "index, landscape, name, size, title_block", remote::NoFlags,
      remote::Returns<DrawingSheetSet>()},
+    {"remove_drawing_sheet",
+     "Remove a sheet {sheet} (name or id) and everything on it: its views, "
+     "their dimensions and notes, its free notes. The last sheet is "
+     "refused. Answers the views that went.",
+     "sheet", remote::NoFlags, remote::Returns<DrawingSheetRemoved>()},
+    {"list_drawing_sheets",
+     "The active drawing's sheets in order: id, name, paper, which is "
+     "active, and how many views, dims and notes each holds.",
+     "", remote::NoFlags, remote::Returns<DrawingSheetsAnswer>()},
     {"list_drawings", "List drawing documents.", "", remote::NoFlags,
      remote::Returns<DrawingListAnswer>()},
     {"set_drawing_view",
      "Edit a view {id, position?, scale?, name?, "
-     "show_hidden?, quality?, base_view?, configuration?, rotation_deg?}; "
-     "folded axes note. `rotation_deg` turns the view on the sheet, "
+     "show_hidden?, quality?, base_view?, configuration?, rotation_deg?, "
+     "sheet?}; folded axes note. `sheet` moves it, and the views folded "
+     "from it, to that sheet (a folded view moves with its base). "
+     "`rotation_deg` turns the view on the sheet, "
      "counter-clockwise about its own direction (a part modelled along X "
      "drawn upright is its front view at 90). "
      "`configuration` (name or id of the SOURCE part's configurations; 0 = "
@@ -101,7 +126,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "off the frame "
      "on a windowed instance, the call waiting for it (see update_drawing).",
      "base_view, configuration, detail, exploded_view, hidden, id, name, "
-     "position, quality, rotation_deg, scale, section, show_hidden, "
+     "position, quality, rotation_deg, scale, section, sheet, show_hidden, "
      "position_expr, rotation_deg_expr, scale_expr",
      remote::NoFlags, remote::Returns<DrawingViewSet>()},
     {"check_drawing",
@@ -115,7 +140,9 @@ static constexpr MethodDoc DrawingMethods[] = {
      "drawing, update", remote::NoFlags, remote::Returns<DrawingCheckAnswer>()},
     {"add_drawing_view",
      "Add an HLR view of a part/assembly {drawing, source, orientation, "
-     "scale, position, configuration?, rotation_deg?}. `rotation_deg` turns "
+     "scale, position, configuration?, rotation_deg?, sheet?}. `sheet` "
+     "(name or id; default the active one) is the sheet it goes on; a "
+     "folded view goes on its base's. `rotation_deg` turns "
      "it on the sheet (see set_drawing_view). "
      "`configuration` (name or id of the SOURCE part's configurations; 0 = "
      "whatever it has active) draws the part in that variant, so a sheet of "
@@ -167,7 +194,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "it was.",
      "base_view, configuration, detail, drawing, dry_run, exploded_view, "
      "hidden, name, orientation, position, quality, rotation_deg, scale, "
-     "section, source, position_expr, rotation_deg_expr, scale_expr",
+     "section, sheet, source, position_expr, rotation_deg_expr, scale_expr",
      remote::NoFlags, remote::Returns<DrawingViewAdded>()},
     {"remove_drawing_view",
      "Remove a view by id (and its dimensions and saved projection). Nothing "
@@ -259,14 +286,20 @@ static constexpr MethodDoc DrawingMethods[] = {
      "name?:string",
      remote::NoFlags, remote::Returns<DrawingHarnessAnswer>()},
     {"export_drawing",
-     "Export the drawing to SVG or PDF by extension {path}. The views are "
+     "Export the drawing to SVG, PDF or DXF by extension {path, sheet?}. A "
+     "PDF holds every sheet, a page each; an SVG or a DXF is one sheet a "
+     "file -- `path` itself for a one-sheet drawing or with `sheet` (name or "
+     "id), else <stem>-<n>.<ext> per sheet, listed in `files`. A DXF is "
+     "R2000, sheet mm, layers by kind, dimensions exploded "
+     "(docs/drawings/README.md#dxf). The views are "
      "brought up to date first: a stale or half-projected sheet is never "
      "written."
      " The call waits for its projection "
      "without holding the frame: it projects on a `drawing` job "
      "(background_jobs) and the answer comes when the views land; "
      "cancel_background_job {kind: \"drawing\"} refuses it.",
-     "path:string", remote::NotInBatch, remote::Returns<DrawingExported>()},
+     "path:string, sheet?:int|string", remote::NotInBatch,
+     remote::Returns<DrawingExported>()},
     {"add_drawing_note",
      "Add a text note ({{expression}} resolves project variables, or "
      "source-part variables with view) {text, position: [x,y] sheet mm, view?, "
@@ -306,7 +339,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "dim, dry_run, fcf, position, ref, style, table, text, view",
+     "dim, dry_run, fcf, position, ref, sheet, style, table, text, view",
      remote::NoFlags, remote::Returns<DrawingNoteAdded>()},
     {"layout_balloons",
      "Balloon every row of the sheet's parts list round the given views "
@@ -369,6 +402,23 @@ SheetSize ParseSheetSizeOrThrow(const std::string& s) {
                              "' (expected one of: a4, a3, a2, a1, a0, "
                              "letter)");
   return size;
+}
+
+// A `sheet` naming one of the drawing's sheets, by name or id; anything
+// else is refused naming the sheets there are.
+uint64_t SheetParam(const DrawingDocument& dwg, const json& v) {
+  const Sheet* s = nullptr;
+  if (v.is_string())
+    s = dwg.SheetNamed(v.get<std::string>());
+  else if (v.is_number_unsigned() ||
+           (v.is_number_integer() && v.get<int64_t>() > 0))
+    s = dwg.FindSheet(v.get<uint64_t>());
+  if (!s)
+    throw std::runtime_error("no sheet " + v.dump() +
+                             " in this drawing; a sheet is named by its name "
+                             "or id (its sheets: " +
+                             dwg.SheetList() + ")");
+  return s->id;
 }
 
 // A `sheet` parameter that is not an object dies deep in nlohmann as a raw
@@ -592,6 +642,7 @@ std::vector<DrawingIssueRow> DrawingIssuesOf(ui::AppState& state) {
       ij.note = i.noteId;
     if (i.dimId)
       ij.dim = i.dimId;
+    ij.sheet = i.sheetId;
     arr.push_back(std::move(ij));
   }
   return arr;
@@ -850,11 +901,24 @@ DrawingView AddViewFromParams(ui::AppState& state, const RpcParams& p,
     v.hidden = ParseHidden(state, v, p.at("hidden"));
   if (p.contains("exploded_view"))
     v.explodedView = ParseExplodedView(state, v, p.at("exploded_view"));
+  // The sheet: named, else the active one; a folded view is aligned to its
+  // base, so it is on the base's sheet.
+  v.sheetId = p.contains("sheet") ? SheetParam(*state.drawing, p.at("sheet"))
+                                  : state.drawing->ActiveSheetId();
+  if (v.baseViewId != 0)
+    if (const DrawingView* base = state.drawing->FindView(v.baseViewId)) {
+      if (p.contains("sheet") && v.sheetId != base->sheetId)
+        throw std::runtime_error(
+            "a view folded from '" + base->name +
+            "' is aligned to it, so it goes on its sheet ('" +
+            state.drawing->FindSheet(base->sheetId)->name + "')");
+      v.sheetId = base->sheetId;
+    }
   if (p.contains("position")) {
     const json& pos = p.at("position");
     v.position = {pos.at(0).get<double>(), pos.at(1).get<double>()};
   } else { // default to the sheet centre
-    v.position = ChromeOf(state.drawing->GetSheet()).extent * 0.5;
+    v.position = ChromeOf(*state.drawing->FindSheet(v.sheetId)).extent * 0.5;
   }
   return v;
 }
@@ -1049,6 +1113,7 @@ DrawingViewRow DrawingViewRowOf(ui::AppState& state, const DrawingView& view) {
   DrawingViewRow vj;
   vj.id = view.id;
   vj.name = view.name;
+  vj.sheet = view.sheetId;
   vj.source_id = view.sourceDocId;
   vj.orientation = ViewOrientationToString(view.orientation);
   vj.scale = view.scale.value;
@@ -1226,13 +1291,25 @@ DrawingCheckAnswer CheckDrawingAnswer(ui::AppState& state) {
 // export_drawing's answer: the file written (`update` brings the views up to
 // date first, waiting), and the layout report, so a script cannot miss a
 // broken sheet.
-DrawingExported ExportDrawingAnswer(ui::AppState& state,
-                                    const std::string& path, bool update) {
+DrawingExported ExportDrawingAnswer(ui::AppState& state, const RpcParams& p,
+                                    bool update) {
+  const std::string path = p.at("path").get<std::string>();
+  const uint64_t sheet =
+      p.contains("sheet") ? SheetParam(*state.drawing, p.at("sheet")) : 0;
   std::string err;
-  if (!ui::ExportActiveDrawing(state, path, &err, update))
+  std::vector<std::string> files;
+  if (!ui::ExportActiveDrawing(state, path, &err, update, sheet, &files))
     throw std::runtime_error(err);
-  return DrawingExported{path, state.drawing->ViewCount(),
-                         DrawingIssuesOf(state)};
+  DrawingExported out;
+  out.path = path;
+  out.views = 0;
+  for (const DrawingView& v : state.drawing->GetViews())
+    if (sheet == 0 || v.sheetId == sheet)
+      ++out.views;
+  out.issues = DrawingIssuesOf(state);
+  out.files = files;
+  out.sheets = sheet != 0 ? 1 : state.drawing->GetSheets().size();
+  return out;
 }
 
 // A request waiting on the drawing's projection
@@ -1286,8 +1363,7 @@ public:
       (void)p.contains("update");
       answer = Answer(CheckDrawingAnswer(state));
     } else {
-      answer = Answer(ExportDrawingAnswer(
-          state, p.at("path").get<std::string>(), /*update=*/false));
+      answer = Answer(ExportDrawingAnswer(state, p, /*update=*/false));
     }
     return Next::Answer;
   }
@@ -1345,7 +1421,8 @@ std::unique_ptr<Parking> ParkDrawingRequest(ui::AppState& state,
     // run in flight: right after an open or a tab switch the views are
     // still projecting, and a note on one would read as not resolving.
     if (!state.drawingRun || m == "create_drawing" || m == "list_drawings" ||
-        m == "set_drawing_sheet")
+        m == "set_drawing_sheet" || m == "add_drawing_sheet" ||
+        m == "list_drawing_sheets")
       return nullptr;
     for (const MethodDoc& row : DrawingMethodDocs())
       if (m == row.name)
@@ -1415,6 +1492,70 @@ json SheetEditOf(const RpcParams& p) {
     if (p.contains(key))
       sj[key] = p.at(key);
   return sj;
+}
+
+// set_drawing_sheet and add_drawing_sheet: edit a sheet of the active
+// drawing, or add one. Every parameter is checked before anything changes.
+// `target` is the sheet to edit, 0 to add one; `activate` shows it.
+DrawingSheetSet EditDrawingSheet(ui::AppState& state, const RpcParams& p,
+                                 uint64_t target, bool activate) {
+  DrawingDocument& dwg = *state.drawing;
+  const bool adding = target == 0;
+  if (p.contains("size"))
+    ParseSheetSizeOrThrow(p.at("size").get<std::string>()); // validate first
+  if (p.contains("title_block") && !p.at("title_block").is_object())
+    throw std::runtime_error(
+        "title_block is an object of strings: {project?, document?, "
+        "author?, date?, notes?, material?, scale?}");
+  if (p.contains("name") &&
+      (!p.at("name").is_string() ||
+       !dwg.WhySheetNameRefused(target, p.at("name").get<std::string>())
+            .empty()))
+    throw std::runtime_error(
+        p.at("name").is_string()
+            ? dwg.WhySheetNameRefused(target, p.at("name").get<std::string>())
+            : std::string("a sheet's name is a string"));
+  int index = -1;
+  if (p.contains("index")) {
+    const int most =
+        static_cast<int>(dwg.GetSheets().size()) - (adding ? 0 : 1);
+    index = remote::IntParam(p.at("index"), "index (a sheet's place)", 0, most);
+  }
+  ui::SnapshotDrawing(state);
+  uint64_t id = target;
+  if (adding) {
+    // A new sheet follows the active one: its paper and title block.
+    Sheet sheet = dwg.ActiveSheet();
+    sheet.name = p.value("name", std::string{});
+    ApplySheetJson(sheet, SheetEditOf(p));
+    if (const std::string why = dwg.AddSheet(sheet, index, &id); !why.empty()) {
+      state.drawingHistory.undo.pop_back(); // nothing changed
+      throw std::runtime_error(why);
+    }
+    dwg.SetActiveSheet(id);
+  } else {
+    ApplySheetJson(*dwg.FindSheet(id), SheetEditOf(p));
+    if (p.contains("name"))
+      (void)dwg.RenameSheet(id, p.at("name").get<std::string>());
+    if (index >= 0)
+      (void)dwg.MoveSheet(id, index);
+    if (activate)
+      dwg.SetActiveSheet(id);
+  }
+  dwg.BumpVersion();
+  if (id == dwg.ActiveSheetId())
+    state.sheetView.scale = 0.0; // refit the 2D camera to the paper
+  const Sheet& sheet = *dwg.FindSheet(id);
+  const SheetChrome chrome = ChromeOf(sheet);
+  DrawingSheetSet out;
+  out.id = sheet.id;
+  out.name = sheet.name;
+  out.index = static_cast<size_t>(dwg.SheetIndex(sheet.id));
+  out.active = sheet.id == dwg.ActiveSheetId();
+  out.size = SheetSizeToString(sheet.size);
+  out.landscape = sheet.landscape;
+  out.extent = {chrome.extent.x, chrome.extent.y};
+  return out;
 }
 
 // The answer the call made for real gave, kept by the branch for the dry
@@ -1518,37 +1659,82 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     }
     const size_t idx = ui::AddDrawing(state, name);
     if (p.contains("sheet") && state.drawing) {
-      ApplySheetJson(state.drawing->GetSheet(), p.at("sheet"));
+      ApplySheetJson(state.drawing->ActiveSheet(), p.at("sheet"));
       state.drawing->BumpVersion();
     }
     DrawingCreated out;
     out.index = idx;
     out.name = name;
     out.id = state.parts[idx].id;
-    out.size = SheetSizeToString(state.drawing->GetSheet().size);
+    out.size = SheetSizeToString(state.drawing->ActiveSheet().size);
     return remote::Answer(out);
   }
   if (m == "set_drawing_sheet") {
-    // Edit the active drawing's sheet after creation (was GUI-only). params:
-    // {size?, landscape?, title_block?{project,document,author,date,notes}}.
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    if (p.contains("size"))
-      ParseSheetSizeOrThrow(p.at("size").get<std::string>()); // validate first
-    if (p.contains("title_block") && !p.at("title_block").is_object())
-      throw std::runtime_error(
-          "title_block is an object of strings: {project?, document?, "
-          "author?, date?, notes?}");
+    const uint64_t target = p.contains("sheet")
+                                ? SheetParam(*state.drawing, p.at("sheet"))
+                                : state.drawing->ActiveSheetId();
+    if (p.contains("active") && !p.at("active").is_boolean())
+      throw std::runtime_error("active is true or false");
+    // rpc-params: index, landscape, name, size, title_block
+    return remote::Answer(
+        EditDrawingSheet(state, p, target, p.value("active", false)));
+  }
+  if (m == "add_drawing_sheet") {
+    if (!state.drawing)
+      throw std::runtime_error("the active document is not a drawing");
+    // rpc-params: index, landscape, name, size, title_block
+    return remote::Answer(EditDrawingSheet(state, p, 0, true));
+  }
+  if (m == "remove_drawing_sheet") {
+    if (!state.drawing)
+      throw std::runtime_error("the active document is not a drawing");
+    DrawingDocument& dwg = *state.drawing;
+    if (!p.contains("sheet"))
+      throw std::runtime_error("name the sheet to remove (`sheet`, its name "
+                               "or id; its sheets: " +
+                               dwg.SheetList() + ")");
+    const uint64_t id = SheetParam(dwg, p.at("sheet"));
+    if (dwg.GetSheets().size() == 1)
+      throw std::runtime_error(dwg.RemoveSheet(id)); // the last: refused
+    DrawingSheetRemoved out;
+    out.notes = 0;
+    for (const DrawingView& v : dwg.GetViews())
+      if (v.sheetId == id)
+        out.views.push_back(v.id);
+    for (const DrawingNote& n : dwg.GetNotes())
+      if (dwg.SheetOf(n) == id)
+        ++out.notes;
     ui::SnapshotDrawing(state);
-    // rpc-params: size, landscape, title_block
-    ApplySheetJson(state.drawing->GetSheet(), SheetEditOf(p));
-    state.drawing->BumpVersion();
-    state.sheetView.scale = 0.0; // refit the 2D camera to the new paper
-    const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
-    DrawingSheetSet out;
-    out.size = SheetSizeToString(state.drawing->GetSheet().size);
-    out.landscape = state.drawing->GetSheet().landscape;
-    out.extent = {chrome.extent.x, chrome.extent.y};
+    (void)dwg.RemoveSheet(id);
+    ui::ReassembleDrawingViews(state); // drop the removed views' geometry
+    state.sheetView.scale = 0.0;
+    return remote::Answer(out);
+  }
+  if (m == "list_drawing_sheets") {
+    if (!state.drawing)
+      throw std::runtime_error("the active document is not a drawing");
+    const DrawingDocument& dwg = *state.drawing;
+    DrawingSheetsAnswer out;
+    for (const Sheet& sheet : dwg.GetSheets()) {
+      DrawingSheetInfo& row = out.sheets.emplace_back();
+      const SheetChrome chrome = ChromeOf(sheet);
+      row.id = sheet.id;
+      row.name = sheet.name;
+      row.index = static_cast<size_t>(dwg.SheetIndex(sheet.id));
+      row.active = sheet.id == dwg.ActiveSheetId();
+      row.size = SheetSizeToString(sheet.size);
+      row.landscape = sheet.landscape;
+      row.extent = {chrome.extent.x, chrome.extent.y};
+      row.views = row.dims = row.notes = 0;
+      for (const DrawingView& v : dwg.GetViews())
+        row.views += v.sheetId == sheet.id ? 1 : 0;
+      for (const DrawingDim& d : dwg.GetDims())
+        row.dims += dwg.SheetOf(d) == sheet.id ? 1 : 0;
+      for (const DrawingNote& n : dwg.GetNotes())
+        row.notes += dwg.SheetOf(n) == sheet.id ? 1 : 0;
+    }
     return remote::Answer(out);
   }
   if (m == "list_drawings") {
@@ -1612,6 +1798,10 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       v.scale = p.at("scale").get<double>();
       if (!(v.scale > 0.0))
         throw std::runtime_error("scale must be positive");
+      // A detail may stand on another sheet than its parent's.
+      v.sheetId = p.contains("sheet")
+                      ? SheetParam(*state.drawing, p.at("sheet"))
+                      : state.drawing->ActiveSheetId();
       const json& pos = p.at("position");
       v.position = {pos.at(0).get<double>(), pos.at(1).get<double>()};
       v.name = p.value("name", "detail " + v.detail.label);
@@ -1708,8 +1898,20 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
               " is a harness, laid out flat from its route: `" + key +
               "` means nothing to it (it takes name, position and scale)");
     const DrawingView edited = SetViewFromParams(state, *view, p);
+    // To another sheet, checked before anything changes: a folded view
+    // moves with its base, not alone.
+    uint64_t toSheet = 0;
+    if (p.contains("sheet")) {
+      toSheet = SheetParam(*state.drawing, p.at("sheet"));
+      DrawingDocument probe = *state.drawing;
+      if (const std::string why = probe.MoveViewToSheet(view->id, toSheet);
+          !why.empty())
+        throw std::runtime_error(why);
+    }
     ui::SnapshotDrawing(state);
     *view = edited;
+    if (toSheet != 0)
+      (void)state.drawing->MoveViewToSheet(view->id, toSheet);
     state.drawing->BumpVersion();
     // Assembled again from what each view keeps; only a change that is a
     // new projection (orientation, section, hidden, quality...) projects.
@@ -1869,6 +2071,15 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       if (!state.drawing->FindView(n.viewId))
         throw std::runtime_error("no such view");
     }
+    if (p.contains("sheet")) {
+      const uint64_t sheet = SheetParam(*state.drawing, p.at("sheet"));
+      if (n.viewId != 0 && state.drawing->FindView(n.viewId)->sheetId != sheet)
+        throw std::runtime_error("a note on view " + std::to_string(n.viewId) +
+                                 " is on that view's sheet; drop `sheet`, "
+                                 "or `view` for a free note");
+      if (n.viewId == 0)
+        n.sheetId = sheet;
+    }
     if (p.contains("ref")) {
       if (n.viewId == 0)
         throw std::runtime_error(
@@ -1931,6 +2142,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       row.error = rn.error;
       row.pos = {n.pos.x, n.pos.y};
       row.view = n.viewId;
+      row.sheet = state.drawing->SheetOf(n);
       row.table = NoteTableToString(n.table);
       row.style = NoteStyleToString(n.style);
       row.leader_resolved = rn.hasLeader;
@@ -2104,7 +2316,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     if (target == nullptr)
       throw std::runtime_error("the active document is not a drawing");
     if (const std::string why =
-            ui::WhyHarnessRefused(state, req, target->GetSheet());
+            ui::WhyHarnessRefused(state, req, target->ActiveSheet());
         !why.empty())
       throw std::runtime_error("add_harness_view: " + why);
     SelectDrawing(state, p);
@@ -2127,8 +2339,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "export_drawing") {
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    return remote::Answer(ExportDrawingAnswer(
-        state, p.at("path").get<std::string>(), /*update=*/true));
+    return remote::Answer(ExportDrawingAnswer(state, p, /*update=*/true));
   }
   if (m == "list_drawing_geometry") {
     // Discovery for dimensioning: the distinct source edges/silhouettes of a

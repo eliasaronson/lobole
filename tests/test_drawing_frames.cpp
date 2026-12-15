@@ -223,7 +223,7 @@ TEST_CASE("A linear value is written along its line, readable from the "
 
   // The exporters turn it the same way.
   DrawingDocument doc;
-  doc.GetSheet().size = SheetSize::A3;
+  doc.ActiveSheet().size = SheetSize::A3;
   const fs::path svg = fs::temp_directory_path() / "aligned.svg";
   const fs::path pdf = fs::temp_directory_path() / "aligned.pdf";
   REQUIRE(DrawingExport::SaveSVG(doc, {view}, {rh, rw}, svg.string(), nullptr));
@@ -336,7 +336,7 @@ TEST_CASE("Balloons go round the view with no two leaders crossing",
 TEST_CASE("check_drawing names crossing balloon leaders",
           "[drawing][balloons]") {
   DrawingDocument doc;
-  doc.GetSheet().size = SheetSize::A3;
+  doc.ActiveSheet().size = SheetSize::A3;
   std::vector<drawing::ResolvedNote> notes(2);
   for (int i = 0; i < 2; ++i) {
     notes[i].id = 10 + i;

@@ -184,15 +184,115 @@ drawing::SheetGraphics AlignedValue(const drawing::ResolvedDim& d) {
 } // namespace
 
 std::vector<TitleRow> TitleBlockRows(const Sheet& sheet,
-                                     const units::System& units) {
+                                     const units::System& units, int number,
+                                     int count) {
   return {{"PROJECT", sheet.titleBlock.project},
           {"DOCUMENT", sheet.titleBlock.document},
           {"MATERIAL", sheet.titleBlock.material},
           {"SCALE", sheet.titleBlock.scale},
           {"AUTHOR", sheet.titleBlock.author},
           {"DATE", sheet.titleBlock.date},
-          {"UNITS", core::UnitsLabel(units)},
+          {"UNITS", core::UnitsLabel(units), "SHEET",
+           std::to_string(number) + " / " + std::to_string(count)},
           {"NOTES", sheet.titleBlock.notes}};
+}
+
+namespace {
+// The one-sheet forms' SheetOut: the document's active sheet.
+SheetOut OutOf(const DrawingDocument& doc,
+               const std::vector<drawing::SheetView>& views,
+               const std::vector<drawing::ResolvedDim>& dims,
+               const std::vector<drawing::ResolvedNote>& notes) {
+  SheetOut so;
+  so.sheet = doc.ActiveSheet();
+  so.number = doc.SheetIndex(so.sheet.id) + 1;
+  so.count = static_cast<int>(doc.GetSheets().size());
+  so.views = views;
+  so.dims = dims;
+  so.notes = notes;
+  return so;
+}
+
+// One page's content stream (PDF path and text operators, in points).
+std::string PdfPage(const SheetOut& so, const units::System& units);
+} // namespace
+
+namespace {
+// A label as the SVG and the PDF set it: knocked out of what it sits on,
+// each line centred, the first line's middle at `at`.
+void LabelGraphics(drawing::SheetGraphics& g, glm::dvec2 at,
+                   const std::string& text) {
+  glm::dvec2 mn, mx;
+  drawing::TextKnockout(at, text, mn, mx);
+  g.knockouts.push_back({mn, {mx.x, mn.y}, mx, {mn.x, mx.y}});
+  double y = at.y - kTextDrop;
+  for (size_t start = 0; start <= text.size();) {
+    const size_t nl = text.find('\n', start);
+    g.texts.push_back(
+        {{at.x, y},
+         text.substr(start, nl == std::string::npos ? nl : nl - start)});
+    if (nl == std::string::npos)
+      break;
+    start = nl + 1;
+    y -= drawing::kLabelLineMM;
+  }
+}
+
+void ArrowGraphics(drawing::SheetGraphics& g, glm::dvec2 tip, glm::dvec2 dir) {
+  const glm::dvec2 n(-dir.y, dir.x);
+  const double len = 2.2, w = 0.8; // mm, as the SVG and the PDF draw it
+  const glm::dvec2 base = tip - dir * len;
+  g.fills.push_back({tip, base + n * w, base - n * w});
+}
+} // namespace
+
+drawing::SheetGraphics DimGraphics(const drawing::ResolvedDim& d) {
+  drawing::SheetGraphics g;
+  if (!d.resolved)
+    return g;
+  const auto line = [&](glm::dvec2 a, glm::dvec2 b, double w) {
+    g.lines.push_back({a, b, w});
+  };
+  if (d.radial) {
+    line(d.center, d.rim, 0.25);
+    ArrowGraphics(g, d.rim, glm::normalize(d.rim - d.center));
+    const glm::dvec2 end = drawing::LeaderEnd(d.rim, d.labelPos, d.text);
+    if (glm::length(end - d.rim) > 1.0)
+      line(d.rim, end, 0.25);
+  } else if (d.leader) {
+    line(d.rim, drawing::LeaderEnd(d.rim, d.labelPos, d.text), 0.25);
+    if (glm::length(d.rim - d.labelPos) > 1e-9)
+      ArrowGraphics(g, d.rim, glm::normalize(d.rim - d.labelPos));
+  } else if (d.kind != DrawingDimKind::Angle) {
+    line(d.ext1, d.dim1, 0.2);
+    line(d.ext2, d.dim2, 0.2);
+    line(d.dim1, d.dim2, 0.25);
+    const double L = glm::length(d.dim2 - d.dim1);
+    if (L > 1e-6) {
+      const glm::dvec2 u = (d.dim2 - d.dim1) / L;
+      ArrowGraphics(g, d.dim1, u);
+      ArrowGraphics(g, d.dim2, -u);
+    }
+  }
+  if (d.aligned)
+    g.Append(AlignedValue(d));
+  else
+    LabelGraphics(g, d.labelPos, d.text);
+  return g;
+}
+
+drawing::SheetGraphics NoteGraphicsOf(const drawing::ResolvedNote& n) {
+  drawing::SheetGraphics g = drawing::NoteGraphics(n);
+  if (!g.empty()) // a balloon, a datum, a table
+    return g;
+  if (n.hasLeader) {
+    g.lines.push_back(
+        {n.anchor, drawing::LeaderEnd(n.anchor, n.pos, n.text), 0.25});
+    if (glm::length(n.pos - n.anchor) > 1e-9)
+      ArrowGraphics(g, n.anchor, glm::normalize(n.anchor - n.pos));
+  }
+  LabelGraphics(g, n.pos, n.text);
+  return g;
 }
 
 bool SaveSVG(const DrawingDocument& doc,
@@ -201,8 +301,25 @@ bool SaveSVG(const DrawingDocument& doc,
              const std::string& path, std::string* error,
              const std::vector<drawing::ResolvedNote>& notes,
              const units::System& units) {
+  return WriteSVG(OutOf(doc, views, dims, notes), path, error, units);
+}
+
+bool SavePDF(const DrawingDocument& doc,
+             const std::vector<drawing::SheetView>& views,
+             const std::vector<drawing::ResolvedDim>& dims,
+             const std::string& path, std::string* error,
+             const std::vector<drawing::ResolvedNote>& notes,
+             const units::System& units) {
+  return WritePDF({OutOf(doc, views, dims, notes)}, path, error, units);
+}
+
+bool WriteSVG(const SheetOut& so, const std::string& path, std::string* error,
+              const units::System& units) {
+  const std::vector<drawing::SheetView>& views = so.views;
+  const std::vector<drawing::ResolvedDim>& dims = so.dims;
+  const std::vector<drawing::ResolvedNote>& notes = so.notes;
   try {
-    const Sheet& sheet = doc.GetSheet();
+    const Sheet& sheet = so.sheet;
     const SheetChrome chrome = ChromeOf(sheet);
     const double W = chrome.extent.x, H = chrome.extent.y;
     // Sheet mm is Y-up; SVG is Y-down. Flip Y about the sheet height so the
@@ -368,7 +485,8 @@ bool SaveSVG(const DrawingDocument& doc,
     const double tbH = chrome.titleBlockMax.y - chrome.titleBlockMin.y;
     const double x0 = chrome.titleBlockMin.x,
                  y0 = chrome.titleBlockMin.y; // bottom-left (sheet mm)
-    const std::vector<TitleRow> rows = TitleBlockRows(sheet, units);
+    const std::vector<TitleRow> rows =
+        TitleBlockRows(sheet, units, so.number, so.count);
     const int nRows = static_cast<int>(rows.size());
     const double rowH = tbH / nRows;
     out << "  <g font-family=\"Helvetica, sans-serif\" font-size=\"3.5\">\n";
@@ -388,6 +506,14 @@ bool SaveSVG(const DrawingDocument& doc,
           << "\" fill=\"#787878\">" << Esc(rows[i].label) << "</text>\n";
       out << "    <text x=\"" << Num(x0 + 34.0) << "\" y=\"" << Num(ty)
           << "\" fill=\"#141418\">" << Esc(rows[i].value) << "</text>\n";
+      if (rows[i].label2) {
+        out << "    <text x=\"" << Num(x0 + kTitleCell2LabelMM) << "\" y=\""
+            << Num(ty) << "\" fill=\"#787878\">" << Esc(rows[i].label2)
+            << "</text>\n";
+        out << "    <text x=\"" << Num(x0 + kTitleCell2ValueMM) << "\" y=\""
+            << Num(ty) << "\" fill=\"#141418\">" << Esc(rows[i].value2)
+            << "</text>\n";
+      }
     }
     out << "  </g>\n";
     out << "</svg>\n";
@@ -407,14 +533,13 @@ bool SaveSVG(const DrawingDocument& doc,
   }
 }
 
-bool SavePDF(const DrawingDocument& doc,
-             const std::vector<drawing::SheetView>& views,
-             const std::vector<drawing::ResolvedDim>& dims,
-             const std::string& path, std::string* error,
-             const std::vector<drawing::ResolvedNote>& notes,
-             const units::System& units) {
-  try {
-    const Sheet& sheet = doc.GetSheet();
+namespace {
+std::string PdfPage(const SheetOut& so, const units::System& units) {
+  const std::vector<drawing::SheetView>& views = so.views;
+  const std::vector<drawing::ResolvedDim>& dims = so.dims;
+  const std::vector<drawing::ResolvedNote>& notes = so.notes;
+  {
+    const Sheet& sheet = so.sheet;
     const SheetChrome chrome = ChromeOf(sheet);
     const double k = 72.0 / 25.4; // points per millimetre
     const double W = chrome.extent.x, H = chrome.extent.y;
@@ -600,7 +725,8 @@ bool SavePDF(const DrawingDocument& doc,
     const double tbW = chrome.titleBlockMax.x - chrome.titleBlockMin.x;
     const double tbH = chrome.titleBlockMax.y - chrome.titleBlockMin.y;
     const double x0 = chrome.titleBlockMin.x, y0 = chrome.titleBlockMin.y;
-    const std::vector<TitleRow> rows = TitleBlockRows(sheet, units);
+    const std::vector<TitleRow> rows =
+        TitleBlockRows(sheet, units, so.number, so.count);
     const int nRows = static_cast<int>(rows.size());
     const double rowH = tbH / nRows;
     cs << P(0.35) << " w " << P(x0) << ' ' << P(y0) << ' ' << P(tbW) << ' '
@@ -611,19 +737,48 @@ bool SavePDF(const DrawingDocument& doc,
         seg({x0, ry + rowH}, {x0 + tbW, ry + rowH}, 0.2);
       text({x0 + 2.0, ry + 1.0}, 3.5, rows[i].label, 0.47, false);
       text({x0 + 34.0, ry + 1.0}, 3.5, rows[i].value, 0.08, false);
+      if (rows[i].label2) {
+        text({x0 + kTitleCell2LabelMM, ry + 1.0}, 3.5, rows[i].label2, 0.47,
+             false);
+        text({x0 + kTitleCell2ValueMM, ry + 1.0}, 3.5, rows[i].value2, 0.08,
+             false);
+      }
     }
+    return cs.str();
+  }
+}
+} // namespace
 
-    const std::string content = cs.str();
+bool WritePDF(const std::vector<SheetOut>& sheets, const std::string& path,
+              std::string* error, const units::System& units) {
+  try {
+    if (sheets.empty()) {
+      if (error)
+        *error = "no sheet to write";
+      return false;
+    }
+    const double k = 72.0 / 25.4; // points per millimetre
+    // Objects: 1 catalog, 2 pages, 3 font, then a page and its content
+    // stream per sheet (4 + 2i, 5 + 2i).
+    std::string kids;
+    for (size_t i = 0; i < sheets.size(); ++i)
+      kids += (i ? " " : "") + std::to_string(4 + 2 * i) + " 0 R";
     std::vector<std::string> objs = {
         "<</Type /Catalog /Pages 2 0 R>>",
-        "<</Type /Pages /Kids [3 0 R] /Count 1>>",
-        "<</Type /Page /Parent 2 0 R /MediaBox [0 0 " + Num(W * k) + ' ' +
-            Num(H * k) +
-            "] /Resources <</Font <</F1 5 0 R>>>> /Contents 4 0 R>>",
-        "<</Length " + std::to_string(content.size()) + ">>\nstream\n" +
-            content + "\nendstream",
+        "<</Type /Pages /Kids [" + kids + "] /Count " +
+            std::to_string(sheets.size()) + ">>",
         "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding "
         "/WinAnsiEncoding>>"};
+    for (size_t i = 0; i < sheets.size(); ++i) {
+      const glm::dvec2 ext = ChromeOf(sheets[i].sheet).extent;
+      const std::string content = PdfPage(sheets[i], units);
+      objs.push_back("<</Type /Page /Parent 2 0 R /MediaBox [0 0 " +
+                     Num(ext.x * k) + ' ' + Num(ext.y * k) +
+                     "] /Resources <</Font <</F1 3 0 R>>>> /Contents " +
+                     std::to_string(5 + 2 * i) + " 0 R>>");
+      objs.push_back("<</Length " + std::to_string(content.size()) +
+                     ">>\nstream\n" + content + "\nendstream");
+    }
 
     std::string pdf = "%PDF-1.4\n";
     std::vector<size_t> offsets;

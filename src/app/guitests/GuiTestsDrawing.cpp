@@ -121,7 +121,7 @@ std::pair<size_t, uint64_t> SpringOnAnUnvisitedSheet(ImGuiTestContext* ctx) {
   v.sourceDocId = partId;
   v.orientation = ViewOrientation::Front;
   v.scale = 1.0;
-  v.position = ChromeOf(s_App->drawing->GetSheet()).extent * 0.5;
+  v.position = ChromeOf(s_App->drawing->ActiveSheet()).extent * 0.5;
   const uint64_t viewId = s_App->drawing->AddView(v); // not projected
   ui::SetActivePart(*s_App, partIndex);
   ctx->Yield(3);
@@ -852,6 +852,72 @@ void RegisterDrawingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(RenderOf(viewId).error.empty());
     IM_CHECK(RenderOf(viewId).hasGeometry);
     IM_CHECK(!ui::DrawingPlaceholderBox(*s_App, *view, lo, hi));
+  };
+
+  // The sheet tabs (docs/drawings/README.md#sheets): `+` adds a sheet after
+  // the shown one and shows it; a tab clicked shows its sheet, and the view
+  // list and the sheet drawn follow; a view's row menu moves it to another
+  // sheet; a tab's menu removes its sheet with what is on it, and undo puts
+  // it back.
+  t = IM_REGISTER_TEST(engine, "drawing", "sheet_tabs");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const uint64_t viewId = PlateOnASheet(ctx);
+    DrawingDocument& dwg = *s_App->drawing;
+    IM_CHECK_EQ(dwg.GetSheets().size(), size_t{1});
+    const uint64_t first = dwg.ActiveSheetId();
+    const std::string tabs = "//##DrawingSheetTabs/###dwg_sheet_tabs/";
+
+    ctx->ItemClick((tabs + "+###dwg_sheet_add").c_str());
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->drawing->GetSheets().size(), size_t{2});
+    const uint64_t second = s_App->drawing->GetSheets()[1].id;
+    IM_CHECK_EQ(s_App->drawing->GetSheets()[1].name, std::string("Sheet 2"));
+    IM_CHECK_EQ(s_App->drawing->ActiveSheetId(), second);
+    // The new sheet holds nothing; the view list says so.
+    IM_CHECK(
+        ctx->ItemInfo(
+               ("//###Model/**/###dwg_view_" + std::to_string(viewId)).c_str(),
+               ImGuiTestOpFlags_NoError)
+            .ID == 0);
+
+    // Back to the first by its tab: its view is listed again.
+    ctx->ItemClick(
+        (tabs + "###dwg_sheet_tab_" + std::to_string(first)).c_str());
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->drawing->ActiveSheetId(), first);
+    IM_CHECK(
+        ctx->ItemInfo(
+               ("//###Model/**/###dwg_view_" + std::to_string(viewId)).c_str(),
+               ImGuiTestOpFlags_NoError)
+            .ID != 0);
+
+    // The view to the second sheet, from its row's menu.
+    ctx->ItemClick(
+        ("//###Model/**/###dwg_view_" + std::to_string(viewId)).c_str(),
+        ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->MenuClick(("//$FOCUSED/Move to sheet###dwg_view_move/Sheet 2###"
+                    "dwg_view_move_" +
+                    std::to_string(second))
+                       .c_str());
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->drawing->FindView(viewId)->sheetId, second);
+
+    // The second sheet removed from its tab's menu: the view goes with it,
+    // and undo brings both back.
+    ctx->ItemClick(
+        (tabs + "###dwg_sheet_tab_" + std::to_string(second)).c_str(),
+        ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->ItemClick("//$FOCUSED/###dwg_sheet_remove");
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->drawing->GetSheets().size(), size_t{1});
+    IM_CHECK(s_App->drawing->FindView(viewId) == nullptr);
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("Edit/Undo");
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->drawing->GetSheets().size(), size_t{2});
+    IM_CHECK(s_App->drawing->FindView(viewId) != nullptr);
   };
 
   // F11 layer 3: what the GEOMETRY did between a version and now. The

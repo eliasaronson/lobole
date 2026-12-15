@@ -468,7 +468,7 @@ TEST_CASE("An extreme asked of a circle is that extreme, not its centre",
 TEST_CASE("A label sits on a view when it covers the part, not its box",
           "[drawing][validate]") {
   DrawingDocument dwg;
-  dwg.GetSheet().size = SheetSize::A3;
+  dwg.ActiveSheet().size = SheetSize::A3;
   DrawingView v;
   const uint64_t id = dwg.AddView(v);
   // A diamond inside a 100 x 100 box: the box's corners are empty paper.
@@ -555,8 +555,8 @@ TEST_CASE("Drawing golden loads and round-trips (v147 sheet furniture)",
   auto dwg = testio::LoadDrawing(golden.string());
   REQUIRE(dwg != nullptr);
   const auto check = [](const DrawingDocument& d) {
-    CHECK(d.GetSheet().titleBlock.material == "6082-T6 or 6061-T6");
-    CHECK(d.GetSheet().titleBlock.notes == "General tolerances ISO 2768-mK");
+    CHECK(d.ActiveSheet().titleBlock.material == "6082-T6 or 6061-T6");
+    CHECK(d.ActiveSheet().titleBlock.notes == "General tolerances ISO 2768-mK");
     REQUIRE(d.ViewCount() == 3);
     CHECK_FALSE(d.GetViews()[0].section.on);
     REQUIRE(d.GetViews()[1].section.on);
