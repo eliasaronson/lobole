@@ -406,6 +406,11 @@ void HandleViewportInput(AppState& state) {
   } else if (state.primitive.dragging && esc) {
     AbortPrimitiveDrag(state); // the same for the primitive's ghost
     escUsed = true;
+  } else if (AttachToolOpen(state) && esc) {
+    // Nothing is made until Attach, so Esc cancels the whole session, armed
+    // or not: disarming alone would only see the window arm it again.
+    CloseAttachTool(state);
+    escUsed = true;
   } else if (state.slotPick.Active()) {
     // The session's own answer, from the ONE table that also routes its picks
     // (ToolSession in FeatureEditor.h). This used to be a second chain of
@@ -420,16 +425,10 @@ void HandleViewportInput(AppState& state) {
                                   state.slotPick.featureId) != nullptr);
     if (!valid) {
       state.slotPick = {}; // the slot ends with its feature/session
-    } else if (esc && state.slotPick.featureId == kAttachToolSlot) {
-      CloseAttachTool(state); // nothing is made until Attach: Esc cancels
-      escUsed = true;
     } else if (esc) {
       state.slotPick = {};
       escUsed = true;
     }
-  } else if (AttachToolOpen(state) && esc) {
-    CloseAttachTool(state); // every pick in, Attach not pressed
-    escUsed = true;
   } else if (state.alignTool.open && esc) {
     CancelAlignTool(state); // puts the import back where it stood
     escUsed = true;
