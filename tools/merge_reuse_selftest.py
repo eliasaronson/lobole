@@ -206,22 +206,28 @@ def classify_cases():
                  "src/ui/FeatureEditor.cpp"):
         case("%s runs the modeling categories" % path, "fast", [path],
              {"gui": "categories", "gui_categories": features})
-    case("the FEM runs sim", "fast", ["src/core/fem/Mesher.cpp"],
-         {"gui": "categories", "gui_categories": "sim"})
-    case("the study panel runs sim", "fast", ["src/ui/StudyPanel.cpp"],
-         {"gui": "categories", "gui_categories": "sim"})
+    case("the FEM runs sim and the creation tools' defaults", "fast",
+         ["src/core/fem/Mesher.cpp"],
+         {"gui": "categories", "gui_categories": "defaults,sim"})
+    case("the study panel runs sim and defaults", "fast",
+         ["src/ui/StudyPanel.cpp"],
+         {"gui": "categories", "gui_categories": "defaults,sim"})
     case("CAM runs cam", "fast", ["src/core/cam/CamStrategies.cpp",
                                   "src/ui/CamPanel.cpp"],
          {"gui": "categories", "gui_categories": "cam"})
     case("two areas run both", "fast", ["src/core/cam/CamSetup.cpp",
                                         "src/core/fem/Mesher.cpp"],
-         {"gui": "categories", "gui_categories": "cam,sim"})
+         {"gui": "categories", "gui_categories": "cam,defaults,sim"})
     case("a sketch runs the sketch categories", "fast",
          ["src/core/sketch/SketchSolver.cpp"],
          {"gui": "categories",
           "gui_categories": ",".join(sorted(set(merge_plan.SKETCH)))})
-    case("a drawing runs drawing", "fast", ["src/core/drawing/Views.cpp"],
-         {"gui": "categories", "gui_categories": "drawing"})
+    case("a drawing runs drawing and defaults", "fast",
+         ["src/core/drawing/Views.cpp"],
+         {"gui": "categories", "gui_categories": "defaults,drawing"})
+    case("a route runs routes and defaults", "fast",
+         ["src/core/Route.cpp"],
+         {"gui": "categories", "gui_categories": "assembly,defaults,routes"})
     case("a GUI test file runs the categories it registers", "fast",
          ["src/app/guitests/GuiTestsSimulation.cpp"],
          {"gui": "categories"})
@@ -254,6 +260,13 @@ def classify_cases():
              if c != "*" and c not in registered]
     expect("every category a row names is one a GUI test registers",
            {"stray": sorted(set(stray))}, {"stray": []})
+    expect("an area with creation tools reaches `defaults`",
+           {"short": merge_plan.defaults_gaps()}, {"short": []})
+    expect("... and a row without it is caught",
+           {"caught": bool(merge_plan.defaults_gaps(
+               [(n, g, [c for c in cats if c != "defaults"])
+                for n, g, cats in merge_plan.GUI_AREAS]))},
+           {"caught": True})
 
 
 def main():

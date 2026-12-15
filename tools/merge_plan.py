@@ -161,7 +161,9 @@ AREAS = {
 # categories). `*` is the whole suite: the harness every GUI test runs in.
 # A GUI test's own file runs the categories it registers (gui_file_categories),
 # read from it. A code path no row matches runs no GUI category in a plain
-# merge; --full runs the whole suite. gui_coverage() (merge_reuse_selftest)
+# merge; --full runs the whole suite. An area with a creation tool runs
+# `defaults` too, the tests of its defaults (defaults_gaps() checks it from
+# the GUI tests). gui_coverage() (merge_reuse_selftest)
 # requires every file under src/ui and src/core to match a row or NO_GUI, so
 # a new area cannot land unmapped.
 MODELING = ["defaults", "defaults_scale", "curves", "document", "properties",
@@ -245,7 +247,7 @@ GUI_AREAS = [
                 "src/ui/SequencePlayback*"], ["assembly", "capture"]),
     ("routes", ["src/core/Route*", "src/ui/Route*", "src/ui/HarnessDrawing*",
                 "src/core/Spring*", "src/ui/Spring*"],
-     ["routes", "assembly"]),
+     ["routes", "assembly", "defaults"]),
     ("tolerances and printing", [
         "src/core/Tolerance*", "src/core/Fit*", "src/core/ThreadStandards*",
         "src/core/Print*", "src/ui/Tolerance*", "src/ui/FitTool*",
@@ -258,9 +260,10 @@ GUI_AREAS = [
     ("requirements", ["src/core/Requirements*", "src/core/DesignSweep*",
                       "src/core/Optimize*", "src/ui/Requirements*",
                       "src/ui/DesignSweep*"], ["requirements"]),
-    ("drawings", ["src/core/drawing/*", "src/ui/Drawing*"], ["drawing"]),
+    ("drawings", ["src/core/drawing/*", "src/ui/Drawing*"],
+     ["drawing", "defaults"]),
     ("simulation", ["src/core/fem/*", "src/femgpu/*", "src/ui/Study*",
-                    "src/ui/Sim*", "src/ui/TopoJob*"], ["sim"]),
+                    "src/ui/Sim*", "src/ui/TopoJob*"], ["sim", "defaults"]),
     ("CAM", ["src/core/cam/*", "src/core/CamProfileMath*", "src/ui/Cam*"],
      ["cam"]),
     ("imports, scans and meshes", [
@@ -377,6 +380,31 @@ def gui_file_categories(path):
             r'IM_REGISTER_TEST\(\s*\w+\s*,\s*"([^"]+)"', text)))
         _GUI_FILE_CATEGORIES[path] = cats or ["*"]
     return _GUI_FILE_CATEGORIES[path]
+
+
+def defaults_gaps(areas=None):
+    """The GUI test files whose `defaults` tests (a creation tool placing
+    with derived defaults or refusing, docs/ui/tool-sessions.md
+    #defaults-and-refusals) a change to their area would not run: for each
+    file registering one, the row of AREAS (GUI_AREAS) covering most of
+    its other tests must name `defaults` too. Read from the tests, so a
+    new area's first creation tool cannot land outside the merge's run."""
+    areas = GUI_AREAS if areas is None else areas
+    guitests = os.path.join(ROOT, "src", "app", "guitests")
+    out = []
+    for f in sorted(os.listdir(guitests)):
+        if not f.endswith(".cpp"):
+            continue
+        with open(os.path.join(guitests, f), errors="replace") as fh:
+            cats = re.findall(r'IM_REGISTER_TEST\(\s*\w+\s*,\s*"([^"]+)"',
+                              fh.read())
+        if "defaults" not in cats:
+            continue
+        others = [c for c in cats if c != "defaults"]
+        best = max(areas, key=lambda row: sum(c in row[2] for c in others))
+        if "defaults" not in best[2]:
+            out.append(f"{f}: its area `{best[0]}` does not run defaults")
+    return out
 
 
 def gui_categories(changed):

@@ -471,16 +471,21 @@ area and path brought each in.
 | the branch changes | GUI categories |
 |---|---|
 | features (`src/core/features/**`, `SweepCrossing`, the kernel layer `src/cad/**`, `CreateActions`, `FeatureEditor`, the preview) | `defaults`, `defaults_scale`, `curves`, `document`, `properties`, `pattern`, `direct` and each feature's own (`fillet`, `hole`, `thread`, ...) |
-| the FEM (`src/core/fem/**`, `src/femgpu/**`, `Study*`, `Sim*`) | `sim` |
+| the FEM (`src/core/fem/**`, `src/femgpu/**`, `Study*`, `Sim*`) | `sim`, `defaults` |
 | CAM (`src/core/cam/**`, `Cam*`) | `cam` |
-| sketches, assemblies, motion, routes, drawings, measure, tolerances, imports and scans, the project and its files, the viewport and renderers, the app's shell, ... | their own categories |
+| routes, drawings | their own categories and `defaults` |
+| sketches, assemblies, motion, measure, tolerances, imports and scans, the project and its files, the viewport and renderers, the app's shell, ... | their own categories |
 | a GUI test file | the categories it registers |
 | the harness (`src/app/GuiTests.*`, `GuiTestsCommon`), the runner's files, `--no-skip` | the whole suite |
 | code no row covers (`src/remote/**`, `AppState.h`) | none |
 
 `merge_reuse_selftest` requires every file under `src/ui` and `src/core` to
 match a row or `NO_GUI`, so a new area cannot land unmapped, and every
-category a row names to be one a GUI test registers. A row is a judgement
+category a row names to be one a GUI test registers. An area with a
+creation tool runs `defaults` as well, its tool's
+[defaults test](tool-sessions.md#defaults-and-refusals): for every GUI test
+file registering a `defaults` test, the row covering most of its other
+tests must name `defaults` (`merge_plan.defaults_gaps`). A row is a judgement
 of which tests can see a change, as the area suites are: a change that
 breaks a category its area does not list is caught by the next `--full`
 merge. Measured in five shards on a busy machine, `cam` (74 tests) took
