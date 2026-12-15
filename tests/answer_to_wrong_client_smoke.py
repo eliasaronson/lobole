@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from client_vanishes_smoke import PIPELINED, stalled  # noqa: E402
+from client_vanishes_smoke import PIPELINED, wait_blocked  # noqa: E402
 from smoke_app import launch  # noqa: E402
 
 ATTEMPTS = 3  # for the kernel to hand B the fd A had
@@ -113,7 +113,7 @@ def attempt(app):
     c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     c.connect(("127.0.0.1", port))
     c.sendall(b'{"id":"C","method":"describe","params":{}}\n' * PIPELINED)
-    stalled(c)
+    wait_blocked(app, c)
 
     # A queues behind it and leaves. Its requests are read by A's thread
     # while the main thread is stuck, so they are in the queue when A goes.

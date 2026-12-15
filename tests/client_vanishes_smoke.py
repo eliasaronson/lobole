@@ -15,13 +15,13 @@ dropped.
 
 Usage: client_vanishes_smoke.py <path-to-designer-binary>
 """
-import fcntl
+import os
+import platform
 import signal
 import socket
 import struct
 import subprocess
 import sys
-import termios
 import time
 from pathlib import Path
 
@@ -31,8 +31,11 @@ from smoke_app import launch  # noqa: E402
 
 ROUNDS = 3
 # describe answers ~13 KB; this many, never read, fill both sockets' buffers
-# so the app is blocked in write() when the reset comes.
+# so the app ends up blocked in write().
 PIPELINED = 600
+# send() is the sendto syscall on Linux; its number by machine.
+SENDTO = {"x86_64": 44, "aarch64": 206, "arm64": 206}
+HUNG_UP = "was dropped, its client hung up"
 
 
 def expect(cond, msg):
@@ -40,34 +43,89 @@ def expect(cond, msg):
         raise AssertionError(msg)
 
 
-def queued(s):
-    return struct.unpack("i", fcntl.ioctl(s, termios.FIONREAD,
-                                          b"\0\0\0\0"))[0]
+def app_socket_inode(app_port, client_port):
+    """The inode of the app's end of our connection: the row whose local
+    port is the app's and remote port ours, in /proc/net/tcp or tcp6."""
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        with open(table) as f:
+            next(f)
+            for row in f:
+                cols = row.split()
+                local, remote = cols[1], cols[2]
+                if (int(local.rsplit(":", 1)[1], 16) == app_port
+                        and int(remote.rsplit(":", 1)[1], 16) == client_port):
+                    return cols[9]
+    return None
 
 
-def stalled(s, deadline_s=30.0):
-    """Wait until the app's answers stop arriving: our receive queue holds
-    some and has not grown for a while, so the app is blocked writing."""
+def blocked_writing(pid, app_port, client_port):
+    """Whether a thread of the app is asleep in send() on its end of our
+    connection. /proc/<pid>/task/<tid>/syscall names the call a blocked
+    thread is in, with its arguments (the fd first); a running one reads
+    "running". Waiting for our receive queue to stop growing was not this:
+    it also stops while the app computes its next answer, and a reset then
+    lands between writes, where no write sees it."""
+    inode = app_socket_inode(app_port, client_port)
+    if inode is None:
+        return False
+    fd = None
+    for name in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{name}") == f"socket:[{inode}]":
+                fd = int(name)
+        except OSError:
+            pass  # closed while we looked
+    if fd is None:
+        return False
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{tid}/syscall") as f:
+                call = f.read().split()
+        except FileNotFoundError:
+            continue  # the thread ended
+        if (len(call) > 1 and call[0] == str(SENDTO[platform.machine()])
+                and int(call[1], 16) == fd):
+            return True
+    return False
+
+
+def wait_blocked(app, s, deadline_s=60.0):
+    """Wait until the app is blocked writing to `s`; the deadline is only a
+    hang guard."""
+    client_port = s.getsockname()[1]
     end = time.time() + deadline_s
-    last, since = -1, time.time()
     while time.time() < end:
-        n = queued(s)
-        if n != last:
-            last, since = n, time.time()
-        elif n > 0 and time.time() - since > 0.3:
+        if blocked_writing(app.pid, app.port, client_port):
             return
+        time.sleep(0.02)
+    raise AssertionError("the app never blocked writing to the client "
+                         "that does not read")
+
+
+def wait_hung_up(app, count, deadline_s=30.0):
+    """Wait until the log holds `count` "hung up" lines; the deadline is only
+    a hang guard (the line is written when the blocked write fails)."""
+    end = time.time() + deadline_s
+    while time.time() < end:
+        if app.log().count(HUNG_UP) >= count:
+            return True
         time.sleep(0.05)
-    raise AssertionError(f"the app's answers never stalled ({last} queued)")
+    return False
 
 
 def main():
+    if sys.platform != "linux" or platform.machine() not in SENDTO:
+        print("SKIP: sees the app blocked in send() through Linux's /proc, "
+              f"which this machine ({sys.platform} {platform.machine()}) "
+              "does not have")
+        sys.exit(77)
     with launch(sys.argv[1]) as app:
         for k in range(ROUNDS):
             s = socket.socket()
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             s.connect(("127.0.0.1", app.port))
             s.sendall(b'{"id":1,"method":"describe","params":{}}\n' * PIPELINED)
-            stalled(s)
+            wait_blocked(app, s)
             # SO_LINGER 0: close() resets the connection, as a reader killed
             # with unread data does.
             s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
@@ -87,9 +145,11 @@ def main():
             expect(code is None and answered,
                    f"round {k + 1}: the app died ({code}"
                    f"{', SIGPIPE' if code == -signal.SIGPIPE else ''})")
-        log = app.log()
-        expect("was dropped, its client hung up" in log,
-               "the log says an answer was dropped")
+            # Every round's reset reached a write: a round whose reset landed
+            # between writes would otherwise pass without testing anything.
+            expect(wait_hung_up(app, k + 1),
+                   f"round {k + 1}: the log does not say the answer being "
+                   f"written was dropped ({HUNG_UP!r})")
     print("client_vanishes_smoke: OK")
 
 

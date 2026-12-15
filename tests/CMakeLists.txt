@@ -781,7 +781,8 @@ set_tests_properties(parked_reply_smoke PROPERTIES TIMEOUT 120)
 add_test(NAME client_vanishes_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/client_vanishes_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(client_vanishes_smoke PROPERTIES TIMEOUT 120)
+set_tests_properties(client_vanishes_smoke PROPERTIES TIMEOUT 120
+                     SKIP_RETURN_CODE 77)
 
 # An answer queued for a client that left never reaches the client that was
 # given its fd next: answers are addressed by connection number.
