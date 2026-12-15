@@ -2281,8 +2281,10 @@ RPCs, and the plane's refusals),
 `test_measure.cpp` (enclosed area: four wall bodies ring exactly the
 floor, a gap encloses nothing, a plate encloses its bore level and tilted;
 the exact distance over a 96-gon shaft in its bore, concentric and off
-centre, against BRepExtrema on the whole shapes, and `ClearanceBetween`
-declining a buried box), `test_meshcollide.cpp` (agreement with the exact boolean
+centre, against BRepExtrema on the whole shapes, `ClearanceBetween`
+declining a buried box, and a clash's depth), `test_assembly_queries.cpp`
+(a named pair's leaf pairs and `near` on a tree of blocks two levels
+deep), `test_meshcollide.cpp` (agreement with the exact boolean
 on overlapping, clear and enclosed pairs; deflection scaling; the
 placement-keyed cache; a pin in a clearance hole reads clear), and the
 headless smokes `measure_smoke`, `contact_smoke` (also: `contact_report`
@@ -2332,6 +2334,11 @@ over 200+ occurrences) and
 GUI suite, and the measure parity phase in `remote_smoke`.
 
 ## What it does not do yet
+
+- Give the translation that separates two clashing parts where they
+  interlock or one is inside the other: the depth is the overlap's
+  thinnest width, a lower bound for convex parts
+  ([how deep a clash goes](#how-deep-a-clash-goes)).
 
 - Bound a mesh's tree nodes by anything tighter than an axis-aligned box.
   A long body lying askew (a frame's diagonal tube) has a box that holds

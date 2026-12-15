@@ -145,10 +145,10 @@ them:
   driven by another follower, and a roller that spins on its own pin are
   not built ([relations.md](assemblies/relations.md#contact)).
 
-- **Queries across an assembly:** a "near"
-  neighbourhood query, and the nearest pair over a motion; a clash's
-  penetration depth (an exact clearance on an overlap reads none); a
-  `contact` per body; leaf pairs for a named pair of sub-assemblies.
+- **Queries across an assembly:** a `contact` per body; the translation
+  that separates an interlocked clash (a clash's depth is its overlap's
+  thinnest width, which reads less there:
+  [how deep a clash goes](inspect/README.md#how-deep-a-clash-goes)).
 - **Placement and structure:** a part riding on an occurrence inside a
   flexible placement; compound planets in `epicyclic`; parts from another
   project; nested tab folders (the tab bar and the format); a reference
