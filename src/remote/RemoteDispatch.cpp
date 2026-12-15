@@ -1390,58 +1390,109 @@ static uint64_t PartSlotIdOf(const ui::AppState& state, const Document* doc) {
   return 0;
 }
 
-json ActivePartRevision(ui::AppState& state) {
-  if (!state.document || state.activePart < 0 ||
+json ActiveRevision(ui::AppState& state) {
+  if (state.activePart < 0 ||
       state.activePart >= static_cast<int>(state.parts.size()))
     return nullptr;
-  return remote::PartRevision(*state.document,
-                              state.parts[state.activePart].id);
+  const uint64_t slot = state.parts[state.activePart].id;
+  if (state.document)
+    return remote::PartRevision(*state.document, slot);
+  if (state.assembly)
+    return remote::RevisionJson(slot, state.assembly->InstanceId(),
+                                state.assembly->Revision());
+  if (state.job)
+    return remote::RevisionJson(slot, state.job->InstanceId(),
+                                state.job->Revision());
+  return nullptr;
+}
+
+json JobSlotRevision(const ui::AppState& state, size_t slot) {
+  if (slot >= state.parts.size() || state.parts[slot].kind != ui::DocKind::Job)
+    return nullptr;
+  const cam::JobDocument* job = static_cast<int>(slot) == state.activePart
+                                    ? state.job.get()
+                                    : state.parts[slot].job.get();
+  if (job == nullptr)
+    return nullptr;
+  return remote::RevisionJson(state.parts[slot].id, job->InstanceId(),
+                              job->Revision());
+}
+
+// What the active tab is, for a refusal: "a part", "an assembly", ...
+static const char* ActiveKindName(const ui::AppState& state) {
+  return state.document   ? "a part"
+         : state.assembly ? "an assembly"
+         : state.drawing  ? "a drawing"
+         : state.job      ? "a CAM job"
+         : state.sim      ? "a simulation"
+                          : "empty";
 }
 
 // The revision guard (docs/scripting/rpc.md#the-revision-guard): the call
-// carries the revision of the part it was built from, and runs only if the
-// active part is still exactly that -- the same part, the same document
-// instance (not reopened or replaced) and the same regeneration.
+// carries the revision of the document it was built from, and runs only if
+// that document is still exactly that -- the same tab, the same document
+// instance (not reopened or replaced) and the same version. The document is
+// the active tab's (a part, an assembly or a CAM job), except for a CAM
+// call that names its `job`, which acts on that job whichever tab is in
+// front, and so is checked against it.
 static void CheckExpectedRevision(ui::AppState& state, const std::string& m,
+                                  const remote::RpcParams& p,
                                   const json& expected) {
-  const json current = ActivePartRevision(state);
+  json current;
+  std::string kind;
+  const char* area = MethodArea(m);
+  if (area != nullptr && std::string_view(area) == "cam" && p.contains("job")) {
+    const json& which = p.at("job");
+    std::optional<size_t> found;
+    for (size_t i = 0; i < state.parts.size(); i++)
+      if (state.parts[i].kind == ui::DocKind::Job &&
+          (which.is_number()
+               ? state.parts[i].id == which.get<uint64_t>()
+               : which.is_string() &&
+                     state.parts[i].name == which.get<std::string>()))
+        found = i;
+    if (!found)
+      return; // the handler refuses the job it cannot find, by name
+    current = JobSlotRevision(state, *found);
+    kind = "a CAM job";
+  } else {
+    current = ActiveRevision(state);
+    kind = ActiveKindName(state);
+  }
   const std::string at = "/params/expect_revision";
   const std::string unchanged = " Nothing was changed.";
-  if (current.is_null()) {
-    const char* kind = state.assembly  ? "an assembly"
-                       : state.drawing ? "a drawing"
-                       : state.job     ? "a CAM job"
-                       : state.sim     ? "a simulation"
-                                       : "empty";
+  if (current.is_null())
     throw remote::ContractError(
-        m, "stale_revision", at, "a part tab", expected,
+        m, "stale_revision", at, "a part, an assembly or a CAM job", expected,
         m +
-            ": expect_revision guards a write to a part, and the active tab "
-            "is " +
-            kind + " — switch to the part (set_active_part)." + unchanged);
-  }
+            ": expect_revision guards a write to a part, an assembly or a "
+            "CAM job, and the active tab is " +
+            kind + " — switch to the document (set_active_part)." + unchanged);
   if (expected == current)
     return;
   std::string why;
   if (expected.value("part_id", uint64_t{0}) !=
       current.value("part_id", uint64_t{0}))
     why = "it names part " + expected.value("part_id", json()).dump() +
-          " and the active part is " + current["part_id"].dump() +
-          " — switch tabs, or take the revision of this one";
+          " and the tab it acts on is " + current["part_id"].dump() + ", " +
+          kind + " — switch tabs, or take the revision of this one";
   else if (expected.value("session", "") != current.value("session", ""))
     why = "it was taken from another server session";
   else if (expected.value("instance", uint64_t{0}) !=
            current.value("instance", uint64_t{0}))
-    why = "the part was reopened or replaced since";
+    why = std::string("the ") +
+          (kind == "a part" ? "part" : kind.substr(kind.find(' ') + 1)) +
+          " was reopened or replaced since";
   else
-    why = "the part has regenerated since (version " +
-          expected.value("version", json()).dump() + ", now " +
-          current["version"].dump() + ")";
+    why = std::string(kind == "a part" ? "the part has regenerated"
+                                       : "it has changed") +
+          " since (version " + expected.value("version", json()).dump() +
+          ", now " + current["version"].dump() + ")";
   throw remote::ContractError(
       m, "stale_revision", at, current, expected,
       m + ": the revision this call was built from is stale: " + why +
-          ". Re-read it (geometry_snapshot, get_state) and rebuild the call "
-          "from what is there now." +
+          ". Re-read it (get_state, list_occurrences, list_cam_setups) and "
+          "rebuild the call from what is there now." +
           unchanged);
 }
 
@@ -2037,7 +2088,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   // is refused when the part has moved since. Only a row that lists the key
   // gets this far with it (the dispatcher refuses an undeclared key first).
   if (p.contains("expect_revision"))
-    CheckExpectedRevision(state, m, p.at("expect_revision"));
+    CheckExpectedRevision(state, m, p, p.at("expect_revision"));
 
   // UI actions (item_click, viewport_click, …) fall through to QueueUiAction,
   // not HandleSemantic, so don't guard them here — they drive the assembly tab.
@@ -4438,6 +4489,8 @@ EditMarks MarkEdits(const ui::AppState& state, bool forRollback) {
   marks.commandDepth = state.commands ? state.commands->UndoDepth() : 0;
   marks.revision = state.document ? state.document->Revision() : 0;
   marks.assembly = state.assembly.get();
+  marks.assemblyRevision = state.assembly ? state.assembly->Revision() : 0;
+  marks.jobRevision = state.job ? state.job->Revision() : 0;
   marks.assemblyUndo = state.assemblyHistory.undo.size();
   marks.drawing = state.drawing.get();
   marks.drawingUndo = state.drawingHistory.undo.size();
@@ -4630,6 +4683,9 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
       }
       ui::SolveActiveAssembly(state);
       what.push_back("the assembly restored");
+      // As it stood, so it reads the revision it had (as a part does).
+      if (state.assemblyHistory.undo.size() == marks.assemblyUndo)
+        state.assembly->RestoredTo(marks.assemblyRevision);
     }
     putRedoBack(state.assemblyHistory, marks.assemblyUndo, marks.assemblyRedo,
                 marks.assemblyRedoStamps);
@@ -4650,6 +4706,8 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
              ui::UndoJob(state)) {
       }
       what.push_back("the job restored");
+      if (state.jobHistory.undo.size() == marks.jobUndo)
+        state.job->RestoredTo(marks.jobRevision);
     }
     putRedoBack(state.jobHistory, marks.jobUndo, marks.jobRedo,
                 marks.jobRedoStamps);

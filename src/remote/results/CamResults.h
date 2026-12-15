@@ -132,8 +132,10 @@ LOBOLE_RESULT(CamJobPartRow, configuration, configuration_name, id, missing,
 
 struct CamJobParts {
   std::vector<CamJobPartRow> parts;
+  // The job's, for a guarded write's expect_revision.
+  StateRevision revision;
 };
-LOBOLE_RESULT(CamJobParts, parts)
+LOBOLE_RESULT(CamJobParts, parts, revision)
 
 // --- fixtures -----------------------------------------------------------
 
@@ -363,8 +365,10 @@ LOBOLE_RESULT(CamSetupRow, chuck, fit_arcs, fixtures, frame, grip_mm,
 
 struct CamSetups {
   std::vector<CamSetupRow> setups;
+  // The job's, for a guarded write's expect_revision.
+  StateRevision revision;
 };
-LOBOLE_RESULT(CamSetups, setups)
+LOBOLE_RESULT(CamSetups, setups, revision)
 
 // --- the edits ------------------------------------------------------------
 // A call that changes the job (or makes one) carries the expression

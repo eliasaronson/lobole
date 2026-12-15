@@ -494,15 +494,6 @@ LOBOLE_RESULT_OPEN(StateFeature, type, name, id, material, mass_override,
                    template_changed, expanded, recognition, holes, joint_frame,
                    report, fitted)
 
-// What a guarded write names as expect_revision (remote::PartRevision).
-struct StateRevision {
-  uint64_t instance;
-  uint64_t part_id;
-  std::string session;
-  uint64_t version;
-};
-LOBOLE_RESULT(StateRevision, instance, part_id, session, version)
-
 // The legacy single-face block.
 struct StateSelection {
   uint64_t mesh;

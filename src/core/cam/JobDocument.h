@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/InstanceIds.h"
 #include "core/cam/CamJob.h"
 
 #include <cstdint>
@@ -93,6 +94,19 @@ public:
   uint64_t SaveStamp() const { return m_version + m_edits; }
   void MarkEdited() { ++m_edits; }
 
+  // Which job this is, and the version a reader is told: as
+  // AssemblyDocument::InstanceId and Revision (the revision guard,
+  // docs/scripting/rpc.md#the-revision-guard).
+  uint64_t InstanceId() const { return m_instanceId; }
+  uint64_t Revision() const {
+    const uint64_t s = SaveStamp();
+    return s == m_restoredAt ? m_restoredAs : s;
+  }
+  void RestoredTo(uint64_t revision) {
+    m_restoredAt = SaveStamp();
+    m_restoredAs = revision;
+  }
+
   // Every number that takes an expression of the project's variables
   // (docs/cam/README.md#numbers-that-are-expressions), with its owner
   // ("tool T3 in setup 'Top'") and its path in the job's JSON
@@ -113,6 +127,9 @@ private:
   std::vector<Setup> m_setups;
   uint64_t m_nextId = 1;
   uint64_t m_version = 0;
+  uint64_t m_instanceId = NextDocumentInstanceId();
+  uint64_t m_restoredAt = 0;
+  uint64_t m_restoredAs = 0;
   std::vector<JobExprProblem> m_exprProblems;
 };
 

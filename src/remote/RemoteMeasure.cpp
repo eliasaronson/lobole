@@ -203,7 +203,7 @@ const Document& SubjectPart(ui::AppState& state, Document* active,
   return *active;
 }
 
-json PartRevision(const Document& part, uint64_t partId) {
+json RevisionJson(uint64_t slotId, uint64_t instance, uint64_t version) {
   // A process nonce prevents a document ID from another server matching.
   static const std::string session = [] {
     std::random_device random;
@@ -212,9 +212,13 @@ json PartRevision(const Document& part, uint64_t partId) {
                std::chrono::steady_clock::now().time_since_epoch().count());
   }();
   return json{{"session", session},
-              {"part_id", partId},
-              {"instance", part.InstanceId()},
-              {"version", part.Revision()}};
+              {"part_id", slotId},
+              {"instance", instance},
+              {"version", version}};
+}
+
+json PartRevision(const Document& part, uint64_t partId) {
+  return RevisionJson(partId, part.InstanceId(), part.Revision());
 }
 
 namespace {

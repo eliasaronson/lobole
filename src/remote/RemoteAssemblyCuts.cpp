@@ -39,23 +39,26 @@ static constexpr MethodDoc AssemblyCutMethods[] = {
      "changed, when it removes nothing where the parts stand. One undo "
      "step.",
      "name?:string, kind:string, face?:object, plane?:object, "
-     "on?:int>=0, profile?:object[], diameter_mm?:number>0, fit?:object, "
-     "points_mm?:any[], through_all?:bool, both_sides?:bool, "
-     "depth_mm?:number>0, targets?:int[]",
+     "on?:int>=0, profile?:object[], diameter_mm?:number>0, "
+     "fit?:object, points_mm?:any[], through_all?:bool, "
+     "both_sides?:bool, depth_mm?:number>0, targets?:int[], "
+     "expect_revision?:revision",
      NoFlags, remote::Returns<AssemblyCutAnswer>()},
     {"set_assembly_cut",
      "Change an assembly cut: {id, and any of add_assembly_cut's fields}; "
      "those given replace its own (face or plane its plane, on: 0 the "
      "assembly's frame). Refused as add_assembly_cut is. One undo step.",
      "id:int>=0, name?:string, kind?:string, face?:object, "
-     "plane?:object, on?:int>=0, profile?:object[], diameter_mm?:number>0, "
-     "fit?:object|null, points_mm?:any[], through_all?:bool, "
-     "both_sides?:bool, depth_mm?:number>0, targets?:int[]",
+     "plane?:object, on?:int>=0, profile?:object[], "
+     "diameter_mm?:number>0, fit?:object|null, points_mm?:any[], "
+     "through_all?:bool, both_sides?:bool, depth_mm?:number>0, "
+     "targets?:int[], expect_revision?:revision",
      NoFlags, remote::Returns<AssemblyCutAnswer>()},
     {"delete_assembly_cut",
      "Remove an assembly cut: {id}. The parts it cut are as designed again. "
      "One undo step.",
-     "id:int>=0", NoFlags, remote::Returns<AssemblyCutDeleted>()},
+     "id:int>=0, expect_revision?:revision", NoFlags,
+     remote::Returns<AssemblyCutDeleted>()},
     {"list_assembly_cuts",
      "The active assembly's cuts as add_assembly_cut states them, the plane "
      "where it is now, each part it `cuts` (path, occurrence, part_id, "

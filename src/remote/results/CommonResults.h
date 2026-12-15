@@ -264,12 +264,26 @@ struct LinkUpdated {
 };
 LOBOLE_RESULT(LinkUpdated, part, part_id, features, broken)
 
+// A document's revision: what a guarded write names as expect_revision
+// (remote::RevisionJson, docs/scripting/rpc.md#the-revision-guard) -- this
+// server session, the tab's id (`part_id`, a part's, an assembly's or a
+// job's, as list_parts numbers them), the document instance and its version.
+struct StateRevision {
+  uint64_t instance;
+  uint64_t part_id;
+  std::string session;
+  uint64_t version;
+};
+LOBOLE_RESULT(StateRevision, instance, part_id, session, version)
+
 // Every result schema carries these beside its row's keys, typed row or
 // struct (RpcContract.cpp ResultSchema, tools/rpc_contract.py
-// result_schema).
+// result_schema): the links the gate before the call brought up to date,
+// and, on a call that named `expect_revision`, the revision it left.
 struct Envelope {
   std::optional<std::vector<LinkUpdated>> links_updated;
+  std::optional<StateRevision> revision;
 };
-LOBOLE_RESULT(Envelope, links_updated)
+LOBOLE_RESULT(Envelope, links_updated, revision)
 
 } // namespace remote

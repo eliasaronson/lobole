@@ -1110,7 +1110,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
             out.missing_references.push_back({slot.id, occurrence.id});
         ValidationRevisionRow& row = out.revision.emplace_back();
         row.id = slot.id;
-        row.instance = reinterpret_cast<uintptr_t>(assembly);
+        row.instance = assembly->InstanceId();
         row.recipe = AssemblyRecipeHash(*assembly);
       }
     }

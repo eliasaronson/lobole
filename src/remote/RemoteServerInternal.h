@@ -139,9 +139,13 @@ const nlohmann::json* FeatureSchemaOf(const std::string& type);
 // The vocabulary a typed row names as `@name`, or nullptr.
 const remote::contract::Vocabulary* ContractVocabulary(std::string_view name);
 
-// The active part's revision ({session, part_id, instance, version}), or
-// null when the active tab is not a part.
-nlohmann::json ActivePartRevision(ui::AppState& state);
+// The active tab's revision ({session, part_id, instance, version}) -- a
+// part's, an assembly's or a CAM job's -- or null on any other tab
+// (docs/scripting/rpc.md#the-revision-guard).
+nlohmann::json ActiveRevision(ui::AppState& state);
+// The revision of the job slot `slot` (index into state.parts), active or
+// stashed; null when it is not a job.
+nlohmann::json JobSlotRevision(const ui::AppState& state, size_t slot);
 
 // Where each of the active tab's undo histories stood before a call, so a
 // refused call can be taken back whole: the part's command stack, and the
@@ -163,6 +167,10 @@ struct EditMarks {
   // (Document::RestoredTo), so a refused call moves no revision.
   uint64_t revision = 0;
   const void* assembly = nullptr;
+  // The active assembly's and job's Revision(), restored by a rollback as
+  // the part's is.
+  uint64_t assemblyRevision = 0;
+  uint64_t jobRevision = 0;
   size_t assemblyUndo = 0;
   std::vector<AssemblyDocument> assemblyRedo;
   std::vector<uint64_t> assemblyRedoStamps;

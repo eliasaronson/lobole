@@ -100,8 +100,10 @@ LOBOLE_RESULT(OccurrenceRow, configuration_id, fixed, id, name, part_id,
 
 struct OccurrenceList {
   std::vector<OccurrenceRow> occurrences;
+  // The assembly's, for a guarded write's expect_revision.
+  StateRevision revision;
 };
-LOBOLE_RESULT(OccurrenceList, occurrences)
+LOBOLE_RESULT(OccurrenceList, occurrences, revision)
 
 // --- a mate (list_mates) ---------------------------------------------------
 

@@ -126,8 +126,8 @@ constexpr MethodDoc kCamMethods[] = {
      "collar_diameter, shank_diameter, flute_length, "
      "overall_length, neck_diameter and neck_length and the travel are mm, "
      "feed_plunge and rapid_feed mm/min, tip_angle degrees.",
-     "machine", remote::NotInBatch, remote::Returns<CamMachine>()},
-    {"delete_machine", "Remove a machine from the store {name}.", "name",
+     "machine:object", remote::NotInBatch, remote::Returns<CamMachine>()},
+    {"delete_machine", "Remove a machine from the store {name}.", "name:string",
      remote::NotInBatch, remote::Returns<CamMachineDeleted>()},
     {"machine_part",
      "Make a JOB for a part and switch to it {part?: id or name (default: the "
@@ -143,8 +143,8 @@ constexpr MethodDoc kCamMethods[] = {
      "closed mesh body is cut by the surface passes (surface_parallel, "
      "surface_waterline) and refused by every other op; an open mesh is "
      "refused here (docs/cam/setup.md#mesh-bodies).",
-     "configuration, name, part", remote::NotInBatch,
-     remote::Returns<CamJobMade>()},
+     "configuration?:int|string|null, name?:string, part?:int|string",
+     remote::NotInBatch, remote::Returns<CamJobMade>()},
     {"add_job_part",
      "Add a part to the open job {part: id or name, configuration?: name or "
      "id} -- another thing this job cuts, in that configuration of it (v135; "
@@ -153,8 +153,9 @@ constexpr MethodDoc kCamMethods[] = {
      "brackets out of one sheet expressible; before v73 a setup could only "
      "ever be about one part. A closed mesh body is a part the surface passes "
      "cut; an open one is refused (docs/cam/setup.md#mesh-bodies).",
-     "configuration, job, part", remote::NoFlags,
-     remote::Returns<CamJobPartAdded>()},
+     "configuration?:int|string|null, job?:int|string, "
+     "part?:int|string, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<CamJobPartAdded>()},
     {"set_job_part",
      "Change which configuration of its source a job part is cut in {id, "
      "configuration: name or id; null, 0 or \"\" = the source's active one}. "
@@ -163,14 +164,16 @@ constexpr MethodDoc kCamMethods[] = {
      "safe Z and targeted operations' depths follow the new geometry, as a "
      "re-clamp does, and `moved` says how many operations' depths did -- the "
      "same action as the CAM panel's Parts row > Configuration.",
-     "configuration, id, job", remote::NoFlags,
-     remote::Returns<CamJobPartConfigured>()},
+     "configuration?:int|string|null, id:int, job?:int|string, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<CamJobPartConfigured>()},
     {"remove_job_part",
      "Drop a part from the job {id}. Every placement and every operation "
      "target that named it goes with it -- a target on a part the job no "
      "longer holds would resolve against whatever body answered to the same "
      "element name, which is the wrong part, cut for real.",
-     "id, job", remote::NoFlags, remote::Returns<CamJobPartRemoved>()},
+     "id:int, job?:int|string, expect_revision?:revision", remote::NoFlags,
+     remote::Returns<CamJobPartRemoved>()},
     {"list_job_parts",
      "The parts this job cuts {job?}: per part `id`, `source` (the document "
      "id), `name`, `configuration` (+ `configuration_name`), `missing` (its "
@@ -178,7 +181,7 @@ constexpr MethodDoc kCamMethods[] = {
      "with `why`, never substituted) and `placements`, each {setup, id, pos, "
      "rot_z, enabled, frame, clamped_per_part}. The id is what an operation "
      "target and a placement name.",
-     "job", remote::NoFlags, remote::Returns<CamJobParts>()},
+     "job?:int|string", remote::NoFlags, remote::Returns<CamJobParts>()},
     {"check_layout",
      "How the parts are arranged in the stock {job?, setup?}. Per placement: "
      "`fit` -- `inside`, `partly_outside` (hanging over an edge) or "
@@ -192,7 +195,8 @@ constexpr MethodDoc kCamMethods[] = {
      "not while you drag: a sheet is laid out THROUGH states like these. The "
      "refusal lands again at cam_toolpath and cam_post, where the mistake "
      "becomes G-code.",
-     "job, setup", remote::NoFlags, remote::Returns<CamLayout>()},
+     "job?:int|string, setup?:int", remote::NoFlags,
+     remote::Returns<CamLayout>()},
     {"set_job_placement",
      "Where a part sits in the stock {setup, part, pos?: [x,y], rot_z?, "
      "enabled?, lay_face_up?: {feature_id, element}}. Position and spin are "
@@ -203,8 +207,9 @@ constexpr MethodDoc kCamMethods[] = {
      "clamps THIS part with that face at the spindle -- so one sheet can hold "
      "a baffle on its face beside a rail on its edge. It says nothing about "
      "the machine: no A word is posted.",
-     "enabled, job, lay_face_up, part, pos, rot_z, setup, pos_expr, "
-     "rot_z_expr",
+     "enabled?:bool, job?:int|string, lay_face_up?:object, part:int, "
+     "pos?:number[], rot_z?:number, setup:int, pos_expr?:string[], "
+     "rot_z_expr?:string, expect_revision?:revision",
      remote::NoFlags, remote::Returns<CamPlacementSet>()},
     {"add_job_fixture",
      "Put a FIXTURE in a setup {setup, part: id or name | box: [x,y,z] mm, "
@@ -220,8 +225,10 @@ constexpr MethodDoc kCamMethods[] = {
      "the -X edge (a toe clamp's arm). With neither, it is centred when it "
      "is wider than the stock and otherwise takes the next free side. Safe "
      "Z is re-derived to clear it. A part the job CUTS is refused.",
-     "box, job, name, part, pos, rot_z, setup, side, box_expr, pos_expr, "
-     "rot_z_expr",
+     "box?:number[3], job?:int|string, name?:string, part?:int|string, "
+     "pos?:number[], rot_z?:number, setup:int, side?:string, "
+     "box_expr?:string[], pos_expr?:string[], rot_z_expr?:string, "
+     "expect_revision?:revision",
      remote::NoFlags, remote::Returns<CamFixtureAdded>()},
     {"set_job_fixture",
      "Move or change a fixture {setup, fixture: id, pos?: [x,y,z] mm in "
@@ -237,13 +244,15 @@ constexpr MethodDoc kCamMethods[] = {
      "whenever the stock changes. null stands it back on its own at the pose "
      "it has. A seat with pos, side or rot_z is refused. Safe Z is "
      "re-derived.",
-     "box, enabled, fixture, job, name, pos, rot_z, seat, setup, side, "
-     "box_expr, pos_expr, rot_z_expr",
+     "box?:number[3], enabled?:bool, fixture:int, job?:int|string, "
+     "name?:string, pos?:number[], rot_z?:number, seat?:object|null, "
+     "setup:int, side?:string, box_expr?:string[], pos_expr?:string[], "
+     "rot_z_expr?:string, expect_revision?:revision",
      remote::NoFlags, remote::Returns<CamFixtureChanged>()},
     {"remove_job_fixture",
      "Take a fixture off a setup {setup, fixture: id}. Safe Z is re-derived.",
-     "fixture, job, setup", remote::NoFlags,
-     remote::Returns<CamFixtureRemoved>()},
+     "fixture:int, job?:int|string, setup:int, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<CamFixtureRemoved>()},
     {"add_cam_setup",
      "Add a milling setup {name?, post?: mach3|linuxcnc|grbl, safe_z?}; "
      "returns "
@@ -258,8 +267,9 @@ constexpr MethodDoc kCamMethods[] = {
      "overall_length, neck_diameter and neck_length and the travel are mm, "
      "feed_plunge and rapid_feed mm/min, tip_angle degrees) and "
      "machine_match.",
-     "job, machine, name, post, safe_z, safe_z_expr", remote::NoFlags,
-     remote::Returns<CamSetupAdded>()},
+     "job?:int|string, machine?:string, name?:string, post?:string, "
+     "safe_z?:number, safe_z_expr?:string, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<CamSetupAdded>()},
     {"list_cam_setups",
      "Every setup: id, name, post, safe_z, origin (Z zero), reach_offset "
      "([x,y] mm, where the bed is on the sheet), top_face (the "
@@ -278,7 +288,7 @@ constexpr MethodDoc kCamMethods[] = {
      "stock's margin, bottom_margin and size, a fixture box's width and "
      "height, and the machine's travel are mm; feed_plunge and rapid_feed "
      "mm/min; tip_angle degrees.",
-     "job", remote::NoFlags, remote::Returns<CamSetups>()},
+     "job?:int|string", remote::NoFlags, remote::Returns<CamSetups>()},
     {"set_cam_setup",
      "Change a setup {id, name?, machine?: name, post?, safe_z?, "
      "lay_face_up?: {feature_id, "
@@ -402,13 +412,21 @@ constexpr MethodDoc kCamMethods[] = {
      "workpiece the sheet you own (size + place, where the part sits in it) "
      "rather than a shrink-wrap of the part; a sheet smaller than the part is "
      "refused, naming the axis and the shortfall.",
-     "chuck, fit_arcs, flip, grip_mm, has_rotary_axis, held_in, holding, id, "
-     "lay_face_up, machine, name, order, origin_at, post, reach_offset, "
-     "rotary, rotation_a, safe_z, split_output, job, stock, tailstock, "
-     "tool, grip_mm_expr, reach_offset_expr, rotation_a_expr, safe_z_expr",
+     "chuck?:bool, fit_arcs?:bool, flip?:bool, grip_mm?:number, "
+     "has_rotary_axis?:bool, held_in?:'rotary'|'bed'|'derived', "
+     "holding?:object, id:int, lay_face_up?:object, machine?:string, "
+     "name?:string, order?:'authored'|'tool'|'part', "
+     "origin_at?:'stock_min'|'stock_centre'|'model_min'|'stock_max', "
+     "post?:string, reach_offset?:number[2]|'auto', "
+     "rotary?:object|null, rotation_a?:number, safe_z?:number, "
+     "split_output?:bool, job?:int|string, stock?:object, "
+     "tailstock?:bool, tool?:object, grip_mm_expr?:string, "
+     "reach_offset_expr?:string[], rotation_a_expr?:string, "
+     "safe_z_expr?:string, expect_revision?:revision",
      remote::NoFlags, remote::Returns<CamEdited>()},
-    {"remove_cam_setup", "Delete a setup {id} and its operations.", "id, job",
-     remote::NoFlags, remote::Returns<CamJobEdit>()},
+    {"remove_cam_setup", "Delete a setup {id} and its operations.",
+     "id:int, job?:int|string, expect_revision?:revision", remote::NoFlags,
+     remote::Returns<CamJobEdit>()},
     {"add_cam_op",
      "Add an operation. Every length here is MILLIMETRES — top_z, bottom_z, "
      "stepdown, peck, finish_stock, stock_to_leave and edge_size — "
@@ -511,20 +529,25 @@ constexpr MethodDoc kCamMethods[] = {
      "thread's depth does not fit the tap-drill bore, a flat wider than the "
      "thread's root (P/8: too fine a thread), a profile shallower than the "
      "thread (the neck would rub), and a machine that posts no arcs.",
-     "bottom_z, climb, corner_relief, cut_angle_deg, cutter_comp, depth_mm, "
-     "edge_size, "
-     "enabled, finish_stock, finish_tool, index_a_deg, lead_arcs, lead_mm, "
-     "name, "
-     "peck, rest_from_tool, rotary_pattern, "
-     "sample_step_mm, setup, side, stepdown, stepover, job, drilled_bores, "
-     "stock_to_leave, tabs, target, targets, tool, top_z, type, use_outline, "
-     "passes, width_mm, z_step_mm, "
-     "bottom_z_expr, cut_angle_deg_expr, depth_mm_expr, "
-     "drilled_bores_expr, edge_size_expr, finish_stock_expr, "
-     "index_a_deg_expr, lead_mm_expr, passes_expr, peck_expr, "
-     "sample_step_mm_expr, stepdown_expr, stepover_expr, "
-     "stock_to_leave_expr, top_z_expr, width_mm_expr, "
-     "z_step_mm_expr",
+     "bottom_z?:number, climb?:bool, corner_relief?:string, "
+     "cut_angle_deg?:number, cutter_comp?:string, depth_mm?:number, "
+     "edge_size?:number, enabled?:bool, finish_stock?:number, "
+     "finish_tool?:int, index_a_deg?:number[], lead_arcs?:bool, "
+     "lead_mm?:number, name?:string, peck?:number, rest_from_tool?:int, "
+     "rotary_pattern?:string, sample_step_mm?:number, setup:int, "
+     "side?:string, stepdown?:number, stepover?:number, "
+     "job?:int|string, drilled_bores?:number, stock_to_leave?:number, "
+     "tabs?:object, target?:object, targets?:object[], tool?:int, "
+     "top_z?:number, type?:string, use_outline?:bool, passes?:int, "
+     "width_mm?:number, z_step_mm?:number, bottom_z_expr?:string, "
+     "cut_angle_deg_expr?:string, depth_mm_expr?:string, "
+     "drilled_bores_expr?:string, edge_size_expr?:string, "
+     "finish_stock_expr?:string, index_a_deg_expr?:string[], "
+     "lead_mm_expr?:string, passes_expr?:string, peck_expr?:string, "
+     "sample_step_mm_expr?:string, stepdown_expr?:string, "
+     "stepover_expr?:string, stock_to_leave_expr?:string, "
+     "top_z_expr?:string, width_mm_expr?:string, "
+     "z_step_mm_expr?:string, expect_revision?:revision",
      remote::NoFlags, remote::Returns<CamOpAdded>()},
     {"set_cam_op",
      "Change an operation {id, …the add_cam_op fields, whose lengths — "
@@ -538,20 +561,25 @@ constexpr MethodDoc kCamMethods[] = {
      "when the shank would be driven into a wall, `warnings` otherwise. "
      "A non-zero finish_stock is refused on an operation with no "
      "finish_tool (set one in the same call).",
-     "bottom_z, climb, corner_relief, cut_angle_deg, cutter_comp, depth_mm, "
-     "edge_size, "
-     "enabled, finish_stock, finish_tool, id, index_a_deg, lead_arcs, "
-     "lead_mm, name, "
-     "peck, rest_from_tool, rotary_pattern, "
-     "sample_step_mm, side, stepdown, stepover, job, drilled_bores, "
-     "stock_to_leave, tabs, target, targets, tool, top_z, type, use_outline, "
-     "passes, width_mm, z_step_mm, "
-     "bottom_z_expr, cut_angle_deg_expr, depth_mm_expr, "
-     "drilled_bores_expr, edge_size_expr, finish_stock_expr, "
-     "index_a_deg_expr, lead_mm_expr, passes_expr, peck_expr, "
-     "sample_step_mm_expr, stepdown_expr, stepover_expr, "
-     "stock_to_leave_expr, top_z_expr, width_mm_expr, "
-     "z_step_mm_expr",
+     "bottom_z?:number, climb?:bool, corner_relief?:string, "
+     "cut_angle_deg?:number, cutter_comp?:string, depth_mm?:number, "
+     "edge_size?:number, enabled?:bool, finish_stock?:number, "
+     "finish_tool?:int, id:int, index_a_deg?:number[], lead_arcs?:bool, "
+     "lead_mm?:number, name?:string, peck?:number, rest_from_tool?:int, "
+     "rotary_pattern?:string, sample_step_mm?:number, side?:string, "
+     "stepdown?:number, stepover?:number, job?:int|string, "
+     "drilled_bores?:number, stock_to_leave?:number, tabs?:object, "
+     "target?:object, targets?:object[], tool?:int, top_z?:number, "
+     "type?:string, use_outline?:bool, passes?:int, width_mm?:number, "
+     "z_step_mm?:number, bottom_z_expr?:string, "
+     "cut_angle_deg_expr?:string, depth_mm_expr?:string, "
+     "drilled_bores_expr?:string, edge_size_expr?:string, "
+     "finish_stock_expr?:string, index_a_deg_expr?:string[], "
+     "lead_mm_expr?:string, passes_expr?:string, peck_expr?:string, "
+     "sample_step_mm_expr?:string, stepdown_expr?:string, "
+     "stepover_expr?:string, stock_to_leave_expr?:string, "
+     "top_z_expr?:string, width_mm_expr?:string, "
+     "z_step_mm_expr?:string, expect_revision?:revision",
      remote::NoFlags, remote::Returns<CamEdited>()},
     {"move_cam_op",
      "Move an operation to a position {id, to} (0-based) and return the "
@@ -559,8 +587,10 @@ constexpr MethodDoc kCamMethods[] = {
      "generator and the post both walk it — so it decides what is roughed "
      "before what is finished, and where the tool changes and their M0 "
      "pauses fall.",
-     "id, job, to", remote::NoFlags, remote::Returns<CamOpOrder>()},
-    {"remove_cam_op", "Delete an operation {id}.", "id, job", remote::NoFlags,
+     "id:int, job?:int|string, to:int, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<CamOpOrder>()},
+    {"remove_cam_op", "Delete an operation {id}.",
+     "id:int, job?:int|string, expect_revision?:revision", remote::NoFlags,
      remote::Returns<CamJobEdit>()},
     {"cam_derive_op",
      "What {setup, type, tool?, target?: {feature_id, element}} would produce "
@@ -572,20 +602,24 @@ constexpr MethodDoc kCamMethods[] = {
      "the same MILLIMETRES — stepdown, edge_size and the rest — and stepover "
      "is the same FRACTION of the tool diameter; a tabs' width and height "
      "are mm too.",
-     "bottom_z, climb, corner_relief, cut_angle_deg, cutter_comp, depth_mm, "
-     "edge_size, "
-     "enabled, finish_stock, finish_tool, index_a_deg, lead_arcs, lead_mm, "
-     "name, "
-     "peck, rest_from_tool, rotary_pattern, "
-     "sample_step_mm, setup, side, stepdown, stepover, job, drilled_bores, "
-     "stock_to_leave, tabs, target, targets, tool, top_z, type, use_outline, "
-     "passes, width_mm, z_step_mm, "
-     "bottom_z_expr, cut_angle_deg_expr, depth_mm_expr, "
-     "drilled_bores_expr, edge_size_expr, finish_stock_expr, "
-     "index_a_deg_expr, lead_mm_expr, passes_expr, peck_expr, "
-     "sample_step_mm_expr, stepdown_expr, stepover_expr, "
-     "stock_to_leave_expr, top_z_expr, width_mm_expr, "
-     "z_step_mm_expr",
+     "bottom_z?:number, climb?:bool, corner_relief?:string, "
+     "cut_angle_deg?:number, cutter_comp?:string, depth_mm?:number, "
+     "edge_size?:number, enabled?:bool, finish_stock?:number, "
+     "finish_tool?:int, index_a_deg?:number[], lead_arcs?:bool, "
+     "lead_mm?:number, name?:string, peck?:number, rest_from_tool?:int, "
+     "rotary_pattern?:string, sample_step_mm?:number, setup:int, "
+     "side?:string, stepdown?:number, stepover?:number, "
+     "job?:int|string, drilled_bores?:number, stock_to_leave?:number, "
+     "tabs?:object, target?:object, targets?:object[], tool?:int, "
+     "top_z?:number, type?:string, use_outline?:bool, passes?:int, "
+     "width_mm?:number, z_step_mm?:number, bottom_z_expr?:string, "
+     "cut_angle_deg_expr?:string, depth_mm_expr?:string, "
+     "drilled_bores_expr?:string, edge_size_expr?:string, "
+     "finish_stock_expr?:string, index_a_deg_expr?:string[], "
+     "lead_mm_expr?:string, passes_expr?:string, peck_expr?:string, "
+     "sample_step_mm_expr?:string, stepdown_expr?:string, "
+     "stepover_expr?:string, stock_to_leave_expr?:string, "
+     "top_z_expr?:string, width_mm_expr?:string, z_step_mm_expr?:string",
      remote::NoFlags, remote::Returns<CamOpDerived>()},
     {"cam_toolpath",
      "Generate toolpaths for a setup {setup, async?} without writing a file: "
@@ -610,8 +644,9 @@ constexpr MethodDoc kCamMethods[] = {
      "job and answers {pending, queued_passes, job: \"cam\"} at once; "
      "watch `background_jobs` until none of kind cam remains, then call "
      "again without `async` for the list.",
-     "async, job, path, post, setup", remote::NoFlags,
-     remote::Returns<CamToolpaths>()},
+     "async?:bool, job?:int|string, path?:string, post?:string, "
+     "setup:int",
+     remote::NoFlags, remote::Returns<CamToolpaths>()},
     {"cam_verify",
      "Simulate the POSTED G-code for a setup {setup, resolution?: the height "
      "map's cell size in mm, echoed as resolution_mm} and compare "
@@ -726,7 +761,8 @@ constexpr MethodDoc kCamMethods[] = {
      "Leftover in several tiny regions is the inside corners a round cutter "
      "cannot reach and is CORRECT; one large region is a missing operation. "
      "`leftover_biggest` lists where, largest first.",
-     "job, resolution, setup", remote::NoFlags, remote::Returns<CamVerify>()},
+     "job?:int|string, resolution?:number, setup:int", remote::NoFlags,
+     remote::Returns<CamVerify>()},
     {"cam_simulate",
      "Play the POSTED file through a block of stock and report what has come "
      "off at a point in it {setup?, at?: 0..1 along the path or \"end\", "
@@ -746,8 +782,9 @@ constexpr MethodDoc kCamMethods[] = {
      "if they are not current -- waiting for their passes off the frame, as "
      "cam_toolpath does -- and leaves the app SHOWING the simulation "
      "(screenshot it, or `close` to put the model back).",
-     "at, close, job, play, resolution, setup", remote::NoFlags,
-     remote::Returns<CamSimulation>()},
+     "at?:number>=0<=1|'start'|'end', close?:bool, job?:int|string, "
+     "play?:bool, resolution?:number, setup?:int",
+     remote::NoFlags, remote::Returns<CamSimulation>()},
     {"cam_post",
      "Write the G-code for a setup {job?, setup, path, post?}. Pass `job` "
      "unless you are sure which tab is in front: this writes a FILE, and the "
@@ -766,7 +803,8 @@ constexpr MethodDoc kCamMethods[] = {
      "complete and starting by loading its tool; `files` names every one. "
      "Waits for its passes off the frame, as cam_toolpath does; a cancelled "
      "pass refuses the call and writes nothing.",
-     "job, path, post, setup", remote::NoFlags, remote::Returns<CamPost>()},
+     "job?:int|string, path:string, post?:string, setup:int", remote::NoFlags,
+     remote::Returns<CamPost>()},
     {"export_setup_sheet",
      "Write a setup's SETUP SHEET {job?, setup, path (a .pdf), program?, "
      "picture?: bool, default true}: the printable page that goes to the "
@@ -790,8 +828,9 @@ constexpr MethodDoc kCamMethods[] = {
      "not post. Returns {path, program, picture, cycle_minutes, tools, "
      "operations, warnings}. Writes a file; waits for its passes off the "
      "frame, as cam_post does.",
-     "job, path, picture, program, setup", remote::NotInBatch,
-     remote::Returns<CamSetupSheet>()},
+     "job?:int|string, path:string, picture?:bool, program?:string, "
+     "setup:int",
+     remote::NotInBatch, remote::Returns<CamSetupSheet>()},
 };
 
 cam::Side SideFrom(const std::string& s) {
@@ -2453,6 +2492,12 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // one place for every branch, and invisible to the scanner from here.
     // rpc-params: job
     remote::CamJobParts out;
+    // What a guarded job write names as expect_revision
+    // (docs/scripting/rpc.md#the-revision-guard).
+    out.revision = ReadBackStrict<remote::StateRevision>(
+        remote::RevisionJson(state.parts[state.activePart].id,
+                             job->InstanceId(), job->Revision()),
+        "job revision");
     for (const cam::JobPart& part : job->GetParts()) {
       remote::CamJobPartRow pj{.configuration = part.configuration,
                                .id = part.id,
@@ -2906,6 +2951,12 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // one place for every branch, and invisible to the scanner from here.
     // rpc-params: job
     remote::CamSetups out;
+    // What a guarded job write names as expect_revision
+    // (docs/scripting/rpc.md#the-revision-guard).
+    out.revision = ReadBackStrict<remote::StateRevision>(
+        remote::RevisionJson(state.parts[state.activePart].id,
+                             job->InstanceId(), job->Revision()),
+        "job revision");
     for (const cam::Setup& setup : job->GetSetups()) {
       const SlotTexts texts = TextsOf(setup);
       remote::CamSetupRow sj{

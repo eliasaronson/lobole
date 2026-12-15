@@ -133,7 +133,15 @@ def check_refusals(raw, rows, typed):
     for name in typed:
         schema = rows[name]['request_schema']
         props, required = schema['properties'], schema['required']
-        base = {k: sample(props[k]) for k in required}
+        # A choice (`key^group`) wants exactly one of its keys: the base
+        # carries the first, unless the key probed is one of them.
+        group = [alt['required'][0] for alt in schema.get('oneOf', [])]
+        base_all = {k: sample(props[k]) for k in required}
+
+        def base_for(key, group=group, base_all=base_all, props=props):
+            if not group or key in group:
+                return dict(base_all)
+            return {**base_all, group[0]: sample(props[group[0]])}
         if required:
             e = refused(lambda: raw.call(name), 'missing_argument')
             d = e.diagnostic
@@ -144,6 +152,7 @@ def check_refusals(raw, rows, typed):
             if not prop:
                 continue  # `any`
             bad = next(v for v in PROBES if not accepts(prop, v))
+            base = base_for(key)
             e = refused(lambda: raw.call(name, **{**base, key: bad}),
                         'invalid_argument')
             d = e.diagnostic
@@ -169,13 +178,12 @@ def check_refusals(raw, rows, typed):
           f'nothing moved')
 
 
-def check_uncontracted(raw):
+def check_batch_precheck(raw):
+    # An unknown key names what the method accepts (every row is contracted
+    # now: rpc_typed_requests_gate).
     e = refused(lambda: raw.call('add_relation', typo=1), 'unknown_argument')
     assert e.diagnostic['param'] == 'typo' and 'type' in e.diagnostic['accepted']
     assert "unknown parameter 'typo'" in str(e), str(e)
-    e = refused(lambda: raw.call('component_status'), 'missing_argument')
-    assert e.diagnostic['operation'] == 'component_status', e.diagnostic
-    assert e.diagnostic['param'] == 'namespace', e.diagnostic
     # A batch pre-checks every call's values before the first one runs.
     e = refused(lambda: raw.call('batch', calls=[
         {'method': 'set_variable', 'params': {'name': 'never',
@@ -185,7 +193,7 @@ def check_uncontracted(raw):
     assert e.diagnostic['call'] == 2 and e.diagnostic['param'] == 'type'
     assert 'never' not in [v['name'] for v in
                            raw.call('list_variables')['variables']]
-    print('uncontracted: unknown and missing keys are structured; batch pre-checks')
+    print('batch: an unknown key is structured; a batch pre-checks every call')
 
 
 def check_sdk(raw):
@@ -273,13 +281,100 @@ def check_revision_guard(raw):
         {'method': 'set_material',
          'params': {'feature_id': body, 'material': slug}}])
     assert out['revision']['version'] > chained['version'], out['revision']
-    # A guard on another kind of tab is refused, naming it.
+    # A part's revision on another kind of tab is refused, naming it.
     raw.call('add_assembly', name='guard asm')
     e = refused(lambda: raw.call('batch', expect_revision=out['revision'],
                                  calls=[{'method': 'list_mates'}]),
                 'stale_revision')
     assert 'an assembly' in str(e), str(e)
     print('revision guard: pass, chain, stale, foreign, batch, wrong tab')
+
+
+def check_assembly_guard(raw):
+    """An assembly's revision (list_occurrences) guards its writes as a
+    part's does: it moves on an edit, a stale one is refused and changes
+    nothing, the answer's chains, and a refused batch's rollback leaves the
+    revision it found."""
+    raw.call('add_part', name='guarded block')
+    raw.call('add_feature', feature={
+        'type': 'Box', 'name': 'Block', 'on': 'Top', 'mode': 'new_body',
+        'width': 20, 'depth': 10, 'height': 5})
+    raw.call('add_assembly', name='guarded asm')
+    occ = raw.call('add_occurrence', part='guarded block')['id']
+    listed = raw.call('list_occurrences')
+    rev = listed['revision']
+    assert rev['part_id'] == raw.call('list_parts')['active_id'], rev
+
+    def assembly():
+        got = raw.call('list_occurrences')
+        return ([o['transform'] for o in got['occurrences']],
+                got['revision'])
+    out = raw.call('set_occurrence_transform', id=occ,
+                   transform={'position': [5, 0, 0]}, expect_revision=rev)
+    new = out['revision']
+    assert new['version'] > rev['version'] and new['instance'] == rev[
+        'instance'], (rev, new)
+    assert assembly()[1] == new, (assembly()[1], new)
+    before = assembly()
+    e = refused(lambda: raw.call('set_occurrence_transform', id=occ,
+                                 transform={'position': [9, 0, 0]},
+                                 expect_revision=rev), 'stale_revision')
+    assert 'changed since' in str(e) and e.diagnostic['expected'] == new, e
+    assert assembly() == before, 'a stale write moved the assembly'
+    # A part's revision is not the assembly's.
+    foreign = dict(new, part_id=new['part_id'] + 1000)
+    e = refused(lambda: raw.call('remove_mate', id=1, expect_revision=foreign),
+                'stale_revision')
+    assert 'names part' in str(e) and 'an assembly' in str(e), str(e)
+    # A refused batch rolls the assembly back AND its revision.
+    try:
+        raw.call('batch', expect_revision=new, calls=[
+            {'method': 'set_occurrence_transform',
+             'params': {'id': occ, 'transform': {'position': [7, 0, 0]}}},
+            {'method': 'remove_mate', 'params': {'id': 987654}}])
+        raise AssertionError('a batch with a missing mate ran')
+    except Refused as e:
+        assert 'rolled back' in str(e), str(e)
+    assert assembly() == before, (assembly(), before)
+    chained = raw.call('set_occurrence_transform', id=occ,
+                       transform={'position': [6, 0, 0]},
+                       expect_revision=new)['revision']
+    assert chained['version'] > new['version'], (new, chained)
+    print('assembly revision guard: pass, stale, foreign, rollback, chain')
+
+
+def check_job_guard(raw):
+    """A CAM job's revision (list_cam_setups, list_job_parts) guards its
+    writes; a call naming `job` from another tab is checked against that
+    job."""
+    raw.call('set_active_part', part='guarded block')
+    job = raw.call('machine_part', part='guarded block', name='guarded job')
+    rev = raw.call('list_cam_setups')['revision']
+    assert rev == raw.call('list_job_parts')['revision'], rev
+    assert rev['part_id'] == job['id'], (rev, job)
+    made = raw.call('add_cam_setup', name='Top', expect_revision=rev)
+    new = made['revision']
+    assert new['version'] > rev['version'], (rev, new)
+
+    def setups():
+        got = raw.call('list_cam_setups')
+        return [(s['id'], s['name']) for s in got['setups']], got['revision']
+    before = setups()
+    assert before[1] == new, (before, new)
+    refused(lambda: raw.call('set_cam_setup', id=made['id'], name='Moved',
+                             expect_revision=rev), 'stale_revision')
+    assert setups() == before, 'a stale write moved the job'
+    # From another tab, naming the job: checked against the job, not the
+    # assembly in front.
+    raw.call('set_active_part', part='guarded asm')
+    refused(lambda: raw.call('set_cam_setup', job=job['id'], id=made['id'],
+                             name='Moved', expect_revision=rev),
+            'stale_revision')
+    out = raw.call('set_cam_setup', job=job['id'], id=made['id'],
+                   name='Renamed', expect_revision=new)
+    assert out['revision']['version'] > new['version'], out['revision']
+    assert setups()[0] == [(made['id'], 'Renamed')], setups()
+    print('job revision guard: pass, stale, named from another tab, chain')
 
 
 def check_error_classes():
@@ -508,10 +603,12 @@ def main():
             docs = raw.call('describe', all=True)
             rows, typed = check_schemas(raw, docs)
             check_refusals(raw, rows, typed)
-            check_uncontracted(raw)
+            check_batch_precheck(raw)
             check_sdk(raw)
             check_feature_contracts(raw)
             check_revision_guard(raw)
+            check_assembly_guard(raw)
+            check_job_guard(raw)
             check_returns_schemas(raw)
     with tempfile.TemporaryDirectory(prefix='rpc-returns-') as tmp:
         check_returns_check(sys.argv[1], tmp)

@@ -4,6 +4,7 @@
 #include "core/Document.h"
 #include "cad/OccSignals.h"
 #include "core/Handedness.h"
+#include "core/InstanceIds.h"
 
 #include "core/ElementOrigin.h"
 #include "core/FitBands.h"
@@ -171,10 +172,13 @@ static bool ExecuteNoting(Feature& feature, RegenContext& ctx) {
 
 // Monotonic for the life of the process: identity must never be reused, or
 // the consumers of InstanceId() are back to guessing.
-uint64_t Document::NextInstanceId() {
+// One space for every kind of document (core/InstanceIds.h).
+uint64_t NextDocumentInstanceId() {
   static std::atomic<uint64_t> next{1};
   return next.fetch_add(1, std::memory_order_relaxed);
 }
+
+uint64_t Document::NextInstanceId() { return NextDocumentInstanceId(); }
 
 std::unique_ptr<Document> Document::CopyWithGeometry(const Document& other) {
   return std::unique_ptr<Document>(new Document(other, /*reuseGeometry=*/true));

@@ -7,6 +7,7 @@
 #include "core/Configuration.h"
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
+#include "core/InstanceIds.h"
 #include "core/MassBasis.h"
 #include "core/OpeningCut.h"
 #include "core/Route.h"
@@ -1544,6 +1545,25 @@ public:
   // tracking and autosave compare this, never Version().
   uint64_t SaveStamp() const { return m_version + m_edits; }
   void MarkEdited() { ++m_edits; }
+
+  // Which assembly this is: handed out when it is made, so a reopen or a
+  // replacement is another one, and kept by a copy (an undo snapshot is the
+  // same assembly).
+  uint64_t InstanceId() const { return m_instanceId; }
+  // The version a reader is told (`revision.version`, the revision guard,
+  // docs/scripting/rpc.md#the-revision-guard): SaveStamp(), the content
+  // counter dirty tracking trusts, except after a refused call's rollback
+  // put the assembly back as it stood at an earlier revision -- then that
+  // one, as Document::Revision does. SaveStamp() only grows (a restore
+  // steps it past the current one), so no later state reads as an earlier.
+  uint64_t Revision() const {
+    const uint64_t s = SaveStamp();
+    return s == m_restoredAt ? m_restoredAs : s;
+  }
+  void RestoredTo(uint64_t revision) {
+    m_restoredAt = SaveStamp();
+    m_restoredAs = revision;
+  }
   // A bump only the renderers see: a solve that put every occurrence where
   // it already was. Version() moves, SaveStamp() does not -- the edits
   // counter takes the step back (unsigned, so it wraps and the sum holds) --
@@ -1593,4 +1613,7 @@ private:
   uint64_t m_nextId = 1; // stable ids grow from 1, never reused; one id
                          // space shared by occurrences, mates, and views
   uint64_t m_version = 1;
+  uint64_t m_instanceId = NextDocumentInstanceId();
+  uint64_t m_restoredAt = 0; // RestoredTo: the SaveStamp a rollback ended at
+  uint64_t m_restoredAs = 0; // ...and the revision it reads as
 };

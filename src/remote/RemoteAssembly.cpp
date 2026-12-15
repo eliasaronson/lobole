@@ -121,8 +121,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "false} places a stand-in out of the bill of materials (see "
      "set_occurrence_in_bom).",
      "part?:string|int, name?:string, transform?:object, visible?:bool, "
-     "fixed?:bool, configuration?:string|int|null, material?:string|null, "
-     "flexible?:bool, mirror_of?:object, in_bom?:bool",
+     "fixed?:bool, configuration?:string|int|null, "
+     "material?:string|null, flexible?:bool, mirror_of?:object, "
+     "in_bom?:bool, expect_revision?:revision",
      remote::NoFlags, remote::Returns<OccurrenceAdded>()},
     {"remove_occurrence",
      "Remove an occurrence. Takes `occurrence` as well as `id`.",
@@ -166,8 +167,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "id?:int>=0, occurrence?:int>=0, transform:object", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "id?:int>=0, occurrence?:int>=0, transform:object, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
      "neighbours here spell that argument `occurrence`, and one method "
@@ -432,18 +434,19 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mate as list_mates lists it (`rotation` in radians beside rotation_deg, "
      "`offset` in mm).",
      "id:int>=0, path?:int[]|null, a?:object, b?:object, name?:string, "
-     "flipped?:bool, "
-     "rotation_deg?:number, offset?:number, dx?:number, "
+     "flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], "
-     "rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, "
-     "dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, "
-     "cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, "
-     "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
+     "rotation_range_deg?:number[2]|null, "
+     "offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, "
+     "dy_range_mm?:number[2]|null, cone_deg?:number|null, "
+     "rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, "
+     "dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
      "dy_range_mm_expr?:string[2], cone_deg_expr?:string, "
-     "joint?:object|null",
+     "joint?:object|null, expect_revision?:revision",
      remote::NoFlags, remote::Returns<MateSet>()},
-    {"remove_mate", "Remove a mate by id.", "id:int>=0", remote::NoFlags,
+    {"remove_mate", "Remove a mate by id.",
+     "id:int>=0, expect_revision?:revision", remote::NoFlags,
      remote::Returns<ProjectEdit>()},
     {"list_mates",
      "List mates with `status` (satisfied | error | suppressed, and for a "
@@ -5991,6 +5994,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // two diagnoses were made from it. Opt-in because it is a bbox per
     // occurrence and a 197-body import is a listing people do casually.
     OccurrenceList out;
+    // What a guarded assembly write names as expect_revision
+    // (docs/scripting/rpc.md#the-revision-guard).
+    out.revision = ReadBackStrict<remote::StateRevision>(
+        remote::RevisionJson(state.parts[state.activePart].id,
+                             state.assembly->InstanceId(),
+                             state.assembly->Revision()),
+        "list_occurrences revision");
     for (const Occurrence& o : state.assembly->GetOccurrences()) {
       OccurrenceRow& oj = out.occurrences.emplace_back(OccurrenceRowOf(o));
       if (const Spring* sp = ui::SpringOfOccurrence(state, o.id))

@@ -83,6 +83,11 @@ CommandStack& CommandsOf(ui::AppState& state, const Document& part);
 // (docs/scripting/rpc.md#the-revision-guard).
 [[nodiscard]] nlohmann::json PartRevision(const Document& part,
                                           uint64_t partId);
+// Any guarded document's revision in that shape: the tab's id (`part_id`),
+// the document's instance and its version -- an assembly's or a job's
+// InstanceId() and Revision() (docs/scripting/rpc.md#the-revision-guard).
+[[nodiscard]] nlohmann::json RevisionJson(uint64_t slotId, uint64_t instance,
+                                          uint64_t version);
 
 // A MethodDoc row's `returns`: its answer's struct
 // (`remote::Returns<RouteAnswer>()`, remote/RpcResult.h). `Text()` is the

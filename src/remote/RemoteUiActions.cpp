@@ -1825,7 +1825,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         // (docs/scripting/rpc.md#the-revision-guard).
         if (request.params.is_object() &&
             request.params.contains("expect_revision") && result.is_object())
-          result["revision"] = ActivePartRevision(state);
+          result["revision"] = ActiveRevision(state);
         if (request.linksUpdated.is_array() && result.is_object()) {
           json& took = result["links_updated"];
           if (!took.is_array())

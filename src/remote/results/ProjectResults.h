@@ -676,10 +676,10 @@ struct BatchAnswer : Envelope {
   std::optional<BatchRegen> regen;
   std::optional<Digest> digest;
   std::optional<ExpectAnswer> expect;
-  std::optional<StateRevision> revision;
+  // `revision` is the Envelope's: the revision the batch left.
   std::optional<std::vector<RequirementChange>> requirements;
 };
 LOBOLE_RESULT_EXTENDS(BatchAnswer, Envelope, calls, results, regenerations,
-                      failed, regen, digest, expect, revision, requirements)
+                      failed, regen, digest, expect, requirements)
 
 } // namespace remote
