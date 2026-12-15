@@ -51,7 +51,7 @@ static constexpr MethodDoc ConfigurationMethods[] = {
      "Add a configuration to the active part (parameter overrides + feature "
      "suppression) or assembly (occurrence suppression).",
      "name?:string", remote::NoFlags, remote::Returns<ConfigurationAdded>()},
-    {"remove_configuration", "Remove a configuration by `id`.", "id",
+    {"remove_configuration", "Remove a configuration by `id`.", "id:int",
      remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_configurations",
      "List configurations and the active one - of the active tab, or of "
@@ -75,10 +75,10 @@ static constexpr MethodDoc ConfigurationMethods[] = {
      "overlay, so leaving it restores the mates. Each list replaces; the "
      "other kind's keys are refused. Editing the active one re-solves; an "
      "expression requirement it moves answers in `requirements`.",
-     "id, name, parameter_overrides, suppressed_features, "
-     "unsuppressed_features, "
-     "suppressed_occurrences, suppressed_mates, suppressed_relations, "
-     "mate_overrides",
+     "id:int, mate_overrides?:object[], name?:string, "
+     "parameter_overrides?:object[], suppressed_features?:int[], "
+     "suppressed_mates?:int[], suppressed_occurrences?:int[], "
+     "suppressed_relations?:int[], unsuppressed_features?:int[]",
      remote::NoFlags, remote::Returns<ConfigurationEdited>()},
     {"set_active_configuration",
      "Activate a configuration (0 = base) and regenerate (part) or re-solve "

@@ -292,6 +292,7 @@ COLUMNS: dict[str, str] = {
     'remove_assertion': 'id:int',
     'remove_cam_op': 'id:int, job?:int|string, expect_revision?:revision',
     'remove_cam_setup': 'id:int, job?:int|string, expect_revision?:revision',
+    'remove_configuration': 'id:int',
     'remove_exploded_view': 'id:int, expect_revision?:revision',
     'remove_job_fixture': 'fixture:int, job?:int|string, setup:int, expect_revision?:revision',
     'remove_job_part': 'id:int, job?:int|string, expect_revision?:revision',
@@ -345,6 +346,7 @@ COLUMNS: dict[str, str] = {
     'set_cam_op': 'bottom_z?:number, climb?:bool, corner_relief?:string, cut_angle_deg?:number, cutter_comp?:string, depth_mm?:number, edge_size?:number, enabled?:bool, finish_stock?:number, finish_tool?:int, id:int, index_a_deg?:number[], lead_arcs?:bool, lead_mm?:number, name?:string, peck?:number, rest_from_tool?:int, rotary_pattern?:string, sample_step_mm?:number, side?:string, stepdown?:number, stepover?:number, job?:int|string, drilled_bores?:number, stock_to_leave?:number, tabs?:object, target?:object, targets?:object[], tool?:int, top_z?:number, type?:string, use_outline?:bool, passes?:int, width_mm?:number, z_step_mm?:number, bottom_z_expr?:string, cut_angle_deg_expr?:string, depth_mm_expr?:string, drilled_bores_expr?:string, edge_size_expr?:string, finish_stock_expr?:string, index_a_deg_expr?:string[], lead_mm_expr?:string, passes_expr?:string, peck_expr?:string, sample_step_mm_expr?:string, stepdown_expr?:string, stepover_expr?:string, stock_to_leave_expr?:string, top_z_expr?:string, width_mm_expr?:string, z_step_mm_expr?:string, expect_revision?:revision',
     'set_cam_setup': "chuck?:bool, fit_arcs?:bool, flip?:bool, grip_mm?:number, has_rotary_axis?:bool, held_in?:'rotary'|'bed'|'derived', holding?:object, id:int, lay_face_up?:object, machine?:string, name?:string, order?:'authored'|'tool'|'part', origin_at?:'stock_min'|'stock_centre'|'model_min'|'stock_max', post?:string, reach_offset?:number[2]|'auto', rotary?:object|null, rotation_a?:number, safe_z?:number, split_output?:bool, job?:int|string, stock?:object, tailstock?:bool, tool?:object, grip_mm_expr?:string, reach_offset_expr?:string[], rotation_a_expr?:string, safe_z_expr?:string, expect_revision?:revision",
     'set_camera': 'direction?:number[3], distance?:number, eye?:number[3], target?:number[3], up?:number[3]',
+    'set_configuration': 'id:int, mate_overrides?:object[], name?:string, parameter_overrides?:object[], suppressed_features?:int[], suppressed_mates?:int[], suppressed_occurrences?:int[], suppressed_relations?:int[], unsuppressed_features?:int[]',
     'set_derived_follow': 'feature_id:int, follow:bool',
     'set_explode': 'factor?:number, view?:int',
     'set_explode_step': 'occurrence:int, offset?:number[3], offset_expr?:string[], path?:int[], view:int, expect_revision?:revision',
@@ -2018,6 +2020,9 @@ class RemoveCamSetupParams(TypedDict):
     job: NotRequired[int | str]
     expect_revision: NotRequired[Revision]
 
+class RemoveConfigurationParams(TypedDict):
+    id: int
+
 class RemoveExplodedViewParams(TypedDict):
     id: int
     expect_revision: NotRequired[Revision]
@@ -2383,6 +2388,17 @@ class SetCameraParams(TypedDict):
     eye: NotRequired[Sequence[float]]
     target: NotRequired[Sequence[float]]
     up: NotRequired[Sequence[float]]
+
+class SetConfigurationParams(TypedDict):
+    id: int
+    mate_overrides: NotRequired[Sequence[Mapping[str, Any]]]
+    name: NotRequired[str]
+    parameter_overrides: NotRequired[Sequence[Mapping[str, Any]]]
+    suppressed_features: NotRequired[Sequence[int]]
+    suppressed_mates: NotRequired[Sequence[int]]
+    suppressed_occurrences: NotRequired[Sequence[int]]
+    suppressed_relations: NotRequired[Sequence[int]]
+    unsuppressed_features: NotRequired[Sequence[int]]
 
 class SetDerivedFollowParams(TypedDict):
     feature_id: int
@@ -18395,7 +18411,7 @@ class RpcSurface:
     def remove_cam_setup(self, _timeout: float | None = None, **params: Unpack[RemoveCamSetupParams]) -> CamJobEdit:
         raise NotImplementedError
 
-    def remove_configuration(self, _timeout: float | None = None, **params: Any) -> ProjectEdit:
+    def remove_configuration(self, _timeout: float | None = None, **params: Unpack[RemoveConfigurationParams]) -> ProjectEdit:
         raise NotImplementedError
 
     def remove_drawing_dim(self, _timeout: float | None = None, **params: Any) -> ProjectEdit:
@@ -18572,7 +18588,7 @@ class RpcSurface:
     def set_camera(self, _timeout: float | None = None, **params: Unpack[SetCameraParams]) -> SetCameraAnswer:
         raise NotImplementedError
 
-    def set_configuration(self, _timeout: float | None = None, **params: Any) -> ConfigurationEdited:
+    def set_configuration(self, _timeout: float | None = None, **params: Unpack[SetConfigurationParams]) -> ConfigurationEdited:
         raise NotImplementedError
 
     def set_derived_follow(self, _timeout: float | None = None, **params: Unpack[SetDerivedFollowParams]) -> PartEdit:
