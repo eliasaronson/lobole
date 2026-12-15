@@ -75,6 +75,10 @@ RULES = [
     Rule("T 2.9.3", "tilt test (IN 7.1): the tallest driver strapped in, "
          "every fluid at its maximum fill, 60 deg, every wheel stays on the "
          "table", {"angle_deg": 60.0}, "calc", "fs_tilt"),
+    Rule("T 2.9.3 vents", "the tilt test's fluids (IN 7.1.2): every vented "
+         "volume at its maximum fill keeps its vent over its fluid at 60 "
+         "deg to either side (what leaks on the table)", {"angle_deg": 60.0},
+         "calc", "fs_tilt"),
     # --- T 3: chassis --------------------------------------------------------
     Rule("T 3.2.1 hoop", "main and front hoop, shoulder harness bar: steel "
          "tube wall, area, second moment",
@@ -721,18 +725,16 @@ RULES = [
          "and the return springs are T 6.2.1's and T 11.8.4's rows)"),
     # --- T 7, T 9, T 10, T 11, T 12: the rest -------------------------------
     Rule("T 7.2.6", "a plain-water vent's catch can >= max(10 %, 100 mL)",
-         {"min_ml": 100.0}, "calc", "fs_systems", note="not checked: no "
-         "plan holds it (the catch can is 0.5 L)"),
+         {"min_ml": 100.0}, "calc", "fs_systems"),
     Rule("T 7.2.7", "every part of the motors' cooling and its mounts "
          "rated >= 100 C", {"min_c": 100.0}, "calc", "fs_systems",
          note="not checked: the covers' rating is T 7.2.3's (fs_sight); the "
          "hoses' and mounts' no row reads"),
     Rule("T 7.2.8", "catch cans behind the firewall, below the shoulders",
-         {}, "geo", "fs_systems", note="not checked: "
-         "fs-firewall-and-coolant"),
+         {}, "geo", "fs_systems"),
     Rule("T 7.2.9", "catch cans vent through >= 3 mm hose to the chassis' "
          "bottom, outside the bodywork", {"id_mm": 3.0}, "geo",
-         "fs_systems", note="not checked: fs-firewall-and-coolant"),
+         "fs_systems"),
     Rule("T 7.3.3", "chains and belts covered", {}, "n/a", "fs_corner",
          note="no chain or belt: hub motors through a planetary"),
     Rule("T 9.2.2", "a CGS or HPHS inside the RPE, protected", {}, "n/a",

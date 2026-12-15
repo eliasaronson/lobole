@@ -350,6 +350,116 @@ def tilt(mass, rows=None, angle_deg=60.0):
     return out
 
 
+# --- the vents at the tilt -------------------------------------------------
+# IN 7.1.2 fills every fluid to its maximum; at 60 deg a vent under its
+# fluid's surface is where the car leaks on the table. Each vented volume
+# (fs_systems' header tanks and catch cans, the brake reservoirs) as
+# coaxial cylinders of its inside, its vent's point and its fill; the
+# brake reservoirs from fs_controls.RESERVOIR, the wall and the cap's
+# depth ESTIMATED
+RES_WALL_MM = 1.5
+RES_CAP_MM = 4.0
+RES_FILL = 0.8                # fs_tilt.FLUIDS: 80 % of its height
+VENT_GRID = (24, 48, 60)      # radial, round, axial samples a section
+
+
+def reservoirs():
+    """The brake reservoirs as vented volumes (their place does not
+    change a vent's height over its own fluid: only the axis does)."""
+    import fs_controls as CT
+    d_, h_ = CT.RESERVOIR
+    r = d_ / 2.0 - RES_WALL_MM
+    hi = h_ - RES_CAP_MM - RES_WALL_MM
+    return [{"name": f"Brake reservoir ({nm})", "origin": [0.0, 0.0, 0.0],
+             "axis": [0.0, 0.0, 1.0], "sections": [(r, 0.0, hi)],
+             "vent": [0.0, 0.0, hi],
+             "vent_what": "the cap's vent in its middle (over the "
+             "diaphragm)", "fill": RES_FILL,
+             "fill_why": "to its MAX line, 80 % of its height (FLUIDS)",
+             "mirror": False} for nm in ("front", "rear")]
+
+
+def _vessel_cloud(v, n=VENT_GRID):
+    """Points filling the vessel's inside and their volumes."""
+    a = np.asarray(v["axis"], float)
+    a = a / np.linalg.norm(a)
+    e1 = np.cross(a, [1.0, 0.0, 0.0])
+    if np.linalg.norm(e1) < 1e-6:
+        e1 = np.cross(a, [0.0, 1.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(a, e1)
+    o = np.asarray(v["origin"], float)
+    nr, nt, nz = n
+    P, W = [], []
+    for r_, z0, z1 in v["sections"]:
+        rr = (np.arange(nr) + 0.5) / nr * r_
+        tt = (np.arange(nt) + 0.5) / nt * 2.0 * math.pi
+        zz = z0 + (np.arange(nz) + 0.5) / nz * (z1 - z0)
+        R, T, Z = np.meshgrid(rr, tt, zz, indexing="ij")
+        w = R * (r_ / nr) * (2.0 * math.pi / nt) * ((z1 - z0) / nz)
+        pts = (o + R[..., None] * (np.cos(T)[..., None] * e1
+                                   + np.sin(T)[..., None] * e2)
+               + Z[..., None] * a)
+        P.append(pts.reshape(-1, 3))
+        W.append(w.reshape(-1))
+    return np.concatenate(P), np.concatenate(W)
+
+
+def vent_margin(v, angle_deg, side):
+    """The vent's height over its fluid's surface (mm), the car tilted
+    `angle_deg` about its length with side +1 (its left, +y) up or -1."""
+    th = math.radians(angle_deg)
+    up = np.array([0.0, side * math.sin(th), math.cos(th)])
+    P, W = _vessel_cloud(v)
+    h = P @ up
+    k = np.argsort(h)
+    c = np.cumsum(W[k]) / W.sum()
+    level = float(h[k][min(np.searchsorted(c, v["fill"]), len(k) - 1)])
+    return float(np.asarray(v["vent"], float) @ up) - level
+
+
+def _mirrored(v):
+    m = np.array([1.0, -1.0, 1.0])
+    return dict(v, name=v["name"] + " (R)",
+                origin=list(np.asarray(v["origin"], float) * m),
+                axis=list(np.asarray(v["axis"], float) * m),
+                vent=list(np.asarray(v["vent"], float) * m))
+
+
+def vents(vessels, angle_deg=60.0, roll_deg=0.0):
+    """Each vented volume's vent over its fluid at the table's angle (and
+    the body's roll on its springs, the same way) to either side, at its
+    maximum fill: the T 2.9.3 vents row. A vent under its fluid leaks."""
+    import fs_rules as R
+    rows = []
+    for v in list(vessels) + reservoirs():
+        for w in [v] + ([_mirrored(v)] if v.get("mirror") else []):
+            m = {s_: vent_margin(w, angle_deg + roll_deg, sg)
+                 for s_, sg in (("left up", 1.0), ("right up", -1.0))}
+            rows.append({"vessel": w["name"], "fill": round(w["fill"], 3),
+                         "fill_why": w["fill_why"], "vent": w["vent_what"],
+                         "vent_over_fluid_mm": {k: round(x, 1)
+                                                for k, x in m.items()},
+                         "pass": min(m.values()) > 0.0})
+    ok = bool(rows) and all(r["pass"] for r in rows)
+    worst = min(rows, key=lambda r: min(r["vent_over_fluid_mm"].values()))
+    out = {"angle_deg": angle_deg, "roll_deg": round(roll_deg, 2),
+           "rows": rows, "pass": ok,
+           "how": "each vented volume's inside sampled as coaxial "
+           "cylinders, tilted about the car's length to either side by "
+           "the table's angle plus the body's roll; its fluid fills the "
+           "lowest `fill` of it; the vent's height over that surface"}
+    out["rule_row"] = R.report(
+        "T 2.9.3 vents", ok,
+        {"worst": worst["vessel"],
+         "worst_mm": min(worst["vent_over_fluid_mm"].values()),
+         "vessels": len(rows)},
+        "fs_tilt.vents: every vent over its fluid at 60 deg plus the "
+        "body's roll, either side, every volume at its maximum fill",
+        by="fs_tilt")
+    return out
+
+
 if __name__ == "__main__":
     # from the car's receipt as it stands (without the rows: the fluids
     # whose parts are not found are listed, not placed)

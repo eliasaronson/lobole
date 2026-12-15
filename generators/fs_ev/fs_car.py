@@ -431,7 +431,8 @@ BODY_PANELS = "Bodywork: panels"
 BODY_SHELLS = "Bodywork: undertray, nose, sidepods"
 
 
-# the coolant cover panels' layup (fs_bodywork.COOLANT_COVER_PANELS): faces
+# the coolant cover panels' layup (fs_bodywork.COOLANT_COVER_PANELS, and the
+# sidepods' skins): faces
 # of a 120 C-cure epoxy prepreg, Tg >= 120 C, rated 20 C under it; Rohacell
 # IG-F core (to 130 C). The layup is specified for T 7.2.3; the rating is
 # the class's, to confirm on the chosen prepreg's sheet
@@ -474,6 +475,9 @@ def build_bodywork(d, g, out):
     for pn in panels:
         if pn.startswith(B.COOLANT_COVER_PANELS):
             SY.set_service(d, pn, rating=PANEL_SERVICE)
+    # and the sidepods' skins, laid up the same (over the radiators: what
+    # the driver's lines to the shield's top cross)
+    SY.set_service(d, "Sidepods", rating=PANEL_SERVICE)
     # two sub-assemblies: the body panels (with their tabs, floor and
     # screws) and the aero bodies (undertray, nose, sidepods: their screws
     # come with the mounting round, fs_car_mount)

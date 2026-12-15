@@ -1221,7 +1221,8 @@ PANEL_FACE = 0.3
 # Rohacell IG-F (processed at up to 180 C): permanently rated past 100 C,
 # rigid (the sandwich) and screwed to the frame's tabs. ASSUMED from the
 # makers' classes, to confirm on the chosen prepreg's sheet.
-COOLANT_COVER_PANELS = ("Side panel front", "Slant panel", "Side panel rear")
+COOLANT_COVER_PANELS = ("Side panel front", "Slant panel", "Side panel rear",
+                        "Cockpit surround")
 PANEL_CORE_KG_M3 = 52.0   # Rohacell 51 IG-F (Evonik datasheet)
 PANEL_R = 3.2             # outer-face edges (T 2.4.1: >= 3 forward-facing;
 #                           a 3.0 round reads 2.9999999 in min_radius)

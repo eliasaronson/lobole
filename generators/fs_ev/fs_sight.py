@@ -261,6 +261,8 @@ def _seats(d, asm, kinds, idpath=()):
 
 
 PASS_GAP_MM = 1.0   # a fastener this near the panel passes its hole
+BESIDE_HOPS = 2     # bolted joints from a panel to what a fastener
+#                     through it may be seated on (riding)
 
 
 def _bolted(d, asm, kinds, idpath=()):
@@ -320,14 +322,33 @@ def riding(d, asm, targets):
                 grew = True
     near = {}
 
-    def passes(ids, carrier):
-        k = (ids, root[carrier])
+    def passes(ids, panel):
+        k = (ids, panel)
         if k not in near:
             r = d.request("interference", {
                 "a": "/".join(str(i) for i in ids),
-                "b": "/".join(str(i) for i in root[carrier])}, timeout=600)
+                "b": "/".join(str(i) for i in panel)}, timeout=600)
             near[k] = float(r.get("distance", 1e9)) <= PASS_GAP_MM
         return near[k]
+    # a part bolted to a panel, or bolted to one that is, that does not
+    # hang from it (the LV plate on its stand-offs on the TS bay's lid):
+    # a fastener seated on it is the panel's where it passes the panel's
+    # hole, as a carrier's is (BESIDE_HOPS bolted joints away)
+    beside = {}
+    for t in list(root):
+        if root[t] != t:
+            continue
+        front = {t}
+        for _ in range(BESIDE_HOPS):
+            nxt = set()
+            for f in front:
+                for p_ in partners.get(f, ()):
+                    if p_ == t or p_ in nxt:
+                        continue
+                    nxt.add(p_)
+                    if p_ not in root and t not in beside.get(p_, ()):
+                        beside.setdefault(p_, []).append(t)
+            front = nxt
     out = set()
     grew = True
     while grew:
@@ -336,7 +357,8 @@ def riding(d, asm, targets):
             if not seat or ids in on:
                 continue
             seat = tuple(seat)
-            if seat in on or (seat in root and passes(ids, seat)):
+            if seat in on or (seat in root and passes(ids, root[seat])) \
+                    or any(passes(ids, t) for t in beside.get(seat, ())):
                 on.add(ids)
                 out.add(ids)
                 grew = True
@@ -417,7 +439,8 @@ FIREWALLS = ("Firewall aluminium (TS side)", "Firewall insulator (FR4",
 # guards and the side bodywork
 WATER_COVERS = FIREWALLS + ("Coolant shield", "Inverter hose shroud",
                             "Catch can guard", "Side panel front",
-                            "Slant panel", "Side panel rear")
+                            "Slant panel", "Side panel rear",
+                            "Cockpit surround", "Sidepods")
 WATER_COVER_EXCLUDE = ("Coolant shield tabs", "Coolant shield spacers")
 COVER_MIN_C = 100.0     # T 7.2.3: "Permanently rated for at least 100 C"
 
@@ -530,11 +553,24 @@ def systems_sight(d, g, D):
     # chassis through the TS firewall; T 4.8.5 seals the pass-through):
     # each member the firewall's own holes are cut round, by body, so a
     # tube counts only because the firewall is cut for it
-    through = firewall_members(d)
+    # (and the TS bay lid's: the main hoop plane's low V legs through its
+    # grommets, fs_systems.lid_grommets)
+    through = sorted(set(firewall_members(d))
+                     | set(D.get("firewall_members") or []))
     out["firewall_members"] = through
+    frame = _chain(TW[f"Car/{FRAME_LEAF}"])
     if through:
-        fw = fw + [{"occurrence": _chain(TW[f"Car/{FRAME_LEAF}"]),
-                    "bodies": through}]
+        fw = fw + [{"occurrence": frame, "bodies": through}]
+    # the firewall's edge is sealed against the main hoop's legs up to its
+    # top (fs_controls.firewall_outline: on the hoop's centreline): the
+    # hoop below that, and the runs through the firewall inside its
+    # thickness (each sealed in its grommet or gland: its own section
+    # closes the hole), are the firewall too
+    edge, runs = firewall_seals(TW, D)
+    out["firewall_seals"] = {"main_hoop_below_mm": edge["clip"]["origin_mm"]
+                             [2], "runs": sorted(runs)}
+    seals = [edge] + list(runs.values())
+    fw = fw + seals
     rows += blocked_rows(
         d, wd[WITH_DRIVER], src, DRIVER, z, fw, "T 4.8.2",
         "behind a firewall from the driver", SIGHT_SPACING_MM,
@@ -552,7 +588,10 @@ def systems_sight(d, g, D):
     # and the covers' own (each seated in its hole)
     wc_own = riding(d, WITH_DRIVER, wc)
     out["cover_fasteners"] = len(wc_own)
-    wc = wc + wc_own
+    # the firewall is a cover: what is the firewall above (the tubes it
+    # is cut round, the hoop it is sealed to, the runs in its holes)
+    wc = wc + wc_own + ([{"occurrence": frame, "bodies": through}]
+                        if through else []) + seals
     wa = {k: lf for k, lf in sorted(TW.leaves.items())
           if is_water(lf["part"])}
     rows += blocked_rows(
@@ -577,6 +616,36 @@ def systems_sight(d, g, D):
             "blocked_by": det.get("blocked_by"),
             "failing": det.get("failing"), "lines": det.get("lines")})
     return out
+
+
+def firewall_seals(TW, D):
+    """The main hoop below the firewall's top (its edge sealed against the
+    hoop's legs), and each run through the firewall clipped to its
+    thickness: (the hoop's target, {leaf: target}). The runs: the app's
+    routes through its grommets (stage_systems.FIREWALL_OPENING_ROUTES)
+    and fs_systems' drawn runs that cross its plane (D["firewall"])."""
+    import fs_controls as C
+    import fs_spec as S
+    import stage_systems as SS
+    fw = S.read_stage_data("controls")["firewall"]
+    x0 = float(fw["x"])
+    x1 = x0 + C.FW_INSULATOR + C.FW_AL
+    slab = [{"origin_mm": [x0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]},
+            {"origin_mm": [x1, 0.0, 0.0], "normal": [-1.0, 0.0, 0.0]}]
+    edge = {"occurrence": _chain(TW[f"Car/{FRAME_LEAF}"]),
+            "bodies": ["Main hoop"],
+            "clip": {"origin_mm": [0.0, 0.0, float(fw["z_top"])],
+                     "normal": [0.0, 0.0, -1.0]}}
+    names = {f"Car/{n}" for n in SS.FIREWALL_OPENING_ROUTES}
+    crossing = {h[4] for h in D.get("firewall") or []}
+    parts = {r.get("part") for r in D["routes"]
+             if r["name"] in crossing and r.get("part")}
+    runs = {}
+    for k, lf in TW.leaves.items():
+        if k in names or (k.startswith("Car/Systems (car)/")
+                          and lf["part"] in parts):
+            runs[k] = {"occurrence": _chain(lf), "clip": slab}
+    return edge, runs
 
 
 # the clauses whose every check is a row above: their data["rules"] line

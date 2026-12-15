@@ -279,6 +279,13 @@ def main():
         import fs_tilt
         data["tilt"] = fs_tilt.tilt(data["mass"], rows)
         data["rules"] = [data["tilt"].pop("rule_row")]
+        # and its vents: each vented volume's vent over its fluid at the
+        # table's angle plus the body's roll (fs_tilt.vents)
+        import fs_car as K
+        data["tilt_vents"] = fs_tilt.vents(
+            K.systems_design()["vents"], data["tilt"]["at_deg"],
+            data["tilt"]["body_roll_deg"])
+        data["rules"].append(data["tilt_vents"].pop("rule_row"))
     with st.step("ground clearance"):
         clearance(d, data)
     targets(d, data)

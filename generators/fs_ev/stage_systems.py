@@ -380,7 +380,8 @@ def build_part(d, p, log=print):
     ok(d.call("set_part_source", part=p["name"], **src), p["name"] + " src")
     import fs_sight as FS
     if FS.is_cover(p["name"]):
-        SY.set_service(d, p["name"], p["material"])
+        SY.set_service(d, p["name"], p["material"], SY.SILICONE_SERVICE
+                       if p["name"].startswith("Firewall grommet") else None)
     if p.get("mass_g") and n:
         split = p.get("mass_split")
         per = [b.get("mass_g") for b in p["bodies"]]
@@ -769,7 +770,9 @@ def _along(pts, P):
 # grommet's barrel, round the same run
 FIREWALL_OPENING_ROUTES = ("LV harness", "Brake line rear trunk")
 FW_GROMMET_WALL = 4.0      # the grommet's barrel, radially (hole - run)
-FW_GROMMET_BORE = 1.0      # its bore over the run's diameter
+FW_GROMMET_BORE = 0.0      # its bore over the run's diameter: none, its
+#                            lips seal on the run (a 0.5 mm gap round the
+#                            LV loom let T 4.8.2's lines through)
 FW_AL_HOLE_EXTRA = 0.3     # the aluminium's hole over the barrel, radially
 
 
@@ -1106,6 +1109,10 @@ def zones(g, info):
     pc = C.percy()
     z_mid = pc["shoulder"][1]           # Percy's middle circle's centre
     mh_top = L["z_mh_top"] + 15.0       # the main hoop's highest point
+    # the firewall's rear face (fs_controls.firewall: its insulator at the
+    # stand-off behind the hoop, the aluminium behind that)
+    x_fw_rear = (L["x_mh"] + S.TUBE["main_hoop"][0] / 2.0 + C.FW_STANDOFF
+                 + C.FW_INSULATOR + C.FW_AL)
     out = [
         ("Zone T 11.2.2 master switches", "T 11.2.2",
          {"x": (L["x_mh"] - 60.0, L["x_mh"] + 200.0),
@@ -1152,6 +1159,15 @@ def zones(g, info):
          "TS parts under 350 mm inside the side impact structure (T 3.15), "
          "the LV battery inside the RPE (T 11.7.2): the box between the "
          "seat cross, the main hoop, the side tubes and the SIS height"),
+        ("Zone T 7.2.8 catch cans", "T 7.2.8",
+         {"x": (x_fw_rear, L["x_rear"] + 400.0), "y": (-800.0, 800.0),
+          "z": (-50.0, z_mid)},
+         ["Coolant catch can (OBP 0.5 L)"],
+         f"rearward of the firewall's rear face (x {x_fw_rear:.1f}: "
+         "the main hoop's rear surface, the stand-off, both layers) and "
+         f"below the driver's shoulder level (z {z_mid:.0f}: the centre "
+         "of Percy's shoulder circle, T 4.3's 95th percentile template); "
+         "secure: the can's bracket on its welded tab, two M5"),
     ]
     return out
 
@@ -1841,6 +1857,8 @@ def main():
                                       if k != "runs"}
     data["round4"] = round4_rules(D, g, rr, motion)
     data["extra_rules"] = data["round4"]["rules"]
+    # the catch cans' size and their vent hoses (T 7.2.6, T 7.2.9)
+    data["extra_rules"] += catch_can_rows(d, D)
     # the coolant hoses: the app's routes as built, and the motors' over
     # travel and lock (routes_over_motion: route_report over a motion study)
     ch = {k: v for k, v in (motion or {}).items()
@@ -2066,6 +2084,53 @@ def ground_proximity(d):
             "within 100 mm; each found part's ground path from "
             "fs_hv.GROUND_PATHS (EV 3.1.4: < 100 Ohm; the rotating wheel "
             "parts need none, EV 3.1.5)"}
+
+
+def catch_can_rows(d, D):
+    """T 7.2.6: each catch can's volume against its circuit's; T 7.2.9:
+    its vent hose's bore, its end under the chassis' bottom, and out of
+    the bodywork (a ray down from the end, cast on the car, meets
+    nothing)."""
+    import fs_systems_calc as SC_
+    need_l = max(0.1 * SC_.WATER_L, 0.1)
+    rows = [{"id": "T 7.2.6", "summary": "", "result": "pass"
+             if SY.CATCH_CAN_L >= need_l else "FAIL",
+             "value": {"catch_can_l": SY.CATCH_CAN_L,
+                       "circuit_l": SC_.WATER_L, "need_l": round(need_l, 3)},
+             "how": "one 0.5 L can a circuit (OBP), against 10 % of the "
+             "circuit's plain water (fs_systems_calc.WATER_L) or 100 mL"}]
+    v = D.get("catch_can_vent")
+    if not v:
+        rows.append({"id": "T 7.2.9", "summary": "", "result": "FAIL",
+                     "value": None, "how": "fs_systems drew no vent hose"})
+        return rows
+    end = np.asarray(v["points"][-1], float)
+    car = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}["Car"]
+    d.call("set_active_part", part=car)
+    hits = {}
+    for side, sg in (("L", 1.0), ("R", -1.0)):
+        o = end * [1.0, sg, 1.0] - [0.0, 0.0, 0.5]
+        r = d.request("ray_cast", {"rays": [{
+            "origin_mm": [float(c) for c in o], "direction": [0, 0, -1],
+            "all": True}]}, timeout=120)
+        hits[side] = [h.get("occurrence") for h in
+                      (r["rays"][0].get("hits") or [])]
+    below = v["end_z"] <= v["chassis_bottom_z"]
+    clear = not any(hits.values())
+    ok_ = v["id_mm"] >= 3.0 and below and clear
+    rows.append({"id": "T 7.2.9", "summary": "", "result": "pass" if ok_
+                 else "FAIL",
+                 "value": {"bore_mm": v["id_mm"],
+                           "end_z_mm": round(v["end_z"], 1),
+                           "chassis_bottom_z_mm":
+                           round(v["chassis_bottom_z"], 1),
+                           "under_the_end": hits},
+                 "how": "fs_systems.catch_can_vent: each can's vent hose "
+                 "from its breather, its bore, its end under the frame's "
+                 "lowest tube, and a ray down from the end (the app's "
+                 "ray_cast on the car) meeting nothing: it ends outside "
+                 "the bodywork"})
+    return rows
 
 
 def zone_requirements(d, g, D):

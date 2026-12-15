@@ -1603,8 +1603,19 @@ def bay_skirt(D, g):
     low_h = [(hx + 13.0, hz, dd, SY.slot(hx + 13.0, hz, dd + 26.0, dd)[3])
              for hx, hz, dd in low_h]
     low_h = [(a, b, 0.0, lp) for a, b, _, lp in low_h]
+    # the band between them closed aft of where the diagonal has crossed
+    # the skirt's plane (its inner face 0.5 off the FR4's outer one): from
+    # there it runs outboard of the skirt, and lines from the battery
+    # passed the open band to the driver's arm (T 4.8.2)
+    clear_y = y + 1.5 + 0.5 + m["od"] / 2.0
+    x_band = a_[0] + (b_[0] - a_[0]) * (clear_y - a_[1]) / (b_[1] - a_[1])
+    pieces = [("skirt", low), ("skirt front", high)]
+    if x_band < x_up:
+        pieces.append(("skirt band", [
+            (x_band, z_axis(x_band) - band), (x_top, z1), (x_up, z1),
+            (x_band, z_axis(x_band) + band)]))
     # (u x, v z: n -y; the aluminium 261.5-262, the FR4 262-263.5)
-    for nm, poly in (("skirt", low), ("skirt front", high)):
+    for nm, poly in pieces:
         hh = low_h if nm == "skirt" else []
         D.body(SKIRT_AL, plate(nm, (0.0, y, 0.0), (1, 0, 0), (0, 0, 1),
                                poly, 0.5, hh))

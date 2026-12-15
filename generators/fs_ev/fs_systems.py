@@ -194,6 +194,7 @@ class Design:
         self.routes = []
         self.notes = []
         self._firewall = []     # (x, y, z, d) where the harness passes it
+        self._vents = []        # the vented fluid volumes (fs_tilt.vents)
         self.joints = []
         # the system each part and fastener is filed under (design() sets
         # it before each system): `Systems (car)` holds one sub-assembly
@@ -340,6 +341,7 @@ class Design:
              "kg_m": kg_m, "bend_r": bend_r or max(2.0 * od, 20.0)}
         self.routes.append(r)
         nm = part or name
+        r["part"] = nm
         if nm not in self.parts:
             self.part(nm, material, source, mirror=mirror)
         L = route_length(r["points"])
@@ -763,6 +765,7 @@ def ts_bay(D, g):
     D.body(L2, plate("lid insulator", (0, 0, zl + ENC["lid"]), (1, 0, 0),
                      (0, 1, 0), lid_poly, ENC["fr4"], hl + v_hole))
     ztop = zl + ENC["lid"] + ENC["fr4"]
+    lid_grommets(D, g, zl, ztop)
     # holes through the flange / rib under the lid's screws
     D._lid_screws = lid_screws
     D._lid_top = ztop
@@ -841,6 +844,70 @@ def enclosure_walls(D):
         D.body(E, plate(f"wall {side}", o, (1, 0, 0), (0, 0, 1),
                         rect(0, x1 - x0 - 2 * wt, 0, h), wt,
                         [(x - x0 - wt, z - zf, d) for x, z, d in H[side]]))
+
+
+LID_GROMMET = "Firewall grommet (TS bay lid, main hoop V legs)"
+LID_GROMMET_GAP = 0.15        # its bore off the tube, all round
+
+
+def lid_grommets(D, g, z0, z1):
+    """The TS bay lid's obround holes round the main hoop plane's low V
+    legs (T 4.8.5: a firewall's pass-through sealed), each filled by a
+    moulded silicone grommet: the lid's hole outside, the tube's section
+    through the lid's thickness inside (the hull of its ellipses at the
+    lid's two faces, LID_GROMMET_GAP off it). Lines from the TS bay's
+    cables passed the 2-7 mm round the tube (T 4.8.2). Records the legs as
+    members the firewall is cut round (fs_sight: D["firewall_members"])."""
+    D.part(LID_GROMMET, "rubber", bought(
+        "generic", "silicone (VMQ) grommet, cut to the lid's 30 x 48 "
+        "obround outside and the tube's oblique section inside", None, None,
+        "moulded to the drawing's two outlines (a silicone moulder's "
+        "one-off); 2.5 mm, the lid's thickness", verified=False))
+    for s_, mn in ((1, "MH plane low V L"), (-1, "MH plane low V R")):
+        m = member(g, mn)
+        a_, b_ = (np.asarray(m["points"][i], float) for i in (0, -1))
+        ax = unit(b_ - a_)
+        r = m["od"] / 2.0 + LID_GROMMET_GAP
+        # the tube's section in a plane z: an ellipse about its axis's
+        # point there, r along x, r / cos along the axis's y
+        pts = []
+        for z in (z0, z1):
+            c = a_ + (b_ - a_) * (z - a_[2]) / (b_[2] - a_[2])
+            ry = r / abs(ax[2])
+            for k in range(48):
+                t = 2 * math.pi * k / 48
+                pts.append((float(c[0] + r * math.cos(t)),
+                            float(c[1] + ry * math.sin(t))))
+        hull = _hull2(pts)
+        outer = slot(1153.0, s_ * 193.5, 30.0, 48.0)[3]
+        D.body(LID_GROMMET, plate(f"grommet {mn}", (0.0, 0.0, z0),
+                                  (1, 0, 0), (0, 1, 0), outer, z1 - z0,
+                                  [(0.0, 0.0, 0.0, hull)]))
+        D.joint("clamp", (LID_GROMMET, (1168.0, s_ * 193.5,
+                                        (z0 + z1) / 2.0), "plane", None,
+                          (1, 0, 0)),
+                ("TS bay lid (aluminium)", (1168.0, s_ * 193.5,
+                                            (z0 + z1) / 2.0), "plane",
+                 None, (-1, 0, 0)),
+                f"the lid's grommet round {mn} (pressed into its hole)")
+    D._firewall_members_extra = ["MH plane low V L", "MH plane low V R"]
+
+
+def _hull2(pts):
+    """The convex hull of 2D points, counter-clockwise."""
+    P = sorted(set(pts))
+
+    def half(seq):
+        h = []
+        for p in seq:
+            while len(h) >= 2 and ((h[-1][0] - h[-2][0]) * (p[1] - h[-2][1])
+                                   - (h[-1][1] - h[-2][1])
+                                   * (p[0] - h[-2][0])) <= 0:
+                h.pop()
+            h.append(p)
+        return h
+    lo, hi = half(P), half(P[::-1])
+    return lo[:-1] + hi[:-1]
 
 
 def unit_bodies(nm, o, size):
@@ -1168,6 +1235,23 @@ RAD = {"x": (410.0, 464.0), "core_x": (412.0, 462.0), "y": (290.0, 444.0),
 # (20 until the realism round: too low for the 3/4 in outlet's tail)
 FAN = {"x": (512.0, 550.0), "y": (297.0, 437.0), "z": (136.0, 276.0)}
 FAN_FLANGE = 4.5     # a 140 x 38 frame's corner flanges (ESTIMATED)
+# the header tank's cold fill line, a fraction of its inside (the tilt's
+# vents: fs_tilt.vents)
+HEADER_FILL = 0.5
+# water's density at 20 C and at 100 C (kg/m3, IAPWS): how much the
+# circuit's coolant grows from cold to the cap's opening temperature
+RHO_20, RHO_100 = 998.2, 958.4
+CATCH_CAN_L = 0.5
+
+
+def catch_can_fill():
+    """The catch can's most, as a fraction of it: every litre the circuit's
+    coolant grows from 20 to 100 C pushed over the header's cap
+    (fs_systems_calc.WATER_L a circuit, one can each)."""
+    import fs_systems_calc as SC_
+    return SC_.WATER_L * (RHO_20 / RHO_100 - 1.0) / CATCH_CAN_L
+
+
 # the hoses: silicone (Samco-class, 4 mm wall; the 1/4 in vent line 3 mm),
 # their bore and outside, kg/m of hose (1.2 g/cm3) and of water inside
 HOSE = {
@@ -1707,6 +1791,18 @@ def cooling(D, g):
                                      (1, 0, 0), "1/4", spigot=True)
     D._header = (tcx, ty, tz0)
     D._header_top = tz1 + nh
+    # the tilt's vents (fs_tilt.vents): the tank's inside, its neck's, the
+    # overflow's port in the neck; filled to its cold line (HEADER_FILL)
+    D._vents.append({
+        "name": HT, "origin": [tcx, ty, tz0 + 2.0], "axis": [0.0, 0.0, 1.0],
+        "sections": [(R_ - T_, 0.0, tz1 - tz0 - 4.0),
+                     (rn_i, tz1 - tz0 - 4.0, tz1 - tz0 + nh - 2.0)],
+        "vent": [tcx + rn_i, ty, tz1 + 8.0],
+        "vent_what": "the overflow's port in the neck (the 0.9 bar cap "
+        "vents through it to the catch can)",
+        "fill": HEADER_FILL, "fill_why": "its cold fill line, half the "
+        "tank's body: the air over it takes the circuit's expansion",
+        "mirror": True})
     D.pattern("group", {
         "name": "header tank", "owner": TP,
         "between": [("Coolant shield", "normal", gap + SHIELD_T + 0.5)],
@@ -1729,9 +1825,10 @@ def cooling(D, g):
     # (40 mm higher than the first layout: the rear motor's return comes
     # down to its clip on the rear bay's diagonal under it)
     CZ = 40.0
-    # (10 mm further back than the first layout: the guard in the hoop's
-    # plane ahead of it, T 7.2.3)
-    CX = 10.0
+    # (13 mm further back than the first layout: the guard in the hoop's
+    # plane ahead of it, T 7.2.3, and the inlet barb's tip, the can's
+    # foremost point, behind the firewall's rear face, T 7.2.8)
+    CX = 13.0
     tb = tab(D, g, TP, "Main hoop", (1153.0, 300.0, 300.0 + CZ), (0, 1, 0),
              [25.0 + CX], hole_a=(-15.0, 15.0), name="catch can tab",
              b_hint=(1, 0, 0))
@@ -1760,6 +1857,72 @@ def cooling(D, g):
         D.bolt((h[0], yf + 3.0, h[2]), (0, -1, 0), 3.0 + tb["t"],
                both=True, why="catch can bracket to its tab")
     D._cool["can"] = (1185.0 + CX, cy, 268.0 + CZ)
+    D._cool["breather"] = (1230.0 + CX, cy, 347.0 + CZ)
+    catch_can_vent(D, g, CC, (1230.0 + CX, cy, 347.0 + CZ))
+    # its inside for the tilt's vents (fs_tilt.vents): the spun can to
+    # the lid's underside, the breather's bore through the lid's middle;
+    # at its maximum fill, every litre the circuit can push out
+    D._vents.append({
+        "name": CC, "origin": [1230.0 + CX, cy, 256.5 + CZ],
+        "axis": [0.0, 0.0, 1.0], "sections": [(43.5, 0.0, 84.5)],
+        "vent": [1230.0 + CX, cy, 341.0 + CZ],
+        "vent_what": "the breather's bore in the lid (its vent hose, T "
+        "7.2.9, down to under the chassis)",
+        "fill": catch_can_fill(), "fill_why": "the most the circuit can "
+        "push into it: its coolant's expansion from 20 to 100 C, all of "
+        "it overflowing (fs_systems.catch_can_fill)", "mirror": True})
+
+
+# T 7.2.9: each catch can vents through a hose (>= 3 mm bore) down to the
+# chassis' bottom and out of the bodywork: from the breather's barb up
+# over it, back behind the can to the rear bay's second diagonal, tied to
+# it, and straight down outboard of the rear lower rail to under its
+# bottom. Its end, and the bore (the 1/4 in hose of HOSE), are what
+# stage_systems.catch_can_rows checks
+VENT_PART = "Catch can vent hose (1/4 in silicone)"
+VENT_X = 1300.0               # the drop, behind the can (x <= 1288.5, the lid)
+VENT_UNDER = 4.0              # its end this far under the chassis' bottom
+VENT_TOP = 432.0              # its run over the barb's tip (411)
+
+
+def catch_can_vent(D, g, can, breather):
+    h = HOSE["1/4"]
+    r = h["od"] / 2.0
+    bx, by, bz = map(float, breather)
+    root = bz + 6.0                      # the barb's hex (SH.barb)
+    m = member(g, "Rear bay diagonal 2 L")
+    a_, b_ = (np.asarray(m["points"][i], float) for i in (0, -1))
+    t = (VENT_X - a_[0]) / (b_[0] - a_[0])
+    q = a_ + (b_ - a_) * t               # the diagonal's axis at the drop
+    # (its outboard side touching the diagonal there: tied to it; the
+    # rails' outboard faces are 0.3-0.4 mm further in)
+    yv = float(q[1] + m["od"] / 2.0 + r + 0.05)
+    bottom = min(min(float(p_[2]) for p_ in mm["points"]) - mm["od"] / 2.0
+                 for mm in g.members)
+    z_end = bottom - VENT_UNDER
+    pts = [(bx, by, root), (bx, by, VENT_TOP), (VENT_X, yv, VENT_TOP),
+           (VENT_X, yv, z_end)]
+    D.route("catch can vent", "hose", pts, h["od"],
+            wall=(h["od"] - h["id"]) / 2.0, part=VENT_PART, mirror=True,
+            source=bought("Samco Sport class", "1/4 in (6.35 mm) bore "
+                          "silicone hose, cut to length", None, None,
+                          "6.35 bore x 12.35 OD (HOSE['1/4']); push-on to "
+                          "the breather's 1/4 in barb", verified=False),
+            material="rubber", kg_m=h["kg_m"] - 0.032)
+    ridge = root + 1.75                  # the barb's first ridge's top
+    D.joint("clamp", (VENT_PART, (bx + h["id"] / 2.0, by, ridge),
+                      "cylinder", h["id"] / 2.0, None),
+            (can, (bx + h["id"] / 2.0 - 0.1, by, ridge), "cylinder",
+             h["id"] / 2.0 - 0.1, None),
+            "the vent hose pushed on the breather's barb", mirror=True)
+    tie = np.array([VENT_X, yv - r, float(q[2])])
+    D.joint("clamp", (VENT_PART, tuple(tie), "cylinder", r, None),
+            ({"ext": ["Frame (car)", "Frame"]}, tuple(tie - [0, 0.05, 0]),
+             "cylinder", m["od"] / 2.0, None),
+            "the vent hose tied to the rear bay's diagonal", mirror=True)
+    D._catch_can_vent = {"points": [list(map(float, p_)) for p_ in pts],
+                         "id_mm": h["id"], "end_z": z_end,
+                         "chassis_bottom_z": bottom, "part": VENT_PART}
 
 
 # ---------------------------------------------------------------------------
@@ -1905,6 +2068,10 @@ def perforation(c, r, hole, pitch):
 # bay, and a guard plate in the main hoop's plane ahead of each catch can.
 # The cockpit's CFRP side panels ahead of it (fs_bodywork:
 # COOLANT_COVER_PANELS, their layup rated past 100 C) close the footwell.
+# the shield's cut-outs this far round what passes through them (a tab, a
+# foot, a tube), their edges sealed with a silicone edge trim (rated with
+# the grommets, SILICONE_SERVICE): 3 mm let T 7.2.3's lines through
+SHIELD_CUT_MARGIN = 0.5
 SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 382.4,
           # the elbow's recess: x from, x to, its ledge's z, its wall's y
           "recess": (560.0, 830.0, 335.0, 305.0),
@@ -2159,6 +2326,10 @@ def coolant_shield(D, g):
     D._coolant_covers: every cover's sheet as (name, o, u, v, outline) in
     the car's frame, both sides, for the rays."""
     import fs_bodywork as B
+
+    def _cut(*a, **kw):
+        # (its cut-outs closed round what passes: SHIELD_CUT_MARGIN)
+        return _sheet_cutouts(*a, margin=SHIELD_CUT_MARGIN, **kw)
     S = SHIELD
     T = SHIELD_T
     zb, zt = S["z0"], S["z_top"]
@@ -2271,7 +2442,7 @@ def coolant_shield(D, g):
     # down to the SIS upper's side through it, and the sidepods' top
     # screws into the surround: fs_bodywork.fasteners, fs_car_mount.
     # sidepod_screws)
-    lid_h, _ = _sheet_cutouts(D, (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
+    lid_h, _ = _cut(D, (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
                               (0, 0, 1), T, lid, skip, g=g, extra=beside)
     for xq in (450.0, 850.0, 1050.0):
         lid_h.append((xq, B.side_y(g, xq) + B.POD_GAP + 4.0, 18.0))
@@ -2357,7 +2528,7 @@ def coolant_shield(D, g):
             pts = [(Y(y0), sh_zb), (Y(yo_), sh_zb), (Y(yo_), sh_z + T),
                    (Y(y0), sh_z + T)]
             fpoly = [(z, y) for y, z in pts]
-            fh, who = _sheet_cutouts(D, (x_, 0.0, 0.0), (0, 0, 1),
+            fh, who = _cut(D, (x_, 0.0, 0.0), (0, 0, 1),
                                      (0, 1, 0), (-1, 0, 0), T, fpoly, skip,
                                      g=g)
             cut_log += who
@@ -2368,7 +2539,7 @@ def coolant_shield(D, g):
                   (0, 0, 1), pts, mirror=False)
         top = [(sh_x0 - T, Y(y_in)), (sh_x1, Y(y_in)), (sh_x1, Y(y_o1)),
                (sh_x0 - T, Y(yo))]
-        th, who = _sheet_cutouts(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
+        th, who = _cut(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
                                  (0, 0, 1), T, top, skip, g=g)
         cut_log += who
         th, tc = _split_openings(top, th)
@@ -2399,7 +2570,7 @@ def coolant_shield(D, g):
                             ih.append((float(q[0]), float(q[2]),
                                        r["od"] + 20.0))
         if side == "R":
-            ic, who = _sheet_cutouts(D, (0.0, -y_in, 0.0), (1, 0, 0),
+            ic, who = _cut(D, (0.0, -y_in, 0.0), (1, 0, 0),
                                      (0, 0, 1), (0, -1, 0), T, inn, skip,
                                      g=g)
             cut_log += who
@@ -2447,7 +2618,7 @@ def coolant_shield(D, g):
         top = rz if (xa >= rx0 - 1e-6 and xb <= rx1 + 1e-6) else zt
         poly = rect(0.0, Ln, zb, top)
         o = np.array([xa, ya, 0.0]) - n * T   # its outer face
-        holes, who = _sheet_cutouts(D, o, u, v, n, T, poly, skip, g=g,
+        holes, who = _cut(D, o, u, v, n, T, poly, skip, g=g,
                                     extra=beside)
         cut_log += who
         if xa <= sh_x0 < xb or xa < sh_x1 <= xb or (sh_x0 <= xa and
@@ -2473,7 +2644,7 @@ def coolant_shield(D, g):
              name="catch can guard tab", b_hint=(0, 1, 0), drilled=False)
     gx = float(tb["o"][0])
     gpoly = [(z, y) for y, z in S["guard"]]
-    holes, who = _sheet_cutouts(D, (gx + T, 0.0, 0.0), (0, 0, 1),
+    holes, who = _cut(D, (gx + T, 0.0, 0.0), (0, 0, 1),
                                 (0, 1, 0), (-1, 0, 0), T, gpoly,
                                 {GD, SH_, "Coolant shield tabs (frame "
                                  "weld-on)"}, g=g)
@@ -4422,7 +4593,7 @@ def plumbing(D, g):
                                                        ru["points"][-1])))
     q_lo, _ = closest_on(rl, (x_p1 + 72.0, 300.0, 55.0))
     # (the return's clip behind the bay's second post; its run passes
-    # outboard of the catch can, x 1195-1285, |y| 306-396)
+    # outboard of the catch can, x 1198-1288, |y| 306-396)
     q_up, _ = closest_on(ru, (x_p1 + 165.0, 300.0, 360.0))
     P_TO = (float(q_lo[0]), float(q_lo[1]) + 27.0, float(q_lo[2]) + 36.0)
     # (the return beside the rail, outboard: under it the damper's
@@ -4798,6 +4969,9 @@ def design(g=None):
     out = {"parts": D.parts, "fasteners": D.fasteners,
             "pattern_specs": D.pattern_specs, "routes": D.routes,
             "info": info, "notes": D.notes, "firewall": D._firewall,
+            "vents": D._vents,
+            "firewall_members": getattr(D, "_firewall_members_extra", []),
+            "catch_can_vent": getattr(D, "_catch_can_vent", None),
             "sidepod_rear_port": getattr(D, "_sidepod_rear_port", None),
             "joints": D.joints,
             "joints_driver": getattr(D, "joints_driver", []),
