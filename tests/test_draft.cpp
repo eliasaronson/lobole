@@ -12,6 +12,7 @@
 #include "core/Feature.h"
 #include "core/Measure.h"
 #include "core/features/DraftFeature.h"
+#include "core/features/ShellFeature.h" // ThinnestWall
 #include "core/io/Serialization.h"
 #include "remote/RemoteModeling.h"
 #include "ui/AppState.h"
@@ -264,4 +265,51 @@ TEST_CASE("A drafted face keeps its name and its face appearance", "[draft]") {
   CHECK(after == before);
   CHECK(doc.GetFeature(0)->UnresolvedFaceLooks().empty());
   CHECK(doc.GetBodies()[0].faceAppearances.size() == 1);
+}
+
+// The Draft tool's default is derived from the body it tapers
+// (docs/modeling/README.md#draft-default): a literal 5 deg moved a 100 mm
+// bar's far face 8.7 mm, nearly its whole 10 mm wall.
+TEST_CASE("The Draft default angle keeps the far face within a tenth of the "
+          "wall",
+          "[draft]") {
+  Document doc;
+  doc.AddFeature(
+      std::make_unique<BoxFeature>("Bar", glm::dvec3(0), 10, 10, 100));
+  const uint64_t id = doc.GetFeature(0)->GetId();
+  const Body& bar = doc.GetBodies()[0];
+  glm::dvec3 lo, hi;
+  bar.shape.GetBoundingBox(lo, hi);
+  REQUIRE_THAT(hi.z - lo.z, WithinRel(100.0, 1e-6));
+  const auto wall = ThinnestWall(bar);
+  REQUIRE(wall);
+  CHECK_THAT(*wall, WithinRel(10.0, 1e-6));
+
+  // Along the bar (pull +Z, reach 100): atan(1 / 100) = 0.57 deg -> 0.5.
+  const auto along = DefaultDraftAngleDeg(bar, PlaneType::XY, wall);
+  REQUIRE(along);
+  CHECK_THAT(*along, WithinRel(0.5, 1e-12));
+  // Across it (reach 10): atan(1 / 10) = 5.7 deg, capped at 2.
+  const auto across = DefaultDraftAngleDeg(bar, PlaneType::XZ, wall);
+  REQUIRE(across);
+  CHECK(*across == kDraftDefaultMaxDeg);
+  // No wall measured: its least extent stands in.
+  const auto guessed = DefaultDraftAngleDeg(bar, PlaneType::XY, std::nullopt);
+  REQUIRE(guessed);
+  CHECK(*guessed == *along);
+
+  // The default builds and moves the far face at most a tenth of the wall.
+  std::vector<ElementRef> refs;
+  for (const std::string& f : SideFaces(bar))
+    refs.push_back(ElementRef{id, f});
+  REQUIRE(refs.size() == 4);
+  const double before = bar.shape.Volume();
+  doc.AddFeature(
+      std::make_unique<DraftFeature>("Taper", id, refs, *along, PlaneType::XY));
+  const Feature* taper = doc.GetFeature(1);
+  CHECK(taper->GetError().empty());
+  CHECK(taper->GetWarning().empty());
+  const double moved = 100.0 * std::tan(*along * std::numbers::pi / 180.0);
+  CHECK(moved <= 0.1 * *wall);
+  CHECK(doc.GetBodies()[0].shape.Volume() < before);
 }

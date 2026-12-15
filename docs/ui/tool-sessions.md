@@ -273,8 +273,11 @@ origin that misses the body. Examples in the code:
   part ([README.md](README.md#viewport)).
 
 Angles that are the same on any part are not scales, and stay literal:
-Draft's 5 degrees, Edge Flange's 90. So does Mirror's world YZ plane
-through the origin, which is what a symmetric part drawn there wants.
+Edge Flange's 90. So does Mirror's world YZ plane through the origin,
+which is what a symmetric part drawn there wants. A draft's angle is a
+scale -- its farthest face moves by the body's reach times tan(angle) --
+so the Draft tool's is derived from the body
+([modeling](../modeling/README.md#draft-default)).
 
 The companion rule is **refuse visibly**: a tool that cannot do anything with
 its inputs says so where the user is looking, rather than committing a no-op

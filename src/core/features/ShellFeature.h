@@ -69,3 +69,7 @@ public:
 // (ui::CreateShell, tools/action_matrix.py): a bounding box is not the wall
 // of a body that is already thin-walled. nullopt when no face measures.
 std::optional<double> ThinnestWall(const Body& body);
+
+// 1, 2 or 5 x 10^n at or under `raw`: the number a person would type. What a
+// derived default is rounded to (ui::RoundDown125 is this).
+double Round125Down(double raw);

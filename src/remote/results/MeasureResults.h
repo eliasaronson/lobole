@@ -399,6 +399,15 @@ struct ElementEdge {
 LOBOLE_RESULT(ElementEdge, index, name, made_by, role, entity, instance,
               derived, piece, faces, smooth, kind, length_mm, radius, midpoint)
 
+// The Draft tool's default angle about each world plane
+// (DefaultDraftAngleDeg); a plane the body has no extent along is absent.
+struct DraftAngles {
+  std::optional<double> xy;
+  std::optional<double> xz;
+  std::optional<double> yz;
+};
+LOBOLE_RESULT(DraftAngles, xy, xz, yz)
+
 struct ElementBody {
   size_t body;
   uint64_t created_by;
@@ -408,9 +417,10 @@ struct ElementBody {
   std::string name;
   int unnamed_faces;
   std::optional<double> thinnest_wall_mm;
+  std::optional<DraftAngles> draft_angle_deg;
 };
 LOBOLE_RESULT(ElementBody, body, created_by, edges, faces, job_part, name,
-              unnamed_faces, thinnest_wall_mm)
+              unnamed_faces, thinnest_wall_mm, draft_angle_deg)
 
 struct ElementList {
   std::vector<ElementBody> bodies;

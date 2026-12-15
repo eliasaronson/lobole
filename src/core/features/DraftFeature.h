@@ -8,6 +8,7 @@
 #include "core/Feature.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,3 +60,20 @@ public:
   PlaneType neutralPlane =
       PlaneType::XY; // pull direction = this plane's normal
 };
+
+// The largest angle the Draft tool opens with: a draft a mould or a casting
+// takes, where the body leaves room for it.
+inline constexpr double kDraftDefaultMaxDeg = 2.0;
+
+// The Draft tool's default angle, in degrees, on `body` about `neutral` (the
+// world plane at the body's base, as Execute puts it): the drafted faces tilt
+// about it, so the farthest moves by the body's extent along the pull times
+// tan(angle). That move is kept to a tenth of the body's thinnest wall
+// (`thinnestWall`, ThinnestWall's answer, passed in because it costs a ray
+// per face; its least extent where none measures), rounded down to 1, 2
+// or 5 x 10^n, and the angle to kDraftDefaultMaxDeg. A literal 5 deg moved a
+// 100 mm bar's far end 8.7 mm. nullopt when the body has no extent.
+// ui::CreateDraft and list_elements {walls: true}'s `draft_angle_deg` (the
+// action matrix's) both read it (docs/modeling/README.md#draft-default).
+std::optional<double> DefaultDraftAngleDeg(const Body& body, PlaneType neutral,
+                                           std::optional<double> thinnestWall);

@@ -2602,6 +2602,22 @@ fillet fails on that contour, naming where; the reader
 fuzz's damaged copies of the `v217` golden, which fillets that spline, read
 inside its CPU allowance again.
 
+## Draft default
+
+A draft's faces tilt about the neutral plane at the body's base, so the
+farthest moves by the body's extent along the pull times tan(angle): an
+angle is a scale on a long body, not a constant, and a literal 5° moved a
+100 mm bar's far face 8.7 mm through its 10 mm wall. The Draft tool opens
+at `DefaultDraftAngleDeg` (`core/features/DraftFeature.h`) of the body it
+will taper (a pre-selected face's, else the newest) about its XY neutral
+plane: the angle that moves the farthest face a tenth of the body's
+thinnest wall (`ThinnestWall`; its least extent where none measures),
+rounded down to 1, 2 or 5 × 10ⁿ, and at most `kDraftDefaultMaxDeg`, 2°,
+the draft a mould or a casting takes. `list_elements {walls: true}` gives
+the same number about each world plane (`draft_angle_deg {xy, xz, yz}`),
+which is what the [action matrix](#action-matrix)'s `face.draft` uses
+(`tests/test_draft.cpp`, `draft/face_pick_names_the_body`).
+
 ## A reshaping feature keeps only a valid solid
 
 A Fillet, Chamfer, Shell, Draft or direct edit

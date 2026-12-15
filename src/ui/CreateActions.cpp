@@ -150,11 +150,7 @@ std::string NextName(const AppState& state, const char* base) {
 }
 } // namespace
 
-double RoundDown125(double raw) {
-  const double decade = std::pow(10.0, std::floor(std::log10(raw)));
-  const double mant = raw / decade;
-  return decade * (mant >= 5.0 ? 5.0 : mant >= 2.0 ? 2.0 : 1.0);
-}
+double RoundDown125(double raw) { return Round125Down(raw); }
 
 namespace {
 // The body a body-op tool should default to: the most recent producer, as
@@ -845,10 +841,21 @@ void CreateShell(AppState& state) {
 void CreateDraft(AppState& state) {
   if (!state.document || state.document->GetBodies().empty())
     return;
+  // The angle from the body it will taper (a pre-selected face names it,
+  // else the newest) about the neutral plane it opens with: a literal moved
+  // a long body's far face past its own wall.
+  const uint64_t target = TargetBody(state, SelectionItem::Kind::Face);
+  std::optional<double> angle;
+  for (const Body& b : state.document->GetBodies())
+    if (b.createdBy == target && b.shape.IsValid() &&
+        (angle = DefaultDraftAngleDeg(b, PlaneType::XY, ThinnestWall(b))))
+      break;
+  if (!angle)
+    return; // no extent to measure: the tool acts on a body
   // bodyId stays 0: Draft has no body slot, so the first face pick names it.
   BeginPreviewFeature(
       state, std::make_unique<DraftFeature>(NextName(state, "Draft"), 0,
-                                            std::vector<ElementRef>{}, 5.0));
+                                            std::vector<ElementRef>{}, *angle));
 }
 
 namespace {

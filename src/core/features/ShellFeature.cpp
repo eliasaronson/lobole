@@ -177,14 +177,13 @@ ShellFeature::ShellFeature(const std::string& name, uint64_t bodyId,
   m_name = name;
 }
 
-namespace {
-
-// 1, 2 or 5 x 10^n at or under `raw`: the number a person would type.
 double Round125Down(double raw) {
   const double decade = std::pow(10.0, std::floor(std::log10(raw)));
   const double mant = raw / decade;
   return decade * (mant >= 5.0 ? 5.0 : mant >= 2.0 ? 2.0 : 1.0);
 }
+
+namespace {
 
 // Why a wall of `thickness` cannot be shelled out of `body` with the faces
 // `open` removed, naming the wall that would fit; empty when nothing here

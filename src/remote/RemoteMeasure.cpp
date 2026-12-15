@@ -39,6 +39,7 @@
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/DerivedFeature.h"
+#include "core/features/DraftFeature.h" // DefaultDraftAngleDeg
 #include "core/features/FrameFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/PipeFeature.h"
@@ -784,7 +785,10 @@ static constexpr MethodDoc MeasureMethods[] = {
      "walls: true adds each body's `thinnest_wall_mm`: from a point well "
      "inside each face, along its inward normal, to where the line leaves "
      "the solid, the least over its faces -- what the Shell tool's default "
-     "wall is a tenth of (docs/modeling/README.md#refused-on-the-bodies). "
+     "wall is a tenth of (docs/modeling/README.md#refused-on-the-bodies), "
+     "and `draft_angle_deg` {xy, xz, yz}: the Draft tool's default angle "
+     "about each world plane, 2 or less so the farthest drafted face moves "
+     "at most a tenth of that wall (docs/modeling/README.md#draft-default). "
      "A mesh body lists its one element (kind 'mesh') with its triangles, "
      "components, closed, boundary loops, median edge and area.",
      "part?:string|int, configuration?:string|int, body?:int, entity?:int>=0, "
@@ -4382,9 +4386,19 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       row.job_part = bodies[i].jobPartId;
       row.unnamed_faces = std::max(
           0, shapeFaces - static_cast<int>(bodies[i].elementMap.names.size()));
-      if (walls)
-        if (const auto w = ThinnestWall(bodies[i]))
+      if (walls) {
+        const auto w = ThinnestWall(bodies[i]);
+        if (w)
           row.thinnest_wall_mm = *w;
+      }
+      if (walls && !bodies[i].IsMesh() && bodies[i].shape.IsValid()) {
+        const auto w = row.thinnest_wall_mm;
+        DraftAngles draft;
+        draft.xy = DefaultDraftAngleDeg(bodies[i], PlaneType::XY, w);
+        draft.xz = DefaultDraftAngleDeg(bodies[i], PlaneType::XZ, w);
+        draft.yz = DefaultDraftAngleDeg(bodies[i], PlaneType::YZ, w);
+        row.draft_angle_deg = draft;
+      }
     }
     if (filter.Any()) {
       answer.matched_faces = matchedFaces;

@@ -3104,6 +3104,12 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(dr != nullptr);
     IM_CHECK_EQ(dr->bodyId, (uint64_t)0);
     IM_CHECK(s_App->slotPick.Active()); // the face slot armed itself
+    // The angle is the box's own (DefaultDraftAngleDeg), not a literal.
+    const Body& box = Doc()->GetBodies()[0];
+    const auto want =
+        DefaultDraftAngleDeg(box, PlaneType::XY, ThinnestWall(box));
+    IM_CHECK(want.has_value());
+    IM_CHECK_EQ(dr->angleDeg.value, *want);
 
     // The +X side face: a face parallel to the XY neutral plane cannot be
     // tapered, so the top/bottom are the wrong pick here.

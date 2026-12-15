@@ -8,6 +8,7 @@
 
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
+#include "core/features/ShellFeature.h" // Round125Down
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -36,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 DraftFeature::DraftFeature(const std::string& name, uint64_t bodyId,
                            std::vector<ElementRef> faces, double angleDeg,
@@ -195,6 +197,23 @@ struct DraftHistory {
   }
 };
 } // namespace
+
+std::optional<double> DefaultDraftAngleDeg(const Body& body, PlaneType neutral,
+                                           std::optional<double> thinnestWall) {
+  if (!body.shape.IsValid())
+    return std::nullopt;
+  glm::dvec3 lo, hi;
+  body.shape.GetBoundingBox(lo, hi);
+  const glm::dvec3 ext = hi - lo;
+  const double reach = glm::dot(ext, PlaneNormal(neutral));
+  const double wall = thinnestWall && *thinnestWall > 0.0
+                          ? *thinnestWall
+                          : std::min({ext.x, ext.y, ext.z});
+  if (!(reach > 0.0) || !(wall > 0.0) || !std::isfinite(reach + wall))
+    return std::nullopt;
+  const double deg = std::atan(0.1 * wall / reach) * 180.0 / std::numbers::pi;
+  return std::min(kDraftDefaultMaxDeg, Round125Down(deg));
+}
 
 // The neutral plane: at the body's bbox min along the pull axis, so the
 // base stays put and faces taper away from it.
