@@ -2337,6 +2337,9 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(Doc()->FindFeatureById(onSeat)->GetError().find(
                  "Template instance 'Barb', which publishes it, is "
                  "suppressed") != std::string::npos);
+    // Nothing picked: the Frame just made, still selected, would be the new
+    // one's parent (docs/modeling/README.md#frames-in-the-editor).
+    s_App->selection.Clear();
     ToolbarClick(ctx, "###tb_frame");
     ctx->Yield();
     ctx->SetRef("//###ToolWindow");

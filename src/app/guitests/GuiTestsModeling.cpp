@@ -2804,6 +2804,110 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
                          glm::normalize(glm::dvec3(80, 0, 80))) < 1e-9);
   };
 
+  // The Frame editor takes viewport clicks
+  // (docs/modeling/README.md#frames-in-the-editor): a new Frame's origin
+  // waits for the first click (a face: its centre), the Z row armed takes an
+  // edge's direction, the origin re-armed takes the end of an edge nearest
+  // the click (its vertex); an offset Frame's parent is a click on the
+  // first Frame's triad; and a Frame picked first makes the tool an offset
+  // Frame on it.
+  t = IM_REGISTER_TEST(engine, "frames", "a_click_fills_the_frame_editor");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    PrimitiveTestPlate();
+    ctx->Yield(2);
+    const size_t base = Doc()->FeatureCount();
+    glm::dvec3 lo(0.0), hi(0.0);
+    Doc()->GetBodies()[0].shape.GetBoundingBox(lo, hi);
+    const glm::vec3 top = PlateTop();
+    LookDownAt(ctx, top, 16.0f);
+    const auto slot = [](ui::PickSlot s) {
+      return "//###ToolWindow/###slot" + std::to_string(static_cast<int>(s));
+    };
+    const auto clickAt = [&](const glm::dvec3& p) {
+      ctx->MouseMoveToPos(WorldToWindow(glm::vec3(p)));
+      ctx->Yield();
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(2);
+    };
+    const auto pending = [] {
+      return dynamic_cast<FrameFeature*>(
+          Doc()->FindFeatureById(s_App->pendingFeatureId));
+    };
+
+    s_App->selection.Clear();
+    ToolbarClick(ctx, "###tb_frame");
+    ctx->Yield();
+    FrameFeature* fr = pending();
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK(fr->kind == FrameKind::Explicit);
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::FrameOrigin));
+    // The top face: its centre.
+    clickAt(glm::dvec3(top) + glm::dvec3(1.0, 1.0, 0.0));
+    fr = pending();
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK_STR_EQ(fr->GetError().c_str(), "");
+    IM_CHECK(glm::length(fr->Origin() - glm::dvec3(top)) < 1e-6);
+    IM_CHECK(fr->ZAxis().z > 0.999);
+    // Z along the back top edge, which runs along X.
+    const double backY = hi.y, topZ = hi.z;
+    ctx->ItemClick(slot(ui::PickSlot::FrameAxis).c_str());
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::FrameAxis));
+    clickAt({0.5 * (lo.x + hi.x), backY, topZ});
+    fr = pending();
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK(std::abs(fr->ZAxis().x) > 0.999);
+    IM_CHECK(glm::length(fr->Origin() - glm::dvec3(top)) < 1e-6);
+    // The origin again, near the left end of that edge: the corner.
+    ctx->ItemClick(slot(ui::PickSlot::FrameOrigin).c_str());
+    clickAt({lo.x + 1.0, backY, topZ});
+    fr = pending();
+    IM_CHECK_SILENT(fr != nullptr);
+    const glm::dvec3 corner(lo.x, backY, topZ);
+    IM_CHECK(glm::length(fr->Origin() - corner) < 1e-6);
+    IM_CHECK(std::abs(fr->ZAxis().x) > 0.999);
+    const glm::dvec3 firstZ = fr->ZAxis();
+    const uint64_t first = fr->GetId();
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield(2);
+
+    // An offset Frame: choosing the kind arms its parent, and a click on the
+    // first Frame's triad -- out along its Z -- fills it.
+    s_App->selection.Clear();
+    ToolbarClick(ctx, "###tb_frame");
+    ctx->Yield();
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Type/Offset");
+    ctx->Yield(2);
+    ctx->SetRef("//##MainMenuBar");
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::FrameParent));
+    clickAt(corner + 0.6 * double(ui::FrameTriadLength(*s_App)) * firstZ);
+    fr = pending();
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK_EQ(fr->parentId, first);
+    IM_CHECK_STR_EQ(fr->GetError().c_str(), "");
+    IM_CHECK(glm::length(fr->Origin() - corner) < 1e-6);
+    IM_CHECK(glm::length(fr->ZAxis() - firstZ) < 1e-9);
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+    IM_CHECK_EQ(Doc()->FeatureCount(), base + 2);
+
+    // Select-first: the first Frame picked, the tool is a Frame offset from
+    // it.
+    s_App->selection.Replace({ui::SelectionItem::Kind::Feature, first, {}});
+    ToolbarClick(ctx, "###tb_frame");
+    ctx->Yield();
+    fr = pending();
+    IM_CHECK_SILENT(fr != nullptr);
+    IM_CHECK(fr->kind == FrameKind::Offset);
+    IM_CHECK_EQ(fr->parentId, first);
+    ui::CancelPendingFeature(*s_App);
+    ctx->Yield();
+  };
+
   // Picking the face sizes a thread: the metric size that face carries
   // (a boss's major diameter), not the M8 the tool opened with, which fits
   // only an M8 and refused on anything else.

@@ -228,6 +228,10 @@ void PublishedFrameRows(AppState& state, const Document& doc,
           (void)HolePatternOnFrame(state, id);
         else
           state.selection.Replace({SelectionItem::Kind::Feature, id, {}});
+        if (!anchor && state.slotPick.Active() &&
+            IsFramePickSlot(state.slotPick.slot))
+          SlotPickClicked(state, {SelectionItem::Kind::Feature, id, {}},
+                          /*meshId=*/0, /*index=*/0);
       } else {
         s_frameRefusal = {id, why};
         if (anchor)
@@ -529,6 +533,11 @@ void DrawFeatureTreePanel(AppState& state) {
               static_cast<int>(PickSlot::ReplaceFaceTarget) &&
           (dynamic_cast<DatumPlaneFeature*>(feature) != nullptr ||
            dynamic_cast<SketchFeature*>(feature) != nullptr);
+      // A Frame's row fills a Frame editor's armed pick, as its triad does
+      // (docs/modeling/README.md#frames-in-the-editor).
+      const bool armedForFrame =
+          state.slotPick.Active() && IsFramePickSlot(state.slotPick.slot) &&
+          dynamic_cast<FrameFeature*>(feature) != nullptr;
       // A plain click replaces the WHOLE selection (a feature row drops
       // picked faces, as it always has); Ctrl toggles, Shift ranges.
       if (ImGui::Selectable(
@@ -542,7 +551,7 @@ void DrawFeatureTreePanel(AppState& state) {
           // travels the same slot path a body pick does.
           SlotPickClicked(state, {SelectionItem::Kind::Body, feature->GetId()},
                           /*meshId=*/0, /*index=*/0);
-        } else if (armedForPlaneTarget) {
+        } else if (armedForPlaneTarget || armedForFrame) {
           SlotPickClicked(state,
                           {SelectionItem::Kind::Feature, feature->GetId()},
                           /*meshId=*/0, /*index=*/0);

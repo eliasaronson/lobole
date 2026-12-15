@@ -187,7 +187,9 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
             t.occurrenceId != 0
                 ? (kinds & KindBit(SelectionItem::Kind::RefFrame)) != 0
                 : (kinds & KindBit(SelectionItem::Kind::Feature)) != 0;
-        if (!want)
+        // A Frame being edited is not a pick of its own slots.
+        if (!want || (t.occurrenceId == 0 && state.slotPick.Active() &&
+                      t.frameId == state.slotPick.featureId))
           continue;
         const glm::vec3 o(t.worldFrame[3]);
         for (int a = 0; a < 3; a++) {
@@ -290,9 +292,10 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
                          edge.edgeIndex});
       } else if (auto ref =
                      EdgeElementRef(state, edge.meshId, edge.edgeIndex)) {
-        out.push_back({{SelectionItem::Kind::Edge, 0, *ref},
-                       edge.meshId,
-                       edge.edgeIndex});
+        Candidate ec{
+            {SelectionItem::Kind::Edge, 0, *ref}, edge.meshId, edge.edgeIndex};
+        ec.hitPoint = edge.point; // which end a Frame's origin takes
+        out.push_back(std::move(ec));
       }
     }
   }

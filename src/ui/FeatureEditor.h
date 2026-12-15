@@ -137,7 +137,20 @@ enum class PickSlot : int {
   // The assembly Cut tool's face: where the cut is drawn, and where on it
   // (docs/assemblies/README.md#assembly-cuts-in-the-gui).
   AssemblyCutFace,
+  // A Frame's picks (docs/modeling/README.md#frames-in-the-editor): an
+  // explicit or through Frame's origin, an explicit one's Z, the elements a
+  // Frame from elements stands on, an offset one's parent and a through
+  // one's toward point.
+  FrameOrigin,
+  FrameAxis,
+  FrameElements,
+  FrameParent,
+  FrameToward,
 };
+
+// Whether `slot` is one of a Frame's (FrameOrigin..FrameToward): a Frame's
+// row in the tree fills it, as its triad does in the viewport.
+bool IsFramePickSlot(int slot);
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —
 // mates live on the AssemblyDocument, not the feature list. SlotPickClicked

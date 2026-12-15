@@ -282,11 +282,27 @@ void CreateDatumAxis(AppState& state) {
 
 void CreateFrame(AppState& state) {
   // The part origin, Z up: the one frame every part has, and the identity
-  // no unit has to be guessed for. The editor turns it into an element or
-  // offset frame; a script passes the definition outright.
-  auto fr = std::make_unique<FrameFeature>(NextName(state, "Frame"),
-                                           FrameKind::Explicit);
-  BeginPreviewFeature(state, std::move(fr));
+  // no unit has to be guessed for. What was picked first says which frame
+  // it is (docs/modeling/README.md#frames-in-the-editor): faces or edges a
+  // frame from them, a Frame one offset from it -- the seed fills the slot.
+  // With nothing picked, the origin waits for the first click.
+  FrameKind kind = FrameKind::Explicit;
+  for (const SelectionItem& it : state.selection.items) {
+    if (it.kind == SelectionItem::Kind::Face ||
+        it.kind == SelectionItem::Kind::Edge) {
+      kind = FrameKind::FromElement;
+      break;
+    }
+    if (it.kind == SelectionItem::Kind::Feature && state.document &&
+        dynamic_cast<const FrameFeature*>(
+            datumframe::FindById(*state.document, it.id)) != nullptr)
+      kind = FrameKind::Offset;
+  }
+  auto fr = std::make_unique<FrameFeature>(NextName(state, "Frame"), kind);
+  const uint64_t id = BeginPreviewFeature(state, std::move(fr));
+  if (kind == FrameKind::Explicit && !state.slotPick.Active())
+    if (const Feature* made = state.document->FindFeatureById(id))
+      ArmSlot(state, *made, PickSlot::FrameOrigin);
 }
 
 namespace {

@@ -27,6 +27,8 @@
 #include "core/DirectEdit.h"
 #include "core/Expression.h"
 #include "core/Feature.h"
+#include "core/FrameMath.h"
+#include "core/Measure.h"
 #include "core/ThreadStandards.h"
 #include "core/features/BaseFlangeFeature.h"
 #include "core/features/BooleanFeature.h"
@@ -910,10 +912,24 @@ void DrawDatumAxisParams(AppState& state, DatumAxisFeature& da, size_t index,
   }
 }
 
+// A Frame as a pick row names it: "Barb / seat", or its id when it is gone.
+std::string FrameLabel(const Document& doc, uint64_t id) {
+  const std::string name = datumframe::DisplayName(doc, id);
+  return name.empty() ? std::to_string(id) + " (missing)" : name;
+}
+
+// The shown value of a Frame's pick row: where the point is now.
+std::string PointText(const glm::dvec3& p) {
+  char buf[96];
+  snprintf(buf, sizeof(buf), "(%.3g, %.3g, %.3g)", p.x, p.y, p.z);
+  return buf;
+}
+
 // Properties widgets for a datum frame: kind, then the active variant's
-// fields. Elements are shown, not picked, here: a frame from elements is
-// authored by name (scripts) or from a selection when created — this editor
-// flips its Z and edits the numeric variants.
+// fields. Each variant's references are pick rows
+// (docs/modeling/README.md#frames-in-the-editor): armed, a click on a face,
+// an edge or a Frame's triad fills them, as the numbers and combos below
+// them still do.
 void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
                      bool commit) {
   const char* kinds[] = {"Explicit", "From Element(s)", "Offset",
@@ -934,9 +950,16 @@ void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
     }
     fr.kind = next;
     CommitDiscrete(state, fr, before, index, commit);
+    // The new kind's first reference waits for the click: Offset its
+    // parent, From element(s) its elements, the others their origin.
+    if (const std::vector<SlotSpec> specs = SlotSpecsFor(fr); !specs.empty())
+      ArmSlot(state, fr, specs.front().slot);
   }
   switch (fr.kind) {
   case FrameKind::Explicit:
+    PickSlotRow(state, fr, PickSlot::FrameOrigin,
+                PointText({fr.origin[0], fr.origin[1], fr.origin[2]}));
+    PickSlotRow(state, fr, PickSlot::FrameAxis, PointText(fr.zAxis));
     ExprDim(state, fr, index, commit, "Origin X", fr.originExpr[0],
             fr.origin[0]);
     ExprDim(state, fr, index, commit, "Origin Y", fr.originExpr[1],
@@ -949,18 +972,20 @@ void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
                commit);
     break;
   case FrameKind::FromElement:
-    if (fr.elements.empty()) {
-      ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f),
-                         "No element named yet");
-    } else {
-      for (const ElementRef& e : fr.elements)
-        ImGui::Text("%llu / %s", static_cast<unsigned long long>(e.featureId),
-                    e.name.c_str());
-    }
+    PickSlotRow(state, fr, PickSlot::FrameElements,
+                fr.elements.empty()
+                    ? std::string()
+                    : std::to_string(fr.elements.size()) +
+                          (fr.elements.size() == 1 ? " element" : " elements"));
+    RefListRows(state, fr, index, commit, fr.elements);
     HandleEdit(state, fr, ImGui::Checkbox("Flip Z", &fr.flip), index, commit);
     break;
   case FrameKind::Offset: {
     // Parent: the part origin or any earlier Frame, a published one too.
+    PickSlotRow(state, fr, PickSlot::FrameParent,
+                fr.parentId == 0
+                    ? std::string("Part origin")
+                    : "Frame " + FrameLabel(*state.document, fr.parentId));
     const uint64_t was = fr.parentId;
     if (FrameCombo(state, fr, index, "Parent", "Part origin", fr.parentId)) {
       const uint64_t now = fr.parentId;
@@ -984,6 +1009,9 @@ void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
     break;
   }
   case FrameKind::Through: {
+    PickSlotRow(state, fr, PickSlot::FrameOrigin,
+                PointText(fr.throughOrigin.at));
+    PickSlotRow(state, fr, PickSlot::FrameToward, PointText(fr.toward.at));
     DatumPointRow(state, fr, index, commit, "Origin", fr.throughOrigin.frameId,
                   fr.throughOrigin.at, fr.throughOrigin.expr);
     DatumPointRow(state, fr, index, commit, "Toward", fr.toward.frameId,
@@ -1311,6 +1339,99 @@ bool ToggleDirectFace(uint64_t& bodyId, std::vector<ElementRef>& faces,
   return true;
 }
 
+// Where a pick puts a Frame's point and which way it aims Z
+// (docs/modeling/README.md#frames-in-the-editor): a planar face's centroid
+// and normal, a round face's or a circular edge's centre and axis, a
+// straight edge's end nearest the click -- its vertex -- and its direction
+// (the middle when the pick was no click), a Frame's origin and axes.
+struct PickedPlace {
+  glm::dvec3 point{0.0};
+  glm::dvec3 z{0.0};
+  glm::dvec3 x{0.0}; // a Frame's X, a planar face's in-plane axis; else 0
+};
+
+// An earlier Frame of feature `index`'s part that `item` (its triad, its
+// row) names, or null with `why`.
+const FrameFeature* PickedFrame(const AppState& state, size_t index,
+                                const SelectionItem& item, std::string& why) {
+  if (item.kind != SelectionItem::Kind::Feature || !state.document)
+    return nullptr;
+  for (const FrameChoice& c : EarlierFrames(*state.document, index))
+    if (c.id == item.id) {
+      why = c.why;
+      return c.why.empty() ? dynamic_cast<const FrameFeature*>(
+                                 datumframe::FindById(*state.document, c.id))
+                           : nullptr;
+    }
+  const Feature* f = state.document->FindFeatureById(item.id);
+  why = (f != nullptr ? "'" + f->GetName() + "'" : std::string("that"));
+  why += dynamic_cast<const FrameFeature*>(f) != nullptr
+             ? " is not a Frame before this one"
+             : " is not a Frame";
+  return nullptr;
+}
+
+bool PlaceOfPick(const AppState& state, size_t index, const SelectionItem& item,
+                 PickedPlace& out, std::string& why) {
+  if (item.kind == SelectionItem::Kind::Feature) {
+    const FrameFeature* fr = PickedFrame(state, index, item, why);
+    if (fr == nullptr)
+      return false;
+    out = {fr->Origin(), fr->ZAxis(), fr->XAxis()};
+    return true;
+  }
+  if ((item.kind != SelectionItem::Kind::Face &&
+       item.kind != SelectionItem::Kind::Edge) ||
+      !state.document) {
+    why = "a Frame takes a face, an edge or another Frame";
+    return false;
+  }
+  // The bodies before the Frame, where its elements resolve; then what is
+  // on screen (a later feature's face gives numbers as well).
+  const std::vector<Body>* before =
+      index > 0 ? state.document->CachedBodiesAfter(index - 1) : nullptr;
+  for (const std::vector<Body>* bodies :
+       {before, &state.document->GetBodies()}) {
+    if (bodies == nullptr)
+      continue;
+    bool circular = false;
+    std::string elementWhy;
+    if (frame::ElementFrame(*bodies, item.element, out.point, out.z, out.x,
+                            circular, elementWhy))
+      return true;
+    for (const Body& b : *bodies) {
+      if (b.createdBy != item.element.featureId)
+        continue;
+      const auto edge = b.elementMap.ResolveEdge(item.element.name);
+      if (!edge)
+        continue;
+      const auto info = Measure::DescribeEdgeAt(b, *edge);
+      const auto lines = b.shape.GenerateEdgePolylines();
+      const auto at = static_cast<size_t>(*edge);
+      if (!info || info->kind != "line" || at >= lines.size() ||
+          lines[at].size() < 2) {
+        why = "edge '" + item.element.name +
+              "' is neither straight nor circular; a Frame takes a line's "
+              "end and direction, or a circle's centre and axis";
+        return false;
+      }
+      const glm::dvec3 a(lines[at].front());
+      const glm::dvec3 e(lines[at].back());
+      out.z = glm::normalize(e - a);
+      out.x = glm::dvec3(0.0);
+      out.point = info->midpoint;
+      // A click: the end nearer to it, the vertex the person aimed at.
+      if (state.slotPick.Active()) {
+        const glm::dvec3 hit = state.slotPick.hitPoint;
+        out.point = glm::length(hit - a) <= glm::length(hit - e) ? a : e;
+      }
+      return true;
+    }
+    why = elementWhy;
+  }
+  return false;
+}
+
 // Writes one picked item into the feature field `slot` names. Returns true
 // when the feature changed (the caller commits). The blend-edge case needs
 // the pick's render handles (meshId/index) for the input-body remap; other
@@ -1341,6 +1462,70 @@ bool ApplySlotItem(AppState& state, Feature& f, PickSlot slot,
       (slot == PickSlot::CradleTarget ? cr->targetId : cr->toolId) = item.id;
       return true;
     }
+    return false;
+  case PickSlot::FrameOrigin:
+  case PickSlot::FrameAxis:
+  case PickSlot::FrameToward:
+  case PickSlot::FrameParent: {
+    auto* fr = dynamic_cast<FrameFeature*>(&f);
+    if (fr == nullptr || !state.document)
+      return false;
+    size_t at = state.document->FeatureCount();
+    (void)state.document->FindFeatureById(fr->GetId(), &at);
+    std::string why;
+    const auto refuse = [&] {
+      if (state.slotPick.Active() && state.slotPick.featureId == f.GetId())
+        state.slotPick.miss = "Not taken: " + why;
+      return false;
+    };
+    // A Frame is the parent, or the point a through Frame stands on.
+    if (slot == PickSlot::FrameParent ||
+        (fr->kind == FrameKind::Through &&
+         item.kind == SelectionItem::Kind::Feature)) {
+      const FrameFeature* on = PickedFrame(state, at, item, why);
+      if (on == nullptr) {
+        if (why.empty())
+          why = "the parent is a Frame: its triad, or its row in the tree";
+        return refuse();
+      }
+      uint64_t& id = slot == PickSlot::FrameParent ? fr->parentId
+                     : slot == PickSlot::FrameToward
+                         ? fr->toward.frameId
+                         : fr->throughOrigin.frameId;
+      if (slot != PickSlot::FrameParent)
+        (slot == PickSlot::FrameToward ? fr->toward : fr->throughOrigin)
+            .expr = {};
+      id = on->GetId();
+      return true;
+    }
+    PickedPlace place;
+    if (!PlaceOfPick(state, at, item, place, why))
+      return refuse();
+    if (slot == PickSlot::FrameAxis) {
+      fr->zAxis = place.z;
+      // X square to the new Z: the element's own where it has one, else the
+      // frame's X laid square (frame::Build's rule when it is parallel).
+      fr->xAxis = frame::XAxis(frame::Build(
+          glm::dvec3(0.0),
+          glm::dot(place.x, place.x) > 0.0 ? place.x : fr->xAxis, place.z));
+      return true;
+    }
+    if (fr->kind == FrameKind::Through) {
+      (slot == PickSlot::FrameToward ? fr->toward : fr->throughOrigin) = {
+          0, place.point, {}};
+      return true;
+    }
+    for (int k = 0; k < 3; k++) {
+      fr->origin[k] = place.point[k];
+      fr->originExpr[k].clear();
+    }
+    return true;
+  }
+  case PickSlot::FrameElements:
+    if (auto* fr = dynamic_cast<FrameFeature*>(&f);
+        fr != nullptr && (item.kind == SelectionItem::Kind::Face ||
+                          item.kind == SelectionItem::Kind::Edge))
+      return ToggleRefInList(fr->elements, item.element);
     return false;
   case PickSlot::ConvexHullSources:
     if (auto* ch = dynamic_cast<ConvexHullFeature*>(&f);
@@ -1795,6 +1980,41 @@ std::vector<SlotSpec> SlotSpecsFor(const Feature& feature) {
              "Pick the face to put it onto, or a datum plane or sketch in "
              "the tree"}};
   }
+  if (auto* fr = dynamic_cast<const FrameFeature*>(&feature)) {
+    // docs/modeling/README.md#frames-in-the-editor. Every value but the
+    // elements is set already (the part origin, Z up), so only those are
+    // required; a new Frame arms its origin itself (CreateFrame).
+    constexpr uint32_t kRow = SlotKind(SelectionItem::Kind::Feature);
+    switch (fr->kind) {
+    case FrameKind::Explicit:
+      return {{PickSlot::FrameOrigin, "Origin from", kFace | kEdge | kRow,
+               false,
+               "Click where the origin goes: a face (its centre), an edge "
+               "(near the end you want) or a Frame",
+               /*required=*/false},
+              {PickSlot::FrameAxis, "Z from", kFace | kEdge | kRow, false,
+               "Click what Z follows: a face (its normal or axis), an edge "
+               "or a Frame",
+               /*required=*/false}};
+    case FrameKind::FromElement:
+      return {{PickSlot::FrameElements, "Elements", kFace | kEdge, true,
+               "Click a face or a circular edge, or several circular ones "
+               "for a bolt circle (again removes)"}};
+    case FrameKind::Offset:
+      return {{PickSlot::FrameParent, "Parent from", kRow, false,
+               "Click the Frame this one hangs off (its triad or its row)",
+               /*required=*/false}};
+    case FrameKind::Through:
+      return {{PickSlot::FrameOrigin, "Origin from", kFace | kEdge | kRow,
+               false,
+               "Click the origin: a Frame (it follows it), a face or an edge",
+               /*required=*/false},
+              {PickSlot::FrameToward, "Toward from", kFace | kEdge | kRow,
+               false, "Click the point Z aims at: a Frame, a face or an edge",
+               /*required=*/false}};
+    }
+    return {};
+  }
   if (dynamic_cast<const RibFeature*>(&feature) != nullptr) {
     // Optional: bodyId 0 = nearest overlapping body.
     return {{PickSlot::RibBody, "Body", kBody, false,
@@ -2030,8 +2250,22 @@ bool SlotFilled(const Feature& feature, PickSlot slot) {
     auto* rf = dynamic_cast<const RefineFeature*>(&feature);
     return rf != nullptr && rf->bodyId != 0;
   }
+  case PickSlot::FrameOrigin:
+  case PickSlot::FrameAxis:
+  case PickSlot::FrameParent:
+  case PickSlot::FrameToward:
+    return dynamic_cast<const FrameFeature*>(&feature) != nullptr;
+  case PickSlot::FrameElements: {
+    auto* fr = dynamic_cast<const FrameFeature*>(&feature);
+    return fr != nullptr && !fr->elements.empty();
+  }
   }
   return false;
+}
+
+bool IsFramePickSlot(int slot) {
+  return slot >= static_cast<int>(PickSlot::FrameOrigin) &&
+         slot <= static_cast<int>(PickSlot::FrameToward);
 }
 
 void ArmNextUnfilledSlot(AppState& state, const Feature& feature) {
@@ -2184,14 +2418,16 @@ void SlotPickClicked(AppState& state, const SelectionItem& item,
   }
   const bool commit = f->GetId() != state.pendingFeatureId;
   nlohmann::json before = DocumentIO::FeatureToJson(*f);
-  if (ApplySlotItem(state, *f, static_cast<PickSlot>(state.slotPick.slot), item,
-                    meshId, index)) {
+  const bool applied =
+      ApplySlotItem(state, *f, static_cast<PickSlot>(state.slotPick.slot), item,
+                    meshId, index);
+  if (applied)
     CommitDiscrete(state, *f, before, featureIndex, commit);
-  }
   // Auto-advance (U7b): a filled single slot hands off to the next unfilled
   // required one (boolean: target pick arms tool — pick, pick, done); multi
-  // slots stay armed until the user moves on.
-  if (!state.slotPick.multi)
+  // slots stay armed until the user moves on. A pick the slot refused with
+  // a reason keeps it armed, the reason shown under it.
+  if (!state.slotPick.multi && (applied || state.slotPick.miss.empty()))
     ArmNextUnfilledSlot(state, *f);
 }
 
