@@ -109,6 +109,13 @@ void SnapshotAssembly(AppState& state) {
   state.assemblyHistory.redoStamps.clear();
 }
 
+void SetAssemblyUnits(AppState& state, const units::System& units) {
+  if (!state.assembly || state.assembly->Units() == units)
+    return;
+  SnapshotAssembly(state);
+  state.assembly->SetUnits(units);
+}
+
 void DropAssemblySnapshot(AppState& state) {
   if (state.assemblyHistory.undo.empty())
     return;

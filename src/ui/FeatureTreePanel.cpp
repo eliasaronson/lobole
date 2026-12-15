@@ -253,6 +253,14 @@ void PublishedFrameRows(AppState& state, const Document& doc,
   ImGui::Unindent(ImGui::GetFontSize() * 1.2f);
 }
 
+// Moves the active part's rollback bar as one undo step (none when it is
+// already there).
+void MoveRollback(AppState& state, int index) {
+  if (state.document && state.commands)
+    state.commands->Execute(std::make_unique<SetRollbackCommand>(index),
+                            *state.document);
+}
+
 void RollbackBar(bool& dragging) {
   const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_NavCursor);
   ImGui::PushStyleColor(ImGuiCol_Button,
@@ -761,19 +769,17 @@ void DrawFeatureTreePanel(AppState& state) {
             ids.push_back(feature->GetId());
           OpenSaveTemplate(state, ids);
         }
-        // Rollback bar (not undoable — a view of the history, not an edit).
+        // Rollback bar: saved with the part, so each move is an undo step.
         if (build == Document::BuildState::Cancelled &&
             ImGui::MenuItem("Build###feat_build"))
           doc->RequestBuild(feature->GetId());
         if (build == Document::BuildState::Building &&
             ImGui::MenuItem("Cancel build###feat_cancel_build"))
           CancelFeatureBuild(state, FeatureBuildSlotOf(state, doc));
-        if (ImGui::MenuItem("Rollback to here")) {
-          doc->SetRollback(static_cast<int>(i));
-        }
-        if (rollback >= 0 && ImGui::MenuItem("Roll to end")) {
-          doc->SetRollback(-1);
-        }
+        if (ImGui::MenuItem("Rollback to here"))
+          MoveRollback(state, static_cast<int>(i));
+        if (rollback >= 0 && ImGui::MenuItem("Roll to end"))
+          MoveRollback(state, -1);
         // A face-attached sketch can be re-pointed at another face (e.g. after
         // its face was consumed): arms face-picking for this sketch's faceRef.
         auto* sk = dynamic_cast<SketchFeature*>(feature);
@@ -849,7 +855,7 @@ void DrawFeatureTreePanel(AppState& state) {
                                             ImGui::GetColorU32(accent), 2.0f);
       } else {
         draggingBar = false;
-        doc->SetRollback(best == count ? -1 : static_cast<int>(best));
+        MoveRollback(state, best == count ? -1 : static_cast<int>(best));
       }
     }
     if (count == 0) {

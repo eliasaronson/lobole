@@ -110,9 +110,6 @@ static constexpr MethodDoc SourcesMethods[] = {
 
 std::span<const MethodDoc> SourcesMethodDocs() { return SourcesMethods; }
 
-namespace {
-
-// The undo history `part` keeps: the active tab's, or its stashed slot's.
 CommandStack& CommandsOf(ui::AppState& state, const Document& part) {
   if (state.document.get() == &part && state.commands)
     return *state.commands;
@@ -125,6 +122,8 @@ CommandStack& CommandsOf(ui::AppState& state, const Document& part) {
   throw std::runtime_error("that part has no undo history of its own -- "
                            "switch to its tab and set it there");
 }
+
+namespace {
 
 // The part a call names, or the active one.
 Document& PartOf(ui::AppState& state, Document* active, const RpcParams& p,

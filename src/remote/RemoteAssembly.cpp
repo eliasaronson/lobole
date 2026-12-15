@@ -1281,8 +1281,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "RH\"). An omitted key keeps its value; \"\" clears it, and a "
      "mirrored row without a name reads \"<part> (mirrored)\" "
      "(docs/assemblies/README.md#mirrored-occurrences).",
-     "part:string|int, as_modelled?:string, mirrored?:string",
-     remote::NotInBatch, remote::Returns<HandNamesAnswer>(), 1, "bom"},
+     "part:string|int, as_modelled?:string, mirrored?:string", remote::NoFlags,
+     remote::Returns<HandNamesAnswer>(), 1, "bom"},
     {"export_bom",
      "Export the BOM as CSV {path}: the bom rows, with a `configuration` "
      "column after `part` and `hand` (as_modelled | mirrored) after it; "
@@ -8624,7 +8624,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                  "` is a name (a string)");
       *out = p.at(key).get<std::string>();
     }
-    part->SetHandNames(names);
+    // One undo step on that part's own stack (none for the same names).
+    remote::CommandsOf(state, *part)
+        .Execute(std::make_unique<SetHandNamesCommand>(names), *part);
     std::string partName;
     for (const ui::PartSlot& slot : state.parts)
       if (ui::PartDocById(state, slot.id) == part)

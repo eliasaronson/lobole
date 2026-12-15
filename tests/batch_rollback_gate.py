@@ -12,10 +12,11 @@ is as it was":
 
   - a call that creates, deletes or switches a TAB: the marked tab's history
     is stashed where the rollback does not unwind it, and the new tab stays;
-  - an edit no history records: a tab's name or folder, the requirements,
-    the section cuts (all in project.json, with no undo), a document setting
-    set outside a command (units, tube rules, the rollback bar), a motion
-    pose written into the assembly, the git config.
+  - an edit no history records: the requirements and the section cuts (in
+    project.json, with no undo), a document setting set outside a command,
+    a motion pose written into the assembly, the git config. A tab's name
+    or folder is recorded only where a `TabLayoutUndo` is held around the
+    edit (docs/ui/README.md#undo-of-tabs-and-folders).
 
 Each such method carries `NotInBatch` in its MethodDoc row, or -- where only
 some of its parameters do it (a CAM verb given another `job`, a drawing verb
@@ -77,7 +78,7 @@ SINKS = [
                 r'\s*\(')),
     ("sets saved document state outside a command",
      re.compile(r'(?:\.|->)\s*(?:SetUnits|SetTube|SetCommitGeometry|SetAsset|'
-                r'SetRollback)\s*\(')),
+                r'SetHandNames|SetRollback)\s*\(')),
     ("writes the git repository or its config",
      re.compile(r'\bGitVault::(?:AbortMerge|AddRemote|Clone|CommitAll|'
                 r'CommitMerge|CreateBranch|Fetch|Init|Merge|Push|RemoveRemote|'
@@ -105,7 +106,18 @@ CUTS = {
     "RollBackEdits": "is the rollback",
     "EnsureParts": "makes the first tab of an empty project, which a "
                    "rollback has no reason to remove",
+    "SetAssemblyUnits": "snapshots the assembly first (SnapshotAssembly), "
+                        "which the rollback unwinds",
 }
+
+# The edits of a tab's name or folder. Each writes project.json; a caller
+# that holds a TabLayoutUndo around it records the edit on the project
+# history, which the rollback unwinds, and one that does not is beyond it.
+TAB_EDITS = {"RenameDocument", "CreateFolder", "MoveToFolder",
+             "RenameFolder", "DissolveFolder"}
+TAB_WHY = ("edits a tab's name or folder (project.json) with no "
+           "TabLayoutUndo held around it")
+GUARD = re.compile(r'\bTabLayoutUndo\b')
 
 # A method whose sink is not what it looks like, with the reason.
 EXEMPT = {
@@ -157,7 +169,8 @@ def sink_in(text):
 
 
 def tainted_functions(sources, funcs):
-    """{name: why} for every function that reaches a sink."""
+    """({name: why} for every function that reaches a sink, the names whose
+    only sink is a tab edit -- which a held TabLayoutUndo records)."""
     bodies = {}
     for name, path, start, end in funcs:
         text = sources[path][start:end]
@@ -167,7 +180,12 @@ def tainted_functions(sources, funcs):
                 not COND_RE.search(text):
             bodies.setdefault(name, []).append(text)
     why = {}
+    tabs_only = set()
     for name, texts in bodies.items():
+        if name in TAB_EDITS:
+            why[name] = TAB_WHY
+            tabs_only.add(name)
+            continue
         for text in texts:
             if (what := sink_in(text)):
                 why[name] = what
@@ -179,13 +197,18 @@ def tainted_functions(sources, funcs):
                 continue
             for text in texts:
                 for callee in CALL_RE.findall(text):
-                    if callee in why and callee != name:
-                        why[name] = f"calls {callee}, which {why[callee]}"
-                        changed = True
-                        break
+                    if callee not in why or callee == name:
+                        continue
+                    if callee in tabs_only and GUARD.search(text):
+                        continue  # recorded on the project history
+                    why[name] = f"calls {callee}, which {why[callee]}"
+                    if callee in tabs_only:
+                        tabs_only.add(name)
+                    changed = True
+                    break
                 if name in why:
                     break
-    return why
+    return why, tabs_only
 
 
 def refusal_body(sources):
@@ -203,7 +226,7 @@ def audit(sources, rows):
     """Problems, as lines. `sources` is {path: text}, `rows` method_docs."""
     bare = {p: _strip(t) for p, t in sources.items()}
     funcs = functions(bare)
-    why = tainted_functions(bare, funcs)
+    why, tabs_only = tainted_functions(bare, funcs)
     problems = []
 
     refusal = refusal_body(bare)
@@ -233,13 +256,23 @@ def audit(sources, rows):
                        if f == path and n.startswith("Handle") and
                        COND_RE.search(text[s:e])]
 
-        def methods_at(pos):
+        def scope_at(pos):
             best = None
             for names, start, end in scopes:
                 if start <= pos <= end and (best is None or
                                             start > best[1]):
-                    best = (names, start)
+                    best = (names, start, end)
+            return best
+
+        def methods_at(pos):
+            best = scope_at(pos)
             return best[0] if best else None
+
+        def recorded(pos):
+            """A tab edit inside a method branch that holds the guard."""
+            best = scope_at(pos)
+            return best is not None and \
+                GUARD.search(text[best[1]:best[2]]) is not None
 
         hits = []
         for what, rx in SINKS:
@@ -252,6 +285,8 @@ def audit(sources, rows):
                 continue  # the sink itself, already reported
             if callee in PARAM_SWITCHERS:
                 hits.append((m.start(), None, callee))
+            elif callee in tabs_only and recorded(m.start()):
+                continue
             elif callee in why and callee not in CUTS:
                 hits.append((m.start(), f"calls {callee}, which {why[callee]}",
                              None))
@@ -313,8 +348,9 @@ def load():
 
 
 def planted(sources, rows):
-    """The same tree with one more method: an unflagged handler that
-    switches tabs through a helper, the shape a real one would take."""
+    """The same tree with two more methods: an unflagged handler that
+    switches tabs through a helper, the shape a real one would take, and
+    one that files a tab with no TabLayoutUndo held."""
     path = os.path.join(REMOTE, "RemoteProject.cpp")
     sources = dict(sources)
     sources[path] = sources[path] + (
@@ -326,9 +362,15 @@ def planted(sources, rows):
         '    PlantedHop(state);\n'
         '    return json::object();\n'
         '  }\n'
+        '  if (m == "planted_folder_move") {\n'
+        '    ui::MoveToFolder(state, 0, "F");\n'
+        '    return json::object();\n'
+        '  }\n'
         '  return std::nullopt;\n}\n')
     rows = dict(rows)
     rows["planted_tab_hop"] = {"flags": set(), "params": [], "file": path}
+    rows["planted_folder_move"] = {"flags": set(), "params": [],
+                                   "file": path}
     return sources, rows
 
 
@@ -397,10 +439,11 @@ def main():
             print("  " + p)
         return 1
     control = audit(*planted(sources, rows))
-    if not any("planted_tab_hop" in p for p in control):
-        print("batch_rollback_gate: the planted tab switch was NOT found -- "
-              "the audit is blind")
-        return 1
+    for planted_method in ("planted_tab_hop", "planted_folder_move"):
+        if not any(planted_method in p for p in control):
+            print(f"batch_rollback_gate: the planted {planted_method} was "
+                  f"NOT found -- the audit is blind")
+            return 1
     problems = audit(sources, rows)
     if problems:
         print(f"batch_rollback_gate: {len(problems)} problem(s):")
@@ -409,7 +452,8 @@ def main():
         return 1
     flagged = sorted(m for m, r in rows.items() if "NotInBatch" in r["flags"])
     print(f"batch_rollback_gate: ok ({len(flagged)} methods NotInBatch, the "
-          f"planted tab switch found, every marked history keeps its redo)")
+          f"planted tab switch and unrecorded folder move found, every "
+          f"marked history keeps its redo)")
     return 0
 
 

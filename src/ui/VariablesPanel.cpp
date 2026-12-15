@@ -74,8 +74,8 @@ std::string FreshName(const AppState& state) {
 //
 // Display only: storage is millimetres, grams and degrees whatever these
 // say, so changing one cannot move a vertex — which is also why it does not
-// touch the undo stack or bump the document version. It does mark the
-// project dirty, since it is written to the file.
+// bump the document version. It is one undo step (SetUnitsCommand) and marks
+// the project dirty, since it is written to the file.
 void DrawUnitsSection(AppState& state, Document& doc) {
   if (!SectionHeader("Units###units_header"))
     return;
@@ -120,8 +120,10 @@ void DrawUnitsSection(AppState& state, Document& doc) {
   if (changed) {
     // Not a version bump — units are display-only, and bumping would mark
     // every solved study stale over a change that moves nothing — but a
-    // saved change all the same: SetUnits moves the save stamp.
-    doc.SetUnits(sys);
+    // saved change all the same, and an undoable one: the command moves the
+    // save stamp.
+    if (state.commands && state.document.get() == &doc)
+      state.commands->Execute(std::make_unique<SetUnitsCommand>(sys), doc);
   }
   ImGui::Spacing();
 }

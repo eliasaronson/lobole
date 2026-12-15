@@ -358,6 +358,76 @@ private:
   printset::PartSettings m_before;
 };
 
+// ---- Document settings that drive no history of their own -----------------
+// Each holds the value before and after, like SetSheetMetalRulesCommand, so
+// a units change, the tube shop, the rollback bar and the hand names undo,
+// and a `batch` takes them (docs/scripting/rpc.md#batch). Execute returns
+// false for a value that is already the document's: no undo step for
+// nothing.
+
+// The units the document is READ in (core/Units.h). Display only.
+class SetUnitsCommand : public Command {
+public:
+  explicit SetUnitsCommand(units::System units);
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+private:
+  units::System m_after;
+  units::System m_before;
+};
+
+// The bending shop (or none, with nullopt): drives no geometry.
+class SetTubeRulesCommand : public Command {
+public:
+  explicit SetTubeRulesCommand(std::optional<tube::TubeRules> rules);
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+private:
+  std::optional<tube::TubeRules> m_after;
+  std::optional<tube::TubeRules> m_before;
+};
+
+// Moves the rollback bar (-1 = the end). Regenerates, as SetRollback does.
+class SetRollbackCommand : public Command {
+public:
+  explicit SetRollbackCommand(int index);
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftMarker(m_after, at, delta);
+    ShiftMarker(m_before, at, delta);
+  }
+
+private:
+  static void ShiftMarker(int& marker, size_t at, int delta) {
+    if (marker < 0)
+      return;
+    auto index = static_cast<size_t>(marker);
+    ShiftIndex(index, at, delta);
+    marker = static_cast<int>(index);
+  }
+  int m_after;
+  int m_before = -1;
+};
+
+// What the part's two hands are called (Document::HandNames).
+class SetHandNamesCommand : public Command {
+public:
+  explicit SetHandNamesCommand(Document::HandNames names);
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+private:
+  Document::HandNames m_after;
+  Document::HandNames m_before;
+};
+
 // ---- Configurations (the study command trio, verbatim) --------------------
 
 // Adds a new (empty) configuration; the created id is captured for redo.

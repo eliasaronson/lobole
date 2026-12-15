@@ -1449,6 +1449,62 @@ void DissolveFolder(AppState& state, const std::string& folder) {
   state.projectMetaDirty = true;
 }
 
+TabLayout CaptureTabLayout(const AppState& state) {
+  TabLayout layout;
+  layout.folders = state.tabFolders;
+  layout.tabs.reserve(state.parts.size());
+  for (const PartSlot& slot : state.parts)
+    layout.tabs.push_back({slot.id, slot.name, slot.folder});
+  return layout;
+}
+
+void ApplyTabLayout(AppState& state, const TabLayout& layout) {
+  // A tab made since the layout was taken (add_part is no undo step) keeps
+  // its name, and a restored name it has taken stays where it is: two tabs
+  // answering to one name would make every name lookup ambiguous.
+  std::set<std::string> others;
+  for (const PartSlot& slot : state.parts)
+    if (std::none_of(layout.tabs.begin(), layout.tabs.end(),
+                     [&](const TabLayout::Tab& t) { return t.id == slot.id; }))
+      others.insert(slot.name);
+  for (const TabLayout::Tab& tab : layout.tabs)
+    for (PartSlot& slot : state.parts) {
+      if (slot.id != tab.id)
+        continue;
+      if (slot.name != tab.name) {
+        if (others.contains(tab.name))
+          LOG_WARN("undo: tab '{}' keeps its name; '{}' is another tab's now",
+                   slot.name, tab.name);
+        else
+          slot.name = tab.name;
+      }
+      slot.folder = tab.folder;
+    }
+  // The registry as it was, and every folder a tab still files itself under
+  // (one a standard part made since): a folder is never lost under its tabs.
+  state.tabFolders = layout.folders;
+  for (const PartSlot& slot : state.parts)
+    if (!slot.folder.empty() &&
+        std::find(state.tabFolders.begin(), state.tabFolders.end(),
+                  slot.folder) == state.tabFolders.end())
+      state.tabFolders.push_back(slot.folder);
+  state.projectMetaDirty = true;
+}
+
+TabLayoutUndo::TabLayoutUndo(AppState& state)
+    : m_state(state), m_before(CaptureTabLayout(state)) {}
+
+TabLayoutUndo::~TabLayoutUndo() {
+  if (CaptureTabLayout(m_state) == m_before)
+    return; // refused, or nothing to do: no step
+  LOG_INFO("edit: tabs");
+  ProjectVarSnapshot entry;
+  entry.stamp = NextActionStamp();
+  entry.layout = std::move(m_before);
+  m_state.projectVarHistory.undo.push_back(std::move(entry));
+  m_state.projectVarHistory.redo.clear();
+}
+
 // Hoisted out of the anonymous namespace by the stage-3 split: the tab-slot
 // accessors are the seam ProjectActions.cpp reaches the slots through, so
 // they are declared in AppActionsInternal.h and defined here.

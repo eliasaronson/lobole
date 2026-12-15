@@ -6,6 +6,7 @@
 #include "remote/results/TubeResults.h"
 
 #include "cad/CADKernel.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/features/CopeFeature.h"
 #include "core/features/CurveFeature.h"
@@ -55,7 +56,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "clear, former_radii_mm, former_radii_mm_expr, material, max_thinning, "
      "max_thinning_expr, min_straight_mm, min_straight_mm_expr, "
      "tail_length_mm, tail_length_mm_expr",
-     remote::NeedsPart | remote::NotInBatch, remote::Returns<TubeRulesSet>()},
+     remote::NeedsPart, remote::Returns<TubeRulesSet>()},
     {"get_tube_rules",
      "This part's tube rules (`min_straight` and `tail_length` in mm), with "
      "every derived value RESOLVED (so a caller "
@@ -301,7 +302,9 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
   if (m == "set_tube_rules") {
     Document& active = *doc;
     if (p.value("clear", false)) {
-      active.SetTube(std::nullopt);
+      // One undo step on the part's stack (none if there were no rules).
+      state.commands->Execute(
+          std::make_unique<SetTubeRulesCommand>(std::nullopt), active);
       out = remote::Answer(TubeRulesSet{});
       return true;
     }
@@ -330,7 +333,7 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     ExprParam(p, "max_thinning", r.maxThinning, symbols);
     if (const std::string bad = tube::Validate(r); !bad.empty())
       throw std::runtime_error(bad);
-    active.SetTube(r);
+    state.commands->Execute(std::make_unique<SetTubeRulesCommand>(r), active);
     TubeRulesSet answer;
     answer.rules = RulesOf(r);
     out = remote::Answer(answer);

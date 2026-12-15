@@ -29,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+class CommandStack;
+
 // Small helpers shared by the RemoteServer RPC domain modules (RemoteModeling,
 // RemoteMeasure, RemoteView, ...). Each module is
 // `remote::HandleXxxRpc(AppState&, [Document&], method, params, out&) -> bool`,
@@ -58,6 +60,12 @@ namespace remote {
 // (docs/scripting/rpc.md#reads-name-their-part).
 [[nodiscard]] Document* ResolvePartParam(ui::AppState& state,
                                          const nlohmann::json& part);
+
+// The undo history `part` keeps: the active tab's, or its stashed slot's
+// (made empty if it has none yet), so an edit of a part named by `part`
+// undoes on that part's tab and a batch's rollback reaches it. Refused for
+// a document that is no tab's (a configured copy).
+CommandStack& CommandsOf(ui::AppState& state, const Document& part);
 
 // WHICH part a read-only question is about: the one it NAMES, or the tab you
 // are on. A question that names its part has no business caring what tab is

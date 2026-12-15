@@ -385,7 +385,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "g|kg|lb, angle?: deg|rad}. Display only — storage is always mm/g/deg, "
      "so this cannot move a vertex. Omitted keys keep their current value; "
      "an unrecognised one is refused, naming what is accepted.",
-     "angle, length, mass", remote::NotInBatch,
+     "angle, length, mass", remote::NoFlags,
      remote::Returns<remote::UnitsAnswer>()},
     {"get_units", "The active document's display units.", "", remote::NoFlags,
      remote::Returns<UnitsAnswer>()},
@@ -450,24 +450,23 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"create_folder",
      "Create a bottom-tab-bar folder {folder}, empty. Display grouping only "
      "— ids, references and storage are unaffected. Idempotent.",
-     "folder", remote::NotInBatch, remote::Returns<remote::FolderCreated>()},
+     "folder", remote::NoFlags, remote::Returns<remote::FolderCreated>()},
     {"move_to_folder",
      "Put tabs in a folder: {part, folder}. `part` is a name/id/index or an "
      "ARRAY of them (parts, assemblies and drawings alike); folder \"\" "
      "moves them back to the top level. The folder must already exist, so a "
      "typo is an error instead of a new folder.",
-     "folder, part", remote::NotInBatch,
-     remote::Returns<remote::FolderMoved>()},
+     "folder, part", remote::NoFlags, remote::Returns<remote::FolderMoved>()},
     {"rename_folder",
      "Rename folder {folder} to {new_name}, members and "
      "all. Renaming onto an existing folder MERGES them "
      "(reported as merged:true).",
-     "folder, new_name", remote::NotInBatch,
+     "folder, new_name", remote::NoFlags,
      remote::Returns<remote::FolderRenamed>()},
     {"dissolve_folder",
      "Remove folder {folder}; its tabs return to the top level. Documents "
      "are never deleted with their folder — see delete_part for that.",
-     "folder", remote::NotInBatch, remote::Returns<remote::FolderDissolved>()},
+     "folder", remote::NoFlags, remote::Returns<remote::FolderDissolved>()},
 };
 std::span<const MethodDoc> ProjectMethodDocs() { return ProjectMethods; }
 
@@ -1619,10 +1618,14 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
             units::LengthNames());
       parse("mass", units::MassFromString, sys.mass, units::MassNames());
       parse("angle", units::AngleFromString, sys.angle, units::AngleNames());
+      // One undo step, as any edit (docs/scripting/rpc.md#batch takes it):
+      // the assembly's snapshot, or a command on the part's stack. Saved, no
+      // version: either moves the save stamp. The same units again are no
+      // step.
       if (asmDoc != nullptr)
-        asmDoc->SetUnits(sys);
+        ui::SetAssemblyUnits(state, sys);
       else
-        doc->SetUnits(sys); // saved, no version: moves the save stamp
+        state.commands->Execute(std::make_unique<SetUnitsCommand>(sys), *doc);
     }
     UnitsAnswer out;
     out.length = units::ToString(sys.length);
@@ -2323,7 +2326,10 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (folder.empty())
       throw std::runtime_error("folder must be a non-empty name");
     const bool existed = FolderExists(state, folder);
-    ui::CreateFolder(state, folder);
+    {
+      const ui::TabLayoutUndo undo(state); // one undo step, none if it existed
+      ui::CreateFolder(state, folder);
+    }
     return remote::Answer(FolderCreated{folder, !existed, FolderList(state)});
   }
   if (m == "move_to_folder") {
@@ -2349,9 +2355,13 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       slots.push_back(ResolveSlotIndex(state, one));
     FolderMoved out;
     out.folder = folder;
-    for (size_t slot : slots) {
-      ui::MoveToFolder(state, slot, folder);
-      out.moved.push_back({slot, state.parts[slot].name, state.parts[slot].id});
+    {
+      const ui::TabLayoutUndo undo(state); // every tab moved, one undo step
+      for (size_t slot : slots) {
+        ui::MoveToFolder(state, slot, folder);
+        out.moved.push_back(
+            {slot, state.parts[slot].name, state.parts[slot].id});
+      }
     }
     out.folders = FolderList(state);
     return remote::Answer(out);
@@ -2366,7 +2376,10 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // behavior and a reasonable one, but it is not what "rename" implies —
     // so say which of the two happened.
     const bool merged = to != from && FolderExists(state, to);
-    ui::RenameFolder(state, from, to);
+    {
+      const ui::TabLayoutUndo undo(state);
+      ui::RenameFolder(state, from, to);
+    }
     return remote::Answer(FolderRenamed{to, from, merged, FolderList(state)});
   }
   if (m == "dissolve_folder") {
@@ -2378,7 +2391,10 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       if (state.parts[i].folder == folder)
         out.moved_to_top_level.push_back(
             {i, state.parts[i].name, state.parts[i].id});
-    ui::DissolveFolder(state, folder);
+    {
+      const ui::TabLayoutUndo undo(state);
+      ui::DissolveFolder(state, folder);
+    }
     out.folders = FolderList(state);
     return remote::Answer(out);
   }

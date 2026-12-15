@@ -648,8 +648,10 @@ void DrawPartTabs(AppState& state) {
       if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("DOC_TAB")) {
         const uint64_t id = *static_cast<const uint64_t*>(pl->Data);
         for (size_t i = 0; i < state.parts.size(); i++)
-          if (state.parts[i].id == id)
+          if (state.parts[i].id == id) {
+            const TabLayoutUndo undo(state); // each tab edit is an undo step
             MoveToFolder(state, i, folder);
+          }
       }
       ImGui::EndDragDropTarget();
     };
@@ -659,8 +661,10 @@ void DrawPartTabs(AppState& state) {
         return;
       for (const std::string& f : folders)
         if (f != state.parts[i].folder &&
-            ImGui::MenuItem((f + "##mv" + f).c_str()))
+            ImGui::MenuItem((f + "##mv" + f).c_str())) {
+          const TabLayoutUndo undo(state);
           MoveToFolder(state, i, f);
+        }
       if (!folders.empty())
         ImGui::Separator();
       if (ImGui::MenuItem("New folder...##mvnew")) {
@@ -812,8 +816,10 @@ void DrawPartTabs(AppState& state) {
                         folder.c_str());
           openFolderNamePopup = true;
         }
-        if (ImGui::MenuItem("Dissolve folder"))
+        if (ImGui::MenuItem("Dissolve folder")) {
+          const TabLayoutUndo undo(state);
           DissolveFolder(state, folder);
+        }
         ImGui::EndPopup();
       }
       // Tall folders scroll instead of running off screen.
@@ -836,8 +842,10 @@ void DrawPartTabs(AppState& state) {
           docDragSource(i); // draggable out to the bar / another folder
           if (ImGui::BeginPopupContextItem(
                   ("##fpctx" + std::to_string(i)).c_str())) {
-            if (ImGui::MenuItem("Move out of folder"))
+            if (ImGui::MenuItem("Move out of folder")) {
+              const TabLayoutUndo undo(state);
               MoveToFolder(state, i, "");
+            }
             renameMenuItem(i);
             moveToFolderMenu(i);
             duplicateMenuItem(i);
@@ -917,6 +925,7 @@ void DrawPartTabs(AppState& state) {
                            ImGuiInputTextFlags_EnterReturnsTrue);
       if (entered) {
         if (folderNameBuf[0] != '\0') {
+          const TabLayoutUndo undo(state);
           if (!renameFolderTarget.empty()) {
             RenameFolder(state, renameFolderTarget, folderNameBuf);
           } else if (newFolderDocId != 0) {
@@ -958,7 +967,12 @@ void DrawPartTabs(AppState& state) {
                              ImGuiInputTextFlags_EnterReturnsTrue);
         if (ImGui::IsItemEdited())
           docRenameError.clear(); // the refusal was about the old text
-        if (entered && RenameDocument(state, slot, docNameBuf, &docRenameError))
+        bool renamed = false;
+        if (entered) {
+          const TabLayoutUndo undo(state); // none for a refused name
+          renamed = RenameDocument(state, slot, docNameBuf, &docRenameError);
+        }
+        if (renamed)
           ImGui::CloseCurrentPopup();
         if (!docRenameError.empty()) {
           ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 320.0f);

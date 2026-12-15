@@ -183,6 +183,9 @@ struct EditMarks {
   // a call makes clears it and a rollback has to put it back.
   size_t projectVarUndo = 0;
   std::vector<ui::ProjectVarSnapshot> projectVarRedo;
+  // Whether project.json read saved: a tab's rename or folder, unwound from
+  // the project history, leaves the project as saved as it was.
+  bool projectMetaDirty = false;
   // The other tabs that were saved as they stood, by slot id: a project
   // edit regenerates every part, which moves each one's stamp, so the
   // rollback that restores them stamps them saved again.

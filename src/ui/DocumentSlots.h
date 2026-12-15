@@ -134,7 +134,8 @@ uint64_t SimRenderVersion(AppState& state);
 // ("" = top level, registering the folder as needed), RenameFolder renames
 // the registry entry and every member (renaming onto an existing folder
 // merges them), DissolveFolder unregisters and moves members to the top
-// level. All mark the project meta-dirty.
+// level. All mark the project meta-dirty. None records an undo step: a
+// user's or a caller's edit holds a TabLayoutUndo around them.
 void CreateFolder(AppState& state, const std::string& folder);
 
 void MoveToFolder(AppState& state, size_t index, const std::string& folder);
@@ -143,6 +144,31 @@ void RenameFolder(AppState& state, const std::string& from,
                   const std::string& to);
 
 void DissolveFolder(AppState& state, const std::string& folder);
+
+// The tabs' names and folders as they stand, and putting a layout back: by
+// tab id, leaving a tab the layout does not name as it is, keeping a name
+// another tab has taken since, and keeping registered every folder a tab
+// still uses. Marks the project meta-dirty.
+TabLayout CaptureTabLayout(const AppState& state);
+void ApplyTabLayout(AppState& state, const TabLayout& layout);
+
+// One undo step for a tab edit (docs/ui/README.md#undo-of-tabs-and-folders):
+// captures the layout when made and, when it goes out of scope, pushes one
+// project-history entry if the layout changed -- none for a refused or an
+// idempotent edit, one for a move of many tabs. Held by the RPC handlers and
+// the tab bar; not by an action that files a tab it creates (a standard
+// part into its folder), which is no undo step either.
+class TabLayoutUndo {
+public:
+  explicit TabLayoutUndo(AppState& state);
+  ~TabLayoutUndo();
+  TabLayoutUndo(const TabLayoutUndo&) = delete;
+  TabLayoutUndo& operator=(const TabLayoutUndo&) = delete;
+
+private:
+  AppState& m_state;
+  TabLayout m_before;
+};
 
 // The document id (PartSlot::id) for a part name, or 0 if no such part.
 // Occurrences reference parts by this stable id, never by name.

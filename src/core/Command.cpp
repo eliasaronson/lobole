@@ -291,6 +291,77 @@ void SetPrintProcessCommand::Undo(Document& doc) {
   doc.SetPrintProcess(m_before);
 }
 
+SetUnitsCommand::SetUnitsCommand(units::System units) : m_after(units) {}
+
+std::string SetUnitsCommand::Description() const {
+  return std::string("Set units ") + units::ToString(m_after.length) + ", " +
+         units::ToString(m_after.mass) + ", " + units::ToString(m_after.angle);
+}
+
+bool SetUnitsCommand::Execute(Document& doc) {
+  m_before = doc.Units();
+  if (m_before == m_after)
+    return false;
+  doc.SetUnits(m_after);
+  return true;
+}
+
+void SetUnitsCommand::Undo(Document& doc) { doc.SetUnits(m_before); }
+
+SetTubeRulesCommand::SetTubeRulesCommand(std::optional<tube::TubeRules> rules)
+    : m_after(std::move(rules)) {}
+
+std::string SetTubeRulesCommand::Description() const {
+  if (!m_after)
+    return "Clear tube rules";
+  return "Set tube rules " + m_after->material;
+}
+
+bool SetTubeRulesCommand::Execute(Document& doc) {
+  m_before = doc.Tube();
+  if (!m_before && !m_after)
+    return false;
+  doc.SetTube(m_after);
+  return true;
+}
+
+void SetTubeRulesCommand::Undo(Document& doc) { doc.SetTube(m_before); }
+
+SetRollbackCommand::SetRollbackCommand(int index) : m_after(index) {}
+
+std::string SetRollbackCommand::Description() const {
+  return m_after < 0 ? "Roll to end"
+                     : "Roll back to feature " + std::to_string(m_after + 1);
+}
+
+bool SetRollbackCommand::Execute(Document& doc) {
+  m_before = doc.Rollback();
+  doc.SetRollback(m_after);
+  // SetRollback clamps "at or past the end" to the end: what it stored is
+  // what redo restores.
+  m_after = doc.Rollback();
+  return m_after != m_before;
+}
+
+void SetRollbackCommand::Undo(Document& doc) { doc.SetRollback(m_before); }
+
+SetHandNamesCommand::SetHandNamesCommand(Document::HandNames names)
+    : m_after(std::move(names)) {}
+
+std::string SetHandNamesCommand::Description() const {
+  return "Set hand names";
+}
+
+bool SetHandNamesCommand::Execute(Document& doc) {
+  m_before = doc.GetHandNames();
+  if (m_before == m_after)
+    return false;
+  doc.SetHandNames(m_after);
+  return true;
+}
+
+void SetHandNamesCommand::Undo(Document& doc) { doc.SetHandNames(m_before); }
+
 SetPartSourceCommand::SetPartSourceCommand(partsource::Source source)
     : m_after(std::move(source)) {}
 

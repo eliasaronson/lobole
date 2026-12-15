@@ -820,7 +820,7 @@ static constexpr remote::MethodDoc kTabMethods[] = {
      "there. Filter on `type` unless you mean all five.",
      "", remote::NoFlags, remote::Returns<remote::ListPartsAnswer>()},
     {"rename_part", "Rename a part.", "new_name:string, part:string|int",
-     remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
+     remote::NoFlags, remote::Returns<remote::TabAnswer>()},
 };
 
 // Driving the GUI as a user does: each goes on the ImGui queue (UiAction).
@@ -3100,7 +3100,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     const std::string newName = p.at("new_name").get<std::string>();
     // The tab menu's Rename goes through the same action and refusals.
     std::string why;
-    if (!ui::RenameDocument(state, slot, newName, &why))
+    bool renamed = false;
+    {
+      const ui::TabLayoutUndo undo(state); // one undo step; none if refused
+      renamed = ui::RenameDocument(state, slot, newName, &why);
+    }
+    if (!renamed)
       throw std::runtime_error(why);
     return remote::Answer(
         remote::TabAnswer{slot, newName, state.parts[slot].id});
@@ -4441,6 +4446,7 @@ EditMarks MarkEdits(const ui::AppState& state, bool forRollback) {
   marks.sim = state.sim.get();
   marks.simUndo = state.simHistory.undo.size();
   marks.projectVarUndo = state.projectVarHistory.undo.size();
+  marks.projectMetaDirty = state.projectMetaDirty;
   if (!forRollback)
     return marks;
   if (state.commands)
@@ -4497,6 +4503,7 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
   auto& vars = state.projectVarHistory;
   size_t undone = 0;
   size_t varsUndone = 0;
+  size_t tabsUndone = 0; // of varsUndone: tab renames and folder verbs
   if (vars.undo.size() > marks.projectVarUndo) {
     // The active part regenerates once, after the whole unwind.
     std::optional<Document::BulkEdit> bulk;
@@ -4510,14 +4517,22 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
           (!var || state.commands->TopUndoStamp() > vars.undo.back().stamp))
         undone += state.commands->RollbackSince(state.commands->UndoDepth() - 1,
                                                 *state.document);
-      else if (var && ui::UndoProjectVars(state))
+      else if (var) {
+        const bool tabs = vars.undo.back().layout.has_value();
+        if (!ui::UndoProjectVars(state))
+          break;
         varsUndone++;
-      else
+        tabsUndone += tabs ? 1 : 0;
+      } else
         break;
     }
     // Undo moved each entry onto redo; what was there before the call -- the
     // redo its first edit cleared -- goes back instead.
     vars.redo = marks.projectVarRedo;
+    // Every entry the call pushed is undone: project.json holds what it held,
+    // so it reads as saved as it did (the undo marked it edited).
+    if (vars.undo.size() == marks.projectVarUndo && !marks.projectMetaDirty)
+      state.projectMetaDirty = false;
   } else if (partMarked) {
     undone = state.commands->RollbackSince(marks.commandDepth, *state.document);
   }
@@ -4533,8 +4548,10 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
   }
   if (undone > 0)
     what.push_back(std::to_string(undone) + " edit(s) undone");
-  if (varsUndone > 0)
+  if (varsUndone > tabsUndone)
     what.push_back("the project variables restored");
+  if (tabsUndone > 0)
+    what.push_back("the tabs' names and folders restored");
   // An edit made on another part tab by naming it, on that tab's own stack.
   // Only where the tab is still stashed and still holds the document marked:
   // a stack that moved there by a tab switch is not this one's to unwind.

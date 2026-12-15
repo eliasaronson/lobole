@@ -727,6 +727,10 @@ std::vector<ProjectVarSnapshot::PartParamState> CurrentPartParamStates(
 // cross-tab part-local parameter tables it names, replay the cross-part
 // reference rewrite (rename only), restore the project table, regenerate all.
 void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
+  if (s.layout) { // a tab edit: the names and folders, and nothing else
+    ApplyTabLayout(state, *s.layout);
+    return;
+  }
   // A part whose features come back regenerates ONCE, after the project
   // table is evaluated: the guards defer it past SyncProjectScope, so a
   // feature reading a variable this entry restores never sees the old table.
@@ -997,6 +1001,11 @@ namespace {
 ProjectVarSnapshot InvertProjectSnapshot(AppState& state,
                                          const ProjectVarSnapshot& entry) {
   ProjectVarSnapshot inv;
+  if (entry.layout) {
+    inv.stamp = entry.stamp;
+    inv.layout = CaptureTabLayout(state);
+    return inv;
+  }
   inv.params = state.projectParameters;
   inv.tables = state.projectTables;
   inv.templates = state.projectTemplates;

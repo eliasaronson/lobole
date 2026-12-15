@@ -178,6 +178,9 @@ struct BomTable {
 // Redo restore a snapshot and force a renderer resync. No-ops without an active
 // assembly / empty stack (Undo/Redo return whether they did anything).
 void SnapshotAssembly(AppState& state);
+// Sets the active assembly's display units as one undo step (a snapshot,
+// the assembly's undo); no step when they are already these.
+void SetAssemblyUnits(AppState& state, const units::System& units);
 
 // Takes back the last SnapshotAssembly when the change it was taken for
 // turned out to change nothing (a refusal after the snapshot), so the undo

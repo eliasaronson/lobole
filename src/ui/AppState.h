@@ -1175,6 +1175,20 @@ struct CatalogHistory {
   std::vector<CatalogSnapshot> undo, redo;
 };
 
+// What project.json says about the tabs: the folder registry and each tab's
+// name and folder, by the tab's stable id. A rename or a folder verb is an
+// edit of this and of nothing else.
+struct TabLayout {
+  struct Tab {
+    uint64_t id = 0;
+    std::string name, folder;
+    bool operator==(const Tab&) const = default;
+  };
+  std::vector<std::string> folders;
+  std::vector<Tab> tabs;
+  bool operator==(const TabLayout&) const = default;
+};
+
 struct ProjectVarSnapshot {
   std::vector<Parameter> params; // the project table to restore when applied
   // The project tables, restored with the variables: a table edit is a
@@ -1207,6 +1221,11 @@ struct ProjectVarSnapshot {
     std::vector<Parameter> params;
   };
   std::vector<PartParamState> partParams;
+  // Set: the entry is a TAB edit (a rename, a folder verb), and applying it
+  // puts back these names and folders and nothing else -- no variable is
+  // touched, nothing regenerates (ui::TabLayoutUndo,
+  // docs/ui/README.md#undo-of-tabs-and-folders).
+  std::optional<TabLayout> layout;
 };
 struct ProjectVarHistory {
   std::vector<ProjectVarSnapshot> undo;

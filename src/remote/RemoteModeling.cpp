@@ -1335,8 +1335,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(features [0, index) regenerate; -1 = end). Answers {rollback, "
      "regen, digest}: the bodies as of the bar, against those shown "
      "before -- an intermediate state read in the same call.",
-     "feature_id, index", remote::NeedsPart | remote::NotInBatch,
-     remote::Returns<RollbackSet>()},
+     "feature_id, index", remote::NeedsPart, remote::Returns<RollbackSet>()},
     {"suppress_feature",
      "Toggle suppression by feature_id; suppressed "
      "features are skipped but keep parameters.",
@@ -3658,8 +3657,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
   }
   if (m == "set_rollback") {
     // Move the rollback bar: regeneration executes features [0, index) only;
-    // -1 (or >= count) = end. Not undoable — it is a view of the history,
-    // not an edit of it. params: {feature_id | index}
+    // -1 (or >= count) = end. One undo step: the bar is saved with the part.
+    // params: {feature_id | index}
     //
     // `feature_id` because that is how every other method here names a
     // feature, and because an INDEX is the one thing a caller holding a
@@ -3680,7 +3679,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // ones shown before -- the digest is how a caller reads an
     // intermediate state without a get_state after it.
     const auto preDigest = BodyDigestJson(*doc);
-    doc->SetRollback(stop);
+    state.commands->Execute(std::make_unique<SetRollbackCommand>(stop), *doc);
     RollbackSet out;
     out.rollback = doc->Rollback();
     SetRegen(out, doc, preDigest);
