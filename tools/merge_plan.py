@@ -187,6 +187,7 @@ GUI_AREAS = [
                   "src/core/Feature.*", "src/core/HelicalSweep*",
                   "src/core/BentPath*", "src/core/Primitives*",
                   "src/core/HeavyBuild*", "src/core/BlendFit*",
+                  "src/core/FeatureTrial*",
                   "src/core/BodyMode*", "src/core/Opening*",
                   "src/core/tube/*", "src/core/InputHash*",
                   "src/cad/*", "src/ui/CreateActions*",
