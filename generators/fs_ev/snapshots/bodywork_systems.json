@@ -1660,22 +1660,16 @@
    "phase cable rear L"
   ],
   [
-   -80.0,
-   327.0,
-   31.3,
-   "LV harness"
+   -95.0,
+   330.0,
+   38.0,
+   "LV bulkhead connector (Deutsch HD34-24-31PE, HD36-24-31SE)"
   ],
   [
-   -165.9,
-   838.2,
-   66.3,
-   "LV harness"
-  ],
-  [
-   251.5,
-   330.5,
-   21.1,
-   "Brake line rear trunk"
+   245.0,
+   330.0,
+   9.5,
+   "Brake tee (-3AN)"
   ]
  ]
 }

@@ -1119,6 +1119,7 @@ def place_routes(d, D, log=print):
     # the loom: on the frame's tubes, the firewall's TS face and the pedal
     # box
     run(HARNESS, "LV harness", [FRAME, FIREWALL_TS, PEDAL_BOX])
+    run(HARNESS, "LV harness (TS side)", [FRAME, FIREWALL_TS])
     out["routes"] = route_checks(d, D)
     return out
 
@@ -1129,7 +1130,8 @@ def route_checks(d, D):
     out = {}
     d.call("set_active_part", part="Car")
     names = {r["name"] for r in D["routes"] if r.get("tail") or
-             r["name"].startswith("Brake line ")} | {"LV harness"}
+             r["name"].startswith("Brake line ")} | {
+                 "LV harness", "LV harness (TS side)"}
     rank = {"pass": 0, "unchecked": 1, "fail": 2}
     for rt in d.call("list_routes")["routes"]:
         if rt["name"].replace(" (R)", "") not in names:

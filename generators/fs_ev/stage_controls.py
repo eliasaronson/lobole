@@ -831,8 +831,9 @@ def build_firewall(d, fw, g):
         # (the routes the car's openings let through, with their grommets,
         # are the car's: stage_systems.firewall_openings)
         import stage_systems as SS
+        # (the smallest a fitting's: the rear brake tee's 3/8-24 leg)
         sh = [h for h in fs_snapshots.systems_snapshot().get(
-            "firewall_holes", []) if h[2] > 10.0
+            "firewall_holes", []) if h[2] > 9.0
             and h[3] not in SS.FIREWALL_OPENING_ROUTES]
         if sh:
             sk = add(d, {"type": "Sketch", "name": nm + " harness holes",

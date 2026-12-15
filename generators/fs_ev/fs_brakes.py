@@ -258,11 +258,12 @@ def line_plan(pd, UF, UR, tee, g):
         # to them: up the footwell's first left post, along the upper
         # side rails (the bulkhead's support, then the side impact
         # structure's upper tube) inboard of them and over the TS
-        # conduit, down through the main hoop's plane under its cross
-        # tube and through the firewall into the tee's top
+        # conduit, down into the main hoop's plane between its low V and
+        # its cross tube and straight back onto the bulkhead tee's leg
+        # ahead of the firewall (rear_tee)
         "rear trunk": {
             "a": mp("rear out"), "b": ((TEE_PART, "in"), tee["in"],
-                                       (0, 0, 1.0)),
+                                       tee["in_dir"]),
             # (back over the tray to the footwell's first post, up beside
             # it to the bulkhead's support: since the bulkhead rose, the
             # first diagonal it ran up came down across it)
@@ -272,7 +273,7 @@ def line_plan(pd, UF, UR, tee, g):
                      sis("Bulkhead support upper L", 140.0, -24.0),
                      sis("SIS upper L", 190.0, -24.0, -4.0),
                      sis("SIS upper L", 1040.0, -24.0, -4.0),
-                     (1110.0, tee["in"][1] + 12.0, 352.0)]},
+                     (1100.0, tee["in"][1], tee["in"][2])]},
         # back out of the tee, round and down the gap between the
         # firewall and the HV DC cables to the union under them
         "rear left": {
@@ -662,43 +663,63 @@ def hose_poses(axle, a, za, b, zb, length, n=24):
     return out
 
 
+TEE_LEG = 18.0        # the bulkhead tee's leg ahead of the firewall's
+#                       driver face: its jam nut, then its 37 deg flare
+TEE_LEG_R = 4.75      # 3/8-24 UNF
+TEE_HOLE = 2 * TEE_LEG_R   # its hole through both layers: the leg's
+#                       size (a real hole's clearance is under the jam nut
+#                       and the tee's face, each seated on a face; only the
+#                       leg counts as firewall, fs_sight.firewall_seals)
+
+
 def rear_tee(D, g):
-    """The rear circuit's tee on the firewall's TS face, an M5 through the
-    firewall into it."""
+    """The rear circuit's tee: a -3AN bulkhead tee on the firewall's TS
+    face, its run's leg through both layers and a jam nut on the driver
+    side, where the trunk ends (T 4.8.2: a solid fitting fills the hole,
+    as brake lines through a firewall are done; the hole a grommet sealed
+    round the line left the line's bore open to the TS side)."""
     import fs_controls as C
+    import fs_shapes as SH
     fw = C.firewall(g.lay)
     x0 = fw["x"] + C.FW_INSULATOR + C.FW_AL       # the TS face
-    # over the TS bay's lid, high enough that the rear trunk comes through
-    # the main hoop's plane (over its low V, under its cross tube) and the
-    # firewall at a shallow angle and turns down into the tee's top
-    yc, zc = 250.0, 300.0
+    xd = fw["x"]                                   # the driver face
+    # (in the main hoop's plane between its low V and its cross tube, 24
+    # mm off each: the leg's end and the trunk's last bend stand there)
+    yc, zc = 245.0, 330.0
     D.part(TEE_PART, "aluminum_6061_t6", FS.bought(
-        "Goodridge", "-3AN tee with a mounting hole", None, None,
-        "envelope ESTIMATED 16 x 20 x 20", verified=False))
-    # u = y, v = z: n = +x, from the firewall's face; the M5 tapped in
+        "Goodridge", "-3AN bulkhead tee (run through the panel) with its "
+        "jam nut", None, None, "envelope ESTIMATED: a 16 x 20 x 20 body, "
+        "its 3/8-24 leg 18 mm past the panel", verified=False))
+    # u = y, v = z: n = +x, from the firewall's face
     D.body(TEE_PART, FS.plate("tee", (x0, yc - 10.0, zc - 10.0), (0, 1, 0),
                               (0, 0, 1), FS.rect(0, 20.0, 0, 20.0), 16.0))
-    D.pattern("car", {
-        "name": "rear brake tee to firewall", "owner": TEE_PART,
-        "between": [("Firewall aluminium (TS side)", "normal",
-                     C.FW_AL + 0.5)],
-        "mate": "Firewall insulator (FR4, driver side)",
-        "origin": (float(x0), float(yc), float(zc)),
-        "z": (-1.0, 0.0, 0.0), "x": (0.0, 1.0, 0.0),
-        "points": [(0.0, 0.0)], "size": "M5", "std": "iso4762",
-        "owner_fit": "tapped", "owner_depth": 11.0,
-        "owner_thread_depth": 10.0,
-        "mate_depth": C.FW_AL + C.FW_INSULATOR + 0.5, "head": "mate"})
-    D.joint("clamp", (TEE_PART, (x0, yc, zc), "plane", None, (-1, 0, 0)),
+    # the leg: from the body's face through the firewall to its flare,
+    # solid (its 2 mm fluid passage is not modelled: closed at both ends,
+    # by the flare's line and the tee's cross passage, it is no opening
+    # through the firewall, where the line's bore through a grommet was)
+    D.body(TEE_PART, SH.rev("leg", (xd - TEE_LEG, yc, zc), (1.0, 0.0, 0.0),
+                            [(0.0, 0.0), (TEE_LEG_R - 1.0, 0.0),
+                             (TEE_LEG_R, 1.5), (TEE_LEG_R, x0 - xd +
+                                                TEE_LEG + 0.5),
+                             (0.0, x0 - xd + TEE_LEG + 0.5)],
+                            look=SH.ANOD_BLUE))
+    # its jam nut on the driver face (5/8 in AF)
+    D.body(TEE_PART, {"k": "plate", "name": "jam nut",
+                      "o": [float(xd), yc, zc], "u": [0.0, 1.0, 0.0],
+                      "n": [-1.0, 0.0, 0.0], "poly": SH.hexagon(15.9),
+                      "t": 4.0, "holes": [(0.0, 0.0, 2 * TEE_LEG_R)],
+                      "loops": [], "look": SH.ANOD_BLUE})
+    # the hole the leg passes (stage_controls.build_firewall cuts it)
+    D._firewall_extra = getattr(D, "_firewall_extra", []) + [
+        (float(yc), float(zc), TEE_HOLE, TEE_PART)]
+    D.joint("clamp", (TEE_PART, (x0, yc + 7.0, zc + 7.0), "plane", None,
+                      (-1, 0, 0)),
             ({"ext": ["Cockpit (car)", "Firewall aluminium (TS side)"]},
-             (x0, yc, zc), "plane", None, (1, 0, 0)),
-            "the tee screwed to the firewall")
-    # (its inlet on top: the trunk comes down into it from over the
-    # firewall's hole, where a side inlet's stub and bend put the line
-    # against the main hoop's leg)
-    return {"in": (x0 + 8.0, yc, zc + 10.0), "left": (x0 + 16.0, yc, zc),
-            "screw": (fw["x"], yc, zc),
-            "right": (x0 + 8.0, yc - 10.0, zc)}
+             (x0, yc + 7.0, zc + 7.0), "plane", None, (1, 0, 0)),
+            "the bulkhead tee's jam nut drawing it to the firewall")
+    return {"in": (xd - TEE_LEG, yc, zc), "in_dir": (-1.0, 0.0, 0.0),
+            "left": (x0 + 16.0, yc, zc),
+            "right": (x0 + 8.0, yc - 10.0, zc), "x_driver": xd}
 
 
 def _len(pts):

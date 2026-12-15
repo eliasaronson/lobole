@@ -40,10 +40,22 @@ def report(D, g, info, loom_wires, sight=None):
         "one lamp (its housing: one red and one green LED board), "
         "nothing else in it"))
     red = [w for w in loom_wires if w["to"] == "TSAL" or w["from"] == "TSAL"]
-    hard = all(w["from"] in ("Junction box", "TSAC", "Fuse block")
+    # (a line through the firewall's bulkhead connector is the same wire
+    # spliced through a pin: traced back to where it starts)
+    import fs_loom as LM
+    def source(w):
+        """The far end of a lamp wire, through the bulkhead connector."""
+        end = w["from"] if w["to"] == "TSAL" else w["to"]
+        if end in LM.BH_SIDES:
+            twin = next(x for x in loom_wires if x["name"] == w["name"]
+                        and x is not w)
+            end = next(e for e in (twin["from"], twin["to"])
+                       if e not in LM.BH_SIDES)
+        return end
+    hard = all(source(w) in ("Junction box", "TSAC", "Fuse block")
                for w in red)
     rows.append(R.report("EV 4.10.9", hard, {
-        w["name"]: f"{w['from']} -> {w['to']}" for w in red},
+        w["name"]: f"{source(w)} -> {w['to']}" for w in red},
         "the lamp's red from the red detection board in the junction box, "
         "its green from the AMS master in the TSAC, its supply from the "
         "fuse block: no software output drives it"))

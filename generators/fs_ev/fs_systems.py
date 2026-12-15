@@ -4297,7 +4297,8 @@ def harness(D, g, info):
                 + [{"stop": (GL, "front lead"), "name": "gland"}],
                 tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
                 fixed_length_mm=PHASE_FRONT_LEN)
-    # --- the LV loom: one route, a tree with its wire list (fs_loom) ------
+    # --- the LV loom: two routes, trees with their wire lists, through a
+    # bulkhead connector in the firewall (fs_loom) ------------------------
     import fs_loom
     fs_loom.loom(D, g, info)
     clips(D, g)
@@ -5012,6 +5013,10 @@ def design(g=None):
     info["coolant_shield"] = coolant_shield(D, g)
     D.group = None
     D._firewall = firewall_crossings(D)
+    # the bulkhead fittings through it: the rear brake tee's leg
+    # (fs_brakes.rear_tee), the LV loom's connector (fs_loom)
+    for yt, zt_, dt, nt in getattr(D, "_firewall_extra", []):
+        D._firewall.append((1174.0, yt, zt_, dt, nt))
     out = {"parts": D.parts, "fasteners": D.fasteners,
             "pattern_specs": D.pattern_specs, "routes": D.routes,
             "info": info, "notes": D.notes, "firewall": D._firewall,

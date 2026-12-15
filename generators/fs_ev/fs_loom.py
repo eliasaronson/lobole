@@ -52,7 +52,7 @@ OD = {"flry_b_0_35": 1.40, "flry_b_0_5": 1.60, "flry_b_0_75": 1.90,
 MAX_UNSUPPORTED = 400.0
 # a connector's contacts sit this far inside its shell: added to each
 # wire's cut length at that end (the frame's route internal_mm)
-INTERNAL = {"Deutsch DT": 15.0, "Deutsch DT 90": 55.0,
+INTERNAL = {"Deutsch DT": 15.0, "Deutsch DT 90": 55.0, "Deutsch HD": 22.0,
             "AEM VCU": 18.0, "fuse block": 25.0,
             "AiM": 12.0, "lamp": 30.0, "isolator": 40.0, "sensor": 10.0}
 # (ESTIMATED: a connector's depth to its contacts, not off a drawing)
@@ -83,9 +83,8 @@ SOFT_LEG = 2.0
 # knows nothing of what is around it, docs/assemblies/routing.md
 # #known-limits)
 SOFT_TUBE_GAP = 3.0
-# the runs whose points are where the run must pass, not corners: the
-# firewall's grommet line
-HARD_RUNS = ("firewall",)
+# the runs whose points are where the run must pass, not corners
+HARD_RUNS = ()
 # and single points held: (run, point index along its polyline). The TSAC
 # run's corner over the accumulator: soft, the run bent no tighter than
 # its 54 mm (64 at 42 mm off the point) but swung into the side panel's
@@ -94,7 +93,79 @@ HARD_RUNS = ("firewall",)
 # that branch bends on 39 mm
 HARD_POINTS = set()
 
-ROUTE = "LV harness"
+ROUTE = "LV harness"                   # the driver's side of the firewall
+ROUTE_TS = "LV harness (TS side)"      # behind it
+ROUTES = (ROUTE, ROUTE_TS)
+# T 4.8.2: the loom passes the firewall through a bulkhead connector, not
+# a grommet (the sleeve's inside, open, was a line of sight from the TS
+# side to the driver): a jam-nut receptacle in the firewall, its wire end
+# behind it, its plug on the driver's side. Deutsch HD 24-shell, 31 size-16
+# contacts (13 A each; the LVMS's ~19 A on two each, paralleled in the
+# backshells)
+BH_PART = "LV bulkhead connector (Deutsch HD34-24-31PE, HD36-24-31SE)"
+# the connector's two halves as loom ends: a circuit that crosses is a
+# wire to the plug and its continuation from the receptacle
+BH_SIDES = ("Firewall plug", "Firewall receptacle")
+BH_YZ = (-95.0, 330.0)        # in line with the plate junction (the
+#                               trunk runs straight through it to the plug)
+BH_R = 19.0                   # the receptacle's shell through the panel
+BH_FLANGE = (44.0, 3.0)       # its square flange (driver side), jam nut
+BH_REAR = 25.0                # its wire end behind the TS face
+BH_SHELL = 12.0               # its mating shell ahead of the flange
+BH_PLUG = (21.0, 48.0)        # the plug: radius, length to its backshell
+BH_MASS_G = 160.0             # ESTIMATED: the pair with their seals
+# the loom's ends on each side of it
+A_ENDS = ("VCU A", "VCU B", "Fuse block", "Display", "APPS", "BOTS")
+
+
+def bulkhead_connector(D, g):
+    """The connector through the firewall: its bodies, its hole (in
+    D._firewall's list, stage_controls cuts it), its clamp to the
+    firewall. Returns its two wire ends (point, Z out)."""
+    import fs_controls as C
+    import fs_shapes as SH
+    fw = C.firewall(g.lay)
+    xd = fw["x"]
+    x0 = xd + C.FW_INSULATOR + C.FW_AL
+    y, z = BH_YZ
+    D.part(BH_PART, "aluminum_6061_t6", SY.bought(
+        "TE Connectivity (Deutsch)", "HD34-24-31PE jam-nut receptacle "
+        "through the firewall, HD36-24-31SE plug on the driver's side, "
+        "size-16 contacts", BH_MASS_G, None, "envelope ESTIMATED from the "
+        "series' drawings; mass ESTIMATED", verified=False),
+        mass_g=BH_MASS_G)
+    fl, ft = BH_FLANGE
+    pr, pl = BH_PLUG
+    # the receptacle: its shell from the mating face through the panel to
+    # its wire end; its flange on the driver face, its jam nut on the TS
+    D.body(BH_PART, SH.rev("receptacle", (xd - ft - BH_SHELL, y, z),
+                           (1.0, 0.0, 0.0),
+                           [(0.0, 0.0), (BH_R, 0.0),
+                            (BH_R, x0 - xd + ft + BH_SHELL + BH_REAR),
+                            (0.0, x0 - xd + ft + BH_SHELL + BH_REAR)]))
+    D.body(BH_PART, SY.plate("flange", (xd - ft, y - fl / 2.0, z - fl / 2.0),
+                             (0, 1, 0), (0, 0, 1), SY.rect(0, fl, 0, fl), ft,
+                             [(fl / 2.0, fl / 2.0, 2 * BH_R)]))
+    D.body(BH_PART, {"k": "plate", "name": "jam nut", "o": [x0, y, z],
+                     "u": [0.0, 1.0, 0.0], "n": [1.0, 0.0, 0.0],
+                     "poly": SH.hexagon(fl), "t": 5.0,
+                     "holes": [(0.0, 0.0, 2 * BH_R)], "loops": []})
+    # the plug, mated: its coupling ring over the receptacle's shell up to
+    # the flange, its backshell behind
+    D.body(BH_PART, SH.rev("plug", (xd - ft - pl, y, z), (1.0, 0.0, 0.0),
+                           [(0.0, 0.0), (pr, 0.0), (pr, pl - BH_SHELL),
+                            (0.0, pl - BH_SHELL)]))
+    D._firewall_extra = getattr(D, "_firewall_extra", []) + [
+        (float(y), float(z), 2 * BH_R, BH_PART)]
+    D.joint("clamp", (BH_PART, (xd, y, z + BH_R + 1.5), "plane", None,
+                      (1, 0, 0)),
+            ({"ext": ["Cockpit (car)",
+                      "Firewall insulator (FR4, driver side)"]},
+             (xd, y, z + BH_R + 1.5), "plane", None, (-1, 0, 0)),
+            "the bulkhead receptacle's flange drawn to the firewall by its "
+            "jam nut")
+    return {"plug": ((xd - ft - pl, y, z), (-1.0, 0.0, 0.0)),
+            "receptacle": ((x0 + BH_REAR, y, z), (1.0, 0.0, 0.0))}
 
 
 def wires():
@@ -191,8 +262,7 @@ def loom(D, g, info):
     lvc = np.array([A.XW0 + 30.0, A.YO + 20.0, A.Z_FLOOR + 125.0])
     tsal = info["safety"]["tsal"]
     bl = info["safety"]["brake_light"]
-    fw = C.firewall(g.lay)
-    x_gr = fw["x"] + (C.FW_INSULATOR + C.FW_AL) / 2.0   # the grommet's
+    bh = bulkhead_connector(D, g)
     # --- the ends: a Frame on each connector, its Z out along the run ------
     ends = {
         # the VCU's two sealed connectors on its +x end (unit_bodies; the
@@ -240,6 +310,12 @@ def loom(D, g, info):
         # lamp has its 2-core lead at an end of its body), so the loom
         # comes to it level from the front: entered from above, beside
         # the last corner, the branch bent on 10 mm against 32
+        # the bulkhead connector through the firewall: the plug's
+        # backshell (driver side), the receptacle's wire end (TS side)
+        "Firewall plug": (BH_PART, bh["plug"][0], bh["plug"][1],
+                          "Deutsch HD"),
+        "Firewall receptacle": (BH_PART, bh["receptacle"][0],
+                                bh["receptacle"][1], "Deutsch HD"),
         "Brake light": ("Brake light (Hella 2DA 980 887-411, 24 V)",
                         (bl["x"][0] + 8.5, bl["y"][0] - 1.0,
                          (bl["z"][0] + bl["z"][1]) / 2.0), (0, -1, 0),
@@ -250,15 +326,16 @@ def loom(D, g, info):
     # (name, from, [points], to); a breakout's first two runs are its
     # trunk (the run passes straight through it).
     J = {
-        # over the VCU's plugs (its legs turn up off them on 51 mm), the
-        # trunk through it along the car: forward and through the
-        # firewall
-        "Plate junction": (1086.5, -95.0, 330.0),
+        # ahead of the VCU's plugs (its legs turn up off them, either
+        # side of the firewall connector's plug, and come forward into
+        # it), the trunk through it along the car: forward and back to
+        # the firewall connector
+        "Plate junction": (1040.0, -95.0, 330.0),
         # beside the front hoop's leg, over the bulkhead's upper support
         # that the pedals' run follows
         "Dash junction": (200.0, -150.0, 375.0),
-        # behind the firewall's grommet, the trunk on aft to the brake
-        # light
+        # behind the firewall's bulkhead connector, the trunk on aft to
+        # the brake light
         "Firewall junction": (1265.0, -100.0, 322.0),
         # over the TS cover, under the master switches, the run up through
         # the cover's pass (the hole the bodywork cuts round the loom,
@@ -273,18 +350,22 @@ def loom(D, g, info):
         # seat's back, outboard of the seat's side and of the TS conduit
         # where it drops to the TS bay's front plate (x 640-760, held 15
         # mm off it), clear of the radiator's inner face (y 290)
+        # (out of the junction straight along the car, in line with the
+        # firewall connector's plug behind it: the trunk passes straight
+        # through the junction, which a turn there doubled back on)
         ("trunk forward", "Plate junction",
-         [(1040.0, -120.0, 335.0), (960.0, -230.0, 312.0),
+         [(990.0, -95.0, 330.0), (960.0, -230.0, 312.0),
           (900.0, -262.0, 302.0), (840.0, -270.0, 300.0),
           (780.0, -275.0, 300.0), (470.0, -268.0, 300.0),
           (330.0, -256.0, 303.0), (300.0, -240.0, 307.0),
           (272.0, -200.0, 316.0)], "Dash junction"),
-        # back through the firewall's grommet
-        ("firewall", "Plate junction", [(x_gr, -80.0, 327.0)],
-         "Firewall junction"),
-        # the plate's legs: off the VCU's plugs, up to the junction
-        ("vcu a", "Plate junction", [], "VCU A"),
-        ("vcu b", "Plate junction", [], "VCU B"),
+        # back to the firewall's bulkhead connector's plug
+        ("firewall plug", "Plate junction", [], "Firewall plug"),
+        # the plate's legs: off the VCU's plugs, up either side of the
+        # connector's plug (its body 1122-1158 at |y + 95| < 21: over the
+        # plugs, the legs turned into it) and forward to the junction
+        ("vcu a", "Plate junction", [(1112.0, -160.0, 295.0)], "VCU A"),
+        ("vcu b", "Plate junction", [(1112.0, -30.0, 295.0)], "VCU B"),
         ("fuse", "Plate junction", [], "Fuse block"),
         # forward: the dash up (the trunk on through the breakout, as it
         # arrives: up and inboard), the pedals down the footwell
@@ -301,8 +382,11 @@ def loom(D, g, info):
         ("bots", "Pedal junction",
          [(-470.0 + C.PEDAL_DX, -70.0, 350.0 + C.PEDAL_DZ),
           (-545.0 + C.PEDAL_DX, 15.0, 320.0 + C.PEDAL_DZ)], "BOTS"),
-        # rear: aft to the brake light (the trunk), up the hoop to the
+        # behind the firewall (ROUTE_TS): from the connector's receptacle,
+        # aft to the brake light (the trunk), up the hoop to the
         # switches and the TSAL, across to the TSAC
+        ("firewall receptacle", "Firewall receptacle", [],
+         "Firewall junction"),
         # (inboard of the rear upper rail and under it; its clips on the
         # tubes near it, not on the rail, which the TS cover lies on)
         ("brake light", "Firewall junction",
@@ -332,11 +416,58 @@ def loom(D, g, info):
           (1190.0, -185.0, 800.0), (1188.0, -160.0, 930.0),
           (1186.0, -100.0, 995.0)], "TSAL"),
     ]
+    W = wires()
+    out = None
+    D._loom = {}
+    for rname in ROUTES:
+        side_a = rname == ROUTE
+        rr = [r for r in runs if (r[1] in A_ENDS or r[3] in A_ENDS or
+                                  "Plate junction" in (r[1], r[3]) or
+                                  "Dash junction" in (r[1], r[3]) or
+                                  "Pedal junction" in (r[1], r[3]))
+              == side_a]
+        ww = []
+        for n, a, b, t, c in W:
+            ina, inb = a in A_ENDS, b in A_ENDS
+            if ina and inb:
+                if side_a:
+                    ww.append((n, a, b, t, c))
+            elif not ina and not inb:
+                if not side_a:
+                    ww.append((n, a, b, t, c))
+            elif side_a:
+                ww.append((n, a if ina else "Firewall plug",
+                           b if inb else "Firewall plug", t, c))
+            else:
+                ww.append((n, "Firewall receptacle" if ina else a,
+                           "Firewall receptacle" if inb else b, t, c))
+        used = {x for r in rr for x in (r[1], r[3])}
+        r = _one_route(D, g, rname, rr,
+                       {k_: v for k_, v in ends.items() if k_ in used},
+                       {k_: v for k_, v in J.items() if k_ in used}, ww)
+        if not side_a:
+            # the TS cover's pass for the rear run as before (the
+            # bodywork keeps clear of it): the rear trunk's points between
+            # 300 and 480 high
+            r["body_passes"] = [{"name": "LV rear trunk",
+                                 "points": [list(J["Firewall junction"]),
+                                            list(PASS),
+                                            list(J["Switch junction"]),
+                                            list(ends["Master switches"][1])],
+                                 "r": PASS_R, "mirror": False}]
+        D._loom[rname] = r["loom"]
+        out = out or r
+    return out
+
+
+def _one_route(D, g, route, runs, ends, J, W):
+    """One of the loom's two trees (its runs, ends, junctions and wires):
+    its ends' frames, the via points, the segments and the wire list, as
+    Design.app_route. Returns the route."""
     names = [r[0] for r in runs]
     hard_runs = {names.index(n) for n in HARD_RUNS}
     hard_points = {(names.index(n), i) for n, i in HARD_POINTS}
     runs = [r[1:] for r in runs]
-    W = wires()
     # each run's wires: those whose path through the tree crosses it
     # (for its ends' bores and its bends' radius; the app sizes the loom
     # itself)
@@ -376,19 +507,6 @@ def loom(D, g, info):
             node_list.append({"stop": (part, f"loom {nm}"), "name": nm})
     for nm, p in J.items():
         node_list.append({"via": [float(v) for v in p], "name": nm})
-    # the firewall's grommet: a stop on the firewall's TS-side sheet where
-    # the trunk passes (its hole, fs_systems.firewall_crossings, takes the
-    # grommet), along the car
-    k_fw = names.index("firewall")
-    d_fw = bundle_mm(run_types[k_fw])
-    fw_ext = {"ext": ["Cockpit (car)", "Firewall aluminium (TS side)"],
-              "ext_r": ["Cockpit (car)", "Firewall aluminium (TS side)"]}
-    grommet = np.asarray(runs[k_fw][1][0], float)
-    # (its Z along the trunk through it, J1 to J2: the hole is cut for a
-    # run at an angle, firewall_crossings)
-    D.ext_frame(fw_ext["ext"], fw_ext["ext_r"], "loom grommet", grommet,
-                SY.unit(np.subtract(J["Firewall junction"],
-                                    J["Plate junction"])), d_fw + 1.0)
     # --- the runs: their via points, in order -------------------------------
     segments = []
     polylines = []
@@ -420,11 +538,7 @@ def loom(D, g, info):
                     rad = 0.0
                 if tuple(poly[i]) == tuple(PASS):
                     rad = PASS_R - bundle_mm(run_types[k]) / 2.0 - 2.0
-                if k == k_fw:
-                    seq.append((s0, "grommet", None))
-
-                else:
-                    seq.append((s0, "via", (poly[i], round(rad, 1))))
+                seq.append((s0, "via", (poly[i], round(rad, 1))))
             s0 += float(np.linalg.norm(q - p))
         seq.sort(key=lambda x: x[0])
         prev = a
@@ -436,10 +550,6 @@ def loom(D, g, info):
                 if rad > 0.0:
                     node["radius_mm"] = rad
                 node_list.append(node)
-            elif kind == "grommet":
-                node_list.append({"stop": (fw_ext, "loom grommet"),
-                                  "name": "Firewall grommet"})
-                nm = "Firewall grommet"
             else:
                 node_list.append({"stop": x, "name": nm})
             segments.append([prev, nm])
@@ -448,12 +558,12 @@ def loom(D, g, info):
     # a breakout's first two segments are its trunk: the runs are declared
     # trunk first, so each junction's first two are already its two
     # trunk runs (forward and through the firewall at the plate; forward
-    # and to the pedals at the dash; the grommet and the brake light
-    # behind the firewall; the hoop's run up at the switches)
+    # and to the pedals at the dash; the receptacle's run and the brake
+    # light behind the firewall; the hoop's run up at the switches)
     wl = [{"name": n, "from": a, "to": b, "type": t, "colour": c}
           for n, a, b, t, c in W]
     pts_all = [p for pl in polylines for p in pl]
-    r = D.app_route(ROUTE, "cable", None, node_list, pts_all,
+    r = D.app_route(route, "cable", None, node_list, pts_all,
                     bundle_mm([t for _, _, _, t, _ in W]),
                     SY.bought("TE Connectivity (Raychem) / FLRY-B",
                               "the team's LV loom: FLRY-B wires in "
@@ -467,15 +577,7 @@ def loom(D, g, info):
     r["sleeve"] = SLEEVE
     r["fill"] = FILL
     r["polylines"] = polylines
-    # the TS cover's pass for the rear run as before (the bodywork keeps
-    # clear of it): the rear trunk's points between 300 and 480 high
-    r["body_passes"] = [{"name": "LV rear trunk",
-                         "points": [list(J["Firewall junction"]),
-                                    list(PASS), list(J["Switch junction"]),
-                                    list(ends["Master switches"][1])],
-                         "r": PASS_R, "mirror": False},
-                        ]
-    D._loom = {"wires": len(wl), "nodes": len(node_list),
-               "segments": len(segments)}
-    r["loom"] = D._loom
+    loom = {"wires": len(wl), "nodes": len(node_list),
+            "segments": len(segments)}
+    r["loom"] = loom
     return r

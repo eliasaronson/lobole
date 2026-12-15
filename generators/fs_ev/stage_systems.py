@@ -767,8 +767,11 @@ def _along(pts, P):
 # opening the car cuts
 # (docs/assemblies/routing.md#allowance-and-the-grommet): the FR4 layer's
 # hole the grommet's, seated on its driver-side face; the aluminium's the
-# grommet's barrel, round the same run
-FIREWALL_OPENING_ROUTES = ("LV harness", "Brake line rear trunk")
+# grommet's barrel, round the same run. None now: the LV loom and the rear
+# brake trunk pass it through bulkhead fittings (fs_loom.BH_PART,
+# fs_brakes.rear_tee), whose solid bodies fill their holes (T 4.8.2: a
+# run's inside is no seal)
+FIREWALL_OPENING_ROUTES = ()
 FW_GROMMET_WALL = 4.0      # the grommet's barrel, radially (hole - run)
 FW_GROMMET_BORE = 0.0      # its bore over the run's diameter: none, its
 #                            lips seal on the run (a 0.5 mm gap round the
@@ -2022,8 +2025,9 @@ def main():
     # the guards, the sound, the wheel, the covers, the envelopes
     import fs_cov2 as CV
     with st.step("the cov2 round's checks (fs_cov2)"):
-        loom_w = next((r_.get("wires") or [] for r_ in D["routes"]
-                       if r_["name"] == "LV harness"), [])
+        import fs_loom
+        loom_w = [w for r_ in D["routes"] if r_["name"] in fs_loom.ROUTES
+                  for w in r_.get("wires") or []]
         cv, cv_rows = CV.report(D, g, D["info"], loom_w, data["sight"])
     data["cov2"] = cv
     data["rules"] += cv_rows

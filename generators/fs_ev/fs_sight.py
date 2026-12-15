@@ -637,14 +637,20 @@ def firewall_seals(TW, D):
             "bodies": ["Main hoop"],
             "clip": {"origin_mm": [0.0, 0.0, float(fw["z_top"])],
                      "normal": [0.0, 0.0, -1.0]}}
+    import fs_brakes
+    import fs_loom
     names = {f"Car/{n}" for n in SS.FIREWALL_OPENING_ROUTES}
+    # the bulkhead fittings through it (the rear brake tee's leg, the LV
+    # loom's connector): their bodies fill their holes
+    fittings = (fs_brakes.TEE_PART, fs_loom.BH_PART)
     crossing = {h[4] for h in D.get("firewall") or []}
     parts = {r.get("part") for r in D["routes"]
              if r["name"] in crossing and r.get("part")}
     runs = {}
     for k, lf in TW.leaves.items():
         if k in names or (k.startswith("Car/Systems (car)/")
-                          and lf["part"] in parts):
+                          and (lf["part"] in parts
+                               or lf["part"].startswith(fittings))):
             runs[k] = {"occurrence": _chain(lf), "clip": slab}
     return edge, runs
 

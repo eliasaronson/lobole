@@ -2051,17 +2051,27 @@ where they move with the corner a core bends no tighter than 8 x its OD
 LAPP's OD). They replace the "AMK motor cable 3 x 4 mm2, 13 mm"
 estimate; the motor's M20 gland closes on the trefoil.
 
-**The LV loom** (`fs_loom.py`) is ONE route of the car, a tree
-(docs/assemblies/routing.md#branching): from the LV plate (the VCU's two
-connectors and the fuse block) up to a junction over the VCU's plugs,
-forward along the right of the cockpit to a junction behind the dash (the
-AiM's plug; along the bulkhead's upper support to the APPS), and back
-through the firewall's grommet (a bought one seated in the app's openings
-through both layers, `stage_systems.firewall_openings`) to a junction
-that sends it aft to the
+**The LV loom** (`fs_loom.py`) is TWO routes of the car, each a tree
+(docs/assemblies/routing.md#branching), joined by a bulkhead connector
+in the firewall (`fs_loom.BH_PART`: a Deutsch HD34-24-31PE jam-nut
+receptacle through both layers, its HD36-24-31SE plug on the driver's
+side; T 4.8.2: a sleeve's inside through a grommet was a line of sight
+from the TS side). `LV harness`, the driver's side: from the LV plate
+(the VCU's two connectors and the fuse block) up to a junction over the
+VCU's plugs, forward along the right of the cockpit to a junction behind
+the dash (the AiM's plug; along the bulkhead's upper support to the
+APPS), and back to the connector's plug. `LV harness (TS side)`: from the
+receptacle's wire end to a junction that sends it aft to the
 brake light, up through the TS cover to the master switches (and on up
 the hoop to the TSAL) and across the firewall's TS face to the TSAC's LV
-connector. Its wire list is the car's circuits, a gauge per circuit
+connector. A circuit that crosses the firewall is a wire on each side,
+to and from the connector (19 of them; the LVMS's two lines on two
+size-16 contacts each, 13 A a contact, paralleled in the backshells).
+The receptacle's aluminium shell is grounded through its flange and jam
+nut, clamped bare on the firewall's aluminium layer (EV 3.1.4,
+`fs_hv.GROUND_PATHS`), and EV 4.10.9 traces the lamp's lines through
+its pins to where they start (`fs_cov2`).
+Its wire list is the car's circuits, a gauge per circuit
 (FLRY-B: 0.35 mm2 sensors, 0.5 CAN, status, the shutdown circuit and
 the lamps (0.75 until cov2: the plate's legs had no bend left for the
 BOTS's and the junction box's lines), 0.75 the display's and the junction
@@ -2076,7 +2086,7 @@ corners are SOFT via points (docs/assemblies/routing.md#soft-via-points,
 `fs_loom.SOFT_*`).
 
 **It is held** by P-clips (HellermannTyton ALU series, a millimetre over
-each branch's bundle) and the firewall's grommet, **where the app finds
+each branch's bundle) and the firewall's connector, **where the app finds
 them** (`fs_clips.place_routes`, in `car_joints`;
 docs/assemblies/routing.md#clip-sites): `route_clip_sites` on the built
 frame, the firewall's TS face and the pedal box, once per clip size the
@@ -2134,10 +2144,10 @@ What was moved: the VCU 14 mm forward on its plate (x 936; the plate's
 front edge and its front spacer 4 mm forward with it), its legs turning up off the plugs to the
 plate junction over them (they faced the firewall 53 mm away: 25 mm bends
 against 41-47); the plate junction inboard and the trunk through it
-straight into the firewall's grommet (its Z along the trunk); the dash
+straight back along the car to the firewall's connector, in line with it, 47 mm ahead of the VCU's plugs (its legs come up either side of the connector's plug and forward into it: over the plugs they turned into the plug's body); the dash
 junction 25 mm inboard of the switch panel, the display the trunk's
 continuation through it (the pedals' branch leaves it); the firewall
-junction 90 mm behind the grommet so the trunk turns on 150 mm; the
+junction 65 mm behind the receptacle's wire end; the
 switch junction inboard, under the master switches, so the loom climbs
 through the TS cover (a 14 mm grommeted pass, `body_passes`) and comes to
 the switches' backs from inboard (from the hoop's side it had to turn
@@ -3068,7 +3078,10 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   plugged: a fitting there would stand ahead of the bulkhead's rear plane,
   T 3.20.1) into the BSE manifold (its pressure sensor), so the BSE reads
   each circuit. The front circuit tees in the manifold; the rear one in a
-  -3AN tee screwed to the firewall's TS face.
+  -3AN bulkhead tee on the firewall's TS face, its run's leg through both
+  layers to a jam nut on the driver's side (`fs_brakes.rear_tee`; T
+  4.8.2: the solid fitting fills the hole, where the line's bore through
+  a grommet was a line of sight).
 - **Hard lines are the car's rigid routes** (docs/assemblies/routing.md):
   each from its port's Frame (the cylinder's `brake outlet`, the
   manifold's `line ...` frames, the union's and the tee's) through via
@@ -3087,10 +3100,9 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   rear face it runs back over the pedal tray and up beside the footwell's
   first post (clipped to it), runs inboard of the
   upper side rails (the bulkhead's support, then the side impact
-  structure's upper tube) over the TS duct, comes through the main
-  hoop's plane between its low V and its cross tube and the firewall at a
-  shallow angle, and turns down into the tee's top (the tee 65 mm higher
-  on the firewall's TS face, its inlet on top).
+  structure's upper tube) over the TS duct, comes down into the main
+  hoop's plane between its low V and its cross tube (24 mm off each) and
+  straight back onto the tee's leg there, 18 mm ahead of the firewall.
 - **Clips**: rubber-lined 3/16 in P-clips (Automec, `Brake line P-clip
   4.75 mm`), at most 450 mm apart along each line (the route's
   `max_unsupported_mm`, `clip_spacing`; the usual 12-18 in of brake-pipe

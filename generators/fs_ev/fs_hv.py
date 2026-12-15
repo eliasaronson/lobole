@@ -1264,6 +1264,10 @@ GROUND_PATHS = [
      "strap to the left lower rail's stud (the lid and front plate bolted "
      "to the enclosure bare)"),
     (r"^Firewall aluminium", "strap to the rear lower rail's stud"),
+    (r"^LV bulkhead connector", "its aluminium receptacle's flange and "
+     "jam nut clamped bare on the firewall's aluminium (its face spot-"
+     "faced clear of the FR4), which is strapped to the rear lower "
+     "rail's stud"),
     (r"^Accumulator/|^TSAC|^Segment|^Bracket|^Gusset|Maintenance plug",
      "the TSAC: strap to the rear bay post's stud; its brackets bolted "
      "on welded tabs"),
