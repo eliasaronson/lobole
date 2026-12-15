@@ -31,6 +31,7 @@ COLUMNS: dict[str, str] = {
     'accept_pending': '',
     'add_assembly': 'name?:string',
     'add_assembly_cut': 'name?:string, kind:string, face?:object, plane?:object, on?:int>=0, profile?:object[], diameter_mm?:number>0, fit?:object, points_mm?:any[], through_all?:bool, both_sides?:bool, depth_mm?:number>0, targets?:int[], expect_revision?:revision',
+    'add_assertion': 'a:int, b:int, min_mm:number, mode?:string, name:string, why?:string',
     'add_bearing': 'designation:string, name?:string, orientation?:number[4], position?:number[3], expect_revision?:revision',
     'add_cam_op': 'bottom_z?:number, climb?:bool, corner_relief?:string, cut_angle_deg?:number, cutter_comp?:string, depth_mm?:number, edge_size?:number, enabled?:bool, finish_stock?:number, finish_tool?:int, index_a_deg?:number[], lead_arcs?:bool, lead_mm?:number, name?:string, peck?:number, rest_from_tool?:int, rotary_pattern?:string, sample_step_mm?:number, setup:int, side?:string, stepdown?:number, stepover?:number, job?:int|string, drilled_bores?:number, stock_to_leave?:number, tabs?:object, target?:object, targets?:object[], tool?:int, top_z?:number, type?:string, use_outline?:bool, passes?:int, width_mm?:number, z_step_mm?:number, bottom_z_expr?:string, cut_angle_deg_expr?:string, depth_mm_expr?:string, drilled_bores_expr?:string, edge_size_expr?:string, finish_stock_expr?:string, index_a_deg_expr?:string[], lead_mm_expr?:string, passes_expr?:string, peck_expr?:string, sample_step_mm_expr?:string, stepdown_expr?:string, stepover_expr?:string, stock_to_leave_expr?:string, top_z_expr?:string, width_mm_expr?:string, z_step_mm_expr?:string, expect_revision?:revision',
     'add_cam_setup': 'job?:int|string, machine?:string, name?:string, post?:string, safe_z?:number, safe_z_expr?:string, expect_revision?:revision',
@@ -56,6 +57,7 @@ COLUMNS: dict[str, str] = {
     'add_reference_image': 'at?:number[2], opacity?:number, origin?:number[2], rotation?:number, rotation_deg?:number, show_always?:bool, sketch_id:int, units_per_pixel?:number, path:string',
     'add_refinement': 'face:object|string, occurrence?:int|string, size?:number|string, size_expr?:string, study?:int, simulation?:int|string',
     'add_relation': 'thread_part?:int, thread_feature?:int, a?:int, a_path?:int[]|null, b?:int, b_path?:int[]|null, cam?:int, cam_body?:int, carrier?:int, constant?:number, dof_a?:string, dof_b?:string, drives?:string, follower?:int, follower_body?:int, toward?:string, duration_deg?:number, hand?:string, internal?:bool, lead?:number, lift?:any[], motion?:string, name?:string, period_deg?:number, planet?:int, planets?:object[], profile?:object, ride_deg?:number, ride_dof?:string, ride_mate?:int, ride_mm?:number, ring?:int, slots?:int, step_deg?:number, step_mm?:number, sun?:int, table?:any[], teeth?:int, teeth_planet?:number, teeth_planet_ring?:number, teeth_planet_sun?:number, teeth_ring?:number, teeth_sun?:number, terms?:object[], ratio_deg_per_mm?:number, ratio_mm_per_deg?:number, phase?:number, pitch?:number, pitch_radius?:number, ratio?:number, rise?:number, rise_deg?:number, start_deg?:number, starts?:int, teeth_a?:number, teeth_b?:number, type:string, ratio_expr?:string, phase_expr?:string, constant_expr?:string, start_deg_expr?:string, step_deg_expr?:string, step_mm_expr?:string, duration_deg_expr?:string, period_deg_expr?:string, lift_expr?:any[], expect_revision?:revision',
+    'add_requirement': 'bound?:object, measure:object, name:string, rule?:string, source?:string',
     'add_retaining_ring': 'name?:string, orientation?:number[4], position?:number[3], size:number, standard:string, expect_revision?:revision',
     'add_rod_end': 'designation:string, name?:string, orientation?:number[4], position?:number[3], expect_revision?:revision',
     'add_route': 'kind?:@route_kinds, nodes?:object[], name?:string, mirror_of?:object, type?:string, od_mm?:number>0, wall_mm?:number>=0, min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, slack_pct?:number>=0, fixed_length_mm?:number>0, max_unsupported_mm?:number>0, clearance_mm?:number>=0, priority?:int, bundled_with?:any[], segments?:any[], spans?:object[], wires?:object[], sleeve?:string, fill?:number>0',
@@ -99,6 +101,7 @@ COLUMNS: dict[str, str] = {
     'check_layout': 'job?:int|string, setup?:int',
     'check_literals': 'part?:int|string',
     'check_print': 'part?:string|int, bodies?:any[], direction?:number[3], max_overhang_deg?:number>0<90, overhang_allowance_mm2?:number>=0, max_bridge_mm?:number>0, min_gap_mm?:number>0, stl_deflection_mm?:number>0, min_air_mm?:number>0, max_slender_ratio?:number>0, flex?:object[]',
+    'check_requirements': 'async?:bool, ids?:int[], outlive_client?:bool, recompute?:bool',
     'check_seal': 'a:int|string, b:int|string',
     'check_seat': 'catalog?:string, designation?:string, hash?:string, occurrence:int, revision?:string',
     'check_sim_geometry': 'simulation?:int|string, study?:int',
@@ -136,6 +139,8 @@ COLUMNS: dict[str, str] = {
     'derive_occurrence': 'bodies?:int[], body_names?:string[], name?:string, occurrence:int, reference?:bool',
     'derive_pattern': 'face:object, name?:string, occurrence:int, pattern:int',
     'describe': 'method?:string, area?:string, query?:string, all?:bool',
+    'design_sweep': 'async?:bool, corners?:bool, documents?:int[], from_requirements?:bool, max_points?:int, motion_budget_s?:number, outlive_client?:bool, refine?:int, samples?:int, study_budget_s?:number, variables?:object[]',
+    'design_sweep_result': 'job?:int',
     'dissolve_folder': 'folder:string',
     'edit_in_context': 'occurrence:int',
     'enter_simulation': 'study?:int, simulation?:int|string',
@@ -247,6 +252,8 @@ COLUMNS: dict[str, str] = {
     'new_project': '',
     'offset': 'chain:int[], distance:number, join_arc?:bool, sketch_id:int',
     'open_project': 'path:string',
+    'optimize': 'apply?:bool, async?:bool, budget_s?:number, documents?:int[], max_evaluations?:int, method?:string, minimise?:any[], outlive_client?:bool, satisfy?:int[], seed?:int>=0, starts?:int, variables?:object[]',
+    'optimize_result': 'job?:int',
     'orient_to_face': '',
     'pattern': 'angle?:number, angle_deg?:number, angle_deg_expr?:string, center?:number[2], center_expr?:string[], circular?:bool, count?:int, count_expr?:string, link?:bool, sketch_id:int, sources:int[], step?:number[2], step_expr?:string[]',
     'ping': '',
@@ -266,6 +273,7 @@ COLUMNS: dict[str, str] = {
     'remote_add': 'name?:string, url:string',
     'remote_list': '',
     'remote_remove': 'name:string',
+    'remove_assertion': 'id:int',
     'remove_cam_op': 'id:int, job?:int|string, expect_revision?:revision',
     'remove_cam_setup': 'id:int, job?:int|string, expect_revision?:revision',
     'remove_exploded_view': 'id:int, expect_revision?:revision',
@@ -280,6 +288,7 @@ COLUMNS: dict[str, str] = {
     'remove_reaction_case': 'id:int>=0',
     'remove_refinement': 'face:object|string, study?:int, simulation?:int|string',
     'remove_relation': 'id:int, expect_revision?:revision',
+    'remove_requirement': 'id:int',
     'remove_route': 'route:int|string',
     'remove_section': 'all^which:bool, id^which:int',
     'remove_spring': 'spring:int|string',
@@ -291,6 +300,7 @@ COLUMNS: dict[str, str] = {
     'render_sheet': 'focus?:int|string, path:string, views?:string[]',
     'render_still': 'backdrop?:string, fit?:bool, ground?:bool, height?:int>=1, line_weight?:number, mode?:string, outlines?:bool, path?:string, samples?:int>=1, seed?:int, sun_azimuth_deg?:number, sun_elevation_deg?:number, supersample?:int>=1, width?:int>=1',
     'renderer_start': '',
+    'report_evidence': 'rows:object[]',
     'reset_layout': '',
     'route_clip_sites': 'route:int|string, on:any[], spacing_mm?:number>0, from?:int|string, to?:int|string, clip?:object, reach_mm?:number>0, width_mm?:number>0, bore_mm?:number>0, max_stand_off_mm?:number>=0, keep_clear?:any[], study?:int, rejected?:bool',
     'route_report': 'route?:int|string, study?:int, studies?:int[], centreline?:bool, clearance_to?:any[], directions?:bool',
@@ -347,6 +357,7 @@ COLUMNS: dict[str, str] = {
     'set_reference_image': 'at?:number[2], opacity?:number, origin?:number[2], rotation?:number, rotation_deg?:number, show_always?:bool, sketch_id:int, units_per_pixel?:number, hidden?:bool, image_id:int',
     'set_relation': 'cam_body?:int, constant?:number, follower_body?:int, id:int, internal?:bool, lead?:number, name?:string, phase?:number, ratio?:number, ratio_deg_per_mm?:number, ratio_mm_per_deg?:number, start_deg?:number, teeth_a?:number, teeth_b?:number, teeth_planet?:number, teeth_planet_ring?:number, teeth_planet_sun?:number, teeth_ring?:number, teeth_sun?:number, toward?:string, ratio_expr?:string, phase_expr?:string, constant_expr?:string, start_deg_expr?:string, expect_revision?:revision',
     'set_render_options': 'shadow_map?:int, shadows?:bool, ssao?:string',
+    'set_requirement': 'bound?:object, id:int, measure?:object, name?:string, rule?:string, source?:string',
     'set_result_display': "case?:int|string, deform_scale?:number, field?:string, layer_normal?:number[3]|null, markers?:bool, mirror?:bool, mode?:int>=0, range_max?:number|'yield'|null, range_min?:number|null, study?:int, surface?:string, threshold?:number, simulation?:int|string",
     'set_rollback': 'feature_id^at:int, index^at:int',
     'set_route': 'route:int|string, kind?:@route_kinds, nodes?:object[], name?:string, type?:string, od_mm?:number>0, wall_mm?:number>=0, min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, slack_pct?:number>=0, fixed_length_mm?:number>0, max_unsupported_mm?:number>0, clearance_mm?:number>=0, priority?:int, bundled_with?:any[], segments?:any[], spans?:object[], wires?:object[], sleeve?:string, fill?:number>0',
@@ -379,6 +390,7 @@ COLUMNS: dict[str, str] = {
     'update_derived': 'all?:bool, feature_id?:int, index?:int',
     'update_section': 'base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, tilt_u?:number, tilt_v?:number, visible?:bool, id:int',
     'validation_revision': '',
+    'verify_assertions': 'id?:int',
     'view': 'fit?:bool, name:@views',
     'viewport_click': 'button?:int, ctrl?:bool, x?:number, y?:number',
     'viewport_drag': 'alt?:bool, button?:int, ctrl?:bool, shift?:bool, x0?:number, x1?:number, y0?:number, y1?:number',
@@ -409,6 +421,14 @@ class AddAssemblyCutParams(TypedDict):
     depth_mm: NotRequired[float]
     targets: NotRequired[Sequence[int]]
     expect_revision: NotRequired[Revision]
+
+class AddAssertionParams(TypedDict):
+    a: int
+    b: int
+    min_mm: float
+    mode: NotRequired[str]
+    name: str
+    why: NotRequired[str]
 
 class AddBearingParams(TypedDict):
     designation: str
@@ -781,6 +801,13 @@ class AddRelationParams(TypedDict):
     lift_expr: NotRequired[Sequence[Any]]
     expect_revision: NotRequired[Revision]
 
+class AddRequirementParams(TypedDict):
+    bound: NotRequired[Mapping[str, Any]]
+    measure: Mapping[str, Any]
+    name: str
+    rule: NotRequired[str]
+    source: NotRequired[str]
+
 class AddRetainingRingParams(TypedDict):
     name: NotRequired[str]
     orientation: NotRequired[Sequence[float]]
@@ -1086,6 +1113,12 @@ class CheckPrintParams(TypedDict):
     max_slender_ratio: NotRequired[float]
     flex: NotRequired[Sequence[Mapping[str, Any]]]
 
+class CheckRequirementsParams(TypedDict):
+    async_: NotRequired[bool]
+    ids: NotRequired[Sequence[int]]
+    outlive_client: NotRequired[bool]
+    recompute: NotRequired[bool]
+
 class CheckSealParams(TypedDict):
     a: int | str
     b: int | str
@@ -1245,6 +1278,22 @@ class DescribeParams(TypedDict):
     area: NotRequired[str]
     query: NotRequired[str]
     all: NotRequired[bool]
+
+class DesignSweepParams(TypedDict):
+    async_: NotRequired[bool]
+    corners: NotRequired[bool]
+    documents: NotRequired[Sequence[int]]
+    from_requirements: NotRequired[bool]
+    max_points: NotRequired[int]
+    motion_budget_s: NotRequired[float]
+    outlive_client: NotRequired[bool]
+    refine: NotRequired[int]
+    samples: NotRequired[int]
+    study_budget_s: NotRequired[float]
+    variables: NotRequired[Sequence[Mapping[str, Any]]]
+
+class DesignSweepResultParams(TypedDict):
+    job: NotRequired[int]
 
 class DissolveFolderParams(TypedDict):
     folder: str
@@ -1695,6 +1744,23 @@ class OffsetParams(TypedDict):
 class OpenProjectParams(TypedDict):
     path: str
 
+class OptimizeParams(TypedDict):
+    apply: NotRequired[bool]
+    async_: NotRequired[bool]
+    budget_s: NotRequired[float]
+    documents: NotRequired[Sequence[int]]
+    max_evaluations: NotRequired[int]
+    method: NotRequired[str]
+    minimise: NotRequired[Sequence[Any]]
+    outlive_client: NotRequired[bool]
+    satisfy: NotRequired[Sequence[int]]
+    seed: NotRequired[int]
+    starts: NotRequired[int]
+    variables: NotRequired[Sequence[Mapping[str, Any]]]
+
+class OptimizeResultParams(TypedDict):
+    job: NotRequired[int]
+
 class PatternParams(TypedDict):
     angle: NotRequired[float]
     angle_deg: NotRequired[float]
@@ -1803,6 +1869,9 @@ class RemoteAddParams(TypedDict):
 class RemoteRemoveParams(TypedDict):
     name: str
 
+class RemoveAssertionParams(TypedDict):
+    id: int
+
 class RemoveCamOpParams(TypedDict):
     id: int
     job: NotRequired[int | str]
@@ -1868,6 +1937,9 @@ class RemoveRelationParams(TypedDict):
     id: int
     expect_revision: NotRequired[Revision]
 
+class RemoveRequirementParams(TypedDict):
+    id: int
+
 class RemoveRouteParams(TypedDict):
     route: int | str
 
@@ -1922,6 +1994,9 @@ class RenderStillParams(TypedDict):
     sun_elevation_deg: NotRequired[float]
     supersample: NotRequired[int]
     width: NotRequired[int]
+
+class ReportEvidenceParams(TypedDict):
+    rows: Sequence[Mapping[str, Any]]
 
 class RouteClipSitesParams(TypedDict):
     route: int | str
@@ -2427,6 +2502,14 @@ class SetRenderOptionsParams(TypedDict):
     shadows: NotRequired[bool]
     ssao: NotRequired[str]
 
+class SetRequirementParams(TypedDict):
+    bound: NotRequired[Mapping[str, Any]]
+    id: int
+    measure: NotRequired[Mapping[str, Any]]
+    name: NotRequired[str]
+    rule: NotRequired[str]
+    source: NotRequired[str]
+
 class SetResultDisplayParams(TypedDict):
     case: NotRequired[int | str]
     deform_scale: NotRequired[float]
@@ -2667,6 +2750,9 @@ class UpdateSectionParams(TypedDict):
     tilt_v: NotRequired[float]
     visible: NotRequired[bool]
     id: int
+
+class VerifyAssertionsParams(TypedDict):
+    id: NotRequired[int]
 
 class ViewParams(TypedDict):
     fit: NotRequired[bool]
@@ -17254,7 +17340,7 @@ class RpcSurface:
     def add_assembly_cut(self, _timeout: float | None = None, **params: Unpack[AddAssemblyCutParams]) -> AssemblyCutAnswer:
         raise NotImplementedError
 
-    def add_assertion(self, _timeout: float | None = None, **params: Any) -> AssertionAdded:
+    def add_assertion(self, _timeout: float | None = None, **params: Unpack[AddAssertionParams]) -> AssertionAdded:
         raise NotImplementedError
 
     def add_bearing(self, _timeout: float | None = None, **params: Unpack[AddBearingParams]) -> PartPlaced:
@@ -17347,7 +17433,7 @@ class RpcSurface:
     def add_relation(self, _timeout: float | None = None, **params: Unpack[AddRelationParams]) -> RelationEdited:
         raise NotImplementedError
 
-    def add_requirement(self, _timeout: float | None = None, **params: Any) -> RequirementAdded:
+    def add_requirement(self, _timeout: float | None = None, **params: Unpack[AddRequirementParams]) -> RequirementAdded:
         raise NotImplementedError
 
     def add_retaining_ring(self, _timeout: float | None = None, **params: Unpack[AddRetainingRingParams]) -> PartPlaced:
@@ -17491,7 +17577,7 @@ class RpcSurface:
     def check_print(self, _timeout: float | None = None, **params: Unpack[CheckPrintParams]) -> CheckPrintAnswer:
         raise NotImplementedError
 
-    def check_requirements(self, _timeout: float | None = None, **params: Any) -> RequirementsCheck:
+    def check_requirements(self, _timeout: float | None = None, **params: Unpack[CheckRequirementsParams]) -> RequirementsCheck:
         raise NotImplementedError
 
     def check_seal(self, _timeout: float | None = None, **params: Unpack[CheckSealParams]) -> SealAnswer:
@@ -17629,10 +17715,10 @@ class RpcSurface:
     def describe(self, _timeout: float | None = None, **params: Unpack[DescribeParams]) -> DescribeAnswer:
         raise NotImplementedError
 
-    def design_sweep(self, _timeout: float | None = None, **params: Any) -> DesignSweepAnswer:
+    def design_sweep(self, _timeout: float | None = None, **params: Unpack[DesignSweepParams]) -> DesignSweepAnswer:
         raise NotImplementedError
 
-    def design_sweep_result(self, _timeout: float | None = None, **params: Any) -> DesignSweepResult:
+    def design_sweep_result(self, _timeout: float | None = None, **params: Unpack[DesignSweepResultParams]) -> DesignSweepResult:
         raise NotImplementedError
 
     def dissolve_folder(self, _timeout: float | None = None, **params: Unpack[DissolveFolderParams]) -> FolderDissolved:
@@ -18037,10 +18123,10 @@ class RpcSurface:
     def open_project(self, _timeout: float | None = None, **params: Unpack[OpenProjectParams]) -> OpenProjectAnswer:
         raise NotImplementedError
 
-    def optimize(self, _timeout: float | None = None, **params: Any) -> OptimizeAnswer:
+    def optimize(self, _timeout: float | None = None, **params: Unpack[OptimizeParams]) -> OptimizeAnswer:
         raise NotImplementedError
 
-    def optimize_result(self, _timeout: float | None = None, **params: Any) -> OptimizeResult:
+    def optimize_result(self, _timeout: float | None = None, **params: Unpack[OptimizeResultParams]) -> OptimizeResult:
         raise NotImplementedError
 
     def orient_to_face(self, _timeout: float | None = None) -> Done:
@@ -18109,7 +18195,7 @@ class RpcSurface:
     def remote_remove(self, _timeout: float | None = None, **params: Unpack[RemoteRemoveParams]) -> Done:
         raise NotImplementedError
 
-    def remove_assertion(self, _timeout: float | None = None, **params: Any) -> RequirementRemoved:
+    def remove_assertion(self, _timeout: float | None = None, **params: Unpack[RemoveAssertionParams]) -> RequirementRemoved:
         raise NotImplementedError
 
     def remove_cam_op(self, _timeout: float | None = None, **params: Unpack[RemoveCamOpParams]) -> CamJobEdit:
@@ -18172,7 +18258,7 @@ class RpcSurface:
     def remove_relation(self, _timeout: float | None = None, **params: Unpack[RemoveRelationParams]) -> ProjectEdit:
         raise NotImplementedError
 
-    def remove_requirement(self, _timeout: float | None = None, **params: Any) -> RequirementRemoved:
+    def remove_requirement(self, _timeout: float | None = None, **params: Unpack[RemoveRequirementParams]) -> RequirementRemoved:
         raise NotImplementedError
 
     def remove_route(self, _timeout: float | None = None, **params: Unpack[RemoveRouteParams]) -> RouteRemoved:
@@ -18208,7 +18294,7 @@ class RpcSurface:
     def renderer_start(self, _timeout: float | None = None) -> RendererStatusRow:
         raise NotImplementedError
 
-    def report_evidence(self, _timeout: float | None = None, **params: Any) -> ReportedEvidenceAnswer:
+    def report_evidence(self, _timeout: float | None = None, **params: Unpack[ReportEvidenceParams]) -> ReportedEvidenceAnswer:
         raise NotImplementedError
 
     def reset_layout(self, _timeout: float | None = None) -> Done:
@@ -18406,7 +18492,7 @@ class RpcSurface:
     def set_render_options(self, _timeout: float | None = None, **params: Unpack[SetRenderOptionsParams]) -> RenderOptionsAnswer:
         raise NotImplementedError
 
-    def set_requirement(self, _timeout: float | None = None, **params: Any) -> RequirementSet:
+    def set_requirement(self, _timeout: float | None = None, **params: Unpack[SetRequirementParams]) -> RequirementSet:
         raise NotImplementedError
 
     def set_result_display(self, _timeout: float | None = None, **params: Unpack[SetResultDisplayParams]) -> SimResultDisplay:
@@ -18535,7 +18621,7 @@ class RpcSurface:
     def validation_revision(self, _timeout: float | None = None) -> ValidationRevision:
         raise NotImplementedError
 
-    def verify_assertions(self, _timeout: float | None = None, **params: Any) -> AssertionsVerified:
+    def verify_assertions(self, _timeout: float | None = None, **params: Unpack[VerifyAssertionsParams]) -> AssertionsVerified:
         raise NotImplementedError
 
     def view(self, _timeout: float | None = None, **params: Unpack[ViewParams]) -> ViewAnswer:

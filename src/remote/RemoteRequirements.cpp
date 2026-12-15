@@ -283,8 +283,9 @@ const MethodDoc RequirementMethods[] = {
      "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
      "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
      "`material_area` in mm2.",
-     "bound, measure, name, rule, source", NotInBatch,
-     Returns<RequirementAdded>()},
+     "bound?:object, measure:object, name:string, rule?:string, "
+     "source?:string",
+     NotInBatch, Returns<RequirementAdded>()},
     {"set_requirement",
      "Edit a requirement {id, name?, source?, rule?, measure?, bound?}. Any "
      "edit bumps its revision and DROPS its evidence: a check of the old "
@@ -296,9 +297,10 @@ const MethodDoc RequirementMethods[] = {
      "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
      "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
      "`material_area` in mm2.",
-     "bound, id, measure, name, rule, source", NotInBatch,
-     Returns<RequirementSet>()},
-    {"remove_requirement", "Remove a requirement {id}.", "id", NotInBatch,
+     "bound?:object, id:int, measure?:object, name?:string, "
+     "rule?:string, source?:string",
+     NotInBatch, Returns<RequirementSet>()},
+    {"remove_requirement", "Remove a requirement {id}.", "id:int", NotInBatch,
      Returns<RequirementRemoved>()},
     {"check_expect",
      "Judge the part (or the assembly) as it stands against numbers you "
@@ -358,8 +360,8 @@ const MethodDoc RequirementMethods[] = {
      "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
      "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
      "`material_area` in mm2.",
-     "async, ids, outlive_client, recompute", NotInBatch,
-     Returns<RequirementsCheck>()},
+     "async?:bool, ids?:int[], outlive_client?:bool, recompute?:bool",
+     NotInBatch, Returns<RequirementsCheck>()},
     {"report_evidence",
      "Record evidence computed outside the app for `reported` requirements "
      "{rows: [{id, input_hash, value? | pass?, values?, detail?, version?, "
@@ -375,7 +377,7 @@ const MethodDoc RequirementMethods[] = {
      "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
      "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
      "`material_area` in mm2.",
-     "rows", NotInBatch, Returns<ReportedEvidenceAnswer>()},
+     "rows:object[]", NotInBatch, Returns<ReportedEvidenceAnswer>()},
     {"design_sweep",
      "Regenerate the model over ranges of its variables, on copies, and say "
      "where it stops building or meeting its requirements "
@@ -443,16 +445,17 @@ const MethodDoc RequirementMethods[] = {
      "measured); otherwise the call waits. It is cancelled with its client "
      "unless outlive_client. The last sweeps are kept in memory: "
      "design_sweep_result.",
-     "async, corners, documents, from_requirements, max_points, "
-     "motion_budget_s, outlive_client, refine, samples, study_budget_s, "
-     "variables",
+     "async?:bool, corners?:bool, documents?:int[], "
+     "from_requirements?:bool, max_points?:int, "
+     "motion_budget_s?:number, outlive_client?:bool, refine?:int, "
+     "samples?:int, study_budget_s?:number, variables?:object[]",
      NotInBatch, Returns<DesignSweepAnswer>()},
     {"design_sweep_result",
      "A design sweep's answer {job?: the sweep's job, else the last one}: "
      "what design_sweep answers once it has run (cancelled: true with the "
      "points done when it was stopped), or {running: true, fraction, "
      "label} while it runs. Refused naming the sweeps there are.",
-     "job", Deferrable, Returns<DesignSweepResult>()},
+     "job?:int", Deferrable, Returns<DesignSweepResult>()},
     {"optimize",
      "Search variables for a design that meets the requirements, on the "
      "design sweep's copies (docs/requirements/README.md#optimize): "
@@ -487,14 +490,16 @@ const MethodDoc RequirementMethods[] = {
      "(optimize): async answers {job}; study_status {job} follows it, "
      "cancel_study {job} stops it keeping the best so far; otherwise the "
      "call waits. optimize_result {job?} reads the last few answers.",
-     "apply, async, budget_s, documents, max_evaluations, method, minimise, "
-     "outlive_client, satisfy, seed, starts, variables",
+     "apply?:bool, async?:bool, budget_s?:number, documents?:int[], "
+     "max_evaluations?:int, method?:string, minimise?:any[], "
+     "outlive_client?:bool, satisfy?:int[], seed?:int>=0, starts?:int, "
+     "variables?:object[]",
      NotInBatch, Returns<OptimizeAnswer>()},
     {"optimize_result",
      "An optimize search's answer {job?: the job id, else the last one}: what "
      "optimize answered once finished, or {running: true, fraction, label} "
      "while running. Refused naming kept jobs.",
-     "job", Deferrable, Returns<OptimizeResult>()},
+     "job?:int", Deferrable, Returns<OptimizeResult>()},
     // The declared clearances (v97) are clearance requirements now
     // (docs/requirements/README.md#clearance-assertions). These four keep
     // their words for the scripts that use them.
@@ -503,19 +508,21 @@ const MethodDoc RequirementMethods[] = {
      "occurrence ids, min_mm, mode?: mesh|exact, why?}. It is a REQUIREMENT "
      "(measure clearance, bound at_least min_mm, source why) on the active "
      "assembly; list_requirements shows it with every other one.",
-     "a, b, min_mm, mode, name, why", NotInBatch, Returns<AssertionAdded>()},
+     "a:int, b:int, min_mm:number, mode?:string, name:string, "
+     "why?:string",
+     NotInBatch, Returns<AssertionAdded>()},
     {"list_assertions",
      "The active assembly's clearance requirements and where each stands, "
      "WITHOUT re-checking: holds | violated | unverifiable | stale | never.",
      "", NoFlags, Returns<AssertionList>()},
     {"remove_assertion", "Remove a declared clearance (a requirement) {id}.",
-     "id", NotInBatch, Returns<RequirementRemoved>()},
+     "id:int", NotInBatch, Returns<RequirementRemoved>()},
     {"verify_assertions",
      "Check the active assembly's clearance requirements now {id?: just "
      "that one} and record the evidence. Returns a receipt: one whose "
      "occurrence no longer resolves is UNVERIFIABLE, never a pass. In mesh "
      "mode the tessellation tolerance is SUBTRACTED from the measured gap.",
-     "id", NotInBatch, Returns<AssertionsVerified>()},
+     "id?:int", NotInBatch, Returns<AssertionsVerified>()},
 };
 
 // ---- Documents --------------------------------------------------------------
