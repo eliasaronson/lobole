@@ -75,6 +75,7 @@ def contract_problems(name, column, info):
                 f"carries a dispatcher key" for k in DISPATCHER_KEYS
                 if k in column.replace(" ", "").split(",")]
     out = []
+    twinned = {p["name"] for p in params}
     for p in params:
         k = p["name"]
         if k in DISPATCHER_KEYS:
@@ -88,7 +89,12 @@ def contract_problems(name, column, info):
             out.append(f"{name}: '{k}' is required in the row, but the "
                        f"handler reads it with value()/contains(), so a call "
                        f"may leave it out — mark it `{k}?`")
-        if not p["required"] and not optional and k in info["keys"]:
+        # A key of a choice (`key^group`) is optional by the choice: the
+        # handler reads whichever key came, often with at() once it knows.
+        # So is a number with an expression twin (`key` or `key_expr`,
+        # remote/ExprArgs.h): the twin alone puts the number in its place.
+        if (not p["required"] and not p.get("one_of") and not optional
+                and k + "_expr" not in twinned and k in info["keys"]):
             out.append(f"{name}: '{k}' is optional in the row, but the "
                        f"handler only reads it with at(), so a call without "
                        f"it is refused inside the handler — drop the `?`")

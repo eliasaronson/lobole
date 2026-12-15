@@ -139,11 +139,12 @@ def method_docs(paths):
 
 def param_names(column):
     """The plain key names of a params column, typed or not — `a?:int` is
-    `a` (src/remote/RpcContract.h, ParamNames)."""
+    `a`, and so is `a^group:int` (src/remote/RpcContract.h, ParamNames)."""
     from rpc_contract import split_top
     names = []
     for entry in split_top(column, ","):
-        name = entry.split(":", 1)[0].strip().rstrip("?").strip()
+        name = entry.split(":", 1)[0].split("^", 1)[0].strip()
+        name = name.rstrip("?").strip()
         if name:
             names.append(name)
     return names

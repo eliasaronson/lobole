@@ -564,7 +564,7 @@ def printed_layers(d, study, created_by, fixed_face, res):
 
     refused("study_results", {"layer_normal": [0, 0, 0]}, ["build direction"])
     refused("probe_study", {"face": face, "layer_normal": "z"},
-            ["build direction"])
+            ["'layer_normal' must be an array of 3"])
     # Steel has no layers: a question about them is refused, not answered
     # with a factor of safety against nothing.
     refused("study_results", {"layer_normal": [1, 0, 0]},

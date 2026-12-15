@@ -68,7 +68,7 @@ def main():
                 ({"young_gpa": 200.0, "poisson": 0.5}, "below 0.5"),
                 ({"young_gpa": 200.0, "poisson": 0.3, "density_kg_m3": -1},
                  "0 or more"),
-                ("steel", "a study's material is {")]:
+                ("steel", "'material' must be an object or null")]:
             refused(d, "add_study", needle, name="Bad", material=bad)
         expect(d.call("list_simulations") == before,
                "a refused add_study made nothing")

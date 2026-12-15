@@ -1575,7 +1575,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "several simulations of the part in front are refused, naming them "
      "(docs/scripting/rpc.md#simulations). Only this, set_result_display "
      "and set_mesh_display switch tabs.",
-     "study, simulation", remote::NoFlags, remote::Returns<SimulationShown>()},
+     "study?:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<SimulationShown>()},
     {"exit_simulation",
      "Leave simulation mode: from a simulation tab, back to the part or "
      "assembly it analyses.",
@@ -1595,7 +1596,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "set_sim_geometry; each shell with what it resolves to now: its "
      "body, faces and walls and what it leaves out) and whether it is the "
      "tab in front.",
-     "subject", remote::NoFlags, remote::Returns<SimulationList>()},
+     "subject?:int|string", remote::NoFlags, remote::Returns<SimulationList>()},
     {"add_simulation",
      "Make another simulation {subject?: a part's or an assembly's tab name "
      "or id (default: the subject of the simulation tab in front, else the "
@@ -1610,8 +1611,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "names no `simulation` on their subject's tab is refused, naming "
      "both. Answers the simulation as list_simulations does (a "
      "participant's mesh_size in MILLIMETRES).",
-     "configuration, mesh_size_mm, mesh_size_mm_expr, name, participants, "
-     "subject",
+     "configuration?:int|string, mesh_size_mm?:number|string, "
+     "mesh_size_mm_expr?:string, name?:string, participants?:object[], "
+     "subject?:int|string",
      remote::NotInBatch, remote::Returns<SimulationEdited>()},
     {"set_simulation",
      "Edit what a simulation's studies share {simulation?, configuration?, "
@@ -1629,8 +1631,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "study of the simulation shares it (add_simulation makes another for a "
      "different one); refused on a part. Every result the change reaches "
      "reads stale. Answers the simulation as list_simulations does.",
-     "configuration, mesh_size_mm, mesh_size_mm_expr, participants, "
-     "simulation",
+     "configuration?:int|string, mesh_size_mm?:number|string, "
+     "mesh_size_mm_expr?:string, participants?:object[], "
+     "simulation?:int|string",
      remote::NoFlags, remote::Returns<SimulationEdited>()},
     {"set_sim_geometry",
      "Edit the geometry the analysis sees, for every study of the "
@@ -1698,7 +1701,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "runs it on ccx's S6, static or modal, laminates too "
      "(#a-shell-study-on-calculix); a tie, tied solid, fill or core is "
      "refused naming in_house.",
-     "flip, part, shells, simulation, suppress, symmetry, unsuppress",
+     "flip?:bool, part?:int|string, shells?:any[]|null, "
+     "simulation?:int|string, suppress?:any[], symmetry?:object|null, "
+     "unsuppress?:any[]",
      remote::NoFlags, remote::Returns<SimGeometryEdited>()},
     {"check_sim_geometry",
      "Read-only: what in a study's analysis shape (with the suppressed "
@@ -1715,7 +1720,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "element_size_mm, faces, edges}], findings: [{kind: edge|face|gap, "
      "body, size_mm, element_size_mm, element?, other_element?, feature?: "
      "{id, name}, suppressible, through?, at_mm}], gaps_skipped?, note?}.",
-     "simulation, study", remote::NoFlags,
+     "simulation?:int|string, study?:int", remote::NoFlags,
      remote::Returns<SimGeometryCheckAnswer>()},
     {"clear_sim_storage",
      "Clear a simulation's stored meshes and results {simulation?}, as its "
@@ -1724,7 +1729,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "studies stay, and the next run or mesh rebuilds what it needs. Not "
      "undoable -- what it drops is derived. Answers how many went "
      "{results, meshes}.",
-     "simulation", remote::NotInBatch, remote::Returns<SimStored>()},
+     "simulation?:int|string", remote::NotInBatch,
+     remote::Returns<SimStored>()},
     {"add_study",
      "Add a study {type: static|modal|topology|buckling|thermal, name?} to a "
      "simulation (`simulation`, or as enter_simulation finds one); on a part "
@@ -1753,8 +1759,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(add_load point_mm), solved in milliseconds on the call; `solver: "
      "calculix` solves it on CalculiX's B32R beams instead "
      "(docs/simulation/README.md#a-beam-study-on-calculix).",
-     "kind, material, model, name, type, simulation, subject", remote::NoFlags,
-     remote::Returns<StudyAdded>()},
+     "kind?:string, material?:object|null, model?:string, name?:string, "
+     "type?:string, simulation?:int|string, subject?:int|string",
+     remote::NoFlags, remote::Returns<StudyAdded>()},
     {"remove_study",
      "Remove a study {id}. `study` names the same thing here and in every "
      "verb that ACTS ON a study (set_study, mesh_study, run_study, "
@@ -1763,7 +1770,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "and this family was the holdout. A verb that only names a study for "
      "CONTEXT (add_load, add_refinement, set_result_display) still takes "
      "`study`, because there `id` would mean the load or the refinement.",
-     "id, study, simulation", remote::NoFlags, remote::Returns<SimEdit>()},
+     "id?:int, study?:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<SimEdit>()},
     {"list_studies",
      "List a simulation's studies with status (mesh_size and filter_radius "
      "in mm). A load's `magnitude` is N for a force, remote or bearing load "
@@ -1771,7 +1779,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "a pin's flag, no unit; `thermal_load` is a structural study's "
      "temperature field, `uniform_c` and `stress_free_c` in degrees C or "
      "`from_study`, the thermal study whose field it takes.",
-     "simulation", remote::NoFlags, remote::Returns<StudyList>()},
+     "simulation?:int|string", remote::NoFlags, remote::Returns<StudyList>()},
     {"set_study",
      "Edit study settings (mesh size, materials, solver options). mesh_size "
      "and filter_radius are MILLIMETRES; each of them, volume_fraction and "
@@ -1918,11 +1926,16 @@ static constexpr MethodDoc SimulationMethods[] = {
      "the result stale. `model` solid | beam changes what the study models "
      "the part as (docs/simulation/README.md#beam-studies); a load that "
      "does not belong on the model it becomes is refused, naming it.",
-     "converge, filter_radius, filter_radius_expr, free, gravity, id, keep, "
-     "load_cases, material, max_iterations, mesh_size, mesh_size_expr, "
-     "model, name, nonlinear, num_modes, "
-     "participants, shape_from, solver, study, thermal_load, type, "
-     "volume_fraction, volume_fraction_expr, simulation",
+     "converge?:string, filter_radius?:number|string, "
+     "filter_radius_expr?:string, free?:bool, gravity?:number[3], "
+     "id?:int, keep?:string|null, load_cases?:object[], "
+     "material?:object|null, max_iterations?:int, "
+     "mesh_size?:number|string, mesh_size_expr?:string, model?:string, "
+     "name?:string, nonlinear?:object|bool|null, num_modes?:int, "
+     "participants?:object[], shape_from?:object|number|null, "
+     "solver?:string, study?:int, thermal_load?:object|null, "
+     "type?:string, volume_fraction?:number|string, "
+     "volume_fraction_expr?:string, simulation?:int|string",
      remote::NoFlags, remote::Returns<StudyEdited>()},
     {"add_load",
      "Add a load/fixture to a study {study, type: fixed|force|pressure|"
@@ -2071,14 +2084,23 @@ static constexpr MethodDoc SimulationMethods[] = {
      "nut and washers not taking part, its head and nut bearing on meshed "
      "or bonded parts; a linear static in-house assembly study's "
      "(docs/simulation/README.md#bolt-preload).",
-     "ambient_c, assembly, axis_dir, axis_origin_mm, body, case, "
-     "contact_with, direction, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, "
-     "dz_mm_expr, face, fastener, film_w_m2k, fix_rotation, flux_w_m2, "
-     "force_n, force_n_expr, frame, friction, hold, joint, link, magnitude, "
-     "magnitude_expr, mate, moment_n_mm, moment_nmm, occurrence, point_mm, "
-     "points_mm, power_w, preload_n, preload_n_expr, reaction_case, region, "
-     "side, study, temperature_c, torque_nmm, torque_nmm_expr, type, "
-     "simulation",
+     "ambient_c?:number, assembly?:int|string, axis_dir?:number[3], "
+     "axis_origin_mm?:number[3], body?:string, case?:int|string, "
+     "contact_with?:int|string, direction?:number[3], "
+     "dx_mm?:number|string, dx_mm_expr?:string, dy_mm?:number|string, "
+     "dy_mm_expr?:string, dz_mm?:number|string, dz_mm_expr?:string, "
+     "face?:object|string, fastener?:int|string, film_w_m2k?:number, "
+     "fix_rotation?:bool, flux_w_m2?:number, "
+     "force_n?:number[3]|number|string, force_n_expr?:string, "
+     "frame?:int|string|object, friction?:number, hold?:string[], "
+     "joint?:object, link?:bool, magnitude?:number|string, "
+     "magnitude_expr?:string, mate?:int|string, moment_n_mm?:number[3], "
+     "moment_nmm?:number[3], occurrence?:int|string, point_mm?:any[3], "
+     "points_mm?:any[], power_w?:number, preload_n?:number|string, "
+     "preload_n_expr?:string, reaction_case?:int|string, "
+     "region?:object, side?:'a'|'b', study:int, temperature_c?:number, "
+     "torque_nmm?:number|string, torque_nmm_expr?:string, type:string, "
+     "simulation?:int|string",
      remote::NoFlags, remote::Returns<StudyLoadAdded>()},
     {"load_cases_from_reactions",
      "Load a part's static study from an assembly's reaction cases. {study, "
@@ -2089,15 +2111,16 @@ static constexpr MethodDoc SimulationMethods[] = {
      "solve, a case name the study has, a Frame-anchored mate on a solid "
      "study or a load in no case refuses it "
      "(docs/simulation/README.md#a-load-from-a-reaction-case).",
-     "assembly, cases, occurrence, study, simulation", remote::NoFlags,
-     remote::Returns<LoadCasesFromReactions>()},
+     "assembly:int|string, cases?:any[], occurrence?:int|string, "
+     "study:int, simulation?:int|string",
+     remote::NoFlags, remote::Returns<LoadCasesFromReactions>()},
     {"remove_load",
      "Remove a load from a study {study, id}. `load` is accepted for the "
      "same thing. It is the load's ID, as `add_load` and `list_studies` "
      "report it — this row said \"by index\", which is the same number only "
      "until you remove one.",
-     "id, load, study, simulation", remote::NoFlags,
-     remote::Returns<SimEdit>()},
+     "id^load:int, load^load:int, study:int, simulation?:int|string",
+     remote::NoFlags, remote::Returns<SimEdit>()},
     {"add_refinement",
      "Add a local mesh refinement on an element: `size` is the target element "
      "edge length there, in MILLIMETRES (above 0), or an expression of the "
@@ -2108,14 +2131,17 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(the toolbar's Refine). A face refined already takes the size given "
      "(one refinement a face). A face a feature suppressed for the analysis "
      "made is refused, naming it.",
-     "face, occurrence, size, size_expr, study, simulation", remote::NoFlags,
-     remote::Returns<SimEdit>()},
+     "face:object|string, occurrence?:int|string, size?:number|string, "
+     "size_expr?:string, study?:int, simulation?:int|string",
+     remote::NoFlags, remote::Returns<SimEdit>()},
     {"remove_refinement",
      "Remove a refinement {face, study?}: the study's, or with no `study` "
      "the simulation's mesh's.",
-     "face, study, simulation", remote::NoFlags, remote::Returns<SimEdit>()},
+     "face:object|string, study?:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<SimEdit>()},
     {"add_keep_face", "Topology optimization: mark a face to keep.",
-     "face, study, simulation", remote::NoFlags, remote::Returns<SimEdit>()},
+     "face:object|string, study:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<SimEdit>()},
     {"add_keep_out",
      "Topology optimization: a region the result must leave empty "
      "{study, body} -- a body of this part, by name (a neighbour arrives as "
@@ -2126,12 +2152,14 @@ static constexpr MethodDoc SimulationMethods[] = {
      "part does not have is refused naming those it has; a keep-out that "
      "would take a support's, a load's or a keep face's tet is refused at "
      "the run (docs/topopt/README.md#keep-outs). Returns its index.",
-     "body, box_max, box_min, study, simulation", remote::NoFlags,
-     remote::Returns<StudyKeepOutAdded>()},
+     "body?:string, box_max?:number[3], box_min?:number[3], study:int, "
+     "simulation?:int|string",
+     remote::NoFlags, remote::Returns<StudyKeepOutAdded>()},
     {"remove_keep_out",
      "Remove a keep-out {study, index} (0-based, as list_studies lists "
      "them).",
-     "index, study, simulation", remote::NoFlags, remote::Returns<SimEdit>()},
+     "index:int, study:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<SimEdit>()},
     {"check_topology",
      "A static check of a topology result before re-modelling from it "
      "{study, threshold?}: makes (or refreshes) two static studies of the "
@@ -2152,10 +2180,12 @@ static constexpr MethodDoc SimulationMethods[] = {
      "probe_study {case} and set_result_display {case}. Solid elements at "
      "a threshold, not SIMP-penalised stiffness "
      "(docs/topopt/README.md#a-static-study-of-the-optimised-shape).",
-     "outlive_client, recompute, study, threshold, simulation", remote::NoFlags,
-     remote::Returns<TopoCheckAnswer>()},
-    {"remove_keep_face", "Unmark a kept face.", "face, study, simulation",
-     remote::NoFlags, remote::Returns<SimEdit>()},
+     "outlive_client?:bool, recompute?:bool, study:int, "
+     "threshold?:number, simulation?:int|string",
+     remote::NoFlags, remote::Returns<TopoCheckAnswer>()},
+    {"remove_keep_face", "Unmark a kept face.",
+     "face:object|string, study:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<SimEdit>()},
     {"mesh_study",
      "Mesh the study (Netgen tets) and KEEP the mesh for set_mesh_display "
      "(a part study with no loads yet meshes every solid body); "
@@ -2184,8 +2214,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "cancelled when the connection that started it closes unless "
      "`outlive_client: true`. "
      "Takes `id` (or `study`, the same thing here) — see remove_study.",
-     "async, id, outlive_client, study, simulation", remote::NoFlags,
-     remote::Returns<StudyMeshAnswer>()},
+     "async?:bool, id?:int, outlive_client?:bool, study?:int, "
+     "simulation?:int|string",
+     remote::NoFlags, remote::Returns<StudyMeshAnswer>()},
     {"run_study",
      "Solve the study (blocking, or `async` and poll study_status). Async "
      "meshes AND solves off the frame; the result is stored into the part "
@@ -2247,7 +2278,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "iterations of an iterative solve; a direct factorization has no "
      "interruption points and ends first) and drops its answer. A job "
      "id that names no study job, or one that has ended, is refused.",
-     "id, job, study, simulation", remote::NoFlags,
+     "id?:int, job?:int, study?:int, simulation?:int|string", remote::NoFlags,
      remote::Returns<StudyCancelled>()},
     {"study_status",
      "Status/progress of a study: {running, job, meshing?, iteration…} "
@@ -2269,7 +2300,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "absent while it meshes and assembles); `gpu_declined`, once a GPU "
      "that was offered is not solving it, says why (too little device "
      "memory, or the GPU solve gave up) while it runs on the CPU instead.",
-     "id, job, study, simulation", remote::NoFlags,
+     "id?:int, job?:int, study?:int, simulation?:int|string", remote::NoFlags,
      remote::Returns<StudyStatus>()},
     {"study_results",
      "Result summary: {type, elements, nodes, stale} plus a `bodies` "
@@ -2500,7 +2531,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "`in_house_agreement` {max_displacement_rel, max_von_mises_rel} "
      "compares it with the in-house beams' answer "
      "(docs/simulation/README.md#a-beam-study-on-calculix).",
-     "id, layer_normal, members, nodes, rotation, study, simulation",
+     "id?:int, layer_normal?:number[3], members?:string[], nodes?:bool, "
+     "rotation?:object, study?:int, simulation?:int|string",
      remote::NoFlags, remote::Returns<StudyResultAnswer>()},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
@@ -2542,8 +2574,11 @@ static constexpr MethodDoc SimulationMethods[] = {
      "the worse of the wall's two surfaces at each node), top (the side its "
      "faces were picked on), mid or bottom, which every stress field and "
      "the factor of safety read.",
-     "case, deform_scale, field, layer_normal, markers, mirror, mode, "
-     "range_max, range_min, study, surface, threshold, simulation",
+     "case?:int|string, deform_scale?:number, field?:string, "
+     "layer_normal?:number[3]|null, markers?:bool, mirror?:bool, "
+     "mode?:int>=0, range_max?:number|'yield'|null, "
+     "range_min?:number|null, study?:int, surface?:string, "
+     "threshold?:number, simulation?:int|string",
      remote::NoFlags, remote::Returns<SimResultDisplay>()},
     {"set_mesh_display",
      "Draw the mesh mesh_study kept in place of the body {study?, view: off "
@@ -2555,7 +2590,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "a result field off (one picture at a time). Refused when the study has "
      "no kept mesh. Answers `stale` when the geometry or the mesh settings "
      "moved since it was made.",
-     "study, view, simulation", remote::NoFlags,
+     "study?:int, view?:string, simulation?:int|string", remote::NoFlags,
      remote::Returns<SimMeshDisplay>()},
     {"check_study",
      "Everything a run of the study would refuse, AT ONCE, each with the "
@@ -2573,7 +2608,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "an assembly study every refusal is this one row). `fix.params` is the "
      "call to make, with null where the caller chooses (a face, a "
      "material). run_study refuses the first of these; this is the list.",
-     "id, study, simulation", remote::NoFlags,
+     "id?:int, study?:int, simulation?:int|string", remote::NoFlags,
      remote::Returns<StudyCheckAnswer>()},
     {"export_study_result",
      "Write a solved study's result as a VTK unstructured grid {id (or "
@@ -2594,8 +2629,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "member, axial_n (signed, + tension), combined_mpa and fibre_mpa. A "
      "study with load "
      "cases names `case` (its name or 0-based index).",
-     "case, id, path, study, simulation", remote::NotInBatch,
-     remote::Returns<StudyVtuExport>()},
+     "case?:int|string, id?:int, path?:string, study?:int, "
+     "simulation?:int|string",
+     remote::NotInBatch, remote::Returns<StudyVtuExport>()},
     {"probe_study",
      "How one FACE moved and how hard it is stressed under a solved static "
      "study {id (or study), face, occurrence?, at?}; on an ASSEMBLY study "
@@ -2640,7 +2676,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "equivalent plastic strain on the face, unitless), and "
      "residual_translation_mm / residual_rotation_rad: the face's rigid "
      "motion once the load is off (docs/simulation/README.md#plasticity).",
-     "at, case, face, id, layer_normal, occurrence, study, simulation",
+     "at?:number[3], case?:int|string, face?:object|string, id?:int, "
+     "layer_normal?:number[3], occurrence?:int|string, study?:int, "
+     "simulation?:int|string",
      remote::NoFlags, remote::Returns<StudyProbe>()},
     {"export_study_inp",
      "Write the CalculiX deck a STATIC, BUCKLING or THERMAL study would run "
@@ -2663,8 +2701,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "convecting faces; mm, mW, degrees C); a static study's under a "
      "thermal_load carries *EXPANSION and the nodes' *TEMPERATURE. Refused "
      "on a modal or topology study (docs/simulation/README.md#calculix).",
-     "body, case, id, path, study, simulation", remote::NotInBatch,
-     remote::Returns<StudyInpExport>()},
+     "body?:string, case?:int|string, id?:int, path?:string, "
+     "study?:int, simulation?:int|string",
+     remote::NotInBatch, remote::Returns<StudyInpExport>()},
     {"sample_study",
      "The solved fields at one POINT of a static, buckling (its base state) "
      "or thermal study {id (or study), at_mm: [x, y, z], case?}. A result "
@@ -2684,13 +2723,16 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(docs/simulation/reference-cases.md). Refused on a stale or unrun "
      "study, a modal or topology one, and an at_mm that is not three "
      "finite numbers.",
-     "at_mm, case, id, study, simulation", remote::NoFlags,
-     remote::Returns<StudySample>()},
+     "at_mm?:number[3], case?:int|string, id?:int, study?:int, "
+     "simulation?:int|string",
+     remote::NoFlags, remote::Returns<StudySample>()},
     {"set_topo_ghost", "Toggle the topology-optimization ghost overlay.",
-     "on, study, simulation", remote::NoFlags, remote::Returns<TopoGhost>()},
+     "on?:bool, study:int, simulation?:int|string", remote::NoFlags,
+     remote::Returns<TopoGhost>()},
     {"export_topo_stl", "Export the optimized topology as STL.",
-     "path, smooth, study, threshold, simulation", remote::NoFlags,
-     remote::Returns<TopoStlExport>()},
+     "path:string, smooth?:int, study:int, threshold?:number, "
+     "simulation?:int|string",
+     remote::NoFlags, remote::Returns<TopoStlExport>()},
     {"topo_to_body",
      "A topology result as a body to model against {study, path, name?, "
      "threshold?, smooth?}: the smoothed iso-surface (export_topo_stl's) is "
@@ -2701,8 +2743,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "`path` when it regenerates, so keep the file with the project. "
      "Returns the part, its volume_mm3, the triangle count and whether the "
      "surface was watertight (docs/topopt/README.md#a-body-from-the-result).",
-     "name, path, smooth, study, threshold, simulation", remote::NotInBatch,
-     remote::Returns<TopoBodyAnswer>()},
+     "name?:string, path:string, smooth?:int, study:int, "
+     "threshold?:number, simulation?:int|string",
+     remote::NotInBatch, remote::Returns<TopoBodyAnswer>()},
     {"adopt_results",
      "Read the FEM and motion study results saved in the project at `path` "
      "and install each one whose stored input hash equals the current input "

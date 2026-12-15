@@ -155,7 +155,7 @@ def solid(d):
                              "mate": 999}),
             ("not an assembly", {"assembly": "bar", "reaction_case": "press",
                                  "mate": mate}),
-            ("side is 'a' or 'b'",
+            ("'side' must be one of: a, b",
              {"assembly": "rig", "reaction_case": "press", "mate": mate,
               "side": "c"}),
             ("does not place the study's part",

@@ -301,7 +301,8 @@ def fields_and_export(d, study, scratch):
     shown = d.call("set_result_display", study=study, field="von_mises",
                    range_max="yield")
     expect(shown["range_max"] == 250.0, f"range_max at the yield: {shown}")
-    refused(d, "set_result_display", 'a number, null or "yield"',
+    refused(d, "set_result_display",
+            "'range_max' must be a number or \"yield\" or null",
             study=study, field="von_mises", range_max="high")
     refused(d, "set_result_display", "a stress",
             study=study, field="displacement", range_max="yield")

@@ -159,7 +159,7 @@ def main():
                    f"the signed axial force brackets its magnitude: {m}")
         refused(d, "study_results", "the members are", id=sid,
                 members=["Post 9"])
-        refused(d, "study_results", "list of member names", id=sid,
+        refused(d, "study_results", "'members' must be an array", id=sid,
                 members="Post 1")
 
         # --- supports per load case ----------------------------------------
