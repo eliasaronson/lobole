@@ -43,7 +43,8 @@ static constexpr MethodDoc SourcesMethods[] = {
      "not. Drives no geometry; undoable in that part's history. `part` "
      "(name, stable id or slot index) sets it on any part, else the active "
      "one.",
-     "catalogue_mass_g, part, part_number, process, source, url, vendor",
+     "catalogue_mass_g?:number, part?:int|string, part_number?:string, "
+     "process?:string, source:string, url?:string, vendor?:string",
      NoFlags, remote::Returns<PartSourceAnswer>()},
     {"get_part_source",
      "Where a part comes from (`part`: name, stable id or slot index; else "
@@ -51,7 +52,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "`effective` bought | made | unsourced (a standard part is bought, its "
      "`designation` the part number), and for a made part the `output` "
      "found or what is `missing` (docs/assemblies/README.md#part-sources).",
-     "part", Deferrable, remote::Returns<PartSourceAnswer>()},
+     "part?:int|string", Deferrable, remote::Returns<PartSourceAnswer>()},
     {"check_sources",
      "Is every part of an assembly bought or made, with what makes it? "
      "(docs/assemblies/README.md#part-sources) One row per BOM row "
@@ -71,7 +72,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "listed not_checked, never passed. `ok` only when every row passes; "
      "`failing` names the rows that do not. The `sourced` requirement "
      "reads this.",
-     "assembly", NoFlags, remote::Returns<SourcesCheck>()},
+     "assembly?:int|string", NoFlags, remote::Returns<SourcesCheck>()},
     {"set_part_mass",
      "Say what a whole PART weighs (docs/inspect/README.md#a-parts-mass): "
      "mass_g (grams), or from_source: true -- the catalogue_mass_g its "
@@ -216,10 +217,7 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
     // Every parameter read and checked before the part is touched.
     // rpc-params: part
     Document& part = PartOf(state, doc, p, "set_part_source");
-    if (!p.contains("source"))
-      throw std::runtime_error("set_part_source needs `source`: bought, made "
-                               "or unsourced");
-    const std::string kindText = Text(p, "source");
+    const std::string kindText = Text(p, "source"); // rpc-params: source
     partsource::Source next;
     if (!partsource::KindFromString(kindText, next.kind))
       throw std::runtime_error("set_part_source: source '" + kindText +

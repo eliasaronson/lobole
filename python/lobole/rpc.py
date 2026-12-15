@@ -109,6 +109,7 @@ COLUMNS: dict[str, str] = {
     'check_seat': 'catalog?:string, designation?:string, hash?:string, occurrence:int, revision?:string',
     'check_sheet_metal': 'body?:int, part?:int|string',
     'check_sim_geometry': 'simulation?:int|string, study?:int',
+    'check_sources': 'assembly?:int|string',
     'check_study': 'id?:int, study?:int, simulation?:int|string',
     'check_topology': 'outlive_client?:bool, recompute?:bool, study:int, threshold?:number, simulation?:int|string',
     'checkpoint_create': 'name:string',
@@ -186,6 +187,7 @@ COLUMNS: dict[str, str] = {
     'get_assembly_sequence': '',
     'get_keymap': 'context?:string',
     'get_mass_groups': '',
+    'get_part_source': 'part?:int|string',
     'get_print_process': 'part?:int|string',
     'get_print_settings': 'part?:string|int',
     'get_settings': '',
@@ -380,6 +382,7 @@ COLUMNS: dict[str, str] = {
     'set_opening': 'opening:int|string, panel?:object, through?:object[], name?:string, clearance_mm?:number>=0|null, shape?:@opening_shapes, min_web_mm?:number>0, study?:int|null, allowance?:object|null',
     'set_part_mass': 'mass_g?:number, from_source?:bool, basis?:string, note?:string, part?:string|int',
     'set_part_reference': 'part?:string|int, reference:bool',
+    'set_part_source': 'catalogue_mass_g?:number, part?:int|string, part_number?:string, process?:string, source:string, url?:string, vendor?:string',
     'set_print_process': 'clear?:bool, material?:string, process?:string, profile?:string, part?:int|string',
     'set_print_settings': 'part?:string|int, body?:string|int, clear?:bool, walls?:int|null, top_layers?:int|null, bottom_layers?:int|null, infill_pct?:number|null, infill_pattern?:string|null, supports?:bool|null, brim?:string|null, direction?:number[3]|null',
     'set_reaction_case': 'id:int>=0, name?:string, loads?:object[], gravity?:bool, acceleration_g?:number[3], hold?:object[], motion_study?:int>=0, sample?:int>=0',
@@ -1204,6 +1207,9 @@ class CheckSimGeometryParams(TypedDict):
     simulation: NotRequired[int | str]
     study: NotRequired[int]
 
+class CheckSourcesParams(TypedDict):
+    assembly: NotRequired[int | str]
+
 class CheckStudyParams(TypedDict):
     id: NotRequired[int]
     study: NotRequired[int]
@@ -1605,6 +1611,9 @@ class FrameStatsParams(TypedDict):
 
 class GetKeymapParams(TypedDict):
     context: NotRequired[str]
+
+class GetPartSourceParams(TypedDict):
+    part: NotRequired[int | str]
 
 class GetPrintProcessParams(TypedDict):
     part: NotRequired[int | str]
@@ -2655,6 +2664,15 @@ class SetPartMassParams(TypedDict):
 class SetPartReferenceParams(TypedDict):
     part: NotRequired[str | int]
     reference: bool
+
+class SetPartSourceParams(TypedDict):
+    catalogue_mass_g: NotRequired[float]
+    part: NotRequired[int | str]
+    part_number: NotRequired[str]
+    process: NotRequired[str]
+    source: str
+    url: NotRequired[str]
+    vendor: NotRequired[str]
 
 class SetPrintProcessParams(TypedDict):
     clear: NotRequired[bool]
@@ -17851,7 +17869,7 @@ class RpcSurface:
     def check_sim_geometry(self, _timeout: float | None = None, **params: Unpack[CheckSimGeometryParams]) -> SimGeometryCheckAnswer:
         raise NotImplementedError
 
-    def check_sources(self, _timeout: float | None = None, **params: Any) -> SourcesCheck:
+    def check_sources(self, _timeout: float | None = None, **params: Unpack[CheckSourcesParams]) -> SourcesCheck:
         raise NotImplementedError
 
     def check_study(self, _timeout: float | None = None, **params: Unpack[CheckStudyParams]) -> StudyCheckAnswer:
@@ -18106,7 +18124,7 @@ class RpcSurface:
     def get_mass_groups(self, _timeout: float | None = None) -> MassGroupsAnswer:
         raise NotImplementedError
 
-    def get_part_source(self, _timeout: float | None = None, **params: Any) -> PartSourceAnswer:
+    def get_part_source(self, _timeout: float | None = None, **params: Unpack[GetPartSourceParams]) -> PartSourceAnswer:
         raise NotImplementedError
 
     def get_print_process(self, _timeout: float | None = None, **params: Unpack[GetPrintProcessParams]) -> GetPrintProcessAnswer:
@@ -18730,7 +18748,7 @@ class RpcSurface:
     def set_part_reference(self, _timeout: float | None = None, **params: Unpack[SetPartReferenceParams]) -> PartReferenceAnswer:
         raise NotImplementedError
 
-    def set_part_source(self, _timeout: float | None = None, **params: Any) -> PartSourceAnswer:
+    def set_part_source(self, _timeout: float | None = None, **params: Unpack[SetPartSourceParams]) -> PartSourceAnswer:
         raise NotImplementedError
 
     def set_print_process(self, _timeout: float | None = None, **params: Unpack[SetPrintProcessParams]) -> SetPrintProcessAnswer:
