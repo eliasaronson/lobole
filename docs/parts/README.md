@@ -662,6 +662,15 @@ before they were kept: run it again), and a study of several load cases
 without `case`. A screw two of whose study parts meet with no shared
 node between them -- they do not touch -- is `unchecked`.
 
+A study that preloads a screw ([bolt
+preload](../simulation/README.md#bolt-preload)) gives that screw its own
+tension and clamp instead of a share: `tension` and `combined` read the
+solved F_b, `separation` and `slip` the clamp F_m left across its
+interfaces (`bolt_n`, `clamp_n`, and `study_joint_constant` (F_b - F_i) / P
+beside the frustum's `joint_constant`). A screw the study does not preload
+across an interface a preloaded one crosses is `unchecked`: that
+interface's force carries the other's clamp.
+
 What a row cannot read is `unchecked`, naming it: a screw with no class
 (tension, shear, combined, stripping, and the default preload), a layer
 with no material or no yield (its bearing; with no modulus the stiffness,

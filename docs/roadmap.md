@@ -217,8 +217,7 @@ them:
   contact relation, and a gear mesh's separating force on its bearings are
   not.
 
-- **Studies, smaller:** bolt preload as a load on a study (a bolt check
-  reads a study's interface forces and changes none); peak filters at re-entrant corners;
+- **Studies, smaller:** peak filters at re-entrant corners;
   beam studies with several materials; a live residual in `study_status`;
   `mesh_study` on an assembly study with no loads.
 

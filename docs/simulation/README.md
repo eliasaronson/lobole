@@ -44,7 +44,8 @@ A study holds:
   axis) or a `Remote` force (newtons acting at a point off the face)
   ([torque and remote loads](#torque-and-remote-loads)), or a `Bearing`
   load (newtons on a bore or a shaft, pressed over the half its direction
-  pushes on: [bearing loads](#bearing-loads)).
+  pushes on: [bearing loads](#bearing-loads)), or a screw's `Preload` (an
+  assembly study's, anchored on the screw: [bolt preload](#bolt-preload)).
 - `gravity` (static and buckling; m/s² in world axes, 0 = off; needs a
   material density) and `numModes` (modal: default 6; buckling: its number
   of factors, default 3).
@@ -3304,6 +3305,108 @@ before v282 has none, and `interfacesRead` tells that apart from a
 group whose members touch nowhere. Linear and isothermal, the two sides
 agree; the test pulls two bonded plates apart and reads the whole pull
 across their interface (tests/test_bolt_loads.cpp).
+
+### Bolt preload
+
+A placed screw can carry its preload into an assembly study: `add_load
+{type: preload, fastener, preload_n?}` (`fem::LoadType::Preload`, anchored
+on the screw's occurrence, no face). `preload_n` (N, or `preload_n_expr`)
+states the tension; left out, the load's magnitude is 0 and the preload is
+the screw's own tightening as the bolt check derives it
+([what a bolt carries](../parts/README.md#what-a-bolt-carries): a stated
+preload, a torque with its friction by VDI 2230, or 0.75 of the proof
+load). A preload holds in every load case, as a support does.
+
+**The screw is not meshed.** `ui::PreloadedBoltOf` (src/ui/BoltLoads.cpp)
+reads the joint `check_fasteners` derives -- the layers on the axis, the
+washers, the nut or the tapped part -- as a `fem::PreloadedBolt`: the plane
+and radius its head bears on (a washer's outside where there is one), the
+same under its nut, or the bore of a tapped part over the engaged length,
+its stiffness k_b (Shigley eq. 8-17) and its preload. The mesh's boundary
+facets on those faces are found after meshing (`MeshPlannedStudy`), and
+the bolt is a spring of k_b between them whose initial shortening makes
+its tension exactly F_i with nothing else loading the joint.
+
+**The solve does not change K** (`fem::SolveBoltedCases`,
+src/core/fem/FemSolver.cpp). Each case x_k, a zero case (to take gravity
+and prescribed displacements off the rest), and a unit clamp y_j per bolt
+(equal and opposite uniform tractions on its two facet sets, c_j their
+nodal vector) are solved on one factorisation, or one iterative or GPU
+solve each. With H = C^T Y, the joint's flexibility between the bearing
+faces, and D = diag(k_b), the tensions are T = F_i - (D^-1 + H)^-1 C^T x_k
+and the answer u = x_k + Y T -- exact for a spring bolt (Woodbury). The
+case is then handed to `SolveCases` as a given answer against the case's
+loads plus the bolts' forces (`fem::BoltClamp`), so the residual
+|Ku - f| <= 1e-6 |f| is checked as every answer's is, and stresses,
+reactions and interface forces come from u by the one path. Each case's
+result keeps `bolts` {load, screw, preload_n, force_n, stiffness_n_mm,
+member_stiffness_n_mm} (vNEXT); the member stiffness is 1/H_jj, the clamped
+parts' own between the bearing faces, and `study_results` adds the joint
+constant k_b / (k_b + k_m) per screw.
+
+**The clamp is bonded.** Below separation a preloaded joint is linear and
+a bonded interface is that joint; past it a bond pulls the parts together
+where the joint has opened. So the parts the screw clamps are `meshed` or
+`bonded`, the bolt check says when a case has opened the joint
+(separation fails), and what the model cannot honour is refused
+(`fem::PreloadRefusal`, the planner), naming it: a part study, a beam, a
+modal, buckling or topology study, a CalculiX solve, a contact anywhere in
+the study, nonlinear, a thermal load, a topology result's shape; a screw,
+nut or washer that takes part; a head or nut bearing on a part that is not
+meshed or bonded; a countersunk head (it bears on a cone); a screw that
+clamps nothing; a preload of 0 N or less stated, a load case named, a face,
+or the same screw twice. `add_load` checks all of it before the study
+changes.
+
+**The bolt check reads it.** `check_fasteners {loads: {study, case?}}` on
+a study that preloads the screw takes its tension F_b from the study for
+`tension` and `combined`, and the clamp F_m (the least across its
+interfaces, the interface force's pull negated) for `separation` -- value
+F_i - F_m against F_i, which is (1 - C) P in Shigley's terms -- and `slip`;
+the axial load is F_b - F_m, and `study_joint_constant` (F_b - F_i) / P
+stands beside Shigley's `joint_constant`. A screw the study does not
+preload, crossing an interface a preloaded one crosses, is unchecked:
+that interface's force carries the other's clamp.
+
+In the GUI a preload is a row among the study's loads (`Preload  <screw>`,
+its tension or *its tightening*), added from a screw's row in the
+simulation tree (*Preload in this study*, greyed with the reason where it
+cannot be); its settings are *From its tightening* or a tension in N.
+
+**The mesh must resolve the rings.** The facets a head or nut presses
+are picked by their centroids, so a mesh coarse beside the ring's width
+(2 mm for an M8 in a 9 mm hole) presses the wrong area. The facets'
+area against the ring's, pi (R^2 - r^2) with r the innermost corner they
+reach, is held to 20 %, and a coarser mesh is refused, asking for a
+refinement on each bore (`RingCover` in src/core/fem/FemStudy.cpp).
+
+Measured with an M8 8.8 and its nut through two 10 mm steel plates
+(tests/test_bolt_loads.cpp, the plates bonded):
+
+- preload alone, 60 mm square plates held by the lower one's end face:
+  F_i = 15 921 N, the screw holds F_i to 1e-6, the support reacts
+  nothing, the interface carries F_i to 1 %, and the mean axial stress at
+  the top face's nodes inside the bearing ring is -212 MPa against the
+  hand -F_i / (pi/4 (d_w^2 - d_h^2)) = -230 MPa (8 %; held to 15 %);
+- 20 mm square plates pulled apart along the axis with 4 kN (up on the
+  upper one's top, down on the lower one's bottom, so the support reacts
+  nothing): the clamp is F_b - P across the interface to 1 %; the solve's
+  k_m is 1.45e6 N/mm against the frustum's 2.01e6 (the plates are narrower
+  than its cone; held to 35 %), so C = k_b / (k_b + k_m) = 0.21; the
+  screw takes 0.084 P, a load introduction factor n = 0.40 -- the pull is
+  spread over the plates' faces, most of it outside the rings -- the same
+  on a 2 mm and a 1.5 mm mesh. That is the number a frustum and an assumed
+  n cannot give. A pull that also bends the joint (the lower plate held at
+  a far end) read n = 0.40 and 0.65 on those two meshes: the share is then
+  a small difference of a large deflection, and needs a finer mesh;
+- the bolt check reads F_b, F_m and (F_b - F_i) / (F_b - F_m) off the
+  study.
+
+A bonded interface wider than the screw's cone carries a pull far from the
+screw as glue, where the real joint opens at its edges: the separation row
+reads the net clamp, not where the interface is locally in tension, so on
+wide flanges a passing separation row does not show that their edges stay
+shut (the stress across the interface does).
 
 ## The simulation document (core)
 
