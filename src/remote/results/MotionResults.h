@@ -370,7 +370,8 @@ LOBOLE_RESULT(MateRangeEndRow, state, limit_deg, limit_mm, clash_at_deg,
 struct MateRangeAnswer {
   uint64_t mate;
   std::string name;
-  std::string dof; // rotation | offset
+  // "rotation" or "offset".
+  std::string dof;
   std::optional<double> start_deg;
   std::optional<double> start_mm;
   MateRangeEndRow max;

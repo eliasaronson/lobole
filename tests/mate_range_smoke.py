@@ -6,13 +6,16 @@
 (docs/assemblies/README.md#finding-a-mates-range): a door on a hinge swung
 both ways into a post; the found ends checked by `interference` (clear at
 the limit, a clash just past it); the query changing nothing; `apply` with
-a margin as one undo step; and the refusals -- an unknown mate, a fastened,
+a margin as one undo step; a cancel, which writes nothing; and the
+refusals -- an unknown mate, a fastened,
 a ball and a planar mate, a cylindrical without its dof, a step or margin in
 the other DOF's unit, a margin without apply.
 """
 import os
 import sys
 import tempfile
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lobole.client import Client  # noqa: E402
@@ -49,6 +52,46 @@ def mate(d, mid):
 
 def clash(d, a, b):
     return d.call("interference", a=a, b=b)["clash"]
+
+
+def cancel_mate_range(d, port, h):
+    """A search on a hair-fine step runs for minutes; cancelling its
+    `mate_range` job stops it, the waiting call is refused saying so, the
+    job is reaped, and its `apply` wrote nothing."""
+    other = Client.wait_for(port)
+    out = {}
+
+    def go():
+        try:
+            out["answer"] = d.call("mate_range", mate=h, step_deg=0.0005,
+                                   apply=True)
+        except Exception as e:  # noqa: BLE001 -- the refusal is the point
+            out["error"] = str(e)
+
+    worker = threading.Thread(target=go)
+    worker.start()
+    job, deadline = None, time.time() + 30
+    while job is None:
+        job = next((j for j in other.call("background_jobs")["jobs"]
+                    if j["kind"] == "mate_range"), None)
+        if job is None:
+            expect(worker.is_alive() and time.time() < deadline,
+                   f"no mate_range job while the call waited: {out}")
+            time.sleep(0.02)
+    expect(job["cancellable"] is True, f"a mate_range job cancels: {job}")
+    other.call("cancel_background_job", kind="mate_range")
+    worker.join(60)
+    expect(not worker.is_alive(), "the cancelled mate_range never answered")
+    expect("cancelled" in out.get("error", ""),
+           f"the waiting call is refused as cancelled: {out}")
+    deadline = time.time() + 5
+    while any(j["kind"] == "mate_range"
+              for j in other.call("background_jobs")["jobs"]):
+        expect(time.time() < deadline,
+               "the mate_range job is still listed 5 s after it answered")
+        time.sleep(0.05)
+    expect("limits" not in mate(d, h), "a cancelled apply wrote nothing")
+    other.close()
 
 
 def main():
@@ -114,6 +157,8 @@ def main():
         expect(stepped["step_stated"] and abs(stepped["step_deg"] - 5) < 1e-9,
                stepped)
         expect(abs(stepped["max"]["limit_deg"] - hi) < 2 * res, stepped)
+
+        cancel_mate_range(d, app.port, h)
 
         # apply: the range found, pulled in by the margin, one undo step.
         applied = d.call("mate_range", mate=h, apply=True, margin_deg=1)

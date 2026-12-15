@@ -6,8 +6,9 @@
 // The pair checks a motion run makes, shared by the run (MotionStudy.cpp)
 // and the range search (MateRange.cpp): every body of a flattened assembly
 // placed with its world box, the box test, the mesh classification and the
-// exact boolean (non-destructive, docs/inspect/README.md#query-booleans-are-
-// non-destructive). Internal to src/core: nothing outside those two reads it.
+// exact boolean (non-destructive:
+// docs/inspect/README.md#query-booleans-are-non-destructive).
+// Internal to src/core: nothing outside those two reads it.
 
 #include "core/AssemblySolve.h"
 #include "core/Measure.h"
