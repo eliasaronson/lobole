@@ -259,6 +259,32 @@ CALIPER = {"name": "ISR 22-049", "piston_d": 25.0, "pistons": 2,
            "swept_h": 27.0, "pitch": 56.0, "bolt_offset": 15.0,
            "mass_kg": 0.29, "len_est": 80.0, "width_est": 46.0,
            "over_disc_est": 12.0}
+# The front's: ISR 22-048 (ISR's product page, isrbrakes.se/products/
+# calipers/22-048.html): 4 x 25 mm pistons, two ISR 29-002 pads a side
+# (the 22-049's pad), the same 150-250 mm disc, 4.6-5.0 mm thick, the
+# same 27 mm swept height, M10 x 1.25 inlet, 0.46 kg with pads; "for
+# light-weight cars such as Formula SAE cars", the car version's inlet
+# in a cap. Twice the 22-049's piston area a side: the front's larger
+# clamp is what moves the brake balance forward (the ideal front share
+# 0.74) and lowers the pedal force (fs_controls.pedals). WPI's EV24 runs
+# the same pair (4-piston ISR front, 2-piston rear; their brake
+# calculations, digital.wpi.edu). Its body length and bolt pitch are NOT
+# published: the 22-049's 80 mm and 56 mm, each one pad's length (28 mm,
+# the second piston's pitch) longer, are ESTIMATES; its section (width,
+# over the disc) the 22-049's, the same pads and pistons.
+CALIPER_FRONT = dict(CALIPER, name="ISR 22-048", pistons=4, mass_kg=0.46,
+                     len_est=108.0, pitch=84.0)
+CALIPERS = {"front": CALIPER_FRONT, "rear": CALIPER}
+
+
+def caliper(axle):
+    """The caliper on `axle`'s corners (front: ISR 22-048, rear: 22-049)."""
+    return CALIPERS[axle]
+
+
+# brake_layout reads the caliper's section, the same on both axles
+for _k in ("swept_h", "width_est", "over_disc_est", "piston_d"):
+    assert CALIPER_FRONT[_k] == CALIPER[_k], _k
 # The disc and the caliper inside the BOUGHT wheel (fs_spec RIM_BOUGHT,
 # scratch/fs_ev/wheels.md): brake_layout() below sets the disc's size and
 # where the stack sits. CAL_R_IN_MARGIN: the caliper's body reaches 2 mm
@@ -371,20 +397,22 @@ def bearing_life_check(axle="front"):
     return out
 
 
-def piston_area_a_side():
-    """The pistons' area on ONE side of the disc (mm^2): an opposed
+def piston_area_a_side(axle="front"):
+    """The pistons' area on ONE side of `axle`'s discs (mm^2): an opposed
     caliper's pistons push the two pads, half of them each, so the clamp on
     each face is the line pressure on half the pistons. (Until 2026-12-14
     this was all the pistons' area, which halved the line pressure and the
     pedal force the brakes were sized at.)"""
-    return CALIPER["pistons"] / 2 * math.pi * CALIPER["piston_d"] ** 2 / 4
+    c = caliper(axle)
+    return c["pistons"] / 2 * math.pi * c["piston_d"] ** 2 / 4
 
 
 def brake_check():
-    """Pressure for the braking case's torque at the effective radius."""
+    """Pressure in the FRONT circuit for the braking case's torque at the
+    effective radius (the front corner's design case)."""
     lc = load_cases("front")["braking"]
     r_eff = DISC_OD / 2 - CALIPER["swept_h"] / 2
-    area = piston_area_a_side()
+    area = piston_area_a_side("front")
     # two pad faces, each pushed by the pistons on its side
     f_clamp = lc["brake_torque_nm"] * 1000 / (2 * MU_PAD * r_eff)
     return {"r_eff_mm": r_eff, "torque_nm": lc["brake_torque_nm"],
@@ -503,6 +531,16 @@ CALIPER_TO_WHEEL_MIN = 3.0   # mm, the caliper to the wheel's centre
 # and low, the ball joints top and bottom): its centre line at this angle
 # from +X_forward toward up, in the wheel plane.
 CALIPER_ANGLE_DEG = 40.0
+
+
+def caliper_angle(axle):
+    """The caliper's centre angle on `axle` (degrees): the front's longer
+    ISR 22-048 turned up by its extra half length, so its lower (inlet)
+    end stands where the 22-049's does and the hard line's way out of the
+    inlet (fs_brakes.upright_line_vias) is the same on both axles."""
+    rm = sum(BRAKE["cal_r"]) / 2.0
+    extra = (caliper(axle)["len_est"] - CALIPER["len_est"]) / 2.0
+    return CALIPER_ANGLE_DEG + math.degrees(extra / rm)
 
 # --- the scatter shield (T 7.3.4 / 7.3.2) ----------------------------------
 # T 7.3.4: the motor's housing or a separate shield of non-perforated 2 mm

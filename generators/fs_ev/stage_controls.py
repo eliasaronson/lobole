@@ -1434,17 +1434,20 @@ def main():
             "aip_x", "bulkhead_rear_x", "pivot", "face", "bar",
             "arm_driver_mm", "arm_mc_mm", "ratio", "line_bar_1_5g",
             "bar_wall_mm",
-            "bore_rows", "bore_in", "bore_area_mm2", "pedal_n_1_5g",
-            "pedal_force_target_met",
+            "bore_rows", "bores_in", "bore_areas_mm2", "circuit_pistons", "bores_passed_over",
+            "pedal_n_1_5g", "pedal_force_target_met", "balance",
             "line_bar_at_2kn", "mc_front_x", "noncrush_gap_mm")}
         data["pedals"]["master_cylinder"] = C.MC
         data["pedals"]["pedal_force_target_n"] = C.PEDAL_FORCE_TARGET
         data["pedals"]["how"] = (
             "ratio = the foot force's lever about the pivot (the push from "
             "Percy's hip to the pad face) over the MC axis's (the bar 30 "
-            "mm over the pivot, the least the bores leave); bore = the "
-            "largest Tilton 76-series bore whose pedal force for 41.3 bar "
-            "(corner.json, 1.5 g) in both circuits is within the target")
+            "mm over the pivot, the least the bores leave); bores = the "
+            "pair of Tilton 76-series bores (front circuit, rear circuit) "
+            "whose balance bar range brackets the ideal front share over "
+            "mu 1.4-1.8, of those the least pedal force for 1.5 g at the "
+            "ideal balance (fs_controls.brake_bores; the spec's car, the "
+            "built one in car_dynamics' IN 11.1.1)")
         data["seat"] = {"profile": se["profile"], "lowest_z": se["lowest_z"],
                         "shell_mm": S.SEAT_SHELL_MM,
                         "layup": {"skin_mm": C.SEAT_SKIN,

@@ -376,8 +376,9 @@ def main():
                        "static_safety": {a: C.bearing_life_check(a)
                                          for a in ("front", "rear")}}
     rec["layout_u_mm"] = C.LAYOUT
-    rec["brake"] = {"disc_od": C.DISC_OD, "caliper": C.CALIPER,
-                    "layout": C.BRAKE, **C.brake_check()}
+    rec["brake"] = {"disc_od": C.DISC_OD, "caliper": C.CALIPER_FRONT,
+                    "calipers": C.CALIPERS, "layout": C.BRAKE,
+                    **C.brake_check()}
     import corner_wheel as W
     rec["wheel"] = {
         "tire": W.TIRE["name"], "rim": W.RIM["name"],

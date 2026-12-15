@@ -139,15 +139,16 @@ def build_parts(app, pts, sx):
     p.material("titanium_6al4v", body=2)
     spin_frame(p, pts["axle"])
     made[f"disc_{sx}"] = p
-    # caliper (ISR 22-049 envelope; length and width estimated): a C round
-    # the disc, its two halves and the bridge over the disc's edge
+    # caliper (ISR 22-048 front, 22-049 rear: fs_corner.CALIPERS; length
+    # and width estimated): a C round the disc, its two halves and the
+    # bridge over the disc's edge
     p = U.fresh_part(app, f"caliper_{sx}")
     r1, r2 = C.BRAKE["cal_r"]
     zc = sum(L["disc"]) / 2
     half_w = C.CALIPER["width_est"] / 2
     r_mid = (r1 + r2) / 2
-    ang = math.degrees(C.CALIPER["len_est"] / r_mid)
-    pl = U.sector_plane(C.CALIPER_ANGLE_DEG - ang / 2)
+    ang = math.degrees(C.caliper(pts["axle"])["len_est"] / r_mid)
+    pl = U.sector_plane(C.caliper_angle(pts["axle"]) - ang / 2)
     gap = C.DISC_T / 2 + 1.5
     for nm, zz in (("inboard half", (zc - half_w, zc - gap)),
                    ("outboard half", (zc + gap, zc + half_w))):

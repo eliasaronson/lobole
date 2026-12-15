@@ -79,7 +79,7 @@ def points(g_gear, axle="front"):
     rear "TRO" is the toe link's outer end."""
     g, X, Y, Z = frame_vectors(axle)
     kp = g["UBJ"] - g["LBJ"]
-    th = math.radians(C.CALIPER_ANGLE_DEG)
+    th = math.radians(C.caliper_angle(axle))
     r_cal = C.DISC_OD / 2 - C.CALIPER["swept_h"] / 2
     return {
         "axle": axle,
@@ -126,12 +126,12 @@ def caliper_recess(part, pts, r_in):
     """The room the caliper's inboard half takes out of the upright: a
     sector from its mounting face (the end wall's inboard plane) outboard,
     from just outside the snout to the rim limit."""
-    half = math.degrees(C.CALIPER["len_est"] / 2 / 90.0) + 6.0
+    half = math.degrees(C.caliper(pts["axle"])["len_est"] / 2 / 90.0) + 6.0
     z0 = pts["cal_face_z"]
     return _revolve(part, "caliper room",
                     [(r_in, z0), (R_OUT + 2.0, z0), (R_OUT + 2.0, z0 + 60),
                      (r_in, z0 + 60)],
-                    sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
+                    sector_plane(C.caliper_angle(pts["axle"]) - half), 2 * half)
 
 
 def loads_local(pts):
@@ -320,7 +320,7 @@ def caliper_lug(part, pts):
     web1 = C.LAYOUT["stage1"][1] + 16.0
     z1 = pts["cal_face_z"]
     half = 26.0
-    plane = sector_plane(C.CALIPER_ANGLE_DEG - half)
+    plane = sector_plane(C.caliper_angle(pts["axle"]) - half)
     return _revolve(part, "caliper lug",
                     [(R_OUT - 34.0, web1 - 0.5), (R_OUT, web1 - 0.5),
                      (R_OUT, z1), (R_OUT - 34.0, z1)], plane, 2 * half)
@@ -685,7 +685,8 @@ def machined(app, pts, name="upright_FL"):
     # the caliper lug: a sector off the gearbox wall out to the caliper's
     # mounting face, the caliper's room left
     zc = pts["cal_face_z"]
-    half = math.degrees(C.CALIPER["len_est"] / 2 / 90.0) + 4.0
+    half = math.degrees(C.caliper(pts["axle"])["len_est"] / 2 / 90.0) \
+        + 4.0
     # (it starts over the stage-1 wall: the caliper sits just outboard of
     # that wall since the bought rim moved the brake inboard, and a lug as
     # thin as the gap between them would bend under the caliper's torque)
@@ -693,7 +694,7 @@ def machined(app, pts, name="upright_FL"):
     lug = _revolve(part, "caliper lug",
                    [(seat_o - 3.0, lz0), (R_OUT - 2.0, lz0),
                     (R_OUT - 2.0, zc), (seat_o - 3.0, zc)],
-                   sector_plane(C.CALIPER_ANGLE_DEG - half), 2 * half)
+                   sector_plane(C.caliper_angle(pts["axle"]) - half), 2 * half)
     body = _bool(part, "+caliper lug", body, lug, "union")
     # the caliper's room, out of the end wall's outside in its sector
     body = _bool(part, "-caliper room", body,

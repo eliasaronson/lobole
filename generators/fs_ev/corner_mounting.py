@@ -29,7 +29,8 @@ The choices (numbers from fs_corner, corner_wheel and corner_upright):
   (u 28-40) and the bell is carried on to a 3 mm flange lying on it:
   six ISO 4762 M6x10 into the hub's thickened flange, tapped 7 mm blind
   (1.2 d).
-- caliper to upright: the ISR 22-049 takes two M8 on a 56 mm pitch; they
+- caliper to upright: the ISR 22-049 takes two M8 on a 56 mm pitch (the
+  front's 22-048 on 84, an ESTIMATE: fs_corner.CALIPER_FRONT); they
   go in from inboard through the upright's caliper lug (u -30 to -7,
   23 mm) into the caliper's threads, 12 mm: ISO 4762 M8x35.
 - motor to upright: the motor's outboard face sits on the web; a 7075
@@ -76,7 +77,8 @@ DISC_PCD = 2 * 53.0
 DISC_BOLTS = 6
 # caliper to upright
 CAL_R = C.DISC_OD / 2 - C.CALIPER["swept_h"] / 2          # 88.5, the pads
-CAL_PITCH = C.CALIPER["pitch"]                             # 56
+# the bolt pitch: 56 the 22-049's, 84 (an ESTIMATE) the 22-048's
+CAL_PITCH = {ax: C.caliper(ax)["pitch"] for ax in ("front", "rear")}
 LUG_U = (-30.0, -7.0)            # corner_upright.machined: lz0 .. cal face
 CAL_TAP = 12.0
 CAL_BOLT = ("iso4762", "M8", 35.0)
@@ -150,9 +152,9 @@ def ang_pts(n, r, phase=0.0):
              r * math.sin(phase + 2 * math.pi * i / n)) for i in range(n)]
 
 
-def caliper_pts():
-    th = math.radians(C.CALIPER_ANGLE_DEG)
-    dth = (CAL_PITCH / 2.0) / CAL_R
+def caliper_pts(axle):
+    th = math.radians(C.caliper_angle(axle))
+    dth = (CAL_PITCH[axle] / 2.0) / CAL_R
     return [(CAL_R * math.cos(th + s * dth), CAL_R * math.sin(th + s * dth))
             for s in (-1.0, 1.0)]
 
@@ -180,7 +182,7 @@ def axial_holes(pts, u0, u1, dia):
     return [((x, y, 0.0), (0.0, 0.0, 1.0), dia, u0, u1) for x, y in pts]
 
 
-def build_geometry(d, sx, hub_holes_local):
+def build_geometry(d, sx, hub_holes_local, axle):
     """The left corner `sx`'s parts drilled and completed (the right
     ones are their mirror images). `hub_holes_local`: the studs' (x, y)
     in the hub's frame (read off the wheel centre's placement)."""
@@ -210,7 +212,7 @@ def build_geometry(d, sx, hub_holes_local):
                                 HUB_FLANGE[1] + 0.5, 8.4), "stud hole")
     # the caliper's two M8: clearance through the upright's lug, threads in
     # the caliper
-    cp = caliper_pts()
+    cp = caliper_pts(axle)
     M.drill(d, f"upright_mach_{sx}", axial_holes(cp, LUG_U[0] - 0.5,
                                                  LUG_U[1] + 0.5, 9.0),
             "caliper bolt hole")
@@ -382,7 +384,7 @@ def ear_pt():
     return (EAR_R * math.cos(a), EAR_R * math.sin(a))
 
 
-def fasteners_local():
+def fasteners_local(axle):
     """Every fastener of a corner in the corner's frame: (name, standard,
     size, length, head (x, y, u), out, nut at u or None, the part it
     rides on, which frame it is in: 'wheel' (the wheel centre's) or
@@ -397,7 +399,7 @@ def fasteners_local():
     for x, y in ang_pts(DISC_BOLTS, DISC_PCD / 2.0):
         out.append(("bell bolt", *DISC_BOLT, (x, y, BELL_FLANGE_U[1]),
                     (0, 0, 1.0), None, "hub", "upright"))
-    for x, y in caliper_pts():
+    for x, y in caliper_pts(axle):
         out.append(("caliper bolt", *CAL_BOLT, (x, y, LUG_U[0]),
                     (0, 0, -1.0), None, "upright_mach", "upright"))
     return out
@@ -448,7 +450,7 @@ def mount_axle(d, axle):
             if not any(np.hypot(q[0] - a, q[1] - b) < 0.05
                        for a, b in need):
                 need.append((float(q[0]), float(q[1])))
-    build_geometry(d, sx, need)
+    build_geometry(d, sx, need, axle)
     # the end caps: the left on the left motor's placement, the right its
     # mirror (as the right corner's parts are)
     mo = _occ(d, asm, f"motor_{sx}")
@@ -465,7 +467,7 @@ def mount_axle(d, axle):
            d.call("list_occurrences")["occurrences"]}
     n = 0
     for (what, std, size, length, head, out, nut_u, rides,
-         frame) in fasteners_local():
+         frame) in fasteners_local(axle):
         for s in (sx, rx):
             ref = wc[s] if frame == "wheel" else hub[s]
             if frame == "upright" and s == rx:

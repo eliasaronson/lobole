@@ -132,7 +132,7 @@ def calipers():
         u_mid = (zc - hw + zc - gap) / 2.0            # the inboard half
         r1, r2 = C.BRAKE["cal_r"]
         rm = (r1 + r2) / 2.0
-        th = math.radians(C.CALIPER_ANGLE_DEG) - C.CALIPER["len_est"] / \
+        th = math.radians(C.caliper_angle(axle)) - C.caliper(axle)["len_est"] / \
             rm / 2.0                                  # its lower end
         r = 96.0
         # the corner's frame in the car (corner_assembly's spin frame):
@@ -732,17 +732,18 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
     """The pedal force (N) at which each axle locks, regeneration off.
 
     `car`: car_mass' data (the mass, CoG and front share with the driver);
-    `pedals`: the controls stage's (the pedal ratio, the master cylinders'
-    bore, one each circuit, the front circuit's cylinder 1); `brake`: the
-    corner stage's (the caliper, the disc's effective radius), the same
-    corner front and rear. `mu` is the tire's peak (fs_laptime.MU); the
-    pads' fs_corner.MU_PAD. `shares`: the front circuit's share of the
-    bar's push, by default the balance bar's two ends and its middle
-    (fs_controls.BIAS_RANGE).
+    `pedals`: the controls stage's (the pedal ratio, each circuit's master
+    cylinder bore, the front circuit's cylinder 1); `brake`: the corner
+    stage's (each axle's caliper, the disc's effective radius). `mu` is
+    the tire's peak (fs_laptime.MU); the pads' fs_corner.MU_PAD. `shares`:
+    the front circuit's share of the bar's push, by default the balance
+    bar's two ends, its middle and the setting at the ideal balance when
+    the bar reaches it (fs_controls.BIAS_RANGE).
 
     Per axle, the brake force at the tires is c * F (F the pedal force,
-    c = ratio x share / bore x 2 wheels x 2 faces x MU_PAD x the pistons'
-    area a side x r_eff / the loaded radius). Quasi-static, rigid: the
+    c = ratio x share / its bore x its circuit's gain: 2 wheels x 2 faces x
+    MU_PAD x its caliper's pistons' area a side x r_eff / the loaded
+    radius, fs_controls.circuit_gains). Quasi-static, rigid: the
     axle loads move with the deceleration D by m D h / L. The first axle
     locks where its c F meets mu times its load under the deceleration
     both brake; the second where its own c F meets mu times its load at
@@ -761,17 +762,22 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
     wf = W * car["splits"]["front_pct"] / 100.0
     wr = W - wf
     q = h / L
-    cal = brake["caliper"]
-    a_side = cal["pistons"] / 2 * math.pi * cal["piston_d"] ** 2 / 4
-    per_mpa = 2 * 2 * C.MU_PAD * a_side * brake["r_eff_mm"] \
-        / S.TIRE_LOADED_R_MM                      # N at the tires a MPa
-    k = pedals["ratio"] / pedals["bore_area_mm2"] * per_mpa
+    gains, _ = CT.circuit_gains(brake)         # N at the tires a MPa
+    areas = pedals["bore_areas_mm2"]
+    kf = pedals["ratio"] / areas["front"] * gains["front"]
+    kr = pedals["ratio"] / areas["rear"] * gains["rear"]
+    # the balance at which both lock together: the front's share of mu W
+    # at the lock, and the bar's setting that gives it
+    ideal = (wf + mu * q * W) / W
+    s_ideal = CT.bar_for_share(ideal, gains, areas)
+    b = CT.BIAS_RANGE
+    in_range = 0.5 - b <= s_ideal <= 0.5 + b
     if shares is None:
-        b = CT.BIAS_RANGE
-        shares = (0.5 - b, 0.5, 0.5 + b)
+        shares = sorted({0.5 - b, 0.5, 0.5 + b}
+                        | ({round(s_ideal, 3)} if in_range else set()))
     rows = []
     for sf in shares:
-        cf, cr = k * sf, k * (1.0 - sf)
+        cf, cr = kf * sf, kr * (1.0 - sf)
         den = cf - mu * q * (cf + cr)
         first_f = mu * wf / den if den > 0 else math.inf
         first_r = mu * wr / (cr + mu * q * (cf + cr))
@@ -791,20 +797,18 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
                      "all_four_n": round(max(f_lock, r_lock), 1),
                      "line_bar_front_at_lock": round(
                          max(f_lock, r_lock) * pedals["ratio"] * sf
-                         / pedals["bore_area_mm2"] * 10.0, 1)})
+                         / areas["front"] * 10.0, 1)})
     ends = [rows[0], rows[-1]]
     least = min(rows, key=lambda r: r["all_four_n"])
-    # the balance at which both lock together (none of the bar's when
-    # outside its range): the front's share of mu W at the lock
-    ideal = (wf + mu * q * W) / W
     # the negative control: at the bar's rear-heavy end the rear locks
     # first, and the row must report the front's (the later) force
     neg = min(rows, key=lambda r: r["front_share"])
     neg_ok = (neg["first_to_lock"] == "rear" and neg["all_four_n"]
               == neg["front_lock_n"] > neg["rear_lock_n"])
-    # the pedal force for 1.5 g on the tires (both circuits' cylinders
-    # alike, so the bar's setting does not move it)
-    pedal_1_5g = 1.5 * W / k
+    # the pedal force for 1.5 g on the tires with the bar at the ideal
+    # balance (at its nearer end when it does not reach it)
+    s_set = min(max(s_ideal, 0.5 - b), 0.5 + b)
+    pedal_1_5g = 1.5 * W / (kf * s_set + kr * (1.0 - s_set))
     return {
         "pass": least["all_four_n"] <= LOCK_PEDAL_MAX_N and neg_ok,
         "settings": rows, "ends": ends,
@@ -812,6 +816,10 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
         "least_at_front_share": least["front_share"],
         "limit_n": LOCK_PEDAL_MAX_N,
         "ideal_front_share": round(ideal, 3),
+        "bar_at_ideal": round(s_ideal, 3),
+        "bar_brackets_ideal": in_range,
+        "bar_brake_share": [round(CT.brake_share(s, gains, areas), 3)
+                            for s in (0.5 - b, 0.5 + b)],
         "negative_control": {"front_share": neg["front_share"],
                              "first_to_lock": neg["first_to_lock"],
                              "reported_n": neg["all_four_n"],
@@ -821,11 +829,13 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
                    "front_pct": car["splits"]["front_pct"],
                    "wheelbase_mm": S.WHEELBASE_MM, "mu_tire": mu,
                    "mu_pad": C.MU_PAD, "ratio": round(pedals["ratio"], 3),
-                   "bore_area_mm2": pedals["bore_area_mm2"],
-                   "pistons_a_side_mm2": round(a_side, 1),
+                   "bore_areas_mm2": areas,
+                   "gain_n_per_mpa": {k_: round(v, 1)
+                                      for k_, v in gains.items()},
                    "r_eff_mm": brake["r_eff_mm"],
                    "loaded_r_mm": round(S.TIRE_LOADED_R_MM, 1)},
         "pedal_n_at_1_5g": round(pedal_1_5g, 0),
+        "pedal_force_target_n": CT.PEDAL_FORCE_TARGET,
         "how": "quasi-static, rigid, regeneration off (IN 11.1.3): the "
         "first axle locks where its brake force meets mu of its load under "
         "the deceleration both brake; the second at mu of its load at mu g "
@@ -842,6 +852,8 @@ def lock_line(lk):
             f"front {e['front_lock_n']} N, rear {e['rear_lock_n']} N, "
             f"{e['first_to_lock']} first") for e in lk["ends"]},
         "ideal_front_share": lk["ideal_front_share"],
+        "bar_brake_share": lk["bar_brake_share"],
+        "bar_at_ideal": lk["bar_at_ideal"],
         "pedal_n_at_1_5g": lk["pedal_n_at_1_5g"],
         "negative_control_reports_front_n": lk["negative_control"][
             "reported_n"],

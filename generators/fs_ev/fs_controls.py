@@ -82,8 +82,8 @@ def brake_line_bar():
     c = S.read_stage_data("corner")
     if not c or "brake" not in c:
         import fs_corner as C
-        br = {"disc_od": C.DISC_OD, "caliper": C.CALIPER,
-              "layout": C.BRAKE, **C.brake_check()}
+        br = {"disc_od": C.DISC_OD, "caliper": C.CALIPER_FRONT,
+              "calipers": C.CALIPERS, "layout": C.BRAKE, **C.brake_check()}
         return float(br["line_bar"]), br
     return float(c["brake"]["line_bar"]), c["brake"]
 
@@ -392,6 +392,107 @@ MC_OUTLET_BEHIND_FRONT = 20.0  # its -3AN top outlet (the end port is
 #                               ahead of the bulkhead's rear plane, T 3.20.1)
 
 
+# --- the brakes' balance and the master cylinders' bores --------------------
+# The tire's peak the balance must reach either way: fs_laptime.MU's 1.6
+# a slick's warm peak, 1.4 a cold or worn one, 1.8 one on a grippy surface
+# (a design spread, stated: the ideal front share moves 0.035 a 0.2 of mu)
+BALANCE_MU = (1.4, 1.6, 1.8)
+
+
+def circuit_gains(brake):
+    """Each circuit's brake force at the tires (N) per MPa of its line
+    pressure: its two corners' calipers (fs_corner.CALIPERS: the front's
+    22-048, the rear's 22-049), each clamping both faces with half its
+    pistons at the pads' MU_PAD on the disc's effective radius, through the
+    loaded radius. One circuit an axle (T 6.1.2): cylinder 1 the front."""
+    import fs_corner as C
+    cals = brake.get("calipers") or {"front": brake["caliper"],
+                                     "rear": brake["caliper"]}
+    out = {}
+    for ax in ("front", "rear"):
+        c = cals[ax]
+        a_side = c["pistons"] / 2 * math.pi * c["piston_d"] ** 2 / 4
+        out[ax] = 2 * 2 * C.MU_PAD * a_side * brake["r_eff_mm"] \
+            / S.TIRE_LOADED_R_MM
+    return out, {ax: 2 * cals[ax]["pistons"] for ax in ("front", "rear")}
+
+
+def ideal_front_share(front_frac, h_mm, mu):
+    """The front's share of the braking force at which both axles reach mu
+    together: its static share plus mu h / L of the weight moved forward."""
+    return front_frac + mu * h_mm / S.WHEELBASE_MM
+
+
+def brake_share(s, gains, areas):
+    """The front's share of the braking force when the balance bar gives
+    the front cylinder `s` of the push."""
+    f = gains["front"] * s / areas["front"]
+    r = gains["rear"] * (1.0 - s) / areas["rear"]
+    return f / (f + r)
+
+
+def bar_for_share(x, gains, areas):
+    """The bar's front share that gives the front `x` of the braking."""
+    k = gains["front"] / areas["front"] * areas["rear"] / gains["rear"]
+    return x / (x + k * (1.0 - x))
+
+
+def brake_bores(ratio, brake, mass_kg=None, cog_mm=None, front_frac=None):
+    """The two master cylinders' bores (Tilton 76-series, MC["bores_in"]):
+    of every pair, those whose balance bar range (0.5 +- BIAS_RANGE of the
+    push to the front) brackets the ideal front share over BALANCE_MU, and
+    of those the least pedal force for 1.5 g with the bar at the ideal (a
+    smaller bore is less force and more travel: the travel is checked by
+    bots()). The car is the spec's (fs_hardpoints: the mass with driver,
+    the CoG, the front share): the built car's balance and force are
+    car_dynamics' (fs_brakes.lock_forces). Refuses when no pair brackets."""
+    import fs_hardpoints as H
+    m = H.CAR_KG if mass_kg is None else mass_kg
+    h = H.COG_H if cog_mm is None else cog_mm
+    ff = H.FRONT_FRAC if front_frac is None else front_frac
+    W = m * S.G
+    gains, pistons = circuit_gains(brake)
+    lo_mu, mu, hi_mu = BALANCE_MU
+    span = (ideal_front_share(ff, h, lo_mu), ideal_front_share(ff, h, hi_mu))
+    ideal = ideal_front_share(ff, h, mu)
+    rows = []
+    bores = MC["bores_in"]
+    for bf in bores:
+        for br in bores:
+            A = {"front": math.pi / 4.0 * (bf * 25.4) ** 2,
+                 "rear": math.pi / 4.0 * (br * 25.4) ** 2}
+            ends = (brake_share(0.5 - BIAS_RANGE, gains, A),
+                    brake_share(0.5 + BIAS_RANGE, gains, A))
+            # the line pressures for 1.5 g at the ideal balance (MPa)
+            pf = ideal * 1.5 * W / gains["front"]
+            pr = (1.0 - ideal) * 1.5 * W / gains["rear"]
+            rows.append({
+                "bore_in": {"front": bf, "rear": br},
+                "area_mm2": {k: round(v, 1) for k, v in A.items()},
+                "bar_brake_share": [round(e, 3) for e in ends],
+                "brackets": ends[0] <= span[0] and ends[1] >= span[1],
+                "bar_at_ideal": round(bar_for_share(ideal, gains, A), 3),
+                "ideal_front_share": round(ideal, 3),
+                "ideal_span": [round(v, 3) for v in span],
+                "line_bar_1_5g": {"front": round(pf * 10.0, 1),
+                                  "rear": round(pr * 10.0, 1)},
+                "pedal_n_at_1_5g": round((pf * A["front"] + pr * A["rear"])
+                                         / ratio, 1)})
+    ok = [r for r in rows if r["brackets"]]
+    if not ok:
+        raise SystemExit(
+            "fs_controls.brake_bores: no pair of Tilton 76-series bores "
+            f"brackets the ideal front share {span[0]:.3f}-{span[1]:.3f} "
+            f"within the balance bar's 0.5 +- {BIAS_RANGE}")
+    pick = min(ok, key=lambda r: (r["pedal_n_at_1_5g"],
+                                  -r["bore_in"]["front"]))
+    return {"pick": pick, "rows": rows, "pistons": pistons,
+            "design": {"mass_kg": m, "cog_mm": h, "front_frac": ff,
+                       "mu": list(BALANCE_MU),
+                       "gain_n_per_mpa": {k: round(v, 1)
+                                          for k, v in gains.items()}}}
+
+
 def pedals(L):
     """The pedal box from the frame's layout L (fs_frame.layout()): the
     pivot, the pad, the bar, the master cylinders and the pedal ratio."""
@@ -446,31 +547,31 @@ def pedals(L):
     ratio = arm_drv / BAR_ABOVE_PIVOT            # the MC axes are
     #                                              horizontal at bar height
     bar_p, brake = brake_line_bar()
-    rows = []
-    for b_in in MC["bores_in"]:
-        a = math.pi / 4.0 * (b_in * 25.4) ** 2
-        f = 2.0 * bar_p * 0.1 * a / ratio        # two MCs, one each circuit
-        rows.append({"bore_in": b_in, "area_mm2": round(a, 1),
-                     "pedal_n_at_1_5g": round(f, 1)})
-    # the largest bore (shortest pedal travel for the calipers' fluid)
-    # whose pedal force at 1.5 g is within the target
-    ok = [rw for rw in rows if rw["pedal_n_at_1_5g"] <= PEDAL_FORCE_TARGET]
-    # none within the target: the smallest bore, its force stated
-    # (pedal_force_target_met) rather than a target quietly moved
-    pick = (max(ok, key=lambda rw: rw["bore_in"]) if ok
-            else min(rows, key=lambda rw: rw["bore_in"]))
-    a = pick["area_mm2"]
+    bb = brake_bores(ratio, brake)
+    pick = bb["pick"]
     mc_front = aip_x + NONCRUSH_MIN + NONCRUSH_DESIGN
     flange = mc_front + MC["plug_mm"] + MC["body_ahead_of_flange_mm"]
-    p2k = BRAKE_PEDAL_N * ratio / 2.0 / a        # MPa in each circuit
-    return {"aip_x": aip_x, "bulkhead_rear_x": bulk_rear, "tray": tray,
+    # each circuit's pressure at T 6.1.10's 2 kN, at the end of the bar
+    # that loads it most
+    F2k = BRAKE_PEDAL_N * ratio
+    p2k = {"front": F2k * (0.5 + BIAS_RANGE) / pick["area_mm2"]["front"],
+           "rear": F2k * (0.5 + BIAS_RANGE) / pick["area_mm2"]["rear"]}
+    pd = {"aip_x": aip_x, "bulkhead_rear_x": bulk_rear, "tray": tray,
             "pivot": piv, "face": face, "foot_dir": fdir, "bar": bar,
             "arm_driver_mm": arm_drv, "arm_mc_mm": BAR_ABOVE_PIVOT,
-            "ratio": ratio, "line_bar_1_5g": bar_p, "bar_wall_mm": bar_wall, "bore_rows": rows,
-            "bore_in": pick["bore_in"], "bore_area_mm2": a,
+            "ratio": ratio, "bar_wall_mm": bar_wall,
+            "line_bar_1_5g": pick["line_bar_1_5g"],
+            "bore_rows": bb["rows"], "bores_in": pick["bore_in"],
+            "bore_areas_mm2": pick["area_mm2"],
+            "circuit_pistons": bb["pistons"],
             "pedal_n_1_5g": pick["pedal_n_at_1_5g"],
-            "pedal_force_target_met": bool(ok),
-            "line_bar_at_2kn": round(p2k * 10.0, 1),
+            "pedal_force_target_met": pick["pedal_n_at_1_5g"]
+            <= PEDAL_FORCE_TARGET,
+            "balance": {k: pick[k] for k in (
+                "bar_brake_share", "ideal_front_share", "ideal_span",
+                "bar_at_ideal")} | {"design": bb["design"]},
+            "line_bar_at_2kn": {k: round(v * 10.0, 1)
+                                for k, v in p2k.items()},
             "mc_front_x": mc_front, "mc_flange_x": flange,
             "mc_bracket_x": (flange - MC_BRACKET_T, flange),
             # the bracket's gussets, ahead of it: at its two edges and
@@ -503,6 +604,40 @@ def pedals(L):
             "mc_ys": (BRAKE_Y - MC_SPACING / 2.0, BRAKE_Y + MC_SPACING / 2.0),
             "noncrush_gap_mm": mc_front - aip_x,
             "corner_brake": brake}
+    # brake_bores ranks the pairs by pedal force; a smaller bore is more
+    # travel, and the BOTS must latch before a failed circuit's least
+    # travel (T 6.2.1) with each good circuit still reaching its 1.5 g
+    # pressure (T 6.1.2): the pair is the least force whose travel passes
+    ranked = sorted((r for r in bb["rows"] if r["brackets"]),
+                    key=lambda r: (r["pedal_n_at_1_5g"],
+                                   -r["bore_in"]["front"]))
+    for row in ranked:
+        _apply_bores(pd, row, ratio)
+        bt = bots(pd)
+        if bt["pass"] and bt["one_circuit"]["pass"]:
+            pd["bores_passed_over"] = [
+                r["bore_in"] for r in ranked[:ranked.index(row)]]
+            return pd
+    raise SystemExit("fs_controls.pedals: no bracketing pair of Tilton "
+                     "76-series bores passes the BOTS travel (T 6.2.1)")
+
+
+def _apply_bores(pd, pick, ratio):
+    """Set the master cylinders' pair `pick` (a brake_bores row) on the
+    pedal box pd: its areas, line pressures, pedal force and balance."""
+    F2k = BRAKE_PEDAL_N * ratio
+    pd.update({
+        "line_bar_1_5g": pick["line_bar_1_5g"], "bores_in": pick["bore_in"],
+        "bore_areas_mm2": pick["area_mm2"],
+        "pedal_n_1_5g": pick["pedal_n_at_1_5g"],
+        "pedal_force_target_met": pick["pedal_n_at_1_5g"]
+        <= PEDAL_FORCE_TARGET,
+        "line_bar_at_2kn": {
+            k: round(F2k * (0.5 + BIAS_RANGE) / pick["area_mm2"][k] * 10.0, 1)
+            for k in ("front", "rear")}})
+    pd["balance"] = {k: pick[k] for k in (
+        "bar_brake_share", "ideal_front_share", "ideal_span",
+        "bar_at_ideal")} | {"design": pd["balance"]["design"]}
 
 
 # --- the brake pedal's travel and its over-travel switch (T 6.2, T 6.1.2) --
@@ -551,10 +686,12 @@ def _rot(piv, p, a):
     return (piv[0] + dx * c - dz * s_, piv[1] + dx * s_ + dz * c)
 
 
-def circuit_stroke(p_bar, bore_area):
-    """One master cylinder's stroke (mm) at p_bar in its circuit."""
-    caliper = math.pi / 4.0 * 25.0 ** 2       # ISR 22-049's 25 mm pistons
-    v = 2 * 2 * caliper * CAL_TAKEUP + CIRCUIT_MM3_BAR * max(p_bar, 0.0)
+def circuit_stroke(p_bar, bore_area, pistons=4):
+    """One master cylinder's stroke (mm) at p_bar in its circuit, whose
+    calipers have `pistons` 25 mm pistons in all (the ISRs': the front's
+    two 22-048 eight, the rear's two 22-049 four)."""
+    caliper = math.pi / 4.0 * 25.0 ** 2
+    v = pistons * caliper * CAL_TAKEUP + CIRCUIT_MM3_BAR * max(p_bar, 0.0)
     return MC_DEAD + v / bore_area
 
 
@@ -609,7 +746,9 @@ def bots(pd):
     BOTS placed where the pad meets it just past the full travel, latched
     before the least failure travel; its flap's hinge against the latch;
     the pedal's stop, and what one circuit brakes with on it."""
-    A = pd["bore_area_mm2"]
+    A1, A2 = pd["bore_areas_mm2"]["front"], pd["bore_areas_mm2"]["rear"]
+    n1, n2 = (pd["circuit_pistons"]["front"],
+              pd["circuit_pistons"]["rear"])
     S_ = MC_SPACING
     F2k = BRAKE_PEDAL_N * pd["ratio"]          # the bar's push at 2 kN
     rows = []
@@ -617,9 +756,9 @@ def bots(pd):
     for f in (0.5 - BIAS_RANGE, 0.5, 0.5 + BIAS_RANGE):
         # f: the sleeve's place from cylinder 1 as a fraction of S;
         # cylinder 2 takes f of the push, cylinder 1 the rest
-        p1 = F2k * (1.0 - f) / A * 10.0
-        p2 = F2k * f / A * 10.0
-        s1, s2 = circuit_stroke(p1, A), circuit_stroke(p2, A)
+        p1 = F2k * (1.0 - f) / A1 * 10.0
+        p2 = F2k * f / A2 * 10.0
+        s1, s2 = circuit_stroke(p1, A1, n1), circuit_stroke(p2, A2, n2)
         d = s1 * (1.0 - f) + s2 * f
         full = max(full, d)
         rows.append({"share_cyl_1": round(1.0 - f, 2),
@@ -628,9 +767,12 @@ def bots(pd):
     cock = S_ * math.tan(math.radians(BAR_COCK_MAX_DEG))
     fail = []
     for f in (0.5 - BIAS_RANGE, 0.5 + BIAS_RANGE):
-        for failed, w in (("cylinder 1", 1.0 - f), ("cylinder 2", f)):
-            d0 = circuit_stroke(0.0, A) + w * cock
-            d2 = circuit_stroke(F2k / A * 10.0, A) + w * cock
+        for failed, w, Ag, ng in (("cylinder 1", 1.0 - f, A2, n2),
+                                  ("cylinder 2", f, A1, n1)):
+            # the good cylinder strokes; the failed one runs on until the
+            # bar cocks to its stop
+            d0 = circuit_stroke(0.0, Ag, ng) + w * cock
+            d2 = circuit_stroke(F2k / Ag * 10.0, Ag, ng) + w * cock
             fail.append({"share_cyl_1": round(1.0 - f, 2), "failed": failed,
                          "bar_mm_touch": round(d0, 2),
                          "deg_touch": round(pedal_angle(pd, d0), 2),
@@ -671,12 +813,18 @@ def bots(pd):
     fold_max = math.degrees(math.atan2(lever - 20.0, 3.0 + 9.0 + 34.0))
     # T 6.1.2: what the good circuit reaches with the pedal on its stop
     d_stop = pd["arm_mc_mm"] * math.sin(math.radians(stop))
-    worst_w = max(r["weight"] for r in fail)
-    s_good = d_stop - worst_w * cock
-    p_good = max(0.0, (s_good - MC_DEAD) * A
-                 - 2 * 2 * math.pi / 4.0 * 25.0 ** 2 * CAL_TAKEUP) \
-        / CIRCUIT_MM3_BAR
-    need = pd["line_bar_1_5g"]
+    good = {}
+    for failed, good_c, Ag, ng in (("cylinder 1", "rear", A2, n2),
+                                   ("cylinder 2", "front", A1, n1)):
+        worst_w = max(r["weight"] for r in fail if r["failed"] == failed)
+        s_good = d_stop - worst_w * cock
+        p_g = max(0.0, (s_good - MC_DEAD) * Ag
+                  - ng * math.pi / 4.0 * 25.0 ** 2 * CAL_TAKEUP) \
+            / CIRCUIT_MM3_BAR
+        need_g = pd["line_bar_1_5g"][good_c]
+        good[good_c] = {"failed": failed, "bar_at_stop": round(p_g, 1),
+                        "needed_bar": round(need_g, 1),
+                        "pass": p_g >= need_g}
     worst_2kn = max(r["deg_2kn"] for r in fail)
     return {
         "full_travel": rows, "full_travel_deg": round(deg_full, 2),
@@ -694,15 +842,14 @@ def bots(pd):
         "pass": (deg_latch <= deg_fail and deg_latch <= stop and hinge_ok
                  and fold <= fold_max),
         "one_circuit": {"bar_at_stop_mm": round(d_stop, 2),
-                        "good_circuit_bar_at_stop": round(p_good, 1),
-                        "needed_bar": round(need, 1),
-                        "pass": p_good >= need,
+                        "good_circuit": good,
+                        "pass": all(v["pass"] for v in good.values()),
                         "how": "the pedal on its stop, the failed "
                         "circuit's cylinder stroked until the bar binds "
                         f"({BAR_COCK_MAX_DEG:.0f} deg), the worst end of "
-                        "the balance range: the good circuit's pressure "
-                        "against the 1.5 g line pressure the brakes were "
-                        "sized for"},
+                        "the balance range: each good circuit's pressure "
+                        "against its own line pressure for 1.5 g at the "
+                        "ideal balance (brake_bores)"},
         "how": "the bar's travel from each circuit's fluid (dead stroke "
         f"{MC_DEAD} mm, {CAL_TAKEUP} mm a piston, {CIRCUIT_MM3_BAR} mm^3/bar:"
         " ESTIMATED) at T 6.1.10's 2 kN over the balance range (40/60 to "

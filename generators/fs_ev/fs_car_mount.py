@@ -1261,7 +1261,8 @@ SOURCES = [
     ("hub_", _m("machined", "6061-T6 (the carrier's output)")),
     ("disc_", _m("machined", "steel friction ring laser-cut and ground, "
                  "riveted to a machined Ti-6Al-4V bell")),
-    ("caliper_", _b("ISR (via HPS)", "22-049", 290.0)),
+    ("caliper_F", _b("ISR (via HPS)", "22-048 (4 x 25 mm, front)", 460.0)),
+    ("caliper_R", _b("ISR (via HPS)", "22-049 (2 x 25 mm, rear)", 290.0)),
     ("Motor end cap", _m("machined", "7075-T6 (corner_mounting)")),
     # accumulator
     ("TSAC floor", _m("sheet", "8ga 5052, its blank")),
@@ -1287,10 +1288,12 @@ SOURCES = [
                            "release")),
     ("Brake pedal", _m("machined", "7075-T6")),
     ("Pedal box", _m("weldment", "6061 tray, bracket and clevises")),
-    ("Master cylinder", _b("Tilton Engineering", "76-625 (76-series, "
-                           "5/8 in bore, flange mount)", why="one a "
-                           "circuit, the second placed as the first's "
-                           "mirror image (a symmetric part)")),
+    ("Master cylinder", lambda: _b(
+        "Tilton Engineering", "76-series, flange mount: " + _mc_pns(),
+        why="one a circuit, the second placed as the first's mirror image "
+        "(the series' body is one envelope for every bore, so one "
+        "modelled part carries both part numbers: the bores are "
+        "controls.json's pedals.bores_in)")),
     ("Brake reservoir hose", _b("Goodridge", "-4 rubber feed hose "
                                 "(200 series) by the metre, two crimped "
                                 "ends", why="cut to length")),
@@ -1334,11 +1337,24 @@ SOURCES = [
 ]
 
 
+def _mc_pns():
+    """The two master cylinders' part numbers, from the controls stage's
+    bores (fs_controls.brake_bores: the front circuit's and the rear's)."""
+    import fs_controls as C
+    b = (S.read_stage_data("controls") or {}).get("pedals", {}).get(
+        "bores_in")
+    if not b:
+        raise SystemExit("fs_car_mount: controls.json has no pedals."
+                         "bores_in (run the controls stage)")
+    return (f"{C.MC_PN[b['front']]} (front circuit, {b['front']} in) and "
+            f"{C.MC_PN[b['rear']]} (rear, {b['rear']} in)")
+
+
 def source_of(name):
     base = name.replace(" (mirrored)", "")
     for pre, spec in SOURCES:
         if base.startswith(pre):
-            return spec
+            return spec() if callable(spec) else spec
     return None
 
 
