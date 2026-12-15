@@ -236,19 +236,6 @@ void RefuseReferencedRepresentationChange(const Document& doc,
         users + " refer to them; delete or re-pick those first");
 }
 
-// A direct edit, a Fillet, Chamfer or Shell, a HolePattern and a Hole on one,
-// and a Draft are tried on a copy of the part before anything is committed
-// (core/FeatureTrial.h, which the GUI's Draft tool shares): one whose own
-// build fails is refused with its error, the document unchanged -- not the
-// features, not the revision, inside a batch or out of one
-// (docs/scripting/rpc.md#a-refused-call-changes-nothing). A size that does
-// not fit is refused with the size that does, in a `diagnostic` of code
-// does_not_fit (docs/scripting/rpc.md#structured-errors). An upstream edit
-// that later breaks a stored one is a broken feature in that edit's regen.
-// An edit that builds is not built again: the copy's evaluation goes into
-// the document's regen cache, which the commit then hits. `at` is the index
-// a modify replaces; absent, the edit is appended.
-
 // A HolePattern's `anchor: {frame}` may name the frame; the feature stores
 // its id. A name or id that is no Frame, DatumPlane or DatumAxis of the part
 // is refused listing the ones it has (datumframe::Find).
@@ -402,6 +389,19 @@ void ResolveAnchorNames(const Document& doc, json& fj) {
     at(fj["target"], "datum_id", AnchorWanted::Plane);
 }
 
+// A direct edit, a Fillet, Chamfer or Shell, a HolePattern and a Hole on one,
+// and a Draft are tried on a copy of the part before anything is committed
+// (core/FeatureTrial.h, which the GUI's Draft tool shares): one whose own
+// build fails is refused with its error, the document unchanged -- not the
+// features, not the revision, inside a batch or out of one
+// (docs/scripting/rpc.md#a-refused-call-changes-nothing). A size that does
+// not fit is refused with the size that does, in a `diagnostic` of code
+// does_not_fit (docs/scripting/rpc.md#structured-errors). An upstream edit
+// that later breaks a stored one is a broken feature in that edit's regen.
+// An edit that builds is not built again: the copy's evaluation goes into
+// the document's regen cache, which the commit then hits. `at` is the index
+// a modify replaces; absent, the edit is appended.
+//
 // True when the edit was tried and built; false when it was not tried.
 bool RefuseFailingDirectEdit(Document& doc, const Feature& f,
                              std::optional<size_t> at) {

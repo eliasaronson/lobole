@@ -186,9 +186,9 @@ TEST_CASE("A draft of a face that goes on into an undrafted one is refused",
 
 // A taper the builder leaves an invalid solid is refused by add_feature with
 // the document unchanged, as a Fillet or Shell that does not build is
-// (RemoteModeling's TriedOnACopy). It was committed as a broken feature:
-// the action matrix counted 424 such fails. The case is its own row: the
-// hole-pattern golden's plate, four faces about the YZ plane, which the
+// (trial::TriedOnACopy, core/FeatureTrial.h). It was committed as a broken
+// feature: the action matrix counted 424 such fails. The case is its own row:
+// the hole-pattern golden's plate, four faces about the YZ plane, which the
 // builder answers with intersecting wires.
 TEST_CASE("add_feature refuses a Draft that leaves an invalid solid",
           "[draft]") {
