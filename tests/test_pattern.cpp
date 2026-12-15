@@ -10,6 +10,7 @@
 #include "core/Document.h"
 #include "core/ElementHistory.h"
 #include "core/Feature.h"
+#include "core/FeatureTrial.h"
 #include "core/MassProps.h"
 #include "core/features/ConvexHullFeature.h"
 #include "core/features/CurveFeature.h"
@@ -160,6 +161,59 @@ TEST_CASE("Mirror of a coil across its own crossing never loses the coil",
   }
   CHECK(total >= seed * (1.0 - 1e-6));
   CHECK(total <= 2.0 * seed * (1.0 + 1e-6));
+}
+
+// The same mirror through add_feature's trial (trial::TryOnACopy,
+// core/FeatureTrial.h): a Pattern is tried on a copy of the part as a Draft
+// or a Shell is, so the mirror the kernel cannot fuse is refused with its
+// own error and the coil left as it was -- not committed broken, as the
+// action matrix's reference/30-coil body.mirror was. A linear pattern of
+// the coil builds on the copy and hands the part its evaluation, so
+// committing it builds nothing again.
+TEST_CASE("A Pattern is tried on a copy: a mirror that cannot fuse is "
+          "refused, a pattern that builds is not built twice",
+          "[pattern]") {
+  Document doc;
+  auto helix = std::make_unique<CurveFeature>("Helix", Curve3DKind::Helix);
+  helix->radius = 10.0;
+  helix->pitch = 5.0;
+  helix->turns = 3.0;
+  doc.AddFeature(std::move(helix));
+  const uint64_t path = doc.GetFeature(0)->GetId();
+  auto sk = std::make_unique<SketchFeature>(
+      "Section",
+      SketchPlane(glm::vec3(10, 0, 0), glm::vec3(0, 62.83185307179586, 5),
+                  glm::vec3(1, 0, 0)));
+  sk->AddEntity(sketch::Circle{{0, 0}, 1.0});
+  doc.AddFeature(std::move(sk));
+  const uint64_t prof = doc.GetFeature(1)->GetId();
+  doc.AddFeature(std::make_unique<SweepFeature>("Coil", prof, path));
+  const uint64_t coil = doc.GetFeature(2)->GetId();
+  REQUIRE(doc.GetBodies().size() == 1);
+  const uint64_t revision = doc.Revision();
+
+  PatternFeature mirror("Mir", PatternKind::Mirror, coil);
+  mirror.basePlane = PlaneType::YZ;
+  REQUIRE(trial::TriedOnACopy(mirror));
+  const trial::Outcome no = trial::TryOnACopy(doc, mirror, std::nullopt);
+  INFO(no.message);
+  REQUIRE(no.kind == trial::Outcome::Kind::Refused);
+  CHECK_THAT(no.message,
+             Catch::Matchers::StartsWith("Pattern refused: ") &&
+                 Catch::Matchers::EndsWith("The document is unchanged"));
+  CHECK(doc.FeatureCount() == 3);
+  CHECK(doc.Revision() == revision);
+
+  PatternFeature row("Row", PatternKind::Linear, coil);
+  row.axis.kind = AxisRef::Kind::X;
+  row.count = 2;
+  row.spacing = 30.0;
+  REQUIRE(trial::TryOnACopy(doc, row, std::nullopt).kind ==
+          trial::Outcome::Kind::Built);
+  doc.AddFeature(row.Clone());
+  CHECK(doc.GetFeature(3)->GetError().empty());
+  CHECK(doc.GetBodies().size() == 2);
+  CHECK(doc.LastRegenStats().executed == 0); // the pattern too: adopted
 }
 
 // --- Expressions -------------------------------------------------------------

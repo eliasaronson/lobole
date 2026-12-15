@@ -4230,7 +4230,7 @@
    "face:3/face*": "curved.frame*2 curved.thread*2 face.delete*1 -face.delete*4 -face.delete_feature*5 -face.draft*2 face.extrude_add*2 face.extrude_cut*2 face.frame*2 face.hole*2 face.offset_in*2 -face.offset_in*2 face.offset_out*2 -face.offset_out*2 face.replace*2 face.shell*2 face.sketch*2"
   },
   "reference/30-coil": {
-   "body:3": "!body.mirror body.pattern_circular body.pattern_linear body.split",
+   "body:3": "-body.mirror body.pattern_circular body.pattern_linear body.split",
    "edge:3/*;U*": "edge.chamfer*1 -edge.chamfer*1 edge.fillet*2 edge.frame*2",
    "face:3/face*": "-face.delete*3 -face.delete_feature*3 face.extrude_add*2 face.extrude_cut*2 face.frame*2 face.hole*2 -face.offset_in*2 -face.offset_out*2 -face.replace*2 -face.shell*2 face.sketch*2"
   },

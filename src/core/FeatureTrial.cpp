@@ -12,6 +12,7 @@
 #include "core/features/HolePatternFeature.h"
 #include "core/features/MoveFaceFeature.h"
 #include "core/features/OffsetFaceFeature.h"
+#include "core/features/PatternFeature.h"
 #include "core/features/ReplaceFaceFeature.h"
 #include "core/features/ShellFeature.h"
 
@@ -32,13 +33,16 @@ bool IsDirectEdit(const Feature& f) {
 // a face that is not flat, two holes on one centre, a thread the table
 // lacks (docs/modeling/holes-and-threads.md#hole-patterns); a Draft whose
 // builder left an invalid solid or one that crosses itself
-// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid); a
+// Pattern -- linear, circular or a mirror -- whose copies do not fuse with
+// their seed (a mirror of a coil across its own axis).
 bool TriedOnACopy(const Feature& f) {
   if (const auto* ho = dynamic_cast<const HoleFeature*>(&f))
     return ho->patternId != 0;
   return IsDirectEdit(f) || dynamic_cast<const FilletFeature*>(&f) != nullptr ||
          dynamic_cast<const ShellFeature*>(&f) != nullptr ||
          dynamic_cast<const DraftFeature*>(&f) != nullptr ||
+         dynamic_cast<const PatternFeature*>(&f) != nullptr ||
          dynamic_cast<const HolePatternFeature*>(&f) != nullptr;
 }
 

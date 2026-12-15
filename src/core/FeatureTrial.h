@@ -5,13 +5,13 @@
 
 // A feature tried on a copy of its part before it is committed
 // (docs/scripting/rpc.md#a-refused-call-changes-nothing): a direct edit, a
-// Fillet, Chamfer, Shell or Draft, a HolePattern or a Hole on one whose own
-// build fails is refused with its error, the document unchanged, where it
-// would be committed as a broken feature. add_feature and modify_feature
-// try every such feature (remote RefuseFailingDirectEdit); a GUI tool
-// session's Accept refuses the same ones (ui::AcceptPendingFeature), its
-// preview being the trial. One rule, so the two refuse the same things in
-// the same words.
+// Fillet, Chamfer, Shell, Draft or Pattern (a mirror too), a HolePattern or
+// a Hole on one whose own build fails is refused with its error, the
+// document unchanged, where it would be committed as a broken feature.
+// add_feature and modify_feature try every such feature (remote
+// RefuseFailingDirectEdit); a GUI tool session's Accept refuses the same ones
+// (ui::AcceptPendingFeature), its preview being the trial. One rule, so the two
+// refuse the same things in the same words.
 
 #include "core/Feature.h"
 

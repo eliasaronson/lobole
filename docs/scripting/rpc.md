@@ -687,8 +687,9 @@ its G-code and then answered "unknown parameter '_timeout'". So:
   rollback does not unwind it, which is why a batch refuses such calls
   ([batch](#batch)).
 - **An edit that would not build is tried on a copy first.** `add_feature`
-  and `modify_feature` of a direct edit, a Fillet, Chamfer, Shell or Draft,
-  and a HolePattern or a Hole on one regenerate a copy of the part
+  and `modify_feature` of a direct edit, a Fillet, Chamfer, Shell, Draft or
+  Pattern (a mirror too), and a HolePattern or a Hole on one regenerate a
+  copy of the part
   (`trial::TryOnACopy`, `Document::CopyWithGeometry`) and refuse with
   the edit's own error: nothing has moved, the revision included
   ([modeling](../modeling/README.md#direct-edit)). A heavy one is tried

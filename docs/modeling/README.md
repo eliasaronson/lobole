@@ -578,6 +578,16 @@ and a linear one reaches no further than the model space (below).
 - Every instance carries the source's element names with an instance suffix
   (`4/g7` becomes `4/g7#2`, a mirror's `#m`), so a face of the third copy is as
   referenceable as one of the first.
+- **A pattern that cannot build is refused, not committed.** `add_feature`
+  and `modify_feature` try a Pattern -- linear, circular or a mirror -- on a
+  copy of the part as they do a Draft
+  ([one whose own Execute fails](#direct-edit), item 3): a fuse the kernel
+  loses ("add LOST material from body 'Coil'"), a reflection of a coil across
+  its own crossing, is the call's refusal with the document unchanged. The
+  trial costs no second build: the part adopts the copy's evaluation, so the
+  commit runs nothing (`tests/test_pattern.cpp`, "A Pattern is tried on a
+  copy"); the action matrix's heaviest patterns, 1-11 s each on a loaded
+  machine, timed within noise of the untried commit.
 
 ### Mirror
 
@@ -2627,8 +2637,8 @@ produced an invalid solid (self-intersecting wire, unorientable shape)"),
 and the body is left as it was; check_geometry would have called it invalid.
 A Fillet or Chamfer refused so searches for the size that does build
 ([the size that fits](#the-size-that-fits)). `add_feature` and
-`modify_feature` try a Draft on a copy of the part as they do a Fillet or
-a Shell (`core/FeatureTrial.h`), so a taper the builder answers with an
+`modify_feature` try a Draft on a copy of the part as they do a Fillet,
+a Shell or a Pattern (`core/FeatureTrial.h`), so a taper the builder answers with an
 invalid solid ("intersecting wires") is refused with the document
 unchanged, where it was committed as a broken feature
 (`tests/test_draft.cpp`, "add_feature refuses a Draft that leaves an
