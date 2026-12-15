@@ -512,6 +512,26 @@ template <class T> void FillOverlapPieces(T& j, const Measure::SetContact& c) {
   j.site_count = c.siteCount;
 }
 
+// How far, and which way, side a has to move to come free
+// (docs/inspect/README.md#how-far-it-has-to-move).
+ContactSeparation SeparationOf(const Measure::SetContact::Separation& s) {
+  using State = Measure::SetContact::Separation::State;
+  ContactSeparation out{};
+  out.state = s.state == State::Free      ? "free"
+              : s.state == State::Captive ? "captive"
+                                          : "unknown";
+  if (s.state == State::Free) {
+    out.distance_mm = s.distance;
+    out.dir = Xyz(s.direction);
+  }
+  out.exact = s.exact;
+  out.lower_mm = s.lower;
+  out.tolerance_mm = s.tolerance;
+  out.directions = s.directions;
+  out.checks = s.checks;
+  return out;
+}
+
 // An overlap's centre and bounds, as remote::AddOverlapSite says them, and
 // how deep it goes (docs/inspect/README.md#how-deep-a-clash-goes).
 template <class T> void FillOverlapCentre(T& j, const Measure::SetContact& c) {
@@ -522,6 +542,8 @@ template <class T> void FillOverlapCentre(T& j, const Measure::SetContact& c) {
     j.depth_mm = c.depth;
     j.depth_dir = Xyz(c.depthDir);
   }
+  if (c.separation)
+    j.separation = SeparationOf(*c.separation);
 }
 
 template <class T> void FillOverlapSite(T& j, const Measure::SetContact& c) {
@@ -783,7 +805,14 @@ static constexpr MethodDoc ContactMethods[] = {
      "and `depth_dir`, the overlap's thinnest width and its direction "
      "(docs/inspect/README.md#how-deep-a-clash-goes: a lower bound of the "
      "separating shift for convex parts, less where one is inside the "
-     "other); a named mesh pair that is apart gives the meshes' "
+     "other); with separate: true each exact clash (named pair, sweep, "
+     "leaf pairs, confirm) also carries `separation` {state: free | "
+     "captive | unknown, distance_mm, dir (a's move; b's the opposite), "
+     "exact, lower_mm, tolerance_mm, directions, checks}: the least "
+     "straight move found that frees the pair without driving it deeper, "
+     "`captive` when none does (#how-far-it-has-to-move) -- tens of "
+     "booleans a clash, so off by default; a named mesh pair that is apart "
+     "gives the meshes' "
      "`distance_mm`, good to `tolerance_mm` (both deflections), as a "
      "mesh-mode clearance requirement reads it; a mesh check knows only "
      "THAT they overlap, so "
@@ -814,7 +843,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "tessellation); an open mesh is refused.",
      "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, "
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
-     "confirm?:'exact'",
+     "confirm?:'exact', separate?:bool",
      remote::NoFlags, remote::Returns<InterferenceAnswer>()},
     {"near",
      "What stands within a distance of one occurrence "
@@ -855,7 +884,9 @@ static constexpr MethodDoc ContactMethods[] = {
      "the whole answer; an overlap in several pieces apart also carries "
      "`sites` [{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] "
      "(largest first, at most 16 of `site_count`), and how deep: "
-     "`depth_mm`, `depth_dir` (docs/inspect/README.md#how-deep-a-clash-goes). "
+     "`depth_mm`, `depth_dir` (docs/inspect/README.md#how-deep-a-clash-goes), "
+     "and with separate: true `separation`, the move that frees it "
+     "(#how-far-it-has-to-move; tens of booleans a clash). "
      "A pair whose "
      "two shapes carry more than `exact_face_budget` faces between them "
      "(default 20000 — an imported mesh is one face per TRIANGLE) is NOT "
@@ -880,7 +911,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "that started it closes, unless `outlive_client: true`.",
      "async?:bool, deadline_s?:number, exact_face_budget?:int>=0, "
      "max_pairs?:int>=0, mode?:string, near_tol?:number, "
-     "outlive_client?:bool, touch_tol?:number",
+     "outlive_client?:bool, touch_tol?:number, separate?:bool",
      remote::NoFlags, remote::Returns<ContactReportAnswer>()},
     {"contact_status",
      "An async contact_report by its `job` id, from any tab: {job, kind, "
@@ -924,6 +955,8 @@ struct ContactSweep {
   std::vector<std::string> skipped;
   double touchTol = 1e-3, nearTol = 1.0, deadline = 20.0;
   size_t maxPairs = 4000, faceBudget = 20000;
+  // Each clash's separating translation too (separate: true).
+  bool separate = false;
   // For the intended-vs-realized diff (assembly scope, mates present).
   struct MateRef {
     std::string name;
@@ -954,6 +987,7 @@ ContactSweep ContactParams(const RpcParams& p) {
     throw std::runtime_error("contact_report mode '" + mode +
                              "' is not one of: exact, mesh");
   sw.mesh = mode == "mesh";
+  sw.separate = p.value("separate", false);
   return sw;
 }
 
@@ -992,10 +1026,10 @@ thread_local OffFrameInsertion* g_offFrameInsertion = nullptr;
 // may run it on deep copies; it forgets their meshes after.
 InterferenceExact ExactPairAnswer(const std::vector<Body>& a,
                                   const std::vector<Body>& b, double touchTol,
-                                  bool copies) {
+                                  bool copies, bool separate = false) {
   const auto c =
       Measure::ContactBetween(a, glm::dmat4(1.0), b, glm::dmat4(1.0), true,
-                              /*wantDepth=*/true);
+                              /*wantDepth=*/true, separate);
   if (copies)
     for (const std::vector<Body>* side : {&a, &b})
       for (const Body& x : *side)
@@ -1039,6 +1073,7 @@ InterferenceAnswer WithExact(InterferenceAnswer out,
   out.bbox_max_mm = e.bbox_max_mm;
   out.depth_mm = e.depth_mm;
   out.depth_dir = e.depth_dir;
+  out.separation = e.separation;
   out.sites = e.sites;
   out.site_count = e.site_count;
   return out;
@@ -1070,16 +1105,17 @@ bool MeshesProveApart(const std::vector<Body>& a, const std::vector<Body>& b,
 
 InterferenceAnswer ExactPair(const std::vector<Body>& a,
                              const std::vector<Body>& b, double touchTol,
-                             InterferenceAnswer base,
-                             const std::string& label) {
+                             InterferenceAnswer base, const std::string& label,
+                             bool separate) {
   // Proven apart by the meshes, answered here: a job on deep copies costs
   // their tessellation and a frame's round trip, 0.15 s a pair, for a
   // boolean nobody runs (docs/inspect/README.md#a-pair-the-meshes-prove-apart).
   if (g_offFrame == nullptr)
-    return WithExact(std::move(base), ExactPairAnswer(a, b, touchTol, false));
+    return WithExact(std::move(base),
+                     ExactPairAnswer(a, b, touchTol, false, separate));
   if (MeshesProveApart(a, b, touchTol)) {
-    g_offFrame->answered = Answer(
-        WithExact(std::move(base), ExactPairAnswer(a, b, touchTol, false)));
+    g_offFrame->answered = Answer(WithExact(
+        std::move(base), ExactPairAnswer(a, b, touchTol, false, separate)));
     return InterferenceAnswer{}; // the parked request answers instead
   }
   std::vector<Body> ca, cb;
@@ -1089,8 +1125,9 @@ InterferenceAnswer ExactPair(const std::vector<Body>& a,
     cb.push_back(ContactBody(x, x.shape, true));
   g_offFrame->label = label;
   g_offFrame->compute = [ca = std::move(ca), cb = std::move(cb), touchTol,
-                         base = std::move(base)]() {
-    return Answer(WithExact(base, ExactPairAnswer(ca, cb, touchTol, true)));
+                         separate, base = std::move(base)]() {
+    return Answer(
+        WithExact(base, ExactPairAnswer(ca, cb, touchTol, true, separate)));
   };
   return InterferenceAnswer{}; // the parked request answers instead
 }
@@ -1285,9 +1322,9 @@ ContactReport RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
             }
           }
         }
-        r.contact = Measure::ContactBetween(ents[i].bodies, glm::dmat4(1.0),
-                                            ents[j].bodies, glm::dmat4(1.0),
-                                            true, /*wantDepth=*/true);
+        r.contact = Measure::ContactBetween(
+            ents[i].bodies, glm::dmat4(1.0), ents[j].bodies, glm::dmat4(1.0),
+            true, /*wantDepth=*/true, sw.separate);
         return r;
       },
       [&](size_t i, size_t j, const PairResult& r) {
@@ -3631,6 +3668,10 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       if (mode != "exact" && mode != "mesh")
         throw std::runtime_error("interference mode '" + mode +
                                  "' is not one of: exact, mesh");
+      // Each exact clash's separating translation too
+      // (docs/inspect/README.md#how-far-it-has-to-move): tens of booleans a
+      // clash, so asked for.
+      const bool separate = p.value("separate", false);
       // Written from every worker of the parallel sweep below, so it cannot
       // be a plain double: the pairs run on all cores and each wants to
       // widen the same maximum. A CAS loop, because atomic<double> has no
@@ -3676,10 +3717,10 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
           throw std::runtime_error(
               "'" + (ta.bodies.empty() ? ta.label : tb.label) +
               "' resolves to no geometry (missing, hidden or empty)");
-        if (const auto c = Measure::ContactBetween(ta.bodies, glm::dmat4(1.0),
-                                                   tb.bodies, glm::dmat4(1.0),
-                                                   /*wantDistance=*/false,
-                                                   /*wantDepth=*/true))
+        if (const auto c = Measure::ContactBetween(
+                ta.bodies, glm::dmat4(1.0), tb.bodies, glm::dmat4(1.0),
+                /*wantDistance=*/false,
+                /*wantDepth=*/true, separate))
           return *c;
         // ContactBetween gives up on the set when one body pair's boolean
         // does not finish; InterferenceVolume skips that pair and weighs the
@@ -3701,10 +3742,11 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       // workers: what a caller did with one named exact call a pair. Puts
       // each pair's answer under its `exact`.
       const auto confirmLeaves =
-          [](const std::vector<std::pair<const std::vector<Body>*,
-                                         const std::vector<Body>*>>& sides,
-             std::vector<InterferenceLeaf>& leafClashes, double touchTol,
-             double deadline) {
+          [separate](
+              const std::vector<std::pair<const std::vector<Body>*,
+                                          const std::vector<Body>*>>& sides,
+              std::vector<InterferenceLeaf>& leafClashes, double touchTol,
+              double deadline) {
             // Every mesh the pass reads is built here, on one thread: a mesh
             // written onto a shape a worker's boolean reads is the race
             // core/Parallel.h describes (RunContactSweep does the same).
@@ -3731,7 +3773,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                   // query boolean is non-destructive.
                   try {
                     return ExactPairAnswer(*sides[k].first, *sides[k].second,
-                                           touchTol, false);
+                                           touchTol, false, separate);
                   } catch (const Standard_Failure& e) {
                     return InterferenceError{
                         std::string("interference check failed: ") +
@@ -4303,7 +4345,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       nameSides(base, ta, tb);
       return remote::Answer(ExactPair(ta.bodies, tb.bodies, touchTol,
                                       std::move(base),
-                                      ta.label + " / " + tb.label));
+                                      ta.label + " / " + tb.label, separate));
     }
     const auto& bodies = RequirePartDoc(doc, "interference").GetBodies();
     if (p.value("leaves", false))
@@ -4341,7 +4383,8 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       return remote::Answer(out);
     }
     return remote::Answer(ExactPair(va, vb, touchTol, InterferenceAnswer{},
-                                    va[0].name + " / " + vb[0].name));
+                                    va[0].name + " / " + vb[0].name,
+                                    p.value("separate", false)));
   }
   if (m == "near") {
     // rpc-params: of, within_mm, against, mode, limit, deadline_s
@@ -4521,7 +4564,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
           "set_active_part (see list_parts)");
     // Read by ContactParams:
     // rpc-params: deadline_s, exact_face_budget, max_pairs
-    // rpc-params: mode, near_tol, touch_tol
+    // rpc-params: mode, near_tol, touch_tol, separate
     auto sw = std::make_shared<ContactSweep>(ContactParams(p));
     const bool async = p.value("async", false);
     const bool outlive = p.value("outlive_client", false);

@@ -2311,6 +2311,139 @@ TEST_CASE("A clash's depth is the overlap's thinnest width", "[measure]") {
   }
 }
 
+// docs/inspect/README.md#how-far-it-has-to-move: the answer applied. A's
+// move frees the pair, and 0.95 of it does not.
+namespace {
+void CheckSeparationFrees(const std::vector<Body>& a, const glm::dmat4& xa,
+                          const std::vector<Body>& b, const glm::dmat4& xb,
+                          const Measure::SetContact::Separation& s) {
+  REQUIRE(s.state == Measure::SetContact::Separation::State::Free);
+  const auto at = [&](double f) {
+    const glm::dmat4 moved =
+        glm::translate(glm::dmat4(1.0), f * s.distance * s.direction) * xa;
+    const auto c = Measure::ContactBetween(a, moved, b, xb, false);
+    REQUIRE(c.has_value());
+    return c->volume;
+  };
+  CHECK(at(1.0) <= 1e-9);
+  CHECK(at(0.95) > 1e-6);
+}
+} // namespace
+
+TEST_CASE("A clash's separating translation is the move that frees it",
+          "[measure]") {
+  using State = Measure::SetContact::Separation::State;
+  const glm::dmat4 I(1.0);
+  SECTION("two blocks sunk face to face: the width, and exact") {
+    const TopoDS_Shape a =
+        BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 20, 20).Shape();
+    const TopoDS_Shape b =
+        BRepPrimAPI_MakeBox(gp_Pnt(17, 5, 8), 20, 20, 20).Shape();
+    const glm::dmat4 turn =
+        glm::rotate(glm::rotate(I, glm::radians(30.0), glm::dvec3(0, 0, 1)),
+                    glm::radians(20.0), glm::dvec3(0, 1, 0));
+    std::vector<Body> ba{BodyOf(a, 1)}, bb{BodyOf(b, 2)};
+    const auto c =
+        Measure::ContactBetween(ba, turn, bb, turn, false, true, true);
+    REQUIRE(c.has_value());
+    REQUIRE(c->separation.has_value());
+    const auto& s = *c->separation;
+    CHECK_THAT(s.distance, WithinAbs(c->depth, 0.01));
+    CHECK_THAT(s.distance, WithinAbs(3.0, 0.01));
+    // a moves back out along -X (the turned X)
+    const glm::dvec3 x = glm::dvec3(turn * glm::dvec4(1, 0, 0, 0));
+    CHECK(glm::dot(s.direction, x) < -0.999);
+    CHECK(s.exact);
+    CHECK_THAT(s.lower, WithinAbs(3.0, 1e-3));
+    CheckSeparationFrees(ba, turn, bb, turn, s);
+    // Not asked, not computed.
+    CHECK_FALSE(
+        Measure::ContactBetween(ba, turn, bb, turn, false, true)->separation);
+  }
+  // A pin 8 across, 40 long, through a plate 5 thick: out along its axis
+  // (its foot 10 under the plate, so 15 up), or sideways off the plate's
+  // edge, whichever is less. The overlap's width is the plate's 5, which
+  // frees nothing.
+  const TopoDS_Shape plate =
+      BRepPrimAPI_MakeBox(gp_Pnt(-50, -50, 0), 100, 100, 5).Shape();
+  const TopoDS_Shape pin =
+      BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -10), gp::DZ()), 4, 40)
+          .Shape();
+  std::vector<Body> bPlate{BodyOf(plate, 1)}, bPin{BodyOf(pin, 2)};
+  SECTION("a pin through the middle of a plate comes out along its axis") {
+    const auto c =
+        Measure::ContactBetween(bPin, I, bPlate, I, false, true, true);
+    REQUIRE(c.has_value());
+    CHECK_THAT(c->depth, WithinAbs(5.0, 1e-6));
+    REQUIRE(c->separation.has_value());
+    const auto& s = *c->separation;
+    CHECK_THAT(s.distance, WithinAbs(15.0, 0.02));
+    CHECK(s.direction.z > 0.999);
+    CHECK_FALSE(s.exact); // 15 is found, not proven least
+    CHECK(s.lower <= 15.0);
+    CHECK(s.lower >= 5.0 - 1e-3);
+    CheckSeparationFrees(bPin, I, bPlate, I, s);
+  }
+  SECTION("a pin near the plate's edge comes out sideways") {
+    // its axis 45 from the middle: 9 to the edge (50 - 41)
+    const glm::dmat4 at = glm::translate(I, glm::dvec3(45, 0, 0));
+    const auto c =
+        Measure::ContactBetween(bPin, at, bPlate, I, false, true, true);
+    REQUIRE(c.has_value());
+    REQUIRE(c->separation.has_value());
+    const auto& s = *c->separation;
+    CHECK_THAT(s.distance, WithinAbs(9.0, 0.02));
+    CHECK(s.direction.x > 0.999);
+    CheckSeparationFrees(bPin, at, bPlate, I, s);
+  }
+  SECTION("a shaft into a closed body comes out the way it went in") {
+    // A damper body: a closed tube 40 across, its bore 20 across, 10-thick
+    // ends; the shaft (8 across) runs through the top end into the bore,
+    // its foot 15 under the top. Sideways it would leave the end at 24,
+    // but its foot drives into the tube's wall on the way: only the pull
+    // out frees it.
+    const TopoDS_Shape outer =
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 20, 100)
+            .Shape();
+    const TopoDS_Shape bore =
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 10), gp::DZ()), 10, 80)
+            .Shape();
+    const TopoDS_Shape body = BRepAlgoAPI_Cut(outer, bore).Shape();
+    const TopoDS_Shape shaft =
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 85), gp::DZ()), 4, 100)
+            .Shape();
+    std::vector<Body> bBody{BodyOf(body, 1)}, bShaft{BodyOf(shaft, 2)};
+    const auto c =
+        Measure::ContactBetween(bShaft, I, bBody, I, false, true, true);
+    REQUIRE(c.has_value());
+    CHECK_THAT(c->depth, WithinAbs(8.0, 1e-6)); // the diameter, not the way out
+    REQUIRE(c->separation.has_value());
+    const auto& s = *c->separation;
+    CHECK_THAT(s.distance, WithinAbs(15.0, 0.02));
+    CHECK(s.direction.z > 0.999);
+    CheckSeparationFrees(bShaft, I, bBody, I, s);
+  }
+  SECTION("a block pressed into every wall of a closed cavity is captive") {
+    // A box 60 on a side with a cavity 40 on a side, and a block 44 on a
+    // side in it: 2 into each wall. Every straight move drives it deeper
+    // into the wall ahead before it could come out through it.
+    const TopoDS_Shape box =
+        BRepAlgoAPI_Cut(
+            BRepPrimAPI_MakeBox(gp_Pnt(-30, -30, -30), 60, 60, 60).Shape(),
+            BRepPrimAPI_MakeBox(gp_Pnt(-20, -20, -20), 40, 40, 40).Shape())
+            .Shape();
+    const TopoDS_Shape block =
+        BRepPrimAPI_MakeBox(gp_Pnt(-22, -22, -22), 44, 44, 44).Shape();
+    std::vector<Body> bBox{BodyOf(box, 1)}, bBlock{BodyOf(block, 2)};
+    const auto c =
+        Measure::ContactBetween(bBlock, I, bBox, I, false, true, true);
+    REQUIRE(c.has_value());
+    REQUIRE(c->separation.has_value());
+    CHECK(c->separation->state == State::Captive);
+    CHECK(c->separation->directions >= 6);
+  }
+}
+
 TEST_CASE("check_geometry reports loose tolerances, failing validity",
           "[measure]") {
   const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());

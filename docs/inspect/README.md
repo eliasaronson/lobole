@@ -981,7 +981,8 @@ this:
   a damper shaft inside its body reads the shaft's diameter (8 mm), and a
   pin through a plate the plate's thickness, though neither comes apart by
   that. It is then the material that meets, the cut to make rather than
-  the move.
+  the move; the move is the [separating translation](#how-far-it-has-to-move),
+  asked for apart.
 - Only the listed directions are tried, so an overlap whose least width
   lies across two of its edges (a wedge on a wedge) reads somewhat wider.
 
@@ -1002,6 +1003,72 @@ front coolant hoses into their P-clips 2.4 mm, and six more under 0.6 mm.
 `test_measure.cpp` "A clash's depth is the overlap's thinnest width":
 blocks sunk 3 mm face to face and turned off the world's axes, an edge
 pressed 2 mm into a face, a pin through a plate.
+
+### How far it has to move
+
+`separate: true` on `interference` (the named pair, the exact sweep and
+its leaf pairs, `leaves`, `confirm: 'exact'`) and on `contact_report` adds
+to every exact clash its `separation`: how far, and which way, side `a`
+has to move to come free of `b` (b the opposite way).
+
+    separation: {state: free | captive | unknown, distance_mm, dir,
+                 exact, lower_mm, tolerance_mm, directions, checks}
+
+It is the least **straight move along which the overlap never grows**: a
+pull that frees the part without driving it deeper into the other. A pin
+through a plate (both modelled solid) comes out along its axis, or sideways
+off the plate's edge, whichever is shorter; a shaft through the end of a
+closed damper body into its bore comes out the way it went in, since
+sideways its foot drives into the tube's wall. A part pressed into every
+wall of a closed cavity has no such move -- every pull drives it into the
+wall ahead -- and that is what it says: `captive`, with no number.
+
+`Measure::SeparatingTranslation` (`src/core/MeasureSeparation.cpp`), run by
+`ContactBetween` after the overlap pass when asked (`wantSeparation`):
+
+- **Directions:** each overlap piece's thinnest-width direction, its
+  principal axes and the axes of its round faces (a pin's, a shaft's), the
+  axes of each side's oriented box, and the world axes, at most 24 axes,
+  each both ways (`directions`).
+- **Along each,** the shift that surely frees it is the one that carries
+  all of `a` past all of `b` (their oriented boxes' corners). Directions
+  are tried in ascending order of it. A ladder of shifts from an eighth of
+  the overlap's extent along the direction, doubling, never a step longer
+  than that extent, up to that shift: each rung is a `ContactBetween`
+  volume check of `a` moved, a rung whose overlap is larger than the last
+  one's blocks the direction, and the first rung apart is bisected against
+  the last that overlaps, to max(1 um, 0.1 %) (`tolerance_mm`). The
+  answer is that rung apart: applied, the pair no longer clashes.
+- **Pruned:** once a move `T` is found, a direction is first checked just
+  short of `T`; still overlapping there, it is no shorter, for one check.
+- **A lower bound:** a ball inside the overlap is crossed by every move
+  that frees the pair (its diameter along the move is a chord of the
+  overlap, both ends in both parts), so twice the radius of the ball about
+  an overlap piece's centroid bounds every move from below (`lower_mm`).
+  `exact` when the move found is within `tolerance_mm` of it: two blocks
+  sunk face to face. Otherwise the move is one that frees the pair, the
+  shortest of the directions tried, and a shorter one may lie between them.
+- **Sampled:** growth is looked for at the rungs only, so a wall thinner
+  than a rung's step can be passed through unseen.
+
+At most 200 checks a pair (a pair that runs out of them before any
+direction frees it is `unknown`, and so is one whose boolean failed).
+Each check is a box-pruned boolean of the bodies that meet, built
+non-destructive like every query boolean
+([below](#query-booleans-are-non-destructive)), so the sweep's workers
+run it on the shared shapes; the ball is read with
+`BRepClass3d_SolidClassifier` and `BRepExtrema_DistShapeShape` against the
+piece's shells, which read geometry and write nothing. A typical clash
+costs 15-40 checks, a captive one about one per direction: tens of times
+the clash's own boolean, which is why it is asked for rather than given.
+
+`test_measure.cpp` "A clash's separating translation is the move that
+frees it" applies every answer -- the pair apart at it, still clashing at
+0.95 of it -- on blocks sunk 3 mm turned off the world's axes (3, exact),
+a pin through a plate's middle (15 out along its axis) and near its edge
+(9 sideways), a shaft into a closed body (15 back out) and a block in a
+closed cavity (captive); `contact_smoke` asks it over the socket of the
+named pair, the sweep, a leaf pair and `contact_report`.
 
 ### Seals
 
@@ -2338,10 +2405,10 @@ GUI suite, and the measure parity phase in `remote_smoke`.
 
 ## What it does not do yet
 
-- Give the translation that separates two clashing parts where they
-  interlock or one is inside the other: the depth is the overlap's
-  thinnest width, a lower bound for convex parts
-  ([how deep a clash goes](#how-deep-a-clash-goes)).
+- Prove a separating translation least except where a ball inside the
+  overlap shows it: otherwise it is the shortest of the directions tried,
+  its growth looked for at the rungs only
+  ([how far it has to move](#how-far-it-has-to-move)).
 
 - Bound a mesh's tree nodes by anything tighter than an axis-aligned box.
   A long body lying askew (a frame's diagonal tube) has a box that holds

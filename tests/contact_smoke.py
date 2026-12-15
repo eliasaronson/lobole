@@ -281,6 +281,23 @@ def main():
                and abs(mesh["within_max_mm"][0] - 105.5) < 1e-3,
                f"the shared box is P3's tail: {mesh}")
 
+        # How far it has to move (docs/inspect/README.md
+        # #how-far-it-has-to-move): asked for, the 5.5 mm back along X, in
+        # the named pair, the sweep and contact_report alike; not asked, absent.
+        def frees(c, what):
+            s = c.get("separation")
+            expect(s is not None and s["state"] == "free"
+                   and abs(s["distance_mm"] - 5.5) < 0.02
+                   and abs(abs(s["dir"][0]) - 1) < 1e-6 and s["checks"] > 0,
+                   f"{what}: a 5.5 mm move along X frees it: {c}")
+        frees(d.call("interference", a="P3", b="P4", separate=True),
+              "named pair")
+        frees(d.call("interference", separate=True)["pairs"][0], "sweep")
+        frees(d.call("contact_report", separate=True)["clashes"][0],
+              "contact_report")
+        expect("separation" not in d.call("interference", a="P3", b="P4"),
+               "not asked, not computed")
+
         # A generous near_tol turns the 0.5 gap into a connection? No —
         # near_tol only widens REPORTING; connectivity stays touch_tol.
         rep = d.call("contact_report", near_tol=50.0)
@@ -453,6 +470,11 @@ def main():
         expect(abs(hit["volume_mm3"] - 300) < 1e-6
                and abs(hit["depth_mm"] - 3) < 1e-6,
                f"3 x 10 x 10, 3 mm deep: {hit}")
+        sep = d.call("interference", a="Left", b="Right", leaves=True,
+                     separate=True)["leaf_clashes"][0]["separation"]
+        expect(sep["state"] == "free" and sep["exact"]
+               and abs(sep["distance_mm"] - 3) < 0.01,
+               f"a leaf pair sunk 3 mm comes free by 3, exactly: {sep}")
         expect(r["pairs_checked"] == 2 and r["pairs_box_cleared"] == 4
                and r["occurrences"] == 5,
                f"the seat was checked too, the rest box-cleared: {r}")

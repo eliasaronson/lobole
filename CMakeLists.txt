@@ -414,6 +414,7 @@ set(core_sources
     src/core/MeasureExtents.cpp
     src/core/MeasureRadius.cpp
     src/core/MeasureContainment.cpp
+    src/core/MeasureSeparation.cpp
     src/core/MeasureSight.cpp
     src/core/PrintSplit.cpp
     src/core/ThreadStandards.cpp

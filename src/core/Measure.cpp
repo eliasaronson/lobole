@@ -1896,7 +1896,8 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
                                       const glm::dmat4& xfA,
                                       const std::vector<Body>& bodiesB,
                                       const glm::dmat4& xfB, bool wantOverlap,
-                                      bool wantDistance, bool wantDepth) {
+                                      bool wantDistance, bool wantDepth,
+                                      bool wantSeparation = false) {
   try {
     const TopLoc_Location la(ToTrsf(xfA)), lb(ToTrsf(xfB));
     struct Placed {
@@ -1950,6 +1951,8 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
     SetContact out;
     glm::dvec3 weighted(0.0);
     Bnd_Box overlapBox;
+    // The overlap's pieces, kept for the separating translation.
+    std::vector<TopoDS_Shape> pieces;
     struct Cand {
       double boxDist;
       size_t i, j;
@@ -2081,6 +2084,8 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
             BRepBndLib::Add(sx.Current(), pb);
             if (pb.IsVoid())
               continue;
+            if (wantSeparation)
+              pieces.push_back(sx.Current());
             SetContact::Site site;
             site.volume = ms.volume;
             site.centroid = ms.centerOfMass;
@@ -2120,6 +2125,9 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
         out.overlapMin = {lo[0], lo[1], lo[2]};
         out.overlapMax = {hi[0], hi[1], hi[2]};
       }
+      if (wantSeparation && !pieces.empty())
+        out.separation = SeparatingTranslation(bodiesA, xfA, bodiesB, xfB,
+                                               pieces, out.volume);
       return out; // overlapping sets: separation is 0 by definition
     }
 
@@ -2195,12 +2203,12 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
 
 } // namespace
 
-std::optional<SetContact> ContactBetween(const std::vector<Body>& bodiesA,
-                                         const glm::dmat4& xfA,
-                                         const std::vector<Body>& bodiesB,
-                                         const glm::dmat4& xfB,
-                                         bool wantDistance, bool wantDepth) {
-  return ContactImpl(bodiesA, xfA, bodiesB, xfB, true, wantDistance, wantDepth);
+std::optional<SetContact>
+ContactBetween(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
+               const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
+               bool wantDistance, bool wantDepth, bool wantSeparation) {
+  return ContactImpl(bodiesA, xfA, bodiesB, xfB, true, wantDistance, wantDepth,
+                     wantSeparation);
 }
 
 std::optional<SetContact> ClearanceBetween(const std::vector<Body>& bodiesA,

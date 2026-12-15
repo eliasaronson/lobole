@@ -149,10 +149,10 @@ them:
   driven by another follower, and a roller that spins on its own pin are
   not built ([relations.md](assemblies/relations.md#contact)).
 
-- **Queries across an assembly:** a `contact` per body; the translation
-  that separates an interlocked clash (a clash's depth is its overlap's
-  thinnest width, which reads less there:
-  [how deep a clash goes](inspect/README.md#how-deep-a-clash-goes)).
+- **Queries across an assembly:** a `contact` per body; a separating
+  translation proven least where no ball inside the overlap shows it (it
+  is the shortest of the directions tried:
+  [how far it has to move](inspect/README.md#how-far-it-has-to-move)).
 - **Placement and structure:** a part riding on an occurrence inside a
   flexible placement; compound planets in `epicyclic`; parts from another
   project; nested tab folders (the tab bar and the format); a reference

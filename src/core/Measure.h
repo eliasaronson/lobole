@@ -251,6 +251,28 @@ struct SetContact {
   bool depthKnown = false;
   double depth = 0.0;
   glm::dvec3 depthDir{0.0};
+  // How far, and which way, side A has to move to come free of B
+  // (SeparatingTranslation), when the caller asked (wantSeparation) and
+  // something overlaps.
+  struct Separation {
+    enum class State {
+      Free,    // `distance` along `direction` leaves the pair apart
+      Captive, // no direction tried frees it without the overlap growing
+      Unknown, // a check failed, or the budget ran out before any freed it
+    };
+    State state = State::Unknown;
+    double distance = 0.0;     // mm, when Free
+    glm::dvec3 direction{0.0}; // unit, A's move (B's is the opposite)
+    // Every separating move is at least `lower` (twice the largest ball
+    // found inside an overlap piece); `exact` when `distance` is within
+    // `tolerance` of it, so no shorter move exists in any direction.
+    double lower = 0.0;
+    double tolerance = 0.0; // the bisection's last bracket, mm
+    bool exact = false;
+    size_t directions = 0; // tried
+    size_t checks = 0;     // volume checks run (a boolean each)
+  };
+  std::optional<Separation> separation;
 };
 
 // The thinnest width of a solid over a set of directions: the normals of
@@ -285,10 +307,30 @@ struct Width {
 // `wantDepth` weighs each overlap piece's depth too (ThinnestWidth): asked
 // by the clash reports, which rank by it, and by nothing that only wants
 // the volume.
+// `wantSeparation` adds the separating translation of an overlapping pair
+// (SeparatingTranslation): tens of volume checks, so asked only on request.
 std::optional<SetContact>
 ContactBetween(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
                const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
-               bool wantDistance = true, bool wantDepth = false);
+               bool wantDistance = true, bool wantDepth = false,
+               bool wantSeparation = false);
+
+// The least straight move of A (at xfA) that leaves it apart from B, along
+// which the overlap never grows: a pull that frees the part without driving
+// it deeper into the other. `pieces` are the overlap's solids as
+// ContactBetween built them; `volume` their total. Directions tried: each
+// piece's thinnest width, principal axes and round faces' axes, the
+// principal axes of the overlapping bodies, the world axes, both ways. Along
+// each, shifts from the overlap's extent doubling up to the shift that
+// carries A past B, the first one apart bisected; a direction that cannot
+// beat the best found costs one check. A ContactBetween volume check each
+// (non-destructive booleans, safe on a worker), at most `maxChecks`
+// (docs/inspect/README.md#how-far-it-has-to-move).
+[[nodiscard]] SetContact::Separation
+SeparatingTranslation(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
+                      const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
+                      const std::vector<TopoDS_Shape>& pieces, double volume,
+                      size_t maxChecks = 200);
 
 // The distance pass alone, without the boolean: for two sets a mesh screen
 // (contact_report {mode: "mesh"}) found not crossing. It answers only when
