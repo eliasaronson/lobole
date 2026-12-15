@@ -99,10 +99,13 @@ constexpr MethodDoc MotionMethods[] = {
      "clash_deflection_mm_expr bind those to the project's variables "
      "(docs/assemblies/README.md#numbers-that-are-expressions); the study "
      "answers each beside its number.",
-     "check_clash, clash_deflection_mm, clash_mode, configuration, dof, "
-     "driver, driver_path, from, holds, max_refine, name, samples, to, "
-     "from_expr, "
-     "to_expr, samples_expr, clash_deflection_mm_expr",
+     "check_clash?:bool, clash_deflection_mm?:number|null, "
+     "clash_deflection_mm_expr?:string, clash_mode?:string, "
+     "configuration?:int|null, holds?:object[], max_refine?:int>=0, "
+     "name?:string, samples?:int, samples_expr?:string, "
+     "from_expr?:string, to_expr?:string, dof?:string, driver:int, "
+     "driver_path?:int[], from?:number, to?:number, "
+     "expect_revision?:revision",
      remote::NoFlags, remote::Returns<MotionStudyEdited>()},
     {"set_motion_study",
      "Edit a study {study, name?, from?, to?, samples?, check_clash?, "
@@ -113,11 +116,15 @@ constexpr MethodDoc MotionMethods[] = {
      "result is dropped, since it described the old definition. from_expr, "
      "to_expr, samples_expr, clash_deflection_mm_expr as add_motion_study "
      "takes them; a number alone unbinds.",
-     "check_clash, clash_deflection_mm, clash_mode, configuration, from, "
-     "holds, max_refine, name, samples, study, to, from_expr, to_expr, "
-     "samples_expr, clash_deflection_mm_expr",
+     "check_clash?:bool, clash_deflection_mm?:number|null, "
+     "clash_deflection_mm_expr?:string, clash_mode?:string, "
+     "configuration?:int|null, holds?:object[], max_refine?:int>=0, "
+     "name?:string, samples?:int, samples_expr?:string, "
+     "from_expr?:string, to_expr?:string, from?:number, study:int, "
+     "to?:number, expect_revision?:revision",
      remote::NoFlags, remote::Returns<MotionStudyEdited>()},
-    {"remove_motion_study", "Remove a study by id.", "study", remote::NoFlags,
+    {"remove_motion_study", "Remove a study by id.",
+     "study:int, expect_revision?:revision", remote::NoFlags,
      remote::Returns<MotionStudyRemoved>()},
     {"list_motion_studies",
      "Every study, with whether it has a result and whether one is running.",
@@ -251,7 +258,7 @@ constexpr MethodDoc MotionMethods[] = {
      "landed (the same shape run_motion_study returns, `trace` included "
      "when asked: {study, trace}; with include_poses a sample's mates give "
      "rotation_deg and offset, mm).",
-     "include_poses, study, trace", remote::NoFlags,
+     "include_poses?:bool, study:int, trace?:object[]", remote::NoFlags,
      remote::Returns<MotionStatus>()},
     {"check_followers",
      "Whether each follower stays on its cam, over a motion study's STORED "
@@ -373,7 +380,8 @@ constexpr MethodDoc MotionMethods[] = {
      "step, like the explode slider — a scrub is a look, not an edit — "
      "EXCEPT that a study naming a configuration first activates it (an "
      "undo step), since its poses only exist under it.",
-     "study, t", remote::NotInBatch, remote::Returns<MotionPoseSet>()},
+     "study:int, t:number", remote::NotInBatch,
+     remote::Returns<MotionPoseSet>()},
     {"export_motion",
      "Write the run as a GLB with a glTF animation {study, path}: one node "
      "per occurrence (and per moving occurrence inside a flexible "
@@ -381,7 +389,8 @@ constexpr MethodDoc MotionMethods[] = {
      "24 frames per second, in METRES and Y-up as glTF defines (one root "
      "node carries both). Refuses without a run, and refuses when any "
      "sample is unsolved.",
-     "path, study", remote::NoFlags, remote::Returns<MotionGlbExport>()},
+     "path:string, study:int", remote::NoFlags,
+     remote::Returns<MotionGlbExport>()},
     {"export_motion_video",
      "Film the study: {study, path, format?, width?, height?, fps?, frames?, "
      "quality?, async?}. It plays as the Motion window's Play does — the "
@@ -407,8 +416,8 @@ constexpr MethodDoc MotionMethods[] = {
      "runs it as a background job ('motion-video' in background_jobs, "
      "cancellable) and motion_video_status reads the outcome. `speed` and "
      "`highlight` are export_assembly_video's and are refused here.",
-     "async, format, fps, frames, height, highlight, path, quality, speed, "
-     "study, width",
+     "async?:bool, format?:string, fps?:number, frames?:int, "
+     "height?:int, path:string, quality?:string, width?:int, study:int",
      remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<MotionVideo>()},
     {"export_assembly_video",
@@ -437,8 +446,9 @@ constexpr MethodDoc MotionMethods[] = {
      "timeline's own (default 1; 2 films it in half the frames). Parts not "
      "yet put in are hidden, their section caps too, and a section's caps "
      "move with the parts they cut.",
-     "async, format, fps, frames, height, highlight, path, quality, speed, "
-     "width",
+     "async?:bool, format?:string, fps?:number, frames?:int, "
+     "height?:int, path:string, quality?:string, width?:int, "
+     "highlight?:bool, speed?:number",
      remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<MotionVideo>()},
     {"motion_video_status",
@@ -2509,21 +2519,22 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error("frames must be at least 2");
     }
     req.quality = p.value("quality", std::string{});
-    if (!sequence && (p.contains("speed") || p.contains("highlight")))
-      throw std::runtime_error("speed and highlight film an assembly "
-                               "sequence (export_assembly_video); a study "
-                               "plays at its run's 24 samples a second");
-    if (sequence && p.contains("speed")) {
-      if (!p.at("speed").is_number() || !(p.at("speed").get<double>() > 0.0))
-        throw std::runtime_error("speed is a ratio of the timeline's own pace "
-                                 "(2 plays it twice as fast): a positive "
-                                 "number");
-      req.speed = p.at("speed").get<double>();
-    }
-    if (sequence && p.contains("highlight")) {
-      if (!p.at("highlight").is_boolean())
-        throw std::runtime_error("highlight is true or false");
-      req.highlight = p.at("highlight").get<bool>();
+    // speed and highlight film an assembly sequence; a study plays at its
+    // run's 24 samples a second, and export_motion_video's contract refuses
+    // them before this runs.
+    if (m == "export_assembly_video") {
+      if (p.contains("speed")) {
+        if (!p.at("speed").is_number() || !(p.at("speed").get<double>() > 0.0))
+          throw std::runtime_error("speed is a ratio of the timeline's own "
+                                   "pace (2 plays it twice as fast): a "
+                                   "positive number");
+        req.speed = p.at("speed").get<double>();
+      }
+      if (p.contains("highlight")) {
+        if (!p.at("highlight").is_boolean())
+          throw std::runtime_error("highlight is true or false");
+        req.highlight = p.at("highlight").get<bool>();
+      }
     }
     // Read before the job starts: a mistyped `async` refused AFTER it would
     // leave a video rendering behind an error.

@@ -50,6 +50,7 @@ COLUMNS: dict[str, str] = {
     'add_load': "ambient_c?:number, assembly?:int|string, axis_dir?:number[3], axis_origin_mm?:number[3], body?:string, case?:int|string, contact_with?:int|string, direction?:number[3], dx_mm?:number|string, dx_mm_expr?:string, dy_mm?:number|string, dy_mm_expr?:string, dz_mm?:number|string, dz_mm_expr?:string, face?:object|string, fastener?:int|string, film_w_m2k?:number, fix_rotation?:bool, flux_w_m2?:number, force_n?:number[3]|number|string, force_n_expr?:string, frame?:int|string|object, friction?:number, hold?:string[], joint?:object, link?:bool, magnitude?:number|string, magnitude_expr?:string, mate?:int|string, moment_n_mm?:number[3], moment_nmm?:number[3], occurrence?:int|string, point_mm?:any[3], points_mm?:any[], power_w?:number, preload_n?:number|string, preload_n_expr?:string, reaction_case?:int|string, region?:object, side?:'a'|'b', study:int, temperature_c?:number, torque_nmm?:number|string, torque_nmm_expr?:string, type:string, simulation?:int|string",
     'add_mass_item': 'name:string, mass_g:number>0, basis?:string, note?:string, at?:object, spread_over?:any[], inertia_g_mm2?:any[]',
     'add_mate': "type?:@mate_types, a?:object|any[], b?:object|any[], name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object, all?:bool, per_body?:bool, dry_run?:bool, patterns?:object[], replace_fastener_mates?:bool, expect_revision?:revision",
+    'add_motion_study': 'check_clash?:bool, clash_deflection_mm?:number|null, clash_deflection_mm_expr?:string, clash_mode?:string, configuration?:int|null, holds?:object[], max_refine?:int>=0, name?:string, samples?:int, samples_expr?:string, from_expr?:string, to_expr?:string, dof?:string, driver:int, driver_path?:int[], from?:number, to?:number, expect_revision?:revision',
     'add_occurrence': 'part?:string|int, name?:string, transform?:object, visible?:bool, fixed?:bool, configuration?:string|int|null, material?:string|null, flexible?:bool, mirror_of?:object, in_bom?:bool, expect_revision?:revision',
     'add_opening': 'panel:object, through:object[], name?:string, clearance_mm?:number>=0, shape?:@opening_shapes, min_web_mm?:number>0, study?:int|null, allowance?:object|null',
     'add_part': 'name?:string',
@@ -148,9 +149,12 @@ COLUMNS: dict[str, str] = {
     'edit_in_context': 'occurrence:int',
     'enter_simulation': 'study?:int, simulation?:int|string',
     'exit_simulation': '',
+    'export_assembly_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, highlight?:bool, speed?:number',
     'export_bom': 'path:string',
     'export_brep': 'body?:int>=0, path:string',
     'export_drawing': 'path:string, sheet?:int|string',
+    'export_motion': 'path:string, study:int',
+    'export_motion_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, study:int',
     'export_print_job': 'path:string, plates:object[], slicer_config?:string|object, name?:string',
     'export_route_cut_list': 'route:int|string, path:string',
     'export_setup_sheet': 'job?:int|string, path:string, picture?:bool, program?:string, setup:int',
@@ -250,6 +254,7 @@ COLUMNS: dict[str, str] = {
     'mirror': 'axis:int, link?:bool, sketch_id:int, sources:int[]',
     'modify_feature': 'feature:object, feature_id?:int>=0, index?:int>=0, fit?:string, expect_revision?:revision',
     'motion_clearance': "within_mm:number>0, study?:int>=0, studies?:int[], of?:any[], against?:any[], except?:any[], mode?:'mesh'|'exact', limit?:int>=1",
+    'motion_status': 'include_poses?:bool, study:int, trace?:object[]',
     'motion_value': 'study:int>=0, reading?:object, readings?:object, expression?:string, unit?:string, against?:object, take?:string, at?:number',
     'motion_video_status': '',
     'move_cam_op': 'id:int, job?:int|string, to:int, expect_revision?:revision',
@@ -289,6 +294,7 @@ COLUMNS: dict[str, str] = {
     'remove_keep_out': 'index:int, study:int, simulation?:int|string',
     'remove_load': 'id^load:int, load^load:int, study:int, simulation?:int|string',
     'remove_mate': 'id:int>=0, expect_revision?:revision',
+    'remove_motion_study': 'study:int, expect_revision?:revision',
     'remove_occurrence': 'id^occ:int, occurrence^occ:int, expect_revision?:revision',
     'remove_opening': 'opening:int|string',
     'remove_reaction_case': 'id:int>=0',
@@ -349,6 +355,8 @@ COLUMNS: dict[str, str] = {
     'set_mate': 'id:int>=0, path?:int[]|null, a?:object, b?:object, name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object|null, expect_revision?:revision',
     'set_material': 'material?:string, feature_id?:int>=0, body?:int>=0, body_name?:string, expect_revision?:revision',
     'set_mesh_display': 'study?:int, view?:string, simulation?:int|string',
+    'set_motion_pose': 'study:int, t:number',
+    'set_motion_study': 'check_clash?:bool, clash_deflection_mm?:number|null, clash_deflection_mm_expr?:string, clash_mode?:string, configuration?:int|null, holds?:object[], max_refine?:int>=0, name?:string, samples?:int, samples_expr?:string, from_expr?:string, to_expr?:string, from?:number, study:int, to?:number, expect_revision?:revision',
     'set_occurrence_configuration': 'configuration?:int|string|null, id^occ:int, occurrence^occ:int, expect_revision?:revision',
     'set_occurrence_fixed': 'fixed:bool, id^occ:int, occurrence^occ:int, expect_revision?:revision',
     'set_occurrence_flexible': 'flexible:bool, id^occ:int, occurrence^occ:int, expect_revision?:revision',
@@ -686,6 +694,26 @@ class AddMateParams(TypedDict):
     dry_run: NotRequired[bool]
     patterns: NotRequired[Sequence[Mapping[str, Any]]]
     replace_fastener_mates: NotRequired[bool]
+    expect_revision: NotRequired[Revision]
+
+class AddMotionStudyParams(TypedDict):
+    check_clash: NotRequired[bool]
+    clash_deflection_mm: NotRequired[float | None]
+    clash_deflection_mm_expr: NotRequired[str]
+    clash_mode: NotRequired[str]
+    configuration: NotRequired[int | None]
+    holds: NotRequired[Sequence[Mapping[str, Any]]]
+    max_refine: NotRequired[int]
+    name: NotRequired[str]
+    samples: NotRequired[int]
+    samples_expr: NotRequired[str]
+    from_expr: NotRequired[str]
+    to_expr: NotRequired[str]
+    dof: NotRequired[str]
+    driver: int
+    driver_path: NotRequired[Sequence[int]]
+    from_: NotRequired[float]
+    to: NotRequired[float]
     expect_revision: NotRequired[Revision]
 
 class AddOccurrenceParams(TypedDict):
@@ -1329,6 +1357,18 @@ class EnterSimulationParams(TypedDict):
     study: NotRequired[int]
     simulation: NotRequired[int | str]
 
+class ExportAssemblyVideoParams(TypedDict):
+    async_: NotRequired[bool]
+    format: NotRequired[str]
+    fps: NotRequired[float]
+    frames: NotRequired[int]
+    height: NotRequired[int]
+    path: str
+    quality: NotRequired[str]
+    width: NotRequired[int]
+    highlight: NotRequired[bool]
+    speed: NotRequired[float]
+
 class ExportBomParams(TypedDict):
     path: str
 
@@ -1339,6 +1379,21 @@ class ExportBrepParams(TypedDict):
 class ExportDrawingParams(TypedDict):
     path: str
     sheet: NotRequired[int | str]
+
+class ExportMotionParams(TypedDict):
+    path: str
+    study: int
+
+class ExportMotionVideoParams(TypedDict):
+    async_: NotRequired[bool]
+    format: NotRequired[str]
+    fps: NotRequired[float]
+    frames: NotRequired[int]
+    height: NotRequired[int]
+    path: str
+    quality: NotRequired[str]
+    width: NotRequired[int]
+    study: int
 
 class ExportPrintJobParams(TypedDict):
     path: str
@@ -1745,6 +1800,11 @@ class MotionClearanceParams(TypedDict):
     mode: NotRequired[Literal['mesh', 'exact']]
     limit: NotRequired[int]
 
+class MotionStatusParams(TypedDict):
+    include_poses: NotRequired[bool]
+    study: int
+    trace: NotRequired[Sequence[Mapping[str, Any]]]
+
 class MotionValueParams(TypedDict):
     study: int
     reading: NotRequired[Mapping[str, Any]]
@@ -1955,6 +2015,10 @@ class RemoveLoadParams(TypedDict):
 
 class RemoveMateParams(TypedDict):
     id: int
+    expect_revision: NotRequired[Revision]
+
+class RemoveMotionStudyParams(TypedDict):
+    study: int
     expect_revision: NotRequired[Revision]
 
 class RemoveOccurrenceParams(TypedDict):
@@ -2415,6 +2479,28 @@ class SetMeshDisplayParams(TypedDict):
     study: NotRequired[int]
     view: NotRequired[str]
     simulation: NotRequired[int | str]
+
+class SetMotionPoseParams(TypedDict):
+    study: int
+    t: float
+
+class SetMotionStudyParams(TypedDict):
+    check_clash: NotRequired[bool]
+    clash_deflection_mm: NotRequired[float | None]
+    clash_deflection_mm_expr: NotRequired[str]
+    clash_mode: NotRequired[str]
+    configuration: NotRequired[int | None]
+    holds: NotRequired[Sequence[Mapping[str, Any]]]
+    max_refine: NotRequired[int]
+    name: NotRequired[str]
+    samples: NotRequired[int]
+    samples_expr: NotRequired[str]
+    from_expr: NotRequired[str]
+    to_expr: NotRequired[str]
+    from_: NotRequired[float]
+    study: int
+    to: NotRequired[float]
+    expect_revision: NotRequired[Revision]
 
 class SetOccurrenceConfigurationParams(TypedDict):
     configuration: NotRequired[int | str | None]
@@ -17478,7 +17564,7 @@ class RpcSurface:
     def add_mate(self, _timeout: float | None = None, **params: Unpack[AddMateParams]) -> MateAdded:
         raise NotImplementedError
 
-    def add_motion_study(self, _timeout: float | None = None, **params: Any) -> MotionStudyEdited:
+    def add_motion_study(self, _timeout: float | None = None, **params: Unpack[AddMotionStudyParams]) -> MotionStudyEdited:
         raise NotImplementedError
 
     def add_occurrence(self, _timeout: float | None = None, **params: Unpack[AddOccurrenceParams]) -> OccurrenceAdded:
@@ -17802,7 +17888,7 @@ class RpcSurface:
     def exit_simulation(self, _timeout: float | None = None) -> Done:
         raise NotImplementedError
 
-    def export_assembly_video(self, _timeout: float | None = None, **params: Any) -> MotionVideo:
+    def export_assembly_video(self, _timeout: float | None = None, **params: Unpack[ExportAssemblyVideoParams]) -> MotionVideo:
         raise NotImplementedError
 
     def export_bend_schedule(self, _timeout: float | None = None, **params: Any) -> TubeCsvExport:
@@ -17829,10 +17915,10 @@ class RpcSurface:
     def export_members(self, _timeout: float | None = None, **params: Any) -> TubeMembersExport:
         raise NotImplementedError
 
-    def export_motion(self, _timeout: float | None = None, **params: Any) -> MotionGlbExport:
+    def export_motion(self, _timeout: float | None = None, **params: Unpack[ExportMotionParams]) -> MotionGlbExport:
         raise NotImplementedError
 
-    def export_motion_video(self, _timeout: float | None = None, **params: Any) -> MotionVideo:
+    def export_motion_video(self, _timeout: float | None = None, **params: Unpack[ExportMotionVideoParams]) -> MotionVideo:
         raise NotImplementedError
 
     def export_print_job(self, _timeout: float | None = None, **params: Unpack[ExportPrintJobParams]) -> PrintJobExport:
@@ -18168,7 +18254,7 @@ class RpcSurface:
     def motion_clearance(self, _timeout: float | None = None, **params: Unpack[MotionClearanceParams]) -> MotionClearanceAnswer:
         raise NotImplementedError
 
-    def motion_status(self, _timeout: float | None = None, **params: Any) -> MotionStatus:
+    def motion_status(self, _timeout: float | None = None, **params: Unpack[MotionStatusParams]) -> MotionStatus:
         raise NotImplementedError
 
     def motion_value(self, _timeout: float | None = None, **params: Unpack[MotionValueParams]) -> MotionValueAnswer:
@@ -18309,7 +18395,7 @@ class RpcSurface:
     def remove_mate(self, _timeout: float | None = None, **params: Unpack[RemoveMateParams]) -> ProjectEdit:
         raise NotImplementedError
 
-    def remove_motion_study(self, _timeout: float | None = None, **params: Any) -> MotionStudyRemoved:
+    def remove_motion_study(self, _timeout: float | None = None, **params: Unpack[RemoveMotionStudyParams]) -> MotionStudyRemoved:
         raise NotImplementedError
 
     def remove_occurrence(self, _timeout: float | None = None, **params: Unpack[RemoveOccurrenceParams]) -> ProjectEdit:
@@ -18504,10 +18590,10 @@ class RpcSurface:
     def set_mesh_display(self, _timeout: float | None = None, **params: Unpack[SetMeshDisplayParams]) -> SimMeshDisplay:
         raise NotImplementedError
 
-    def set_motion_pose(self, _timeout: float | None = None, **params: Any) -> MotionPoseSet:
+    def set_motion_pose(self, _timeout: float | None = None, **params: Unpack[SetMotionPoseParams]) -> MotionPoseSet:
         raise NotImplementedError
 
-    def set_motion_study(self, _timeout: float | None = None, **params: Any) -> MotionStudyEdited:
+    def set_motion_study(self, _timeout: float | None = None, **params: Unpack[SetMotionStudyParams]) -> MotionStudyEdited:
         raise NotImplementedError
 
     def set_occurrence_configuration(self, _timeout: float | None = None, **params: Unpack[SetOccurrenceConfigurationParams]) -> OccurrenceEdited:

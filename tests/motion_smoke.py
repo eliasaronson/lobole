@@ -154,8 +154,8 @@ def main():
         # (Refused, so no undo step: the undo checks below count them.)
         refused(d, "set_motion_study", ["from 0 to 12"], study=sid,
                 max_refine=13)
-        refused(d, "set_motion_study", ["from 0 to 12"], study=sid,
-                max_refine=1.5)
+        refused(d, "set_motion_study", ["'max_refine' must be an integer"],
+                study=sid, max_refine=1.5)
         listed = d.call("list_motion_studies")["studies"]
         expect(listed[0]["max_refine"] == 6,
                f"the default, down to a 64th of a step: {listed[0]}")
