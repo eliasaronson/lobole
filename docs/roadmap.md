@@ -143,11 +143,13 @@ them:
   states, and no mass is accelerated by a spring. A ball or planar mate's
   free coordinates and settling through a relation over several mates are
   not built.
-- **Contact beyond a disc cam.** The `contact` relation solves a follower
-  from a cam's shape in the planar case only, with the cam's axle and the
-  follower's guide rigid to each other: a barrel or face cam, a follower
-  driven by another follower, and a roller that spins on its own pin are
-  not built ([relations.md](assemblies/relations.md#contact)).
+- **Contact beyond the cams built.** The `contact` relation solves disc,
+  face and barrel cams, a follower driving the next one and a roller on its
+  own pin ([relations.md](assemblies/relations.md#contact)). Not built: a
+  conical cam, a follower swinging across a barrel, a roller on a barrel;
+  `check_followers` on a barrel or a sliding cam (their pressure angles and
+  forces are read in a plane); and a contact's separating force in a
+  reaction case (it passes load along the DOFs, as a gear does).
 
 - **Queries across an assembly:** a `contact` per body; a separating
   translation proven least where no ball inside the overlap shows it (it
