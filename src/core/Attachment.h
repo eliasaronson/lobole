@@ -67,8 +67,9 @@ inline constexpr const char* kHoldFastener = "fastener";
 inline constexpr const char* kHoldSeat = "seat";
 inline constexpr const char* kHoldMate = "mate";
 inline constexpr const char* kHoldRoute = "route";
-inline constexpr std::array<const char*, 4> kOtherHolds{
-    kHoldFastener, kHoldSeat, kHoldMate, kHoldRoute};
+inline constexpr const char* kHoldSpring = "spring";
+inline constexpr std::array<const char*, 5> kOtherHolds{
+    kHoldFastener, kHoldSeat, kHoldMate, kHoldRoute, kHoldSpring};
 
 // One credited edge.
 struct Edge {

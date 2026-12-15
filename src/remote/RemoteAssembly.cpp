@@ -3545,6 +3545,7 @@ void CountCredited(AttachmentCredited& c, const std::string& kind) {
                            : kind == "seat"     ? &c.seat
                            : kind == "mate"     ? &c.mate
                            : kind == "route"    ? &c.route
+                           : kind == "spring"   ? &c.spring
                                                 : nullptr;
   if (at == nullptr)
     throw std::logic_error("check_attachment: a hold of kind '" + kind +

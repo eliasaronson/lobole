@@ -718,6 +718,9 @@ struct Input {
   std::vector<JointIn> joints;
   std::vector<MateIn> mates;
   std::vector<RouteIn> routes;
+  // A spring's (docs/assemblies/README.md#springs): its part is placed by its
+  // two ends, so it is held by the parts they are on, as a route's is.
+  std::vector<RouteIn> springs;
   std::vector<size_t> ground; // named; empty: the fixed ones
   bool groundNamed = false;
   std::vector<size_t> must;
@@ -917,6 +920,22 @@ std::shared_ptr<const Input> Prepare(const AssemblyDocument& top,
       in->routes.push_back(std::move(ri));
     }
 
+  // Springs: a standing one joins its part to the parts of its two ends.
+  for (const DocVisit& v : docs)
+    for (const Spring& sp : v.doc->GetSprings()) {
+      if (!sp.error.empty() || sp.occurrenceId == 0 ||
+          sp.kind == SpringKind::Torsion)
+        continue;
+      RouteIn si;
+      si.name = sp.name.empty() ? "spring" : sp.name;
+      IdPath pp = v.prefix;
+      pp.push_back(sp.occurrenceId);
+      si.part = leafAt(pp);
+      for (const SpringEnd* e : {&sp.a, &sp.b})
+        si.stops.push_back(leafAt(SidePath(v.prefix, e->at)));
+      in->springs.push_back(std::move(si));
+    }
+
   if (!groundRefs.empty()) {
     in->groundNamed = true;
     for (size_t g : Resolve(groundRefs, leaves, top, "ground"))
@@ -994,6 +1013,11 @@ public:
         for (const auto& st : r.stops)
           if (st && *st != *r.part)
             Credit(*r.part, *st, kHoldRoute, r.name);
+    for (const RouteIn& r : in.springs)
+      if (r.part)
+        for (const auto& st : r.stops)
+          if (st && *st != *r.part)
+            Credit(*r.part, *st, kHoldSpring, r.name);
   }
 
   Report rep;

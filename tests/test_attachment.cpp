@@ -871,6 +871,37 @@ TEST_CASE("A route holds the parts its stops are on, through its part",
   CHECK(Floats(broken, "Tee"));
 }
 
+TEST_CASE("A spring's part is held by the parts its ends are on",
+          "[assembly][attachment][spring]") {
+  // A coil between a fixed body and a shaft held to it by nothing else:
+  // the spring writes its part where its ends stand
+  // (docs/assemblies/README.md#springs), so the part is held through them.
+  World w;
+  const uint64_t box = w.Box({20, 20, 20});
+  AssemblyDocument a;
+  const uint64_t body = Place(a, "Body", box, {0, 0, 0}, true);
+  const uint64_t shaft = Place(a, "Shaft", box, {200, 0, 0});
+  const uint64_t coil = Place(a, "Coil", box, {100, 100, 0});
+  Spring sp;
+  sp.kind = SpringKind::Spring;
+  sp.name = "Coil";
+  sp.occurrenceId = coil;
+  sp.a.at.occurrenceId = body;
+  sp.b.at.occurrenceId = shaft;
+  const uint64_t sid = a.AddSpring(sp);
+
+  const attach::Report held = w.Check(a, {{body, ""}});
+  CHECK_FALSE(Floats(held, "Coil"));
+  CHECK_FALSE(Floats(held, "Shaft"));
+
+  // A spring that does not stand holds nothing.
+  for (Spring& s : a.GetSprings())
+    if (s.id == sid)
+      s.error = "an end is gone";
+  const attach::Report broken = w.Check(a, {{body, ""}});
+  CHECK(Floats(broken, "Coil"));
+}
+
 TEST_CASE("A joint face named by another feature's id says the id to use",
           "[assembly][attachment]") {
   World w;

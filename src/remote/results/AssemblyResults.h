@@ -694,7 +694,7 @@ struct AttachmentRefusal {
 LOBOLE_RESULT(AttachmentRefusal, kind, name, id, why, gap_mm)
 
 // The holds credited, counted by kind: a joint's kind, a fastener, a seat,
-// a mate through a seat, a route.
+// a mate through a seat, a route, a spring.
 struct AttachmentCredited {
   std::optional<int> weld;
   std::optional<int> braze;
@@ -706,9 +706,10 @@ struct AttachmentCredited {
   std::optional<int> seat;
   std::optional<int> mate;
   std::optional<int> route;
+  std::optional<int> spring;
 };
 LOBOLE_RESULT(AttachmentCredited, weld, braze, bond, press, clamp, clip,
-              fastener, seat, mate, route)
+              fastener, seat, mate, route, spring)
 
 struct AttachmentWork {
   size_t explored;

@@ -1750,7 +1750,9 @@ says why in `list_springs`' `error`. Motion playback stretches the drawn
 part along its axis between the two ends' played positions
 (`ui::SpringPlaybackWorld`, in `DisplayMatrix`), so it follows a run with
 no rebuild; a scrub or `leave_at` solves and rewrites it. A clash sweep
-leaves the part out. A mate to the part, an edit of it, drilling it,
+and a range search leave the part out (they check copies of the
+documents, which keep whose output the part is), and `check_attachment`
+credits it as held by the parts its ends are on. A mate to the part, an edit of it, drilling it,
 importing it, and moving, fixing or removing its occurrence are refused
 naming the spring; undo puts the part back with the spring.
 
@@ -2835,7 +2837,11 @@ holds two of them, each credited only when the geometry agrees:
   in its ring at the drawn clearance;
 - a **kinematic mate** (revolute, slider, cylindrical, ball) with a seat part
   on one side, while its two sides lie within 0.5 mm: a wishbone through a
-  spherical bearing is attached, moving.
+  spherical bearing is attached, moving;
+- a **route** that builds (its part held by the parts its stops are on:
+  [routing](routing.md#the-route-part)) and a **spring** that stands (its
+  part held by the parts its two ends are on, as a coilover's coil is
+  between its collar and its seat: [springs](#springs)).
 
 Touching alone and mates alone are not attachment: the report says that is
 all a part has.
