@@ -332,12 +332,13 @@ LOBOLE_RESULT(NearLeaf, occurrence, ref, distance_mm, tolerance_mm, from,
               from_ref)
 
 // near: the leaves within within_mm of `of`, nearest first, up to `limit`
-// of `count`, and what was measured, box-cleared and left unmeasured.
+// of `count` (`parts`: no member is named `near`, a windows.h macro), and
+// what was measured, box-cleared and left unmeasured.
 struct NearAnswer {
   std::string of;
   std::string mode;
   double within_mm;
-  std::vector<NearLeaf> near;
+  std::vector<NearLeaf> parts;
   size_t count;
   size_t leaves;
   size_t pairs_checked;
@@ -346,7 +347,7 @@ struct NearAnswer {
   std::optional<size_t> pairs_unchecked;
   std::optional<std::string> truncation;
 };
-LOBOLE_RESULT(NearAnswer, of, mode, within_mm, near, count, leaves,
+LOBOLE_RESULT(NearAnswer, of, mode, within_mm, parts, count, leaves,
               pairs_checked, pairs_box_cleared, elapsed_s, pairs_unchecked,
               truncation)
 

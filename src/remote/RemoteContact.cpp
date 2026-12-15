@@ -825,7 +825,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "off the cached triangles, good to tolerance_mm) | exact; limit?: rows "
      "(default 20); deadline_s?: 20}. Every PART (leaf) whose box comes "
      "within within_mm of a part of `of` is measured on the sweep's "
-     "workers, and those within it are listed nearest first: near "
+     "workers, and those within it are listed nearest first: parts "
      "[{occurrence, ref, distance_mm, tolerance_mm (mesh), from, from_ref "
      "(the part of `of` it is nearest)}], up to limit of `count`; a mesh "
      "row is listed when it MAY be within (distance less tolerance). A "
@@ -4486,7 +4486,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     out.count = rows.size();
     if (rows.size() > static_cast<size_t>(limit))
       rows.resize(static_cast<size_t>(limit));
-    out.near = std::move(rows);
+    out.parts = std::move(rows);
     out.leaves = others.size();
     out.pairs_checked = plan.exact.size();
     out.pairs_box_cleared = plan.boxCleared;

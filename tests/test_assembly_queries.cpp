@@ -180,7 +180,7 @@ TEST_CASE("Near lists the parts within a distance of an occurrence",
     CHECK(far.known);
     CHECK_FALSE(std::isfinite(far.distance));
   }
-  const asmquery::Reach near = asmquery::Distance(
+  const asmquery::Reach toT = asmquery::Distance(
       leaves[of[0]], leaves[Named(leaves, "Right/T")], true, 10.0);
-  CHECK_THAT(near.distance, WithinAbs(3.0, 1e-9));
+  CHECK_THAT(toT.distance, WithinAbs(3.0, 1e-9));
 }

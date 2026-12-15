@@ -476,19 +476,19 @@ def main():
         for mode in ("mesh", "exact"):
             r = d.call("near", of="Right/S", within_mm=10, mode=mode)
             rows = [(n["occurrence"], round(n["distance_mm"], 6))
-                    for n in r["near"]]
+                    for n in r["parts"]]
             expect(rows == [("Left/Inner/Q", 0.0), ("Right/T", 3.0)]
                    and r["count"] == 2 and r["leaves"] == 4
-                   and all(n["from"] == "Right/S" for n in r["near"])
-                   and ("tolerance_mm" in r["near"][0]) == (mode == "mesh"),
+                   and all(n["from"] == "Right/S" for n in r["parts"])
+                   and ("tolerance_mm" in r["parts"][0]) == (mode == "mesh"),
                    f"{mode}: Q touching, T at 3 mm: {r}")
         r = d.call("near", of="Right", within_mm=15, mode="exact", limit=1)
-        expect(r["count"] == 2 and len(r["near"]) == 1
-               and r["near"][0]["distance_mm"] == 0.0,
+        expect(r["count"] == 2 and len(r["parts"]) == 1
+               and r["parts"][0]["distance_mm"] == 0.0,
                f"a sub-assembly's parts, cut to the limit: {r}")
         r = d.call("near", of="Right/S", within_mm=15, against=["Left/R"])
-        expect([n["occurrence"] for n in r["near"]] == ["Left/R"]
-               and abs(r["near"][0]["distance_mm"] - 13) < 1e-6,
+        expect([n["occurrence"] for n in r["parts"]] == ["Left/R"]
+               and abs(r["parts"][0]["distance_mm"] - 13) < 1e-6,
                f"only among `against`: {r}")
         refused(d, "near", "0 or more", of="Right/S", within_mm=-1)
         refused(d, "near", "within_mm", of="Right/S")

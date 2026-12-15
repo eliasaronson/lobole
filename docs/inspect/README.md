@@ -925,7 +925,7 @@ comes within `within_mm` of the box of a part of `of` is measured, on the
 sweep's workers, closest box first: in `mesh` mode (the default) off the
 cached triangles (`Measure::MeshGap`, ± `tolerance_mm`, the two
 deflections), in `exact` mode by the B-Rep (`Measure::DistanceBetween`).
-Those within are listed nearest first, `near` [{occurrence, ref,
+Those within are listed nearest first, `parts` [{occurrence, ref,
 distance_mm, tolerance_mm, from, from_ref}], `from` being the part of `of`
 it is nearest to, up to `limit` (20) of `count`. A mesh row is listed when
 it may be within (its distance less its tolerance), so nothing within is
