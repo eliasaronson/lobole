@@ -5,19 +5,19 @@
 An assembly's openings cut a panel where a route or a part passes through
 it ([routing.md](../assemblies/routing.md#openings)): over a motion study,
 with a grommet seated in the hole or an edge trim's allowance, and from
-the Opening tool in the GUI. `generators/fs_ev/` uses them only where
-its routes pass the firewall; elsewhere it still computes its own openings from copies of the geometry
+the Opening tool in the GUI. `generators/fs_ev/` does not use them: it
+computes its own openings from copies of the geometry
 (`fs_systems.firewall_crossings`, `_sheet_cutouts`, `_merge_openings`,
 `_split_openings`; `stage_controls.firewall_crossings` and
 `firewall_notches`; `fs_bodywork.openings` / `panel_openings`), and the
 bodywork stage reruns when the loom moves.
 
-The firewall's routes are done: the LV loom and the rear brake trunk
-pass it through a bought grommet each, seated by `add_opening` in the
-car_joints stage (`stage_systems.firewall_openings`; fs_ev README, "Lines
-of sight and envelopes"), and T 4.8.2 counts each run's piece inside the
-firewall's thickness (`line_of_sight`'s `by` clip,
-docs/inspect/README.md). What is left is below.
+The firewall's routes no longer pass it: the LV loom is two routes
+joined by a bulkhead connector in the firewall, and the rear brake trunk
+ends on a bulkhead tee there (a run's hollow inside, in a grommet, was a
+line of sight through the firewall, T 4.8.2). `stage_systems.
+firewall_openings` stays for a route that does
+(`FIREWALL_OPENING_ROUTES`, empty now). What is left is below.
 
 ## Shape of the fix
 

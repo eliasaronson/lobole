@@ -2688,6 +2688,14 @@ What is left (2026-12-15), each pair's later route failing its row:
 | hose from the front motor, beside the hose to the front motor | 2.55 | 3.5 |
 | hose to the rear motor, across the rear brake hose over the travel | -10.5 at one end of the travel (5.3 built) | 10 |
 
+The front pair's 2.55 is the systems stage's `route_report`, taken
+before its runs over the motion. Those runs `set_route` the front tails
+to their cut length and `TIRE_CLEAR_MM` and are saved so, so the
+`systems.lob` a reader opens shows the tails 11-13.5 mm into the
+radiator at static, keeping 10 mm, and 23.6 mm apart: neither is the
+state the row was measured in (the car's own routes are not changed by
+it).
+
 The last is two runs to one moving corner that cross as it travels:
 built they pass 5.3 mm apart, but over most of the travel the coolant
 hose goes through the brake hose (the motion check in `cooling_hoses`,
@@ -2743,9 +2751,9 @@ points sampled off its own descriptors.
     the hoop below that top is its edge (`fs_sight.firewall_seals`: the
     hoop clipped at `z_top`).
   - **a run through the firewall is firewall inside its thickness**: each
-    run through its holes (the LV loom and the rear brake trunk in their
-    grommets, the HV DC and phase cables in theirs) counted only between
-    the firewall's two faces (`line_of_sight`'s `by` clip,
+    run through its holes (the HV DC and phase cables in their grommets)
+    and each bulkhead fitting in it (the rear brake tee's leg, the LV
+    loom's connector) counted only between the firewall's two faces (`line_of_sight`'s `by` clip,
     [line of sight](../../docs/inspect/README.md#line-of-sight)); its
     section seals the hole. A grommet's bore is the run's size
     (`stage_systems.FW_GROMMET_BORE` 0: the lips seal on it). The TS bay
@@ -2762,12 +2770,16 @@ points sampled off its own descriptors.
   - **a cover counts only if permanently rated for 100 C** (T 7.2.3), as
     recorded on its part: the variable `service_max_c` with its basis in
     the comment (`fs_systems.set_service`; 6061-T6 100 C, FR-4 130 C, the
-    silicone 200 C, the panels' layup 100 C: `fs_car.PANEL_SERVICE`, the
-    class's figure for the layup specified, to confirm on the prepreg's
-    sheet; the sidepods and the cockpit surround are that layup too,
-    `fs_car`). `cover_ratings_c` in the receipt names each, and a part
-    with none covers nothing. The firewall, its sealed edge and the runs
-    in it are covers as well.
+    silicone 200 C, the panels' layup 121 C: `fs_car.PANEL_SERVICE`,
+    Hexcel HexPly 8552 faces, the maker's stated service limit, on
+    Rohacell 51 IG-F; the sidepods and the cockpit surround are that
+    layup too, `fs_car`, and count only with the resin stated, as the
+    owner reads T 7.2.3). `cover_ratings_c` in the receipt names each,
+    and a part with none covers nothing. The firewall, its sealed edge
+    and the runs and fittings in it are covers as well. The clamps on a
+    wheel motor's hose are not sources: T 7.2.3 excepts those hoses, and
+    their clamps with them (`fs_systems.clamp` lists them,
+    `water_sources_less_motor_clamps` in the receipt counts them).
   The sources are every TS part inside the RPE (the
   outboard wheel motors' leads are EV 4.4.3's) and the TSAC's walls and
   lid; the plain water's are the radiators, pumps, header tanks, catch
@@ -2811,26 +2823,32 @@ the driver as rods (a trunk of radius 100) and each source as at most
   holes' gaps. With the readings above (the riding fasteners two bolted
   joints away, the hoop as the firewall's sealed edge, the runs in its
   thickness, the tubes' grommets) and the lid's grommets round the hoop's
-  V legs, **14 of 23 pass** (2026-12-15): 570 failing lines of 30.4
-  million, from 10 937 in 12 sources on main's build the day before. The
-  rest, by where the worst 64 of each cross the firewall's plane:
-  - **inside a run where it passes the firewall**: the LV loom's sleeve
-    (y -80, z 327) and the rear brake trunk's tube (y 250, z 327). The
-    run is counted as firewall between the firewall's faces, but the ray
-    reads a tube's inside as empty (a crossing pairs with the next), so a
-    line down the loom's sleeve over its wires, or down the brake line's
-    bore, passes. The TSAC's lid (121 lines) and wall (41), the HV DC
-    cables (245), the junction box (30), the logger and its fuse (6) and
-    the TSMP resistor (3) see the driver's left arm this way.
+  V legs, 14 of 23 passed (2026-12-15, morning): 570 failing lines of
+  30.4 million. Most of the rest ran inside a run where it passed the
+  firewall, down the LV loom's sleeve and the rear brake line's bore (a
+  ray reads a tube's inside as empty). With the brake tee and the LV loom
+  through bulkhead fittings instead (the owner's reading: a run's hollow
+  inside is no seal), **22 of 25 pass** (2026-12-15, evening): 125
+  failing lines of 30.3 million.
   - **inside the TS bay, never crossing the firewall's plane**: the LV
     battery's case (33) and cells (91), out past the skirt's top to the
     left upper arm, as before.
+  - **one line of the HV DC cables'** (of 3.6 million), from the cable 14
+    mm ahead of the firewall up through the TS bay lid at (1141, 197,
+    212), where the main hoop plane's low V leg passes it in its grommet:
+    a ray straight down there meets the tube and neither the lid nor the
+    grommet, a sliver between the grommet's bore and the tube, which are
+    one diameter and meshed apart.
   The firewall's outline was not extended: no line of these crosses its
   plane past its edges.
 - **T 7.2.3 fails** (before: 1 148 736 rays, 0 missed): 26 of 28 sources,
-  810 038 failing lines of 24.6 million (main's build: 1 672 058). The
-  readings halved it: the covers' own fasteners, the firewall as a cover,
-  and the rated sidepods and cockpit surround. Traced on the radiator
+  611 866 failing lines of 22.6 million (2026-12-15, evening; 810 038 of
+  24.6 million that morning, 1 672 058 on main's build the day before).
+  The readings cut it: the covers' own fasteners, the firewall as a cover,
+  the sidepods and cockpit surround rated by their stated resin, the
+  wheel motors' hose clamps excepted with their hoses (the clamps' set
+  from 109 941 to 17 848 lines), and the left inverter hose shroud turned
+  back to the TS bay's front plate (its hoses from 22 928 to 17 526). Traced on the radiator
   (68 435 of 1 399 697), the pump (36 287) and the hose from the pump to
   the inverter (87 343): low, through the shield's cut-outs round the
   radiator's spacer stacks and bolts and the pump's bracket and tabs
@@ -2861,13 +2879,13 @@ checked before them is recorded stale.
 ### What is checked, and where
 
 - **Clashes**: the car_checks stage's sweep (`car_checks.json` `clash`),
-  every systems part among the car's: **0 pairs to resolve** (1145 leaf
-  clashes, 13 designed, 1079 touching; 2026-12-15).
-- **Sources** (`systems.json` `sources`): 222 rows, 0 failing; the car's
+  every systems part among the car's: **0 pairs to resolve** (1151 leaf
+  clashes, 12 designed, 1086 touching; 2026-12-15).
+- **Sources** (`systems.json` `sources`): 203 rows, 0 failing; the car's
   486, 0 failing.
-- **Attachment** (`systems.json` `attachment`): 676 checked, 676 held
-  (2026-12-15); the car and driver's `attached` requirement holds 1610 of
-  1610 (`car_checks.json` `held`). The
+- **Attachment** (`systems.json` `attachment`): 681 checked, 681 held
+  (2026-12-15); the car and driver's `attached` requirement holds 1615 of
+  1615 (`car_checks.json` `held`). The
   accelerator pedal turns on an M12 8.8 pivot bolt through the pedal box's
   throttle clevises (`stage_systems.accelerator_pivot`, after the mounting
   round drills the brake pedal's), the steering wheel is held by the quick
