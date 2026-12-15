@@ -68,8 +68,12 @@ PartFeatures FeaturesFor(const AssemblyCut& cut, const Tool& tool) {
       out.sketch->AddEntity(sketch::Point{l.center});
       diameter = 2.0 * l.radius;
     }
-    auto hole = std::make_unique<HoleFeature>(name, 0, HoleKind::Simple,
-                                              diameter, tool.lengthMm);
+    // A through hole's depth is read by nothing: it is the Hole tool's
+    // derived blind default (twice the diameter), what shows once Through
+    // all is unticked, rather than the cut's length.
+    auto hole = std::make_unique<HoleFeature>(
+        name, 0, HoleKind::Simple, diameter,
+        cut.throughAll ? 2.0 * diameter : tool.lengthMm);
     hole->fitThread = cut.fitThread;
     hole->fitKind = cut.fitThread.empty() ? std::string() : cut.fitKind;
     hole->through = cut.throughAll;

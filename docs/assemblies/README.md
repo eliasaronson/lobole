@@ -2375,7 +2375,9 @@ the end of the part's history: a sketch on that plane and
   others are another part's) and a Hole of the cut's diameter or `fit
   {thread, kind}`, `through` for a through-all cut, otherwise as deep as
   the cut with a flat floor (`drill_point_deg` 180), as the assembly's
-  prism is;
+  prism is. A through Hole's `depth` is read by nothing: it is the Hole
+  tool's blind default, twice the diameter (what shows once Through all
+  is unticked), not the cut's length;
 - for an extrude, its outlines as lines and circles and an Extrude cut into
   the material, through all or as deep.
 

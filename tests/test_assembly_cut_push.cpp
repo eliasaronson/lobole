@@ -161,6 +161,9 @@ TEST_CASE("Pushing a hole writes a Hole into each part that cuts it as the "
     REQUIRE(h != nullptr);
     CHECK(h->GetName() == "Bolt");
     CHECK(h->through);
+    // Its depth is read by nothing: the Hole tool's blind default (twice
+    // the diameter), not the cut's 25 mm length.
+    CHECK(h->depth.value == 12.0);
     CHECK(h->GetError().empty());
     CHECK(h->GetWarning().empty());
     CHECK(dynamic_cast<const SketchFeature*>(s.Last(part, 1)) != nullptr);
