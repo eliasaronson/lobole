@@ -2607,6 +2607,26 @@ and 252-260, the hoop and the braces 10-18 deg off its plane), against
 63 today; still a fail, and the braces leaving the apex for the corners
 moves the load path the beam study checks. The frame is unchanged.
 
+**In the hoop's plane, under the bar, it closes only on a frame that
+fails its own SES case** (2026-12-15, a capsule model of the reading's
+lines that gave today's 74 hidden directions, then the frame stage in a
+scratch project). A lamp centred in the hoop's plane under the top bar
+(its lens 58-63 mm under the top surface: EV 4.10.7 holds) with the top
+straight at +-170, the braces' heads moved down the legs 96-131 mm under
+the top (T 3.11.3 allows 160) and no plane V hides **0** directions. But
+the V and the braces at the top's centre are what carry the main hoop's
+SES case: without them the beam study overloads the main hoop 4.18 times
+(welded, 180 MPa), and with an X in the hoop's plane under the lamp 2.93
+times (a ~45 mm tube would be needed). Keeping the braces at the centre
+without the V hides 56-101 directions (the braces' A-frame), the braces
+at the top straight's ends (+-50-85) 38-78. The reason is geometric: a
+member running down from the top's centre crosses every rising line in
+the azimuths it spans, so the only ways round are a lamp that encloses
+the member (a ring lamp round a king post) or an open portal top, which
+is the case that fails the SES. **EV 4.10.8 stays failing**; a change to
+the reading (a member in the hoop's plane excused like the hoop) or a
+ring lamp are the questions left.
+
 ### Route clearance
 
 Every hose and cable of the car states the clearance the app's solve keeps
