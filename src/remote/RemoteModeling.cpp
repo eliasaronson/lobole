@@ -31,6 +31,7 @@
 #include "core/features/CamProfileFeature.h"
 #include "core/features/ConvexHullFeature.h"
 #include "core/features/CradleFeature.h"
+#include "core/features/DatumPlaneFeature.h"
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/DraftFeature.h"
@@ -354,6 +355,80 @@ void ResolveDatumPointFrames(const Document& doc, json& fj) {
                                ". The document is unchanged");
     (*p)["frame"] = found->GetId();
   }
+}
+
+// What a key that takes a Frame or a datum by id may name instead
+// (docs/modeling/README.md#frames-and-datums-by-name).
+enum class AnchorWanted { Frame, Plane, FrameOrPlane };
+
+// `v` -- a name, or {instance, name} where a Frame is wanted -- becomes the
+// id of the one anchor it names, so the feature stores the id and a rename
+// cannot break it. A name nothing has, two share, or that names the wrong
+// kind is refused listing what is accepted. A number is left to the feature.
+void ResolveAnchorName(const Document& doc, json& v, AnchorWanted wanted,
+                       const std::string& what) {
+  const bool frames = wanted != AnchorWanted::Plane;
+  const bool planes = wanted != AnchorWanted::Frame;
+  if (!v.is_string() && !(frames && v.is_object()))
+    return;
+  std::string accepted;
+  const auto list = [&](const Feature& f) {
+    accepted += (accepted.empty() ? "" : ", ") + std::to_string(f.GetId()) +
+                " '" + datumframe::DisplayName(doc, f.GetId()) + "'";
+  };
+  if (frames)
+    for (const Feature* f : datumframe::Frames(doc))
+      list(*f);
+  if (planes)
+    for (const auto& f : doc.GetFeatures())
+      if (!f->IsSuppressed() &&
+          dynamic_cast<const DatumPlaneFeature*>(f.get()) != nullptr)
+        list(*f);
+  const char* kind = wanted == AnchorWanted::Frame   ? "Frame"
+                     : wanted == AnchorWanted::Plane ? "DatumPlane"
+                                                     : "Frame or DatumPlane";
+  const Feature* found = nullptr;
+  try {
+    std::string listing;
+    found = datumframe::Find(doc, v, listing, /*published=*/frames);
+  } catch (const std::exception& e) {
+    throw std::runtime_error(what + ": " + e.what() +
+                             ". The document is unchanged");
+  }
+  const bool ok =
+      found != nullptr &&
+      ((frames && dynamic_cast<const FrameFeature*>(found) != nullptr) ||
+       (planes && dynamic_cast<const DatumPlaneFeature*>(found) != nullptr));
+  if (!ok)
+    throw std::runtime_error(
+        what + " " + v.dump() + " is no " + kind + " of this part; it takes " +
+        (accepted.empty() ? std::string("none: the part has none") : accepted) +
+        ". The document is unchanged");
+  v = found->GetId();
+}
+
+// Every key of a feature spec that takes a Frame or a datum plane by id.
+void ResolveAnchorNames(const Document& doc, json& fj) {
+  if (!fj.is_object())
+    return;
+  const std::string type = fj.value("type", std::string{});
+  const auto at = [&](json& obj, const char* key, AnchorWanted wanted) {
+    if (obj.is_object() && obj.contains(key))
+      ResolveAnchorName(doc, obj[key], wanted,
+                        type + " refused: " + std::string(key));
+  };
+  if (type == "Frame")
+    at(fj, "parent_id", AnchorWanted::Frame);
+  else if (type == "CamProfile")
+    at(fj, "frame", AnchorWanted::Frame);
+  else if (type == "Sketch")
+    at(fj, "plane_ref", AnchorWanted::FrameOrPlane);
+  else if (type == "DatumPlane" || type == "Pattern")
+    at(fj, "parent_id", AnchorWanted::Plane);
+  else if (type == "Split")
+    at(fj, "datum_id", AnchorWanted::Plane);
+  else if (type == "ReplaceFace" && fj.contains("target"))
+    at(fj["target"], "datum_id", AnchorWanted::Plane);
 }
 
 // True when the edit was tried and built; false when it was not tried.
@@ -2593,6 +2668,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     ImportRepresentationDefault(state, fj);
     ResolveHolePatternFrame(*doc, fj);
     ResolveDatumPointFrames(*doc, fj);
+    ResolveAnchorNames(*doc, fj);
     const std::vector<FollowedName> followed = FollowModifiedNames(*doc, fj);
     auto feature = FeatureFromJsonNamed(fj);
     RejectUnknownFeatureFields(fj, *feature);
@@ -2945,6 +3021,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         ResolveQueryField(state, *doc, spec, index);
     ResolveHolePatternFrame(*doc, spec);
     ResolveDatumPointFrames(*doc, spec);
+    ResolveAnchorNames(*doc, spec);
     std::optional<FitReduced> reduced;
     // Build a throwaway from the request first: validates the JSON AND lets
     // the round-trip unknown-field check run before anything is committed.

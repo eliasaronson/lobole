@@ -247,7 +247,7 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
             circular edge its centre + axis, and SEVERAL circular ones a
             BOLT CIRCLE (centred on the pattern, X toward the first named);
             "flip"?: true negates Z (a face's normal points out of the part)
-  offset: "parent_id": <a Frame; 0 = the part origin>, "offset": [x,y,z]
+  offset: "parent_id": <a Frame id or name; 0 = origin>, "offset": [x,y,z]
             (+"offset_expr"), "rotation_deg": [rx,ry,rz] (+"rotation_expr")
   through: "origin", "toward", "beside"? — each a POINT, [x,y,z]
             (+"<key>_expr": [sx,sy,sz]) or {{"frame": <an earlier Frame's

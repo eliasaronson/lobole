@@ -2575,7 +2575,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "tolerance_mm (absent = derived from their size), what project_section "
      "adds",
      "plane:object, entities?:object[], constraints?:object[], "
-     "face_ref?:object, plane_ref?:int>=0, plane_ref_sketch?:int>=0, "
+     "face_ref?:object, plane_ref?:int>=0|string, plane_ref_sketch?:int>=0, "
      "external?:object[], derived_ops?:object[], images?:object[], "
      "next_image_id?:int, traced?:object[]"},
     {"Extrude", 1,
@@ -2672,7 +2672,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "undercut is refused with its angles and the base radius that clears "
      "it. get_state reports the pressure angle, radii and fit deviation "
      "(docs/modeling/cam-profiles.md)",
-     "face^place:object, frame^place:int, base_radius_mm?:number, "
+     "face^place:object, frame^place:int|string|object, "
+     "base_radius_mm?:number, "
      "base_radius_mm_expr?:string, width_mm?:number, width_mm_expr?:string, "
      "lift?:any, segments?:object[], follower?:object, "
      "turn?:'ccw'|'cw', body?:'new'|'add'"},
@@ -3038,7 +3039,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "point every regeneration, so it follows a re-scan "
      "(docs/modeling/README.md#datums-on-a-scan; fit_primitive previews it)",
      "kind:'offset'|'angled'|'through_points'|'from_fit', "
-     "base_plane?:'xy'|'xz'|'yz', parent_id?:int>=0, offset?:number, "
+     "base_plane?:'xy'|'xz'|'yz', parent_id?:int>=0|string, offset?:number, "
      "offset_expr?:string, flip?:bool, axis?:object, angle_deg?:number, "
      "angle_expr?:string, points?:any[], points_expr?:any[], "
      "fit?:object"},
@@ -3079,7 +3080,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "element}] — ONE planar face (centroid + normal), cylindrical face or "
      "circular edge (centre + axis), or SEVERAL circular ones = a bolt "
      "circle (centre of the pattern, X toward the first hole); flip? "
-     "negates Z. offset: parent_id (a Frame; 0 = the part origin), offset "
+     "negates Z. offset: parent_id (a Frame, id or name; 0 = the part origin), "
+     "offset "
      "[x,y,z] (+offset_expr), rotation_deg [rx,ry,rz] (+rotation_expr), "
      "applied as parent · T · Rx · Ry · Rz. through: origin, toward and "
      "beside?, each a POINT -- [x,y,z] (+<key>_expr [sx,sy,sz]) or {frame: "
@@ -3096,7 +3098,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "origin?:number[]|object, origin_expr?:string[], toward?:number[]|object, "
      "toward_expr?:string[], beside?:number[]|object, beside_expr?:string[], "
      "z_axis?:number[], x_axis?:number[], "
-     "elements?:object[], parent_id?:int>=0, offset?:number[], "
+     "elements?:object[], parent_id?:int>=0|string|object, offset?:number[], "
      "offset_expr?:string[], rotation_deg?:number[], flip?:bool, "
      "route?:object"},
     {"Curve3D", 42,
@@ -3178,7 +3180,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
     {"Split", 39,
      "body_id, knife: \"plane\" (default) with datum_id or base_plane, "
      "offset (+_expr); or \"face\" with face {feature_id, element}",
-     "body_id:int>=0, knife?:'plane'|'face', datum_id?:int>=0, "
+     "body_id:int>=0, knife?:'plane'|'face', datum_id?:int>=0|string, "
      "base_plane?:'xy'|'xz'|'yz', offset?:number, offset_expr?:string, "
      "face?:object"},
     {"Refine", 47, "body_id (heals/simplifies the B-Rep)", "body_id:int>=0"},
@@ -3372,7 +3374,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "sketch_line|datum_axis|custom} as Revolve's",
      "kind:'linear'|'circular'|'mirror', source_id?:int>=0, "
      "sources?:int[], all_bodies?:bool, "
-     "parent_id?:int>=0, count?:int, count_expr?:string, "
+     "parent_id?:int>=0|string, count?:int, count_expr?:string, "
      "spacing?:number, spacing_expr?:string, angle_deg?:number, "
      "angle_expr?:string, base_plane?:'xy'|'xz'|'yz', axis?:object"},
 };

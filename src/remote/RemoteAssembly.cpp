@@ -4372,15 +4372,21 @@ void ReadMassItem(ui::AppState& state, const AssemblyDocument& a,
           ItemPartAt(state, a, item.occurrence, "at.occurrence");
       if (at.contains("frame")) {
         const nlohmann::json& f = at.at("frame");
+        // By id, by a name one Frame has, or {instance, name}: a name two
+        // share is refused, not read as the last of them
+        // (docs/modeling/README.md#frames-and-datums-by-name).
+        std::string listing;
         const FrameFeature* frame = nullptr;
+        try {
+          frame = dynamic_cast<const FrameFeature*>(
+              datumframe::Find(*part, f, listing, /*published=*/true));
+        } catch (const std::exception& e) {
+          throw std::runtime_error("at.frame: " + std::string(e.what()));
+        }
         std::string names;
-        for (const auto& feat : part->GetFeatures())
-          if (const auto* ff = dynamic_cast<const FrameFeature*>(feat.get())) {
-            names += (names.empty() ? "" : ", ") + ff->GetName();
-            if ((f.is_number_integer() && ff->GetId() == f.get<uint64_t>()) ||
-                (f.is_string() && ff->GetName() == f.get<std::string>()))
-              frame = ff;
-          }
+        for (const Feature* ff : datumframe::Frames(*part))
+          names += (names.empty() ? "" : ", ") +
+                   datumframe::DisplayName(*part, ff->GetId());
         if (frame == nullptr)
           throw std::runtime_error(
               "at.frame: the part has no Frame " + f.dump() +

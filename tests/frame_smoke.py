@@ -283,6 +283,77 @@ def main():
         expect(close(d.call("frame", frame="pivot")["origin"][2], 5.0),
                "undo puts the Frame back and the pivot on it")
 
+        # ---- A Frame or a datum named where an id goes -------------------
+        # (docs/modeling/README.md#frames-and-datums-by-name): the name is
+        # turned into the id at the call, so a rename breaks nothing; an
+        # unknown or shared name is refused naming what is accepted.
+        d.call("add_part", name="names")
+        base_id = d.call("add_feature", feature={
+            "type": "Frame", "name": "Base", "kind": "explicit",
+            "origin": [10, 0, 0]})["id"]
+        top = d.call("add_feature", feature={
+            "type": "Frame", "name": "Top", "kind": "offset",
+            "parent_id": "Base", "offset": [0, 0, 5]})
+        expect(top["regen"]["ok"], f"offset off a named parent: {top}")
+
+        def row(fid):
+            return [f for f in d.call("get_state")["features"]
+                    if f.get("id") == fid][0]
+
+        expect(row(top["id"])["parent_id"] == base_id,
+               f"the parent is stored as Base's id: {row(top['id'])}")
+        renamed = row(base_id)
+        renamed["name"] = "Datum"
+        d.call("modify_feature", feature_id=base_id, feature=renamed)
+        fr = d.call("frame", frame="Top")
+        expect(close(fr["origin"][0], 10.0) and close(fr["origin"][2], 5.0),
+               f"a rename keeps the reference: {fr}")
+        # modify_feature takes the name too.
+        spec = row(top["id"])
+        spec["parent_id"] = "Datum"
+        spec["offset"] = [0, 0, 7]
+        d.call("modify_feature", feature_id=top["id"], feature=spec)
+        expect(row(top["id"])["parent_id"] == base_id,
+               "modify_feature stores the id")
+        count = len(d.call("get_state")["features"])
+        refused(d, "add_feature", ["parent_id", "Nope", "is no Frame",
+                                   "Datum", "Top"], feature={
+            "type": "Frame", "name": "Lost", "kind": "offset",
+            "parent_id": "Nope"})
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "Twin", "kind": "explicit"})
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "Twin", "kind": "explicit",
+            "origin": [0, 5, 0]})
+        refused(d, "add_feature", ["2 frames are named 'Twin'", "pass the id"],
+                feature={"type": "Frame", "name": "Which", "kind": "offset",
+                         "parent_id": "Twin"})
+        # A sketch stands on a Frame by name; a mirror on a datum plane by
+        # name, and a Frame is no plane for it.
+        sk = d.call("add_feature", feature={
+            "type": "Sketch", "name": "OnTop", "plane_ref": "Top",
+            "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                      "uAxis": [1, 0, 0]},
+            "entities": [{"type": "rect", "c1": [0, 0], "c2": [4, 4]}]})
+        expect(row(sk["id"])["plane_ref"] == top["id"],
+               f"plane_ref stored as Top's id: {row(sk['id'])}")
+        block = d.call("add_feature", feature={
+            "type": "Extrude", "name": "Block", "sketch_id": sk["id"],
+            "distance": 2.0, "mode": "new_body"})["id"]
+        plane = d.call("add_feature", feature={
+            "type": "DatumPlane", "name": "Mid", "kind": "offset",
+            "base_plane": "yz", "offset": 20.0})["id"]
+        mirror = d.call("add_feature", feature={
+            "type": "Pattern", "name": "Mirrored", "kind": "mirror",
+            "source_id": block, "parent_id": "Mid"})
+        expect(row(mirror["id"])["parent_id"] == plane,
+               f"the mirror's plane by name: {row(mirror['id'])}")
+        refused(d, "add_feature", ["parent_id", "is no DatumPlane", "Mid"],
+                feature={"type": "Pattern", "name": "Bad", "kind": "mirror",
+                         "source_id": block, "parent_id": "Top"})
+        expect(len(d.call("get_state")["features"]) == count + 6,
+               "the refusals added nothing")
+
         # ---- Round-trip: the anchor is stored as a frame -----------------
         path = os.path.join(tmp, "frames.lob")
         d.call("save_project", path=path)
