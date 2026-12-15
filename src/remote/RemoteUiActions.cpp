@@ -586,9 +586,12 @@ bool RemoteServer::QueueUiAction(const Request& request) {
     const ItemTarget target(p, m); // rpc-params: ref, id
     // item_combo names the entry `value`; popup_click (menus, context menus)
     // names it `item`. Same motion either way.
-    const std::string entry = m == "item_combo"
-                                  ? need(p, "value").get<std::string>()
-                                  : need(p, "item", "value").get<std::string>();
+    std::string entry;
+    if (m == "item_combo") {
+      entry = need(p, "value").get<std::string>();
+    } else if (m == "popup_click") {
+      entry = need(p, "item", "value").get<std::string>();
+    }
     const int button = p.value("button", 0); // 1 = a right-click menu
     // Open + choose in ONE action: a queued action ends with its own frames
     // and the popup closes in between, so two RPCs can never do this.
@@ -676,9 +679,10 @@ bool RemoteServer::QueueUiAction(const Request& request) {
         ctx->ScrollToY(ref.c_str(), to.get<float>());
       } else {
         const std::string where = to.get<std::string>();
+        // The row's contract admits top and bottom only.
         if (where == "top")
           ctx->ScrollToTop(ref.c_str());
-        else
+        else if (where == "bottom")
           ctx->ScrollToBottom(ref.c_str());
       }
       ctx->Yield(2);

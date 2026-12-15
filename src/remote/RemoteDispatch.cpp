@@ -608,7 +608,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "interruption points (a `cam` pass) finishes the piece it is on and "
      "starts nothing further; the answer says `cancellable: false` for it. "
      "Refuses a kind that is not running, naming what is.",
-     "kind", remote::NoFlags, remote::Returns<remote::CancelJobAnswer>()},
+     "kind:string", remote::NoFlags,
+     remote::Returns<remote::CancelJobAnswer>()},
     {"get_state",
      "Full snapshot: features (with errors), bodies (volume_mm3, the bbox "
      "measured off the surfaces, as mass_properties'), "
@@ -661,7 +662,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "the "
      "viewport's own aspect is whatever the framebuffer happens to be: pass "
      "the size you are about to render.",
-     "height, width", remote::NoFlags, remote::Returns<remote::Done>()},
+     "height?:number, width?:number", remote::NoFlags,
+     remote::Returns<remote::Done>()},
     {"set_camera",
      "Direct camera control {target?, eye?, direction?, up?, distance?}. "
      "NOTE: direction points from target TOWARD the camera (a view-from "
@@ -669,8 +671,9 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "`distance` and every point here are model MILLIMETRES. `up` sets "
      "the roll, so it is refused within 1 degree of the view direction "
      "(eye to target), where it would fix none.",
-     "direction, distance, eye, target, up", remote::NoFlags,
-     remote::Returns<remote::SetCameraAnswer>()},
+     "direction?:number[3], distance?:number, eye?:number[3], "
+     "target?:number[3], up?:number[3]",
+     remote::NoFlags, remote::Returns<remote::SetCameraAnswer>()},
     {"orient_to_face",
      "Look straight at the selected face. Draws: starts a --headless "
      "instance's renderer, refused as no_renderer when none can be had and "
@@ -681,7 +684,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "element}; returns normal/center. Picks through the render meshes: "
      "starts a --headless instance's renderer, refused as no_renderer when "
      "none can be had and as device_lost once the graphics device is lost.",
-     "element, face, mesh", remote::NeedsPart | remote::NeedsRenderer,
+     "element?:string, face?:int, mesh?:int",
+     remote::NeedsPart | remote::NeedsRenderer,
      remote::Returns<remote::SelectFaceAnswer>()},
     {"screenshot",
      "Write the rendered viewport to {path}. A --headless instance starts "
@@ -689,7 +693,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "the 3D viewport alone, full frame; refused with diagnostic code "
      "no_renderer when no renderer can be had (ping's renderer.unavailable "
      "says why) and device_lost once the graphics device is lost.",
-     "fit, path, view", remote::NotInBatch | remote::NeedsRenderer,
+     "fit?:bool, path:string, view?:string",
+     remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<remote::ScreenshotAnswer>()},
     {"render_sheet",
      "One PNG: tiled named views (default iso/front/right/top, up to 6 via "
@@ -698,7 +703,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "frames that one occurrence large in every view (close-ups without "
      "camera math). Draws: starts a --headless instance's renderer, refused "
      "as no_renderer when none can be had.",
-     "focus, path, views", remote::NotInBatch | remote::NeedsRenderer,
+     "focus?:int|string, path:string, views?:string[]",
+     remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<remote::RenderSheetAnswer>()},
     {"render_still",
      "Path-traced still to {path} (ray tracing; needs GPU support). Defaults "
@@ -728,14 +734,16 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "works. A --headless instance starts its renderer for it; with none to "
      "be had both are refused as no_renderer, and once the graphics device "
      "is lost as device_lost.",
-     "backdrop, fit, ground, height, line_weight, mode, outlines, path, "
-     "samples, seed, sun_azimuth_deg, sun_elevation_deg, supersample, width",
+     "backdrop?:string, fit?:bool, ground?:bool, height?:int>=1, "
+     "line_weight?:number, mode?:string, outlines?:bool, path?:string, "
+     "samples?:int>=1, seed?:int, sun_azimuth_deg?:number, "
+     "sun_elevation_deg?:number, supersample?:int>=1, width?:int>=1",
      remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<remote::RenderStillAnswer>()},
     {"rt_build", "Build ray-tracing acceleration structures.", "",
      remote::NeedsRenderer, remote::Returns<remote::RtBuildAnswer>()},
     {"set_render_options", "Toggle shadows/SSAO/quality options.",
-     "shadow_map, shadows, ssao", remote::NeedsRenderer,
+     "shadow_map?:int, shadows?:bool, ssao?:string", remote::NeedsRenderer,
      remote::Returns<remote::RenderOptionsAnswer>()},
     {"renderer_start",
      "Start the renderer if it is not up, and say how it went: answers "
@@ -764,8 +772,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "frames back to back (saving nothing) and reports THOSE — which is how "
      "to measure a pass, since the encode between saved captures leaves the "
      "GPU idle enough to drop its clocks.",
-     "hud, renders, reset, window", remote::NeedsRenderer,
-     remote::Returns<remote::FrameStatsAnswer>()},
+     "hud?:bool, renders?:int, reset?:bool, window?:int>=1",
+     remote::NeedsRenderer, remote::Returns<remote::FrameStatsAnswer>()},
 };
 
 // The user's preferences, keymap and layout.
@@ -795,12 +803,13 @@ static constexpr remote::MethodDoc kSettingsMethods[] = {
      "{context: \"sketch\"} narrows it. A context binding SHADOWS a global "
      "one with the same chord — that is how N is Coincident while sketching "
      "and align-to-face everywhere else.",
-     "context", remote::NoFlags, remote::Returns<remote::GetKeymapAnswer>()},
+     "context?:string", remote::NoFlags,
+     remote::Returns<remote::GetKeymapAnswer>()},
     {"set_keybinding",
      "Rebind one command: {command: \"part.fillet\", chord: \"Shift+B\"}. "
      "An empty chord unbinds it; {reset: true} restores the default. "
      "Persists. Escape/Enter/Delete/arrows are fixed and have no command.",
-     "chord, command, reset", remote::NotInBatch,
+     "chord?:string, command:string, reset?:bool", remote::NotInBatch,
      remote::Returns<remote::KeybindingAnswer>()},
     {"reset_layout", "Reset the dock layout.", "", remote::NotInBatch,
      remote::Returns<remote::Done>()},
@@ -825,51 +834,56 @@ static constexpr remote::MethodDoc kTabMethods[] = {
 
 // Driving the GUI as a user does: each goes on the ImGui queue (UiAction).
 static constexpr remote::MethodDoc kUiMethods[] = {
-    {"menu_click", "Drive a menu item by path, e.g. \"Edit/Undo\".", "path",
-     remote::UiAction, remote::Returns<remote::Done>()},
+    {"menu_click", "Drive a menu item by path, e.g. \"Edit/Undo\".",
+     "path:string", remote::UiAction, remote::Returns<remote::Done>()},
     {"menu_items",
      "List the menu bar's contents: no {path} = the top-level "
      "menus, {path: \"File\"} = that menu's items (submenu: "
      "true = walk deeper). The menu closes again.",
-     "path", remote::UiAction, remote::Returns<remote::MenuItemsAnswer>()},
-    {"key_press", "Send a key chord, e.g. \"Ctrl+Z\".", "chord",
+     "path?:string", remote::UiAction,
+     remote::Returns<remote::MenuItemsAnswer>()},
+    {"key_press", "Send a key chord, e.g. \"Ctrl+Z\".", "chord:string",
      remote::UiAction, remote::Returns<remote::Done>()},
     {"item_click",
      "UI test tier: click a widget by {ref} or by the {id} ui_items reports "
      "(the only handle on hidden-label widgets like a combo). Ref example: "
      "\"//##DockHost/**/###tb_box\" (//window, ** = any depth, ### = the "
      "widget's stable id); {button: 1} right-clicks.",
-     "button, id, ref", remote::UiAction, remote::Returns<remote::Done>()},
+     "button?:int, ref^target:string, id^target:int", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"item_double_click",
      "UI test tier: double-click a widget (same ref "
      "grammar as item_click).",
-     "id, ref", remote::UiAction, remote::Returns<remote::Done>()},
+     "ref^target:string, id^target:int", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"item_input", "UI test tier: type into a widget {ref, value}.",
-     "id, ref, value", remote::UiAction, remote::Returns<remote::Done>()},
+     "ref^target:string, id^target:int, value:number|string", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"item_hover",
      "UI test tier: hover a widget {ref|id} — shows its "
      "tooltip and hover state without clicking.",
-     "id, ref", remote::UiAction, remote::Returns<remote::Done>()},
+     "ref^target:string, id^target:int", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"popup_click",
      "UI test tier: open the popup of {ref|id} ({button}: 1 "
      "= context menu) and click {item} in it — the only way "
      "to reach a menu that is not the main menu bar (the tab "
      "bar's '+', context menus). {item} may be a submenu path, "
      "\"Part 1/Front\".",
-     "button, id, item, ref, value", remote::UiAction,
-     remote::Returns<remote::Done>()},
+     "button?:int, ref^target:string, id^target:int, item:string",
+     remote::UiAction, remote::Returns<remote::Done>()},
     {"popup_items",
      "UI test tier: list what the popup of {ref|id} holds "
      "(submenu: true = address its children as "
      "\"Parent/Child\"), then close it.",
-     "button, id, ref", remote::UiAction,
+     "button?:int, ref^target:string, id^target:int", remote::UiAction,
      remote::Returns<remote::PopupItemsAnswer>()},
     {"item_combo",
      "UI test tier: choose {value} in the combo {ref|id} "
      "(opens and picks in one action — the popup does not "
      "survive between RPCs).",
-     "button, id, item, ref, value", remote::UiAction,
-     remote::Returns<remote::Done>()},
+     "button?:int, ref^target:string, id^target:int, value:string",
+     remote::UiAction, remote::Returns<remote::Done>()},
     {"ui_items",
      "UI test tier: list the widgets under {ref} (default the "
      "focused window, {depth}): label, id, window, disabled, "
@@ -877,7 +891,8 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "32-byte buffer, so a long one is CUT — `label_truncated` "
      "says so, and the numeric `id` is the handle item_click "
      "always accepts.",
-     "depth, ref", remote::UiAction, remote::Returns<remote::UiItemsAnswer>()},
+     "depth?:int, ref?:string", remote::UiAction,
+     remote::Returns<remote::UiItemsAnswer>()},
     {"scroll_panel",
      "UI test tier: scroll a docked panel {window, to: top|bottom|<y>}; "
      "returns the widget list afterwards. This is for SEEING — a screenshot "
@@ -886,18 +901,20 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "panel here uses a list clipper, so ui_items lists items below the fold "
      "and item_click scrolls them into view by itself. (`scroll` is a "
      "different thing: it zooms the 3D viewport.)",
-     "to, window", remote::UiAction,
+     "to?:'top'|'bottom'|number, window:string", remote::UiAction,
      remote::Returns<remote::ScrollPanelAnswer>()},
     {"focus_panel",
      "UI test tier: bring a docked panel's TAB forward {name}, e.g. \"CAM\", "
      "\"Model\", \"History\". A panel tabbed behind another is invisible to "
      "item_click, so without this the only panels a script could drive were "
      "whichever the saved layout happened to leave in front.",
-     "name", remote::UiAction, remote::Returns<remote::FocusPanelAnswer>()},
+     "name:string", remote::UiAction,
+     remote::Returns<remote::FocusPanelAnswer>()},
     {"viewport_click",
      "Click the 3D viewport at (x, y) as 0-1 fractions OF THE VIEWPORT "
      "rect (0.5,0.5 = its centre, whatever is docked around it).",
-     "button, ctrl, x, y", remote::UiAction, remote::Returns<remote::Done>()},
+     "button?:int, ctrl?:bool, x?:number, y?:number", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"viewport_drag",
      "Drag in the viewport with button 0/1/2 (left/right/middle; default "
      "middle) and ctrl/shift/alt held: what it does is whatever "
@@ -905,16 +922,18 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "nav_orbit/nav_pan/nav_zoom/nav_roll). From (x0, y0) to (x1, y1), the "
      "same 0-1 fractions of the viewport rect; the defaults drag from its "
      "centre a tenth of the way out.",
-     "alt, button, ctrl, shift, x0, x1, y0, y1", remote::UiAction,
-     remote::Returns<remote::Done>()},
+     "alt?:bool, button?:int, ctrl?:bool, shift?:bool, x0?:number, "
+     "x1?:number, y0?:number, y1?:number",
+     remote::UiAction, remote::Returns<remote::Done>()},
     {"scroll",
      "Scroll (zoom) the viewport at (x, y), 0-1 fractions of the viewport "
      "rect (default its centre), with ctrl/shift held. The zoom heads for "
      "what is under that point unless Preferences > Navigation > Zoom to "
      "cursor is off; shift pans instead. With `window`, scrolls that panel "
      "by dy pixels instead.",
-     "amount, ctrl, dy, shift, window, x, y", remote::UiAction,
-     remote::Returns<remote::Done>()},
+     "amount?:number, ctrl?:bool, dy?:number, shift?:bool, "
+     "window?:string, x?:number, y?:number",
+     remote::UiAction, remote::Returns<remote::Done>()},
 };
 
 // Every method's row, by name.
@@ -3488,6 +3507,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error("no face named '" + el +
                                  "' (see list_elements)");
     } else {
+      // Without an element the call names {mesh, face}.
+      // rpc-params: mesh, face
       mesh = p.at("mesh").get<uint32_t>();
       face = p.at("face").get<uint32_t>();
     }

@@ -785,8 +785,13 @@ bool ApplyJson(Settings& s, const nlohmann::json& j, std::string* error) {
       if (it.key() == f.key)
         field = &f;
     if (!field) {
-      if (error)
-        *error = "unknown setting: " + it.key();
+      if (error) {
+        std::string known;
+        for (const Field& f : kFields)
+          known += (known.empty() ? "" : ", ") + std::string(f.key);
+        *error = "unknown setting: " + it.key() + ". Settings: " + known +
+                 ", " + kWindowKey + ", " + kKeysKey;
+      }
       return false;
     }
     if (!ReadField(candidate, *field, it.value(), error))

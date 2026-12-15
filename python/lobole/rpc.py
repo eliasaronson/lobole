@@ -84,6 +84,7 @@ COLUMNS: dict[str, str] = {
     'cam_simulate': "at?:number>=0<=1|'start'|'end', close?:bool, job?:int|string, play?:bool, resolution?:number, setup?:int",
     'cam_toolpath': 'async?:bool, job?:int|string, path?:string, post?:string, setup:int',
     'cam_verify': 'job?:int|string, resolution?:number, setup:int',
+    'cancel_background_job': 'kind:string',
     'cancel_pending': '',
     'cancel_study': 'id?:int, job?:int, study?:int, simulation?:int|string',
     'check_assembly_sequence': '',
@@ -160,8 +161,12 @@ COLUMNS: dict[str, str] = {
     'fit_primitive': 'feature_id:int>=1, point_mm:number[3], kind?:string, tolerance_mm?:number>0, clip_sigma?:int|string, side?:string, radius_mm?:number[2], axis?:number[3], axis_tolerance_deg?:number>0, within?:object, part?:string|int',
     'fit_retaining_ring': 'dry_run?:bool, groove:object, name?:string, expect_revision?:revision',
     'fit_rod_end': 'designation?:string, dry_run?:bool, name?:string, series?:string, thread:object, expect_revision?:revision',
+    'fit_view': 'height?:number, width?:number',
+    'focus_panel': 'name:string',
     'frame': 'part?:string|int, frame?:string|int|object, feature_id?:int>=0, element?:string, occurrence?:string|int',
+    'frame_stats': 'hud?:bool, renders?:int, reset?:bool, window?:int>=1',
     'get_assembly_sequence': '',
+    'get_keymap': 'context?:string',
     'get_mass_groups': '',
     'get_print_settings': 'part?:string|int',
     'get_settings': '',
@@ -176,6 +181,12 @@ COLUMNS: dict[str, str] = {
     'input_hashes': 'documents?:int[], studies?:object[], motion_studies?:object[], variables?:string[]',
     'insert_route_node': 'route:int|string, node:object, after?:int',
     'interference': "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, deadline_s?:number, touch_tol?:number, leaves?:bool, confirm?:'exact'",
+    'item_click': 'button?:int, ref^target:string, id^target:int',
+    'item_combo': 'button?:int, ref^target:string, id^target:int, value:string',
+    'item_double_click': 'ref^target:string, id^target:int',
+    'item_hover': 'ref^target:string, id^target:int',
+    'item_input': 'ref^target:string, id^target:int, value:number|string',
+    'key_press': 'chord:string',
     'line_of_sight': "from:object|any[], to:object|any[], expect:'clear'|'blocked', by?:any[], ignore?:any[], spacing_mm?:number>0",
     'list_assembly_cuts': '',
     'list_assertions': '',
@@ -220,6 +231,8 @@ COLUMNS: dict[str, str] = {
     'mass_properties': 'part?:string|int, body?:int, items?:bool, occurrences?:any[], excluding?:any[]',
     'mate_reactions': 'loads?:object[], gravity?:bool, acceleration_g?:number[3], hold?:object[], study?:int>=0, sample?:int>=0, samples?:int[], case?:int>=0',
     'measure': "a:object, b?:object, kind?:'distance'|'angle'|'both', distance_kind?:string, mode?:'exact'|'mesh', within_mm?:number, part?:string|int",
+    'menu_click': 'path:string',
+    'menu_items': 'path?:string',
     'merge_abort': '',
     'merge_finish': '',
     'mesh_study': 'async?:bool, id?:int, outlive_client?:bool, study?:int, simulation?:int|string',
@@ -237,6 +250,8 @@ COLUMNS: dict[str, str] = {
     'orient_to_face': '',
     'pattern': 'angle?:number, angle_deg?:number, angle_deg_expr?:string, center?:number[2], center_expr?:string[], circular?:bool, count?:int, count_expr?:string, link?:bool, sketch_id:int, sources:int[], step?:number[2], step_expr?:string[]',
     'ping': '',
+    'popup_click': 'button?:int, ref^target:string, id^target:int, item:string',
+    'popup_items': 'button?:int, ref^target:string, id^target:int',
     'probe_study': 'at?:number[3], case?:int|string, face?:object|string, id?:int, layer_normal?:number[3], occurrence?:int|string, study?:int, simulation?:int|string',
     'project_changed_on_disk': '',
     'project_geometry': 'element:string, feature_id:int, kind?:string, sketch_id:int',
@@ -273,6 +288,8 @@ COLUMNS: dict[str, str] = {
     'rename_occurrence': 'id^occ:int, occurrence^occ:int, name:string, expect_revision?:revision',
     'rename_part': 'new_name:string, part:string|int',
     'rename_variable': "name:string, new_name:string, scope?:'project'|'part'",
+    'render_sheet': 'focus?:int|string, path:string, views?:string[]',
+    'render_still': 'backdrop?:string, fit?:bool, ground?:bool, height?:int>=1, line_weight?:number, mode?:string, outlines?:bool, path?:string, samples?:int>=1, seed?:int, sun_azimuth_deg?:number, sun_elevation_deg?:number, supersample?:int>=1, width?:int>=1',
     'renderer_start': '',
     'reset_layout': '',
     'route_clip_sites': 'route:int|string, on:any[], spacing_mm?:number>0, from?:int|string, to?:int|string, clip?:object, reach_mm?:number>0, width_mm?:number>0, bore_mm?:number>0, max_stand_off_mm?:number>=0, keep_clear?:any[], study?:int, rejected?:bool',
@@ -283,8 +300,12 @@ COLUMNS: dict[str, str] = {
     'sample_study': 'at_mm?:number[3], case?:int|string, id?:int, study?:int, simulation?:int|string',
     'save_machine': 'machine:object',
     'save_project': 'path:string, message?:string, force?:bool, overwrite_lossy?:bool',
+    'screenshot': 'fit?:bool, path:string, view?:string',
+    'scroll': 'amount?:number, ctrl?:bool, dy?:number, shift?:bool, window?:string, x?:number, y?:number',
+    'scroll_panel': "to?:'top'|'bottom'|number, window:string",
     'section': 'base_plane?:string, bodies?:any[], direction?:number[3], enclosed?:bool, loops?:bool, normal?:number[3], offset?:number, origin?:number[3], part?:int|string, regions?:bool',
     'section_fit': 'sketch_id:int>=1',
+    'select_face': 'element?:string, face?:int, mesh?:int',
     'select_feature': 'feature_id?:int, index?:int',
     'select_mate': 'id?:int',
     'select_occurrence': 'id^occ:int, occurrence^occ:int',
@@ -295,6 +316,7 @@ COLUMNS: dict[str, str] = {
     'set_assembly_sequence': 'steps:object[], allowance_mm?:number, allowance_mm_expr?:string',
     'set_cam_op': 'bottom_z?:number, climb?:bool, corner_relief?:string, cut_angle_deg?:number, cutter_comp?:string, depth_mm?:number, edge_size?:number, enabled?:bool, finish_stock?:number, finish_tool?:int, id:int, index_a_deg?:number[], lead_arcs?:bool, lead_mm?:number, name?:string, peck?:number, rest_from_tool?:int, rotary_pattern?:string, sample_step_mm?:number, side?:string, stepdown?:number, stepover?:number, job?:int|string, drilled_bores?:number, stock_to_leave?:number, tabs?:object, target?:object, targets?:object[], tool?:int, top_z?:number, type?:string, use_outline?:bool, passes?:int, width_mm?:number, z_step_mm?:number, bottom_z_expr?:string, cut_angle_deg_expr?:string, depth_mm_expr?:string, drilled_bores_expr?:string, edge_size_expr?:string, finish_stock_expr?:string, index_a_deg_expr?:string[], lead_mm_expr?:string, passes_expr?:string, peck_expr?:string, sample_step_mm_expr?:string, stepdown_expr?:string, stepover_expr?:string, stock_to_leave_expr?:string, top_z_expr?:string, width_mm_expr?:string, z_step_mm_expr?:string, expect_revision?:revision',
     'set_cam_setup': "chuck?:bool, fit_arcs?:bool, flip?:bool, grip_mm?:number, has_rotary_axis?:bool, held_in?:'rotary'|'bed'|'derived', holding?:object, id:int, lay_face_up?:object, machine?:string, name?:string, order?:'authored'|'tool'|'part', origin_at?:'stock_min'|'stock_centre'|'model_min'|'stock_max', post?:string, reach_offset?:number[2]|'auto', rotary?:object|null, rotation_a?:number, safe_z?:number, split_output?:bool, job?:int|string, stock?:object, tailstock?:bool, tool?:object, grip_mm_expr?:string, reach_offset_expr?:string[], rotation_a_expr?:string, safe_z_expr?:string, expect_revision?:revision",
+    'set_camera': 'direction?:number[3], distance?:number, eye?:number[3], target?:number[3], up?:number[3]',
     'set_derived_follow': 'feature_id:int, follow:bool',
     'set_explode': 'factor?:number, view?:int',
     'set_explode_step': 'occurrence:int, offset?:number[3], offset_expr?:string[], path?:int[], view:int, expect_revision?:revision',
@@ -303,6 +325,7 @@ COLUMNS: dict[str, str] = {
     'set_job_fixture': 'box?:number[3], enabled?:bool, fixture:int, job?:int|string, name?:string, pos?:number[], rot_z?:number, seat?:object|null, setup:int, side?:string, box_expr?:string[], pos_expr?:string[], rot_z_expr?:string, expect_revision?:revision',
     'set_job_part': 'configuration?:int|string|null, id:int, job?:int|string, expect_revision?:revision',
     'set_job_placement': 'enabled?:bool, job?:int|string, lay_face_up?:object, part:int, pos?:number[], rot_z?:number, setup:int, pos_expr?:string[], rot_z_expr?:string, expect_revision?:revision',
+    'set_keybinding': 'chord?:string, command:string, reset?:bool',
     'set_mass_groups': 'groups:object[]',
     'set_mass_item': 'id:int>=0, name?:string, mass_g?:number>0, basis?:string, note?:string, at?:object, spread_over?:any[], inertia_g_mm2?:any[]|null',
     'set_mass_override': 'density_kg_m3?:number, mass_g?:number, basis?:string, note?:string, feature_id?:int>=0, body?:int>=0, body_name?:string, expect_revision?:revision',
@@ -323,6 +346,7 @@ COLUMNS: dict[str, str] = {
     'set_reaction_case': 'id:int>=0, name?:string, loads?:object[], gravity?:bool, acceleration_g?:number[3], hold?:object[], motion_study?:int>=0, sample?:int>=0',
     'set_reference_image': 'at?:number[2], opacity?:number, origin?:number[2], rotation?:number, rotation_deg?:number, show_always?:bool, sketch_id:int, units_per_pixel?:number, hidden?:bool, image_id:int',
     'set_relation': 'cam_body?:int, constant?:number, follower_body?:int, id:int, internal?:bool, lead?:number, name?:string, phase?:number, ratio?:number, ratio_deg_per_mm?:number, ratio_mm_per_deg?:number, start_deg?:number, teeth_a?:number, teeth_b?:number, teeth_planet?:number, teeth_planet_ring?:number, teeth_planet_sun?:number, teeth_ring?:number, teeth_sun?:number, toward?:string, ratio_expr?:string, phase_expr?:string, constant_expr?:string, start_deg_expr?:string, expect_revision?:revision',
+    'set_render_options': 'shadow_map?:int, shadows?:bool, ssao?:string',
     'set_result_display': "case?:int|string, deform_scale?:number, field?:string, layer_normal?:number[3]|null, markers?:bool, mirror?:bool, mode?:int>=0, range_max?:number|'yield'|null, range_min?:number|null, study?:int, surface?:string, threshold?:number, simulation?:int|string",
     'set_rollback': 'feature_id^at:int, index^at:int',
     'set_route': 'route:int|string, kind?:@route_kinds, nodes?:object[], name?:string, type?:string, od_mm?:number>0, wall_mm?:number>=0, min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, slack_pct?:number>=0, fixed_length_mm?:number>0, max_unsupported_mm?:number>0, clearance_mm?:number>=0, priority?:int, bundled_with?:any[], segments?:any[], spans?:object[], wires?:object[], sleeve?:string, fill?:number>0',
@@ -349,12 +373,15 @@ COLUMNS: dict[str, str] = {
     'topo_to_body': 'name?:string, path:string, smooth?:int, study:int, threshold?:number, simulation?:int|string',
     'trace_section': 'sketch_id:int>=1, section:int>=0, detail?:number',
     'tube_schedule': 'curve?:int, part?:int|string',
+    'ui_items': 'depth?:int, ref?:string',
     'undo': '',
     'update_component': 'apply?:bool, expected_revision:object, fingerprint:string, part_id:int, source_part_id:int, source_revision:object',
     'update_derived': 'all?:bool, feature_id?:int, index?:int',
     'update_section': 'base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, tilt_u?:number, tilt_v?:number, visible?:bool, id:int',
     'validation_revision': '',
     'view': 'fit?:bool, name:@views',
+    'viewport_click': 'button?:int, ctrl?:bool, x?:number, y?:number',
+    'viewport_drag': 'alt?:bool, button?:int, ctrl?:bool, shift?:bool, x0?:number, x1?:number, y0?:number, y1?:number',
 }
 
 
@@ -988,6 +1015,9 @@ class CamVerifyParams(TypedDict):
     resolution: NotRequired[float]
     setup: int
 
+class CancelBackgroundJobParams(TypedDict):
+    kind: str
+
 class CancelStudyParams(TypedDict):
     id: NotRequired[int]
     job: NotRequired[int]
@@ -1374,12 +1404,28 @@ class FitRodEndParams(TypedDict):
     thread: Mapping[str, Any]
     expect_revision: NotRequired[Revision]
 
+class FitViewParams(TypedDict):
+    height: NotRequired[float]
+    width: NotRequired[float]
+
+class FocusPanelParams(TypedDict):
+    name: str
+
 class FrameParams(TypedDict):
     part: NotRequired[str | int]
     frame: NotRequired[str | int | Mapping[str, Any]]
     feature_id: NotRequired[int]
     element: NotRequired[str]
     occurrence: NotRequired[str | int]
+
+class FrameStatsParams(TypedDict):
+    hud: NotRequired[bool]
+    renders: NotRequired[int]
+    reset: NotRequired[bool]
+    window: NotRequired[int]
+
+class GetKeymapParams(TypedDict):
+    context: NotRequired[str]
 
 class GetPrintSettingsParams(TypedDict):
     part: NotRequired[str | int]
@@ -1442,6 +1488,33 @@ class InterferenceParams(TypedDict):
     touch_tol: NotRequired[float]
     leaves: NotRequired[bool]
     confirm: NotRequired[Literal['exact']]
+
+class ItemClickParams(TypedDict):
+    button: NotRequired[int]
+    ref: NotRequired[str]
+    id: NotRequired[int]
+
+class ItemComboParams(TypedDict):
+    button: NotRequired[int]
+    ref: NotRequired[str]
+    id: NotRequired[int]
+    value: str
+
+class ItemDoubleClickParams(TypedDict):
+    ref: NotRequired[str]
+    id: NotRequired[int]
+
+class ItemHoverParams(TypedDict):
+    ref: NotRequired[str]
+    id: NotRequired[int]
+
+class ItemInputParams(TypedDict):
+    ref: NotRequired[str]
+    id: NotRequired[int]
+    value: float | str
+
+class KeyPressParams(TypedDict):
+    chord: str
 
 class LineOfSightParams(TypedDict):
     from_: Mapping[str, Any] | Sequence[Any]
@@ -1549,6 +1622,12 @@ class MeasureParams(TypedDict):
     within_mm: NotRequired[float]
     part: NotRequired[str | int]
 
+class MenuClickParams(TypedDict):
+    path: str
+
+class MenuItemsParams(TypedDict):
+    path: NotRequired[str]
+
 class MeshStudyParams(TypedDict):
     async_: NotRequired[bool]
     id: NotRequired[int]
@@ -1630,6 +1709,17 @@ class PatternParams(TypedDict):
     sources: Sequence[int]
     step: NotRequired[Sequence[float]]
     step_expr: NotRequired[Sequence[str]]
+
+class PopupClickParams(TypedDict):
+    button: NotRequired[int]
+    ref: NotRequired[str]
+    id: NotRequired[int]
+    item: str
+
+class PopupItemsParams(TypedDict):
+    button: NotRequired[int]
+    ref: NotRequired[str]
+    id: NotRequired[int]
 
 class ProbeStudyParams(TypedDict):
     at: NotRequired[Sequence[float]]
@@ -1812,6 +1902,27 @@ class RenameVariableParams(TypedDict):
     new_name: str
     scope: NotRequired[Literal['project', 'part']]
 
+class RenderSheetParams(TypedDict):
+    focus: NotRequired[int | str]
+    path: str
+    views: NotRequired[Sequence[str]]
+
+class RenderStillParams(TypedDict):
+    backdrop: NotRequired[str]
+    fit: NotRequired[bool]
+    ground: NotRequired[bool]
+    height: NotRequired[int]
+    line_weight: NotRequired[float]
+    mode: NotRequired[str]
+    outlines: NotRequired[bool]
+    path: NotRequired[str]
+    samples: NotRequired[int]
+    seed: NotRequired[int]
+    sun_azimuth_deg: NotRequired[float]
+    sun_elevation_deg: NotRequired[float]
+    supersample: NotRequired[int]
+    width: NotRequired[int]
+
 class RouteClipSitesParams(TypedDict):
     route: int | str
     on: Sequence[Any]
@@ -1873,6 +1984,24 @@ class SaveProjectParams(TypedDict):
     force: NotRequired[bool]
     overwrite_lossy: NotRequired[bool]
 
+class ScreenshotParams(TypedDict):
+    fit: NotRequired[bool]
+    path: str
+    view: NotRequired[str]
+
+class ScrollParams(TypedDict):
+    amount: NotRequired[float]
+    ctrl: NotRequired[bool]
+    dy: NotRequired[float]
+    shift: NotRequired[bool]
+    window: NotRequired[str]
+    x: NotRequired[float]
+    y: NotRequired[float]
+
+class ScrollPanelParams(TypedDict):
+    to: NotRequired[Literal['top', 'bottom'] | float]
+    window: str
+
 class SectionParams(TypedDict):
     base_plane: NotRequired[str]
     bodies: NotRequired[Sequence[Any]]
@@ -1887,6 +2016,11 @@ class SectionParams(TypedDict):
 
 class SectionFitParams(TypedDict):
     sketch_id: int
+
+class SelectFaceParams(TypedDict):
+    element: NotRequired[str]
+    face: NotRequired[int]
+    mesh: NotRequired[int]
 
 class SelectFeatureParams(TypedDict):
     feature_id: NotRequired[int]
@@ -2023,6 +2157,13 @@ class SetCamSetupParams(TypedDict):
     safe_z_expr: NotRequired[str]
     expect_revision: NotRequired[Revision]
 
+class SetCameraParams(TypedDict):
+    direction: NotRequired[Sequence[float]]
+    distance: NotRequired[float]
+    eye: NotRequired[Sequence[float]]
+    target: NotRequired[Sequence[float]]
+    up: NotRequired[Sequence[float]]
+
 class SetDerivedFollowParams(TypedDict):
     feature_id: int
     follow: bool
@@ -2085,6 +2226,11 @@ class SetJobPlacementParams(TypedDict):
     pos_expr: NotRequired[Sequence[str]]
     rot_z_expr: NotRequired[str]
     expect_revision: NotRequired[Revision]
+
+class SetKeybindingParams(TypedDict):
+    chord: NotRequired[str]
+    command: str
+    reset: NotRequired[bool]
 
 class SetMassGroupsParams(TypedDict):
     groups: Sequence[Mapping[str, Any]]
@@ -2275,6 +2421,11 @@ class SetRelationParams(TypedDict):
     constant_expr: NotRequired[str]
     start_deg_expr: NotRequired[str]
     expect_revision: NotRequired[Revision]
+
+class SetRenderOptionsParams(TypedDict):
+    shadow_map: NotRequired[int]
+    shadows: NotRequired[bool]
+    ssao: NotRequired[str]
 
 class SetResultDisplayParams(TypedDict):
     case: NotRequired[int | str]
@@ -2490,6 +2641,10 @@ class TubeScheduleParams(TypedDict):
     curve: NotRequired[int]
     part: NotRequired[int | str]
 
+class UiItemsParams(TypedDict):
+    depth: NotRequired[int]
+    ref: NotRequired[str]
+
 class UpdateComponentParams(TypedDict):
     apply: NotRequired[bool]
     expected_revision: Mapping[str, Any]
@@ -2516,6 +2671,22 @@ class UpdateSectionParams(TypedDict):
 class ViewParams(TypedDict):
     fit: NotRequired[bool]
     name: str
+
+class ViewportClickParams(TypedDict):
+    button: NotRequired[int]
+    ctrl: NotRequired[bool]
+    x: NotRequired[float]
+    y: NotRequired[float]
+
+class ViewportDragParams(TypedDict):
+    alt: NotRequired[bool]
+    button: NotRequired[int]
+    ctrl: NotRequired[bool]
+    shift: NotRequired[bool]
+    x0: NotRequired[float]
+    x1: NotRequired[float]
+    y0: NotRequired[float]
+    y1: NotRequired[float]
 
 
 # Each feature type's spec, as add_feature and modify_feature take it
@@ -17263,7 +17434,7 @@ class RpcSurface:
     def cam_verify(self, _timeout: float | None = None, **params: Unpack[CamVerifyParams]) -> CamVerify:
         raise NotImplementedError
 
-    def cancel_background_job(self, _timeout: float | None = None, **params: Any) -> CancelJobAnswer:
+    def cancel_background_job(self, _timeout: float | None = None, **params: Unpack[CancelBackgroundJobParams]) -> CancelJobAnswer:
         raise NotImplementedError
 
     def cancel_pending(self, _timeout: float | None = None) -> Done:
@@ -17566,16 +17737,16 @@ class RpcSurface:
     def fit_rod_end(self, _timeout: float | None = None, **params: Unpack[FitRodEndParams]) -> RodEndFitAnswer:
         raise NotImplementedError
 
-    def fit_view(self, _timeout: float | None = None, **params: Any) -> Done:
+    def fit_view(self, _timeout: float | None = None, **params: Unpack[FitViewParams]) -> Done:
         raise NotImplementedError
 
-    def focus_panel(self, _timeout: float | None = None, **params: Any) -> FocusPanelAnswer:
+    def focus_panel(self, _timeout: float | None = None, **params: Unpack[FocusPanelParams]) -> FocusPanelAnswer:
         raise NotImplementedError
 
     def frame(self, _timeout: float | None = None, **params: Unpack[FrameParams]) -> FrameAnswer:
         raise NotImplementedError
 
-    def frame_stats(self, _timeout: float | None = None, **params: Any) -> FrameStatsAnswer:
+    def frame_stats(self, _timeout: float | None = None, **params: Unpack[FrameStatsParams]) -> FrameStatsAnswer:
         raise NotImplementedError
 
     def geometry_snapshot(self, _timeout: float | None = None, **params: Any) -> GeometrySnapshot:
@@ -17584,7 +17755,7 @@ class RpcSurface:
     def get_assembly_sequence(self, _timeout: float | None = None) -> AssemblySequenceAnswer:
         raise NotImplementedError
 
-    def get_keymap(self, _timeout: float | None = None, **params: Any) -> GetKeymapAnswer:
+    def get_keymap(self, _timeout: float | None = None, **params: Unpack[GetKeymapParams]) -> GetKeymapAnswer:
         raise NotImplementedError
 
     def get_mass_groups(self, _timeout: float | None = None) -> MassGroupsAnswer:
@@ -17647,22 +17818,22 @@ class RpcSurface:
     def interference(self, _timeout: float | None = None, **params: Unpack[InterferenceParams]) -> InterferenceAnswer:
         raise NotImplementedError
 
-    def item_click(self, _timeout: float | None = None, **params: Any) -> Done:
+    def item_click(self, _timeout: float | None = None, **params: Unpack[ItemClickParams]) -> Done:
         raise NotImplementedError
 
-    def item_combo(self, _timeout: float | None = None, **params: Any) -> Done:
+    def item_combo(self, _timeout: float | None = None, **params: Unpack[ItemComboParams]) -> Done:
         raise NotImplementedError
 
-    def item_double_click(self, _timeout: float | None = None, **params: Any) -> Done:
+    def item_double_click(self, _timeout: float | None = None, **params: Unpack[ItemDoubleClickParams]) -> Done:
         raise NotImplementedError
 
-    def item_hover(self, _timeout: float | None = None, **params: Any) -> Done:
+    def item_hover(self, _timeout: float | None = None, **params: Unpack[ItemHoverParams]) -> Done:
         raise NotImplementedError
 
-    def item_input(self, _timeout: float | None = None, **params: Any) -> Done:
+    def item_input(self, _timeout: float | None = None, **params: Unpack[ItemInputParams]) -> Done:
         raise NotImplementedError
 
-    def key_press(self, _timeout: float | None = None, **params: Any) -> Done:
+    def key_press(self, _timeout: float | None = None, **params: Unpack[KeyPressParams]) -> Done:
         raise NotImplementedError
 
     def layout_balloons(self, _timeout: float | None = None, **params: Any) -> DrawingBalloonsAnswer:
@@ -17815,10 +17986,10 @@ class RpcSurface:
     def measure(self, _timeout: float | None = None, **params: Unpack[MeasureParams]) -> MeasureAnswer:
         raise NotImplementedError
 
-    def menu_click(self, _timeout: float | None = None, **params: Any) -> Done:
+    def menu_click(self, _timeout: float | None = None, **params: Unpack[MenuClickParams]) -> Done:
         raise NotImplementedError
 
-    def menu_items(self, _timeout: float | None = None, **params: Any) -> MenuItemsAnswer:
+    def menu_items(self, _timeout: float | None = None, **params: Unpack[MenuItemsParams]) -> MenuItemsAnswer:
         raise NotImplementedError
 
     def merge_abort(self, _timeout: float | None = None) -> ProjectReopened:
@@ -17881,10 +18052,10 @@ class RpcSurface:
     def ping(self, _timeout: float | None = None) -> PingAnswer:
         raise NotImplementedError
 
-    def popup_click(self, _timeout: float | None = None, **params: Any) -> Done:
+    def popup_click(self, _timeout: float | None = None, **params: Unpack[PopupClickParams]) -> Done:
         raise NotImplementedError
 
-    def popup_items(self, _timeout: float | None = None, **params: Any) -> PopupItemsAnswer:
+    def popup_items(self, _timeout: float | None = None, **params: Unpack[PopupItemsParams]) -> PopupItemsAnswer:
         raise NotImplementedError
 
     def preview_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogPreview:
@@ -18028,10 +18199,10 @@ class RpcSurface:
     def rename_variable(self, _timeout: float | None = None, **params: Unpack[RenameVariableParams]) -> VariableEdit:
         raise NotImplementedError
 
-    def render_sheet(self, _timeout: float | None = None, **params: Any) -> RenderSheetAnswer:
+    def render_sheet(self, _timeout: float | None = None, **params: Unpack[RenderSheetParams]) -> RenderSheetAnswer:
         raise NotImplementedError
 
-    def render_still(self, _timeout: float | None = None, **params: Any) -> RenderStillAnswer:
+    def render_still(self, _timeout: float | None = None, **params: Unpack[RenderStillParams]) -> RenderStillAnswer:
         raise NotImplementedError
 
     def renderer_start(self, _timeout: float | None = None) -> RendererStatusRow:
@@ -18073,13 +18244,13 @@ class RpcSurface:
     def save_template(self, _timeout: float | None = None, **params: Any) -> SaveTemplateAnswer:
         raise NotImplementedError
 
-    def screenshot(self, _timeout: float | None = None, **params: Any) -> ScreenshotAnswer:
+    def screenshot(self, _timeout: float | None = None, **params: Unpack[ScreenshotParams]) -> ScreenshotAnswer:
         raise NotImplementedError
 
-    def scroll(self, _timeout: float | None = None, **params: Any) -> Done:
+    def scroll(self, _timeout: float | None = None, **params: Unpack[ScrollParams]) -> Done:
         raise NotImplementedError
 
-    def scroll_panel(self, _timeout: float | None = None, **params: Any) -> ScrollPanelAnswer:
+    def scroll_panel(self, _timeout: float | None = None, **params: Unpack[ScrollPanelParams]) -> ScrollPanelAnswer:
         raise NotImplementedError
 
     def section(self, _timeout: float | None = None, **params: Unpack[SectionParams]) -> SectionAnswer:
@@ -18088,7 +18259,7 @@ class RpcSurface:
     def section_fit(self, _timeout: float | None = None, **params: Unpack[SectionFitParams]) -> SectionFitAnswer:
         raise NotImplementedError
 
-    def select_face(self, _timeout: float | None = None, **params: Any) -> SelectFaceAnswer:
+    def select_face(self, _timeout: float | None = None, **params: Unpack[SelectFaceParams]) -> SelectFaceAnswer:
         raise NotImplementedError
 
     def select_feature(self, _timeout: float | None = None, **params: Unpack[SelectFeatureParams]) -> Done:
@@ -18121,7 +18292,7 @@ class RpcSurface:
     def set_cam_setup(self, _timeout: float | None = None, **params: Unpack[SetCamSetupParams]) -> CamEdited:
         raise NotImplementedError
 
-    def set_camera(self, _timeout: float | None = None, **params: Any) -> SetCameraAnswer:
+    def set_camera(self, _timeout: float | None = None, **params: Unpack[SetCameraParams]) -> SetCameraAnswer:
         raise NotImplementedError
 
     def set_configuration(self, _timeout: float | None = None, **params: Any) -> ConfigurationEdited:
@@ -18157,7 +18328,7 @@ class RpcSurface:
     def set_job_placement(self, _timeout: float | None = None, **params: Unpack[SetJobPlacementParams]) -> CamPlacementSet:
         raise NotImplementedError
 
-    def set_keybinding(self, _timeout: float | None = None, **params: Any) -> KeybindingAnswer:
+    def set_keybinding(self, _timeout: float | None = None, **params: Unpack[SetKeybindingParams]) -> KeybindingAnswer:
         raise NotImplementedError
 
     def set_mass_groups(self, _timeout: float | None = None, **params: Unpack[SetMassGroupsParams]) -> MassGroupsAnswer:
@@ -18232,7 +18403,7 @@ class RpcSurface:
     def set_relation(self, _timeout: float | None = None, **params: Unpack[SetRelationParams]) -> RelationEdited:
         raise NotImplementedError
 
-    def set_render_options(self, _timeout: float | None = None, **params: Any) -> RenderOptionsAnswer:
+    def set_render_options(self, _timeout: float | None = None, **params: Unpack[SetRenderOptionsParams]) -> RenderOptionsAnswer:
         raise NotImplementedError
 
     def set_requirement(self, _timeout: float | None = None, **params: Any) -> RequirementSet:
@@ -18334,7 +18505,7 @@ class RpcSurface:
     def tube_schedule(self, _timeout: float | None = None, **params: Unpack[TubeScheduleParams]) -> TubeSchedule:
         raise NotImplementedError
 
-    def ui_items(self, _timeout: float | None = None, **params: Any) -> UiItemsAnswer:
+    def ui_items(self, _timeout: float | None = None, **params: Unpack[UiItemsParams]) -> UiItemsAnswer:
         raise NotImplementedError
 
     def undo(self, _timeout: float | None = None) -> UndoAnswer:
@@ -18370,8 +18541,8 @@ class RpcSurface:
     def view(self, _timeout: float | None = None, **params: Unpack[ViewParams]) -> ViewAnswer:
         raise NotImplementedError
 
-    def viewport_click(self, _timeout: float | None = None, **params: Any) -> Done:
+    def viewport_click(self, _timeout: float | None = None, **params: Unpack[ViewportClickParams]) -> Done:
         raise NotImplementedError
 
-    def viewport_drag(self, _timeout: float | None = None, **params: Any) -> Done:
+    def viewport_drag(self, _timeout: float | None = None, **params: Unpack[ViewportDragParams]) -> Done:
         raise NotImplementedError
