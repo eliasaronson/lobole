@@ -127,7 +127,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      remote::NoFlags, remote::Returns<OccurrenceAdded>()},
     {"remove_occurrence",
      "Remove an occurrence. Takes `occurrence` as well as `id`.",
-     "id, occurrence", remote::NoFlags, remote::Returns<ProjectEdit>()},
+     "id^occ:int, occurrence^occ:int, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_occurrences",
      "List occurrences with transforms, state and ref_kind (part|assembly) "
      "(a rider's `attach_offset` in mm, `attach_rotation` a quaternion "
@@ -178,8 +179,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "id, occurrence, visible", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "id^occ:int, occurrence^occ:int, visible:bool, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_flexible",
      "Make a placed SUB-ASSEMBLY flexible or rigid {occurrence, flexible} "
      "(docs/assemblies/README.md#flexible-sub-assemblies). Flexible: its "
@@ -199,8 +201,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "flexible, id, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "flexible:bool, id^occ:int, occurrence^occ:int, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_in_bom",
      "Keep an occurrence in or out of the bill of materials {occurrence, "
      "in_bom}. Out (false): a stand-in that is no part of the product -- a "
@@ -215,8 +218,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "id, in_bom, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>(), 1, "bom"},
+     "id^occ:int, in_bom:bool, occurrence^occ:int, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>(), 1, "bom"},
     {"set_occurrence_fixed",
      "Fix/free an occurrence for the solver. Takes `occurrence` as well as "
      "`id`."
@@ -224,16 +228,18 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "fixed, id, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "fixed:bool, id^occ:int, occurrence^occ:int, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"rename_occurrence",
      "Rename an occurrence. Takes `occurrence` as well as `id`."
      " Answers the occurrence as list_occurrences lists it (transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "id, name, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "id^occ:int, occurrence^occ:int, name:string, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_material",
      "What this placement of a part is made of {id, material: slug | \"\" "
      "for the part's own}: every body of it, for mass, the BOM and how it "
@@ -244,8 +250,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "id, material, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "id^occ:int, occurrence^occ:int, material:string|null, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_configuration",
      "Choose which configuration of the placed part or sub-assembly this "
      "occurrence uses {id, configuration: name|id|null}; null = that "
@@ -259,12 +266,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
-     "configuration, id, occurrence", remote::NoFlags,
-     remote::Returns<OccurrenceEdited>()},
+     "configuration?:int|string|null, id^occ:int, occurrence^occ:int, "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"select_occurrence",
      "Select an occurrence in the UI; nothing (or 0) clears it. Takes "
      "`occurrence` as well as `id`.",
-     "id, occurrence", remote::NoFlags, remote::Returns<SelectedAnswer>()},
+     "id^occ:int, occurrence^occ:int", remote::NoFlags,
+     remote::Returns<SelectedAnswer>()},
     {"add_mate",
      "Add a mate {type: fastened|revolute|slider|cylindrical|planar|ball, "
      "a, b: connectors}. A connector is {occurrence: id|name, frame: <Frame "
@@ -372,18 +381,19 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(check_attachment credits the screws). The solve compares the "
      "layouts again: one that no longer lines up carries `holes do not "
      "line up: hole 3 is 1.20 mm off` (the placement stands).",
-     "type?:@mate_types, a?:object|any[], b?:object|any[], name?:string, "
-     "flipped?:bool, "
-     "rotation_deg?:number, offset?:number, dx?:number, "
-     "dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', "
-     "rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, "
-     "dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, "
-     "cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, "
-     "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
+     "type?:@mate_types, a?:object|any[], b?:object|any[], "
+     "name?:string, flipped?:bool, rotation_deg?:number, "
+     "offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], "
+     "derive?:'twist'|'pose', rotation_range_deg?:number[2]|null, "
+     "offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, "
+     "dy_range_mm?:number[2]|null, cone_deg?:number|null, "
+     "rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, "
+     "dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
-     "dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object, "
-     "all?:bool, per_body?:bool, dry_run?:bool, patterns?:object[], "
-     "replace_fastener_mates?:bool",
+     "dy_range_mm_expr?:string[2], cone_deg_expr?:string, "
+     "joint?:object, all?:bool, per_body?:bool, dry_run?:bool, "
+     "patterns?:object[], replace_fastener_mates?:bool, "
+     "expect_revision?:revision",
      remote::NoFlags, remote::Returns<MateAdded>()},
     {"set_mate",
      "Edit a mate's parameters, and the way to POSE a mechanism: turn a "
@@ -626,21 +636,28 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "unsettled member is solved for; when two are left a member is HELD "
      "where it stands, the first in term order (the ring before the carrier "
      "when the sun is driven), and the relation's `held` says which.",
-     "thread_part, thread_feature, a, a_path, b, b_path, cam, cam_body, "
-     "carrier, constant, "
-     "dof_a, dof_b, drives, follower, follower_body, toward, duration_deg, "
-     "hand, "
-     "internal, lead, "
-     "lift, motion, name, period_deg, planet, planets, profile, ride_deg, "
-     "ride_dof, "
-     "ride_mate, ride_mm, "
-     "ring, slots, step_deg, step_mm, sun, table, teeth, teeth_planet, "
-     "teeth_planet_ring, teeth_planet_sun, teeth_ring, teeth_sun, terms, "
-     "ratio_deg_per_mm, ratio_mm_per_deg, "
-     "phase, pitch, pitch_radius, ratio, "
-     "rise, rise_deg, start_deg, starts, teeth_a, teeth_b, type, "
-     "ratio_expr, phase_expr, constant_expr, start_deg_expr, step_deg_expr, "
-     "step_mm_expr, duration_deg_expr, period_deg_expr, lift_expr",
+     "thread_part?:int, thread_feature?:int, a?:int, "
+     "a_path?:int[]|null, b?:int, b_path?:int[]|null, cam?:int, "
+     "cam_body?:int, carrier?:int, constant?:number, dof_a?:string, "
+     "dof_b?:string, drives?:string, follower?:int, follower_body?:int, "
+     "toward?:string, duration_deg?:number, hand?:string, "
+     "internal?:bool, lead?:number, lift?:any[], motion?:string, "
+     "name?:string, period_deg?:number, planet?:int, planets?:object[], "
+     "profile?:object, ride_deg?:number, ride_dof?:string, "
+     "ride_mate?:int, ride_mm?:number, ring?:int, slots?:int, "
+     "step_deg?:number, step_mm?:number, sun?:int, table?:any[], "
+     "teeth?:int, teeth_planet?:number, teeth_planet_ring?:number, "
+     "teeth_planet_sun?:number, teeth_ring?:number, teeth_sun?:number, "
+     "terms?:object[], ratio_deg_per_mm?:number, "
+     "ratio_mm_per_deg?:number, phase?:number, pitch?:number, "
+     "pitch_radius?:number, ratio?:number, rise?:number, "
+     "rise_deg?:number, start_deg?:number, starts?:int, "
+     "teeth_a?:number, teeth_b?:number, type:string, "
+     "ratio_expr?:string, phase_expr?:string, constant_expr?:string, "
+     "start_deg_expr?:string, step_deg_expr?:string, "
+     "step_mm_expr?:string, duration_deg_expr?:string, "
+     "period_deg_expr?:string, lift_expr?:any[], "
+     "expect_revision?:revision",
      remote::NoFlags, remote::Returns<RelationEdited>()},
     {"set_relation",
      "Edit a relation's {ratio?, phase?, name?} by {id}; a freewheel's "
@@ -663,13 +680,18 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "alone unbinds. Answers the relation as list_relations lists it (a "
      "cam's `lift` [[angle_deg, lift]] with the lift in mm), without its "
      "contact table.",
-     "cam_body, constant, follower_body, id, internal, lead, name, phase, "
-     "ratio, ratio_deg_per_mm, ratio_mm_per_deg, start_deg, teeth_a, "
-     "teeth_b, teeth_planet, teeth_planet_ring, teeth_planet_sun, "
-     "teeth_ring, teeth_sun, toward, ratio_expr, phase_expr, constant_expr, "
-     "start_deg_expr",
+     "cam_body?:int, constant?:number, follower_body?:int, id:int, "
+     "internal?:bool, lead?:number, name?:string, phase?:number, "
+     "ratio?:number, ratio_deg_per_mm?:number, "
+     "ratio_mm_per_deg?:number, start_deg?:number, teeth_a?:number, "
+     "teeth_b?:number, teeth_planet?:number, teeth_planet_ring?:number, "
+     "teeth_planet_sun?:number, teeth_ring?:number, teeth_sun?:number, "
+     "toward?:string, ratio_expr?:string, phase_expr?:string, "
+     "constant_expr?:string, start_deg_expr?:string, "
+     "expect_revision?:revision",
      remote::NoFlags, remote::Returns<RelationEdited>()},
-    {"remove_relation", "Remove a relation by id.", "id", remote::NoFlags,
+    {"remove_relation", "Remove a relation by id.",
+     "id:int, expect_revision?:revision", remote::NoFlags,
      remote::Returns<ProjectEdit>()},
     {"list_relations",
      "List relations with status/errors. A relation over several mates "
@@ -690,7 +712,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "[{at_deg, height_mm | height_deg}], bridges_deg: [[from, to]] (a's "
      "ranges where the follower touches at two points, bridging a hollow)}.",
      "", remote::NoFlags, remote::Returns<RelationList>()},
-    {"select_mate", "Select a mate in the UI.", "id", remote::NoFlags,
+    {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
     {"solve_assembly",
      "Run the mate solver. Returns every mate with a `status` (satisfied | "
@@ -758,8 +780,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "class, part of its spec and designation "
      "(docs/parts/README.md#what-a-bolt-carries); refused on a nut, a "
      "washer, an inch screw and a size its standard does not cover.",
-     "drive, length, name, orientation, position, property_class, size, "
-     "standard",
+     "drive?:string, length?:number, name?:string, "
+     "orientation?:number[4], position?:number[3], "
+     "property_class?:string, size:string, standard?:string, "
+     "expect_revision?:revision",
      remote::NotInBatch, remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"fit_fastener",
      "Derive a fastener from a picked hole RIM and place it "
@@ -876,9 +900,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "strength from (docs/parts/README.md#what-a-bolt-carries). Refused "
      "before anything is placed when the class is unknown or its standard "
      "does not cover the derived size.",
-     "along, drive, dry_run, far_end, fit, holes, name, nut, pattern, "
-     "property_class, rim, size, standard, through, washer, washer_under_head, "
-     "washer_under_nut",
+     "along?:object, drive?:string, dry_run?:bool, far_end?:object, "
+     "fit?:string, holes?:string, name?:string, nut?:string, "
+     "pattern?:object, property_class?:string, rim?:object, "
+     "size?:string, standard?:string, through?:object, washer?:string, "
+     "washer_under_head?:bool, washer_under_nut?:bool, "
+     "expect_revision?:revision",
      remote::NotInBatch, remote::Returns<FastenerFitted>(), 1,
      "standard_parts"},
     {"bom",
@@ -964,8 +991,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "no material, no friction) is unchecked; `ok` is false while a row "
      "fails or is unchecked. `occurrences` [top-level ids or names] "
      "judges only the screws under them (a mirrored unit on its own).",
-     "loads, slip_friction, occurrences", remote::NoFlags,
-     remote::Returns<FastenerCheckAnswer>(), 1, "standard_parts"},
+     "loads?:object|object[], slip_friction?:number, occurrences?:any[]",
+     remote::NoFlags, remote::Returns<FastenerCheckAnswer>(), 1,
+     "standard_parts"},
     {"set_fastener_preload",
      "States how a placed screw is tightened. "
      "{occurrence, preload_n? (N) | torque_n_m? (N m) with friction? "
@@ -974,8 +1002,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(docs/parts/README.md#what-a-bolt-carries). Refused on anything but "
      "a screw, both a preload and a torque, or a torque without its "
      "friction.",
-     "clear, friction, occurrence, preload_n, torque_n_m", remote::NoFlags,
-     remote::Returns<FastenerTightened>(), 1, "standard_parts"},
+     "clear?:bool, friction?:number, occurrence:int|string, "
+     "preload_n?:number, torque_n_m?:number, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<FastenerTightened>(), 1,
+     "standard_parts"},
     {"check_attachment",
      "What HOLDS each part to the ground "
      "(docs/assemblies/README.md#joints-and-attachment). A mate places a "
@@ -1012,7 +1042,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(what was measured, and how much came from the kept answers)}. The "
      "assembly panel marks the top-level occurrences holding a floating "
      "part.",
-     "ground, occurrences", remote::NoFlags,
+     "ground?:any[], occurrences?:any[]", remote::NoFlags,
      remote::Returns<AttachmentCheck>()},
     {"add_bearing",
      "Place an ISO 15 ball bearing in the active assembly where told "
@@ -1032,8 +1062,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "z = 0. `fit_bearing` derives all of that from a picked seat and is "
      "what you usually want. `name` names the occurrence (the BOM row stays "
      "the designation).",
-     "designation, name, orientation, position", remote::NotInBatch,
-     remote::Returns<PartPlaced>(), 1, "standard_parts"},
+     "designation:string, name?:string, orientation?:number[4], "
+     "position?:number[3], expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"list_bearings",
      "The ISO 15 table this build carries, before anything is placed "
      "(docs/parts/README.md#bearings): {series?, min_bore_mm?} answers the "
@@ -1050,8 +1081,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "d_a_max_mm for the shaft shoulder, D_a_max_mm for the housing's, "
      "r_a_max_mm for either fillet; SKF's, null where SKF prints none), so "
      "the shoulders are modelled inside them.",
-     "min_bore_mm, series", remote::NoFlags, remote::Returns<BearingList>(), 1,
-     "standard_parts"},
+     "min_bore_mm?:number, series?:string", remote::NoFlags,
+     remote::Returns<BearingList>(), 1, "standard_parts"},
     {"list_spherical_bearings",
      "The radial spherical plain bearings this build carries "
      "(docs/parts/README.md#spherical-plain-bearings-and-rod-ends): ISO "
@@ -1062,8 +1093,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "alpha_deg (tilt angle), r1_min_mm, r2_min_mm, mass_kg (the "
      "catalogue's)}. A bore past the largest is refused saying how far the "
      "table reaches.",
-     "min_bore_mm", remote::NoFlags, remote::Returns<SphericalBearingList>(), 1,
-     "standard_parts"},
+     "min_bore_mm?:number", remote::NoFlags,
+     remote::Returns<SphericalBearingList>(), 1, "standard_parts"},
     {"add_spherical_bearing",
      "Place a radial spherical plain bearing in the active assembly where "
      "told (docs/parts/README.md#spherical-plain-bearings-and-rod-ends). "
@@ -1079,8 +1110,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "bore axis is local +Z}. Refused on a part tab. One undo step. `name` "
      "names the outer ring's occurrence and the ball \"<name> inner ring\" "
      "(the BOM row stays the designation).",
-     "designation, name, orientation, position", remote::NotInBatch,
-     remote::Returns<SwivelPlaced>(), 1, "standard_parts"},
+     "designation:string, name?:string, orientation?:number[4], "
+     "position?:number[3], expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<SwivelPlaced>(), 1, "standard_parts"},
     {"list_rod_ends",
      "The rod ends this build carries "
      "(docs/parts/README.md#rod-ends): ISO 12240-4 dimension series K (SKF "
@@ -1093,8 +1125,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "C1_mm (housing width), d2_mm (eye), h_mm (eye centre to the shank's "
      "end), thread_length_mm (l1 male, l3 female), alpha_deg, mass_kg}, "
      "smallest bore first.",
-     "male, min_bore_mm, right_hand, thread", remote::NoFlags,
-     remote::Returns<RodEndList>(), 1, "standard_parts"},
+     "male?:bool, min_bore_mm?:number, right_hand?:bool, thread?:string",
+     remote::NoFlags, remote::Returns<RodEndList>(), 1, "standard_parts"},
     {"add_rod_end",
      "Place a rod end in the active assembly where told "
      "(docs/parts/README.md#rod-ends). `designation` as list_rod_ends "
@@ -1110,8 +1142,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "fit_rod_end screws one into a picked thread instead. `name` names "
      "the housing's occurrence and the ball \"<name> inner ring\" (the BOM "
      "row stays the designation).",
-     "designation, name, orientation, position", remote::NotInBatch,
-     remote::Returns<SwivelPlaced>(), 1, "standard_parts"},
+     "designation:string, name?:string, orientation?:number[4], "
+     "position?:number[3], expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<SwivelPlaced>(), 1, "standard_parts"},
     {"fit_rod_end",
      "Screw a rod end into (or onto) a picked THREADED face "
      "(docs/parts/README.md#rod-ends): `thread` is {feature_id, element, "
@@ -1127,8 +1160,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "`Thread` holds it there as placed. Placing is add_rod_end's: housing, "
      "ball and `Swivel`. {dry_run: true} derives without placing. `name` "
      "names the housing and its ball as add_rod_end's does.",
-     "designation, dry_run, name, series, thread", remote::NotInBatch,
-     remote::Returns<RodEndFitAnswer>(), 1, "standard_parts"},
+     "designation?:string, dry_run?:bool, name?:string, series?:string, "
+     "thread:object, expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<RodEndFitAnswer>(), 1,
+     "standard_parts"},
     {"add_hose_clamp",
      "Place a DIN 3017-1 form A worm-drive hose clamp in the active "
      "assembly where told (docs/parts/README.md#hose-clamps): `size` its "
@@ -1138,8 +1173,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(standard din3017-1, designation 'A 20-32x9'). Its axis is local +Z, "
      "the band centred on z = 0. fit_hose_clamp sizes and places one on a "
      "hose's end; this places one where told.",
-     "clamp_d_mm, name, orientation, position, size", remote::NotInBatch,
-     remote::Returns<PartPlaced>(), 1, "standard_parts"},
+     "clamp_d_mm:number, name?:string, orientation?:number[4], "
+     "position?:number[3], size:string, expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"fit_hose_clamp",
      "Clamp a HOSE route's end (docs/parts/README.md#hose-clamps): `node` "
      "(id or name, an end stop) or `end` ('start' | 'end' of a chain). The "
@@ -1151,15 +1187,16 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "nearest), an end already clamped, a stub shorter than the band. One "
      "undo step; `dry_run` says what it would place. route_report's `clamp` "
      "rows then judge it.",
-     "band_mm, dry_run, end, name, node, route", remote::NotInBatch,
-     remote::Returns<HoseClampFitAnswer>(), 1, "routing"},
+     "band_mm?:number, dry_run?:bool, end?:string, name?:string, "
+     "node?:int|string, route:int|string, expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<HoseClampFitAnswer>(), 1, "routing"},
     {"list_hose_clamps",
      "The DIN 3017-1 form A hose clamp table "
      "(docs/parts/README.md#hose-clamps): each size's range, band (width "
      "and the standard's thickness range), housing, hex and torques. "
      "`fits_od_mm` narrows to the ranges holding that diameter, `band_mm` "
      "to one band.",
-     "band_mm, fits_od_mm", remote::Deferrable,
+     "band_mm?:number, fits_od_mm?:number", remote::Deferrable,
      remote::Returns<HoseClampList>(), 1, "standard_parts"},
     {"add_retaining_ring",
      "Place a DIN 471 (external, for a shaft) or DIN 472 (internal, for a "
@@ -1178,8 +1215,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "fit_retaining_ring puts one INTO its groove; this places one where "
      "told. `name` names the occurrence (the BOM row stays the "
      "designation).",
-     "name, orientation, position, size, standard", remote::NotInBatch,
-     remote::Returns<PartPlaced>(), 1, "standard_parts"},
+     "name?:string, orientation?:number[4], position?:number[3], "
+     "size:number, standard:string, expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<PartPlaced>(), 1, "standard_parts"},
     {"fit_retaining_ring",
      "Put the retaining ring a GROOVE takes into it "
      "(docs/parts/README.md#a-ring-in-its-groove). `groove` is {feature_id, "
@@ -1200,8 +1238,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "placements without `occurrence`, a groove that already holds a ring. "
      "`dry_run` works it out without placing. `name` names the occurrence "
      "(the BOM row stays the designation).",
-     "dry_run, groove, name", remote::NotInBatch,
-     remote::Returns<RetainingRingFitAnswer>(), 1, "standard_parts"},
+     "dry_run?:bool, groove:object, name?:string, "
+     "expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<RetainingRingFitAnswer>(), 1,
+     "standard_parts"},
     {"list_retaining_rings",
      "The DIN 471 / DIN 472 table this build carries "
      "(docs/parts/README.md#retaining-rings): {standard, min_size_mm?} "
@@ -1214,7 +1254,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "generator models a journal long enough for its groove and land (B + "
      "m + n past a shoulder) before cutting it. An unknown standard is "
      "refused naming din471 and din472.",
-     "min_size_mm, standard", remote::NoFlags,
+     "min_size_mm?:number, standard:string", remote::NoFlags,
      remote::Returns<RetainingRingList>(), 1, "standard_parts"},
     {"fit_bearing",
      "Put a bearing on a picked SEAT and mate it there "
@@ -1245,8 +1285,11 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "{dry_run: true} derives "
      "without placing. `name` names the bearing's occurrence (the BOM row "
      "stays the designation).",
-     "designation, dry_run, mate_other, name, seat, series", remote::NotInBatch,
-     remote::Returns<BearingFitAnswer>(), 1, "standard_parts"},
+     "designation?:string, dry_run?:bool, mate_other?:bool, "
+     "name?:string, seat:object, series?:string, "
+     "expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<BearingFitAnswer>(), 1,
+     "standard_parts"},
     {"check_seat",
      "Check a PLACED bearing's seats against the bearing "
      "(docs/parts/README.md#bearings): its d, D, B and r_s min come from the "
@@ -1275,8 +1318,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(designation defaults to the bearing's). Each check is pass, fail or "
      "unverified with a reason; a ring with no seat found is unverified, "
      "never a pass.",
-     "catalog, designation, hash, occurrence, revision", remote::NoFlags,
-     remote::Returns<SeatCheck>(), 1, "standard_parts"},
+     "catalog?:string, designation?:string, hash?:string, "
+     "occurrence:int, revision?:string",
+     remote::NoFlags, remote::Returns<SeatCheck>(), 1, "standard_parts"},
     {"set_hand_names",
      "What a part's two hands are called where they are listed apart -- the "
      "BOM, balloons, a drawing's opposite-hand note {part: name|id, "
@@ -1296,13 +1340,15 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(the printed parts holding Derived copies of it: \"plate 1 x16\"). "
      "The total row's printed column is the whole as made: printed rows "
      "printed, the rest solid.",
-     "path", remote::NoFlags, remote::Returns<BomExported>(), 1, "bom"},
+     "path:string", remote::NoFlags, remote::Returns<BomExported>(), 1, "bom"},
     {"edit_in_context",
-     "Enter in-context editing of a part within the assembly.", "occurrence",
-     remote::NotInBatch, remote::Returns<InContextAnswer>()},
-    {"add_exploded_view", "Add an exploded view.", "name", remote::NoFlags,
+     "Enter in-context editing of a part within the assembly.",
+     "occurrence:int", remote::NotInBatch, remote::Returns<InContextAnswer>()},
+    {"add_exploded_view", "Add an exploded view.",
+     "name?:string, expect_revision?:revision", remote::NoFlags,
      remote::Returns<ExplodedViewAdded>()},
-    {"remove_exploded_view", "Remove an exploded view.", "id", remote::NoFlags,
+    {"remove_exploded_view", "Remove an exploded view.",
+     "id:int, expect_revision?:revision", remote::NoFlags,
      remote::Returns<ProjectEdit>()},
     {"list_exploded_views", "List exploded views.", "", remote::NoFlags,
      remote::Returns<ExplodedViewList>()},
@@ -1316,17 +1362,20 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "unit's step; refused for a rigid placement, whose parts explode as one "
      "block. offset_expr ([x, y, z] texts, \"\" for a number of offset) "
      "binds the step to the project's variables.",
-     "occurrence, offset, offset_expr, path, view", remote::NoFlags,
-     remote::Returns<ExplodedViewEdited>()},
+     "occurrence:int, offset?:number[3], offset_expr?:string[], "
+     "path?:int[], view:int, expect_revision?:revision",
+     remote::NoFlags, remote::Returns<ExplodedViewEdited>()},
     {"auto_explode",
      "Generate explode steps automatically (creates and "
      "activates a view when none is given). Answers the view, each step's "
      "`offset` [x, y, z] in mm, and its id as `view`.",
-     "view", remote::NoFlags, remote::Returns<AutoExplodeAnswer>()},
+     "view?:int, expect_revision?:revision", remote::NoFlags,
+     remote::Returns<AutoExplodeAnswer>()},
     {"set_explode",
      "Set the live explode factor (0..1); auto-activates the only view, "
      "errors if ambiguous. view: 0 deactivates.",
-     "factor, view", remote::NoFlags, remote::Returns<ExplodeDisplayAnswer>()},
+     "factor?:number, view?:int", remote::NoFlags,
+     remote::Returns<ExplodeDisplayAnswer>()},
     {"add_mass_item",
      "Add mass with no body to the active assembly "
      "(docs/assemblies/README.md#mass-items): {name, mass_g, basis?: "
@@ -5674,6 +5723,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "check_seat") {
     const nlohmann::json* entry = nullptr;
+    // A catalog handle is {catalog, revision, hash}; revision is required
+    // only beside a catalog.
+    // rpc-params: revision
     if (p.contains("catalog")) {
       entry = &catalog::Find(state.catalogs, p.at("catalog").get<std::string>(),
                              p.at("revision").get<std::string>());
@@ -6099,9 +6151,6 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     }
     // The panel's "In BOM" checkbox is this same action.
     if (m == "set_occurrence_in_bom") {
-      if (!p.contains("in_bom") || !p.at("in_bom").is_boolean())
-        throw std::runtime_error(
-            "set_occurrence_in_bom: `in_bom` is required, true or false");
       std::string why;
       if (!ui::SetOccurrenceInBom(state, occId, p.at("in_bom").get<bool>(),
                                   &why))
@@ -6973,6 +7022,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       };
       std::vector<Relation> made;
       if (r.kind == RelationKind::LinearN) {
+        // Required of this kind only, so optional in the row.
+        // rpc-params: terms
         const json& terms = p.at("terms");
         if (!terms.is_array())
           throw std::runtime_error(
@@ -7115,6 +7166,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         out.warnings = warnings;
       return remote::Answer(out);
     }
+    // A relation over several mates names them by role above, so a and b
+    // are required of the two-mate kinds only.
+    // rpc-params: a, b
     r.mateA = p.at("a").get<uint64_t>();
     r.mateB = p.at("b").get<uint64_t>();
     // rpc-params: a_path, b_path
@@ -8503,9 +8557,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — a fastener is placed in "
           "one, so switch tabs with set_active_part (see list_parts)");
-    if (!p.contains("occurrence"))
-      throw std::runtime_error("set_fastener_preload needs `occurrence`, the "
-                               "screw (an id or a name)");
+    // The row's contract refuses a call without `occurrence` (an id or a
+    // name) before this runs.
     const json& oj = p.at("occurrence");
     const Occurrence* occ = nullptr;
     if (oj.is_number_unsigned())
