@@ -579,7 +579,7 @@ TEST_CASE("A torsion spring reads back as written",
           "[assembly][spring][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-torsion-spring.json";
+                          "assembly" / "v298-torsion-spring.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;

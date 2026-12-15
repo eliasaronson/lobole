@@ -428,6 +428,7 @@ here; the golden corpus and git history cover them.
 | 295 | A study's load may be `type: preload`: a screw's preload in an assembly study, anchored on the screw's `occurrence` (no `face`), `magnitude` (+ `magnitude_expr`) its tension in N or 0 for the screw's own tightening ([bolt preload](../simulation/README.md#bolt-preload)); a face, a contact or no occurrence on one is refused. A static result's case keeps `bolts` [{`load`, `screw`, `preload_n`, `force_n`, `stiffness_n_mm`, `member_stiffness_n_mm`}]. Golden `simulation/v295-bolt-preload` |
 | 296 | An assembly may carry `cuts`, one file each under `cuts/` (`type` `AssemblyCut`, `id`, `name`, `kind` `extrude`\|`hole`, `on`? [occurrence id], `plane` {`origin`, `normal`, `x_dir`}, `profile` [{`circle` {`center`, `radius`}} \| {`points`}] or `diameter_mm` + `fit`? {`thread`, `kind`} + `points`, `through_all`: true + `both_sides`? or `depth_mm`, `targets`? [occurrence ids]): a cut made in the assembly through the parts it places ([assembly cuts](../assemblies/README.md#assembly-cuts)); an unknown kind or key, both or neither of `through_all` and `depth_mm`, and a cut with no outline, no point or no size are refused. An older build would read the assembly with its parts uncut. Golden `assembly/v296-assembly-cuts` |
 | 297 | A drawing holds `sheets`, in order, in place of its one `sheet`: each `{id, name, size, landscape, title_block?}`, `id` from the sheets' own counter and `name` unique in the drawing. A view names the sheet it is on (`sheet`, a sheet's id), and so does a free note; a note on a view is on its view's sheet and names none. A file with the old `sheet` object loads as one sheet, "Sheet 1", holding every view and note ([sheets](../drawings/README.md#sheets)). Both `sheet` and `sheets`, an empty `sheets`, two sheets with one id or one name, and a view or free note on a sheet the drawing lacks are refused. Golden `drawing/v297-sheets` |
+| 298 | A spring's `kind` may be `torsion`: no `a`/`b`, a `mate` (a revolute or cylindrical mate's id), `rate_n_mm_per_rad`, `free_angle_deg`, `preload_n_mm?`, `min_angle_deg?`, `max_angle_deg?`, and its coil (`wire_d_mm`, `coil_d_mm`, `coils`) ([torsion springs](../assemblies/README.md#torsion-springs)). Ends beside a mate, a torsion spring without one or without a rate, and a torsion field on a spring or damper are refused. Golden `assembly/v298-torsion-spring` |
 
 ## Pending changes
 
@@ -437,7 +438,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A spring's `kind` may be `torsion`: no `a`/`b`, a `mate` (a revolute or cylindrical mate's id), `rate_n_mm_per_rad`, `free_angle_deg`, `preload_n_mm?`, `min_angle_deg?`, `max_angle_deg?`, and its coil (`wire_d_mm`, `coil_d_mm`, `coils`) ([torsion springs](../assemblies/README.md#torsion-springs)). Ends beside a mate, a torsion spring without one or without a rate, and a torsion field on a spring or damper are refused. Golden `assembly/vNEXT-torsion-spring` |
 
 ## Paths in a project
 

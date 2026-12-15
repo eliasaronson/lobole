@@ -615,7 +615,7 @@ struct Route {
 // a, its Z toward end b -- and the solve places the occurrence there and
 // rewrites the part when the length moves. The BOM, STEP and renders read
 // it with no change. The law and the ends are core/Spring.h. A torsion
-// spring (vNEXT) acts at a revolute or cylindrical mate instead of between
+// spring (v298) acts at a revolute or cylindrical mate instead of between
 // two ends: a moment about its axis.
 enum class SpringKind { Spring, Damper, Torsion };
 // One end: a Frame of a part (`at.anchor.frameId`), or -- with `pointMm` --

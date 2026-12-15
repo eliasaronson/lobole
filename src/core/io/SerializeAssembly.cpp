@@ -2192,7 +2192,7 @@ json SpringToJson(const Spring& s) {
   j["name"] = s.name;
   j["kind"] = spring::KindName(s.kind);
   if (s.kind == SpringKind::Torsion) {
-    // vNEXT: at its mate, not between two ends.
+    // v298: at its mate, not between two ends.
     j["mate"] = s.mateId;
     if (s.rateNmmPerRad)
       j["rate_n_mm_per_rad"] = *s.rateNmmPerRad;

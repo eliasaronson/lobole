@@ -1632,7 +1632,7 @@ holds exactly the spring's force.
 ### Torsion springs
 
 A lever's return spring, a hinge's closer: a moment about a mate's axis
-(vNEXT). `kind: "torsion"` states `mate` (its id, or its name over the
+(v298). `kind: "torsion"` states `mate` (its id, or its name over the
 RPC) instead of ends `a` and `b`, which it refuses beside it; the mate is a
 revolute or a cylindrical, and any other type is refused naming the two.
 
