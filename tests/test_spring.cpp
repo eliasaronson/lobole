@@ -346,7 +346,7 @@ TEST_CASE("Springs read back as written and refuse what they do not know",
           "[assembly][spring][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-springs.json";
+                          "assembly" / "v294-springs.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;

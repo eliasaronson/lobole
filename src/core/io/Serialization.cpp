@@ -461,7 +461,7 @@ json DocumentEnvelope(const Document& doc) {
   if (doc.RouteOwnerOf().IsSet()) // v260
     j["route"] = {{"assembly", doc.RouteOwnerOf().assembly},
                   {"route", doc.RouteOwnerOf().route}};
-  if (doc.SpringOwnerOf().IsSet()) // vNEXT
+  if (doc.SpringOwnerOf().IsSet()) // v294
     j["spring"] = {{"assembly", doc.SpringOwnerOf().assembly},
                    {"spring", doc.SpringOwnerOf().spring}};
   if (doc.IsReference()) // v275: Skeleton Modelling stage 3
@@ -1365,7 +1365,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     doc.SetRouteOwner(
         {rj.at("assembly").get<uint64_t>(), rj.at("route").get<uint64_t>()});
   }
-  if (j.contains("spring")) { // vNEXT: the spring this part is the output of
+  if (j.contains("spring")) { // v294: the spring this part is the output of
     const json& sj = j.at("spring");
     readctx::RefuseUnknownKeys(sj, {"assembly", "spring"}, "spring owner");
     doc.SetSpringOwner(
@@ -1749,7 +1749,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
       for (const ReactionCase& c : asmDoc.GetReactionCases())
         index["reaction_cases"].push_back(ReactionCaseToJson(c));
     }
-    if (!asmDoc.GetSprings().empty()) { // vNEXT
+    if (!asmDoc.GetSprings().empty()) { // v294
       index["springs"] = json::array();
       for (const Spring& sp : asmDoc.GetSprings())
         index["springs"].push_back(SpringToJson(sp));
@@ -2004,7 +2004,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       for (const json& x : index.value("reaction_cases", json::array()))
         asmDoc->RestoreReactionCase(ReactionCaseFromJson(x)); // v285
       for (const json& x : index.value("springs", json::array()))
-        asmDoc->RestoreSpring(SpringFromJson(x));             // vNEXT
+        asmDoc->RestoreSpring(SpringFromJson(x));             // v294
       asmDoc->SetUnits(UnitsFromEnvelope(index));             // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
@@ -2310,7 +2310,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const ReactionCase& c : asmDoc.GetReactionCases())
         j["reaction_cases"].push_back(ReactionCaseToJson(c));
     }
-    if (!asmDoc.GetSprings().empty()) { // vNEXT
+    if (!asmDoc.GetSprings().empty()) { // v294
       j["springs"] = json::array();
       for (const Spring& sp : asmDoc.GetSprings())
         j["springs"].push_back(SpringToJson(sp));
@@ -2436,7 +2436,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
           each("reaction_cases", [&](const json& x) { // v285
             asmDoc->RestoreReactionCase(ReactionCaseFromJson(x));
           });
-          each("springs", [&](const json& x) { // vNEXT
+          each("springs", [&](const json& x) { // v294
             asmDoc->RestoreSpring(SpringFromJson(x));
           });
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64

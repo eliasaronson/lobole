@@ -424,6 +424,7 @@ here; the golden corpus and git history cover them.
 | 291 | A template's `features` may hold `Frame`s, which its instances publish ([published frames](../modeling/templates.md#published-frames)); a mate's or a route's anchor `frame` may name the id of a Frame a Template instance publishes. A template Frame placed by coordinates (`explicit`, an `offset` from the part origin, a `through` point given as numbers) and two template Frames of one name are refused. An older build would read a route or a mate on a published Frame as standing on nothing. Golden `v291-template-frame` |
 | 292 | An attached occurrence with no `attach_seat` may carry `attach_inner_path` [ids]: the part inside the sub-assembly it rides on, its `attach_offset` in that part's frame, so it follows the part when a flexible placement moves it ([attached, and mated](../parts/README.md#attached-and-mated)); absent = it rides the placement. Refused beside `attach_seat` or without `attached_to`. Golden `assembly/v292-rider-inner-path` |
 | 293 | A route takes `priority` (a whole number, written when not 0) and `bundled_with` [route ids] ([routes keep clear of each other](../assemblies/routing.md#routes-keep-clear-of-each-other)); a list naming the route itself, a route twice or a route the assembly does not have is refused. Golden `v293-route-bundle` |
+| 294 | An assembly may carry `springs` (inline in the index, both forms): a spring or damper between two occurrences, `{type: "Spring", id, name, kind: spring \| damper, a, b, free_length_mm, rate_n_per_mm \| table [{length_mm, force_n}], preload_n?, wire_d_mm, coil_d_mm, coils}` or `{..., damping_n_s_per_mm, body_d_mm, body_length_mm, rod_d_mm}`, with `max_length_mm?`, `material?`, `part_id`, `occurrence`; an end `{occurrence, inner_path?, frame \| point_mm}` ([springs](../assemblies/README.md#springs)). A part may carry `spring: {assembly, spring}`, the spring it is the output of. An unknown key or kind, a spring stating both a rate and a table (or neither), a damper with a spring's fields, and a part owned by both a route and a spring are refused. Golden `assembly/v294-springs` |
 
 ## Pending changes
 
@@ -433,7 +434,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | An assembly may carry `springs` (inline in the index, both forms): a spring or damper between two occurrences, `{type: "Spring", id, name, kind: spring \| damper, a, b, free_length_mm, rate_n_per_mm \| table [{length_mm, force_n}], preload_n?, wire_d_mm, coil_d_mm, coils}` or `{..., damping_n_s_per_mm, body_d_mm, body_length_mm, rod_d_mm}`, with `max_length_mm?`, `material?`, `part_id`, `occurrence`; an end `{occurrence, inner_path?, frame \| point_mm}` ([springs](../assemblies/README.md#springs)). A part may carry `spring: {assembly, spring}`, the spring it is the output of. An unknown key or kind, a spring stating both a rate and a table (or neither), a damper with a spring's fields, and a part owned by both a route and a spring are refused. Golden `assembly/vNEXT-springs` |
 
 ## Paths in a project
 

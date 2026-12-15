@@ -607,7 +607,7 @@ struct Route {
 };
 
 // A spring or a damper between two occurrences (docs/assemblies/README.md
-// #springs, vNEXT). Like a route it WRITES an ordinary part (`partId`,
+// #springs, v294). Like a route it WRITES an ordinary part (`partId`,
 // placed once at `occurrenceId`, fixed): a helix and a pipe of the wire,
 // or a damper's body and rod, in the part's own frame -- its origin at end
 // a, its Z toward end b -- and the solve places the occurrence there and

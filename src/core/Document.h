@@ -245,7 +245,7 @@ public:
   }
 
   // The SPRING this part is the output of (docs/assemblies/README.md#springs,
-  // vNEXT): the assembly's slot id and the spring's id there, both 0 for a
+  // v294): the assembly's slot id and the spring's id there, both 0 for a
   // part of one's own. Its content is the spring's to write.
   struct SpringOwner {
     uint64_t assembly = 0;

@@ -2028,7 +2028,7 @@ Route RouteFromJson(const json& j) {
 
 // An opening (v283, docs/assemblies/routing.md#saved-form): its panel, what
 // passes through it, its clearance, shape and web.
-// ---- springs (vNEXT, docs/assemblies/README.md#springs) ---------------------
+// ---- springs (v294, docs/assemblies/README.md#springs) ---------------------
 
 json SpringEndToJson(const SpringEnd& e) {
   json j{{"occurrence", e.at.occurrenceId}};

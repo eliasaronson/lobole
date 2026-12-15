@@ -2990,7 +2990,7 @@ one.
   refused), a slide's spring at every sample of a motion study against its
   closed form, a damper's force at a driver speed, refusal at solid height
   and past the maximum over a run, a held slide holding the spring's force
-  in mate reactions, and the golden (`assembly/vNEXT-springs.json`) with
+  in mate reactions, and the golden (`assembly/v294-springs.json`) with
   the reader's refusals. `tests/spring_smoke.py`: the RPCs on a slide, the
   BOM row, a run that goes solid (`springs`, `spring_report`),
   `mate_reactions`, STEP, undo, save and reopen. GUI test
