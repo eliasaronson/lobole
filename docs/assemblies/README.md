@@ -775,6 +775,95 @@ Not this: **contact** -- parts stopped by their geometry touching rather
 than by a stated range -- needs collision inside the solve, and comes after
 a mesh collision engine exists.
 
+### Finding a mate's range
+
+Where the stop is, the geometry already says: `mate_range` finds it
+(`motion::FindRange`, `src/core/MateRange.{h,cpp}`), so a range is read off
+the parts rather than guessed. It drives one DOF of a revolute, slider or
+cylindrical mate (`dof: rotation | offset`, which a cylindrical must name)
+each way from where it stands, on a copy, re-solving the assembly at every
+step with the real solve -- what a relation or a loop moves, moves -- until
+a pair of parts the motion moved first touches. The driver's own range is
+cleared on the copy: it is what is being found. It drives one value at a
+time: a planar and a ball move in more than one (a ball's cone is set by
+hand) and a fastened mate in none, so they are refused, naming the three it
+takes; so is anything that keeps a motion study from driving the mate
+(`motion::WhyNot`).
+
+**Each step** asks only the pairs whose relative pose has changed since the
+start (rigid pairs cannot be made to collide), and those as cheaply as it
+can: their world boxes first, then the collision meshes
+(`collide::Mesh::Classify`, built once per shape and placed by matrix), and
+the exact boolean (`Measure::ContactBetween`, non-destructive) only for a
+pair the meshes call overlapping. Touching is not a clash, as everywhere
+([touching](../inspect/README.md#touching-is-not-a-clash)). The first exact
+clash brackets the first touch between that step and the one before --
+checked exactly there too, and stepped back over the last few poses when
+the meshes missed an overlap shallower than their deflection -- and the
+bracket is bisected on the exact check alone: the limit is the last value
+found clear, `clash_at_*` the first found clashing, and the pair is named
+with the overlap's volume and centroid there.
+
+**An end** is one of: `collides` (the pair, where), `free` (nothing within a
+full turn, or within the travel that takes the fastest moving point across
+the box of everything visible -- past it a moving part has left the rest),
+`locked` (the solve fails first: a loop that cannot close, bisected to the
+last value that solves and named by the mates in error) or `limit`
+(another mate reaches its own range first, named).
+
+**Pairs already clashing where the mate stands** -- a pin modelled
+through its bore, a press fit asked by meshes -- are checked exactly once,
+the first time the meshes put them up, left out of the rest of the search
+and listed (`excluded`), so a standing clash does not end the range at
+zero.
+
+**The defaults are derived from the parts**: a probe a hair each way finds
+what moves and the fastest point's travel per unit of the DOF (`rate_mm`,
+per degree or mm). The step keeps that point under half the thinnest body
+that moves or that the moving ones can reach (`thin_mm`, the least side of
+each body's box) -- so no part passes through another between two steps --
+and is at least the bound over 2000 steps; the bisection stops when the
+point moves less than a thousandth of that thinnest body
+(`resolution_*`). `step_deg` / `step_mm` state the step instead.
+
+**Apply.** `apply: true` writes the range found as the mate's limits,
+each end pulled in by `margin_deg` / `margin_mm`, as one undo step
+(`ui::ApplyMateRange`, checked like any range edit first); an end that is
+free has no value to write, and is refused naming it. Without `apply`
+nothing changes. **In the GUI** the Edit Mate window's Limits section has
+**Find range** (a cylindrical's **Find angle range** and **Find offset
+range**): a `mate_range` job off the frame whose bar and Cancel stand in
+for the button while it runs; then each end and what it hits, the pairs
+left out, and **Set as limits**, the same write with no margin.
+
+**Cost**: the answer counts its `solves`, the pairs screened by their
+boxes, the mesh checks, the exact checks and the seconds. Each pose's
+meshes are classified on every core and its booleans run on the kernel's
+boolean workers, as a motion run's are. The exact checks are what it
+costs: a pair the meshes call overlapping where the exact check finds
+it seated -- a spherical bearing's ball in its race, a pin in its bore --
+is asked again at every pose, since only the boolean tells that seat from
+the overlap that ends the range. On the FS car's front suspension
+(`suspension.lob`, 185 occurrences, 28 ball mates):
+
+| mate | moves | found | cost |
+|---|---|---|---|
+| `rack` (slider) | 21 parts | ±25.75 mm: the rack meets `chassis_front` | 166 solves, 19,773 pairs screened, 1,366 exact, 17 s |
+| `lca_L` (revolute, under `heave`) | 51 parts | +0.00° (the damper's shaft into its spring's solid stand-in) .. −5.25° (the rocker meets `chassis_front`) | 55 solves, 1,798 exact, 30 s |
+| `rocker_L` | 51 parts | −0.02° .. +21.2°, the same two contacts | 86 solves, 2,796 exact, 48 s |
+
+The car's README states 34.8 mm of rack to lock and ±12° of wishbone
+(T 2.5.1's ±30 mm); its studies run kinematics only, so neither contact
+had been checked, and `interference` confirms both (clear at the limit, a
+clash 0.05° or 0.05 mm past it). Every DOF of the corner finds the same
+rocker contact at the same place, as a coupled mechanism should. The
+damper's body and shaft, modelled overlapping, are left out as standing
+clashes. The rack's search took 52 s with its checks one at a time.
+
+As an RPC it is a job like `motion_clearance`: the documents are copied and
+every collision mesh built on the frame, the search runs on a worker, and
+the call answers when it lands; inside a `batch` it runs in place.
+
 ### A mate on an imported face
 
 An imported part names its faces and edges by their place in the file
@@ -3163,7 +3252,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   parameters and/or re-anchors `a`, `b` in place including `at_mm`, keeping
   `id`),
   `remove_mate`, `list_mates`, `list_patterns`,
-  `select_mate`, `solve_assembly`. On the wire a mate's `type` is its kind
+  `select_mate`, `solve_assembly`; `mate_range` (in `RemoteMotion.cpp`,
+  [finding a mate's range](#finding-a-mates-range)). On the wire a mate's `type` is its kind
   (`revolute`, `slider`, …), the word `add_mate` takes; the file stores the
   same kind as `mate_type` ([format](../versioning/format.md)).
 - Relations: `add_relation`, `set_relation`, `remove_relation`,
@@ -3220,6 +3310,8 @@ one.
 | `src/core/Attachment.{h,cpp}` | the attachment graph: joint mates, screws, seats and seated mates credited against the geometry; ground; `Weldments`; `JointMates` (every joint mate of the tree, by path) |
 | `src/core/MateLimits.cpp` | mate limits: what a type takes, `MateRangeProblem`, `RangeRefusal`, `ClampToRange`, `ClampToCone` |
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
+| `src/core/MotionPairs.h` | the pair checks a run and a range search share: bodies placed with their boxes, the mesh and exact checks |
+| `src/core/MateRange.{h,cpp}` | [finding a mate's range](#finding-a-mates-range): the search, its refusals; the job and the write are `src/ui/MotionActions.cpp`'s (`StartMateRange`, `ApplyMateRange`) |
 | `src/core/MateReactions.{h,cpp}` | [mate reactions](#mate-reactions): the request, the problem at a pose, the statics |
 | `src/core/Spring.{h,cpp}` | [springs](#springs): the law, the states, the ends resolved, a spring over a run; its part is written by `src/ui/SpringActions.{h,cpp}` |
 | `src/core/SpringEquilibrium.{h,cpp}` | [the rest pose](#the-rest-pose): the free coordinates, the generalised forces, the search, its refusals, a rest per sample |
@@ -3264,7 +3356,11 @@ one.
   what limits cost — `-L limits`), `test_mate_limits.cpp` (what each type
   takes, the refusals, a relation driving past a limit, a study refused
   across its driver's limit and stopped by a follower's, save and reopen;
-  golden `v218-mate-limits.json`), `test_assembly_relations.cpp` (every
+  golden `v218-mate-limits.json`), `test_mate_range.cpp` (`-L
+  mate_range`: a hinge's leaf against its stop and a slider in its slot,
+  each end clear at the value found and clashing just past it; an arm that
+  turns freely; a pair clashing where the mate stands left out; a four-bar
+  crank whose loop locks; the refusals), `test_assembly_relations.cpp` (every
   relation kind, propagation order, freewheel/reverser/click, loop rows),
   `test_contact_relation.cpp`, `test_follower_check.cpp`,
   `test_assembly_flatten.cpp`, `test_motion.cpp`, `test_attachment.cpp`
@@ -3341,6 +3437,10 @@ one.
   `mate_limits_smoke.py` (refusals past a hinge's swing, a study refused
   across it and one stopped by a geared follower's limit, a sequence pose
   refused, `motion_clean whole_range` passing and failing),
+  `mate_range_smoke.py` (a door's range both ways into a post, checked by
+  `interference`; a stated step; `apply` with a margin as one undo step; the
+  refusals) and the GUI test `assembly/mate_find_range_sets_limits` (Find
+  range as a job, Set as limits as one undo step),
   `regen_honesty_smoke.py` (`set_variable` reporting errored and `held_apart`
   assembly mates in its own `regen.assemblies`, `set_mate {a?, b?}` re-anchoring
   and refusal over RPC).
@@ -3396,7 +3496,6 @@ one.
 - An assembly cut other than a prism or a round hole (a counterbore, a
   revolved groove, a fillet across parts).
 - References from a part to assembly geometry while editing in context.
-- A helper that finds a mate's range from where the parts first collide.
 - Editing into a sub-assembly from its parent.
 - A per-occurrence appearance override (a placement's `material` exists).
 - A gear relation's phase derived from the gears' geometry; creating the

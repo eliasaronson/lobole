@@ -163,7 +163,13 @@ a checkbox and a [min, max] per value the type frees, a ball's cone) in the
 mate tool's edit mode (`DrawMateToolWindow`). Each field edit is one undo
 step per drag. A DOF field stops at its range and says what held it; a
 limit edit that would leave the mate outside is not applied, and says why
-([mate limits](../assemblies/README.md#mate-limits)).
+([mate limits](../assemblies/README.md#mate-limits)). Under the Limits a
+revolute, slider or cylindrical has **Find range** (`###mate_find_range`;
+a cylindrical's `###mate_find_range_rotation` and `_offset`): a
+`mate_range` job whose `DrawJobProgress` bar stands in for the button,
+then each end and what it hits, and **Set as limits**
+(`###mate_range_apply`, one undo step)
+([finding a mate's range](../assemblies/README.md#finding-a-mates-range)).
 
 - A part placement's editor adds its **Configuration** picker
   (`###occ_part_config`, shown when the part has configurations) and its
