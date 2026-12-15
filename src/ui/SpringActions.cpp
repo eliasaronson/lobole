@@ -4,6 +4,7 @@
 #include "ui/SpringActions.h"
 
 #include "common/Logger.h"
+#include "core/Angles.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
@@ -19,8 +20,10 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <memory>
 
 namespace ui {
@@ -513,6 +516,64 @@ uint64_t MakeSpringBetween(AppState& state, const SpringEnd& a,
   s.wireDMm = s.coilDMm / 8.0;
   s.coils = std::max(2.0, std::round(L / (3.0 * s.wireDMm)));
   s.rateNPerMm = spring::CoilRateNPerMm(s.wireDMm, s.coilDMm, s.coils);
+  return AddSpring(state, std::move(s), why);
+}
+
+uint64_t MakeTorsionSpringOn(AppState& state, uint64_t mateId,
+                             std::string* why) {
+  const auto fail = [&](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return uint64_t{0};
+  };
+  if (!state.assembly)
+    return fail("the active document is not an assembly");
+  const Mate* m = state.assembly->FindMateById(mateId);
+  if (m == nullptr)
+    return fail("that mate is gone");
+  if (std::string w = spring::TorsionMateRefusal(*m); !w.empty())
+    return fail(w);
+  Spring s;
+  s.kind = SpringKind::Torsion;
+  s.mateId = mateId;
+  std::string w;
+  const auto ends =
+      spring::ResolveEnds(*state.assembly, s, PartResolverFor(state),
+                          AssemblyResolverFor(state), &w);
+  if (!ends)
+    return fail(w);
+  // Derived from what it acts on (docs/assemblies/README.md
+  // #springs-in-the-gui): the thinner side's smallest extent.
+  double thin = 0.0;
+  for (const uint64_t occ : {m->a.occurrenceId, m->b.occurrenceId}) {
+    const Occurrence* o = state.assembly->FindById(occ);
+    const Document* part = o ? OccurrencePartDoc(state, *o) : nullptr;
+    if (part == nullptr)
+      continue;
+    glm::dvec3 lo(std::numeric_limits<double>::infinity()), hi(-lo);
+    for (const Body& b : part->GetBodies()) {
+      glm::dvec3 blo, bhi;
+      b.shape.GetBoundingBox(blo, bhi);
+      lo = glm::min(lo, blo);
+      hi = glm::max(hi, bhi);
+    }
+    if (!(hi.x >= lo.x))
+      continue;
+    const glm::dvec3 ext = hi - lo;
+    const double least = std::min({ext.x, ext.y, ext.z});
+    if (least > 0.0 && (thin == 0.0 || least < thin))
+      thin = least;
+  }
+  if (thin <= 0.0)
+    return fail("neither side of the mate is a part with a solid to size "
+                "the spring by");
+  s.freeAngleDeg = angles::ToDegrees(spring::AngleAt(
+      *ends, state.assembly->FindById(ends->occA)->Rigid(),
+      state.assembly->FindById(ends->occB)->Rigid(), m->rotation));
+  s.coilDMm = thin / 2.0;
+  s.wireDMm = s.coilDMm / 8.0;
+  s.coils = 5.0;
+  s.rateNmmPerRad = spring::TorsionRateNmmPerRad(s.wireDMm, s.coilDMm, s.coils);
   return AddSpring(state, std::move(s), why);
 }
 

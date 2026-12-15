@@ -9,6 +9,7 @@
 #include "core/Measure.h"
 #include "core/PatternMate.h"
 #include "core/PrintAllowance.h"
+#include "core/Spring.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
 #include "core/features/SweptVolumeFeature.h"
@@ -35,6 +36,7 @@
 #include "ui/ViewActions.h"
 
 #include "core/Literals.h"
+#include "remote/RemoteSprings.h"
 #include "render/MeshRenderer.h"   // InstanceHighlightRanges (the step's)
 #include "render/SketchRenderer.h" // PrimVertex (the reaction arrows)
 #include "render/StockRenderer.h"  // Viewport(): what the last frame drew into
@@ -1526,6 +1528,177 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(settled.lengthMm - 1.5 * gap) < 1e-6 * gap);
     GuiShot(ctx, "settle_under_springs");
     ctx->SetRef("//##MainMenuBar");
+    ctx->ItemClick("//Motion###ToolWindow/###motion_close");
+    ctx->Yield(2);
+  };
+
+  // A torsion spring from the GUI (docs/assemblies/README.md
+  // #springs-in-the-gui): a mate row's menu adds one at the mate, sized
+  // from the parts and free where the mate stands, one undo step; a slider
+  // refuses it under its row; the Springs section sets its rate, free angle
+  // and preload, one undo step each; and spring_report over a run reads its
+  // moment, preload + k (free - angle), at every pose.
+  t = IM_REGISTER_TEST(engine, "assembly", "torsion_spring_from_a_mate");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const uint64_t partId = s_App->parts[0].id;
+    glm::dvec3 lo, hi;
+    ui::PartDocById(*s_App, partId)
+        ->GetBodies()[0]
+        .shape.GetBoundingBox(lo, hi);
+    const glm::dvec3 ext = hi - lo;
+    const double thin = std::min({ext.x, ext.y, ext.z});
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Hinged");
+    ui::SetActivePart(*s_App, asmIdx);
+    const auto place = [&](const char* name, bool fixed) {
+      Occurrence o;
+      o.name = name;
+      o.partId = partId;
+      o.fixed = fixed;
+      return s_App->assembly->AddOccurrence(o);
+    };
+    const uint64_t baseOcc = place("Base", true);
+    const uint64_t armOcc = place("Arm", false);
+    const uint64_t slideOcc = place("Slide", false);
+    const auto join = [&](const char* name, MateType type, uint64_t b) {
+      Mate m;
+      m.type = type;
+      m.name = name;
+      m.a.occurrenceId = baseOcc;
+      m.a.anchor.origin = true;
+      m.b.occurrenceId = b;
+      m.b.anchor.origin = true;
+      m.flipped = false;
+      m.offset = ext.z + 1.0; // seated above the base, clear of it
+      return s_App->assembly->AddMate(m);
+    };
+    const uint64_t hinge = join("hinge", MateType::Revolute, armOcc);
+    const uint64_t rail = join("rail", MateType::Slider, slideOcc);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    const size_t slots = s_App->parts.size();
+    const auto addOn = [&](uint64_t mate) {
+      const std::string row = "//###Model/###mate_row_" + std::to_string(mate);
+      if (!ctx->ItemExists(row.c_str()))
+        ctx->ItemClick("//###Model/###mate_section");
+      ctx->Yield(2);
+      IM_CHECK_SILENT(ctx->ItemExists(row.c_str()));
+      ctx->ItemClick(row.c_str(), ImGuiMouseButton_Right);
+      ctx->Yield();
+      ctx->ItemClick("//$FOCUSED/###mate_add_torsion");
+      ctx->Yield(3);
+    };
+
+    // A slider does not turn: refused under its row, nothing changed.
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    addOn(rail);
+    IM_CHECK(s_App->assembly->GetSprings().empty());
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0);
+    IM_CHECK_EQ(s_App->parts.size(), slots);
+    const std::string& refused = s_App->springsPanel.torsionWhy;
+    ctx->LogInfo("refused: %s", refused.c_str());
+    IM_CHECK_EQ(s_App->springsPanel.torsionMate, rail);
+    IM_CHECK(refused.find("'rail' is a slider") != std::string::npos);
+    IM_CHECK(refused.find("revolute or a cylindrical") != std::string::npos);
+    GuiShot(ctx, "torsion_spring_refused_on_a_slider");
+
+    // On the hinge: one undo step, the refusal gone, sized from the box.
+    addOn(hinge);
+    IM_CHECK_EQ(s_App->assembly->GetSprings().size(), size_t{1});
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    IM_CHECK(s_App->springsPanel.torsionWhy.empty());
+    {
+      const Spring& sp = s_App->assembly->GetSprings()[0];
+      IM_CHECK(sp.kind == SpringKind::Torsion);
+      IM_CHECK_EQ(sp.mateId, hinge);
+      IM_CHECK(sp.error.empty());
+      IM_CHECK(std::abs(sp.freeAngleDeg) < 1e-9); // free where it stands
+      IM_CHECK(std::abs(sp.coilDMm - thin / 2.0) < 1e-9);
+      IM_CHECK(std::abs(sp.wireDMm - thin / 16.0) < 1e-9);
+      IM_CHECK(sp.rateNmmPerRad &&
+               std::abs(*sp.rateNmmPerRad -
+                        spring::TorsionRateNmmPerRad(sp.wireDMm, sp.coilDMm,
+                                                     sp.coils)) < 1e-9);
+      IM_CHECK(ui::IsSpringPart(*s_App, sp.partId));
+    }
+    IM_CHECK_EQ(s_App->parts.size(), slots + 1);
+    // One Ctrl+Z takes it back, spring and part; the menu adds it again.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->GetSprings().empty());
+    IM_CHECK_EQ(s_App->parts.size(), slots);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0);
+    addOn(hinge);
+    IM_CHECK_EQ(s_App->assembly->GetSprings().size(), size_t{1});
+    const uint64_t sid = s_App->assembly->GetSprings()[0].id;
+
+    // Its rate, free angle and preload, in the Springs section the add
+    // opened on it: one undo step each.
+    const std::string id = std::to_string(sid);
+    const std::string rateField = "//###Model/###spring_edit_rate_" + id;
+    IM_CHECK(ctx->ItemExists(rateField.c_str()));
+    const size_t undo1 = s_App->assemblyHistory.undo.size();
+    ctx->ItemInputValue(rateField.c_str(), "250");
+    ctx->Yield(2);
+    ctx->ItemInputValue(("//###Model/###spring_edit_free_" + id).c_str(),
+                        "-10");
+    ctx->Yield(2);
+    ctx->ItemInputValue(("//###Model/###spring_edit_preload_" + id).c_str(),
+                        "5");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo1 + 3);
+    const auto spring = [&]() -> const Spring& {
+      return *s_App->assembly->FindSpringById(sid);
+    };
+    IM_CHECK(spring().rateNmmPerRad && *spring().rateNmmPerRad == 250.0);
+    IM_CHECK_EQ(spring().freeAngleDeg, -10.0);
+    IM_CHECK_EQ(spring().preloadNmm, 5.0);
+    IM_CHECK(spring().error.empty());
+    // Where it stands (0 deg): 5 + 250 (-10 deg - 0).
+    const double deg = std::numbers::pi / 180.0;
+    IM_CHECK(std::abs(spring::MomentNmm(spring(), 0.0) -
+                      (5.0 - 250.0 * 10.0 * deg)) < 1e-9);
+    GuiShot(ctx, "torsion_spring_in_the_springs_section");
+    // One Ctrl+Z: the preload only.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK_EQ(spring().preloadNmm, 0.0);
+    IM_CHECK_EQ(spring().freeAngleDeg, -10.0);
+    IM_CHECK(*spring().rateNmmPerRad == 250.0);
+
+    // A run turns the hinge; spring_report reads the moment at each pose.
+    ToolbarClick(ctx, "###tb_asm_motion");
+    ctx->Yield(2);
+    ctx->ItemClick("//Motion###ToolWindow/###motion_add");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->GetMotionStudies().size(), size_t{1});
+    const MotionStudy& study = s_App->assembly->GetMotionStudies()[0];
+    IM_CHECK_EQ(study.driverMate, hinge);
+    const uint64_t studyId = study.id;
+    ctx->ItemClick("//Motion###ToolWindow/###motion_preview");
+    IM_CHECK(WaitFor(ctx, "the preview's run", [&] {
+      return !ui::BackgroundJobRunning(*s_App, "motion") &&
+             ui::MotionResultFor(*s_App, studyId) != nullptr;
+    }));
+    const auto report = remote::HandleSpringsRpc(
+        *s_App, "spring_report",
+        remote::RpcParams{nlohmann::json{{"study", studyId}}});
+    IM_CHECK_SILENT(report.has_value());
+    const nlohmann::json& rows = report->at("springs").at(0).at("samples");
+    IM_CHECK(rows.size() > 2);
+    double lowest = 1e300, highest = -1e300;
+    for (const nlohmann::json& row : rows) {
+      const double a = row.at("angle_deg").get<double>();
+      // The pose's angle is the driver's: the hinge turned to it.
+      IM_CHECK(std::abs(a - row.at("driver").get<double>()) < 1e-6);
+      const double want = 250.0 * (-10.0 - a) * deg;
+      IM_CHECK(std::abs(row.at("moment_n_mm").get<double>() - want) < 1e-6);
+      lowest = std::min(lowest, a);
+      highest = std::max(highest, a);
+    }
+    IM_CHECK(highest - lowest > 90.0); // the poses turned it
     ctx->ItemClick("//Motion###ToolWindow/###motion_close");
     ctx->Yield(2);
   };

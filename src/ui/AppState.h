@@ -1902,6 +1902,18 @@ struct AppState {
   // not put the assembly back: the scrubbed pose is where you left it.
   bool motionToolOpen = false;
   std::string motionAddRefusal; // why Add/Run refused, shown in the panel
+  // The Model panel's Springs section (docs/assemblies/README.md
+  // #springs-in-the-gui): the spring open for editing and why its last edit
+  // was refused; and a torsion spring asked for on a mate's row: the mate it
+  // was refused on and why, said under that row, and `reveal` to open the
+  // section on the one just made.
+  struct SpringsPanel {
+    uint64_t open = 0;
+    std::string refusal;
+    uint64_t torsionMate = 0;
+    std::string torsionWhy;
+    bool reveal = false;
+  } springsPanel;
   // Why the Motion window's last hold edit was refused, shown under its holds
   // (docs/assemblies/README.md#holding-a-second-mate).
   std::string motionHoldRefusal;

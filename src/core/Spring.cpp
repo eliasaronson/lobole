@@ -306,7 +306,9 @@ bool TurnsAboutAxis(MateType type) {
 std::string TorsionMateRefusal(const Mate& m) {
   if (TurnsAboutAxis(m.type))
     return {};
-  return "mate '" + m.name + "' is a " + MateTypeWord(m.type) +
+  const std::string named =
+      m.name.empty() ? "mate " + std::to_string(m.id) : "mate '" + m.name + "'";
+  return named + " is a " + MateTypeWord(m.type) +
          " mate: a torsion spring turns about a revolute or a cylindrical "
          "mate's axis";
 }
@@ -354,6 +356,11 @@ double CoilRateNPerMm(double wireDMm, double coilDMm, double coils) {
   constexpr double kShearModulusMPa = 79300.0; // spring steel, N/mm^2
   return kShearModulusMPa * std::pow(wireDMm, 4) /
          (8.0 * std::pow(coilDMm, 3) * coils);
+}
+
+double TorsionRateNmmPerRad(double wireDMm, double coilDMm, double coils) {
+  constexpr double kYoungsModulusMPa = 207000.0; // spring steel, N/mm^2
+  return kYoungsModulusMPa * std::pow(wireDMm, 4) / (64.0 * coilDMm * coils);
 }
 
 std::optional<Ends> ResolveEnds(const AssemblyDocument& asmDoc, const Spring& s,

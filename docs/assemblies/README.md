@@ -1774,10 +1774,22 @@ length it spans now, the coil a quarter of that, the wire an eighth of
 the coil, coils to a pitch of three wires, and the rate a steel coil's
 (`G d^4 / (8 D^3 n)`, G = 79.3 GPa). The Model panel's Springs section
 lists each with its length and force where it stands (a torsion spring's
-kind, angle and moment; or `refused`, the reason in its tooltip), edits the
-free length, rate and preload (a damper's damping; a torsion spring's rate,
-free angle and preload) as one undo step each, and removes it. A torsion
-spring is made over the RPC (`add_spring kind: "torsion"`).
+angle and moment, its kind first in the tooltip; or `refused`, the reason
+in its tooltip), edits the free length, rate and preload (a damper's
+damping; a torsion spring's rate, free angle and preload) as one undo step
+each, and removes it.
+
+A mate row's menu in the Mates section has **Add torsion spring**
+(`###mate_add_torsion`, `ui::MakeTorsionSpringOn`): one undo step, and the
+Springs section opens on it to set its rate, free angle and preload. Its
+defaults are derived from what it acts on: free where the mate stands now
+(no moment until it turns), no preload, the mean coil half the smallest
+extent of the thinner of the two parts, the wire an eighth of the coil,
+five coils, and the rate a spring-steel coil's (`E d^4 / (64 D n)`, E =
+207 GPa). The menu is on every mate, so one that does not turn -- a
+slider, a fastened mate -- refuses it under its row, naming the mate and
+the two types that turn; neither side a part with a solid to size it by
+is refused the same way.
 
 ### The rest pose in the GUI
 

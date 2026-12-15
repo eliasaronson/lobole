@@ -74,6 +74,9 @@ double DamperForceN(const Spring& s, double strokeMmPerS);
 // The rate a spring of this coil has in spring steel (G = 79.3 GPa):
 // G d^4 / (8 D^3 n), N/mm. What the GUI makes one with.
 double CoilRateNPerMm(double wireDMm, double coilDMm, double coils);
+// A torsion spring's rate in spring steel (E = 207 GPa): E d^4 / (64 D n),
+// N*mm per radian, its legs left out. What the GUI makes one with.
+double TorsionRateNmmPerRad(double wireDMm, double coilDMm, double coils);
 
 // Where the two ends are: each top-level occurrence and the point in its
 // placement coordinates (what Occurrence::Rigid() maps to the world). A

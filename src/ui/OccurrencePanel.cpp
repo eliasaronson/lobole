@@ -473,6 +473,7 @@ void DrawMatesSection(AppState& state) {
   for (const Mate& mate : asmDoc.GetMates())
     mateOrder.push_back(mate.id);
   bool wantDelete = false;
+  uint64_t wantTorsion = 0;
   for (const Mate& mate : asmDoc.GetMates()) {
     const std::string mid = std::to_string(mate.id);
     ListRowSpec row;
@@ -529,9 +530,13 @@ void DrawMatesSection(AppState& state) {
                   (!mate.error.empty() ? "\n" + mate.error : std::string()) +
                   "\nDouble-click to edit";
     row.menuId = "###mate_ctx_" + mid;
-    row.menu = [&state, &wantDelete, id = mate.id]() {
+    row.menu = [&state, &wantDelete, &wantTorsion, id = mate.id]() {
       if (ImGui::MenuItem("Edit###mate_edit"))
         StartMateEdit(state, id);
+      // docs/assemblies/README.md#springs-in-the-gui: offered on every
+      // mate, so one that does not turn says why under its row.
+      if (ImGui::MenuItem("Add torsion spring###mate_add_torsion"))
+        wantTorsion = id;
       ImGui::Separator();
       ListRowContext(state, SelectionItem::Kind::Mate, id,
                      /*ownKindOnly=*/true);
@@ -548,6 +553,26 @@ void DrawMatesSection(AppState& state) {
                      /*ownKindOnly=*/true, /*clickClears=*/true);
     if (res.doubleClicked)
       StartMateEdit(state, mate.id);
+    if (state.springsPanel.torsionMate == mate.id &&
+        !state.springsPanel.torsionWhy.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+      ImGui::TextWrapped("%s", state.springsPanel.torsionWhy.c_str());
+      ImGui::PopStyleColor();
+    }
+  }
+  if (wantTorsion != 0) {
+    std::string why;
+    AppState::SpringsPanel& panel = state.springsPanel;
+    if (const uint64_t id = MakeTorsionSpringOn(state, wantTorsion, &why)) {
+      panel.torsionMate = 0;
+      panel.torsionWhy.clear();
+      panel.open = id; // its rate, free angle and preload, to set
+      panel.refusal.clear();
+      panel.reveal = true;
+    } else {
+      panel.torsionMate = wantTorsion;
+      panel.torsionWhy = why;
+    }
   }
   if (wantDelete)
     DeleteSelection(state);
@@ -2411,21 +2436,28 @@ void DrawMassItemsSection(AppState& state) {
 // The assembly's springs and dampers (docs/assemblies/README.md
 // #springs-in-the-gui): a row each with its length and force where it
 // stands (or why it does not stand); the open one edits its free length,
-// rate and preload (a damper's damping) through set_spring's action, and
-// removes it. The Route tool's Spring kind makes them.
+// rate and preload (a damper's damping; a torsion spring's rate, free angle
+// and preload) through set_spring's action, and removes it. The Route
+// tool's Spring kind makes a spring, a mate row's menu a torsion spring.
 void DrawSpringsSection(AppState& state) {
   AssemblyDocument& asmDoc = *state.assembly;
   const std::vector<Spring>& springs = asmDoc.GetSprings();
-  if (!SectionHeader("Springs###springs_section",
-                     static_cast<int>(springs.size()), false))
+  uint64_t& open = state.springsPanel.open;
+  std::string& refusal = state.springsPanel.refusal;
+  const char* header = "Springs###springs_section";
+  if (state.springsPanel.reveal) { // a torsion spring just made: open
+    ImGui::GetStateStorage()->SetInt(ImGui::GetID(header), 1);
+    state.springsPanel.reveal = false;
+  }
+  if (!SectionHeader(header, static_cast<int>(springs.size()), false))
     return;
   if (springs.empty()) {
     TextDisabledWrapped("None. The Route tool's Spring kind makes one: drag "
-                        "from a Frame to another Frame or onto a part.");
+                        "from a Frame to another Frame or onto a part. A "
+                        "revolute or cylindrical mate's menu adds a torsion "
+                        "spring.");
     return;
   }
-  static uint64_t open = 0;
-  static std::string refusal;
   uint64_t doomed = 0;
   std::optional<Spring> changed;
   for (const Spring& sp : springs) {
@@ -2440,7 +2472,9 @@ void DrawSpringsSection(AppState& state) {
     if (!sp.error.empty())
       snprintf(tail, sizeof tail, "refused");
     else if (sp.kind == SpringKind::Torsion)
-      snprintf(tail, sizeof tail, "torsion, %.1f deg, %.1f N*mm",
+      // Short enough to stand beside its name in the panel: a longer tail
+      // is dropped, and its kind is the tooltip's first word.
+      snprintf(tail, sizeof tail, "%.1f°, %.1f N*mm",
                angles::ToDegrees(sp.angleRad),
                spring::MomentNmm(sp, sp.angleRad));
     else if (force)

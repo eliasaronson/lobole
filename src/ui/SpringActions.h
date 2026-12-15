@@ -65,6 +65,15 @@ bool RemoveSpring(AppState& state, uint64_t id, std::string* error);
 uint64_t MakeSpringBetween(AppState& state, const SpringEnd& a,
                            const SpringEnd& b, std::string* why);
 
+// A torsion spring on mate `mateId` with the GUI's defaults, derived from
+// what it acts on: free where the mate stands now, no preload, the mean coil
+// half the smallest extent of the thinner of the two parts, the wire an
+// eighth of the coil, five coils, and the rate a coil of spring steel has
+// (spring::TorsionRateNmmPerRad). One undo step; 0 with `why` -- the mate
+// does not turn about an axis, or neither side is a part to size it by.
+uint64_t MakeTorsionSpringOn(AppState& state, uint64_t mateId,
+                             std::string* why);
+
 // What a BOM row orders it as: "coil spring, wire 2 mm, coil 16 mm,
 // 8 coils, free 60 mm, 5 N/mm" (a table: "rate by table"); a damper's
 // body, rod and damping.

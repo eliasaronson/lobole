@@ -140,9 +140,9 @@ them:
   under its springs, weight and loads, where it stands or at every sample
   of a study ([the rest pose](assemblies/README.md#the-rest-pose)), but
   nothing moves in time: a damper acts only through a speed the caller
-  states, and no mass is accelerated by a spring. A torsion spring (a
-  moment about a mate's axis), a ball or planar mate's free coordinates, and
-  settling through a relation over several mates are not built.
+  states, and no mass is accelerated by a spring. A ball or planar mate's
+  free coordinates and settling through a relation over several mates are
+  not built.
 - **Contact beyond a disc cam.** The `contact` relation solves a follower
   from a cam's shape in the planar case only, with the cam's axle and the
   follower's guide rigid to each other: a barrel or face cam, a follower
