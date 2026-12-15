@@ -145,8 +145,8 @@ def own_axes(d, tmp):
             offset=at[2], direction=[0, 0, 1])
     refused(d, "section", "is zero", base_plane="xy", offset=at[2],
             direction=[0, 0, 0])
-    refused(d, "section", "three numbers", base_plane="xy", offset=at[2],
-            direction=[1, 0])
+    refused(d, "section", "'direction' must be an array of 3",
+            base_plane="xy", offset=at[2], direction=[1, 0])
     miss = d.call("section", base_plane="xy", offset=500)
     expect(miss["extents"] is None, f"a plane past it cuts nothing: {miss}")
 

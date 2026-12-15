@@ -42,7 +42,7 @@
   "add_rod_end": ["designation", "expect_revision", "name", "orientation", "position"],
   "add_route": ["bundled_with", "clearance_mm", "fill", "fixed_length_mm", "former_radius_mm", "kg_per_m", "kind", "material", "max_unsupported_mm", "min_bend_radius_mm", "min_bend_ratio", "mirror_of", "name", "nodes", "od_mm", "priority", "segments", "slack_pct", "sleeve", "spans", "type", "wall_mm", "wires"],
   "add_route_type": ["colour", "former_radius_mm", "gauge_mm2", "kg_per_m", "kind", "material", "min_bend_radius_mm", "min_bend_ratio", "name", "od_mm", "replace", "source", "verified", "wall_mm"],
-  "add_section": ["base_plane", "id", "offset", "plane_id", "reverse", "tilt_u", "tilt_v", "visible"],
+  "add_section": ["base_plane", "offset", "plane_id", "reverse", "tilt_u", "tilt_v", "visible"],
   "add_simulation": ["configuration", "mesh_size_mm", "mesh_size_mm_expr", "name", "participants", "subject"],
   "add_spherical_bearing": ["designation", "expect_revision", "name", "orientation", "position"],
   "add_spring": ["a", "b", "body_d_mm", "body_length_mm", "coil_d_mm", "coils", "damping_n_s_per_mm", "free_length_mm", "kind", "material", "max_length_mm", "name", "preload_n", "rate_n_per_mm", "rod_d_mm", "table", "wire_d_mm"],

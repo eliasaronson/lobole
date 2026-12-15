@@ -800,7 +800,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "that reconstructs them owns a second copy of the geometry that can "
      "drift from this one. `curve` names the Curve3D; omit it on a part with "
      "exactly one and it is taken.",
-     "curve, deflection_mm, part", Deferrable, Returns<CurvePoints>()},
+     "curve?:int, deflection_mm?:number, part?:int|string", Deferrable,
+     Returns<CurvePoints>()},
     {"tube_schedule",
      "The cut list and the bend schedule for every tube MEMBER of the part. "
      "It walks the BODIES: a member is a length of tube that EXISTS, so a "
@@ -820,7 +821,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "answer); without that it falls back to a bare R < 1.5 x D and says so "
      "in `tight_rule`. `curve` narrows it to one path. The sheet side's "
      "answer to the same question is list_bends.",
-     "part, curve", Deferrable, Returns<TubeSchedule>()},
+     "curve?:int, part?:int|string", Deferrable, Returns<TubeSchedule>()},
     {"min_radius",
      "The sharpest convex turn of a part's surface "
      "(docs/inspect/README.md#edge-radius) {part?, bodies?: names or "
@@ -884,11 +885,14 @@ static constexpr MethodDoc MeasureMethods[] = {
      "before its boundary, on a plane or a ruling), width_ends_at? (the "
      "edge index it ends at), concave_radius_mm? (its least radius of "
      "curvature toward a round)}.",
-     "angle_tol_deg, axis, between, blend_measures, body, circular, "
-     "element_type, entity, expected_count, geometry_type, made_by, "
-     "max_area, max_distance, max_length, max_results, min_area, "
-     "min_length, near_point, normal, on_point, part, radius, radius_tol, "
-     "role, via",
+     "angle_tol_deg?:number, axis?:number[3], between?:any[2], "
+     "blend_measures?:bool, body?:int, circular?:bool, "
+     "element_type?:string, entity?:int, expected_count?:int, "
+     "geometry_type?:string, made_by?:int|string, max_area?:number, "
+     "max_distance?:number, max_length?:number, max_results?:int, "
+     "min_area?:number, min_length?:number, near_point?:number[3], "
+     "normal?:number[3], on_point?:number[3], part?:int|string, "
+     "radius?:number, radius_tol?:number, role?:string, via?:int|string",
      remote::NoFlags, remote::Returns<GeometryQueryAnswer>()},
     {"compare_geometry",
      "Boolean-diff similarity: {golden_path} (STEP/BREP reference) vs the "
@@ -915,8 +919,9 @@ static constexpr MethodDoc MeasureMethods[] = {
      "1e-9 of itself is named in `warnings`, with the faces whose "
      "estimate did not settle "
      "(docs/inspect/README.md#the-face-by-face-integrator).",
-     "a, align, b, extra_path, golden_path, materialize, metrics, "
-     "missing_path",
+     "a?:int|string, align?:bool, b?:int|string, extra_path?:string, "
+     "golden_path?:string, materialize?:bool, metrics?:string, "
+     "missing_path?:string",
      remote::NoFlags, remote::Returns<CompareGeometryAnswer>()},
     {"clear_geometry_delta",
      "Remove the compare_geometry materialize overlay, leaving the plain "
@@ -1021,8 +1026,9 @@ static constexpr MethodDoc MeasureMethods[] = {
      "(unitless, projected into the plane) adds `along` {direction (the "
      "unit vector used), extent_mm (along it), across_mm (in the plane at "
      "right angles)}; a zero direction or one along the normal is refused.",
-     "base_plane, bodies, direction, enclosed, loops, normal, offset, origin, "
-     "part, regions",
+     "base_plane?:string, bodies?:any[], direction?:number[3], "
+     "enclosed?:bool, loops?:bool, normal?:number[3], offset?:number, "
+     "origin?:number[3], part?:int|string, regions?:bool",
      remote::NoFlags, remote::Returns<SectionAnswer>()},
     {"set_section",
      "Enable/disable the live section clip {base_plane: xy|xz|yz, offset?, "
@@ -1036,15 +1042,17 @@ static constexpr MethodDoc MeasureMethods[] = {
      "Shorthand for one cut — add_section/update_section address several, "
      "and cut on a datum plane (plane_id) or tilted (tilt_u/tilt_v) for a "
      "plane that is not a base plane.",
-     "add, base_plane, enabled, offset, reverse", remote::NotInBatch,
-     remote::Returns<SectionSet>()},
+     "add?:bool, base_plane?:string, enabled?:bool, offset?:number, "
+     "reverse?:bool",
+     remote::NotInBatch, remote::Returns<SectionSet>()},
     {"add_section",
      "Add a section cut and return its id {base_plane: xy|xz|yz, plane_id? "
      "(a datum plane), offset?, tilt_u?, tilt_v? (degrees), reverse?}. Up to "
      "four; they persist with the project. Like set_section, the default "
      "keeps the half opposite the plane's normal (below: z <= offset for "
      "xy, y <= for xz, x <= for yz) and reverse keeps the other half.",
-     "base_plane, id, offset, plane_id, reverse, tilt_u, tilt_v, visible",
+     "base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, "
+     "tilt_u?:number, tilt_v?:number, visible?:bool",
      remote::NotInBatch, remote::Returns<SectionPlaced>()},
     {"list_sections",
      "Every section cut: id, source (base plane / datum / face, with "
@@ -1058,10 +1066,12 @@ static constexpr MethodDoc MeasureMethods[] = {
      "normal), tilt_u?, tilt_v? (degrees), reverse? (false keeps the half "
      "opposite the normal, true the half it points into), visible?}. Only "
      "the fields present are touched.",
-     "base_plane, id, offset, plane_id, reverse, tilt_u, tilt_v, visible",
+     "base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, "
+     "tilt_u?:number, tilt_v?:number, visible?:bool, id:int",
      remote::NotInBatch, remote::Returns<SectionPlaced>()},
     {"remove_section", "Remove one cut {id}, or all of them with {all: true}.",
-     "all, id", remote::NotInBatch, remote::Returns<Done>()},
+     "all^which:bool, id^which:int", remote::NotInBatch,
+     remote::Returns<Done>()},
     {"grow_faces",
      "The faces of the one feature some picked faces belong to {faces: "
      "[{feature_id, element}]} on one body -- the GUI's 'Add the feature' "
@@ -1073,7 +1083,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "`host_normal` is the outward normal of the largest planar face the "
      "feature sits in (null when none is planar): the plane a Move Face of "
      "it stays in. Nothing is changed.",
-     "faces", remote::NeedsPart, Returns<GrownFaces>()},
+     "faces:object[]", remote::NeedsPart, Returns<GrownFaces>()},
 };
 std::span<const MethodDoc> MeasureMethodDocs() { return MeasureMethods; }
 
@@ -1565,6 +1575,17 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       // One section unless asked otherwise: scripts that toggle a cut on and
       // off should not stack four of them up.
       const bool add = p.value("add", false);
+      // Read before anything changes: a cut is kept in a float (the clip
+      // plane), and past its range is refused, not stored as infinity.
+      std::optional<float> offset;
+      if (p.contains("offset")) {
+        const double v = p.at("offset").get<double>();
+        if (!std::isfinite(static_cast<float>(v)))
+          throw std::runtime_error("offset: " + p.at("offset").dump() +
+                                   " is past what a section holds (a "
+                                   "finite number of mm)");
+        offset = static_cast<float>(v);
+      }
       if (!add)
         ui::ClearSections(state);
       const uint64_t id = ui::AddSection(state, basePlane);
@@ -1576,8 +1597,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       ui::AppState::SectionView* sec = ui::FindSection(state, id);
       // No offset given: AddSection already centered it on what the tab
       // shows, which is the only offset guaranteed to cut something.
-      if (p.contains("offset"))
-        sec->offset = p.at("offset").get<float>();
+      if (offset)
+        sec->offset = *offset;
       sec->reverse = p.value("reverse", false);
       // WHICH half stays, in words: the shaders drop what lies on the
       // normal's side, so the default keeps the half BELOW the plane. A cut
@@ -1616,10 +1637,17 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         throw std::runtime_error("no feature with that id in this part");
     }
     // rpc-params: offset, tilt_u, tilt_v, reverse, visible
+    // A cut is kept in floats (the clip planes the renderers read), so a
+    // number past a float's range is refused, not stored as infinity.
     const auto number = [&](const char* key) -> std::optional<float> {
       if (!p.contains(key))
         return std::nullopt;
-      return p.at(key).get<float>();
+      const double v = p.at(key).get<double>();
+      if (!std::isfinite(static_cast<float>(v)))
+        throw std::runtime_error(std::string(key) + ": " + p.at(key).dump() +
+                                 " is past what a section holds (a finite "
+                                 "number, mm or degrees)");
+      return static_cast<float>(v);
     };
     const auto flag = [&](const char* key) -> std::optional<bool> {
       if (!p.contains(key))
@@ -1639,7 +1667,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                  " sections at once; remove one first");
       const uint64_t id = ui::AddSection(state, basePlane.value_or(0));
       sec = ui::FindSection(state, id);
-    } else {
+    } else if (m == "update_section") {
       sec = ui::FindSection(state, p.at("id").get<uint64_t>());
       if (sec == nullptr)
         throw std::runtime_error("no section with that id; list_sections "
@@ -2110,6 +2138,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       refA = loadGolden(p.at("golden_path").get<std::string>());
       candB = bodiesOfDoc();
     } else if (doc != nullptr) {
+      // Without a golden_path the call compares {a, b}.
+      // rpc-params: a, b
       const auto& bodies = doc->GetBodies();
       const int ia = IntParam(p.at("a"), "a"), ib = IntParam(p.at("b"), "b");
       if (ia < 0 || ib < 0 || ia >= static_cast<int>(bodies.size()) ||

@@ -60,6 +60,7 @@ COLUMNS: dict[str, str] = {
     'add_rod_end': 'designation:string, name?:string, orientation?:number[4], position?:number[3], expect_revision?:revision',
     'add_route': 'kind?:@route_kinds, nodes?:object[], name?:string, mirror_of?:object, type?:string, od_mm?:number>0, wall_mm?:number>=0, min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, slack_pct?:number>=0, fixed_length_mm?:number>0, max_unsupported_mm?:number>0, clearance_mm?:number>=0, priority?:int, bundled_with?:any[], segments?:any[], spans?:object[], wires?:object[], sleeve?:string, fill?:number>0',
     'add_route_type': 'name:string, kind:@route_type_kinds, od_mm:number>0, gauge_mm2?:number>0, wall_mm?:number>=0, min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, kg_per_m?:number>0, material?:string, colour?:string, former_radius_mm?:number>0, source?:string, verified?:bool, replace?:bool',
+    'add_section': 'base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, tilt_u?:number, tilt_v?:number, visible?:bool',
     'add_simulation': 'configuration?:int|string, mesh_size_mm?:number|string, mesh_size_mm_expr?:string, name?:string, participants?:object[], subject?:int|string',
     'add_spherical_bearing': 'designation:string, name?:string, orientation?:number[4], position?:number[3], expect_revision?:revision',
     'add_spring': 'kind:string, a:object, b:object, name?:string, free_length_mm?:number>0, rate_n_per_mm?:number>=0, table?:object[], preload_n?:number, wire_d_mm?:number>0, coil_d_mm?:number>0, coils?:number>0, damping_n_s_per_mm?:number>0, body_d_mm?:number>0, body_length_mm?:number>0, rod_d_mm?:number>0, max_length_mm?:number>0, material?:string',
@@ -110,6 +111,7 @@ COLUMNS: dict[str, str] = {
     'clear_sim_storage': 'simulation?:int|string',
     'clip_route': 'route:int|string, clip:object, sites?:object[], on?:any[], spacing_mm?:number>0, from?:int|string, to?:int|string, max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, fasten?:object, study?:int, dry_run?:bool',
     'clone_project': 'path:string, url:string',
+    'compare_geometry': 'a?:int|string, align?:bool, b?:int|string, extra_path?:string, golden_path?:string, materialize?:bool, metrics?:string, missing_path?:string',
     'compare_scan': 'scan:int, body:int, tolerance_mm?:number>0, box_mm?:object',
     'component_status': 'key?:string, namespace?:string, part_id?:int',
     'conflict_list': '',
@@ -117,6 +119,7 @@ COLUMNS: dict[str, str] = {
     'crash_reports': '',
     'create_drawing': 'name?:string, sheet?:object',
     'create_folder': 'folder:string',
+    'curve_points': 'curve?:int, deflection_mm?:number, part?:int|string',
     'debug_crash': "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|'heap_corruption'|'sigpipe'",
     'debug_fault': "kind:'out_of_range'|'json_out_of_range'|'bad_optional_access'|'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'",
     'debug_returns': '',
@@ -164,6 +167,7 @@ COLUMNS: dict[str, str] = {
     'get_settings': '',
     'get_state': 'part?:string|int',
     'get_units': '',
+    'grow_faces': 'faces:object[]',
     'history_log': 'limit?:int',
     'history_restore': 'commit:string',
     'import_parts': 'path:string, parts:string[]',
@@ -239,6 +243,7 @@ COLUMNS: dict[str, str] = {
     'project_section': 'sketch_id:int>=1, bodies?:any[], tolerance_mm?:number>0, fit?:string, detail?:number',
     'pull': 'remote?:string',
     'push': 'remote?:string',
+    'query_geometry': 'angle_tol_deg?:number, axis?:number[3], between?:any[2], blend_measures?:bool, body?:int, circular?:bool, element_type?:string, entity?:int, expected_count?:int, geometry_type?:string, made_by?:int|string, max_area?:number, max_distance?:number, max_length?:number, max_results?:int, min_area?:number, min_length?:number, near_point?:number[3], normal?:number[3], on_point?:number[3], part?:int|string, radius?:number, radius_tol?:number, role?:string, via?:int|string',
     'ray_cast': 'origin_mm?:number[3], direction?:number[3], to_mm?:number[3], max_mm?:number>0, all?:bool, ignore?:any[], rays?:object[], origins_mm?:any[], directions?:object',
     'read_round': 'feature_id:int>=1, point_mm:number[3]',
     'read_thread': 'feature_id:int>=1, point_mm:number[3]',
@@ -261,6 +266,7 @@ COLUMNS: dict[str, str] = {
     'remove_refinement': 'face:object|string, study?:int, simulation?:int|string',
     'remove_relation': 'id:int, expect_revision?:revision',
     'remove_route': 'route:int|string',
+    'remove_section': 'all^which:bool, id^which:int',
     'remove_spring': 'spring:int|string',
     'remove_study': 'id?:int, study?:int, simulation?:int|string',
     'rename_folder': 'folder:string, new_name:string',
@@ -277,6 +283,7 @@ COLUMNS: dict[str, str] = {
     'sample_study': 'at_mm?:number[3], case?:int|string, id?:int, study?:int, simulation?:int|string',
     'save_machine': 'machine:object',
     'save_project': 'path:string, message?:string, force?:bool, overwrite_lossy?:bool',
+    'section': 'base_plane?:string, bodies?:any[], direction?:number[3], enclosed?:bool, loops?:bool, normal?:number[3], offset?:number, origin?:number[3], part?:int|string, regions?:bool',
     'section_fit': 'sketch_id:int>=1',
     'select_feature': 'feature_id?:int, index?:int',
     'select_mate': 'id?:int',
@@ -321,6 +328,7 @@ COLUMNS: dict[str, str] = {
     'set_route': 'route:int|string, kind?:@route_kinds, nodes?:object[], name?:string, type?:string, od_mm?:number>0, wall_mm?:number>=0, min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, slack_pct?:number>=0, fixed_length_mm?:number>0, max_unsupported_mm?:number>0, clearance_mm?:number>=0, priority?:int, bundled_with?:any[], segments?:any[], spans?:object[], wires?:object[], sleeve?:string, fill?:number>0',
     'set_route_wires': 'route:int|string, wires:object[], sleeve?:string, fill?:number>0',
     'set_scan_deviation': 'scan?:int, body?:int, tolerance_mm?:number>0, box_mm?:object, clear?:bool',
+    'set_section': 'add?:bool, base_plane?:string, enabled?:bool, offset?:number, reverse?:bool',
     'set_sim_geometry': 'flip?:bool, part?:int|string, shells?:any[]|null, simulation?:int|string, suppress?:any[], symmetry?:object|null, unsuppress?:any[]',
     'set_simulation': 'configuration?:int|string, mesh_size_mm?:number|string, mesh_size_mm_expr?:string, participants?:object[], simulation?:int|string',
     'set_spring': 'spring:int|string, kind?:string, a?:object, b?:object, name?:string, free_length_mm?:number>0, rate_n_per_mm?:number>=0|null, table?:object[]|null, preload_n?:number, wire_d_mm?:number>0, coil_d_mm?:number>0, coils?:number>0, damping_n_s_per_mm?:number>0, body_d_mm?:number>0, body_length_mm?:number>0, rod_d_mm?:number>0, max_length_mm?:number>0|null, material?:string|null',
@@ -340,9 +348,11 @@ COLUMNS: dict[str, str] = {
     'suppress_feature': 'feature_id:int, suppressed:bool',
     'topo_to_body': 'name?:string, path:string, smooth?:int, study:int, threshold?:number, simulation?:int|string',
     'trace_section': 'sketch_id:int>=1, section:int>=0, detail?:number',
+    'tube_schedule': 'curve?:int, part?:int|string',
     'undo': '',
     'update_component': 'apply?:bool, expected_revision:object, fingerprint:string, part_id:int, source_part_id:int, source_revision:object',
     'update_derived': 'all?:bool, feature_id?:int, index?:int',
+    'update_section': 'base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, tilt_u?:number, tilt_v?:number, visible?:bool, id:int',
     'validation_revision': '',
     'view': 'fit?:bool, name:@views',
 }
@@ -800,6 +810,15 @@ class AddRouteTypeParams(TypedDict):
     verified: NotRequired[bool]
     replace: NotRequired[bool]
 
+class AddSectionParams(TypedDict):
+    base_plane: NotRequired[str]
+    offset: NotRequired[float]
+    plane_id: NotRequired[int]
+    reverse: NotRequired[bool]
+    tilt_u: NotRequired[float]
+    tilt_v: NotRequired[float]
+    visible: NotRequired[bool]
+
 class AddSimulationParams(TypedDict):
     configuration: NotRequired[int | str]
     mesh_size_mm: NotRequired[float | str]
@@ -1099,6 +1118,16 @@ class CloneProjectParams(TypedDict):
     path: str
     url: str
 
+class CompareGeometryParams(TypedDict):
+    a: NotRequired[int | str]
+    align: NotRequired[bool]
+    b: NotRequired[int | str]
+    extra_path: NotRequired[str]
+    golden_path: NotRequired[str]
+    materialize: NotRequired[bool]
+    metrics: NotRequired[str]
+    missing_path: NotRequired[str]
+
 class CompareScanParams(TypedDict):
     scan: int
     body: int
@@ -1121,6 +1150,11 @@ class CreateDrawingParams(TypedDict):
 
 class CreateFolderParams(TypedDict):
     folder: str
+
+class CurvePointsParams(TypedDict):
+    curve: NotRequired[int]
+    deflection_mm: NotRequired[float]
+    part: NotRequired[int | str]
 
 class DebugCrashParams(TypedDict):
     kind: Literal['segv', 'abort', 'exception', 'system_fault', 'system_probe', 'heap_corruption', 'sigpipe']
@@ -1352,6 +1386,9 @@ class GetPrintSettingsParams(TypedDict):
 
 class GetStateParams(TypedDict):
     part: NotRequired[str | int]
+
+class GrowFacesParams(TypedDict):
+    faces: Sequence[Mapping[str, Any]]
 
 class HistoryLogParams(TypedDict):
     limit: NotRequired[int]
@@ -1623,6 +1660,33 @@ class PullParams(TypedDict):
 class PushParams(TypedDict):
     remote: NotRequired[str]
 
+class QueryGeometryParams(TypedDict):
+    angle_tol_deg: NotRequired[float]
+    axis: NotRequired[Sequence[float]]
+    between: NotRequired[Sequence[Any]]
+    blend_measures: NotRequired[bool]
+    body: NotRequired[int]
+    circular: NotRequired[bool]
+    element_type: NotRequired[str]
+    entity: NotRequired[int]
+    expected_count: NotRequired[int]
+    geometry_type: NotRequired[str]
+    made_by: NotRequired[int | str]
+    max_area: NotRequired[float]
+    max_distance: NotRequired[float]
+    max_length: NotRequired[float]
+    max_results: NotRequired[int]
+    min_area: NotRequired[float]
+    min_length: NotRequired[float]
+    near_point: NotRequired[Sequence[float]]
+    normal: NotRequired[Sequence[float]]
+    on_point: NotRequired[Sequence[float]]
+    part: NotRequired[int | str]
+    radius: NotRequired[float]
+    radius_tol: NotRequired[float]
+    role: NotRequired[str]
+    via: NotRequired[int | str]
+
 class RayCastParams(TypedDict):
     origin_mm: NotRequired[Sequence[float]]
     direction: NotRequired[Sequence[float]]
@@ -1717,6 +1781,10 @@ class RemoveRelationParams(TypedDict):
 class RemoveRouteParams(TypedDict):
     route: int | str
 
+class RemoveSectionParams(TypedDict):
+    all: NotRequired[bool]
+    id: NotRequired[int]
+
 class RemoveSpringParams(TypedDict):
     spring: int | str
 
@@ -1804,6 +1872,18 @@ class SaveProjectParams(TypedDict):
     message: NotRequired[str]
     force: NotRequired[bool]
     overwrite_lossy: NotRequired[bool]
+
+class SectionParams(TypedDict):
+    base_plane: NotRequired[str]
+    bodies: NotRequired[Sequence[Any]]
+    direction: NotRequired[Sequence[float]]
+    enclosed: NotRequired[bool]
+    loops: NotRequired[bool]
+    normal: NotRequired[Sequence[float]]
+    offset: NotRequired[float]
+    origin: NotRequired[Sequence[float]]
+    part: NotRequired[int | str]
+    regions: NotRequired[bool]
 
 class SectionFitParams(TypedDict):
     sketch_id: int
@@ -2253,6 +2333,13 @@ class SetScanDeviationParams(TypedDict):
     box_mm: NotRequired[Mapping[str, Any]]
     clear: NotRequired[bool]
 
+class SetSectionParams(TypedDict):
+    add: NotRequired[bool]
+    base_plane: NotRequired[str]
+    enabled: NotRequired[bool]
+    offset: NotRequired[float]
+    reverse: NotRequired[bool]
+
 class SetSimGeometryParams(TypedDict):
     flip: NotRequired[bool]
     part: NotRequired[int | str]
@@ -2399,6 +2486,10 @@ class TraceSectionParams(TypedDict):
     section: int
     detail: NotRequired[float]
 
+class TubeScheduleParams(TypedDict):
+    curve: NotRequired[int]
+    part: NotRequired[int | str]
+
 class UpdateComponentParams(TypedDict):
     apply: NotRequired[bool]
     expected_revision: Mapping[str, Any]
@@ -2411,6 +2502,16 @@ class UpdateDerivedParams(TypedDict):
     all: NotRequired[bool]
     feature_id: NotRequired[int]
     index: NotRequired[int]
+
+class UpdateSectionParams(TypedDict):
+    base_plane: NotRequired[str]
+    offset: NotRequired[float]
+    plane_id: NotRequired[int]
+    reverse: NotRequired[bool]
+    tilt_u: NotRequired[float]
+    tilt_v: NotRequired[float]
+    visible: NotRequired[bool]
+    id: int
 
 class ViewParams(TypedDict):
     fit: NotRequired[bool]
@@ -17090,7 +17191,7 @@ class RpcSurface:
     def add_route_type(self, _timeout: float | None = None, **params: Unpack[AddRouteTypeParams]) -> RouteTypeAdded:
         raise NotImplementedError
 
-    def add_section(self, _timeout: float | None = None, **params: Any) -> SectionPlaced:
+    def add_section(self, _timeout: float | None = None, **params: Unpack[AddSectionParams]) -> SectionPlaced:
         raise NotImplementedError
 
     def add_simulation(self, _timeout: float | None = None, **params: Unpack[AddSimulationParams]) -> SimulationEdited:
@@ -17273,7 +17374,7 @@ class RpcSurface:
     def clone_project(self, _timeout: float | None = None, **params: Unpack[CloneProjectParams]) -> CloneAnswer:
         raise NotImplementedError
 
-    def compare_geometry(self, _timeout: float | None = None, **params: Any) -> CompareGeometryAnswer:
+    def compare_geometry(self, _timeout: float | None = None, **params: Unpack[CompareGeometryParams]) -> CompareGeometryAnswer:
         raise NotImplementedError
 
     def compare_scan(self, _timeout: float | None = None, **params: Unpack[CompareScanParams]) -> ScanComparison:
@@ -17303,7 +17404,7 @@ class RpcSurface:
     def create_folder(self, _timeout: float | None = None, **params: Unpack[CreateFolderParams]) -> FolderCreated:
         raise NotImplementedError
 
-    def curve_points(self, _timeout: float | None = None, **params: Any) -> CurvePoints:
+    def curve_points(self, _timeout: float | None = None, **params: Unpack[CurvePointsParams]) -> CurvePoints:
         raise NotImplementedError
 
     def debug_crash(self, _timeout: float | None = None, **params: Unpack[DebugCrashParams]) -> DebugCrashAnswer:
@@ -17513,7 +17614,7 @@ class RpcSurface:
     def get_units(self, _timeout: float | None = None) -> UnitsAnswer:
         raise NotImplementedError
 
-    def grow_faces(self, _timeout: float | None = None, **params: Any) -> GrownFaces:
+    def grow_faces(self, _timeout: float | None = None, **params: Unpack[GrowFacesParams]) -> GrownFaces:
         raise NotImplementedError
 
     def history_log(self, _timeout: float | None = None, **params: Unpack[HistoryLogParams]) -> HistoryLog:
@@ -17813,7 +17914,7 @@ class RpcSurface:
     def query_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogQuery:
         raise NotImplementedError
 
-    def query_geometry(self, _timeout: float | None = None, **params: Any) -> GeometryQueryAnswer:
+    def query_geometry(self, _timeout: float | None = None, **params: Unpack[QueryGeometryParams]) -> GeometryQueryAnswer:
         raise NotImplementedError
 
     def ray_cast(self, _timeout: float | None = None, **params: Unpack[RayCastParams]) -> RayCastAnswer:
@@ -17906,7 +18007,7 @@ class RpcSurface:
     def remove_route(self, _timeout: float | None = None, **params: Unpack[RemoveRouteParams]) -> RouteRemoved:
         raise NotImplementedError
 
-    def remove_section(self, _timeout: float | None = None, **params: Any) -> Done:
+    def remove_section(self, _timeout: float | None = None, **params: Unpack[RemoveSectionParams]) -> Done:
         raise NotImplementedError
 
     def remove_spring(self, _timeout: float | None = None, **params: Unpack[RemoveSpringParams]) -> SpringRemoved:
@@ -17981,7 +18082,7 @@ class RpcSurface:
     def scroll_panel(self, _timeout: float | None = None, **params: Any) -> ScrollPanelAnswer:
         raise NotImplementedError
 
-    def section(self, _timeout: float | None = None, **params: Any) -> SectionAnswer:
+    def section(self, _timeout: float | None = None, **params: Unpack[SectionParams]) -> SectionAnswer:
         raise NotImplementedError
 
     def section_fit(self, _timeout: float | None = None, **params: Unpack[SectionFitParams]) -> SectionFitAnswer:
@@ -18152,7 +18253,7 @@ class RpcSurface:
     def set_scan_deviation(self, _timeout: float | None = None, **params: Unpack[SetScanDeviationParams]) -> ScanDeviationShown:
         raise NotImplementedError
 
-    def set_section(self, _timeout: float | None = None, **params: Any) -> SectionSet:
+    def set_section(self, _timeout: float | None = None, **params: Unpack[SetSectionParams]) -> SectionSet:
         raise NotImplementedError
 
     def set_settings(self, _timeout: float | None = None, **params: Any) -> SetSettingsAnswer:
@@ -18230,7 +18331,7 @@ class RpcSurface:
     def trace_section(self, _timeout: float | None = None, **params: Unpack[TraceSectionParams]) -> TraceSectionAnswer:
         raise NotImplementedError
 
-    def tube_schedule(self, _timeout: float | None = None, **params: Any) -> TubeSchedule:
+    def tube_schedule(self, _timeout: float | None = None, **params: Unpack[TubeScheduleParams]) -> TubeSchedule:
         raise NotImplementedError
 
     def ui_items(self, _timeout: float | None = None, **params: Any) -> UiItemsAnswer:
@@ -18251,7 +18352,7 @@ class RpcSurface:
     def update_drawing(self, _timeout: float | None = None, **params: Any) -> DrawingUpdated:
         raise NotImplementedError
 
-    def update_section(self, _timeout: float | None = None, **params: Any) -> SectionPlaced:
+    def update_section(self, _timeout: float | None = None, **params: Unpack[UpdateSectionParams]) -> SectionPlaced:
         raise NotImplementedError
 
     def update_template_instances(self, _timeout: float | None = None, **params: Any) -> TemplatesUpdated:
