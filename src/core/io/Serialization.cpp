@@ -2522,7 +2522,7 @@ json SheetJson(const Sheet& s) {
   return j;
 }
 
-// One sheet of `sheets` (vNEXT), or the lone `sheet` object of a drawing
+// One sheet of `sheets` (v297), or the lone `sheet` object of a drawing
 // written before it (`legacy`: no id or name, which the loader gives).
 Sheet SheetFromJson(const json& j, bool legacy) {
   if (!j.is_object())
@@ -2618,7 +2618,7 @@ json SheetsJson(const DrawingDocument& dwg) {
   return a;
 }
 
-// The sheets of an envelope into `dwg` (vNEXT): `sheets`, or a drawing
+// The sheets of an envelope into `dwg` (v297): `sheets`, or a drawing
 // written before them, whose one `sheet` becomes "Sheet 1" (`*legacy` is
 // set, and every view and note is then put on it).
 void SheetsFromJson(const json& j, DrawingDocument& dwg, bool* legacy) {
@@ -2708,7 +2708,7 @@ std::vector<uint64_t> JointPathFromJson(const json& x, const char* what) {
 json DrawingViewToJson(const DrawingView& v) {
   json j = {{"id", v.id},
             {"name", v.name},
-            {"sheet", v.sheetId}, // vNEXT
+            {"sheet", v.sheetId}, // v297
             {"source", v.sourceDocId},
             {"orientation", ViewOrientationToString(v.orientation)},
             {"scale", v.scale},
@@ -2777,7 +2777,7 @@ DrawingView DrawingViewFromJson(const json& j) {
   if (j.contains("sheet") && !readctx::IsWhole(j.at("sheet")))
     throw std::runtime_error("a view's sheet " + j.at("sheet").dump() +
                              " is not a sheet's id");
-  v.sheetId = j.value("sheet", uint64_t{0}); // vNEXT
+  v.sheetId = j.value("sheet", uint64_t{0}); // v297
   v.sourceDocId = j.value("source", uint64_t{0});
   const std::string orientStr = j.value("orientation", std::string("front"));
   if (!ViewOrientationFromString(orientStr, v.orientation))
@@ -2871,7 +2871,7 @@ json DrawingNoteToJson(const DrawingNote& n) {
   if (n.viewId != 0)
     j["view"] = n.viewId;
   else
-    j["sheet"] = n.sheetId; // vNEXT: a free note's sheet
+    j["sheet"] = n.sheetId; // v297: a free note's sheet
   if (n.leader.edge.IsSet() || n.leader.silFace.IsSet())
     j["leader"] = ProjRefJson(n.leader);
   if (n.table != NoteTable::None) // v115
@@ -2909,7 +2909,7 @@ DrawingNote DrawingNoteFromJson(const json& j) {
   if (HasArrayOf(j, "pos", 2))
     n.pos = Vec2FromJson(j.at("pos"));
   n.viewId = j.value("view", uint64_t{0});
-  if (j.contains("sheet")) { // vNEXT
+  if (j.contains("sheet")) { // v297
     if (n.viewId != 0)
       throw std::runtime_error("a note on a view is on the view's sheet; it "
                                "names no `sheet` of its own");

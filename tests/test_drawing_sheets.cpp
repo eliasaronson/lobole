@@ -285,10 +285,10 @@ TEST_CASE("A drawing file naming a sheet it lacks is refused",
             .find("at least one sheet") != std::string::npos);
 }
 
-TEST_CASE("Drawing golden loads and round-trips (vNEXT sheets)",
+TEST_CASE("Drawing golden loads and round-trips (v297 sheets)",
           "[drawing][sheets][serialization][golden]") {
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "drawing" / "vNEXT-sheets.json";
+                          "drawing" / "v297-sheets.json";
   REQUIRE(fs::exists(golden));
   const auto check = [](const DrawingDocument& dwg) {
     REQUIRE(dwg.GetSheets().size() == 2);

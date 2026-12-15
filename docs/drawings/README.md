@@ -1032,7 +1032,7 @@ older).
   reordered, renamed, removed with what is on them and refused by name; a
   view moved with its folded family; both file forms; a one-sheet file read
   into "Sheet 1"; files naming a missing sheet refused; the
-  `vNEXT-sheets` golden; overlaps only within a sheet; the title block's
+  `v297-sheets` golden; overlaps only within a sheet; the title block's
   SHEET n / N; a three-sheet PDF as three pages at three sizes; and a
   projected rounded plate's DXF read back by the sketch importer
   (`dxfimport::Read`) as four `LINE`s, four quarter `ARC`s and a `CIRCLE`
