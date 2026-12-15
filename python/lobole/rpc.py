@@ -124,6 +124,8 @@ COLUMNS: dict[str, str] = {
     'component_status': 'key?:string, namespace?:string, part_id?:int',
     'conflict_list': '',
     'conflict_resolve': "field?:string, path:string, take?:'mine'|'theirs'|'auto'",
+    'contact_report': 'async?:bool, deadline_s?:number, exact_face_budget?:int>=0, max_pairs?:int>=0, mode?:string, near_tol?:number, outlive_client?:bool, touch_tol?:number',
+    'contact_status': 'job:int',
     'crash_reports': '',
     'create_drawing': 'name?:string, sheet?:object',
     'create_folder': 'folder:string',
@@ -1269,6 +1271,19 @@ class ConflictResolveParams(TypedDict):
     field: NotRequired[str]
     path: str
     take: NotRequired[Literal['mine', 'theirs', 'auto']]
+
+class ContactReportParams(TypedDict):
+    async_: NotRequired[bool]
+    deadline_s: NotRequired[float]
+    exact_face_budget: NotRequired[int]
+    max_pairs: NotRequired[int]
+    mode: NotRequired[str]
+    near_tol: NotRequired[float]
+    outlive_client: NotRequired[bool]
+    touch_tol: NotRequired[float]
+
+class ContactStatusParams(TypedDict):
+    job: int
 
 class CreateDrawingParams(TypedDict):
     name: NotRequired[str]
@@ -17853,10 +17868,10 @@ class RpcSurface:
     def conflict_resolve(self, _timeout: float | None = None, **params: Unpack[ConflictResolveParams]) -> ConflictResolved:
         raise NotImplementedError
 
-    def contact_report(self, _timeout: float | None = None, **params: Any) -> ContactReportAnswer:
+    def contact_report(self, _timeout: float | None = None, **params: Unpack[ContactReportParams]) -> ContactReportAnswer:
         raise NotImplementedError
 
-    def contact_status(self, _timeout: float | None = None, **params: Any) -> ContactStatus:
+    def contact_status(self, _timeout: float | None = None, **params: Unpack[ContactStatusParams]) -> ContactStatus:
         raise NotImplementedError
 
     def crash_reports(self, _timeout: float | None = None) -> CrashReportsAnswer:

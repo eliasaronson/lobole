@@ -829,8 +829,9 @@ static constexpr MethodDoc ContactMethods[] = {
      "{job} reports progress and then the report, cancel_background_job "
      "{kind: 'contact'} stops it. The job is cancelled when the connection "
      "that started it closes, unless `outlive_client: true`.",
-     "async, deadline_s, exact_face_budget, max_pairs, mode, near_tol, "
-     "outlive_client, touch_tol",
+     "async?:bool, deadline_s?:number, exact_face_budget?:int>=0, "
+     "max_pairs?:int>=0, mode?:string, near_tol?:number, "
+     "outlive_client?:bool, touch_tol?:number",
      remote::NoFlags, remote::Returns<ContactReportAnswer>()},
     {"contact_status",
      "An async contact_report by its `job` id, from any tab: {job, kind, "
@@ -841,7 +842,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "synchronous call would have answered (a cancelled run keeps none; "
      "its distance, near_tol and touch_tol in millimetres). "
      "An id that names no contact job is refused, naming those there are.",
-     "job", remote::NoFlags, remote::Returns<ContactStatus>()},
+     "job:int", remote::NoFlags, remote::Returns<ContactStatus>()},
 };
 std::span<const MethodDoc> ContactMethodDocs() { return ContactMethods; }
 
