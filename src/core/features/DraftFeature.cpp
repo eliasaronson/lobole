@@ -382,8 +382,7 @@ bool DraftFeature::Execute(RegenContext& ctx) {
     // Valid to BRepCheck and wrong: an edge the builder could not place,
     // its vertices' tolerance covering the distance
     // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
-    if (const std::string gap =
-            Measure::LooseGap(result, Measure::kBuilderGapFloorMm);
+    if (const std::string gap = Measure::LooseGapLeft(body->shape, result);
         !gap.empty()) {
       SetError("draft left a solid that crosses itself (" + gap +
                "): a face it tilts meets one it leaves there; draft that "

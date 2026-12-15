@@ -486,29 +486,32 @@ GeometryReport CheckGeometry(const CADShape& shape,
 // reshapes a body (a blend, a shell, a draft) checks before it keeps the
 // result: their builders report success on solids that cross themselves.
 std::string InvalidReasons(const CADShape& shape);
-// The `loose` watch as a builder's check (check_geometry's at its own
-// floor): the first vertex or edge whose tolerance passes `floorMm` and
-// reaches a face or edge it does not bound, as "a tolerance of 1.77 mm at
-// (2.700, 1.583, 6.000) reaches a face it does not bound"; empty if none.
-// A blend or a draft that leaves one built a solid that crosses itself
-// there, which BRepCheck passes
-// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
-std::string LooseGap(const CADShape& shape, double floorMm);
-// The same watch's first find in full: where it is, how far it reaches and
-// which face or edge of `shape` (targetIndex) it reaches, for a refusal to
-// name; nullopt if none.
-std::optional<LooseTolerance> LooseGapAt(const CADShape& shape, double floorMm);
-// That floor: ten times the blend builder's approximation tolerance
-// (ChFi3d_Builder's tolapp3d, 1e-4 mm). Under it a tolerance is the
-// builder's approximation; past it, on the blends and the draft the
-// geometry record found, the solid crossed itself where the tolerance was.
-inline constexpr double kBuilderGapFloorMm = 1e-3;
-
 // The watch's floor: a vertex or edge tolerance at or under it is not
 // looked at. Just over 100 * Precision::Confusion() (1e-5 mm), the
 // tolerance a STEP writer stamps on every vertex, which a reader stores a
 // hair over it.
 inline constexpr double kLooseWatchFloorMm = 1.5e-5;
+// The `loose` watch as a builder's check, at check_geometry's own floor:
+// the first vertex or edge whose tolerance passes `floorMm` and reaches a
+// face or edge it does not bound, as "a tolerance of 1.77 mm at (2.700,
+// 1.583, 6.000) reaches a face it does not bound"; empty if none. Every
+// blend, shell, draft and direct edit that left one, measured on the action
+// matrix, had built a solid that crosses or touches itself there (a vertex
+// on a face it does not bound, or an edge a micrometre long), whatever the
+// width; none was the builder's approximation
+// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+std::string LooseGap(const CADShape& shape,
+                     double floorMm = kLooseWatchFloorMm);
+// LooseGap(after) when `before` has none: what a feature that reshaped
+// `before` into `after` left. One the input already carried is not the
+// feature's to refuse (check_geometry names it on the input).
+std::string LooseGapLeft(const CADShape& before, const CADShape& after);
+// The same watch's first find in full: where it is, how far it reaches and
+// which face or edge of `shape` (targetIndex) it reaches, for a refusal to
+// name; nullopt if none.
+std::optional<LooseTolerance> LooseGapAt(const CADShape& shape,
+                                         double floorMm = kLooseWatchFloorMm);
+
 // The largest vertex, edge or face tolerance of `shape` (mm); 0 for a null
 // shape.
 double MaxToleranceMm(const CADShape& shape);
@@ -522,6 +525,12 @@ double RealGapMm(const CADShape& shape);
 // (RealGapMm) that wide, AND kGrowthWarnFactor times its inputs' largest
 // tolerance (docs/inspect/README.md#geometry-checks). A feature that
 // consumed nothing (an import, a new body) has no inputs to grow from.
+// A Fillet, Chamfer or Shell does not warn: it refuses the result and
+// searches for the size that does not leave one. On the action matrix
+// every such blend or shell was wrong downstream (a STEP round trip, a
+// boolean through the gap or the mesh lost volume), the least of them
+// 0.143 mm, and no blend kept below it left more than 0.072 mm
+// (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
 inline constexpr double kGrowthWarnMm = 0.1;
 inline constexpr double kGrowthWarnFactor = 100.0;
 // The warning, or empty: `before` are the bodies' shapes before a feature

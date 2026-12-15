@@ -18,7 +18,7 @@ command or parameter Loböle has no counterpart for.
 |---|---|---|---|---|
 | ladder | 170 | 101 | 14 | 55 |
 | booleans | 142 | 74 | 10 | 58 |
-| fillets | 321 | 126 | 81 | 114 |
+| fillets | 321 | 125 | 82 | 114 |
 | shell | 43 | 11 | 11 | 21 |
 | sweeps | 98 | 37 | 13 | 48 |
 | solids | 11 | 3 | 0 | 8 |
@@ -27,7 +27,7 @@ command or parameter Loböle has no counterpart for.
 | tessellation | 14 | 11 | 1 | 2 |
 | crashes | 12 | 3 | 0 | 9 |
 | hull | 33 | 33 | 0 | 0 |
-| **all** | 910 | 434 | 152 | 324 |
+| **all** | 910 | 433 | 153 | 324 |
 
 ## Known failures
 
@@ -41,7 +41,7 @@ command or parameter Loböle has no counterpart for.
 | solidcore/fillets/10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5 | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcore/fillets/11991-chamfer-cylinder-edge-ending-on-a-round-tangent-line | volume | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcore/fillets/12342-round-wall-edge-r5-past-the-wall-refused | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
-| solidcore/fillets/15437-fillet-round-ends-at-crease-beside-drafted-side | volume | [docs/known-bugs.md#a-round-runs-on-across-a-crease-of-a-few-degrees-and-says-so](../known-bugs.md#a-round-runs-on-across-a-crease-of-a-few-degrees-and-says-so) |
+| solidcore/fillets/15437-fillet-round-ends-at-crease-beside-drafted-side | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcore/fillets/15505-chamfer-end-cap-between-two-faces-of-one-cylinder | topology | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcore/fillets/15505-chamfer-end-cap-on-one-cylinder-face | topology | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcore/fillets/16654-fillet-drum-rim-beside-a-boss-flush-with-its-top-r0-5 | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
@@ -116,6 +116,7 @@ command or parameter Loböle has no counterpart for.
 | solidcraft/fillets/cov-fillet-exact-oblique-plane-cylinder-rim-r2 | volume | [docs/known-bugs.md#a-blend-along-a-curved-edge-is-off-its-rolling-ball-volume](../known-bugs.md#a-blend-along-a-curved-edge-is-off-its-rolling-ball-volume) |
 | solidcraft/fillets/cov-fillet-section-chamfer-pipe-on-plate-2 | volume | [docs/known-bugs.md#a-blend-along-a-curved-edge-is-off-its-rolling-ball-volume](../known-bugs.md#a-blend-along-a-curved-edge-is-off-its-rolling-ball-volume) |
 | solidcraft/fillets/cov-fillet-tee-pipe-r8-into-pipe-r20-r3 | volume | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
+| solidcraft/fillets/cov-junction-tee-equal-round | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/fillets/every-boss-root-round-r10-as-tall-as-boss | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/fillets/every-chamfer-pocket-rim-5-5-past-the-floor | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/fillets/every-chamfer-pocket-rim-5-full-depth | refused | [docs/modeling/README.md#not-built](README.md#not-built) |

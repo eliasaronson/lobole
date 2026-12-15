@@ -3342,6 +3342,13 @@ std::string LooseGap(const CADShape& shape, double floorMm) {
   return buf;
 }
 
+std::string LooseGapLeft(const CADShape& before, const CADShape& after) {
+  std::string gap = LooseGap(after);
+  if (!gap.empty() && !LooseGap(before).empty())
+    return {};
+  return gap;
+}
+
 std::string InvalidReasons(const CADShape& shape) {
   const GeometryReport r = CheckGeometry(shape);
   if (r.valid)

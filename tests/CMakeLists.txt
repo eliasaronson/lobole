@@ -184,6 +184,7 @@ add_executable(designer_tests
     test_curve_sample.cpp
     test_bounded_read.cpp
     test_occ_patches.cpp
+    test_builder_gap.cpp
     test_refused_on.cpp
     test_autosaver.cpp
     test_save_stamp.cpp

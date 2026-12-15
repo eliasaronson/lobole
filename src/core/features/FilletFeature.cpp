@@ -114,7 +114,7 @@ std::string LooseGapClause(const char* what, double size, const CADShape& built,
                            const ElementMap& builtNames, const Body& input,
                            const std::vector<int>& indices, EdgeBlendOp op) {
   const std::optional<Measure::LooseTolerance> loose =
-      Measure::LooseGapAt(built, Measure::kBuilderGapFloorMm);
+      Measure::LooseGapAt(built);
   if (!loose)
     return {};
   const glm::dvec3 at = loose->vertexMm.value_or(loose->atMm);
@@ -532,11 +532,19 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     // tangentially (a snap hook's flank on its root round) left a vertex
     // whose tolerance spans the end the builder could not make
     // (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
-    if (const std::string gap =
-            Measure::LooseGap(built, Measure::kBuilderGapFloorMm);
+    if (const std::string gap = Measure::LooseGapLeft(base.shape, built);
         !gap.empty())
       return std::string(what) + " left a solid that crosses itself (" + gap +
              ")";
+    // Valid, touching nothing, and open: where the builder could not close
+    // the blend's end it left edges that miss each other by a gap its
+    // tolerances cover, and a STEP round trip, a boolean through the gap or
+    // the mesh then loses volume
+    // (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
+    if (const std::string grew =
+            Measure::ToleranceGrowth({base.shape}, {built});
+        !grew.empty())
+      return std::string(what) + " " + grew;
     return wrongVolume(built, size);
   };
   // The blend at the asked size, its splits merged or (`merge` false) the
@@ -721,6 +729,10 @@ bool FilletFeature::Execute(RegenContext& ctx) {
             (result.IsValid() &&
                      cause.find("crosses itself") != std::string::npos
                  ? LooseGapClause(what, asked, result, map, *body, indices, op)
+             // Why the size asked was not kept, where a size that fits says
+             // nothing about it: a gap the blend left open.
+             : cause.find("close a gap") != std::string::npos
+                 ? "; at " + fit::Mm(asked) + " mm the " + cause
                  : std::string()),
         fit::HintOf(*answer));
   LOG_ERROR("FilletFeature '{}': {}", m_name, GetError());

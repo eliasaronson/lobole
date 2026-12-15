@@ -226,6 +226,14 @@ std::string CheckResult(const Body& before, const Picked& picked,
   if (const std::string bad = Measure::InvalidReasons(result); !bad.empty())
     return op + " of " + NameList(picked.names) +
            " produced an invalid solid (" + bad + ")";
+  // Valid to BRepCheck and wrong: an edge a micrometre long, or a vertex,
+  // lying within its tolerance of a face or edge it does not bound, where a
+  // moved face nearly meets one it left
+  // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+  if (const std::string gap = Measure::LooseGapLeft(before.shape, result);
+      !gap.empty())
+    return op + " of " + NameList(picked.names) +
+           " left a solid that crosses itself (" + gap + ")";
   const int solidsBefore = before.shape.SolidCount();
   const int solidsAfter = result.SolidCount();
   if (solidsAfter != solidsBefore)

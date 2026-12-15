@@ -829,7 +829,7 @@ TEST_CASE("A round of a knuckle's rim runs on along the flat it is tangent to",
                            EdgeBlendOp::Fillet, r, 9, map, &error);
   REQUIRE(out.IsValid());
   CHECK(Measure::InvalidReasons(out).empty());
-  CHECK(Measure::LooseGap(out, Measure::kBuilderGapFloorMm).empty());
+  CHECK(Measure::LooseGap(out).empty());
   CHECK(MaxTolerance(out) < 1e-3);
   // By hand: the corner of a 90-degree edge, r^2 (1 - pi/4), swept round the
   // knuckle's 225-degree, R10.2 rim at its centroid's radius (Pappus; the
@@ -915,7 +915,7 @@ TEST_CASE("A round of an opening with sides far shorter than it is refused",
                              EdgeBlendOp::Fillet, 3.2, 9, map, &error);
     REQUIRE(out.IsValid());
     CHECK(Measure::InvalidReasons(out).empty()); // BRepCheck passes it
-    CHECK_THAT(Measure::LooseGap(out, Measure::kBuilderGapFloorMm),
+    CHECK_THAT(Measure::LooseGap(out),
                ContainsSubstring("reaches a face it does not bound"));
     const Measure::GeometryReport r = Measure::CheckGeometry(out, deep);
     REQUIRE(r.deep);
@@ -940,7 +940,7 @@ TEST_CASE("A round of an opening with sides far shorter than it is refused",
                              EdgeBlendOp::Fillet, 3.2, 9, map, &error);
     REQUIRE(out.IsValid());
     CHECK(Measure::InvalidReasons(out).empty());
-    CHECK(Measure::LooseGap(out, Measure::kBuilderGapFloorMm).empty());
+    CHECK(Measure::LooseGap(out).empty());
     const Measure::GeometryReport r = Measure::CheckGeometry(out, deep);
     REQUIRE(r.deep);
     CHECK(r.deep->checked);

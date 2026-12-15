@@ -111,6 +111,20 @@ std::string ShellOnce(const Body& body, const TopoDS_Shape& input,
                  "wall, or another open face, usually builds";
       }
     }
+    // Valid to BRepCheck and wrong: a face of the shell lying on one it
+    // does not bound (an opened floor between walls kept as a lid of no
+    // thickness), or an edge a micrometre long where two offset faces
+    // nearly meet; and an end the builder could not close, left open by a
+    // gap its tolerances cover
+    // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+    if (const std::string gap = Measure::LooseGapLeft(body.shape, result);
+        !gap.empty())
+      return "shell left a solid that crosses itself (" + gap +
+             "); a thinner wall usually builds";
+    if (const std::string grew =
+            Measure::ToleranceGrowth({body.shape}, {result});
+        !grew.empty())
+      return "shell " + grew + "; a thinner wall usually builds";
     // Names through the builder's own history: a face a shell leaves alone
     // keeps its name, one it moved keeps it with ";M<id>", one it made from
     // an edge or a face is named by that ";G<id>". Fresh "<id>/faceN" names
