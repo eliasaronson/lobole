@@ -2954,7 +2954,7 @@ one.
   from the part; mass, the BOM row, the STEP export read back; the cut
   following the plate it is drawn on and staying put when drawn in the
   assembly's frame; a blind hole and a slot; the refusals; round trip and
-  golden `vNEXT-assembly-cuts`), `assembly_cut_smoke.py` (the RPCs end to
+  golden `v296-assembly-cuts`), `assembly_cut_smoke.py` (the RPCs end to
   end), and the GUI test `assembly/cut_through_a_stack`.
 - Unit (`tools/ctest -L assembly`, `-L motion`): `test_assembly.cpp` (model,
   serialization, `set_mate {a?, b?}` re-anchoring keeping mate id across

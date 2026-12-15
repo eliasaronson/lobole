@@ -1702,7 +1702,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     PruneCollection(openingDir, wantedOpening);
 
-    // Assembly cuts (vNEXT): file-per-cut under cuts/.
+    // Assembly cuts (v296): file-per-cut under cuts/.
     const fs::path cutDir = dir / "cuts";
     if (!asmDoc.GetCuts().empty()) {
       index["cuts"] = json::array();
@@ -1964,7 +1964,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       maxId = std::max(maxId, o.id);
       asmDoc->GetOpenings().push_back(std::move(o));
     });
-    // Assembly cuts (vNEXT).
+    // Assembly cuts (v296).
     convertAll("cuts", "cuts", "assembly cut", [&](const json& j) {
       AssemblyCut c = AssemblyCutFromJson(j);
       maxId = std::max(maxId, c.id);
@@ -2321,7 +2321,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const Opening& o : asmDoc.GetOpenings())
         j["openings"].push_back(OpeningToJson(o));
     }
-    if (!asmDoc.GetCuts().empty()) { // absent when none (vNEXT)
+    if (!asmDoc.GetCuts().empty()) { // absent when none (v296)
       j["cuts"] = json::array();
       for (const AssemblyCut& c : asmDoc.GetCuts())
         j["cuts"].push_back(AssemblyCutToJson(c));
@@ -2451,7 +2451,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, o.id);
             asmDoc->GetOpenings().push_back(std::move(o));
           });
-          each("cuts", [&](const json& x) { // vNEXT
+          each("cuts", [&](const json& x) { // v296
             AssemblyCut c = AssemblyCutFromJson(x);
             maxId = std::max(maxId, c.id);
             asmDoc->RestoreCut(std::move(c));

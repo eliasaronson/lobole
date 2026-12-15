@@ -349,7 +349,7 @@ TEST_CASE("Assembly cuts round-trip, and their golden loads",
 
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-assembly-cuts.json";
+                          "assembly" / "v296-assembly-cuts.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   REQUIRE(fs::exists(golden));
