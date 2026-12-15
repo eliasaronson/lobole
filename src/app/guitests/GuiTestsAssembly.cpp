@@ -28,6 +28,7 @@
 #include "ui/RendererSync.h" // ProjectionPending, SyncRenderersToDocument
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
+#include "ui/SpringActions.h"
 #include "ui/ViewActions.h"
 
 #include "core/Literals.h"
@@ -1334,6 +1335,84 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->motionNearest.of, (uint64_t)0);
     s_App->motionNearest = {};
     ctx->ItemClick("###motion_close");
+    ctx->Yield(2);
+  };
+
+  // The Motion window's Settle under springs (docs/assemblies/README.md
+  // #the-rest-pose-in-the-gui): an arm on a slide over a fixed base, a spring
+  // between them squeezed to two thirds of its free length. Without the
+  // weight, it rests where the spring is free -- the slide out to the free
+  // length -- left there as one undo step, and the window says so.
+  t = IM_REGISTER_TEST(engine, "assembly", "settle_under_springs");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Sprung");
+    ui::SetActivePart(*s_App, asmIdx);
+    glm::dvec3 lo, hi;
+    ui::PartDocById(*s_App, partId)
+        ->GetBodies()[0]
+        .shape.GetBoundingBox(lo, hi);
+    const double gap = 2.0 * (hi.z - lo.z); // where the arm stands
+    const auto place = [&](const char* name, bool fixed) {
+      Occurrence o;
+      o.name = name;
+      o.partId = partId;
+      o.fixed = fixed;
+      return s_App->assembly->AddOccurrence(o);
+    };
+    const uint64_t baseOcc = place("Base", true);
+    const uint64_t armOcc = place("Arm", false);
+    Mate m;
+    m.type = MateType::Slider;
+    m.name = "rail";
+    m.a.occurrenceId = baseOcc;
+    m.a.anchor.origin = true;
+    m.b.occurrenceId = armOcc;
+    m.b.anchor.origin = true;
+    m.flipped = false;
+    m.offset = gap;
+    const uint64_t rail = s_App->assembly->AddMate(m);
+    ui::SolveActiveAssembly(*s_App);
+    Spring sp;
+    sp.name = "Return";
+    sp.a.at.occurrenceId = baseOcc;
+    sp.a.pointMm = glm::dvec3(0.0);
+    sp.b.at.occurrenceId = armOcc;
+    sp.b.pointMm = glm::dvec3(0.0);
+    sp.freeLengthMm = 1.5 * gap;
+    sp.rateNPerMm = 1.0;
+    sp.wireDMm = gap / 40.0;
+    sp.coilDMm = gap / 4.0;
+    sp.coils = 10.0; // solid at a quarter of the gap
+    std::string why;
+    IM_CHECK(ui::AddSpring(*s_App, sp, &why) != 0);
+    ctx->LogInfo("add spring: %s", why.c_str());
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_asm_motion");
+    ctx->Yield(2);
+    ctx->SetRef("//Motion###ToolWindow");
+    ctx->ItemUncheck("###motion_settle_weight");
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ctx->ItemClick("###motion_settle");
+    ctx->Yield(3);
+    const Mate* after = s_App->assembly->FindMateById(rail);
+    IM_CHECK(after != nullptr);
+    ctx->LogInfo("rail at %.6f mm (free length %.6f)",
+                 static_cast<double>(after->offset), 1.5 * gap);
+    IM_CHECK(std::abs(after->offset - 1.5 * gap) < 1e-6 * gap);
+    IM_CHECK(std::abs(s_App->assembly->FindById(armOcc)->position.z -
+                      1.5 * gap) < 1e-6 * gap);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    const Spring& settled = s_App->assembly->GetSprings()[0];
+    IM_CHECK(std::abs(settled.lengthMm - 1.5 * gap) < 1e-6 * gap);
+    GuiShot(ctx, "settle_under_springs");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->ItemClick("//Motion###ToolWindow/###motion_close");
     ctx->Yield(2);
   };
 

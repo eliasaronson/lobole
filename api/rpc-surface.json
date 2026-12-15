@@ -417,6 +417,7 @@
   "solve_assembly": [],
   "split": ["at", "crossing", "entity_id", "sketch_id"],
   "split_for_printing": ["bed_mm", "body", "cuts", "dry_run", "part", "prefix"],
+  "spring_equilibrium": ["acceleration_g", "gravity", "hold", "leave", "loads", "study"],
   "spring_report": ["driver_speed", "study"],
   "stack_up": ["part", "terms"],
   "study_results": ["id", "layer_normal", "members", "nodes", "rotation", "simulation", "study"],

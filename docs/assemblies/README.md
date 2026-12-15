@@ -1591,6 +1591,85 @@ STEP and renders take it where the assembly stands. `list_occurrences`
 marks its occurrence `spring`, and `get_state` on its part names the
 spring that owns it.
 
+### The rest pose
+
+A motion study is kinematic: the driver and the mates place every part, and
+a spring moves nothing it joins. `spring_equilibrium` is the step that lets
+one: the assembly's **free degrees of freedom** settle where the springs,
+`gravity` (each moving part's weight, -Z), `acceleration_g` and stated
+`loads` balance -- a suspension corner's sag under the car's weight, a
+sprung lever's rest. The request is [mate_reactions](#mate-reactions)'
+(`loads`, `gravity`, `acceleration_g`, `hold`); `leave: true` stands the
+assembly at rest as one undo step. The model is
+`src/core/SpringEquilibrium.{h,cpp}`.
+
+- **The coordinates** are the mate solver's own joint coordinates: the
+  rotation and offset of each revolute, slider and cylindrical mate that
+  moves something and that no study driver, `hold`, configuration or
+  relation sets. A candidate is kept when holding it, with those already
+  kept, and moving it a little still lets every loop close, so round a
+  [loop](solver.md#closing-loops) one coordinate stands for each freedom
+  the loop leaves: of a four-bar's four revolutes the first is kept and the
+  others follow. A ball or planar mate that moves and is not held is
+  refused, naming it.
+- **A pose** is the ordinary solve with each coordinate held as a
+  configuration holds a mate, on a copy of the document.
+- **The generalised force** on each coordinate is the virtual work of every
+  load [mate reactions](#mate-reactions) collects -- each body's weight at
+  its centre of mass, each stated load (its moment through its body's
+  turn), each spring's force along its line -- per unit of the coordinate,
+  read off the poses a small step either side.
+- **The rest** is the potential energy's minimum: a damped Newton
+  iteration on those forces, the stiffness their central differences. Each
+  curvature is taken by its size, so a step never climbs toward a maximum,
+  and a step the energy does not fall over (the trapezoid rule along it) is
+  halved. A coordinate is held inside its [limits](#mate-limits). A
+  balance the start stands on that is a maximum (a lever balanced upright)
+  is left the way the energy falls, and the search goes on to the rest
+  below.
+- **Dampers** carry nothing at rest -- a damper's force needs a speed -- so
+  they take no part; the answer counts them and says so.
+
+The answer, per coordinate: the mate, `dof`, `start` and `value` (deg or
+mm), `force_left` (the generalised force at rest, N*mm about a turn or N
+along a slide) and `stiffness` there (N*mm/deg or N/mm); each spring's
+`length_mm` and `force_n`; every occurrence the rest moved, with its
+position and how far it moved; and `residual`, the worst force left as a
+fraction of the loads' own scale (each load's size times its reach).
+
+**Refusals**, each naming the coordinate or spring:
+
+- no free degree of freedom (everything that moves is driven, held, set by
+  a configuration or by a relation);
+- nothing acting on the free ones (no spring, weight or load);
+- **neutral**: a coordinate nothing stiffens -- a weight turning about a
+  vertical axis has no one rest;
+- **unstable**: a balance that is a maximum, and no stable rest found from
+  it;
+- **unbounded**: a slide that runs away with no spring or limit to stop it;
+- **a load the springs can't hold**: the rest drives a coordinate onto its
+  limit (naming the force it presses with), or leaves a spring solid, past
+  its maximum or outside its table;
+- what mate reactions refuses (nothing fixed, a flexible placement, a mate
+  in error, a relation that is not linear), and a relation over several
+  mates, which the rest pose does not settle through yet.
+
+**Over a study.** With `study`, the rest at every sample: the driver held at
+the sample's value (the study's holds and configuration as a run applies
+them), the free coordinates settling from the last sample's rest -- the
+sprung part follows the motion. The first sample is walked to from where
+the assembly stands at the study's step. Each sample carries its `rest` or
+the reason it has none (`refused`), and the next starts from the last rest
+found; `refused_samples` counts them.
+
+Checked against hand calculations through the real pipeline
+(`tests/test_spring_equilibrium.cpp`): a steel block on a sprung vertical
+slide rests at `x = m g / k` below the spring's free length; a lever lifted
+by a spring rests at the angle where the spring's moment balances its
+weight's; a four-bar with a spring and a load rests where a motion study's
+own poses show the energy flat and least, and mate reactions hold its
+crank there with no torque.
+
 ### Springs in the GUI
 
 The Route tool has a Spring kind (`###route_kind_spring`): drag from a
@@ -1602,6 +1681,16 @@ the coil, coils to a pitch of three wires, and the rate a steel coil's
 lists each with its length and force where it stands (or `refused`, the
 reason in its tooltip), edits the free length, rate and preload (a
 damper's damping) as one undo step each, and removes it.
+
+### The rest pose in the GUI
+
+The Motion window, on an assembly with a spring, has **Settle under
+springs** (`###motion_settle`) and **Weight** beside it
+(`###motion_settle_weight`, on by default): the free mates settle as
+[the rest pose](#the-rest-pose) does, with each moving part's weight or
+without, and the assembly is left at rest as one undo step. Under it the
+window says what it came to -- each free mate's value and each spring's
+length and force -- or, in red, why it has no rest.
 
 ## Assembly sequences
 
@@ -2940,6 +3029,7 @@ one.
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
 | `src/core/MateReactions.{h,cpp}` | [mate reactions](#mate-reactions): the request, the problem at a pose, the statics |
 | `src/core/Spring.{h,cpp}` | [springs](#springs): the law, the states, the ends resolved, a spring over a run; its part is written by `src/ui/SpringActions.{h,cpp}` |
+| `src/core/SpringEquilibrium.{h,cpp}` | [the rest pose](#the-rest-pose): the free coordinates, the generalised forces, the search, its refusals, a rest per sample |
 | `src/core/ContactFollower.{h,cpp}` | the contact relation: sections, the first touch, the table and its cache |
 | `src/core/FollowerCheck.{h,cpp}` | the follower check: the cuts across the width, pressure angle, deviation, gravity and drops |
 | `src/core/SequenceTimeline.{h,cpp}` | an assembly sequence's timeline: each step's parts in time along their path |

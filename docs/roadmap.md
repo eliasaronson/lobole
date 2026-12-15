@@ -136,9 +136,13 @@ them:
   inserts, rivets, dowel pins and spring washers.
 - **Relations with two inputs:** a relation reads one mate; a delivery valve
   whose timing follows both the camshaft and the rack cannot be expressed.
-- **A spring's force in the motion.** Springs and dampers between occurrences
-  are built ([springs](assemblies/README.md#springs)) and are measured over a
-  study, but a study is kinematic: a spring does not move what it joins.
+- **A spring's force in the motion, beyond statics.** An assembly settles
+  under its springs, weight and loads, where it stands or at every sample
+  of a study ([the rest pose](assemblies/README.md#the-rest-pose)), but
+  nothing moves in time: a damper acts only through a speed the caller
+  states, and no mass is accelerated by a spring. A torsion spring (a
+  moment about a mate's axis), a ball or planar mate's free coordinates, and
+  settling through a relation over several mates are not built.
 - **Contact beyond a disc cam.** The `contact` relation solves a follower
   from a cam's shape in the planar case only, with the cam's axle and the
   follower's guide rigid to each other: a barrel or face cam, a follower

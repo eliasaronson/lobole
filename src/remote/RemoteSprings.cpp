@@ -7,6 +7,7 @@
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 #include "core/Spring.h"
+#include "core/SpringEquilibrium.h"
 #include "core/io/Serialization.h"
 #include "ui/AppState.h"
 #include "ui/MotionActions.h"
@@ -15,6 +16,7 @@
 #include <glm/glm.hpp>
 
 #include <cmath>
+#include <map>
 #include <stdexcept>
 
 using nlohmann::json;
@@ -77,6 +79,23 @@ constexpr MethodDoc SpringsMethods[] = {
      "turning driver, mm/s for a sliding one. `clean`: no spring refused "
      "at any sample. Changes nothing.",
      "study:int>=0, driver_speed?:number", NoFlags, Returns<SpringReport>()},
+    {"spring_equilibrium",
+     "Where the active assembly comes to rest under its springs: the free "
+     "revolute, slider and cylindrical mate values (none driven, held or "
+     "set by a relation; one per loop's freedom) settle where the springs, "
+     "`gravity` (each moving part's weight, 9.81 m/s^2 down -Z), "
+     "`acceleration_g` and `loads` balance, as mate_reactions takes them; "
+     "`hold`: [{mate}] stays put. Dampers carry nothing at rest. Per free "
+     "DOF its start, value (deg or mm), force_left and stiffness; each "
+     "spring's length_mm and force_n; the occurrences moved; `residual`. "
+     "Refused naming why: no free DOF, nothing acting, neutral, unstable, "
+     "unbounded, or a load the springs can't hold (a limit reached, a "
+     "spring solid or past its maximum). `leave`: stay at rest (one undo "
+     "step). `study`: the rest at every sample, the driver held there "
+     "(docs/assemblies/README.md#the-rest-pose).",
+     "loads?:object[], gravity?:bool, acceleration_g?:number[3], "
+     "hold?:object[], leave?:bool, study?:int>=0",
+     NoFlags, Returns<SpringEquilibriumAnswer>()},
 };
 
 AssemblyDocument& NeedAssembly(ui::AppState& state, const std::string& m) {
@@ -88,6 +107,60 @@ AssemblyDocument& NeedAssembly(ui::AppState& state, const std::string& m) {
 }
 
 std::array<double, 3> A3(const glm::dvec3& v) { return {v.x, v.y, v.z}; }
+
+// A rest as the answer gives it: rotations in degrees, and the
+// occurrences it moved from where `asmDoc` stands.
+// Where each top-level occurrence stands, by id: what a rest moved it from.
+using Standing = std::map<uint64_t, std::pair<std::string, glm::dmat4>>;
+Standing StandingOf(const AssemblyDocument& asmDoc) {
+  Standing out;
+  for (const Occurrence& o : asmDoc.GetOccurrences())
+    out[o.id] = {o.name, o.Rigid()};
+  return out;
+}
+
+RestPose RestPoseOf(const Standing& standing, const equilibrium::Result& r) {
+  RestPose out{.coordinates = {},
+               .springs = {},
+               .occurrences = {},
+               .residual = r.residual,
+               .iterations = r.iterations,
+               .dampers = r.dampers,
+               .note = {}};
+  for (const equilibrium::Coordinate& c : r.coordinates) {
+    const bool turn = c.dof == MateDof::Rotation;
+    out.coordinates.push_back(
+        {.mate = c.mate,
+         .name = c.name,
+         .dof = turn ? "rotation" : "offset",
+         .unit = turn ? "deg" : "mm",
+         .start = turn ? angles::ToDegrees(c.start) : c.start,
+         .value = turn ? angles::ToDegrees(c.value) : c.value,
+         .force_left = c.forceLeft,
+         .force_unit = turn ? "N*mm" : "N",
+         .stiffness = turn ? angles::ToRadians(c.stiffness) : c.stiffness});
+  }
+  for (const equilibrium::SpringAt& s : r.springs)
+    out.springs.push_back({s.spring, s.name, s.lengthMm, s.forceN});
+  for (const auto& [id, w] : r.worlds) {
+    const auto it = standing.find(id);
+    if (it == standing.end())
+      continue;
+    const glm::dmat4& was = it->second.second;
+    const glm::dvec3 at(w[3]);
+    const double moved = glm::length(at - glm::dvec3(was[3]));
+    const double turned = glm::length(glm::dvec3(w[0]) - glm::dvec3(was[0])) +
+                          glm::length(glm::dvec3(w[1]) - glm::dvec3(was[1]));
+    if (moved > 1e-9 || turned > 1e-12)
+      out.occurrences.push_back({id, it->second.first, A3(at), moved});
+  }
+  if (r.dampers > 0)
+    out.note = std::to_string(r.dampers) +
+               (r.dampers == 1 ? " damper carries" : " dampers carry") +
+               " nothing at rest (a damper's force needs a speed) and took no "
+               "part";
+  return out;
+}
 
 const Spring& SpringArg(const AssemblyDocument& a, const json& v) {
   for (const Spring& s : a.GetSprings())
@@ -378,6 +451,57 @@ std::optional<json> HandleSpringsRpc(ui::AppState& state, const std::string& m,
           r.length_per_driver = angles::ToRadians(r.length_per_driver);
         }
     }
+    return remote::Answer(out);
+  }
+  if (m == "spring_equilibrium") {
+    // rpc-params: loads, gravity, acceleration_g, hold, leave, study
+    AssemblyDocument& a = NeedAssembly(state, m);
+    for (const char* k : {"loads", "gravity", "acceleration_g", "hold"})
+      if (p.contains(k))
+        (void)p.at(k);
+    const reactions::Request request = reactions::ParseRequest(p.raw_view());
+    const bool leave = p.value("leave", false);
+    SpringEquilibriumAnswer out{.rest = {},
+                                .left = false,
+                                .study = {},
+                                .driver_unit = {},
+                                .samples = {},
+                                .refused_samples = {}};
+    if (p.contains("study")) {
+      if (leave)
+        throw std::runtime_error(
+            "spring_equilibrium: `leave` stands the assembly at one rest, and "
+            "a study has one per sample; leave it out with `study`");
+      const uint64_t id = p.at("study").get<uint64_t>();
+      const Standing standing = StandingOf(a);
+      const auto rows = ui::SettleSpringsOver(state, request, id);
+      const MotionStudy* study = a.FindMotionStudyById(id);
+      const bool turns = study->driverDof == MateDof::Rotation;
+      out.study = id;
+      out.driver_unit = turns ? "deg" : "mm";
+      out.samples.emplace();
+      size_t refused = 0;
+      for (const equilibrium::SampleRest& r : rows) {
+        RestSample row{.sample = r.sample,
+                       .driver = turns ? angles::ToDegrees(r.driver) : r.driver,
+                       .rest = {},
+                       .refused = {}};
+        if (r.rest)
+          row.rest = RestPoseOf(standing, *r.rest);
+        else {
+          row.refused = r.refused;
+          refused++;
+        }
+        out.samples->push_back(std::move(row));
+      }
+      out.refused_samples = refused;
+      return remote::Answer(out);
+    }
+    // Read before `leave` moves it: what each occurrence moved from.
+    const Standing before = StandingOf(a);
+    const equilibrium::Result rest = ui::SettleSprings(state, request, leave);
+    out.rest = RestPoseOf(before, rest);
+    out.left = leave;
     return remote::Answer(out);
   }
   return std::nullopt;

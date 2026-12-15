@@ -607,6 +607,7 @@ set(core_sources
     src/core/MotionClearance.cpp
     src/core/MotionSweep.cpp
     src/core/MateReactions.cpp
+    src/core/SpringEquilibrium.cpp
     src/core/InputHash.cpp
     src/core/io/GlbAnimation.cpp
     src/core/BodyMode.cpp

@@ -117,4 +117,71 @@ struct SpringReport {
 };
 LOBOLE_RESULT(SpringReport, study, driver_unit, driver_speed, clean, springs)
 
+// One free degree of freedom at rest (spring_equilibrium): a mate's
+// rotation (`unit` deg) or offset (mm), where it started and where it
+// rests; the generalised force left on it (`force_unit` N*mm about a turn,
+// N along a slide) and its stiffness there (N*mm/deg or N/mm).
+struct RestCoordinate {
+  uint64_t mate;
+  std::string name;
+  std::string dof;
+  std::string unit;
+  double start;
+  double value;
+  double force_left;
+  std::string force_unit;
+  double stiffness;
+};
+LOBOLE_RESULT(RestCoordinate, mate, name, dof, unit, start, value, force_left,
+              force_unit, stiffness)
+
+struct RestSpring {
+  uint64_t spring;
+  std::string name;
+  double length_mm;
+  double force_n;
+};
+LOBOLE_RESULT(RestSpring, spring, name, length_mm, force_n)
+
+// An occurrence the rest moved: where its origin stands, and how far it
+// moved from where it stood.
+struct RestOccurrence {
+  uint64_t occurrence;
+  std::string name;
+  std::array<double, 3> position_mm;
+  double moved_mm;
+};
+LOBOLE_RESULT(RestOccurrence, occurrence, name, position_mm, moved_mm)
+
+struct RestPose {
+  std::vector<RestCoordinate> coordinates;
+  std::vector<RestSpring> springs;
+  std::vector<RestOccurrence> occurrences;
+  double residual;
+  int iterations;
+  int dampers;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(RestPose, coordinates, springs, occurrences, residual, iterations,
+              dampers, note)
+
+struct RestSample {
+  size_t sample;
+  double driver;
+  std::optional<RestPose> rest;
+  std::optional<std::string> refused;
+};
+LOBOLE_RESULT(RestSample, sample, driver, rest, refused)
+
+struct SpringEquilibriumAnswer {
+  std::optional<RestPose> rest;
+  bool left;
+  std::optional<uint64_t> study;
+  std::optional<std::string> driver_unit;
+  std::optional<std::vector<RestSample>> samples;
+  std::optional<size_t> refused_samples;
+};
+LOBOLE_RESULT(SpringEquilibriumAnswer, rest, left, study, driver_unit, samples,
+              refused_samples)
+
 } // namespace remote

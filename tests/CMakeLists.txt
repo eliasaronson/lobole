@@ -40,6 +40,7 @@ add_executable(designer_tests
     test_route_motion.cpp
     test_route_pair.cpp
     test_spring.cpp
+    test_spring_equilibrium.cpp
     test_route_saved.cpp
     test_route_spans.cpp
     test_route_sites.cpp

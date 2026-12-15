@@ -13,8 +13,14 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class Document;
+
+namespace equilibrium {
+struct Result;
+struct SampleRest;
+} // namespace equilibrium
 
 namespace ui {
 
@@ -73,6 +79,19 @@ const Spring* SpringOfOccurrence(const AppState& state, uint64_t occurrenceId);
 // past what the spring wrote. "" when it did not, or it is no spring's.
 std::string SpringPartEditRefusal(const AppState& state, const Document* doc,
                                   uint64_t stampBefore);
+
+// Where the active assembly comes to rest under its springs and `request`
+// (docs/assemblies/README.md#the-rest-pose). With `leave`, it is left
+// there: the rest written into its mates and solved, one undo step.
+// Refusals throw std::runtime_error, worded, changing nothing.
+equilibrium::Result
+SettleSprings(AppState& state, const reactions::Request& request, bool leave);
+// The same at every sample of motion study `studyId` (equilibrium::
+// SettleOver); throws as SettleSprings does, and for a study that is not
+// there.
+std::vector<equilibrium::SampleRest>
+SettleSpringsOver(AppState& state, const reactions::Request& request,
+                  uint64_t studyId);
 
 // While a motion run plays: a spring's occurrence drawn stretched along its
 // axis between its two ends' played positions, so it follows the run

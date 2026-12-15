@@ -8,6 +8,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Spring.h"
+#include "core/SpringEquilibrium.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/PipeFeature.h"
 #include "ui/AppActionsInternal.h"
@@ -542,6 +543,63 @@ bool SpringPlaybackWorld(const AppState& state, const Occurrence& o,
   out = glm::scale(spring::Placement(a, b),
                    glm::dvec3(1.0, 1.0, L / s->builtLengthMm));
   return true;
+}
+
+namespace {
+
+AssemblyDocument& SettleTarget(AppState& state) {
+  if (!state.assembly)
+    throw std::runtime_error(
+        "the active document is not an assembly: springs settle parts of "
+        "one; switch tabs with set_active_part (see list_parts)");
+  return *state.assembly;
+}
+
+std::optional<assembly::AssemblyMass> MassFor(AppState& state,
+                                              const reactions::Request& r) {
+  if (!r.gravity && r.accelerationG == glm::dvec3(0.0))
+    return std::nullopt;
+  return assembly::MassProperties(*state.assembly, PartResolverFor(state),
+                                  AssemblyResolverFor(state),
+                                  LaidUpResolverFor(state));
+}
+
+} // namespace
+
+equilibrium::Result
+SettleSprings(AppState& state, const reactions::Request& request, bool leave) {
+  AssemblyDocument& asmDoc = SettleTarget(state);
+  const auto mass = MassFor(state, request);
+  equilibrium::Result rest = equilibrium::Settle(
+      asmDoc, PartResolverFor(state), AssemblyResolverFor(state), request,
+      mass ? &*mass : nullptr);
+  if (leave) {
+    SnapshotAssembly(state);
+    equilibrium::ApplyRest(asmDoc, rest);
+    SolveActiveAssembly(state);
+    asmDoc.BumpVersion();
+  }
+  return rest;
+}
+
+std::vector<equilibrium::SampleRest>
+SettleSpringsOver(AppState& state, const reactions::Request& request,
+                  uint64_t studyId) {
+  AssemblyDocument& asmDoc = SettleTarget(state);
+  const MotionStudy* study = asmDoc.FindMotionStudyById(studyId);
+  if (study == nullptr) {
+    std::string have;
+    for (const MotionStudy& s : asmDoc.GetMotionStudies())
+      have += (have.empty() ? "" : ", ") + std::to_string(s.id) + " (" +
+              s.name + ")";
+    throw std::runtime_error(
+        "no motion study with id " + std::to_string(studyId) +
+        "; studies here: " + (have.empty() ? "none" : have));
+  }
+  const auto mass = MassFor(state, request);
+  return equilibrium::SettleOver(asmDoc, PartResolverFor(state),
+                                 AssemblyResolverFor(state), request,
+                                 mass ? &*mass : nullptr, *study);
 }
 
 } // namespace ui

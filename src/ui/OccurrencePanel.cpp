@@ -11,6 +11,7 @@
 #include "core/Measure.h"
 #include "core/PatternMate.h"
 #include "core/Spring.h"
+#include "core/SpringEquilibrium.h"
 #include "core/features/HolePatternFeature.h"
 #include "core/fem/SimDocument.h"
 #include "ui/AppActionsInternal.h" // SlotSim (a simulation lays a part up)
@@ -1519,9 +1520,75 @@ void DrawExplodeToolWindow(AppState& state) {
   ImGui::End();
 }
 
+// Where the assembly comes to rest under its springs
+// (docs/assemblies/README.md#the-rest-pose-in-the-gui): with its parts'
+// weight or without, left there as one undo step, and what it came to --
+// each free mate's value and each spring's length and force -- or why it
+// has no rest. Only an assembly with a spring shows it.
+void DrawMotionSettle(AppState& state) {
+  AssemblyDocument& asmDoc = *state.assembly;
+  if (asmDoc.GetSprings().empty())
+    return;
+  static bool weight = true;
+  static std::string said;
+  static bool refused = false;
+  static const void* saidFor = nullptr;
+  if (saidFor != static_cast<const void*>(&asmDoc))
+    said.clear();
+  ImGui::Separator();
+  ImGui::Checkbox("Weight###motion_settle_weight", &weight);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Each moving part's weight, 9.81 m/s^2 down -Z, beside "
+                      "the springs.");
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Settle under springs###motion_settle")) {
+    StopMotionPlayback(state);
+    reactions::Request req;
+    req.gravity = weight;
+    saidFor = &asmDoc;
+    try {
+      const equilibrium::Result rest = SettleSprings(state, req, true);
+      const units::System u = state.ActiveUnits();
+      said = "At rest:";
+      for (const equilibrium::Coordinate& c : rest.coordinates)
+        said += " " + c.name + " " +
+                (c.dof == MateDof::Rotation
+                     ? units::FormatAngle(angles::ToDegrees(c.value), u)
+                     : units::FormatLength(c.value, u)) +
+                ";";
+      for (const equilibrium::SpringAt& sp : rest.springs) {
+        char f[48];
+        std::snprintf(f, sizeof f, "%.4g N", sp.forceN);
+        said += " " + sp.name + " " + units::FormatLength(sp.lengthMm, u) +
+                ", " + f + ";";
+      }
+      if (rest.dampers > 0)
+        said += " dampers carry nothing at rest.";
+      refused = false;
+    } catch (const std::exception& e) {
+      said = std::string("No rest: ") + e.what();
+      refused = true;
+    }
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Let the free mates settle "
+                      "where the springs and the weight balance, and leave "
+                      "the assembly there. One undo step.");
+  if (said.empty())
+    return;
+  if (refused) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.4f, 0.4f, 1.0f));
+    ImGui::TextWrapped("%s", said.c_str());
+    ImGui::PopStyleColor();
+  } else {
+    TextDisabledWrapped(said.c_str());
+  }
+}
+
 void DrawMotionToolWindow(AppState& state) {
   BeginToolWindowFrame(state, "Motion");
   DrawMotionBody(state);
+  DrawMotionSettle(state);
   // The assembly sequence plays on the same playback
   // (docs/assemblies/README.md#playing-and-filming-a-sequence).
   DrawSequenceSection(state);
