@@ -234,7 +234,9 @@ and folds its `Modified`/`Generated`/`IsDeleted` reports into one
   (`topo::HistoryArguments` + `topo::NamesThroughHistory`, the one-input
   overload): a face left alone keeps its name, and so does a face one input
   face became whole (Refine's rule, above) -- a drafted wall is still its
-  name; faces the builder splits or merges take `;M<tag>`, a shell's inner
+  name (the draft builder reports a face it tilts only as generated from
+  it; `DraftFeature` reads that as modified, or every drafted face was
+  `<face>;G<tag>` and a paint or a reference following it was lost); faces the builder splits or merges take `;M<tag>`, a shell's inner
   wall is `<outer face>;G<tag>`. Index-order names numbered the faces in the order the
   builder handed them back, which changes from run to run, so a draft on a
   shelled body's inner wall picked another face after a rebuild.

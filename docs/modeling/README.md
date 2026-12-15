@@ -566,7 +566,10 @@ and a linear one reaches no further than the model space (below).
   repeats the source's tool (`Feature::ToolShape`) and subtracts or fuses each
   transformed copy. In the GUI the pick for this is the cut's tree row with the
   Source slot armed; a body pick resolves to the body's `createdBy`, which is
-  the plate, not the cut.
+  the plate, not the cut. A copy that misses the body builds and warns, as
+  an Extrude cut that misses does ("cut removed no material"): a step past
+  the body, or one along a through cut's own axis, whose copy stays in its
+  own hole.
 - `angle_deg` is the STEP between instances (six round a circle is 60). A
   step that puts every copy on the seed — a whole number of turns, or a
   linear `spacing` of 0 — is refused: it builds nothing while reading as a
@@ -808,7 +811,7 @@ What every one holds to:
    feature's error and reads "planar face `7/face12`, 120 mm²", the body left
    as it was.
 3. **`add_feature` and `modify_feature` refuse one whose own Execute fails**
-   (`RefuseFailingDirectEdit`, `src/remote/RemoteModeling.cpp`): the edit is
+   (`trial::TryOnACopy`, `src/core/FeatureTrial.cpp`): the edit is
    built first on `Document::CopyWithGeometry` of the part (its bodies
    reused, so only the edit and what follows it runs), and its error, when
    it is its own and not after an earlier failure, is the call's: "DeleteFace
@@ -2609,14 +2612,21 @@ and the body is left as it was; check_geometry would have called it invalid.
 A Fillet or Chamfer refused so searches for the size that does build
 ([the size that fits](#the-size-that-fits)). `add_feature` and
 `modify_feature` try a Draft on a copy of the part as they do a Fillet or
-a Shell, so a taper the builder answers with an invalid solid
-("intersecting wires") is refused with the document unchanged, where it was
-committed as a broken feature. Of the [action matrix](#action-matrix)'s
-424 failing draft rows, 335 became refusals and no draft that passed
-changed; the rest are accepted drafts that warn they reshape a large part
-of the body, or that take away a painted face
+a Shell (`core/FeatureTrial.h`), so a taper the builder answers with an
+invalid solid ("intersecting wires") is refused with the document
+unchanged, where it was committed as a broken feature
 (`tests/test_draft.cpp`, "add_feature refuses a Draft that leaves an
-invalid solid"). A Draft that leaves a `loose`
+invalid solid"). A smaller angle is not always the cure: the rod end of
+golden `v245-spherical-parts`, its neck cylinder tapered about a neutral
+plane 22.7 mm short of it, is an invalid solid at 0.5° and under and
+builds from 0.75°. The GUI's tool session refuses the same features at
+Accept, in the same words: its preview is the trial, built off the undo
+stack, and a Draft whose preview failed on its own build is not committed
+whichever way Accept is reached (`draft/accept_refuses_a_draft_that_fails`).
+Editing a committed Draft's angle in the Properties panel still applies
+the edit in place, broken or not. A Draft that builds and changes the body
+by more than a quarter warns, giving how far the farthest drafted face
+moves: its reach from the neutral plane times tan(angle). A Draft that leaves a `loose`
 vertex or edge past `Measure::kBuilderGapFloorMm` is refused too, as a
 blend is ([below](#a-blend-that-leaves-a-gap-is-refused)). Before it
 builds, a Draft refuses a drafted face that goes on, on its own plane or
@@ -3520,7 +3530,7 @@ is not tried and not recorded:
 | | `face.extrude_add`, `face.extrude_cut` | that sketch, Extrude `add` / blind `cut` (reversed, into the body), 5 % of `size`, in one `batch` |
 | | `face.hole` | a point sketch at `inside_point`, Hole `simple`, `through`, diameter `r0` |
 | | `face.shell` | Shell opening that face, the Shell tool's default: a tenth of the body's thinnest wall (`list_elements {walls: true}`'s `thinnest_wall_mm`; its least extent where none measures), rounded down to 1, 2 or 5 × 10ⁿ; on a body past 100 faces only the four planar faces whose names hash lowest (a shell offsets the whole body: on the 195-face gear one takes 9-36 s) |
-| | `face.draft` | Draft of the adjacent faces square to it (planes, and cylinders along its normal), 2°, neutral plane the world plane square to the face (a face whose normal is not a world axis has none) |
+| | `face.draft` | Draft of the adjacent faces square to it (planes, and cylinders along its normal), neutral plane the world plane square to the face (a face whose normal is not a world axis has none), at 2°, or less so that the farthest drafted face moves at most a tenth of the body's thinnest wall (its `least` where none measures): the faces tilt about the neutral plane at the body's base, so that face moves by the body's extent along the pull × tan(angle); rounded down to 1, 2 or 5 × 10ⁿ (`draft_angle`). At a literal 2° a 100 mm bar 10 mm thick lost half its volume, and the Draft said so |
 | | `face.frame` | Frame `from_element` |
 | cylindrical face | `curved.thread` | cosmetic Thread with the ISO coarse designation whose major diameter is within 5 % of the face's (none: not tried) |
 | | `curved.frame` | Frame `from_element` |
@@ -3528,7 +3538,7 @@ is not tried and not recorded:
 | planar or cylindrical face | `face.offset_out`, `face.offset_in` | OffsetFace by ± a tenth of the smaller of `r0` (a cylinder's radius) and `least`, rounded down to 1, 2 or 5 × 10ⁿ as the GUI's default is |
 | planar face | `face.replace` | a `through_points` DatumPlane parallel to the face, a twentieth of `size` past the body's farthest corner along the face's normal, and ReplaceFace onto it, in one `batch` |
 | a feature's faces | `face.delete_feature`, `face.move` | the face grown by `grow_faces` (Add the feature) to its hole or boss, one row per feature on its first face by name: DeleteFace of the set, and MoveFace of it a tenth of the body's largest extent (rounded) along that axis in the plane of `host_normal`. A face that does not grow plans `grow_faces` alone, which refuses |
-| body | `body.pattern_linear` | Pattern of the body's newest feature (the latest that made one of its faces), 2 along X, spacing 1.5 × its X extent |
+| body | `body.pattern_linear` | Pattern of the body's newest feature (the latest that made one of its faces), 2 along X, spacing 1.5 × its X extent. A newest feature that CUT the body (a Hole, a mode `cut`) is repeated by its tool, which belongs on the body: it steps ¼, ⅛ or ⅜ of the X extent, towards the body's middle first, the first step that moves a point of what the cut took away into the body's matter (`measure`'s snapped point; `pattern_spacing`). A cut along X through the body (a cross bore, a screwdriver slot) has none, its copies staying in its own hole, and is not tried |
 | | `body.pattern_circular`, `body.mirror` | 3 at 120° about Z; mirror about YZ |
 | | `body.split` | Split at the mid-plane square to its largest extent |
 
