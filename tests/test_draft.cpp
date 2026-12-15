@@ -226,3 +226,42 @@ TEST_CASE("add_feature refuses a Draft that leaves an invalid solid",
   CHECK(doc.FeatureCount() == before);
   CHECK(doc.Revision() == revision);
 }
+
+// A drafted face is the face it was, tilted: one input face that became one
+// face keeps its name. The builder reports such a face both modified and
+// generated, and read the second way every drafted face was renamed
+// "<face>;G<draft>" -- a face appearance on it named no face any more (the
+// action matrix's 2 deg drafts of the painted v164 golden's walls), as did
+// anything else that follows a face through a modification. Faces the draft
+// leaves alone keep their names too.
+TEST_CASE("A drafted face keeps its name and its face appearance", "[draft]") {
+  Document doc;
+  doc.AddFeature(std::make_unique<BoxFeature>("B", glm::vec3(0), 10, 10, 10));
+  Feature& box = *doc.GetFeature(0);
+  const uint64_t id = box.GetId();
+  const std::vector<std::string> sides = SideFaces(doc.GetBodies()[0]);
+  REQUIRE(sides.size() == 4);
+  FaceAppearance paint;
+  paint.element = sides[0];
+  paint.look.color = glm::vec3(0.6f, 0.1f, 0.1f);
+  box.SetFaceAppearances({paint});
+  doc.Regenerate();
+  std::vector<std::string> before;
+  for (const auto& [i, n] : doc.GetBodies()[0].elementMap.names)
+    before.push_back(n);
+  std::sort(before.begin(), before.end());
+
+  std::vector<ElementRef> refs;
+  for (const std::string& f : sides)
+    refs.push_back(ElementRef{id, f});
+  doc.AddFeature(
+      std::make_unique<DraftFeature>("Taper", id, refs, 2.0, PlaneType::XY));
+  REQUIRE(doc.GetFeature(1)->GetError().empty());
+  std::vector<std::string> after;
+  for (const auto& [i, n] : doc.GetBodies()[0].elementMap.names)
+    after.push_back(n);
+  std::sort(after.begin(), after.end());
+  CHECK(after == before);
+  CHECK(doc.GetFeature(0)->UnresolvedFaceLooks().empty());
+  CHECK(doc.GetBodies()[0].faceAppearances.size() == 1);
+}

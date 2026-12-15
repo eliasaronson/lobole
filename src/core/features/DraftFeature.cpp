@@ -157,6 +157,45 @@ static std::string SplitFromUndrafted(const Body& body,
   return {};
 }
 
+// The draft builder's history as BRepTools_History reads it, with a face
+// the draft tilted reported as MODIFIED. BRepOffsetAPI_DraftAngle reports a
+// face it gave a new surface only as Generated from the face (its Modified
+// is empty for it), so every drafted face was named "<face>;G<draft>", as
+// if the draft had made it out of nothing: a face appearance, or anything
+// else that follows a face through a modification, lost it (a 2 deg draft
+// of the painted v164 golden's walls unpainted its end). Read as modified,
+// one input face become one drafted face whole keeps its name, as a
+// shell's faces do (docs/modeling/toponaming.md).
+namespace {
+struct DraftHistory {
+  BRepOffsetAPI_DraftAngle& draft;
+  TopTools_ListOfShape modified, generated;
+  Standard_Boolean IsDeleted(const TopoDS_Shape& s) {
+    return draft.IsDeleted(s);
+  }
+  // Modified and Generated hand back one member list of the builder's:
+  // each is copied out before the other is asked.
+  void Split(const TopoDS_Shape& s) {
+    modified.Clear();
+    generated.Clear();
+    for (const TopoDS_Shape& m : draft.Modified(s))
+      modified.Append(m);
+    for (const TopoDS_Shape& g : draft.Generated(s))
+      (s.ShapeType() == TopAbs_FACE && g.ShapeType() == TopAbs_FACE ? modified
+                                                                    : generated)
+          .Append(g);
+  }
+  const TopTools_ListOfShape& Modified(const TopoDS_Shape& s) {
+    Split(s);
+    return modified;
+  }
+  const TopTools_ListOfShape& Generated(const TopoDS_Shape& s) {
+    Split(s);
+    return generated;
+  }
+};
+} // namespace
+
 // The neutral plane: at the body's bbox min along the pull axis, so the
 // base stays put and faces taper away from it.
 static gp_Pln NeutralPlaneOf(const Body& body, const glm::dvec3& n) {
@@ -243,11 +282,11 @@ bool DraftFeature::Execute(RegenContext& ctx) {
   const gp_Pln neutral = NeutralPlaneOf(*body, n);
   const double angleRad = angles::ToRadians(angleDeg);
   const double volumeBefore = body->shape.Volume();
-  // How far the taper actually travels: the face's extent along the pull axis
-  // times tan(angle). This is the number that explains a surprising result —
-  // 25 degrees sounds modest until you notice it moves the face nearly a
-  // millimetre on a 2 mm wall.
-  double maxTaper = 0.0;
+  // How far the taper actually travels: the drafted face's farthest reach
+  // from the neutral plane times tan(angle). This is the number that explains a
+  // surprising result — 25 degrees sounds modest until you notice it moves the
+  // face nearly a millimetre on a 2 mm wall.
+  double maxTaper = 0.0, farthest = 0.0;
 
   try {
     BRepOffsetAPI_DraftAngle draft(shape);
@@ -257,15 +296,21 @@ bool DraftFeature::Execute(RegenContext& ctx) {
       if (std::find(idx.begin(), idx.end(), i) == idx.end())
         continue;
       {
-        // The face's span along the pull axis, from its own bounding box.
+        // How far the face's far end lies from the neutral plane, from its
+        // own bounding box: the tilt is about the neutral plane, so a face
+        // that starts above it moves by its whole distance from it, not by
+        // its own height (a 1 mm boss on a 50 mm part moves 50 tan(a)).
         Bnd_Box fbox;
         BRepBndLib::Add(ex.Current(), fbox);
         if (!fbox.IsVoid()) {
           double xmin, ymin, zmin, xmax, ymax, zmax;
           fbox.Get(xmin, ymin, zmin, xmax, ymax, zmax);
-          const glm::dvec3 lo(xmin, ymin, zmin), hi(xmax, ymax, zmax);
-          const double span = std::abs(glm::dot(hi - lo, n));
-          maxTaper = std::max(maxTaper, span * std::tan(angleRad));
+          const double base = neutral.Location().XYZ().Dot(pull.XYZ());
+          const double reach = std::max(
+              std::abs(glm::dot(glm::dvec3(xmin, ymin, zmin), n) - base),
+              std::abs(glm::dot(glm::dvec3(xmax, ymax, zmax), n) - base));
+          farthest = std::max(farthest, reach);
+          maxTaper = std::max(maxTaper, reach * std::tan(angleRad));
         }
       }
       draft.Add(TopoDS::Face(ex.Current()), pull, angleRad, neutral);
@@ -338,12 +383,12 @@ bool DraftFeature::Execute(RegenContext& ctx) {
             ? std::abs(volumeAfter - volumeBefore) / volumeBefore
             : 0.0;
     if (changed > 0.25) {
-      char msg[224];
+      char msg[256];
       std::snprintf(msg, sizeof(msg),
-                    "%.3g deg tapers the face by %.3g over its height and "
-                    "changes the body by %.0f%% — check the angle and the "
-                    "neutral plane",
-                    angleDeg.value, maxTaper, changed * 100.0);
+                    "%.3g deg moves a drafted face by up to %.3g mm (%.3g mm "
+                    "from the neutral plane) and changes the body by %.0f%% "
+                    "— check the angle and the neutral plane",
+                    angleDeg.value, maxTaper, farthest, changed * 100.0);
       SetWarning(msg);
     }
     // Names through the builder's own history: a face a draft leaves alone
@@ -356,8 +401,9 @@ bool DraftFeature::Execute(RegenContext& ctx) {
     ElementMap map;
     {
       TopTools_ListOfShape args = topo::HistoryArguments(shape);
+      DraftHistory reported{draft, {}, {}};
       const Handle(BRepTools_History) history =
-          new BRepTools_History(args, draft);
+          new BRepTools_History(args, reported);
       if (!history.IsNull())
         map = topo::NamesThroughHistory(CADShape(shape), body->elementMap,
                                         *history, result, GetId());
