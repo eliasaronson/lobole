@@ -460,6 +460,37 @@ TEST_CASE("A mirror of several bodies keeps each seed and names each copy",
   (void)keep;
 }
 
+// fuzz/11's shape (docs/modeling/README.md#mirror): a seed standing on a
+// base as a body of its own, mirrored to stand on the base again. The
+// reflection touches the base but not its seed, so the part is three
+// bodies: the base, the seed (its own feature's) and the reflection (the
+// mirror's). The action matrix once read these as two bodies too many: before
+// the mirror kept its seed both cylinders were the mirror's, one
+// `created_by` it skips, and the count was three then as well.
+TEST_CASE("A reflection touching another body but not its seed stays its own",
+          "[pattern]") {
+  Document doc;
+  const uint64_t base = AddBox(doc, "Base", {-5, 0, 0}, 10.0); // x -5..5
+  const uint64_t seed = AddBox(doc, "P1", {2, 3, 10}, 2.0);    // on its top
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, 0);
+  pat->basePlane = PlaneType::YZ;
+  pat->sources = {seed};
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  const uint64_t mir = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+
+  const auto& bodies = doc.GetBodies();
+  REQUIRE(bodies.size() == 3u);
+  CHECK(bodies[0].createdBy == base);
+  CHECK(bodies[1].createdBy == seed);
+  CHECK(bodies[2].createdBy == mir);
+  CHECK(bodies[2].name == "P1 #m");
+  CHECK(bodies[2].mirrorOf == seed);
+  CHECK_THAT(bodies[0].shape.Volume(), WithinRel(1000.0, 1e-6));
+  CHECK_THAT(bodies[1].shape.Volume(), WithinRel(8.0, 1e-6));
+  CHECK_THAT(bodies[2].shape.Volume(), WithinRel(8.0, 1e-6));
+}
+
 TEST_CASE("A mirror's seed keeps its mass_g and the copy weighs the same",
           "[pattern][mass]") {
   Document doc;

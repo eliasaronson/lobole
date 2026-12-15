@@ -3515,7 +3515,11 @@ cannot be named apart: they get no body actions, an element name two of them
 carry is not tried, and the rest of their elements are, keyed
 `<kind>@<body index>:<name>` where a name occurs twice in the part. A
 feature naming an element of one of them binds to the body whose map names
-it ([refused on the bodies](#refused-on-the-bodies)).
+it ([refused on the bodies](#refused-on-the-bodies)). A mirror's seed is
+its own feature's and the reflection the mirror's ([mirror](#mirror)), so
+each has body rows: fuzz/11's seed and reflection gained theirs when the
+mirror came to keep its seed, with the part three bodies before and after
+(`tests/test_pattern.cpp`).
 
 **The actions**, each default derived from what it acts on (`size` the
 body's largest bbox extent, `least` its smallest, `a` a face's √area, `r0`
