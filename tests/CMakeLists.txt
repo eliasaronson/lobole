@@ -144,6 +144,7 @@ add_executable(designer_tests
     test_mass_override.cpp
     test_mass_budget.cpp
     test_assembly_cut.cpp
+    test_assembly_cut_push.cpp
     test_tone_curve.cpp
     test_shell.cpp
     test_loft.cpp
@@ -1266,6 +1267,15 @@ add_test(NAME assembly_cut_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(assembly_cut_smoke PROPERTIES LABELS "assembly;assembly_cut"
                      TIMEOUT 120)
+
+# Pushing an assembly cut into its parts over the RPC: refusals that change
+# nothing, the lid then every placement of the base weighed before and after,
+# one undo (docs/assemblies/README.md#pushing-a-cut-into-the-parts).
+add_test(NAME push_assembly_cut_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/push_assembly_cut_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(push_assembly_cut_smoke PROPERTIES
+                     LABELS "assembly;assembly_cut" TIMEOUT 120)
 
 add_test(NAME route_results_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_results_smoke.py

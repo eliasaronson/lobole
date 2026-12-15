@@ -164,6 +164,9 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       // An assembly cut is made a few times an assembly, through a stack
       // where it stands, from the toolbar.
       "assembly.cut",
+      // A cut is pushed into its parts once, when the hole is decided to be
+      // the part's, from its row's menu in the Model panel.
+      "assembly.push_cut",
       // A part is attached a few times an assembly, from its row's menu or
       // the toolbar.
       "assembly.attach",

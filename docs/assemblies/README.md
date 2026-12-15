@@ -2293,9 +2293,11 @@ viewport, picking, `mass_properties`, the BOM, the STEP export, drawing
 views, sections, clash and contact checks. Mates, connectors and the solve
 read the part as designed (`PlacedPartOf`), so a cut never feeds the solve
 that places it, and a face the cut made is not a mate's. A sub-assembly's
-own cuts cut its parts wherever it is placed, in its frame. A cut is never
-pushed into the parts: a part with a hole it should carry everywhere gets
-a Hole of its own (`fit_fastener {holes: drill}` writes those per part).
+own cuts cut its parts wherever it is placed, in its frame. A cut reaches
+the part documents only when it is [pushed into
+them](#pushing-a-cut-into-the-parts), on purpose: a hole the part should
+carry everywhere, its own Hole (`fit_fastener {holes: drill}` writes those
+per part too).
 
 **It follows the parts.** A cut is made where the occurrences stand now:
 move a target and it is cut where the tool now is; move the occurrence the
@@ -2333,6 +2335,67 @@ now and `cuts`, per part it cut, its `path`, `occurrence`, `part_id` and
 `removed_mm3`. `assembly_cut_smoke` drives them, reads the exported STEP
 back and checks its volume.
 
+### Pushing a cut into the parts
+
+When the designer decides the hole belongs to the part -- in every drawing
+of it, every other assembly it goes into -- **`push_assembly_cut`** `{id,
+targets?, all_placements?}` makes the cut the parts' own
+(`ui::PushAssemblyCut`, `src/core/AssemblyCutPush.h`). `targets` are the
+top-level part placements the cut cuts; none, every one it cuts.
+
+**What each part gets.** The cut placed in the part's frame exactly as
+Flatten places it (`assemblycut::ToolIn`: its start plane and length), at
+the end of the part's history: a sketch on that plane and
+
+- for a hole, a Point at each hole centre that drills this part (the
+  others are another part's) and a Hole of the cut's diameter or `fit
+  {thread, kind}`, `through` for a through-all cut, otherwise as deep as
+  the cut with a flat floor (`drill_point_deg` 180), as the assembly's
+  prism is;
+- for an extrude, its outlines as lines and circles and an Extrude cut into
+  the material, through all or as deep.
+
+A through-all cut starts on its own plane, or past the part's far side when
+the part lies wholly under the plane or the cut is `both_sides` -- which so
+becomes a through-all cut from that side. A part placed mirrored gets the
+cut reflected back into its own hand. Both features are named after the
+cut. The call answers the `parts` it wrote, each with its `occurrences` and
+the `features` it added.
+
+**The assembly side.** The pushed placements leave the cut's `targets`; a
+cut that cut everything it passes through is left naming the rest; a cut
+with nothing left is removed (`removed`, else the cut as it is now).
+**One undo step** takes the cut and every part's features back: the part
+commands are recorded on the assembly's step, as `fit_fastener`'s holes are
+(`AssemblyHistory::partSteps`, `ui::AssemblyPartEdit`).
+
+**The outcome is checked.** After the push every pushed placement must be
+the solid the assembly cut made of it: if its volume differs (1e-6 of it,
+or 0.001 mm^3), nothing is pushed and the call says by how much.
+`push_assembly_cut_smoke` weighs every placement with `mass_properties`
+before and after, centre included.
+
+**Every placement of the part gets it.** The hole is now the part's, so a
+placement the cut did not cut -- in this assembly, a sub-assembly or
+another assembly of the project -- would be drilled too: refused, naming
+those placements, unless `all_placements: true`. So are two pushed
+placements of one part cut in different places, since each would carry the
+other's hole too. A placement the cut already cuts the same way in its
+frame is covered by the push and leaves the cut with the pushed ones.
+**Configurations:** the features are new, so no configuration suppresses
+them: they are in every configuration of the part, and a configuration
+that suppresses a feature by id never names them. A configuration whose
+parameters move the material is cut where the hole sits in the part's
+frame; the tool is placed from the pushed placement's own configuration.
+
+**Refused, nothing changed:** a cut with an `error`; a target that is not
+an occurrence, is named twice or is one the cut does not cut; a
+sub-assembly placement (push it from the sub-assembly's tab, where every
+placement of it gets it); a part that is not the project's to cut -- a
+standard, route or spring part, a bought one, or one with a mesh body.
+`NotInBatch`: it edits the part documents, which a batch's rollback does
+not hold.
+
 ### Assembly cuts in the GUI
 
 **Cut** on the assembly toolbar (`###tb_asm_cut`, `assembly.cut`,
@@ -2343,7 +2406,12 @@ of the clicked part's smallest extent until one is typed. Through all or a
 depth, every part it passes through or the ones listed; Add is disabled
 with the reason while it would remove nothing. The Model panel lists the
 assembly's cuts under **Cuts**, each with how many parts it cuts or its
-error; a click opens one in the tool, the menu removes it.
+error; a click opens one in the tool, the menu pushes it into the parts
+(**Push into the parts**, every target) or removes it. A push refused says
+why under the row, and when what stopped it is the part's other
+placements, offers **Push into every placement**. `assembly.push_cut` in
+the command table pushes the cut open in the Cut tool, its refusal in the
+tool window.
 
 ## In-context editing
 
@@ -3095,7 +3163,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `src/remote/RemoteSources.cpp`.
 - Attachment: `check_attachment` (joints are mates: `add_mate {joint}`).
 - Cuts: `add_assembly_cut`, `set_assembly_cut`, `delete_assembly_cut`,
-  `list_assembly_cuts` ([assembly cuts](#assembly-cuts)), in
+  `list_assembly_cuts` ([assembly cuts](#assembly-cuts)),
+  `push_assembly_cut` ([pushed into the parts](#pushing-a-cut-into-the-parts)), in
   `src/remote/RemoteAssemblyCuts.cpp`.
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
   `verify_assertions` (requirements, in

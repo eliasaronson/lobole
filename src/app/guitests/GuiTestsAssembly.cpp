@@ -14,6 +14,7 @@
 #include "core/features/SweptVolumeFeature.h"
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
+#include "ui/AssemblyCutActions.h"
 #include "ui/AssemblyCutTool.h"
 #include "ui/AttachTool.h"
 #include "ui/BackgroundJobs.h"
@@ -4060,6 +4061,102 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(3);
     IM_CHECK(s_App->assembly->GetCuts().empty());
     IM_CHECK(std::abs(volumeOf(a) - plate) < 1e-6);
+  };
+
+  // Pushing a cut into the parts from the Model panel
+  // (docs/assemblies/README.md#pushing-a-cut-into-the-parts): a hole
+  // through a stack of two plates of one part, a third placed aside. The
+  // row's menu pushes it; refused because the plate aside would be drilled
+  // too, the row says so and offers every placement; that pushes it -- one
+  // Hole in the part, every plate drilled, the cut gone -- and one Ctrl+Z
+  // takes the cut and the part back together.
+  t = IM_REGISTER_TEST(engine, "assembly", "push_cut_from_the_model_panel");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    Document& doc = *Doc();
+    doc.AddFeature(std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 40.0,
+                                                40.0, 10.0));
+    doc.Regenerate();
+    ctx->Yield(2);
+    const uint64_t partId = s_App->parts[0].id;
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Stack"));
+    Occurrence lower;
+    lower.name = "Lower";
+    lower.partId = partId;
+    lower.fixed = true;
+    s_App->assembly->AddOccurrence(lower);
+    Occurrence upper = lower;
+    upper.name = "Upper";
+    upper.position = glm::dvec3(0.0, 0.0, 10.0);
+    s_App->assembly->AddOccurrence(upper);
+    Occurrence aside = lower;
+    aside.name = "Aside";
+    aside.position = glm::dvec3(200.0, 0.0, 0.0);
+    s_App->assembly->AddOccurrence(aside);
+    AssemblyCut hole;
+    hole.kind = AssemblyCutKind::Hole;
+    hole.holeDiameterMm = 8.0;
+    hole.points = {glm::dvec2(0.0)};
+    hole.plane.origin = glm::dvec3(20.0, 20.0, 20.0);
+    std::string why;
+    const uint64_t id = ui::AddAssemblyCut(*s_App, hole, &why);
+    IM_CHECK_SILENT(id != 0);
+    ctx->Yield(4);
+    const auto volumes = [&] {
+      std::vector<double> out;
+      for (const assembly::FlatInstance& inst :
+           ui::FlattenActiveAssembly(*s_App)) {
+        double v = 0.0;
+        for (const Body& body : inst.part->GetBodies())
+          v += body.shape.Volume();
+        out.push_back(v);
+      }
+      return out;
+    };
+    const double plate = 40.0 * 40.0 * 10.0;
+    const double drilled = plate - std::numbers::pi * 16.0 * 10.0;
+    const size_t features = ui::PartDocById(*s_App, partId)->FeatureCount();
+
+    const std::string row = "//###Model/###asm_cut_" + std::to_string(id);
+    if (!ctx->ItemExists(row.c_str()))
+      ctx->ItemClick("//###Model/###asm_cuts_section");
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemExists(row.c_str()));
+    ctx->ItemClick(row.c_str(), ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->ItemClick("//$FOCUSED/###asm_cut_push");
+    ctx->Yield(3);
+    // Refused, nothing changed, and said under the row.
+    IM_CHECK_EQ(s_App->assembly->GetCuts().size(), size_t{1});
+    IM_CHECK_EQ(ui::PartDocById(*s_App, partId)->FeatureCount(), features);
+    const ui::AssemblyCutSession& session = *s_App->assemblyCutSession;
+    IM_CHECK_EQ(session.pushRefused, id);
+    IM_CHECK(session.pushPlacements);
+    IM_CHECK(session.pushWhy.find("'Aside'") != std::string::npos);
+    GuiShot(ctx, "assembly_cut_push_refused");
+    const std::string all =
+        "//###Model/###asm_cut_push_all_" + std::to_string(id);
+    IM_CHECK(ctx->ItemExists(all.c_str()));
+    ctx->ItemClick(all.c_str());
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->GetCuts().empty());
+    IM_CHECK_EQ(ui::PartDocById(*s_App, partId)->FeatureCount(), features + 2);
+    for (const double v : volumes())
+      IM_CHECK(std::abs(v - drilled) < 1e-3);
+    IM_CHECK(!ctx->ItemExists(all.c_str()));
+
+    // One Ctrl+Z: the cut is back and the part as designed.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetCuts().size(), size_t{1});
+    IM_CHECK_EQ(ui::PartDocById(*s_App, partId)->FeatureCount(), features);
+    const std::vector<double> back = volumes();
+    IM_CHECK_EQ(back.size(), size_t{3});
+    IM_CHECK(std::abs(back[0] - drilled) < 1e-3);
+    IM_CHECK(std::abs(back[1] - drilled) < 1e-3);
+    IM_CHECK(std::abs(back[2] - plate) < 1e-6);
   };
 
   // A weld is added by picking two faces that touch

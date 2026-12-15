@@ -76,6 +76,27 @@ struct AssemblyCutsList {
 };
 LOBOLE_RESULT(AssemblyCutsList, cuts, errored)
 
+// A part push_assembly_cut wrote the cut into: the placements pushed and
+// the features it added (a sketch, then its Hole or Extrude, per distinct
+// place in the part).
+struct AssemblyCutPushedPart {
+  uint64_t part_id;
+  std::string part;
+  std::vector<uint64_t> occurrences;
+  std::vector<uint64_t> features;
+};
+LOBOLE_RESULT(AssemblyCutPushedPart, part_id, part, occurrences, features)
+
+// What push_assembly_cut did: the parts it wrote to, and the cut after --
+// `removed` when no target was left, else `cut` with the rest.
+struct AssemblyCutPushed {
+  uint64_t pushed;
+  std::vector<AssemblyCutPushedPart> parts;
+  bool removed;
+  std::optional<AssemblyCutDef> cut;
+};
+LOBOLE_RESULT(AssemblyCutPushed, pushed, parts, removed, cut)
+
 struct AssemblyCutDeleted {
   uint64_t deleted;
 };

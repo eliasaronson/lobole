@@ -856,6 +856,18 @@ const std::vector<Command>& Table() {
           else
             OpenAssemblyCutTool(s);
         });
+    // docs/assemblies/README.md#pushing-a-cut-into-the-parts: the cut open
+    // in the Cut tool, into its parts; the Model panel's cut row offers the
+    // same on its menu.
+    add(
+        "assembly.push_cut",
+        [](AppState& s) {
+          return s.assembly != nullptr && AssemblyCutToolOpen(s) &&
+                 s.assemblyCutSession->editing != 0;
+        },
+        [](AppState& s) {
+          (void)PushAssemblyCutFromGui(s, s.assemblyCutSession->editing, false);
+        });
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // Each replaces the other rather than stacking: they both place the

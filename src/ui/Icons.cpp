@@ -132,6 +132,7 @@ constexpr std::array kIcons = std::to_array<CommandIconEntry>({
     {"assembly.route", ICON_FA_ROUTE},
     {"assembly.opening", ICON_FA_DOOR_OPEN},
     {"assembly.cut", ICON_FA_BORE_HOLE},
+    {"assembly.push_cut", ICON_FA_RIGHT_TO_BRACKET},
     {"assembly.attach", ICON_FA_OBJECT_GROUP},
     {"assembly.explode", ICON_FA_EXPLOSION},
     {"assembly.motion", ICON_FA_CIRCLE_PLAY},

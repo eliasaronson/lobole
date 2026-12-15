@@ -284,6 +284,7 @@
   "project_section": ["bodies", "detail", "fit", "sketch_id", "tolerance_mm"],
   "pull": ["remote"],
   "push": ["remote"],
+  "push_assembly_cut": ["all_placements", "expect_revision", "id", "targets"],
   "query_catalog": ["catalog", "designation", "hash", "limit", "offset", "revision"],
   "query_geometry": ["angle_tol_deg", "axis", "between", "blend_measures", "body", "circular", "element_type", "entity", "expected_count", "geometry_type", "made_by", "max_area", "max_distance", "max_length", "max_results", "min_area", "min_length", "near_point", "normal", "on_point", "part", "radius", "radius_tol", "role", "via"],
   "ray_cast": ["all", "direction", "directions", "ignore", "max_mm", "origin_mm", "origins_mm", "rays", "to_mm"],

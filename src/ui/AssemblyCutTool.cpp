@@ -279,6 +279,27 @@ void AppendAssemblyCutOverlay(AppState& state,
     }
 }
 
+bool PushAssemblyCutFromGui(AppState& state, uint64_t id, bool allPlacements) {
+  AssemblyCutSession& s = AssemblyCutSessionOf(state);
+  const PushCutResult r = PushAssemblyCut(state, id, {}, allPlacements);
+  if (!r.ok) {
+    s.pushRefused = id;
+    s.pushWhy = r.why;
+    s.pushPlacements = r.placementsRefusal;
+    return false;
+  }
+  s.pushRefused = 0;
+  s.pushWhy.clear();
+  s.pushPlacements = false;
+  if (s.open && s.editing == id) {
+    if (r.cutRemoved)
+      CloseAssemblyCutTool(state);
+    else
+      EditAssemblyCutInTool(state, id); // its targets, as they are now
+  }
+  return true;
+}
+
 void DrawAssemblyCutToolWindow(AppState& state) {
   BeginToolWindowFrame(state, "Cut");
   AssemblyCutSession& s = AssemblyCutSessionOf(state);
@@ -362,6 +383,8 @@ void DrawAssemblyCutToolWindow(AppState& state) {
     warn(s.previewError);
   if (!s.why.empty())
     warn(s.why);
+  if (s.editing != 0 && s.pushRefused == s.editing && !s.pushWhy.empty())
+    warn(s.pushWhy);
   if (!state.slotPick.miss.empty() &&
       state.slotPick.featureId == kAssemblyCutToolSlot)
     warn(state.slotPick.miss);

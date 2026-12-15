@@ -59,6 +59,19 @@ static constexpr MethodDoc AssemblyCutMethods[] = {
      "One undo step.",
      "id:int>=0, expect_revision?:revision", NoFlags,
      remote::Returns<AssemblyCutDeleted>()},
+    {"push_assembly_cut",
+     "Make an assembly cut the parts' own "
+     "(docs/assemblies/README.md#pushing-a-cut-into-the-parts): {id, "
+     "targets?: part occurrences it cuts (default all), all_placements?}. "
+     "Each part gets a sketch and a Hole (hole) or Extrude cut (extrude) "
+     "in its frame at the end of its history; the targets leave the cut, "
+     "which goes when none is left. Refused, nothing changed: a cut with "
+     "an error, a sub-assembly target, a standard/bought/route part, and "
+     "another placement of a pushed part it would cut too unless "
+     "all_placements. One undo step across the assembly and the parts.",
+     "id:int>=0, targets?:int[], all_placements?:bool, "
+     "expect_revision?:revision",
+     remote::NotInBatch, remote::Returns<AssemblyCutPushed>()},
     {"list_assembly_cuts",
      "The active assembly's cuts as add_assembly_cut states them, the plane "
      "where it is now, each part it `cuts` (path, occurrence, part_id, "
@@ -423,6 +436,27 @@ bool HandleAssemblyCutRpc(ui::AppState& state, const std::string& m,
     if (!ui::DeleteAssemblyCut(state, id, &why))
       throw std::runtime_error("delete_assembly_cut: " + why);
     out = remote::Answer(AssemblyCutDeleted{id});
+    return true;
+  }
+  if (m == "push_assembly_cut") {
+    ActiveAssembly(state, m);
+    const uint64_t id = p.at("id").get<uint64_t>();
+    std::vector<uint64_t> targets;
+    if (p.contains("targets"))
+      targets = p.at("targets").get<std::vector<uint64_t>>();
+    const ui::PushCutResult r = ui::PushAssemblyCut(
+        state, id, targets, p.value("all_placements", false));
+    if (!r.ok)
+      throw std::runtime_error("push_assembly_cut: " + r.why);
+    AssemblyCutPushed ans;
+    ans.pushed = id;
+    for (const ui::PushedCutPart& part : r.parts)
+      ans.parts.push_back(
+          {part.partId, part.part, part.placements, part.features});
+    ans.removed = r.cutRemoved;
+    if (const AssemblyCut* c = state.assembly->FindCutById(id))
+      ans.cut = DefOf(state, *c, ui::AssemblyCutStatus(state));
+    out = remote::Answer(ans);
     return true;
   }
   if (m == "list_assembly_cuts") {

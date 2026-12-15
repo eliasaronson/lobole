@@ -47,6 +47,32 @@ bool SetAssemblyCut(AppState& state, uint64_t id, AssemblyCut cut,
 // Removes it. False with `why` when it is not a cut of the active assembly.
 bool DeleteAssemblyCut(AppState& state, uint64_t id, std::string* why);
 
+// Pushing cut `id` of the active assembly into its parts
+// (docs/assemblies/README.md#pushing-a-cut-into-the-parts): each target
+// part gets the cut as its own features (a sketch and a Hole or an Extrude
+// cut, in its frame, at the end of its history), and the targets leave the
+// cut -- the cut goes when none is left. `targets`: top-level part
+// placements the cut cuts; empty, every one it cuts. One undo step across
+// the assembly and the parts.
+struct PushedCutPart {
+  uint64_t partId = 0;
+  std::string part;                 // its name
+  std::vector<uint64_t> placements; // the top-level occurrences pushed
+  std::vector<uint64_t> features;   // the ids it added, sketch first
+};
+struct PushCutResult {
+  bool ok = false;
+  std::string why; // the refusal; nothing changed
+  // The refusal is the placements one: `all_placements` would push anyway.
+  bool placementsRefusal = false;
+  std::vector<PushedCutPart> parts;
+  bool cutRemoved = false;
+  std::vector<uint64_t> targetsLeft; // the cut's targets after, when kept
+};
+PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
+                              const std::vector<uint64_t>& targets,
+                              bool allPlacements);
+
 // A top-level occurrence's frame in the active assembly, as Flatten places
 // what it holds (assembly::HandedStep).
 glm::dmat4 OccurrenceFrame(AppState& state, const Occurrence& occ);

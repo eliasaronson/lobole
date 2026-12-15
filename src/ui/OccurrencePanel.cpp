@@ -2247,7 +2247,7 @@ namespace {
 // panel has no "add here".
 // The assembly's cuts (docs/assemblies/README.md#assembly-cuts-in-the-gui):
 // what each cuts, an error said in the row; a click opens it in the Cut
-// tool, the menu removes it.
+// tool, the menu pushes it into the parts or removes it.
 void DrawAssemblyCutsSection(AppState& state) {
   AssemblyDocument& a = *state.assembly;
   if (!SectionHeader("Cuts###asm_cuts_section",
@@ -2260,7 +2260,9 @@ void DrawAssemblyCutsSection(AppState& state) {
     return;
   }
   const auto status = AssemblyCutStatus(state);
-  uint64_t remove = 0, open = 0;
+  uint64_t remove = 0, open = 0, push = 0;
+  bool pushAll = false;
+  const AssemblyCutSession* session = state.assemblyCutSession.get();
   for (const AssemblyCut& c : a.GetCuts()) {
     const std::string sid = std::to_string(c.id);
     ListRowSpec row;
@@ -2281,15 +2283,35 @@ void DrawAssemblyCutsSection(AppState& state) {
     }
     row.tooltip += "\nClick to change it in the Cut tool";
     row.menuId = "###asm_cut_ctx_" + sid;
-    row.menu = [&remove, id = c.id]() {
+    row.menu = [&remove, &push, id = c.id]() {
+      // docs/assemblies/README.md#pushing-a-cut-into-the-parts
+      if (ImGui::MenuItem("Push into the parts###asm_cut_push"))
+        push = id;
       if (ImGui::MenuItem("Remove cut###asm_cut_rm"))
         remove = id;
     };
     if (ListRow(row).clicked)
       open = c.id;
+    // A push refused says why under its row, and when what stopped it is
+    // the part's other placements, offers to push into them too.
+    if (session != nullptr && session->pushRefused == c.id &&
+        !session->pushWhy.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+      ImGui::TextWrapped("%s", session->pushWhy.c_str());
+      ImGui::PopStyleColor();
+      if (session->pushPlacements &&
+          ImGui::SmallButton(
+              ("Push into every placement###asm_cut_push_all_" + sid)
+                  .c_str())) {
+        push = c.id;
+        pushAll = true;
+      }
+    }
   }
   if (open != 0)
     EditAssemblyCutInTool(state, open);
+  if (push != 0)
+    (void)PushAssemblyCutFromGui(state, push, pushAll);
   if (remove != 0) {
     std::string why;
     (void)DeleteAssemblyCut(state, remove, &why);

@@ -3286,11 +3286,14 @@ TEST_CASE("the mirror reflection is applied only to geometry",
   // placement carries it (docs/assemblies/README.md#mass-items).
   // MateReactions.cpp carries a load's point and vectors between a mirrored
   // placement and the part as modelled (docs/assemblies/README.md
-  // #mate-reactions), which is geometry too.
+  // #mate-reactions), which is geometry too. AssemblyCutPush.cpp carries a
+  // cut placed on a mirrored placement back into the part's own hand
+  // (docs/assemblies/README.md#pushing-a-cut-into-the-parts): geometry.
   const std::set<std::string> allowed = {
-      "src/core/Handedness.h",      "src/core/Document.cpp",
-      "src/ui/FlexibleActions.cpp", "src/core/PatternMate.cpp",
-      "src/core/AssemblySolve.cpp", "src/core/MateReactions.cpp"};
+      "src/core/Handedness.h",       "src/core/Document.cpp",
+      "src/ui/FlexibleActions.cpp",  "src/core/PatternMate.cpp",
+      "src/core/AssemblySolve.cpp",  "src/core/MateReactions.cpp",
+      "src/core/AssemblyCutPush.cpp"};
   // And no file keeps a write-back of its own: DecomposeRigid refuses a
   // reflection, a local copy would not.
   const std::regex localDecompose(R"(\bvoid\s+Decompose\s*\()");

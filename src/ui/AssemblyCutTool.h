@@ -56,6 +56,13 @@ struct AssemblyCutSession {
   uint64_t previewKey = 0;
   std::vector<std::vector<glm::dvec3>> loops;
   std::string previewError;
+  // The last push of a cut into its parts that was refused
+  // (docs/assemblies/README.md#pushing-a-cut-into-the-parts): which cut, why
+  // (shown on its row and in this window), and whether it was the
+  // placements refusal that pushing into every placement would get past.
+  uint64_t pushRefused = 0;
+  std::string pushWhy;
+  bool pushPlacements = false;
 };
 
 AssemblyCutSession& AssemblyCutSessionOf(AppState& state);
@@ -73,6 +80,11 @@ void AssemblyCutToolPicked(AppState& state, const SelectionItem& item);
 // Adds it (or sets the one edited): one undo step. False with the session's
 // `why` set when refused.
 bool ApplyAssemblyCutTool(AppState& state);
+// Pushes cut `id` into its parts (ui::PushAssemblyCut, every target), as
+// the Model panel's menu and the assembly.push_cut command do: a refusal is
+// kept in the session to be shown, and the tool closes on the cut it pushed
+// away. False when refused.
+bool PushAssemblyCutFromGui(AppState& state, uint64_t id, bool allPlacements);
 void DrawAssemblyCutToolWindow(AppState& state);
 // The outline before it is added, on top of the model.
 void AppendAssemblyCutOverlay(AppState& state,

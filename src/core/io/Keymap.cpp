@@ -397,6 +397,11 @@ const Binding kDefaults[] = {
     {"assembly.cut", Context::Assembly,
      "Cut (a hole or a slot through the parts, in the assembly only)",
      "Assembly", ""},
+    // docs/assemblies/README.md#pushing-a-cut-into-the-parts: the cut open
+    // in the Cut tool becomes its parts' own.
+    {"assembly.push_cut", Context::Assembly,
+     "Push the cut into the parts (each part's own Hole or Extrude)",
+     "Assembly", ""},
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // "X" for the explode, "M" for motion; both open the floating tool window,

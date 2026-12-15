@@ -460,6 +460,7 @@ set(core_sources
     src/core/RouteField.cpp
     src/core/Opening.cpp
     src/core/AssemblyCut.cpp
+    src/core/AssemblyCutPush.cpp
     src/core/RouteSites.cpp
     src/core/RouteMirror.cpp
     src/core/RouteMotion.cpp
