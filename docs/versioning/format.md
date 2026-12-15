@@ -438,6 +438,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A contact relation's roller on its own pin: `roller` (the pin mate) and `roller_phase` (radians), the pin turned by rolling without slip ([relations.md](../assemblies/relations.md#a-roller-on-its-own-pin)). Golden `vNEXT-contact-roller` |
 
 ## Paths in a project
 

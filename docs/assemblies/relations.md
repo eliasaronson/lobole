@@ -377,6 +377,37 @@ other, a body gone or a part not loaded: the relation's `error` says which
 and it is skipped. `add_relation` builds the table before adding, so these
 are refusals there.
 
+### A roller on its own pin
+
+`roller` (a mate id) names the revolute or cylindrical mate a roller turns
+on: one side rigid with the follower (mate b's moving side, or fastened to
+it), the other the roller. The roller is then the body that touches
+(`follower`, if given, must be it; a `follower` naming a roller on a pin is
+refused, naming the pin to give). Its pin must be parallel to the cam's
+axis, and its outline round about the pin — the support function constant
+to twice the contact tolerance — else refused, naming how far out of round.
+The contact is solved with the roller at its pin's zero, which a round
+roller makes the contact at any spin.
+
+The relation then turns the pin too, **rolling without slip**: what a
+loaded roller does, and what the cam was designed for. In the cam's frame
+a disc rolling on a curve turns by ds/R + dψ (s the arc length along the
+cam at the contact, ψ the normal's angle), so in the plane its angle is
+ψ + s/R, ψ now the normal's angle in the plane; the pin's value is that
+less the follower's own turn (a rocker's), in the pin's sense. It is
+integrated between exact touches over one turn of a at a quarter of a
+degree and read by a cubic between them; a turn past 360° adds the turn's
+advance (`roll_per_turn_deg`), so a cam turned three times rolls three
+perimeters. Over a drop the roller is off the cam and is held where it left
+it: no friction is modelled, so its spin there is unknown, and a guess would
+be a number nobody can check. Skid at light load and the roller's own spin
+inertia (in the follower check's masses) are not modelled either.
+`roller_phase` (stored, radians; `roller_phase_deg` in `list_relations`)
+is the pin's value where the law reads zero, set at `add_relation` so
+adding one moves nothing. In a tree the walk sets the pin with b; in a
+loop that holds the pin it is a second value row; and a pin off its law is
+reported as the relation not satisfied.
+
 ## The follower check
 
 `check_followers {study, relations?, speed_rpm?, max_pressure_angle_deg?}`

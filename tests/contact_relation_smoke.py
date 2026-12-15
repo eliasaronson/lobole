@@ -49,6 +49,64 @@ def offset_of(d, mid):
                 if m["id"] == mid)["offset"]
 
 
+def mate_row(d, mid):
+    return next(m for m in d.call("list_mates")["mates"] if m["id"] == mid)
+
+
+def roller_on_its_pin(d, frame, cam, axle):
+    """A roller turning on a pin on a second slide: it stands on the
+    eccentric, adding it moves nothing, and a turn of the cam rolls the
+    eccentric's perimeter over it
+    (docs/assemblies/relations.md#a-roller-on-its-own-pin)."""
+    rr = 4.0
+    d.call("add_part", name="carrier")
+    d.call("add_feature", feature={
+        "type": "Frame", "name": "pin", "kind": "explicit",
+        "origin": [0, 0, 0], "z_axis": [0, -1, 0], "x_axis": [1, 0, 0]})
+    d.call("add_part", name="roller")
+    cylinder(d, (0, 0, -1), "z", rr, 8, "Roller")
+    d.call("set_active_part", name="rig")
+    guide = d.call("add_occurrence", part="frame", fixed=True)["id"]
+    carrier = d.call("add_occurrence", part="carrier")["id"]
+    roller = d.call("add_occurrence", part="roller")["id"]
+    slide = origin_mate(d, "slider", guide, carrier, name="roller slide")
+    pin = d.call("add_mate", type="revolute",
+                 a={"occurrence": carrier, "frame": "pin"},
+                 b={"occurrence": roller, "origin": True},
+                 flipped=False, name="pin")["id"]
+    d.call("set_mate", id=axle, rotation_deg=0)
+    d.call("set_mate", id=pin, rotation_deg=33)
+    refused(d, "add_relation", "roller: " + str(pin), type="contact",
+            a=axle, b=slide, follower=roller, cam=cam)
+    rel = d.call("add_relation", type="contact", a=axle, b=slide,
+                 roller=pin, cam=cam)
+    expect("error" not in rel and rel["roller"] == pin,
+           f"the roller's relation solved: {rel}")
+    pin0 = mate_row(d, pin)["rotation_deg"]
+    expect(abs(pin0 - 33) < 1e-6, f"adding it moved the pin to {pin0}")
+    for deg in (0, 37, 200):
+        d.call("set_mate", id=axle, rotation_deg=deg)
+        ez, ex = E * math.sin(math.radians(deg)), E * math.cos(math.radians(deg))
+        want = ez + math.sqrt((R + rr) ** 2 - ex ** 2)
+        got = offset_of(d, slide)
+        expect(abs(got - want) < 1e-3,
+               f"at {deg} deg the roller stands at {got}, not {want}")
+    listed = next(r for r in d.call("list_relations")["relations"]
+                  if r["id"] == rel["id"])
+    table = listed["contact"]
+    expect(abs(table["roller_radius_mm"] - rr) < 1e-3, f"{table}")
+    per_turn = table["roll_per_turn_deg"]
+    expect(abs(abs(per_turn) - 360 * R / rr) < 1e-2,
+           f"a turn rolls the perimeter over the roller: {per_turn}")
+    d.call("set_mate", id=axle, rotation_deg=0)
+    before = mate_row(d, pin)["rotation_deg"]
+    d.call("set_mate", id=axle, rotation_deg=360)
+    after = mate_row(d, pin)["rotation_deg"]
+    expect(abs((after - before) - per_turn) < 1e-2,
+           f"one turn of the cam turned the pin {after - before}, "
+           f"not {per_turn}")
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -112,6 +170,8 @@ def main():
         expect(abs(got - want) < 1e-3, f"from below: {got}, not {want}")
         refused(d, "set_relation", "not a contact relation's", id=rel["id"],
                 phase=1.0)
+
+        roller_on_its_pin(d, frame, cam, axle)
 
         # A follower that never reaches the cam is refused, not added
         # broken.

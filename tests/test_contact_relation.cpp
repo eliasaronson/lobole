@@ -19,6 +19,7 @@
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Occurrence.h"
+#include "core/features/FrameFeature.h"
 #include "core/io/Serialization.h"
 
 #include <glm/gtc/quaternion.hpp>
@@ -137,6 +138,78 @@ Rig MakeRig(Kind kind, int toward = -1) {
   r.toward = toward;
   t.rel = t.asmDoc.AddRelation(r);
   return t;
+}
+
+// A roller on its own pin: the slide carries a pin (a Frame where the
+// Roller rig's roller centre is, Z along the cam's axis) and a separate
+// roller turns on it (docs/assemblies/relations.md#a-roller-on-its-own-pin).
+struct PinRig {
+  Rig rig;
+  uint64_t roller = 0, pin = 0;
+};
+PinRig MakePinRig() {
+  PinRig p;
+  Rig& t = p.rig;
+  t.parts[1] = std::make_unique<Document>();
+  auto cam = std::make_unique<Document>();
+  cam->AddFeature(std::make_unique<CylinderFeature>(
+      "Eccentric", glm::dvec3(kE, 0.0, 0.0), glm::dvec3(0, 0, 1), kR, 6.0));
+  t.camPart = cam.get();
+  t.parts[2] = std::move(cam);
+  // The carrier: no body, a pin frame. In the guide's frame local Z is the
+  // slide (world +X) and local -X is world +Z.
+  auto carrier = std::make_unique<Document>();
+  auto pinFrame = std::make_unique<FrameFeature>("Pin");
+  pinFrame->origin[2] = kRoller;
+  pinFrame->zAxis = glm::dvec3(-1, 0, 0);
+  pinFrame->xAxis = glm::dvec3(0, 0, 1);
+  carrier->AddFeature(std::move(pinFrame));
+  const uint64_t pinFrameId = carrier->GetFeature(0)->GetId();
+  t.parts[3] = std::move(carrier);
+  auto roller = std::make_unique<Document>();
+  roller->AddFeature(std::make_unique<CylinderFeature>(
+      "Roller", glm::dvec3(0.0, 0.0, -1.0), glm::dvec3(0, 0, 1), kRoller, 8.0));
+  t.parts[4] = std::move(roller);
+
+  Occurrence f;
+  f.name = "Frame";
+  f.partId = 1;
+  f.fixed = true;
+  t.frame = t.asmDoc.AddOccurrence(std::move(f));
+  Occurrence g;
+  g.name = "Guide";
+  g.partId = 1;
+  g.fixed = true;
+  g.orientation = glm::angleAxis(M_PI / 2, glm::dvec3(0, 1, 0));
+  t.guide = t.asmDoc.AddOccurrence(std::move(g));
+  Occurrence c;
+  c.name = "Cam";
+  c.partId = 2;
+  t.cam = t.asmDoc.AddOccurrence(std::move(c));
+  Occurrence fo;
+  fo.name = "Carrier";
+  fo.partId = 3;
+  t.follower = t.asmDoc.AddOccurrence(std::move(fo));
+  Occurrence ro;
+  ro.name = "Roller";
+  ro.partId = 4;
+  p.roller = t.asmDoc.AddOccurrence(std::move(ro));
+  t.axle = t.asmDoc.AddMate(MateOf(MateType::Revolute, t.frame, t.cam));
+  t.slide = t.asmDoc.AddMate(MateOf(MateType::Slider, t.guide, t.follower));
+  Mate pin = MateOf(MateType::Revolute, t.follower, p.roller);
+  pin.a.anchor.origin = false;
+  pin.a.anchor.frameId = pinFrameId;
+  p.pin = t.asmDoc.AddMate(pin);
+  Relation r;
+  r.kind = RelationKind::Contact;
+  r.mateA = t.axle;
+  r.mateB = t.slide;
+  r.dofA = MateDof::Rotation;
+  r.dofB = MateDof::Offset;
+  r.toward = -1;
+  r.rollerMate = p.pin;
+  t.rel = t.asmDoc.AddRelation(r);
+  return p;
 }
 
 // The follower's DOF at cam angle `th` in closed form.
@@ -382,4 +455,151 @@ TEST_CASE("contact: the relation round-trips and loads from its golden",
   CHECK(gr.error.empty());
   CHECK_THAT((*g)->FindMateById(t.slide)->offset,
              WithinAbs(Exact(Kind::Roller, M_PI / 2), 1e-4));
+}
+
+TEST_CASE("contact: a roller on its own pin rolls on the cam without slip",
+          "[assembly][relations][contact]") {
+  // The eccentric under a roller on a pin. The roller's centre C stands
+  // where the Roller rig's does; the normal runs from the eccentric's
+  // centre E through C, at beta in the world. On the eccentric (radius kR)
+  // the contact travels kR * d(beta - alpha) in the cam's own frame, alpha
+  // the cam's turn, so rolling without slip turns the roller by that arc
+  // over its radius plus the normal's turn: theta = beta + (beta - alpha) *
+  // kR / kRoller. Checked on the roller as the solve placed it, across
+  // three turns of the cam and backwards.
+  PinRig p = MakePinRig();
+  Rig& t = p.rig;
+  const auto parts = t.Resolver();
+  assembly::Solve(t.asmDoc, parts);
+  const Relation* r = t.asmDoc.FindRelationById(t.rel);
+  REQUIRE(r->error.empty());
+  REQUIRE(r->contactModel);
+  REQUIRE(r->contactModel->roll);
+  const contact::Roll& roll = *r->contactModel->roll;
+  CHECK_THAT(roll.radius, WithinAbs(kRoller, 2 * r->contactModel->tolerance));
+  // One turn of the cam rolls its whole perimeter over the roller, and the
+  // normal comes back: -2 pi kR / kRoller (the roller counter-turns).
+  CHECK_THAT(roll.sense * roll.perTurn,
+             WithinAbs(-2 * M_PI * kR / kRoller, 1e-5));
+  const auto angleOf = [](const glm::dmat4& m) {
+    return std::atan2(m[0][1], m[0][0]);
+  };
+  const auto unwrap = [](double prev, double now) {
+    return prev + std::remainder(now - prev, 2 * M_PI);
+  };
+  double alpha = 0, beta = 0, theta = 0, alpha0 = 0, beta0 = 0, theta0 = 0;
+  double worst = 0, worstFollower = 0;
+  const int steps = 3 * 97 + 41; // three turns and more, off the grid
+  for (int k = 0; k <= steps; k++) {
+    // Forward three turns, then back past the start.
+    const double a = k <= 3 * 97 ? 2 * M_PI * k / 97.0
+                                 : 6 * M_PI - 2 * M_PI * (k - 3 * 97) / 37.0;
+    assembly::SetMateDof(*t.asmDoc.FindMateById(t.axle), MateDof::Rotation, a);
+    assembly::PropagateRelations(t.asmDoc, t.axle, parts);
+    assembly::Solve(t.asmDoc, parts);
+    REQUIRE(t.asmDoc.FindRelationById(t.rel)->error.empty());
+    const glm::dmat4 camW = t.asmDoc.FindById(t.cam)->Rigid();
+    const glm::dmat4 rolW = t.asmDoc.FindById(p.roller)->Rigid();
+    const glm::dvec2 E{(camW * glm::dvec4(kE, 0, 0, 1)).x,
+                       (camW * glm::dvec4(kE, 0, 0, 1)).y};
+    const glm::dvec2 C{rolW[3][0], rolW[3][1]};
+    // The roller turns about world Z on its pin.
+    REQUIRE(std::abs(rolW[2][2]) > 1 - 1e-9);
+    const double al = angleOf(camW), be = std::atan2(C.y - E.y, C.x - E.x),
+                 th = angleOf(rolW);
+    if (k == 0) {
+      alpha = alpha0 = al;
+      beta = beta0 = be;
+      theta = theta0 = th;
+    } else {
+      alpha = unwrap(alpha, al);
+      beta = unwrap(beta, be);
+      theta = unwrap(theta, th);
+    }
+    const double want =
+        (beta - beta0) + ((beta - alpha) - (beta0 - alpha0)) * kR / kRoller;
+    worst = std::max(worst, std::abs((theta - theta0) - want));
+    worstFollower = std::max(worstFollower,
+                             std::abs(t.asmDoc.FindMateById(t.slide)->offset -
+                                      Exact(Kind::Roller, a)));
+  }
+  // The rim moves by less than the contact tolerance: tolerance / radius.
+  const double tol = r->contactModel->tolerance;
+  INFO("worst roller angle error " << worst << " rad, follower "
+                                   << worstFollower << " mm, tol " << tol);
+  CHECK(worst * kRoller <= tol);
+  CHECK(worstFollower <= tol);
+}
+
+TEST_CASE("contact: a roller is refused where it cannot roll",
+          "[assembly][relations][contact]") {
+  SECTION("the follower named is the roller: name its pin") {
+    PinRig p = MakePinRig();
+    Relation& r = *p.rig.asmDoc.FindRelationById(p.rig.rel);
+    r.rollerMate = 0;
+    r.followerOccurrence = p.roller;
+    assembly::Solve(p.rig.asmDoc, p.rig.Resolver());
+    CHECK_THAT(r.error, ContainsSubstring("roller: " + std::to_string(p.pin)));
+  }
+  SECTION("a pin off the cam's axis") {
+    PinRig p = MakePinRig();
+    auto* frame = dynamic_cast<FrameFeature*>(p.rig.parts[3]->GetFeature(0));
+    frame->zAxis = glm::dvec3(0, 1, 0);
+    p.rig.parts[3]->Regenerate();
+    assembly::Solve(p.rig.asmDoc, p.rig.Resolver());
+    CHECK_THAT(p.rig.asmDoc.FindRelationById(p.rig.rel)->error,
+               ContainsSubstring("off the cam's axis"));
+  }
+  SECTION("a roller that is not round about its pin") {
+    PinRig p = MakePinRig();
+    auto* cyl = dynamic_cast<CylinderFeature*>(p.rig.parts[4]->GetFeature(0));
+    cyl->center = glm::dvec3(0.5, 0.0, -1.0);
+    p.rig.parts[4]->Regenerate();
+    assembly::Solve(p.rig.asmDoc, p.rig.Resolver());
+    CHECK_THAT(p.rig.asmDoc.FindRelationById(p.rig.rel)->error,
+               ContainsSubstring("not round about its pin"));
+  }
+  SECTION("a pin not on the follower") {
+    PinRig p = MakePinRig();
+    Relation& r = *p.rig.asmDoc.FindRelationById(p.rig.rel);
+    r.rollerMate = p.rig.axle;
+    assembly::Solve(p.rig.asmDoc, p.rig.Resolver());
+    CHECK_THAT(r.error, ContainsSubstring("not mate a or b"));
+  }
+}
+
+TEST_CASE("contact: a roller's pin round-trips and loads from its golden",
+          "[assembly][relations][contact][golden]") {
+  PinRig p = MakePinRig();
+  Relation& r = *p.rig.asmDoc.FindRelationById(p.rig.rel);
+  r.rollerPhase = 0.25;
+  const json j = DocumentIO::RelationToJson(r);
+  CHECK(j.at("roller") == p.pin);
+  CHECK(j.at("roller_phase") == 0.25);
+  const Relation back = DocumentIO::RelationFromJson(j);
+  CHECK(back.rollerMate == p.pin);
+  CHECK(back.rollerPhase == 0.25);
+  json stray = j;
+  stray.erase("roller");
+  CHECK_THROWS_WITH(DocumentIO::RelationFromJson(stray),
+                    ContainsSubstring("belongs with its `roller`"));
+
+  if (const char* out = std::getenv("LOBOLE_WRITE_ROLLER_GOLDEN"))
+    REQUIRE(DocumentIO::SaveAssembly(p.rig.asmDoc, out).has_value());
+  const fs::path golden = fs::path(TestSourceDir()) /
+                          "tests/golden/assembly/vNEXT-contact-roller.json";
+  auto g = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(g.has_value());
+  const Relation& gr = (*g)->GetRelations()[0];
+  CHECK(gr.rollerMate == p.pin);
+  // ...and it rolls: at a quarter turn the roller's pin stands where the
+  // rolling law and the stored phase put it.
+  assembly::SetMateDof(*(*g)->FindMateById(p.rig.axle), MateDof::Rotation,
+                       M_PI / 2);
+  assembly::Solve(**g, p.rig.Resolver());
+  REQUIRE(gr.error.empty());
+  REQUIRE(gr.contactModel);
+  CHECK_THAT(
+      (*g)->FindMateById(p.pin)->rotation,
+      WithinAbs(contact::PinValue(*gr.contactModel, M_PI / 2) + 0.25, 1e-9));
 }

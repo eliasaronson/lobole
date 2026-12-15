@@ -16,6 +16,7 @@
 #include <glm/glm.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -99,6 +100,22 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& follower,
 // q at driver angle `a` and dq/da.
 double TableValue(const Table& t, double a, double* slope = nullptr);
 
+// A roller turning on its own pin, rolling on the cam without slip
+// (docs/assemblies/relations.md#a-roller-on-its-own-pin). In the cam's frame
+// a disc rolling on a curve turns by ds/R + dpsi (s the arc length along the
+// cam at the contact, psi the normal's angle), so its angle in the plane is
+// psi_plane + s/R; over a drop it is off the cam and held.
+struct Roll {
+  uint64_t pin = 0;       // the pin mate
+  double sense = 1.0;     // the roller's turn in the plane per unit of the pin
+  double radius = 0.0;    // mm, the roller's round outline
+  glm::dvec2 centre{0.0}; // the roller's centre in the plane, b = 0
+  // The roller's angle in the plane at a = 2 pi k / N, k = 0..N (N =
+  // theta.size() - 1), from 0 at a = 0; one turn advances it by perTurn.
+  std::vector<double> theta;
+  double perTurn = 0.0;
+};
+
 // Everything one relation needs, derived from the assembly and cached on
 // the geometry (the bodies' GeometryIds, the frames between them, `toward`).
 struct Model {
@@ -111,8 +128,8 @@ struct Model {
   double camSense = 1.0;
   Path path;
   Outline camOutline, followerOutline;
-  double z = 0.0;         // the section's height in the plane frame
-  double width = 0.0;     // the width the two share along the axis, mm
+  double z = 0.0;     // the section's height in the plane frame
+  double width = 0.0; // the width the two share along the axis, mm
   // The cam part's coordinates in the plane frame at a = 0, and the bodies
   // that touch (the features that made them).
   glm::dmat4 camInPlane0{1.0};
@@ -123,7 +140,12 @@ struct Model {
   double tolerance = 0.0; // mm: 1e-5 of the smaller outline
   int toward = 1;
   Table table;
+  std::optional<Roll> roll; // with a roller on its own pin
 };
+
+// The roller's pin at driver angle `a` (radians, the relation's
+// rollerPhase excluded): rolling without slip from a = 0. Needs `m.roll`.
+double PinValue(const Model& m, double a);
 
 // The model for relation `r` (kind Contact): the outlines, the path and the
 // table, from the cache when the geometry is unchanged. Null with `*why`

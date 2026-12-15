@@ -1414,6 +1414,10 @@ json RelationToJson(const Relation& r) {
     if (r.followerBody != 0)
       j["follower_body"] = r.followerBody;
     j["toward"] = r.toward < 0 ? "negative" : "positive";
+    if (r.rollerMate != 0) { // vNEXT: a roller on its own pin
+      j["roller"] = r.rollerMate;
+      j["roller_phase"] = r.rollerPhase;
+    }
   }
   if (r.kind == RelationKind::Freewheel || r.kind == RelationKind::Click) {
     j["drives"] = FreewheelDrivesToString(r.drives); // v104, click v105
@@ -2565,6 +2569,8 @@ Relation RelationFromJson(const json& j) {
                               "cam_body",
                               "follower_body",
                               "toward",
+                              "roller",
+                              "roller_phase",
                               "ratio_expr",
                               "phase_expr",
                               "constant_expr",
@@ -2718,8 +2724,8 @@ Relation RelationFromJson(const json& j) {
     r.profilePart = pj.at("part").get<uint64_t>();
     r.profileFeature = pj.at("feature").get<uint64_t>();
   }
-  for (const char* k :
-       {"cam", "follower", "cam_body", "follower_body", "toward"})
+  for (const char* k : {"cam", "follower", "cam_body", "follower_body",
+                        "toward", "roller", "roller_phase"})
     if (j.contains(k) && r.kind != RelationKind::Contact)
       throw std::runtime_error(std::string("`") + k +
                                "` is a contact relation's; this one is a " +
@@ -2737,6 +2743,11 @@ Relation RelationFromJson(const json& j) {
       throw std::runtime_error("a contact relation's toward is '" + t +
                                "'; it is positive or negative");
     r.toward = t == "positive" ? 1 : -1;
+    if (j.contains("roller_phase") && !j.contains("roller"))
+      throw std::runtime_error(
+          "a contact relation's `roller_phase` belongs with its `roller`");
+    r.rollerMate = j.value("roller", uint64_t{0});
+    r.rollerPhase = j.value("roller_phase", 0.0);
   }
   if (r.kind == RelationKind::Freewheel ||
       r.kind == RelationKind::Click) { // v104: the direction is required

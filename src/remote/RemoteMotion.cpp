@@ -1366,8 +1366,12 @@ MassFunction(ui::AppState& state, const Relation& r, const contact::Model& m,
   // on) cannot move with b, however a loop's solve leaves it.
   std::set<uint64_t> ground;
   if (const Mate* mb = copy.FindMateById(r.mateB)) {
-    const uint64_t base = mb->a.occurrenceId == m.follower ? mb->b.occurrenceId
-                                                           : mb->a.occurrenceId;
+    // b's base is rigid with the cam's axle (m.base); the follower may be
+    // a roller on a pin, on neither side of b.
+    const std::vector<uint64_t> axle = contact::RigidGroup(copy, m.base);
+    const bool aIsBase =
+        std::find(axle.begin(), axle.end(), mb->a.occurrenceId) != axle.end();
+    const uint64_t base = aIsBase ? mb->a.occurrenceId : mb->b.occurrenceId;
     for (uint64_t id : contact::RigidGroup(copy, base))
       ground.insert(id);
   }

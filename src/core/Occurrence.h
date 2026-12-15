@@ -945,6 +945,14 @@ struct Relation {
   uint64_t camOccurrence = 0, followerOccurrence = 0;
   uint64_t camBody = 0, followerBody = 0;
   int toward = 0;
+  // A ROLLER on its own pin (vNEXT,
+  // docs/assemblies/relations.md#a-roller-on-its-own-pin): the revolute or
+  // cylindrical mate it turns on (0 = none: the follower touches itself).
+  // The relation then also turns that pin, rolling without slip, and
+  // `rollerPhase` (radians) is the pin's value where the rolling law reads
+  // zero, set where the relation is made so adding it moves nothing.
+  uint64_t rollerMate = 0;
+  double rollerPhase = 0.0;
   // Transient, set by the solve: the contact relation's geometry and table
   // (cached on the geometry, never in the file), and the cam relation's
   // motion read from its CamProfile.

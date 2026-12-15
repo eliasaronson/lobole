@@ -1899,6 +1899,18 @@ namespace {
 double FreewheelSlack(double v) { return 1e-6 * std::max(1.0, std::abs(v)); }
 } // namespace
 
+namespace {
+// A contact relation's roller pin at driver value `a`: rolling without slip
+// (docs/assemblies/relations.md#a-roller-on-its-own-pin).
+bool HasRoller(const Relation& r) {
+  return r.kind == RelationKind::Contact && r.rollerMate != 0 &&
+         r.contactModel && r.contactModel->roll;
+}
+double RollerPinValue(const Relation& r, double a) {
+  return contact::PinValue(*r.contactModel, a) + r.rollerPhase;
+}
+} // namespace
+
 int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
                        const PartResolver& partById) {
   int wrote = 0;
@@ -2306,6 +2318,18 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
       const Node bn{r.mateB, r.dofB};
       Mate* a = asmDoc.FindMateById(r.mateA);
       Mate* b = asmDoc.FindMateById(r.mateB);
+      // A roller on its own pin turns with the cam, rolling: a second node
+      // the contact relation drives forward.
+      if (an == from && HasRoller(r)) {
+        const Node rn{r.rollerMate, MateDof::Rotation};
+        Mate* pin = asmDoc.FindMateById(r.rollerMate);
+        if (pin != nullptr && !isSettled(rn)) {
+          SetMateDof(*pin, MateDof::Rotation,
+                     RollerPinValue(r, valueOf(*a, r.dofA)));
+          settle(rn);
+          wrote++;
+        }
+      }
       if (an == from && !isSettled(bn)) {
         if (r.kind == RelationKind::Freewheel) {
           // The input moved. Where its drive line is at or ahead of b (in
@@ -2691,6 +2715,21 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
         loop.relations.back().value = [r](double a) {
           return RelationValue(r, a);
         };
+      // A roller's pin, when the loop holds it, is a second value row.
+      if (HasRoller(r))
+        if (const auto ir = indexOfMate.find(r.rollerMate);
+            ir != indexOfMate.end()) {
+          loop.relations.push_back({ia->second,
+                                    ir->second,
+                                    r.dofA,
+                                    MateDof::Rotation,
+                                    r.ratio,
+                                    0.0,
+                                    {}});
+          loop.relations.back().value = [r](double a) {
+            return RollerPinValue(r, a);
+          };
+        }
     }
   }
   // The driven DOF is PINNED while the loop closes: without it the solver
@@ -3314,6 +3353,19 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       want =
           RelationValue(r, MateDofValue(*a, r.dofA)) + rideOn(r.mateB, r.dofB);
       got = MateDofValue(*b, r.dofB);
+      // A roller's pin first: rolling is the relation's too.
+      if (const Mate* pin =
+              HasRoller(r) ? asmDoc.FindMateById(r.rollerMate) : nullptr) {
+        const double pw = RollerPinValue(r, MateDofValue(*a, r.dofA));
+        const double pg = MateDofValue(*pin, MateDof::Rotation);
+        if (std::abs(pw - pg) > 1e-4 * std::max(1.0, std::abs(pw)) &&
+            std::abs(want - got) <= 1e-4 * std::max(1.0, std::abs(want))) {
+          mateB = r.rollerMate;
+          dofB = MateDof::Rotation;
+          want = pw;
+          got = pg;
+        }
+      }
     }
     // A loop closes to a tolerance, not exactly: allow it at the magnitude.
     if (std::abs(want - got) > 1e-4 * std::max(1.0, std::abs(want))) {

@@ -619,7 +619,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "several occurrences; {cam_body?, follower_body?: feature ids} pick "
      "the body when a part has several; {toward?: positive|negative} is "
      "the way b's value moves to reach the cam, derived from gravity when "
-     "omitted (refused where gravity cannot say, a horizontal slide). "
+     "omitted (refused where gravity cannot say, a horizontal slide); "
+     "{roller?: mate id} names the pin a round roller turns on, which then "
+     "touches and turns, rolling without slip. "
      "Refused: a ratio, phase, lift or rise; a follower off the cam's plane "
      "(a barrel, face or conical cam is not built); bases that move "
      "relative to each other; a follower that never touches or does not "
@@ -653,7 +655,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "a_path?:int[]|null, b?:int, b_path?:int[]|null, cam?:int, "
      "cam_body?:int, carrier?:int, constant?:number, dof_a?:string, "
      "dof_b?:string, drives?:string, follower?:int, follower_body?:int, "
-     "toward?:string, duration_deg?:number, hand?:string, "
+     "toward?:string, roller?:int, duration_deg?:number, hand?:string, "
      "internal?:bool, lead?:number, lift?:any[], motion?:string, "
      "name?:string, period_deg?:number, planet?:int, planets?:object[], "
      "profile?:object, ride_deg?:number, ride_dof?:string, "
@@ -719,11 +721,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "its table (fractions of the window and the step). A freewheel "
      "with teeth lists its `teeth`. A contact relation lists `toward`, the "
      "occurrences and bodies it was given (`cam`, `follower`, `cam_body`, "
-     "`follower_body`), and `contact`: the table its geometry filled "
+     "`follower_body`, `roller`, `roller_phase_deg`), and `contact`: the "
+     "table its geometry filled "
      "{points, tolerance_mm (the contact tolerance), bound_mm | bound_deg "
      "(the interpolation's worst error found, in b's unit), drops: "
      "[{at_deg, height_mm | height_deg}], bridges_deg: [[from, to]] (a's "
-     "ranges where the follower touches at two points, bridging a hollow)}.",
+     "ranges where the follower touches at two points, bridging a "
+     "hollow), roller_radius_mm and roll_per_turn_deg (the pin's turn per "
+     "turn of the cam) with a roller}.",
      "", remote::NoFlags, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
@@ -2866,6 +2871,10 @@ ContactTableRow ContactTableOf(const contact::Model& m) {
   }
   for (const auto& [a0, a1] : t.bridges)
     out.bridges_deg.push_back({angles::ToDegrees(a0), angles::ToDegrees(a1)});
+  if (m.roll) {
+    out.roller_radius_mm = m.roll->radius;
+    out.roll_per_turn_deg = angles::ToDegrees(m.roll->sense * m.roll->perTurn);
+  }
   return out;
 }
 
@@ -2963,6 +2972,10 @@ RelationRow RelationRowOf(const Relation& r) {
       if (r.followerBody != 0)
         j.follower_body = r.followerBody;
       j.toward = r.toward < 0 ? "negative" : "positive";
+      if (r.rollerMate != 0) {
+        j.roller = r.rollerMate;
+        j.roller_phase_deg = angles::ToDegrees(r.rollerPhase);
+      }
     }
     if (r.kind == RelationKind::Freewheel || r.kind == RelationKind::Click) {
       j.drives = DocumentIO::FreewheelDrivesToString(r.drives);
@@ -7296,7 +7309,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
               "'s: the kind fixes which DOF of a it drives from");
     if (r.kind != RelationKind::Contact)
       for (const char* k :
-           {"cam", "follower", "cam_body", "follower_body", "toward"})
+           {"cam", "follower", "cam_body", "follower_body", "toward", "roller"})
         if (p.contains(k))
           throw std::runtime_error(std::string(k) +
                                    " is a contact relation's (type contact), "
@@ -7783,7 +7796,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     case RelationKind::Contact: {
       // The follower stands where it first touches the cam
       // (docs/assemblies/relations.md#contact): no number says where.
-      // rpc-params: cam, follower, cam_body, follower_body, toward
+      // rpc-params: cam, follower, cam_body, follower_body, toward, roller
       for (const char* k : {"ratio", "phase", "lift", "rise", "rise_deg",
                             "dof_b", "duration_deg", "start_deg"})
         if (p.contains(k))
@@ -7792,7 +7805,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
               " is not a contact relation's: the follower's pose comes from "
               "the shapes of the cam and the follower. A contact relation "
               "takes a (the cam's turn), b (the follower's slide or turn), "
-              "and cam, follower, cam_body, follower_body, toward");
+              "and cam, follower, cam_body, follower_body, toward, roller");
       if (!assembly::MateHasDof(a->type, MateDof::Rotation))
         throw std::runtime_error(
             "a contact relation's a is the cam's turn: a revolute or "
@@ -7815,6 +7828,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       r.followerOccurrence = id("follower");
       r.camBody = id("cam_body");
       r.followerBody = id("follower_body");
+      r.rollerMate = id("roller");
       const auto parts = ui::PartResolverFor(state);
       if (p.contains("toward")) {
         const std::string t = p.at("toward").get<std::string>();
@@ -7832,8 +7846,16 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // Built now, so a relation that cannot work is refused here rather
       // than added broken; the solve below then reads it from the cache.
       std::string why;
-      if (!contact::ModelFor(*state.assembly, r, parts, &why))
+      const auto model = contact::ModelFor(*state.assembly, r, parts, &why);
+      if (!model)
         throw std::runtime_error("a contact relation here is refused: " + why);
+      // A roller rolls from where its pin stands: adding moves nothing.
+      if (model->roll)
+        r.rollerPhase =
+            assembly::MateDofValue(*state.assembly->FindMateById(r.rollerMate),
+                                   MateDof::Rotation) -
+            contact::PinValue(*model,
+                              assembly::MateDofValue(*a, MateDof::Rotation));
       r.ratio = 1.0; // unused, but never zero (the zero check below)
       break;
     }

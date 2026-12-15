@@ -776,7 +776,21 @@ struct Setup {
   glm::dmat4 camExtra{1.0}, folExtra{1.0}; // moving occurrence -> cam/follower
   glm::dmat4 planeToB{1.0}; // b's base connector frame in the plane frame
   bool turn = false;
+  // A roller on its own pin: the pin mate, which side is its base (rigid
+  // with the follower), its connector frames, and the follower's moving
+  // occurrence -> the pin's base connector frame. folExtra then places the
+  // roller at the pin's zero.
+  const Mate* mr = nullptr;
+  bool rBaseIsA = true;
+  glm::dmat4 faR{1.0}, fbR{1.0};
+  glm::dmat4 toPinBase{1.0};
 };
+
+// The roller in the follower's moving occurrence's coordinates at pin `phi`.
+glm::dmat4 RollerInMoving(const Setup& s, double phi) {
+  return s.toPinBase *
+         MovingInBase(*s.mr, MateDof::Rotation, phi, s.rBaseIsA, s.faR, s.fbR);
+}
 
 glm::dmat4 CamInPlane(const Setup& s, double a) {
   return MovingInBase(*s.ma, MateDof::Rotation, a, s.aBaseIsA, s.faA, s.fbA) *
@@ -911,6 +925,22 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
     const std::vector<uint64_t> group = RigidGroup(asmDoc, mov);
     if (named != 0) {
       if (std::find(group.begin(), group.end(), named) == group.end()) {
+        // A roller turning on a pin on the follower is named by its pin.
+        for (const Mate& m : asmDoc.GetMates()) {
+          if (m.type != MateType::Revolute && m.type != MateType::Cylindrical)
+            continue;
+          const uint64_t o1 = m.a.occurrenceId, o2 = m.b.occurrenceId;
+          const auto inGroup = [&](uint64_t o) {
+            return std::find(group.begin(), group.end(), o) != group.end();
+          };
+          if ((o1 == named && inGroup(o2)) || (o2 == named && inGroup(o1))) {
+            w = std::string("`") + key + "` " + OccName(asmDoc, named) +
+                " turns on its own pin (mate " + std::to_string(m.id) +
+                "): name the pin with `roller: " + std::to_string(m.id) +
+                "` and the roller is the " + role + " that touches";
+            return false;
+          }
+        }
         w = std::string("`") + key + "` " + OccName(asmDoc, named) +
             " is not carried by its mate: it is not " + OccName(asmDoc, mov) +
             " or fastened to it";
@@ -930,9 +960,57 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
     *out = mov;
     return true;
   };
-  if (!pick(r.camOccurrence, s.movA, "cam", "cam", &s.cam) ||
-      !pick(r.followerOccurrence, s.movB, "follower", "follower", &s.follower))
+  if (!pick(r.camOccurrence, s.movA, "cam", "cam", &s.cam))
     return fail(w);
+  if (r.rollerMate != 0) {
+    // A roller on its own pin (docs/assemblies/relations.md#a-roller-on-
+    // its-own-pin): the pin's one side rides with the follower, the other
+    // is the roller, and the roller is what touches.
+    s.mr = asmDoc.FindMateById(r.rollerMate);
+    if (s.mr == nullptr)
+      return fail("`roller`: no mate " + std::to_string(r.rollerMate) +
+                  " (the revolute or cylindrical mate the roller turns on)");
+    if (s.mr->type != MateType::Revolute && s.mr->type != MateType::Cylindrical)
+      return fail("`roller` is the mate the roller turns on: a revolute or "
+                  "cylindrical mate (mate " +
+                  std::to_string(r.rollerMate) + " is neither)");
+    if (s.mr->id == s.ma->id || s.mr->id == s.mb->id)
+      return fail("`roller` is the roller's own pin, not mate a or b");
+    const std::vector<uint64_t> group = RigidGroup(asmDoc, s.movB);
+    const auto inGroup = [&](uint64_t o) {
+      return std::find(group.begin(), group.end(), o) != group.end();
+    };
+    const bool ra = inGroup(s.mr->a.occurrenceId),
+               rb = inGroup(s.mr->b.occurrenceId);
+    if (ra == rb)
+      return fail(
+          std::string("`roller` mate ") + std::to_string(r.rollerMate) +
+          (ra ? " has both its sides rigid with the follower: the roller "
+                "would not turn"
+              : " does not carry a roller on the follower: neither of its "
+                "sides is " +
+                    OccName(asmDoc, s.movB) + " or fastened to it"));
+    s.rBaseIsA = ra;
+    const uint64_t pinBase = ra ? s.mr->a.occurrenceId : s.mr->b.occurrenceId;
+    const uint64_t roller = ra ? s.mr->b.occurrenceId : s.mr->a.occurrenceId;
+    if (r.followerOccurrence != 0 && r.followerOccurrence != roller)
+      return fail("`follower` names " + OccName(asmDoc, r.followerOccurrence) +
+                  ", but the roller on mate " + std::to_string(r.rollerMate) +
+                  " is " + OccName(asmDoc, roller) +
+                  ": with a roller, the roller is the follower that touches");
+    const auto fr = frame(s.mr->a), gr = frame(s.mr->b);
+    if (!fr || !gr)
+      return fail("the roller's pin's connector does not resolve: " + w);
+    s.faR = *fr;
+    s.fbR = *gr;
+    s.follower = roller;
+    s.toPinBase = glm::inverse(asmDoc.FindById(s.movB)->Rigid()) *
+                  asmDoc.FindById(pinBase)->Rigid() *
+                  (s.rBaseIsA ? s.faR : s.fbR);
+  } else if (!pick(r.followerOccurrence, s.movB, "follower", "follower",
+                   &s.follower)) {
+    return fail(w);
+  }
   const Occurrence* camOcc = asmDoc.FindById(s.cam);
   const Occurrence* folOcc = asmDoc.FindById(s.follower);
   if (!camOcc || !folOcc)
@@ -955,7 +1033,9 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
            asmDoc.FindById(occ)->Rigid();
   };
   s.camExtra = extra(s.movA, s.cam);
-  s.folExtra = extra(s.movB, s.follower);
+  // A roller is taken at its pin's zero: round about the pin, it touches
+  // the same at any spin.
+  s.folExtra = s.mr ? RollerInMoving(s, 0.0) : extra(s.movB, s.follower);
   const glm::dmat4 planeWorld =
       asmDoc.FindById(s.baseA)->Rigid() * (s.aBaseIsA ? s.faA : s.fbA);
   const glm::dmat4 bBaseWorld =
@@ -1024,18 +1104,28 @@ bool PathOf(const Setup& s, double widthTol, Path* path, double* camSense,
 // last solve did: an exact key missed at every sample of a study and built
 // the table again, half a minute a time.
 std::string Key(const Setup& s, int toward) {
-  char b[96];
-  std::snprintf(b, sizeof b, "%p|%p|%d|%d|", s.camBody->shape.GeometryId(),
-                s.folBody->shape.GeometryId(), toward, int(s.turn));
+  char b[128];
+  std::snprintf(b, sizeof b, "%p|%p|%d|%d|%llu|", s.camBody->shape.GeometryId(),
+                s.folBody->shape.GeometryId(), toward, int(s.turn),
+                static_cast<unsigned long long>(s.mr ? s.mr->id : 0));
   return b;
 }
 
+// The roller in the plane frame at b = 0 and pin `phi`.
+glm::dmat4 RollerInPlane(const Setup& s, double phi) {
+  return s.planeToB *
+         MovingInBase(*s.mb, s.turn ? MateDof::Rotation : MateDof::Offset, 0.0,
+                      s.bBaseIsA, s.faB, s.fbB) *
+         RollerInMoving(s, phi);
+}
+
 struct Frames {
-  glm::dmat4 m[4];
+  glm::dmat4 m[5];
 };
 Frames FramesOf(const Setup& s) {
   return {{CamInPlane(s, 0.0), CamInPlane(s, 0.1), FollowerInPlane(s, 0.0),
-           FollowerInPlane(s, 0.1)}};
+           FollowerInPlane(s, 0.1),
+           s.mr ? RollerInPlane(s, 0.1) : glm::dmat4(1.0)}};
 }
 // Within a quarter of the tolerance at the outline's size: a translation
 // by that, a rotation by that over the size (1e-5 of it, the tolerance's
@@ -1043,7 +1133,7 @@ Frames FramesOf(const Setup& s) {
 bool SameFrames(const Frames& a, const Frames& b, double tolerance) {
   const double eps = 0.25 * tolerance;
   const double epsRot = eps / (tolerance * 1e5);
-  for (int i = 0; i < 4; i++)
+  for (int i = 0; i < 5; i++)
     for (int c = 0; c < 4; c++)
       for (int r = 0; r < 3; r++)
         if (std::abs(a.m[i][c][r] - b.m[i][c][r]) > (c == 3 ? eps : epsRot))
@@ -1085,6 +1175,7 @@ struct Prepared {
   double camSense = 1.0;
   CADShape camPlaced, folPlaced;
   double z = 0.0, tolerance = 0.0, width = 0.0;
+  std::optional<Roll> roll; // the pin's sense and centre, with a roller
 };
 
 std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
@@ -1119,10 +1210,152 @@ std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
   const double widthTol = std::max(p.tolerance / (zhi - zlo), 1e-9);
   if (!PathOf(*s, widthTol, &p.path, &p.camSense, why))
     return std::nullopt;
+  if (s->mr) {
+    // The roller's pin: parallel to the cam's axis, its sense and its
+    // centre in the plane (the fixed point of the roller's turn on it).
+    const glm::dmat4 r0 = RollerInPlane(*s, 0.0), r1 = RollerInPlane(*s, 0.1);
+    const glm::dmat4 rr = r1 * glm::inverse(r0);
+    const glm::dvec3 axis{rr[1][2] - rr[2][1], rr[2][0] - rr[0][2],
+                          rr[0][1] - rr[1][0]};
+    const double tilt =
+        std::atan2(std::hypot(axis.x, axis.y), std::abs(axis.z));
+    if (tilt > widthTol) {
+      *why = "the roller's pin (mate " + std::to_string(s->mr->id) + ") is " +
+             Num(angles::ToDegrees(tilt)) +
+             " degrees off the cam's axis: a roller on its own pin turns "
+             "about an axis parallel to the cam's";
+      return std::nullopt;
+    }
+    Roll roll;
+    roll.pin = s->mr->id;
+    const double c = rr[0][0], sn = rr[0][1];
+    roll.sense = std::atan2(sn, c) > 0.0 ? 1.0 : -1.0;
+    const glm::dvec2 t{rr[3][0], rr[3][1]};
+    const double a11 = 1 - c, a12 = sn, a21 = -sn, a22 = 1 - c;
+    const double det = a11 * a22 - a12 * a21;
+    roll.centre = {(t.x * a22 - a12 * t.y) / det,
+                   (a11 * t.y - a21 * t.x) / det};
+    p.roll = roll;
+  }
   return p;
 }
 
+// Whether cam angle `a` lies in one of the table's drops.
+bool InDropAt(const Table& t, double a) {
+  for (const Table::DropAt& d : t.drops)
+    if (Wrap2Pi(a - d.a) <= Wrap2Pi(d.aEnd - d.a))
+      return true;
+  return false;
+}
+
+// The roller's round outline and its rolling law
+// (docs/assemblies/relations.md#a-roller-on-its-own-pin). False with `*why`
+// when the roller is not round about its pin.
+bool BuildRoll(Model& m, std::string* why) {
+  Roll& rl = *m.roll;
+  // Round about the pin: the outline's support function about the centre
+  // is constant, to the contact tolerance (a bore inside does not count).
+  constexpr int kDirs = 720;
+  double lo = 1e300, hi = -1e300;
+  for (int k = 0; k < kDirs; k++) {
+    const double th = kTwoPi * k / kDirs;
+    const glm::dvec2 u{std::cos(th), std::sin(th)};
+    double h = -1e300;
+    for (glm::dvec2 p : m.followerOutline.pts)
+      h = std::max(h, glm::dot(p - rl.centre, u));
+    lo = std::min(lo, h);
+    hi = std::max(hi, h);
+  }
+  if (hi - lo > 2.0 * m.tolerance || !(lo > 0.0)) {
+    *why = "the roller on mate " + std::to_string(rl.pin) +
+           " is not round about its pin: its outline is " + Num(hi - lo) +
+           " mm out of round about the pin's axis (a roller is a disc on "
+           "its pin)";
+    return false;
+  }
+  // The radius the outline's own curves give where they touch (exact on a
+  // circle); the polygon's support falls short by its sagitta, which over a
+  // turn of rolling came to 1e-6 of the perimeter.
+  rl.radius = 0.5 * (lo + hi);
+  {
+    const Touch t0 = FirstTouch(m.camOutline, 0.0, m.followerOutline, m.path,
+                                m.toward, 0.0, m.tolerance);
+    if (t0.found &&
+        std::abs(std::abs(t0.followerRadius) - rl.radius) <= 2.0 * m.tolerance)
+      rl.radius = std::abs(t0.followerRadius);
+  }
+  // In the cam's frame a disc rolling on a curve turns by ds/R + dpsi, so
+  // in the plane it stands at psi_plane + s/R: integrated between exact
+  // touches on a grid fine enough that the chord is the arc to far below
+  // the tolerance. Over a drop the roller is off the cam: held.
+  constexpr int kN = 1440;
+  std::vector<glm::dvec2> camPt(kN + 1), camN(kN + 1), plN(kN + 1);
+  for (int k = 0; k <= kN; k++) {
+    const double a = kTwoPi * (k % kN) / kN;
+    const double ang = m.camSense * a;
+    const Touch t = FirstTouch(m.camOutline, ang, m.followerOutline, m.path,
+                               m.toward, 0.0, m.tolerance);
+    if (!t.found) {
+      *why = "the roller does not touch the cam at a driver angle of " +
+             Num(angles::ToDegrees(a)) + " degrees";
+      return false;
+    }
+    camPt[k] = Rot(-ang, t.point);
+    camN[k] = Rot(-ang, t.normal);
+    plN[k] = t.normal;
+  }
+  rl.theta.assign(kN + 1, 0.0);
+  for (int k = 0; k < kN; k++) {
+    const double a0 = kTwoPi * k / kN, a1 = kTwoPi * (k + 1) / kN;
+    double d = 0.0;
+    if (!InDropAt(m.table, a0) && !InDropAt(m.table, a1) &&
+        !InDropAt(m.table, 0.5 * (a0 + a1))) {
+      double dpsi = std::atan2(plN[k + 1].y, plN[k + 1].x) -
+                    std::atan2(plN[k].y, plN[k].x);
+      dpsi = std::remainder(dpsi, kTwoPi);
+      const glm::dvec2 nm = glm::normalize(camN[k] + camN[k + 1]);
+      // The chord, lengthened to the arc through both points with the
+      // normal's turn between them (exact on a circle, fourth order on a
+      // spline): a chord alone came up 1e-6 short per step.
+      const double turn =
+          std::atan2(camN[k].x * camN[k + 1].y - camN[k].y * camN[k + 1].x,
+                     glm::dot(camN[k], camN[k + 1]));
+      const double arc =
+          std::abs(turn) > 1e-12 ? (0.5 * turn) / std::sin(0.5 * turn) : 1.0;
+      const double ds = arc * glm::dot(camPt[k + 1] - camPt[k], J(nm));
+      d = dpsi + ds / rl.radius;
+    }
+    rl.theta[k + 1] = rl.theta[k] + d;
+  }
+  rl.perTurn = rl.theta[kN];
+  return true;
+}
+
 } // namespace
+
+double PinValue(const Model& m, double a) {
+  const Roll& rl = *m.roll;
+  const int n = static_cast<int>(rl.theta.size()) - 1;
+  const double turns = std::floor(a / kTwoPi);
+  const double x = (a - turns * kTwoPi) / kTwoPi * n;
+  const int k = std::clamp(static_cast<int>(std::floor(x)), 0, n - 1);
+  const double t = x - k;
+  // theta at any grid index, the turns counted.
+  const auto at = [&](int i) {
+    const int w = ((i % n) + n) % n;
+    return rl.theta[w] + std::floor(double(i) / n) * rl.perTurn;
+  };
+  const double p0 = at(k), p1 = at(k + 1);
+  const double m0 = 0.5 * (at(k + 1) - at(k - 1)),
+               m1 = 0.5 * (at(k + 2) - at(k));
+  const double t2 = t * t, t3 = t2 * t;
+  const double theta = (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 +
+                       (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1 +
+                       turns * rl.perTurn;
+  const double q = TableValue(m.table, a);
+  const double own = m.path.turn ? m.path.sense * q : 0.0;
+  return rl.sense * (theta - own);
+}
 
 std::string ContactProblem(const AssemblyDocument& asmDoc, const Relation& r,
                            const assembly::PartResolver& partById) {
@@ -1207,6 +1440,11 @@ std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
     *why = m->table.error;
     return nullptr;
   }
+  if (p->roll) {
+    m->roll = p->roll;
+    if (!BuildRoll(*m, why))
+      return nullptr;
+  }
   {
     std::lock_guard<std::mutex> lock(g_mu);
     g_stats.builds++;
@@ -1231,7 +1469,12 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
       base->Rigid() * (p->s.aBaseIsA ? p->s.faA : p->s.fbA);
   const glm::dvec3 g = conv::kGravity;
   double q = 0.0, scale = 0.0;
-  for (uint64_t id : RigidGroup(asmDoc, p->s.movB)) {
+  std::vector<uint64_t> moving = RigidGroup(asmDoc, p->s.movB);
+  if (p->s.mr) // the roller rides on its pin with the follower
+    for (uint64_t id : RigidGroup(asmDoc, p->s.follower))
+      if (std::find(moving.begin(), moving.end(), id) == moving.end())
+        moving.push_back(id);
+  for (uint64_t id : moving) {
     const Occurrence* o = asmDoc.FindById(id);
     if (!o || o->refKind != OccurrenceRef::Part || !partById)
       continue;

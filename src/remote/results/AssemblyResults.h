@@ -279,9 +279,11 @@ struct ContactTableRow {
   std::optional<double> bound_deg;
   std::vector<ContactDrop> drops;
   std::vector<std::array<double, 2>> bridges_deg;
+  std::optional<double> roller_radius_mm;
+  std::optional<double> roll_per_turn_deg;
 };
 LOBOLE_RESULT(ContactTableRow, points, tolerance_mm, bound_mm, bound_deg, drops,
-              bridges_deg)
+              bridges_deg, roller_radius_mm, roll_per_turn_deg)
 
 // A relation as list_relations lists it (docs/assemblies/relations.md).
 struct RelationRow {
@@ -324,6 +326,8 @@ struct RelationRow {
   std::optional<uint64_t> follower;
   std::optional<uint64_t> cam_body;
   std::optional<uint64_t> follower_body;
+  std::optional<uint64_t> roller;
+  std::optional<double> roller_phase_deg;
   std::optional<ContactTableRow> contact;
   std::optional<std::string> ratio_expr;
   std::optional<std::string> phase_expr;
@@ -343,10 +347,11 @@ LOBOLE_RESULT(RelationRow, dof_a, dof_b, id, kind, mate_a, mate_b, name, phase,
               drives, lead, constant, held, terms, duration_deg, error, motion,
               period_deg, slots, start_deg, step, table, mate_b_path,
               mate_a_path, internal, lift, profile, ride, teeth, toward, cam,
-              follower, cam_body, follower_body, contact, ratio_expr,
-              phase_expr, constant_expr, start_deg_expr, step_expr,
-              period_deg_expr, duration_deg_expr, lift_expr, ratio_mm_per_deg,
-              ratio_deg_per_mm, teeth_planet_sun, teeth_planet_ring)
+              follower, cam_body, follower_body, roller, roller_phase_deg,
+              contact, ratio_expr, phase_expr, constant_expr, start_deg_expr,
+              step_expr, period_deg_expr, duration_deg_expr, lift_expr,
+              ratio_mm_per_deg, ratio_deg_per_mm, teeth_planet_sun,
+              teeth_planet_ring)
 
 struct RelationList {
   std::vector<RelationRow> relations;
