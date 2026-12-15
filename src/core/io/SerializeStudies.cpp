@@ -297,7 +297,7 @@ json StudyToJson(const fem::Study& s) {
         if (!l.face.name.empty()) // v285: empty, the mate's connector face
           lj["face"] = ElementRefJson(l.face);
       } else if (l.type != fem::LoadType::HeatGeneration &&
-                 l.type != fem::LoadType::Preload) // vNEXT: on its screw
+                 l.type != fem::LoadType::Preload) // v295: on its screw
         lj["face"] = ElementRefJson(l.face);
       // v285: a mate_reaction load's source, a spread load's point and
       // wrench, a remote load's moment.
@@ -810,7 +810,7 @@ fem::Study StudyFromJson(const json& j) {
         l.face = ElementRefFromJson(lj.at("face"));
       }
     } else if (l.type == fem::LoadType::Preload) {
-      // vNEXT: anchored on its screw, `occurrence`
+      // v295: anchored on its screw, `occurrence`
       // (docs/simulation/README.md#bolt-preload).
       if (lj.contains("face") || l.contactWith != 0 || l.occurrenceId == 0)
         throw std::runtime_error("load " + std::to_string(l.id) +
@@ -1364,7 +1364,7 @@ json FieldsToJson(const fem::FemResults& r, ResultArrayWriter& w) {
                     {"nodes", f.nodes}});
     out["interfaces"] = std::move(is);
   }
-  // vNEXT: each preloaded screw's tension in this case
+  // v295: each preloaded screw's tension in this case
   // (docs/simulation/README.md#bolt-preload).
   if (!r.bolts.empty()) {
     json bs = json::array();
@@ -1514,7 +1514,7 @@ fem::FemResults FieldsFromJson(const json& j, const FieldReader& f) {
     }
     r.interfacesRead = true;
   }
-  if (j.contains("bolts")) { // vNEXT
+  if (j.contains("bolts")) { // v295
     const json& bs = j.at("bolts");
     if (!bs.is_array())
       throw std::runtime_error("a result's bolts is a list of {load, screw, "

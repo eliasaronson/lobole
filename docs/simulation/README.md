@@ -3340,7 +3340,7 @@ loads plus the bolts' forces (`fem::BoltClamp`), so the residual
 |Ku - f| <= 1e-6 |f| is checked as every answer's is, and stresses,
 reactions and interface forces come from u by the one path. Each case's
 result keeps `bolts` {load, screw, preload_n, force_n, stiffness_n_mm,
-member_stiffness_n_mm} (vNEXT); the member stiffness is 1/H_jj, the clamped
+member_stiffness_n_mm} (v295); the member stiffness is 1/H_jj, the clamped
 parts' own between the bearing faces, and `study_results` adds the joint
 constant k_b / (k_b + k_m) per screw.
 

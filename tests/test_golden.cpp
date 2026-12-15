@@ -2435,7 +2435,7 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             CHECK(l->reaction.side == (side.empty() ? 0 : side[0]));
             CHECK(l->face.name == row[6].get<std::string>());
           }
-        // vNEXT: a screw's preload, [study, load, screw, preload_n,
+        // v295: a screw's preload, [study, load, screw, preload_n,
         // its expression] -- 0 and "" its own tightening
         // (docs/simulation/README.md#bolt-preload).
         if (expect.contains("preloads"))
