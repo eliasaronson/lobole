@@ -430,7 +430,7 @@ def round125(raw):
     return decade * (5.0 if mant >= 5.0 else 2.0 if mant >= 2.0 else 1.0)
 
 
-def plan_actions(els, state, grow=None):
+def plan_actions(els, state, grow=None, inside=None):
     """[action] for every body, face and edge of the active part, and the
     entities that could not be tried {unnamed_faces, capped}. An action is
     {entity, family, action, calls, expect, check?}. `grow(refs)` is the
@@ -438,6 +438,7 @@ def plan_actions(els, state, grow=None):
     the feature) are planned through; without it they are not planned."""
     features = state.get("features", [])
     order = {f["id"]: i for i, f in enumerate(features)}
+    by_id = {f["id"]: f for f in features}
     bodies = state.get("bodies", [])
     out, info = [], {"unnamed_faces": 0, "capped_bodies": []}
     # A reference is {feature_id: the body's created_by, element}: bodies
@@ -538,7 +539,7 @@ def plan_actions(els, state, grow=None):
         for f in b["faces"]:
             kind = f.get("kind")
             if f in planar:
-                plane_actions(f, b, faces, cb, size, least, add, ref, feature,
+                plane_actions(f, b, faces, cb, ext, least, add, ref, feature,
                               shell=shell_on is None or f["name"] in shell_on)
             elif kind == "cylinder" and f.get("radius"):
                 dia = 2.0 * f["radius"]
@@ -555,11 +556,14 @@ def plan_actions(els, state, grow=None):
         newest = max((m for m in made if m in order), key=lambda m: order[m],
                      default=cb)
         bel = {"name": str(cb)}
-        if ext[0] > 0:
+        spacing = pattern_spacing(
+            b, cb, newest, lo, hi, cuts_body(by_id.get(newest, {})),
+            None if inside is None else lambda p: inside(cb, p))
+        if spacing:
             add("body", bel, "body.pattern_linear", [feature({
                 "type": "Pattern", "name": "AM pattern", "kind": "linear",
                 "source_id": newest, "axis": {"kind": "x"}, "count": 2,
-                "spacing": round(1.5 * ext[0], 6)})], "any")
+                "spacing": spacing})], "any")
         add("body", bel, "body.pattern_circular", [feature({
             "type": "Pattern", "name": "AM pattern", "kind": "circular",
             "source_id": newest, "axis": {"kind": "z"}, "count": 3,
@@ -576,6 +580,95 @@ def plan_actions(els, state, grow=None):
 
 
 WORLD = ((0, "yz"), (1, "xz"), (2, "xy"))
+
+
+def point_inside(inst, cb, p):
+    """Whether point `p` is in the matter of body `cb` (measure's snapped
+    point, `inside`)."""
+    from lobole.errors import Refused
+    try:
+        ans = inst.request("measure", {"a": {"feature_id": cb,
+                                             "point_mm": p}})
+    except Refused:  # a body it cannot say of (a mesh's: not patterned)
+        return False
+    return bool((ans.get("snapped_a") or {}).get("inside"))
+DRAFT_DEG = 2.0  # the draft's angle where the body leaves room for it
+
+
+def pattern_spacing(b, cb, newest, lo, hi, cuts, inside=None):
+    """The linear pattern's step along X. The body's own feature is repeated
+    clear of itself, 1.5 x its X extent apart, as the Pattern tool does; so
+    is a later feature that added to the body, whose copy is a lump of its
+    own. A later feature that CUT the body (`cuts`) is repeated by its tool
+    (PatternFeature::ExecuteToolPattern), which belongs on the body: a step
+    of 1.5 x the body's extent put every copy past its far side, where a cut
+    removes nothing and says so. That one steps to where the body has
+    matter: a quarter, an eighth or three eighths of the body's X extent,
+    towards the body's middle from the feature's faces first, the first step
+    that moves a point of the cut's tool (tool_points) into the body (`inside(point)`, measure's snapped point); with no
+    `inside` to ask, a quarter towards the middle. None -- not tried --
+    when there is no X extent to step by, or no step reaches matter: a bore
+    along X moved along its own axis stays in its own hole."""
+    ext = hi[0] - lo[0]
+    if ext <= 0:
+        return None
+    # The feature's own faces, not a later pattern's copies of them
+    # ("<name>#<instance>"): its tool is what is repeated.
+    own = [f for f in b["faces"] if f.get("made_by") == newest
+           and "centroid" in f and "#" not in f["name"]]
+    if newest == cb or not cuts or not own:
+        return round(1.5 * ext, 6)
+    pts = tool_points(own, 1e-3 * max(hi[i] - lo[i] for i in range(3)))
+    mid = sum(f["centroid"][0] for f in own) / len(own)
+    toward = 1.0 if mid <= 0.5 * (lo[0] + hi[0]) else -1.0
+    steps = [sign * k * ext / 8.0 for k in (2, 1, 3)
+             for sign in (toward, -toward)]
+    if inside is None:
+        return round(steps[0], 6)
+    # Only points that are out of the body now: a partial cylinder's
+    # centroid is off its axis, and a point nine tenths of its radius from
+    # it can be in the matter beside the cut.
+    pts = [p for p in pts if not inside(p)]
+    for step in steps:
+        if any(inside([p[0] + step, p[1], p[2]]) for p in pts):
+            return round(step, 6)
+    return None
+
+
+def tool_points(faces, eps):
+    """Points in what a cut took away, next to the faces it left: a plane's
+    centroid moved `eps` off it along its outward normal (out of the body,
+    into the cut); a curved face's centroid, off the face (a whole bore's is
+    on its axis), and a cylinder's points nine tenths of its radius from it,
+    square to its axis. None is on a face: a point on the body's surface is
+    inside or not by the kernel's noise."""
+    out = []
+    for f in faces:
+        c = f["centroid"]
+        if f.get("kind") == "plane" and "normal" in f:
+            out.append([c[i] + eps * f["normal"][i] for i in range(3)])
+            continue
+        out.append(list(c))
+        if f.get("kind") == "cylinder" and f.get("axis") and \
+                f.get("radius"):
+            a = f["axis"]
+            w = [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0]
+            d = _dot(w, a)
+            u = [w[i] - d * a[i] for i in range(3)]
+            n = math.sqrt(_dot(u, u))
+            u = [x / n for x in u]
+            v = _cross(a, u)
+            for e in (u, v):
+                for sign in (1.0, -1.0):
+                    out.append([c[i] + sign * 0.9 * f["radius"] * e[i]
+                                for i in range(3)])
+    return out
+
+
+def cuts_body(feature):
+    """Whether a feature (get_state's) removes from the body it acts on: a
+    Hole, or a mode `cut`."""
+    return feature.get("type") == "Hole" or feature.get("mode") == "cut"
 
 
 def direct_actions(f, cb, lo, hi, ext, least, add, ref, feature):
@@ -661,8 +754,24 @@ def feature_actions(b, cb, ext, shell_on, add, ref, feature, grow):
             "faces": refs, "translate_mm": t})], "same")
 
 
-def plane_actions(f, b, faces, cb, size, least, add, ref, feature,
+def draft_angle(reach, wall):
+    """The draft's angle in degrees: 2, or less where 2 would move a face
+    more than a tenth of the body's thinnest wall (its least extent where
+    none measures) -- the faces tilt about the neutral plane at the body's
+    base, so the farthest moves by `reach`, the body's extent along the
+    pull, times tan(angle). Rounded down to 1, 2 or 5 x 10^n; 0 (not
+    tried) when nothing measures. At a literal 2 deg a slender bar or a
+    thin shelled wall came back changed by a quarter to all of its volume,
+    with the Draft's own warning saying so."""
+    if not reach or reach <= 0 or not wall or wall <= 0:
+        return 0.0
+    return min(DRAFT_DEG, round125(math.degrees(math.atan(0.1 * wall /
+                                                          reach))))
+
+
+def plane_actions(f, b, faces, cb, ext, least, add, ref, feature,
                   shell=True):
+    size = max(ext)
     c, n, u, v = face_frame(f)
     p, r0 = f.get("inside_point"), f.get("inset_mm", 0.0)
     if p is not None and r0 and r0 > 0:
@@ -703,9 +812,10 @@ def plane_actions(f, b, faces, cb, size, least, add, ref, feature,
             "thickness": t, "open_faces": [ref(f)]})], "cut")
     # Draft: the faces next to it that stand square to it, about the world
     # plane square to it.
-    neutral = next((name for i, name in WORLD if abs(abs(n[i]) - 1) < 1e-9),
-                   None)
-    if neutral:
+    axis, neutral = next(((i, name) for i, name in WORLD
+                          if abs(abs(n[i]) - 1) < 1e-9), (None, None))
+    angle = draft_angle(ext[axis], wall) if neutral else 0.0
+    if neutral and angle > 0:
         side = set()
         for e in b["edges"]:
             if f["name"] not in e.get("faces", []):
@@ -722,7 +832,7 @@ def plane_actions(f, b, faces, cb, size, least, add, ref, feature,
         if side:
             add("face", f, "face.draft", [feature({
                 "type": "Draft", "name": "AM draft", "body_id": cb,
-                "angle_deg": 2.0, "neutral_plane": neutral,
+                "angle_deg": angle, "neutral_plane": neutral,
                 "faces": [ref({"name": s}) for s in sorted(side)]})], "any")
     add("face", f, "face.frame", [feature({
         "type": "Frame", "name": "AM frame", "kind": "from_element",
@@ -1194,7 +1304,8 @@ class Worker:
             m, p, timeout=geometry_record.RECORD_TIMEOUT_S), deep=DEEP)
         plan, info = plan_actions(
             els, ctx.state,
-            grow=lambda refs: inst.request("grow_faces", {"faces": refs}))
+            grow=lambda refs: inst.request("grow_faces", {"faces": refs}),
+            inside=lambda cb, p: point_inside(inst, cb, p))
         info["list_s"] = round(time.time() - t, 3)
         info["geometry"] = built
         named_edges = sum(len(b["edges"]) for b in els.get("bodies", []))
@@ -1904,7 +2015,8 @@ def cmd_determinism(args, corpus):
                     plan, _ = plan_actions(
                         els, ctx.state,
                         grow=lambda refs: inst.request(
-                            "grow_faces", {"faces": refs}))
+                            "grow_faces", {"faces": refs}),
+                        inside=lambda cb, p: point_inside(inst, cb, p))
                     names = sorted({a["entity"] for a in plan})
                     seen = {}
                     for act in (plan if attempt == 0 else plan[::-1]):
@@ -2222,6 +2334,38 @@ def self_test():
                         "different")
     if same_family(close, close[:3] + [member(11961.99)]):
         problems.append("a family member 3e-3 mm3 off was judged the same")
+    # The draft's angle and the pattern's step are derived from the part.
+    # A 2 deg draft of a 100 mm bar 10 mm thick moved its far end 3.5 mm and
+    # changed it by half; a cut's copy 1.5 x the body's extent away landed
+    # past the body, and one along a bore's own axis stays in the bore.
+    for reach, wall, want in ((10.0, 10.0, 2.0), (100.0, 10.0, 0.5),
+                              (60.0, 0.66, 0.05), (0.0, 1.0, 0.0)):
+        got = draft_angle(reach, wall)
+        if abs(got - want) > 1e-12:
+            problems.append(f"draft_angle({reach}, {wall}) is {got}, want "
+                            f"{want}")
+    plate = {"faces": [
+        {"name": "3/p1/bore", "made_by": 3, "kind": "cylinder",
+         "centroid": [8.0, 5.0, 2.5], "axis": [0.0, 0.0, -1.0],
+         "radius": 1.0},
+        {"name": "3/p1/bore#1", "made_by": 3, "kind": "cylinder",
+         "centroid": [2.0, 5.0, 2.5], "axis": [0.0, 0.0, -1.0],
+         "radius": 1.0}]}
+    lo, hi = [0.0, 0.0, 0.0], [10.0, 10.0, 5.0]
+
+    def in_plate(p):  # a 10 x 10 x 5 plate with the bore at x = 8 through
+        return (all(lo[i] < p[i] < hi[i] for i in range(3)) and
+                math.hypot(p[0] - 8.0, p[1] - 5.0) > 1.0)
+    for name, args, want in (
+            ("the body's own feature", (1, 1, False, in_plate), 15.0),
+            ("a boss", (1, 3, False, in_plate), 15.0),
+            ("a bore across X", (1, 3, True, in_plate), -2.5),
+            ("a bore along X", (1, 3, True, lambda p: False), None)):
+        cb, newest, cuts, inside = args
+        got = pattern_spacing(plate, cb, newest, lo, hi, cuts, inside)
+        if got != want:
+            problems.append(f"pattern_spacing of {name} is {got}, want "
+                            f"{want}")
     # The committed baseline is in the shape this tool writes it, one line
     # per entity, so a diff names the entity that moved. A formatter that
     # reflowed it once (clang-format's JSON mode, from a bare
@@ -2250,7 +2394,8 @@ def self_test():
           "message, a hole that added and an undo that did not undo were each "
           "judged right; swapped ordinal pieces are no regression, a lost "
           "pass and an unknown finding are; a family's close members in two "
-          "orders are one family")
+          "orders are one family; the draft's angle and the pattern's step "
+          "follow the part")
     return 0
 
 
