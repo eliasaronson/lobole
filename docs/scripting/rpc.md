@@ -1049,18 +1049,23 @@ read — so there is no second table to drift from it:
   with neither is refused `missing_argument`, with both `invalid_argument`,
   naming the keys. A contract has one group, of two keys or more.
 
-A row with no parameters (`""`) is a complete contract already. Typed today:
-`add_assembly`, `add_configuration`, `add_feature`, `add_mate`,
-`add_occurrence`, `add_part`, `batch`, `check_geometry`, `create_drawing`,
-`delete_feature`, `delete_part`, `describe`, `export_drawing`,
-`export_step`, `frame`, `get_state`, `interference`, `list_configurations`,
-`list_elements`, `list_occurrences`, `mass_properties`, `measure`,
-`modify_feature`, `open_project`, `remove_mate`, `rename_part`,
-`run_motion_study`, `run_study`, `save_project`,
-`set_active_configuration`, `set_active_part`, `set_mate`, `set_material`,
-`set_occurrence_transform`, `set_variable`, `view` — the most-called
-methods across the tests, generators, benchmarks and the SDK. CAM's rows,
-whose keys go through field tables, and the free-form rows are not typed.
+A row with no parameters (`""`) is a complete contract already. Every row
+is typed but `set_settings`, whose keys are the preference table's, each of
+its own type, which `settings::ApplyJson` checks against that table (an
+unknown one is refused naming the table's). `geometry_snapshot` and
+`validate_snapshot` keep names in their column because the
+[inspection contracts](#inspection-contracts) type them. A new row cannot
+arrive untyped: `rpc_typed_requests_gate` fails it, and keeps its list of
+exceptions to the rows that still need one, each with its reason.
+
+A key whose meaning another key decides is typed as loosely as the
+contract can say and checked inside: `object` for a spec its own parser
+reads (a requirement's `measure`, a fastener's `through`), `any[]` for a
+list of mixed or nested entries (a cam's `lift` table, a constraint's
+`refs`). Where one branch serves several methods (`fillet`, `mirror`,
+`offset` and `pattern`; `add_section` and `update_section`), each reads its
+own keys under `m == "..."`, so each row lists only its own, and a key that
+belongs to another method is refused as unknown before the handler runs.
 
 `src/remote/RpcContract.{h,cpp}` parses a column and renders it as the JSON
 Schema subset [below](#inspection-contracts) (plus `anyOf`, `null`,
@@ -1078,7 +1083,11 @@ Kept true by:
 - `rpc_params_gate` — a typed row parses, its `?` is exactly where the
   handler reads the key with `value()`/`contains()` (a key only ever read
   with `at()` is required), and every literal of an enum is one the branch
-  compares against (a vocabulary the parser owns is `@name` instead).
+  compares against (a vocabulary the parser owns is `@name` instead). Two
+  keys read with `at()` may still be optional: one key of a choice
+  (`key^group`), and a number beside its expression twin (`scale` and
+  `scale_expr`, [below](#numbers-that-take-an-expression)), which the twin
+  alone puts in place.
 - `rpc_contracts_smoke` — every contracted row's server schema equals the
   Python reading of it (`tools/rpc_contract.py`) and every `@name` is a
   published vocabulary; each typed method refuses a missing key, a wrong
@@ -1086,6 +1095,8 @@ Kept true by:
   nothing; the SDK's preflight refusal equals the server's; and the
   revision guard below.
 - `test_rpc_contract.cpp` — the grammar, its schema and its messages.
+- `rpc_typed_requests_gate` — every row is typed, or on its exception
+  list with a reason; a listed row that is typed now, or gone, fails too.
 
 ### Typed results
 
@@ -1505,6 +1516,22 @@ and answers with the revision after its last. The key is the dispatcher's,
 not the handler's: a
 row lists it as `expect_revision?:revision` and `rpc_params_gate` knows no
 branch reads it.
+
+An assembly's writes and a CAM job's are guarded the same way, against the
+tab's own revision: `part_id` is the tab's id (as `list_parts` numbers
+it), `instance` a counter the document draws when it is made — never its
+address, which a later document can reuse — and `version` its save stamp,
+which every edit moves. Assembly writes:
+`add_occurrence`, `remove_occurrence`, `set_occurrence_transform`, the
+other `set_occurrence_*` edits, `add_mate`, `set_mate`, `remove_mate`,
+`add_relation`, `set_relation`, `remove_relation`, the assembly cuts, the
+exploded views, the motion studies and the placed and fitted standard parts.
+CAM job writes: the job's parts, placement and fixtures, its setups and its
+operations. A CAM call that names its `job` is checked against that job,
+whichever tab is in front, so a guard read from `list_cam_setups` still
+holds after the call switches tabs. `list_occurrences`, `list_cam_setups`
+and `list_job_parts` report the `revision` to guard with, and a refused
+batch's rollback puts the version back where it was.
 
 Similarly, `report_evidence` checks each row's `input_hash` against the
 requirement's current input hash (`list_requirements`'s

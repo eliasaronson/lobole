@@ -1837,6 +1837,11 @@ set_tests_properties(flake_submodules_gate PROPERTIES TIMEOUT 30)
 add_test(NAME rpc_params_gate
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_params_gate.py)
 set_tests_properties(rpc_params_gate PROPERTIES TIMEOUT 60)
+# Every RPC row carries a typed request, or is on the gate's short list of
+# free-form ones with a reason (docs/scripting/rpc.md#typed-contracts).
+add_test(NAME rpc_typed_requests_gate
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_typed_requests_gate.py)
+set_tests_properties(rpc_typed_requests_gate PROPERTIES TIMEOUT 60)
 
 add_test(NAME rpc_returns_gate
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_returns_gate.py)

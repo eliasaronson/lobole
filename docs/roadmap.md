@@ -227,15 +227,6 @@ them:
 
 ## 6. The agent interface
 
-- **Typed contracts for the rest of the request surface.** Every RPC answer
-  is struct-backed (`remote::Returns<T>()`), enforced server-side and typed in
-  `python/lobole/rpc.py`, and the most-used methods also have typed request
-  rows — validated before the handler, published as `request_schema`, typed
-  in the SDK stubs — with a revision guard on part writes
-  ([scripting/rpc.md](scripting/rpc.md#typed-contracts)). The other rows'
-  `params`, CAM's among them, still name keys only, so their wrong request
-  types are caught inside the handler; and the revision guard covers the
-  active part's writes, not an assembly's or a job's.
 - Putting the current selection into an agent's context unasked: the
   workflow prompt has the agent read `get_state`'s `selection` before it
   acts on "this" ([mcp.md](scripting/mcp.md#the-workflow-prompt)).

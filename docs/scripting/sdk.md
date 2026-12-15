@@ -30,7 +30,7 @@ every documented method becomes an attribute:
 `app.add_feature(...)`, `app.contact_report(...)`, `app.frame(...)`. Keyword
 arguments are checked against the row's parameter list before the round
 trip, and a wrong one is refused naming the keys the method does take
-(free-form methods such as `add_constraint` accept anything). Methods with a
+(`set_settings`, the one free-form method, checks its own). Methods with a
 [typed contract](rpc.md#typed-contracts) are validated against the
 `request_schema` `describe` publishes, so a wrong type or enum is refused
 client-side with the same diagnostic the server would give, without the
