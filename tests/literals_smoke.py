@@ -241,7 +241,7 @@ def main():
         expect(variables(d) == vars_before, "part-scope undo left variables")
 
         # Refusals name what is accepted.
-        refused(d, "extract_variables", "'project' (the default) or 'part'",
+        refused(d, "extract_variables", "must be one of: project, part",
                 scope="global")
         refused(d, "extract_variables", "distance", feature_ids=[block_id],
                 fields=["radius"])

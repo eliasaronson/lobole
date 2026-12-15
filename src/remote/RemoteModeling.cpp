@@ -1077,7 +1077,7 @@ static constexpr MethodDoc ModelingMethods[] = {
     {"select_feature",
      "Select a feature by index or feature_id (-1/0 clears); "
      "drives the same selection the tree uses.",
-     "feature_id, index", remote::NeedsPart, remote::Returns<Done>()},
+     "feature_id?:int, index?:int", remote::NeedsPart, remote::Returns<Done>()},
     {"accept_pending",
      "Commit the pending (preview) feature, like clicking the checkmark.", "",
      remote::NeedsPart, remote::Returns<ProjectEdit>()},
@@ -1197,7 +1197,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "answers the plan without making parts. A body that fits whole answers "
      "fits_whole and makes nothing "
      "(docs/topopt/README.md#split-for-printing).",
-     "body, bed_mm, cuts, dry_run, part, prefix",
+     "bed_mm:number[3], body?:string, cuts?:object[], dry_run?:bool, "
+     "part?:int|string, prefix?:string",
      remote::NeedsPart | remote::NotInBatch,
      remote::Returns<PrintSplitAnswer>()},
     {"update_derived",
@@ -1210,7 +1211,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "that follows its source (`follow`, the default) is retaken at the "
      "gates anyway -- an RPC that reads geometry answers `links_updated` "
      "-- so this is for one with follow off (docs/modeling/derived.md).",
-     "all, feature_id, index", remote::NeedsPart,
+     "all?:bool, feature_id?:int, index?:int", remote::NeedsPart,
      remote::Returns<DerivedUpdated>()},
     {"set_derived_follow",
      "Turn a Derived feature's, or a hole-pattern copy's, `follow` on or off "
@@ -1219,7 +1220,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "gates (docs/modeling/derived.md#copies-that-keep-up); one that does "
      "not stays as taken until update_derived, and get_state reads it "
      "stale when behind. Returns {regen, digest}.",
-     "feature_id, follow", remote::NeedsPart | remote::Deferrable,
+     "feature_id:int, follow:bool", remote::NeedsPart | remote::Deferrable,
      remote::Returns<PartEdit>()},
     {"derive_occurrence",
      "In an in-context edit (edit_in_context): add a Derived copy of a "
@@ -1228,8 +1229,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "reference?: true, bodies?: [created_by ids], body_names?: [names]}. "
      "Returns {index, id, "
      "regen, digest}. Refused past a part's 50 000 features.",
-     "bodies, body_names, name, occurrence, reference", remote::NeedsPart,
-     remote::Returns<FeaturePlaced>()},
+     "bodies?:int[], body_names?:string[], name?:string, "
+     "occurrence:int, reference?:bool",
+     remote::NeedsPart, remote::Returns<FeaturePlaced>()},
     {"derive_pattern",
      "In an in-context edit (edit_in_context): add a COPY of a neighbour "
      "occurrence's hole pattern on a flat face of the part being edited, "
@@ -1243,8 +1245,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "parallel to the pattern's anchor plane (naming the angle) or not "
      "within 0.1 mm of it (naming the gap). Returns {index, id, regen, "
      "digest} (docs/modeling/holes-and-threads.md#a-copy-from-another-part).",
-     "face, name, occurrence, pattern", remote::NeedsPart,
-     remote::Returns<FeaturePlaced>()},
+     "face:object, name?:string, occurrence:int, pattern:int",
+     remote::NeedsPart, remote::Returns<FeaturePlaced>()},
     {"modify_feature",
      "Change a feature to `feature` JSON; one undo step; returns {regen} "
      "(and `print` for a Thread on a printed part, as add_feature, its "
@@ -1402,7 +1404,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "resolving is reported in every regen summary's warnings and in "
      "get_state, never dropped. {feature_id|body, element} with no optional "
      "field clears that face, even a stale one.",
-     "body, body_name, color, element, feature_id, metallic, roughness",
+     "body?:int, body_name?:string, color?:number[3], element?:string, "
+     "feature_id?:int, metallic?:number, roughness?:number",
      remote::NeedsPart, remote::Returns<AppearanceSet>()},
     {"set_rollback",
      "Move the rollback bar: only features before it regenerate. Takes "
@@ -1410,11 +1413,12 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(features [0, index) regenerate; -1 = end). Answers {rollback, "
      "regen, digest}: the bodies as of the bar, against those shown "
      "before -- an intermediate state read in the same call.",
-     "feature_id, index", remote::NeedsPart, remote::Returns<RollbackSet>()},
+     "feature_id^at:int, index^at:int", remote::NeedsPart,
+     remote::Returns<RollbackSet>()},
     {"suppress_feature",
      "Toggle suppression by feature_id; suppressed "
      "features are skipped but keep parameters.",
-     "feature_id, suppressed", remote::NeedsPart | remote::Deferrable,
+     "feature_id:int, suppressed:bool", remote::NeedsPart | remote::Deferrable,
      remote::Returns<PartEdit>()},
     {"build_feature",
      "Build a feature whose off-the-frame build was cancelled -- a heavy "
@@ -1449,8 +1453,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "the sketch naming it "
      "(docs/sketching/README.md#projecting-an-imported-part). kind: "
      "face | edge; anything else is refused.",
-     "element, feature_id, kind, sketch_id", remote::NeedsPart,
-     remote::Returns<GeometryProjected>(), 1, "sketch"},
+     "element:string, feature_id:int, kind?:string, sketch_id:int",
+     remote::NeedsPart, remote::Returns<GeometryProjected>(), 1, "sketch"},
     {"project_section",
      "Draw where a sketch's plane cuts the bodies before it -- a scan's mesh "
      "body or a B-Rep -- into the sketch as locked construction geometry "
@@ -1559,8 +1563,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "centre. `show_always` (default false) draws it whenever its sketch is "
      "shown and in quick stills, not only while the sketch is edited. "
      "Returns image_id, and the placement as both `at` and `origin`.",
-     "at, opacity, origin, path, rotation, rotation_deg, show_always, "
-     "sketch_id, units_per_pixel",
+     "at?:number[2], opacity?:number, origin?:number[2], "
+     "rotation?:number, rotation_deg?:number, show_always?:bool, "
+     "sketch_id:int, units_per_pixel?:number, path:string",
      remote::NeedsPart, remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"set_reference_image",
      "Update an underlay's placement, opacity or visibility (`hidden`; "
@@ -1570,16 +1575,18 @@ static constexpr MethodDoc ModelingMethods[] = {
      "corner, never both; a new `rotation`/`rotation_deg` or "
      "`units_per_pixel` with neither keeps the CENTRE where it was. Returns "
      "the placement as both `at` and `origin`.",
-     "at, hidden, image_id, opacity, origin, rotation, rotation_deg, "
-     "show_always, sketch_id, units_per_pixel",
+     "at?:number[2], opacity?:number, origin?:number[2], "
+     "rotation?:number, rotation_deg?:number, show_always?:bool, "
+     "sketch_id:int, units_per_pixel?:number, hidden?:bool, image_id:int",
      remote::NeedsPart, remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"calibrate_reference_image",
      "Scale an underlay so two picked image points span a given distance, in "
      "sketch MILLIMETRES — which is what sets its units_per_pixel.",
-     "align, distance, image_id, p1, p2, sketch_id", remote::NeedsPart,
-     remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
+     "align?:'none'|'horizontal'|'vertical', distance:number, "
+     "image_id:int, p1:number[2], p2:number[2], sketch_id:int",
+     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"delete_reference_image", "Remove an underlay by {sketch_id, image_id}.",
-     "image_id, sketch_id", remote::NeedsPart,
+     "image_id:int, sketch_id:int", remote::NeedsPart,
      remote::Returns<ReferenceImageAnswer>(), 1, "sketch"},
     {"add_constraint",
      "Append one sketch constraint {sketch_id, kind, refs, value?/expr?}; "
@@ -1614,18 +1621,21 @@ static constexpr MethodDoc ModelingMethods[] = {
      "and add_constraint with `expr` naming it: one undo step with "
      "set_variable's scope \"part\"; a project variable is undone on its "
      "own, a second step.",
-     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>(), 1, "sketch"},
+     "driven?:bool, expr?:string, kind:string, refs:any[], "
+     "sketch_id:int, value?:number, value_deg?:number",
+     remote::NeedsPart, remote::Returns<ConstraintsAdded>(), 1, "sketch"},
     {"add_constraints",
      "Append MANY constraints in one solve+regen+undo step: "
      "{sketch_id, constraints: [...]}, each spec as add_constraint's. "
      "Judged over the whole list: one refused spec adds nothing and the "
      "error names its index (constraints[i]). `measured` (when any spec is "
      "driven) lists each spec's measure, null for a driving one.",
-     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>(), 1, "sketch"},
+     "constraints:object[], sketch_id:int", remote::NeedsPart,
+     remote::Returns<ConstraintsAdded>(), 1, "sketch"},
     {"delete_entity",
      "Delete a sketch entity by {sketch_id, entity_id}, "
      "dropping constraints that reference it.",
-     "entity_id, sketch_id", remote::NeedsPart,
+     "entity_id:int, sketch_id:int", remote::NeedsPart,
      remote::Returns<EntityDeleted>(), 1, "sketch"},
     {"fillet",
      "Sketch fillet: round the corner two curves make at a shared end "
@@ -1641,8 +1651,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "kind, where, poles (0-based), text}], or {spline, expression, poles, "
      "text} for a pole's expression; `text` says it as the sketch shows "
      "it).",
-     "entity1, entity2, near, radius, sketch_id", remote::NeedsPart,
-     remote::Returns<SketchOpAnswer>(), 1, "sketch"},
+     "entity1:int, entity2:int, near?:number[2], radius:number, "
+     "sketch_id:int",
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"split",
      "Sketch split: cut a line, an arc, a circle, an ellipse, an elliptical "
      "arc or a spline into pieces that stay one curve {sketch_id, "
@@ -1667,20 +1678,20 @@ static constexpr MethodDoc ModelingMethods[] = {
      "refused by name. Returns entity_ids in order along the curve (the "
      "first keeps the id; of a spline's pieces the longest does), dropped, "
      "dof, regen, digest.",
-     "at, crossing, entity_id, sketch_id", remote::NeedsPart,
-     remote::Returns<EntitySplit>(), 1, "sketch"},
+     "at:any[], crossing?:int|null|any[], entity_id:int, sketch_id:int",
+     remote::NeedsPart, remote::Returns<EntitySplit>(), 1, "sketch"},
     {"offset",
      "Offset a closed sketch chain {sketch_id, chain: [entity ids], distance "
      "(mm; the sign picks the side), join_arc?}. entity1/entity2/near/"
      "radius are `fillet`'s, which shares this branch.",
-     "chain, distance, entity1, entity2, join_arc, near, radius, sketch_id",
+     "chain:int[], distance:number, join_arc?:bool, sketch_id:int",
      remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"mirror",
      "Mirror sketch entities across a line {sketch_id, "
      "sources: [entity ids], axis: <line entity id>, link?}. entity1/"
      "entity2/near/radius are `fillet`'s, which shares this branch.",
-     "axis, entity1, entity2, link, near, radius, sketch_id, sources",
-     remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
+     "axis:int, link?:bool, sketch_id:int, sources:int[]", remote::NeedsPart,
+     remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"pattern",
      "Sketch pattern of entities: linear {step: [du, dv] mm} or circular "
      "{circular: true, center: [u, v], angle (RADIANS) or angle_deg, never "
@@ -1694,9 +1705,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "re-runs the pattern. "
      "entity1/entity2/near/radius are `fillet`'s, which shares this "
      "branch.",
-     "angle, angle_deg, angle_deg_expr, center, center_expr, circular, count, "
-     "count_expr, entity1, entity2, link, near, radius, sketch_id, sources, "
-     "step, step_expr",
+     "angle?:number, angle_deg?:number, angle_deg_expr?:string, "
+     "center?:number[2], center_expr?:string[], circular?:bool, "
+     "count?:int, count_expr?:string, link?:bool, sketch_id:int, "
+     "sources:int[], step?:number[2], step_expr?:string[]",
      remote::NeedsPart, remote::Returns<SketchOpAnswer>(), 1, "sketch"},
     {"sketch_hull",
      "Add the 2D convex hull of `points` ([[u, v], ...] in sketch mm) or "
@@ -1724,7 +1736,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "changes. `part` (name or id) lints another part than the active one. "
      "Run it after building a part from literals; extract_variables "
      "{reuse: true} binds the literal findings.",
-     "part", remote::NoFlags, remote::Returns<CheckLiteralsAnswer>()},
+     "part?:int|string", remote::NoFlags,
+     remote::Returns<CheckLiteralsAnswer>()},
     {"extract_variables",
      "Turn the active part's literal dimensions into named variables with "
      "expressions (docs/variables/README.md#extracting-variables). Without "
@@ -1745,7 +1758,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "variable it equals (check_literals' finding) instead. `scope` is "
      "'project' (the default) or 'part'. `value` is mm for a length, "
      "degrees for an angle.",
-     "apply, feature_ids, fields, merge_equal, prefix, reuse, scope",
+     "apply?:bool, feature_ids?:int[], fields?:string[], "
+     "merge_equal?:bool, prefix?:string, reuse?:bool, "
+     "scope?:'project'|'part'",
      remote::NoFlags, remote::Returns<ExtractVariablesAnswer>()},
     // NOTE: list_variables is documented and handled in RemoteProject.cpp,
     // where the handler is. A second row here made `describe` list the
@@ -4182,7 +4197,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const auto& kinds = ConstraintKindTable();
 
     // Build one Constraint from a spec object. Throws on a bad kind/expr.
-    const auto build = [&](const json& spec) -> sketch::Constraint {
+    const auto build = [&](const RpcParams& spec) -> sketch::Constraint {
       sketch::Constraint c;
       auto it = kinds.find(spec.at("kind").get<std::string>());
       if (it == kinds.end()) {
@@ -4260,21 +4275,40 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
 
     // Every spec is read before the sketch is touched: a refused call
     // changes nothing (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+    // A key the constraint's kind does not read (value_deg on a distance,
+    // a typo) is refused, never dropped.
+    const auto unread = [](const RpcParams& spec) {
+      const std::vector<std::string> unknown = spec.UnknownKeys();
+      if (unknown.empty())
+        return;
+      std::string list;
+      for (const std::string& k : unknown)
+        list += (list.empty() ? "" : ", ") + k;
+      throw std::runtime_error(
+          "this constraint takes none of: " + list +
+          " (a constraint is {kind, refs, value | value_deg | expr, driven?}; "
+          "value_deg is an angle's)");
+    };
     const bool plural = m == "add_constraints";
     std::vector<sketch::Constraint> adds;
-    if (plural) {
+    if (m == "add_constraints") {
       size_t i = 0;
-      for (const json& spec : p.at("constraints")) {
+      for (const json& one : p.at("constraints")) {
         try {
+          const RpcParams spec(one);
           adds.push_back(build(spec));
+          unread(spec);
         } catch (const std::exception& e) {
           throw std::runtime_error("constraints[" + std::to_string(i) +
                                    "]: " + e.what());
         }
         i++;
       }
-    } else {
-      adds.push_back(build(p.raw()));
+    } else if (m == "add_constraint") {
+      // build reads the call's own keys:
+      // rpc-params: kind, refs, value, value_deg, expr, driven
+      adds.push_back(build(p));
+      unread(p);
     }
     // What the additions take the place of (sketch::SubsumedBy: a midpoint
     // over a point-on-line of the same point and line) is out of the sketch
@@ -4575,7 +4609,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
             "sketch's entities, the distance is 0, or OpenCASCADE could not "
             "offset it (an inward offset past the loop's own size)");
       result.generated = IdsOf(made);
-    } else {
+    } else if (m == "fillet") { // the branch's last op, named for the gate
       std::string whyNot;
       std::optional<glm::dvec2> nearUV;
       if (p.contains("near")) {

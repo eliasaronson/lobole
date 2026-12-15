@@ -435,7 +435,7 @@ def main():
                      "positive"),
                     ("fillet near not a point",
                      {"entity1": fl, "entity2": fa, "radius": 1,
-                      "near": [0]}, "near is [u, v]")]:
+                      "near": [0]}, "'near' must be an array")]:
                 check(label, "fillet", dict(sketch_id=fil["id"], **params),
                       needle=needle, tab=part["name"])
             d.call("delete_feature", feature_id=fil["id"])
@@ -1245,9 +1245,10 @@ def main():
                   needle="rolled back", tab=part["name"])
             note(d.call("get_state")["features"][-1]["id"] == last,
                  "delete_feature deleted a feature under a refusal")
-            # An assembly edit that snapshotted before reading its key.
-            check("assembly rollback", "remove_occurrence",
-                  {"id": "not an id"}, needle="rolled back", tab="Asm")
+            # An assembly edit that snapshotted before it refused.
+            check("assembly rollback", "set_occurrence_transform",
+                  {"id": 1, "transform": {"position": "not a point"}},
+                  needle="rolled back", tab="Asm")
             if cam:
                 check("job rollback", "set_cam_setup",
                       {"id": setup, "name": "Renamed",

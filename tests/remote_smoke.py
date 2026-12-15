@@ -753,7 +753,8 @@ def main():
                 ({"radius": 1.0}, "share two ends"),
                 ({"radius": 4.0, "near": [0, 0]},
                  "mm is the largest that does"),
-                ({"radius": 1.0, "near": [0]}, "near is [u, v]")]:
+                ({"radius": 1.0, "near": [0]},
+                 "'near' must be an array of 2")]:
             try:
                 d.call("fillet", sketch_id=skd["id"], entity1=dl, entity2=da,
                        **args)
