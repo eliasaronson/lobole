@@ -975,6 +975,62 @@ void DrawMotionHolds(AppState& state, MotionStudy& sel) {
                        state.motionHoldRefusal.c_str());
 }
 
+// What the Nearest approach asks (motion_clearance's of, against,
+// within_mm, limit and mode): a part, or every moving / visible one; the
+// distance, a tenth of the assembly's size until one is typed (Auto goes
+// back to it); how many pairs; mesh or exact.
+void DrawMotionNearestAsk(AppState& state) {
+  AppState::MotionNearestAsk& ask = state.motionNearest;
+  const AssemblyDocument& asmDoc = *state.assembly;
+  const auto pick = [&](const char* label, const char* id, uint64_t& chosen,
+                        const char* every) {
+    const Occurrence* cur = chosen ? asmDoc.FindById(chosen) : nullptr;
+    if (cur == nullptr)
+      chosen = 0; // gone: the default again
+    LeftLabel(label);
+    if (!ImGui::BeginCombo(id, cur ? cur->name.c_str() : every))
+      return;
+    if (ImGui::Selectable((std::string(every) + id + "_all").c_str(),
+                          chosen == 0))
+      chosen = 0;
+    for (const Occurrence& o : asmDoc.GetOccurrences())
+      if (o.visible &&
+          ImGui::Selectable((o.name + id + "_" + std::to_string(o.id)).c_str(),
+                            chosen == o.id))
+        chosen = o.id;
+    ImGui::EndCombo();
+  };
+  pick("Of", "###motion_nearest_of", ask.of, "Every moving part");
+  pick("Against", "###motion_nearest_against", ask.against,
+       "Every visible part");
+  const units::System u = state.ActiveUnits();
+  const double per = units::MmPerLength(u.length);
+  LeftLabel(
+      (std::string("Within (") + units::ToString(u.length) + ")").c_str());
+  ImGui::SetNextItemWidth(90.0f);
+  double within = MotionNearestWithinMm(state) / per;
+  if (ExprInputDouble(state, "###motion_nearest_within", &within, "%.4g") &&
+      within > 0.0 && std::isfinite(within))
+    ask.withinMm = within * per;
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!(ask.withinMm > 0.0));
+  if (ImGui::SmallButton("Auto###motion_nearest_within_auto"))
+    ask.withinMm = 0.0;
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("A tenth of the visible assembly's size.");
+  LeftLabel("Pairs");
+  ImGui::SetNextItemWidth(90.0f);
+  if (ExprInputInt(state, "###motion_nearest_limit", &ask.limit))
+    ask.limit = std::max(1, ask.limit);
+  ImGui::SameLine();
+  ImGui::Checkbox("Exact###motion_nearest_exact", &ask.exact);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Ask the kernel at the samples whose mesh distance "
+                      "can still hold the least gap (slower; refuses a "
+                      "mesh body).");
+}
+
 // The Motion window's Nearest approach (docs/assemblies/README.md
 // #nearest-approach-over-a-motion): the study's moving parts against every
 // visible one, as a `motion_clearance` job. While it runs the button is its
@@ -992,6 +1048,7 @@ void DrawMotionNearest(AppState& state, const MotionStudy& sel) {
       job->cancel.store(true);
     return;
   }
+  DrawMotionNearestAsk(state);
   const std::string whyNot =
       motion::WhyNot(*state.assembly, sel, AssemblyResolverFor(state));
   ImGui::BeginDisabled(!whyNot.empty());
@@ -1005,10 +1062,10 @@ void DrawMotionNearest(AppState& state, const MotionStudy& sel) {
     ImGui::SetTooltip("%s", !whyNot.empty()
                                 ? whyNot.c_str()
                                 : "What comes nearest to what over this "
-                                  "study, with the gap: every moving part "
-                                  "against every visible one, within a "
-                                  "tenth of the assembly's size. Runs the "
-                                  "study first when its run is not current.");
+                                  "study, with the gap, at each of its "
+                                  "samples: the parts and the distance "
+                                  "above. Runs the study first when its "
+                                  "run is not current.");
   const auto& last = state.motionClearanceLast;
   if (!last || state.motionClearanceStudy != sel.id)
     return;
@@ -1046,9 +1103,9 @@ void DrawMotionNearest(AppState& state, const MotionStudy& sel) {
 
 // Motion studies (G2): the list, an Add that picks the first mate with a
 // degree of freedom, and for the active study a driver combo, a scrub
-// slider, Run (a background job) and the last result's verdict. The range
-// and sample count are edited over the RPC for now; a scrub is a look, not
-// an edit, and pushes no undo step (the explode slider's rule).
+// slider, Run (a background job) and the last result's verdict. The sample
+// count is a field; the range is edited over the RPC for now. A scrub is a
+// look, not an edit, and pushes no undo step (the explode slider's rule).
 void DrawMotionBody(AppState& state) {
   AssemblyDocument& asmDoc = *state.assembly;
   for (MotionStudy& s : asmDoc.GetMotionStudies()) {
@@ -1148,8 +1205,23 @@ void DrawMotionBody(AppState& state) {
   // %g, not a fixed decimal: a watch's escape pinion turns one tooth on
   // 0.0104 degrees of its barrel, and "0.0 to 0.0 deg" reads as a study
   // that does nothing.
-  ImGui::Text("%.4g to %.4g %s in %d samples", sel->from * k, sel->to * k,
-              rot ? "deg" : "mm", sel->samples.value);
+  ImGui::Text("%.4g to %.4g %s", sel->from * k, sel->to * k,
+              rot ? "deg" : "mm");
+  // The samples are the study's (set_motion_study {samples}): what a run,
+  // its clash check and the nearest approach measure at. One undo step, the
+  // run dropped; fewer than two is refused, as the RPC refuses it.
+  LeftLabel("Samples");
+  ImGui::SetNextItemWidth(90.0f);
+  {
+    ExprInt samples = sel->samples;
+    if (ExprBoundInt(state, "###motion_samples", &samples, 1.0f, 2, 100000) &&
+        samples.value >= 2 && !(samples == sel->samples)) {
+      SnapshotAssembly(state);
+      sel->samples = std::move(samples);
+      DropMotionResult(state, sel->id);
+      asmDoc.BumpVersion();
+    }
+  }
   const std::string why =
       motion::WhyNot(asmDoc, *sel, AssemblyResolverFor(state));
   if (!why.empty())

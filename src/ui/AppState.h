@@ -1908,6 +1908,17 @@ struct AppState {
   // study it was asked for.
   std::shared_ptr<const MotionClearanceOutcome> motionClearanceLast;
   uint64_t motionClearanceStudy = 0;
+  // What the window's Nearest approach asks (motion_clearance's of,
+  // against, within_mm, limit and mode). 0 is the derived default: every
+  // moving part, every visible part, a tenth of the assembly's size
+  // (ui::MotionNearestWithinMm). An occurrence that is gone reads as 0.
+  struct MotionNearestAsk {
+    uint64_t of = 0;
+    uint64_t against = 0;
+    double withinMm = 0.0;
+    int limit = 5;
+    bool exact = false;
+  } motionNearest;
   std::shared_ptr<collide::ExactContactCache> motionContacts;
   // The ACTIVE assembly's results by study id, and the revisions they ran at;
   // stashed on its PartSlot while another tab is active.

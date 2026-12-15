@@ -207,8 +207,13 @@ both open means nothing):
   a flexible placement selected they write that part's own step, named by
   path.
 - **Motion** (`###tb_asm_motion`, `assembly.motion`, M) —
-  `DrawMotionToolWindow`: the study list, the driver, the range, the Pose
-  scrub (`###motion_t`), and:
+  `DrawMotionToolWindow`: the study list, the driver, the range, the
+  study's Samples (`###motion_samples`, one undo step), the Pose scrub
+  (`###motion_t`), and:
+  - **Nearest approach** (`###motion_nearest`) under its controls: Of and
+    Against (`###motion_nearest_of`, `###motion_nearest_against`), Within
+    with Auto, Pairs and Exact, what `motion_clearance` takes
+    ([nearest approach](../assemblies/README.md#nearest-approach-over-a-motion)).
   - The driver combo (`###motion_driver`) and Add study take their mates
     from `ui::DofMateChoices`, so a study can be driven by a mate inside a
     flexible placement (stored as `driver_path`).

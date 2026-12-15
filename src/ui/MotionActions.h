@@ -107,11 +107,15 @@ bool StartMotionClearance(AppState& state, std::vector<uint64_t> studies,
                           motion::NearestAsk ask, MotionClearanceDone done,
                           std::string* error, uint64_t owner = 0,
                           uint64_t* jobId = nullptr);
-// The Motion window's Nearest approach for one study: every moving part
-// against every visible one, within a tenth of the assembly's size. Its
-// outcome lands in `state.motionClearanceLast`.
+// The Motion window's Nearest approach for one study, asking what
+// `state.motionNearest` says: by default every moving part against every
+// visible one, within a tenth of the assembly's size. Its outcome lands in
+// `state.motionClearanceLast`.
 bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
                                    std::string* error);
+// The Within the window asks: the one typed, else a tenth of the visible
+// assembly's size; 0 when nothing is visible.
+double MotionNearestWithinMm(AppState& state);
 
 // Leave the live assembly where sample `sample` of `result` has it: every
 // placement and moving mate value the run recorded there, written in, and

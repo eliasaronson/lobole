@@ -1056,10 +1056,16 @@ then the leaves are gathered on the main thread -- the bodies copied --
 and measured on a worker. Cancelled (`cancel_background_job`, or the
 bar's Cancel), nothing is answered and a study run it started is
 cancelled too. Inside a `batch` it runs in place. The Motion window's
-**Nearest approach** is the same job for the study in front: every part
-that moves against every visible one, within a tenth of the assembly's
-size, its bar in place of the button while it runs and the nearest pairs
-(gap or clash, the sample and the driver) under it once it lands.
+**Nearest approach** is the same job for the study in front, asking what
+the controls above its button say (`AppState::motionNearest`): Of and
+Against (every moving part and every visible part, or one occurrence
+each), Within (a tenth of the visible assembly's size until a distance is
+typed; Auto goes back to it, `ui::MotionNearestWithinMm`), Pairs (5) and
+Exact. It measures at the study's samples, which the window's Samples
+field sets (one undo step, the run dropped, as `set_motion_study
+{samples}` does). Its bar stands in place of the button while it runs, and
+the nearest pairs (gap or clash, the sample and the driver) are under it
+once it lands (GUI test `assembly/nearest_approach_asks_what_the_window_says`).
 
 Refused: a study it
 does not have, one that cannot run, an unsolved sample, a chain that does

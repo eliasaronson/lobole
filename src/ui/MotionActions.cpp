@@ -1263,16 +1263,22 @@ bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
       *error = "a nearest approach is already being measured";
     return false;
   }
-  glm::vec3 lo, hi;
-  if (!VisibleSceneBounds(state, lo, hi)) {
+  motion::NearestAsk ask;
+  ask.withinMm = MotionNearestWithinMm(state);
+  if (ask.withinMm <= 0.0) {
     if (error)
       *error = "nothing visible to measure";
     return false;
   }
-  motion::NearestAsk ask;
-  // Near enough to matter: a tenth of the assembly's size.
-  ask.withinMm = std::max(1e-3, 0.1 * glm::length(glm::dvec3(hi - lo)));
-  ask.limit = 5;
+  const AppState::MotionNearestAsk& want = state.motionNearest;
+  ask.limit = static_cast<size_t>(std::max(1, want.limit));
+  ask.exact = want.exact;
+  // A part the window names that is gone is the default again, as the
+  // combo shows it.
+  if (want.of != 0 && state.assembly->FindById(want.of) != nullptr)
+    ask.of = {{want.of}};
+  if (want.against != 0 && state.assembly->FindById(want.against) != nullptr)
+    ask.against = {{want.against}};
   state.motionClearanceStudy = studyId;
   return StartMotionClearance(
       state, {studyId}, std::move(ask),
@@ -1280,6 +1286,16 @@ bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
         s.motionClearanceLast = std::make_shared<MotionClearanceOutcome>(o);
       },
       error);
+}
+
+double MotionNearestWithinMm(AppState& state) {
+  if (state.motionNearest.withinMm > 0.0)
+    return state.motionNearest.withinMm;
+  glm::vec3 lo, hi;
+  if (!VisibleSceneBounds(state, lo, hi))
+    return 0.0;
+  // Near enough to matter: a tenth of the assembly's size.
+  return std::max(1e-3, 0.1 * glm::length(glm::dvec3(hi - lo)));
 }
 
 } // namespace ui

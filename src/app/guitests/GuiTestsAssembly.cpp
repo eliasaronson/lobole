@@ -1211,6 +1211,132 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
   };
 
+  // Nearest approach's controls (docs/assemblies/README.md
+  // #nearest-approach-over-a-motion): the window asks what it says -- the
+  // pair (Of, Against), the distance, how many pairs, exact -- and the
+  // study's sample count is what it measures at. The distance starts as a
+  // tenth of the assembly's size, and Auto goes back to it.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "nearest_approach_asks_what_the_window_says");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Near");
+    ui::SetActivePart(*s_App, asmIdx);
+    glm::dvec3 lo, hi;
+    ui::PartDocById(*s_App, partId)
+        ->GetBodies()[0]
+        .shape.GetBoundingBox(lo, hi);
+    const double h = hi.z - lo.z;
+    const auto place = [&](const char* name, bool fixed, double z) {
+      Occurrence o;
+      o.name = name;
+      o.partId = partId;
+      o.fixed = fixed;
+      o.position = glm::dvec3(0.0, 0.0, z);
+      return s_App->assembly->AddOccurrence(o);
+    };
+    const uint64_t baseOcc = place("Base", true, 0.0);
+    const uint64_t armOcc = place("Arm", false, 0.0);
+    (void)place("Lid", true, 4.0 * h); // well above both
+    const auto mate = [&](MateType type, const char* name, uint64_t b,
+                          double offset) {
+      Mate m;
+      m.type = type;
+      m.name = name;
+      m.a.occurrenceId = baseOcc;
+      m.a.anchor.origin = true;
+      m.b.occurrenceId = b;
+      m.b.anchor.origin = true;
+      m.flipped = false;
+      m.offset = offset;
+      return s_App->assembly->AddMate(m);
+    };
+    // The arm turns just above the base.
+    const uint64_t axle = mate(MateType::Revolute, "axle", armOcc, h + 1.0);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    s_App->motionNearest = {};
+
+    ToolbarClick(ctx, "###tb_asm_motion");
+    ctx->Yield(2);
+    ctx->ItemClick("//Motion###ToolWindow/###motion_add");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->GetMotionStudies().size(), (size_t)1);
+    const uint64_t sid = s_App->assembly->GetMotionStudies()[0].id;
+    IM_CHECK_EQ(s_App->assembly->FindMotionStudyById(sid)->driverMate, axle);
+    ctx->SetRef("//Motion###ToolWindow");
+
+    // The distance starts derived: a tenth of what is visible.
+    glm::vec3 vlo, vhi;
+    IM_CHECK(ui::VisibleSceneBounds(*s_App, vlo, vhi));
+    const double tenth = 0.1 * glm::length(glm::dvec3(vhi - vlo));
+    IM_CHECK(std::abs(ui::MotionNearestWithinMm(*s_App) - tenth) < 1e-6);
+
+    // The samples are the study's: one undo step, the run dropped.
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ctx->ItemInputValue("###motion_samples", 12);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->FindMotionStudyById(sid)->samples.value, 12);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+
+    // The pair, the distance, how many, exact.
+    ctx->ComboClick(
+        ("###motion_nearest_of/###motion_nearest_of_" + std::to_string(armOcc))
+            .c_str());
+    ctx->ComboClick(("###motion_nearest_against/###motion_nearest_against_" +
+                     std::to_string(baseOcc))
+                        .c_str());
+    ctx->ItemInputValue("###motion_nearest_within", "7.5");
+    ctx->ItemInputValue("###motion_nearest_limit", 2);
+    ctx->ItemCheck("###motion_nearest_exact");
+    ctx->Yield(2);
+    const ui::AppState::MotionNearestAsk& ask = s_App->motionNearest;
+    IM_CHECK_EQ(ask.of, armOcc);
+    IM_CHECK_EQ(ask.against, baseOcc);
+    IM_CHECK(std::abs(ask.withinMm - 7.5) < 1e-9);
+    IM_CHECK_EQ(ask.limit, 2);
+    IM_CHECK(ask.exact);
+
+    ctx->ItemClick("###motion_nearest");
+    IM_CHECK(WaitFor(ctx, "the nearest approach", [&] {
+      return !ui::BackgroundJobRunning(*s_App, "motion_clearance") &&
+             s_App->motionClearanceLast != nullptr;
+    }));
+    const auto& last = s_App->motionClearanceLast;
+    ctx->LogInfo("nearest: %s", last->error.c_str());
+    IM_CHECK(last->error.empty());
+    const motion::NearestIn& in = *last->in;
+    IM_CHECK(std::abs(in.withinMm - 7.5) < 1e-9);
+    IM_CHECK_EQ(in.limit, (size_t)2);
+    IM_CHECK(in.exact);
+    IM_CHECK_EQ(in.samples.size(), (size_t)12);
+    IM_CHECK_EQ(in.of.size(), (size_t)1);
+    IM_CHECK_EQ(in.against.size(), (size_t)1);
+    IM_CHECK(in.leaves[in.of[0]].name.find("Arm") != std::string::npos);
+    IM_CHECK(in.leaves[in.against[0]].name.find("Base") != std::string::npos);
+    // The lid is in neither, so no pair names it.
+    for (const motion::NearestPair& p : last->out.pairs) {
+      IM_CHECK(in.leaves[p.a].name.find("Lid") == std::string::npos);
+      IM_CHECK(in.leaves[p.b].name.find("Lid") == std::string::npos);
+    }
+    IM_CHECK(last->out.pairs.size() <= 2);
+
+    // Auto: derived again. A part that is gone is the default again.
+    ctx->ItemClick("###motion_nearest_within_auto");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->motionNearest.withinMm, 0.0);
+    IM_CHECK(std::abs(ui::MotionNearestWithinMm(*s_App) - tenth) < 1e-6);
+    s_App->motionNearest.of = 999999;
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->motionNearest.of, (uint64_t)0);
+    s_App->motionNearest = {};
+    ctx->ItemClick("###motion_close");
+    ctx->Yield(2);
+  };
+
   // Export animation (docs/assemblies/README.md#motion-video): the button
   // films the study, and each frame is the 3D VIEW — the model at the
   // viewport's size and aim — not the window with its panels. Only a
