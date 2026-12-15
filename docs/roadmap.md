@@ -106,9 +106,9 @@ them:
 
 - **Assembly cuts beyond a prism and a hole.** An
   [assembly cut](assemblies/README.md#assembly-cuts) is a hole or an
-  extruded outline through the parts where they stand; a counterbore or a
-  revolved groove made there, and pushing a cut into the parts as their own
-  features, are not built.
+  extruded outline through the parts where they stand (and can be pushed
+  into them as their own features); a counterbore or a revolved groove
+  made there is not built.
 - **Cross-part linked sketch copies.** A linked copy follows a sketch in the
   same part; across parts it falls back to a plain paste.
 - **Mesh bodies in an assembly's checks.** A
