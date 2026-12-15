@@ -547,6 +547,7 @@ set(core_sources
     src/core/io/SerializePrintProfiles.cpp
     src/core/io/SerializePrintSettings.cpp
     src/core/io/PrintJob3mf.cpp
+    src/core/io/ThreeMf.cpp
     src/core/io/SerializeConfigurations.cpp
     src/core/io/SerializeAssembly.cpp
     src/core/features/SketchFeature.cpp

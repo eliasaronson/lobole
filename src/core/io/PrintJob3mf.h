@@ -29,7 +29,8 @@
 //    Bambu opens with the user's own presets, on one plate.
 //  - plate k sits at Bambu's plate grid: columns ceil-ish sqrt(n), each
 //    plate a bed and a fifth apart.
-// No geometry here: the caller meshes and places.
+// No geometry here: the caller meshes and places. The 3MF core (the model,
+// the package parts, the zip) is core/io/ThreeMf.h's; this adds Bambu's.
 namespace printjob {
 
 struct Object {
