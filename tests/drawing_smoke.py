@@ -136,7 +136,8 @@ def main():
                          {"edge": vlines[-1]["ref"]}], offset=5)
             raise AssertionError("scalar offset must be refused")
         except RuntimeError as e:
-            expect("[x, y]" in str(e), f"names the shape: {e}")
+            expect("'offset' must be an array of 2" in str(e),
+                   f"names the shape: {e}")
         # A distance with one pick, and a pick that names no curve the view
         # drew: both refused at the add, not left on the sheet dangling for
         # check_drawing to blame on "an edge consumed upstream".
@@ -163,7 +164,8 @@ def main():
             d.call("set_drawing_sheet", title_block="W170S")
             raise AssertionError("string title_block must be refused")
         except RuntimeError as e:
-            expect("object of strings" in str(e), f"names the shape: {e}")
+            expect("'title_block' must be an object" in str(e),
+                   f"names the shape: {e}")
 
         # --- R2 (2026-08-26): `distance` measures perpendicular to an edge.
         # An edge names a direction, not a point: anchoring it at its

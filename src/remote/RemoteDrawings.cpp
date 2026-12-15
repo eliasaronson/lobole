@@ -54,7 +54,8 @@ static constexpr MethodDoc DrawingMethods[] = {
      "and an unknown sheet or size, are refused naming the accepted ones "
      "(docs/drawings/README.md#sheets). Answers the sheet and its paper: "
      "`size` its name, `extent` [width, height] in mm.",
-     "active, index, landscape, name, sheet, size, title_block",
+     "active?:bool, index?:int, landscape?:bool, name?:string, "
+     "size?:string, title_block?:object, sheet?:int|string",
      remote::NoFlags, remote::Returns<DrawingSheetSet>()},
     {"add_drawing_sheet",
      "Add a sheet to the active drawing {name?, index?, size?, landscape?, "
@@ -62,13 +63,15 @@ static constexpr MethodDoc DrawingMethods[] = {
      "paper and title block start as the active sheet's; `name` defaults "
      "to the next free \"Sheet n\". It becomes the active sheet. Answers "
      "as set_drawing_sheet: `extent` [width, height] in mm.",
-     "index, landscape, name, size, title_block", remote::NoFlags,
-     remote::Returns<DrawingSheetSet>()},
+     "index?:int, landscape?:bool, name?:string, size?:string, "
+     "title_block?:object",
+     remote::NoFlags, remote::Returns<DrawingSheetSet>()},
     {"remove_drawing_sheet",
      "Remove a sheet {sheet} (name or id) and everything on it: its views, "
      "their dimensions and notes, its free notes. The last sheet is "
      "refused. Answers the views that went.",
-     "sheet", remote::NoFlags, remote::Returns<DrawingSheetRemoved>()},
+     "sheet?:int|string", remote::NoFlags,
+     remote::Returns<DrawingSheetRemoved>()},
     {"list_drawing_sheets",
      "The active drawing's sheets in order: id, name, paper, which is "
      "active, and how many views, dims and notes each holds.",
@@ -125,9 +128,12 @@ static constexpr MethodDoc DrawingMethods[] = {
      "hidden, configuration, exploded_view, quality, show_hidden) projects -- "
      "off the frame "
      "on a windowed instance, the call waiting for it (see update_drawing).",
-     "base_view, configuration, detail, exploded_view, hidden, id, name, "
-     "position, quality, rotation_deg, scale, section, sheet, show_hidden, "
-     "position_expr, rotation_deg_expr, scale_expr",
+     "base_view?:int, configuration?:int|string|null, detail?:object, "
+     "exploded_view?:int|string|null, hidden?:any[], name?:string, "
+     "position?:number[2], position_expr?:any[], quality?:string, "
+     "rotation_deg?:number, rotation_deg_expr?:string, scale?:number, "
+     "scale_expr?:string, section?:object|null, sheet?:int|string, "
+     "id:int, show_hidden?:bool",
      remote::NoFlags, remote::Returns<DrawingViewSet>()},
     {"check_drawing",
      "Validate sheet layout: views vs border/title block, overlaps, dim "
@@ -137,7 +143,8 @@ static constexpr MethodDoc DrawingMethods[] = {
      "views up to date first, waiting for their projection as update_drawing "
      "does; a dimension or note on a view still projecting is `pending`, "
      "never `dangling_dim`.",
-     "drawing, update", remote::NoFlags, remote::Returns<DrawingCheckAnswer>()},
+     "drawing?:int|string, update?:bool", remote::NoFlags,
+     remote::Returns<DrawingCheckAnswer>()},
     {"add_drawing_view",
      "Add an HLR view of a part/assembly {drawing, source, orientation, "
      "scale, position, configuration?, rotation_deg?, sheet?}. `sheet` "
@@ -192,14 +199,18 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "base_view, configuration, detail, drawing, dry_run, exploded_view, "
-     "hidden, name, orientation, position, quality, rotation_deg, scale, "
-     "section, sheet, source, position_expr, rotation_deg_expr, scale_expr",
+     "base_view?:int, configuration?:int|string|null, detail?:object, "
+     "exploded_view?:int|string|null, hidden?:any[], name?:string, "
+     "position?:number[2], position_expr?:any[], quality?:string, "
+     "rotation_deg?:number, rotation_deg_expr?:string, scale?:number, "
+     "scale_expr?:string, section?:object|null, sheet?:int|string, "
+     "drawing?:int|string, dry_run?:bool, orientation?:string, "
+     "source?:string",
      remote::NoFlags, remote::Returns<DrawingViewAdded>()},
     {"remove_drawing_view",
      "Remove a view by id (and its dimensions and saved projection). Nothing "
      "projects; it waits for a projection in flight to land first.",
-     "id", remote::NoFlags, remote::Returns<ProjectEdit>()},
+     "id:int", remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_drawing_views",
      "List views with placement and scale, each with what its projection "
      "COST: `cost.by_occurrence` names the occupants that carried it, "
@@ -231,12 +242,12 @@ static constexpr MethodDoc DrawingMethods[] = {
      " `async: true` answers at once with the views as they are (each "
      "projecting one marked `projecting`) and `job_id`, for a client that "
      "would rather poll background_jobs.",
-     "async, budget_s, drawing", remote::NoFlags,
+     "async?:bool, budget_s?:number, drawing?:int|string", remote::NoFlags,
      remote::Returns<DrawingUpdated>()},
     {"list_drawing_geometry",
      "Projected 2D curves of a view (for picking/dimensioning): `center`, "
      "`radius`, `p1`/`p2` in the view plane, mm at model scale.",
-     "view", remote::NoFlags, remote::Returns<DrawingGeometryAnswer>()},
+     "view:int", remote::NoFlags, remote::Returns<DrawingGeometryAnswer>()},
     {"add_drawing_dim",
      "Add a driven dimension between picked view geometry {view, kind, refs: "
      "[{edge | sil_face: {feature_id, element}, end?: 1 | 2, extreme?, "
@@ -256,10 +267,11 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "dry_run, kind, offset, refs, view", remote::NoFlags,
-     remote::Returns<DrawingDimAdded>()},
-    {"remove_drawing_dim", "Remove a dimension by id.", "id", remote::NoFlags,
-     remote::Returns<ProjectEdit>()},
+     "dry_run?:bool, kind?:string, offset?:number[2], refs:object[], "
+     "view:int",
+     remote::NoFlags, remote::Returns<DrawingDimAdded>()},
+    {"remove_drawing_dim", "Remove a dimension by id.", "id:int",
+     remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_drawing_dims", "List dimensions with values.", "", remote::NoFlags,
      remote::Returns<DrawingDimsAnswer>()},
     {"add_harness_view",
@@ -339,7 +351,9 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "dim, dry_run, fcf, position, ref, sheet, style, table, text, view",
+     "dim?:int, dry_run?:bool, fcf?:object, position?:number[2], "
+     "ref?:object, sheet?:int|string, style?:string, table?:string, "
+     "text?:string, view?:int",
      remote::NoFlags, remote::Returns<DrawingNoteAdded>()},
     {"layout_balloons",
      "Balloon every row of the sheet's parts list round the given views "
@@ -353,7 +367,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "the model moves. One undo step. Needs an assembly view (a parts list "
      "note numbers them when there is one). The views are brought up to "
      "date first, waiting for their projection as update_drawing does.",
-     "views", remote::NoFlags, remote::Returns<DrawingBalloonsAnswer>()},
+     "views?:int[]", remote::NoFlags, remote::Returns<DrawingBalloonsAnswer>()},
     {"layout_weld_notes",
      "A weld note (ISO 2553 symbol) for every weld joint of the views' "
      "assembly {views: [ids]} (docs/drawings/README.md#weld-notes): each on "
@@ -369,7 +383,8 @@ static constexpr MethodDoc DrawingMethods[] = {
      "notes already on those views are replaced; a joint a view hides "
      "(set_weld_note shown: false) is left off. One undo step; the views "
      "are brought up to date first.",
-     "views", remote::NoFlags, remote::Returns<DrawingWeldLayoutAnswer>()},
+     "views?:int[]", remote::NoFlags,
+     remote::Returns<DrawingWeldLayoutAnswer>()},
     {"set_weld_note",
      "Hide or show one joint's weld note on a view {view, joint, shown} "
      "(docs/drawings/README.md#weld-notes); `joint` is the joint mate's id, "
@@ -380,12 +395,12 @@ static constexpr MethodDoc DrawingMethods[] = {
      "true places it as the layout would. Refused when the joint is not a "
      "weld of the view's assembly, or, shown, when the view draws none of "
      "its toe line. One undo step.",
-     "joint, shown, view", remote::NoFlags,
+     "joint?:int|int[], shown?:bool, view?:int", remote::NoFlags,
      remote::Returns<DrawingWeldNoteAnswer>()},
     {"remove_drawing_note",
      "Remove a note by id. A datum a feature control frame names is refused, "
      "naming the frame: remove or change the frame first.",
-     "id", remote::NoFlags, remote::Returns<ProjectEdit>()},
+     "id:int", remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_drawing_notes", "List notes with leader state and table kind.", "",
      remote::NoFlags, remote::Returns<DrawingNotesAnswer>()},
 };
@@ -1774,6 +1789,8 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     if (p.contains("detail")) {
       // A detail projects what its parent does, so what the parent decides
       // is not this call's to say: refused rather than silently ignored.
+      // Every other view names its `source`.
+      // rpc-params: source
       for (const char* key :
            {"source", "orientation", "base_view", "section", "hidden",
             "configuration", "rotation_deg", "quality", "exploded_view"})

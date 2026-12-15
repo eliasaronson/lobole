@@ -38,6 +38,10 @@ COLUMNS: dict[str, str] = {
     'add_configuration': 'name?:string',
     'add_constraint': 'driven?:bool, expr?:string, kind:string, refs:any[], sketch_id:int, value?:number, value_deg?:number',
     'add_constraints': 'constraints:object[], sketch_id:int',
+    'add_drawing_dim': 'dry_run?:bool, kind?:string, offset?:number[2], refs:object[], view:int',
+    'add_drawing_note': 'dim?:int, dry_run?:bool, fcf?:object, position?:number[2], ref?:object, sheet?:int|string, style?:string, table?:string, text?:string, view?:int',
+    'add_drawing_sheet': 'index?:int, landscape?:bool, name?:string, size?:string, title_block?:object',
+    'add_drawing_view': 'base_view?:int, configuration?:int|string|null, detail?:object, exploded_view?:int|string|null, hidden?:any[], name?:string, position?:number[2], position_expr?:any[], quality?:string, rotation_deg?:number, rotation_deg_expr?:string, scale?:number, scale_expr?:string, section?:object|null, sheet?:int|string, drawing?:int|string, dry_run?:bool, orientation?:string, source?:string',
     'add_exploded_view': 'name?:string, expect_revision?:revision',
     'add_fastener': 'drive?:string, length?:number, name?:string, orientation?:number[4], position?:number[3], property_class?:string, size:string, standard?:string, expect_revision?:revision',
     'add_feature': 'feature:object, fit?:string, expect_revision?:revision',
@@ -94,6 +98,7 @@ COLUMNS: dict[str, str] = {
     'check_assembly_sequence': '',
     'check_attachment': 'ground?:any[], occurrences?:any[]',
     'check_containment': 'a:int|string, b:int|string',
+    'check_drawing': 'drawing?:int|string, update?:bool',
     'check_expect': 'volume_mm3?:number>=0, mass_g?:number>=0, body_count?:int>=0, bbox_mm?:number[3], tolerance_pct?:number>=0, part?:string|int',
     'check_fasteners': 'loads?:object|object[], slip_friction?:number, occurrences?:any[]',
     'check_fit': 'hole?:object, intent?:string, part?:int|string, shaft?:object, size?:number',
@@ -219,6 +224,8 @@ COLUMNS: dict[str, str] = {
     'item_hover': 'ref^target:string, id^target:int',
     'item_input': 'ref^target:string, id^target:int, value:number|string',
     'key_press': 'chord:string',
+    'layout_balloons': 'views?:int[]',
+    'layout_weld_notes': 'views?:int[]',
     'line_of_sight': "from:object|any[], to:object|any[], expect:'clear'|'blocked', by?:any[], ignore?:any[], spacing_mm?:number>0",
     'list_assembly_cuts': '',
     'list_assertions': '',
@@ -228,6 +235,7 @@ COLUMNS: dict[str, str] = {
     'list_catalogs': '',
     'list_configurations': 'part?:string|int',
     'list_drawing_dims': '',
+    'list_drawing_geometry': 'view:int',
     'list_drawing_notes': '',
     'list_drawing_sheets': '',
     'list_drawing_views': '',
@@ -311,6 +319,10 @@ COLUMNS: dict[str, str] = {
     'remove_cam_op': 'id:int, job?:int|string, expect_revision?:revision',
     'remove_cam_setup': 'id:int, job?:int|string, expect_revision?:revision',
     'remove_configuration': 'id:int',
+    'remove_drawing_dim': 'id:int',
+    'remove_drawing_note': 'id:int',
+    'remove_drawing_sheet': 'sheet?:int|string',
+    'remove_drawing_view': 'id:int',
     'remove_exploded_view': 'id:int, expect_revision?:revision',
     'remove_job_fixture': 'fixture:int, job?:int|string, setup:int, expect_revision?:revision',
     'remove_job_part': 'id:int, job?:int|string, expect_revision?:revision',
@@ -367,6 +379,8 @@ COLUMNS: dict[str, str] = {
     'set_camera': 'direction?:number[3], distance?:number, eye?:number[3], target?:number[3], up?:number[3]',
     'set_configuration': 'id:int, mate_overrides?:object[], name?:string, parameter_overrides?:object[], suppressed_features?:int[], suppressed_mates?:int[], suppressed_occurrences?:int[], suppressed_relations?:int[], unsuppressed_features?:int[]',
     'set_derived_follow': 'feature_id:int, follow:bool',
+    'set_drawing_sheet': 'active?:bool, index?:int, landscape?:bool, name?:string, size?:string, title_block?:object, sheet?:int|string',
+    'set_drawing_view': 'base_view?:int, configuration?:int|string|null, detail?:object, exploded_view?:int|string|null, hidden?:any[], name?:string, position?:number[2], position_expr?:any[], quality?:string, rotation_deg?:number, rotation_deg_expr?:string, scale?:number, scale_expr?:string, section?:object|null, sheet?:int|string, id:int, show_hidden?:bool',
     'set_explode': 'factor?:number, view?:int',
     'set_explode_step': 'occurrence:int, offset?:number[3], offset_expr?:string[], path?:int[], view:int, expect_revision?:revision',
     'set_fastener_preload': 'clear?:bool, friction?:number, occurrence:int|string, preload_n?:number, torque_n_m?:number, expect_revision?:revision',
@@ -418,6 +432,7 @@ COLUMNS: dict[str, str] = {
     'set_tube_rules': 'clear?:bool, former_radii_mm?:number[]|null, former_radii_mm_expr?:any[]|null, material?:string, max_thinning?:number|string, max_thinning_expr?:string, min_straight_mm?:number|string, min_straight_mm_expr?:string, tail_length_mm?:number|string, tail_length_mm_expr?:string',
     'set_units': 'angle?:string, length?:string, mass?:string',
     'set_variable': "name:string, expression:string|number, scope?:'project'|'part', comment?:string",
+    'set_weld_note': 'joint?:int|int[], shown?:bool, view?:int',
     'sketch_candidates': 'sketch_id:int>=1, max_sigmas?:number>0',
     'sketch_hull': 'construction?:bool, entities?:int[], points?:any[], sketch?:int>=1, sketch_id?:int>=1',
     'solve_assembly': '',
@@ -436,6 +451,7 @@ COLUMNS: dict[str, str] = {
     'unlink_template': 'feature_id^at:int, index^at:int',
     'update_component': 'apply?:bool, expected_revision:object, fingerprint:string, part_id:int, source_part_id:int, source_revision:object',
     'update_derived': 'all?:bool, feature_id?:int, index?:int',
+    'update_drawing': 'async?:bool, budget_s?:number, drawing?:int|string',
     'update_section': 'base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, tilt_u?:number, tilt_v?:number, visible?:bool, id:int',
     'update_template_instances': 'all?:bool, feature_id?:int, index?:int, parameters?:object, template?:string',
     'validation_revision': '',
@@ -565,6 +581,53 @@ class AddConstraintParams(TypedDict):
 class AddConstraintsParams(TypedDict):
     constraints: Sequence[Mapping[str, Any]]
     sketch_id: int
+
+class AddDrawingDimParams(TypedDict):
+    dry_run: NotRequired[bool]
+    kind: NotRequired[str]
+    offset: NotRequired[Sequence[float]]
+    refs: Sequence[Mapping[str, Any]]
+    view: int
+
+class AddDrawingNoteParams(TypedDict):
+    dim: NotRequired[int]
+    dry_run: NotRequired[bool]
+    fcf: NotRequired[Mapping[str, Any]]
+    position: NotRequired[Sequence[float]]
+    ref: NotRequired[Mapping[str, Any]]
+    sheet: NotRequired[int | str]
+    style: NotRequired[str]
+    table: NotRequired[str]
+    text: NotRequired[str]
+    view: NotRequired[int]
+
+class AddDrawingSheetParams(TypedDict):
+    index: NotRequired[int]
+    landscape: NotRequired[bool]
+    name: NotRequired[str]
+    size: NotRequired[str]
+    title_block: NotRequired[Mapping[str, Any]]
+
+class AddDrawingViewParams(TypedDict):
+    base_view: NotRequired[int]
+    configuration: NotRequired[int | str | None]
+    detail: NotRequired[Mapping[str, Any]]
+    exploded_view: NotRequired[int | str | None]
+    hidden: NotRequired[Sequence[Any]]
+    name: NotRequired[str]
+    position: NotRequired[Sequence[float]]
+    position_expr: NotRequired[Sequence[Any]]
+    quality: NotRequired[str]
+    rotation_deg: NotRequired[float]
+    rotation_deg_expr: NotRequired[str]
+    scale: NotRequired[float]
+    scale_expr: NotRequired[str]
+    section: NotRequired[Mapping[str, Any] | None]
+    sheet: NotRequired[int | str]
+    drawing: NotRequired[int | str]
+    dry_run: NotRequired[bool]
+    orientation: NotRequired[str]
+    source: NotRequired[str]
 
 class AddExplodedViewParams(TypedDict):
     name: NotRequired[str]
@@ -1134,6 +1197,10 @@ class CheckAttachmentParams(TypedDict):
 class CheckContainmentParams(TypedDict):
     a: int | str
     b: int | str
+
+class CheckDrawingParams(TypedDict):
+    drawing: NotRequired[int | str]
+    update: NotRequired[bool]
 
 class CheckExpectParams(TypedDict):
     volume_mm3: NotRequired[float]
@@ -1764,6 +1831,12 @@ class ItemInputParams(TypedDict):
 class KeyPressParams(TypedDict):
     chord: str
 
+class LayoutBalloonsParams(TypedDict):
+    views: NotRequired[Sequence[int]]
+
+class LayoutWeldNotesParams(TypedDict):
+    views: NotRequired[Sequence[int]]
+
 class LineOfSightParams(TypedDict):
     from_: Mapping[str, Any] | Sequence[Any]
     to: Mapping[str, Any] | Sequence[Any]
@@ -1786,6 +1859,9 @@ class ListCamSetupsParams(TypedDict):
 
 class ListConfigurationsParams(TypedDict):
     part: NotRequired[str | int]
+
+class ListDrawingGeometryParams(TypedDict):
+    view: int
 
 class ListElementsParams(TypedDict):
     part: NotRequired[str | int]
@@ -2121,6 +2197,18 @@ class RemoveCamSetupParams(TypedDict):
     expect_revision: NotRequired[Revision]
 
 class RemoveConfigurationParams(TypedDict):
+    id: int
+
+class RemoveDrawingDimParams(TypedDict):
+    id: int
+
+class RemoveDrawingNoteParams(TypedDict):
+    id: int
+
+class RemoveDrawingSheetParams(TypedDict):
+    sheet: NotRequired[int | str]
+
+class RemoveDrawingViewParams(TypedDict):
     id: int
 
 class RemoveExplodedViewParams(TypedDict):
@@ -2514,6 +2602,34 @@ class SetConfigurationParams(TypedDict):
 class SetDerivedFollowParams(TypedDict):
     feature_id: int
     follow: bool
+
+class SetDrawingSheetParams(TypedDict):
+    active: NotRequired[bool]
+    index: NotRequired[int]
+    landscape: NotRequired[bool]
+    name: NotRequired[str]
+    size: NotRequired[str]
+    title_block: NotRequired[Mapping[str, Any]]
+    sheet: NotRequired[int | str]
+
+class SetDrawingViewParams(TypedDict):
+    base_view: NotRequired[int]
+    configuration: NotRequired[int | str | None]
+    detail: NotRequired[Mapping[str, Any]]
+    exploded_view: NotRequired[int | str | None]
+    hidden: NotRequired[Sequence[Any]]
+    name: NotRequired[str]
+    position: NotRequired[Sequence[float]]
+    position_expr: NotRequired[Sequence[Any]]
+    quality: NotRequired[str]
+    rotation_deg: NotRequired[float]
+    rotation_deg_expr: NotRequired[str]
+    scale: NotRequired[float]
+    scale_expr: NotRequired[str]
+    section: NotRequired[Mapping[str, Any] | None]
+    sheet: NotRequired[int | str]
+    id: int
+    show_hidden: NotRequired[bool]
 
 class SetExplodeParams(TypedDict):
     factor: NotRequired[float]
@@ -3008,6 +3124,11 @@ class SetVariableParams(TypedDict):
     scope: NotRequired[Literal['project', 'part']]
     comment: NotRequired[str]
 
+class SetWeldNoteParams(TypedDict):
+    joint: NotRequired[int | Sequence[int]]
+    shown: NotRequired[bool]
+    view: NotRequired[int]
+
 class SketchCandidatesParams(TypedDict):
     sketch_id: int
     max_sigmas: NotRequired[float]
@@ -3097,6 +3218,11 @@ class UpdateDerivedParams(TypedDict):
     all: NotRequired[bool]
     feature_id: NotRequired[int]
     index: NotRequired[int]
+
+class UpdateDrawingParams(TypedDict):
+    async_: NotRequired[bool]
+    budget_s: NotRequired[float]
+    drawing: NotRequired[int | str]
 
 class UpdateSectionParams(TypedDict):
     base_plane: NotRequired[str]
@@ -17725,16 +17851,16 @@ class RpcSurface:
     def add_constraints(self, _timeout: float | None = None, **params: Unpack[AddConstraintsParams]) -> ConstraintsAdded:
         raise NotImplementedError
 
-    def add_drawing_dim(self, _timeout: float | None = None, **params: Any) -> DrawingDimAdded:
+    def add_drawing_dim(self, _timeout: float | None = None, **params: Unpack[AddDrawingDimParams]) -> DrawingDimAdded:
         raise NotImplementedError
 
-    def add_drawing_note(self, _timeout: float | None = None, **params: Any) -> DrawingNoteAdded:
+    def add_drawing_note(self, _timeout: float | None = None, **params: Unpack[AddDrawingNoteParams]) -> DrawingNoteAdded:
         raise NotImplementedError
 
-    def add_drawing_sheet(self, _timeout: float | None = None, **params: Any) -> DrawingSheetSet:
+    def add_drawing_sheet(self, _timeout: float | None = None, **params: Unpack[AddDrawingSheetParams]) -> DrawingSheetSet:
         raise NotImplementedError
 
-    def add_drawing_view(self, _timeout: float | None = None, **params: Any) -> DrawingViewAdded:
+    def add_drawing_view(self, _timeout: float | None = None, **params: Unpack[AddDrawingViewParams]) -> DrawingViewAdded:
         raise NotImplementedError
 
     def add_exploded_view(self, _timeout: float | None = None, **params: Unpack[AddExplodedViewParams]) -> ExplodedViewAdded:
@@ -17905,7 +18031,7 @@ class RpcSurface:
     def check_containment(self, _timeout: float | None = None, **params: Unpack[CheckContainmentParams]) -> ContainmentAnswer:
         raise NotImplementedError
 
-    def check_drawing(self, _timeout: float | None = None, **params: Any) -> DrawingCheckAnswer:
+    def check_drawing(self, _timeout: float | None = None, **params: Unpack[CheckDrawingParams]) -> DrawingCheckAnswer:
         raise NotImplementedError
 
     def check_expect(self, _timeout: float | None = None, **params: Unpack[CheckExpectParams]) -> ExpectAnswer:
@@ -18286,10 +18412,10 @@ class RpcSurface:
     def key_press(self, _timeout: float | None = None, **params: Unpack[KeyPressParams]) -> Done:
         raise NotImplementedError
 
-    def layout_balloons(self, _timeout: float | None = None, **params: Any) -> DrawingBalloonsAnswer:
+    def layout_balloons(self, _timeout: float | None = None, **params: Unpack[LayoutBalloonsParams]) -> DrawingBalloonsAnswer:
         raise NotImplementedError
 
-    def layout_weld_notes(self, _timeout: float | None = None, **params: Any) -> DrawingWeldLayoutAnswer:
+    def layout_weld_notes(self, _timeout: float | None = None, **params: Unpack[LayoutWeldNotesParams]) -> DrawingWeldLayoutAnswer:
         raise NotImplementedError
 
     def line_of_sight(self, _timeout: float | None = None, **params: Unpack[LineOfSightParams]) -> LineOfSightAnswer:
@@ -18319,7 +18445,7 @@ class RpcSurface:
     def list_drawing_dims(self, _timeout: float | None = None) -> DrawingDimsAnswer:
         raise NotImplementedError
 
-    def list_drawing_geometry(self, _timeout: float | None = None, **params: Any) -> DrawingGeometryAnswer:
+    def list_drawing_geometry(self, _timeout: float | None = None, **params: Unpack[ListDrawingGeometryParams]) -> DrawingGeometryAnswer:
         raise NotImplementedError
 
     def list_drawing_notes(self, _timeout: float | None = None) -> DrawingNotesAnswer:
@@ -18571,16 +18697,16 @@ class RpcSurface:
     def remove_configuration(self, _timeout: float | None = None, **params: Unpack[RemoveConfigurationParams]) -> ProjectEdit:
         raise NotImplementedError
 
-    def remove_drawing_dim(self, _timeout: float | None = None, **params: Any) -> ProjectEdit:
+    def remove_drawing_dim(self, _timeout: float | None = None, **params: Unpack[RemoveDrawingDimParams]) -> ProjectEdit:
         raise NotImplementedError
 
-    def remove_drawing_note(self, _timeout: float | None = None, **params: Any) -> ProjectEdit:
+    def remove_drawing_note(self, _timeout: float | None = None, **params: Unpack[RemoveDrawingNoteParams]) -> ProjectEdit:
         raise NotImplementedError
 
-    def remove_drawing_sheet(self, _timeout: float | None = None, **params: Any) -> DrawingSheetRemoved:
+    def remove_drawing_sheet(self, _timeout: float | None = None, **params: Unpack[RemoveDrawingSheetParams]) -> DrawingSheetRemoved:
         raise NotImplementedError
 
-    def remove_drawing_view(self, _timeout: float | None = None, **params: Any) -> ProjectEdit:
+    def remove_drawing_view(self, _timeout: float | None = None, **params: Unpack[RemoveDrawingViewParams]) -> ProjectEdit:
         raise NotImplementedError
 
     def remove_exploded_view(self, _timeout: float | None = None, **params: Unpack[RemoveExplodedViewParams]) -> ProjectEdit:
@@ -18751,10 +18877,10 @@ class RpcSurface:
     def set_derived_follow(self, _timeout: float | None = None, **params: Unpack[SetDerivedFollowParams]) -> PartEdit:
         raise NotImplementedError
 
-    def set_drawing_sheet(self, _timeout: float | None = None, **params: Any) -> DrawingSheetSet:
+    def set_drawing_sheet(self, _timeout: float | None = None, **params: Unpack[SetDrawingSheetParams]) -> DrawingSheetSet:
         raise NotImplementedError
 
-    def set_drawing_view(self, _timeout: float | None = None, **params: Any) -> DrawingViewSet:
+    def set_drawing_view(self, _timeout: float | None = None, **params: Unpack[SetDrawingViewParams]) -> DrawingViewSet:
         raise NotImplementedError
 
     def set_explode(self, _timeout: float | None = None, **params: Unpack[SetExplodeParams]) -> ExplodeDisplayAnswer:
@@ -18913,7 +19039,7 @@ class RpcSurface:
     def set_variable(self, _timeout: float | None = None, **params: Unpack[SetVariableParams]) -> SetVariableAnswer:
         raise NotImplementedError
 
-    def set_weld_note(self, _timeout: float | None = None, **params: Any) -> DrawingWeldNoteAnswer:
+    def set_weld_note(self, _timeout: float | None = None, **params: Unpack[SetWeldNoteParams]) -> DrawingWeldNoteAnswer:
         raise NotImplementedError
 
     def sketch_candidates(self, _timeout: float | None = None, **params: Unpack[SketchCandidatesParams]) -> SketchCandidatesAnswer:
@@ -18970,7 +19096,7 @@ class RpcSurface:
     def update_derived(self, _timeout: float | None = None, **params: Unpack[UpdateDerivedParams]) -> DerivedUpdated:
         raise NotImplementedError
 
-    def update_drawing(self, _timeout: float | None = None, **params: Any) -> DrawingUpdated:
+    def update_drawing(self, _timeout: float | None = None, **params: Unpack[UpdateDrawingParams]) -> DrawingUpdated:
         raise NotImplementedError
 
     def update_section(self, _timeout: float | None = None, **params: Unpack[UpdateSectionParams]) -> SectionPlaced:
