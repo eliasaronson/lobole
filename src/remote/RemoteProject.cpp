@@ -165,20 +165,21 @@ static constexpr MethodDoc ProjectMethods[] = {
      "Read generated component ownership and a guarded revision by stable "
      "part_id, or find it by namespace/key. Modified means human edits "
      "conflict.",
-     "part_id, namespace, key", remote::NoFlags,
+     "key?:string, namespace?:string, part_id?:int", remote::NoFlags,
      remote::Returns<ComponentStatus>()},
     {"claim_component",
      "Explicitly assign generated ownership to an existing part. Requires its "
      "current revision; never steals another component's ownership. Undoable.",
-     "part_id, namespace, key, fingerprint, expected_revision", remote::NoFlags,
-     remote::Returns<ComponentClaimed>()},
+     "expected_revision:object, fingerprint:string, key:string, "
+     "namespace:string, part_id:int",
+     remote::NoFlags, remote::Returns<ComponentClaimed>()},
     {"update_component",
      "Preview or apply a validated staging part to an owned component. "
      "Preserves part/feature IDs, validates dependent assemblies, refuses "
      "human "
      "edits and stale revisions. apply defaults false. One undoable update.",
-     "part_id, source_part_id, fingerprint, expected_revision, "
-     "source_revision, apply",
+     "apply?:bool, expected_revision:object, fingerprint:string, "
+     "part_id:int, source_part_id:int, source_revision:object",
      remote::NoFlags, remote::Returns<ComponentUpdate>()},
     {"import_step",
      "The importer for EVERY 3D file, meshes included, whatever its name "
@@ -248,8 +249,10 @@ static constexpr MethodDoc ProjectMethods[] = {
      "disconnects (it lands, unanswered). A surfaces-only product is one "
      "open body: the feature's split_shells (modify_feature) makes a body "
      "of each shell.",
-     "allow_large_mesh, as_assembly, keep_origin, min_sides, path, "
-     "placement, representation, scale, turn_deg, units, up_axis",
+     "allow_large_mesh?:bool, as_assembly?:bool, keep_origin?:bool, "
+     "min_sides?:int, path:string, placement?:object, "
+     "representation?:string, scale?:number, turn_deg?:number, "
+     "units?:string, up_axis?:string",
      remote::NeedsPart | remote::NotInBatch,
      remote::Returns<ImportStepAnswer>(), 1, "io"},
     {"export_step",
@@ -286,12 +289,12 @@ static constexpr MethodDoc ProjectMethods[] = {
      "naming it. A mesh body is written as its own triangles, not "
      "re-meshed: `mesh_bodies` and `mesh_note` say so "
      "(docs/interchange/README.md#mesh-bodies).",
-     "body, path, stl_deflection_mm", remote::NotInBatch,
+     "body?:int>=0, path:string, stl_deflection_mm?:number", remote::NotInBatch,
      remote::Returns<ExportStlAnswer>(), 1, "io"},
     {"export_brep",
      "Export to BREP {path}: the exact solid, so no `deflection` (that is "
      "export_stl's tessellation tolerance).",
-     "body, path", remote::NeedsPart | remote::NotInBatch,
+     "body?:int>=0, path:string", remote::NeedsPart | remote::NotInBatch,
      remote::Returns<remote::BrepExportAnswer>(), 1, "io"},
     {"export_visual",
      "Export a visual-quality mesh (glTF/OBJ by extension) of "
@@ -301,30 +304,32 @@ static constexpr MethodDoc ProjectMethods[] = {
      "more triangles; default 0.1); STEP and BREP are exact solids and "
      "ignore it. Answers {path, items, document, kind}: which tab it "
      "wrote (the active one) and whether it is a part or an assembly.",
-     "deflection_mm, path", remote::NotInBatch,
+     "deflection_mm?:number, path:string", remote::NotInBatch,
      remote::Returns<remote::VisualExportAnswer>(), 1, "io"},
     {"checkpoint_create",
-     "Name the current state of the whole project a version {name}.", "name",
-     remote::NotInBatch, remote::Returns<remote::CheckpointCreated>()},
+     "Name the current state of the whole project a version {name}.",
+     "name:string", remote::NotInBatch,
+     remote::Returns<remote::CheckpointCreated>()},
     {"checkpoint_list", "List named versions.", "", remote::NoFlags,
      remote::Returns<remote::CheckpointList>()},
     {"checkpoint_restore", "Put the project back to a named version {name}.",
-     "name", remote::NotInBatch, remote::Returns<remote::ProjectEdit>()},
-    {"history_log", "List the project's versions (every save).", "limit",
+     "name:string", remote::NotInBatch, remote::Returns<remote::ProjectEdit>()},
+    {"history_log", "List the project's versions (every save).", "limit?:int",
      remote::NoFlags, remote::Returns<remote::HistoryLog>()},
-    {"history_restore", "Put the project back to a version {commit}.", "commit",
-     remote::NotInBatch, remote::Returns<remote::ProjectEdit>()},
+    {"history_restore", "Put the project back to a version {commit}.",
+     "commit:string", remote::NotInBatch,
+     remote::Returns<remote::ProjectEdit>()},
     {"branch_list", "List separate lines of work, and which one is current.",
      "", remote::NoFlags, remote::Returns<remote::BranchList>()},
     {"branch_create", "Start a separate line of work {name, switch?:true}.",
-     "name, switch", remote::NotInBatch,
+     "name:string, switch?:bool", remote::NotInBatch,
      remote::Returns<remote::BranchAnswer>()},
-    {"branch_switch", "Move to a separate line of work {name}.", "name",
+    {"branch_switch", "Move to a separate line of work {name}.", "name:string",
      remote::NotInBatch, remote::Returns<remote::BranchAnswer>()},
     {"branch_merge",
      "Bring {name} into the current line of work. A "
      "'conflicted' status is an outcome, not an error.",
-     "name", remote::NotInBatch, remote::Returns<remote::MergeAnswer>()},
+     "name:string", remote::NotInBatch, remote::Returns<remote::MergeAnswer>()},
     {"conflict_list",
      "What two merged versions disagree about, in document "
      "terms — including the duplicate ids git merges "
@@ -334,8 +339,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "Resolve one conflict {path, take: mine|theirs|auto, field?}. 'auto' is "
      "the union merge for an order, a rebuild for derived geometry, and a "
      "renumber for a duplicate id.",
-     "field, path, take", remote::NotInBatch,
-     remote::Returns<remote::ConflictResolved>()},
+     "field?:string, path:string, take?:'mine'|'theirs'|'auto'",
+     remote::NotInBatch, remote::Returns<remote::ConflictResolved>()},
     {"merge_finish",
      "Verify the merged project LOADS AND REGENERATES, then "
      "keep it. Refuses with {broken} when it does not.",
@@ -369,36 +374,37 @@ static constexpr MethodDoc ProjectMethods[] = {
      "project variables; every part re-evaluates. A malformed table is "
      "refused saying what is wrong, never stored as a different one. An "
      "expression requirement the edit moves answers in `requirements`.",
-     "columns, comment, name, rows", remote::Deferrable,
-     remote::Returns<SetTableAnswer>()},
+     "columns:string[], comment?:string, name:string, rows?:object[]",
+     remote::Deferrable, remote::Returns<SetTableAnswer>()},
     {"list_tables",
      "The project's tables {name?}: every one, or the one named (refused "
      "naming the tables there are).",
-     "name", remote::NoFlags, remote::Returns<TableList>()},
+     "name?:string", remote::NoFlags, remote::Returns<TableList>()},
     {"delete_table",
      "Delete a project table {name}; refused while any expression reads it "
      "(a variable, a feature or a requirement, naming them), or when there "
      "is no such table (naming the ones there are).",
-     "name", remote::Deferrable, remote::Returns<remote::VariableEdit>()},
+     "name:string", remote::Deferrable,
+     remote::Returns<remote::VariableEdit>()},
     {"set_units",
      "The units the ACTIVE document is READ in {length?: mm|cm|m|in, mass?: "
      "g|kg|lb, angle?: deg|rad}. Display only — storage is always mm/g/deg, "
      "so this cannot move a vertex. Omitted keys keep their current value; "
      "an unrecognised one is refused, naming what is accepted.",
-     "angle, length, mass", remote::NoFlags,
+     "angle?:string, length?:string, mass?:string", remote::NoFlags,
      remote::Returns<remote::UnitsAnswer>()},
     {"get_units", "The active document's display units.", "", remote::NoFlags,
      remote::Returns<UnitsAnswer>()},
     {"rename_variable",
      "Rename a variable {name, new_name, scope?}, rewriting "
      "every referencing expression, a requirement's included.",
-     "name, new_name, scope", remote::Deferrable,
-     remote::Returns<remote::VariableEdit>()},
+     "name:string, new_name:string, scope?:'project'|'part'",
+     remote::Deferrable, remote::Returns<remote::VariableEdit>()},
     {"delete_variable",
      "Delete a variable {name, scope?}; refused while "
      "referenced (by a feature, a variable or a requirement), naming what "
      "reads it.",
-     "name, scope", remote::Deferrable,
+     "name:string, scope?:'project'|'part'", remote::Deferrable,
      remote::Returns<remote::VariableEdit>()},
     {"remote_list",
      "The project's remotes, and how far ahead/behind this "
@@ -407,25 +413,30 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"remote_add",
      "Give the project a remote {name?:origin, url}. A shared "
      "project stops committing built geometry.",
-     "name, url", remote::NotInBatch, remote::Returns<remote::Done>()},
-    {"remote_remove", "Forget a remote {name}.", "name", remote::NotInBatch,
+     "name?:string, url:string", remote::NotInBatch,
      remote::Returns<remote::Done>()},
+    {"remote_remove", "Forget a remote {name}.", "name:string",
+     remote::NotInBatch, remote::Returns<remote::Done>()},
     {"fetch",
      "Bring down refs from {remote?:origin} without touching the "
      "working tree.",
-     "remote", remote::NotInBatch, remote::Returns<remote::FetchAnswer>()},
+     "remote?:string", remote::NotInBatch,
+     remote::Returns<remote::FetchAnswer>()},
     {"pull",
      "Fetch {remote?:origin} and merge it in. A 'conflicted' status "
      "is an outcome — see conflict_list. It is also the status of a merge "
      "git calls clean that leaves a project which does not load (both sides "
      "minted the same id); `open_error` then carries the loader's message.",
-     "remote", remote::NotInBatch, remote::Returns<remote::MergeAnswer>()},
+     "remote?:string", remote::NotInBatch,
+     remote::Returns<remote::MergeAnswer>()},
     {"push",
      "Send this branch to {remote?:origin}. 'rejected' means someone "
      "else pushed first; pull, then push again.",
-     "remote", remote::NotInBatch, remote::Returns<remote::PushAnswer>()},
-    {"clone_project", "Clone {url} into {path} and open it.", "path, url",
-     remote::NotInBatch, remote::Returns<remote::CloneAnswer>()},
+     "remote?:string", remote::NotInBatch,
+     remote::Returns<remote::PushAnswer>()},
+    {"clone_project", "Clone {url} into {path} and open it.",
+     "path:string, url:string", remote::NotInBatch,
+     remote::Returns<remote::CloneAnswer>()},
     {"autosave_now",
      "Autosave every dirty document immediately, ignoring "
      "the interval; returns how many were written.",
@@ -450,23 +461,26 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"create_folder",
      "Create a bottom-tab-bar folder {folder}, empty. Display grouping only "
      "— ids, references and storage are unaffected. Idempotent.",
-     "folder", remote::NoFlags, remote::Returns<remote::FolderCreated>()},
+     "folder:string", remote::NoFlags,
+     remote::Returns<remote::FolderCreated>()},
     {"move_to_folder",
      "Put tabs in a folder: {part, folder}. `part` is a name/id/index or an "
      "ARRAY of them (parts, assemblies and drawings alike); folder \"\" "
      "moves them back to the top level. The folder must already exist, so a "
      "typo is an error instead of a new folder.",
-     "folder, part", remote::NoFlags, remote::Returns<remote::FolderMoved>()},
+     "folder:string, part:int|string|any[]", remote::NoFlags,
+     remote::Returns<remote::FolderMoved>()},
     {"rename_folder",
      "Rename folder {folder} to {new_name}, members and "
      "all. Renaming onto an existing folder MERGES them "
      "(reported as merged:true).",
-     "folder, new_name", remote::NoFlags,
+     "folder:string, new_name:string", remote::NoFlags,
      remote::Returns<remote::FolderRenamed>()},
     {"dissolve_folder",
      "Remove folder {folder}; its tabs return to the top level. Documents "
      "are never deleted with their folder — see delete_part for that.",
-     "folder", remote::NoFlags, remote::Returns<remote::FolderDissolved>()},
+     "folder:string", remote::NoFlags,
+     remote::Returns<remote::FolderDissolved>()},
 };
 std::span<const MethodDoc> ProjectMethodDocs() { return ProjectMethods; }
 
@@ -1121,6 +1135,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       const auto id = p.at("part_id").get<uint64_t>();
       return remote::Answer(ComponentStatusOf(id, componentPart(id)));
     }
+    // Without a part_id the call names the component by {namespace, key}.
+    // rpc-params: namespace, key
     const auto space = p.at("namespace").get<std::string>();
     const auto key = p.at("key").get<std::string>();
     ui::EnsureParts(state);
@@ -1797,10 +1813,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     lookuptable::Table t;
     t.name = p.at("name").get<std::string>();
     t.comment = p.value("comment", std::string{});
-    if (!p.contains("columns") || !p.at("columns").is_array())
-      throw std::runtime_error(
-          "set_table: `columns` is the list of column names, e.g. [\"d\", "
-          "\"D\", \"B\"]");
+    // The row's contract refuses a call without `columns`, a list of names.
     for (const json& c : p.at("columns")) {
       if (!c.is_string())
         throw std::runtime_error("set_table: a column name is a string, not " +

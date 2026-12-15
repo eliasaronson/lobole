@@ -493,18 +493,18 @@ def never_in_a_batch(d):
                 if t["name"] == "cube")
     refused_whole([{"method": "claim_component", "params": {
         "part_id": cube["id"], "namespace": "n", "key": "k",
-        "fingerprint": "f", "expected_revision": "r"}}],
+        "fingerprint": "f", "expected_revision": {}}}],
         ["'claim_component'", "not the active tab"])
     refused_whole([{"method": "update_component", "params": {
         "part_id": cube["id"], "source_part_id": 1, "fingerprint": "f",
-        "expected_revision": "r", "source_revision": "r", "apply": True}}],
+        "expected_revision": {}, "source_revision": {}, "apply": True}}],
         ["'update_component'", "not the active tab"])
     # Without `apply` it is a preview, which switches nothing: whatever it
     # says, it is not the batch's refusal.
     try:
         d.call("batch", calls=[{"method": "update_component", "params": {
             "part_id": cube["id"], "source_part_id": 1, "fingerprint": "f",
-            "expected_revision": "r", "source_revision": "r"}}])
+            "expected_revision": {}, "source_revision": {}}}])
     except RuntimeError as e:
         expect("not the active tab" not in str(e),
                f"a preview is not refused for its tab: {e}")
