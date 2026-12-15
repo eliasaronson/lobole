@@ -656,7 +656,8 @@ its G-code and then answered "unknown parameter '_timeout'". So:
   part's command stack, the assembly's, drawing's, job's and simulation's
   snapshot stacks, every other part tab's stashed command stack and
   simulation — an edit that names its `part` lands there — and the project
-  scope's cross-tab history of variables, tables and templates). The part's
+  scope's cross-tab history of variables, tables, templates and the tabs'
+  names and folders). The part's
   commands and the project's edits unwind together, newest first by the
   action clock both are stamped from. If the handler throws — a type error
   on its fifth key, a check after the edit it guards — or a key it was sent
@@ -666,7 +667,8 @@ its G-code and then answered "unknown parameter '_timeout'". So:
   the entries it clears while a `CommandStack::RedoMark` is alive; a
   snapshot history's redo is copied). The project's saved state is put
   back too — every tab saved before the call, since a
-  project edit regenerates them all — and so is each part's revision: the
+  project edit regenerates them all, and project.json's, which a rename
+  or a folder verb marks edited — and so is each part's revision: the
   edit's regeneration and its undo's moved `Version()`, but the part is as
   it stood, so it reads the revision it had (`Document::Revision`, which
   `get_state`, the [revision guard](#the-revision-guard) and a snapshot
@@ -802,8 +804,8 @@ as one transaction:
   `regenerations` in the response counts the flushes.
 - **One undo step.** The calls' commands are coalesced into one ("Batch of N
   calls"); on an assembly tab, one snapshot. A project-scope edit
-  (`set_variable` at project scope, `set_table`) stays its own step on the
-  cross-tab history.
+  (`set_variable` at project scope, `set_table`, `rename_part`, a folder
+  verb) stays its own step on the cross-tab history.
 - **Rollback.** With `stop_on_error` (default), a call that throws rolls the
   whole batch back — the part's commands, the assembly's, drawing's and
   job's snapshots, another part's edits and the project's variables and
@@ -855,15 +857,20 @@ as one transaction:
     `add_bearing`, `add_retaining_ring` with their `fit_*` forms (which make
     the standard part's tab and folder the first time a spec is placed, and
     place without an assembly snapshot every time);
-  - *an edit no undo history holds*: `set_units`, `set_tube_rules`,
-    `set_rollback` (saved, and set outside a command), `rename_part` and the
-    folder verbs (`create_folder`, `move_to_folder`, `rename_folder`,
-    `dissolve_folder`: tab names and folders live in project.json with no
-    undo), the section cuts (`set_section`, `add_section`, `update_section`,
-    `remove_section`, saved the same way), `set_motion_pose` (a scrub writes
-    the driver's mate value and the poses with no snapshot), the requirement
+  - *an edit no undo history holds*: the section cuts (`set_section`,
+    `add_section`, `update_section`, `remove_section`, saved in
+    project.json with no undo), `set_motion_pose` (a scrub writes the
+    driver's mate value and the poses with no snapshot), the requirement
     verbs, and the git verbs `remote_add` and `remote_remove` besides the
     file and project verbs (screenshots, exports, `undo`/`redo`).
+
+  The project's settings, names and folders are undo steps and so
+  batchable: `set_units`, `set_tube_rules`, `set_rollback` and
+  `set_hand_names` are commands on their part's history (`set_units` a
+  snapshot on an assembly's), and `rename_part` and the folder verbs
+  (`create_folder`, `move_to_folder`, `rename_folder`, `dissolve_folder`)
+  entries on the project history, which a rollback unwinds with the saved
+  flag ([undo of tabs and folders](../ui/README.md#undo-of-tabs-and-folders)).
 
   Some calls do either only with some parameters, and are refused only
   then (`BatchRefusalFor` in RemoteDispatch.cpp): a CAM verb given a `job`,

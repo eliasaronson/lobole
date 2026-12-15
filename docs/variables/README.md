@@ -527,8 +527,10 @@ Part-scope edits are Commands in `src/core/Command.h`:
 
 Project-scope edits go through `ui::SetProjectVariable`,
 `RemoveProjectVariable` and `RenameProjectVariable`, and they keep a
-separate history (`projectVarHistory`). Global undo routes to whichever of
-the two histories changed most recently (see `VariableActions.cpp`).
+separate history (`projectVarHistory`), which also holds the tabs' renames
+and folder edits ([ui](../ui/README.md#undo-of-tabs-and-folders)). Global
+undo routes to whichever of the two histories changed most recently (see
+`VariableActions.cpp`).
 
 ## RPCs
 

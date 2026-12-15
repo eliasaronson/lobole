@@ -91,7 +91,7 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
 - Drag a row onto another to reorder, validated on drop: a move that would
   dangle a reference is refused with a message.
 - The rollback bar (`##RollbackBar`) is a draggable divider where
-  regeneration stops.
+  regeneration stops; each move is an undo step.
 - Body rows: an eye toggles visibility; the context menu has Hide/Show,
   Material and Appearance. Hiding is view state, not part of the document: it
   ends with a tab switch or a new or opened project (whose features reuse the

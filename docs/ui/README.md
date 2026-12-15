@@ -31,7 +31,9 @@ the dockspace; and the **document tab bar** at the bottom.
   Tabs can be grouped into folders (flyouts). Right-clicking a tab (on the
   bar or in a flyout) renames, files, duplicates or deletes it, the same for
   every kind; Rename goes through `ui::RenameDocument`, as `rename_part`
-  does, so a taken name is refused in the popup rather than accepted.
+  does, so a taken name is refused in the popup rather than accepted. A
+  rename and every folder edit is an undo step
+  ([below](#undo-of-tabs-and-folders)).
   Switching tabs stashes the active document and cancels a pending preview.
 - **The left dock node** holds the panels as tabs: Model, Variables,
   Configurations, History, Conflicts, Requirements (while the project states
@@ -313,6 +315,40 @@ drivable remotely, like a human would:
 
 The empty-state hints and Help > Keyboard Shortcuts name only affordances
 that exist.
+
+## Undo of tabs and folders
+
+Every edit of saved state is an undo step, the project's own settings
+included, each on a history that already holds its kind of edit:
+
+- **A part's settings are commands** on its `CommandStack`
+  (`src/core/Command.h`): its units (`SetUnitsCommand`, the Variables
+  panel's Units and `set_units`), its tube rules (`SetTubeRulesCommand`),
+  its rollback bar (`SetRollbackCommand`: the bar's drag, Rollback to here,
+  Roll to end, `set_rollback`) and its hand names (`SetHandNamesCommand`,
+  on the named part's own history). One that changes nothing is no step.
+  An assembly's units are a snapshot on its history (`ui::SetAssemblyUnits`).
+- **A tab's name and folder are entries on the project history**, the
+  cross-tab one the project variables use (`ProjectVarHistory`). An entry
+  with a `TabLayout` (the folder registry, and each tab's name and folder by
+  id) restores that and nothing else. `ui::TabLayoutUndo` is the guard: made
+  before the edit, it pushes one entry when it goes out of scope if the
+  layout moved, so a refused rename or an idempotent `create_folder` is no
+  step and moving twenty tabs is one. The tab bar and the RPCs
+  (`rename_part`, `create_folder`, `move_to_folder`, `rename_folder`,
+  `dissolve_folder`) hold one. An action that files a tab it makes (a
+  standard part into its folder) does not: making the tab is no undo step
+  either. Undoing leaves a tab made since as it is, keeps a name another
+  tab has taken since, and keeps registered every folder a tab still uses.
+
+Global undo picks the newest step across the active tab's history and the
+project's (`ui::GlobalUndo`, by the action clock). An undo or a redo is an
+edit and reads unsaved, as a document's does
+([versioning](../versioning/README.md#unsaved-changes)); a refused call or a
+rolled-back `batch` puts the saved flag back as it was
+([rpc.md](../scripting/rpc.md#batch)). `tests/test_project_undo.cpp`
+(`[undo]`) holds each verb to edit, undo, redo; `tabs/undo_units_and_rename`
+does it with Ctrl+Z.
 
 ## Defaults and refusals
 

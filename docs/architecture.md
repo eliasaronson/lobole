@@ -329,7 +329,9 @@ regeneration stops at it and its build runs as a `feature` job
   and the golden corpus all rest on. `tests/test_determinism.cpp` loads each
   document twice, independently, and compares the results.
 - **Undo** is a `CommandStack` of `Command`s on a part document; assembly tabs
-  use snapshot undo of their occurrence list.
+  use snapshot undo of their occurrence list, and project-scope edits
+  (variables, tables, the tabs' names and folders) a cross-tab history
+  ([ui](ui/README.md#undo-of-tabs-and-folders)).
 - Regeneration never crosses a document boundary. A part that needs another
   part's geometry takes a `Derived` feature: a baked snapshot of the source,
   stale when the source's version moves, refreshed only on request.

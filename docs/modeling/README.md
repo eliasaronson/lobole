@@ -137,7 +137,7 @@ Topic pages:
    errors. A second, unpersisted marker, `ViewRollback()`, is set by sketch
    edit to the sketch's first consumer so the solid built from the sketch is
    not in front of it while editing; regeneration stops at the earlier of the
-   two.
+   two. Moving the persisted bar is an undo step (`SetRollbackCommand`).
 
 `Document::BulkEdit` defers regeneration while a loader adds many features, so
 a load is one regeneration rather than one per feature.
