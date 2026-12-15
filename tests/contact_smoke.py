@@ -261,6 +261,11 @@ def main():
             expect(all(lo[i] - 1e-6 <= mid[i] <= hi[i] + 1e-6
                        for i in range(3)),
                    f"{what}: the centroid lies in the bounds: {c}")
+            # ...and how deep: P4's first block sinks 5.5 mm into P3's
+            # last along X (docs/inspect/README.md#how-deep-a-clash-goes).
+            expect(abs(c.get("depth_mm", -1) - 5.5) < 1e-6
+                   and abs(abs(c["depth_dir"][0]) - 1) < 1e-9,
+                   f"{what}: the clash is 5.5 mm deep along X: {c}")
         inside_overlap(rep["clashes"][0], "contact_report")
         inside_overlap(d.call("interference", a="P3", b="P4"), "named pair")
         sweep = d.call("interference")

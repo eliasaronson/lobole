@@ -496,8 +496,26 @@ template <class T> void FillOverlapPieces(T& j, const Measure::SetContact& c) {
     sites.push_back({.volume_mm3 = st.volume,
                      .centroid_mm = Xyz(st.centroid),
                      .bbox_min_mm = Xyz(st.lo),
-                     .bbox_max_mm = Xyz(st.hi)});
+                     .bbox_max_mm = Xyz(st.hi),
+                     .depth_mm = c.depthKnown ? std::optional<double>(st.depth)
+                                              : std::nullopt,
+                     .depth_dir = c.depthKnown
+                                      ? std::optional<std::array<double, 3>>(
+                                            Xyz(st.depthDir))
+                                      : std::nullopt});
   j.site_count = c.siteCount;
+}
+
+// An overlap's centre and bounds, as remote::AddOverlapSite says them, and
+// how deep it goes (docs/inspect/README.md#how-deep-a-clash-goes).
+template <class T> void FillOverlapCentre(T& j, const Measure::SetContact& c) {
+  j.centroid_mm = Xyz(c.centroid);
+  j.bbox_min_mm = Xyz(c.overlapMin);
+  j.bbox_max_mm = Xyz(c.overlapMax);
+  if (c.depthKnown) {
+    j.depth_mm = c.depth;
+    j.depth_dir = Xyz(c.depthDir);
+  }
 }
 
 template <class T> void FillOverlapSite(T& j, const Measure::SetContact& c) {
@@ -510,9 +528,7 @@ template <class T> void FillOverlapSite(T& j, const Measure::SetContact& c) {
   if (!c.overlaps)
     return;
   // WHERE, in the vocabulary remote::AddOverlapSite speaks.
-  j.centroid_mm = Xyz(c.centroid);
-  j.bbox_min_mm = Xyz(c.overlapMin);
-  j.bbox_max_mm = Xyz(c.overlapMax);
+  FillOverlapCentre(j, c);
   FillOverlapPieces(j, c);
 }
 
@@ -522,12 +538,6 @@ template <class T>
 void FillOverlapBound(T& j, const glm::dvec3& lo, const glm::dvec3& hi) {
   j.within_min_mm = Xyz(lo);
   j.within_max_mm = Xyz(hi);
-}
-// An overlap's centre and bounds, as remote::AddOverlapSite says them.
-template <class T> void FillOverlapCentre(T& j, const Measure::SetContact& c) {
-  j.centroid_mm = Xyz(c.centroid);
-  j.bbox_min_mm = Xyz(c.overlapMin);
-  j.bbox_max_mm = Xyz(c.overlapMax);
 }
 const char* ContactState(const Measure::SetContact& c, double touchTol) {
   if (c.volume > 1e-9)
@@ -758,7 +768,11 @@ static constexpr MethodDoc ContactMethods[] = {
      "bounds in millimetres, and where it is several pieces apart `sites` "
      "[{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] (largest first, "
      "at most 16 of `site_count`): the centroid of pieces apart lies "
-     "between them; a named mesh pair that is apart gives the meshes' "
+     "between them; each exact clash and site also carries `depth_mm` "
+     "and `depth_dir`, the overlap's thinnest width and its direction "
+     "(docs/inspect/README.md#how-deep-a-clash-goes: a lower bound of the "
+     "separating shift for convex parts, less where one is inside the "
+     "other); a named mesh pair that is apart gives the meshes' "
      "`distance_mm`, good to `tolerance_mm` (both deflections), as a "
      "mesh-mode clearance requirement reads it; a mesh check knows only "
      "THAT they overlap, so "
@@ -807,7 +821,9 @@ static constexpr MethodDoc ContactMethods[] = {
      "WHERE the solid-in-solid is, so a pair of names and a volume is not "
      "the whole answer; an overlap in several pieces apart also carries "
      "`sites` [{volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm}] "
-     "(largest first, at most 16 of `site_count`). A pair whose "
+     "(largest first, at most 16 of `site_count`), and how deep: "
+     "`depth_mm`, `depth_dir` (docs/inspect/README.md#how-deep-a-clash-goes). "
+     "A pair whose "
      "two shapes carry more than `exact_face_budget` faces between them "
      "(default 20000 — an imported mesh is one face per TRIANGLE) is NOT "
      "checked and is listed in `not_checked` with its face count: the "
@@ -945,7 +961,8 @@ InterferenceExact ExactPairAnswer(const std::vector<Body>& a,
                                   const std::vector<Body>& b, double touchTol,
                                   bool copies) {
   const auto c =
-      Measure::ContactBetween(a, glm::dmat4(1.0), b, glm::dmat4(1.0));
+      Measure::ContactBetween(a, glm::dmat4(1.0), b, glm::dmat4(1.0), true,
+                              /*wantDepth=*/true);
   if (copies)
     for (const std::vector<Body>* side : {&a, &b})
       for (const Body& x : *side)
@@ -987,6 +1004,8 @@ InterferenceAnswer WithExact(InterferenceAnswer out,
   out.centroid_mm = e.centroid_mm;
   out.bbox_min_mm = e.bbox_min_mm;
   out.bbox_max_mm = e.bbox_max_mm;
+  out.depth_mm = e.depth_mm;
+  out.depth_dir = e.depth_dir;
   out.sites = e.sites;
   out.site_count = e.site_count;
   return out;
@@ -1234,7 +1253,8 @@ ContactReport RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
           }
         }
         r.contact = Measure::ContactBetween(ents[i].bodies, glm::dmat4(1.0),
-                                            ents[j].bodies, glm::dmat4(1.0));
+                                            ents[j].bodies, glm::dmat4(1.0),
+                                            true, /*wantDepth=*/true);
         return r;
       },
       [&](size_t i, size_t j, const PairResult& r) {
@@ -3621,7 +3641,8 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
               "' resolves to no geometry (missing, hidden or empty)");
         if (const auto c = Measure::ContactBetween(ta.bodies, glm::dmat4(1.0),
                                                    tb.bodies, glm::dmat4(1.0),
-                                                   /*wantDistance=*/false))
+                                                   /*wantDistance=*/false,
+                                                   /*wantDepth=*/true))
           return *c;
         // ContactBetween gives up on the set when one body pair's boolean
         // does not finish; InterferenceVolume skips that pair and weighs the

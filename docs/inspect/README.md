@@ -886,6 +886,57 @@ receipt's "no pair interferes" reads.
   own shapes while the worker reads them; the copies' cached meshes are
   dropped when the run ends (`collide::Forget`).
 
+### How deep a clash goes
+
+A volume does not rank clashes: four damper shafts each 754 mm³ inside
+their bodies and a hose 6.8 mm³ into its clip are different repairs. So
+every exact clash -- the named pair, the exact sweep and its leaf pairs,
+`confirm: 'exact'` and `contact_report`'s clashes -- carries `depth_mm`
+and `depth_dir`, and each of its `sites` its own; the pair's is its
+deepest piece's.
+
+The depth is the overlap's **thinnest width** (`Measure::ThinnestWidth`):
+the overlap piece's exact extent along each of a set of directions -- the
+normals of its planar faces, its principal axes and the world axes -- and
+the least of them, with the direction it was taken along. The smallest
+translation that separates two solids is a Minkowski-difference problem,
+exact only for convex pairs; the width is what the overlap solid the
+boolean has already built gives for little, and it is related to it like
+this:
+
+- Any shift along a direction that separates the two is at least the
+  overlap's longest chord along it: both ends of the chord are in both
+  solids, so every shorter shift still overlaps. For two convex parts the
+  overlap is convex, and its least longest chord is its least width, so
+  the width is a **lower bound** of the separating translation, and equal
+  to it where the overlap is a slab between a face of each (two blocks
+  sunk into each other, a hose pressed into its clip, a skin).
+- It reads **less** where one part is inside the other or they interlock:
+  a damper shaft inside its body reads the shaft's diameter (8 mm), and a
+  pin through a plate the plate's thickness, though neither comes apart by
+  that. It is then the material that meets, the cut to make rather than
+  the move.
+- Only the listed directions are tried, so an overlap whose least width
+  lies across two of its edges (a wedge on a wedge) reads somewhat wider.
+
+Each width is `BRepBndLib::AddOptimal` on the piece turned so the
+direction is Z, from the geometry, with no triangulation read or written:
+a piece of a non-destructive boolean can share faces with the bodies it
+came from, and those are read by other workers
+([below](#query-booleans-are-non-destructive)). A motion study, a
+clearance requirement and the print check do not ask for it
+(`ContactBetween`'s `wantDepth`).
+
+On the Formula Student car, `interference {mode: mesh, confirm: 'exact'}`
+(1145 leaf pairs, 13 clashes) took 330 CPU-s before and 332 after, its
+confirmation 17.1 s and 13.5 s of wall on a loaded machine: the 13 depths
+are lost in the noise. Ranked, the clashes read: the four dampers 8 mm
+(shaft in body), the pedal box into both master cylinders 5.5 mm, the two
+front coolant hoses into their P-clips 2.4 mm, and six more under 0.6 mm.
+`test_measure.cpp` "A clash's depth is the overlap's thinnest width":
+blocks sunk 3 mm face to face and turned off the world's axes, an edge
+pressed 2 mm into a face, a pin through a plate.
+
 ### Seals
 
 `check_seal {a, b}` (assembly tab, occurrences by id or name, or a path

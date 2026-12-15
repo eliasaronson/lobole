@@ -97,6 +97,8 @@
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <gp.hxx>
+#include <gp_Ax3.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pnt2d.hxx>
 #include <gp_Quaternion.hxx>
@@ -1894,7 +1896,7 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
                                       const glm::dmat4& xfA,
                                       const std::vector<Body>& bodiesB,
                                       const glm::dmat4& xfB, bool wantOverlap,
-                                      bool wantDistance) {
+                                      bool wantDistance, bool wantDepth) {
   try {
     const TopLoc_Location la(ToTrsf(xfA)), lb(ToTrsf(xfB));
     struct Placed {
@@ -2086,6 +2088,18 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
             pb.Get(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
             site.lo = {lo[0], lo[1], lo[2]};
             site.hi = {hi[0], hi[1], hi[2]};
+            // How deep, on the piece the boolean built and no other shape
+            // (docs/inspect/README.md#how-deep-a-clash-goes).
+            if (wantDepth)
+              if (const auto w = ThinnestWidth(sx.Current())) {
+                site.depth = w->width;
+                site.depthDir = w->direction;
+                if (!out.depthKnown || w->width > out.depth) {
+                  out.depthKnown = true;
+                  out.depth = w->width;
+                  out.depthDir = w->direction;
+                }
+              }
             out.sites.push_back(site);
           }
         }
@@ -2185,15 +2199,79 @@ std::optional<SetContact> ContactBetween(const std::vector<Body>& bodiesA,
                                          const glm::dmat4& xfA,
                                          const std::vector<Body>& bodiesB,
                                          const glm::dmat4& xfB,
-                                         bool wantDistance) {
-  return ContactImpl(bodiesA, xfA, bodiesB, xfB, true, wantDistance);
+                                         bool wantDistance, bool wantDepth) {
+  return ContactImpl(bodiesA, xfA, bodiesB, xfB, true, wantDistance, wantDepth);
 }
 
 std::optional<SetContact> ClearanceBetween(const std::vector<Body>& bodiesA,
                                            const glm::dmat4& xfA,
                                            const std::vector<Body>& bodiesB,
                                            const glm::dmat4& xfB) {
-  return ContactImpl(bodiesA, xfA, bodiesB, xfB, false, true);
+  return ContactImpl(bodiesA, xfA, bodiesB, xfB, false, true, false);
+}
+
+std::optional<Width> ThinnestWidth(const TopoDS_Shape& solid) {
+  if (solid.IsNull())
+    return std::nullopt;
+  // The directions: a planar face's normal first (the thinnest width of a
+  // polyhedron is across a face or between two edges, and a slab between
+  // two parts' faces is across one), then the principal axes (a round
+  // overlap: a shaft in a bore), then the world axes. Each once, either
+  // sign. Capped, so a piece of many small facets stays cheap.
+  constexpr size_t kMaxDirections = 32;
+  std::vector<glm::dvec3> dirs;
+  const auto add = [&dirs](glm::dvec3 d) {
+    const double n = glm::length(d);
+    if (!(n > 1e-12) || dirs.size() >= kMaxDirections)
+      return;
+    d /= n;
+    for (const glm::dvec3& e : dirs)
+      if (std::abs(glm::dot(e, d)) > 1.0 - 1e-12)
+        return;
+    dirs.push_back(d);
+  };
+  for (TopExp_Explorer fx(solid, TopAbs_FACE); fx.More(); fx.Next()) {
+    const BRepAdaptor_Surface s(TopoDS::Face(fx.Current()), false);
+    if (s.GetType() != GeomAbs_Plane)
+      continue;
+    const gp_Dir n = s.Plane().Axis().Direction();
+    add({n.X(), n.Y(), n.Z()});
+  }
+  cad::IntegrateOptions volumeOnly;
+  volumeOnly.area = false;
+  const cad::Integral m = cad::Integrate(solid, volumeOnly);
+  if (m.volume > 0.0) {
+    double moments[3];
+    glm::dvec3 axes[3];
+    cad::PrincipalAxes(m, moments, axes);
+    for (const glm::dvec3& a : axes)
+      add(a);
+  }
+  add({1.0, 0.0, 0.0});
+  add({0.0, 1.0, 0.0});
+  add({0.0, 0.0, 1.0});
+  std::optional<Width> best;
+  for (const glm::dvec3& d : dirs) {
+    // Turned so `d` is Z: a location on a handle of our own, the TShapes
+    // untouched. AddOptimal reads the geometry, not a triangulation, and
+    // without the shapes' tolerances, so the box is the solid's own.
+    gp_Trsf t;
+    t.SetTransformation(gp_Ax3(gp::Origin(), gp_Dir(d.x, d.y, d.z)));
+    const TopoDS_Shape turned = solid.Moved(TopLoc_Location(t));
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(turned, box, /*useTriangulation=*/false,
+                           /*useShapeTolerance=*/false);
+    if (box.IsVoid())
+      continue;
+    double lo[3], hi[3];
+    box.Get(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+    const double w = hi[2] - lo[2];
+    if (!best || w < best->width)
+      best = Width{w, d, 0};
+  }
+  if (best)
+    best->directions = dirs.size();
+  return best;
 }
 
 std::optional<SetCompare>

@@ -236,11 +236,45 @@ struct SetContact {
   struct Site {
     double volume = 0.0;
     glm::dvec3 centroid{0.0}, lo{0.0}, hi{0.0};
+    // How deep: the piece's thinnest width and the direction it is taken
+    // along (ThinnestWidth). 0 when it was not asked for.
+    double depth = 0.0;
+    glm::dvec3 depthDir{0.0};
   };
   static constexpr size_t kMaxSites = 16;
   std::vector<Site> sites;
   size_t siteCount = 0; // before the cap
+  // The deepest piece's depth and direction, over every piece (not only
+  // the kept sites): what ranks one clash against another
+  // (docs/inspect/README.md#how-deep-a-clash-goes). `depthKnown` false when
+  // the caller did not ask (wantDepth) or nothing overlaps.
+  bool depthKnown = false;
+  double depth = 0.0;
+  glm::dvec3 depthDir{0.0};
 };
+
+// The thinnest width of a solid over a set of directions: the normals of
+// its planar faces, its principal axes of inertia and the world axes, each
+// the solid's exact extent along it (BRepBndLib::AddOptimal on the solid
+// turned so the direction is Z, no triangulation read or written, so a
+// piece of a non-destructive boolean that shares faces with its arguments
+// is safe to ask on a worker). For the overlap of two parts it is how deep
+// they go into each other. Any shift along a direction that separates
+// them is at least the overlap's longest chord along it, so for two convex
+// parts the overlap's least width is a LOWER bound of the separating
+// translation, and equal to it for a slab between a face of each. It reads
+// LESS than that where one part is inside the other or the two interlock.
+// Only the directions listed are tried: a convex overlap whose least width
+// lies across two edges (a wedge on a wedge) reads wider here
+// (docs/inspect/README.md#how-deep-a-clash-goes). nullopt on an empty or
+// void solid.
+struct Width {
+  double width = 0.0;
+  glm::dvec3 direction{0.0}; // unit; its sign means nothing
+  size_t directions = 0;     // how many were tried
+};
+[[nodiscard]] std::optional<Width> ThinnestWidth(const TopoDS_Shape& solid);
+
 // `wantDistance` false answers only "do these overlap, by how much, and
 // where" and skips the separation pass entirely. That pass is not the cheap
 // half: measured on a 241-occurrence engine it is 299 ms a pair against the
@@ -248,11 +282,13 @@ struct SetContact {
 // `BRepExtrema_DistShapeShape` on two complex solids is dearer than
 // intersecting them. A motion study reads only the volume, so for 20,403 checks
 // it was paying about two thirds of its time for a number it threw away.
-std::optional<SetContact> ContactBetween(const std::vector<Body>& bodiesA,
-                                         const glm::dmat4& xfA,
-                                         const std::vector<Body>& bodiesB,
-                                         const glm::dmat4& xfB,
-                                         bool wantDistance = true);
+// `wantDepth` weighs each overlap piece's depth too (ThinnestWidth): asked
+// by the clash reports, which rank by it, and by nothing that only wants
+// the volume.
+std::optional<SetContact>
+ContactBetween(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
+               const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
+               bool wantDistance = true, bool wantDepth = false);
 
 // The distance pass alone, without the boolean: for two sets a mesh screen
 // (contact_report {mode: "mesh"}) found not crossing. It answers only when

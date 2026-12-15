@@ -2233,6 +2233,84 @@ TEST_CASE("A clash in two pieces apart names each piece where it is",
   }
 }
 
+// docs/inspect/README.md#how-deep-a-clash-goes
+TEST_CASE("A clash's depth is the overlap's thinnest width", "[measure]") {
+  const glm::dmat4 I(1.0);
+  SECTION("two blocks sunk face to face, turned off the world's axes") {
+    // b's -X face is 3 mm inside a's +X face, and offset in Y and Z so the
+    // overlap is a 3 x 15 x 12 slab: 3 mm along X is what separates them.
+    // Both turned 30 degrees about Z and 20 about Y, so X is no world axis
+    // and the direction has to come from the slab's own faces.
+    const TopoDS_Shape a =
+        BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 20, 20).Shape();
+    const TopoDS_Shape b =
+        BRepPrimAPI_MakeBox(gp_Pnt(17, 5, 8), 20, 20, 20).Shape();
+    const glm::dmat4 turn =
+        glm::rotate(glm::rotate(I, glm::radians(30.0), glm::dvec3(0, 0, 1)),
+                    glm::radians(20.0), glm::dvec3(0, 1, 0));
+    std::vector<Body> ba{BodyOf(a, 1)}, bb{BodyOf(b, 2)};
+    const auto c = Measure::ContactBetween(ba, turn, bb, turn, false, true);
+    REQUIRE(c.has_value());
+    REQUIRE(c->overlaps);
+    CHECK_THAT(c->volume, WithinRel(3.0 * 15.0 * 12.0, 1e-6));
+    REQUIRE(c->depthKnown);
+    CHECK_THAT(c->depth, WithinAbs(3.0, 1e-6));
+    const glm::dvec3 x = glm::dvec3(turn * glm::dvec4(1, 0, 0, 0));
+    CHECK_THAT(std::abs(glm::dot(c->depthDir, x)), WithinAbs(1.0, 1e-9));
+    REQUIRE(c->sites.size() == 1);
+    CHECK_THAT(c->sites[0].depth, WithinAbs(3.0, 1e-6));
+    // Not asked, not weighed: what a motion study's check calls.
+    const auto plain = Measure::ContactBetween(ba, turn, bb, turn, false);
+    REQUIRE(plain.has_value());
+    CHECK_FALSE(plain->depthKnown);
+    CHECK(plain->sites[0].depth == 0.0);
+  }
+  SECTION("an edge of a block turned 45 degrees, pressed 2 mm into a face") {
+    // The overlap is a prism on a right triangle: 2 deep along X, 4 wide
+    // in Y, its legs 2.83 apart from the far corner. Pushing b back 2 mm
+    // along X frees it, and nothing thinner is there.
+    const TopoDS_Shape a =
+        BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 20, 20).Shape();
+    const TopoDS_Shape cube =
+        BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, 0), 10, 10, 20).Shape();
+    // the cube's edge at (5, 5) turned onto +X: it sits at x = 5 * sqrt 2
+    const glm::dmat4 xb =
+        glm::translate(I, glm::dvec3(18.0 + 5.0 * std::sqrt(2.0), 10.0, 0.0)) *
+        glm::rotate(I, glm::radians(135.0), glm::dvec3(0, 0, 1));
+    std::vector<Body> ba{BodyOf(a, 1)}, bb{BodyOf(cube, 2)};
+    const auto c = Measure::ContactBetween(ba, I, bb, xb, false, true);
+    REQUIRE(c.has_value());
+    REQUIRE(c->overlaps);
+    CHECK_THAT(c->volume, WithinRel(0.5 * 4.0 * 2.0 * 20.0, 1e-6));
+    REQUIRE(c->depthKnown);
+    CHECK_THAT(c->depth, WithinAbs(2.0, 1e-6));
+    CHECK_THAT(std::abs(c->depthDir.x), WithinAbs(1.0, 1e-9));
+  }
+  SECTION("a pin through a plate reads the plate, not the way out") {
+    // A pin 10 across through a plate 4 thick: the overlap is a disc 4
+    // thick, and that is its depth -- what would have to be cut away. No
+    // shift of 4 frees a pin through a plate; the depth says how deep the
+    // material meets, not how far to move (depth_basis).
+    const TopoDS_Shape plate =
+        BRepPrimAPI_MakeBox(gp_Pnt(-15, -15, 0), 30, 30, 4).Shape();
+    const TopoDS_Shape pin =
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -20), gp::DZ()), 5, 40)
+            .Shape();
+    std::vector<Body> ba{BodyOf(plate, 1)}, bb{BodyOf(pin, 2)};
+    const auto c = Measure::ContactBetween(ba, I, bb, I, false, true);
+    REQUIRE(c.has_value());
+    REQUIRE(c->depthKnown);
+    CHECK_THAT(c->depth, WithinAbs(4.0, 1e-6));
+    CHECK_THAT(std::abs(c->depthDir.z), WithinAbs(1.0, 1e-9));
+    // and a round piece on its own reads its diameter across
+    const auto w = Measure::ThinnestWidth(
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 5, 40)
+            .Shape());
+    REQUIRE(w.has_value());
+    CHECK_THAT(w->width, WithinAbs(10.0, 1e-6));
+  }
+}
+
 TEST_CASE("check_geometry reports loose tolerances, failing validity",
           "[measure]") {
   const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
