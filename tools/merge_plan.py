@@ -271,10 +271,11 @@ GUI_AREAS = [
         "src/core/Import*", "src/core/ScanCompare*", "src/core/MeshFit*",
         "src/core/MeshOperand*", "src/core/MeshCollide*", "src/core/mesh/*",
         "src/core/LightRig*", "src/ui/Import*", "src/ui/OpenJob*",
-        "src/ui/StepExport*", "src/ui/StlExport*", "src/ui/MeshReport*",
+        "src/ui/StepExport*", "src/ui/StlExport*", "src/ui/ThreeMfExport*",
+        "src/ui/MeshReport*",
         "src/ui/AlignTool*", "src/ui/ScanCompareTool*",
         "src/ui/ScanRelations*"],
-     ["import", "align", "scan_compare", "fit", "section"]),
+     ["import", "interchange", "align", "scan_compare", "fit", "section"]),
     ("the project and its files", [
         "src/core/io/*", "src/ui/ProjectActions*", "src/ui/DocumentSlots*",
         "src/ui/DiskPoller*", "src/ui/HistoryPanel*", "src/ui/ConflictsPanel*",
