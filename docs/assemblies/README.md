@@ -104,13 +104,18 @@ occurrence's editor) opens a session in the tool window
    its row in the Model panel, which an armed session takes as the pick. On
    two faces, two face clicks on that part, in either order: each face's
    geometry (`Measure::Describe`) says which it is, and the first names the
-   parent. A click on the rider, or a face neither flat nor round, is said
-   under the picks, still armed.
+   parent. The window names each in words ("flat face of 'Plate'", "round
+   face of 'Plate'", the element's name on hover), and both light on the
+   parent while the session is open (`SyncSelectionHighlights`). A click on
+   the rider, or a face neither flat nor round, is said under the picks,
+   still armed.
 4. **Attach** (`###attach_apply`, or Enter) is `ui::AttachOccurrence`: one
    undo step, nothing moves, and the session closes with the rider selected.
-   While the picks stand refused, the window shows the reason in
-   `AttachOccurrence`'s own words — asked through `ui::AttachRefusal`, the
-   same checks on a copy — and Attach is disabled: a fixed rider, a parent
+   While the picks stand refused, the window shows the reason —
+   asked through `ui::AttachRefusal`, the same checks on a copy, worded for
+   the window (`AttachWording::Gui`: a fixed rider is to have its **Fixed
+   (grounded)** box unticked, where the RPC names `set_occurrence_fixed`)
+   — and Attach is disabled: a fixed rider, a parent
    that rides on something, a rider something rides on, a route's or
    spring's part, a seat that does not resolve. **Esc** or Cancel closes it
    with nothing changed; a tab switch ends it.

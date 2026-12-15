@@ -5796,12 +5796,27 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ClickWorld(ctx, plateTop);
     IM_CHECK(s_App->attachSession->face.IsSet());
     IM_CHECK(AttachOffered(ctx));
+    // Named in words, and lit on the plate while the tool is open.
+    IM_CHECK_STR_EQ(s_App->attachSession->faceWords.c_str(),
+                    "flat face of 'Plate'");
+    IM_CHECK_STR_EQ(s_App->attachSession->axisWords.c_str(),
+                    "round face of 'Plate'");
+    const auto plateRanges = [&] {
+      size_t n = 0;
+      for (const ui::DocumentRenderMesh& m : s_App->gpu.documentMeshes)
+        if (m.occurrenceId == r.plate)
+          n += s_App->meshRenderer->InstanceHighlightRanges(m.meshId).size();
+      return n;
+    };
+    ctx->Yield(2);
+    IM_CHECK_EQ(plateRanges(), (size_t)2);
     GuiShot(ctx, "attach_on_two_faces");
     const ElementRef face = s_App->attachSession->face;
     const ElementRef axis = s_App->attachSession->axis;
     ctx->KeyPress(ImGuiKey_Enter); // Enter attaches too
     ctx->Yield(3);
     IM_CHECK(!ui::AttachToolOpen(*s_App));
+    IM_CHECK_EQ(plateRanges(), (size_t)0); // the seat goes out with the tool
     {
       const Occurrence* a = s_App->assembly->FindById(r.pinA);
       IM_CHECK_EQ(a->attachedTo, r.plate);
@@ -5857,6 +5872,11 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ClickWorld(ctx, glm::vec3(45.0f, 20.0f, 30.0f)); // Pin B's top
     IM_CHECK_EQ(s_App->attachSession->parent, r.pinB);
     refusedWith("is fixed for the solver");
+    // In the window's terms, not the RPC's.
+    IM_CHECK(s_App->attachSession->why.find("untick Fixed (grounded)") !=
+             std::string::npos);
+    IM_CHECK(s_App->attachSession->why.find("set_occurrence_fixed") ==
+             std::string::npos);
     GuiShot(ctx, "attach_refused_fixed");
     ctx->ItemClick("//###ToolWindow/###attach_cancel");
     ctx->Yield(2);

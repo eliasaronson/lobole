@@ -39,6 +39,9 @@ struct AttachSession {
   // both on `parent` (down `innerPath` into a sub-assembly).
   ElementRef face;
   ElementRef axis;
+  // Each in words, as the window names it: "flat face of 'Plate'".
+  std::string faceWords;
+  std::string axisWords;
   std::vector<uint64_t> innerPath;
   // Why Attach is refused as the picks stand ("" = it is offered), asked
   // again whenever they or the assembly change.

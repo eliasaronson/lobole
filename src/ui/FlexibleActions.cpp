@@ -185,7 +185,7 @@ namespace {
 // asks.
 bool PlanAttach(AppState& state, uint64_t riderId, uint64_t parentId,
                 const AttachSeat* seat, bool findHole, Occurrence& out,
-                std::string* why) {
+                std::string* why, AttachWording wording) {
   const auto refuse = [why](std::string w) {
     if (why)
       *why = std::move(w);
@@ -220,7 +220,10 @@ bool PlanAttach(AppState& state, uint64_t riderId, uint64_t parentId,
   if (rider->fixed)
     return refuse(named(*rider) +
                   " is fixed for the solver, and a rider's pose is its "
-                  "parent's: free it first (set_occurrence_fixed)");
+                  "parent's: " +
+                  (wording == AttachWording::Gui
+                       ? "untick Fixed (grounded) in its properties first"
+                       : "free it first (set_occurrence_fixed)"));
   if (const Spring* sp = SpringOfOccurrence(state, riderId))
     return refuse(named(*rider) + " is spring '" + sp->name +
                   "''s part, placed by its two ends");
@@ -261,16 +264,19 @@ bool PlanAttach(AppState& state, uint64_t riderId, uint64_t parentId,
 } // namespace
 
 std::string AttachRefusal(AppState& state, uint64_t riderId, uint64_t parentId,
-                          const AttachSeat* seat, bool findHole) {
+                          const AttachSeat* seat, bool findHole,
+                          AttachWording wording) {
   Occurrence trial;
   std::string why;
-  if (PlanAttach(state, riderId, parentId, seat, findHole, trial, &why))
+  if (PlanAttach(state, riderId, parentId, seat, findHole, trial, &why,
+                 wording))
     return {};
   return why.empty() ? std::string("refused") : why;
 }
 
 bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
-                      const AttachSeat* seat, bool findHole, std::string* why) {
+                      const AttachSeat* seat, bool findHole, std::string* why,
+                      AttachWording wording) {
   const auto refuse = [why](std::string w) {
     if (why)
       *why = std::move(w);
@@ -294,7 +300,8 @@ bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
     return true;
   }
   Occurrence trial;
-  if (!PlanAttach(state, riderId, parentId, seat, findHole, trial, why))
+  if (!PlanAttach(state, riderId, parentId, seat, findHole, trial, why,
+                  wording))
     return false;
   SnapshotAssembly(state);
   *rider = std::move(trial);

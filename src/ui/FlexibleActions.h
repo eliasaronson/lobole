@@ -76,15 +76,21 @@ std::string MirrorRefusal(AppState& state, const Occurrence& occ);
 // that rides on something or a rider something rides on (one level), a
 // fixed rider, a route's or spring's part, and a seat that does not resolve.
 // The RPC's attach_occurrence and the context menu's Detach are this.
+// `wording` says the refusal to whoever reads it: the RPC names the call
+// that fixes it, the GUI the control (docs/assemblies/README.md
+// #attaching-in-the-gui).
+enum class AttachWording { Rpc, Gui };
 [[nodiscard]] bool AttachOccurrence(AppState& state, uint64_t riderId,
                                     uint64_t parentId, const AttachSeat* seat,
-                                    bool findHole, std::string* why);
+                                    bool findHole, std::string* why,
+                                    AttachWording wording = AttachWording::Rpc);
 // Why AttachOccurrence would refuse attaching `riderId` to `parentId` (not
 // 0) with this seat, or "" when it would attach: the same checks, worked
 // out on a copy, so nothing changes either way. The Attach tool asks it
 // while its picks change (docs/assemblies/README.md#attaching-in-the-gui).
 std::string AttachRefusal(AppState& state, uint64_t riderId, uint64_t parentId,
-                          const AttachSeat* seat, bool findHole);
+                          const AttachSeat* seat, bool findHole,
+                          AttachWording wording = AttachWording::Rpc);
 // A new occurrence of `sourceOcc`'s part, configuration and material, of the
 // other hand, standing where the source's reflection about the plane through
 // `origin` with `normal` (world) stands. It places once and does not follow

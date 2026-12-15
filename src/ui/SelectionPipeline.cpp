@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/SelectionPipeline.h"
+
 #include "ui/AlignTool.h"
 #include "ui/AssemblyActions.h"
+#include "ui/AttachTool.h" // the seat faces it lights
 #include "ui/FitTool.h"
 #include "ui/ScanCompareTool.h"
 #include "ui/SimRunActions.h"
@@ -1045,6 +1047,22 @@ void SyncSelectionHighlights(AppState& state) {
             state.faceSelector->GetFaceVertexRange(mesh, index, first, count))
           state.meshRenderer->SetFaceHighlight(mesh, first, count);
       }
+    }
+    // The Attach tool's seat, on the part it rides on, while it is open
+    // (docs/assemblies/README.md#attaching-in-the-gui).
+    if (AttachToolOpen(state)) {
+      const AttachSession& s = *state.attachSession;
+      if (s.mode == AttachSeatMode::Faces && s.parent != 0)
+        for (const ElementRef* ref : {&s.face, &s.axis}) {
+          if (!ref->IsSet())
+            continue;
+          uint32_t mesh = 0, index = 0, first = 0, count = 0;
+          SelectionItem face{SelectionItem::Kind::Face, s.parent, *ref};
+          face.innerPath = s.innerPath;
+          if (ResolveFaceItem(state, face, mesh, index) &&
+              state.faceSelector->GetFaceVertexRange(mesh, index, first, count))
+            state.meshRenderer->SetFaceHighlight(mesh, first, count);
+        }
     }
     AppendSimulationFaceTints(state);
     // The step a sequence being played is putting in.

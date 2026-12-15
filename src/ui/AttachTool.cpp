@@ -81,6 +81,16 @@ std::string FaceShape(AppState& state, const SelectionItem& item) {
   return {};
 }
 
+// A picked face in words, as the window names it: "flat face of 'Plate'".
+std::string FaceWords(const AppState& state, const std::string& shape,
+                      uint64_t occ) {
+  const char* what = shape == "plane"      ? "flat face"
+                     : shape == "cylinder" ? "round face"
+                     : shape == "cone"     ? "conical face"
+                                           : "face";
+  return std::string(what) + " of " + Named(state, occ);
+}
+
 // The seat as picked, or null in a mode that names none.
 const AttachSeat* SeatOf(const AttachSession& s, AttachSeat& storage) {
   if (s.mode != AttachSeatMode::Faces)
@@ -133,7 +143,7 @@ void Recheck(AppState& state) {
     return;
   AttachSeat seat;
   s.why = AttachRefusal(state, s.rider, s.parent, SeatOf(s, seat),
-                        s.mode == AttachSeatMode::Hole);
+                        s.mode == AttachSeatMode::Hole, AttachWording::Gui);
 }
 
 void RefusalText(const std::string& text) {
@@ -259,8 +269,11 @@ void AttachToolPicked(AppState& state, const SelectionItem& item) {
     s.innerPath = item.innerPath;
     s.face = {};
     s.axis = {};
+    s.faceWords.clear();
+    s.axisWords.clear();
   }
   (flat ? s.face : s.axis) = item.element;
+  (flat ? s.faceWords : s.axisWords) = FaceWords(state, shape, item.id);
   state.slotPick.miss.clear();
   Arm(state);
 }
@@ -291,7 +304,8 @@ bool ApplyAttachTool(AppState& state) {
   AttachSeat seat;
   std::string why;
   if (!AttachOccurrence(state, s.rider, s.parent, SeatOf(s, seat),
-                        s.mode == AttachSeatMode::Hole, &why)) {
+                        s.mode == AttachSeatMode::Hole, &why,
+                        AttachWording::Gui)) {
     s.why = why;
     return false;
   }
@@ -321,7 +335,8 @@ void DrawAttachToolWindow(AppState& state) {
                       "with it, and no mate solves it.");
   const bool armed = state.slotPick.featureId == kAttachToolSlot;
   const auto pickRow = [&](const char* label, const std::string& value,
-                           PickSlot slot, const char* id) {
+                           PickSlot slot, const char* id,
+                           const std::string& tip = {}) {
     const bool live = armed && state.slotPick.slot == static_cast<int>(slot);
     ImGui::TextUnformatted(label);
     ImGui::SameLine();
@@ -330,6 +345,8 @@ void DrawAttachToolWindow(AppState& state) {
                          value.empty() ? "(click it)" : value.c_str());
     else
       ImGui::TextUnformatted(value.empty() ? "-" : value.c_str());
+    if (!tip.empty() && ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", tip.c_str());
     ImGui::SameLine();
     return ImGui::SmallButton(id);
   };
@@ -374,14 +391,22 @@ void DrawAttachToolWindow(AppState& state) {
   if (modeChanged)
     SetAttachSeatMode(state, static_cast<AttachSeatMode>(mode));
   if (s.mode == AttachSeatMode::Faces) {
-    if (pickRow("  Bears on", s.face.IsSet() ? s.face.name : std::string(),
-                PickSlot::AttachSeatFace, "Pick###attach_pick_face")) {
+    // In words; the element's name, which the RPC takes, on hover.
+    const auto named = [](const ElementRef& ref, const std::string& words) {
+      return ref.IsSet() ? (words.empty() ? ref.name : words) : std::string();
+    };
+    if (pickRow("  Bears on", named(s.face, s.faceWords),
+                PickSlot::AttachSeatFace, "Pick###attach_pick_face",
+                s.face.name)) {
       s.face = {};
+      s.faceWords.clear();
       Arm(state);
     }
-    if (pickRow("  Centred by", s.axis.IsSet() ? s.axis.name : std::string(),
-                PickSlot::AttachSeatAxis, "Pick###attach_pick_axis")) {
+    if (pickRow("  Centred by", named(s.axis, s.axisWords),
+                PickSlot::AttachSeatAxis, "Pick###attach_pick_axis",
+                s.axis.name)) {
       s.axis = {};
+      s.axisWords.clear();
       Arm(state);
     }
   }
