@@ -43,6 +43,7 @@ import fs_dynamics as DY  # noqa: E402
 import fs_mount as M  # noqa: E402
 import vendor_step as VS  # noqa: E402
 import susp_hardware as HW  # noqa: E402
+import fs_spec as S  # noqa: E402
 import fs_skeleton as SK  # noqa: E402
 from _lib import arc_through  # noqa: E402
 
@@ -2030,7 +2031,7 @@ def place_hardware(d, axle, occ, J):
             else:
                 length, n_wash, _ = HW.bolt_stack(grip, size)
             nut = c - axis * (j["gap_mm"] / 2 + ear)
-        b = d.call("add_fastener", standard=std,
+        b = d.call("add_fastener", **S.with_class({"standard": std}),
                    size=size, length=length, position=L(head),
                    orientation=HW.quat_z(-out))
         if b.get("error"):

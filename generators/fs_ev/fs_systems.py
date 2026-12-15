@@ -847,6 +847,9 @@ def enclosure_walls(D):
 
 
 LID_GROMMET = "Firewall grommet (TS bay lid, main hoop V legs)"
+# the measuring points' sockets (EV 4.7): one part per order code
+TSMP_SOCKET = "TS measuring point socket (Staubli SLB4-F/N-X, red)"
+GND_SOCKET = "GND measuring point socket (Staubli SLB4-F/N-X, black)"
 LID_GROMMET_GAP = 0.15        # its bore off the tube, all round
 
 
@@ -2021,7 +2024,7 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
         "name": f"{name or mname} {len(D.pattern_specs)}", "owner": CP,
         "between": between, "mate": TB, "origin": hole, "z": -n, "x": cu,
         "points": [(0.0, 0.0)], "size": "M5", "std": "iso4762",
-        "nut_std": "iso4032", "washer_under_nut": True,
+        "nut_std": "iso7042", "washer_under_nut": True,
         "owner_depth": CLIP_T + 0.5, "mate_depth": gap + TAB_T + 0.5,
         "head": "owner"},
         clearance=(hole + n * CLIP_T, -n, grip + 8.0, f"P-clip on {mname}"))
@@ -3020,38 +3023,57 @@ def safety(D, g):
         for dx in (-30.0, 30.0):
             D.bolt((x + dx, yo - 4.0, z), (0, 1, 0), 4.0 + 3.0, size="M4",
                    why=f"{nm} to the panel")
-    TJ = "TS measuring point socket (4 mm, shrouded)"
-    D.part(TJ, "plastic_white", bought(
-        "Staubli", "SLB4-F/N-X (49.7044; was SLB4-F/N), 4 mm shrouded "
-        "panel socket", None, "https://www.staubli.com/content/dam/ecs/"
-        "technical-documentation/datasheets/TM/49.7044_en.pdf",
-        "Stäubli's datasheet: flange dia 14.5 x 2, 31 behind it, M12x0.75, "
-        "the panel's hole dia 12.1 with an 11 flat (drawn dia 12 x 30: "
-        "confirmed within 1 mm); EV 4.7: two TSMPs and a GND socket next "
-        "to the master switches", verified=True), mass_g=36.0)
+    # Stäubli's SLB4-F/N-X in two colours, two order codes (the colour is
+    # the code's suffix: -22 red, -21 black): the two TSMPs one part placed
+    # twice, the GND socket its own (one purchase a BOM row, S 3.4.1)
+    TJ, GJ = TSMP_SOCKET, GND_SOCKET
+    for pn, code, colour, what in (
+            (TJ, "49.7044-22", "red", "the two TSMPs (EV 4.7)"),
+            (GJ, "49.7044-21", "black", "the GND socket (EV 4.7.8)")):
+        D.part(pn, "plastic_white", bought(
+            "Staubli", f"SLB4-F/N-X {colour}, {code}: 4 mm shrouded panel "
+            "socket", None, "https://www.staubli.com/content/dam/ecs/"
+            "technical-documentation/datasheets/TM/49.7044_en.pdf",
+            "Stäubli's datasheet: flange dia 14.5 x 2, 31 behind it, "
+            "M12x0.75, the panel's hole dia 12.1 with an 11 flat (drawn dia "
+            "12 x 30: confirmed within 1 mm); the colour is the code's "
+            f"suffix (Bürklin's listings of -21 black, -22 red); {what} "
+            "next to the master switches", verified=True), mass_g=12.0)
+    # the second TSMP is the first's part moved along the panel
+    D.parts[TJ]["occurrences"] = [(0.0, 0.0, 0.0),
+                                  (jacks[1][1] - jacks[0][1], 0.0,
+                                   jacks[1][2] - jacks[0][2])]
+    # each jack's socket as its occurrence (stage_systems: "<part> (2)")
+    socket_of = {"TSMP +": TJ, "TSMP -": f"{TJ} (2)", "GND": GJ}
     # EV 4.7.8: the GND socket black; the TSMPs red, marked "TS+" and
     # "TS-" on the panel's orange field (EV 4.7.4)
     jl = {"TSMP +": SH.RED, "TSMP -": SH.RED, "GND": SH.BLACK}
     for nm, x, z in jacks:
-        # Staubli's shrouded socket: the collar on the panel's face, the
-        # body through it, the nut behind
-        D.body(TJ, SH.rev(f"{nm} collar", (x, yo, z), (0, -1, 0),
-                          [(2.0, 0.0), (8.0, 0.0), (8.0, 6.0, 1.0),
-                           (2.0, 8.0)], look=jl[nm]))
-        # (its back a solder cup, 2.4 mm across: the lead's end lands on its
-        # rim -- open at the plug's 4 mm, a 3 mm GND lead ended inside it
-        # touching nothing, and its joint held nothing; at the lead's own
-        # 3 mm the two met along a circle, which the sweep calls a clash)
-        lb = yp + 22.0 - yo
-        D.body(TJ, SH.rev(f"{nm} body", (x, yo, z), (0, 1, 0),
-                          [(2.0, 0.0), (6.0, 0.0), (6.0, lb), (1.2, lb),
-                           (1.2, lb - 5.0), (2.0, lb - 5.0)], look=SH.ZINC))
-        D.body(TJ, {"k": "plate", "name": f"{nm} nut", "o": [x, yp, z],
-                    "u": [1.0, 0.0, 0.0], "n": [0.0, 1.0, 0.0],
-                    "poly": SH.hexagon(14.0), "t": 3.0,
-                    "holes": [(0.0, 0.0, 12.0)], "loops": [],
-                    "look": SH.ZINC})
-        D.joint("clamp", (TJ, (x, yp - 1.5, z), "cylinder", 6.0, None),
+        # the TSMP's second occurrence is the first's bodies, moved
+        if nm != "TSMP -":
+            pn = TJ if nm == "TSMP +" else GJ
+            # Staubli's shrouded socket: the collar on the panel's face,
+            # the body through it, the nut behind
+            D.body(pn, SH.rev(f"{nm} collar", (x, yo, z), (0, -1, 0),
+                              [(2.0, 0.0), (8.0, 0.0), (8.0, 6.0, 1.0),
+                               (2.0, 8.0)], look=jl[nm]))
+            # (its back a solder cup, 2.4 mm across: the lead's end lands
+            # on its rim -- open at the plug's 4 mm, a 3 mm GND lead ended
+            # inside it touching nothing, and its joint held nothing; at
+            # the lead's own 3 mm the two met along a circle, which the
+            # sweep calls a clash)
+            lb = yp + 22.0 - yo
+            D.body(pn, SH.rev(f"{nm} body", (x, yo, z), (0, 1, 0),
+                              [(2.0, 0.0), (6.0, 0.0), (6.0, lb), (1.2, lb),
+                               (1.2, lb - 5.0), (2.0, lb - 5.0)],
+                              look=SH.ZINC))
+            D.body(pn, {"k": "plate", "name": f"{nm} nut", "o": [x, yp, z],
+                        "u": [1.0, 0.0, 0.0], "n": [0.0, 1.0, 0.0],
+                        "poly": SH.hexagon(14.0), "t": 3.0,
+                        "holes": [(0.0, 0.0, 12.0)], "loops": [],
+                        "look": SH.ZINC})
+        D.joint("clamp", (socket_of[nm], (x, yp - 1.5, z), "cylinder", 6.0,
+                          None),
                 (MS, (x, yp - 1.5, z), "cylinder", 6.0, None),
                 f"{nm} socket held in the panel by its nut")
     out["master_switches"] = {nm: [x, float(yo), z] for nm, x, z in sw}
@@ -3107,7 +3129,7 @@ def safety(D, g):
             "the GND lead's lug on the panel's inner face (its screw)")
     D.joint("clamp", ("GND measuring point lead (FLRY-B 1.5 mm2, black)",
                       (gx, yp + 22.0, gz), "plane", None, None),
-            (TJ, (gx, yp + 22.0, gz), "plane", None, None),
+            (GJ, (gx, yp + 22.0, gz), "plane", None, None),
             "the GND lead on its socket's terminal")
     # --- side shutdown buttons (T 11.4.3): on the main hoop's legs behind
     # the driver, at about head height; left built, right mirrored --------
@@ -3730,7 +3752,8 @@ def wheel_parts(D, W, u1, t, bearing_at):
             "name": f"{nm} bracket to wheel", "owner": PB,
             "mate": "Steering wheel", "origin": P(ac, 0.0, back), "z": -es,
             "x": eb, "points": [(bb, 0.0) for bb in PD["screws_b"]],
-            "size": "M4", "std": "iso7380", "owner_fit": "tapped",
+            # (through the steering wheel: critical, T 10.1.3's types)
+            "size": "M4", "std": "iso4762", "owner_fit": "tapped",
             "owner_depth": 10.0, "owner_thread_depth": 9.0,
             "mate_depth": t + 1.0, "head": "mate"})
         cb = P(sg * sum(br["a"]) / 2.0, sum(br["b"]) / 2.0, back)
@@ -3970,25 +3993,29 @@ def accelerator(D, g, pd):
         "TE Connectivity", "XPM10 (M10x1, 0-200 bar)", 20.0,
         "https://www.mouser.com/datasheet/2/418/7/ENG_DS_XPM10_A5-2075561."
         "pdf", "flush-diaphragm M10x1; an inline amplifier in the harness; "
-        "TE's datasheet (03/2020, vendor/te_xpm10/): hex 15 AF, the M10x1 "
+        "TE's datasheet (03/2020, vendor/te_xpm10/): hex 15 AF (drawn so: "
+        "at 19 the two 20 mm apart met), the M10x1 "
         "thread 14.5, 7-28 above the hex by version, < 20 g without "
-        "cable: the drawn dia 19 x 45 holds the larger versions; the part "
-        "is the pair"), mass_g=40.0)
-    D.parts[BS]["source"].pop("catalogue_mass_g", None)
+        "cable: the drawn dia 19 x 45 holds the larger versions; one per "
+        "brake circuit, the second the first's part moved 20 mm along the "
+        "manifold"), mass_g=20.0,
+        occurrences=[(0.0, 0.0, 0.0), (20.0, 0.0, 0.0)])
     for k, x in enumerate((mx0 + 10.0, mx0 + 30.0)):
-        D.joint("clamp", (BS, (x, my0 + 17.5, mz1 - 5.0), "cylinder", 5.0,
-                          None),
+        D.joint("clamp", (BS if k == 0 else f"{BS} (2)",
+                          (x, my0 + 17.5, mz1 - 5.0), "cylinder", 5.0, None),
                 (MB, (x, my0 + 17.5, mz1 - 5.0), "cylinder", 5.0, None),
                 f"BSE {k + 1} screwed into the manifold (M10x1)")
+        if k:
+            continue        # (the second is the first's bodies, moved)
         # TE's XPM10: the M10 thread in the manifold, its hex, the body
         # and the sealed connector on top
-        D.body(BS, cyl(f"BSE {k + 1} thread", (x, my0 + 17.5, mz1 - 10.0),
+        D.body(BS, cyl("BSE thread", (x, my0 + 17.5, mz1 - 10.0),
                        (x, my0 + 17.5, mz1), 5.0))
-        D.body(BS, {"k": "plate", "name": f"BSE {k + 1} hex",
+        D.body(BS, {"k": "plate", "name": "BSE hex",
                     "o": [x, my0 + 17.5, mz1], "u": [1.0, 0.0, 0.0],
-                    "n": [0.0, 0.0, 1.0], "poly": SH.hexagon(19.0),
+                    "n": [0.0, 0.0, 1.0], "poly": SH.hexagon(15.0),
                     "t": 8.0, "holes": [], "loops": [], "look": SH.STEEL})
-        D.body(BS, SH.rev(f"BSE {k + 1} body", (x, my0 + 17.5, mz1 + 8.0),
+        D.body(BS, SH.rev("BSE body", (x, my0 + 17.5, mz1 + 8.0),
                           (0, 0, 1), [(0.0, 0.0), (8.0, 0.0),
                                       (8.0, 22.0, 1.0), (6.5, 24.0),
                                       (6.5, 37.0, 1.0), (0.0, 37.0)],
@@ -4022,10 +4049,14 @@ def bots_switch(D, pd):
     D.part(FL, "aluminum_6061_t6", made("sheet", "3 mm 6061, laser-cut: "
            "the M22's 22.3 mm hole, the hinge leaf's two M4"),
            sheet={"material": "aluminum_6061_t6", "gauge": "3mm"})
-    D.body(FL, plate("flap", (xf - ft, y0, hz + 1.0), (0, 1, 0), (0, 0, 1),
-                     rect(0, y1 - y0, 0, zt - hz - 1.0), ft,
-                     [(C.BRAKE_Y - y0, C.BOTS_Z - hz - 1.0, 22.3)]
-                     + [(C.BRAKE_Y + s_ * 12.0 - y0, 9.0, HOLE["M4"])
+    # (its foot 3 mm over the knuckle's axis: the hinge's socket heads on
+    # the shelf stand 4 mm over the fixed leaf, the button heads they
+    # replaced 2.2: at 1 mm over it the foot sat in them)
+    fb = 3.0
+    D.body(FL, plate("flap", (xf - ft, y0, hz + fb), (0, 1, 0), (0, 0, 1),
+                     rect(0, y1 - y0, 0, zt - hz - fb), ft,
+                     [(C.BRAKE_Y - y0, C.BOTS_Z - hz - fb, 22.3)]
+                     + [(C.BRAKE_Y + s_ * 12.0 - y0, 10.0 - fb, HOLE["M4"])
                         for s_ in (-1, 1)]))
     HG = f"BOTS spring hinge ({C.BOTS_HINGE['vendor']} " \
         f"{C.BOTS_HINGE['pn'].split(' (')[0]})"
@@ -4054,7 +4085,9 @@ def bots_switch(D, pd):
         "origin": (0.0, 0.0, zs1), "z": (0.0, 0.0, -1.0),
         "x": (1.0, 0.0, 0.0),
         "points": [(hx, -hy) for hx, hy in C.bots_hinge_holes(bt, pd)],
-        "size": "M4", "std": "iso7380", "nut_std": "iso4032",
+        # (in the pedal box: the brakes', so critical: a socket head on a
+        # lock nut, T 10.1.3 and T 10.2.1)
+        "size": "M4", "std": "iso4762", "nut_std": "iso7040",
         "washer_under_nut": False, "owner_depth": hg["t"] + 0.5,
         "mate_depth": (C.SHELF_Z[1] - C.SHELF_Z[0]) + 0.5, "head": "owner"})
     for s_ in (-1, 1):
@@ -4560,7 +4593,10 @@ def plumbing(D, g):
     # (up out of the pump, back, and down under the SIS rear diagonal
     # into the enclosure's upper union)
     hose(D, "hose pump to inverter", H34, po, (0, 0, 1), un[ZU[1]],
-         (0, 1, 0), [(705.0, 326.7, 200.0), (790.0, 312.0, 135.0)],
+         # (its second via up and outboard of the lower hose's: at (790,
+         # 312, 135) the two ran 3.6 mm apart past where they share a stop,
+         # and the lower one has the enclosure's tab under it; here 7.2)
+         (0, 1, 0), [(705.0, 326.7, 200.0), (790.0, 320.0, 145.0)],
          rtype=M34,
          joint_a=(P, po[0]), joint_b=(BU, un[ZU[1]][0]))
     # the lower union -> the tee
@@ -4656,7 +4692,10 @@ def plumbing(D, g):
     ho, hv = c["header_out"], c["header_vent"]
     rh = c["rad_header"]
     hose(D, "header to radiator", H14, ho, (0, 0, -1), rh, (1, 0, 0),
-         [(700.0, 430.0, 140.0), (560.0, 438.0, 100.0)],
+         # (its first via under the hose to the front motor, which passes
+         # over it at z 143 there: at (700, 430, 140) the two ran 3 mm
+         # apart)
+         [(700.0, 418.0, 112.0), (560.0, 438.0, 100.0)],
          joint_a=("Header tank (0.2 L)", ho[0]), joint_b=(R, rh[0]))
     cin = c["can_in"]
     hose(D, "header overflow to catch can", H14, hv, (1, 0, 0), cin,
@@ -4726,7 +4765,11 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
              # over the lower wishbone's front leg it was 279 mm against a
              # reach of 246 at most, and its slack bent it on 26 mm at
              # full droop; free, it crossed the brake hose)
-             "hose to the rear motor": [(1360.0, 338.0, 100.0)],
+             # (and one more in its last span, outboard of the brake hose,
+             # which it crossed rising to the port: 7.8 mm off it at static;
+             # under it, at (1420, 345, 95), it ran into the lower wishbone)
+             "hose to the rear motor": [(1360.0, 338.0, 100.0),
+                                        (1410.0, 380.0, 130.0)],
              # (from its clip beside the upper rail free to the rear
              # port's elbow at its cut length: taut through three points
              # outboard of the rocker and behind the upper wishbone's rear

@@ -802,3 +802,31 @@ def weigh_part(d, part, mass_g=None, basis=None, note=None):
     if not isinstance(r, dict) or r.get("error"):
         raise SystemExit(f"{part} part mass: {r}")
     return r
+
+
+# --- the screws' property classes (T 10.1.2) ------------------------------
+# Every metric screw is bought with its class, which is part of its
+# designation (ISO 4017 M8x30 - 8.8) and so of its BOM row; the head is
+# stamped with it (T 10.1.2: "the strength classification ... must be
+# identifiable"). Hex and socket head screws 8.8, zinc plated (ISO 898-1:
+# the class T 10.1.2 asks, the stock class of ISO 4017 and of a zinc
+# plated ISO 4762, which is not hydrogen-embrittled as an electroplated
+# 12.9 can be); ISO 7380 button heads 10.9, the class they are stocked in
+# (none is critical: T 10.1.3 does not admit them). An inch screw (ASME
+# B18.3) carries no ISO class: its standard makes it alloy steel to ASTM
+# A574, 1170 MPa ultimate (fs_critical reads it so).
+SCREW_CLASS = {"iso4017": "8.8", "iso4014": "8.8", "iso4762": "8.8",
+               "iso7380": "10.9"}
+
+
+def screw_class(std):
+    """The property class a screw of standard `std` is bought in, or None
+    (a nut, a washer, an inch screw: the app takes no class on those)."""
+    return SCREW_CLASS.get(std)
+
+
+def with_class(params, std_key="standard"):
+    """`params` of an add_fastener / fit_fastener call with the screw's
+    property class added (screw_class)."""
+    c = screw_class(params.get(std_key))
+    return dict(params, property_class=c) if c else params

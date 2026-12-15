@@ -441,10 +441,10 @@ def calls_of(f):
     calls = []
     ax = np.array(f["axis"])
     head = np.array(f["head"])
-    calls.append({"method": "add_fastener", "params": {
+    calls.append({"method": "add_fastener", "params": S.with_class({
         "standard": f["std"], "size": f["size"],
         "length": f["length"], "position": f["head"],
-        "orientation": HW.quat_z(ax)}})
+        "orientation": HW.quat_z(ax)})})
     if f["washer"] and f["nut"]:
         pw = head + ax * f["grip"]
         calls.append({"method": "add_fastener", "params": {

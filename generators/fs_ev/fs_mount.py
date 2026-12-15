@@ -30,6 +30,7 @@ sys.path.insert(0, HERE)
 import fs_tree as TR              # noqa: E402
 import fs_fit as FIT              # noqa: E402
 import susp_hardware as HW        # noqa: E402
+import fs_spec as S               # noqa: E402
 
 JOINT_TOUCH_MM = 0.1     # attach::kJointTouchMm: what add_joint accepts
 
@@ -225,8 +226,8 @@ def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None,
     nstd = HW.lock_nut(size, head - out * grip)[0] if nut else None
 
     def placed():
-        r = ok(d.call("add_fastener", standard=std, size=size,
-                      length=float(L),
+        r = ok(d.call("add_fastener", **S.with_class({"standard": std}),
+                      size=size, length=float(L),
                       position=[float(v) for v in head],
                       orientation=HW.quat_z(-out), **kw), f"{std} {size}")
         n = None

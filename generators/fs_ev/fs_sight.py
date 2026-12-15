@@ -128,7 +128,8 @@ CONTAINED = [
      "5.5.1's row; the outboard wheel motors' wiring is EV 4.4.3's, the "
      "LV battery T 11.7.2's)"),
     ("EV 4.7.1", RPE_PART,
-     lambda p: p.startswith("TS measuring point socket"),
+     lambda p: p.startswith(("TS measuring point socket",
+                             "GND measuring point socket")),
      "the TSMPs and the GND socket inside the RPE"),
     ("EV 4.8.1", RPE_PART,
      lambda p: p.startswith(("HVD (", "HVD receptacle")),

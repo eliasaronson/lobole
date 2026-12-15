@@ -383,9 +383,13 @@ RULES = [
          "(its relay held by the SDC), the HVD in or out", {}, "geo",
          "fs_cov2"),
     Rule("T 10.2.1", "critical fasteners positively locked (lock nuts: ISO "
-         "7040 to 80 C, ISO 7042 over)", {}, "geo", "stage_car"),
+         "7040 to 80 C, ISO 7042 over; safety wire where tapped)", {},
+         "geo", "fs_critical"),
     Rule("T 10.2.4", "two full threads past every lock nut",
-         {"threads": 2}, "geo", "stage_car"),
+         {"threads": 2}, "geo", "fs_critical"),
+    Rule("S 3.4.1", "the cost BOM a sorted list of every part, one "
+         "purchase a row", {}, "calc", "stage_car_checks",
+         note="the CCBOM: fs_ev_cost_bom.csv, checked as written"),
     # --- documentation only ----------------------------------------------
     Rule("T 3.10.5", "front hoop equivalency to 180 kN (6 x 30 kN); a welded "
          "steel hoop meets it by the SES baseline", {"n": 180000.0}, "doc",
@@ -746,17 +750,19 @@ RULES = [
          note="no CGS or HPHS"),
     Rule("T 9.3.6", "gas cylinders mounted to T 3.3.1, not aimed at the "
          "driver", {}, "n/a", "fs_systems", note="no gas cylinder"),
-    Rule("T 10.1.2", "critical fasteners steel, >= M4 8.8, hex or socket "
-         "head", {}, "geo", "fs_fit", covers=(
-             "T 10.1.1", "EV 2.1.2", "EV 5.5.16"),
-         note="not checked: fs-fasteners-and-bom"),
+    Rule("T 10.1.2", "critical fasteners steel, >= M4 8.8, the class "
+         "identifiable", {"min_size": "M4", "min_class": "8.8"}, "geo",
+         "fs_critical", covers=("T 10.1.1", "EV 2.1.2", "EV 5.5.16",
+                                "T 3.17.5")),
+    Rule("T 10.1.3", "critical fasteners hex bolts (ISO 4017/4014) or "
+         "socket head cap screws (ISO 4762, DIN 7984, ISO 7379)", {}, "geo",
+         "fs_critical"),
     Rule("T 10.1.5", "critical fasteners on the chassis do not touch the "
          "ground before the chassis, at full jounce or a failed "
-         "suspension", {}, "geo", "fs_fit",
-         note="not checked: fs-fasteners-and-bom"),
+         "suspension", {"reach_mm": 100.0}, "geo", "fs_critical"),
     Rule("T 10.2.5", "rod ends and spherical bearings in double shear or "
          "captured by a washer over the housing's bore", {}, "geo",
-         "susp_hardware", note="not checked: fs-fasteners-and-bom"),
+         "fs_critical"),
     Rule("T 10.2.6", "adjustable tie-rod ends jam-nutted", {}, "geo",
          "susp_hardware", note="not checked: no plan holds it"),
     Rule("T 11.3.2", "the LVMS on a red >= 50 mm disc", {"d_mm": 50.0},
@@ -1153,7 +1159,10 @@ COVERS = {
 import re as _re                                     # noqa: E402
 
 _ID = r"(?:T|EV|IN) \d+(?:\.\d+)*"
-_CLAUSE = _re.compile(r"^(" + _ID + r")")
+# a clause the rulebook states: the design rules' ids, and the static
+# events' (S 3.4.1, the cost BOM, is a row; the digest lists none of them)
+_CLAUSE_ID = r"(?:T|EV|IN|S) \d+(?:\.\d+)*"
+_CLAUSE = _re.compile(r"^(" + _CLAUSE_ID + r")")
 
 
 def _expand(cell, prev=None):
@@ -1234,7 +1243,7 @@ def clause_ids(path):
 def clause_of(rid):
     """The rulebook clause a row's id names ("T 3.2.1 hoop" -> T 3.2.1,
     "T 2.1.3b" -> T 2.1.3); None for a design row's."""
-    m = _re.match(r"^(" + _ID + r")(?:[a-c])?(?:\s|$)", rid)
+    m = _re.match(r"^(" + _CLAUSE_ID + r")(?:[a-c])?(?:\s|$)", rid)
     return m.group(1) if m else None
 
 

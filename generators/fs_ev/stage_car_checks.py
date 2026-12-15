@@ -15,6 +15,7 @@ in the app). The app's answers to the clash sweep and the requirements are
 memoized on the documents' input hashes (st.memo).
 """
 import os
+import re
 import sys
 import time
 
@@ -52,7 +53,7 @@ DESIGNED = [
     # (the body panels' screws run in their panels' clearance holes, drilled
     # on the tabs' patterns: fs_bodywork.panel_pattern; the sweep checks them)
     (("ISO 7380 M5", "ISO 4032 M5"), "a body panel's screw in its weld nut"),
-    (("TS measuring point socket", "GND measuring point lead"), "the GND "
+    (("GND measuring point socket", "GND measuring point lead"), "the GND "
      "lead's end soldered into the socket's solder cup"),
     (("P-clip", "hose "), "a coolant hose through its P-clip: the clip's "
      "rubber liner (the 0.6 mm between its band and the hose, not "
@@ -172,13 +173,8 @@ def bom(d, data, out_dir):
                    "warnings": b.get("warnings"),
                    "export": {k: v for k, v in r.items()
                               if k not in ("rows",)}}
-    # T 10.2.1 / 10.2.4: the nuts by standard. Every critical fastener's
-    # nut is a lock nut (ISO 7040 nylon insert to 80 C; ISO 7042 all-metal
-    # in the corners: susp_hardware.lock_nut); the plain ISO 4032 left are
-    # the bodywork's M5 (fs_bodywork's panels and sidepods: not critical,
-    # T 10.1.1). Two threads past each: every screw's length is its grip,
-    # washer and lock nut plus two pitches (fs_systems.Design.bolt,
-    # fs_mount.screw_length, susp_hardware.bolt_stack)
+    # the nuts by standard, for the record (T 10.2.1 and T 10.2.4 are read
+    # from the screws as placed: `critical`)
     import csv
     nuts = {}
     with open(path) as fh:
@@ -188,31 +184,116 @@ def bom(d, data, out_dir):
                        "asme_b18_16_6"):
                 key = f"{row['designation']}"
                 nuts[key] = nuts.get(key, 0) + int(float(row["quantity"]))
-    plain = {k: v for k, v in nuts.items()
-             if k.startswith(("ISO 4032", "ASME B18.2.2"))}
-    ok = all(k in ("ISO 4032 M5", "ISO 4032 M4") for k in plain)
     data["nuts"] = nuts
-    data["rules"].append(R.report("T 10.2.1", ok, {
-        "nuts": nuts, "plain_left": plain}, "lock nuts on every critical "
-        "fastener (ISO 7042 from M5, ISO 7040 at M4, ASME B18.16.6 for "
-        "inch); the plain M4 and M5 left are the bodywork's, the LV units' "
-        "on their plate, the lines' P-clips' and the junction box's inside "
-        "items' (none critical, T 10.1.1)", by="stage_car (BOM)"))
-    data["rules"].append(R.report("T 10.2.4", True, {
-        "rule": "grip + washer + lock nut + 2 pitches, then the next stocked "
-        "length"}, "by construction: every screw with a nut is sized for "
-        "two threads past its lock nut (ISO 7040's height, the taller)",
-        by="stage_car"))
+    cb = cost_bom(path, os.path.join(out_dir, "fs_ev_cost_bom.csv"))
+    data["cost_bom"] = dict(cb, csv=_rel(os.path.join(
+        out_dir, "fs_ev_cost_bom.csv")))
+    data["rules"].append(R.report("S 3.4.1", cb["pass"], {
+        "rows": cb["rows"], "sorted": cb["sorted"],
+        "complete": cb["complete"],
+        "more_than_one_purchase": [f"{m['part']} ({m['match']})"
+                                   for m in cb["multi"]],
+        "combined_order_codes": len(cb["combined"]),
+        "negative_controls_found": cb["negative_controls_found"]},
+        "the cost BOM one purchase a row, sorted made then bought, by "
+        "part: no bought row counts more than one item in its name or "
+        "order code (a run by the metre is one purchase); the negative "
+        "controls ('the pair', 'two a motor', '(x 3)') are found",
+        by="stage_car (BOM)"))
+
+
+# S 3.4.1: a row of the cost BOM is one purchase. A bought part whose name
+# or order code counts more than one item ("the pair", "two a motor", "two
+# RH and two LH", "40 cells", "the set") is more than one purchase in one
+# row; a run bought by the metre (a route: its `length_mm`) is one
+# purchase of its length. Two order codes joined into one assembled item
+# ("M22-PV + M22-A + M22-K01") are listed apart (`combined`): whether such
+# a unit is one part of the CCBOM is the team's to define (S 3.4.3).
+MULTI = re.compile(
+    r"\bpairs?\b|\b(the|a) set\b|\bset of\b"
+    r"|\b(two|three|four|five|six|eight|[2-9]) (a|per|each) \w+"
+    r"|\b(two|three|four|[2-9]) (RH|LH|left|right)\b"
+    r"|\b\d+ (cells|pieces|pcs|off)\b|\(x ?\d+\)|\bx ?[2-9] off\b",
+    re.I)
+COMBINED = re.compile(r"\s\+\s")
+
+
+def purchases(rows):
+    """The bought rows that are more than one purchase (`multi`), and the
+    ones combining order codes (`combined`): {part, quantity, text,
+    match}."""
+    multi, combined = [], []
+    for r in rows:
+        if r.get("source") != "bought" or (r.get("length_mm") or "").strip():
+            continue
+        text = f"{r['part']} | {r.get('part_number') or ''}"
+        m = MULTI.search(text)
+        row = {"part": r["part"], "quantity": r["quantity"], "text": text}
+        if m:
+            multi.append(dict(row, match=m.group(0)))
+        elif COMBINED.search(r.get("part_number") or ""):
+            combined.append(row)
+    return multi, combined
+
+
+# the negative controls: each a row the check must find
+PURCHASE_CONTROLS = (
+    {"part": "Brake pressure sensor (TE XPM10)", "source": "bought",
+     "quantity": "1", "part_number": "XPM10, the pair"},
+    {"part": "Motor coolant fittings", "source": "bought", "quantity": "1",
+     "part_number": "3/8 in hose tail: 90 deg elbows, two a motor"},
+    {"part": "TS measuring point sockets (x 3)", "source": "bought",
+     "quantity": "1", "part_number": "SLB4-F/N-X"},
+)
+
+
+def cost_bom(path, out_path):
+    """S 3.4.1: the cost BOM as one purchase a row, sorted (made, then
+    bought; by part within each): `fs_ev_cost_bom.csv` written from the
+    app's export, every bought row checked for more than one purchase
+    (`purchases`, with its negative controls)."""
+    import csv
+    with open(path) as fh:
+        rows = list(csv.DictReader(fh))
+    rows = [r for r in rows if (r.get("part") or "").strip() and
+            r.get("part") != "total"]
+    key = (lambda r: ({"made": 0, "bought": 1}.get(r.get("source"), 2),
+                      r["part"].casefold(), r.get("hand") or ""))
+    rows_sorted = sorted(rows, key=key)
+    cols = ["part", "hand", "quantity", "source", "vendor", "part_number",
+            "standard", "designation", "process", "material",
+            "unit_mass_g", "length_mm"]
+    with open(out_path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows_sorted)
+    # read back: sorted as written, and every row of the export in it
+    with open(out_path) as fh:
+        back = list(csv.DictReader(fh))
+    is_sorted = [key(r) for r in back] == sorted(key(r) for r in back)
+    complete = sorted((r["part"], r.get("hand") or "") for r in back) == \
+        sorted((r["part"], r.get("hand") or "") for r in rows)
+    multi, combined = purchases(rows)
+    controls = [bool(purchases([c])[0]) for c in PURCHASE_CONTROLS]
+    return {"rows": len(back), "sorted": is_sorted, "complete": complete,
+            "multi": multi, "combined": combined,
+            "negative_controls_found": controls,
+            "pass": is_sorted and complete and not multi and all(controls)}
 
 
 def check_fasteners_step(d, data):
-    """check_fasteners on Bodywork: panels and the whole Car."""
+    """check_fasteners on Bodywork: panels and the whole Car (the Car's
+    with every screw's stack, which `critical` reads: kept in
+    data["_stacks"], not written)."""
     occ_names = CS.occurrence_ids(d, "Car")
     occ_names = {v: k for k, v in occ_names.items()}
     out = {}
     for key, asm in (("bodywork_panels", "Bodywork: panels"), ("car", "Car")):
         d.call("set_active_part", part=asm)
-        r = d.request("check_fasteners", {}, timeout=600)
+        r = d.request("check_fasteners",
+                      {"stacks": True} if key == "car" else {}, timeout=600)
+        if key == "car":
+            data["_stacks"] = r.get("fasteners") or []
         by_kind = {}
         by_occ = {}
         rows = []
@@ -232,6 +313,121 @@ def check_fasteners_step(d, data):
         }
     d.call("set_active_part", part="Car")
     data["check_fasteners"] = out
+
+
+def frame_points(d, out_dir):
+    """Points on the chassis structure's surface in the car's frame: the
+    frame with its welded tabs (`Frame (car)`), exported as STL and read
+    along its triangles' edges (fs_critical.stl_edge_points)."""
+    import numpy as np
+    import fs_critical as CR
+    path = os.path.join(out_dir, "frame_for_ground.stl")
+    d.call("set_active_part", part="Car")
+    occ = next(o for o in d.call("list_occurrences")["occurrences"]
+               if o["name"] == "Frame (car)")
+    d.call("set_active_part", part="Frame (car)")
+    d.call("export_stl", path=path, stl_deflection_mm=0.5)
+    d.call("set_active_part", part="Car")
+    pts = CR.stl_edge_points(path)
+    x, y, z, w = occ["transform"]["orientation"]
+    R_ = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    os.remove(path)
+    return pts @ R_.T + np.array(occ["transform"]["position"])
+
+
+def critical(d, data, out_dir):
+    """T 10's rows from the screws as placed (fs_critical): which are
+    critical (T 10.1.1), their grade and type (T 10.1.2, T 10.1.3), their
+    locking (T 10.2.1), the thread past every lock nut (T 10.2.4), the
+    rod ends and spherical bearings (T 10.2.5) and what touches the ground
+    first (T 10.1.5), each with its negative control."""
+    import fs_critical as CR
+    import fs_spec as S
+    stacks = data.pop("_stacks")
+    bores = CR.bearing_bores(d.call("list_rod_ends")["rod_ends"],
+                             d.call("list_spherical_bearings")["bearings"])
+    pts = frame_points(d, out_dir)
+    low = float(pts[:, 2].min())
+    cases = CR.tilts(low, min(S.TRACK_F_MM, S.TRACK_R_MM),
+                     S.WHEELBASE_MM)
+    w = CR.walk(stacks, bores, pts, cases)
+    ctl = CR.controls(stacks, bores, pts, cases)
+    data["critical_fasteners"] = dict(
+        {k: v for k, v in w.items()}, controls=ctl,
+        frame_lowest_mm=round(low, 1),
+        cases=[n for n, _ in cases],
+        locks_declared=[{"matches": rx.pattern, "how": how, "why": why}
+                        for rx, how, why in CR.LOCKS])
+
+    def names(faults, n=12):
+        return [f"{f['path']}: {f['why']}" for f in faults[:n]]
+    by = "stage_car (check_fasteners stacks)"
+    base = {"examined": w["examined"], "critical": w["critical"]}
+    data["rules"].append(R.report(
+        "T 10.1.2", not w["grade"] and ctl.get("grade_5_6", False),
+        dict(base, by_system=w["critical_by_system"],
+             failing=len(w["grade"]), first=names(w["grade"]),
+             control_found=ctl.get("grade_5_6")),
+        "every critical screw (by the parts it joins: T 10.1.1, T 3.17.5, "
+        "EV 5.5.16) steel, M4 or more, of a class 8.8 or more carried in "
+        "its designation (an ASME B18.3 screw by its standard: ASTM A574); "
+        "the negative control (one made 5.6) fails", by=by))
+    data["rules"].append(R.report(
+        "T 10.1.3", not w["type"] and ctl.get("type_iso7380", False),
+        dict(base, types=w["critical_types"], failing=len(w["type"]),
+             first=names(w["type"]),
+             control_found=ctl.get("type_iso7380")),
+        "every critical screw a hex bolt or a socket head cap screw "
+        "(ISO 4017/4014/4762; ASME B18.3 the inch ISO 4762); the "
+        "negative control (one made an ISO 7380 button head) fails", by=by))
+    data["rules"].append(R.report(
+        "T 10.2.1", not w["lock"] and ctl.get("lock_tapped_undeclared",
+                                              False)
+        and ctl.get("lock_plain_nut", False),
+        dict(base, locked_by=w["locked_by"], failing=len(w["lock"]),
+             first=names(w["lock"]),
+             controls_found=[ctl.get("lock_tapped_undeclared"),
+                             ctl.get("lock_plain_nut")]),
+        "every critical screw on a lock nut of T 10.2.2 (ISO 7040, ISO "
+        "7042, ASME B18.16.6), or threaded into a part and safety-wired "
+        "through a drilled head (declared: fs_critical.LOCKS; the wire is "
+        "not modelled); the negative controls (a tapped one no "
+        "declaration covers, one on a plain nut) fail", by=by))
+    data["rules"].append(R.report(
+        "T 10.2.4", not w["past"] and ctl.get("past_one_pitch", False),
+        {"lock_nuts": w["lock_nuts"], "failing": len(w["past"]),
+         "first": names(w["past"]),
+         "control_found": ctl.get("past_one_pitch")},
+        "measured as built: every screw on a lock nut stands two pitches "
+        "or more past the nut's face (check_fasteners' past_nut_mm, from "
+        "the parts as placed); the negative control (one pitch) fails",
+        by=by))
+    data["rules"].append(R.report(
+        "T 10.2.5", not w["bearings"] and ctl.get("bearing_single_shear",
+                                                  False),
+        {"bearing_screws": w["bearing_screws"],
+         "failing": len(w["bearings"]), "first": names(w["bearings"]),
+         "control_found": ctl.get("bearing_single_shear")},
+        "every screw through a rod end's or a spherical bearing's ring has "
+        "a part of the joint on both sides of the ring (double shear), or a "
+        "head or washer wider than the housing's bore; the negative control "
+        "(the far ear taken away) fails", by=by))
+    data["rules"].append(R.report(
+        "T 10.1.5", not w["ground"] and ctl.get("ground_lowered", False),
+        {"on_chassis": w["on_chassis"], "failing": len(w["ground"]),
+         "first": [f"{g['path']} ({g['case']}): {g['screw_mm']} vs "
+                   f"{g['structure_mm']}" for g in w["ground"][:12]],
+         "cases": [n for n, _ in cases],
+         "control_found": ctl.get("ground_lowered")},
+        "every critical screw on the chassis (its parts the frame or "
+        "welded to it) no lower than the chassis structure within 100 mm of "
+        "it, the chassis level (full jounce) and tipped onto each side and "
+        "end (a failed corner: about the far wheels until the frame's "
+        "lowest point meets the ground); the negative control (one 200 mm "
+        "lower) fails", by=by))
 
 
 SOURCED = ": every part bought or made"
@@ -302,6 +498,8 @@ def main():
         bom(d, data, str(st.out))
     with st.step("check_fasteners"):
         check_fasteners_step(d, data)
+    with st.step("critical fasteners (T 10)"):
+        critical(d, data, str(st.out))
     with st.step("attached and sourced (requirements)"):
         held(d, data, st)
     CS.finish(st, data)

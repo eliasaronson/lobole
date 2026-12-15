@@ -225,7 +225,7 @@ def mount_accumulator(d, T, fr):
     d.call("set_active_part", part="Accumulator")
     g = K.stage_graph()
     ms, _, _ = A.mounts(g)
-    # the segments: four M5 ISO 7380 from under the floor into inserts
+    # the segments: four M5 ISO 4762 from under the floor into inserts
     seg_pts = [(A.RIM_X + A.PL * i, A.PT * j) for i in (1, A.ROWS - 1)
                for j in (1, A.COLS - 1)]
     grip = A.FLOOR_T + A.FLOOR_LINER
@@ -248,11 +248,13 @@ def mount_accumulator(d, T, fr):
                            grip + 1.0) for w in holes_floor], "M5 hole")
     d.call("set_active_part", part="Accumulator")
     for w in holes_floor:
-        M.bolt(d, w, (0, 0, -1.0), "M5", grip, std="iso7380",
+        M.bolt(d, w, (0, 0, -1.0), "M5", grip, std="iso4762",
                nut=False, length=12.0)
     rows.append({"what": "segments on the floor", "screws": len(holes_floor),
-                 "size": "ISO 7380 M5x12 into heat-set inserts"})
-    # the lid: ten M5x8 button heads through its flange into rivnuts
+                 "size": "ISO 4762 M5x12 into heat-set inserts"})
+    # the lid: ten M5 socket heads through its flange into rivnuts (a
+    # TSAC screw is critical, EV 5.5.16: of T 10.1.3's types, so no
+    # button heads)
     zs = (A.Z_TOP - A.LID_FLANGE + A.Z_LID) / 2.0
     lid_pts = []
     for x in (A.XW0 + 40.0, (A.XW0 + A.XW1) / 2.0, A.XW1 - 40.0):
@@ -287,10 +289,10 @@ def mount_accumulator(d, T, fr):
             "lid rivnut clearance")
     d.call("set_active_part", part="Accumulator")
     for h, o in lid_pts:
-        M.bolt(d, h, o, "M5", 0.0, std="iso7380", nut=False,
+        M.bolt(d, h, o, "M5", 0.0, std="iso4762", nut=False,
                length=12.0, name="TSAC lid screw")
     rows.append({"what": "lid", "screws": len(lid_pts),
-                 "size": "ISO 7380 M5 into closed-end rivnuts"})
+                 "size": "ISO 4762 M5 into closed-end rivnuts"})
     # the bay's items (fs_accumulator.electrical_items), each its own
     # part: the floor items on screws through their feet (or boards) into
     # rivnuts in the floor, the fans by their flanges (the top one to the
@@ -322,7 +324,7 @@ def mount_accumulator(d, T, fr):
                 for a in it["at"]:
                     screws.append(((x + a[0], y + a[1], ztop), (0, 0, 1.0),
                                    size, grip, dict(
-                                       std="iso7380", nut=False,
+                                       std="iso4762", nut=False,
                                        length=M.screw_length(
                                            grip, size, nut=False,
                                            tapped=A.RIVNUT_FLOOR["thread"]
@@ -363,7 +365,7 @@ def mount_accumulator(d, T, fr):
             L = {"M4": 10.0, "M5": 12.0}[size]
             for x, z in hold[2]:
                 screws.append(((x, y_in, z), (0, -1.0, 0), size, 0.0,
-                               dict(std="iso7380", nut=False, length=L,
+                               dict(std="iso4762", nut=False, length=L,
                                     name=f"{it['part']} screw")))
             M.drill(d, A.PARTS["side"], [((x, y_in, z), (0, 1.0, 0),
                                           M.clearance_d(size), -0.5,

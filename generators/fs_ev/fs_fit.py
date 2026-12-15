@@ -250,7 +250,7 @@ def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
     rim, why = find_rim(d, asm, head, out, size)
     if rim is None:
         return fall(why)
-    params = {"rim": rim, "standard": std, "size": size}
+    params = S.with_class({"rim": rim, "standard": std, "size": size})
     if nut_std:
         params["nut"] = nut_std
         params["washer_under_nut"] = bool(washer_under_nut)
@@ -310,7 +310,7 @@ def fill(d, occurrence, pattern, size, std, nut_std=None,
     spec = {"occurrence": occurrence, "feature_id": pattern}
     if inner_path:
         spec["inner_path"] = list(inner_path)
-    params = {"pattern": spec, "standard": std}
+    params = S.with_class({"pattern": spec, "standard": std})
     if nut_std:
         params["nut"] = nut_std
         params["washer_under_nut"] = bool(washer_under_nut)

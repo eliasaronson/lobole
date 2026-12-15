@@ -282,22 +282,26 @@ def firewall_sources():
              (zp, zp + ph - 6.0))]
 
 
-def _flange_item(D, part, x, y, h, z0, holes, look=SH.BLACK, ft=2.0):
+def _flange_item(D, part, x, y, h, z0, holes, look=SH.BLACK, ft=2.0,
+                 bodies=True):
     """A bought item on a flange screwed down through the box's floor:
     its body (x, y ranges, h tall) on a flange plate ft thick with its
-    screw holes (x, y, size); returns the floor holes."""
+    screw holes (x, y, size); returns the floor holes. `bodies` False: a
+    further occurrence of the part (its bodies drawn once), only its
+    screws and floor holes."""
     # (the body clear of its screws' heads: inset 11 mm along the axis the
     # screws are spread on)
     along_x = abs(holes[0][0] - holes[-1][0]) > abs(holes[0][1] -
                                                      holes[-1][1])
     bx = (x[0] + 11.0, x[1] - 11.0) if along_x else (x[0] + 1.0, x[1] - 1.0)
     by = (y[0] + 1.0, y[1] - 1.0) if along_x else (y[0] + 11.0, y[1] - 11.0)
-    D.body(part, dict(box(f"{part} body", bx, by, (z0 + ft, z0 + ft + h)),
-                      look=look))
-    D.body(part, plate(f"{part} flange", (x[0], y[0], z0), (1, 0, 0),
-                       (0, 1, 0), rect(0, x[1] - x[0], 0, y[1] - y[0]), ft,
-                       [(hx - x[0], hy - y[0], HOLE[s]) for hx, hy, s in
-                        holes]))
+    if bodies:
+        D.body(part, dict(box(f"{part} body", bx, by,
+                              (z0 + ft, z0 + ft + h)), look=look))
+        D.body(part, plate(f"{part} flange", (x[0], y[0], z0), (1, 0, 0),
+                           (0, 1, 0), rect(0, x[1] - x[0], 0, y[1] - y[0]),
+                           ft, [(hx - x[0], hy - y[0], HOLE[s])
+                                for hx, hy, s in holes]))
     out = []
     for hx, hy, s in holes:
         D.bolt((hx, hy, z0 + ft), (0, 0, -1), ft + JB["floor"], size=s,
@@ -361,18 +365,19 @@ def junction_box(D, g, info):
     # TSMP, at the DC link's side of the box (EV 4.7.2: directly connected
     # to the DC link through the HVD-side terminals)
     RT = "TSMP resistor (Arcol HS10 15K J)"
+    # (one part placed twice, one purchase a BOM row: S 3.4.1)
     D.part(RT, "aluminum_6061_t6", bought(
-        "Arcol (Ohmite)", "HS10 15K J (10 W mounted, 15 kOhm)", 2 * 4.0,
+        "Arcol (Ohmite)", "HS10 15K J (10 W mounted, 15 kOhm)", 4.0,
         "https://www.arcolresistors.com/ (HS datasheet rev 12/14.08, "
-        "vendor/arcol_hs/)", "two, one per TSMP; Arcol's HS datasheet: "
-        "30.0 over the terminals (body 15.9), 16.5 wide, 8.8 high, 4 g "
-        "each; drawn 36 x 16 x 10 (6 mm longer)", verified=True),
-        mass_g=8.0)
+        "vendor/arcol_hs/)", "one per TSMP; Arcol's HS datasheet: "
+        "30.0 over the terminals (body 15.9), 16.5 wide, 8.8 high, 4 g; "
+        "drawn 36 x 16 x 10 (6 mm longer)", verified=True),
+        mass_g=4.0, occurrences=[(0.0, 0.0, 0.0), (0.0, 20.0, 0.0)])
     for k, yy in enumerate((-60.0, -40.0)):
         items += _flange_item(D, RT, (1404.0, 1440.0), (yy, yy + 16.0),
                               8.0, zf, [(1408.0, yy + 8.0, "M4"),
                                         (1436.0, yy + 8.0, "M4")],
-                              look=SH.ALU)
+                              look=SH.ALU, bodies=k == 0)
     # the TSAL's red detection board (EV 4.10.4: inside the TS enclosure
     # the DC link is in), on a flange of standoffs
     RB = "TSAL red detection board"
@@ -831,7 +836,7 @@ def tsmp_leads(D, ends, sockets):
                 ("Cable gland (TS, nickel-plated brass)", pts[0], "plane",
                  None, None), f"TSMP lead {nm[-1]} in its gland")
         D.joint("clamp", (TSMP_PART, pts[-1], "plane", None, None),
-                ("TS measuring point socket (4 mm, shrouded)", pts[-1],
+                (SY.TSMP_SOCKET + ("" if k == 0 else " (2)"), pts[-1],
                  "plane", None, None),
                 f"TSMP lead {nm[-1]} on its socket's terminal (soldered "
                 "and sleeved, EV 4.7.7)")

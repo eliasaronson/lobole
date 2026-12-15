@@ -533,10 +533,12 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
                 q_ = {"through": {"occurrence": pc["occurrence"],
                                   "at_mm": [float(v) for v in bf[0]],
                                   "direction": [float(v) for v in bf[1]]}}
-            q_.update({"holes": "drill", "standard": "iso4762",
-                       "size": "M5"})
+            import fs_spec as SPEC
+            q_.update(SPEC.with_class({"holes": "drill",
+                                       "standard": "iso4762",
+                                       "size": "M5"}))
             if back != "tapped":        # (no nut: the last layer tapped)
-                q_.update(nut="iso4032",
+                q_.update(nut="iso7042",
                           washer_under_nut=back.endswith("washer"))
             last = back == bolt_order(ax)[-1]
             try:
