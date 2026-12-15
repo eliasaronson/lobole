@@ -49,6 +49,7 @@
   "add_study": ["kind", "material", "model", "name", "simulation", "subject", "type"],
   "adopt_results": ["path"],
   "align_import": ["distance_mm", "feature_id", "mode", "onto", "pairs_mm", "point_mm", "points_mm", "region", "tolerance_mm"],
+  "attach_occurrence": ["expect_revision", "occurrence", "seat", "to"],
   "auto_explode": ["expect_revision", "view"],
   "autosave_now": [],
   "autosave_status": [],

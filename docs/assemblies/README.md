@@ -74,7 +74,8 @@ below). This is how placed fasteners follow their plate and the hole they
 sit in. It is a composition, not a mate: no solver sees
 it, `ApplyAttachments` recomputes the rider's `position`/`orientation` after
 the solve, it goes one level deep only, and the gizmo will not drag a rider
-(its pose is derived). Deleting an occurrence deletes what rides on it. A
+(its pose is derived). Deleting an occurrence deletes what rides on it.
+`attach_occurrence` attaches one occurrence to another, or frees it. A
 rider may also be SEATED on two named faces of its parent (`attach_seat`,
 v157: a face it bears on and the cylinder or cone centring it — a
 fastener's hole); its offset is then in the seat's frame, so it follows a

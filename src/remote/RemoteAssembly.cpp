@@ -231,6 +231,19 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "fixed:bool, id^occ:int, occurrence^occ:int, "
      "expect_revision?:revision",
      remote::NoFlags, remote::Returns<OccurrenceEdited>()},
+    {"attach_occurrence",
+     "Make {occurrence} ride on {to} where it stands, or `to: null` free it "
+     "(docs/parts/README.md#attached-and-mated). `seat` {face, axis: "
+     "{feature_id, element} of `to`'s part, inner_path?} or \"hole\" seats "
+     "it so it follows those faces. One undo step; refused for a fixed "
+     "rider, a chain (one level) or a seat that does not resolve."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "occurrence:int>=0, to:int|null, seat?:object|'hole', "
+     "expect_revision?:revision",
+     remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"rename_occurrence",
      "Rename an occurrence. Takes `occurrence` as well as `id`."
      " Answers the occurrence as list_occurrences lists it (transform.position "
@@ -6093,6 +6106,79 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       }
     }
     return remote::Answer(out);
+  }
+  // One occurrence riding on another (ui::AttachOccurrence, the context
+  // menu's Detach too): every argument read before anything changes.
+  if (m == "attach_occurrence") {
+    if (!state.assembly)
+      throw std::runtime_error(
+          "the active document is not an assembly — switch tabs with "
+          "set_active_part (see list_parts)");
+    const uint64_t occId = p.at("occurrence").get<uint64_t>();
+    const json& to = p.at("to");
+    uint64_t parentId = 0;
+    if (!to.is_null()) {
+      if (to.get<int64_t>() <= 0)
+        throw std::runtime_error(
+            "`to` is an occurrence id, or null to detach. Occurrences: " +
+            OccurrenceCandidates(*state.assembly));
+      parentId = to.get<uint64_t>();
+    }
+    std::optional<AttachSeat> seat;
+    bool hole = false;
+    if (p.contains("seat")) {
+      const json& sj = p.at("seat");
+      if (parentId == 0)
+        throw std::runtime_error(
+            "a seat is on what it rides on: give `to` with `seat`");
+      if (sj.is_string()) {
+        if (sj.get<std::string>() != "hole")
+          throw std::runtime_error("seat is {face, axis} or \"hole\"");
+        hole = true;
+      } else {
+        for (const auto& [k, v] : sj.items())
+          if (k != "face" && k != "axis" && k != "inner_path")
+            throw std::runtime_error("seat takes face, axis and inner_path, "
+                                     "not `" +
+                                     k + "`");
+        const auto ref = [&](const char* key) {
+          if (!sj.contains(key) || !sj.at(key).is_object() ||
+              !sj.at(key).contains("feature_id") ||
+              !sj.at(key).contains("element") ||
+              !sj.at(key).at("feature_id").is_number_unsigned() ||
+              !sj.at(key).at("element").is_string())
+            throw std::runtime_error(
+                std::string("seat.") + key +
+                " is {feature_id, element}: a face of the part `to` places "
+                "(list_elements); `face` the plane it bears on, `axis` the "
+                "cylinder or cone centring it");
+          return ElementRef{sj.at(key).at("feature_id").get<uint64_t>(),
+                            sj.at(key).at("element").get<std::string>()};
+        };
+        AttachSeat& st = seat.emplace();
+        st.face = ref("face");
+        st.axis = ref("axis");
+        if (sj.contains("inner_path")) {
+          if (!sj.at("inner_path").is_array())
+            throw std::runtime_error(
+                "seat.inner_path is a list of occurrence ids");
+          for (const json& e : sj.at("inner_path")) {
+            if (!e.is_number_unsigned())
+              throw std::runtime_error(
+                  "seat.inner_path is a list of occurrence ids");
+            st.innerPath.push_back(e.get<uint64_t>());
+          }
+        }
+      }
+    }
+    std::string why;
+    if (!ui::AttachOccurrence(state, occId, parentId, seat ? &*seat : nullptr,
+                              hole, &why)) {
+      if (why.starts_with("no occurrence"))
+        why += ". Occurrences: " + OccurrenceCandidates(*state.assembly);
+      throw std::runtime_error(why);
+    }
+    return remote::Answer(OccurrenceEditedOf(*state.assembly->FindById(occId)));
   }
   // Occurrence property edits. All snapshot for undo, then bump the assembly
   // version so the renderer resyncs. `id` names the occurrence.

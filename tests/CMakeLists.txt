@@ -1013,6 +1013,12 @@ add_test(NAME attachment_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(attachment_smoke PROPERTIES TIMEOUT 300)
 
+# attach_occurrence: refusals that change nothing, a seat, undo, one level.
+add_test(NAME attach_occurrence_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/attach_occurrence_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(attach_occurrence_smoke PROPERTIES TIMEOUT 120)
+
 # Placing a fastener, bearing or retaining ring is one undo step.
 add_test(NAME placement_undo_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/placement_undo_smoke.py

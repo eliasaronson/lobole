@@ -377,7 +377,15 @@ inch screw: its nut and washer toggles place the metric ones.
   drag gizmo (its pose is derived, so a drag would be overwritten), moves with
   its parent while that is dragged, and is deleted with its parent — a screw
   whose plate is gone would be floating hardware again. **Detach from its
-  part** in the Occurrences context menu releases it. The relative placement
+  part** in the Occurrences context menu releases it.
+  `attach_occurrence {occurrence, to, seat?}` attaches any occurrence to
+  another where it stands, or frees it (`to: null`); `seat` names the two
+  faces of `to`'s part it is seated on, or `"hole"` finds the hole under it
+  as a placed fastener's is found. One undo step (`ui::AttachOccurrence`,
+  which the menu's Detach is too); refused, changing nothing, for an
+  occurrence that is not there, itself, a fixed rider, a chain (a parent
+  that rides, a rider that is ridden), a route's or spring's part and a seat
+  that does not resolve. The relative placement
   is stored explicitly rather than reinterpreting `position`, so every reader
   of `position` keeps one meaning; it is quaternion arithmetic, exact for a
   rigid placement.
@@ -1393,4 +1401,5 @@ go stale when its load is edited). Goldens
 - Folding hardware in the Occurrences tree.
 - A ghost on hover before the rim is picked.
 - Attachment chains (an attached occurrence's parent is never itself chased)
-  and attaching anything other than fasteners through the GUI.
+  and attaching anything other than fasteners through the GUI
+  (`attach_occurrence` is the RPC).

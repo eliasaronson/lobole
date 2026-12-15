@@ -66,6 +66,19 @@ std::string MirrorRefusal(AppState& state, const Occurrence& occ);
 // panel's checkbox are this.
 [[nodiscard]] bool SetOccurrenceInBom(AppState& state, uint64_t occId,
                                       bool inBom, std::string* why);
+// Attaches `riderId` to `parentId` where it stands
+// (docs/parts/README.md#attached-and-mated): its offset and rotation are
+// taken in the parent's frame, or in the seat's when one is named -- two
+// faces of the parent (`seat`), or the hole under it (`findHole`, as a
+// placed fastener is seated). `parentId` 0 detaches it. One undo step, no
+// solve: nothing moves. Refused (false, `why` naming what is accepted,
+// nothing changed) for an occurrence that is not there, itself, a parent
+// that rides on something or a rider something rides on (one level), a
+// fixed rider, a route's or spring's part, and a seat that does not resolve.
+// The RPC's attach_occurrence and the context menu's Detach are this.
+[[nodiscard]] bool AttachOccurrence(AppState& state, uint64_t riderId,
+                                    uint64_t parentId, const AttachSeat* seat,
+                                    bool findHole, std::string* why);
 // A new occurrence of `sourceOcc`'s part, configuration and material, of the
 // other hand, standing where the source's reflection about the plane through
 // `origin` with `normal` (world) stands. It places once and does not follow

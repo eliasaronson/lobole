@@ -1884,14 +1884,8 @@ bool ApplyOccurrenceMenu(AppState& state, const OccurrenceMenuChoice& choice) {
   case OccurrenceMenuChoice::Verb::Detach:
     if (!state.assembly)
       return false;
-    SnapshotAssembly(state);
-    if (Occurrence* d = state.assembly->FindById(choice.occurrenceId)) {
-      d->attachedTo = 0;
-      d->attachSeat = {}; // free: no parent, so no hole in it either
-      d->attachError.clear();
-      d->attachWarning.clear();
-    }
-    state.assembly->BumpVersion();
+    (void)AttachOccurrence(state, choice.occurrenceId, 0, nullptr, false,
+                           nullptr); // detaching refuses only what is gone
     return false;
   case OccurrenceMenuChoice::Verb::Delete:
     DeleteSelection(state);
@@ -2055,7 +2049,7 @@ void DrawOccurrencePanel(AppState& state) {
   }
 
   DrawMatesSection(state);
-  DrawRoutesSection(state);       // docs/assemblies/routing.md#in-the-gui
+  DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
   DrawSpringsSection(state);
   DrawAssemblyCutsSection(state); // docs/assemblies/README.md#assembly-cuts
   DrawMassItemsSection(state);

@@ -11,6 +11,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/SelectionPipeline.h"
+#include "ui/SpringActions.h" // SpringOfOccurrence
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -174,6 +175,94 @@ bool SetOccurrenceInBom(AppState& state, uint64_t occId, bool inBom,
   SnapshotAssembly(state);
   occ->inBom = inBom;
   state.assembly->BumpVersion();
+  return true;
+}
+
+bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
+                      const AttachSeat* seat, bool findHole, std::string* why) {
+  const auto refuse = [why](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return false;
+  };
+  if (!state.assembly)
+    return refuse("the active document is not an assembly");
+  AssemblyDocument& asmDoc = *state.assembly;
+  const auto named = [](const Occurrence& o) {
+    return "'" + o.name + "' (" + std::to_string(o.id) + ")";
+  };
+  Occurrence* rider = asmDoc.FindById(riderId);
+  if (rider == nullptr)
+    return refuse("no occurrence with id " + std::to_string(riderId));
+  if (parentId == 0) {
+    if (rider->attachedTo == 0)
+      return true; // rides on nothing already
+    SnapshotAssembly(state);
+    rider->attachedTo = 0;
+    rider->attachSeat = {}; // free: no parent, so no hole in it either
+    rider->attachError.clear();
+    rider->attachWarning.clear();
+    asmDoc.BumpVersion();
+    return true;
+  }
+  const Occurrence* parent = asmDoc.FindById(parentId);
+  if (parent == nullptr)
+    return refuse("no occurrence with id " + std::to_string(parentId) +
+                  " to attach to");
+  if (parentId == riderId)
+    return refuse(named(*rider) + " cannot ride on itself");
+  if (parent->attachedTo != 0) {
+    const Occurrence* up = asmDoc.FindById(parent->attachedTo);
+    return refuse(named(*parent) + " rides on " +
+                  (up ? named(*up) : std::string("another occurrence")) +
+                  ", and an attachment is one level: attach to what it "
+                  "rides on");
+  }
+  for (const Occurrence& o : asmDoc.GetOccurrences())
+    if (o.attachedTo == riderId)
+      return refuse(named(o) + " rides on " + named(*rider) +
+                    ", and an attachment is one level: detach it first");
+  if (rider->fixed)
+    return refuse(named(*rider) +
+                  " is fixed for the solver, and a rider's pose is its "
+                  "parent's: free it first (set_occurrence_fixed)");
+  if (const Spring* sp = SpringOfOccurrence(state, riderId))
+    return refuse(named(*rider) + " is spring '" + sp->name +
+                  "''s part, placed by its two ends");
+  for (const Route& r : asmDoc.GetRoutes())
+    if (r.occurrenceId == riderId)
+      return refuse(named(*rider) + " is route '" + r.name +
+                    "''s part, placed by its stops");
+  // Worked out on a copy, so a seat that does not resolve changes nothing.
+  Occurrence trial = *rider;
+  trial.attachedTo = parentId;
+  trial.attachSeat = {};
+  trial.attachError.clear();
+  trial.attachWarning.clear();
+  {
+    glm::dvec3 pos;
+    glm::dquat rot;
+    assembly::DecomposeRigid(glm::inverse(parent->Rigid()) * rider->Rigid(),
+                             pos, rot);
+    trial.attachOffset = pos;
+    trial.attachRotation = rot;
+  }
+  std::string whyNot;
+  if (seat != nullptr &&
+      !assembly::SeatRider(asmDoc, trial, *seat, PartResolverFor(state),
+                           AssemblyResolverFor(state), &whyNot))
+    return refuse("the seat does not resolve on " + named(*parent) + ": " +
+                  whyNot);
+  if (findHole) {
+    if (!assembly::BindRiderToHole(asmDoc, trial, PartResolverFor(state),
+                                   AssemblyResolverFor(state)))
+      return refuse("no hole under " + named(*rider) + " in " + named(*parent) +
+                    ": " + trial.attachWarning);
+  }
+  trial.attachSearched = true; // seated as asked, not looked for again
+  SnapshotAssembly(state);
+  *rider = std::move(trial);
+  asmDoc.BumpVersion();
   return true;
 }
 
