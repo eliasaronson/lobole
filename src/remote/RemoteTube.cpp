@@ -53,9 +53,11 @@ static constexpr MethodDoc TubeMethods[] = {
      "re-evaluates them. It drives no geometry, so setting it rebuilds "
      "nothing. Answers the rules as get_tube_rules does (`min_straight` and "
      "`tail_length` in mm), null once cleared.",
-     "clear, former_radii_mm, former_radii_mm_expr, material, max_thinning, "
-     "max_thinning_expr, min_straight_mm, min_straight_mm_expr, "
-     "tail_length_mm, tail_length_mm_expr",
+     "clear?:bool, former_radii_mm?:number[]|null, "
+     "former_radii_mm_expr?:any[]|null, material?:string, "
+     "max_thinning?:number|string, max_thinning_expr?:string, "
+     "min_straight_mm?:number|string, min_straight_mm_expr?:string, "
+     "tail_length_mm?:number|string, tail_length_mm_expr?:string",
      remote::NeedsPart, remote::Returns<TubeRulesSet>()},
     {"get_tube_rules",
      "This part's tube rules (`min_straight` and `tail_length` in mm), with "
@@ -65,7 +67,8 @@ static constexpr MethodDoc TubeMethods[] = {
      "where that number came from. With no rules set it answers null and "
      "lists what IS stocked, so a picker built from it cannot offer a size "
      "set_tube_rules would refuse.",
-     "part", remote::Deferrable, remote::Returns<TubeRulesAnswer>()},
+     "part?:int|string", remote::Deferrable,
+     remote::Returns<TubeRulesAnswer>()},
     {"check_frame",
      "Is this frame a TRUSS, and can its nodes be built? On the member "
      "graph: a member welded to nothing at one end (a lever, and a space "
@@ -83,7 +86,8 @@ static constexpr MethodDoc TubeMethods[] = {
      "frame is, which is a beam model's question, and whether a PANEL braces "
      "a bay, which a floor or a firewall does as surely as a diagonal. So an "
      "empty `violations` is not a claim that the frame is stiff.",
-     "part", remote::Deferrable, remote::Returns<TubeCheckAnswer>()},
+     "part?:int|string", remote::Deferrable,
+     remote::Returns<TubeCheckAnswer>()},
     {"export_members",
      "Write one STEP per tube MEMBER into {dir}, each file named for its "
      "member and holding one product of the same name. That is what a tube "
@@ -93,7 +97,8 @@ static constexpr MethodDoc TubeMethods[] = {
      "`overwrite` (default false) refuses rather than replacing a file that "
      "is already there, because a directory half from one run and half from "
      "another is an order nobody can check.",
-     "dir, overwrite, part", NotInBatch, remote::Returns<TubeMembersExport>()},
+     "dir:string, overwrite?:bool, part?:int|string", NotInBatch,
+     remote::Returns<TubeMembersExport>()},
     {"export_cut_list",
      "Write the cut list to a CSV {path}: one row per distinct member with "
      "the quantity, the material and size the part declares, the CUT length "
@@ -105,8 +110,9 @@ static constexpr MethodDoc TubeMethods[] = {
      "reporting the sticks and their offcuts. There is no default stock "
      "length: a six-metre stick is a supplier's fact, not something derivable "
      "from the part, so it is asked for rather than guessed.",
-     "kerf_mm, part, path, stock_length_mm", NotInBatch,
-     remote::Returns<TubeCsvExport>()},
+     "kerf_mm?:number, part?:int|string, path:string, "
+     "stock_length_mm?:number",
+     NotInBatch, remote::Returns<TubeCsvExport>()},
     {"export_bend_schedule",
      "Write the bend schedule to a CSV {path}: one row per BEND — member, "
      "bend number, the distance from the last one, the angle, the roll and "
@@ -114,7 +120,8 @@ static constexpr MethodDoc TubeMethods[] = {
      "is not the cut list's shape, which is why it is a second file. "
      "Answers {path, rows, members, bends} as export_cut_list does (whose "
      "sticks' `size` is the tube's designation, OD x wall in mm).",
-     "part, path", NotInBatch, remote::Returns<TubeCsvExport>()},
+     "part?:int|string, path:string", NotInBatch,
+     remote::Returns<TubeCsvExport>()},
     {"check_tube",
      "Manufacturability of every tube member in the part, each against ITS "
      "OWN stock: a size nobody rolls (so nobody can order it), a former "
@@ -126,7 +133,8 @@ static constexpr MethodDoc TubeMethods[] = {
      "what this build cannot answer — ovality and springback belong to the "
      "tooling and the machine, which it has no model of — so an empty "
      "`violations` cannot be read as 'all clear' on those.",
-     "part", remote::Deferrable, remote::Returns<TubeCheckAnswer>()},
+     "part?:int|string", remote::Deferrable,
+     remote::Returns<TubeCheckAnswer>()},
 };
 
 namespace {

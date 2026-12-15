@@ -99,6 +99,7 @@ COLUMNS: dict[str, str] = {
     'check_fit': 'hole?:object, intent?:string, part?:int|string, shaft?:object, size?:number',
     'check_fits': '',
     'check_followers': 'study:int>=0, relations?:int[], speed_rpm?:number>0, max_pressure_angle_deg?:number>0',
+    'check_frame': 'part?:int|string',
     'check_geometry': 'body?:int, deep?:bool',
     'check_insertion': "a:int|string, b:int|string, entry:'positive'|'negative'|'either', mate?:int|string, axis?:object, allowance_mm?:number, samples?:int, rotations?:int, lead_in_mm?:number",
     'check_layout': 'job?:int|string, setup?:int',
@@ -112,6 +113,7 @@ COLUMNS: dict[str, str] = {
     'check_sources': 'assembly?:int|string',
     'check_study': 'id?:int, study?:int, simulation?:int|string',
     'check_topology': 'outlive_client?:bool, recompute?:bool, study:int, threshold?:number, simulation?:int|string',
+    'check_tube': 'part?:int|string',
     'checkpoint_create': 'name:string',
     'checkpoint_list': '',
     'checkpoint_restore': 'name:string',
@@ -156,11 +158,14 @@ COLUMNS: dict[str, str] = {
     'enter_simulation': 'study?:int, simulation?:int|string',
     'exit_simulation': '',
     'export_assembly_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, highlight?:bool, speed?:number',
+    'export_bend_schedule': 'part?:int|string, path:string',
     'export_bom': 'path:string',
     'export_brep': 'body?:int>=0, path:string',
     'export_catalog': 'catalog:string, hash?:string, revision:string, mode:string, path:string',
+    'export_cut_list': 'kerf_mm?:number, part?:int|string, path:string, stock_length_mm?:number',
     'export_drawing': 'path:string, sheet?:int|string',
     'export_dxf': 'body?:int, mark?:string, part?:int|string, path:string',
+    'export_members': 'dir:string, overwrite?:bool, part?:int|string',
     'export_motion': 'path:string, study:int',
     'export_motion_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, study:int',
     'export_print_job': 'path:string, plates:object[], slicer_config?:string|object, name?:string',
@@ -195,6 +200,7 @@ COLUMNS: dict[str, str] = {
     'get_settings': '',
     'get_sheet_metal_rules': 'part?:int|string',
     'get_state': 'part?:string|int',
+    'get_tube_rules': 'part?:int|string',
     'get_units': '',
     'grow_faces': 'faces:object[]',
     'history_log': 'limit?:int',
@@ -409,6 +415,7 @@ COLUMNS: dict[str, str] = {
     'set_table': 'columns:string[], comment?:string, name:string, rows?:object[]',
     'set_tolerance': "b?:object, class?:string, comment?:string, element:string, feature_id:int, lower?:number|string, lower_expr?:string, part?:int|string, printed?:'press', upper?:number|string, upper_expr?:string",
     'set_topo_ghost': 'on?:bool, study:int, simulation?:int|string',
+    'set_tube_rules': 'clear?:bool, former_radii_mm?:number[]|null, former_radii_mm_expr?:any[]|null, material?:string, max_thinning?:number|string, max_thinning_expr?:string, min_straight_mm?:number|string, min_straight_mm_expr?:string, tail_length_mm?:number|string, tail_length_mm_expr?:string',
     'set_units': 'angle?:string, length?:string, mass?:string',
     'set_variable': "name:string, expression:string|number, scope?:'project'|'part', comment?:string",
     'sketch_candidates': 'sketch_id:int>=1, max_sigmas?:number>0',
@@ -1154,6 +1161,9 @@ class CheckFollowersParams(TypedDict):
     speed_rpm: NotRequired[float]
     max_pressure_angle_deg: NotRequired[float]
 
+class CheckFrameParams(TypedDict):
+    part: NotRequired[int | str]
+
 class CheckGeometryParams(TypedDict):
     body: NotRequired[int]
     deep: NotRequired[bool]
@@ -1228,6 +1238,9 @@ class CheckTopologyParams(TypedDict):
     study: int
     threshold: NotRequired[float]
     simulation: NotRequired[int | str]
+
+class CheckTubeParams(TypedDict):
+    part: NotRequired[int | str]
 
 class CheckpointCreateParams(TypedDict):
     name: str
@@ -1423,6 +1436,10 @@ class ExportAssemblyVideoParams(TypedDict):
     highlight: NotRequired[bool]
     speed: NotRequired[float]
 
+class ExportBendScheduleParams(TypedDict):
+    part: NotRequired[int | str]
+    path: str
+
 class ExportBomParams(TypedDict):
     path: str
 
@@ -1437,6 +1454,12 @@ class ExportCatalogParams(TypedDict):
     mode: str
     path: str
 
+class ExportCutListParams(TypedDict):
+    kerf_mm: NotRequired[float]
+    part: NotRequired[int | str]
+    path: str
+    stock_length_mm: NotRequired[float]
+
 class ExportDrawingParams(TypedDict):
     path: str
     sheet: NotRequired[int | str]
@@ -1446,6 +1469,11 @@ class ExportDxfParams(TypedDict):
     mark: NotRequired[str]
     part: NotRequired[int | str]
     path: str
+
+class ExportMembersParams(TypedDict):
+    dir: str
+    overwrite: NotRequired[bool]
+    part: NotRequired[int | str]
 
 class ExportMotionParams(TypedDict):
     path: str
@@ -1640,6 +1668,9 @@ class GetSheetMetalRulesParams(TypedDict):
 
 class GetStateParams(TypedDict):
     part: NotRequired[str | int]
+
+class GetTubeRulesParams(TypedDict):
+    part: NotRequired[int | str]
 
 class GrowFacesParams(TypedDict):
     faces: Sequence[Mapping[str, Any]]
@@ -2953,6 +2984,18 @@ class SetTopoGhostParams(TypedDict):
     on: NotRequired[bool]
     study: int
     simulation: NotRequired[int | str]
+
+class SetTubeRulesParams(TypedDict):
+    clear: NotRequired[bool]
+    former_radii_mm: NotRequired[Sequence[float] | None]
+    former_radii_mm_expr: NotRequired[Sequence[Any] | None]
+    material: NotRequired[str]
+    max_thinning: NotRequired[float | str]
+    max_thinning_expr: NotRequired[str]
+    min_straight_mm: NotRequired[float | str]
+    min_straight_mm_expr: NotRequired[str]
+    tail_length_mm: NotRequired[float | str]
+    tail_length_mm_expr: NotRequired[str]
 
 class SetUnitsParams(TypedDict):
     angle: NotRequired[str]
@@ -17880,7 +17923,7 @@ class RpcSurface:
     def check_followers(self, _timeout: float | None = None, **params: Unpack[CheckFollowersParams]) -> FollowerCheckAnswer:
         raise NotImplementedError
 
-    def check_frame(self, _timeout: float | None = None, **params: Any) -> TubeCheckAnswer:
+    def check_frame(self, _timeout: float | None = None, **params: Unpack[CheckFrameParams]) -> TubeCheckAnswer:
         raise NotImplementedError
 
     def check_geometry(self, _timeout: float | None = None, **params: Unpack[CheckGeometryParams]) -> GeometryCheck:
@@ -17922,7 +17965,7 @@ class RpcSurface:
     def check_topology(self, _timeout: float | None = None, **params: Unpack[CheckTopologyParams]) -> TopoCheckAnswer:
         raise NotImplementedError
 
-    def check_tube(self, _timeout: float | None = None, **params: Any) -> TubeCheckAnswer:
+    def check_tube(self, _timeout: float | None = None, **params: Unpack[CheckTubeParams]) -> TubeCheckAnswer:
         raise NotImplementedError
 
     def checkpoint_create(self, _timeout: float | None = None, **params: Unpack[CheckpointCreateParams]) -> CheckpointCreated:
@@ -18057,7 +18100,7 @@ class RpcSurface:
     def export_assembly_video(self, _timeout: float | None = None, **params: Unpack[ExportAssemblyVideoParams]) -> MotionVideo:
         raise NotImplementedError
 
-    def export_bend_schedule(self, _timeout: float | None = None, **params: Any) -> TubeCsvExport:
+    def export_bend_schedule(self, _timeout: float | None = None, **params: Unpack[ExportBendScheduleParams]) -> TubeCsvExport:
         raise NotImplementedError
 
     def export_bom(self, _timeout: float | None = None, **params: Unpack[ExportBomParams]) -> BomExported:
@@ -18069,7 +18112,7 @@ class RpcSurface:
     def export_catalog(self, _timeout: float | None = None, **params: Unpack[ExportCatalogParams]) -> CatalogExport:
         raise NotImplementedError
 
-    def export_cut_list(self, _timeout: float | None = None, **params: Any) -> TubeCsvExport:
+    def export_cut_list(self, _timeout: float | None = None, **params: Unpack[ExportCutListParams]) -> TubeCsvExport:
         raise NotImplementedError
 
     def export_drawing(self, _timeout: float | None = None, **params: Unpack[ExportDrawingParams]) -> DrawingExported:
@@ -18078,7 +18121,7 @@ class RpcSurface:
     def export_dxf(self, _timeout: float | None = None, **params: Unpack[ExportDxfParams]) -> DxfExportAnswer:
         raise NotImplementedError
 
-    def export_members(self, _timeout: float | None = None, **params: Any) -> TubeMembersExport:
+    def export_members(self, _timeout: float | None = None, **params: Unpack[ExportMembersParams]) -> TubeMembersExport:
         raise NotImplementedError
 
     def export_motion(self, _timeout: float | None = None, **params: Unpack[ExportMotionParams]) -> MotionGlbExport:
@@ -18186,7 +18229,7 @@ class RpcSurface:
     def get_state(self, _timeout: float | None = None, **params: Unpack[GetStateParams]) -> GetStateAnswer:
         raise NotImplementedError
 
-    def get_tube_rules(self, _timeout: float | None = None, **params: Any) -> TubeRulesAnswer:
+    def get_tube_rules(self, _timeout: float | None = None, **params: Unpack[GetTubeRulesParams]) -> TubeRulesAnswer:
         raise NotImplementedError
 
     def get_units(self, _timeout: float | None = None) -> UnitsAnswer:
@@ -18861,7 +18904,7 @@ class RpcSurface:
     def set_topo_ghost(self, _timeout: float | None = None, **params: Unpack[SetTopoGhostParams]) -> TopoGhost:
         raise NotImplementedError
 
-    def set_tube_rules(self, _timeout: float | None = None, **params: Any) -> TubeRulesSet:
+    def set_tube_rules(self, _timeout: float | None = None, **params: Unpack[SetTubeRulesParams]) -> TubeRulesSet:
         raise NotImplementedError
 
     def set_units(self, _timeout: float | None = None, **params: Unpack[SetUnitsParams]) -> UnitsAnswer:
