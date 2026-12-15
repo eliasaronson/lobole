@@ -22,6 +22,7 @@
 #include "cad/SketchPlane.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/FeatureTrial.h"
 #include "core/Occurrence.h"
 #include "core/drawing/DrawingDocument.h" // DrawingDimKind (dim session)
 #include "core/features/CurveFeature.h"
@@ -182,6 +183,20 @@ void AcceptPendingFeature(AppState& state) {
   // for the paths that reach here without it (keyboard, scripts).
   if (!PendingRefusal(state, *f, idx).empty())
     return;
+  // Nor one whose own build fails -- a Draft that leaves an invalid solid, a
+  // blend or a shell that does not fit, a direct edit that cannot be made --
+  // which add_feature refuses after trying it on a copy of the part
+  // (core/FeatureTrial.h). The preview is that trial: built off the undo
+  // stack, and gone on Cancel. Refused in add_feature's words, the session
+  // left open showing why; the dialog disables Accept for it, and this is
+  // for the paths that reach here without it.
+  if (trial::Outcome tried =
+          trial::TriedOnACopy(*f) ? trial::RefusalOf(*f, *f) : trial::Outcome{};
+      tried.kind == trial::Outcome::Kind::Refused) {
+    LOG_INFO("tool: {}", tried.message);
+    state.sketchEdit.actionMsg = std::move(tried.message);
+    return;
+  }
   // Remove (id preserved) then re-add through a command, so accept is a single
   // undoable action and downstream id references stay valid.
   const uint64_t id = f->GetId();

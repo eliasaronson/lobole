@@ -20,6 +20,7 @@
 #include "core/ElementHistory.h"
 #include "core/ElementOrigin.h"
 #include "core/Expression.h"
+#include "core/FeatureTrial.h"
 #include "core/HeavyBuild.h"
 #include "core/ImportAlign.h"
 #include "core/Literals.h"
@@ -235,48 +236,18 @@ void RefuseReferencedRepresentationChange(const Document& doc,
         users + " refer to them; delete or re-pick those first");
 }
 
-// A direct edit (Delete/Offset/Move/Replace Face) whose own Execute fails is
-// refused, not stored broken (docs/modeling/README.md#direct-edit): it is
-// built first on a copy of the document -- the bodies reused, so only the
-// edit and what follows it runs -- and its error, if it has one of its own,
-// is the call's. Built on a copy, the refusal changes nothing: not the
+// A direct edit, a Fillet, Chamfer or Shell, a HolePattern and a Hole on one,
+// and a Draft are tried on a copy of the part before anything is committed
+// (core/FeatureTrial.h, which the GUI's Draft tool shares): one whose own
+// build fails is refused with its error, the document unchanged -- not the
 // features, not the revision, inside a batch or out of one
-// (docs/scripting/rpc.md#a-refused-call-changes-nothing). An upstream edit
+// (docs/scripting/rpc.md#a-refused-call-changes-nothing). A size that does
+// not fit is refused with the size that does, in a `diagnostic` of code
+// does_not_fit (docs/scripting/rpc.md#structured-errors). An upstream edit
 // that later breaks a stored one is a broken feature in that edit's regen.
 // An edit that builds is not built again: the copy's evaluation goes into
-// the document's regen cache (Document::AdoptEvaluations), which the commit
-// then hits. `at` is the index a modify replaces; absent, the edit is
-// appended.
-bool IsDirectEdit(const Feature& f) {
-  return dynamic_cast<const DeleteFaceFeature*>(&f) != nullptr ||
-         dynamic_cast<const OffsetFaceFeature*>(&f) != nullptr ||
-         dynamic_cast<const MoveFaceFeature*>(&f) != nullptr ||
-         dynamic_cast<const ReplaceFaceFeature*>(&f) != nullptr;
-}
-
-// A Fillet, Chamfer or Shell is tried the same way: a size that does not fit
-// is refused with the size that does, in a `diagnostic` of code does_not_fit
-// (docs/scripting/rpc.md#structured-errors), where it used to be committed
-// as a feature that could only fail.
-//
-// A HolePattern and a Hole on one are tried the same way: a pattern on a
-// face that is not flat, a sketch off its anchor, two holes on one centre,
-// a thread the table lacks, a hole's fit.thread against its pattern's --
-// each refused with its own words, the document unchanged
-// (docs/modeling/holes-and-threads.md#hole-patterns).
-//
-// A Draft too: a taper whose builder left an invalid solid ("draft produced
-// an invalid solid (intersecting wires)") or one that crosses itself is
-// refused with the document unchanged, where it was committed broken
-// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
-bool TriedOnACopy(const Feature& f) {
-  if (const auto* ho = dynamic_cast<const HoleFeature*>(&f))
-    return ho->patternId != 0;
-  return IsDirectEdit(f) || dynamic_cast<const FilletFeature*>(&f) != nullptr ||
-         dynamic_cast<const ShellFeature*>(&f) != nullptr ||
-         dynamic_cast<const DraftFeature*>(&f) != nullptr ||
-         dynamic_cast<const HolePatternFeature*>(&f) != nullptr;
-}
+// the document's regen cache, which the commit then hits. `at` is the index
+// a modify replaces; absent, the edit is appended.
 
 // A HolePattern's `anchor: {frame}` may name the frame; the feature stores
 // its id. A name or id that is no Frame, DatumPlane or DatumAxis of the part
@@ -434,61 +405,35 @@ void ResolveAnchorNames(const Document& doc, json& fj) {
 // True when the edit was tried and built; false when it was not tried.
 bool RefuseFailingDirectEdit(Document& doc, const Feature& f,
                              std::optional<size_t> at) {
-  if (!TriedOnACopy(f))
+  trial::Outcome tried = trial::TryOnACopy(doc, f, at);
+  switch (tried.kind) {
+  case trial::Outcome::Kind::NotTried:
     return false;
-  // Nothing is tried while the part is building: the copy would rebuild the
-  // whole list inline.
-  if (doc.BuildsOffFrame() && doc.HasUnbuilt())
-    return false;
-  const auto copy = Document::CopyWithGeometry(doc);
-  // A heavy edit is not built here, on the frame: the copy stops at it, as
-  // the part would, unless the heavy store already holds its build. With
-  // none, a call that can park asks for the trial off the frame
-  // (HeavyTrialNeeded) and comes back when it is stored; one that cannot
-  // commits the edit, which builds off the frame and is refused and rolled
-  // back then if its own build fails (BuildWait, RemoteUiActions.cpp;
-  // docs/ui/long-operations.md#heavy-features).
-  copy->SetBuildsOffFrame(doc.BuildsOffFrame());
-  std::unique_ptr<Feature> probe = f.Clone();
-  size_t index = 0;
-  if (at) {
-    probe->SetId(doc.GetFeatures()[*at]->GetId());
-    copy->ReplaceFeature(*at, std::move(probe));
-    index = *at;
-  } else {
-    copy->AddFeature(std::move(probe));
-    index = copy->FeatureCount() - 1;
-  }
-  // Adding or replacing it regenerated the copy; regenerating again ran a
-  // failed edit -- which no cache holds -- a second time.
-  const Feature* built = copy->GetFeatures()[index].get();
-  // A later heavy feature the copy stopped at is the commit's to build; the
-  // edit itself has been tried.
-  if (const heavy::Request* pending = copy->PendingBuild();
-      pending != nullptr && pending->featureId == built->GetId()) {
+  case trial::Outcome::Kind::Built:
+    return true;
+  case trial::Outcome::Kind::Heavy:
+    // With none in the heavy store, a call that can park asks for the trial
+    // off the frame (HeavyTrialNeeded) and comes back when it is stored; one
+    // that cannot commits the edit, which builds off the frame and is
+    // refused and rolled back then if its own build fails (BuildWait,
+    // RemoteUiActions.cpp; docs/ui/long-operations.md#heavy-features).
     if (HeavyTrialScope::Allowed())
-      throw HeavyTrialNeeded{copy->PendingBuildShared()};
+      throw HeavyTrialNeeded{std::move(tried.heavy)};
     return false;
+  case trial::Outcome::Kind::Refused:
+    break;
   }
-  if (!built->GetError().empty() && !built->ErrorAfterEarlierFailure()) {
-    const std::string message = f.TypeName() +
-                                " refused: " + built->GetError() +
-                                ". The document is unchanged";
-    if (const auto& fit = built->GetFitHint())
-      throw remote::ContractError(
-          message, {{"code", "does_not_fit"},
-                    {"path", "/params/feature/" + fit->param},
-                    {"param", fit->param},
-                    {"observed", fit->askedMm},
-                    {"expected", fit->fitsMm ? json{{"max_mm", *fit->fitsMm}}
-                                             : json(nullptr)},
-                    {"fits", FitHintJson(*fit)}});
-    throw std::runtime_error(message);
-  }
-  // Built: the document takes the copy's evaluation instead of building the
-  // edit a second time when the call commits it.
-  doc.AdoptEvaluations(*copy);
-  return true;
+  if (const auto& fit = tried.fit)
+    throw remote::ContractError(
+        tried.message,
+        {{"code", "does_not_fit"},
+         {"path", "/params/feature/" + fit->param},
+         {"param", fit->param},
+         {"observed", fit->askedMm},
+         {"expected",
+          fit->fitsMm ? json{{"max_mm", *fit->fitsMm}} : json(nullptr)},
+         {"fits", FitHintJson(*fit)}});
+  throw std::runtime_error(tried.message);
 }
 
 // `fit` beside `feature` on add_feature and modify_feature

@@ -3120,6 +3120,46 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(Doc()->GetBodies()[0].shape.Volume() - before) > 1e-3);
   };
 
+  // A Draft whose own build fails is refused at Accept as add_feature
+  // refuses it (core/FeatureTrial.h), whatever path reaches Accept: the
+  // dialog disables the button, and a keyboard path or a script that calls
+  // AcceptPendingFeature committed it broken. 45 deg on all four sides of
+  // the 2 mm fixture box tilts them past each other.
+  t = IM_REGISTER_TEST(engine, "draft", "accept_refuses_a_draft_that_fails");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const Body& body = Doc()->GetBodies()[0];
+    std::vector<ElementRef> sides;
+    for (const auto& [idx, name] : body.elementMap.names) {
+      glm::dvec3 c, n, u;
+      if (body.shape.FacePlane(idx, c, n, u) && std::abs(n.z) < 0.5)
+        sides.push_back({body.createdBy, name});
+    }
+    IM_CHECK_EQ(sides.size(), (size_t)4);
+    const uint64_t boxId = body.createdBy;
+    const size_t features = Doc()->FeatureCount();
+    const size_t depth = s_App->commands->UndoDepth();
+    ui::BeginPreviewFeature(
+        *s_App, std::make_unique<DraftFeature>("Draft", boxId, sides, 45.0,
+                                               PlaneType::XY));
+    ctx->Yield(2);
+    Feature* dr = ui::ResolvePendingFeature(*s_App);
+    IM_CHECK(dr != nullptr);
+    IM_CHECK(!dr->GetError().empty());
+    s_App->sketchEdit.actionMsg.clear();
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+    IM_CHECK(ui::HasPendingFeature(*s_App)); // the session stays open
+    IM_CHECK_EQ(s_App->commands->UndoDepth(), depth);
+    IM_CHECK(s_App->sketchEdit.actionMsg.find("Draft refused: draft "
+                                              "failed") != std::string::npos);
+    ui::CancelPendingFeature(*s_App);
+    ctx->Yield();
+    IM_CHECK_EQ(Doc()->FeatureCount(), features);
+  };
+
   // Direct edit (docs/modeling/README.md#direct-edit). The fixture box with
   // a hole in it, drilled from the top: through, or `depth` deep.
   struct Drilled {

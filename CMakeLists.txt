@@ -612,6 +612,7 @@ set(core_sources
     src/core/features/RevolveFeature.cpp
     src/core/features/ShellFeature.cpp
     src/core/DirectEdit.cpp
+    src/core/FeatureTrial.cpp
     src/core/HeavyBuild.cpp
     src/core/features/DeleteFaceFeature.cpp
     src/core/features/OffsetFaceFeature.cpp
