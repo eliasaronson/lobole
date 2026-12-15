@@ -2754,8 +2754,13 @@ is the bores turned inside out: a section is solid where the holes are, and
 the part came out 13,800 mm3 lighter than any cut could have made it.
 
 `BooleanRefusal` (`src/core/BodyMode.{h,cpp}`) runs on the result of every
-`ApplyBodyMode` add and cut and every `Boolean` feature, before anything is
-kept:
+`ApplyBodyMode` add and cut, every `Boolean` feature, and every union a
+Pattern makes of a body with its copies or a Mirror of a seed with its
+reflection, before anything is kept. A coil mirrored about a plane through
+its axis crosses its reflection, and the kernel's fuse of the two came back
+empty: the mirror kept a body of no volume as the seed's, with no word
+(`tests/test_pattern.cpp`, "Mirror of a coil across its own crossing never
+loses the coil"):
 
 - **Volume.** Not negative; a cut no larger than its input; an intersection no
   larger than either operand; a union no smaller than its input (the old
@@ -3549,8 +3554,9 @@ is not tried and not recorded:
 | planar face | `face.sketch` | Sketch with `face_ref`, a circle at `inside_point` of radius ½ `r0`; it passes when the sketch's plane after regeneration is the face's frame (`CADShape::FacePlane`: the centroid, the outward normal, world Y projected as u, or X near Y) |
 | | `face.extrude_add`, `face.extrude_cut` | that sketch, Extrude `add` / blind `cut` (reversed, into the body), 5 % of `size`, in one `batch` |
 | | `face.hole` | a point sketch at `inside_point`, Hole `simple`, `through`, diameter `r0` |
+| | (a Derived ghost's face) | `face.extrude_cut` and `face.hole` act on the part's matter, not the ghost's: where none lies along the tool (`measure` at points along it, a through Hole's over the whole part) they are not tried. A reference part's bodies are its own matter, and are tried |
 | | `face.shell` | Shell opening that face, the Shell tool's default: a tenth of the body's thinnest wall (`list_elements {walls: true}`'s `thinnest_wall_mm`; its least extent where none measures), rounded down to 1, 2 or 5 × 10ⁿ; on a body past 100 faces only the four planar faces whose names hash lowest (a shell offsets the whole body: on the 195-face gear one takes 9-36 s) |
-| | `face.draft` | Draft of the adjacent faces square to it (planes, and cylinders along its normal), neutral plane the world plane square to the face (a face whose normal is not a world axis has none), at 2°, or less so that the farthest drafted face moves at most a tenth of the body's thinnest wall (its `least` where none measures): the faces tilt about the neutral plane at the body's base, so that face moves by the body's extent along the pull × tan(angle); rounded down to 1, 2 or 5 × 10ⁿ (`draft_angle`). At a literal 2° a 100 mm bar 10 mm thick lost half its volume, and the Draft said so |
+| | `face.draft` | Draft of the adjacent faces square to it (planes, and cylinders along its normal), neutral plane the world plane square to the face (a face whose normal is not a world axis has none), at the Draft tool's own default about that plane ([draft default](#draft-default), read off `list_elements {walls: true}`'s `draft_angle_deg`): 2°, or less so that the farthest drafted face moves at most a tenth of the body's thinnest wall. At a literal 2° a 100 mm bar 10 mm thick lost half its volume, and the Draft said so |
 | | `face.frame` | Frame `from_element` |
 | cylindrical face | `curved.thread` | cosmetic Thread with the ISO coarse designation whose major diameter is within 5 % of the face's (none: not tried) |
 | | `curved.frame` | Frame `from_element` |
@@ -3559,8 +3565,13 @@ is not tried and not recorded:
 | planar face | `face.replace` | a `through_points` DatumPlane parallel to the face, a twentieth of `size` past the body's farthest corner along the face's normal, and ReplaceFace onto it, in one `batch` |
 | a feature's faces | `face.delete_feature`, `face.move` | the face grown by `grow_faces` (Add the feature) to its hole or boss, one row per feature on its first face by name: DeleteFace of the set, and MoveFace of it a tenth of the body's largest extent (rounded) along that axis in the plane of `host_normal`. A face that does not grow plans `grow_faces` alone, which refuses |
 | body | `body.pattern_linear` | Pattern of the body's newest feature (the latest that made one of its faces), 2 along X, spacing 1.5 × its X extent. A newest feature that CUT the body (a Hole, a mode `cut`) is repeated by its tool, which belongs on the body: it steps ¼, ⅛ or ⅜ of the X extent, towards the body's middle first, the first step that moves a point of what the cut took away into the body's matter (`measure`'s snapped point; `pattern_spacing`). A cut along X through the body (a cross bore, a screwdriver slot) has none, its copies staying in its own hole, and is not tried |
-| | `body.pattern_circular`, `body.mirror` | 3 at 120° about Z; mirror about YZ |
+| | `body.pattern_circular` | 3 at 120° about Z through the origin. A newest feature that cut or added to the body is repeated by its tool, and about the origin of a part drawn off it a cut's copies fell clear of the body and removed nothing, or an add's fell inside it and merged nothing: that one takes the first of Z through the origin and the body's middle along Z, Y and X about which both copies move a point of the tool where it does something (`pattern_axis`: a cut's point into the body's matter, an add's out of it, by `measure`), as a `custom` axis. None does (a bore on every such axis turns into itself): not tried |
+| | `body.mirror` | Mirror about world YZ. A newest feature that cut or added is mirrored by its tool, as above: the first of world YZ and the body's middle square to X, Y and Z (a `through_points` DatumPlane and the Mirror, in one `batch`) that reflects the tool where it does something (`mirror_plane`); none: not tried |
 | | `body.split` | Split at the mid-plane square to its largest extent |
+
+An action with no meaningful choice is not tried, never a pass: the
+run's `report.md` counts each under *Not tried* with its reason, and a
+pass that becomes one fails the ratchet as an action no longer offered.
 
 The matrix copies no GUI default: the GUI's are derived from the part
 ([tool-sessions.md](../ui/tool-sessions.md#defaults-and-refusals)). On a body past 100 faces the direct edits,

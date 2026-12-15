@@ -1768,7 +1768,9 @@ a section.
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`
-  (`walls: true` adds each body's `thinnest_wall_mm`)
+  (`walls: true` adds each body's `thinnest_wall_mm`, and the Draft tool's
+  default angle about each world plane, `draft_angle_deg`:
+  [draft default](../modeling/README.md#draft-default))
   — stable face and edge names per body, the handles `measure`, fillets and
   mates use, each with the feature that made it (`made_by`) and its `role`;
   the filters ask for a feature's faces in a role (a pocket's floor), and an
