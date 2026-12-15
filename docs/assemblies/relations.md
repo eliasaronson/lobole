@@ -501,6 +501,24 @@ each side), and within twice the contact tolerance (0.23 µm) of resting on
 the wall, the play offset along the wall's normal (0.07 µm worst on the
 face, 0.09 µm on the barrel).
 
+### Contact in a reaction case
+
+A [reaction case](README.md#reaction-cases) carries load through a contact
+relation as through a gear: at the pose, b = q(a) is linear, b's term −1
+and a's the table's slope dq/da where a stands — the stored sample's value
+for a case on a motion study, else the mate's own
+(`reactions::Coupling::contact`). So a load on the follower reaches the
+cam's axle as the torque virtual work gives, T = F dq/da, and the mates
+carry the rest; as with a gear, the contact's separating force is not
+modelled (the bearings carry no contact load). A cam only pushes: where the
+solve would have it pull the follower on along its DOF, the case is refused,
+naming the relation (the follower lifts off under those loads). A captive
+follower is pushed by either wall, so that check is skipped for it; a
+roller's spin carries nothing (no friction is modelled). `contact: a
+reaction case carries load through the cam, and refuses a follower that
+lifts off` checks the held torque against the eccentric's closed-form
+slope.
+
 ## The follower check
 
 `check_followers {study, relations?, speed_rpm?, max_pressure_angle_deg?}`

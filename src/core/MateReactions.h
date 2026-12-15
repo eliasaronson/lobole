@@ -8,6 +8,7 @@
 #include "core/Occurrence.h"
 
 #include <glm/glm.hpp>
+#include <memory>
 #include <nlohmann/json_fwd.hpp>
 
 #include <array>
@@ -88,6 +89,19 @@ struct Coupling {
     double coefficient = 1.0;
   };
   std::vector<Term> terms;
+  // A contact relation
+  // (docs/assemblies/relations.md#contact-in-a-reaction-case): linear at a
+  // pose, b = q(a), so a's term is the table's slope
+  // where a stands (At sets it; `aTerm` is its index, -1 when a moves
+  // nothing). A follower held against its cam is only pushed: `push` is
+  // the sense of b's generalised force the cam can give (-toward), 0 for a
+  // captive one, which either wall can push.
+  std::shared_ptr<const contact::Model> contact;
+  uint64_t mateA = 0;
+  MateDof dofA = MateDof::Rotation;
+  double aHere = 0.0; // a where the assembly stands
+  int aTerm = -1;
+  int push = 0;
 };
 
 // A load at the pose, world.
@@ -223,6 +237,15 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
 // The problem at a pose: `worldOf` places each top-level occurrence.
 Problem At(const Prepared& prepared,
            const std::function<glm::dmat4(uint64_t occurrence)>& worldOf);
+// ...and `mateValue` gives a mate's DOF at the pose (a contact relation's
+// driver), else the value it has where the assembly stands.
+Problem At(const Prepared& prepared,
+           const std::function<glm::dmat4(uint64_t occurrence)>& worldOf,
+           const std::function<std::optional<double>(uint64_t mate,
+                                                     MateDof dof)>& mateValue);
+// A motion sample's mate values, for At.
+std::function<std::optional<double>(uint64_t, MateDof)>
+SampleMateValues(const motion::Sample& sample);
 
 // A world point, force and moment carried into an occurrence's part
 // coordinates -- the part as modelled, so a mirrored placement's are

@@ -1554,9 +1554,11 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   epicyclic, planet) carries load between the mates it ties, by its
   ratio: an ideal coupling of the DOFs, so the mate's `relation` is what it
   passes along them, while a gear mesh's separating force is not modelled
-  (the bearings carry no tooth load). Any other relation (a cam, a contact,
-  a freewheel) is refused, naming it; a cam's contact forces are
-  [`check_followers`'](relations.md#contact-forces). A free DOF the loads
+  (the bearings carry no tooth load). A contact relation does too, linear
+  at the pose by its table's slope, and refuses a case where its follower
+  would lift off ([contact in a reaction case](relations.md#contact-in-a-reaction-case)).
+  Any other relation (a cam, a freewheel) is refused, naming it; a cam's
+  contact forces are [`check_followers`'](relations.md#contact-forces). A free DOF the loads
   do work on is refused, naming the mate and the generalised force on it
   ("mate 'pin' (revolute) turns under them about its connector's Z with
   6000 N*mm on it").

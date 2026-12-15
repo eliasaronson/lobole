@@ -18,6 +18,7 @@
 #include "core/ContactFollower.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/MateReactions.h"
 #include "core/Occurrence.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/ExtrudeFeature.h"
@@ -1094,4 +1095,47 @@ TEST_CASE("contact: a groove's pose round-trips and loads from its golden",
   const double q = (*g)->FindMateById(t.slide)->offset;
   CHECK_THAT(q, WithinAbs(kRho0 + Law(-M_PI / 2), 0.03));
   CHECK(q < kRho0 + Law(-M_PI / 2));
+}
+
+TEST_CASE("contact: a reaction case carries load through the cam, and refuses "
+          "a follower that lifts off",
+          "[assembly][relations][contact][reactions]") {
+  // The roller follower on the eccentric, at 50 degrees: pushed onto the cam
+  // with 100 N, the cam's axle, held, takes the torque virtual work says:
+  // T da = F dq, so T = F dq/da.
+  Rig t = MakeRig(Kind::Roller);
+  const auto parts = t.Resolver();
+  const double th = angles::ToRadians(50.0);
+  assembly::SetMateDof(*t.asmDoc.FindMateById(t.axle), MateDof::Rotation, th);
+  assembly::Solve(t.asmDoc, parts);
+  REQUIRE(t.asmDoc.FindRelationById(t.rel)->error.empty());
+  const Rig& ct = t;
+  const auto react = [&](double fx) {
+    reactions::Request req;
+    reactions::LoadSpec l;
+    l.occurrence = t.follower;
+    l.pointMm = glm::dvec3(ct.asmDoc.FindById(t.follower)->Rigid()[3]);
+    l.forceN = {fx, 0.0, 0.0}; // world X is the slide
+    req.loads.push_back(l);
+    req.hold.push_back({t.axle});
+    const reactions::Prepared p =
+        reactions::Prepare(ct.asmDoc, parts, nullptr, req, nullptr);
+    const reactions::Problem pr = reactions::At(
+        p, [&](uint64_t id) { return ct.asmDoc.FindById(id)->Rigid(); });
+    return std::pair{pr, reactions::Solve(pr)};
+  };
+  const auto [pr, s] = react(-100.0); // onto the cam: toward is negative
+  size_t axleRow = 0;
+  for (size_t k = 0; k < pr.joints.size(); k++)
+    if (pr.joints[k].mate == t.axle)
+      axleRow = k;
+  // dq/da in closed form.
+  const double Rp = kR + kRoller, ey = kE * std::sin(th);
+  const double slope = -kE * std::sin(th) -
+                       ey * kE * std::cos(th) / std::sqrt(Rp * Rp - ey * ey);
+  INFO("slope " << slope << " held " << s.joints[axleRow].heldMomentNmm.z);
+  CHECK_THAT(std::abs(s.joints[axleRow].heldMomentNmm.z),
+             WithinAbs(100.0 * std::abs(slope), 0.5 * std::abs(slope)));
+  // Pulled off the cam, it lifts off: refused, naming the relation.
+  CHECK_THROWS_WITH(react(100.0), ContainsSubstring("lifts off its cam"));
 }

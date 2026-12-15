@@ -47,7 +47,8 @@ constexpr MethodDoc ReactionsMethods[] = {
      "torque on it. Each spring's force is a load on its two ends "
      "(`springs` per pose; one solid or past its maximum is refused); a "
      "flexible placement, a mate in error or a relation "
-     "that is not linear is refused. `study` with `sample` | `samples` "
+     "that is not linear (a contact is, at its pose, and refused where the "
+     "follower would lift off) is refused. `study` with `sample` | `samples` "
      "(omitted: all) reads a stored run. Per pose, per mate: force_n and "
      "moment_n_mm (what a puts on b, at b's connector origin, world), axial_n "
      "and torque_n_mm along a's connector Z, shear_n and bending_n_mm across "
@@ -528,12 +529,15 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
     std::map<uint64_t, MateReactionWorst> worst;
     for (const size_t i : samples) {
       const motion::Sample& smp = run->samples[i];
-      const reactions::Problem pr = reactions::At(prep, [&](uint64_t id) {
-        for (const auto& [occ, w] : smp.worlds)
-          if (occ == id)
-            return w;
-        return asmDoc.FindById(id)->Rigid();
-      });
+      const reactions::Problem pr = reactions::At(
+          prep,
+          [&](uint64_t id) {
+            for (const auto& [occ, w] : smp.worlds)
+              if (occ == id)
+                return w;
+            return asmDoc.FindById(id)->Rigid();
+          },
+          reactions::SampleMateValues(smp));
       reactions::Solution s;
       try {
         s = reactions::Solve(pr);

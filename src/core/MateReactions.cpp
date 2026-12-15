@@ -5,6 +5,8 @@
 
 #include "core/Spring.h"
 
+#include "core/ContactFollower.h"
+
 #include "core/Conventions.h"
 #include "core/Handedness.h"
 #include "core/io/Serialization.h"
@@ -597,6 +599,20 @@ Solution Solve(const Problem& problem) {
     for (int u = 0; u < cols; u++) {
       const Unknown& un = unknowns[u];
       const double amount = x(u) * un.unit;
+      // A cam only pushes its follower: a contact asked to pull it on
+      // means the follower lifts off under these loads.
+      if (un.kind == Unknown::Relation) {
+        const Coupling& c = problem.couplings[un.index];
+        // b's term is -1: what the contact puts on b's DOF is -amount.
+        const double onB = -amount;
+        if (c.push != 0 && c.push * onB < -1e-9 * std::max(rhs.norm(), 1.0))
+          Refuse("relation '" + c.name +
+                 "' (contact): under these loads the follower lifts off its "
+                 "cam -- holding it there would take " +
+                 Num(std::abs(onB)) +
+                 " (N, or N*mm for a turn) pulling it on along its DOF, "
+                 "which a cam cannot give");
+      }
       const auto put = [&](size_t jointIndex, int c, double v, bool relation) {
         const Joint& j = problem.joints[jointIndex];
         JointReaction& jr = out.joints[jointIndex];
@@ -800,13 +816,17 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
   for (const Relation& r : asmDoc.GetRelations()) {
     if (asmDoc.RelationSuppressed(r.id))
       continue;
-    if (!IsLinear(r.kind))
+    const bool contactRel = r.kind == RelationKind::Contact;
+    if (!IsLinear(r.kind) && !contactRel)
       Refuse(std::string("relation '") + r.name + "' (" +
              DocumentIO::RelationKindToString(r.kind) +
              ") is not linear, and the statics carry load through gear, "
-             "rack, screw, linear, chain, worm, linear_n, epicyclic and "
-             "planet relations only; suppress it in a configuration for the "
-             "case (a cam's contact forces are check_followers')");
+             "rack, screw, linear, chain, worm, linear_n, epicyclic, planet "
+             "and contact relations only; suppress it in a configuration "
+             "for the case (a cam's contact forces are check_followers')");
+    if (contactRel && (!r.error.empty() || !r.contactModel))
+      Refuse("relation '" + r.name + "' (contact) is broken" +
+             (r.error.empty() ? std::string() : ": " + r.error));
     Coupling c;
     c.relation = r.id;
     c.name = r.name;
@@ -825,7 +845,19 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
                TypeWord(m->type) + ") along a DOF it does not have free");
       c.terms.push_back({it->second, dof, coefficient});
     };
-    if (r.HasTerms()) {
+    if (contactRel) {
+      // Linear at a pose: b = q(a), its slope set where a stands (At).
+      c.contact = r.contactModel;
+      c.mateA = r.mateA;
+      c.dofA = r.dofA;
+      c.aHere = assembly::MateDofValue(*asmDoc.FindMateById(r.mateA), r.dofA);
+      c.push = r.grooved ? 0 : -r.toward;
+      const size_t before = c.terms.size();
+      term(r.mateA, r.mateAPath, r.dofA, 1.0);
+      if (c.terms.size() > before)
+        c.aTerm = static_cast<int>(before);
+      term(r.mateB, r.mateBPath, r.dofB, -1.0);
+    } else if (r.HasTerms()) {
       for (const RelationTerm& t : r.terms)
         term(t.mate, t.path, t.dof, static_cast<double>(t.coefficient));
     } else {
@@ -951,6 +983,23 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
 
 Problem At(const Prepared& prepared,
            const std::function<glm::dmat4(uint64_t occurrence)>& worldOf) {
+  return At(prepared, worldOf, {});
+}
+
+std::function<std::optional<double>(uint64_t, MateDof)>
+SampleMateValues(const motion::Sample& sample) {
+  return [&sample](uint64_t mate, MateDof dof) -> std::optional<double> {
+    for (const motion::Sample::MateValue& mv : sample.mates)
+      if (mv.path.empty() && mv.mate == mate)
+        return dof == MateDof::Rotation ? mv.rotation : mv.offset;
+    return std::nullopt;
+  };
+}
+
+Problem At(const Prepared& prepared,
+           const std::function<glm::dmat4(uint64_t occurrence)>& worldOf,
+           const std::function<std::optional<double>(uint64_t mate,
+                                                     MateDof dof)>& mateValue) {
   Problem p;
   std::unordered_map<uint64_t, glm::dmat4> world;
   std::unordered_map<uint64_t, const Prepared::PBody*> body;
@@ -971,6 +1020,17 @@ Problem At(const Prepared& prepared,
     p.joints.push_back(std::move(j));
   }
   p.couplings = prepared.couplings;
+  // A contact's a term: the slope of its table where a stands here.
+  for (Coupling& c : p.couplings) {
+    if (!c.contact || c.aTerm < 0)
+      continue;
+    std::optional<double> a;
+    if (mateValue)
+      a = mateValue(c.mateA, c.dofA);
+    double slope = 0.0;
+    contact::Value(*c.contact, a.value_or(c.aHere), &slope);
+    c.terms[c.aTerm].coefficient = slope;
+  }
   for (const Prepared::PLoad& pl : prepared.loads) {
     const glm::dmat4& w = world.at(pl.spec.occurrence);
     const Prepared::PBody& b = *body.at(pl.spec.occurrence);
@@ -1123,13 +1183,18 @@ SolvedCase SolveCase(const AssemblyDocument& asmDoc,
       Refuse("sample " + std::to_string(c.sample) + " of motion study '" +
              study->name + "' did not solve, so it has no pose to load");
   }
-  out.problem = At(out.prepared, [&](uint64_t id) {
-    if (sample != nullptr)
-      for (const auto& [occ, w] : sample->worlds)
-        if (occ == id)
-          return w;
-    return asmDoc.FindById(id)->Rigid();
-  });
+  out.problem = At(
+      out.prepared,
+      [&](uint64_t id) {
+        if (sample != nullptr)
+          for (const auto& [occ, w] : sample->worlds)
+            if (occ == id)
+              return w;
+        return asmDoc.FindById(id)->Rigid();
+      },
+      sample != nullptr
+          ? SampleMateValues(*sample)
+          : std::function<std::optional<double>(uint64_t, MateDof)>{});
   out.solution = Solve(out.problem);
   return out;
 }
