@@ -1217,10 +1217,10 @@ PANEL_FACE = 0.3
 # T 7.2.3's cover ahead of the coolant shield (fs_systems.coolant_shield):
 # the footwell's side and slant panels and the side panel behind the front
 # hoop, between the radiators and the driver's legs. Their layup is
-# specified for it: faces of a 120 C-cure epoxy prepreg (Tg >= 120 C) on
-# Rohacell IG-F (processed at up to 180 C): permanently rated past 100 C,
-# rigid (the sandwich) and screwed to the frame's tabs. ASSUMED from the
-# makers' classes, to confirm on the chosen prepreg's sheet.
+# specified for it: faces of Hexcel HexPly 8552 (180 C cure, service to
+# 121 C) on Rohacell 51 IG-F (processed at up to 180 C): permanently rated
+# past 100 C, rigid (the sandwich) and screwed to the frame's tabs
+# (fs_car.PANEL_SERVICE records it on each part).
 COOLANT_COVER_PANELS = ("Side panel front", "Slant panel", "Side panel rear",
                         "Cockpit surround")
 PANEL_CORE_KG_M3 = 52.0   # Rohacell 51 IG-F (Evonik datasheet)

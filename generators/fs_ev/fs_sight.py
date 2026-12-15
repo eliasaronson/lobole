@@ -473,6 +473,15 @@ WATER_PARTS = ("Header tank", "Coolant pump", "Coolant catch can",
                "Coolant bulkhead union", "Coolant tee", "Coolant return Y")
 
 
+CLAMP_SET = "Hose clamps (worm drive)"
+
+
+def body_names(d, part):
+    """The names of `part`'s bodies."""
+    d.call("set_active_part", part=part)
+    return [b["name"] for b in d.call("get_state").get("bodies") or []]
+
+
 def is_water(part):
     low = part.lower()
     return (part == "Radiator" or part.startswith(WATER_PARTS)
@@ -595,8 +604,19 @@ def systems_sight(d, g, D):
                         if through else []) + seals
     wa = {k: lf for k, lf in sorted(TW.leaves.items())
           if is_water(lf["part"])}
+    # (the clamps on the wheel motors' hoses are those hoses' own, which
+    # the rule excepts: the set's other clamps are the sources)
+    motor_clamps = set(D.get("motor_clamp_bodies") or [])
+
+    def water_region(lf):
+        r = {"occurrence": _chain(lf)}
+        if lf["part"].startswith(CLAMP_SET) and motor_clamps:
+            r["bodies"] = sorted(
+                b for b in body_names(d, lf["part"]) if b not in motor_clamps)
+        return r
+    out["water_sources_less_motor_clamps"] = len(motor_clamps)
     rows += blocked_rows(
-        d, wd[WITH_DRIVER], {k: {"occurrence": _chain(lf)}
+        d, wd[WITH_DRIVER], {k: water_region(lf)
                              for k, lf in wa.items()}, DRIVER,
         z, wc, "T 7.2.3",
         "covered from the driver",

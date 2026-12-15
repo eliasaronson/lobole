@@ -1307,9 +1307,11 @@ def _barb_key(p):
     return tuple(round(float(v), 3) for v in p)
 
 
-def clamp(D, root, tip, size, d, up=None, part=None):
+def clamp(D, root, tip, size, d, up=None, part=None, hose_name=None):
     """A worm-drive clamp on a hose's end over its barb (between the root
-    and the tip: over the ridges), into the set's part."""
+    and the tip: over the ridges), into the set's part. The bodies of the
+    clamps on a wheel motor's hose are listed in D._motor_clamp_bodies:
+    T 7.2.3 excepts those hoses, and their clamps with them (fs_sight)."""
     CP = part or "Hose clamps (worm drive)"
     if CP not in D.parts:
         D.part(CP, "stainless_steel", bought(
@@ -1324,6 +1326,10 @@ def clamp(D, root, tip, size, d, up=None, part=None):
     for b in SH.hose_clamp_bodies(f"clamp {D.parts[CP]['n']}", c, d,
                                   HOSE[size]["od"], up=up):
         D.body(CP, b)
+        if hose_name and "motor" in hose_name:
+            if not hasattr(D, "_motor_clamp_bodies"):
+                D._motor_clamp_bodies = []
+            D._motor_clamp_bodies.append(b["name"])
     return c
 
 
@@ -1376,7 +1382,7 @@ def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
                 source=hose_source(size), mirror=True, slack_pct=0.0)
     for (r_, t_, d_), jt in (((ra, ta, da), joint_a), ((rb, tb, db),
                                                        joint_b)):
-        clamp(D, r_, t_, size, d_, up=clamp_up)
+        clamp(D, r_, t_, size, d_, up=clamp_up, hose_name=name)
     return pts
 
 
@@ -2081,6 +2087,9 @@ def perforation(c, r, hole, pitch):
 # bay, and a guard plate in the main hoop's plane ahead of each catch can.
 # The cockpit's CFRP side panels ahead of it (fs_bodywork:
 # COOLANT_COVER_PANELS, their layup rated past 100 C) close the footwell.
+# the left inverter hose shroud's front: its inner edge (|y|), past the
+# TS bay front plate's edge (|y| 259), and its return back to the plate
+SHROUD_RETURN_Y = 245.0
 SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 382.4,
           # the elbow's recess: x from, x to, its ledge's z, its wall's y
           "recess": (560.0, 830.0, 335.0, 305.0),
@@ -2530,7 +2539,10 @@ def coolant_shield(D, g):
         # at x x0 - T .. x0, the rear at x1 - T .. x1 (a plate in (z, y)
         # stands along -x from its origin)
         for nm, x_, yo_ in (("front", sh_x0, yo), ("rear", sh_x1, y_o1)):
-            y0 = 255.0 if nm == "front" else y_in
+            # (the left's front reaches inboard past the TS bay front
+            # plate's edge, |y| 259, and turns back to it: SHROUD_RETURN)
+            y0 = (SHROUD_RETURN_Y if side == "L" else 255.0) \
+                if nm == "front" else y_in
             pts = [(Y(y0), sh_zb), (Y(yo_), sh_zb), (Y(yo_), sh_z + T),
                    (Y(y0), sh_z + T)]
             fpoly = [(z, y) for y, z in pts]
@@ -2543,6 +2555,18 @@ def coolant_shield(D, g):
                                   fpoly, T, fh), cuts=fc))
             cover(f"shroud {nm} {side}", (x_, 0.0, 0.0), (0, 1, 0),
                   (0, 0, 1), pts, mirror=False)
+        if side == "L":
+            # the front's return to the TS bay front plate: a line from
+            # the hoses ran forward between the front's inner edge and the
+            # plate's outer edge, 8 mm apart in x (T 7.2.3)
+            xr1 = ENC["x"][0] - 2.5     # the front plate FR4's face
+            rpts = [(sh_x0 - T, sh_zb), (xr1, sh_zb), (xr1, sh_z + T),
+                    (sh_x0 - T, sh_z + T)]
+            D.body(P_, plate("front return", (0.0, SHROUD_RETURN_Y, 0.0),
+                             (1, 0, 0), (0, 0, 1), rpts, T))
+            cover(f"shroud front return {side}",
+                  (0.0, SHROUD_RETURN_Y, 0.0), (1, 0, 0), (0, 0, 1), rpts,
+                  mirror=False)
         top = [(sh_x0 - T, Y(y_in)), (sh_x1, Y(y_in)), (sh_x1, Y(y_o1)),
                (sh_x0 - T, Y(yo))]
         th, who = _sheet_cutouts(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
@@ -5038,7 +5062,8 @@ def design(g=None):
             "front_poly": D._front_poly, "front_x": D._front["x"],
             "enc": D._enc, "skirt": getattr(D, "_skirt", None),
             "hv_passes": getattr(D, "_hv_passes", []),
-            "coolant_covers": getattr(D, "_coolant_covers", [])}
+            "coolant_covers": getattr(D, "_coolant_covers", []),
+            "motor_clamp_bodies": getattr(D, "_motor_clamp_bodies", [])}
     out["motion_hoses"] = motion_hoses(out)
     # the tubes no clip's stand-off is welded to (fs_clips: the app's
     # sites on them are passed over)

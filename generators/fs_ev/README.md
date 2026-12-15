@@ -4860,6 +4860,31 @@ Decided by the owner, recorded here for the round that applies them:
   count if rated to 100 C or more.
 - The catch can's fill is the full 20 to 100 C expansion.
 
+Taken in the round that applied them (2026-12-15), as a scrutineer would
+most likely hold them:
+
+- **A bulkhead fitting is firewall within the firewall's thickness**: the
+  rear brake tee's leg and the LV connector's receptacle fill their holes
+  (each body clipped to the firewall's two faces, `fs_sight.
+  firewall_seals`), as a run in a grommet was before. Each hole is its
+  fitting's size (a real hole's clearance is under the jam nut and the
+  fitting's face, seated on the faces), and the tee's leg is solid: its 2
+  mm fluid passage, closed by the flare's line at one end and the tee's
+  cross passage at the other, is no opening through the firewall.
+- **The clamps on a wheel motor's hose are that hose's**, excepted with it
+  by T 7.2.3 (the set's other clamps are sources: `fs_systems.clamp`
+  lists the motors' clamp bodies, `fs_sight` leaves them out).
+- **T 4.2.3's side view between the hoops** is bounded above by the line
+  joining the hoops' tops: the thighs aft of the front hoop are inside
+  the cockpit that both hoops rise over ([the frame rules as
+  rows](#the-frame-rules-as-rows)).
+- **T 4.8.8**: the brake tee's leg and the trunk's flare nut stand on
+  the driver's side of the firewall, conductive; they take a heat-shrink
+  boot over the leg, its jam nut and the flare nut (not modelled; the
+  row stays unchecked).
+- **The steel** is kept 4130 with T 3.4.3's documentation (T 3.2.2's
+  `doc` row), not changed to an unalloyed tube.
+
 ## Open design questions
 
 - **Mass**: the modelled car is 241.0 kg; with the allowance for what is

@@ -432,14 +432,13 @@ BODY_SHELLS = "Bodywork: undertray, nose, sidepods"
 
 
 # the coolant cover panels' layup (fs_bodywork.COOLANT_COVER_PANELS, and the
-# sidepods' skins): faces
-# of a 120 C-cure epoxy prepreg, Tg >= 120 C, rated 20 C under it; Rohacell
-# IG-F core (to 130 C). The layup is specified for T 7.2.3; the rating is
-# the class's, to confirm on the chosen prepreg's sheet
-PANEL_SERVICE = (100.0, "120 C-cure epoxy prepreg faces (Tg >= 120 C, "
-                 "service to Tg - 20 C) on Rohacell IG-F (to 130 C): the "
-                 "layup specified, its class's rating; to confirm on the "
-                 "chosen prepreg's sheet")
+# sidepods' skins), the resin stated as T 7.2.3's reading asks: faces of
+# Hexcel HexPly 8552 (180 C cure; dry Tg 200 C, Hexcel's service limit
+# 121 C) on Rohacell 51 IG-F (processed at up to 180 C). The rating is the
+# resin system's own, not a class's
+PANEL_SERVICE = (121.0, "Hexcel HexPly 8552 epoxy prepreg faces, 180 C "
+                 "cure (dry Tg 200 C; Hexcel's stated service limit 121 C) "
+                 "on Rohacell 51 IG-F (Evonik, processed at up to 180 C)")
 
 
 def build_bodywork(d, g, out):
