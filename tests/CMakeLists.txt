@@ -169,6 +169,7 @@ add_executable(designer_tests
     test_pipe.cpp
     test_boolean_volume.cpp
     test_catalog.cpp
+    test_project_undo.cpp
     test_hole.cpp
     test_draft.cpp
     test_direct_edit.cpp

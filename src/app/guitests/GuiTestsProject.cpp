@@ -551,6 +551,57 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->parts[3].folder, std::string("Shop"));
   };
 
+  // A document's units and a tab's name are undo steps
+  // (docs/ui/README.md#undo-of-tabs-and-folders): change the length unit in
+  // the Variables panel, rename the tab from its menu, and Ctrl+Z takes back
+  // the rename and then the units; Ctrl+Y puts back both, in order.
+  t = IM_REGISTER_TEST(engine, "tabs", "undo_units_and_rename");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->Yield(2);
+    const std::string original = s_App->parts[0].name;
+    ImGuiWindow* vars = ImGui::FindWindowByName(ui::kPanelVariables);
+    IM_CHECK_SILENT(vars != nullptr && vars->DockNode != nullptr);
+    ctx->ItemClick(vars->TabId);
+    ctx->Yield(2);
+    if (ctx->ItemInfo("//###Variables/###units_length",
+                      ImGuiTestOpFlags_NoError)
+            .ID == 0) {
+      ctx->ItemClick("//###Variables/###units_header");
+      ctx->Yield(2);
+    }
+    ctx->ItemClick("//###Variables/###units_length");
+    ctx->ItemClick("//$FOCUSED/in");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->Units().length == units::Length::Inch);
+
+    ctx->ItemClick("//##PartTabs/**/###part0", ImGuiMouseButton_Right);
+    ctx->ItemClick("//$FOCUSED/Rename...##docrename");
+    ctx->Yield();
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_A);
+    ctx->KeyChars("Bracket");
+    ctx->KeyPress(ImGuiKey_Enter);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->parts[0].name, std::string("Bracket"));
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->parts[0].name, original);
+    IM_CHECK(Doc()->Units().length == units::Length::Inch);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK(Doc()->Units().length == units::Length::Millimetre);
+    IM_CHECK(ui::ProjectDirty(*s_App)); // an undo is an edit too
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Y);
+    ctx->Yield(2);
+    IM_CHECK(Doc()->Units().length == units::Length::Inch);
+    IM_CHECK_EQ(s_App->parts[0].name, original);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Y);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->parts[0].name, std::string("Bracket"));
+  };
+
   // U13b: enough documents to overrun the bar, which the Marsliden dock (17)
   // does at 1280x720. Three properties, none of which held before:
   //

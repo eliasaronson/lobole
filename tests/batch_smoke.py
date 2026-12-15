@@ -355,15 +355,64 @@ def folded_warnings(d):
            f"a single call's regen keeps a row per feature: {len(rows)}")
 
 
+def project_edits_in_a_batch(d, tmp):
+    """The project's settings, names and folders are undo steps, so a batch
+    takes them and its rollback puts each back, the saved flag included
+    (docs/ui/README.md#undo-of-tabs-and-folders)."""
+    d.call("set_active_part", part="cube")
+    d.call("create_folder", folder="Shelf")
+    d.call("save_project", path=os.path.join(tmp, "project-edits.lob"))
+
+    def world():
+        st = d.call("get_state")
+        return (d.call("get_units"), st["rollback"], d.call("list_parts"),
+                d.call("get_tube_rules"), st["can_undo"], st["can_redo"])
+
+    before = world()
+    expect(not d.call("ping")["dirty"], "saved before the batch")
+    calls = [
+        {"method": "set_units", "params": {"length": "in"}},
+        {"method": "set_rollback", "params": {"index": 0}},
+        {"method": "rename_part", "params": {"part": "cube",
+                                             "new_name": "block"}},
+        {"method": "move_to_folder", "params": {"part": "block",
+                                                "folder": "Shelf"}},
+        {"method": "set_tube_rules", "params": {"material": "steel"}},
+        {"method": "set_hand_names", "params": {"part": "block",
+                                                "as_modelled": "LH"}},
+        {"method": "delete_feature", "params": {"feature_id": 999999}}]
+    err = refused(d, "batch", ["rolled back", "names and folders restored"],
+                  calls=calls)
+    expect(world() == before,
+           f"a failed batch of project edits left the world as it was: {err}")
+    expect(not d.call("ping")["dirty"],
+           "and the project still reads saved after its rollback")
+
+    # Without the failing call it is applied: the part's settings are one
+    # step, the rename and the move one each on the project history.
+    d.call("batch", calls=calls[:-1])
+    st = d.call("get_state")
+    tab = next(t for t in d.call("list_parts")["parts"]
+               if t["name"] == "block")
+    expect(d.call("get_units")["length"] == "in" and st["rollback"] == 0
+           and tab.get("folder") == "Shelf",
+           f"the batch applied its project edits: {st['rollback']} {tab}")
+    for _ in range(3):
+        d.call("undo")
+    after = world()
+    expect(after[:4] == before[:4],
+           f"three undos took the batch back: {after[:4]} vs {before[:4]}")
+
+
 def never_in_a_batch(d):
     """What a rollback cannot take back is refused before the batch runs.
 
     A batch rolls back the undo histories it marked. A call that creates or
     switches a tab leaves the marked tab's history stashed where the rollback
-    does not reach it, and an edit no history records (units, the rollback
-    bar, a tab's name, a folder, a git remote) has nothing to roll back: a
-    batch that failed after one left it in place while saying the document
-    was as it was. So each is refused before the first call runs, naming it
+    does not reach it, and an edit no history records (a section cut, a
+    motion pose, a git remote) has nothing to roll back: a batch that failed
+    after one left it in place while saying the document was as it was. So
+    each is refused before the first call runs, naming it
     (docs/scripting/rpc.md#batch).
     """
     cam = d.call("ping").get("features", {}).get("cam", True)
@@ -384,9 +433,7 @@ def never_in_a_batch(d):
     never = ["add_part", "add_assembly", "create_drawing", "edit_in_context",
              "add_fastener", "add_bearing", "add_retaining_ring",
              "fit_fastener", "fit_bearing", "fit_retaining_ring",
-             "set_units", "set_tube_rules", "set_rollback", "rename_part",
-             "create_folder", "move_to_folder", "rename_folder",
-             "dissolve_folder", "remote_add", "remote_remove",
+             "remote_add", "remote_remove",
              "set_motion_pose", "set_section", "add_section",
              "update_section", "remove_section"]
     if cam:
@@ -875,6 +922,7 @@ def main():
         expect(len(d.call("list_occurrences")["occurrences"]) == 1,
                "the assembly is as it was before the batch")
 
+        project_edits_in_a_batch(d, tmp)
         never_in_a_batch(d)
         folded_warnings(d)
         expectations(d)
