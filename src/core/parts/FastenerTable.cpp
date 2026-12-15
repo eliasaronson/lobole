@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <mutex>
@@ -692,6 +693,23 @@ std::optional<double> CoarsePitch(const std::string& size, std::string* error) {
     return std::nullopt;
   }
   return it->second;
+}
+
+double ThreadPastNut(const std::string& nut, const std::string& size) {
+  if (nut != "iso7040" && nut != "iso7042" && nut != "asme_b18_16_6")
+    return 0.0;
+  if (const auto p = CoarsePitch(size, nullptr))
+    return 2.0 * *p;
+  // a unified size: "1/4-20" (or "1/4-28 UNF") is 20 threads per inch
+  const size_t dash = size.rfind('-');
+  if (dash != std::string::npos && InchNominal(size)) {
+    const char* tpi = size.c_str() + dash + 1;
+    char* end = nullptr;
+    const double n = std::strtod(tpi, &end);
+    if (end != tpi && n > 0.0)
+      return 2.0 * 25.4 / n;
+  }
+  return 0.0;
 }
 
 std::optional<double> HoleDiameter(const std::string& thread, Fit fit,

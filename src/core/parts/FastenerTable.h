@@ -222,6 +222,17 @@ enum class Fit { Close, Normal, Loose, Tapped };
 [[nodiscard]] std::optional<double> CoarsePitch(const std::string& size,
                                                 std::string* error);
 
+// How far a screw must stand past a nut of standard `nut` (its far face) for
+// the nut to hold as made: two pitches of `size`'s thread past a
+// prevailing-torque nut (ISO 7040, ISO 7042, ASME B18.16.6), whose locking
+// element is its top, and which a screw's chamfered end (ISO 4753) would
+// otherwise leave on incomplete thread; nothing past a plain nut, which
+// holds on its full height. A unified size's pitch is its threads per inch
+// ("1/4-20": 1.27 mm). 0 for a size whose pitch is not known.
+// docs/parts/README.md#thread-past-a-lock-nut
+[[nodiscard]] double ThreadPastNut(const std::string& nut,
+                                   const std::string& size);
+
 // The hole to drill for `thread` at `fit`, in millimetres.
 //
 // `pitch` is only consulted for Tapped, where the drill depends on it as well

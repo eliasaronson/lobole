@@ -908,13 +908,19 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only,
     // grease tray's rail in between — and the joint then read as blind on
     // that rail, so four correct side-shelf bolts were reported as having no
     // thread in a part they do not touch.
+    std::string nutStandard; // its own nut's, for the thread past it
     for (const parts::StackSegment& seg : stack) {
       const parts::Profile* rider = riderOn(seg);
       if (rider == nullptr || rider->kind != parts::Kind::Nut)
         continue;
-      if (nutEnds <= 0.0)
+      if (nutEnds <= 0.0) {
         nutEnds = seg.exit;
-      else if (seg.enter <= nutEnds + 1e-3)
+        for (size_t b = 0; b < all.size() && nutStandard.empty(); b++)
+          if (all[b].occurrence == seg.occurrence &&
+              all[b].partId == seg.partId)
+            if (const FastenerFeature* f = SoleFastenerOf(flat[owner[b]].part))
+              nutStandard = f->standard;
+      } else if (seg.enter <= nutEnds + 1e-3)
         nutEnds = std::max(nutEnds, seg.exit);
       else
         break;
@@ -975,11 +981,27 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only,
     // it is the definition. What can be wrong with a blind screw is that too
     // little thread is engaged in the part it threads into.
     if (!extent.blind) {
+      // Past a lock nut, the thread its locking element holds on: the
+      // stack it must span ends that far past the nut
+      // (docs/parts/README.md#thread-past-a-lock-nut).
+      const double past =
+          nutEnds > 0.0 ? parts::ThreadPastNut(nutStandard, screw->size) : 0.0;
       if (screw->length < grip - 1e-3) {
         finding.why = "is " + Mm(grip - screw->length) +
                       " too short: its stack is now " + Mm(grip) +
                       " and it is " + Mm(screw->length) +
                       " under the head. Re-fit it, or re-derive from the rim.";
+        finding.kind = "too_short";
+        return finding;
+      }
+      if (screw->length < grip + past - 1e-3) {
+        finding.why = "stands " + Mm(screw->length - grip) +
+                      " past its lock nut, and a lock nut's locking element "
+                      "holds on " +
+                      Mm(past) +
+                      " (two pitches) of thread past it: the stack is " +
+                      Mm(grip) + " and it is " + Mm(screw->length) +
+                      " under the head. Re-fit it from the rim.";
         finding.kind = "too_short";
         return finding;
       }
@@ -989,7 +1011,7 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only,
       // The fit snaps UP to the shortest length that spans, so a screw a
       // shorter stocked length would span is longer than any fit makes.
       const std::optional<double> needed =
-          parts::SnapLength(screw->standard, screw->size, grip, nullptr);
+          parts::SnapLength(screw->standard, screw->size, grip + past, nullptr);
       if (needed && *needed < screw->length - 1e-3) {
         finding.why = "is longer than its stack needs: the stack is now " +
                       Mm(grip) + ", it is " + Mm(screw->length) +

@@ -1156,7 +1156,11 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
     // two is still in the stack, so the washers and the nut are still found —
     // only the far END moves in.
     fit.grip = underHead + extent.end + underNut + nutHeight;
-    length = parts::SnapLength(request.standard, fit.size, fit.grip, &why);
+    // ...and past a lock nut, the thread its locking element holds on
+    // (docs/parts/README.md#thread-past-a-lock-nut).
+    length = parts::SnapLength(
+        request.standard, fit.size,
+        fit.grip + parts::ThreadPastNut(request.nut, fit.size), &why);
   } else {
     const double blocked = extent.end;
     // Material ON the axis, right at the rim: this is not a hole at all. It
@@ -2810,7 +2814,9 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
   fit.blind = request.nut.empty();
   if (!request.nut.empty()) {
     fit.grip = underHead + stackEnd + underNut + nutHeight;
-    length = parts::SnapLength(request.standard, fit.size, fit.grip, &why);
+    length = parts::SnapLength(
+        request.standard, fit.size,
+        fit.grip + parts::ThreadPastNut(request.nut, fit.size), &why);
   } else {
     const LayerGroup& lastG = groups.back();
     const double lastEnter = lastG.enter;

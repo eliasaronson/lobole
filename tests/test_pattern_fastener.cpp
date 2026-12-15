@@ -865,8 +865,9 @@ TEST_CASE("check_fasteners {stacks} answers what each screw stands in: its "
     CHECK(order == want);
     CHECK(st.nut.rfind("ISO 7040", 0) == 0);
     REQUIRE(st.pastNutMm.has_value());
-    // The fit stands it past its nut, no further than one stocked step.
-    CHECK(*st.pastNutMm > 0.0);
+    // The fit stands it past its lock nut by the two pitches the nut's
+    // locking element holds on, no further than one stocked step.
+    CHECK(*st.pastNutMm >= 2.0 * *st.pitchMm - 1e-6);
     CHECK(*st.pastNutMm < st.lengthMm);
     CHECK_THAT(*st.pastNutMm,
                WithinAbs(st.lengthMm - st.layers.back().exitMm, 1e-6));
@@ -896,6 +897,29 @@ TEST_CASE("check_fasteners {stacks} answers what each screw stands in: its "
   REQUIRE(shorter.stacks.size() == 3);
   REQUIRE(shorter.stacks[0].pastNutMm.has_value());
   CHECK_THAT(*shorter.stacks[0].pastNutMm, WithinAbs(before - 3.0, 1e-6));
+
+  // Through its lock nut but by one pitch only: long enough for the stack,
+  // too short for the nut, and said so.
+  const double pitch = *rep.stacks[0].pitchMm;
+  screw->length = rep.stacks[0].lengthMm - before + pitch;
+  REQUIRE(screwDoc->Regenerate());
+  const ui::FastenerReport onePitch = ui::CheckFasteners(state);
+  const auto lockShort =
+      std::find_if(onePitch.findings.begin(), onePitch.findings.end(),
+                   [&](const ui::FastenerCheck& c) {
+                     return c.occurrence == rep.stacks[0].occurrence;
+                   });
+  REQUIRE(lockShort != onePitch.findings.end());
+  CHECK(lockShort->kind == "too_short");
+  CHECK(lockShort->why.find("lock nut") != std::string::npos);
+  // ...and at two pitches it is right again.
+  screw->length = rep.stacks[0].lengthMm - before + 2.0 * pitch;
+  REQUIRE(screwDoc->Regenerate());
+  const ui::FastenerReport twoPitch = ui::CheckFasteners(state);
+  CHECK(std::none_of(twoPitch.findings.begin(), twoPitch.findings.end(),
+                     [&](const ui::FastenerCheck& c) {
+                       return c.occurrence == rep.stacks[0].occurrence;
+                     }));
 }
 
 TEST_CASE("A fastener mate is marked, saved, and read from an older file's "

@@ -584,6 +584,19 @@ washers and nut (`box_min`, `box_max`). Nothing is stored to answer it,
 so it is the joint as it stands now: a screw made shorter stands that
 much less past its nut (`tests/test_pattern_fastener.cpp`).
 
+### Thread past a lock nut
+
+A prevailing-torque lock nut (ISO 7040, ISO 7042, the inch ASME
+B18.16.6) locks in its top: the nylon insert or the deformed collar is
+the last few threads of the nut, and a screw whose chamfered end
+(ISO 4753; up to two pitches of incomplete thread) stops level with the
+nut's face leaves that element holding nothing. So both the fit and the
+check ask for two pitches past it (`parts::ThreadPastNut`): fit_fastener
+snaps the length up to cover them, and check_fasteners reports a screw
+long enough for its stack but standing less than that past its lock nut
+as `too_short`, saying so. A plain nut holds on its full height and needs
+nothing past it.
+
 ## What a bolt carries
 
 `check_fasteners` above says whether a screw reaches; this says whether it
