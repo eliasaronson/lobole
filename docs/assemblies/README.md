@@ -3393,9 +3393,8 @@ one.
   a side; a joint names one face on each part. A weld's strength from its
   size; the U and J butts.
 
-- An assembly cut pushed into the parts it cuts as their own features,
-  and an assembly cut other than a prism or a round hole (a counterbore,
-  a revolved groove, a fillet across parts).
+- An assembly cut other than a prism or a round hole (a counterbore, a
+  revolved groove, a fillet across parts).
 - References from a part to assembly geometry while editing in context.
 - A helper that finds a mate's range from where the parts first collide.
 - Editing into a sub-assembly from its parent.
