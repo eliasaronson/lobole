@@ -65,6 +65,7 @@
 #include "ui/SettingsWindow.h" // OpenPreferences
 #include "ui/SimulationView.h" // ShownField
 #include "ui/TemplateActions.h"
+#include "ui/ThreeMfExport.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
 #include "ui/ViewportHandle.h"
@@ -6727,6 +6728,68 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
         !ui::ExportActiveDocument(*s_App, "/nonexistent-dir/x.stl", &error));
     IM_CHECK(s_App->exportNoteFailed);
     Doc()->SetPrintProcess(std::nullopt);
+    s_App->exportNoteUntil = 0.0;
+  };
+
+  // File > Export to .3mf writes, on a part and on an assembly, the file
+  // export_3mf's helper writes, and says what it wrote in the viewport
+  // (docs/interchange/README.md#exporting-3mf).
+  t = IM_REGISTER_TEST(engine, "interchange",
+                       "a_3mf_from_file_export_is_the_rpcs");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield(2);
+    const auto scratch = [](const std::string& what) {
+      return (std::filesystem::temp_directory_path() /
+              ("designer_gui_3mf_" + what + "_" +
+               std::to_string(static_cast<long>(::getpid())) + ".3mf"))
+          .string();
+    };
+    const auto bytes = [](const std::string& path) {
+      std::ifstream in(path, std::ios::binary);
+      return std::string((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+    };
+    const std::string viaMenu = scratch("menu"), viaRpc = scratch("rpc");
+    std::string error;
+    IM_CHECK(ui::ExportActiveDocument(*s_App, viaMenu, &error));
+    ctx->LogInfo("note: %s", s_App->exportNote.c_str());
+    IM_CHECK(s_App->exportNote.find("1 objects") != std::string::npos);
+    IM_CHECK(!s_App->exportNoteFailed);
+    const auto part = ui::Export3mf(*s_App, Doc(), -1, std::nullopt, viaRpc);
+    IM_CHECK(part.has_value());
+    IM_CHECK(!bytes(viaMenu).empty());
+    IM_CHECK(bytes(viaMenu) == bytes(viaRpc));
+
+    // The assembly: the box placed twice, its mesh once.
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Pair");
+    ui::SetActivePart(*s_App, asmIdx);
+    for (int i = 0; i < 2; ++i) {
+      Occurrence o;
+      o.name = "Box " + std::to_string(i + 1);
+      o.partId = partId;
+      o.fixed = true;
+      o.position = glm::vec3(60.0f * static_cast<float>(i), 0.0f, 0.0f);
+      s_App->assembly->AddOccurrence(o);
+    }
+    ctx->Yield(3);
+    IM_CHECK(ui::ExportActiveDocument(*s_App, viaMenu, &error));
+    const auto placed =
+        ui::Export3mf(*s_App, nullptr, -1, std::nullopt, viaRpc);
+    IM_CHECK(placed.has_value());
+    if (placed) {
+      IM_CHECK_EQ(placed->items, (size_t)2);
+      IM_CHECK_EQ(placed->meshes, (size_t)1);
+    }
+    IM_CHECK(bytes(viaMenu) == bytes(viaRpc));
+    // A failure says so in the same place.
+    IM_CHECK(
+        !ui::ExportActiveDocument(*s_App, "/nonexistent-dir/x.3mf", &error));
+    IM_CHECK(s_App->exportNoteFailed);
+    std::filesystem::remove(viaMenu);
+    std::filesystem::remove(viaRpc);
     s_App->exportNoteUntil = 0.0;
   };
 }

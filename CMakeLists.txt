@@ -1165,6 +1165,7 @@ set(app_sources
     src/ui/BodyAppearance.cpp
     src/ui/StepExport.cpp
     src/ui/StlExport.cpp
+    src/ui/ThreeMfExport.cpp
     src/ui/PrintCheckActions.cpp
     src/ui/PrintJobActions.cpp
     src/ui/Bom.cpp

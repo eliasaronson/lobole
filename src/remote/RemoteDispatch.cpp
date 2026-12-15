@@ -254,6 +254,7 @@ RenamedParams() {
           {{"export_stl", "deflection"}, "stl_deflection_mm"},
           // a chord tolerance carries its unit (docs/conventions.md)
           {{"export_visual", "deflection"}, "deflection_mm"},
+          {{"export_3mf", "deflection"}, "deflection_mm"},
       };
   return renamed;
 }

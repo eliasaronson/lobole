@@ -138,6 +138,7 @@
   "edit_in_context": ["occurrence"],
   "enter_simulation": ["simulation", "study"],
   "exit_simulation": [],
+  "export_3mf": ["body", "deflection_mm", "path"],
   "export_assembly_video": ["async", "format", "fps", "frames", "height", "highlight", "path", "quality", "speed", "width"],
   "export_bend_schedule": ["part", "path"],
   "export_bom": ["path"],

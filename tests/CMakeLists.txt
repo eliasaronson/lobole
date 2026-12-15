@@ -1369,6 +1369,16 @@ add_test(NAME print_job_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(print_job_smoke PROPERTIES TIMEOUT 300)
 
+# export_3mf read back with zipfile and xml: a part's bodies as components,
+# volumes against mass_properties, closure, colours; an assembly's repeated
+# part written once and every placement where mass_properties puts it; the
+# refusals; and, when a slicer CLI is installed, the file sliced
+# (docs/interchange/README.md#exporting-3mf). Headless.
+add_test(NAME export_3mf_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/export_3mf_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(export_3mf_smoke PROPERTIES TIMEOUT 300)
+
 # V1 contact & connectivity: interference distance/state + contact_report
 # components/near-misses/clashes. Headless (no display).
 add_test(NAME contact_smoke

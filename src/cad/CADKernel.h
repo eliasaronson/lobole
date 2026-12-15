@@ -626,6 +626,9 @@ public:
     // colour on the face's sub-shape label, which a reader applies over the
     // body's own colour.
     std::vector<std::pair<int, glm::vec3>> faceColors;
+    // The material's name ("" = none). STEP leaves it out; 3MF names its
+    // base material after it.
+    std::string material;
   };
   // A leaf product. One body is written as the product itself; several make
   // the product an assembly of body products, because STEP colours attach to

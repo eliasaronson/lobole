@@ -17,8 +17,6 @@ namespace ui {
 
 namespace {
 
-constexpr double kUnprintedDeflectionMm = 0.1;
-
 std::string Mm(double v) {
   char buf[32];
   std::snprintf(buf, sizeof(buf), "%.4g", v);
@@ -27,13 +25,59 @@ std::string Mm(double v) {
 
 } // namespace
 
+std::expected<ChordChoice, std::string>
+PartChordDeviation(const Document& part, std::optional<double> asked,
+                   const std::string& param) {
+  if (asked && !(std::isfinite(*asked) && *asked > 0.0))
+    return std::unexpected(
+        param + " must be a positive chord deviation in mm, not " + Mm(*asked));
+  ChordChoice r;
+  // What the part's print asks for, when it is printed.
+  double printed = 0.0;
+  if (const auto& proc = part.PrintProcess()) {
+    printed = printfit::StlDeflectionMm(*proc);
+    if (const printfit::Table* t = printfit::Find(*proc))
+      r.smallestGapSideMm = printfit::SmallestGapSideMm(*t);
+  }
+  if (asked) {
+    r.mm = *asked;
+    r.from = "asked";
+  } else if (printed > 0.0) {
+    r.mm = printed;
+    const auto& proc = *part.PrintProcess();
+    r.from =
+        proc.profile && proc.profile->stlDeflectionMm > 0.0 ? "profile"
+        : printfit::BuiltinStlDeflectionMm(proc.process, proc.material) > 0.0
+            ? "material"
+            : "gap";
+  } else {
+    r.mm = kUnprintedDeflectionMm;
+    r.from = "default";
+  }
+  if (r.smallestGapSideMm > 0.0)
+    r.chordShare = r.mm / r.smallestGapSideMm;
+  // Exported as asked -- the caller may know its slicer -- but SAID: a
+  // chord may sit its whole deviation inside a round surface, so each side
+  // of a gap can close by that much.
+  if (asked && printed > 0.0 && *asked > printed + 1e-12) {
+    char pct[16];
+    std::snprintf(pct, sizeof(pct), "%.0f%%", 100.0 * r.chordShare);
+    r.warning = param + " " + Mm(*asked) +
+                " mm is coarser than this printed part's print asks (" +
+                Mm(printed) + " mm): the chords can take up to " + Mm(*asked) +
+                " mm, " + pct + " of the smallest gap (" +
+                Mm(r.smallestGapSideMm) + " mm a side)";
+  }
+  return r;
+}
+
 std::expected<StlExportResult, std::string>
 ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
               std::optional<double> deflectionMm) {
-  if (deflectionMm && !(std::isfinite(*deflectionMm) && *deflectionMm > 0.0))
-    return std::unexpected("stl_deflection_mm must be a positive chord "
-                           "deviation in mm, not " +
-                           Mm(*deflectionMm));
+  const auto chords =
+      PartChordDeviation(part, deflectionMm, "stl_deflection_mm");
+  if (!chords)
+    return std::unexpected(chords.error());
   // Derived reference bodies are other parts' geometry: never exported.
   std::vector<const Body*> bodies;
   for (const Body& b : part.GetBodies())
@@ -51,42 +95,11 @@ ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
     return std::unexpected("body index out of range");
 
   StlExportResult r;
-  // What the part's print asks for, when it is printed.
-  double printed = 0.0;
-  if (const auto& proc = part.PrintProcess()) {
-    printed = printfit::StlDeflectionMm(*proc);
-    if (const printfit::Table* t = printfit::Find(*proc))
-      r.smallestGapSideMm = printfit::SmallestGapSideMm(*t);
-  }
-  if (deflectionMm) {
-    r.deflectionMm = *deflectionMm;
-    r.deflectionFrom = "asked";
-  } else if (printed > 0.0) {
-    r.deflectionMm = printed;
-    const auto& proc = *part.PrintProcess();
-    r.deflectionFrom =
-        proc.profile && proc.profile->stlDeflectionMm > 0.0 ? "profile"
-        : printfit::BuiltinStlDeflectionMm(proc.process, proc.material) > 0.0
-            ? "material"
-            : "gap";
-  } else {
-    r.deflectionMm = kUnprintedDeflectionMm;
-    r.deflectionFrom = "default";
-  }
-  if (r.smallestGapSideMm > 0.0)
-    r.chordShare = r.deflectionMm / r.smallestGapSideMm;
-  // Exported as asked -- the caller may know its slicer -- but SAID: a
-  // chord may sit its whole deviation inside a round surface, so each side
-  // of a gap can close by that much.
-  if (deflectionMm && printed > 0.0 && *deflectionMm > printed + 1e-12) {
-    char pct[16];
-    std::snprintf(pct, sizeof(pct), "%.0f%%", 100.0 * r.chordShare);
-    r.warning = "stl_deflection_mm " + Mm(*deflectionMm) +
-                " mm is coarser than this printed part's print asks (" +
-                Mm(printed) + " mm): the chords can take up to " +
-                Mm(*deflectionMm) + " mm, " + pct + " of the smallest gap (" +
-                Mm(r.smallestGapSideMm) + " mm a side)";
-  }
+  r.deflectionMm = chords->mm;
+  r.deflectionFrom = chords->from;
+  r.smallestGapSideMm = chords->smallestGapSideMm;
+  r.chordShare = chords->chordShare;
+  r.warning = chords->warning;
 
   if (bodyIndex >= 0) {
     const Body* only = bodies[static_cast<size_t>(bodyIndex)];

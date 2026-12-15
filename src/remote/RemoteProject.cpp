@@ -12,6 +12,7 @@
 #include "ui/AssemblyActions.h"
 #include "ui/StepExport.h"
 #include "ui/StlExport.h"
+#include "ui/ThreeMfExport.h"
 #include <set>
 
 #include "cad/CADKernel.h"
@@ -291,6 +292,18 @@ static constexpr MethodDoc ProjectMethods[] = {
      "(docs/interchange/README.md#mesh-bodies).",
      "body?:int>=0, path:string, stl_deflection_mm?:number", remote::NotInBatch,
      remote::Returns<ExportStlAnswer>(), 1, "io"},
+    {"export_3mf",
+     "Export to 3MF {path, body?, deflection_mm?}, the mesh format slicers "
+     "read: millimetres, named objects, colours as base materials "
+     "(a face's own appearance on its triangles). A part is one object of "
+     "its bodies as components (`body` writes one); an assembly writes "
+     "each product's mesh once, placed by a component or a build item per "
+     "occurrence, sub-assemblies nested. `deflection_mm` defaults as "
+     "export_stl's stl_deflection_mm. Replies the counts written and "
+     "`not_watertight`: meshes written as they are, not mended "
+     "(docs/interchange/README.md#exporting-3mf).",
+     "body?:int>=0, deflection_mm?:number, path:string", remote::NotInBatch,
+     remote::Returns<Export3mfAnswer>(), 1, "io"},
     {"export_brep",
      "Export to BREP {path}: the exact solid, so no `deflection` (that is "
      "export_stl's tessellation tolerance).",
@@ -2303,6 +2316,51 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       return remote::Answer(
           BrepExportAnswer{path, only < 0 ? bodies.size() : size_t{1}});
     }
+  }
+  if (m == "export_3mf") {
+    // rpc-params: body, deflection_mm, path
+    // The one helper File > Export calls too
+    // (docs/interchange/README.md#exporting-3mf). Every parameter is checked
+    // before anything is meshed or written.
+    const std::string path = p.at("path").get<std::string>();
+    if (doc == nullptr && state.assembly == nullptr)
+      throw std::runtime_error("export_3mf writes a part or an assembly; "
+                               "the active document is neither -- switch "
+                               "to a part or an assembly tab");
+    if (doc == nullptr && p.contains("body"))
+      throw std::runtime_error(
+          "export_3mf: `body` picks one of a PART's bodies; on an assembly "
+          "every placed body is written -- leave it out, or export the "
+          "part from its own tab");
+    const int bodyIndex = BodyIndexParam(p);
+    const std::optional<double> asked = DeflectionParam(p, "deflection_mm");
+    const auto r = ui::Export3mf(state, doc, bodyIndex, asked, path);
+    if (!r)
+      throw std::runtime_error("export_3mf: " + r.error());
+    Export3mfAnswer out;
+    out.path = path;
+    out.objects = r->objects;
+    out.meshes = r->meshes;
+    out.components = r->components;
+    out.items = r->items;
+    out.triangles = r->triangles;
+    out.materials = r->materials;
+    out.deflection_mm = r->deflectionMm;
+    out.deflection_from = r->deflectionFrom;
+    out.watertight = r->notWatertight.empty();
+    out.not_watertight = r->notWatertight;
+    if (r->smallestGapSideMm > 0.0) {
+      out.smallest_gap_side_mm = r->smallestGapSideMm;
+      out.chord_share = r->chordShare;
+    }
+    if (!r->warning.empty())
+      out.warning = r->warning;
+    if (r->meshBodies > 0) {
+      out.mesh_bodies = r->meshBodies;
+      out.mesh_note = "mesh bodies were written as their own triangles, not "
+                      "re-meshed: deflection_mm did not apply to them";
+    }
+    return remote::Answer(out);
   }
   if (m == "export_visual") {
     // Visual-mesh export (interchange X2): glTF (.glb/.gltf), OBJ, or PLY,

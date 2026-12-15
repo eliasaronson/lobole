@@ -46,6 +46,22 @@ struct StlExportResult {
   size_t meshBodies = 0;
 };
 
+// The chord deviation a mesh export (STL, 3MF) meshes `part` at, and where
+// it came from: `asked`, else the part's print's printfit::StlDeflectionMm,
+// else kUnprintedDeflectionMm. An asked one coarser than the print's is kept
+// and warned about. Refuses a non-positive one, naming `param`.
+inline constexpr double kUnprintedDeflectionMm = 0.1;
+struct ChordChoice {
+  double mm = 0.0;
+  std::string from; // "asked", "profile", "material", "gap", "default"
+  double smallestGapSideMm = 0.0;
+  double chordShare = 0.0;
+  std::string warning;
+};
+std::expected<ChordChoice, std::string>
+PartChordDeviation(const Document& part, std::optional<double> asked,
+                   const std::string& param);
+
 // The non-reference bodies of `part` (only `bodyIndex`'s when >= 0), fused,
 // as binary STL. With no `deflectionMm`, a printed part meshes at its
 // print's printfit::StlDeflectionMm and an unprinted one at 0.1 mm; an

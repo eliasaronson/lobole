@@ -10,6 +10,7 @@
 #include "ui/SimulationView.h"
 #include "ui/StepExport.h"
 #include "ui/StlExport.h"
+#include "ui/ThreeMfExport.h"
 
 #include "cad/CADKernel.h"
 #include "cad/OccSignals.h"
@@ -979,9 +980,9 @@ void ExportDialog(AppState& state) {
   // STEP first on both: it is the format another CAD system opens. An
   // assembly writes STL as its placed bodies, but no BREP (one fused part).
   const nfdu8filteritem_t asmFilters[] = {{"STEP", "step,stp"},
-                                          {"Mesh", "stl,glb,gltf,obj,ply"}};
+                                          {"Mesh", "3mf,stl,glb,gltf,obj,ply"}};
   const nfdu8filteritem_t partFilters[] = {
-      {"CAD / mesh", "step,stp,stl,brep,glb,gltf,obj,ply"}};
+      {"CAD / mesh", "step,stp,3mf,stl,brep,glb,gltf,obj,ply"}};
   nfdu8char_t* outPath = nullptr;
   if (InDialog([&] {
         return NFD_SaveDialogU8(&outPath,
@@ -996,14 +997,15 @@ void ExportDialog(AppState& state) {
   if (std::filesystem::path(path).extension().empty())
     path += ".step";
   std::string error;
-  state.exportNoteUntil = 0.0; // an STL export words its own below
+  state.exportNoteUntil = 0.0; // an STL or 3MF export words its own below
   const bool ok = ExportActiveDocument(state, path, &error);
   if (ok)
     LOG_INFO("Exported to {}", path);
   else
     LOG_ERROR("Export failed: {}", error);
-  // Said in the viewport, not only the log. An STL export has set its own
-  // note (with the chords it took); every other format says that it landed.
+  // Said in the viewport, not only the log. An STL or 3MF export has set its
+  // own note (with the chords it took); every other format says that it
+  // landed.
   if (state.exportNoteUntil <= 0.0) {
     state.exportNote =
         ok ? "Exported " + std::filesystem::path(path).filename().string()
@@ -1239,9 +1241,31 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
         state, state.assembly ? nullptr : state.document.get(), -1, path);
     return counts.has_value() || fail(counts.error());
   }
+  // 3MF: the part or the assembly as placed, through the one helper
+  // export_3mf uses (docs/interchange/README.md#exporting-3mf).
+  if (ext == ".3mf") {
+    if (!state.assembly && !state.document)
+      return fail("3MF export needs a part or an assembly tab");
+    const auto r =
+        Export3mf(state, state.assembly ? nullptr : state.document.get(), -1,
+                  std::nullopt, path);
+    state.exportNoteUntil =
+        (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0) + 6.0;
+    if (!r) {
+      state.exportNote = "Export failed: " + r.error();
+      state.exportNoteFailed = true;
+      return fail(r.error());
+    }
+    state.exportNote = "Exported " +
+                       std::filesystem::path(path).filename().string() + " — " +
+                       ThreeMfExportSummary(*r);
+    state.exportNoteFailed = false;
+    return true;
+  }
   if (ext != ".stl" && ext != ".brep")
     return fail("unknown export format \"" + ext +
-                "\" — use .step/.stp, .stl, .brep, .glb, .gltf, .obj or .ply");
+                "\" — use .step/.stp, .3mf, .stl, .brep, .glb, .gltf, .obj or "
+                ".ply");
   // BREP is one fused part: the part tab only. STL is also every placed body
   // of an assembly (docs/interchange/README.md#an-assembly-as-stl).
   if (!state.document && !(ext == ".stl" && state.assembly))

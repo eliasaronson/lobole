@@ -83,6 +83,31 @@ LOBOLE_RESULT(ExportStlAnswer, bodies, deflection_from, deflection_mm,
               free_edges, path, shells, watertight, chord_share,
               smallest_gap_side_mm, warning, mesh_bodies, mesh_note)
 
+// --- export_3mf --------------------------------------------------------------
+
+struct Export3mfAnswer {
+  size_t components;
+  std::string deflection_from;
+  double deflection_mm;
+  size_t items;
+  size_t materials;
+  size_t meshes;
+  std::vector<std::string> not_watertight;
+  size_t objects;
+  std::string path;
+  size_t triangles;
+  bool watertight;
+  std::optional<double> chord_share;
+  std::optional<double> smallest_gap_side_mm;
+  std::optional<std::string> warning;
+  std::optional<size_t> mesh_bodies;
+  std::optional<std::string> mesh_note;
+};
+LOBOLE_RESULT(Export3mfAnswer, components, deflection_from, deflection_mm,
+              items, materials, meshes, not_watertight, objects, path,
+              triangles, watertight, chord_share, smallest_gap_side_mm, warning,
+              mesh_bodies, mesh_note)
+
 // --- list_variables ----------------------------------------------------------
 
 struct VariableRow {

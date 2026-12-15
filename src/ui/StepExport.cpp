@@ -42,6 +42,14 @@ std::vector<std::pair<int, glm::vec3>> FaceColors(const Body& b,
   return out;
 }
 
+// The name of the material `b` is made of, "" when none is set: what a 3MF
+// names its base material.
+std::string MaterialName(const Body& b, const BodyLook& look,
+                         const std::string& wears) {
+  const std::string& slug = wears.empty() ? b.material : wears;
+  return slug.empty() || !look.hasMaterial ? std::string{} : look.mat.name;
+}
+
 // Every body of `part` in its on-screen colour, `palette` seeded the way the
 // tab showing it seeds it; reference bodies advance the count (the part tab
 // draws them) but are never written — they are another part's geometry.
@@ -57,13 +65,17 @@ std::vector<CADKernel::StepBody> PartBodies(const Document& part,
     // A mesh body as its triangulation: a tessellated shell in AP242
     // (ExportStep sets the schema for the write).
     if (b.IsMesh()) {
-      out.push_back(
-          {cad::TriangulationShape(*b.mesh), b.name, look.Color(), {}});
+      out.push_back({cad::TriangulationShape(*b.mesh),
+                     b.name,
+                     look.Color(),
+                     {},
+                     MaterialName(b, look, wears)});
       continue;
     }
     if (!b.shape.IsValid())
       continue;
-    out.push_back({b.shape, b.name, look.Color(), FaceColors(b, look)});
+    out.push_back({b.shape, b.name, look.Color(), FaceColors(b, look),
+                   MaterialName(b, look, wears)});
   }
   return out;
 }
@@ -99,10 +111,14 @@ BuildPartStepModel(const Document& part, const std::string& name,
         bodyIndex < 0 || listed == static_cast<size_t>(bodyIndex);
     listed++;
     if (wanted && b.IsMesh())
-      bodies.push_back(
-          {cad::TriangulationShape(*b.mesh), b.name, look.Color(), {}});
+      bodies.push_back({cad::TriangulationShape(*b.mesh),
+                        b.name,
+                        look.Color(),
+                        {},
+                        MaterialName(b, look, {})});
     else if (wanted && b.shape.IsValid())
-      bodies.push_back({b.shape, b.name, look.Color(), FaceColors(b, look)});
+      bodies.push_back({b.shape, b.name, look.Color(), FaceColors(b, look),
+                        MaterialName(b, look, {})});
   }
   if (bodies.empty())
     return std::unexpected("the body to export has no valid geometry");

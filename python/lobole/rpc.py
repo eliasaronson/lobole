@@ -163,6 +163,7 @@ COLUMNS: dict[str, str] = {
     'edit_in_context': 'occurrence:int',
     'enter_simulation': 'study?:int, simulation?:int|string',
     'exit_simulation': '',
+    'export_3mf': 'body?:int>=0, deflection_mm?:number, path:string',
     'export_assembly_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, highlight?:bool, speed?:number',
     'export_bend_schedule': 'part?:int|string, path:string',
     'export_bom': 'path:string',
@@ -1510,6 +1511,11 @@ class EditInContextParams(TypedDict):
 class EnterSimulationParams(TypedDict):
     study: NotRequired[int]
     simulation: NotRequired[int | str]
+
+class Export3MfParams(TypedDict):
+    body: NotRequired[int]
+    deflection_mm: NotRequired[float]
+    path: str
 
 class ExportAssemblyVideoParams(TypedDict):
     async_: NotRequired[bool]
@@ -4593,6 +4599,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'edit_in_context': {'type': 'object', 'properties': {'active': {'type': 'integer'}, 'assembly_slot': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['active', 'assembly_slot', 'occurrence'], 'additionalProperties': False},
     'enter_simulation': {'type': 'object', 'properties': {'active': {'type': 'boolean'}, 'study': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['active', 'study'], 'additionalProperties': False},
     'exit_simulation': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False},
+    'export_3mf': {'type': 'object', 'properties': {'components': {'type': 'integer'}, 'deflection_from': {'type': 'string'}, 'deflection_mm': {'type': 'number'}, 'items': {'type': 'integer'}, 'materials': {'type': 'integer'}, 'meshes': {'type': 'integer'}, 'not_watertight': {'type': 'array', 'items': {'type': 'string'}}, 'objects': {'type': 'integer'}, 'path': {'type': 'string'}, 'triangles': {'type': 'integer'}, 'watertight': {'type': 'boolean'}, 'chord_share': {'type': 'number'}, 'smallest_gap_side_mm': {'type': 'number'}, 'warning': {'type': 'string'}, 'mesh_bodies': {'type': 'integer'}, 'mesh_note': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['components', 'deflection_from', 'deflection_mm', 'items', 'materials', 'meshes', 'not_watertight', 'objects', 'path', 'triangles', 'watertight'], 'additionalProperties': False},
     'export_assembly_video': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'format': {'type': 'string'}, 'frames': {'anyOf': [{'type': 'integer'}, {'type': 'null'}]}, 'width': {'type': 'integer'}, 'height': {'type': 'integer'}, 'fps': {'type': 'number'}, 'quality': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'started': {'type': 'boolean'}, 'job': {'type': 'string'}, 'bytes': {'type': 'integer'}, 'seconds': {'type': 'number'}, 'warnings': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['path', 'format', 'frames', 'width', 'height', 'fps', 'quality'], 'additionalProperties': False},
     'export_bend_schedule': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'rows': {'type': 'integer'}, 'members': {'type': 'integer'}, 'bends': {'type': 'integer'}, 'sticks': {'type': 'array', 'items': {'type': 'object', 'properties': {'size': {'type': 'string'}, 'stick': {'type': 'integer'}, 'pieces': {'type': 'array', 'items': {'type': 'number'}}, 'used_mm': {'type': 'number'}, 'offcut_mm': {'type': 'number'}}, 'required': ['size', 'stick', 'pieces', 'used_mm', 'offcut_mm'], 'additionalProperties': False}}, 'stock_length_mm': {'type': 'number'}, 'sticks_needed': {'type': 'integer'}, 'offcut_mm': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['path', 'rows', 'members', 'bends'], 'additionalProperties': False},
     'export_bom': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'rows': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['path', 'rows'], 'additionalProperties': False},
@@ -8480,6 +8487,25 @@ ExplodedViewList = TypedDict('ExplodedViewList', {
     'active': int,
     'factor': float,
     'views': list[ExplodedViewRow],
+})
+
+Export3mfAnswer = TypedDict('Export3mfAnswer', {
+    'components': int,
+    'deflection_from': str,
+    'deflection_mm': float,
+    'items': int,
+    'materials': int,
+    'meshes': int,
+    'not_watertight': list[str],
+    'objects': int,
+    'path': str,
+    'triangles': int,
+    'watertight': bool,
+    'chord_share': NotRequired[float],
+    'smallest_gap_side_mm': NotRequired[float],
+    'warning': NotRequired[str],
+    'mesh_bodies': NotRequired[int],
+    'mesh_note': NotRequired[str],
 })
 
 ExportStlAnswer = TypedDict('ExportStlAnswer', {
@@ -17827,6 +17853,7 @@ DissolveFolderResult = FolderDissolved
 EditInContextResult = InContextAnswer
 EnterSimulationResult = SimulationShown
 ExitSimulationResult = Done
+Export3MfResult = Export3mfAnswer
 ExportAssemblyVideoResult = MotionVideo
 ExportBendScheduleResult = TubeCsvExport
 ExportBomResult = BomExported
@@ -18543,6 +18570,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def exit_simulation(self, _timeout: float | None = None) -> Done:
+        raise NotImplementedError
+
+    def export_3mf(self, _timeout: float | None = None, **params: Unpack[Export3MfParams]) -> Export3mfAnswer:
         raise NotImplementedError
 
     def export_assembly_video(self, _timeout: float | None = None, **params: Unpack[ExportAssemblyVideoParams]) -> MotionVideo:
