@@ -500,11 +500,17 @@ struct BoltAnswer {
   std::optional<double> proof_load_n;
   std::optional<double> joint_constant;
   std::optional<double> grip_mm;
+  // From a study that preloads the screw: its tension there, the least
+  // clamp across its interfaces, and the joint constant its solve shows.
+  std::optional<double> bolt_n;
+  std::optional<double> clamp_n;
+  std::optional<double> study_joint_constant;
   std::vector<BoltRowAnswer> rows;
 };
 LOBOLE_RESULT(BoltAnswer, occurrence, part, property_class, size, why, layers,
               interfaces, axial_n, plane_shear_n, preload_n, preload_basis,
-              torque_n_m, proof_load_n, joint_constant, grip_mm, rows)
+              torque_n_m, proof_load_n, joint_constant, grip_mm, bolt_n,
+              clamp_n, study_joint_constant, rows)
 
 // The rows counted.
 struct BoltRowCounts {

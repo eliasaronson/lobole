@@ -2288,6 +2288,54 @@ void DrawStudySettings(AppState& state, const fem::Study* s) {
 // its value as placed, and the case it is in. A placed load is not edited
 // in place but removed and placed again -- except a remote load's point,
 // which IS the load, and the case a force goes in.
+// A screw's preload (docs/simulation/README.md#bolt-preload): its own
+// tightening, or a tension stated here.
+void DrawPreloadWindow(AppState& state, const fem::Study& s,
+                       const fem::Load& l) {
+  const StudyHost host = StudyHostOf(state);
+  const uint64_t loadId = l.id;
+  LeftLabel("Screw");
+  ImGui::TextUnformatted(host.OccurrenceName(l.occurrenceId).c_str());
+  bool own = !fem::PreloadStated(l);
+  LeftLabel("Preload");
+  if (ImGui::Checkbox("From its tightening###preload_own", &own)) {
+    // Stating one starts from what its tightening gives, so the field
+    // opens on the screw's own number rather than a literal.
+    double from = 0.0;
+    if (!own) {
+      const fem::SimContext ctx = SimContextFor(state, *host.sim);
+      const fem::PreloadedBolt b =
+          ctx.bolt ? ctx.bolt(l.occurrenceId) : fem::PreloadedBolt{};
+      from = b.preloadN.value_or(0.0);
+    }
+    if (own || from > 0.0)
+      ModifyStudy(state, s.id, "Preload", [&](fem::Study& cs) {
+        for (fem::Load& x : cs.loads)
+          if (x.id == loadId)
+            x.magnitude = ExprValue{own ? 0.0 : from};
+      });
+  }
+  if (!own) {
+    double v = l.magnitude.value;
+    std::string expr = l.magnitude.expr;
+    LeftLabel("Tension (N)");
+    if (ExprInputDouble(state, "###preload_n", &v, "%.4g", &expr) && v > 0.0)
+      ModifyStudy(state, s.id, "Preload", [&](fem::Study& cs) {
+        for (fem::Load& x : cs.loads)
+          if (x.id == loadId) {
+            x.magnitude.value = v;
+            x.magnitude.expr = expr;
+          }
+      });
+  }
+  Hint(own ? "The tension its torque and friction give, or 0.75 of its "
+             "proof load untightened, as the bolt check reads it."
+           : "A tension in N, held in every load case.");
+  Hint("The clamped parts are bonded across their interface: past "
+       "separation the answer is not the joint's, and the bolt check says "
+       "so.");
+}
+
 void DrawLoadWindow(AppState& state, const fem::Study& s, uint64_t loadId) {
   const StudyHost host = StudyHostOf(state);
   const fem::Study shown = host.Shown(s);
@@ -2297,6 +2345,10 @@ void DrawLoadWindow(AppState& state, const fem::Study& s, uint64_t loadId) {
       l = &x;
   if (l == nullptr) {
     ImGui::TextColored(kMuted, "That load is gone.");
+    return;
+  }
+  if (l->type == fem::LoadType::Preload) {
+    DrawPreloadWindow(state, s, *l);
     return;
   }
   const std::string where =
@@ -2569,6 +2621,36 @@ void DrawSimulationToolWindow(AppState& state) {
       sim.focus = {};
   }
   ImGui::End();
+}
+
+std::string PreloadInActiveStudy(AppState& state, uint64_t occurrenceId,
+                                 bool add) {
+  const StudyHost host = StudyHostOf(state);
+  if (!host || !host.OnAssembly())
+    return "a preload is an assembly simulation's";
+  const fem::Study* s = host.Find(state.simulation.activeStudyId);
+  if (s == nullptr)
+    return "no study is active: add a static study first";
+  for (const fem::Load& l : s->loads)
+    if (l.type == fem::LoadType::Preload && l.occurrenceId == occurrenceId)
+      return "it is preloaded in " + s->name + " already";
+  fem::Load l;
+  l.type = fem::LoadType::Preload;
+  l.occurrenceId = occurrenceId;
+  fem::Study with = *s;
+  with.participants = host.sim->Roles();
+  with.loads.push_back(l);
+  if (std::string why = PreloadAddRefusal(state, *host.sim, with, occurrenceId);
+      !why.empty())
+    return why;
+  if (add) {
+    l.id = host.AllocateId();
+    const uint64_t sid = s->id;
+    ModifyStudy(state, sid, "Add preload",
+                [&](fem::Study& cs) { cs.loads.push_back(l); });
+    FocusSim(state, SimulationState::Focus::Kind::Load, sid, l.id);
+  }
+  return {};
 }
 
 void SetSimParticipantRole(AppState& state, uint64_t occurrenceId,
@@ -4229,6 +4311,16 @@ std::string SimulationLoadLabel(const fem::Load& load) {
   case fem::LoadType::HeatGeneration:
     std::snprintf(buf, sizeof(buf), "%.4g W", load.powerW);
     return buf;
+  case fem::LoadType::Preload:
+    if (!fem::PreloadStated(load))
+      return "its tightening";
+    if (std::abs(load.magnitude) >= 1000.0)
+      std::snprintf(buf, sizeof(buf), "%.3g kN", load.magnitude / 1000.0);
+    else
+      std::snprintf(buf, sizeof(buf), "%.3g N", load.magnitude.value);
+    return buf;
+  default:
+    break;
   }
   return "";
 }

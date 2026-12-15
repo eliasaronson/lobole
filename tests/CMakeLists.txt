@@ -1996,6 +1996,15 @@ add_test(NAME fem_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(fem_smoke PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
 
+# A screw's preload as a load on an assembly study over the wire: add_load
+# type preload, its refusals, study_results' bolts and check_fasteners off
+# the study (docs/simulation/README.md#bolt-preload).
+add_test(NAME bolt_preload_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/bolt_preload_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(bolt_preload_smoke PROPERTIES LABELS fem TIMEOUT 180
+                     SKIP_RETURN_CODE 77)
+
 # The mesh step, the study check, the result fields and the VTU export over
 # the RPCs (docs/simulation/README.md#the-mesh-you-look-at, #checking-a-study,
 # #results-display, #vtu-export): the kept mesh and its report, three planted

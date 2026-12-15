@@ -1308,6 +1308,19 @@ StudyLoadRow StudyLoadRowOf(Host& host, const fem::Load& l) {
   } else {
     lj.face = SimFaceRef{l.face.featureId, l.face.name};
   }
+  if (l.type == fem::LoadType::Preload) {
+    lj.face.reset();
+    lj.fastener = l.occurrenceId;
+    lj.fastener_name = host.OccurrenceName(l.occurrenceId);
+    if (fem::PreloadStated(l)) {
+      lj.preload_n = l.magnitude.value;
+      if (l.magnitude.Bound())
+        lj.preload_n_expr = l.magnitude.expr;
+    } else {
+      lj.preload_from = "tightening";
+    }
+    return lj;
+  }
   if (l.occurrenceId != 0) {
     lj.occurrence = l.occurrenceId;
     lj.occurrence_name = host.OccurrenceName(l.occurrenceId);
@@ -1913,7 +1926,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      remote::NoFlags, remote::Returns<StudyEdited>()},
     {"add_load",
      "Add a load/fixture to a study {study, type: fixed|force|pressure|"
-     "torque|remote|bearing|pin|contact|roller|held|cylindrical, face, "
+     "torque|remote|bearing|pin|contact|roller|held|cylindrical|preload, "
+     "face, "
      "...}. "
      "force/pressure take `magnitude`: "
      "NEWTONS "
@@ -2050,14 +2064,21 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(`face` for a Frame-anchored mate), on a beam study a force and "
      "moment at the joint point, linked; static part studies only "
      "(docs/simulation/README.md#a-load-from-a-reaction-case). A "
-     "`remote` load takes `moment_n_mm` [x, y, z] (N*mm) beside its force.",
+     "`remote` load takes `moment_n_mm` [x, y, z] (N*mm) beside its force. "
+     "A `preload` {fastener (a placed screw, id or name), preload_n? (N; "
+     "left out, its own tightening as check_fasteners reads it)} tightens "
+     "the screw across the parts it clamps, in every case: the screw, its "
+     "nut and washers not taking part, its head and nut bearing on meshed "
+     "or bonded parts; a linear static in-house assembly study's "
+     "(docs/simulation/README.md#bolt-preload).",
      "ambient_c, assembly, axis_dir, axis_origin_mm, body, case, "
      "contact_with, direction, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, "
-     "dz_mm_expr, face, film_w_m2k, fix_rotation, flux_w_m2, force_n, "
-     "force_n_expr, frame, friction, hold, joint, link, magnitude, "
+     "dz_mm_expr, face, fastener, film_w_m2k, fix_rotation, flux_w_m2, "
+     "force_n, force_n_expr, frame, friction, hold, joint, link, magnitude, "
      "magnitude_expr, mate, moment_n_mm, moment_nmm, occurrence, point_mm, "
-     "points_mm, power_w, reaction_case, region, side, study, "
-     "temperature_c, torque_nmm, torque_nmm_expr, type, simulation",
+     "points_mm, power_w, preload_n, preload_n_expr, reaction_case, region, "
+     "side, study, temperature_c, torque_nmm, torque_nmm_expr, type, "
+     "simulation",
      remote::NoFlags, remote::Returns<StudyLoadAdded>()},
     {"load_cases_from_reactions",
      "Load a part's static study from an assembly's reaction cases. {study, "
@@ -4547,6 +4568,24 @@ BuildStudyResultOf(ui::AppState& state, Host& host, uint64_t id, bool isRun,
   }
   if (!roles.empty())
     result.participants = std::move(roles);
+  // The screws the study preloads, in case k
+  // (docs/simulation/README.md#bolt-preload).
+  const auto boltsOf = [&](int k) -> std::optional<std::vector<StaticBoltRow>> {
+    std::vector<StaticBoltRow> rows;
+    for (const fem::StudyBodyResult& b : rt->bodies)
+      for (const fem::FemResults::BoltForce& f : b.Case(k).bolts) {
+        const double sum = f.stiffnessNmm + f.memberStiffnessNmm;
+        rows.push_back(StaticBoltRow{f.screw, host.OccurrenceName(f.screw),
+                                     f.preloadN, f.forceN, f.stiffnessNmm,
+                                     f.memberStiffnessNmm,
+                                     sum > 0.0 ? f.stiffnessNmm / sum : 0.0});
+      }
+    if (rows.empty())
+      return std::nullopt;
+    return rows;
+  };
+  if (rt->caseNames.empty())
+    result.bolts = boltsOf(0);
   // Load cases: each one's maxima (the top level is the worst of them).
   if (!rt->caseNames.empty()) {
     std::vector<StaticCaseResult> cases;
@@ -4596,6 +4635,7 @@ BuildStudyResultOf(ui::AppState& state, Host& host, uint64_t id, bool isRun,
         cj.peak_at_support_edge = std::move(caseEdge);
       if (!caseReactions.empty())
         cj.reactions = std::move(caseReactions);
+      cj.bolts = boltsOf(static_cast<int>(k));
       balanceInto(cj.reaction_total, cj.applied_total, static_cast<int>(k));
       cases.push_back(std::move(cj));
     }
@@ -5771,7 +5811,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     if (st.loadCases.empty()) {
       // A study with loads outside any case would have them refused.
       for (const fem::Load& l : st.loads)
-        if (!fem::IsSupport(l.type))
+        if (!fem::IsSupport(l.type) && l.type != fem::LoadType::Preload)
           throw std::runtime_error(
               "load " + std::to_string(l.id) +
               " is in no load case: a study with load cases puts every load "
@@ -5908,6 +5948,58 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       modifyStudy(id, "Add load", [&](fem::Study& s) { s.loads.push_back(l); });
       return remote::Answer(StudyLoadAddedOf(l.id));
     }
+    // A screw's preload (docs/simulation/README.md#bolt-preload): anchored
+    // on the screw, its preload stated or its tightening's.
+    if (l.type == fem::LoadType::Preload) {
+      // rpc-params: fastener, preload_n, preload_n_expr
+      for (const char* key : {"magnitude",      "magnitude_expr",
+                              "direction",      "force_n",
+                              "force_n_expr",   "torque_nmm",
+                              "point_mm",       "points_mm",
+                              "joint",          "link",
+                              "moment_n_mm",    "moment_nmm",
+                              "axis_origin_mm", "axis_dir",
+                              "occurrence",     "contact_with",
+                              "fix_rotation",   "friction",
+                              "hold",           "face",
+                              "region",         "case"})
+        if (p.contains(key))
+          throw std::runtime_error(
+              std::string("a preload is anchored on its screw (`fastener`) "
+                          "and takes `preload_n` (N; left out, the screw's "
+                          "own tightening), in every load case: it does not "
+                          "take `") +
+              key + "`");
+      if (!host.IsAssembly())
+        throw std::runtime_error(
+            "a preload tightens a screw placed in an assembly across the "
+            "parts it clamps: it is an assembly simulation's "
+            "(docs/simulation/README.md#bolt-preload)");
+      if (!p.contains("fastener"))
+        throw std::runtime_error(
+            "a preload names its screw: `fastener` (occurrence id or name)");
+      const Occurrence& screw = host.OccurrenceOf(p.at("fastener"), "fastener");
+      l.occurrenceId = screw.id;
+      if (ExprParam(p, "preload_n", l.magnitude, host.Symbols()) &&
+          !(std::isfinite(l.magnitude.value) && l.magnitude.value > 0.0))
+        throw std::runtime_error("preload_n is a tension over 0 N; left out, "
+                                 "the preload is the screw's own tightening");
+      fem::Study with = host.Shown(host.Require(id));
+      with.loads.push_back(l);
+      // What the run will read, read now: refused before anything changes.
+      if (const std::string why =
+              ui::PreloadAddRefusal(state, *host.sim, with, screw.id);
+          !why.empty())
+        throw std::runtime_error(why);
+      modifyStudy(id, "Add preload",
+                  [&](fem::Study& s) { s.loads.push_back(l); });
+      return remote::Answer(StudyLoadAddedOf(l.id));
+    }
+    for (const char* key : {"fastener", "preload_n", "preload_n_expr"})
+      if (p.contains(key))
+        throw std::runtime_error(std::string("`") + key +
+                                 "` is a preload's (type: preload), not a " +
+                                 fem::LoadTypeToString(l.type) + "'s");
     // A thermal study's load (docs/simulation/README.md#thermal): its own
     // keys, each in the unit its name says, and nothing a structural load
     // takes.

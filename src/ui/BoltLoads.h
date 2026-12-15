@@ -15,6 +15,14 @@
 // (docs/parts/README.md#what-a-bolt-carries): each screw's joint derived
 // from the stack it is in, as check_fasteners derives it, and judged under
 // a load by parts::EvaluateBoltJoint.
+class AssemblyDocument;
+namespace assembly {
+struct FlatInstance;
+}
+namespace fem {
+struct PreloadedBolt;
+}
+
 namespace ui {
 
 struct AppState;
@@ -62,6 +70,10 @@ struct BoltCheck {
   std::vector<double> planeShearN;
   // From a study: the interfaces' occurrence pairs the loads came from.
   std::vector<std::pair<uint64_t, uint64_t>> studyInterfaces;
+  // From a study that preloads it (docs/simulation/README.md#bolt-preload):
+  // its tension there, and the least clamp across its interfaces.
+  std::optional<double> boltN;
+  std::optional<double> clampN;
   parts::BoltJointResult result;
 };
 
@@ -79,6 +91,16 @@ struct BoltLoadReport {
 [[nodiscard]] std::optional<BoltLoadReport>
 CheckBoltLoads(AppState& state, const BoltLoadsRequest& request,
                std::string* why);
+
+// A placed screw as a study's preload models it
+// (docs/simulation/README.md#bolt-preload): the joint check_fasteners
+// derives, read as the faces its head and its nut or thread bear on, its
+// stiffness and its tightening. `why` says what it cannot be: not a screw,
+// a countersunk head, a joint that clamps nothing, a screw with no modulus.
+[[nodiscard]] fem::PreloadedBolt
+PreloadedBoltOf(const AssemblyDocument& asmDoc,
+                const std::vector<assembly::FlatInstance>& flat,
+                uint64_t screwOccurrence);
 
 // Sets the tightening of a screw's occurrence (nullopt removes it) as one
 // undo step: refused, changing nothing, when the occurrence is not a placed

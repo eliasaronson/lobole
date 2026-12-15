@@ -42,6 +42,13 @@ uint64_t ActiveSimSlotId(const AppState& state);
 // stamp (SimStampOf). The context reads `state` and the flattening it holds:
 // use it before anything changes a tab, and do not keep it.
 fem::SimContext SimContextFor(AppState& state, const fem::SimDocument& sim);
+// Why `screw` cannot be preloaded in `with` (a study that already holds the
+// preload load), read as a run would read it -- the study's own refusal,
+// then the screw's joint and tightening -- or empty
+// (docs/simulation/README.md#bolt-preload). What add_load and the GUI
+// check before the study changes.
+std::string PreloadAddRefusal(AppState& state, const fem::SimDocument& sim,
+                              const fem::Study& with, uint64_t screw);
 // The stamp a result of a simulation is solved against, for one subject
 // document: a part's PartStamp, an assembly's version. 0 when it is gone.
 uint64_t SimStampOf(AppState& state, uint64_t docId);

@@ -89,13 +89,15 @@ struct DerivedJoint {
   std::vector<JointLayer> layers; // structural and washers, head to tip
   std::vector<size_t> structural; // indices into `layers`
   glm::dvec3 origin{0.0}, axis{0.0, 0.0, 1.0};
+  // The nut's placement (0: the screw threads into its last layer).
+  uint64_t nutOccurrence = 0;
 };
 
 } // namespace
 
 // Derives every structural layer, washer and the nut or tapped layer of the
 // screw `screwLeaf`, and fills the joint's numbers (no load).
-static DerivedJoint DeriveJoint(AppState& state,
+static DerivedJoint DeriveJoint(const AssemblyDocument& asmDoc,
                                 const std::vector<assembly::FlatInstance>& flat,
                                 const std::vector<parts::PlacedBody>& all,
                                 const std::vector<size_t>& owner,
@@ -135,7 +137,7 @@ static DerivedJoint DeriveJoint(AppState& state,
           : 0.0;
   if (const auto b = BearingOf(*screw))
     in.headBearing = 2.0 * b->radius;
-  if (const Occurrence* occ = state.assembly->FindById(leaf.rootOccurrenceId);
+  if (const Occurrence* occ = asmDoc.FindById(leaf.rootOccurrenceId);
       occ != nullptr && leaf.innerIds.empty()) {
     in.preloadN = occ->tightening.preloadN;
     in.torqueNm = occ->tightening.torqueNm;
@@ -188,6 +190,7 @@ static DerivedJoint DeriveJoint(AppState& state,
       continue;
     nutEnds = seg.exit;
     nut = SoleFastenerOf(flat[leafOf(seg)].part);
+    out.nutOccurrence = flat[leafOf(seg)].rootOccurrenceId;
     break;
   }
   const double threadEnds =
@@ -308,6 +311,142 @@ static DerivedJoint DeriveJoint(AppState& state,
   return out;
 }
 
+// Every visible solid body of the flattened assembly, with the leaf it is
+// placed by.
+static void PlacedBodiesOf(const std::vector<assembly::FlatInstance>& flat,
+                           std::vector<parts::PlacedBody>& all,
+                           std::vector<size_t>& owner) {
+  for (size_t i = 0; i < flat.size(); i++) {
+    if (flat[i].part == nullptr || !flat[i].visible)
+      continue;
+    for (const Body& body : flat[i].part->GetBodies()) {
+      if (body.reference)
+        continue;
+      parts::PlacedBody pb;
+      pb.body = &body;
+      pb.world = flat[i].world;
+      pb.part = flat[i].path.empty() ? body.name : flat[i].path;
+      pb.partId = flat[i].partId;
+      pb.occurrence = flat[i].rootOccurrenceId;
+      pb.innerIds = flat[i].innerIds;
+      all.push_back(pb);
+      owner.push_back(i);
+    }
+  }
+}
+
+// The top-level placement of a screw, as a leaf of `flat`.
+static std::optional<size_t>
+ScrewLeafOf(const std::vector<assembly::FlatInstance>& flat, uint64_t occ) {
+  for (size_t i = 0; i < flat.size(); i++)
+    if (flat[i].rootOccurrenceId == occ && flat[i].innerIds.empty()) {
+      const FastenerFeature* f = SoleFastenerOf(flat[i].part);
+      const parts::Profile* p = f ? parts::ProfileFor(f->standard) : nullptr;
+      if (p != nullptr && p->kind == parts::Kind::Screw)
+        return i;
+      return std::nullopt;
+    }
+  return std::nullopt;
+}
+
+fem::PreloadedBolt
+PreloadedBoltOf(const AssemblyDocument& asmDoc,
+                const std::vector<assembly::FlatInstance>& flat,
+                uint64_t screwOccurrence) {
+  fem::PreloadedBolt out;
+  const auto leaf = ScrewLeafOf(flat, screwOccurrence);
+  if (!leaf) {
+    out.why = "is not a placed screw (a preload is a screw's)";
+    return out;
+  }
+  const FastenerFeature* screw = SoleFastenerOf(flat[*leaf].part);
+  out.name = screw->Designation();
+  std::vector<parts::PlacedBody> all;
+  std::vector<size_t> owner;
+  PlacedBodiesOf(flat, all, owner);
+  const DerivedJoint joint = DeriveJoint(asmDoc, flat, all, owner, *leaf);
+  if (!joint.why.empty()) {
+    out.why = joint.why;
+    return out;
+  }
+  const auto bearing = BearingOf(*screw);
+  if (bearing && bearing->sunk > 0.0) {
+    out.why = "has a countersunk head, which bears on its cone; a preload "
+              "is modelled on flat bearing faces";
+    return out;
+  }
+  if (joint.structural.size() == 1 && joint.nutOccurrence == 0) {
+    out.why = "threads into the one part it passes, so it clamps nothing";
+    return out;
+  }
+  const parts::BoltJointInput& in = joint.input;
+  const parts::BoltJointResult res = parts::EvaluateBoltJoint(in);
+  if (!(res.boltStiffness > 0.0)) {
+    out.why = in.boltYoungMPa > 0.0
+                  ? "has no grip to be stiff over"
+                  : "has no material with a modulus, so no stiffness";
+    return out;
+  }
+  out.origin = joint.origin;
+  out.axis = joint.axis;
+  out.stiffnessNmm = res.boltStiffness;
+  out.gripMm = res.grip;
+  out.preloadN = res.preloadN;
+  out.preloadBasis = res.preloadBasis;
+  out.hardware.push_back(screwOccurrence);
+  if (joint.nutOccurrence != 0)
+    out.hardware.push_back(joint.nutOccurrence);
+  const auto washerRadius = [&](const JointLayer& l) -> std::optional<double> {
+    const FastenerFeature* w = SoleFastenerOf(flat[l.leaf].part);
+    if (w == nullptr)
+      return std::nullopt;
+    const auto b = BearingOf(*w);
+    return b ? std::optional<double>(b->radius) : std::nullopt;
+  };
+  for (const JointLayer& l : joint.layers)
+    if (l.hardware)
+      out.hardware.push_back(l.occurrence);
+  // The head's side: under a washer, the washer's outside bears.
+  const size_t first = joint.structural.front();
+  const JointLayer& top = joint.layers[first];
+  out.headOccurrence = top.occurrence;
+  out.headAtMm = top.enter;
+  out.headRadiusMm = 0.5 * in.headBearing;
+  if (first > 0)
+    if (const auto r = washerRadius(joint.layers[first - 1]))
+      out.headRadiusMm = *r;
+  if (!(out.headRadiusMm > 0.0)) {
+    out.why = "has no bearing diameter under its head in the tables";
+    return out;
+  }
+  // The nut's side, or the thread's.
+  const size_t last = joint.structural.back();
+  const JointLayer& bottom = joint.layers[last];
+  const parts::BoltJointInput::Layer& lastIn = in.layers[last];
+  out.nutOccurrence = bottom.occurrence;
+  if (lastIn.tapped) {
+    out.tapped = true;
+    out.threadFromMm = bottom.enter;
+    out.threadToMm = bottom.enter + lastIn.engaged;
+    out.boreRadiusMm = 0.5 * lastIn.bore.value_or(in.thread.d);
+    if (!(lastIn.engaged > 0.0)) {
+      out.why = "engages no thread in '" + bottom.name + "'";
+      return out;
+    }
+  } else {
+    out.nutAtMm = bottom.exit;
+    out.nutRadiusMm = 0.5 * in.nutBearing;
+    if (last + 1 < joint.layers.size())
+      if (const auto r = washerRadius(joint.layers[last + 1]))
+        out.nutRadiusMm = *r;
+    if (!(out.nutRadiusMm > 0.0)) {
+      out.why = "has no bearing diameter under its nut in the tables";
+      return out;
+    }
+  }
+  return out;
+}
+
 using FemResults_Interface = fem::FemResults::InterfaceForce;
 using InterfaceMap =
     std::map<std::pair<uint64_t, uint64_t>, FemResults_Interface>;
@@ -316,10 +455,11 @@ using InterfaceMap =
 // occurrences (the lower id first), refused when the result is not one
 // they can be read off honestly: missing, stale, not a linear static solve
 // of a bonded group, or solved before interface forces were kept.
-static std::optional<InterfaceMap> StudyInterfaces(AppState& state,
-                                                   const StudyBoltLoads& want,
-                                                   BoltLoadReport& report,
-                                                   std::string* why) {
+using BoltForceMap = std::map<uint64_t, fem::FemResults::BoltForce>;
+
+static std::optional<InterfaceMap>
+StudyInterfaces(AppState& state, const StudyBoltLoads& want,
+                BoltLoadReport& report, BoltForceMap& bolts, std::string* why) {
   const auto refuse = [&](const std::string& w) -> std::optional<InterfaceMap> {
     if (why)
       *why = w;
@@ -399,6 +539,9 @@ static std::optional<InterfaceMap> StudyInterfaces(AppState& state,
     read = true;
     for (const FemResults_Interface& f : r->interfaces)
       out[{f.occurrenceA, f.occurrenceB}] = f;
+    // The screws the study preloads (docs/simulation/README.md#bolt-preload).
+    for (const fem::FemResults::BoltForce& b : r->bolts)
+      bolts[b.screw] = b;
   }
   if (!read)
     return refuse("study '" + st->name +
@@ -427,23 +570,18 @@ std::optional<BoltLoadReport> CheckBoltLoads(AppState& state,
                   std::to_string(*request.slipFriction));
   const std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
   // The screw each load names: a top-level placement of a screw.
-  const auto screwLeaf = [&](uint64_t occ) -> std::optional<size_t> {
-    for (size_t i = 0; i < flat.size(); i++)
-      if (flat[i].rootOccurrenceId == occ && flat[i].innerIds.empty()) {
-        const FastenerFeature* f = SoleFastenerOf(flat[i].part);
-        const parts::Profile* p = f ? parts::ProfileFor(f->standard) : nullptr;
-        if (p != nullptr && p->kind == parts::Kind::Screw)
-          return i;
-        return std::nullopt;
-      }
-    return std::nullopt;
-  };
+  const auto screwLeaf = [&](uint64_t occ) { return ScrewLeafOf(flat, occ); };
   struct Want {
     size_t leaf = 0;
     double axialN = 0.0, shearN = 0.0;
     std::vector<double> planeShear; // from a study: per interface
     std::vector<std::pair<uint64_t, uint64_t>> pairs;
     std::string why;
+    // From a study that preloads the screw: its tension there, and the
+    // least clamp across its interfaces (unset: none read, `clampWhy`).
+    std::optional<fem::FemResults::BoltForce> bolt;
+    std::optional<double> clampN;
+    std::string clampWhy;
   };
   std::vector<Want> wants;
   std::set<uint64_t> named;
@@ -476,36 +614,24 @@ std::optional<BoltLoadReport> CheckBoltLoads(AppState& state,
 
   std::vector<parts::PlacedBody> all;
   std::vector<size_t> owner;
-  for (size_t i = 0; i < flat.size(); i++) {
-    if (flat[i].part == nullptr || !flat[i].visible)
-      continue;
-    for (const Body& body : flat[i].part->GetBodies()) {
-      if (body.reference)
-        continue;
-      parts::PlacedBody pb;
-      pb.body = &body;
-      pb.world = flat[i].world;
-      pb.part = flat[i].path.empty() ? body.name : flat[i].path;
-      pb.partId = flat[i].partId;
-      pb.occurrence = flat[i].rootOccurrenceId;
-      pb.innerIds = flat[i].innerIds;
-      all.push_back(pb);
-      owner.push_back(i);
-    }
-  }
+  PlacedBodiesOf(flat, all, owner);
 
   BoltLoadReport report;
   std::map<size_t, DerivedJoint> joints;
   const auto jointOf = [&](size_t leaf) -> DerivedJoint& {
     auto it = joints.find(leaf);
     if (it == joints.end())
-      it = joints.emplace(leaf, DeriveJoint(state, flat, all, owner, leaf))
+      it = joints
+               .emplace(leaf,
+                        DeriveJoint(*state.assembly, flat, all, owner, leaf))
                .first;
     return it->second;
   };
+  BoltForceMap studyBolts;
   if (request.study) {
     std::string w;
-    const auto read = StudyInterfaces(state, *request.study, report, &w);
+    const auto read =
+        StudyInterfaces(state, *request.study, report, studyBolts, &w);
     if (!read)
       return refuse(w);
     // Every interface a placed screw crosses that the study carries a
@@ -531,6 +657,9 @@ std::optional<BoltLoadReport> CheckBoltLoads(AppState& state,
       Want want;
       want.leaf = i;
       want.planeShear.assign(joint.structural.size() - 1, 0.0);
+      if (const auto it = studyBolts.find(flat[i].rootOccurrenceId);
+          it != studyBolts.end())
+        want.bolt = it->second;
       bool any = false;
       for (size_t k = 0; k + 1 < joint.structural.size(); k++) {
         const JointLayer& up = joint.layers[joint.structural[k]];
@@ -558,10 +687,27 @@ std::optional<BoltLoadReport> CheckBoltLoads(AppState& state,
         groups[key].push_back(c);
         want.pairs.push_back(key);
       }
-      if (any || !want.why.empty())
+      if (want.bolt && !any && want.why.empty())
+        want.clampWhy = "the study carries nothing across an interface this "
+                        "screw clamps";
+      if (any || !want.why.empty() || want.bolt)
         wants.push_back(std::move(want));
     }
     for (const auto& [key, crossings] : groups) {
+      // A preloaded screw's clamp is in this interface's force: one beside
+      // it that the study does not preload would read that clamp as its
+      // own load (docs/simulation/README.md#bolt-preload).
+      bool preloaded = false, plain = false;
+      for (const Crossing& c : crossings)
+        (wants[c.want].bolt ? preloaded : plain) = true;
+      if (preloaded && plain)
+        for (const Crossing& c : crossings)
+          if (!wants[c.want].bolt)
+            wants[c.want].why =
+                "the study preloads another screw across this interface, "
+                "whose clamp its force carries: preload this one in the "
+                "study too (add_load type: preload), or check it from a "
+                "study without preloads";
       const FemResults_Interface& f = read->at(key);
       std::vector<glm::dvec3> at;
       for (const Crossing& c : crossings)
@@ -580,8 +726,13 @@ std::optional<BoltLoadReport> CheckBoltLoads(AppState& state,
         const double pull = -glm::dot(onLower, c.axis);
         const glm::dvec3 across = onLower - glm::dot(onLower, c.axis) * c.axis;
         Want& want = wants[c.want];
-        want.axialN = std::max(want.axialN, pull);
         want.planeShear[c.plane] = glm::length(across);
+        if (want.bolt) {
+          // Pressed together by the clamp: the pull is its negative.
+          want.clampN = std::min(want.clampN.value_or(-pull), -pull);
+          continue;
+        }
+        want.axialN = std::max(want.axialN, pull);
       }
     }
   }
@@ -627,7 +778,19 @@ std::optional<BoltLoadReport> CheckBoltLoads(AppState& state,
     for (size_t i = 0; i < joint.structural.size(); i++)
       in.layerForceN[i] = (i > 0 ? in.planeShearN[i - 1] : 0.0) +
                           (i < planes ? in.planeShearN[i] : 0.0);
-    check.axialN = w.axialN;
+    if (w.bolt) {
+      parts::BoltJointInput::Solved sv;
+      sv.preloadN = w.bolt->preloadN;
+      sv.boltN = w.bolt->forceN;
+      sv.clampN = w.clampN;
+      sv.clampWhy = w.clampWhy;
+      in.solved = sv;
+      // What the parts pull the screw with: its tension less the clamp.
+      in.axialN = w.clampN ? std::max(w.bolt->forceN - *w.clampN, 0.0) : 0.0;
+      check.boltN = w.bolt->forceN;
+      check.clampN = w.clampN;
+    }
+    check.axialN = in.axialN;
     check.planeShearN = in.planeShearN;
     check.result = parts::EvaluateBoltJoint(in);
     if (planes == 0 && w.shearN > 0.0) {

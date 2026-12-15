@@ -18,6 +18,7 @@
 #include "core/Measure.h"
 #include "core/fem/FemSolver.h" // StudyRuntime, InterfaceForce
 #include "core/fem/SimDocument.h"
+#include "core/io/Serialization.h"
 #include "core/parts/BoltJoint.h"
 #include "remote/RemoteRequirements.h"
 #include "ui/AppState.h"
@@ -27,6 +28,8 @@
 #include "ui/SimRunActions.h"
 #include "ui/VariableActions.h" // GlobalUndo
 
+#include <cmath>
+#include <functional>
 #include <string>
 
 using Catch::Matchers::ContainsSubstring;
@@ -78,11 +81,14 @@ struct TwoPlateJoint {
   size_t assemblyTab = 0;
   uint64_t lower = 0, upper = 0, screw = 0;
   std::vector<uint64_t> screws;
-  explicit TwoPlateJoint(const std::string& cls = "8.8",
-                         const std::vector<glm::dvec3>& at = {
-                             glm::dvec3(30.0, 30.0, 20.0)}) {
-    lowerId = AddPlate(state, "Lower", 60, 60, 10);
-    upperId = AddPlate(state, "Upper", 60, 60, 10);
+  // `lowerW` x `side` and `side` x `side` plates: the lower one longer
+  // when lowerW is the larger.
+  explicit TwoPlateJoint(
+      const std::string& cls = "8.8",
+      const std::vector<glm::dvec3>& at = {glm::dvec3(30.0, 30.0, 20.0)},
+      double side = 60.0, double lowerW = 60.0) {
+    lowerId = AddPlate(state, "Lower", lowerW, side, 10);
+    upperId = AddPlate(state, "Upper", side, side, 10);
     assemblyTab = ui::AddAssembly(state, "Stack");
     ui::SetActivePart(state, assemblyTab);
     const auto place = [&](uint64_t part, const char* name, double z,
@@ -542,5 +548,339 @@ TEST_CASE("A fasteners requirement reads its loads off a study it solves "
   for (const json& f : row.at("detail").value("failing", json::array()))
     opens = opens || f.at("check") == "separation";
   CHECK(opens);
+}
+
+// ---- Bolt preload in a study (docs/simulation/README.md#bolt-preload) ----
+namespace {
+
+// A face of a plate by what it is and where its centroid lies.
+std::string PlateFace(const Document& doc, const std::string& kind,
+                      const std::function<bool(const glm::dvec3&)>& at) {
+  const Body& b = doc.GetBodies().back();
+  for (const auto& [faceIndex, name] : b.elementMap.names) {
+    const auto info = Measure::DescribeFaceAt(b, faceIndex);
+    if (info && info->kind == kind && at(info->centroid))
+      return name;
+  }
+  return "";
+}
+
+// The one-bolt stack as a study: the upper plate meshed, the lower bonded
+// to it, the lower held by a side face -- not the face its nut bears on --
+// and the screw tightened from its own tightening. `pullN` pulls the upper
+// plate's top up, in a case of its own.
+struct PreloadedStack {
+  TwoPlateJoint j;
+  size_t simAt = 0;
+  uint64_t simSlot = 0, studyId = 0;
+  fem::SimDocument* sim = nullptr;
+  double boreRadius = 0.0;
+  double cx = 30.0; // the screw's axis, at (cx, cx)
+  explicit PreloadedStack(double pullN, double meshMm = 4.0,
+                          double boreMm = 1.0, double side = 60.0,
+                          double lowerW = 60.0)
+      : j("8.8", {glm::dvec3(0.5 * side, 0.5 * side, 20.0)}, side, lowerW),
+        cx(0.5 * side) {
+    const Document& lowerDoc = *PartDoc(j.state, j.lowerId);
+    const Document& upperDoc = *PartDoc(j.state, j.upperId);
+    // The lower plate's far end: x = lowerW, clear of the interface when
+    // the lower plate is the longer (a support on a node the two plates
+    // share would put its reaction in the interface force).
+    const std::string held =
+        PlateFace(lowerDoc, "plane", [&](const glm::dvec3& c) {
+          return std::abs(c.x - lowerW) < 1e-6;
+        });
+    const std::string top = PlateFaceAt(upperDoc, 10.0);
+    const auto bore = [&](const glm::dvec3& c) {
+      return std::abs(c.x - cx) < 1e-3 && std::abs(c.y - cx) < 1e-3;
+    };
+    const std::string upperBore = PlateFace(upperDoc, "cylinder", bore);
+    const std::string lowerBore = PlateFace(lowerDoc, "cylinder", bore);
+    REQUIRE_FALSE(held.empty());
+    REQUIRE_FALSE(top.empty());
+    REQUIRE_FALSE(upperBore.empty());
+    REQUIRE_FALSE(lowerBore.empty());
+    {
+      const Body& b = upperDoc.GetBodies().back();
+      for (const auto& [faceIndex, name] : b.elementMap.names)
+        if (name == upperBore)
+          boreRadius = Measure::DescribeFaceAt(b, faceIndex)->radius;
+    }
+    std::string why;
+    simAt = ui::OpenSimulationFor(j.state, j.assemblyTab, &why);
+    INFO(why);
+    REQUIRE(simAt != SIZE_MAX);
+    simSlot = j.state.parts[simAt].id;
+    sim = ui::SimBySlotId(j.state, simSlot);
+    REQUIRE(sim != nullptr);
+    sim->SetRoles({{j.upper, fem::ParticipantRole::Meshed, ExprValue{0.0}},
+                   {j.lower, fem::ParticipantRole::Bonded, ExprValue{0.0}}});
+    fem::SimMesh mesh{ExprValue{meshMm}, {}};
+    mesh.refinements.push_back(
+        {ElementRef{0, upperBore}, ExprValue{boreMm}, j.upper});
+    mesh.refinements.push_back(
+        {ElementRef{0, lowerBore}, ExprValue{boreMm}, j.lower});
+    sim->SetMesh(mesh);
+    fem::Study study;
+    study.name = "Clamped";
+    study.converge = fem::ConvergeMode::Never;
+    fem::Load fixed;
+    fixed.id = 201;
+    fixed.type = fem::LoadType::Fixed;
+    fixed.face = ElementRef{0, held};
+    fixed.occurrenceId = j.lower;
+    study.loads.push_back(fixed);
+    fem::Load preload;
+    preload.id = 202;
+    preload.type = fem::LoadType::Preload;
+    preload.occurrenceId = j.screw;
+    study.loads.push_back(preload);
+    if (pullN > 0.0) {
+      // Pulled apart along the axis: up on the upper plate's top, down on
+      // the lower one's bottom, so the support reacts nothing and nothing
+      // bends the joint -- the load enters at the head's and the nut's
+      // planes, Shigley's case.
+      fem::Load pull;
+      pull.id = 203;
+      pull.type = fem::LoadType::Force;
+      pull.face = ElementRef{0, top};
+      pull.magnitude = pullN;
+      pull.direction = glm::dvec3(0, 0, 1);
+      pull.occurrenceId = j.upper;
+      study.loads.push_back(pull);
+      pull.id = 204;
+      pull.face = ElementRef{0, PlateFaceAt(lowerDoc, 0.0)};
+      pull.direction = glm::dvec3(0, 0, -1);
+      pull.occurrenceId = j.lower;
+      study.loads.push_back(pull);
+    }
+    studyId = sim->AddStudy(study.name).id;
+    study.id = studyId;
+    REQUIRE(sim->ReplaceStudy(std::move(study)));
+  }
+  const fem::StudyRuntime& Run() {
+    std::string err;
+    const bool ok = ui::RunSimStudyAndCache(j.state, simSlot, studyId, &err);
+    INFO(err);
+    REQUIRE(ok);
+    const fem::StudyRuntime* rt = sim->StudyResults(studyId);
+    REQUIRE(rt != nullptr);
+    return *rt;
+  }
+  fem::PreloadedBolt Bolt() {
+    ui::SetActivePart(j.state, j.assemblyTab);
+    return ui::PreloadedBoltOf(*j.state.assembly,
+                               ui::FlattenActiveAssembly(j.state), j.screw);
+  }
+};
+
+} // namespace
+
+// Preload alone: the screw holds exactly its preload (nothing else loads
+// the joint), the supports react nothing, the interface carries the clamp,
+// and the plate under the head is pressed by the preload over the ring it
+// bears on -- F_i / (pi/4 (d_w^2 - d_h^2)), the hand number.
+TEST_CASE("A preloaded screw presses the plate under its head with F_i over "
+          "its bearing ring",
+          "[bolts][fem][slow]") {
+  PreloadedStack st(0.0, 4.0, 1.0, 60.0, 80.0);
+  const fem::PreloadedBolt bolt = st.Bolt();
+  INFO(bolt.why);
+  REQUIRE(bolt.why.empty());
+  REQUIRE(bolt.preloadN);
+  const double Fi = *bolt.preloadN;
+  CHECK_THAT(Fi, WithinAbs(15921.0, 1.0)); // 0.75 x 580 MPa x 36.6 mm^2
+  CHECK(bolt.hardware.size() == 2);        // the screw and its nut
+  CHECK_THAT(bolt.headAtMm, WithinAbs(0.0, 1e-6));
+  CHECK_THAT(bolt.gripMm, WithinAbs(20.0, 1e-6));
+
+  const fem::StudyRuntime& rt = st.Run();
+  REQUIRE(rt.bodies.size() == 1);
+  const fem::StudyBodyResult& body = rt.bodies[0];
+  const fem::FemResults& res = body.results;
+  REQUIRE(res.bolts.size() == 1);
+  const fem::FemResults::BoltForce& f = res.bolts[0];
+  CHECK(f.screw == st.j.screw);
+  CHECK(f.load == 202);
+  CHECK_THAT(f.forceN, WithinRel(Fi, 1e-6));
+  CHECK_THAT(f.stiffnessNmm, WithinRel(bolt.stiffnessNmm, 1e-9));
+  CHECK(f.memberStiffnessNmm > 0.0);
+  // Nothing but the bolt loads the stack: the held face reacts nothing.
+  for (const fem::FemResults::SupportReaction& r : res.reactions)
+    CHECK(glm::length(r.forceN) < 1e-3 * Fi);
+  // The interface is pressed with the whole preload.
+  REQUIRE(res.interfaces.size() == 1);
+  CHECK_THAT(std::abs(res.interfaces[0].forceN.z), WithinRel(Fi, 0.01));
+
+  // The bearing stress under the head: sigma_zz at the top face's nodes
+  // well inside the ring (away from its two edges, where a nodal average
+  // mixes loaded and free faces).
+  const double rHead = bolt.headRadiusMm, rHole = st.boreRadius;
+  REQUIRE(rHead > rHole);
+  const double ring = M_PI * (rHead * rHead - rHole * rHole);
+  const double hand = -Fi / ring;
+  double sum = 0.0;
+  int n = 0;
+  const double inner = rHole + 0.25 * (rHead - rHole);
+  const double outer = rHead - 0.25 * (rHead - rHole);
+  for (size_t i = 0; i < body.mesh.nodes.size(); ++i) {
+    const glm::dvec3& p = body.mesh.nodes[i];
+    const double r = std::hypot(p.x - st.cx, p.y - st.cx);
+    if (std::abs(p.z - 20.0) < 1e-6 && r > inner && r < outer) {
+      sum += res.stress[i][2];
+      ++n;
+    }
+  }
+  REQUIRE(n >= 6);
+  const double fe = sum / n;
+  UNSCOPED_INFO("bearing stress: FE " << fe << " MPa over " << n
+                                      << " nodes, hand " << hand << " MPa");
+  CHECK_THAT(fe, WithinRel(hand, 0.15));
+
+  // The result keeps its bolts through a save.
+  nlohmann::json saved;
+  REQUIRE(DocumentIO::StudyResultToJson(rt, saved));
+  const fem::StudyRuntime back = DocumentIO::StudyResultFromJson(saved);
+  REQUIRE(back.bodies.size() == 1);
+  REQUIRE(back.bodies[0].results.bolts.size() == 1);
+  const fem::FemResults::BoltForce& g = back.bodies[0].results.bolts[0];
+  CHECK(g.screw == f.screw);
+  CHECK(g.load == f.load);
+  CHECK(g.forceN == f.forceN);
+  CHECK(g.preloadN == f.preloadN);
+  CHECK(g.memberStiffnessNmm == f.memberStiffnessNmm);
+}
+
+// A pull below separation: the screw carries its preload and its share of
+// the pull, the share its stiffness against the clamped parts' gives
+// (C = k_b / (k_b + k_m) with the solve's own k_m), the parts the rest --
+// the clamp falls by (1 - C) P. The bolt check reads both off the study.
+TEST_CASE("A preloaded joint under a pull below separation puts its "
+          "stiffness share on the screw",
+          "[bolts][fem][slow]") {
+  const double P = 4000.0;
+  PreloadedStack st(P, 2.0, 1.0, 20.0, 20.0);
+  const fem::PreloadedBolt bolt = st.Bolt();
+  REQUIRE(bolt.preloadN);
+  const double Fi = *bolt.preloadN;
+  const fem::StudyRuntime& rt = st.Run();
+  REQUIRE(rt.bodies.size() == 1);
+  const fem::FemResults& res = rt.bodies[0].results;
+  REQUIRE(res.bolts.size() == 1);
+  const fem::FemResults::BoltForce& f = res.bolts[0];
+  const double kb = f.stiffnessNmm, km = f.memberStiffnessNmm;
+  const double C = kb / (kb + km);
+  const double share = (f.forceN - Fi) / P;
+  UNSCOPED_INFO("F_b " << f.forceN << " N, F_i " << Fi << " N, share " << share
+                       << ", C(FE k_m) " << C << ", k_b " << kb << ", k_m "
+                       << km);
+  // The pull enters at the head's and the nut's planes but spread over the
+  // plates' whole faces, most of it outside the rings the screw bears on,
+  // so the screw takes n C P, n (VDI 2230's load introduction factor) under
+  // 1: 0.40, the same on a 2 mm and a 1.5 mm mesh. A pull that also bent
+  // the joint (the lower plate held at a far end) read 0.08 and 0.14 on
+  // those two: a small difference of a large deflection, so this case is
+  // the one that measures n.
+  const double n = share / C;
+  UNSCOPED_INFO("n " << n);
+  CHECK(n > 0.3);
+  CHECK(n < 0.5);
+  // Shigley's frustum k_m for the same stack, against the solve's.
+  const double E = SteelModulus();
+  const double kmHand =
+      parts::MemberStiffness({{10.0, E}, {10.0, E}}, 8.0, 13.0, 13.0);
+  UNSCOPED_INFO("k_m: FE " << km << " N/mm, frustum " << kmHand << " N/mm");
+  CHECK_THAT(km, WithinRel(kmHand, 0.35));
+  // Statics on the upper plate: the head pulls it down with F_b, the pull
+  // lifts it with P, the interface holds the difference -- the clamp. The
+  // support reacts nothing.
+  for (const fem::FemResults::SupportReaction& r : res.reactions)
+    CHECK(glm::length(r.forceN) < 1e-3 * P);
+  REQUIRE(res.interfaces.size() == 1);
+  const double clamp = std::abs(res.interfaces[0].forceN.z);
+  CHECK_THAT(clamp, WithinRel(f.forceN - P, 0.01));
+
+  // The bolt check, off the study: the tension is F_b, the separation row
+  // the clamp the pull took off, (1 - C) P, against F_i.
+  ui::SetActivePart(st.j.state, st.j.assemblyTab);
+  ui::BoltLoadsRequest req;
+  req.study = ui::StudyBoltLoads{st.studyId, std::nullopt, std::nullopt};
+  std::string why;
+  const auto rep = ui::CheckBoltLoads(st.j.state, req, &why);
+  INFO(why);
+  REQUIRE(rep);
+  REQUIRE(rep->bolts.size() == 1);
+  const ui::BoltCheck& b = rep->bolts[0];
+  INFO(b.why);
+  REQUIRE(b.why.empty());
+  REQUIRE(b.boltN);
+  CHECK_THAT(*b.boltN, WithinRel(f.forceN, 1e-9));
+  REQUIRE(b.clampN);
+  CHECK_THAT(*b.clampN, WithinRel(clamp, 1e-6));
+  CHECK_THAT(*Row(b, "tension")->value, WithinRel(f.forceN, 1e-9));
+  CHECK_THAT(*Row(b, "separation")->value, WithinRel(Fi - clamp, 1e-6));
+  CHECK(Row(b, "separation")->verdict == "pass");
+  REQUIRE(b.result.studyJointConstant);
+  // Against the load the check reads, F_b - F_m (P to the interface
+  // force's 1 %).
+  CHECK_THAT(*b.result.studyJointConstant,
+             WithinRel((f.forceN - Fi) / (f.forceN - clamp), 1e-6));
+}
+
+// What the solver cannot honour is refused, naming why, never solved as
+// something else: a clamped part in contact (a bonded clamp is all it
+// models), a modal study, the screw taking part, a stated preload of 0.
+TEST_CASE("A preload the solver cannot honour is refused", "[bolts][fem]") {
+  PreloadedStack st(0.0, 6.0, 3.0, 20.0, 40.0);
+  const auto refused = [&](const char* what) {
+    std::string err;
+    CHECK_FALSE(
+        ui::RunSimStudyAndCache(st.j.state, st.simSlot, st.studyId, &err));
+    CHECK_THAT(err, ContainsSubstring(what));
+  };
+  const fem::Study base = *st.sim->FindStudy(st.studyId);
+  const auto with = [&](const std::function<void(fem::Study&)>& edit) {
+    fem::Study s = base;
+    edit(s);
+    REQUIRE(st.sim->ReplaceStudy(std::move(s)));
+  };
+  SECTION("contact across the clamp") {
+    st.sim->SetRoles(
+        {{st.j.upper, fem::ParticipantRole::Meshed, ExprValue{0.0}},
+         {st.j.lower, fem::ParticipantRole::Contact, ExprValue{0.0}}});
+    refused("contact");
+  }
+  SECTION("a modal study") {
+    with([](fem::Study& s) { s.type = fem::AnalysisType::Modal; });
+    refused("static");
+  }
+  SECTION("the screw meshed") {
+    st.sim->SetRoles(
+        {{st.j.upper, fem::ParticipantRole::Meshed, ExprValue{0.0}},
+         {st.j.lower, fem::ParticipantRole::Bonded, ExprValue{0.0}},
+         {st.j.screw, fem::ParticipantRole::Bonded, ExprValue{0.0}}});
+    refused("takes part");
+  }
+  SECTION("a preload of 0 N stated as an expression") {
+    with([](fem::Study& s) {
+      for (fem::Load& l : s.loads)
+        if (l.type == fem::LoadType::Preload) {
+          l.magnitude.value = 0.0;
+          l.magnitude.expr = "0";
+        }
+    });
+    refused("over 0");
+  }
+  SECTION("a load case named on it") {
+    with([](fem::Study& s) {
+      s.loadCases.push_back({"A", ExprValue{1.0}});
+      for (fem::Load& l : s.loads)
+        if (l.type == fem::LoadType::Preload)
+          l.loadCase = "A";
+    });
+    refused("every load case");
+  }
+  // None of it solved anything.
+  CHECK(st.sim->StudyResults(st.studyId) == nullptr);
 }
 #endif

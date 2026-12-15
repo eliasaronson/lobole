@@ -948,7 +948,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "[{screws | group: [occurrences], axial_n?, shear_n?}] (N; a group "
      "shares by count), or {study, case?}: a solved linear static "
      "assembly study's bonded interfaces, shared by the elastic "
-     "bolt-group rule; `slip_friction` (unitless) for slip. Each loaded "
+     "bolt-group rule (a screw the study preloads reads its own tension "
+     "`bolt_n` and clamp `clamp_n` from it, "
+     "docs/simulation/README.md#bolt-preload); `slip_friction` (unitless) "
+     "for slip. Each loaded "
      "screw answers in `bolts` its derived joint, preload and `rows` "
      "{check, verdict pass|fail|unchecked, value, limit, unit, bound, "
      "rule, why}: tension, separation, shear, combined, slip, bearing, "
@@ -2711,6 +2714,9 @@ std::vector<BoltAnswer> BoltAnswers(const ui::BoltLoadReport& rep) {
     a.joint_constant = b.result.jointConstant;
     if (b.result.grip > 0.0)
       a.grip_mm = b.result.grip;
+    a.bolt_n = b.boltN;
+    a.clamp_n = b.clampN;
+    a.study_joint_constant = b.result.studyJointConstant;
     for (const parts::BoltRow& r : b.result.rows) {
       BoltRowAnswer row;
       row.check = r.check;

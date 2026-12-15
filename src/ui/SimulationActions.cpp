@@ -1267,8 +1267,8 @@ void AddActiveLoadCase(AppState& state) {
     cs.loadCases.push_back({name, ExprValue{1.0}});
     if (first)
       for (fem::Load& l : cs.loads)
-        if (!fem::IsSupport(l.type))
-          l.loadCase = name;
+        if (!fem::IsSupport(l.type) && l.type != fem::LoadType::Preload)
+          l.loadCase = name; // a preload holds in every case
   });
   sim.pendingCase = name;
   const fem::Study* now = host.Find(id);

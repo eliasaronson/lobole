@@ -309,6 +309,13 @@ struct StudyLoadRow {
   std::optional<std::string> side;
   std::optional<std::string> case_;
   std::optional<std::variant<StudyRegionBand, StudyRegionSphere>> region;
+  // A preload: its screw, and the preload stated (left out: its own
+  // tightening's, `preload_from`).
+  std::optional<uint64_t> fastener;
+  std::optional<std::string> fastener_name;
+  std::optional<double> preload_n;
+  std::optional<std::string> preload_n_expr;
+  std::optional<std::string> preload_from;
 };
 LOBOLE_RESULT(StudyLoadRow, id, type, contact_with, contact_with_name, face,
               occurrence, occurrence_name, temperature_c, power_w, flux_w_m2,
@@ -316,7 +323,8 @@ LOBOLE_RESULT(StudyLoadRow, id, type, contact_with, contact_with_name, face,
               hold, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, dz_mm_expr,
               frame, direction, torque_nmm, axis_origin_mm, axis_dir,
               axis_from_face, force_n, point_mm, moment_n_mm, force_xyz_n,
-              assembly, reaction_case, mate, side, case_, region)
+              assembly, reaction_case, mate, side, case_, region, fastener,
+              fastener_name, preload_n, preload_n_expr, preload_from)
 
 // A topology study's keep-out: a body by name, or a box.
 struct StudyKeepOutRow {
@@ -1616,6 +1624,21 @@ struct StaticTemperatureSummary {
 };
 LOBOLE_RESULT(StaticTemperatureSummary, min_c, max_c, stress_free_c, from_study)
 
+// A screw the study preloads (docs/simulation/README.md#bolt-preload): its
+// preload, its tension in the case, its stiffness and the clamped parts'
+// as the solve found them, and the joint constant k_b / (k_b + k_m).
+struct StaticBoltRow {
+  uint64_t fastener;
+  std::string fastener_name;
+  double preload_n;
+  double force_n;
+  double stiffness_n_mm;
+  double member_stiffness_n_mm;
+  double joint_constant;
+};
+LOBOLE_RESULT(StaticBoltRow, fastener, fastener_name, preload_n, force_n,
+              stiffness_n_mm, member_stiffness_n_mm, joint_constant)
+
 struct StaticCaseResult {
   std::string name;
   SimPointPeak max_displacement_mm;
@@ -1625,10 +1648,11 @@ struct StaticCaseResult {
   std::optional<std::vector<StaticCaseReactionRow>> reactions;
   std::optional<StaticBalanceForce> reaction_total;
   std::optional<StaticBalanceForce> applied_total;
+  std::optional<std::vector<StaticBoltRow>> bolts;
 };
 LOBOLE_RESULT(StaticCaseResult, name, max_displacement_mm, max_von_mises_mpa,
               factor_of_safety, peak_at_support_edge, reactions, reaction_total,
-              applied_total)
+              applied_total, bolts)
 
 struct StaticShapeSummary {
   uint64_t from;
@@ -1713,6 +1737,8 @@ struct StudyResultAnswer {
   std::optional<SimBodyPeak> max_across_layers_mpa;
   std::optional<double> interlayer_factor_of_safety;
   std::optional<StaticShapeSummary> shape;
+  // A study with no load cases: its preloaded screws (each case's otherwise).
+  std::optional<std::vector<StaticBoltRow>> bolts;
   std::optional<std::variant<
       std::vector<StaticBodyResult>, std::vector<ModalBodyResult>,
       std::vector<ThermalBodyResult>, std::vector<BucklingBodyResult>>>
@@ -1737,7 +1763,7 @@ LOBOLE_RESULT(StudyResultAnswer, started, running, job, kind, outlives_client,
               peak_at_support_edge, nonlinear, temperature, max_principal_mpa,
               max_principal_strain_pct, max_across_layers_strain_pct,
               layer_normal, max_across_layers_mpa, interlayer_factor_of_safety,
-              shape, bodies, cases)
+              shape, bolts, bodies, cases)
 
 // --- adopt_results -----------------------------------------------------------
 

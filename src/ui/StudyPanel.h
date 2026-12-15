@@ -36,6 +36,13 @@ void DrawSimulationToolWindow(AppState& state);
 void SetSimParticipantRole(AppState& state, uint64_t occurrenceId,
                            fem::ParticipantRole role);
 
+// Why the screw placed as `occurrenceId` cannot take a preload in the active
+// study (empty: it can), and -- `add` -- adds it, from its own tightening,
+// as one undo step (docs/simulation/README.md#bolt-preload). The part row's
+// menu asks first and greys the item with the reason.
+std::string PreloadInActiveStudy(AppState& state, uint64_t occurrenceId,
+                                 bool add);
+
 // The result-field colorbar legend overlaid on the viewport while a field is
 // displayed: the bar leads, and the result's display controls fold behind
 // its gear (docs/simulation/README.md#results-display). Defined in

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/SimRunActions.h"
+#include "ui/BoltLoads.h"
 #include "ui/ReactionActions.h"
 
 #include "cad/CADKernel.h" // ArmOccSignalHandlers
@@ -99,6 +100,31 @@ uint64_t SimStampOf(AppState& state, uint64_t docId) {
   return 0;
 }
 
+std::string PreloadAddRefusal(AppState& state, const fem::SimDocument& sim,
+                              const fem::Study& with, uint64_t screw) {
+  const bool onAssembly = sim.Subject().kind == fem::SubjectKind::Assembly;
+  if (!onAssembly)
+    return "a preload tightens a screw placed in an assembly across the "
+           "parts it clamps: it is an assembly simulation's";
+  if (std::string why = fem::PreloadRefusal(with, true); !why.empty())
+    return why;
+  const fem::SimContext ctx = SimContextFor(state, sim);
+  if (!ctx.bolt)
+    return "the simulation's assembly is not open";
+  const fem::PreloadedBolt bolt = ctx.bolt(screw);
+  const std::string name = bolt.name.empty() ? "the screw" : bolt.name;
+  if (!bolt.why.empty())
+    return name + " " + bolt.why;
+  for (const fem::Load& l : with.loads)
+    if (l.type == fem::LoadType::Preload && l.occurrenceId == screw &&
+        !fem::PreloadStated(l) && !bolt.preloadN)
+      return name +
+             " has no preload stated and its own tightening gives none: " +
+             bolt.preloadBasis +
+             ". State one (preload_n), or tighten it (set_fastener_preload)";
+  return {};
+}
+
 fem::SimContext SimContextFor(AppState& state, const fem::SimDocument& sim) {
   fem::SimContext ctx;
   ctx.sim = &sim;
@@ -150,6 +176,11 @@ fem::SimContext SimContextFor(AppState& state, const fem::SimDocument& sim) {
           out.push_back(PlacedBody(b, inst.world));
     }
     return out;
+  };
+  // A preload's screw (docs/simulation/README.md#bolt-preload), read off
+  // the subject as check_fasteners reads it.
+  ctx.bolt = [flat, asmDoc](uint64_t screw) {
+    return PreloadedBoltOf(*asmDoc, *flat, screw);
   };
   ctx.partOf = [flat](uint64_t occurrenceId) {
     // A part placed by the subject itself: the leaf whose own placement is

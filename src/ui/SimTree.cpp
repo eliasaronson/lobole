@@ -124,6 +124,8 @@ std::string ShortFace(const std::string& name) {
 
 // What a load stands on, as its row names it.
 std::string LoadPlace(const StudyHost& host, const fem::Load& l) {
+  if (l.type == fem::LoadType::Preload)
+    return host.OccurrenceName(l.occurrenceId); // its screw
   if (l.contactWith != 0)
     return "contact with " + host.OccurrenceName(l.contactWith);
   if (l.occurrenceId != 0)
@@ -134,6 +136,11 @@ std::string LoadPlace(const StudyHost& host, const fem::Load& l) {
 }
 
 std::string LoadTooltip(const StudyHost& host, const fem::Load& l) {
+  if (l.type == fem::LoadType::Preload)
+    return "Preload: " + LoadPlace(host, l) + ", " +
+           (fem::PreloadStated(l) ? SimulationLoadLabel(l)
+                                  : std::string("its own tightening")) +
+           ", in every case";
   std::string out = std::string(SimLoadName(l.type)) + ": " +
                     (l.contactWith != 0    ? LoadPlace(host, l)
                      : l.face.name.empty() ? l.body
@@ -429,6 +436,14 @@ bool DrawSubject(AppState& state, const StudyHost& host) {
       }
       if (ImGui::MenuItem("Settings###sim_part_edit"))
         FocusOnly(state, FocusKind::Participant, 0, id);
+      // A screw's preload in the active study, greyed with the reason
+      // where it cannot take one (docs/simulation/README.md#bolt-preload).
+      const std::string why = PreloadInActiveStudy(state, id, false);
+      if (ImGui::MenuItem("Preload in this study###sim_part_preload", nullptr,
+                          false, why.empty()))
+        (void)PreloadInActiveStudy(state, id, true);
+      if (!why.empty())
+        ImGui::SetItemTooltip("%s", why.c_str());
     };
     const ListRowResult res2 = ListRow(p);
     if (res2.clicked || res2.doubleClicked)
@@ -808,6 +823,10 @@ const char* SimLoadName(fem::LoadType t) {
     return "Convection";
   case fem::LoadType::HeatGeneration:
     return "Heat source";
+  case fem::LoadType::Preload:
+    return "Preload";
+  default:
+    break;
   }
   return "?";
 }

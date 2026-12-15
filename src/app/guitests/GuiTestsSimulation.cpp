@@ -2213,6 +2213,128 @@ void RegisterSimulationGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
   };
 
+  // A screw's preload (docs/simulation/README.md#bolt-preload): added
+  // from the screw's row in the simulation tree, a row among the study's
+  // loads, its settings the screw's own tightening or a tension stated; a
+  // plate's row greys the item with the reason.
+  t = IM_REGISTER_TEST(engine, "sim", "a_screw_row_adds_its_preload");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    SteelBlock(ctx);
+    const uint64_t lowerPart = s_App->parts[s_App->activePart].id;
+    const size_t second = ui::AddPart(*s_App, "Upper plate");
+    ui::SetActivePart(*s_App, second);
+    ctx->Yield(2);
+    SteelBlock(ctx);
+    const uint64_t upperPart = s_App->parts[second].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Bolted");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence lo;
+    lo.name = "Lower";
+    lo.partId = lowerPart;
+    lo.fixed = true;
+    lo.material = "steel";
+    const uint64_t lower = s_App->assembly->AddOccurrence(lo);
+    Occurrence up;
+    up.name = "Upper";
+    up.partId = upperPart;
+    up.material = "steel";
+    up.position = glm::dvec3(0.0, 0.0, 16.0);
+    const uint64_t upper = s_App->assembly->AddOccurrence(up);
+    ctx->Yield(3);
+    ui::ThroughPick pick;
+    pick.occurrence = upper;
+    pick.atMm = glm::dvec3(50.0, 50.0, 32.0);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.standard = "iso4762";
+    req.size = "M8";
+    req.nut = "iso4032";
+    req.propertyClass = "8.8";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(*s_App, pick, req);
+    IM_CHECK(fit.ok);
+    const uint64_t screw = fit.occurrence;
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_asm_simulation");
+    ctx->Yield(3);
+    IM_CHECK(s_App->sim != nullptr);
+    const uint64_t sid = s_App->simulation.activeStudyId;
+    ui::ModifyStudy(*s_App, sid, "roles", [&](fem::Study& cs) {
+      // The lower plate meshed (the GUI's support goes on it), the upper
+      // bonded to it.
+      cs.participants.push_back(
+          {lower, fem::ParticipantRole::Meshed, ExprValue{0.0}});
+      cs.participants.push_back(
+          {upper, fem::ParticipantRole::Bonded, ExprValue{0.0}});
+      cs.meshSize = 8.0;
+    });
+    ctx->Yield(2);
+
+    // A plate is no screw: the item says so and adds nothing.
+    IM_CHECK(ui::PreloadInActiveStudy(*s_App, upper, false)
+                 .find("not a placed screw") != std::string::npos);
+    // The screw's row: Preload in this study.
+    ctx->ItemClick(
+        ("//###Model/**/###sim_part_" + std::to_string(screw)).c_str(),
+        ImGuiMouseButton_Right);
+    ctx->Yield();
+    ctx->ItemClick("//$FOCUSED/###sim_part_preload");
+    ctx->Yield(2);
+    const fem::Load* added = nullptr;
+    for (const fem::Load& l : Sim()->FindStudy(sid)->loads)
+      if (l.type == fem::LoadType::Preload)
+        added = &l;
+    IM_CHECK(added != nullptr);
+    IM_CHECK_EQ(added->occurrenceId, screw);
+    IM_CHECK(!fem::PreloadStated(*added)); // its own tightening
+    const uint64_t loadId = added->id;
+    // Twice is refused, with the reason.
+    IM_CHECK(ui::PreloadInActiveStudy(*s_App, screw, false).find("already") !=
+             std::string::npos);
+    // Its row, and its settings: unticking states the tension its
+    // tightening gives, a number the field then edits.
+    SimTreeClick(ctx, "###load_row_" + std::to_string(loadId));
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###preload_own"));
+    IM_CHECK(!ctx->ItemExists("//###ToolWindow/###preload_n"));
+    ctx->ItemClick("//###ToolWindow/###preload_own");
+    ctx->Yield(2);
+    const auto preload = [&]() -> const fem::Load* {
+      for (const fem::Load& l : Sim()->FindStudy(sid)->loads)
+        if (l.id == loadId)
+          return &l;
+      return nullptr;
+    };
+    IM_CHECK(preload() != nullptr && fem::PreloadStated(*preload()));
+    // 0.75 of an M8 8.8's proof load, 580 MPa over 36.6 mm^2.
+    IM_CHECK(std::abs(preload()->magnitude.value - 15921.0) < 1.0);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###preload_n"));
+
+#ifdef HAVE_NETGEN
+    // Held by the lower plate's side, and solved: the screw holds the
+    // tension stated.
+    const Document* lowerDoc = ui::PartDocById(*s_App, lowerPart);
+    IM_CHECK(lowerDoc != nullptr);
+    ui::SimulationArmTool(*s_App, ui::SimulationState::Tool::Fixed);
+    ui::SimulationApplyToFace(*s_App, lower,
+                              FaceFacing(lowerDoc->GetBodies()[0], {-1, 0, 0}));
+    IM_CHECK_STR_EQ(s_App->simulation.placeRefusal.c_str(), "");
+    ui::SimulationArmTool(*s_App, ui::SimulationState::Tool::None);
+    ctx->Yield(2);
+    IM_CHECK_EQ(Sim()->FindStudy(sid)->loads.size(), (size_t)2);
+    ToolbarClick(ctx, "###tb_sim_run");
+    IM_CHECK(WaitForStudyResult(ctx, sid));
+    const fem::StudyRuntime* rt = Sim()->StudyResults(sid);
+    IM_CHECK(rt != nullptr && rt->bodies.size() == 1);
+    IM_CHECK_EQ(rt->bodies[0].results.bolts.size(), (size_t)1);
+    IM_CHECK(std::abs(rt->bodies[0].results.bolts[0].forceN - 15921.0) < 1.0);
+#endif
+    ui::ExitSimulation(*s_App);
+    ctx->Yield();
+  };
+
   // Studies saved on a part and on an assembly (every file before the
   // simulation document) move into simulation tabs when the project opens:
   // not in front, the project unedited; and they stay so through a save,
