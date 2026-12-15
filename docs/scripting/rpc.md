@@ -473,6 +473,10 @@ places a part twice and asks each by-name reader for it. A body list
 (`bodies`) is the exception: it names a set, and a name there takes every
 body called it.
 
+Inside a feature spec, a key that takes a Frame or a datum plane by id
+takes its name too, stored as the id
+([modeling](../modeling/README.md#frames-and-datums-by-name)).
+
 ### Modify keeps what it does not name
 
 `modify_feature` REPLACES a feature's spec, so a field it omits takes its

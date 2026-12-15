@@ -345,6 +345,71 @@ name lookup is `ResolveDatumPointFrames` (`RemoteModeling.cpp`). Tests:
 `tests/test_datum_points.cpp`, `tests/frame_smoke.py`; golden
 `v272-frame-through`.
 
+### Frames and datums by name
+
+Every key of a feature spec that takes a Frame or a datum plane by id takes
+the name the user sees too, over `add_feature` and `modify_feature` (and so
+in a `batch`, the SDK and the MCP tools):
+
+| feature | key | names |
+|---|---|---|
+| Frame (offset) | `parent_id` | a Frame, or `{instance, name}` |
+| Sketch | `plane_ref` | a Frame or a DatumPlane |
+| CamProfile | `frame` | a Frame, or `{instance, name}` |
+| DatumPlane, Pattern (mirror) | `parent_id` | a DatumPlane |
+| Split | `datum_id` | a DatumPlane |
+| ReplaceFace | `target.datum_id` | a DatumPlane |
+
+A datum point's `{frame}` and a HolePattern's `anchor.frame` already did,
+as a mate's, a route's and the `frame` query's do; a mass item's
+`at.frame` goes through the same lookup. A Frame a Template instance
+publishes is found by its id, by a name no other anchor has, or as
+`{instance, name}` ([published frames](templates.md#published-frames)).
+
+The name is turned into the id AT THE CALL, so the feature stores the id
+and renaming the Frame breaks nothing. A name nothing has, or that names
+the wrong kind (a Frame where a mirror wants a plane), is refused listing
+what the key accepts, by id and name; a name two anchors share is refused
+naming their ids ([a name names one
+thing](../scripting/rpc.md#a-name-names-one-thing)). Each refusal leaves
+the document unchanged. A number is left to the feature, which refuses one
+that is no earlier Frame or plane when it builds.
+
+Code: `ResolveAnchorNames` and `ResolveDatumPointFrames`
+(`src/remote/RemoteModeling.cpp`) over `datumframe::Find`. Test:
+`tests/frame_smoke.py` (a parent, a sketch's plane and a mirror's plane by
+name, a rename that keeps the reference, the refusals).
+
+### Frames in the editor
+
+The Frame tool's window has a pick row for each reference its kind takes,
+through the shared [pick slots](../ui/tool-sessions.md#pick-slots): armed,
+the next click in the viewport fills it.
+
+- **Explicit**: `Origin from` and `Z from`. The origin takes a planar
+  face's centre, a round face's or a circular edge's centre on its axis, a
+  straight edge's END nearest the click (its vertex), or a Frame's origin;
+  Z takes the face's normal or axis, the edge's direction or the Frame's Z
+  (and X, laid square to it). An explicit Frame is numbers, so the pick
+  writes numbers and drops the origin's expressions.
+- **From element(s)**: `Elements`, a multi slot: a face or circular edge,
+  or several circular ones for a bolt circle; a click again removes one.
+- **Offset**: `Parent from`: a Frame, by a click on its triad or its row in
+  the tree (a published one's row too), refused saying why when it is not
+  an earlier Frame or its instance publishes nothing now.
+- **Through points**: `Origin from` and `Toward from`: a Frame puts the
+  point on it (it follows the Frame), a face or edge writes the point's
+  coordinates.
+
+The numbers and combos below the rows still edit the same fields. A new
+Frame opens with its origin armed, so the first click places it; choosing
+another Type arms that kind's first row. A Frame picked before the tool
+makes it an offset Frame on that one, a face or edge picked before it a
+Frame from those elements (select-first). A Frame's own triad is never a
+pick of its own rows. Code: the `Frame*` slots in `src/ui/FeatureEditor.cpp`
+(`PlaceOfPick`), `CreateFrame` (`src/ui/CreateActions.cpp`). Test: GUI
+`frames/a_click_fills_the_frame_editor`.
+
 ### Extrude
 
 `ExtrudeFeature` (`src/core/features/ExtrudeFeature.{h,cpp}`,

@@ -55,8 +55,10 @@ to the next unfilled required slot after a pick; a multi slot stays armed and
 toggles items until another row is clicked, Enter accepts, or Escape
 disarms. Every slot row is editable — per-item remove, click to re-pick — so a
 wrong seed is a one-click fix. The feature tree fills an armed pick too: body
-rows fill a Body slot, plane rows a plane pick, and a datum plane's or a
-sketch's row fills Replace Face's target (`ReplaceFaceTarget`).
+rows fill a Body slot, plane rows a plane pick, a datum plane's or a
+sketch's row fills Replace Face's target (`ReplaceFaceTarget`), and a
+Frame's row a Frame editor's pick
+([frames in the editor](../modeling/README.md#frames-in-the-editor)).
 
 Conditional slots appear only in the mode that uses them (the extrude end
 face for Up-to-face, the split knife face for Face-knife mode).
