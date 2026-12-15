@@ -585,8 +585,8 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
             [&](const Reach& reads) -> std::shared_ptr<const Field> {
           if (!steerAgainst->Error().empty())
             return nullptr;
-          std::vector<FieldLeaf> others =
-              TubeLeaves(p.held, res.nodes, tubes, reads, nullptr);
+          std::vector<FieldLeaf> others = TubeLeaves(
+              p.held, res.nodes, SizeOf(*p.section), tubes, reads, nullptr);
           field = WithTubes(steerAgainst->Take(reads), std::move(others));
           return field;
         };

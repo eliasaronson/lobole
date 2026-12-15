@@ -77,9 +77,12 @@ RouteNode Via(uint64_t id, uint64_t occ, glm::dvec3 p) {
 // leaving |Y| < 15 open. Hose 1 runs from Y -30 to Y +30 and hose 2 from
 // Y +30 to Y -30, 3 mm above it: the two cross in the slot. A third
 // fitting and block stand 500 up, for a route nowhere near.
+//
+// For bundles: a third outlet, Out3, 6 mm beside Out1 (frame 3 of the
+// fitting), and a clip in the slot, its seat at (200, 0, 1.5) along +X.
 struct Gap {
   ui::AppState state;
-  uint64_t fit = 0, blk = 0, fitFar = 0, blkFar = 0;
+  uint64_t fit = 0, blk = 0, fitFar = 0, blkFar = 0, clip = 0;
 };
 
 void MakeGap(Gap& g) {
@@ -90,6 +93,7 @@ void MakeGap(Gap& g) {
   s.parts.at(0).name = "Fitting";
   AddPort(*s.document, "Out1", {0, -30, 0}, {1, 0, 0});
   AddPort(*s.document, "Out2", {0, 30, 3}, {1, 0, 0});
+  AddPort(*s.document, "Out3", {0, -24, 0}, {1, 0, 0});
   const uint64_t fitting = s.parts.at(0).id;
   ui::AddPart(s, "Block");
   AddPort(*s.document, "In1", {0, -30, 3}, {-1, 0, 0});
@@ -100,6 +104,9 @@ void MakeGap(Gap& g) {
       "Post", glm::dvec3(0, 0, 0), 20.0, 185.0, 200.0));
   s.document->Regenerate();
   const uint64_t post = s.parts.at(2).id;
+  ui::AddPart(s, "Clip");
+  AddPort(*s.document, "Seat", {0, 0, 0}, {1, 0, 0});
+  const uint64_t clip = s.parts.at(3).id;
   ui::AddAssembly(s, "Car");
   AssemblyDocument& a = *s.assembly;
   const auto place = [&](const char* name, uint64_t part, glm::dvec3 at) {
@@ -116,6 +123,7 @@ void MakeGap(Gap& g) {
   place("Post high", post, {190, 15, -100});
   g.fitFar = place("Fitting far", fitting, {0, 0, 500});
   g.blkFar = place("Block far", block, {400, 0, 500});
+  g.clip = place("Clip", clip, {200, 0, 1.5});
   ui::SolveActiveAssembly(s);
 }
 
@@ -293,45 +301,268 @@ TEST_CASE("A clash no run within reach clears fails its row, naming the "
   CHECK(failing);
 }
 
-TEST_CASE("A bundled pair may touch: named, or through one stop", "[route]") {
-  SECTION("bundled_with") {
+namespace {
+
+// The two hoses of the gap, each held in the clip's one bore on the way.
+Route Clipped(const Gap& g, Route h) {
+  h.nodes = {h.nodes[0], Stop(3, g.clip, 1), h.nodes[1]};
+  h.nodes[2].id = 2;
+  return h;
+}
+
+// The least centre-to-centre distance between `a`'s samples farther than
+// `awayMm` from `from` and `b`'s centreline.
+double CentreDistanceAway(const route::Solved& a, const route::Solved& b,
+                          const glm::dvec3& from, double awayMm) {
+  double best = std::numeric_limits<double>::infinity();
+  for (const auto& ba : a.branches)
+    for (size_t i = 0; i + 1 < ba.samples.size(); i++)
+      for (int k = 0; k < 10; k++) {
+        const glm::dvec3 p =
+            glm::mix(ba.samples[i], ba.samples[i + 1], k / 10.0);
+        if (glm::length(p - from) <= awayMm)
+          continue;
+        for (const auto& bb : b.branches)
+          for (size_t j = 0; j + 1 < bb.samples.size(); j++) {
+            const glm::dvec3 q0 = bb.samples[j], ab = bb.samples[j + 1] - q0;
+            const double l2 = glm::dot(ab, ab);
+            const double t =
+                l2 > 0 ? std::clamp(glm::dot(p - q0, ab) / l2, 0.0, 1.0) : 0.0;
+            best = std::min(best, glm::length(p - (q0 + t * ab)));
+          }
+      }
+  return best;
+}
+
+route::Resolution Resolved(Gap& g, uint64_t id) {
+  std::string why;
+  const auto sec = route::ResolveSection(R(g, id), {}, &why);
+  REQUIRE(sec);
+  return route::Resolve(*g.state.assembly, R(g, id), *sec,
+                        ui::PartResolverFor(g.state),
+                        ui::AssemblyResolverFor(g.state));
+}
+
+} // namespace
+
+TEST_CASE("The lead a bundle is exempt over is the run its later route "
+          "needs to bend clear",
+          "[route]") {
+  // on its arc: R (1 - cos(s / R)) = apart
+  const double R = 30.0, apart = 8.0;
+  const double s = route::BundleLeadMm(apart, R);
+  CHECK(std::abs(R * (1.0 - std::cos(s / R)) - apart) < 1e-9);
+  // past a quarter turn, straight on
+  const double far = route::BundleLeadMm(50.0, R);
+  CHECK(std::abs(R + (far - 0.5 * 3.14159265358979323846 * R) - 50.0) < 1e-9);
+  // nothing to part, no lead; a run with no radius turns square at once
+  CHECK(route::BundleLeadMm(0.0, R) == 0.0);
+  CHECK(route::BundleLeadMm(-1.0, R) == 0.0);
+  CHECK(std::abs(route::BundleLeadMm(apart, 0.0) - apart) < 1e-9);
+}
+
+TEST_CASE("A bundle is exempt where its runs share a stop, and measured "
+          "where they part",
+          "[route]") {
+  SECTION("two hoses through one clip") {
     Gap g;
     MakeGap(g);
-    uint64_t aloneHash = 0;
+    const uint64_t one = Add(g, Clipped(g, One(g)));
+    const uint64_t two = Add(g, Clipped(g, Two(g)));
+    const Route& r1 = R(g, one);
+    const Route& r2 = R(g, two);
+    const glm::dvec3 seat(200, 0, 1.5);
+    // the stretch: around the clip, its stub (none stated: a diameter and a
+    // half) and the lead over which hose 2 bends 2.5 + 2.5 + 3 mm clear
+    const double half = 1.5 * 5.0 + route::BundleLeadMm(8.0, 30.0);
+    const route::Tube t1 = route::MakeTube(r1, r1.solved);
+    const route::SharedStretch st = route::SharedStretches(
+        r2, Resolved(g, two).nodes, route::RunSize{2.5, 30.0}, t1);
+    CHECK_FALSE(st.named);
+    REQUIRE(st.perBranch.size() == 1);
+    REQUIRE(st.perBranch[0].size() == 1);
+    const double sClip = r1.solved->nodeS.at(1);
+    CHECK(std::abs(st.perBranch[0][0].first - (sClip - half)) < 1e-9);
+    CHECK(std::abs(st.perBranch[0][0].second - (sClip + half)) < 1e-9);
+    // in the clip the two runs are one: exempt there
+    CHECK(CentreDistance(*r1.solved, *r2.solved) < 1e-6);
+    // and measured outside it: the row is there, says so, and the gap it
+    // gives is outside the stretch
+    const route::Check* rc = Row(r2, "route_clearance");
+    REQUIRE(rc != nullptr);
+    INFO(rc->note);
+    CHECK_THAT(rc->note, ContainsSubstring("route 'Hose 1'"));
+    CHECK_THAT(rc->note, ContainsSubstring("outside the stretch"));
+    REQUIRE(rc->where);
+    CHECK(glm::length(*rc->where - seat) > half - 2.0);
+    // a pass means the runs are the pair's clearance apart beyond the
+    // stretch, measured another way (to the probes' spacing)
+    if (rc->status == "pass")
+      CHECK(CentreDistanceAway(*r2.solved, *r1.solved, seat, half + 2.0) >=
+            2.5 + 2.5 + 3.0 - 0.1);
+    // route_report: the pair, its gap the row's
+    const json rep = remote::RouteReportJson(g.state, json::object());
+    REQUIRE(rep.contains("least_route_gap"));
+    const json& lg = rep.at("least_route_gap");
+    CHECK(lg.at("routes") == json::array({one, two}));
+    CHECK(std::abs(lg.at("gap_mm").get<double>() - rc->value) < 1e-9);
+  }
+  SECTION("named, with no stop shared: measured along its whole length") {
+    uint64_t freeHash = 0;
+    double freeGap = 0.0;
     {
       Gap solo;
       MakeGap(solo);
-      aloneHash = RunHash(*R(solo, Add(solo, Two(solo))).solved);
+      Add(solo, One(solo));
+      const uint64_t id = Add(solo, Two(solo));
+      freeHash = RunHash(*R(solo, id).solved);
+      freeGap = Row(R(solo, id), "route_clearance")->value;
     }
+    Gap g;
+    MakeGap(g);
     const uint64_t one = Add(g, One(g));
     Route two = Two(g);
     two.bundledWith = {one};
     const uint64_t id = Add(g, two);
-    CHECK(Row(R(g, id), "route_clearance") == nullptr);
-    CHECK(RunHash(*R(g, id).solved) == aloneHash);
-    // either side naming the other is enough; route_report measures no pair
+    // steered as the unbundled pair is, bit for bit
+    CHECK(RunHash(*R(g, id).solved) == freeHash);
+    const route::Check* rc = Row(R(g, id), "route_clearance");
+    REQUIRE(rc != nullptr);
+    INFO(rc->note);
+    CHECK(rc->value == freeGap);
+    CHECK_THAT(rc->note, ContainsSubstring("`bundled_with` names the pair"));
+    CHECK_THAT(rc->note, ContainsSubstring("whole length"));
     const json rep = remote::RouteReportJson(g.state, json::object());
-    CHECK_FALSE(rep.contains("least_route_gap"));
+    REQUIRE(rep.contains("least_route_gap"));
     // removing the one it names takes the id out of its list
     std::string why;
     REQUIRE(ui::RemoveRoute(g.state, one, &why));
     CHECK(R(g, id).bundledWith.empty());
   }
-  SECTION("a shared stop") {
-    Gap g;
-    MakeGap(g);
-    const uint64_t one = Add(g, One(g));
-    // from hose 1's own port, to the other inlet
-    const uint64_t id = Add(g, Hose("Twin", g.fit, 1, g.blk, 1));
+  SECTION("named, two outlets side by side nearer than they keep clear") {
+    // Out3 is 6 mm from Out1, centre to centre: 1 mm between the hoses
+    const auto pair = [](bool named, double* gap, glm::dvec3* at) {
+      Gap g;
+      MakeGap(g);
+      // up where no post stands: one straight along Y -30, the other
+      // from 6 mm beside it over to Y +30
+      const uint64_t one = Add(g, Hose("Low", g.fitFar, 1, g.blkFar, 1));
+      Route side = Hose("Side", g.fitFar, 3, g.blkFar, 2);
+      if (named)
+        side.bundledWith = {one};
+      const uint64_t id = Add(g, side);
+      const route::Check* rc = Row(R(g, id), "route_clearance");
+      REQUIRE(rc != nullptr);
+      INFO(rc->note);
+      REQUIRE(rc->where);
+      *gap = rc->value;
+      *at = *rc->where;
+      const route::SharedStretch st = route::SharedStretches(
+          R(g, id), Resolved(g, id).nodes, route::RunSize{2.5, 30.0},
+          route::MakeTube(R(g, one), R(g, one).solved));
+      CHECK(st.named == named);
+      CHECK(st.Any() == named);
+    };
+    double gapFree = 0.0, gapNamed = 0.0;
+    glm::dvec3 atFree{0.0}, atNamed{0.0};
+    pair(false, &gapFree, &atFree);
+    pair(true, &gapNamed, &atNamed);
+    // unnamed, the outlets themselves are too close: the row fails there
+    CHECK(gapFree < 3.0);
+    CHECK(atFree.x < 1.5 * 5.0 + route::BundleLeadMm(8.0 - 6.0, 30.0) + 5.0);
+    // named, they are exempt there and measured where they part
+    CHECK(gapNamed > gapFree);
+    CHECK(glm::length(atNamed - glm::dvec3(0, -24, 500)) >
+          1.5 * 5.0 + route::BundleLeadMm(2.5 + 2.5 + 3.0 - 6.0, 30.0) - 2.0);
+  }
+}
+
+namespace {
+
+// `n` hoses through one point: hose k from 150 mm out along the direction
+// k * 180 / n degrees in the XY plane, through the origin, to 150 mm out
+// the other way. Nothing else near: each later one clears the earlier ones
+// alone. Returns each one's route_clearance row's status, in solve order.
+std::vector<std::string> Star(int n, std::vector<double>* gaps = nullptr,
+                              std::vector<double>* tops = nullptr) {
+  ui::AppState s;
+  s.document = std::make_unique<Document>();
+  s.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(s);
+  s.parts.at(0).name = "Star";
+  const double pi = 3.14159265358979323846;
+  for (int k = 0; k < n; k++) {
+    const double a = pi * k / n;
+    const glm::dvec3 dir(std::cos(a), std::sin(a), 0.0);
+    AddPort(*s.document, "From" + std::to_string(k), -150.0 * dir, dir);
+    AddPort(*s.document, "To" + std::to_string(k), 150.0 * dir, -dir);
+  }
+  const uint64_t part = s.parts.at(0).id;
+  ui::AddAssembly(s, "Car");
+  Occurrence o;
+  o.name = "Star";
+  o.partId = part;
+  o.fixed = true;
+  const uint64_t occ = s.assembly->AddOccurrence(o);
+  ui::SolveActiveAssembly(s);
+  std::vector<uint64_t> ids;
+  for (int k = 0; k < n; k++) {
     std::string why;
-    const auto sec = route::ResolveSection(R(g, id), {}, &why);
-    REQUIRE(sec);
-    const route::Resolution res = route::Resolve(
-        *g.state.assembly, R(g, id), *sec, ui::PartResolverFor(g.state),
-        ui::AssemblyResolverFor(g.state));
-    CHECK(route::Bundled(R(g, id), res.nodes,
-                         route::MakeTube(R(g, one), R(g, one).solved)));
-    CHECK(Row(R(g, id), "route_clearance") == nullptr);
+    const uint64_t id = ui::AddRoute(
+        s,
+        Hose("Hose " + std::to_string(k + 1), occ, 2 * k + 1, occ, 2 * k + 2),
+        &why);
+    INFO(why);
+    REQUIRE(id != 0);
+    ids.push_back(id);
+  }
+  std::vector<std::string> out;
+  for (const uint64_t id : ids) {
+    const Route* r = s.assembly->FindRouteById(id);
+    REQUIRE(r);
+    REQUIRE(r->solved);
+    std::string st = "none";
+    for (const route::Check& c : r->solved->checks)
+      if (c.name == "route_clearance") {
+        st = c.status;
+        if (gaps)
+          gaps->push_back(c.value);
+        if (c.status != "pass")
+          UNSCOPED_INFO(r->name << ": " << c.note);
+      }
+    if (tops) {
+      double top = -1e9;
+      for (const auto& b : r->solved->branches)
+        for (const auto& q : b.samples)
+          top = std::max(top, q.z);
+      tops->push_back(top);
+    }
+    out.push_back(st);
+  }
+  return out;
+}
+
+} // namespace
+
+TEST_CASE("Hoses crossing at one point stack, each later one clear of "
+          "every one before it",
+          "[route]") {
+  // Eight in a fan through one point, all in one plane: each later one
+  // hops over the stack the earlier ones built, one diameter and its
+  // clearance (5 + 3 mm, and a tenth of the diameter steered beyond) above
+  // the last. A steering point moved off the nearest run alone landed in
+  // the next one up, and the fourth failed.
+  const int n = 8;
+  std::vector<double> gaps, tops;
+  const std::vector<std::string> st = Star(n, &gaps, &tops);
+  REQUIRE(st.size() == static_cast<size_t>(n));
+  CHECK(st[0] == "none"); // the first yields to nothing
+  for (int k = 1; k < n; k++) {
+    INFO("hose " << k + 1);
+    CHECK(st[k] == "pass");
+    CHECK(gaps[k - 1] >= 3.0 - 1e-9);
+    // stacked: each above the one before by its diameter and clearance
+    CHECK(tops[k] - tops[k - 1] >= 5.0 + 3.0 - 0.1);
   }
 }
 

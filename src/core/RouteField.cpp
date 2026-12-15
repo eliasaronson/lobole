@@ -187,8 +187,12 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
             pt.p.y > lb.hi.y || pt.p.z < lb.lo.z || pt.p.z > lb.hi.z)
           continue;
         const double below = std::min(bestHere, horizonMm) + pt.radius + outer;
-        const double d = t.Distance(pt.p, below);
+        size_t seg = 0;
+        const double d = t.Distance(pt.p, below, nullptr, nullptr, &seg);
         if (!std::isfinite(d))
+          continue;
+        // alongside the stretch the two share: not measured
+        if (seg < t.shared.size() && t.shared[seg])
           continue;
         const double gap = d - outer - pt.radius;
         if (gap < bestHere) {
@@ -653,9 +657,9 @@ std::shared_ptr<const Field> Leaves::Take(const Reach& reads) const {
 }
 
 TubeLine::TubeLine(std::vector<glm::dvec3> pts, double radius, double pad,
-                   double deflection)
+                   double deflection, std::vector<char> sharedSegments)
     : points(std::move(pts)), radiusMm(radius), padMm(pad),
-      deflectionMm(deflection) {
+      deflectionMm(deflection), shared(std::move(sharedSegments)) {
   for (size_t i = 0; i + 1 < points.size(); i += kChunk) {
     Box b;
     for (size_t k = i; k <= std::min(i + kChunk, points.size() - 1); k++)
@@ -670,7 +674,7 @@ TubeLine::TubeLine(std::vector<glm::dvec3> pts, double radius, double pad,
 }
 
 double TubeLine::Distance(const glm::dvec3& p, double below, glm::dvec3* at,
-                          glm::dvec3* along) const {
+                          glm::dvec3* along, size_t* segment) const {
   double best = below;
   bool found = false;
   const auto boxDistance = [&](const Box& b) {
@@ -691,6 +695,8 @@ double TubeLine::Distance(const glm::dvec3& p, double below, glm::dvec3* at,
           *at = points[i0];
         if (along)
           *along = glm::dvec3(0, 0, 1);
+        if (segment)
+          *segment = SIZE_MAX;
       }
       continue;
     }
@@ -708,6 +714,8 @@ double TubeLine::Distance(const glm::dvec3& p, double below, glm::dvec3* at,
           *at = q;
         if (along)
           *along = l2 > 0.0 ? ab / std::sqrt(l2) : glm::dvec3(0, 0, 1);
+        if (segment)
+          *segment = i;
       }
     }
   }
@@ -749,9 +757,11 @@ Tube MakeTube(const Route& r, std::shared_ptr<const Solved> run) {
   inputhash::Hasher h;
   h.U64(r.id);
   if (t.run)
-    for (const Solved::Branch& b : t.run->branches) {
+    for (size_t bi = 0; bi < t.run->branches.size(); bi++) {
+      const Solved::Branch& b = t.run->branches[bi];
       if (b.samples.empty())
         continue;
+      t.branchOf.push_back(bi);
       // how far the run may be off its polyline between two samples: the
       // sagitta of its longest curved chord on its tightest bend. A rigid
       // run is straights and arcs on its one former, each arc sampled every
@@ -792,23 +802,117 @@ Tube MakeTube(const Route& r, std::shared_ptr<const Solved> run) {
   return t;
 }
 
-bool Bundled(const Route& r, const std::vector<ResolvedNode>& nodes,
-             const Tube& t) {
-  if (std::find(r.bundledWith.begin(), r.bundledWith.end(), t.route) !=
-          r.bundledWith.end() ||
-      std::find(t.bundledWith.begin(), t.bundledWith.end(), r.id) !=
-          t.bundledWith.end())
-    return true;
+RunSize SizeOf(const Section& s) {
+  RunSize z;
+  if (s.Loom()) {
+    std::vector<size_t> all(s.wires.size());
+    for (size_t i = 0; i < all.size(); i++)
+      all[i] = i;
+    z.radiusMm = 0.5 * s.BundleMm(all);
+    z.bendMm = s.BundleBendMm(all);
+  } else {
+    z.radiusMm = 0.5 * s.odMm;
+    z.bendMm = s.minBendRadiusMm;
+  }
+  return z;
+}
+
+double BundleLeadMm(double apartMm, double bendMm) {
+  if (!(apartMm > 0.0))
+    return 0.0;
+  if (!(bendMm > 0.0))
+    return apartMm;
+  constexpr double kQuarter = 0.5 * 3.14159265358979323846;
+  if (apartMm >= bendMm)
+    return kQuarter * bendMm + (apartMm - bendMm);
+  return bendMm * std::acos(1.0 - apartMm / bendMm);
+}
+
+SharedStretch SharedStretches(const Route& r,
+                              const std::vector<ResolvedNode>& nodes,
+                              const RunSize& size, const Tube& t) {
+  SharedStretch out;
+  out.perBranch.resize(t.lines.size());
+  out.named = std::find(r.bundledWith.begin(), r.bundledWith.end(), t.route) !=
+                  r.bundledWith.end() ||
+              std::find(t.bundledWith.begin(), t.bundledWith.end(), r.id) !=
+                  t.bundledWith.end();
   if (!t.run)
-    return false;
-  // one bore holds both: a stop of each at one point, along one axis
-  for (const ResolvedNode& n : nodes)
-    if (n.stop)
-      for (const SolvedNode& o : t.run->nodes)
-        if (o.z && glm::length(o.at - n.at) < 1e-6 &&
-            std::abs(std::abs(glm::dot(*o.z, n.z)) - 1.0) < 1e-9)
-          return true;
-  return false;
+    return out;
+  const double limit =
+      std::max(r.clearanceMm.value_or(0.0), t.clearanceMm.value_or(0.0));
+  // r's stops in its node order: which are next to each other
+  std::vector<size_t> stopRank(nodes.size(), SIZE_MAX);
+  {
+    size_t k = 0;
+    for (size_t i = 0; i < nodes.size(); i++)
+      if (nodes[i].stop)
+        stopRank[i] = k++;
+  }
+  for (size_t li = 0; li < t.lines.size(); li++) {
+    const Solved::Branch& b = t.run->branches[t.branchOf[li]];
+    const double rE = 0.5 * b.diameterMm;
+    // each of the branch's nodes that is a stop: r's stop sharing it (the
+    // nearest), and that stop's distance off it
+    struct Hit {
+      size_t k;    // along the branch
+      size_t mine; // r's node
+      double apart;
+    };
+    std::vector<Hit> hits;
+    std::vector<char> isStop(b.nodes.size(), 0);
+    for (size_t k = 0; k < b.nodes.size() && k < b.nodeS.size(); k++) {
+      const SolvedNode* o = nullptr;
+      for (const SolvedNode& sn : t.run->nodes)
+        if (sn.id == b.nodes[k] && sn.z)
+          o = &sn;
+      if (o == nullptr)
+        continue;
+      isStop[k] = 1;
+      size_t best = SIZE_MAX;
+      double bestApart = std::numeric_limits<double>::infinity();
+      for (size_t i = 0; i < nodes.size(); i++) {
+        const ResolvedNode& n = nodes[i];
+        if (!n.stop)
+          continue;
+        const double apart = glm::length(o->at - n.at);
+        const bool oneBore =
+            apart < 1e-6 &&
+            std::abs(std::abs(glm::dot(*o->z, n.z)) - 1.0) < 1e-9;
+        const bool together = out.named && apart < size.radiusMm + rE + limit;
+        if ((oneBore || together) && apart < bestApart) {
+          best = i;
+          bestApart = oneBore ? 0.0 : apart;
+        }
+      }
+      if (best != SIZE_MAX)
+        hits.push_back({k, best, bestApart});
+    }
+    auto& iv = out.perBranch[li];
+    for (const Hit& h : hits) {
+      const ResolvedNode& n = nodes[h.mine];
+      const double stub = n.stubMm.value_or(1.5 * 2.0 * size.radiusMm);
+      const double lead =
+          BundleLeadMm(size.radiusMm + rE + limit - h.apart, size.bendMm);
+      const double s = b.nodeS[h.k];
+      iv.push_back({s - stub - lead, s + stub + lead});
+    }
+    // two shared stops next to each other along both runs: the span between
+    for (size_t q = 0; q + 1 < hits.size(); q++) {
+      const Hit& a = hits[q];
+      const Hit& z = hits[q + 1];
+      bool between = false;
+      for (size_t k = a.k + 1; k < z.k; k++)
+        between = between || isStop[k];
+      const size_t ra = stopRank[a.mine], rz = stopRank[z.mine];
+      if (between || ra == SIZE_MAX || rz == SIZE_MAX ||
+          (ra > rz ? ra - rz : rz - ra) != 1)
+        continue;
+      iv.push_back({b.nodeS[a.k], b.nodeS[z.k]});
+    }
+    std::sort(iv.begin(), iv.end());
+  }
+  return out;
 }
 
 namespace {
@@ -821,16 +925,37 @@ double PadFor(const Route& r, const Tube& t) {
   return std::max(0.0, *t.clearanceMm - *r.clearanceMm);
 }
 
-FieldLeaf LeafOf(const Tube& t, size_t branch, double pad) {
+// Line `branch` of `t`'s segments in the stretch `st` holds there.
+std::vector<char> SharedSegments(const Tube& t, size_t branch,
+                                 const SharedStretch& st) {
+  if (branch >= st.perBranch.size() || st.perBranch[branch].empty())
+    return {};
+  const Solved::Branch& b = t.run->branches[t.branchOf[branch]];
+  std::vector<char> seg(b.samples.size() > 0 ? b.samples.size() - 1 : 0, 0);
+  for (size_t i = 0; i < seg.size() && i + 1 < b.sampleS.size(); i++)
+    for (const auto& [lo, hi] : st.perBranch[branch])
+      if (std::max(lo, b.sampleS[i]) < std::min(hi, b.sampleS[i + 1]))
+        seg[i] = 1;
+  return seg;
+}
+
+FieldLeaf LeafOf(const Tube& t, size_t branch, double pad,
+                 const SharedStretch& st) {
   FieldLeaf f;
   f.path = "route '" + t.name + "'";
   f.body = branch;
   f.route = t.route;
   const TubeLine& base = *t.lines[branch];
-  f.tube = pad > 0.0 ? std::make_shared<const TubeLine>(
-                           base.points, base.radiusMm, pad, base.deflectionMm)
-                     : t.lines[branch];
+  std::vector<char> shared = SharedSegments(t, branch, st);
+  f.tube = pad > 0.0 || !shared.empty()
+               ? std::make_shared<const TubeLine>(base.points, base.radiusMm,
+                                                  pad, base.deflectionMm,
+                                                  std::move(shared))
+               : t.lines[branch];
   f.box = t.boxes[branch].Grown(pad);
+  f.bundle = st.Any()   ? FieldLeaf::Bundle::Shares
+             : st.named ? FieldLeaf::Bundle::NamedOnly
+                        : FieldLeaf::Bundle::None;
   return f;
 }
 
@@ -838,6 +963,7 @@ FieldLeaf LeafOf(const Tube& t, size_t branch, double pad) {
 
 std::vector<FieldLeaf> TubeLeaves(const Route& r,
                                   const std::vector<ResolvedNode>& nodes,
+                                  const RunSize& size,
                                   const std::vector<Tube>& before,
                                   const Reach& reads, uint64_t* key) {
   std::vector<FieldLeaf> out;
@@ -845,17 +971,27 @@ std::vector<FieldLeaf> TubeLeaves(const Route& r,
   uint64_t n = 0;
   if (!reads.Empty())
     for (const Tube& t : before) {
-      if (t.route == r.id || Bundled(r, nodes, t))
+      if (t.route == r.id)
         continue;
       const double pad = PadFor(r, t);
+      std::optional<SharedStretch> st;
       for (size_t b = 0; b < t.lines.size(); b++) {
         if (!reads.Meets(t.boxes[b].Grown(pad)))
           continue;
+        if (!st)
+          st = SharedStretches(r, nodes, size, t);
         h.U64(t.identity);
         h.U64(b);
         h.U64(static_cast<uint64_t>(std::llround(pad * 1e6)));
+        // the stretch it shares, to the nanometre, and whether it is named
+        h.U64(st->named ? 1 : 0);
+        h.U64(st->perBranch[b].size());
+        for (const auto& [lo, hi] : st->perBranch[b]) {
+          h.U64(static_cast<uint64_t>(std::llround(lo * 1e6)));
+          h.U64(static_cast<uint64_t>(std::llround(hi * 1e6)));
+        }
         n++;
-        out.push_back(LeafOf(t, b, pad));
+        out.push_back(LeafOf(t, b, pad, *st));
       }
     }
   if (key) {
@@ -915,8 +1051,7 @@ std::vector<PairGap> PairGaps(const std::vector<PairRoute>& routes,
     for (size_t io = 0; io < jo; io++) {
       const PairRoute& E = routes[order[io]];
       const Tube& t = tubes[order[io]];
-      if (!E.run || (only != 0 && only != lr.id && only != t.route) ||
-          Bundled(lr, L.nodes, t))
+      if (!E.run || (only != 0 && only != lr.id && only != t.route))
         continue;
       std::optional<double> limit;
       if (lr.clearanceMm || t.clearanceMm)
@@ -927,11 +1062,16 @@ std::vector<PairGap> PairGaps(const std::vector<PairRoute>& routes,
           (lr.clearanceMm ? *lr.clearanceMm : limit.value_or(0.0)) +
           kClearanceHorizonMm;
       std::vector<FieldLeaf> leaves;
+      std::optional<SharedStretch> st;
       for (size_t b = 0; b < t.lines.size(); b++)
-        if (t.boxes[b].Grown(pad).Meets(run.Grown(horizon + rMax)))
-          leaves.push_back(LeafOf(t, b, pad));
+        if (t.boxes[b].Grown(pad).Meets(run.Grown(horizon + rMax))) {
+          if (!st)
+            st = SharedStretches(lr, L.nodes, SizeOf(L.run->section), t);
+          leaves.push_back(LeafOf(t, b, pad, *st));
+        }
       if (leaves.empty())
         continue;
+      const FieldLeaf::Bundle bundle = leaves.front().bundle;
       const Field f(std::move(leaves));
       FieldGap g = f.Least(probes, horizon, {});
       if (!g.any)
@@ -944,6 +1084,7 @@ std::vector<PairGap> PairGaps(const std::vector<PairRoute>& routes,
       pg.laterName = lr.name;
       pg.gap = g;
       pg.limitMm = limit;
+      pg.bundle = bundle;
       out.push_back(std::move(pg));
     }
   }
@@ -954,7 +1095,7 @@ namespace {
 
 Check RouteRow(const Route& r, const std::string& other, bool yields,
                double gapMm, double limitMm, const glm::dvec3& at, bool inside,
-               double deflectionMm) {
+               double deflectionMm, FieldLeaf::Bundle bundle) {
   Check c;
   c.name = "route_clearance";
   c.limit = limitMm;
@@ -971,7 +1112,14 @@ Check RouteRow(const Route& r, const std::string& other, bool yields,
            "; " +
            (yields ? "it yields to '" + other + "', solved before it"
                    : "'" + other + "' yields to it") +
-           "); the pair keeps " + Fmt(limitMm) + " mm clear";
+           "); the pair keeps " + Fmt(limitMm) + " mm clear" +
+           (bundle == FieldLeaf::Bundle::Shares
+                ? std::string(" outside the stretch the two share at a stop")
+            : bundle == FieldLeaf::Bundle::NamedOnly
+                ? "; `bundled_with` names the pair, but no stop of the two "
+                  "stands together, so it is measured along its whole length "
+                  "(a bundle is exempt only where it shares a clip or a stop)"
+                : std::string());
   return c;
 }
 
@@ -1001,7 +1149,7 @@ std::optional<Check> RouteClearanceCheck(const Route& r,
   const bool later = worst->later == r.id;
   return RouteRow(r, later ? worst->earlierName : worst->laterName, later,
                   worst->gap.gapMm, *worst->limitMm, worst->gap.at,
-                  worst->gap.inside, worst->gap.deflectionMm);
+                  worst->gap.inside, worst->gap.deflectionMm, worst->bundle);
 }
 
 Check RouteClearanceRow(const Route& r, const Field& field,
@@ -1026,7 +1174,7 @@ Check RouteClearanceRow(const Route& r, const Field& field,
   if (other.rfind("route '", 0) == 0 && other.size() > 8)
     other = other.substr(7, other.size() - 8);
   return RouteRow(r, other, true, g.gapMm + pad, *r.clearanceMm + pad, g.at,
-                  g.inside, g.deflectionMm);
+                  g.inside, g.deflectionMm, l.bundle);
 }
 
 Check ClearanceCheck(const Route& r, const FieldGap& g, double limitMm,

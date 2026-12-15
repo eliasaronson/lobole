@@ -51,16 +51,22 @@ struct Resolution;
 struct TubeLine {
   std::vector<glm::dvec3> points;
   double radiusMm = 0.0, padMm = 0.0, deflectionMm = 0.0;
+  // Per segment (points[i] to points[i + 1]), 1 where it is in the stretch
+  // the route measuring it shares with this run (SharedStretches): a point
+  // of that route nearest such a segment is not measured against it. Empty:
+  // nothing shared.
+  std::vector<char> shared;
   // the points in runs of kChunk segments, each run's box: what a distance
   // skips a run by
   static constexpr size_t kChunk = 16;
   std::vector<Box> chunks;
   TubeLine(std::vector<glm::dvec3> pts, double radius, double pad,
-           double deflection);
+           double deflection, std::vector<char> sharedSegments = {});
   // The distance from `p` to the centreline, looked for under `below`
-  // (infinity when nothing is nearer); `at`, when given, the nearest point.
+  // (infinity when nothing is nearer); `at`, when given, the nearest point;
+  // `segment`, the segment it is on.
   double Distance(const glm::dvec3& p, double below, glm::dvec3* at = nullptr,
-                  glm::dvec3* along = nullptr) const;
+                  glm::dvec3* along = nullptr, size_t* segment = nullptr) const;
 };
 
 // One body near a route.
@@ -84,6 +90,12 @@ struct FieldLeaf {
   // `body` the branch) rather than a body: no mesh.
   std::shared_ptr<const TubeLine> tube;
   uint64_t route = 0;
+  // The pair is bundled (docs/assemblies/routing.md
+  // #routes-keep-clear-of-each-other): Shares, a stretch of `tube` is
+  // shared; NamedOnly, one names the other in `bundled_with` but no stop of
+  // the two stands together, so nothing is.
+  enum class Bundle : char { None, Shares, NamedOnly };
+  Bundle bundle = Bundle::None;
 };
 
 // What a measure of a route's run reads (Field::Own): every leaf, the
@@ -266,20 +278,56 @@ struct Tube {
   // per branch: its centreline and radius (TubeLine without the pad)
   std::vector<std::shared_ptr<const TubeLine>> lines;
   std::vector<Box> boxes; // per branch, grown by its radius and deflection
+  std::vector<size_t> branchOf; // per line: its branch in run->branches
   // a hash of the route id and its run, to the nanometre
   uint64_t identity = 0;
 };
 Tube MakeTube(const Route& r, std::shared_ptr<const Solved> run);
-// Whether `r` (its nodes resolved as `nodes`) is bundled with `t`: either
-// names the other in `bundled_with`, or a stop of each stands at one point
-// along one axis -- one bore holds both runs.
-bool Bundled(const Route& r, const std::vector<ResolvedNode>& nodes,
-             const Tube& t);
-// The leaves of the tubes among `before` that `r` is measured against
-// within `reads` (not bundled with it), and their key: a hash over each
-// one's identity, branch and pad, 0 when there are none.
+
+// The stretch a later route shares with an earlier one's run, per branch
+// of the earlier run: arc-length intervals along it
+// (docs/assemblies/routing.md#routes-keep-clear-of-each-other). A stop of
+// each shares when the two stand at one point along one axis (one bore
+// holds both runs), or -- the pair bundled by name, either naming the
+// other in `bundled_with` -- when they stand nearer than the pair can keep
+// clear (centre to centre under both radii and its clearance). Around each
+// shared stop: the later stop's stub and the lead over which the later run
+// can bend clear of the earlier (BundleLeadMm); between two shared stops
+// next to each other along both runs, the whole span.
+struct SharedStretch {
+  // per line of the tube (Tube::lines), the intervals along its branch
+  std::vector<std::vector<std::pair<double, double>>> perBranch;
+  bool named = false; // one names the other in bundled_with
+  bool Any() const {
+    for (const auto& b : perBranch)
+      if (!b.empty())
+        return true;
+    return false;
+  }
+};
+// The size of a run as a stretch reads it: its radius and the radius it
+// bends no tighter than (a loom's: its whole bundle's).
+struct RunSize {
+  double radiusMm = 0.0, bendMm = 0.0;
+};
+RunSize SizeOf(const Section& s);
+SharedStretch SharedStretches(const Route& r,
+                              const std::vector<ResolvedNode>& nodes,
+                              const RunSize& size, const Tube& t);
+// The shortest run along which a tube leaving a place beside another,
+// bending away from it at its minimum radius `bendMm` (0: square at once)
+// while the other holds its line, comes `apartMm` further from it: on its
+// arc R (1 - cos(s / R)), straight on past a quarter turn. Only the later
+// route of a pair moves, so the lead is its own.
+double BundleLeadMm(double apartMm, double bendMm);
+
+// The leaves of the tubes among `before` that `r` (of `size`) is measured
+// against within `reads`, each with the stretch it shares with `r`, and
+// their key: a hash over each one's identity, branch, pad and shared
+// stretch, 0 when there are none.
 std::vector<FieldLeaf> TubeLeaves(const Route& r,
                                   const std::vector<ResolvedNode>& nodes,
+                                  const RunSize& size,
                                   const std::vector<Tube>& before,
                                   const Reach& reads, uint64_t* key);
 // A field key over bodies and tubes: the bodies' alone when no tube is in
@@ -298,6 +346,9 @@ struct PairGap {
   std::string earlierName, laterName;
   FieldGap gap; // gapMm the true gap, the pad added back
   std::optional<double> limitMm;
+  // bundled: measured outside the stretch the two share (Shares), or along
+  // its whole length though one names the other (NamedOnly)
+  FieldLeaf::Bundle bundle = FieldLeaf::Bundle::None;
 };
 struct PairRoute {
   const Route* route = nullptr;
@@ -305,8 +356,9 @@ struct PairRoute {
   std::vector<ResolvedNode> nodes;
 };
 // Every pair of `routes` (in SolveOrder) within the horizon of the larger
-// clearance, bundled pairs left out. `only`, when not 0, only the pairs
-// with that route in them.
+// clearance, a bundled pair measured outside the stretch it shares (a
+// later route's size its run's section's). `only`, when not 0, only the
+// pairs with that route in them.
 std::vector<PairGap> PairGaps(const std::vector<PairRoute>& routes,
                               uint64_t only = 0);
 // The route_clearance row of route `id` from the pairs it is in: the

@@ -551,8 +551,9 @@ void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
       out.solved = route::Build(in.route, in.section, in.res, &out.why);
       return;
     }
-    std::vector<route::FieldLeaf> others = route::TubeLeaves(
-        in.route, in.res.nodes, before, out.reads, &out.tubeKey);
+    std::vector<route::FieldLeaf> others =
+        route::TubeLeaves(in.route, in.res.nodes, route::SizeOf(in.section),
+                          before, out.reads, &out.tubeKey);
     out.fieldKey = route::CombineKeys(out.bodyKey, out.tubeKey);
     if (in.kept && out.fieldKey == in.keptFieldKey) {
       out.solved = in.kept;
@@ -605,7 +606,8 @@ void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
     if (i != SIZE_MAX && job.inputs[i].clearance && job.outputs[i].ran) {
       uint64_t tk = 0;
       (void)route::TubeLeaves(job.inputs[i].route, job.inputs[i].res.nodes,
-                              walked, job.outputs[i].reads, &tk);
+                              route::SizeOf(job.inputs[i].section), walked,
+                              job.outputs[i].reads, &tk);
       if (tk != job.outputs[i].tubeKey) {
         solveOne(i, walked);
         tubeAt[k] = tubeOf(i);
@@ -1070,10 +1072,12 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   bool behindJob = false;
   // The field a route keeping a clearance reads within `reads`: the bodies
   // there and the runs before it, and the key over both.
-  const auto fieldKeyOf = [&](const Route& r, const route::Resolution& res,
+  const auto fieldKeyOf = [&](const Route& r, const route::Section& section,
+                              const route::Resolution& res,
                               const route::Reach& reads) {
     uint64_t tk = 0;
-    (void)route::TubeLeaves(r, res.nodes, tubes, reads, &tk);
+    (void)route::TubeLeaves(r, res.nodes, route::SizeOf(section), tubes, reads,
+                            &tk);
     return route::CombineKeys(allLeaves().Key(reads), tk);
   };
   const auto syncOne = [&](Route& r) {
@@ -1113,7 +1117,7 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     // longer holds that run.
     if (!toJob && r.solved && res.key == r.solvedKey &&
         (!r.clearanceMm ||
-         fieldKeyOf(r, res, r.solved->reads) == r.solvedFieldKey)) {
+         fieldKeyOf(r, *section, res, r.solved->reads) == r.solvedFieldKey)) {
       r.error.clear();
       if (part->SaveStamp() != r.writtenStamp) {
         if (WriteSettled(state, *part, r, *r.solved))
@@ -1156,7 +1160,8 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                     const route::Leaves& all = allLeaves();
                     uint64_t tk = 0;
                     std::vector<route::FieldLeaf> others =
-                        route::TubeLeaves(r, res.nodes, tubes, reads, &tk);
+                        route::TubeLeaves(r, res.nodes, route::SizeOf(*section),
+                                          tubes, reads, &tk);
                     fieldKey = route::CombineKeys(all.Key(reads), tk);
                     if (!all.Error().empty())
                       return nullptr; // unchecked, and the row says so

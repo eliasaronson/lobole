@@ -1029,8 +1029,8 @@ void UpdateLiveRoutes(AppState& state) {
     uint64_t tubeKey = 0;
     std::vector<route::FieldLeaf> others;
     if (around)
-      others = route::TubeLeaves(r, res.nodes, tubes, stored.solved->reads,
-                                 &tubeKey);
+      others = route::TubeLeaves(r, res.nodes, route::SizeOf(*section), tubes,
+                                 stored.solved->reads, &tubeKey);
     const uint64_t fieldKey =
         around ? route::CombineKeys(around->Key(stored.solved->reads), tubeKey)
                : uint64_t{0};
