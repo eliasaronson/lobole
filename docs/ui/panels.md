@@ -112,9 +112,13 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
   slide (`###occ_inmate_<placement>_<mate>`, the value this placement has,
   "held" when its configuration holds it). They are read-only: a part row
   selects that part, a mate row the part it moves, and the part then drags
-  in the viewport. The rest of the unit folds into its own row.
-  Right-click: Edit, Open part (or assembly), Hide/Show, Detach from its
-  part (a rider), Delete. **The same menu opens on the part in the
+  in the viewport. The rest of the unit folds into its own row. A rider
+  reads `on <parent>` in its tail (`hole lost` when its seat is gone), the
+  parent named in its tooltip. While the Attach tool waits for a part, a
+  row click is its pick rather than a selection.
+  Right-click: Edit, Open part (or assembly), Hide/Show, Attach to…
+  ([attaching](../assemblies/README.md#attaching-in-the-gui)), Detach from
+  its part (a rider), Mirror copy, Delete. **The same menu opens on the part in the
   viewport** (`DrawViewportOccurrenceMenu`, headed with its name): both draw
   `DrawOccurrenceMenu` and apply it with `ApplyOccurrenceMenu`, so the two
   cannot offer different verbs.

@@ -64,7 +64,8 @@ Conditional slots appear only in the mode that uses them (the extrude end
 face for Up-to-face, the split knife face for Face-knife mode).
 
 A slot armed by something that is not a feature — a mate, section, a CAM
-verb, the fastener tool, the Align and Fit tools' points — carries a sentinel in
+verb, the fastener tool, the Attach tool, the Align and Fit tools' points —
+carries a sentinel in
 `slotPick.featureId`, and
 `kToolSessions` (`FeatureEditor.cpp`) says, for each sentinel, whether the
 session is still alive (checked every frame, so a dead session disarms) and
@@ -89,8 +90,8 @@ Only one session draws at a time. `DrawToolWindow` takes, in order: a sketch
 session (or plane pick), a mate session, a drawing dimension, a drawing
 annotation (a datum or a feature control frame), a detail view, the drawing's
 Add view, then a feature preview; with none of those it shows the committed-
-feature editor, or measure, section, the CAM verbs, the fastener tool, an
-assembly editor, exploded views, motion, or a simulation's armed tool or
+feature editor, or measure, section, the CAM verbs, the Attach tool, the
+fastener tool, an assembly editor, exploded views, motion, or a simulation's armed tool or
 the tree row in focus (none: no window;
 [panels.md](panels.md#simulation-the-tool-window)).
 
@@ -271,6 +272,12 @@ origin that misses the body. Examples in the code:
   [bearing loads](../simulation/README.md#bearing-loads)).
 - Reference geometry is sized from the document's reach and drawn over the
   part ([README.md](README.md#viewport)).
+- The Attach tool has no number to default: its rider is the selected
+  occurrence (a second selected one is its parent), and with nothing
+  selected it opens asking for the rider, Attach disabled and saying what
+  to pick; a refused attachment shows `AttachOccurrence`'s reason with
+  Attach disabled (`defaults/attach`;
+  [attaching](../assemblies/README.md#attaching-in-the-gui)).
 
 Angles that are the same on any part are not scales, and stay literal:
 Edge Flange's 90. So does Mirror's world YZ plane through the origin,

@@ -83,6 +83,46 @@ hole that moves inside its part, and a seat that no longer resolves is an
 `attach_error` on the rider
 ([attached, and mated](../parts/README.md#attached-and-mated)).
 
+### Attaching in the GUI
+
+**Attach** (`assembly.attach`, unbound; `###tb_asm_attach` on the assembly
+toolbar beside Cut; **Attach to…**, `###occ_attach`, in an occurrence's
+menu in the Model panel and the viewport; an **Attach to…** button in the
+occurrence's editor) opens a session in the tool window
+(`src/ui/AttachTool.cpp`, sentinel `kAttachToolSlot`):
+
+1. **The rider** is the row the menu was opened on, else the first
+   selected occurrence; with nothing selected the session asks for it
+   first. With two occurrences selected, the second is what it rides on and
+   no click is left but Attach.
+2. **The seat** is a choice in the window: *Where it stands* (its offset in
+   the parent's frame), *On two faces* (the flat face it bears on and the
+   cylinder or cone centring it), *On the hole under it* (`findHole`, as a
+   placed fastener is seated).
+3. **The pick**: where it stands or on the hole, one click on the part it
+   rides on — in the viewport, where the whole part lights on hover, or on
+   its row in the Model panel, which an armed session takes as the pick. On
+   two faces, two face clicks on that part, in either order: each face's
+   geometry (`Measure::Describe`) says which it is, and the first names the
+   parent. A click on the rider, or a face neither flat nor round, is said
+   under the picks, still armed.
+4. **Attach** (`###attach_apply`, or Enter) is `ui::AttachOccurrence`: one
+   undo step, nothing moves, and the session closes with the rider selected.
+   While the picks stand refused, the window shows the reason in
+   `AttachOccurrence`'s own words — asked through `ui::AttachRefusal`, the
+   same checks on a copy — and Attach is disabled: a fixed rider, a parent
+   that rides on something, a rider something rides on, a route's or
+   spring's part, a seat that does not resolve. **Esc** or Cancel closes it
+   with nothing changed; a tab switch ends it.
+
+While it picks, the rider is selected (so it is lit) but has no drag
+gizmo, as during a mate: its rings would take the click meant for the part
+under them.
+
+A rider's row in the Model panel reads `on <parent>` (or `hole lost`), its
+tooltip naming the parent and whether it is seated; its editor says the
+same with a **Detach** button. **Detach from its part** stays in the menu.
+
 Rendering is instanced: every occurrence of a part draws the part's one
 tessellation with its own transform -- one per configuration and material it
 is placed in (below).
@@ -2896,7 +2936,8 @@ step.
 - **Assembly toolbar** (`src/ui/Toolbar.cpp`, commands in
   `src/ui/Commands.cpp`): Insert (part or sub-assembly), one button per mate
   type (`###tb_mate_*`), Fastener, Route, Opening, Cut ([assembly
-  cuts](#assembly-cuts-in-the-gui)), Exploded view, Motion study, Simulation,
+  cuts](#assembly-cuts-in-the-gui)), Attach ([attaching in the
+  GUI](#attaching-in-the-gui)), Exploded view, Motion study, Simulation,
   BOM — the viewport modes open a floating tool window, one at a time.
 - **Mate tool** (`src/ui/MateActions.cpp`): pick a face or a Frame on each
   occurrence; hovering shows the snap candidate a click would take (face
@@ -3053,6 +3094,12 @@ one.
   assembly's frame; a blind hole and a slot; the refusals; round trip and
   golden `v296-assembly-cuts`), `assembly_cut_smoke.py` (the RPCs end to
   end), and the GUI test `assembly/cut_through_a_stack`.
+- Attaching (`attach_occurrence_smoke.py`, the RPC end to end) and the GUI
+  tests `assembly/attach_by_menu_and_picks` (each seat by the menu, the
+  toolbar and picks in the viewport and the tree: parent, offset, nothing
+  moved, one undo step), `assembly/attach_refusals_show_their_reason` (a
+  fixed rider, a chain, two faces that are no seat; a pick of the rider
+  itself; Esc) and `defaults/attach`.
 - Unit (`tools/ctest -L assembly`, `-L motion`): `test_assembly.cpp` (model,
   serialization, `set_mate {a?, b?}` re-anchoring keeping mate id across
   relations, studies, and configurations, single undo step, refusal naming part
