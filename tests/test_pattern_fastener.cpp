@@ -17,6 +17,7 @@
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/PatternMate.h"
+#include "core/features/FastenerFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
@@ -824,6 +825,77 @@ TEST_CASE("check_fasteners judges its screws side by side and answers as one "
       CHECK(side.findings[k].distanceMm == serial.findings[k].distanceMm);
     }
   }
+}
+
+TEST_CASE("check_fasteners {stacks} answers what each screw stands in: its "
+          "class, the parts it joins in order, its nut and the thread past it",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  ui::FastenerRequest request;
+  request.nut = "iso7040";
+  request.washerUnderNut = true;
+  request.propertyClass = "8.8";
+  const ui::PatternFastenerFit placed = ui::FitFastenersToPattern(
+      state, ui::PatternPick{r.panel, {}, r.panelPattern}, request);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  REQUIRE(placed.fits.size() == 3);
+
+  // Asked for nothing, it answers nothing more.
+  CHECK(ui::CheckFasteners(state).stacks.empty());
+  const ui::FastenerReport rep = ui::CheckFasteners(state, nullptr, true);
+  REQUIRE(rep.examined == 3);
+  REQUIRE(rep.stacks.size() == 3);
+  for (size_t k = 0; k < rep.stacks.size(); k++) {
+    const ui::FastenerStack& st = rep.stacks[k];
+    INFO(st.path);
+    CHECK(st.standard == "iso4762");
+    CHECK(st.propertyClass == "8.8");
+    CHECK(st.material == "steel");
+    CHECK(st.part.find("- 8.8") != std::string::npos);
+    REQUIRE(st.pitchMm.has_value());
+    CHECK(*st.pitchMm > 0.0);
+    // The panel under the head, then the tab, then the washer and the nut.
+    std::vector<std::string> order;
+    for (const ui::FastenerStackLayer& l : st.layers)
+      order.push_back(l.hardware.empty() ? l.part : l.hardware.substr(0, 8));
+    const std::vector<std::string> want = {"Panel", "Tab", "ISO 7089",
+                                           "ISO 7040"};
+    CHECK(order == want);
+    CHECK(st.nut.rfind("ISO 7040", 0) == 0);
+    REQUIRE(st.pastNutMm.has_value());
+    // The fit stands it past its nut, no further than one stocked step.
+    CHECK(*st.pastNutMm > 0.0);
+    CHECK(*st.pastNutMm < st.lengthMm);
+    CHECK_THAT(*st.pastNutMm,
+               WithinAbs(st.lengthMm - st.layers.back().exitMm, 1e-6));
+    // Its box holds the head's face and the nut.
+    for (int c = 0; c < 3; c++) {
+      CHECK(st.boxMin[c] <= st.origin[c] + 1e-6);
+      CHECK(st.boxMax[c] >= st.origin[c] - 1e-6);
+      const double nutEnd = st.origin[c] + st.axis[c] * st.layers.back().exitMm;
+      CHECK(st.boxMin[c] <= nutEnd + 1e-6);
+      CHECK(st.boxMax[c] >= nutEnd - 1e-6);
+    }
+  }
+
+  // The same screws made 3 mm shorter stand 3 mm less past their nuts: the
+  // number is the parts as they stand, not the length the fit chose.
+  const double before = *rep.stacks[0].pastNutMm;
+  const Occurrence* screwOcc =
+      state.assembly->FindById(rep.stacks[0].occurrence);
+  REQUIRE(screwOcc != nullptr);
+  Document* screwDoc = ui::PartDocById(state, screwOcc->partId);
+  REQUIRE(screwDoc != nullptr);
+  auto* screw = const_cast<FastenerFeature*>(SoleFastenerOf(screwDoc));
+  REQUIRE(screw != nullptr);
+  screw->length = static_cast<double>(screw->length) - 3.0;
+  REQUIRE(screwDoc->Regenerate());
+  const ui::FastenerReport shorter = ui::CheckFasteners(state, nullptr, true);
+  REQUIRE(shorter.stacks.size() == 3);
+  REQUIRE(shorter.stacks[0].pastNutMm.has_value());
+  CHECK_THAT(*shorter.stacks[0].pastNutMm, WithinAbs(before - 3.0, 1e-6));
 }
 
 TEST_CASE("A fastener mate is marked, saved, and read from an older file's "

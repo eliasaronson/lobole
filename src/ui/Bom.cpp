@@ -129,6 +129,26 @@ double LastExit(const std::vector<parts::StackSegment>& stack) {
     out = std::max(out, seg.exit);
   return out;
 }
+
+// A screw's thread pitch: its standard's `P` for the size, else the coarse
+// metric pitch, else an inch size's threads per inch ("1/4-20").
+std::optional<double> PitchOf(const FastenerFeature& screw) {
+  if (const auto dims = parts::Dimensions(screw.standard, screw.size, nullptr))
+    if (const auto it = dims->find("P"); it != dims->end() && it->second > 0)
+      return it->second;
+  if (const auto p = parts::CoarsePitch(screw.size, nullptr))
+    return *p;
+  const size_t dash = screw.size.rfind('-');
+  if (dash != std::string::npos && parts::InchNominal(screw.size)) {
+    try {
+      const double tpi = std::stod(screw.size.substr(dash + 1));
+      if (tpi > 0.0)
+        return 25.4 / tpi;
+    } catch (...) {
+    }
+  }
+  return std::nullopt;
+}
 } // namespace
 
 // A standard part's standard and designation, derived from its one
@@ -558,7 +578,8 @@ BomTable ComputeBomOf(AppState& state,
   return table;
 }
 
-FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
+FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only,
+                              bool stacks) {
   FastenerReport report;
   std::vector<FastenerCheck>& out = report.findings;
   if (!state.assembly)
@@ -630,7 +651,8 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
   // One screw's judgement: what is wrong with it, or nothing. It reads the
   // document and writes nothing, so the screws are judged side by side
   // (below).
-  const auto judge = [&](size_t i) -> std::optional<FastenerCheck> {
+  const auto judge = [&](size_t i,
+                         FastenerStack* rec) -> std::optional<FastenerCheck> {
     const FastenerFeature* screw = SoleFastenerOf(flat[i].part);
     const parts::Profile* profile = parts::ProfileFor(screw->standard);
     const std::optional<double> nominal = parts::NominalDiameter(screw->size);
@@ -662,6 +684,25 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
     const double reach = 10000.0;
     const std::vector<parts::StackSegment> stack =
         parts::TraverseAxis(others, origin, axis, probe, reach);
+    if (rec != nullptr) {
+      rec->occurrence = flat[i].rootOccurrenceId;
+      rec->path = flat[i].path;
+      rec->part = screw->Designation();
+      rec->standard = screw->standard;
+      rec->size = screw->size;
+      rec->propertyClass = screw->propertyClass;
+      rec->lengthMm = screw->length;
+      rec->origin = origin;
+      rec->axis = axis;
+      rec->material = flat[i].material;
+      if (rec->material.empty())
+        for (const Body& b : flat[i].part->GetBodies())
+          if (!b.reference) {
+            rec->material = b.material;
+            break;
+          }
+      rec->pitchMm = PitchOf(*screw);
+    }
     if (stack.empty()) {
       finding.why = "spans nothing — there is no material on its axis, so it "
                     "is holding the two halves of the air together";
@@ -701,6 +742,80 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
             return parts::ProfileFor(f->standard);
       return nullptr;
     };
+
+    // What it stands in, for the caller that asked: every layer within its
+    // length, its own nut and the thread past it, and the box of the screw
+    // with its hardware. Read before the judgement, which may stop early.
+    if (rec != nullptr) {
+      const auto box = [&](size_t b) {
+        if (all[b].body == nullptr || !all[b].body->shape.IsValid())
+          return;
+        glm::dvec3 lo, hi;
+        all[b].body->shape.GetBoundingBox(lo, hi);
+        for (int c = 0; c < 8; c++) {
+          const glm::dvec3 p((c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y,
+                             (c & 4) ? hi.z : lo.z);
+          const glm::dvec3 w(all[b].world * glm::dvec4(p, 1.0));
+          rec->boxMin = glm::min(rec->boxMin, w);
+          rec->boxMax = glm::max(rec->boxMax, w);
+        }
+      };
+      rec->boxMin = glm::dvec3(std::numeric_limits<double>::max());
+      rec->boxMax = glm::dvec3(-std::numeric_limits<double>::max());
+      for (size_t b = 0; b < all.size(); b++)
+        if (owner[b] == i)
+          box(b);
+      double nutEnd = 0.0;
+      std::vector<size_t> layerOf; // each layer's first segment
+      for (const parts::StackSegment& seg : stack) {
+        const FastenerFeature* hw = nullptr;
+        std::vector<size_t> bodies;
+        for (size_t b = 0; b < all.size(); b++)
+          if (all[b].occurrence == seg.occurrence &&
+              all[b].partId == seg.partId && all[b].innerIds == seg.innerIds) {
+            bodies.push_back(b);
+            if (hw == nullptr)
+              hw = SoleFastenerOf(flat[owner[b]].part);
+          }
+        const parts::Profile* prof =
+            hw != nullptr ? parts::ProfileFor(hw->standard) : nullptr;
+        if (seg.enter < screw->length - 1e-3) {
+          // A placement's bodies that overlap along the axis are one layer
+          // (a part of three bodies is one ear, not three); one crossed
+          // again further on (a clevis's far ear) is another.
+          bool merged = false;
+          for (size_t k = 0; k < rec->layers.size() && !merged; k++)
+            if (stack[layerOf[k]].occurrence == seg.occurrence &&
+                stack[layerOf[k]].partId == seg.partId &&
+                stack[layerOf[k]].innerIds == seg.innerIds &&
+                seg.enter <= rec->layers[k].exitMm + 1e-3) {
+              rec->layers[k].exitMm = std::max(rec->layers[k].exitMm, seg.exit);
+              merged = true;
+            }
+          if (!merged) {
+            rec->layers.push_back({seg.part,
+                                   hw != nullptr ? hw->Designation() : "",
+                                   seg.enter, seg.exit});
+            layerOf.push_back(static_cast<size_t>(&seg - stack.data()));
+          }
+        }
+        if (hw == nullptr || seg.enter >= screw->length + 1e-3)
+          continue;
+        // its washers and nut, in its box
+        for (size_t b : bodies)
+          box(b);
+        if (prof != nullptr && prof->kind == parts::Kind::Nut) {
+          // the first nut, and a jam nut tight against it
+          if (rec->nut.empty()) {
+            rec->nut = hw->Designation();
+            nutEnd = seg.exit;
+          } else if (seg.enter <= nutEnd + 1e-3)
+            nutEnd = std::max(nutEnd, seg.exit);
+        }
+      }
+      if (!rec->nut.empty())
+        rec->pastNutMm = screw->length - nutEnd;
+    }
 
     // The LAYERS the shank runs through, hardware left out: a hole there
     // whose axis is off the screw's by more than the clearance round it, or
@@ -926,6 +1041,8 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
       pb.body->shape.GetBoundingBox(lo, hi);
   }
   std::vector<std::optional<FastenerCheck>> judged(screws.size());
+  if (stacks)
+    report.stacks.resize(screws.size());
   std::vector<std::exception_ptr> failed(screws.size());
   const size_t budget = parallel::Workers();
   parallel::For(
@@ -933,7 +1050,7 @@ FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
       [&](size_t k) {
         ArmOccSignalHandlers();
         try {
-          judged[k] = judge(screws[k]);
+          judged[k] = judge(screws[k], stacks ? &report.stacks[k] : nullptr);
         } catch (...) {
           failed[k] = std::current_exception();
         }

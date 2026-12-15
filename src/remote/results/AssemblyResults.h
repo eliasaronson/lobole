@@ -522,6 +522,38 @@ struct BoltRowCounts {
 };
 LOBOLE_RESULT(BoltRowCounts, pass, fail, unchecked)
 
+// With `stacks`: one examined screw as it stands
+// (docs/parts/README.md#what-each-screw-stands-in).
+struct FastenerStackLayerAnswer {
+  std::string part;
+  std::optional<std::string> hardware;
+  double enter_mm;
+  double exit_mm;
+};
+LOBOLE_RESULT(FastenerStackLayerAnswer, part, hardware, enter_mm, exit_mm)
+
+struct FastenerStackAnswer {
+  uint64_t occurrence;
+  std::string path;
+  std::string part;
+  std::string standard;
+  std::string size;
+  std::optional<std::string> property_class;
+  std::string material;
+  double length_mm;
+  std::optional<double> pitch_mm;
+  std::vector<FastenerStackLayerAnswer> layers;
+  std::optional<std::string> nut;
+  std::optional<double> past_nut_mm;
+  std::array<double, 3> origin;
+  std::array<double, 3> axis;
+  std::array<double, 3> box_min;
+  std::array<double, 3> box_max;
+};
+LOBOLE_RESULT(FastenerStackAnswer, occurrence, path, part, standard, size,
+              property_class, material, length_mm, pitch_mm, layers, nut,
+              past_nut_mm, origin, axis, box_min, box_max)
+
 struct FastenerCheckAnswer {
   size_t examined;
   std::vector<FastenerFinding> findings;
@@ -534,9 +566,11 @@ struct FastenerCheckAnswer {
   // Loads from a study: its name and the load case read.
   std::optional<std::string> study;
   std::optional<std::string> load_case;
+  // With `stacks`: every examined screw, as it stands.
+  std::optional<std::vector<FastenerStackAnswer>> fasteners;
 };
 LOBOLE_RESULT(FastenerCheckAnswer, examined, findings, ok, receipt, skipped,
-              bolts, rows, study, load_case)
+              bolts, rows, study, load_case, fasteners)
 
 // --- set_fastener_preload --------------------------------------------------
 

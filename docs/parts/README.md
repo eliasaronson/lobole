@@ -562,6 +562,28 @@ Both come from a screw placed at coordinates (`add_fastener`) or left behind
 by a redesign; a joint [filled from a pattern](../assemblies/README.md#fasteners-in-a-pattern)
 stays clean while the holes move, since its pieces follow them.
 
+### What each screw stands in
+
+`check_fasteners {stacks: true}` also answers `fasteners`: every screw it
+examined, as the same traversal found it -- what a rule about which
+screws hold what reads (a race car's critical fasteners: their grade,
+their type, the parts they join, the thread past each lock nut). Each is
+its `occurrence` and `path`, its designation (`part`), `standard`,
+`size`, `property_class` (absent on a screw with none), the `material`
+its bodies are of (the placement's, else the part's), `length_mm` and
+`pitch_mm` (the standard's `P`, or an inch size's threads per inch);
+then `layers`, every placed part the shank crosses within its length in
+order from the bearing face, `{part, hardware?, enter_mm, exit_mm}` (a
+washer's or a nut's designation in `hardware`; a clevis crossed through
+both ears is two layers, with whatever sits between them in its place);
+its `nut`, the first along the axis (a jam nut tight against it extends
+it), and `past_nut_mm`, how far the screw stands past that nut's far
+face, read from the parts as placed and negative when it ends inside
+the nut; and `origin`, `axis` and the world box of the screw with its
+washers and nut (`box_min`, `box_max`). Nothing is stored to answer it,
+so it is the joint as it stands now: a screw made shorter stands that
+much less past its nut (`tests/test_pattern_fastener.cpp`).
+
 ## What a bolt carries
 
 `check_fasteners` above says whether a screw reaches; this says whether it

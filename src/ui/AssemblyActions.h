@@ -396,15 +396,51 @@ struct FastenerCheck {
 // assembly with no fasteners passes a fastener check vacuously. `skipped` is
 // the other half: a screw whose standard or size this build cannot resolve
 // was not judged, and must not read as one that passed.
+// One examined screw as it stands, with what its shank crosses
+// (docs/parts/README.md#what-each-screw-stands-in): what a rule about
+// critical fasteners reads -- the grade, the type, the parts a screw
+// joins, the thread standing past its nut.
+struct FastenerStackLayer {
+  std::string part;     // the placed part's path
+  std::string hardware; // a fastener's designation (a nut, a washer), or ""
+  double enterMm = 0.0; // along the shank from the bearing face
+  double exitMm = 0.0;
+};
+struct FastenerStack {
+  uint64_t occurrence = 0;
+  std::string path;     // the screw's own path
+  std::string part;     // its designation
+  std::string standard; // "iso4762"
+  std::string size;     // "M8"
+  std::string propertyClass;
+  std::string material; // the slug its bodies are of (the placement's)
+  double lengthMm = 0.0;
+  std::optional<double> pitchMm;
+  // Every placed part the shank crosses within its length, in order along
+  // it; a part crossed twice (a clevis's two ears) is two layers.
+  std::vector<FastenerStackLayer> layers;
+  // Its nut (the first along the axis), and how far the screw stands past
+  // that nut's far face: negative when it ends inside it.
+  std::string nut;
+  std::optional<double> pastNutMm;
+  // The bearing face's centre and the shank's direction, and the world box
+  // of the screw with the washers and nut on it (model mm).
+  glm::dvec3 origin{0.0}, axis{0.0, 0.0, 1.0};
+  glm::dvec3 boxMin{0.0}, boxMax{0.0};
+};
 struct FastenerReport {
   std::vector<FastenerCheck> findings;
   size_t examined = 0;
   size_t skipped = 0;
+  // With `stacks`: every examined screw, in the order they were judged.
+  std::vector<FastenerStack> stacks;
 };
 // `only`: judge just the screws under these top-level occurrences (every
-// body still a layer they may cross); null judges them all.
+// body still a layer they may cross); null judges them all. `stacks`: also
+// answer what each examined screw stands in.
 [[nodiscard]] FastenerReport
-CheckFasteners(AppState& state, const std::set<uint64_t>* only = nullptr);
+CheckFasteners(AppState& state, const std::set<uint64_t>* only = nullptr,
+               bool stacks = false);
 
 // The table as CSV (quoted where needed); unknown masses are empty cells.
 std::string BomToCsv(const BomTable& bom);

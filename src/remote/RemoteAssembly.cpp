@@ -1003,8 +1003,18 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "edge_distance, stripping. What it cannot read (no property class, "
      "no material, no friction) is unchecked; `ok` is false while a row "
      "fails or is unchecked. `occurrences` [top-level ids or names] "
-     "judges only the screws under them (a mirrored unit on its own).",
-     "loads?:object|object[], slip_friction?:number, occurrences?:any[]",
+     "judges only the screws under them (a mirrored unit on its own). "
+     "`stacks` true also answers `fasteners`, every examined screw as it "
+     "stands (docs/parts/README.md#what-each-screw-stands-in): {occurrence, "
+     "path, part, standard, size, property_class?, material, length_mm, "
+     "pitch_mm, layers [{part, hardware?, enter_mm, exit_mm}] (every placed "
+     "part its shank crosses within its length, in order from the bearing "
+     "face; a washer's or nut's designation in `hardware`), nut?, "
+     "past_nut_mm? (the screw's length standing past its nut's far face), "
+     "origin, axis, box_min, box_max (the screw with its washers and nut, "
+     "model mm)}: what a rule about which screws hold what reads.",
+     "loads?:object|object[], slip_friction?:number, occurrences?:any[], "
+     "stacks?:bool",
      remote::NoFlags, remote::Returns<FastenerCheckAnswer>(), 1,
      "standard_parts"},
     {"set_fastener_preload",
@@ -8572,8 +8582,16 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         only->insert(occ->id);
       }
     }
+    bool stacks = false;
+    if (p.contains("stacks")) {
+      if (!p.at("stacks").is_boolean())
+        throw std::runtime_error("check_fasteners: `stacks` is true or false, "
+                                 "not " +
+                                 p.at("stacks").dump());
+      stacks = p.at("stacks").get<bool>();
+    }
     const ui::FastenerReport rep =
-        ui::CheckFasteners(state, only ? &*only : nullptr);
+        ui::CheckFasteners(state, only ? &*only : nullptr, stacks);
     FastenerCheckAnswer out;
     for (const ui::FastenerCheck& c : rep.findings) {
       FastenerFinding f{c.occurrence, c.part, c.why, c.kind};
@@ -8582,6 +8600,37 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       f.overlap_mm = c.overlapMm;
       f.distance_mm = c.distanceMm;
       out.findings.push_back(std::move(f));
+    }
+    if (stacks) {
+      const auto v3 = [](const glm::dvec3& v) {
+        return std::array<double, 3>{v.x, v.y, v.z};
+      };
+      out.fasteners.emplace();
+      for (const ui::FastenerStack& st : rep.stacks) {
+        FastenerStackAnswer a{st.occurrence, st.path, st.part, st.standard,
+                              st.size};
+        if (!st.propertyClass.empty())
+          a.property_class = st.propertyClass;
+        a.material = st.material;
+        a.length_mm = st.lengthMm;
+        a.pitch_mm = st.pitchMm;
+        for (const ui::FastenerStackLayer& l : st.layers) {
+          FastenerStackLayerAnswer la{l.part};
+          if (!l.hardware.empty())
+            la.hardware = l.hardware;
+          la.enter_mm = l.enterMm;
+          la.exit_mm = l.exitMm;
+          a.layers.push_back(std::move(la));
+        }
+        if (!st.nut.empty())
+          a.nut = st.nut;
+        a.past_nut_mm = st.pastNutMm;
+        a.origin = v3(st.origin);
+        a.axis = v3(st.axis);
+        a.box_min = v3(st.boxMin);
+        a.box_max = v3(st.boxMax);
+        out.fasteners->push_back(std::move(a));
+      }
     }
     out.ok = out.findings.empty();
     out.examined = rep.examined;
