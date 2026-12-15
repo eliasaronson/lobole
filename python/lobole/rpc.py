@@ -107,6 +107,7 @@ COLUMNS: dict[str, str] = {
     'check_requirements': 'async?:bool, ids?:int[], outlive_client?:bool, recompute?:bool',
     'check_seal': 'a:int|string, b:int|string',
     'check_seat': 'catalog?:string, designation?:string, hash?:string, occurrence:int, revision?:string',
+    'check_sheet_metal': 'body?:int, part?:int|string',
     'check_sim_geometry': 'simulation?:int|string, study?:int',
     'check_study': 'id?:int, study?:int, simulation?:int|string',
     'check_topology': 'outlive_client?:bool, recompute?:bool, study:int, threshold?:number, simulation?:int|string',
@@ -157,6 +158,7 @@ COLUMNS: dict[str, str] = {
     'export_brep': 'body?:int>=0, path:string',
     'export_catalog': 'catalog:string, hash?:string, revision:string, mode:string, path:string',
     'export_drawing': 'path:string, sheet?:int|string',
+    'export_dxf': 'body?:int, mark?:string, part?:int|string, path:string',
     'export_motion': 'path:string, study:int',
     'export_motion_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, study:int',
     'export_print_job': 'path:string, plates:object[], slicer_config?:string|object, name?:string',
@@ -187,6 +189,7 @@ COLUMNS: dict[str, str] = {
     'get_print_process': 'part?:int|string',
     'get_print_settings': 'part?:string|int',
     'get_settings': '',
+    'get_sheet_metal_rules': 'part?:int|string',
     'get_state': 'part?:string|int',
     'get_units': '',
     'grow_faces': 'faces:object[]',
@@ -209,6 +212,7 @@ COLUMNS: dict[str, str] = {
     'list_assembly_cuts': '',
     'list_assertions': '',
     'list_bearings': 'min_bore_mm?:number, series?:string',
+    'list_bends': 'body?:int, part?:int|string, side?:number[3]',
     'list_cam_setups': 'job?:int|string',
     'list_catalogs': '',
     'list_configurations': 'part?:string|int',
@@ -389,6 +393,7 @@ COLUMNS: dict[str, str] = {
     'set_route_wires': 'route:int|string, wires:object[], sleeve?:string, fill?:number>0',
     'set_scan_deviation': 'scan?:int, body?:int, tolerance_mm?:number>0, box_mm?:object, clear?:bool',
     'set_section': 'add?:bool, base_plane?:string, enabled?:bool, offset?:number, reverse?:bool',
+    'set_sheet_metal_rules': 'bend_radius_mm?:number|string, bend_radius_mm_expr?:string, clear?:bool, gauge?:string, k_factor?:number|string, k_factor_expr?:string, material?:string, relief?:string, relief_depth_mm?:number|string, relief_depth_mm_expr?:string, relief_width_mm?:number|string, relief_width_mm_expr?:string',
     'set_sim_geometry': 'flip?:bool, part?:int|string, shells?:any[]|null, simulation?:int|string, suppress?:any[], symmetry?:object|null, unsuppress?:any[]',
     'set_simulation': 'configuration?:int|string, mesh_size_mm?:number|string, mesh_size_mm_expr?:string, participants?:object[], simulation?:int|string',
     'set_spring': 'spring:int|string, kind?:string, a?:object, b?:object, name?:string, free_length_mm?:number>0, rate_n_per_mm?:number>=0|null, table?:object[]|null, preload_n?:number, wire_d_mm?:number>0, coil_d_mm?:number>0, coils?:number>0, damping_n_s_per_mm?:number>0, body_d_mm?:number>0, body_length_mm?:number>0, rod_d_mm?:number>0, max_length_mm?:number>0|null, material?:string|null',
@@ -1191,6 +1196,10 @@ class CheckSeatParams(TypedDict):
     occurrence: int
     revision: NotRequired[str]
 
+class CheckSheetMetalParams(TypedDict):
+    body: NotRequired[int]
+    part: NotRequired[int | str]
+
 class CheckSimGeometryParams(TypedDict):
     simulation: NotRequired[int | str]
     study: NotRequired[int]
@@ -1416,6 +1425,12 @@ class ExportDrawingParams(TypedDict):
     path: str
     sheet: NotRequired[int | str]
 
+class ExportDxfParams(TypedDict):
+    body: NotRequired[int]
+    mark: NotRequired[str]
+    part: NotRequired[int | str]
+    path: str
+
 class ExportMotionParams(TypedDict):
     path: str
     study: int
@@ -1597,6 +1612,9 @@ class GetPrintProcessParams(TypedDict):
 class GetPrintSettingsParams(TypedDict):
     part: NotRequired[str | int]
 
+class GetSheetMetalRulesParams(TypedDict):
+    part: NotRequired[int | str]
+
 class GetStateParams(TypedDict):
     part: NotRequired[str | int]
 
@@ -1699,6 +1717,11 @@ class LineOfSightParams(TypedDict):
 class ListBearingsParams(TypedDict):
     min_bore_mm: NotRequired[float]
     series: NotRequired[str]
+
+class ListBendsParams(TypedDict):
+    body: NotRequired[int]
+    part: NotRequired[int | str]
+    side: NotRequired[Sequence[float]]
 
 class ListCamSetupsParams(TypedDict):
     job: NotRequired[int | str]
@@ -2778,6 +2801,20 @@ class SetSectionParams(TypedDict):
     enabled: NotRequired[bool]
     offset: NotRequired[float]
     reverse: NotRequired[bool]
+
+class SetSheetMetalRulesParams(TypedDict):
+    bend_radius_mm: NotRequired[float | str]
+    bend_radius_mm_expr: NotRequired[str]
+    clear: NotRequired[bool]
+    gauge: NotRequired[str]
+    k_factor: NotRequired[float | str]
+    k_factor_expr: NotRequired[str]
+    material: NotRequired[str]
+    relief: NotRequired[str]
+    relief_depth_mm: NotRequired[float | str]
+    relief_depth_mm_expr: NotRequired[str]
+    relief_width_mm: NotRequired[float | str]
+    relief_width_mm_expr: NotRequired[str]
 
 class SetSimGeometryParams(TypedDict):
     flip: NotRequired[bool]
@@ -17808,7 +17845,7 @@ class RpcSurface:
     def check_seat(self, _timeout: float | None = None, **params: Unpack[CheckSeatParams]) -> SeatCheck:
         raise NotImplementedError
 
-    def check_sheet_metal(self, _timeout: float | None = None, **params: Any) -> SheetCheckAnswer:
+    def check_sheet_metal(self, _timeout: float | None = None, **params: Unpack[CheckSheetMetalParams]) -> SheetCheckAnswer:
         raise NotImplementedError
 
     def check_sim_geometry(self, _timeout: float | None = None, **params: Unpack[CheckSimGeometryParams]) -> SimGeometryCheckAnswer:
@@ -17976,7 +18013,7 @@ class RpcSurface:
     def export_drawing(self, _timeout: float | None = None, **params: Unpack[ExportDrawingParams]) -> DrawingExported:
         raise NotImplementedError
 
-    def export_dxf(self, _timeout: float | None = None, **params: Any) -> DxfExportAnswer:
+    def export_dxf(self, _timeout: float | None = None, **params: Unpack[ExportDxfParams]) -> DxfExportAnswer:
         raise NotImplementedError
 
     def export_members(self, _timeout: float | None = None, **params: Any) -> TubeMembersExport:
@@ -18081,7 +18118,7 @@ class RpcSurface:
     def get_settings(self, _timeout: float | None = None) -> GetSettingsAnswer:
         raise NotImplementedError
 
-    def get_sheet_metal_rules(self, _timeout: float | None = None, **params: Any) -> SheetRulesAnswer:
+    def get_sheet_metal_rules(self, _timeout: float | None = None, **params: Unpack[GetSheetMetalRulesParams]) -> SheetRulesAnswer:
         raise NotImplementedError
 
     def get_state(self, _timeout: float | None = None, **params: Unpack[GetStateParams]) -> GetStateAnswer:
@@ -18162,7 +18199,7 @@ class RpcSurface:
     def list_bearings(self, _timeout: float | None = None, **params: Unpack[ListBearingsParams]) -> BearingList:
         raise NotImplementedError
 
-    def list_bends(self, _timeout: float | None = None, **params: Any) -> SheetBendsAnswer:
+    def list_bends(self, _timeout: float | None = None, **params: Unpack[ListBendsParams]) -> SheetBendsAnswer:
         raise NotImplementedError
 
     def list_cam_setups(self, _timeout: float | None = None, **params: Unpack[ListCamSetupsParams]) -> CamSetups:
@@ -18738,7 +18775,7 @@ class RpcSurface:
     def set_settings(self, _timeout: float | None = None, **params: Any) -> SetSettingsAnswer:
         raise NotImplementedError
 
-    def set_sheet_metal_rules(self, _timeout: float | None = None, **params: Any) -> SetSheetRulesAnswer:
+    def set_sheet_metal_rules(self, _timeout: float | None = None, **params: Unpack[SetSheetMetalRulesParams]) -> SetSheetRulesAnswer:
         raise NotImplementedError
 
     def set_sim_geometry(self, _timeout: float | None = None, **params: Unpack[SetSimGeometryParams]) -> SimGeometryEdited:

@@ -39,16 +39,18 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "`clear: true` makes it not a sheet part "
      "again. Rebuilds every sheet feature. get_sheet_metal_rules with no "
      "rules set lists the materials and gauges carried.",
-     "material, gauge, bend_radius_mm, bend_radius_mm_expr, k_factor, "
-     "k_factor_expr, relief, relief_width_mm, relief_width_mm_expr, "
-     "relief_depth_mm, relief_depth_mm_expr, clear",
+     "bend_radius_mm?:number|string, bend_radius_mm_expr?:string, "
+     "clear?:bool, gauge?:string, k_factor?:number|string, "
+     "k_factor_expr?:string, material?:string, relief?:string, "
+     "relief_depth_mm?:number|string, relief_depth_mm_expr?:string, "
+     "relief_width_mm?:number|string, relief_width_mm_expr?:string",
      NeedsPart, remote::Returns<SetSheetRulesAnswer>()},
     {"get_sheet_metal_rules",
      "The part's sheet-metal rules, each derived field RESOLVED to the number "
      "a flange will use and labelled with where it came from, plus the "
      "materials and gauges this build carries. `rules` is null when the part "
      "is not sheet metal.",
-     "part", Deferrable, remote::Returns<SheetRulesAnswer>()},
+     "part?:int|string", Deferrable, remote::Returns<SheetRulesAnswer>()},
     {"check_sheet_metal",
      "Can a brake actually make this? Every finding names the element and the "
      "required-versus-actual number: a bend tighter than the material takes "
@@ -57,7 +59,8 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "line stopping inside a panel with nothing to relieve it, a hole near "
      "enough to a bend to draw into an oval. `not_checked` says what this "
      "build cannot answer, so a clean verdict is never mistaken for one.",
-     "body, part", Deferrable, remote::Returns<SheetCheckAnswer>()},
+     "body?:int, part?:int|string", Deferrable,
+     remote::Returns<SheetCheckAnswer>()},
     {"list_bends",
      "Every bend of a sheet body, as DATA: its inside radius against the "
      "material's minimum (`below_minimum` is the DFM verdict, and a HEM is "
@@ -69,7 +72,8 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "and no direction is claimed. The rules the part was built under come "
      "back beside them, so a bend audit is ONE call instead of three plus a "
      "drawing note's text.",
-     "part, body, side", Deferrable, remote::Returns<SheetBendsAnswer>()},
+     "body?:int, part?:int|string, side?:number[3]", Deferrable,
+     remote::Returns<SheetBendsAnswer>()},
     {"export_dxf",
      "Write a sheet body's FLAT PATTERN to a DXF a shop can cut: R12 ASCII, "
      "millimetres ($INSUNITS 4), outline and holes on CUT, bend lines on "
@@ -82,7 +86,8 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "TEXT entity on a MARK layer and placed inside the blank: thirty flat "
      "blanks arrive at a welding table looking alike, and the one thing that "
      "tells them apart is the name the laser wrote while cutting them.",
-     "body, mark, part, path", NotInBatch, remote::Returns<DxfExportAnswer>()},
+     "body?:int, mark?:string, part?:int|string, path:string", NotInBatch,
+     remote::Returns<DxfExportAnswer>()},
 };
 
 std::span<const MethodDoc> SheetMetalMethodDocs() { return SheetMetalMethods; }
