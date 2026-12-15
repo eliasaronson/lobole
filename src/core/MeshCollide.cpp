@@ -226,7 +226,12 @@ void TransformBox(const glm::dmat4& m, const glm::dvec3& lo,
 }
 
 // --- the shared cache -------------------------------------------------------
-std::mutex g_mutex;
+// The mutex and the map are never destroyed: what holds a measure's copied
+// bodies (a Nearest approach's outcome on the app's static AppState) can
+// outlive this file's statics at exit, and its destructor still calls
+// Forget. A destroyed map there was a double free on quitting after a
+// nearest approach.
+std::mutex& g_mutex = *new std::mutex;
 // Keyed on PLACEMENT, not on geometry alone: a rigid Transformed() shares
 // the TShape, so two occurrences of one part have the same GeometryId and
 // meshes in different places. Keying on GeometryId would hand the second
@@ -244,7 +249,7 @@ struct Entry {
   TopoDS_Shape source;
   std::shared_ptr<const Mesh> mesh;
 };
-std::map<uint64_t, Entry> g_cache;
+std::map<uint64_t, Entry>& g_cache = *new std::map<uint64_t, Entry>;
 // Held shapes would otherwise stay alive for the session, so the cache drops
 // the entries it alone keeps alive -- a shape nobody else holds can never be
 // asked about again -- whenever it doubles. Never an entry still in use: one

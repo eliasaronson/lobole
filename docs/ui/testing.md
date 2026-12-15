@@ -46,6 +46,9 @@ there is no compositor, occlusion or screen lock to throttle presentation.
   serialise rather than collide, and then `build/`'s lock shared, so a build
   or a merge does not relink `designer` under the shards
   ([the development loop](../architecture.md#the-development-loop)).
+- A shard, or a `-f` run, whose log carries the crash handler's banner
+  (`=== fatal signal`) fails even when every test passed: a crash at exit,
+  as the app's statics are torn down, is a crash a user meets on quitting.
 - It compares the number of tests that ran with `--gui-test-list`, so a bad
   partition fails loudly instead of skipping tests. Before that,
   `tools/gui_shard.py` runs every shard's filter through its copy of the

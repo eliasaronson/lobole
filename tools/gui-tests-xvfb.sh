@@ -201,7 +201,14 @@ while [ "$#" -gt 0 ]; do
                true)"
       fok="$(echo "$fline" | sed -n 's#GUI tests: \([0-9]*\)/[0-9]* passed#\1#p')"
       fn="$(echo "$fline" | sed -n 's#GUI tests: [0-9]*/\([0-9]*\) passed#\1#p')"
+      # A crash after the verdict -- at exit, as the statics are torn down
+      # -- fails the case too.
+      fcrash="$(grep -ac '=== fatal signal' "$FLOG" || true)"
       rm -f "$FLOG"
+      if [ "${fcrash:-0}" != 0 ]; then
+        echo "--- the app crashed (above) ---" >&2
+        exit 1
+      fi
       if [ -z "$fline" ]; then
         echo "--- the run produced no verdict line ---" >&2
         exit 1
@@ -377,6 +384,12 @@ for c in $(seq 1 "$i"); do
   ok="$(echo "$line" | sed -n 's#GUI tests: \([0-9]*\)/[0-9]* passed#\1#p')"
   n="$(echo "$line" | sed -n 's#GUI tests: [0-9]*/\([0-9]*\) passed#\1#p')"
   ran=$(( ran + ${n:-0} ))
+  # A crash after the verdict (at exit, as the app's statics are torn
+  # down) is a crash: the handler's banner fails the shard as a test does.
+  if grep -aq '=== fatal signal' "$WORK/shard$c.log"; then
+    line="${line:+$line, }then a fatal signal"
+    ok=crashed
+  fi
   if [ -z "$line" ] || [ "$ok" != "$n" ]; then
     failed=1
     echo "--- shard $c FAILED ${line:+($line)} ---"
