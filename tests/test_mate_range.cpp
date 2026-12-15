@@ -173,6 +173,32 @@ TEST_CASE("A hinge's range ends where its leaf first touches the stop",
   CHECK(h.r.asmDoc.FindMateById(h.r.mate)->rotation.value == 0.0);
 }
 
+TEST_CASE("A spring's part does not end a range, in the copies a job "
+          "searches",
+          "[assembly][limits][mate_range][spring]") {
+  // A coil between the arm and the carrier stands where the stop would be
+  // met: its part is the spring's to write at every length, so the arm
+  // turns through it. The search runs on copies (ui::StartMateRange), so
+  // the copy must still know whose output the part is.
+  Hinge h = MakeHinge(true);
+  h.r.parts[3]->SetSpringOwner({7, 9});
+  std::map<uint64_t, std::unique_ptr<Document>> copies;
+  for (const auto& [id, doc] : h.r.parts)
+    copies[id] = Document::CopyWithGeometry(*doc);
+  REQUIRE(copies[3]->SpringOwnerOf().IsSet());
+  const assembly::PartResolver parts = [&copies](uint64_t id,
+                                                 uint64_t) -> const Document* {
+    const auto it = copies.find(id);
+    return it == copies.end() ? nullptr : it->second.get();
+  };
+  const motion::RangeResult res =
+      motion::FindRange(h.r.asmDoc, parts, nullptr, {h.r.mate});
+  INFO(res.error);
+  REQUIRE(res.error.empty());
+  CHECK(res.up.state == motion::RangeEnd::State::Free);
+  CHECK(res.down.state == motion::RangeEnd::State::Free);
+}
+
 TEST_CASE("A slider's range is its travel in the slot",
           "[assembly][limits][mate_range]") {
   Rig r;
