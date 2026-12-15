@@ -126,10 +126,14 @@ Outline SectionOutline(const TopoDS_Shape& shape, double z, double deflection,
       BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0.0, 0.0, z), gp_Dir(0, 0, 1)),
                               -half, half, -half, half)
           .Face();
+  // With the p-curves asked for, the section's tolerance is checked
+  // against them; without, OCCT projects points of every curve onto the
+  // body's faces, a grid search each, and a cut took ~0.2 s instead of ~10 ms
+  // on a cam's swept flank (docs/performance/README.md#contact-sections).
   BRepAlgoAPI_Section sec;
   sec.Approximation(Standard_True);
-  sec.ComputePCurveOn1(Standard_False);
-  sec.ComputePCurveOn2(Standard_False);
+  sec.ComputePCurveOn1(Standard_True);
+  sec.ComputePCurveOn2(Standard_True);
   if (!cad::BuildNonDestructive(sec, shape, plane) || sec.Shape().IsNull()) {
     if (why)
       *why = "sectioning it across the cam's axis failed";
@@ -280,10 +284,10 @@ Outline UnrolledOutline(const TopoDS_Shape& shape, double radius, double theta0,
                       radius),
           0.0, 2.0 * kPi, 0.0, z1 - z0 + 2.0 * margin)
           .Face();
-  BRepAlgoAPI_Section sec;
+  BRepAlgoAPI_Section sec; // p-curves as SectionOutline's, for its reason
   sec.Approximation(Standard_True);
-  sec.ComputePCurveOn1(Standard_False);
-  sec.ComputePCurveOn2(Standard_False);
+  sec.ComputePCurveOn1(Standard_True);
+  sec.ComputePCurveOn2(Standard_True);
   if (!cad::BuildNonDestructive(sec, shape, cyl) || sec.Shape().IsNull()) {
     if (why)
       *why = "cutting it by the cylinder about the cam's axis failed";

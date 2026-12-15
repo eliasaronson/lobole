@@ -474,6 +474,40 @@ Two halves to the fix:
   thread count moves: every item is done once, and every result is what a
   one-thread run gives.
 
+## Contact sections
+
+A motion study over cams and followers in mesh clash mode judges each
+contact pair by the follower check's cuts across the shared width
+(`follower::Levels`, 9 levels, the cam and the follower each): 18
+`BRepAlgoAPI_Section`s a relation, again on every `run_motion_study` and
+`check_followers`. They were asked for without p-curves, and OCCT then
+checks each section curve's tolerance by projecting points of it onto the
+faces (`IntTools_FaceFace::ComputeTolReached3d` -> `Extrema_GenExtPS`, a
+grid search a point): on a cam's swept flank about 0.2 s a cut, over half
+the woodcutter's study. With the p-curves it checks against them
+(`contact::SectionOutline`, `UnrolledOutline`). The outlines move by the
+approximation's own tolerance (contact points by under 3e-5 mm, a 66 mm
+concave radius by 0.008 mm).
+
+What was left was the mesh checks' own walk: `collide::Mesh::Descend`
+transformed each of a leaf's triangles once per triangle PAIR, and
+`TransformBox` each of a node box's eight corners; a leaf's triangles are now
+placed once per leaf pair, and a box is moved by its centre and half extents
+(Arvo). The answers are the same bits.
+
+`contact_loop_smoke`'s study (the woodcutter, 49 samples, 2 contact
+relations), the instance's CPU seconds at load about 27, A/B against the
+same tree's binary before:
+
+| | `run_motion_study` CPU (wall) | `check_followers` CPU |
+|---|---|---|
+| before | 13.6-13.8 s (11.1-11.3 s) | 10.7-10.9 s |
+| p-curves | 5.9-7.0 s (2.6-4.4 s) | 2.4-2.8 s |
+| and the leaf walk | 5.5-7.0 s, mean 6.03 against 6.54 over six runs each | |
+
+The whole smoke went from close to its client's 60 s timeout on a loaded
+machine to 10 s.
+
 ## Its own test
 
 `bench_harness_smoke` (headless suite, label `bench`) runs
