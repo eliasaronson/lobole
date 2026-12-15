@@ -1,0 +1,668 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "core/MateRange.h"
+
+#include "core/Angles.h"
+#include "core/Document.h"
+#include "core/Measure.h"
+#include "core/MeshCollide.h"
+#include "core/MotionPairs.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <map>
+#include <set>
+#include <tuple>
+
+namespace motion {
+
+namespace {
+
+using pairs::Key;
+using pairs::Placed;
+
+constexpr double kTurn = 2.0 * 3.14159265358979323846;
+
+// The step a derived search takes is at least the bound over this many: a
+// sliver of sheet at the end of a long arm would otherwise ask for tens of
+// thousands of solves. A count, not a length.
+constexpr double kMaxSteps = 2000.0;
+// Poses kept behind the walk, to step back to when the meshes missed a
+// shallow overlap at the step before the one that found it.
+constexpr size_t kKeep = 8;
+
+const char* TypeWord(MateType t) {
+  switch (t) {
+  case MateType::Fastened:
+    return "fastened";
+  case MateType::Revolute:
+    return "revolute";
+  case MateType::Slider:
+    return "slider";
+  case MateType::Cylindrical:
+    return "cylindrical";
+  case MateType::Planar:
+    return "planar";
+  case MateType::Ball:
+    return "ball";
+  }
+  return "?";
+}
+
+std::string MateLabel(const Mate& m) {
+  return "mate " + std::to_string(m.id) +
+         (m.name.empty() ? std::string() : " ('" + m.name + "')");
+}
+
+// What Solve changes: every placement and every mate's value. Restored
+// element by element, so the driver pointer stays.
+struct Pose {
+  std::vector<Occurrence> occurrences;
+  std::vector<Mate> mates;
+  double value = 0.0;
+  Pose() = default;
+  Pose(const AssemblyDocument& d, double v)
+      : occurrences(d.GetOccurrences()), mates(d.GetMates()), value(v) {}
+  void Restore(AssemblyDocument& d) const {
+    auto& o = d.GetOccurrences();
+    auto& m = d.GetMates();
+    for (size_t k = 0; k < o.size() && k < occurrences.size(); k++)
+      o[k] = occurrences[k];
+    for (size_t k = 0; k < m.size() && k < mates.size(); k++)
+      m[k] = mates[k];
+  }
+};
+
+// A body of one part at one pose: the key it moves with and the body (two
+// occurrences of one part share their Body).
+using BodyId = std::pair<Key, const Body*>;
+using PairId = std::pair<BodyId, BodyId>;
+
+PairId MakePair(const Placed& a, const Placed& b) {
+  BodyId x{a.key, a.body}, y{b.key, b.body};
+  return x < y ? PairId{x, y} : PairId{y, x};
+}
+
+bool SameMatrix(const glm::dmat4& a, const glm::dmat4& b, double tol) {
+  for (int c = 0; c < 4; c++)
+    for (int r = 0; r < 4; r++)
+      if (std::abs(a[c][r] - b[c][r]) > tol)
+        return false;
+  return true;
+}
+
+// The box corners of a body in its own coordinates.
+std::array<glm::dvec3, 8> Corners(const glm::dvec3& lo, const glm::dvec3& hi) {
+  std::array<glm::dvec3, 8> c;
+  for (int k = 0; k < 8; k++)
+    c[k] = {k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z};
+  return c;
+}
+
+struct LocalBox {
+  glm::dvec3 lo{0.0}, hi{0.0};
+  bool ok = false;
+};
+
+class Search {
+public:
+  Search(const AssemblyDocument& asmDocIn, const assembly::PartResolver& parts,
+         const assembly::AssemblyResolver& assemblies, const RangeAsk& ask,
+         const std::function<bool()>& cancelled,
+         const std::function<void(double)>& progress, MeshCache& meshes,
+         RangeResult& out)
+      : m_asm(asmDocIn), m_parts(parts), m_assemblies(assemblies), m_ask(ask),
+        m_cancelled(cancelled), m_progress(progress), m_meshes(meshes),
+        m_out(out) {}
+
+  void Run() {
+    // The copy: the driver's own range is what is being found, so it does
+    // not hold the drive.
+    if (Mate* m = m_asm.FindMateById(m_ask.mate)) {
+      if (m_ask.dof == MateDof::Rotation)
+        m->rotationRange.reset();
+      else
+        m->offsetRange.reset();
+    }
+    m_ex = m_assemblies ? assembly::ExpandFlexible(m_asm, m_parts, m_assemblies)
+                        : assembly::FlexibleExpansion{m_asm};
+    for (const assembly::FlexibleUnit& u : m_ex.units)
+      if (u.error.empty())
+        m_flexible.insert(u.root);
+    m_driver = m_ex.doc.FindMateById(m_ask.mate);
+    if (m_driver == nullptr) {
+      m_out.error = "mate " + std::to_string(m_ask.mate) + " is gone";
+      return;
+    }
+    m_out.turns = m_ask.dof == MateDof::Rotation;
+    const double v0 = assembly::MateDofValue(*m_driver, m_ask.dof);
+    m_out.start = v0;
+    std::string why;
+    if (!SolveAt(v0, &why)) {
+      m_out.error = "the assembly does not solve where the mate stands: " + why;
+      return;
+    }
+    if (!Place(m_start)) {
+      m_out.error = "the assembly does not flatten where the mate stands";
+      return;
+    }
+    const Pose base(m_ex.doc, v0);
+    for (const Placed& p : m_start)
+      m_startWorld.emplace(p.key, p.world);
+    glm::dvec3 lo(1e300), hi(-1e300);
+    for (const Placed& p : m_start) {
+      lo = glm::min(lo, p.lo);
+      hi = glm::max(hi, p.hi);
+    }
+    const double diag = m_start.empty() ? 0.0 : glm::length(hi - lo);
+    if (!(diag > 0.0)) {
+      m_out.error = "the assembly places no matter: there is nothing to "
+                    "collide";
+      return;
+    }
+
+    // Which parts move, and how fast: a probe a hair each way. The bound
+    // for a slide is the box of everything: past it a part moving that far
+    // has left everything else behind.
+    const double boundGuess = m_out.turns ? kTurn : diag;
+    const double probe = 1e-4 * boundGuess;
+    double rate = 0.0;
+    std::set<Key> moving;
+    bool probed = false;
+    std::string probeWhy;
+    for (const double sgn : {1.0, -1.0}) {
+      base.Restore(m_ex.doc);
+      std::vector<Placed> at;
+      if (!SolveAt(v0 + sgn * probe, &probeWhy) || !Place(at))
+        continue;
+      probed = true;
+      std::map<Key, glm::dmat4> w;
+      for (const Placed& p : at)
+        w.emplace(p.key, p.world);
+      for (const Placed& p : m_start) {
+        const auto it = w.find(p.key);
+        if (it == w.end() || SameMatrix(it->second, p.world, 1e-12 * diag))
+          continue;
+        moving.insert(p.key);
+        const LocalBox& b = Box(p.body);
+        if (!b.ok)
+          continue;
+        for (const glm::dvec3& c : Corners(b.lo, b.hi)) {
+          const glm::dvec3 now = glm::dvec3(it->second * glm::dvec4(c, 1.0));
+          const glm::dvec3 was = glm::dvec3(p.world * glm::dvec4(c, 1.0));
+          rate = std::max(rate, glm::length(now - was) / probe);
+        }
+      }
+      break;
+    }
+    base.Restore(m_ex.doc);
+    if (!probed) {
+      // Locked where it stands, both ways.
+      for (RangeEnd* e : {&m_out.up, &m_out.down}) {
+        e->state = probeWhy.find("limit") != std::string::npos
+                       ? RangeEnd::State::Limit
+                       : RangeEnd::State::Locked;
+        e->value = v0;
+        e->why = probeWhy;
+      }
+      return;
+    }
+    if (moving.empty() || !(rate > 0.0)) {
+      m_out.error = "driving " + MateLabel(*m_asm.FindMateById(m_ask.mate)) +
+                    " moves nothing (a configuration that holds it, or "
+                    "nothing placed on its moving side)";
+      return;
+    }
+    for (const Placed& p : m_start)
+      if (moving.count(p.key) &&
+          std::find(m_out.moving.begin(), m_out.moving.end(), p.name) ==
+              m_out.moving.end())
+        m_out.moving.push_back(p.name);
+
+    // The step: the fastest point moves at most half the thinnest body that
+    // moves or that the moving ones can reach, so nothing passes through
+    // anything between two steps.
+    m_out.rateMm = rate;
+    m_out.bound = m_out.turns ? kTurn : diag / rate;
+    glm::dvec3 rlo(1e300), rhi(-1e300);
+    for (const Placed& p : m_start)
+      if (moving.count(p.key)) {
+        rlo = glm::min(rlo, p.lo);
+        rhi = glm::max(rhi, p.hi);
+      }
+    const double reach =
+        m_out.turns ? std::min(2.0 * rate, diag) : m_out.bound * rate;
+    rlo -= glm::dvec3(reach);
+    rhi += glm::dvec3(reach);
+    double thin = 1e300;
+    for (const Placed& p : m_start) {
+      const bool inReach =
+          moving.count(p.key) ||
+          !(p.lo.x > rhi.x || p.hi.x < rlo.x || p.lo.y > rhi.y ||
+            p.hi.y < rlo.y || p.lo.z > rhi.z || p.hi.z < rlo.z);
+      const LocalBox& b = Box(p.body);
+      if (!inReach || !b.ok)
+        continue;
+      const glm::dvec3 e = b.hi - b.lo;
+      const double least = std::min({e.x, e.y, e.z});
+      if (least > 0.0)
+        thin = std::min(thin, least);
+    }
+    if (thin > 1e299)
+      thin = diag;
+    m_out.thinMm = thin;
+    m_out.stepStated = m_ask.step > 0.0;
+    m_out.step = m_out.stepStated
+                     ? m_ask.step
+                     : std::max(0.5 * thin / rate, m_out.bound / kMaxSteps);
+    m_out.resolution = std::min(1e-3 * thin / rate, 0.25 * m_out.step);
+
+    for (int dir = 0; dir < 2 && !m_out.cancelled; dir++) {
+      base.Restore(m_ex.doc);
+      m_dirShare = dir;
+      Walk(dir == 0 ? 1.0 : -1.0, base, dir == 0 ? m_out.up : m_out.down);
+    }
+  }
+
+private:
+  const LocalBox& Box(const Body* b) {
+    const auto it = m_boxes.find(b);
+    if (it != m_boxes.end())
+      return it->second;
+    LocalBox box;
+    std::vector<Body> one(1);
+    one[0].shape = b->shape;
+    box.ok = Measure::WorldBounds(one, glm::dmat4(1.0), box.lo, box.hi);
+    return m_boxes.emplace(b, box).first->second;
+  }
+
+  bool SolveAt(double v, std::string* why) {
+    assembly::SetMateDof(*m_driver, m_ask.dof, v);
+    assembly::PropagateRelations(m_ex.doc, m_driver->id, m_parts);
+    const assembly::SolveReport rep =
+        assembly::Solve(m_ex.doc, m_parts, m_assemblies,
+                        {m_driver->id, m_ask.dof}, /*diagnose=*/false);
+    m_out.solves++;
+    if (!rep.limits.empty()) {
+      const assembly::SolveReport::Limit& l = rep.limits.front();
+      if (why)
+        *why = "'" + l.name + "' reaches its " +
+               assembly::RangedValueName(l.value) + " limit " +
+               assembly::FormatRangedValue(l.value, l.bound);
+      return false;
+    }
+    if (rep.erroredMates == 0 && rep.loopsClosed)
+      return true;
+    if (why) {
+      std::string names;
+      int n = 0;
+      for (const Mate& m : m_ex.doc.GetMates()) {
+        if (m.error.empty())
+          continue;
+        if (n++ < 3) {
+          const auto it = m_ex.mateOf.find(m.id);
+          const std::string label =
+              m.name.empty() ? "mate " + std::to_string(it == m_ex.mateOf.end()
+                                                            ? m.id
+                                                            : it->second.second)
+                             : "'" + m.name + "'";
+          names += (names.empty() ? "" : "; ") + label + ": " + m.error;
+        }
+      }
+      *why = (!rep.loopsClosed ? "the loop does not close (it misses by " +
+                                     std::to_string(rep.residualMm) + " mm)"
+                               : std::string("the solve fails")) +
+             (names.empty() ? std::string() : " -- " + names);
+    }
+    return false;
+  }
+
+  // The bodies where the last solve put them.
+  bool Place(std::vector<Placed>& placed) {
+    const bool collapse = !m_ex.units.empty();
+    if (collapse)
+      assembly::CollapseFlexible(m_ex, m_asm, nullptr);
+    const AssemblyDocument& solved = collapse ? m_asm : m_ex.doc;
+    auto flat = assembly::Flatten(solved, m_parts, m_assemblies);
+    if (!flat)
+      return false;
+    placed = pairs::PlaceBodies(solved, *flat, m_flexible);
+    return true;
+  }
+
+  bool Moved(const Key& a, const Key& b, const std::map<Key, glm::dmat4>& w) {
+    const auto a0 = m_startWorld.find(a), b0 = m_startWorld.find(b);
+    const auto a1 = w.find(a), b1 = w.find(b);
+    if (a0 == m_startWorld.end() || b0 == m_startWorld.end() || a1 == w.end() ||
+        b1 == w.end())
+      return true;
+    return !SameMatrix(glm::inverse(a0->second) * b0->second,
+                       glm::inverse(a1->second) * b1->second, 1e-9);
+  }
+
+  // Whether this body pair already overlapped where the mate stood: asked
+  // once, exactly, the first time the pair is a candidate.
+  bool Excluded(const PairId& id) {
+    const auto it = m_preclash.find(id);
+    if (it != m_preclash.end())
+      return it->second;
+    const Placed* a = nullptr;
+    const Placed* b = nullptr;
+    for (const Placed& p : m_start) {
+      if (p.key == id.first.first && p.body == id.first.second)
+        a = &p;
+      if (p.key == id.second.first && p.body == id.second.second)
+        b = &p;
+    }
+    bool clash = false;
+    if (a && b && pairs::BoxesOverlap(*a, *b)) {
+      m_out.exactChecks++;
+      const pairs::Hit h = pairs::ExactHit(*a, *b, nullptr);
+      clash = h.hit;
+      if (clash) {
+        RangePair r = PairOf(*a, *b);
+        r.volume = h.volume;
+        r.centroid = h.centroid;
+        m_out.excluded.push_back(std::move(r));
+      }
+    }
+    m_preclash.emplace(id, clash);
+    return clash;
+  }
+
+  static RangePair PairOf(const Placed& a, const Placed& b) {
+    RangePair r;
+    r.a = a.key.first;
+    r.aInner = a.key.second;
+    r.b = b.key.first;
+    r.bInner = b.key.second;
+    r.aName = a.name;
+    r.bName = b.name;
+    return r;
+  }
+
+  struct Clash {
+    PairId id;
+    RangePair pair;
+  };
+
+  // The pairs the motion moved that clash exactly at `placed`: box, then
+  // mesh, then the boolean. `forced` pairs skip the mesh (near the first
+  // touch a mesh can miss an overlap shallower than its deflection).
+  std::vector<Clash> Check(const std::vector<Placed>& placed,
+                           const std::set<PairId>& forced) {
+    std::map<Key, glm::dmat4> w;
+    for (const Placed& p : placed)
+      w.emplace(p.key, p.world);
+    std::map<std::pair<Key, Key>, bool> moved;
+    std::vector<Clash> out;
+    for (size_t i = 0; i < placed.size(); i++)
+      for (size_t j = i + 1; j < placed.size(); j++) {
+        const Placed& a = placed[i];
+        const Placed& b = placed[j];
+        if (a.key == b.key || !pairs::BoxesOverlap(a, b))
+          continue;
+        const auto kk =
+            a.key < b.key ? std::pair{a.key, b.key} : std::pair{b.key, a.key};
+        auto mv = moved.find(kk);
+        if (mv == moved.end())
+          mv = moved.emplace(kk, Moved(a.key, b.key, w)).first;
+        if (!mv->second)
+          continue; // rigid to each other: the motion cannot change it
+        m_out.pairsScreened++;
+        const PairId id = MakePair(a, b);
+        if (!forced.count(id)) {
+          m_out.meshChecks++;
+          if (!pairs::MeshHit(a, b, m_meshes, 0.0).hit)
+            continue; // clear, or touching on a surface
+        }
+        if (Excluded(id))
+          continue;
+        m_out.exactChecks++;
+        const pairs::Hit h = pairs::ExactHit(a, b, nullptr);
+        if (!h.hit)
+          continue;
+        Clash c{id, PairOf(a, b)};
+        c.pair.volume = h.volume;
+        c.pair.centroid = h.centroid;
+        out.push_back(std::move(c));
+      }
+    std::sort(out.begin(), out.end(), [](const Clash& x, const Clash& y) {
+      return x.pair.volume > y.pair.volume;
+    });
+    return out;
+  }
+
+  static std::set<PairId> Ids(const std::vector<Clash>& cs) {
+    std::set<PairId> s;
+    for (const Clash& c : cs)
+      s.insert(c.id);
+    return s;
+  }
+
+  // From `lo` (solves) toward `hiValue` (does not): the last value that
+  // solves, to the resolution, and what the solve said past it.
+  void LockedEnd(Pose lo, double hiValue, std::string why, RangeEnd& end) {
+    double hi = hiValue;
+    while (std::abs(hi - lo.value) > m_out.resolution && !Cancelled()) {
+      const double mid = 0.5 * (lo.value + hi);
+      lo.Restore(m_ex.doc);
+      std::string w;
+      if (SolveAt(mid, &w))
+        lo = Pose(m_ex.doc, mid);
+      else {
+        hi = mid;
+        why = w;
+      }
+    }
+    end.state = why.find(" limit ") != std::string::npos
+                    ? RangeEnd::State::Limit
+                    : RangeEnd::State::Locked;
+    end.value = lo.value;
+    end.why = why;
+  }
+
+  bool Cancelled() {
+    if (m_cancelled && m_cancelled())
+      m_out.cancelled = true;
+    return m_out.cancelled;
+  }
+
+  void Walk(double sgn, const Pose& base, RangeEnd& end) {
+    const double v0 = base.value;
+    std::deque<Pose> behind{base}; // clear poses, the latest last
+    for (size_t k = 1;; k++) {
+      if (Cancelled())
+        return;
+      const double travel = std::min(double(k) * m_out.step, m_out.bound);
+      const double v = v0 + sgn * travel;
+      end.steps = k;
+      if (m_progress)
+        m_progress(0.5 * m_dirShare + 0.5 * travel / m_out.bound);
+      std::string why;
+      std::vector<Placed> at;
+      if (!SolveAt(v, &why)) {
+        LockedEnd(behind.back(), v, why, end);
+        return;
+      }
+      if (!Place(at)) {
+        LockedEnd(behind.back(), v, "the assembly does not flatten", end);
+        return;
+      }
+      std::vector<Clash> hits = Check(at, {});
+      if (hits.empty()) {
+        behind.emplace_back(m_ex.doc, v);
+        if (behind.size() > kKeep)
+          behind.pop_front();
+        if (travel >= m_out.bound) {
+          end.state = RangeEnd::State::Free;
+          end.value = v;
+          return;
+        }
+        continue;
+      }
+      // The clash lies after the latest pose that is clear of it. The mesh
+      // said clear there, which a shallow overlap can pass: ask exactly,
+      // stepping back while it clashes.
+      double hiValue = v;
+      while (behind.size() > 1) {
+        behind.back().Restore(m_ex.doc);
+        std::vector<Placed> back;
+        if (!Place(back))
+          break;
+        std::vector<Clash> there = Check(back, Ids(hits));
+        if (there.empty())
+          break;
+        hits = std::move(there);
+        hiValue = behind.back().value;
+        behind.pop_back();
+      }
+      Bisect(behind.back(), hiValue, std::move(hits), end);
+      return;
+    }
+  }
+
+  void Bisect(Pose lo, double hi, std::vector<Clash> hits, RangeEnd& end) {
+    while (std::abs(hi - lo.value) > m_out.resolution && !Cancelled()) {
+      const double mid = 0.5 * (lo.value + hi);
+      lo.Restore(m_ex.doc);
+      std::string why;
+      std::vector<Placed> at;
+      if (!SolveAt(mid, &why) || !Place(at)) {
+        // The solve fails before the parts meet.
+        LockedEnd(lo, mid, why, end);
+        return;
+      }
+      std::vector<Clash> there = Check(at, Ids(hits));
+      if (there.empty())
+        lo = Pose(m_ex.doc, mid);
+      else {
+        hi = mid;
+        hits = std::move(there);
+      }
+    }
+    end.state = RangeEnd::State::Collides;
+    end.value = lo.value;
+    end.clashAt = hi;
+    end.pair = hits.front().pair;
+  }
+
+  AssemblyDocument m_asm; // the copy
+  const assembly::PartResolver& m_parts;
+  const assembly::AssemblyResolver& m_assemblies;
+  const RangeAsk& m_ask;
+  const std::function<bool()>& m_cancelled;
+  const std::function<void(double)>& m_progress;
+  MeshCache& m_meshes;
+  RangeResult& m_out;
+
+  assembly::FlexibleExpansion m_ex;
+  std::set<uint64_t> m_flexible;
+  Mate* m_driver = nullptr;
+  std::vector<Placed> m_start;
+  std::map<Key, glm::dmat4> m_startWorld;
+  std::map<const Body*, LocalBox> m_boxes;
+  std::map<PairId, bool> m_preclash;
+  int m_dirShare = 0;
+};
+
+} // namespace
+
+std::string WhyNotRange(const AssemblyDocument& asmDoc, uint64_t mateId,
+                        std::optional<MateDof> dof,
+                        const assembly::AssemblyResolver& assemblies,
+                        MateDof* resolved) {
+  const Mate* m = asmDoc.FindMateById(mateId);
+  if (m == nullptr) {
+    std::string have;
+    for (const Mate& o : asmDoc.GetMates())
+      have += (have.empty() ? "" : ", ") + std::to_string(o.id) +
+              (o.name.empty() ? std::string() : " (" + o.name + ")");
+    return "no mate " + std::to_string(mateId) +
+           "; mates: " + (have.empty() ? std::string("none") : have);
+  }
+  const char* kinds = "a range is found for one value that turns or slides: "
+                      "a revolute's rotation, a slider's offset, or a "
+                      "cylindrical's rotation or offset (named by `dof`)";
+  if (m->type != MateType::Revolute && m->type != MateType::Slider &&
+      m->type != MateType::Cylindrical)
+    return MateLabel(*m) + " is a " + TypeWord(m->type) + " mate; " + kinds +
+           (m->type == MateType::Ball
+                ? "; a ball turns about every axis, and its cone is set by "
+                  "hand"
+                : std::string());
+  if (!dof) {
+    if (m->type == MateType::Cylindrical)
+      return MateLabel(*m) +
+             " is cylindrical: it turns and slides, so name which "
+             "(`dof`: rotation | offset)";
+    dof = m->type == MateType::Slider ? MateDof::Offset : MateDof::Rotation;
+  }
+  if (!assembly::MateHasDof(m->type, *dof))
+    return MateLabel(*m) + " is a " + TypeWord(m->type) + " mate and has no " +
+           (*dof == MateDof::Rotation ? "rotation" : "offset") + "; " + kinds;
+  // Whatever keeps a motion study from driving it, it keeps the search from
+  // driving it too.
+  MotionStudy s;
+  s.driverMate = mateId;
+  s.driverDof = *dof;
+  s.from = s.to = assembly::MateDofValue(*m, *dof);
+  s.samples = 2;
+  s.checkClash = false;
+  if (std::string why = WhyNot(asmDoc, s, assemblies); !why.empty())
+    return why;
+  if (resolved)
+    *resolved = *dof;
+  return {};
+}
+
+RangeResult
+FindRange(const AssemblyDocument& asmDoc, const assembly::PartResolver& parts,
+          const assembly::AssemblyResolver& assemblies, const RangeAsk& ask,
+          const std::function<bool()>& cancelled,
+          const std::function<void(double)>& progress, MeshCache* meshes) {
+  const auto t0 = std::chrono::steady_clock::now();
+  RangeResult out;
+  out.error = WhyNotRange(asmDoc, ask.mate, ask.dof, assemblies);
+  if (out.error.empty()) {
+    MeshCache own;
+    Search s(asmDoc, parts, assemblies, ask, cancelled, progress,
+             meshes ? *meshes : own, out);
+    s.Run();
+  }
+  out.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+          .count();
+  return out;
+}
+
+std::string RangeEndText(const RangeResult& r, const RangeEnd& e) {
+  const auto fmt = [&](double v) {
+    char buf[64];
+    if (r.turns)
+      std::snprintf(buf, sizeof buf, "%.2f°", angles::ToDegrees(v));
+    else
+      std::snprintf(buf, sizeof buf, "%.3f mm", v);
+    return std::string(buf);
+  };
+  switch (e.state) {
+  case RangeEnd::State::Free:
+    return r.turns ? "free: nothing collides over a full turn"
+                   : "free: nothing collides over " +
+                         fmt(std::abs(e.value - r.start)) + " of travel";
+  case RangeEnd::State::Collides:
+    return fmt(e.value) + ": " + e.pair.aName + " hits " + e.pair.bName;
+  case RangeEnd::State::Locked:
+    return fmt(e.value) + ": locked -- " + e.why;
+  case RangeEnd::State::Limit:
+    return fmt(e.value) + ": held -- " + e.why;
+  }
+  return {};
+}
+
+} // namespace motion

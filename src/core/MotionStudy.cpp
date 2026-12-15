@@ -12,6 +12,7 @@
 #include "core/InputHash.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
+#include "core/MotionPairs.h"
 #include "core/Parallel.h"
 #include "core/io/Serialization.h"
 
@@ -369,11 +370,7 @@ std::string WhyNot(const AssemblyDocument& asmDoc, const MotionStudy& study,
 
 namespace {
 
-// What a clash check keys a body by: its top-level occurrence and, inside a
-// FLEXIBLE placement (v129), the occurrence of that placement's sub-assembly
-// it belongs to — a plunger and its barrel are two keys under one root, and
-// are checked against each other. {root, 0} everywhere else.
-using Key = std::pair<uint64_t, uint64_t>;
+using pairs::Key;
 
 // Which keys move relative to each other over the study, read off a
 // kinematics-only pass through every sample.
@@ -819,14 +816,9 @@ private:
 // too; the checks have the rest.
 constexpr double kSolveShare = 0.1;
 
-// One placed body at one sample, for the pair sweep.
-struct Placed {
-  Key key; // {top-level occurrence, inner occurrence or 0}
-  std::string name;
-  const Body* body = nullptr;
-  glm::dmat4 world{1.0};
-  glm::dvec3 lo{0.0}, hi{0.0}; // world box
-};
+} // namespace
+
+namespace pairs {
 
 // A mesh per LOCAL shape, built once for the whole run and placed by matrix
 // at every sample — the only reason 48 samples of a 250-occurrence sweep is
@@ -844,25 +836,12 @@ MeshFor(MeshCache& cache, const CADShape& shape, double deflectionMm) {
   return mesh;
 }
 
-bool WorldBox(const Body& b, const glm::dmat4& world, glm::dvec3& lo,
-              glm::dvec3& hi) {
+static bool WorldBox(const Body& b, const glm::dmat4& world, glm::dvec3& lo,
+                     glm::dvec3& hi) {
   std::vector<Body> one(1);
   one[0].shape = b.shape;
   return Measure::WorldBounds(one, world, lo, hi);
 }
-
-// One pair's answer.
-struct Hit {
-  bool cached = false;
-  bool hit = false, known = false;
-  bool touching = false; // a mesh check: met on the surface only
-  double volume = 0.0, deflection = 0.0;
-  glm::dvec3 centroid{0.0}, bboxMin{0.0}, bboxMax{0.0};
-  // The press fits the exact check relieved (Measure::SetContact).
-  std::vector<Measure::SetContact::PressFit> pressFits;
-  // ... and the snap hooks' noses.
-  std::vector<Measure::SetContact::SnapEngagement> snaps;
-};
 
 // The boolean. ContactBetween, not InterferenceVolume: it is the same boolean
 // and it hands back WHERE the overlap is as well as how much, which is what
@@ -954,6 +933,12 @@ std::vector<Placed> PlaceBodies(const AssemblyDocument& asmDoc,
   }
   return placed;
 }
+
+} // namespace pairs
+
+namespace {
+
+using namespace pairs;
 
 // A contact relation's cam and follower, as the mesh check judges them.
 // They stand tangent by design, and on a curved flank a tessellation

@@ -128,6 +128,7 @@ add_executable(designer_tests
     test_assembly_loops.cpp
     test_solver_clusters.cpp
     test_mate_limits.cpp
+    test_mate_range.cpp
     test_assembly_exprs.cpp
     test_job_exprs.cpp
     test_drawing_exprs.cpp

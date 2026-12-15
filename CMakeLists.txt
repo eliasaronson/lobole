@@ -607,6 +607,7 @@ set(core_sources
     src/core/MotionStudy.cpp
     src/core/MotionValue.cpp
     src/core/MotionClearance.cpp
+    src/core/MateRange.cpp
     src/core/MotionSweep.cpp
     src/core/MateReactions.cpp
     src/core/SpringEquilibrium.cpp
