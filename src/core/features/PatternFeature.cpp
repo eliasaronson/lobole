@@ -437,12 +437,14 @@ bool PatternFeature::Execute(RegenContext& ctx) {
         material = b.material;
         break;
       }
-  std::string fuseErr;
-  const bool ok =
-      FuseInstancesReplacingSource(ctx.bodies, sourceId, std::move(instances),
-                                   m_name, material, GetId(), &fuseErr);
+  std::string fuseErr, fuseWarning;
+  const bool ok = FuseInstancesReplacingSource(
+      ctx.bodies, sourceId, std::move(instances), m_name, material, GetId(),
+      &fuseErr, &fuseWarning);
   if (!ok)
     SetError(fuseErr.empty() ? "pattern failed" : fuseErr);
+  else if (!fuseWarning.empty())
+    SetWarning(fuseWarning);
   else
     CarryMarks(ctx.bodies, marks, tags, true, GetId());
   return ok;
@@ -541,21 +543,29 @@ bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
         amin.y <= bmax.y + kTouch && bmin.y <= amax.y + kTouch &&
         amin.z <= bmax.z + kTouch && bmin.z <= amax.z + kTouch;
     if (boxesMeet) {
-      ElementMap fusedMap;
-      std::string err;
-      CADShape fused =
-          topo::BooleanNamed(BooleanOp::Union, seed.shape, seed.elementMap,
-                             reflected, reflectedMap, GetId(), fusedMap, &err);
-      if (!fused.IsValid()) {
-        SetError("fusing '" + seed.name + "' with its reflection failed" +
-                 (err.empty() ? std::string{} : ": " + err));
+      // A checked union (CheckedBooleanNamed): a coil crossing its own
+      // reflection came back from the kernel EMPTY, and was kept as the
+      // seed's body with no word said
+      // (docs/modeling/README.md#a-boolean-is-checked-before-it-is-kept).
+      CheckedBoolean fused = CheckedBooleanNamed(
+          m_name, BooleanOp::Union, seed.name, seed.shape, seed.elementMap,
+          reflected, reflectedMap, GetId());
+      if (!fused.refusal.empty()) {
+        SetError(fused.refusal);
         return false;
       }
+      if (!fused.shape.IsValid()) {
+        SetError("fusing '" + seed.name + "' with its reflection failed" +
+                 (fused.error.empty() ? std::string{} : ": " + fused.error));
+        return false;
+      }
+      if (fused.fuzzy > 0.0)
+        SetWarning(fused.warning);
       const size_t parts =
           seed.shape.SplitSolids().size() + reflected.SplitSolids().size();
-      if (fused.SplitSolids().size() < parts) {
-        seed.shape = std::move(fused);
-        seed.elementMap = std::move(fusedMap);
+      if (fused.shape.SplitSolids().size() < parts) {
+        seed.shape = std::move(fused.shape);
+        seed.elementMap = std::move(fused.map);
         seed.massShares *= 2;
         std::vector<Body> one;
         one.push_back(std::move(seed));

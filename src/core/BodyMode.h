@@ -137,11 +137,14 @@ bool ApplyBodyModeReporting(std::vector<Body>& bodies, CADShape shape,
 // become separate bodies. Each instance's names travel with it through the
 // fuse, so a patterned body's faces can be picked, threaded and fitted like
 // the seed's — the caller suffixes them per instance ("4/g7" -> "4/g7#2"),
-// the convention patterned CUTS already use. Returns false if no source body
-// was found or the fuse failed; `error` (optional) receives the reason for
-// callers to SetError.
+// the convention patterned CUTS already use. Each union is a checked one
+// (CheckedBooleanNamed): a fuse the kernel answered with less than it joined
+// -- a coil fused with its own crossing copy came back EMPTY -- is refused.
+// Returns false if no source body was found or the fuse failed or was
+// refused; `error` (optional) receives the reason for callers to SetError,
+// and `warning` (optional) what a fuzzy retry saved.
 bool FuseInstancesReplacingSource(
     std::vector<Body>& bodies, uint64_t sourceId,
     std::vector<std::pair<CADShape, ElementMap>> instances,
     const std::string& name, const std::string& material, uint64_t ownerId,
-    std::string* error = nullptr);
+    std::string* error = nullptr, std::string* warning = nullptr);

@@ -12,10 +12,12 @@
 #include "core/Feature.h"
 #include "core/MassProps.h"
 #include "core/features/ConvexHullFeature.h"
+#include "core/features/CurveFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SweepFeature.h"
 #include "core/io/Serialization.h"
 
 #include <filesystem>
@@ -108,6 +110,56 @@ TEST_CASE("Mirror of a body touching the plane merges into one body",
 
   REQUIRE(doc.GetBodies().size() == 1); // [-2,2]x[0,2]x[0,2]
   CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(16.0, 1e-4));
+}
+
+// A coil (reference part 30) mirrored about YZ crosses its reflection, and
+// the kernel's fuse of the two came back EMPTY: the mirror kept a body of
+// volume 0 as the seed's and said nothing (the action matrix's
+// reference/30-coil body.mirror). About XZ it kept a third of a turn. A
+// mirror's union is checked as an Add's is: it keeps at least the seed, or
+// it fails, saying why
+// (docs/modeling/README.md#a-boolean-is-checked-before-it-is-kept).
+TEST_CASE("Mirror of a coil across its own crossing never loses the coil",
+          "[pattern]") {
+  const PlaneType plane = GENERATE(PlaneType::YZ, PlaneType::XZ);
+  Document doc;
+  auto helix = std::make_unique<CurveFeature>("Helix", Curve3DKind::Helix);
+  helix->radius = 10.0;
+  helix->pitch = 5.0;
+  helix->turns = 3.0;
+  doc.AddFeature(std::move(helix));
+  const uint64_t path = doc.GetFeature(0)->GetId();
+  auto sk = std::make_unique<SketchFeature>(
+      "Section",
+      SketchPlane(glm::vec3(10, 0, 0), glm::vec3(0, 62.83185307179586, 5),
+                  glm::vec3(1, 0, 0)));
+  sk->AddEntity(sketch::Circle{{0, 0}, 1.0});
+  doc.AddFeature(std::move(sk));
+  const uint64_t prof = doc.GetFeature(1)->GetId();
+  doc.AddFeature(std::make_unique<SweepFeature>("Coil", prof, path));
+  const uint64_t coil = doc.GetFeature(2)->GetId();
+  REQUIRE(doc.GetBodies().size() == 1);
+  const double seed = doc.GetBodies()[0].shape.Volume();
+  REQUIRE(seed > 500.0); // pi r^2 L, L = 3 x 63.0
+
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, coil);
+  pat->basePlane = plane;
+  doc.AddFeature(std::move(pat));
+  const Feature* mirror = doc.GetFeature(3);
+  if (!mirror->GetError().empty()) {
+    // Refused: the coil is left as it was.
+    REQUIRE(doc.GetBodies().size() == 1);
+    CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(seed, 1e-9));
+    return;
+  }
+  // Built: the seed and its reflection, at least the coil's matter.
+  double total = 0.0;
+  for (const Body& b : doc.GetBodies()) {
+    CHECK(b.shape.Volume() > 1e-3 * seed);
+    total += b.shape.Volume();
+  }
+  CHECK(total >= seed * (1.0 - 1e-6));
+  CHECK(total <= 2.0 * seed * (1.0 + 1e-6));
 }
 
 // --- Expressions -------------------------------------------------------------

@@ -835,7 +835,7 @@ bool FuseInstancesReplacingSource(
     std::vector<Body>& bodies, uint64_t sourceId,
     std::vector<std::pair<CADShape, ElementMap>> instances,
     const std::string& name, const std::string& material, uint64_t ownerId,
-    std::string* error) {
+    std::string* error, std::string* warning) {
   if (instances.empty()) {
     Fail(error, "pattern produced no instances");
     return false;
@@ -856,17 +856,24 @@ bool FuseInstancesReplacingSource(
   CADShape fused = std::move(instances[0].first);
   ElementMap fusedMap = std::move(instances[0].second);
   for (size_t i = 1; i < instances.size(); i++) {
-    ElementMap out;
-    CADShape next = topo::BooleanNamed(BooleanOp::Union, fused, fusedMap,
-                                       instances[i].first, instances[i].second,
-                                       ownerId, out, nullptr);
-    if (!next.IsValid()) {
+    CheckedBoolean next =
+        CheckedBooleanNamed(name, BooleanOp::Union, name, fused, fusedMap,
+                            instances[i].first, instances[i].second, ownerId);
+    if (!next.refusal.empty()) {
       Fail(error,
-           "fusing pattern instance " + std::to_string(i + 1) + " failed");
+           "pattern instance " + std::to_string(i + 1) + ": " + next.refusal);
       return false;
     }
-    fused = std::move(next);
-    fusedMap = std::move(out);
+    if (!next.shape.IsValid()) {
+      Fail(error, "fusing pattern instance " + std::to_string(i + 1) +
+                      " failed" +
+                      (next.error.empty() ? std::string{} : ": " + next.error));
+      return false;
+    }
+    if (warning != nullptr && next.fuzzy > 0.0)
+      *warning = std::move(next.warning);
+    fused = std::move(next.shape);
+    fusedMap = std::move(next.map);
   }
   std::vector<CADShape> solids = fused.SplitSolids();
   // A pattern of a ghost is ghosts: an envelope repeated is still drawn on,
