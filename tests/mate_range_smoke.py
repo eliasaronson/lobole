@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""A mate's range from where the parts first collide, over the RPC, headless
+(docs/assemblies/README.md#finding-a-mates-range): a door on a hinge swung
+both ways into a post; the found ends checked by `interference` (clear at
+the limit, a clash just past it); the query changing nothing; `apply` with
+a margin as one undo step; and the refusals -- an unknown mate, a fastened,
+a ball and a planar mate, a cylindrical without its dof, a step or margin in
+the other DOF's unit, a margin without apply.
+"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lobole.client import Client  # noqa: E402
+from smoke_app import launch_app  # noqa: E402
+from smoke_shapes import box  # noqa: E402
+
+
+def expect(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def refused(d, method, needles, **kw):
+    try:
+        d.call(method, **kw)
+    except RuntimeError as e:
+        for needle in needles:
+            expect(needle in str(e), f"{method} refused, but not naming "
+                   f"'{needle}': {e}")
+        return str(e)
+    raise AssertionError(f"{method} was accepted: {kw}")
+
+
+def origin_mate(d, kind, a, b, **kw):
+    return d.call("add_mate", type=kind,
+                  a={"occurrence": a, "origin": True},
+                  b={"occurrence": b, "origin": True},
+                  flipped=False, **kw)["id"]
+
+
+def mate(d, mid):
+    return next(m for m in d.call("list_mates")["mates"] if m["id"] == mid)
+
+
+def clash(d, a, b):
+    return d.call("interference", a=a, b=b)["clash"]
+
+
+def main():
+    binary = sys.argv[1]
+    env = dict(os.environ)
+    env.pop("DISPLAY", None)
+    tmp = tempfile.mkdtemp(prefix="lobole_range_")
+    env["XDG_STATE_HOME"] = tmp
+    env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
+    app = launch_app(binary, env=env)
+    try:
+        d = Client.wait_for(app.port)
+        d.call("new_project")
+        d.call("add_part", name="frame")
+        box(d, (-10, -10, -40), (20, 20, 10), "Base")  # under the swing
+        d.call("add_part", name="door")
+        box(d, (20, -2, 0), (30, 4, 10), "Leaf")
+        d.call("add_part", name="post")
+        box(d, (-3, -3, 0), (6, 6, 10), "Post")
+        d.call("add_part", name="ball")
+        box(d, (-1, -1, -1), (2, 2, 2), "Knob")
+        d.call("add_assembly", name="hinged")
+        frame = d.call("add_occurrence", part="frame", fixed=True)["id"]
+        door = d.call("add_occurrence", part="door")["id"]
+        # The post on the leaf's circle, 60 degrees round.
+        post = d.call("add_occurrence", part="post", fixed=True,
+                      transform={"position": [17.5, 30.3109, 0]})["id"]
+        h = origin_mate(d, "revolute", frame, door, name="hinge")
+
+        found = d.call("mate_range", mate=h)
+        print("mate_range:", found["max"]["text"], "|", found["min"]["text"],
+              f"| {found['solves']} solves, {found['exact_checks']} exact, "
+              f"{found['seconds']:.3f} s")
+        expect(found["dof"] == "rotation", found)
+        for end in ("max", "min"):
+            expect(found[end]["state"] == "collides",
+                   f"the {end} end hits the post: {found[end]}")
+            names = {found[end]["pair"]["a_name"],
+                     found[end]["pair"]["b_name"]}
+            expect(names == {"door", "post"} or
+                   any("post" in n for n in names), found[end])
+        hi = found["max"]["limit_deg"]
+        lo = found["min"]["limit_deg"]
+        expect(0 < hi < 60, f"the door meets the post before 60: {hi}")
+        expect(-360 < lo < -180, f"the other way round: {lo}")
+        expect(found["excluded"] == [], found)
+        expect(not found["step_stated"] and found["step_deg"] > 0, found)
+        # The query changed nothing.
+        expect("limits" not in mate(d, h), "a query writes no limits")
+        expect(abs(mate(d, h)["rotation_deg"]) < 1e-9, "nor moves the mate")
+
+        # The outcome: clear at the limit, a clash a little past it.
+        res = found["resolution_deg"]
+        for at, past in ((hi, hi + 4 * res), (lo, lo - 4 * res)):
+            d.call("set_mate", id=h, rotation_deg=at)
+            expect(not clash(d, door, post), f"clear at {at}")
+            d.call("set_mate", id=h, rotation_deg=past)
+            expect(clash(d, door, post), f"a clash at {past}")
+        d.call("set_mate", id=h, rotation_deg=0)
+
+        # A stated step is used as stated.
+        stepped = d.call("mate_range", mate=h, step_deg=5)
+        expect(stepped["step_stated"] and abs(stepped["step_deg"] - 5) < 1e-9,
+               stepped)
+        expect(abs(stepped["max"]["limit_deg"] - hi) < 2 * res, stepped)
+
+        # apply: the range found, pulled in by the margin, one undo step.
+        applied = d.call("mate_range", mate=h, apply=True, margin_deg=1)
+        expect(applied.get("applied") is True, applied)
+        lim = mate(d, h)["limits"]["rotation_range_deg"]
+        expect(abs(lim[0] - (lo + 1)) < 2 * res and
+               abs(lim[1] - (hi - 1)) < 2 * res, f"written: {lim}")
+        d.call("undo")
+        expect("limits" not in mate(d, h), "one undo step takes it back")
+
+        # Refusals, each naming what is accepted; nothing runs.
+        refused(d, "mate_range", ["no mate 999", "hinge"], mate=999)
+        fixed = origin_mate(d, "fastened", frame, post, name="bolted",
+                            offset=-60)
+        refused(d, "mate_range", ["fastened", "revolute", "slider",
+                                  "cylindrical"], mate=fixed)
+        d.call("remove_mate", id=fixed)
+        knobs = [d.call("add_occurrence", part="ball",
+                        transform={"position": [0, 0, 80 + 10 * k]})["id"]
+                 for k in range(3)]
+        ball = origin_mate(d, "ball", frame, knobs[0], name="knuckle")
+        refused(d, "mate_range", ["ball", "revolute", "cone"], mate=ball)
+        cyl = origin_mate(d, "cylindrical", frame, knobs[1], name="sleeve",
+                          offset=90)
+        refused(d, "mate_range", ["cylindrical", "dof"], mate=cyl)
+        flat = origin_mate(d, "planar", frame, knobs[2], name="slide",
+                           offset=100)
+        refused(d, "mate_range", ["planar", "slider"], mate=flat)
+        refused(d, "mate_range", ["no offset", "slider"], mate=h,
+                dof="offset")
+        refused(d, "mate_range", ["step_deg"], mate=h, step_mm=1)
+        refused(d, "mate_range", ["margin_deg"], mate=h, margin_mm=1,
+                apply=True)
+        refused(d, "mate_range", ["apply"], mate=h, margin_deg=1)
+        expect("limits" not in mate(d, h), "a refused call wrote nothing")
+        d.close()
+    finally:
+        app.terminate()
+        try:
+            app.wait(timeout=10)
+        except Exception:
+            app.kill()
+    print("mate_range_smoke: found, checked, applied and refused")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

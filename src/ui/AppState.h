@@ -1057,6 +1057,7 @@ public:
 // A motion video export's outcome (MotionActions.h).
 struct MotionVideoResult;
 struct MotionClearanceOutcome;
+struct MateRangeOutcome;
 struct SequenceShow;
 
 struct RenderJob {
@@ -1921,6 +1922,11 @@ struct AppState {
   // study it was asked for.
   std::shared_ptr<const MotionClearanceOutcome> motionClearanceLast;
   uint64_t motionClearanceStudy = 0;
+  // The Edit Mate window's last Find range (MotionActions.h,
+  // docs/assemblies/README.md#finding-a-mates-range), and why its Start or
+  // its Set as limits was refused.
+  std::shared_ptr<const MateRangeOutcome> mateRangeLast;
+  std::string mateRangeRefusal;
   // What the window's Nearest approach asks (motion_clearance's of,
   // against, within_mm, limit and mode). 0 is the derived default: every
   // moving part, every visible part, a tenth of the assembly's size

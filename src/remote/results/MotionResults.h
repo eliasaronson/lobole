@@ -335,6 +335,78 @@ LOBOLE_RESULT(MotionClearanceAnswer, studies, mode, within_mm, pairs,
               pairs_within, pairs_screened, pairs_measured, pairs_rigid,
               deflection_mm, clash)
 
+// mate_range (docs/assemblies/README.md#finding-a-mates-range): a pair of
+// parts by their id chains ("2/17") and names, and the exact overlap: at
+// the first clashing value for the pair that ends a direction, where the
+// mate stands for one left out.
+struct MateRangePair {
+  std::string a;
+  std::string b;
+  std::string a_name;
+  std::string b_name;
+  double volume_mm3;
+  std::array<double, 3> centroid_mm;
+};
+LOBOLE_RESULT(MateRangePair, a, b, a_name, b_name, volume_mm3, centroid_mm)
+
+// One end of the range: `state` collides | free | locked | limit; `limit_*`
+// the mate's value there (the last clear one, the last that solves, or for
+// free the start plus the bound); `clash_at_*` the first clashing value;
+// `why` what the solve said for locked and limit; `text` the end as a line.
+struct MateRangeEndRow {
+  std::string state;
+  std::optional<double> limit_deg;
+  std::optional<double> limit_mm;
+  std::optional<double> clash_at_deg;
+  std::optional<double> clash_at_mm;
+  std::optional<MateRangePair> pair;
+  std::optional<std::string> why;
+  size_t steps;
+  std::string text;
+};
+LOBOLE_RESULT(MateRangeEndRow, state, limit_deg, limit_mm, clash_at_deg,
+              clash_at_mm, pair, why, steps, text)
+
+struct MateRangeAnswer {
+  uint64_t mate;
+  std::string name;
+  std::string dof; // rotation | offset
+  std::optional<double> start_deg;
+  std::optional<double> start_mm;
+  MateRangeEndRow max;
+  MateRangeEndRow min;
+  // Pairs overlapping where the mate stands, left out of the search.
+  std::vector<MateRangePair> excluded;
+  std::vector<std::string> moving;
+  // The step, the bound each way and the bisection's resolution, in the
+  // DOF's unit; `step_stated` false when derived from the parts: the
+  // fastest moving point travels `rate_mm` per degree or mm, and the
+  // thinnest body in reach is `thin_mm` across.
+  std::optional<double> step_deg;
+  std::optional<double> step_mm;
+  std::optional<double> bound_deg;
+  std::optional<double> bound_mm;
+  std::optional<double> resolution_deg;
+  std::optional<double> resolution_mm;
+  bool step_stated;
+  double rate_mm;
+  double thin_mm;
+  size_t solves;
+  size_t pairs_screened;
+  size_t mesh_checks;
+  size_t exact_checks;
+  double seconds;
+  // `apply`: the range written, each end pulled in by the margin.
+  std::optional<bool> applied;
+  std::optional<std::array<double, 2>> limits_deg;
+  std::optional<std::array<double, 2>> limits_mm;
+};
+LOBOLE_RESULT(MateRangeAnswer, mate, name, dof, start_deg, start_mm, max, min,
+              excluded, moving, step_deg, step_mm, bound_deg, bound_mm,
+              resolution_deg, resolution_mm, step_stated, rate_mm, thin_mm,
+              solves, pairs_screened, mesh_checks, exact_checks, seconds,
+              applied, limits_deg, limits_mm)
+
 // --- the study edits ---------------------------------------------------------
 
 // add_motion_study, set_motion_study: the study as list_motion_studies lists

@@ -1298,4 +1298,140 @@ double MotionNearestWithinMm(AppState& state) {
   return std::max(1e-3, 0.1 * glm::length(glm::dvec3(hi - lo)));
 }
 
+// --- A mate's range (docs/assemblies/README.md#finding-a-mates-range) -------
+
+bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
+                    MateRangeDone done, std::string* error, uint64_t owner,
+                    uint64_t* jobId) {
+  const auto fail = [&](std::string why) {
+    if (error)
+      *error = std::move(why);
+    return false;
+  };
+  if (!state.assembly)
+    return fail("no assembly tab is active");
+  if (std::string why = motion::WhyNotRange(*state.assembly, ask.mate, ask.dof,
+                                            AssemblyResolverFor(state));
+      !why.empty())
+    return fail(why);
+  if (BackgroundJobRunning(state, "mate_range"))
+    return fail("a range search is already running (background_jobs lists "
+                "it; cancel_background_job stops it)");
+  // The worker's own copies, and every collision mesh it may ask for built
+  // here: tessellating is the one step that writes to a shape.
+  auto run = std::make_shared<MotionRun>();
+  run->asmCopy = *state.assembly;
+  run->ranAgainst = state.assembly.get();
+  run->study.checkClash = true;
+  run->study.clashMode = "mesh";
+  CopyForWorker(state, *run);
+  auto out = std::make_shared<MateRangeOutcome>();
+  out->ask = ask;
+  if (const Mate* m = state.assembly->FindMateById(ask.mate))
+    out->name = m->name;
+
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = "mate_range";
+  bg->label = "Finding the range of " +
+              (out->name.empty() ? "mate " + std::to_string(ask.mate)
+                                 : "'" + out->name + "'");
+  bg->cancellable = true;
+  bg->owner = owner;
+  BackgroundJob* raw = bg.get();
+  bg->thread = std::thread([run, out, raw]() {
+    ArmOccSignalHandlers();
+    out->result = motion::FindRange(
+        run->asmCopy, PartsOf(*run), AssembliesOf(*run), out->ask,
+        [raw] { return raw->cancel.load(); },
+        [raw](double f) { raw->fraction.store(f); }, &run->meshes);
+    raw->error = out->result.error;
+    raw->done.store(true); // last
+  });
+  bg->finish = [run, out, done](AppState& s) {
+    if (s.assembly.get() != run->ranAgainst)
+      out->error = "the assembly it searched is no longer the active tab";
+    else if (out->result.cancelled)
+      out->error = "cancelled";
+    else
+      out->error = out->result.error;
+    if (done)
+      done(s, *out);
+    return true;
+  };
+  BackgroundJob& started = StartBackgroundJob(state, std::move(bg));
+  if (jobId)
+    *jobId = started.id;
+  return true;
+}
+
+motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask) {
+  if (!state.assembly) {
+    motion::RangeResult r;
+    r.error = "no assembly tab is active";
+    return r;
+  }
+  return motion::FindRange(*state.assembly, PartResolverFor(state),
+                           AssemblyResolverFor(state), ask,
+                           state.rpcCallerGone);
+}
+
+std::optional<std::pair<double, double>>
+FoundLimits(const motion::RangeResult& r, double margin, std::string* why) {
+  const auto fail = [&](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return std::nullopt;
+  };
+  if (!r.error.empty())
+    return fail(r.error);
+  for (const auto& [end, word] :
+       {std::pair{&r.down, "min"}, std::pair{&r.up, "max"}})
+    if (end->state == motion::RangeEnd::State::Free)
+      return fail(std::string("the ") + word + " end is free (" +
+                  motion::RangeEndText(r, *end) +
+                  "): there is no limit to write there");
+  const double lo = r.down.value + margin, hi = r.up.value - margin;
+  if (lo > hi)
+    return fail(
+        "a margin of " +
+        assembly::FormatRangedValue(
+            r.turns ? RangedValue::Rotation : RangedValue::Offset, margin) +
+        " each end leaves no range between " +
+        assembly::FormatRangedValue(r.turns ? RangedValue::Rotation
+                                            : RangedValue::Offset,
+                                    r.down.value) +
+        " and " +
+        assembly::FormatRangedValue(
+            r.turns ? RangedValue::Rotation : RangedValue::Offset, r.up.value));
+  return std::pair{lo, hi};
+}
+
+bool ApplyMateRange(AppState& state, uint64_t mateId, MateDof dof, double lo,
+                    double hi, std::string* why) {
+  const auto fail = [&](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return false;
+  };
+  if (!state.assembly)
+    return fail("no assembly tab is active");
+  Mate* m = state.assembly->FindMateById(mateId);
+  if (m == nullptr)
+    return fail("mate " + std::to_string(mateId) + " is gone");
+  Mate trial = *m;
+  (dof == MateDof::Rotation ? trial.rotationRange : trial.offsetRange) =
+      MateRange{lo, hi};
+  std::string w = assembly::MateRangeProblem(trial);
+  if (w.empty())
+    w = assembly::RangeRefusal(trial, dof, assembly::MateDofValue(trial, dof));
+  if (!w.empty())
+    return fail(w);
+  SnapshotAssembly(state);
+  (dof == MateDof::Rotation ? m->rotationRange : m->offsetRange) =
+      MateRange{lo, hi};
+  m->exprError.clear();
+  SolveActiveAssembly(state);
+  return true;
+}
+
 } // namespace ui

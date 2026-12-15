@@ -3306,6 +3306,94 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     (void)asmIdx;
   };
 
+  // Find range (docs/assemblies/README.md#finding-a-mates-range): the Edit
+  // Mate window's button runs the search as a job, its bar standing in for
+  // the button; the ends land under it, and Set as limits writes them as
+  // the mate's range in one undo step.
+  t = IM_REGISTER_TEST(engine, "assembly", "mate_find_range_sets_limits");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    const uint64_t partId = s_App->parts[0].id;
+    glm::dvec3 lo, hi;
+    ui::PartDocById(*s_App, partId)
+        ->GetBodies()[0]
+        .shape.GetBoundingBox(lo, hi);
+    const double h = hi.z - lo.z;
+    (void)ui::AddAssembly(*s_App, "Range");
+    ctx->Yield();
+    Occurrence base;
+    base.name = "Base";
+    base.partId = partId;
+    base.fixed = true;
+    const uint64_t baseId = s_App->assembly->AddOccurrence(base);
+    Occurrence arm;
+    arm.name = "Arm";
+    arm.partId = partId;
+    const uint64_t armId = s_App->assembly->AddOccurrence(arm);
+    // The stop stands where the arm would be a quarter turn round, at the
+    // arm's level: the arm meets it turning either way.
+    Occurrence stop;
+    stop.name = "Stop";
+    stop.partId = partId;
+    stop.fixed = true;
+    stop.position = glm::dvec3(0.0, 0.0, h + 1.0);
+    stop.orientation =
+        glm::angleAxis(glm::radians(90.0), glm::dvec3(0.0, 0.0, 1.0));
+    (void)s_App->assembly->AddOccurrence(stop);
+    Mate axle;
+    axle.type = MateType::Revolute;
+    axle.name = "axle";
+    axle.a.occurrenceId = baseId;
+    axle.a.anchor.origin = true;
+    axle.b.occurrenceId = armId;
+    axle.b.anchor.origin = true;
+    axle.flipped = false;
+    axle.offset = h + 1.0; // just above the base
+    const uint64_t axleId = s_App->assembly->AddMate(axle);
+    ui::SolveActiveAssembly(*s_App);
+    s_App->mateRangeLast.reset();
+    ui::StartMateEdit(*s_App, axleId);
+    ctx->Yield(3);
+
+    ctx->SetRef("//Edit Mate###ToolWindow");
+    ctx->ItemClick("###mate_find_range");
+    // The job runs off the frame; its bar is drawn in the button's place.
+    IM_CHECK(WaitFor(ctx, "the range search", [&] {
+      return !ui::BackgroundJobRunning(*s_App, "mate_range") &&
+             s_App->mateRangeLast != nullptr;
+    }));
+    const auto last = s_App->mateRangeLast;
+    ctx->LogInfo("range: %s / %s (%s)",
+                 motion::RangeEndText(last->result, last->result.up).c_str(),
+                 motion::RangeEndText(last->result, last->result.down).c_str(),
+                 last->error.c_str());
+    IM_CHECK(last->error.empty());
+    IM_CHECK(last->result.up.state == motion::RangeEnd::State::Collides);
+    IM_CHECK(last->result.down.state == motion::RangeEnd::State::Collides);
+    IM_CHECK(last->result.up.value > 0.0 &&
+             last->result.up.value < glm::radians(90.0));
+    // The search changed nothing.
+    const Mate* m = s_App->assembly->FindMateById(axleId);
+    IM_CHECK(!m->rotationRange.has_value());
+
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ctx->Yield(2);
+    ctx->ItemClick("###mate_range_apply");
+    ctx->Yield(2);
+    m = s_App->assembly->FindMateById(axleId);
+    IM_CHECK(m->rotationRange.has_value());
+    IM_CHECK(std::abs(m->rotationRange->max.value - last->result.up.value) <
+             1e-12);
+    IM_CHECK(std::abs(m->rotationRange->min.value - last->result.down.value) <
+             1e-12);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    IM_CHECK(s_App->mateRangeRefusal.empty());
+
+    ctx->ItemClick("//Edit Mate###ToolWindow/###mate_close");
+    ctx->Yield();
+  };
+
   t = IM_REGISTER_TEST(engine, "assembly", "mate_hover_marker");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     ctx->SetRef("//##MainMenuBar");

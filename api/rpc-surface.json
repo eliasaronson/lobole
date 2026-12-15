@@ -249,6 +249,7 @@
   "load_cases_from_reactions": ["assembly", "cases", "occurrence", "simulation", "study"],
   "machine_part": ["configuration", "name", "part"],
   "mass_properties": ["body", "excluding", "items", "occurrences", "part"],
+  "mate_range": ["apply", "dof", "margin_deg", "margin_mm", "mate", "step_deg", "step_mm"],
   "mate_reactions": ["acceleration_g", "case", "gravity", "hold", "loads", "sample", "samples", "study"],
   "measure": ["a", "b", "distance_kind", "kind", "mode", "part", "within_mm"],
   "menu_click": ["path"],

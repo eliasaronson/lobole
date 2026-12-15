@@ -13,6 +13,7 @@
 #include "core/FollowerCheck.h"
 #include "core/InputHash.h"
 #include "core/MassProps.h"
+#include "core/MateRange.h"
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
@@ -374,6 +375,33 @@ constexpr MethodDoc MotionMethods[] = {
      "within_mm:number>0, study?:int>=0, studies?:int[], of?:any[], "
      "against?:any[], except?:any[], mode?:'mesh'|'exact', limit?:int>=1",
      remote::NoFlags, remote::Returns<MotionClearanceAnswer>()},
+    {"mate_range",
+     "A mate's range from where the parts first collide "
+     "(docs/assemblies/README.md#finding-a-mates-range): the mate's DOF "
+     "driven each way from where it stands, the assembly re-solved at every "
+     "step (what relations and loops move, moves), until a pair of parts the "
+     "motion moved first touches, by boxes, then the collision meshes, then "
+     "the exact check bisected to the first touch (touching is not a "
+     "clash). {mate, dof?: rotation | offset (a cylindrical's must be "
+     "named), step_deg? | step_mm? (default derived: the fastest moving "
+     "point travels half the thinnest body in reach per step), apply?: "
+     "write the range found as the mate's limits, one undo step, margin_deg? "
+     "| margin_mm? pulling each end in}. Revolute, slider and cylindrical "
+     "only; a ball, planar or fastened mate is refused. Answers `max` and "
+     "`min` {state: collides | free (nothing within a full turn, or the "
+     "assembly's size of travel) | locked (the solve fails: a loop that "
+     "cannot close) | limit (another mate's own limit), limit_deg | "
+     "limit_mm, clash_at_*, pair {a, b, a_name, b_name, volume_mm3, "
+     "centroid_mm}, why, text}, `excluded` (pairs already clashing where "
+     "the mate stands, left out), the step, bound and resolution, rate_mm "
+     "(mm the fastest point moves per degree or mm), thin_mm, and the cost "
+     "(solves, pairs_screened, mesh_checks, exact_checks, seconds). A job "
+     "(`mate_range`, background_jobs): the call answers when it lands. "
+     "Without apply nothing changes.",
+     "mate:int>=0, dof?:'rotation'|'offset', step_deg?:number>0, "
+     "step_mm?:number>0, apply?:bool, margin_deg?:number>=0, "
+     "margin_mm?:number>=0",
+     remote::NoFlags, remote::Returns<MateRangeAnswer>()},
     {"set_motion_pose",
      "Scrub: drive the study's mate to {t} (0..1 along the range) and "
      "re-solve, so the viewport and every query show that pose. No undo "
@@ -1478,6 +1506,174 @@ void CheckNearestCall(ui::AppState& state, const AssemblyDocument& asmDoc,
 }
 
 namespace {
+// mate_range's request (docs/assemblies/README.md#finding-a-mates-range),
+// read and checked before anything runs: the units of the step and the
+// margin must be the DOF's, and a margin needs apply.
+struct RangeCall {
+  motion::RangeAsk ask;
+  bool apply = false;
+  double margin = 0.0; // rad or mm
+};
+
+RangeCall ReadRangeCall(ui::AppState& state, const RpcParams& p) {
+  const auto refuse = [](const std::string& why) {
+    throw std::runtime_error("mate_range: " + why);
+  };
+  AssemblyDocument& asmDoc = NeedAssembly(state);
+  RangeCall c;
+  c.ask.mate = p.at("mate").get<uint64_t>();
+  std::optional<MateDof> dof;
+  if (p.contains("dof")) {
+    const std::string word = p.at("dof").get<std::string>();
+    if (word != "rotation" && word != "offset")
+      refuse("unknown dof '" + word + "' (accepted: rotation, offset)");
+    dof = word == "offset" ? MateDof::Offset : MateDof::Rotation;
+  }
+  MateDof resolved = MateDof::Rotation;
+  if (std::string why = motion::WhyNotRange(
+          asmDoc, c.ask.mate, dof, ui::AssemblyResolverFor(state), &resolved);
+      !why.empty())
+    refuse(why);
+  c.ask.dof = resolved;
+  const bool turns = resolved == MateDof::Rotation;
+  const char* own = turns ? "_deg" : "_mm";
+  const char* other = turns ? "_mm" : "_deg";
+  for (const char* base : {"step", "margin"}) {
+    const std::string mine = std::string(base) + own;
+    const std::string wrong = std::string(base) + other;
+    if (p.contains(wrong))
+      refuse("`" + wrong + "`: the mate's " +
+             (turns ? "rotation turns, so its " : "offset slides, so its ") +
+             base + " is `" + mine + "`");
+  }
+  if (p.contains(std::string("step") + own)) {
+    const double v = p.at(std::string("step") + own).get<double>();
+    c.ask.step = turns ? angles::ToRadians(v) : v;
+  }
+  c.apply = p.value("apply", false);
+  if (p.contains(std::string("margin") + own)) {
+    if (!c.apply)
+      refuse(std::string("`margin") + own +
+             "` pulls in the limits `apply` writes; without apply nothing "
+             "is written");
+    const double v = p.at(std::string("margin") + own).get<double>();
+    c.margin = turns ? angles::ToRadians(v) : v;
+  }
+  return c;
+}
+
+MateRangePair RangePairRow(const motion::RangePair& r) {
+  MateRangePair row{};
+  row.a = req::OccurrenceChainText(
+      r.aInner ? std::vector<uint64_t>{r.a, r.aInner} : std::vector{r.a});
+  row.b = req::OccurrenceChainText(
+      r.bInner ? std::vector<uint64_t>{r.b, r.bInner} : std::vector{r.b});
+  row.a_name = r.aName;
+  row.b_name = r.bName;
+  row.volume_mm3 = r.volume;
+  row.centroid_mm = {r.centroid.x, r.centroid.y, r.centroid.z};
+  return row;
+}
+
+// The answer, and with `apply` the range written (one undo step): refused,
+// nothing written, when an end is free or the margin closes it.
+MateRangeAnswer RangeAnswer(ui::AppState& state, const RangeCall& call,
+                            const std::string& name,
+                            const motion::RangeResult& r) {
+  if (r.cancelled)
+    throw std::runtime_error("mate_range was cancelled "
+                             "(cancel_background_job): nothing was found");
+  if (!r.error.empty())
+    throw std::runtime_error("mate_range: " + r.error);
+  const bool deg = r.turns;
+  const auto unit = [deg](double v) { return deg ? angles::ToDegrees(v) : v; };
+  const auto put = [deg](std::optional<double>& d, std::optional<double>& mm,
+                         double v) {
+    (deg ? d : mm) = deg ? angles::ToDegrees(v) : v;
+  };
+  MateRangeAnswer a{};
+  a.mate = call.ask.mate;
+  a.name = name;
+  a.dof = deg ? "rotation" : "offset";
+  put(a.start_deg, a.start_mm, r.start);
+  const auto end = [&](const motion::RangeEnd& e) {
+    MateRangeEndRow row{};
+    using S = motion::RangeEnd::State;
+    row.state = e.state == S::Collides ? "collides"
+                : e.state == S::Free   ? "free"
+                : e.state == S::Locked ? "locked"
+                                       : "limit";
+    put(row.limit_deg, row.limit_mm, e.value);
+    if (e.state == S::Collides) {
+      put(row.clash_at_deg, row.clash_at_mm, e.clashAt);
+      row.pair = RangePairRow(e.pair);
+    }
+    if (!e.why.empty())
+      row.why = e.why;
+    row.steps = e.steps;
+    row.text = motion::RangeEndText(r, e);
+    return row;
+  };
+  a.max = end(r.up);
+  a.min = end(r.down);
+  for (const motion::RangePair& x : r.excluded)
+    a.excluded.push_back(RangePairRow(x));
+  a.moving = r.moving;
+  put(a.step_deg, a.step_mm, r.step);
+  put(a.bound_deg, a.bound_mm, r.bound);
+  put(a.resolution_deg, a.resolution_mm, r.resolution);
+  a.step_stated = r.stepStated;
+  a.rate_mm = deg ? r.rateMm / unit(1.0) : r.rateMm;
+  a.thin_mm = r.thinMm;
+  a.solves = r.solves;
+  a.pairs_screened = r.pairsScreened;
+  a.mesh_checks = r.meshChecks;
+  a.exact_checks = r.exactChecks;
+  a.seconds = r.seconds;
+  if (call.apply) {
+    std::string why;
+    const auto lim = ui::FoundLimits(r, call.margin, &why);
+    if (!lim || !ui::ApplyMateRange(state, call.ask.mate, call.ask.dof,
+                                    lim->first, lim->second, &why))
+      throw std::runtime_error("mate_range: nothing written: " + why +
+                               " (found: max " + a.max.text + "; min " +
+                               a.min.text + ")");
+    a.applied = true;
+    (deg ? a.limits_deg : a.limits_mm) =
+        std::array<double, 2>{unit(lim->first), unit(lim->second)};
+  }
+  return a;
+}
+
+// A mate_range parked on its `mate_range` job.
+class RangeWait : public Parking {
+public:
+  struct Run {
+    bool done = false;
+    RangeCall call;
+    ui::MateRangeOutcome outcome;
+  };
+  explicit RangeWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState& state, const RpcParams&, json& answer) override {
+    if (!m_run->done)
+      return Next::Wait;
+    const ui::MateRangeOutcome& o = m_run->outcome;
+    if (o.error == "cancelled")
+      throw std::runtime_error("mate_range was cancelled "
+                               "(cancel_background_job): nothing was found");
+    if (!o.error.empty())
+      throw std::runtime_error("mate_range: " + o.error);
+    answer = Answer(RangeAnswer(state, m_run->call, o.name, o.result));
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "its mate_range job (the mate driven each way)";
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
+
 // A motion_clearance parked on its `motion_clearance` job: answered when it
 // lands (docs/architecture.md#requests-that-wait).
 class ClearanceWait : public Parking {
@@ -1510,9 +1706,46 @@ private:
 };
 } // namespace
 
+namespace {
+// A mate_range parked on its `mate_range` job: answered when it lands.
+std::unique_ptr<Parking> ParkRangeRequest(ui::AppState& state,
+                                          const std::string& m,
+                                          const RpcParams& p) {
+  if (m != "mate_range" || !state.assembly)
+    return nullptr;
+  try {
+    // Read and checked on the frame, so a refused call starts no job.
+    RangeCall call = ReadRangeCall(state, p);
+    for (const char* k : {"mate", "dof", "step_deg", "step_mm", "apply",
+                          "margin_deg", "margin_mm"})
+      if (p.contains(k))
+        (void)p.at(k);
+    if (!p.UnknownKeys().empty())
+      return nullptr; // refused by the server, against what was read
+    auto wait = std::make_shared<RangeWait::Run>();
+    wait->call = call;
+    std::string why;
+    if (!ui::StartMateRange(
+            state, call.ask,
+            [wait](ui::AppState&, const ui::MateRangeOutcome& o) {
+              wait->outcome = o;
+              wait->done = true;
+            },
+            &why, state.rpcConnection))
+      return nullptr; // the handler refuses it, in its own words
+    return std::make_unique<RangeWait>(std::move(wait));
+  } catch (...) {
+    return nullptr; // the handler refuses it, in its own words
+  }
+}
+
+} // namespace
+
 std::unique_ptr<Parking> ParkMotionRequest(ui::AppState& state,
                                            const std::string& m,
                                            const RpcParams& p) {
+  if (std::unique_ptr<Parking> range = ParkRangeRequest(state, m, p))
+    return range;
   if (m != "motion_clearance" || !state.assembly)
     return nullptr;
   try {
@@ -2408,6 +2641,16 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
           " pairs stay rigid to each other), so no motion brings anything "
           "nearer; name the moving parts with `of`, or another study");
     return remote::Answer(NearestAnswerOf(call, in, out));
+  }
+  if (m == "mate_range") {
+    // rpc-params: mate, dof, step_deg, step_mm, apply, margin_deg, margin_mm
+    // The synchronous path, which a `batch` takes (any other call parks on
+    // the job, ParkMotionRequest).
+    const RangeCall call = ReadRangeCall(state, p);
+    const Mate* mate = NeedAssembly(state).FindMateById(call.ask.mate);
+    const std::string name = mate ? mate->name : std::string();
+    const motion::RangeResult r = ui::MateRangeNow(state, call.ask);
+    return remote::Answer(RangeAnswer(state, call, name, r));
   }
   if (m == "check_followers") {
     // rpc-params: study, relations, speed_rpm, max_pressure_angle_deg

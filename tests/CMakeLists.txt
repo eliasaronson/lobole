@@ -1417,6 +1417,15 @@ add_test(NAME mate_limits_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(mate_limits_smoke PROPERTIES TIMEOUT 240)
 
+# A mate's range from where the parts first collide: found both ways,
+# checked by interference, applied as one undo step, and the refusals
+# (docs/assemblies/README.md#finding-a-mates-range). Headless.
+add_test(NAME mate_range_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mate_range_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(mate_range_smoke PROPERTIES
+                     LABELS "assembly;limits" TIMEOUT 240)
+
 # The clash sweep runs its booleans on every core. A race in OpenCASCADE's
 # lazily-filled per-shape caches, or a `record` that stops running in plan
 # order, corrupts an ANSWER rather than crashing — so this diffs a

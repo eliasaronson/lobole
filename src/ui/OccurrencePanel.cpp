@@ -705,6 +705,94 @@ void ConeRow(AppState& state, Mate* sel, std::string& note) {
 }
 } // namespace
 
+// Find range (docs/assemblies/README.md#finding-a-mates-range): the mate's
+// DOF driven each way until the parts first collide, as a `mate_range` job.
+// While it runs the button is its bar and Cancel; once landed, each end and
+// what it hits, and Set as limits (one undo step).
+static void DrawFindRange(AppState& state, Mate* sel) {
+  if (sel->type != MateType::Revolute && sel->type != MateType::Slider &&
+      sel->type != MateType::Cylindrical)
+    return;
+  if (BackgroundJob* job = FindBackgroundJob(state, "mate_range")) {
+    JobProgress bar;
+    bar.status = job->label;
+    bar.fraction = job->fraction.load();
+    bar.cancelAsked = job->cancel.load();
+    bar.cancelId = "###mate_range_cancel";
+    bar.cancelTip = "Stops the search; nothing is found.";
+    if (DrawJobProgress(bar))
+      job->cancel.store(true);
+    return;
+  }
+  std::vector<std::pair<MateDof, const char*>> dofs;
+  if (sel->type == MateType::Cylindrical) {
+    dofs = {{MateDof::Rotation, "Find angle range###mate_find_range_rotation"},
+            {MateDof::Offset, "Find offset range###mate_find_range_offset"}};
+  } else {
+    dofs = {
+        {sel->type == MateType::Slider ? MateDof::Offset : MateDof::Rotation,
+         "Find range###mate_find_range"}};
+  }
+  for (size_t k = 0; k < dofs.size(); k++) {
+    if (k > 0)
+      ImGui::SameLine();
+    if (ImGui::SmallButton(dofs[k].second)) {
+      std::string why;
+      state.mateRangeRefusal.clear();
+      if (!StartMateRange(
+              state, {sel->id, dofs[k].first},
+              [](AppState& s, const MateRangeOutcome& o) {
+                s.mateRangeLast = std::make_shared<MateRangeOutcome>(o);
+              },
+              &why))
+        state.mateRangeRefusal = why;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Turn or slide the mate each way from where it "
+                        "stands until a part it moves first touches "
+                        "another, and say where.");
+  }
+  const auto& last = state.mateRangeLast;
+  if (last && last->ask.mate == sel->id) {
+    const motion::RangeResult& r = last->result;
+    if (!last->error.empty()) {
+      TextDisabledWrapped("Range not found: " + last->error);
+    } else {
+      const auto endLine = [&](const char* word, const motion::RangeEnd& e) {
+        const std::string text =
+            std::string(word) + ": " + motion::RangeEndText(r, e);
+        if (e.state == motion::RangeEnd::State::Collides)
+          ImGui::TextWrapped("%s", text.c_str());
+        else
+          TextDisabledWrapped(text);
+      };
+      endLine("Max", r.up);
+      endLine("Min", r.down);
+      for (const motion::RangePair& x : r.excluded)
+        TextDisabledWrapped("Left out, already clashing where it stands: " +
+                            x.aName + " / " + x.bName);
+      std::string why;
+      const auto limits = FoundLimits(r, 0.0, &why);
+      ImGui::BeginDisabled(!limits.has_value());
+      if (ImGui::SmallButton("Set as limits###mate_range_apply") && limits) {
+        std::string refused;
+        if (!ApplyMateRange(state, sel->id, last->ask.dof, limits->first,
+                            limits->second, &refused))
+          state.mateRangeRefusal = refused;
+        else
+          state.mateRangeRefusal.clear();
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", limits ? "Write the range found as the "
+                                         "mate's limits (one undo step)."
+                                       : why.c_str());
+    }
+  }
+  if (!state.mateRangeRefusal.empty())
+    TextDisabledWrapped(state.mateRangeRefusal);
+}
+
 // The limits section of the Edit Mate window: one row per value the type
 // frees (docs/assemblies/README.md#mate-limits), and what the last edit
 // was held at or refused for.
@@ -736,6 +824,7 @@ void DrawMateLimitFields(AppState& state, Mate* sel, std::string& note) {
   }
   if (!note.empty())
     TextDisabledWrapped(note);
+  DrawFindRange(state, sel);
 }
 
 // A mate's degrees of freedom, by type -- what the panel's "Selected mate"

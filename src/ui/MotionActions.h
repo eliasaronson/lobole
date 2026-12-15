@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/MateRange.h"
 #include "core/MotionClearance.h"
 #include "core/MotionStudy.h"
 #include "ui/BackgroundJobs.h"
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -116,6 +118,36 @@ bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
 // The Within the window asks: the one typed, else a tenth of the visible
 // assembly's size; 0 when nothing is visible.
 double MotionNearestWithinMm(AppState& state);
+
+// --- A mate's range as a job (docs/assemblies/README.md#finding-a-mates-range)
+//
+// A job of kind "mate_range": the documents under the assembly copied and
+// their collision meshes built on the main thread, then motion::FindRange on
+// a worker. Cancellable; `done` runs on the main thread once, with the
+// outcome. Refused (false, `error`) when the mate's range cannot be searched
+// (motion::WhyNotRange) or a search is already running.
+struct MateRangeOutcome {
+  motion::RangeAsk ask;
+  std::string name; // the mate's, when asked
+  motion::RangeResult result;
+  std::string error; // a refusal; "cancelled" when cancelled
+};
+using MateRangeDone = std::function<void(AppState&, const MateRangeOutcome&)>;
+bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
+                    MateRangeDone done, std::string* error, uint64_t owner = 0,
+                    uint64_t* jobId = nullptr);
+// The same search on the frame, on the live documents: what a `batch` runs.
+motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask);
+// The range a search found, each end pulled in by `margin` (rad or mm): the
+// limits "Set as limits" and `mate_range {apply}` write. nullopt with `why`
+// when an end is free (there is no value to write) or the margin closes it.
+std::optional<std::pair<double, double>>
+FoundLimits(const motion::RangeResult& r, double margin, std::string* why);
+// Writes [lo, hi] as the mate's range on `dof`: checked on a copy first
+// (MateRangeProblem, RangeRefusal: nothing changes on a refusal, `why`
+// says why), then one undo step and a solve.
+bool ApplyMateRange(AppState& state, uint64_t mate, MateDof dof, double lo,
+                    double hi, std::string* why);
 
 // Leave the live assembly where sample `sample` of `result` has it: every
 // placement and moving mate value the run recorded there, written in, and
