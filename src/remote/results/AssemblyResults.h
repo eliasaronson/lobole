@@ -263,13 +263,17 @@ struct RelationRide {
 LOBOLE_RESULT(RelationRide, amount, mate, dof)
 
 // A drop of a contact relation's table, in b's unit.
+// Where the driver stands at the drop: degrees for a cam that turns, mm
+// for one that slides.
 struct ContactDrop {
-  double at_deg;
-  double to_deg;
+  std::optional<double> at_deg;
+  std::optional<double> to_deg;
+  std::optional<double> at_mm;
+  std::optional<double> to_mm;
   std::optional<double> height_mm;
   std::optional<double> height_deg;
 };
-LOBOLE_RESULT(ContactDrop, at_deg, to_deg, height_mm, height_deg)
+LOBOLE_RESULT(ContactDrop, at_deg, to_deg, at_mm, to_mm, height_mm, height_deg)
 
 // What a contact relation's geometry filled.
 struct ContactTableRow {
@@ -279,11 +283,17 @@ struct ContactTableRow {
   std::optional<double> bound_deg;
   std::vector<ContactDrop> drops;
   std::vector<std::array<double, 2>> bridges_deg;
+  std::vector<std::array<double, 2>> bridges_mm; // a sliding cam's
   std::optional<double> roller_radius_mm;
   std::optional<double> roll_per_turn_deg;
+  // A table over part of the driver's travel (a cam driven by another
+  // contact, or within its mate's limits): the range it covers.
+  std::optional<std::array<double, 2>> driver_range_deg;
+  std::optional<std::array<double, 2>> driver_range_mm;
 };
 LOBOLE_RESULT(ContactTableRow, points, tolerance_mm, bound_mm, bound_deg, drops,
-              bridges_deg, roller_radius_mm, roll_per_turn_deg)
+              bridges_deg, bridges_mm, roller_radius_mm, roll_per_turn_deg,
+              driver_range_deg, driver_range_mm)
 
 // A relation as list_relations lists it (docs/assemblies/relations.md).
 struct RelationRow {

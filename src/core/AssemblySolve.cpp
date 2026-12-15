@@ -1862,8 +1862,7 @@ double RelationValue(const Relation& r, double a) {
   // A contact relation reads the table its geometry filled
   // (docs/assemblies/relations.md#contact).
   if (r.kind == RelationKind::Contact)
-    return (r.contactModel ? contact::TableValue(r.contactModel->table, a)
-                           : 0.0) +
+    return (r.contactModel ? contact::Value(*r.contactModel, a) : 0.0) +
            r.phase;
   // A cam's table is in the follower's unit, so a turning follower's lift is
   // DEGREES and becomes the radians a rotation DOF holds here.

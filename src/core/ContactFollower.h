@@ -64,12 +64,43 @@ struct Touch {
   glm::dvec2 point2{0.0};
 };
 
-// The follower's first contact with the cam turned to `camAngle` (radians,
-// about the plane's +Z), approached with q moving in the `toward` sense
-// (+1/-1) from clear. A turning follower is looked for within half a turn
-// either side of q = `travelRef`.
-Touch FirstTouch(const Outline& cam, double camAngle, const Outline& follower,
-                 const Path& path, int toward, double travelRef, double tol);
+// Where the cam stands: turned by `angle` (radians, about the plane's +Z)
+// and then moved by `shift`.
+struct CamPose {
+  double angle = 0.0;
+  glm::dvec2 shift{0.0};
+};
+
+// How the cam moves with its driver a. A disc turns by sense * a about the
+// plane's Z. A sliding cam (mate a slides: a follower driven by a sliding
+// follower) moves by a * dir, dir a unit vector of the plane.
+struct CamMotion {
+  bool slide = false;
+  double sense = 1.0;
+  glm::dvec2 dir{1.0, 0.0};
+};
+CamPose PoseOf(const CamMotion& motion, double a);
+
+// The follower's first contact with the cam at `pose`, approached with q
+// moving in the `toward` sense (+1/-1) from clear. A turning follower is
+// looked for within half a turn either side of q = `travelRef`.
+Touch FirstTouch(const Outline& cam, const CamPose& pose,
+                 const Outline& follower, const Path& path, int toward,
+                 double travelRef, double tol);
+inline Touch FirstTouch(const Outline& cam, double camAngle,
+                        const Outline& follower, const Path& path, int toward,
+                        double travelRef, double tol) {
+  return FirstTouch(cam, CamPose{camAngle, {0.0, 0.0}}, follower, path, toward,
+                    travelRef, tol);
+}
+
+// The driver values a table covers. A cam that turns freely: one turn,
+// periodic. A cam whose travel is bounded -- a rocker's swing driving a
+// second follower, a sliding cam, a mate with limits -- from lo to hi.
+struct Domain {
+  bool periodic = true;
+  double lo = 0.0, hi = 0.0; // when not periodic
+};
 
 // The relation's law over one turn of the driver: q at driver angle a
 // (radians). Nodes every few degrees, bisected until a cubic through them
@@ -81,7 +112,8 @@ struct Table {
     double a = 0.0, q = 0.0;
     bool drop = false; // the interval to the next node is a drop
   };
-  std::vector<Node> nodes; // a in [0, 2pi), rising
+  std::vector<Node> nodes; // a in [0, 2pi) (or [lo, hi]), rising
+  Domain domain;
   // A drop runs from `a` to `aEnd` (a step resolved no further than a
   // microradian, or a run of them a degree apart: the follower sliding
   // down a step face it cannot fall clear of).
@@ -94,10 +126,17 @@ struct Table {
   double bound = 0.0;     // worst midpoint error found
   std::string error;
 };
-// `camSense` turns the cam by camSense * a. `toward` as in FirstTouch.
-Table BuildTable(const Outline& cam, double camSense, const Outline& follower,
-                 const Path& path, int toward, double tolerance);
-// q at driver angle `a` and dq/da.
+// The cam moves by `motion`. `toward` as in FirstTouch.
+Table BuildTable(const Outline& cam, const CamMotion& motion,
+                 const Outline& follower, const Path& path, int toward,
+                 double tolerance, const Domain& domain = {});
+inline Table BuildTable(const Outline& cam, double camSense,
+                        const Outline& follower, const Path& path, int toward,
+                        double tolerance) {
+  return BuildTable(cam, CamMotion{false, camSense, {1.0, 0.0}}, follower, path,
+                    toward, tolerance);
+}
+// q at driver value `a` and dq/da (a clamped into a bounded domain).
 double TableValue(const Table& t, double a, double* slope = nullptr);
 
 // A roller turning on its own pin, rolling on the cam without slip
@@ -111,7 +150,8 @@ struct Roll {
   double radius = 0.0;    // mm, the roller's round outline
   glm::dvec2 centre{0.0}; // the roller's centre in the plane, b = 0
   // The roller's angle in the plane at a = 2 pi k / N, k = 0..N (N =
-  // theta.size() - 1), from 0 at a = 0; one turn advances it by perTurn.
+  // theta.size() - 1; over [lo, hi] for a bounded domain), from 0 at the
+  // first; one turn advances it by perTurn.
   std::vector<double> theta;
   double perTurn = 0.0;
 };
@@ -125,7 +165,8 @@ struct Model {
   // in that occurrence's coordinates; and the base occurrence.
   uint64_t base = 0;
   glm::dmat4 planeInBase{1.0};
-  double camSense = 1.0;
+  double camSense = 1.0; // motion.sense
+  CamMotion motion;
   Path path;
   Outline camOutline, followerOutline;
   double z = 0.0;     // the section's height in the plane frame
@@ -146,6 +187,23 @@ struct Model {
 // The roller's pin at driver angle `a` (radians, the relation's
 // rollerPhase excluded): rolling without slip from a = 0. Needs `m.roll`.
 double PinValue(const Model& m, double a);
+
+// Where the cam stands at driver value a.
+inline CamPose PoseAt(const Model& m, double a) { return PoseOf(m.motion, a); }
+// The touch at driver value a, on the model's own cut or on `cam` and
+// `follower` cut elsewhere (the follower check's levels).
+Touch TouchAt(const Model& m, double a, const Outline* cam = nullptr,
+              const Outline* follower = nullptr);
+// q at driver value a: the table inside its domain, an exact solve outside
+// it (a driver pushed past the travel the table was built for), the
+// domain's end where even that finds no touch.
+double Value(const Model& m, double a, double* slope = nullptr);
+
+// Why `r` would close a loop of drives (empty when it does not): its
+// follower reaching its own cam through the assembly's relations, cams,
+// contacts and carries forward, every other relation both ways. Named by
+// the relations in it.
+std::string DriveCycle(const AssemblyDocument& asmDoc, const Relation& r);
 
 // The model for relation `r` (kind Contact): the outlines, the path and the
 // table, from the cache when the geometry is unchanged. Null with `*why`

@@ -11,6 +11,7 @@
 #include "core/Conventions.h"
 #include "core/Document.h"
 #include "core/MassProps.h"
+#include "core/io/Serialization.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -181,14 +182,22 @@ Outline SectionOutline(const TopoDS_Shape& shape, double z, double deflection,
   return o;
 }
 
-Touch FirstTouch(const Outline& cam, double camAngle, const Outline& fol,
+CamPose PoseOf(const CamMotion& motion, double a) {
+  if (motion.slide)
+    return {0.0, a * motion.dir};
+  return {motion.sense * a, {0.0, 0.0}};
+}
+
+Touch FirstTouch(const Outline& cam, const CamPose& pose, const Outline& fol,
                  const Path& path, int toward, double travelRef, double tol) {
   Touch out;
+  const double camAngle = pose.angle;
   const double c = std::cos(camAngle), s = std::sin(camAngle);
   std::vector<glm::dvec2> cp(cam.pts.size());
   for (size_t i = 0; i < cp.size(); i++)
-    cp[i] = {c * cam.pts[i].x - s * cam.pts[i].y,
-             s * cam.pts[i].x + c * cam.pts[i].y};
+    cp[i] = glm::dvec2{c * cam.pts[i].x - s * cam.pts[i].y,
+                       s * cam.pts[i].x + c * cam.pts[i].y} +
+            pose.shift;
 
   // Each candidate is a q at which a vertex of one outline lands on a
   // segment of the other as the follower is carried along its path.
@@ -344,8 +353,9 @@ Touch FirstTouch(const Outline& cam, double camAngle, const Outline& fol,
   out.normal = n;
   const int camV = b.camEdge ? (b.lambda < 0.5 ? b.camA : b.camB) : b.camA;
   const int folV = b.camEdge ? b.folA : (b.lambda < 0.5 ? b.folA : b.folB);
-  out.camRadius = SignedRadius(cam.radius[camV],
-                               Rot(camAngle, cam.centre[camV]), b.point, n);
+  out.camRadius =
+      SignedRadius(cam.radius[camV],
+                   Rot(camAngle, cam.centre[camV]) + pose.shift, b.point, n);
   out.followerRadius =
       SignedRadius(fol.radius[folV], carry(fol.centre[folV]), b.point, -n);
 
@@ -369,7 +379,7 @@ Touch FirstTouch(const Outline& cam, double camAngle, const Outline& fol,
                  rf = std::abs(out.followerRadius);
     const double sc = out.camRadius >= 0.0 ? 1.0 : -1.0;
     const double sf = out.followerRadius >= 0.0 ? 1.0 : -1.0;
-    const glm::dvec2 Cc = Rot(camAngle, cam.centre[camV]);
+    const glm::dvec2 Cc = Rot(camAngle, cam.centre[camV]) + pose.shift;
     const glm::dvec2 Pc = cp[camV];
     const glm::dvec2 Cf0 = fol.centre[folV], Pf0 = fol.pts[folV];
     // The follower line's normal toward the cam, at q = 0.
@@ -459,13 +469,39 @@ struct TNode {
   double midQ = 0.0;
 };
 
-template <class N> double NodeTangent(const std::vector<N>& n, size_t k) {
+// The interval from node k to the next: a turn wraps, a bounded domain's
+// last node has none (0).
+template <class N>
+double Width(const std::vector<N>& n, size_t k, bool periodic) {
+  if (!periodic)
+    return k + 1 < n.size() ? n[k + 1].a - n[k].a : 0.0;
+  const double w = Wrap2Pi(n[(k + 1) % n.size()].a - n[k].a);
+  return w == 0.0 ? kTwoPi : w;
+}
+
+template <class N>
+double NodeTangent(const std::vector<N>& n, size_t k, bool periodic) {
   const size_t m = n.size();
+  if (!periodic) {
+    const double d1 =
+        k + 1 < m ? (n[k + 1].q - n[k].q) / (n[k + 1].a - n[k].a) : 0.0;
+    const double d0 =
+        k > 0 ? (n[k].q - n[k - 1].q) / (n[k].a - n[k - 1].a) : 0.0;
+    if (k == 0)
+      return n[k].drop ? 0.0 : d1;
+    if (k + 1 == m)
+      return n[k - 1].drop ? 0.0 : d0;
+    const double h0 = n[k].a - n[k - 1].a, h1 = n[k + 1].a - n[k].a;
+    if (n[k - 1].drop && n[k].drop)
+      return 0.0;
+    if (n[k - 1].drop)
+      return d1;
+    if (n[k].drop)
+      return d0;
+    return (h1 * d0 + h0 * d1) / (h0 + h1);
+  }
   const size_t kp = (k + m - 1) % m, kn = (k + 1) % m;
-  const double h0 =
-      Wrap2Pi(n[k].a - n[kp].a) == 0.0 ? kTwoPi : Wrap2Pi(n[k].a - n[kp].a);
-  const double h1 =
-      Wrap2Pi(n[kn].a - n[k].a) == 0.0 ? kTwoPi : Wrap2Pi(n[kn].a - n[k].a);
+  const double h0 = Width(n, kp, true), h1 = Width(n, k, true);
   const double d0 = (n[k].q - n[kp].q) / h0;
   const double d1 = (n[kn].q - n[k].q) / h1;
   const bool dropBefore = n[kp].drop, dropAfter = n[k].drop;
@@ -479,18 +515,30 @@ template <class N> double NodeTangent(const std::vector<N>& n, size_t k) {
 }
 
 template <class N>
-double Interp(const std::vector<N>& n, double a, double* slope) {
-  a = Wrap2Pi(a);
+double Interp(const std::vector<N>& n, double a, double* slope, bool periodic) {
   const size_t m = n.size();
-  // The interval holding a: the last node at or before it, wrapping.
-  auto it = std::upper_bound(n.begin(), n.end(), a,
-                             [](double v, const N& t) { return v < t.a; });
-  const size_t i = it == n.begin() ? m - 1 : size_t(it - n.begin()) - 1;
+  size_t i = 0;
+  if (periodic) {
+    a = Wrap2Pi(a);
+    // The interval holding a: the last node at or before it, wrapping.
+    auto it = std::upper_bound(n.begin(), n.end(), a,
+                               [](double v, const N& t) { return v < t.a; });
+    i = it == n.begin() ? m - 1 : size_t(it - n.begin()) - 1;
+  } else {
+    if (m == 1) {
+      if (slope)
+        *slope = 0.0;
+      return n[0].q;
+    }
+    a = std::clamp(a, n.front().a, n.back().a);
+    auto it = std::upper_bound(n.begin(), n.end(), a,
+                               [](double v, const N& t) { return v < t.a; });
+    i = it == n.begin() ? 0 : size_t(it - n.begin()) - 1;
+    i = std::min(i, m - 2);
+  }
   const size_t j = (i + 1) % m;
-  double h = n[j].a - n[i].a;
+  const double h = Width(n, i, periodic);
   double u = a - n[i].a;
-  if (h <= 0.0)
-    h += kTwoPi;
   if (u < 0.0)
     u += kTwoPi;
   const double t = u / h;
@@ -500,7 +548,8 @@ double Interp(const std::vector<N>& n, double a, double* slope) {
     return n[i].q + t * (n[j].q - n[i].q);
   }
   const double p0 = n[i].q, p1 = n[j].q;
-  const double m0 = NodeTangent(n, i) * h, m1 = NodeTangent(n, j) * h;
+  const double m0 = NodeTangent(n, i, periodic) * h,
+               m1 = NodeTangent(n, j, periodic) * h;
   const double t2 = t * t, t3 = t2 * t;
   if (slope)
     *slope = ((6 * t2 - 6 * t) * p0 + (3 * t2 - 4 * t + 1) * m0 +
@@ -512,9 +561,12 @@ double Interp(const std::vector<N>& n, double a, double* slope) {
 
 } // namespace
 
-Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
-                 const Path& path, int toward, double tol) {
+Table BuildTable(const Outline& cam, const CamMotion& motion,
+                 const Outline& fol, const Path& path, int toward, double tol,
+                 const Domain& domain) {
   Table out;
+  out.domain = domain;
+  const bool periodic = domain.periodic;
   // A turn's q is radians; its tolerance is the contact tolerance over the
   // arm's reach.
   double qTol = tol;
@@ -527,11 +579,16 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
   out.tolerance = qTol;
   double ref = 0.0;
   std::string failAt;
+  const auto where = [&](double a) {
+    return motion.slide ? Num(a) + " mm"
+                        : Num(angles::ToDegrees(a)) + " degrees";
+  };
   const auto solve = [&](double a, bool* bridge) -> double {
-    const Touch t = FirstTouch(cam, camSense * a, fol, path, toward, ref, tol);
+    const Touch t =
+        FirstTouch(cam, PoseOf(motion, a), fol, path, toward, ref, tol);
     if (!t.found) {
       if (failAt.empty())
-        failAt = Num(angles::ToDegrees(a));
+        failAt = where(a);
       return 0.0;
     }
     if (bridge)
@@ -540,12 +597,18 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
   };
   std::vector<TNode> n;
   const int n0 = 72;
-  for (int k = 0; k < n0; k++) {
+  for (int k = 0; k < (periodic ? n0 : n0 + 1); k++) {
     TNode t;
-    t.a = kTwoPi * k / n0;
+    t.a = periodic ? kTwoPi * k / n0
+                   : domain.lo + (domain.hi - domain.lo) * k / n0;
     t.q = solve(t.a, &t.bridge);
     n.push_back(t);
   }
+  if (!periodic)
+    n.back().ok = true; // the last node starts no interval
+  // A step resolved no further than this is a drop: a microradian of a
+  // turn, a micrometre of a slide's travel.
+  const double kStep = 1e-6;
   const size_t kMaxNodes = 40000;
   bool changed = true;
   while (changed && failAt.empty()) {
@@ -555,21 +618,19 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
       if (cur.ok || cur.drop)
         continue;
       const size_t j = (i + 1) % n.size();
-      double w = n[j].a - cur.a;
-      if (w <= 0.0)
-        w += kTwoPi;
-      const double mid = Wrap2Pi(cur.a + 0.5 * w);
+      const double w = Width(n, i, periodic);
+      const double mid = periodic ? Wrap2Pi(cur.a + 0.5 * w) : cur.a + 0.5 * w;
       if (!cur.hasMid) {
         cur.midQ = solve(mid, nullptr);
         cur.hasMid = true;
       }
-      const double err = std::abs(Interp(n, mid, nullptr) - cur.midQ);
+      const double err = std::abs(Interp(n, mid, nullptr, periodic) - cur.midQ);
       if (err <= 0.25 * qTol) {
         cur.ok = true;
         continue;
       }
-      if (w < 1e-6 || n.size() >= kMaxNodes) {
-        if (std::abs(n[j].q - cur.q) > 10.0 * qTol && w < 1e-6) {
+      if (w < kStep || n.size() >= kMaxNodes) {
+        if (std::abs(n[j].q - cur.q) > 10.0 * qTol && w < kStep) {
           cur.drop = true;
         } else {
           cur.ok = true;
@@ -583,8 +644,10 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
       solve(mid, &ins.bridge);
       cur.hasMid = false;
       // The neighbours' tangents change with the new node: look again.
-      n[(i + n.size() - 1) % n.size()].ok = false;
-      n[j].ok = false;
+      if (periodic || i > 0)
+        n[(i + n.size() - 1) % n.size()].ok = false;
+      if (periodic || j + 1 < n.size())
+        n[j].ok = false;
       // Insert keeping the order (mid may wrap past 2pi to the front).
       const auto at =
           std::upper_bound(n.begin(), n.end(), ins.a,
@@ -595,85 +658,101 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
     }
   }
   if (!failAt.empty()) {
-    out.error = "the follower never touches the cam at a driver angle of " +
+    out.error = "the follower never touches the cam at a driver " +
+                std::string(motion.slide ? "travel" : "angle") + " of " +
                 failAt +
-                " degrees: carried toward it, it passes clear (it would "
-                "travel without end), so there is no pose to give it";
+                ": carried toward it, it passes clear (it would travel "
+                "without end), so there is no pose to give it";
     return out;
   }
-  for (size_t i = 0; i < n.size(); i++) {
+  const size_t N = n.size();
+  for (size_t i = 0; i < N; i++) {
     const TNode& t = n[i];
-    if (t.ok && t.hasMid)
+    if (t.ok && t.hasMid) {
+      const double w = Width(n, i, periodic);
+      const double mid = periodic ? Wrap2Pi(t.a + 0.5 * w) : t.a + 0.5 * w;
       out.bound = std::max(
-          out.bound,
-          std::abs(Interp(n,
-                          Wrap2Pi(t.a +
-                                  0.5 * Wrap2Pi(n[(i + 1) % n.size()].a - t.a)),
-                          nullptr) -
-                   t.midQ));
+          out.bound, std::abs(Interp(n, mid, nullptr, periodic) - t.midQ));
+    }
   }
-  // Steps less than a degree apart are one drop: the intervals between
-  // them are the follower riding down the step face, read linearly.
-  const double joinGap = angles::ToRadians(1.0);
-  for (size_t i = 0; i < n.size(); i++) {
+  // The next and previous node, or none past a bounded domain's ends.
+  const auto next = [&](size_t i) -> long {
+    if (i + 1 < N)
+      return long(i + 1);
+    return periodic ? 0 : -1;
+  };
+  const auto prev = [&](size_t i) -> long {
+    if (i > 0)
+      return long(i - 1);
+    return periodic ? long(N - 1) : -1;
+  };
+  // Steps less than a degree (of a turn, or a millimetre of a slide)
+  // apart are one drop: the intervals between them are the follower riding
+  // down the step face, read linearly.
+  const double joinGap = motion.slide ? 1.0 : angles::ToRadians(1.0);
+  for (size_t i = 0; i < N; i++) {
     if (!n[i].drop)
       continue;
     size_t j = i + 1;
-    while (j < n.size() && !n[j].drop && n[j].a - n[i + 1].a < joinGap)
+    while (j < N && !n[j].drop && n[j].a - n[i + 1].a < joinGap)
       j++;
-    if (j < n.size() && n[j].drop)
+    if (j < N && n[j].drop)
       for (size_t k = i + 1; k < j; k++)
         n[k].drop = true;
   }
-  out.nodes.reserve(n.size());
-  for (size_t i = 0; i < n.size(); i++)
+  out.nodes.reserve(N);
+  for (size_t i = 0; i < N; i++)
     out.nodes.push_back({n[i].a, n[i].q, n[i].drop});
   // A drop, for what follows the follower, is more than a step: a rounded
   // tip slides down a snail's step face before it falls clear, the contact
   // normal nearly square to its motion. A cam cannot drive a follower there,
   // so an interval falling toward the cam with the pressure angle over
   // kDropPressureDeg at both ends belongs to the drop it leads to.
-  std::vector<double> pressure(n.size(), 0.0);
-  for (size_t i = 0; i < n.size(); i++) {
+  std::vector<double> pressure(N, 0.0);
+  for (size_t i = 0; i < N; i++) {
     const Touch t =
-        FirstTouch(cam, camSense * n[i].a, fol, path, toward, ref, tol);
+        FirstTouch(cam, PoseOf(motion, n[i].a), fol, path, toward, ref, tol);
     if (t.found)
       pressure[i] = angles::ToDegrees(std::acos(
           std::clamp(std::abs(glm::dot(t.normal, t.motion)), 0.0, 1.0)));
   }
-  std::vector<bool> falling(n.size(), false);
-  for (size_t i = 0; i < n.size(); i++) {
-    const size_t j = (i + 1) % n.size();
-    falling[i] = n[i].drop || (pressure[i] > kDropPressureDeg &&
+  std::vector<bool> falling(N, false);
+  for (size_t i = 0; i < N; i++) {
+    const long j = next(i);
+    falling[i] = n[i].drop || (j >= 0 && pressure[i] > kDropPressureDeg &&
                                pressure[j] > kDropPressureDeg &&
                                toward * (n[j].q - n[i].q) > 0.0);
   }
-  for (size_t i = 0; i < n.size(); i++) {
+  for (size_t i = 0; i < N; i++) {
     if (!falling[i])
       continue;
     size_t j = i + 1;
-    while (j < n.size() && !falling[j] && n[j].a - n[i + 1].a < joinGap)
+    while (j < N && !falling[j] && n[j].a - n[i + 1].a < joinGap)
       j++;
-    if (j < n.size() && falling[j])
+    if (j < N && falling[j])
       for (size_t k = i + 1; k < j; k++)
         falling[k] = true;
   }
-  for (size_t i = 0; i < n.size(); i++) {
+  for (size_t i = 0; i < N; i++) {
     if (!falling[i] || (i > 0 && falling[i - 1]))
       continue;
     size_t k = i;
-    while (k + 1 < n.size() && falling[k + 1])
+    while (k + 1 < N && falling[k + 1])
       k++;
     // ...and the whole descent it is part of: from the top it rolls off
     // (a rounded tip leaves a snail's corner before the face is steep) to
     // where it comes to rest.
-    const size_t N = n.size();
     size_t first = i, back = 0;
-    while (back++ < N && toward * (n[first].q - n[(first + N - 1) % N].q) > 0.0)
-      first = (first + N - 1) % N;
-    size_t last = (k + 1) % N, fwd = 0;
-    while (fwd++ < N && toward * (n[(last + 1) % N].q - n[last].q) > qTol)
-      last = (last + 1) % N;
+    for (long p = prev(first);
+         p >= 0 && back++ < N && toward * (n[first].q - n[p].q) > 0.0;
+         p = prev(first))
+      first = size_t(p);
+    const long kn = next(k);
+    size_t last = kn >= 0 ? size_t(kn) : k, fwd = 0;
+    for (long q = next(last);
+         q >= 0 && fwd++ < N && toward * (n[q].q - n[last].q) > qTol;
+         q = next(last))
+      last = size_t(q);
     const TNode& top = n[first];
     const TNode& end = n[last];
     // A steep stretch that never steps is a fall only if it falls far: a
@@ -682,15 +761,15 @@ Table BuildTable(const Outline& cam, double camSense, const Outline& fol,
       out.drops.push_back({top.a, top.q, end.q, end.a});
   }
   // Bridged ranges, from the nodes that bridge.
-  for (size_t i = 0; i < n.size(); i++) {
+  for (size_t i = 0; i < N; i++) {
     if (!n[i].bridge)
       continue;
-    const size_t prev = (i + n.size() - 1) % n.size();
-    if (n[prev].bridge && i != 0)
+    const long p = prev(i);
+    if (p >= 0 && n[p].bridge && i != 0)
       continue;
     size_t k = i;
-    while (n[(k + 1) % n.size()].bridge && (k + 1) % n.size() != i)
-      k = (k + 1) % n.size();
+    for (long q = next(k); q >= 0 && n[q].bridge && size_t(q) != i; q = next(k))
+      k = size_t(q);
     out.bridges.push_back({n[i].a, n[k].a});
   }
   return out;
@@ -702,7 +781,7 @@ double TableValue(const Table& t, double a, double* slope) {
       *slope = 0.0;
     return 0.0;
   }
-  return Interp(t.nodes, a, slope);
+  return Interp(t.nodes, a, slope, t.domain.periodic);
 }
 
 // ---- the assembly side ------------------------------------------------------
@@ -776,6 +855,12 @@ struct Setup {
   glm::dmat4 camExtra{1.0}, folExtra{1.0}; // moving occurrence -> cam/follower
   glm::dmat4 planeToB{1.0}; // b's base connector frame in the plane frame
   bool turn = false;
+  // A sliding cam (mate a slides): the plane frame in mate a's base
+  // connector frame is `basis` (X along the slide, Z square to the plane
+  // the follower moves in), and camPre its inverse. Identity for a turn,
+  // whose plane is the connector's own.
+  bool slideA = false;
+  glm::dmat4 basis{1.0}, camPre{1.0};
   // A roller on its own pin: the pin mate, which side is its base (rigid
   // with the follower), its connector frames, and the follower's moving
   // occurrence -> the pin's base connector frame. folExtra then places the
@@ -793,7 +878,9 @@ glm::dmat4 RollerInMoving(const Setup& s, double phi) {
 }
 
 glm::dmat4 CamInPlane(const Setup& s, double a) {
-  return MovingInBase(*s.ma, MateDof::Rotation, a, s.aBaseIsA, s.faA, s.fbA) *
+  return s.camPre *
+         MovingInBase(*s.ma, s.slideA ? MateDof::Offset : MateDof::Rotation, a,
+                      s.aBaseIsA, s.faA, s.fbA) *
          s.camExtra;
 }
 glm::dmat4 FollowerInPlane(const Setup& s, double q) {
@@ -859,11 +946,19 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
   if (r.mateA == r.mateB)
     return fail("a contact relation couples two different mates: the cam's "
                 "turn (a) and the follower's (b)");
-  if (s.ma->type != MateType::Revolute && s.ma->type != MateType::Cylindrical)
-    return fail("a contact relation's driver (a) is the cam's turn: a "
-                "revolute or cylindrical mate");
-  if (r.dofA != MateDof::Rotation)
-    return fail("a contact relation's driver (a) is a rotation");
+  if (s.ma->type == MateType::Slider) {
+    if (r.dofA != MateDof::Offset)
+      return fail("a slider driver's DOF is its offset");
+    s.slideA = true;
+  } else if (s.ma->type == MateType::Revolute ||
+             s.ma->type == MateType::Cylindrical) {
+    if (r.dofA != MateDof::Rotation)
+      return fail("a contact relation's driver (a) is the cam's turn on a "
+                  "revolute or cylindrical mate, or its slide on a slider");
+  } else {
+    return fail("a contact relation's driver (a) is the cam's turn (a "
+                "revolute or cylindrical mate) or its slide (a slider)");
+  }
   if (s.mb->type == MateType::Slider) {
     if (r.dofB != MateDof::Offset)
       return fail("a slider follower's DOF is its offset");
@@ -1041,17 +1136,68 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
   const glm::dmat4 bBaseWorld =
       asmDoc.FindById(s.baseB)->Rigid() * (s.bBaseIsA ? s.faB : s.fbB);
   s.planeToB = glm::inverse(planeWorld) * bBaseWorld;
+  if (s.slideA) {
+    // A sliding cam: the plane is the one the follower moves in -- square
+    // to its pivot, or holding both slides -- with X along the cam's slide.
+    const glm::dvec3 da =
+        glm::dvec3(CamInPlane(s, 1.0)[3]) - glm::dvec3(CamInPlane(s, 0.0)[3]);
+    glm::dvec3 n{0.0};
+    if (s.turn) {
+      const glm::dmat4 rf =
+          FollowerInPlane(s, 0.1) * glm::inverse(FollowerInPlane(s, 0.0));
+      n = {rf[1][2] - rf[2][1], rf[2][0] - rf[0][2], rf[0][1] - rf[1][0]};
+    } else {
+      const glm::dvec3 db = glm::dvec3(FollowerInPlane(s, 1.0)[3]) -
+                            glm::dvec3(FollowerInPlane(s, 0.0)[3]);
+      n = glm::cross(da, db);
+    }
+    if (glm::length(n) < 1e-9 || glm::length(da) < 1e-12)
+      return fail("the follower slides along the cam's own slide (mate " +
+                  std::to_string(s.ma->id) +
+                  "): a sliding cam pushes a follower that moves across it");
+    n = glm::normalize(n);
+    // X along the slide, projected into the plane; how far the slide leaves
+    // the plane PathOf checks against the shared width.
+    glm::dvec3 x = da - n * glm::dot(n, da);
+    if (glm::length(x) < 1e-9)
+      return fail("the cam slides square to the plane its follower moves in "
+                  "(mate " +
+                  std::to_string(s.ma->id) + "): it can never push it");
+    x = glm::normalize(x);
+    const glm::dvec3 y = glm::cross(n, x);
+    s.basis = glm::dmat4(glm::dvec4(x, 0.0), glm::dvec4(y, 0.0),
+                         glm::dvec4(n, 0.0), glm::dvec4(0.0, 0.0, 0.0, 1.0));
+    s.camPre = glm::inverse(s.basis);
+    s.planeToB = s.camPre * s.planeToB;
+  }
   return s;
 }
 
 // The plane checks and the path, from the mates' transforms.
-bool PathOf(const Setup& s, double widthTol, Path* path, double* camSense,
+bool PathOf(const Setup& s, double widthTol, Path* path, CamMotion* motion,
             std::string* why) {
-  // The cam turns about the plane's Z by construction; which way, read off
-  // the transform.
-  const glm::dmat4 c0 = CamInPlane(s, 0.0), c1 = CamInPlane(s, 0.1);
-  const glm::dmat4 rc = c1 * glm::inverse(c0);
-  *camSense = std::atan2(rc[0][1], rc[0][0]) > 0.0 ? 1.0 : -1.0;
+  if (s.slideA) {
+    // A sliding cam moves along the plane's X by construction, a unit a mm.
+    const glm::dvec3 d =
+        glm::dvec3(CamInPlane(s, 1.0)[3]) - glm::dvec3(CamInPlane(s, 0.0)[3]);
+    if (std::abs(d.z) > widthTol * glm::length(d))
+      return (*why = "the cam slides " +
+                     Num(angles::ToDegrees(std::asin(
+                         std::clamp(d.z / glm::length(d), -1.0, 1.0)))) +
+                     " degrees out of the plane its follower moves in: a "
+                     "sliding cam pushes in that plane"),
+             false;
+    motion->slide = true;
+    motion->sense = 1.0;
+    motion->dir = glm::dvec2(d.x, d.y) / glm::length(d);
+  } else {
+    // The cam turns about the plane's Z by construction; which way, read
+    // off the transform.
+    const glm::dmat4 c0 = CamInPlane(s, 0.0), c1 = CamInPlane(s, 0.1);
+    const glm::dmat4 rc = c1 * glm::inverse(c0);
+    motion->slide = false;
+    motion->sense = std::atan2(rc[0][1], rc[0][0]) > 0.0 ? 1.0 : -1.0;
+  }
   const glm::dmat4 f0 = FollowerInPlane(s, 0.0);
   if (!s.turn) {
     const glm::dvec3 d =
@@ -1105,8 +1251,9 @@ bool PathOf(const Setup& s, double widthTol, Path* path, double* camSense,
 // the table again, half a minute a time.
 std::string Key(const Setup& s, int toward) {
   char b[128];
-  std::snprintf(b, sizeof b, "%p|%p|%d|%d|%llu|", s.camBody->shape.GeometryId(),
-                s.folBody->shape.GeometryId(), toward, int(s.turn),
+  std::snprintf(b, sizeof b, "%p|%p|%d|%d%d|%llu|",
+                s.camBody->shape.GeometryId(), s.folBody->shape.GeometryId(),
+                toward, int(s.turn), int(s.slideA),
                 static_cast<unsigned long long>(s.mr ? s.mr->id : 0));
   return b;
 }
@@ -1172,7 +1319,7 @@ namespace {
 struct Prepared {
   Setup s;
   Path path;
-  double camSense = 1.0;
+  CamMotion motion;
   CADShape camPlaced, folPlaced;
   double z = 0.0, tolerance = 0.0, width = 0.0;
   std::optional<Roll> roll; // the pin's sense and centre, with a roller
@@ -1185,6 +1332,10 @@ std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
   auto s = MakeSetup(asmDoc, r, partById, why);
   if (!s)
     return std::nullopt;
+  if (std::string cycle = DriveCycle(asmDoc, r); !cycle.empty()) {
+    *why = std::move(cycle);
+    return std::nullopt;
+  }
   Prepared p;
   p.s = *s;
   p.camPlaced = s->camBody->shape.Transformed(CamInPlane(*s, 0.0));
@@ -1208,7 +1359,7 @@ std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
   // A tilt that moves the contact by less than the tolerance across the
   // shared width is the planar case.
   const double widthTol = std::max(p.tolerance / (zhi - zlo), 1e-9);
-  if (!PathOf(*s, widthTol, &p.path, &p.camSense, why))
+  if (!PathOf(*s, widthTol, &p.path, &p.motion, why))
     return std::nullopt;
   if (s->mr) {
     // The roller's pin: parallel to the cam's axis, its sense and its
@@ -1243,9 +1394,17 @@ std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
 // Whether cam angle `a` lies in one of the table's drops.
 bool InDropAt(const Table& t, double a) {
   for (const Table::DropAt& d : t.drops)
-    if (Wrap2Pi(a - d.a) <= Wrap2Pi(d.aEnd - d.a))
+    if (t.domain.periodic ? Wrap2Pi(a - d.a) <= Wrap2Pi(d.aEnd - d.a)
+                          : a >= d.a && a <= d.aEnd)
       return true;
   return false;
+}
+
+// The driver value at grid point k of n over the table's domain.
+double GridA(const Table& t, int k, int n) {
+  if (t.domain.periodic)
+    return kTwoPi * (k % n) / n;
+  return t.domain.lo + (t.domain.hi - t.domain.lo) * k / n;
 }
 
 // The roller's round outline and its rolling law
@@ -1278,8 +1437,9 @@ bool BuildRoll(Model& m, std::string* why) {
   // turn of rolling came to 1e-6 of the perimeter.
   rl.radius = 0.5 * (lo + hi);
   {
-    const Touch t0 = FirstTouch(m.camOutline, 0.0, m.followerOutline, m.path,
-                                m.toward, 0.0, m.tolerance);
+    const Touch t0 =
+        FirstTouch(m.camOutline, PoseAt(m, GridA(m.table, 0, 1)),
+                   m.followerOutline, m.path, m.toward, 0.0, m.tolerance);
     if (t0.found &&
         std::abs(std::abs(t0.followerRadius) - rl.radius) <= 2.0 * m.tolerance)
       rl.radius = std::abs(t0.followerRadius);
@@ -1291,22 +1451,27 @@ bool BuildRoll(Model& m, std::string* why) {
   constexpr int kN = 1440;
   std::vector<glm::dvec2> camPt(kN + 1), camN(kN + 1), plN(kN + 1);
   for (int k = 0; k <= kN; k++) {
-    const double a = kTwoPi * (k % kN) / kN;
-    const double ang = m.camSense * a;
-    const Touch t = FirstTouch(m.camOutline, ang, m.followerOutline, m.path,
+    const double a = GridA(m.table, k, kN);
+    const CamPose pose = PoseAt(m, a);
+    const Touch t = FirstTouch(m.camOutline, pose, m.followerOutline, m.path,
                                m.toward, 0.0, m.tolerance);
     if (!t.found) {
-      *why = "the roller does not touch the cam at a driver angle of " +
-             Num(angles::ToDegrees(a)) + " degrees";
+      *why =
+          "the roller does not touch the cam at a driver " +
+          std::string(m.motion.slide ? "travel of " + Num(a) + " mm"
+                                     : "angle of " + Num(angles::ToDegrees(a)) +
+                                           " degrees");
       return false;
     }
-    camPt[k] = Rot(-ang, t.point);
-    camN[k] = Rot(-ang, t.normal);
+    camPt[k] = Rot(-pose.angle, t.point - pose.shift);
+    camN[k] = Rot(-pose.angle, t.normal);
     plN[k] = t.normal;
   }
   rl.theta.assign(kN + 1, 0.0);
   for (int k = 0; k < kN; k++) {
-    const double a0 = kTwoPi * k / kN, a1 = kTwoPi * (k + 1) / kN;
+    const double a0 = GridA(m.table, k, kN),
+                 a1 = m.table.domain.periodic ? kTwoPi * (k + 1) / kN
+                                              : GridA(m.table, k + 1, kN);
     double d = 0.0;
     if (!InDropAt(m.table, a0) && !InDropAt(m.table, a1) &&
         !InDropAt(m.table, 0.5 * (a0 + a1))) {
@@ -1327,7 +1492,8 @@ bool BuildRoll(Model& m, std::string* why) {
     }
     rl.theta[k + 1] = rl.theta[k] + d;
   }
-  rl.perTurn = rl.theta[kN];
+  // A bounded domain does not repeat.
+  rl.perTurn = m.table.domain.periodic ? rl.theta[kN] : 0.0;
   return true;
 }
 
@@ -1336,12 +1502,21 @@ bool BuildRoll(Model& m, std::string* why) {
 double PinValue(const Model& m, double a) {
   const Roll& rl = *m.roll;
   const int n = static_cast<int>(rl.theta.size()) - 1;
-  const double turns = std::floor(a / kTwoPi);
-  const double x = (a - turns * kTwoPi) / kTwoPi * n;
+  const Domain& dm = m.table.domain;
+  double turns = 0.0, x = 0.0;
+  if (dm.periodic) {
+    turns = std::floor(a / kTwoPi);
+    x = (a - turns * kTwoPi) / kTwoPi * n;
+  } else {
+    x = std::clamp((a - dm.lo) / (dm.hi - dm.lo), 0.0, 1.0) * n;
+  }
   const int k = std::clamp(static_cast<int>(std::floor(x)), 0, n - 1);
   const double t = x - k;
-  // theta at any grid index, the turns counted.
+  // theta at any grid index, the turns counted (a bounded domain's ends
+  // held).
   const auto at = [&](int i) {
+    if (!dm.periodic)
+      return rl.theta[std::clamp(i, 0, n)];
     const int w = ((i % n) + n) % n;
     return rl.theta[w] + std::floor(double(i) / n) * rl.perTurn;
   };
@@ -1352,9 +1527,134 @@ double PinValue(const Model& m, double a) {
   const double theta = (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 +
                        (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1 +
                        turns * rl.perTurn;
-  const double q = TableValue(m.table, a);
+  const double q = Value(m, a);
   const double own = m.path.turn ? m.path.sense * q : 0.0;
   return rl.sense * (theta - own);
+}
+
+Touch TouchAt(const Model& m, double a, const Outline* cam,
+              const Outline* follower) {
+  return FirstTouch(cam ? *cam : m.camOutline, PoseAt(m, a),
+                    follower ? *follower : m.followerOutline, m.path, m.toward,
+                    0.0, m.tolerance);
+}
+
+double Value(const Model& m, double a, double* slope) {
+  const Domain& dm = m.table.domain;
+  if (dm.periodic || (a >= dm.lo && a <= dm.hi) || m.camOutline.pts.empty())
+    return TableValue(m.table, a, slope);
+  // Past the travel the table was built for: solved exactly, as the table's
+  // nodes were. A driver pushed there by hand still gets the true pose.
+  const Touch t = TouchAt(m, a);
+  if (!t.found)
+    return TableValue(m.table, a, slope);
+  if (slope) {
+    const double h = 1e-4 * std::max(1.0, dm.hi - dm.lo);
+    const Touch t2 = TouchAt(m, a + (a > dm.hi ? -h : h));
+    *slope = t2.found ? (a > dm.hi ? (t.travel - t2.travel) / h
+                                   : (t2.travel - t.travel) / h)
+                      : 0.0;
+  }
+  return t.travel;
+}
+
+std::string DriveCycle(const AssemblyDocument& asmDoc, const Relation& r) {
+  if (r.kind != RelationKind::Contact)
+    return {};
+  // Nodes are (mate, dof); every relation an edge, labelled by it.
+  using Node = std::pair<uint64_t, int>;
+  struct Edge {
+    Node to;
+    const Relation* via;
+  };
+  std::map<Node, std::vector<Edge>> out;
+  const auto edge = [&](Node f, Node t, const Relation* via, bool both) {
+    out[f].push_back({t, via});
+    if (both)
+      out[t].push_back({f, via});
+  };
+  for (const Relation& o : asmDoc.GetRelations()) {
+    if (&o == &r || (r.id != 0 && o.id == r.id) ||
+        asmDoc.RelationSuppressed(o.id))
+      continue;
+    const Node a{o.mateA, int(o.dofA)}, b{o.mateB, int(o.dofB)};
+    switch (o.kind) {
+    case RelationKind::Contact:
+      edge(a, b, &o, false);
+      if (o.rollerMate != 0)
+        edge(a, {o.rollerMate, int(MateDof::Rotation)}, &o, false);
+      break;
+    case RelationKind::Cam:
+    case RelationKind::Intermittent:
+      edge(a, b, &o, false);
+      break;
+    case RelationKind::LinearN:
+    case RelationKind::Epicyclic:
+    case RelationKind::Planet:
+      for (size_t i = 0; i < o.terms.size(); i++)
+        for (size_t j = i + 1; j < o.terms.size(); j++)
+          edge({o.terms[i].mate, int(o.terms[i].dof)},
+               {o.terms[j].mate, int(o.terms[j].dof)}, &o, true);
+      break;
+    default:
+      if (!(a == b))
+        edge(a, b, &o, true);
+      break;
+    }
+  }
+  const Node goal{r.mateA, int(r.dofA)};
+  std::map<Node, std::pair<Node, const Relation*>> came;
+  std::vector<Node> todo;
+  const auto start = [&](Node n) {
+    if (!came.count(n)) {
+      came[n] = {n, &r};
+      todo.push_back(n);
+    }
+  };
+  start({r.mateB, int(r.dofB)});
+  if (r.rollerMate != 0)
+    start({r.rollerMate, int(MateDof::Rotation)});
+  bool found = came.count(goal) > 0;
+  for (size_t i = 0; i < todo.size() && !found; i++)
+    for (const Edge& e : out[todo[i]])
+      if (!came.count(e.to)) {
+        came[e.to] = {todo[i], e.via};
+        todo.push_back(e.to);
+        if (e.to == goal) {
+          found = true;
+          break;
+        }
+      }
+  if (!found)
+    return {};
+  const auto mateName = [&](Node n) {
+    return "mate " + std::to_string(n.first) + "'s " +
+           DocumentIO::MateDofToString(MateDof(n.second));
+  };
+  const auto relName = [&](const Relation* v) {
+    if (v == &r && r.id == 0)
+      return std::string("this contact");
+    std::string s = "relation " + std::to_string(v->id) + " (" +
+                    DocumentIO::RelationKindToString(v->kind);
+    if (!v->name.empty())
+      s += " '" + v->name + "'";
+    return s + ")";
+  };
+  std::vector<std::string> steps;
+  for (Node n = goal;;) {
+    const auto& [prev, via] = came.at(n);
+    steps.push_back(relName(via) + " moves " + mateName(n));
+    if (prev == n)
+      break;
+    n = prev;
+  }
+  std::reverse(steps.begin(), steps.end());
+  std::string chain;
+  for (const std::string& st : steps)
+    chain += (chain.empty() ? "" : ", then ") + st;
+  return "this contact's follower would drive its own cam: " + chain +
+         ", the cam's driver. A loop of drives has no order to solve in: "
+         "remove one of them";
 }
 
 std::string ContactProblem(const AssemblyDocument& asmDoc, const Relation& r,
@@ -1367,10 +1667,86 @@ std::string ContactProblem(const AssemblyDocument& asmDoc, const Relation& r,
   return {};
 }
 
+namespace {
+
+std::shared_ptr<const Model> ModelAt(const AssemblyDocument& asmDoc,
+                                     const Relation& r,
+                                     const assembly::PartResolver& partById,
+                                     std::string* why, int depth);
+
+// The contact relation that drives `r`'s cam: its follower is r's driver.
+const Relation* DrivingContact(const AssemblyDocument& asmDoc,
+                               const Relation& r) {
+  for (const Relation& o : asmDoc.GetRelations())
+    if (&o != &r && (r.id == 0 || o.id != r.id) &&
+        !asmDoc.RelationSuppressed(o.id) && o.kind == RelationKind::Contact &&
+        o.mateB == r.mateA && o.dofB == r.dofA && o.mateBPath.empty() &&
+        r.mateAPath.empty())
+      return &o;
+  return nullptr;
+}
+
+// The driver values the table covers
+// (docs/assemblies/relations.md#a-follower-driving-a-follower): what the
+// contact driving the cam can reach, else the driver's limits, else a
+// turn. A slide with neither is refused: it has no turn to repeat.
+std::optional<Domain> DomainOf(const AssemblyDocument& asmDoc,
+                               const Relation& r,
+                               const assembly::PartResolver& partById,
+                               const Mate& ma, bool slide, std::string* why,
+                               int depth) {
+  if (const Relation* up = DrivingContact(asmDoc, r)) {
+    std::string w;
+    auto m = ModelAt(asmDoc, *up, partById, &w, depth + 1);
+    if (!m) {
+      *why = "the contact that drives this one's cam (relation " +
+             std::to_string(up->id) + ") does not solve: " + w;
+      return std::nullopt;
+    }
+    double lo = 1e300, hi = -1e300;
+    for (const Table::Node& n : m->table.nodes) {
+      lo = std::min(lo, n.q);
+      hi = std::max(hi, n.q);
+    }
+    // A margin for a driver a loop's solve leaves a little past the table,
+    // and for the phase it is read with.
+    const double pad = std::max(0.05 * (hi - lo), 20.0 * m->table.tolerance);
+    return Domain{false, lo + up->phase - pad, hi + up->phase + pad};
+  }
+  const std::optional<MateRange>& range =
+      slide ? ma.offsetRange : ma.rotationRange;
+  if (range && range->max.value > range->min.value &&
+      (slide || range->max.value - range->min.value < kTwoPi))
+    return Domain{false, range->min.value, range->max.value};
+  if (slide) {
+    *why = "a sliding cam (mate " + std::to_string(ma.id) +
+           ") needs the travel its table covers: drive it by another "
+           "contact relation, or give the slider limits";
+    return std::nullopt;
+  }
+  return Domain{};
+}
+
+} // namespace
+
 std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
                                       const Relation& r,
                                       const assembly::PartResolver& partById,
                                       std::string* why) {
+  return ModelAt(asmDoc, r, partById, why, 0);
+}
+
+namespace {
+
+std::shared_ptr<const Model> ModelAt(const AssemblyDocument& asmDoc,
+                                     const Relation& r,
+                                     const assembly::PartResolver& partById,
+                                     std::string* why, int depth) {
+  // A chain longer than this is a cycle DriveCycle missed.
+  if (depth > 32) {
+    *why = "the contacts driving this one nest more than 32 deep";
+    return nullptr;
+  }
   auto p = Prepare(asmDoc, r, partById, why);
   if (!p)
     return nullptr;
@@ -1378,7 +1754,16 @@ std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
     *why = "a contact relation's `toward` is positive or negative";
     return nullptr;
   }
-  const std::string key = Key(p->s, r.toward);
+  const auto domain =
+      DomainOf(asmDoc, r, partById, *p->s.ma, p->s.slideA, why, depth);
+  if (!domain)
+    return nullptr;
+  std::string key = Key(p->s, r.toward);
+  if (!domain->periodic) {
+    char b[96];
+    std::snprintf(b, sizeof b, "d%.9g|%.9g|", domain->lo, domain->hi);
+    key += b;
+  }
   const Frames frames = FramesOf(p->s);
   {
     std::lock_guard<std::mutex> lock(g_mu);
@@ -1395,7 +1780,7 @@ std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
         m->cam = p->s.cam;
         m->follower = p->s.follower;
         m->base = p->s.baseA;
-        m->planeInBase = p->s.aBaseIsA ? p->s.faA : p->s.fbA;
+        m->planeInBase = (p->s.aBaseIsA ? p->s.faA : p->s.fbA) * p->s.basis;
         m->camInPlane0 = CamInPlane(p->s, 0.0);
         m->camPlaced = p->camPlaced;
         m->followerPlaced = p->folPlaced;
@@ -1409,8 +1794,9 @@ std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
   m->follower = p->s.follower;
   m->turn = p->s.turn;
   m->base = p->s.baseA;
-  m->planeInBase = p->s.aBaseIsA ? p->s.faA : p->s.fbA;
-  m->camSense = p->camSense;
+  m->planeInBase = (p->s.aBaseIsA ? p->s.faA : p->s.fbA) * p->s.basis;
+  m->camSense = p->motion.sense;
+  m->motion = p->motion;
   m->path = p->path;
   m->z = p->z;
   m->width = p->width;
@@ -1434,8 +1820,8 @@ std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
     *why = "the follower: " + w;
     return nullptr;
   }
-  m->table = BuildTable(m->camOutline, m->camSense, m->followerOutline, m->path,
-                        m->toward, m->tolerance);
+  m->table = BuildTable(m->camOutline, m->motion, m->followerOutline, m->path,
+                        m->toward, m->tolerance, *domain);
   if (!m->table.error.empty()) {
     *why = m->table.error;
     return nullptr;
@@ -1456,6 +1842,8 @@ std::shared_ptr<const Model> ModelFor(const AssemblyDocument& asmDoc,
   return m;
 }
 
+} // namespace
+
 int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
                       const assembly::PartResolver& partById,
                       std::string* why) {
@@ -1466,7 +1854,7 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     return 0;
   const Occurrence* base = asmDoc.FindById(p->s.baseA);
   const glm::dmat4 planeWorld =
-      base->Rigid() * (p->s.aBaseIsA ? p->s.faA : p->s.fbA);
+      base->Rigid() * (p->s.aBaseIsA ? p->s.faA : p->s.fbA) * p->s.basis;
   const glm::dvec3 g = conv::kGravity;
   double q = 0.0, scale = 0.0;
   std::vector<uint64_t> moving = RigidGroup(asmDoc, p->s.movB);

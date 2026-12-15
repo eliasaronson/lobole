@@ -108,8 +108,8 @@ Report Check(const Input& in) {
   r.turn = m.turn;
   const double tol = m.tolerance;
   const auto touch = [&](double a) {
-    return contact::FirstTouch(m.camOutline, m.camSense * a, m.followerOutline,
-                               m.path, m.toward, 0.0, tol);
+    return contact::FirstTouch(m.camOutline, contact::PoseAt(m, a),
+                               m.followerOutline, m.path, m.toward, 0.0, tol);
   };
 
   // ---- per sample: the pressure angle, the radii, bridging ----------------
@@ -391,15 +391,16 @@ Across AcrossWidth(const contact::Model& m, const std::vector<Level>& levels,
     out.inDrop = true;
     return out; // in free fall: nothing to touch
   }
-  const contact::Touch mid =
-      contact::FirstTouch(m.camOutline, m.camSense * a, m.followerOutline,
-                          m.path, m.toward, 0.0, m.tolerance);
+  const contact::Touch mid = contact::FirstTouch(
+      m.camOutline, contact::PoseAt(m, a), m.followerOutline, m.path, m.toward,
+      0.0, m.tolerance);
   const double tolQ = m.table.tolerance;
   if (mid.found)
     out.gap = std::abs(b - mid.travel);
   for (const Level& l : levels) {
-    const contact::Touch t = contact::FirstTouch(
-        l.cam, m.camSense * a, l.follower, m.path, m.toward, 0.0, m.tolerance);
+    const contact::Touch t =
+        contact::FirstTouch(l.cam, contact::PoseAt(m, a), l.follower, m.path,
+                            m.toward, 0.0, m.tolerance);
     if (!t.found)
       continue;
     // Standing at b, the follower is past this cut's first touch by...

@@ -291,8 +291,9 @@ drives forward only.
 ## Contact
 
 A contact relation drives a follower from the SHAPE of its cam: at every
-angle of a (the cam's turn, a revolute or cylindrical mate) b stands where
-the follower first touches the cam, approached from clear. b is a slider's
+angle of a (the cam's turn, a revolute or cylindrical mate; or its slide, a
+slider — see [a follower driving a follower](#a-follower-driving-a-follower))
+b stands where the follower first touches the cam, approached from clear. b is a slider's
 offset or a revolute's or cylindrical's turn. Edit the cam and the follower
 follows the new shape; nothing about the motion is typed.
 
@@ -303,9 +304,9 @@ fixed, fastened or attached (`contact::RigidGroup`). `cam` and `follower`
 shaft), and `cam_body` / `follower_body` (the feature id that made the body)
 when a part has several bodies; otherwise each is refused naming the
 candidates. The bases of the two mates must be rigid to each other — the
-cam's axle and the follower's guide may not move relative to each other — so
-a follower driven by another follower is not built; join them through a link
-and a mate loop instead.
+cam's axle and the follower's guide may not move relative to each other. A
+follower that is itself the next one's cam is a second relation whose a is
+the first one's b ([below](#a-follower-driving-a-follower)).
 
 **`toward`** (`positive|negative`) is the way b's value moves to reach the
 cam. Omitted at `add_relation`, it is derived once from gravity: the sign of
@@ -356,7 +357,9 @@ when it falls more than ten tolerances. A step met from below — the cam
 turning against the way its steps were cut — is recorded the same way and
 reported as a jam. `list_relations` reports, per contact relation,
 `contact {points, tolerance_mm, bound_mm | bound_deg, drops [{at_deg,
-to_deg, height_mm | height_deg}], bridges_deg}`.
+to_deg, height_mm | height_deg}], bridges_deg}` (`at_mm`, `to_mm`,
+`bridges_mm` for a sliding cam, and `driver_range_deg | _mm` for a table
+over part of a's travel).
 
 **Cached, never stored.** The table is derived state, cached on both
 bodies' geometry, the frames between the two mates and `toward`
@@ -407,6 +410,47 @@ is the pin's value where the law reads zero, set at `add_relation` so
 adding one moves nothing. In a tree the walk sets the pin with b; in a
 loop that holds the pin it is a second value row; and a pin off its law is
 reported as the relation not satisfied.
+
+### A follower driving a follower
+
+A follower can be the next follower's cam: a rocker whose far arm lifts a
+valve, a slide whose wedge lifts a second slide. That is a second contact
+relation whose a is the first one's b — a revolute rocker (a turning cam,
+as above) or a slider (a SLIDING cam). The two are separate relations; the
+walk sets the first follower from the cam and the second from it, in that
+order, as any tree of relations is walked.
+
+**The travel a table covers.** A rocker swings through part of a turn and a
+slide has no turn at all, so a second table over a whole turn would ask
+where the follower touches at poses the mechanism never reaches — and often
+find none. The table is built over the range of a that the contact driving
+it can reach (its table's lowest and highest b, its phase added, widened by
+5% of the span or twenty of its tolerances), else over mate a's limits
+when it has them, else over a turn. A sliding cam with neither is refused,
+naming the slider: it has no turn to repeat. Past the range (a driver
+dragged further by hand) the follower is solved exactly rather than
+extrapolated. `list_relations` gives the range as `driver_range_deg |
+_mm`.
+
+**A sliding cam.** The cam moves along mate a's slide; the plane is the one
+the follower moves in — square to its pivot, or holding both slides — with
+its X along the slide, and the cam is cut in it as a disc cam is. Refused:
+a follower that slides along the cam's own slide, a cam that slides square
+to that plane, or one that leaves it by more than the tilt allowed above.
+The motion study's clash check reads its offset where a disc cam's reads
+its turn. `check_followers` reads a turning cam (a rocker's included), so it
+refuses a sliding one, naming the motion study as where its motion,
+clearance and reactions are read.
+
+**Loops of drives are refused.** A contact (or a cam, or an intermittent)
+drives forward only, and every other relation both ways; a contact whose
+follower reaches its own cam's driver through the relations — a rack from
+the second follower back to the camshaft — would have no order to solve in.
+The relation's `error` (and `add_relation`'s refusal) names the chain:
+`relation 7 (contact) moves mate 6's rotation, then relation 11 (contact)
+moves mate 10's offset, then relation 12 (rack) moves mate 5's rotation,
+the cam's driver`. A mate loop closing through linkage, not relations, is
+not a loop of drives; the loop solver closes it as before.
 
 ## The follower check
 

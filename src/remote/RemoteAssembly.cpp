@@ -611,7 +611,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "a contact relation, whose cam and follower are this assembly's. "
      "CONTACT drives b from the SHAPES of the cam and the follower, not a "
      "table (docs/assemblies/relations.md#contact): a is the cam's turn (a "
-     "revolute or cylindrical mate), b the follower's slide (a slider) or "
+     "revolute or cylindrical mate) or slide (a slider; another contact's "
+     "follower or limits bound it), b the follower's slide (a slider) or "
      "turn (a revolute or cylindrical); at every angle of a, b stands where "
      "the follower first touches the cam, approached from clear. {cam?, "
      "follower?: occurrence ids} default to the side of a, and of b, not "
@@ -625,7 +626,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "Refused: a ratio, phase, lift or rise; a follower off the cam's plane "
      "(a barrel, face or conical cam is not built); bases that move "
      "relative to each other; a follower that never touches or does not "
-     "overlap the cam along its axis. "
+     "overlap the cam along its axis; one that would drive its own cam. "
      "OVER SEVERAL MATES "
      "(docs/assemblies/relations.md#relations-over-several-mates) the "
      "relation is sum(coefficient * dof) = constant, "
@@ -728,7 +729,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "[{at_deg, height_mm | height_deg}], bridges_deg: [[from, to]] (a's "
      "ranges where the follower touches at two points, bridging a "
      "hollow), roller_radius_mm and roll_per_turn_deg (the pin's turn per "
-     "turn of the cam) with a roller}.",
+     "turn of the cam) with a roller; a's unit is mm (`_mm`) for a "
+     "sliding cam, and driver_range_deg | _mm [lo, hi] is the travel a "
+     "bounded table covers}.",
      "", remote::NoFlags, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
@@ -2863,14 +2866,19 @@ ContactTableRow ContactTableOf(const contact::Model& m) {
   out.points = t.nodes.size();
   out.tolerance_mm = m.tolerance;
   (m.turn ? out.bound_deg : out.bound_mm) = t.bound * unit;
+  const bool slide = m.motion.slide; // the driver's unit: mm, else degrees
+  const double du = slide ? 1.0 : angles::kDegPerRad;
   for (const contact::Table::DropAt& d : t.drops) {
     ContactDrop& row = out.drops.emplace_back();
-    row.at_deg = angles::ToDegrees(d.a);
-    row.to_deg = angles::ToDegrees(d.aEnd);
+    (slide ? row.at_mm : row.at_deg) = d.a * du;
+    (slide ? row.to_mm : row.to_deg) = d.aEnd * du;
     (m.turn ? row.height_deg : row.height_mm) = (d.from - d.to) * unit;
   }
   for (const auto& [a0, a1] : t.bridges)
-    out.bridges_deg.push_back({angles::ToDegrees(a0), angles::ToDegrees(a1)});
+    (slide ? out.bridges_mm : out.bridges_deg).push_back({a0 * du, a1 * du});
+  if (!t.domain.periodic)
+    (slide ? out.driver_range_mm : out.driver_range_deg) =
+        std::array<double, 2>{t.domain.lo * du, t.domain.hi * du};
   if (m.roll) {
     out.roller_radius_mm = m.roll->radius;
     out.roll_per_turn_deg = angles::ToDegrees(m.roll->sense * m.roll->perTurn);
@@ -7806,14 +7814,17 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
               "the shapes of the cam and the follower. A contact relation "
               "takes a (the cam's turn), b (the follower's slide or turn), "
               "and cam, follower, cam_body, follower_body, toward, roller");
-      if (!assembly::MateHasDof(a->type, MateDof::Rotation))
+      // a turns the cam, or slides it: a follower driven by a sliding
+      // follower (docs/assemblies/relations.md#a-follower-driving-a-follower).
+      if (a->type == MateType::Slider)
+        r.dofA = MateDof::Offset;
+      else if (assembly::MateHasDof(a->type, MateDof::Rotation))
+        r.dofA = MateDof::Rotation;
+      else
         throw std::runtime_error(
-            "a contact relation's a is the cam's turn: a revolute or "
-            "cylindrical mate (mate " +
-            std::to_string(a->id) +
-            " does not "
-            "turn)");
-      r.dofA = MateDof::Rotation;
+            "a contact relation's a is the cam's turn (a revolute or "
+            "cylindrical mate) or its slide (a slider); mate " +
+            std::to_string(a->id) + " does neither");
       r.dofB =
           b->type == MateType::Slider ? MateDof::Offset : MateDof::Rotation;
       const auto id = [&](const char* k) -> uint64_t {
@@ -7854,8 +7865,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         r.rollerPhase =
             assembly::MateDofValue(*state.assembly->FindMateById(r.rollerMate),
                                    MateDof::Rotation) -
-            contact::PinValue(*model,
-                              assembly::MateDofValue(*a, MateDof::Rotation));
+            contact::PinValue(*model, assembly::MateDofValue(*a, r.dofA));
       r.ratio = 1.0; // unused, but never zero (the zero check below)
       break;
     }

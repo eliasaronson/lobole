@@ -603,3 +603,229 @@ TEST_CASE("contact: a roller's pin round-trips and loads from its golden",
       (*g)->FindMateById(p.pin)->rotation,
       WithinAbs(contact::PinValue(*gr.contactModel, M_PI / 2) + 0.25, 1e-9));
 }
+
+// ---- a follower driving a follower -----------------------------------------
+// (docs/assemblies/relations.md#a-follower-driving-a-follower)
+
+namespace {
+
+// The rocker rig with a second body on the rocker, a disc kArm2 behind the
+// pivot, pushing a flat-faced slider that rides along world +Y.
+constexpr double kArm2 = 20.0, kR2 = 8.0;
+struct Chain {
+  Rig rig;
+  uint64_t guide2 = 0, slider2 = 0, slide2 = 0, rel2 = 0;
+  glm::dvec2 g2{0.0};
+};
+Chain MakeRockerChain() {
+  Chain c;
+  c.rig = MakeRig(Kind::Rocker);
+  Rig& t = c.rig;
+  Document* rocker = t.parts[3].get();
+  rocker->AddFeature(std::make_unique<CylinderFeature>(
+      "Disc", glm::dvec3(-kArm2, 0.0, -1.0), glm::dvec3(0, 0, 1), kR2, 8.0));
+  rocker->Regenerate();
+  const uint64_t roller = rocker->GetFeature(0)->GetId();
+  const uint64_t disc = rocker->GetFeature(1)->GetId();
+  t.asmDoc.FindRelationById(t.rel)->followerBody = roller;
+  auto foot = std::make_unique<Document>();
+  foot->AddFeature(std::make_unique<BoxFeature>(
+      "Foot", glm::dvec3(-15.0, -15.0, 0.0), 30.0, 30.0, 10.0));
+  t.parts[5] = std::move(foot);
+  // Z -> world +Y: a quarter turn back about X.
+  // Under the disc where it stands at the cam's zero.
+  const double phi0 = Exact(Kind::Rocker, 0.0);
+  c.g2 = kPivot - kArm2 * glm::dvec2(std::cos(phi0), std::sin(phi0));
+  Occurrence g;
+  g.name = "Guide2";
+  g.partId = 1;
+  g.fixed = true;
+  g.position = glm::dvec3(c.g2, 0.0);
+  g.orientation = glm::angleAxis(-M_PI / 2, glm::dvec3(1, 0, 0));
+  c.guide2 = t.asmDoc.AddOccurrence(std::move(g));
+  Occurrence s;
+  s.name = "Slider2";
+  s.partId = 5;
+  c.slider2 = t.asmDoc.AddOccurrence(std::move(s));
+  c.slide2 = t.asmDoc.AddMate(MateOf(MateType::Slider, c.guide2, c.slider2));
+  Relation r;
+  r.kind = RelationKind::Contact;
+  r.mateA = t.slide; // the rocker's pivot
+  r.mateB = c.slide2;
+  r.dofA = MateDof::Rotation;
+  r.dofB = MateDof::Offset;
+  r.camBody = disc;
+  r.toward = -1;
+  c.rel2 = t.asmDoc.AddRelation(r);
+  return c;
+}
+
+// The eccentric pushing a roller slider along world X, whose carrier holds a
+// disc that a second roller, sliding along world +Y, rides on.
+constexpr double kDiscX = 30.0, kDiscY = 40.0, kR3 = 10.0;
+struct SlideChain {
+  Rig rig;
+  uint64_t slide2 = 0, rel2 = 0;
+  glm::dvec2 g2{0.0};
+};
+SlideChain MakeSlideChain() {
+  SlideChain c;
+  c.rig = MakeRig(Kind::Roller);
+  Rig& t = c.rig;
+  Document* fol = t.parts[3].get();
+  // In the guide's frame: local Z is world +X, local -X world +Z, local Y
+  // world Y.
+  fol->AddFeature(std::make_unique<CylinderFeature>(
+      "Disc", glm::dvec3(1.0, kDiscY, kDiscX), glm::dvec3(-1, 0, 0), kR3, 8.0));
+  fol->Regenerate();
+  t.asmDoc.FindRelationById(t.rel)->followerBody = fol->GetFeature(0)->GetId();
+  const uint64_t disc = fol->GetFeature(1)->GetId();
+  auto roller = std::make_unique<Document>();
+  // Guide2's local Z is world +Y, local -Y world +Z.
+  roller->AddFeature(std::make_unique<CylinderFeature>(
+      "Roller2", glm::dvec3(0.0, 1.0, kRoller), glm::dvec3(0, -1, 0), kRoller,
+      8.0));
+  t.parts[5] = std::move(roller);
+  c.g2 = {15.0 + kDiscX + 5.0, kDiscY};
+  Occurrence g;
+  g.name = "Guide2";
+  g.partId = 1;
+  g.fixed = true;
+  g.position = glm::dvec3(c.g2, 0.0);
+  g.orientation = glm::angleAxis(-M_PI / 2, glm::dvec3(1, 0, 0));
+  const uint64_t guide2 = t.asmDoc.AddOccurrence(std::move(g));
+  Occurrence s;
+  s.name = "Slider2";
+  s.partId = 5;
+  const uint64_t slider2 = t.asmDoc.AddOccurrence(std::move(s));
+  c.slide2 = t.asmDoc.AddMate(MateOf(MateType::Slider, guide2, slider2));
+  Relation r;
+  r.kind = RelationKind::Contact;
+  r.mateA = t.slide; // the first follower's slide
+  r.mateB = c.slide2;
+  r.dofA = MateDof::Offset;
+  r.dofB = MateDof::Offset;
+  r.camBody = disc;
+  r.toward = -1;
+  c.rel2 = t.asmDoc.AddRelation(r);
+  return c;
+}
+
+} // namespace
+
+TEST_CASE("contact: a rocker driven by a cam drives a second follower",
+          "[assembly][relations][contact]") {
+  Chain c = MakeRockerChain();
+  Rig& t = c.rig;
+  const auto parts = t.Resolver();
+  assembly::Solve(t.asmDoc, parts);
+  const Relation* r1 = t.asmDoc.FindRelationById(t.rel);
+  const Relation* r2 = t.asmDoc.FindRelationById(c.rel2);
+  INFO(r1->error << " | " << r2->error);
+  REQUIRE(r1->error.empty());
+  REQUIRE(r2->error.empty());
+  REQUIRE(r2->contactModel);
+  const auto& m2 = *r2->contactModel;
+  // The second table covers the rocker's swing, not a turn.
+  CHECK_FALSE(m2.table.domain.periodic);
+  const double tol1 = r1->contactModel->table.tolerance; // radians
+  const double tol2 = m2.table.tolerance;
+  std::mt19937 rng(77);
+  std::uniform_real_distribution<double> U(0.0, 2 * M_PI);
+  double worst = 0.0, lo = 1e9, hi = -1e9;
+  for (int k = 0; k < 500; k++) {
+    const double th = U(rng);
+    assembly::SetMateDof(*t.asmDoc.FindMateById(t.axle), MateDof::Rotation, th);
+    assembly::PropagateRelations(t.asmDoc, t.axle, parts);
+    // The rocker by its own closed form, the disc behind the pivot, the
+    // flat foot on the disc's top.
+    const double phi = Exact(Kind::Rocker, th);
+    const glm::dvec2 centre =
+        kPivot + kArm2 * glm::dvec2(-std::cos(phi), -std::sin(phi));
+    const double want = centre.y + kR2 - c.g2.y;
+    const double got = t.asmDoc.FindMateById(c.slide2)->offset;
+    worst = std::max(worst, std::abs(got - want));
+    lo = std::min(lo, got);
+    hi = std::max(hi, got);
+  }
+  INFO("worst " << worst << " tol1 " << tol1 << " tol2 " << tol2 << " travel "
+                << lo << ".." << hi);
+  CHECK(hi - lo > 1.0); // it does move
+  CHECK(worst <= tol2 + kArm2 * tol1);
+}
+
+TEST_CASE("contact: a sliding follower pushes a second follower as a cam",
+          "[assembly][relations][contact]") {
+  SlideChain c = MakeSlideChain();
+  Rig& t = c.rig;
+  const auto parts = t.Resolver();
+  assembly::Solve(t.asmDoc, parts);
+  const Relation* r1 = t.asmDoc.FindRelationById(t.rel);
+  const Relation* r2 = t.asmDoc.FindRelationById(c.rel2);
+  REQUIRE(r1->error.empty());
+  REQUIRE(r2->error.empty());
+  const auto& m2 = *r2->contactModel;
+  CHECK(m2.motion.slide);
+  CHECK_FALSE(m2.table.domain.periodic);
+  const double tol = r1->contactModel->table.tolerance + m2.table.tolerance;
+  std::mt19937 rng(78);
+  std::uniform_real_distribution<double> U(0.0, 2 * M_PI);
+  double worst = 0.0;
+  for (int k = 0; k < 500; k++) {
+    const double th = U(rng);
+    assembly::SetMateDof(*t.asmDoc.FindMateById(t.axle), MateDof::Rotation, th);
+    assembly::PropagateRelations(t.asmDoc, t.axle, parts);
+    const double q1 = Exact(Kind::Roller, th);
+    const double dx = c.g2.x - (q1 + kDiscX);
+    const double Rp = kR3 + kRoller;
+    const double want = std::sqrt(Rp * Rp - dx * dx) - kRoller;
+    worst = std::max(worst,
+                     std::abs(t.asmDoc.FindMateById(c.slide2)->offset - want));
+  }
+  INFO("worst " << worst << " tol " << tol);
+  CHECK(worst <= 2.0 * tol);
+}
+
+TEST_CASE("contact: a chain that drives its own cam is refused, named",
+          "[assembly][relations][contact]") {
+  Chain c = MakeRockerChain();
+  Rig& t = c.rig;
+  // A rack from the second slider back to the cam's axle closes the loop.
+  Relation back;
+  back.kind = RelationKind::Rack;
+  back.mateA = t.axle;
+  back.mateB = c.slide2;
+  back.dofA = MateDof::Rotation;
+  back.dofB = MateDof::Offset;
+  back.ratio = 1.0;
+  const uint64_t rack = t.asmDoc.AddRelation(back);
+  const auto parts = t.Resolver();
+  assembly::Solve(t.asmDoc, parts);
+  const Relation* r1 = t.asmDoc.FindRelationById(t.rel);
+  INFO(r1->error);
+  CHECK_THAT(r1->error, ContainsSubstring("would drive its own cam"));
+  CHECK_THAT(r1->error, ContainsSubstring("relation " + std::to_string(c.rel2) +
+                                          " (contact)"));
+  CHECK_THAT(r1->error,
+             ContainsSubstring("relation " + std::to_string(rack) + " (rack)"));
+  // Without the rack the chain solves.
+  t.asmDoc.RemoveRelation(rack);
+  assembly::Solve(t.asmDoc, parts);
+  CHECK(t.asmDoc.FindRelationById(t.rel)->error.empty());
+  CHECK(t.asmDoc.FindRelationById(c.rel2)->error.empty());
+}
+
+TEST_CASE("contact: a sliding cam with no travel to cover is refused",
+          "[assembly][relations][contact]") {
+  SlideChain c = MakeSlideChain();
+  Rig& t = c.rig;
+  t.asmDoc.RemoveRelation(t.rel);
+  const auto parts = t.Resolver();
+  assembly::Solve(t.asmDoc, parts);
+  const Relation* r2 = t.asmDoc.FindRelationById(c.rel2);
+  CHECK_THAT(r2->error, ContainsSubstring("needs the travel its table covers"));
+  // The slider's limits give it one.
+  t.asmDoc.FindMateById(t.slide)->offsetRange = MateRange(11.0, 19.0);
+  assembly::Solve(t.asmDoc, parts);
+  CHECK(t.asmDoc.FindRelationById(c.rel2)->error.empty());
+}
