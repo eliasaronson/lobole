@@ -212,17 +212,21 @@ double BoxDistance2(const glm::dvec3& aLo, const glm::dvec3& aHi,
   return total;
 }
 
+// The box of the eight corners, from the centre and the half extents
+// (Arvo): one transform instead of eight. The tree walks call it at every
+// node pair, where the eight corner transforms were the largest single cost
+// of a motion study's mesh checks
+// (docs/performance/README.md#contact-sections).
 void TransformBox(const glm::dmat4& m, const glm::dvec3& lo,
                   const glm::dvec3& hi, glm::dvec3& outLo, glm::dvec3& outHi) {
-  outLo = glm::dvec3(1e300);
-  outHi = glm::dvec3(-1e300);
-  for (int i = 0; i < 8; i++) {
-    const glm::dvec3 corner((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y,
-                            (i & 4) ? hi.z : lo.z);
-    const glm::dvec3 p = glm::dvec3(m * glm::dvec4(corner, 1.0));
-    outLo = glm::min(outLo, p);
-    outHi = glm::max(outHi, p);
-  }
+  const glm::dvec3 c = 0.5 * (lo + hi), e = 0.5 * (hi - lo);
+  const glm::dvec3 mc = glm::dvec3(m * glm::dvec4(c, 1.0));
+  glm::dvec3 me;
+  for (int r = 0; r < 3; r++)
+    me[r] = std::abs(m[0][r]) * e.x + std::abs(m[1][r]) * e.y +
+            std::abs(m[2][r]) * e.z;
+  outLo = mc - me;
+  outHi = mc + me;
 }
 
 // --- the shared cache -------------------------------------------------------
@@ -484,16 +488,24 @@ void Mesh::Descend(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
   const bool aLeaf = a.count > 0;
   const bool bLeaf = b.count > 0;
   if (aLeaf && bLeaf) {
+    // b's triangles in a's frame once per leaf pair, not once per pair of
+    // triangles. A leaf is 8 at most below the depth limit; past it the
+    // scratch grows (this branch does not recurse, so one per thread).
+    thread_local std::vector<std::array<glm::dvec3, 3>> placedB;
+    placedB.resize(b.count);
+    for (uint32_t j = 0; j < b.count; j++) {
+      const Tri& tb = other.m_tris[other.m_order[b.start + j]];
+      placedB[j] = {glm::dvec3(bToA * glm::dvec4(tb.a, 1.0)),
+                    glm::dvec3(bToA * glm::dvec4(tb.b, 1.0)),
+                    glm::dvec3(bToA * glm::dvec4(tb.c, 1.0))};
+    }
     for (uint32_t i = 0; i < a.count; i++) {
       const uint32_t ia = m_order[a.start + i];
       const Tri& ta = m_tris[ia];
       const glm::dvec3 A[3] = {ta.a, ta.b, ta.c};
       for (uint32_t j = 0; j < b.count; j++) {
         const uint32_t ib = other.m_order[b.start + j];
-        const Tri& tb = other.m_tris[ib];
-        const glm::dvec3 B[3] = {glm::dvec3(bToA * glm::dvec4(tb.a, 1.0)),
-                                 glm::dvec3(bToA * glm::dvec4(tb.b, 1.0)),
-                                 glm::dvec3(bToA * glm::dvec4(tb.c, 1.0))};
+        const glm::dvec3* B = placedB[j].data();
         if (!TrianglesIntersect(A, B))
           continue;
         if (!OnSurface(A, B, meet.tolerance)) {
