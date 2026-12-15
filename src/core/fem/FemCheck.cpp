@@ -129,6 +129,12 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
     OfferFix(p, FixShape::SetStudy, {.study = sid});
     p.fixNote = "the message names the setting to change";
   }
+  if (const std::string why = PreloadRefusal(study, study.IsAssemblyStudy());
+      !why.empty()) {
+    StudyProblem& p = add("setup", why);
+    OfferFix(p, FixShape::SetStudy, {.study = sid});
+    p.fixNote = "the message names the setting to change";
+  }
   // A roller, held or cylindrical support that cannot mean what it says
   // (docs/simulation/README.md
   // #rollers-held-directions-and-cylindrical-supports).
@@ -192,6 +198,8 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
   std::map<int, std::vector<Placed>> perBody;
   for (size_t i = 0; i < study.loads.size(); ++i) {
     const Load& l = study.loads[i];
+    if (l.type == LoadType::Preload)
+      continue; // anchored on a screw: PreloadRefusal above
     ResolvedFace rf;
     if (l.type == LoadType::HeatGeneration) {
       int index = -1, hits = 0;

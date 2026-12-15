@@ -91,6 +91,9 @@ struct SimContext {
   // `partId`. Null: none can be read, and such a load is refused.
   std::function<ReactionOnPart(const Load::ReactionRef&, uint64_t partId)>
       reaction;
+  // A preload's screw (docs/simulation/README.md#bolt-preload), as the
+  // assembly subject has it. Null: a preload is refused.
+  std::function<PreloadedBolt(uint64_t screwOccurrence)> bolt;
   // Where the analysis parts (the subject without the features suppressed
   // for the analysis, SimGeometry.h) are kept between plans. Null: each
   // plan regenerates its own.

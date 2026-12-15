@@ -90,6 +90,8 @@ const char* LoadTypeToString(LoadType type) {
     return "spread";
   case LoadType::MateReaction:
     return "mate_reaction";
+  case LoadType::Preload:
+    return "preload";
   }
   return "fixed";
 }
@@ -170,6 +172,8 @@ std::string LoadModelRefusal(StudyModel model, const Load& load) {
   if (IsBeamOnlyLoad(load.type))
     return what + " is a beam study's (model: beam): on a solid study, a "
                   "support or a load is anchored on a face";
+  if (load.type == LoadType::Preload)
+    return {}; // anchored on its screw: PreloadRefusal
   if (!load.pointsMm.empty() || load.OnJoint() || load.link)
     return what + " on a solid study is anchored on a face; a point "
                   "(point_mm, joint, link) anchors a beam study's";
@@ -242,6 +246,10 @@ bool LoadTypeFromString(const std::string& s, LoadType& out) {
   }
   if (s == "mate_reaction") {
     out = LoadType::MateReaction;
+    return true;
+  }
+  if (s == "preload") {
+    out = LoadType::Preload;
     return true;
   }
   if (s == "temperature") {
@@ -639,6 +647,61 @@ std::string ThermalLoadRefusal(const Load& l) {
   default:
     break;
   }
+  return {};
+}
+
+std::string PreloadRefusal(const Study& study, bool onAssembly) {
+  std::set<uint64_t> screws;
+  bool any = false;
+  for (const Load& l : study.loads) {
+    if (l.type != LoadType::Preload)
+      continue;
+    any = true;
+    const std::string what = "preload " + std::to_string(l.id);
+    if (l.occurrenceId == 0)
+      return what + " names the screw it tightens (fastener: its "
+                    "occurrence)";
+    if (!screws.insert(l.occurrenceId).second)
+      return what + ": screw " + std::to_string(l.occurrenceId) +
+             " is preloaded twice in this study; a screw is tightened once";
+    if (PreloadStated(l) &&
+        !(std::isfinite(l.magnitude.value) && l.magnitude.value > 0.0))
+      return what + ": preload_n is a tension over 0 N (left out, the "
+                    "screw's own tightening)";
+    if (!l.loadCase.empty())
+      return what + " holds in every load case, as a support does: it "
+                    "names no case";
+    if (!l.face.name.empty() || l.contactWith != 0 || !l.region.IsWhole())
+      return what + " is anchored on its screw (fastener), not a face, a "
+                    "contact or a region";
+  }
+  if (!any)
+    return {};
+  const std::string head =
+      "a preload (docs/simulation/README.md#bolt-preload) is carried by a "
+      "linear static solid study of an assembly, solved in-house: ";
+  if (!onAssembly)
+    return head + "this study is not an assembly's (its screw is placed in "
+                  "an assembly, and the parts it clamps are bonded there)";
+  if (study.IsBeam())
+    return head + "this study models a beam frame";
+  if (study.type != AnalysisType::Static)
+    return head + "this is a " + std::string(AnalysisTypeToString(study.type)) +
+           " study";
+  if (study.solver == Solver::Calculix)
+    return head + "this study is solved on CalculiX, whose deck has no bolt "
+                  "between two faces yet; solve it in_house or auto";
+  if (HasContact(study))
+    return head + "this study has a contact. The clamp is modelled bonded, "
+                  "which holds while the joint stays shut; a contact beside "
+                  "a preload would need the bolt in CalculiX's deck";
+  if (study.nonlinear.On())
+    return head + "this study is solved past linear";
+  if (study.thermalLoad.On())
+    return head + "this study carries a thermal load, and the screw is not "
+                  "meshed: its own expansion would be left out";
+  if (study.shapeFrom.study != 0)
+    return head + "this study solves a topology result's shape";
   return {};
 }
 
@@ -1053,6 +1116,10 @@ bool ValidateLoadCases(const Study& study, std::string* error) {
                     l.loadCase + "'; the study's are " + known());
       continue;
     }
+    // A preload holds in every case (PreloadRefusal refuses one that names
+    // one): the assembly's state each case is loaded from.
+    if (l.type == LoadType::Preload)
+      continue;
     const int k = study.FindLoadCase(l.loadCase);
     if (k < 0)
       return fail(l.loadCase.empty()
@@ -1532,6 +1599,8 @@ bool PlanStudyMesh(const Document& doc, Study& study, MeshPlan& out,
   std::string err;
   if (!EvaluateStudyExprs(study, doc.Symbols(), &err))
     return fail(err);
+  if (const std::string why = PreloadRefusal(study, false); !why.empty())
+    return fail(why);
 
   // Resolve every ref, grouping per body. Per-face refinement sizes are keyed
   // by resolved face index (what fem::Mesh's MeshSettings.faceSizes expects).
@@ -1830,6 +1899,8 @@ bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
   if (const std::string why = ThermalRefusal(study); !why.empty())
     return fail(why);
   if (const std::string why = FrameSupportRefusal(study); !why.empty())
+    return fail(why);
+  if (const std::string why = PreloadRefusal(study, false); !why.empty())
     return fail(why);
   out.type = study.type;
   out.solver = EffectiveSolver(study);
@@ -2340,6 +2411,79 @@ bool MergeHolds(int node, const std::vector<NodeHold>& holds,
   return true;
 }
 
+} // namespace
+
+namespace {
+// The boundary facets of `mesh` a preloaded screw bears on
+// (docs/simulation/README.md#bolt-preload): under its head, the flat facets
+// square to its axis on the plane it presses, within its bearing radius;
+// under its nut the same; in a tapped part, the bore's wall over the engaged
+// thread. A facet is in when its centroid is, as a region's is
+// (docs/simulation/README.md#loads-on-part-of-a-face).
+void BoltFacets(const FemMesh& mesh, const PreloadedBolt& b,
+                std::vector<int>& head, std::vector<int>& nut) {
+  head.clear();
+  nut.clear();
+  const double len = glm::length(b.axis);
+  if (!(len > 0.0))
+    return;
+  const glm::dvec3 a = b.axis / len;
+  // The plane a bearing face lies on is the part's own face, placed as the
+  // assembly solved it (to 1e-5 mm) and imprinted at kImprintFuzzMm; a
+  // hundredth of a millimetre is far inside any wall.
+  constexpr double kOnPlaneMm = 1e-2;
+  constexpr double kSquare = 0.999; // |n . a| of a face square to the axis
+  constexpr double kAlong = 0.2;    // |n . a| of a bore's wall
+  for (size_t t = 0; t < mesh.boundary.size(); ++t) {
+    const auto& tri = mesh.boundary[t];
+    const glm::dvec3& p0 = mesh.nodes[tri.nodes[0]];
+    const glm::dvec3& p1 = mesh.nodes[tri.nodes[1]];
+    const glm::dvec3& p2 = mesh.nodes[tri.nodes[2]];
+    glm::dvec3 n = glm::cross(p1 - p0, p2 - p0);
+    const double nl = glm::length(n);
+    if (!(nl > 0.0))
+      continue;
+    n /= nl;
+    const glm::dvec3 c = (p0 + p1 + p2) / 3.0 - b.origin;
+    const double s = glm::dot(c, a);
+    const double r = glm::length(c - s * a);
+    const double na = std::abs(glm::dot(n, a));
+    if (na > kSquare && std::abs(s - b.headAtMm) < kOnPlaneMm &&
+        r < b.headRadiusMm)
+      head.push_back(static_cast<int>(t));
+    if (!b.tapped) {
+      if (na > kSquare && std::abs(s - b.nutAtMm) < kOnPlaneMm &&
+          r < b.nutRadiusMm)
+        nut.push_back(static_cast<int>(t));
+    } else if (na < kAlong && s > b.threadFromMm && s < b.threadToMm &&
+               r < b.boreRadiusMm * 1.25) {
+      nut.push_back(static_cast<int>(t));
+    }
+  }
+}
+// How well a set of bearing facets covers the ring it stands for: their area
+// over the ring's, pi (R^2 - r^2), r the innermost radius their corners
+// reach (the hole's edge, which the mesh follows). A mesh coarse beside the
+// ring's width picks facets by their centroids and misses or overshoots it,
+// and the clamp then presses the wrong area.
+double RingCover(const FemMesh& mesh, const PreloadedBolt& b,
+                 const std::vector<int>& tris, double outerMm) {
+  const glm::dvec3 a = glm::normalize(b.axis);
+  double area = 0.0, inner = outerMm;
+  for (int t : tris) {
+    const auto& tri = mesh.boundary[t];
+    const glm::dvec3& p0 = mesh.nodes[tri.nodes[0]];
+    const glm::dvec3& p1 = mesh.nodes[tri.nodes[1]];
+    const glm::dvec3& p2 = mesh.nodes[tri.nodes[2]];
+    area += 0.5 * glm::length(glm::cross(p1 - p0, p2 - p0));
+    for (const glm::dvec3* p : {&p0, &p1, &p2}) {
+      const glm::dvec3 c = *p - b.origin;
+      inner = std::min(inner, glm::length(c - glm::dot(c, a) * a));
+    }
+  }
+  const double ring = M_PI * (outerMm * outerMm - inner * inner);
+  return ring > 0.0 ? area / ring : 0.0;
+}
 } // namespace
 
 bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
@@ -3079,6 +3223,72 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
       jb.curvedFaces = CurvedFacesOf(bp.shape);
     jb.mesh = std::move(*mesh);
     out.bodies.push_back(std::move(jb));
+  }
+  // Each preload's bearing facets, in the body whose mesh holds both its
+  // ends (docs/simulation/README.md#bolt-preload).
+  for (const StudyPlan::Bolt& b : plan.bolts) {
+    const std::string what =
+        "preload " + std::to_string(b.load) + " (" + b.geometry.name + ")";
+    bool headAnywhere = false, nutAnywhere = false, placed = false;
+    for (StudyJobBody& jb : out.bodies) {
+      if (jb.shell)
+        continue;
+      StudyJobBody::Bolt bolt;
+      BoltFacets(jb.mesh, b.geometry, bolt.headTris, bolt.nutTris);
+      headAnywhere = headAnywhere || !bolt.headTris.empty();
+      nutAnywhere = nutAnywhere || !bolt.nutTris.empty();
+      if (bolt.headTris.empty() || bolt.nutTris.empty())
+        continue;
+      // The clamp presses the ring its head and nut bear on, or the answer
+      // is the mesh's: refused, naming the refinement that resolves it.
+      constexpr double kCover = 0.2;
+      const auto coarse = [&](const std::vector<int>& tris, double outer,
+                              const char* side) -> std::string {
+        const double c = RingCover(jb.mesh, b.geometry, tris, outer);
+        if (std::abs(c - 1.0) <= kCover)
+          return {};
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%.0f %%", c * 100.0);
+        return what + ": the mesh covers the ring under its " + side +
+               " with " + buf +
+               " of its area, too coarse beside the ring's width: refine "
+               "the faces round its holes (a refinement on each bore, "
+               "about a third of the ring's width)";
+      };
+      if (std::string why =
+              coarse(bolt.headTris, b.geometry.headRadiusMm, "head");
+          !why.empty())
+        return fail(why);
+      if (!b.geometry.tapped)
+        if (std::string why =
+                coarse(bolt.nutTris, b.geometry.nutRadiusMm, "nut");
+            !why.empty())
+          return fail(why);
+      bolt.load = b.load;
+      bolt.screw = b.screw;
+      bolt.name = b.geometry.name;
+      bolt.axis = glm::normalize(b.geometry.axis);
+      bolt.stiffnessNmm = b.geometry.stiffnessNmm;
+      bolt.preloadN = b.preloadN;
+      jb.bolts.push_back(std::move(bolt));
+      placed = true;
+      break;
+    }
+    if (placed)
+      continue;
+    if (!headAnywhere)
+      return fail(what + ": no face of the meshed parts lies under its "
+                         "head, where it bears");
+    if (!nutAnywhere)
+      return fail(what + (b.geometry.tapped
+                              ? ": no bore of the meshed parts holds its "
+                                "engaged thread"
+                              : ": no face of the meshed parts lies under "
+                                "its nut, where it bears"));
+    return fail(what + ": its head and its " +
+                (b.geometry.tapped ? "thread" : "nut") +
+                " bear on parts meshed apart, which share no mesh to carry "
+                "the clamp between them");
   }
   return true;
 }
@@ -4246,6 +4456,15 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       std::vector<Supports> settled;
       SolveReport report;
       std::optional<std::vector<FemResults>> all;
+      // A preload is a linear in-house static solve's (PreloadRefusal says
+      // so before anything is meshed); never dropped on another path.
+      if (!jb.bolts.empty() && (in.nonlinear.On() || !jb.contacts.empty() ||
+                                in.solver == Solver::Calculix ||
+                                !jb.pins.empty() || buckling || field))
+        return fail("body '" + jb.bodyName +
+                    "': a preload is solved by a linear static in-house "
+                    "solve, with no contact, pin, thermal load or buckling "
+                    "(docs/simulation/README.md#bolt-preload)");
       if (in.nonlinear.On() || !jb.contacts.empty()) {
         FemResults res;
         if (SolveNonlinearBody(jb, mats, jb.faceLoads, g, in.nonlinear, opts,
@@ -4262,6 +4481,23 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
             std::max(rt.residualFloor, report.worstResidualFloor);
         rt.energyResidual =
             std::max(rt.energyResidual, report.worstEnergyResidual);
+      } else if (!jb.bolts.empty()) {
+        // Preloaded screws (docs/simulation/README.md#bolt-preload).
+        Supports sup = BaseSupports(jb);
+        sup.reactions = true;
+        std::vector<BoltSpring> springs;
+        for (const StudyJobBody::Bolt& b : jb.bolts)
+          springs.push_back(
+              {b.headTris, b.nutTris, b.axis, b.stiffnessNmm, b.preloadN});
+        all = SolveBoltedCases(jb.mesh, mats, sup, rhs, springs, &err, g, opts,
+                               &report);
+        if (all)
+          for (FemResults& c : *all)
+            for (size_t j = 0; j < c.bolts.size() && j < jb.bolts.size(); ++j) {
+              c.bolts[j].load = jb.bolts[j].load;
+              c.bolts[j].screw = jb.bolts[j].screw;
+            }
+        settled.assign(rhs.size(), sup);
       } else if (jb.pins.empty()) {
         Supports sup = BaseSupports(jb);
         sup.reactions = true;
@@ -4898,6 +5134,8 @@ bool PrepareTopology(const Document& doc, Study& study, TopoInput& out,
   // A contact (or a nonlinear option) is a static study's, never read as
   // a fixed support here.
   if (const std::string why = ContactRefusal(study); !why.empty())
+    return fail(why);
+  if (const std::string why = PreloadRefusal(study, false); !why.empty())
     return fail(why);
   if (!ValidateLoadCases(study, &err))
     return fail(err);

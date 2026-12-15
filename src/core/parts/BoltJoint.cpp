@@ -329,6 +329,7 @@ std::vector<glm::dvec3> ShareGroupLoad(const std::vector<glm::dvec3>& at,
 }
 
 BoltJointResult EvaluateBoltJoint(const BoltJointInput& in) {
+  using InputSolved = BoltJointInput::Solved;
   BoltJointResult out;
   const ThreadGeometry& th = in.thread;
   const double d = th.d;
@@ -379,7 +380,10 @@ BoltJointResult EvaluateBoltJoint(const BoltJointInput& in) {
 
   // ---- the preload
   const double dkm = 0.5 * (in.headBearing + in.headHole);
-  if (in.preloadN) {
+  if (in.solved) {
+    out.preloadN = in.solved->preloadN;
+    out.preloadBasis = "the study's preload";
+  } else if (in.preloadN) {
     out.preloadN = *in.preloadN;
     out.preloadBasis = "stated";
   } else if (in.torqueNm && in.friction) {
@@ -413,7 +417,43 @@ BoltJointResult EvaluateBoltJoint(const BoltJointInput& in) {
 
   // ---- tension and separation
   std::optional<double> boltForce;
-  if (in.loaded) {
+  // The clamp left across the interfaces, from a study's preload.
+  std::optional<double> solvedClamp;
+  if (in.loaded && in.solved) {
+    const InputSolved& sv = *in.solved;
+    boltForce = sv.boltN;
+    solvedClamp = sv.clampN;
+    if (P > 0.0)
+      out.studyJointConstant = (sv.boltN - sv.preloadN) / P;
+    const char* kTensionRule =
+        "F_b from the study's solve -- the preload and the share of the "
+        "load the joint's own stiffness puts on the screw -- against the "
+        "proof load S_p A_t (ISO 898-1)";
+    if (!haveClass)
+      rows.push_back(Unchecked("tension", kTensionRule, noClass));
+    else {
+      BoltRow r =
+          Judged("tension", sv.boltN, *out.proofLoadN, "N", true, kTensionRule);
+      if (r.verdict == "fail")
+        r.why = "the bolt is loaded past " + proofWord;
+      rows.push_back(std::move(r));
+    }
+    const char* kSepRule =
+        "F_i - F_m, the clamp the load took off the interface in the study, "
+        "against the preload F_i: the joint opens at F_m = 0 (Shigley eq. "
+        "8-29, (1 - C) P against F_i)";
+    if (!sv.clampN)
+      rows.push_back(Unchecked("separation", kSepRule, sv.clampWhy));
+    else {
+      BoltRow r = Judged("separation", sv.preloadN - *sv.clampN, sv.preloadN,
+                         "N", true, kSepRule);
+      if (r.verdict == "fail")
+        r.why = "the joint opens: the study bonds the interface, which holds "
+                "it shut where it has opened, so past this its bolt force is "
+                "not the screw's";
+      rows.push_back(std::move(r));
+    }
+  } else if (in.loaded) {
     const char* kTensionRule =
         "F_b = F_i + C P (Shigley eq. 8-24) against the proof load S_p A_t "
         "(ISO 898-1)";
@@ -508,6 +548,11 @@ BoltJointResult EvaluateBoltJoint(const BoltJointInput& in) {
       if (!in.slipFriction)
         slip = Unchecked("slip", kSlipRule,
                          "no interface friction is stated (`slip_friction`)");
+      else if (in.solved && !solvedClamp)
+        slip = Unchecked("slip", kSlipRule, in.solved->clampWhy);
+      else if (in.solved)
+        slip = Judged("slip", V, *in.slipFriction * std::max(*solvedClamp, 0.0),
+                      "N", true, kSlipRule);
       else if (!out.preloadN)
         slip = Unchecked("slip", kSlipRule, out.preloadBasis);
       else if (needC && !out.jointConstant)

@@ -336,6 +336,8 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
     return fail(why);
   if (const std::string why = ThermalRefusal(study); !why.empty())
     return fail(why);
+  if (const std::string why = PreloadRefusal(study, true); !why.empty())
+    return fail(why);
   out.type = study.type;
   out.thermalLoad = study.thermalLoad;
   out.solver = EffectiveSolver(study);
@@ -404,6 +406,74 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
                     "): a weld does not lift off or slide, so it is not a "
                     "contact. Make it bonded (role: bonded), which meshes "
                     "the two as one piece");
+
+  // Preloads (docs/simulation/README.md#bolt-preload): each screw as the
+  // assembly has it, refused before any geometry work when it cannot be
+  // modelled -- the screw or its hardware taking part, a head or a nut on a
+  // part the study does not mesh, no preload to be had.
+  std::vector<StudyPlan::Bolt> bolts;
+  for (const Load& l : study.loads) {
+    if (l.type != LoadType::Preload)
+      continue;
+    const std::string what = "preload " + std::to_string(l.id);
+    const Occurrence* sc = asmDoc.FindById(l.occurrenceId);
+    if (sc == nullptr)
+      return fail(what + ": occurrence " + std::to_string(l.occurrenceId) +
+                  " is not in this assembly (list_occurrences names them)");
+    if (!ctx.bolt)
+      return fail(what + " tightens " + Quote(sc->name) +
+                  ", and nothing here reads a screw's joint");
+    const PreloadedBolt b = ctx.bolt(l.occurrenceId);
+    if (!b.why.empty())
+      return fail(what + ": " + Quote(sc->name) + " " + b.why);
+    const auto nameOf = [&](uint64_t id) {
+      const Occurrence* o = asmDoc.FindById(id);
+      return Quote(o ? o->name : std::to_string(id));
+    };
+    for (uint64_t hw : b.hardware)
+      if (const Participant* p = study.FindParticipant(hw);
+          p != nullptr && p->role != ParticipantRole::Ignored)
+        return fail(what + ": " + nameOf(hw) + " takes part in the study (" +
+                    ParticipantRoleToString(p->role) +
+                    "), and the preload stands for the screw, its nut and "
+                    "its washers: mark it ignored");
+    const auto solved = [&](uint64_t id) {
+      const Participant* p = study.FindParticipant(id);
+      return p != nullptr && (p->role == ParticipantRole::Meshed ||
+                              p->role == ParticipantRole::Bonded);
+    };
+    if (!solved(b.headOccurrence))
+      return fail(what + ": the head of " + Quote(sc->name) + " bears on " +
+                  nameOf(b.headOccurrence) +
+                  ", which this study does not mesh; make it meshed or "
+                  "bonded");
+    if (!solved(b.nutOccurrence))
+      return fail(what + ": the " + std::string(b.tapped ? "thread" : "nut") +
+                  " of " + Quote(sc->name) + " bears on " +
+                  nameOf(b.nutOccurrence) +
+                  ", which this study does not mesh; make it meshed or "
+                  "bonded");
+    if (!(b.stiffnessNmm > 0.0))
+      return fail(what + ": " + Quote(sc->name) +
+                  " has no stiffness to carry a load with (its material has "
+                  "no modulus)");
+    StudyPlan::Bolt bolt;
+    bolt.load = l.id;
+    bolt.screw = l.occurrenceId;
+    bolt.geometry = b;
+    if (PreloadStated(l)) {
+      bolt.preloadN = l.magnitude.value;
+    } else if (b.preloadN && *b.preloadN > 0.0) {
+      bolt.preloadN = *b.preloadN;
+    } else {
+      return fail(what + ": " + Quote(sc->name) +
+                  " has no preload stated here (preload_n) and its own "
+                  "tightening gives none: " +
+                  b.preloadBasis +
+                  ". State one with set_fastener_preload, or preload_n");
+    }
+    bolts.push_back(std::move(bolt));
+  }
 
   std::vector<Body> meshedBodies = ctx.placedBodies(meshed->occurrenceId);
   if (meshedBodies.empty())
@@ -489,8 +559,11 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
                   "bonded group is meshed as one shape, and its contacts are "
                   "not looked for on it. Make the bonded neighbours rigid or "
                   "ignored, or solve the contact in a study without them");
-    return PlanBondedGroup(asmDoc, study, meshed, meshedOcc, meshedBodies,
-                           bonded, rigid, out, error);
+    if (!PlanBondedGroup(asmDoc, study, meshed, meshedOcc, meshedBodies, bonded,
+                         rigid, out, error))
+      return false;
+    out.bolts = std::move(bolts);
+    return true;
   }
 
   // Resolve every anchor before any geometry work, so a bad reference is
@@ -568,6 +641,8 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
   };
   for (size_t i = 0; i < study.loads.size(); ++i) {
     const Load& l = study.loads[i];
+    if (l.type == LoadType::Preload)
+      continue; // its screw's, above
     if (l.type == LoadType::Contact && l.contactWith == 0 &&
         touchingOf(l.occurrenceId) < 0) {
       // The ground under a flat face of the meshed occurrence.
@@ -992,6 +1067,7 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
   }
   if (out.bodies.empty())
     return fail(Quote(meshedOcc->name) + ": nothing to solve");
+  out.bolts = std::move(bolts);
   return true;
 }
 
@@ -1161,6 +1237,8 @@ static bool PlanBondedGroup(const AssemblyDocument& asmDoc, Study& study,
   std::vector<size_t> contactLoads;
   for (size_t li = 0; li < study.loads.size(); ++li) {
     const Load& l = study.loads[li];
+    if (l.type == LoadType::Preload)
+      continue; // its screw's (PlanAssemblyStudy)
     if (l.contactWith != 0) {
       if (l.type != LoadType::Fixed)
         return fail("load " + std::to_string(li + 1) +

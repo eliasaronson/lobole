@@ -86,6 +86,12 @@ enum class LoadType {
   // on a solid study, a force and a moment at the joint point on a beam
   // study, made where the study is planned.
   MateReaction,
+  // A placed screw's preload (docs/simulation/README.md#bolt-preload): the
+  // screw (`occurrenceId`) is not meshed; its head and its nut or engaged
+  // thread pull the parts it clamps together with `magnitude` N, or, when
+  // none is stated (PreloadStated), with its own tightening. An assembly
+  // study's, shared by every load case.
+  Preload,
 };
 // Whose load a type is: a beam study's alone, or one both models take
 // (fixed, force, held), anchored on a point on a beam study and a face on a
@@ -676,7 +682,7 @@ inline constexpr const char* kLoadTypeNames =
     "fixed, force, pressure, torque, remote, bearing, pin, contact, roller, "
     "held, "
     "cylindrical, temperature, heat_flux, convection, heat_generation, "
-    "pinned, moment, couple, spread, mate_reaction";
+    "pinned, moment, couple, spread, mate_reaction, preload";
 inline constexpr const char* kThermalLoadTypeNames =
     "temperature, heat_flux, convection, heat_generation";
 [[nodiscard]] bool LoadTypeFromString(const std::string& s, LoadType& out);
@@ -771,6 +777,57 @@ inline constexpr double kBearingAxialTolerance = 1e-3;
 // once its axis is known (CompleteLoadGeometry), across it to
 // kBearingAxialTolerance. Otherwise why not, naming what is accepted.
 std::string BearingDirectionRefusal(const Load& load);
+
+// A preload load states its own preload when its magnitude is given (a
+// number, or an expression); a literal 0 is the screw's own tightening.
+inline bool PreloadStated(const Load& load) {
+  return load.type == LoadType::Preload &&
+         (load.magnitude.value != 0.0 || load.magnitude.Bound());
+}
+// Empty when a study can carry its preload loads; otherwise why not, naming
+// what is accepted (docs/simulation/README.md#bolt-preload): a static
+// linear solid study solved in-house, with no contact, no thermal load and
+// no load case on a preload; a stated preload over 0; a screw named once.
+// Checked without the assembly: what the screw is, and what it bears on,
+// is the planner's. `onAssembly`: the study is an assembly simulation's.
+std::string PreloadRefusal(const Study& study, bool onAssembly);
+
+// A screw as a preload load models it (docs/simulation/README.md
+// #bolt-preload), derived by the caller from the assembly
+// (ui::PreloadedBoltOf) as the bolt check derives its joint: world mm. `why`
+// non-empty: it cannot be modelled, and why.
+struct PreloadedBolt {
+  std::string why;
+  std::string name; // its designation, ISO 4762 M8x30 - 8.8
+  // The head's bearing face centre and the shank's direction from it.
+  glm::dvec3 origin{0.0};
+  glm::dvec3 axis{0.0, 0.0, 1.0};
+  // Where the head bears, along the axis from `origin`, and the radius it
+  // bears within (the head's, or the washer's outside under it); the part
+  // it bears on.
+  double headAtMm = 0.0;
+  double headRadiusMm = 0.0;
+  uint64_t headOccurrence = 0;
+  // A nut: the plane its bearing face (or its washer's) presses, and its
+  // radius. A tapped joint (`tapped`): the engaged thread of the last part
+  // along the axis from `threadFromMm` to `threadToMm`, its bore within
+  // `boreRadiusMm` of the axis.
+  bool tapped = false;
+  double nutAtMm = 0.0;
+  double nutRadiusMm = 0.0;
+  double threadFromMm = 0.0, threadToMm = 0.0;
+  double boreRadiusMm = 0.0;
+  uint64_t nutOccurrence = 0; // the part the nut, or the thread, bears on
+  // The screw, its nut and its washers: none may take part in the study.
+  std::vector<uint64_t> hardware;
+  // k_b, Shigley eq. 8-17 over the grip (N/mm), and the grip (mm).
+  double stiffnessNmm = 0.0;
+  double gripMm = 0.0;
+  // Its tightening as check_fasteners reads it: the preload and its basis
+  // (nullopt: none can be derived, and the basis says why).
+  std::optional<double> preloadN;
+  std::string preloadBasis;
+};
 
 // One meshed body of a study.
 struct StudyBodyMesh {

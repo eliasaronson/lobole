@@ -84,6 +84,14 @@ bool AsPartStudy(const AssemblyDocument& asmDoc, const Study& in,
     return o ? "'" + o->name + "'" : "occurrence " + std::to_string(id);
   };
   for (Load& l : out.loads) {
+    if (l.type == LoadType::Preload)
+      return Refuse(error,
+                    LoadName(l) + " tightens " + nameOf(l.occurrenceId) +
+                        " across the parts it clamps, and this study meshes " +
+                        nameOf(meshed.occurrenceId) +
+                        " alone, which is solved as a part study: make the "
+                        "parts the screw clamps bonded (role: bonded) "
+                        "(docs/simulation/README.md#bolt-preload)");
     if (l.contactWith != 0)
       return Refuse(error, LoadName(l) + " rests on " + nameOf(l.contactWith) +
                                ", which does not take part in the study; "
@@ -268,6 +276,7 @@ bool RouteOf(const SimContext& ctx, uint64_t studyId, Route& route,
             " is missing");
   route.asmCtx.placedBodies = ctx.placedBodies;
   route.asmCtx.symbols = ctx.symbols;
+  route.asmCtx.bolt = ctx.bolt;
 
   const Participant* meshed = nullptr;
   int& meshedCount = route.meshed;

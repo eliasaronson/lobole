@@ -194,6 +194,20 @@ struct BoltJointInput {
   std::vector<double> planeShearN;
   std::vector<double> layerForceN;
   std::optional<double> slipFriction;
+  // Read off a study that carries this screw's preload
+  // (docs/simulation/README.md#bolt-preload): the preload it was tightened
+  // to, the tension its solve gives (F_b), and the clamp left across its
+  // interfaces (F_m, the least of them; unset when none was read, and
+  // `clampWhy` says why). The tension, separation, combined and slip rows
+  // read these instead of Shigley's joint constant; `axialN` is then the
+  // load F_b - F_m the parts pull the screw with.
+  struct Solved {
+    double preloadN = 0.0;
+    double boltN = 0.0;
+    std::optional<double> clampN;
+    std::string clampWhy;
+  };
+  std::optional<Solved> solved;
 };
 
 struct BoltJointResult {
@@ -202,6 +216,9 @@ struct BoltJointResult {
   std::optional<double> torqueNm;
   std::optional<double> proofLoadN;
   std::optional<double> jointConstant; // C = k_b / (k_b + k_m)
+  // From a study's preload: (F_b - F_i) / P, the share of the load the
+  // solved joint puts on the screw (unset without a load).
+  std::optional<double> studyJointConstant;
   double boltStiffness = 0.0;
   double memberStiffness = 0.0;
   double grip = 0.0;

@@ -1,0 +1,56 @@
+{
+  "format": "designer-document",
+  "version": 293,
+  "kind": "simulation",
+  "subject": {
+    "kind": "assembly",
+    "document": 4,
+    "name": "Bolted plates"
+  },
+  "roles": [
+    {
+      "occurrence": 2,
+      "role": "meshed"
+    },
+    {
+      "occurrence": 1,
+      "role": "bonded"
+    }
+  ],
+  "mesh": {
+    "size": 4.0
+  },
+  "studies": [
+    {
+      "id": 3,
+      "loads": [
+        {
+          "face": {
+            "element": "1/face1",
+            "feature_id": 0
+          },
+          "id": 4,
+          "magnitude": 0.0,
+          "occurrence": 1,
+          "type": "fixed"
+        },
+        {
+          "id": 5,
+          "magnitude": 12000.0,
+          "magnitude_expr": "clamp_n",
+          "occurrence": 7,
+          "type": "preload"
+        },
+        {
+          "id": 6,
+          "magnitude": 0.0,
+          "occurrence": 8,
+          "type": "preload"
+        }
+      ],
+      "mesh_size": 0.0,
+      "name": "Clamped",
+      "type": "Study"
+    }
+  ]
+}

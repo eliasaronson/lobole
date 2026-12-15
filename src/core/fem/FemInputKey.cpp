@@ -170,6 +170,34 @@ uint64_t AssemblyStudyInputKey(const AssemblyDocument& asmDoc,
       HashThermal(h, study, bodies);
     }
   }
+  // A preload reads its screw's joint from the assembly, the screw being
+  // no participant (docs/simulation/README.md#bolt-preload): what it read
+  // is an input.
+  for (const Load& l : study.loads) {
+    if (l.type != LoadType::Preload)
+      continue;
+    h.U64(l.occurrenceId);
+    if (!ctx.bolt) {
+      h.Str("no bolt");
+      continue;
+    }
+    const PreloadedBolt b = ctx.bolt(l.occurrenceId);
+    h.Str(b.why);
+    h.Str(b.name);
+    for (const glm::dvec3& v : {b.origin, b.axis})
+      for (int k = 0; k < 3; ++k)
+        h.F64(v[k]);
+    for (double v : {b.headAtMm, b.headRadiusMm, b.nutAtMm, b.nutRadiusMm,
+                     b.threadFromMm, b.threadToMm, b.boreRadiusMm,
+                     b.stiffnessNmm, b.gripMm, b.preloadN.value_or(-1.0)})
+      h.F64(v);
+    h.U64(b.tapped ? 1 : 0);
+    h.U64(b.headOccurrence);
+    h.U64(b.nutOccurrence);
+    for (uint64_t hw : b.hardware)
+      h.U64(hw);
+    h.Str(b.preloadBasis);
+  }
   return h.Digest();
 }
 

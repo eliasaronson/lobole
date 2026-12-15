@@ -2714,6 +2714,140 @@ SolveBuckling(const FemMesh&, const std::vector<Material>&, const Supports&,
 }
 #endif // HAVE_SPECTRA
 
+std::optional<std::vector<FemResults>>
+SolveBoltedCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
+                 const Supports& supports,
+                 const std::vector<std::vector<FaceLoad>>& cases,
+                 const std::vector<BoltSpring>& bolts, std::string* error,
+                 const glm::dvec3& gravityAccel, const SolveOptions& options,
+                 SolveReport* report) {
+  auto fail =
+      [&](const std::string& m) -> std::optional<std::vector<FemResults>> {
+    if (error)
+      *error = m;
+    return std::nullopt;
+  };
+  const size_t m = bolts.size(), nCases = cases.size();
+  if (m == 0)
+    return SolveCases(mesh, byDomain, supports, cases, error, gravityAccel,
+                      options, report);
+  if (nCases == 0)
+    return fail("no load case to solve");
+  for (const BoltSpring& b : bolts)
+    if (!(b.stiffnessNmm > 0.0) || !(b.preloadN > 0.0) || b.headTris.empty() ||
+        b.nutTris.empty())
+      return fail("a preloaded screw has no stiffness, no preload or no "
+                  "face to bear on");
+  // The cases, the load every case shares alone (gravity, a prescribed
+  // displacement), and a unit clamp per screw, on one K.
+  std::vector<std::vector<FaceLoad>> all = cases;
+  all.push_back({});
+  for (const BoltSpring& b : bolts)
+    all.push_back(BoltClamp(b, 1.0));
+  Supports bare = supports;
+  bare.reactions = false;
+  SolveReport first;
+  auto solved = SolveCases(mesh, byDomain, bare, all, error, gravityAccel,
+                           options, &first);
+  if (!solved)
+    return std::nullopt;
+  const int nNodes = static_cast<int>(mesh.nodes.size());
+  // Each unit clamp's consistent nodal loads c_j: a screw's elongation
+  // under u is -c_j . u (its nut's face moving away from its head's).
+  std::vector<int> allDofs(3 * nNodes);
+  for (int d = 0; d < 3 * nNodes; ++d)
+    allDofs[d] = d;
+  std::vector<Eigen::VectorXd> c(m);
+  for (size_t j = 0; j < m; ++j) {
+    c[j] = Eigen::VectorXd::Zero(3 * nNodes);
+    std::string err;
+    if (!AssembleFaceLoads(mesh, BoltClamp(bolts[j], 1.0), allDofs, c[j], &err))
+      return fail("a preloaded screw's faces: " + err);
+  }
+  const auto dot = [&](size_t j, const std::vector<glm::dvec3>& u) {
+    double sum = 0.0;
+    for (int n = 0; n < nNodes; ++n)
+      for (int k = 0; k < 3; ++k)
+        sum += c[j](3 * n + k) * u[n][k];
+    return sum;
+  };
+  // y_j = the unit clamp's answer, less what every case shares.
+  const std::vector<glm::dvec3>& shared = (*solved)[nCases].displacement;
+  std::vector<std::vector<glm::dvec3>> y(m);
+  for (size_t j = 0; j < m; ++j) {
+    y[j] = (*solved)[nCases + 1 + j].displacement;
+    for (int n = 0; n < nNodes; ++n)
+      y[j][n] -= shared[n];
+  }
+  // The joint's flexibility between the screws' faces, H = C^T Y, and the
+  // screws' own, D^-1: a tension change dT = -(D^-1 + H)^-1 C^T x.
+  Eigen::MatrixXd A(m, m);
+  for (size_t i = 0; i < m; ++i)
+    for (size_t j = 0; j < m; ++j)
+      A(i, j) = dot(i, y[j]);
+  A = 0.5 * (A + A.transpose()).eval();
+  Eigen::VectorXd memberStiffness(m);
+  for (size_t j = 0; j < m; ++j) {
+    if (!(A(j, j) > 0.0))
+      return fail("a preloaded screw's faces do not approach under its "
+                  "clamp: the parts between them carry nothing");
+    memberStiffness(j) = 1.0 / A(j, j);
+    A(j, j) += 1.0 / bolts[j].stiffnessNmm;
+  }
+  const Eigen::LDLT<Eigen::MatrixXd> flex(A);
+  if (flex.info() != Eigen::Success || !flex.isPositive())
+    return fail("the preloaded screws' joint is not stiff between their "
+                "faces");
+  Eigen::VectorXd preload(m);
+  for (size_t j = 0; j < m; ++j)
+    preload(j) = bolts[j].preloadN;
+  auto given = std::make_shared<std::vector<std::vector<glm::dvec3>>>();
+  std::vector<std::vector<FaceLoad>> loaded = cases;
+  std::vector<Eigen::VectorXd> tension(nCases);
+  for (size_t k = 0; k < nCases; ++k) {
+    const std::vector<glm::dvec3>& x = (*solved)[k].displacement;
+    Eigen::VectorXd cx(m);
+    for (size_t j = 0; j < m; ++j)
+      cx(j) = dot(j, x);
+    tension[k] = preload - flex.solve(cx);
+    std::vector<glm::dvec3> u = x;
+    for (size_t j = 0; j < m; ++j) {
+      for (int n = 0; n < nNodes; ++n)
+        u[n] += tension[k](j) * y[j][n];
+      for (FaceLoad& f : BoltClamp(bolts[j], tension[k](j)))
+        loaded[k].push_back(std::move(f));
+    }
+    given->push_back(std::move(u));
+  }
+  // Each answer held to K u = f with the screws' forces among its loads,
+  // and its stresses and reactions read from it, as any answer's.
+  SolveOptions check = options;
+  check.given = given;
+  check.givenName = first.solver;
+  check.givenPrecision = 0.0;
+  SolveReport second;
+  auto out = SolveCases(mesh, byDomain, supports, loaded, error, gravityAccel,
+                        check, &second);
+  if (!out)
+    return std::nullopt;
+  for (size_t k = 0; k < nCases; ++k)
+    for (size_t j = 0; j < m; ++j) {
+      FemResults::BoltForce f;
+      f.preloadN = bolts[j].preloadN;
+      f.forceN = tension[k](j);
+      f.stiffnessNmm = bolts[j].stiffnessNmm;
+      f.memberStiffnessNmm = memberStiffness(j);
+      (*out)[k].bolts.push_back(f);
+    }
+  if (report) {
+    *report = first;
+    report->worstResidual = std::max(first.worstResidual, second.worstResidual);
+    report->worstEnergyResidual =
+        std::max(first.worstEnergyResidual, second.worstEnergyResidual);
+  }
+  return out;
+}
+
 #else // !HAVE_FEM_SOLVER
 
 bool SolverAvailable() { return false; }
@@ -2812,6 +2946,16 @@ SolveBuckling(const FemMesh&, const std::vector<Material>&, const Supports&,
               const std::vector<glm::dvec3>&, int, std::string* error) {
   if (error)
     *error = "built without buckling support (Eigen not found)";
+  return std::nullopt;
+}
+
+std::optional<std::vector<FemResults>>
+SolveBoltedCases(const FemMesh&, const std::vector<Material>&, const Supports&,
+                 const std::vector<std::vector<FaceLoad>>&,
+                 const std::vector<BoltSpring>&, std::string* error,
+                 const glm::dvec3&, const SolveOptions&, SolveReport*) {
+  if (error)
+    *error = "built without the FEM solver (Eigen)";
   return std::nullopt;
 }
 
@@ -3346,6 +3490,21 @@ uint64_t BucklingMemoryEstimate(size_t freeDofs) {
       kMargin *
       (kBaseBytes +
        kCoefficient * std::pow(static_cast<double>(freeDofs), kExponent)));
+}
+
+std::vector<FaceLoad> BoltClamp(const BoltSpring& bolt, double tensionN) {
+  const double len = glm::length(bolt.axis);
+  const glm::dvec3 a = len > 0.0 ? bolt.axis / len : glm::dvec3(0.0, 0.0, 1.0);
+  const double sign = tensionN < 0.0 ? -1.0 : 1.0;
+  FaceLoad head;
+  head.type = LoadType::Force;
+  head.tris = bolt.headTris;
+  head.magnitude = std::abs(tensionN);
+  head.direction = sign * a; // the head presses its part along the shank
+  FaceLoad nut = head;
+  nut.tris = bolt.nutTris;
+  nut.direction = -sign * a; // the nut, or the thread, back towards it
+  return {std::move(head), std::move(nut)};
 }
 
 std::vector<FemResults::InterfaceForce>

@@ -434,6 +434,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A study's load may be `type: preload`: a screw's preload in an assembly study, anchored on the screw's `occurrence` (no `face`), `magnitude` (+ `magnitude_expr`) its tension in N or 0 for the screw's own tightening ([bolt preload](../simulation/README.md#bolt-preload)); a face, a contact or no occurrence on one is refused. A static result's case keeps `bolts` [{`load`, `screw`, `preload_n`, `force_n`, `stiffness_n_mm`, `member_stiffness_n_mm`}]. Golden `simulation/vNEXT-bolt-preload` |
 
 ## Paths in a project
 

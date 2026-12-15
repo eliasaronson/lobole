@@ -2435,6 +2435,21 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             CHECK(l->reaction.side == (side.empty() ? 0 : side[0]));
             CHECK(l->face.name == row[6].get<std::string>());
           }
+        // vNEXT: a screw's preload, [study, load, screw, preload_n,
+        // its expression] -- 0 and "" its own tightening
+        // (docs/simulation/README.md#bolt-preload).
+        if (expect.contains("preloads"))
+          for (const nlohmann::json& row : expect.at("preloads")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            CHECK(l->type == fem::LoadType::Preload);
+            CHECK(l->occurrenceId == row[2].get<uint64_t>());
+            CHECK(l->magnitude.value == row[3].get<double>());
+            CHECK(l->magnitude.expr == row[4].get<std::string>());
+            CHECK(fem::PreloadStated(*l) == (row[3].get<double>() != 0.0));
+            CHECK(l->face.name.empty());
+          }
         if (expect.contains("load_wrenches"))
           for (const nlohmann::json& row : expect.at("load_wrenches")) {
             const fem::Load* l =

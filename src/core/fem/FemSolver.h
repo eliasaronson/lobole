@@ -262,6 +262,20 @@ struct FemResults {
   };
   std::vector<InterfaceForce> interfaces;
   bool interfacesRead = false;
+  // A static result with preloads (docs/simulation/README.md#bolt-preload):
+  // each preloaded screw's tension in this case, `forceN` (N), against the
+  // preload it was tightened to; its own stiffness k_b and the joint's
+  // between its bearing faces as this solve has it, k_m = 1 / (the
+  // approach of the faces under a unit clamp) (N/mm). Empty on any other.
+  struct BoltForce {
+    uint64_t load = 0;  // the preload's load id
+    uint64_t screw = 0; // the screw's occurrence
+    double preloadN = 0.0;
+    double forceN = 0.0;
+    double stiffnessNmm = 0.0;
+    double memberStiffnessNmm = 0.0;
+  };
+  std::vector<BoltForce> bolts;
   // The peak von Mises near a support's edge
   // (docs/simulation/README.md#a-peak-on-a-supports-edge): `flagged` with
   // the support and the largest von Mises farther than that support's reach
@@ -508,6 +522,31 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
            const std::vector<std::vector<FaceLoad>>& cases, std::string* error,
            const glm::dvec3& gravityAccel = glm::dvec3(0, 0, 0),
            const SolveOptions& options = {}, SolveReport* report = nullptr);
+
+// Preloaded screws between their bearing facets
+// (docs/simulation/README.md#bolt-preload): each a spring of `stiffnessNmm`
+// from its head's facets to its nut's (or its engaged thread's), shortened
+// so that with no load its tension is `preloadN`. The cases are solved on K
+// with one unit clamp per screw beside them (equal and opposite uniform
+// tractions, the head's along `axis`), and the screws' tensions in each
+// case from the joint's flexibility between their faces (Woodbury: K is not
+// changed); each case's answer is then checked against K and post-processed
+// by SolveCases as a given one, its loads the case's and the screws'. Each
+// result's `bolts` are in the order given, ids left to the caller.
+struct BoltSpring {
+  std::vector<int> headTris, nutTris; // indices into mesh.boundary
+  glm::dvec3 axis{0.0, 0.0, 1.0};
+  double stiffnessNmm = 0.0;
+  double preloadN = 0.0;
+};
+std::optional<std::vector<FemResults>> SolveBoltedCases(
+    const FemMesh& mesh, const std::vector<Material>& byDomain,
+    const Supports& supports, const std::vector<std::vector<FaceLoad>>& cases,
+    const std::vector<BoltSpring>& bolts, std::string* error,
+    const glm::dvec3& gravityAccel = glm::dvec3(0, 0, 0),
+    const SolveOptions& options = {}, SolveReport* report = nullptr);
+// The two tractions a screw in tension `tensionN` presses its parts with.
+std::vector<FaceLoad> BoltClamp(const BoltSpring& bolt, double tensionN);
 
 // A bonded group's interface forces under one solved displacement
 // (FemResults::interfaces): `domainOccurrence` maps each mesh domain to its
@@ -1299,6 +1338,20 @@ struct StudyJobBody {
   std::vector<FaceLoad> faceLoads;
   // With load cases: each case's face loads (`faceLoads` is then empty).
   std::vector<std::vector<FaceLoad>> caseLoads;
+  // Preloaded screws (docs/simulation/README.md#bolt-preload): the facets
+  // its head and its nut or engaged thread bear on (indices into
+  // mesh.boundary), the shank's direction from the head, its stiffness and
+  // its preload.
+  struct Bolt {
+    uint64_t load = 0;
+    uint64_t screw = 0;
+    std::string name;
+    std::vector<int> headTris, nutTris;
+    glm::dvec3 axis{0.0, 0.0, 1.0};
+    double stiffnessNmm = 0.0;
+    double preloadN = 0.0;
+  };
+  std::vector<Bolt> bolts;
   // A buckling study: each curved face of the meshed shape (its index),
   // for the knockdown of the face a mode peaks on. Read off the shape where
   // it is meshed.
@@ -1440,6 +1493,16 @@ struct StudyPlan {
   std::vector<StudyBodyPlan> bodies;
   std::vector<ContactPatch> contacts;
   std::vector<BondPatch> bonds;
+  // Preloads (docs/simulation/README.md#bolt-preload): each screw as the
+  // assembly has it and the preload it carries; MeshPlannedStudy finds the
+  // facets it bears on in the body whose mesh holds both its ends.
+  struct Bolt {
+    uint64_t load = 0;
+    uint64_t screw = 0;
+    PreloadedBolt geometry;
+    double preloadN = 0.0;
+  };
+  std::vector<Bolt> bolts;
 };
 bool PlanStudy(const Document& doc, Study& study, StudyPlan& out,
                std::string* error, const StudySiblings* siblings = nullptr);
@@ -1470,6 +1533,9 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
 struct AssemblyStudyContext {
   std::function<std::vector<Body>(uint64_t occurrenceId)> placedBodies;
   const SymbolTable* symbols = nullptr; // the project's variables; may be null
+  // A preload's screw as the assembly has it (ui::PreloadedBoltOf). Null:
+  // none can be read, and a preload is refused.
+  std::function<PreloadedBolt(uint64_t screwOccurrence)> bolt;
 };
 bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
                        const AssemblyStudyContext& ctx, StudyPlan& out,

@@ -296,7 +296,8 @@ json StudyToJson(const fem::Study& s) {
       } else if (l.type == fem::LoadType::MateReaction) {
         if (!l.face.name.empty()) // v285: empty, the mate's connector face
           lj["face"] = ElementRefJson(l.face);
-      } else if (l.type != fem::LoadType::HeatGeneration)
+      } else if (l.type != fem::LoadType::HeatGeneration &&
+                 l.type != fem::LoadType::Preload) // vNEXT: on its screw
         lj["face"] = ElementRefJson(l.face);
       // v285: a mate_reaction load's source, a spread load's point and
       // wrench, a remote load's moment.
@@ -808,6 +809,13 @@ fem::Study StudyFromJson(const json& j) {
                                    "study load face");
         l.face = ElementRefFromJson(lj.at("face"));
       }
+    } else if (l.type == fem::LoadType::Preload) {
+      // vNEXT: anchored on its screw, `occurrence`
+      // (docs/simulation/README.md#bolt-preload).
+      if (lj.contains("face") || l.contactWith != 0 || l.occurrenceId == 0)
+        throw std::runtime_error("load " + std::to_string(l.id) +
+                                 ": a preload names its screw (occurrence), "
+                                 "not a face or a contact");
     } else if (l.type == fem::LoadType::HeatGeneration) {
       if (lj.contains("face") || l.contactWith != 0)
         throw std::runtime_error("load " + std::to_string(l.id) +
@@ -1356,6 +1364,19 @@ json FieldsToJson(const fem::FemResults& r, ResultArrayWriter& w) {
                     {"nodes", f.nodes}});
     out["interfaces"] = std::move(is);
   }
+  // vNEXT: each preloaded screw's tension in this case
+  // (docs/simulation/README.md#bolt-preload).
+  if (!r.bolts.empty()) {
+    json bs = json::array();
+    for (const fem::FemResults::BoltForce& b : r.bolts)
+      bs.push_back({{"load", b.load},
+                    {"screw", b.screw},
+                    {"preload_n", b.preloadN},
+                    {"force_n", b.forceN},
+                    {"stiffness_n_mm", b.stiffnessNmm},
+                    {"member_stiffness_n_mm", b.memberStiffnessNmm}});
+    out["bolts"] = std::move(bs);
+  }
   if (r.supportEdgePeak.flagged)
     out["support_edge_peak"] = {
         {"support", r.supportEdgePeak.support},
@@ -1492,6 +1513,27 @@ fem::FemResults FieldsFromJson(const json& j, const FieldReader& f) {
       r.interfaces.push_back(f);
     }
     r.interfacesRead = true;
+  }
+  if (j.contains("bolts")) { // vNEXT
+    const json& bs = j.at("bolts");
+    if (!bs.is_array())
+      throw std::runtime_error("a result's bolts is a list of {load, screw, "
+                               "preload_n, force_n, stiffness_n_mm, "
+                               "member_stiffness_n_mm}");
+    for (const json& bj : bs) {
+      readctx::RefuseUnknownKeys(bj,
+                                 {"load", "screw", "preload_n", "force_n",
+                                  "stiffness_n_mm", "member_stiffness_n_mm"},
+                                 "a result's bolt");
+      fem::FemResults::BoltForce b;
+      b.load = bj.at("load").get<uint64_t>();
+      b.screw = bj.at("screw").get<uint64_t>();
+      b.preloadN = bj.at("preload_n").get<double>();
+      b.forceN = bj.at("force_n").get<double>();
+      b.stiffnessNmm = bj.at("stiffness_n_mm").get<double>();
+      b.memberStiffnessNmm = bj.at("member_stiffness_n_mm").get<double>();
+      r.bolts.push_back(b);
+    }
   }
   if (j.contains("support_edge_peak")) { // v196
     const json& pj = j.at("support_edge_peak");

@@ -1,0 +1,7 @@
+{
+  "subject": {"kind": "assembly", "document": 4, "name": "Bolted plates"},
+  "roles": [[2, "meshed"], [1, "bonded"]],
+  "studies": [[3, "Clamped", true]],
+  "preloads": [[3, 5, 7, 12000.0, "clamp_n"], [3, 6, 8, 0.0, ""]],
+  "next_id_above": 6
+}
