@@ -19,13 +19,14 @@ const MethodDoc docs[] = {
      "record's bore_diameter, outer_diameter, width and seat limits "
      "(shaft_min/max, housing_min/max, shoulder_min/max, fillet_radius_max) "
      "are mm.",
-     "path, options", NotInBatch, remote::Returns<CatalogPreview>()},
+     "options:object, path:string", NotInBatch,
+     remote::Returns<CatalogPreview>()},
     {"import_catalog",
      "Install the exact previewed file as an immutable catalog revision. "
      "expected_hash comes from preview_catalog. Reference storage omits "
      "records from saves; embedded explicitly includes them. No geometry "
      "changes; undoable across tabs.",
-     "path, options, expected_hash", NotInBatch,
+     "expected_hash:string, options:object, path:string", NotInBatch,
      remote::Returns<CatalogImported>()},
     {"list_catalogs",
      "List project catalog revisions and resolution status, without private "
@@ -38,22 +39,25 @@ const MethodDoc docs[] = {
      "limits (bore_diameter, outer_diameter, width, shaft_min/max, "
      "housing_min/max, shoulder_min/max, fillet_radius_max) are mm; "
      "next_offset is a record index, null after the last page.",
-     "catalog, revision, designation, hash, offset, limit", remote::NoFlags,
-     remote::Returns<CatalogQuery>()},
+     "catalog:string, hash?:string, revision:string, "
+     "designation?:string, limit?:int>=0, offset?:int>=0",
+     remote::NoFlags, remote::Returns<CatalogQuery>()},
     {"catalog_requirements",
      "Preview bearing-seat limits against explicit measurements in mm: "
      "shaft_diameter, housing_diameter, shoulder_diameter, fillet_radius. "
      "Missing limits/observations are unverified. Does not change geometry or "
      "select fits. hash pins the record revision. Each check's maximum, "
      "minimum and observed are mm.",
-     "catalog, revision, designation, hash, measurements", remote::NoFlags,
-     remote::Returns<CatalogRequirements>()},
+     "catalog:string, hash?:string, revision:string, "
+     "designation:string, measurements?:object",
+     remote::NoFlags, remote::Returns<CatalogRequirements>()},
     {"export_catalog",
      "Export a versioned catalog package as reference metadata or embedded "
      "data. mode is required. Embedded export is refused for reference-only "
      "imports. No files referenced by records are copied.",
-     "catalog, revision, hash, path, mode", NotInBatch,
-     remote::Returns<CatalogExport>()},
+     "catalog:string, hash?:string, revision:string, mode:string, "
+     "path:string",
+     NotInBatch, remote::Returns<CatalogExport>()},
 };
 const catalog::Json kNoMeasurements = catalog::Json::object();
 const catalog::Json& Entry(const ui::AppState& state, const RpcParams& p) {

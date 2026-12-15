@@ -90,6 +90,7 @@ COLUMNS: dict[str, str] = {
     'cancel_background_job': 'kind:string',
     'cancel_pending': '',
     'cancel_study': 'id?:int, job?:int, study?:int, simulation?:int|string',
+    'catalog_requirements': 'catalog:string, hash?:string, revision:string, designation:string, measurements?:object',
     'check_assembly_sequence': '',
     'check_attachment': 'ground?:any[], occurrences?:any[]',
     'check_containment': 'a:int|string, b:int|string',
@@ -152,6 +153,7 @@ COLUMNS: dict[str, str] = {
     'export_assembly_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, highlight?:bool, speed?:number',
     'export_bom': 'path:string',
     'export_brep': 'body?:int>=0, path:string',
+    'export_catalog': 'catalog:string, hash?:string, revision:string, mode:string, path:string',
     'export_drawing': 'path:string, sheet?:int|string',
     'export_motion': 'path:string, study:int',
     'export_motion_video': 'async?:bool, format?:string, fps?:number, frames?:int, height?:int, path:string, quality?:string, width?:int, study:int',
@@ -188,6 +190,7 @@ COLUMNS: dict[str, str] = {
     'grow_faces': 'faces:object[]',
     'history_log': 'limit?:int',
     'history_restore': 'commit:string',
+    'import_catalog': 'expected_hash:string, options:object, path:string',
     'import_parts': 'path:string, parts:string[]',
     'import_sketch': 'path:string, sketch_id?:int>=0, plane?:any, units?:string, layers?:string[], construction_layers?:string[], keep_origin?:bool',
     'import_step': 'allow_large_mesh?:bool, as_assembly?:bool, keep_origin?:bool, min_sides?:int, path:string, placement?:object, representation?:string, scale?:number, turn_deg?:number, units?:string, up_axis?:string',
@@ -269,6 +272,7 @@ COLUMNS: dict[str, str] = {
     'ping': '',
     'popup_click': 'button?:int, ref^target:string, id^target:int, item:string',
     'popup_items': 'button?:int, ref^target:string, id^target:int',
+    'preview_catalog': 'options:object, path:string',
     'print_allowance': 'designation?:string, kind:string, material?:string, process?:string, profile?:string, part?:int|string, size_mm?:number, stl_deflection_mm?:number',
     'probe_study': 'at?:number[3], case?:int|string, face?:object|string, id?:int, layer_normal?:number[3], occurrence?:int|string, study?:int, simulation?:int|string',
     'project_changed_on_disk': '',
@@ -276,6 +280,7 @@ COLUMNS: dict[str, str] = {
     'project_section': 'sketch_id:int>=1, bodies?:any[], tolerance_mm?:number>0, fit?:string, detail?:number',
     'pull': 'remote?:string',
     'push': 'remote?:string',
+    'query_catalog': 'catalog:string, hash?:string, revision:string, designation?:string, limit?:int>=0, offset?:int>=0',
     'query_geometry': 'angle_tol_deg?:number, axis?:number[3], between?:any[2], blend_measures?:bool, body?:int, circular?:bool, element_type?:string, entity?:int, expected_count?:int, geometry_type?:string, made_by?:int|string, max_area?:number, max_distance?:number, max_length?:number, max_results?:int, min_area?:number, min_length?:number, near_point?:number[3], normal?:number[3], on_point?:number[3], part?:int|string, radius?:number, radius_tol?:number, role?:string, via?:int|string',
     'ray_cast': 'origin_mm?:number[3], direction?:number[3], to_mm?:number[3], max_mm?:number>0, all?:bool, ignore?:any[], rays?:object[], origins_mm?:any[], directions?:object',
     'read_round': 'feature_id:int>=1, point_mm:number[3]',
@@ -1089,6 +1094,13 @@ class CancelStudyParams(TypedDict):
     study: NotRequired[int]
     simulation: NotRequired[int | str]
 
+class CatalogRequirementsParams(TypedDict):
+    catalog: str
+    hash: NotRequired[str]
+    revision: str
+    designation: str
+    measurements: NotRequired[Mapping[str, Any]]
+
 class CheckAttachmentParams(TypedDict):
     ground: NotRequired[Sequence[Any]]
     occurrences: NotRequired[Sequence[Any]]
@@ -1376,6 +1388,13 @@ class ExportBrepParams(TypedDict):
     body: NotRequired[int]
     path: str
 
+class ExportCatalogParams(TypedDict):
+    catalog: str
+    hash: NotRequired[str]
+    revision: str
+    mode: str
+    path: str
+
 class ExportDrawingParams(TypedDict):
     path: str
     sheet: NotRequired[int | str]
@@ -1572,6 +1591,11 @@ class HistoryLogParams(TypedDict):
 
 class HistoryRestoreParams(TypedDict):
     commit: str
+
+class ImportCatalogParams(TypedDict):
+    expected_hash: str
+    options: Mapping[str, Any]
+    path: str
 
 class ImportPartsParams(TypedDict):
     path: str
@@ -1877,6 +1901,10 @@ class PopupItemsParams(TypedDict):
     ref: NotRequired[str]
     id: NotRequired[int]
 
+class PreviewCatalogParams(TypedDict):
+    options: Mapping[str, Any]
+    path: str
+
 class PrintAllowanceParams(TypedDict):
     designation: NotRequired[str]
     kind: str
@@ -1915,6 +1943,14 @@ class PullParams(TypedDict):
 
 class PushParams(TypedDict):
     remote: NotRequired[str]
+
+class QueryCatalogParams(TypedDict):
+    catalog: str
+    hash: NotRequired[str]
+    revision: str
+    designation: NotRequired[str]
+    limit: NotRequired[int]
+    offset: NotRequired[int]
 
 class QueryGeometryParams(TypedDict):
     angle_tol_deg: NotRequired[float]
@@ -17684,7 +17720,7 @@ class RpcSurface:
     def cancel_study(self, _timeout: float | None = None, **params: Unpack[CancelStudyParams]) -> StudyCancelled:
         raise NotImplementedError
 
-    def catalog_requirements(self, _timeout: float | None = None, **params: Any) -> CatalogRequirements:
+    def catalog_requirements(self, _timeout: float | None = None, **params: Unpack[CatalogRequirementsParams]) -> CatalogRequirements:
         raise NotImplementedError
 
     def check_assembly_sequence(self, _timeout: float | None = None) -> SequenceAnswer:
@@ -17900,7 +17936,7 @@ class RpcSurface:
     def export_brep(self, _timeout: float | None = None, **params: Unpack[ExportBrepParams]) -> BrepExportAnswer:
         raise NotImplementedError
 
-    def export_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogExport:
+    def export_catalog(self, _timeout: float | None = None, **params: Unpack[ExportCatalogParams]) -> CatalogExport:
         raise NotImplementedError
 
     def export_cut_list(self, _timeout: float | None = None, **params: Any) -> TubeCsvExport:
@@ -18035,7 +18071,7 @@ class RpcSurface:
     def history_restore(self, _timeout: float | None = None, **params: Unpack[HistoryRestoreParams]) -> ProjectEdit:
         raise NotImplementedError
 
-    def import_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogImported:
+    def import_catalog(self, _timeout: float | None = None, **params: Unpack[ImportCatalogParams]) -> CatalogImported:
         raise NotImplementedError
 
     def import_parts(self, _timeout: float | None = None, **params: Unpack[ImportPartsParams]) -> ImportPartsAnswer:
@@ -18299,7 +18335,7 @@ class RpcSurface:
     def popup_items(self, _timeout: float | None = None, **params: Unpack[PopupItemsParams]) -> PopupItemsAnswer:
         raise NotImplementedError
 
-    def preview_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogPreview:
+    def preview_catalog(self, _timeout: float | None = None, **params: Unpack[PreviewCatalogParams]) -> CatalogPreview:
         raise NotImplementedError
 
     def print_allowance(self, _timeout: float | None = None, **params: Unpack[PrintAllowanceParams]) -> PrintAllowanceAnswer:
@@ -18323,7 +18359,7 @@ class RpcSurface:
     def push(self, _timeout: float | None = None, **params: Unpack[PushParams]) -> PushAnswer:
         raise NotImplementedError
 
-    def query_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogQuery:
+    def query_catalog(self, _timeout: float | None = None, **params: Unpack[QueryCatalogParams]) -> CatalogQuery:
         raise NotImplementedError
 
     def query_geometry(self, _timeout: float | None = None, **params: Unpack[QueryGeometryParams]) -> GeometryQueryAnswer:
