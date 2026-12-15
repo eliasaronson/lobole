@@ -4308,6 +4308,13 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(session.pushRefused, id);
     IM_CHECK(session.pushPlacements);
     IM_CHECK(session.pushWhy.find("'Aside'") != std::string::npos);
+    // Said in the GUI's terms: the button beside it, no RPC name.
+    ctx->LogInfo("push refused: %s", session.pushWhy.c_str());
+    IM_CHECK(session.pushWhy.find("Push into every placement") !=
+             std::string::npos);
+    for (const char* rpcName :
+         {"all_placements", "push_assembly_cut", "targets", "true"})
+      IM_CHECK(session.pushWhy.find(rpcName) == std::string::npos);
     GuiShot(ctx, "assembly_cut_push_refused");
     const std::string all =
         "//###Model/###asm_cut_push_all_" + std::to_string(id);

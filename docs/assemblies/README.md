@@ -2434,8 +2434,11 @@ error; a click opens one in the tool, the menu pushes it into the parts
 (**Push into the parts**, every target) or removes it. A push refused says
 why under the row, and when what stopped it is the part's other
 placements, offers **Push into every placement**. `assembly.push_cut` in
-the command table pushes the cut open in the Cut tool, its refusal in the
-tool window.
+the command table pushes the cut open in the Cut tool, its refusal and the
+same button in the tool window. The refusal speaks the GUI's terms -- it
+points at that button, and for two placements cut in different places at
+unticking **Every part it passes through** -- where the RPC's names
+`all_placements` (`ui::PushCutWording`).
 
 ## In-context editing
 

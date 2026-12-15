@@ -69,9 +69,14 @@ struct PushCutResult {
   bool cutRemoved = false;
   std::vector<uint64_t> targetsLeft; // the cut's targets after, when kept
 };
+// `wording` says the refusal to whoever reads it: the RPC names its
+// `all_placements` option, the GUI the "Push into every placement" button
+// beside the refusal (as AttachWording does for the Attach tool).
+enum class PushCutWording { Rpc, Gui };
 PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
                               const std::vector<uint64_t>& targets,
-                              bool allPlacements);
+                              bool allPlacements,
+                              PushCutWording wording = PushCutWording::Rpc);
 
 // A top-level occurrence's frame in the active assembly, as Flatten places
 // what it holds (assembly::HandedStep).

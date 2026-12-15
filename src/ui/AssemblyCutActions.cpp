@@ -197,8 +197,9 @@ std::string Listed(const std::vector<std::string>& names) {
 
 PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
                               const std::vector<uint64_t>& targets,
-                              bool allPlacements) {
+                              bool allPlacements, PushCutWording wording) {
   PushCutResult out;
+  const bool gui = wording == PushCutWording::Gui;
   const auto fail = [&](std::string why) {
     out.ok = false;
     out.why = std::move(why);
@@ -375,16 +376,21 @@ PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
                "at " +
                Listed(names) +
                ": pushed, each would carry the "
-               "other's cut too. Push them one at a time, or say "
-               "all_placements: true";
+               "other's cut too. " +
+               (gui ? "Cut them one at a time (untick Every part it passes "
+                      "through in the Cut tool); Push into every placement, "
+                      "below, pushes both cuts into it"
+                    : "Push them one at a time, or say all_placements: "
+                      "true");
       }());
     if (!mine.empty() && !allPlacements)
       return fail([&] {
         out.placementsRefusal = true;
         return SlotName(state, plan.partId) + " is also placed at " +
                Listed(mine) + ", which " + cutName +
-               " does not cut there: the pushed cut would cut it too. "
-               "Push those as well, or say all_placements: true";
+               " does not cut there: the pushed cut would cut it too. " +
+               (gui ? "Push into every placement, below, cuts it there as well"
+                    : "Push those as well, or say all_placements: true");
       }());
   }
 

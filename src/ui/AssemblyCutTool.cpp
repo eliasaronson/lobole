@@ -281,7 +281,8 @@ void AppendAssemblyCutOverlay(AppState& state,
 
 bool PushAssemblyCutFromGui(AppState& state, uint64_t id, bool allPlacements) {
   AssemblyCutSession& s = AssemblyCutSessionOf(state);
-  const PushCutResult r = PushAssemblyCut(state, id, {}, allPlacements);
+  const PushCutResult r =
+      PushAssemblyCut(state, id, {}, allPlacements, PushCutWording::Gui);
   if (!r.ok) {
     s.pushRefused = id;
     s.pushWhy = r.why;
@@ -383,8 +384,14 @@ void DrawAssemblyCutToolWindow(AppState& state) {
     warn(s.previewError);
   if (!s.why.empty())
     warn(s.why);
-  if (s.editing != 0 && s.pushRefused == s.editing && !s.pushWhy.empty())
+  bool pushAll = false;
+  if (s.editing != 0 && s.pushRefused == s.editing && !s.pushWhy.empty()) {
     warn(s.pushWhy);
+    // The refusal names this button: the Model panel's cut row has it too.
+    if (s.pushPlacements &&
+        ImGui::SmallButton("Push into every placement###asmcut_push_all"))
+      pushAll = true;
+  }
   if (!state.slotPick.miss.empty() &&
       state.slotPick.featureId == kAssemblyCutToolSlot)
     warn(state.slotPick.miss);
@@ -401,6 +408,8 @@ void DrawAssemblyCutToolWindow(AppState& state) {
   if (!s.status.empty())
     ImGui::TextDisabled("%s", s.status.c_str());
   ImGui::End();
+  if (pushAll)
+    (void)PushAssemblyCutFromGui(state, s.editing, true);
 }
 
 } // namespace ui

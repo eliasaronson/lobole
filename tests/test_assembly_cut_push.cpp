@@ -409,6 +409,13 @@ TEST_CASE("A placement cut in a different place than the other pushed one "
   CHECK_FALSE(r.ok);
   CHECK(r.placementsRefusal);
   CHECK_THAT(r.why, ContainsSubstring("different places"));
+  CHECK_THAT(r.why, ContainsSubstring("all_placements: true"));
+  // Said to the GUI, it names the button beside it, not the RPC's option.
+  const ui::PushCutResult gui =
+      ui::PushAssemblyCut(state, id, {}, false, ui::PushCutWording::Gui);
+  CHECK(gui.placementsRefusal);
+  CHECK_THAT(gui.why, ContainsSubstring("Push into every placement"));
+  CHECK(gui.why.find("all_placements") == std::string::npos);
   CHECK(state.assembly->GetCuts().size() == 1);
   // Asked for, the part carries both holes, so each plate has both.
   const ui::PushCutResult all = ui::PushAssemblyCut(state, id, {}, true);
