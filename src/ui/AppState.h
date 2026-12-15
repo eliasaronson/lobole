@@ -91,6 +91,7 @@ struct RouteSession;       // ui/RouteTool.h
 struct PatternMateTool;    // ui/PatternMateActions.h
 struct OpeningSession;     // ui/OpeningTool.h
 struct AssemblyCutSession; // ui/AssemblyCutTool.h
+struct AttachSession;      // ui/AttachTool.h
 struct JointToolSetPlan;   // ui/JointTool.h
 class DiskPoller;          // ui/DiskPoller.h
 
@@ -2695,6 +2696,10 @@ struct AppState {
   // The assembly Cut command (ui/AssemblyCutTool.h,
   // docs/assemblies/README.md#assembly-cuts-in-the-gui), behind a pointer.
   std::shared_ptr<AssemblyCutSession> assemblyCutSession;
+
+  // The Attach command (ui/AttachTool.h,
+  // docs/assemblies/README.md#attaching-in-the-gui), behind a pointer.
+  std::shared_ptr<AttachSession> attachSession;
 
   // The last "Check attachment" answer (docs/assemblies/README.md
   // #joints-and-attachment): each TOP-LEVEL occurrence holding a floating

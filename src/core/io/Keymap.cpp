@@ -389,6 +389,10 @@ const Binding kDefaults[] = {
     // passes through it.
     {"assembly.opening", Context::Assembly,
      "Opening (a hole where something passes through a panel)", "Routes", ""},
+    // docs/assemblies/README.md#attaching-in-the-gui: the rider selected,
+    // then a click on what it rides on.
+    {"assembly.attach", Context::Assembly,
+     "Attach to a part (ride on it where it stands)", "Assembly", ""},
     // docs/assemblies/README.md#assembly-cuts-in-the-gui: a face click.
     {"assembly.cut", Context::Assembly,
      "Cut (a hole or a slot through the parts, in the assembly only)",

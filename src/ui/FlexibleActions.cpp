@@ -178,8 +178,14 @@ bool SetOccurrenceInBom(AppState& state, uint64_t occId, bool inBom,
   return true;
 }
 
-bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
-                      const AttachSeat* seat, bool findHole, std::string* why) {
+namespace {
+// What attaching `riderId` to `parentId` (not 0) would leave the rider as,
+// worked out on a copy: every refusal AttachOccurrence makes, and nothing
+// changed either way. AttachOccurrence commits `out`; AttachRefusal only
+// asks.
+bool PlanAttach(AppState& state, uint64_t riderId, uint64_t parentId,
+                const AttachSeat* seat, bool findHole, Occurrence& out,
+                std::string* why) {
   const auto refuse = [why](std::string w) {
     if (why)
       *why = std::move(w);
@@ -187,24 +193,13 @@ bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
   };
   if (!state.assembly)
     return refuse("the active document is not an assembly");
-  AssemblyDocument& asmDoc = *state.assembly;
+  const AssemblyDocument& asmDoc = *state.assembly;
   const auto named = [](const Occurrence& o) {
     return "'" + o.name + "' (" + std::to_string(o.id) + ")";
   };
-  Occurrence* rider = asmDoc.FindById(riderId);
+  const Occurrence* rider = asmDoc.FindById(riderId);
   if (rider == nullptr)
     return refuse("no occurrence with id " + std::to_string(riderId));
-  if (parentId == 0) {
-    if (rider->attachedTo == 0)
-      return true; // rides on nothing already
-    SnapshotAssembly(state);
-    rider->attachedTo = 0;
-    rider->attachSeat = {}; // free: no parent, so no hole in it either
-    rider->attachError.clear();
-    rider->attachWarning.clear();
-    asmDoc.BumpVersion();
-    return true;
-  }
   const Occurrence* parent = asmDoc.FindById(parentId);
   if (parent == nullptr)
     return refuse("no occurrence with id " + std::to_string(parentId) +
@@ -260,6 +255,47 @@ bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
                     ": " + trial.attachWarning);
   }
   trial.attachSearched = true; // seated as asked, not looked for again
+  out = std::move(trial);
+  return true;
+}
+} // namespace
+
+std::string AttachRefusal(AppState& state, uint64_t riderId, uint64_t parentId,
+                          const AttachSeat* seat, bool findHole) {
+  Occurrence trial;
+  std::string why;
+  if (PlanAttach(state, riderId, parentId, seat, findHole, trial, &why))
+    return {};
+  return why.empty() ? std::string("refused") : why;
+}
+
+bool AttachOccurrence(AppState& state, uint64_t riderId, uint64_t parentId,
+                      const AttachSeat* seat, bool findHole, std::string* why) {
+  const auto refuse = [why](std::string w) {
+    if (why)
+      *why = std::move(w);
+    return false;
+  };
+  if (!state.assembly)
+    return refuse("the active document is not an assembly");
+  AssemblyDocument& asmDoc = *state.assembly;
+  Occurrence* rider = asmDoc.FindById(riderId);
+  if (rider == nullptr)
+    return refuse("no occurrence with id " + std::to_string(riderId));
+  if (parentId == 0) {
+    if (rider->attachedTo == 0)
+      return true; // rides on nothing already
+    SnapshotAssembly(state);
+    rider->attachedTo = 0;
+    rider->attachSeat = {}; // free: no parent, so no hole in it either
+    rider->attachError.clear();
+    rider->attachWarning.clear();
+    asmDoc.BumpVersion();
+    return true;
+  }
+  Occurrence trial;
+  if (!PlanAttach(state, riderId, parentId, seat, findHole, trial, why))
+    return false;
   SnapshotAssembly(state);
   *rider = std::move(trial);
   asmDoc.BumpVersion();

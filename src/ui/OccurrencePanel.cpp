@@ -18,6 +18,7 @@
 #include "ui/AssemblyActions.h"
 #include "ui/AssemblyCutActions.h"
 #include "ui/AssemblyCutTool.h"
+#include "ui/AttachTool.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DockLayout.h" // PanelHeading
 #include "ui/DocumentSlots.h"
@@ -1984,6 +1985,13 @@ OccurrenceMenuChoice DrawOccurrenceMenu(AppState& state, uint64_t occId) {
       "###occ_hide";
   if (ImGui::MenuItem(visItem.c_str()))
     ToggleSelectedOccurrencesVisible(state); // rows keep their places
+  // One occurrence riding on another
+  // (docs/assemblies/README.md#attaching-in-the-gui): the session picks
+  // what it rides on; opening it changes nothing.
+  if (ImGui::MenuItem(live->attachedTo != 0
+                          ? "Attach to another part…###occ_attach"
+                          : "Attach to…###occ_attach"))
+    OpenAttachTool(state, occId);
   if (live->attachedTo != 0 &&
       ImGui::MenuItem("Detach from its part###occ_detach")) {
     choice.verb = OccurrenceMenuChoice::Verb::Detach;
@@ -2129,20 +2137,32 @@ void DrawOccurrencePanel(AppState& state) {
       // A rider whose hole is gone says so in the list, where a person
       // looks for what holds the assembly
       // (docs/parts/README.md#attached-and-mated).
+      // It names what it rides on, so the list answers "attached to what"
+      // without opening anything (docs/assemblies/README.md
+      // #attaching-in-the-gui).
+      std::string ridesOn;
       if (o.attachedTo != 0)
-        row.tail = o.attachError.empty() ? "attached" : "hole lost";
+        ridesOn = OccurrenceLabel(state, asmDoc, o.attachedTo);
+      if (o.attachedTo != 0)
+        row.tail = o.attachError.empty()
+                       ? "on " + FitText(ridesOn, ImGui::GetFontSize() * 7.0f)
+                       : "hole lost";
       else if (o.flexible)
         row.tail = "flexible";
       else if (o.mirror)
         row.tail = "mirrored";
-      row.tooltip = std::string(isSub ? "Assembly: " : "Part: ") +
-                    RefNameById(state, o) +
-                    (o.attachError.empty() ? "" : "\n" + o.attachError) +
-                    (o.attachWarning.empty() ? "" : "\n" + o.attachWarning) +
-                    (o.flexible ? "\nFlexible: its mechanism moves here" : "") +
-                    (o.mirror ? "\nMirrored: the part's opposite hand" : "") +
-                    (o.fixed ? "\nFixed (grounded)" : "") +
-                    (o.visible ? "" : "\nHidden") + "\nDouble-click to edit";
+      row.tooltip =
+          std::string(isSub ? "Assembly: " : "Part: ") + RefNameById(state, o) +
+          (o.attachedTo == 0
+               ? ""
+               : "\nRides on '" + ridesOn + "'" +
+                     (o.attachSeat.IsSet() ? ", seated on its faces" : "")) +
+          (o.attachError.empty() ? "" : "\n" + o.attachError) +
+          (o.attachWarning.empty() ? "" : "\n" + o.attachWarning) +
+          (o.flexible ? "\nFlexible: its mechanism moves here" : "") +
+          (o.mirror ? "\nMirrored: the part's opposite hand" : "") +
+          (o.fixed ? "\nFixed (grounded)" : "") +
+          (o.visible ? "" : "\nHidden") + "\nDouble-click to edit";
       // Not held to the ground, by the last Check attachment
       // (docs/assemblies/README.md#joints-and-attachment): a mark on the
       // row and the reasons in its tooltip.
@@ -2166,7 +2186,12 @@ void DrawOccurrencePanel(AppState& state) {
           choice = c;
       };
       const ListRowResult res = ListRow(row);
-      if (res.clicked)
+      // An armed Attach takes the row as its pick, as it takes a click on
+      // the part in the viewport.
+      if (res.clicked && AttachToolWantsOccurrence(state))
+        AttachToolPicked(state,
+                         SelectionItem{SelectionItem::Kind::Occurrence, o.id});
+      else if (res.clicked)
         ListRowClicked(state, SelectionItem::Kind::Occurrence, o.id, occOrder,
                        /*ownKindOnly=*/true);
       if (res.doubleClicked)
@@ -3726,6 +3751,30 @@ void DrawAssemblyEditWindow(AppState& state) {
       SnapshotAssembly(state);
       sel->fixed = fixed;
       asmDoc.BumpVersion();
+    }
+    // What it rides on (docs/assemblies/README.md#attaching-in-the-gui),
+    // and the way to change it.
+    if (sel->attachedTo != 0) {
+      ImGui::TextUnformatted(
+          ("Rides on '" + OccurrenceLabel(state, asmDoc, sel->attachedTo) +
+           "'" + (sel->attachSeat.IsSet() ? ", seated on its faces" : ""))
+              .c_str());
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Detach###occ_edit_detach")) {
+        (void)AttachOccurrence(state, sel->id, 0, nullptr, false, nullptr);
+        ImGui::End();
+        return; // the document moved under `sel`
+      }
+      if (!sel->attachError.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.5f, 0.4f, 1.0f));
+        ImGui::TextWrapped("%s", sel->attachError.c_str());
+        ImGui::PopStyleColor();
+      }
+    } else if (ImGui::SmallButton("Attach to…###occ_edit_attach")) {
+      const uint64_t rider = sel->id;
+      ImGui::End();
+      OpenAttachTool(state, rider); // takes the tool window
+      return;
     }
     bool visible = sel->visible;
     if (ImGui::Checkbox("Visible###occ_visible", &visible))

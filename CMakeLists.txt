@@ -1185,6 +1185,7 @@ set(app_sources
     src/ui/RouteLive.cpp
     src/ui/OpeningTool.cpp
     src/ui/AssemblyCutTool.cpp
+    src/ui/AttachTool.cpp
     src/ui/AssemblyCutActions.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp

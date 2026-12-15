@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/AssemblyActions.h"
+#include "ui/AttachTool.h"
 
 #include "core/cam/CamToolpath.h" // StockBounds (the placement snap)
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
@@ -126,13 +127,15 @@ const glm::dvec3 kGizmoColor[3] = {
 // degree constants that the placement spin and both assembly rotate
 // drags share).
 
-// The gizmo-anchored occurrence: selected, non-fixed, mate tool idle. null
-// else. `inner` is set when the selection is a MOVING PART of a flexible
-// placement (the placement is returned): that part drags within its own mate
-// whether or not the unit is fixed, as a top-level part does.
+// The gizmo-anchored occurrence: selected, non-fixed, mate tool and Attach
+// idle (both are picking, and the rider's rings would take the click meant
+// for what it rides on). null else. `inner` is set when the selection is a
+// MOVING PART of a flexible placement (the placement is returned): that part
+// drags within its own mate whether or not the unit is fixed, as a top-level
+// part does.
 Occurrence* GizmoOccurrence(AppState& state, uint64_t& inner) {
   inner = 0;
-  if (!state.assembly || state.mateTool.active)
+  if (!state.assembly || state.mateTool.active || AttachToolOpen(state))
     return nullptr;
   if (const auto [unit, part] = SelectedInnerOccurrence(state); unit != 0) {
     Occurrence* F = state.assembly->FindById(unit);

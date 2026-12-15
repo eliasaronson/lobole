@@ -146,6 +146,13 @@ enum class PickSlot : int {
   FrameElements,
   FrameParent,
   FrameToward,
+  // The Attach tool's picks (docs/assemblies/README.md#attaching-in-the-gui):
+  // the occurrence that rides, the one it rides on, and the two faces of
+  // that one it is seated on.
+  AttachRider,
+  AttachParent,
+  AttachSeatFace,
+  AttachSeatAxis,
 };
 
 // Whether `slot` is one of a Frame's (FrameOrigin..FrameToward): a Frame's
@@ -199,6 +206,9 @@ inline constexpr uint64_t kOpeningToolSlot = ~9ull;
 // And the assembly Cut tool (ui/AssemblyCutTool.h): a face click places the
 // cut. SlotPickClicked routes these to AssemblyCutToolPicked.
 inline constexpr uint64_t kAssemblyCutToolSlot = ~10ull;
+// And the Attach tool (ui/AttachTool.h): the rider, the part it rides on,
+// or the seat's faces. SlotPickClicked routes these to AttachToolPicked.
+inline constexpr uint64_t kAttachToolSlot = ~11ull;
 
 // --- the tool-session registry ----------------------------------------------
 //

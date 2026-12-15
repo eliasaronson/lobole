@@ -6,6 +6,7 @@
 #include "ui/AlignTool.h"
 #include "ui/AssemblyActions.h"
 #include "ui/AssemblyCutTool.h"
+#include "ui/AttachTool.h"
 #include "ui/BearingTool.h"
 #include "ui/CamPanel.h"
 #include "ui/CamTool.h"
@@ -2367,6 +2368,8 @@ const ToolSession kToolSessions[] = {
        return s.assembly != nullptr && AssemblyCutToolOpen(s);
      },
      [](AppState& s, const SelectionItem& i) { AssemblyCutToolPicked(s, i); }},
+    {kAttachToolSlot, [](const AppState& s) { return AttachToolOpen(s); },
+     [](AppState& s, const SelectionItem& i) { AttachToolPicked(s, i); }},
     {kPatternMateToolSlot,
      [](const AppState& s) {
        return s.assembly != nullptr && PatternMateToolOpen(s);

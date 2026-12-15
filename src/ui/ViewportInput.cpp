@@ -4,6 +4,7 @@
 #include "ui/ViewportInput.h"
 #include "ui/AlignTool.h"
 #include "ui/AssemblyActions.h"
+#include "ui/AttachTool.h"
 #include "ui/DrawingPanel.h"
 #include "ui/FitTool.h"
 #include "ui/ListSelection.h"
@@ -419,10 +420,16 @@ void HandleViewportInput(AppState& state) {
                                   state.slotPick.featureId) != nullptr);
     if (!valid) {
       state.slotPick = {}; // the slot ends with its feature/session
+    } else if (esc && state.slotPick.featureId == kAttachToolSlot) {
+      CloseAttachTool(state); // nothing is made until Attach: Esc cancels
+      escUsed = true;
     } else if (esc) {
       state.slotPick = {};
       escUsed = true;
     }
+  } else if (AttachToolOpen(state) && esc) {
+    CloseAttachTool(state); // every pick in, Attach not pressed
+    escUsed = true;
   } else if (state.alignTool.open && esc) {
     CancelAlignTool(state); // puts the import back where it stood
     escUsed = true;
@@ -469,8 +476,8 @@ void HandleViewportInput(AppState& state) {
       !state.slotPick.Active() && !state.mateTool.active &&
       !state.fastenerTool.open && !state.bearingTool.open &&
       !state.jointTool.open && !PatternMateToolOpen(state) &&
-      !RouteToolOpen(state) && !state.sketchEdit.IsEditing() &&
-      state.editFeatureId == 0) {
+      !RouteToolOpen(state) && !AttachToolOpen(state) &&
+      !state.sketchEdit.IsEditing() && state.editFeatureId == 0) {
     DeleteSelection(state);
   }
 

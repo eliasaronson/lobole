@@ -5,6 +5,7 @@
 #include "core/fem/SimDocument.h"
 #include "ui/AssemblyActions.h"
 #include "ui/AssemblyCutTool.h"
+#include "ui/AttachTool.h"
 #include "ui/CamGenerate.h" // OpenCamGenerate
 #include "ui/CamPanel.h"    // RefreshCamToolpaths
 #include "ui/CamPlayback.h" // BeginCamPlayback
@@ -834,6 +835,17 @@ const std::vector<Command>& Table() {
             CloseOpeningTool(s);
           else
             OpenOpeningTool(s);
+        });
+    // docs/assemblies/README.md#attaching-in-the-gui: the selected
+    // occurrence rides on what is picked next (a second selected one rides
+    // on that); with nothing selected it asks for the rider first.
+    add(
+        "assembly.attach", [](AppState& s) { return s.assembly != nullptr; },
+        [](AppState& s) {
+          if (AttachToolOpen(s))
+            CloseAttachTool(s);
+          else
+            OpenAttachTool(s, 0);
         });
     // docs/assemblies/README.md#assembly-cuts-in-the-gui: a toggle too.
     add(

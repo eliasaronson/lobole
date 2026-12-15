@@ -15,11 +15,13 @@
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
 #include "ui/AssemblyCutTool.h"
+#include "ui/AttachTool.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/CreateActions.h"
 #include "ui/DerivedActions.h" // PointPatternAt
 #include "ui/DocumentSlots.h"
 #include "ui/FeatureBuildJob.h" // AnyFeatureBuildPending
+#include "ui/FlexibleActions.h"
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
 #include "ui/PatternMateActions.h"
@@ -102,6 +104,117 @@ std::vector<uint64_t> RelationRig(ImGuiTestContext* ctx, int n, bool planet) {
 // The combo item a mate is in a relation combo of id `id`.
 std::string RelCombo(const char* id, uint64_t mate) {
   return std::string("###") + id + "/###" + id + "_" + std::to_string(mate);
+}
+
+// The Attach command's rig (docs/assemblies/README.md#attaching-in-the-gui):
+// a fixed 60 x 40 x 10 plate with two 8 mm bores through it, at (20, 20)
+// and (45, 20); Pin A (8 mm, 20 long) standing on its top away from both,
+// Pin B standing over bore B. The camera looks down on it from the front,
+// so bore A's far wall shows through its opening.
+struct AttachRig {
+  uint64_t plate = 0, pinA = 0, pinB = 0;
+};
+AttachRig BuildAttachRig(ImGuiTestContext* ctx) {
+  ctx->SetRef("//##MainMenuBar");
+  ctx->MenuClick("File/New");
+  ctx->Yield();
+  Document& plate = *Doc();
+  const auto add = [](Document& d, std::unique_ptr<Feature> f) {
+    d.AddFeature(std::move(f));
+    return d.GetFeature(d.FeatureCount() - 1)->GetId();
+  };
+  const uint64_t block =
+      add(plate, std::make_unique<BoxFeature>("Plate", glm::dvec3(0.0), 60.0,
+                                              40.0, 10.0));
+  const uint64_t boreA =
+      add(plate, std::make_unique<CylinderFeature>(
+                     "Bore A", glm::vec3(20.0f, 20.0f, -1.0f), conv::kWorldUpF,
+                     4.0, 12.0));
+  const uint64_t cutA =
+      add(plate, std::make_unique<BooleanFeature>("Cut A", block, boreA,
+                                                  BooleanOp::Subtract));
+  const uint64_t boreB =
+      add(plate, std::make_unique<CylinderFeature>(
+                     "Bore B", glm::vec3(45.0f, 20.0f, -1.0f), conv::kWorldUpF,
+                     4.0, 12.0));
+  add(plate, std::make_unique<BooleanFeature>("Cut B", cutA, boreB,
+                                              BooleanOp::Subtract));
+  plate.Regenerate();
+  ctx->Yield(2);
+  const uint64_t platePart = s_App->parts[0].id;
+  const size_t pinIdx = ui::AddPart(*s_App, "Pin");
+  const uint64_t pinPart = s_App->parts[pinIdx].id;
+  add(*Doc(), std::make_unique<CylinderFeature>("Pin", glm::vec3(0.0f),
+                                                conv::kWorldUpF, 4.0, 20.0));
+  Doc()->Regenerate();
+  ctx->Yield(2);
+  ui::AddAssembly(*s_App, "Rig");
+  const auto place = [](const char* name, uint64_t partId, glm::dvec3 at,
+                        bool fixed) {
+    Occurrence o;
+    o.name = name;
+    o.partId = partId;
+    o.position = at;
+    o.fixed = fixed;
+    return s_App->assembly->AddOccurrence(o);
+  };
+  AttachRig r;
+  r.plate = place("Plate", platePart, glm::dvec3(0.0), true);
+  r.pinA = place("Pin A", pinPart, {8.0, 32.0, 10.0}, false);
+  r.pinB = place("Pin B", pinPart, {45.0, 20.0, 10.0}, false);
+  ctx->Yield(4);
+  s_App->camera->StopAnimation();
+  // Aimed right of the plate: the tool window stands over the viewport's
+  // top right, and a click there is the window's.
+  s_App->camera->SetTarget(glm::vec3(55.0f, 20.0f, 10.0f));
+  s_App->camera->SetUp(glm::vec3(0.0f, 0.0f, 1.0f));
+  s_App->camera->SetPosition(glm::vec3(55.0f, -100.0f, 125.0f));
+  ctx->Yield(3);
+  ui::SelectOccurrence(*s_App, 0);
+  ctx->Yield();
+  return r;
+}
+
+// Every occurrence's world position and what it rides on: what attaching
+// must not move, and what a refusal must leave as it was.
+std::vector<std::pair<glm::dvec3, uint64_t>> AttachState() {
+  std::vector<std::pair<glm::dvec3, uint64_t>> out;
+  for (const Occurrence& o : s_App->assembly->GetOccurrences())
+    out.emplace_back(o.position, o.attachedTo);
+  return out;
+}
+bool SameAttachState(const std::vector<std::pair<glm::dvec3, uint64_t>>& a,
+                     const std::vector<std::pair<glm::dvec3, uint64_t>>& b) {
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); i++)
+    if (glm::distance(a[i].first, b[i].first) > 1e-6 ||
+        a[i].second != b[i].second)
+      return false;
+  return true;
+}
+
+// The Attach button as drawn: offered or not.
+bool AttachOffered(ImGuiTestContext* ctx) {
+  const ImGuiTestItemInfo info =
+      ctx->ItemInfo("//###ToolWindow/###attach_apply");
+  return info.ID != 0 && (info.ItemFlags & ImGuiItemFlags_Disabled) == 0;
+}
+
+// Opens `occ`'s row menu in the Model panel and clicks Attach to... there.
+void AttachFromRowMenu(ImGuiTestContext* ctx, uint64_t occ) {
+  ctx->ItemClick(("//###Model/###occ_" + std::to_string(occ)).c_str(),
+                 ImGuiMouseButton_Right);
+  ctx->Yield();
+  ctx->ItemClick("//$FOCUSED/###occ_attach");
+  ctx->Yield(2);
+}
+
+void ClickWorld(ImGuiTestContext* ctx, const glm::vec3& p) {
+  ctx->MouseMoveToPos(WorldToWindow(p));
+  ctx->Yield(2);
+  ctx->MouseClick(ImGuiMouseButton_Left);
+  ctx->Yield(3);
 }
 } // namespace
 
@@ -5493,5 +5606,231 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     for (const Body& b : Doc()->GetBodies())
       envelope = envelope || (b.IsMesh() && b.reference);
     IM_CHECK(envelope);
+  };
+
+  // Attach by the menu and picks (docs/assemblies/README.md
+  // #attaching-in-the-gui), with each seat. Pin A from its row's menu,
+  // where it stands: a click on the plate (lit on hover), Attach -- it rides
+  // on the plate at its offset in the plate's frame, nothing moved, and one
+  // Ctrl+Z takes it back. Pin B selected first, then the toolbar, on the
+  // hole under it, its parent picked on the plate's ROW: seated in bore B,
+  // no offset. Pin A again, on two faces, by two clicks in the viewport (the
+  // round one first: the face says which it is): seated on the top and bore
+  // A, its offset in that seat's frame.
+  t = IM_REGISTER_TEST(engine, "assembly", "attach_by_menu_and_picks");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const AttachRig r = BuildAttachRig(ctx);
+    const auto start = AttachState();
+    const glm::vec3 plateTop(10.0f, 8.0f, 10.0f);
+
+    // Where it stands.
+    AttachFromRowMenu(ctx, r.pinA);
+    IM_CHECK(ui::AttachToolOpen(*s_App));
+    IM_CHECK_EQ(s_App->attachSession->rider, r.pinA);
+    IM_CHECK_EQ(s_App->slotPick.featureId, ui::kAttachToolSlot);
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::AttachParent));
+    IM_CHECK(!AttachOffered(ctx)); // nothing to attach to yet
+    ctx->MouseMoveToPos(WorldToWindow(plateTop));
+    ctx->Yield(3);
+    GuiShot(ctx, "attach_hovering_the_parent");
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->attachSession->parent, r.plate);
+    IM_CHECK(AttachOffered(ctx));
+    GuiShot(ctx, "attach_ready");
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ctx->ItemClick("//###ToolWindow/###attach_apply");
+    ctx->Yield(3);
+    IM_CHECK(!ui::AttachToolOpen(*s_App));
+    {
+      const Occurrence* a = s_App->assembly->FindById(r.pinA);
+      IM_CHECK_EQ(a->attachedTo, r.plate);
+      IM_CHECK(!a->attachSeat.IsSet());
+      IM_CHECK(glm::distance(a->attachOffset, glm::dvec3(8.0, 32.0, 10.0)) <
+               1e-9);
+    }
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    IM_CHECK(glm::distance(s_App->assembly->FindById(r.pinA)->position,
+                           start[1].first) < 1e-9);
+    GuiShot(ctx, "attach_attached_where_it_stands");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("Edit/Undo");
+    ctx->Yield(3);
+    IM_CHECK(SameAttachState(AttachState(), start));
+
+    // On the hole under it: selected first, then the toolbar, the parent
+    // picked on its row in the Model panel.
+    ctx->ItemClick(("//###Model/###occ_" + std::to_string(r.pinB)).c_str());
+    ctx->Yield();
+    ToolbarClick(ctx, "###tb_asm_attach");
+    ctx->Yield(2);
+    IM_CHECK(ui::AttachToolOpen(*s_App));
+    IM_CHECK_EQ(s_App->attachSession->rider, r.pinB);
+    ctx->ItemClick("//###ToolWindow/###attach_mode_hole");
+    ctx->Yield();
+    IM_CHECK(s_App->attachSession->mode == ui::AttachSeatMode::Hole);
+    ctx->ItemClick(("//###Model/###occ_" + std::to_string(r.plate)).c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->attachSession->parent, r.plate);
+    IM_CHECK(AttachOffered(ctx));
+    ctx->ItemClick("//###ToolWindow/###attach_apply");
+    ctx->Yield(3);
+    {
+      const Occurrence* b = s_App->assembly->FindById(r.pinB);
+      IM_CHECK_EQ(b->attachedTo, r.plate);
+      IM_CHECK(b->attachSeat.IsSet());
+      IM_CHECK(b->attachError.empty());
+      IM_CHECK(glm::length(b->attachOffset) < 1e-6); // on the bore's axis
+      IM_CHECK(glm::distance(b->position, start[2].first) < 1e-9);
+    }
+
+    // On two faces: Pin A, the bore's wall clicked first, then the top.
+    AttachFromRowMenu(ctx, r.pinA);
+    ctx->ItemClick("//###ToolWindow/###attach_mode_faces");
+    ctx->Yield();
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::AttachSeatFace));
+    ClickWorld(ctx, glm::vec3(20.0f, 24.0f, 6.0f)); // bore A's far wall
+    IM_CHECK_STR_EQ(s_App->slotPick.miss.c_str(), "");
+    IM_CHECK(s_App->attachSession->axis.IsSet());
+    IM_CHECK_EQ(s_App->attachSession->parent, r.plate);
+    IM_CHECK(!AttachOffered(ctx)); // one face is no seat
+    ClickWorld(ctx, plateTop);
+    IM_CHECK(s_App->attachSession->face.IsSet());
+    IM_CHECK(AttachOffered(ctx));
+    GuiShot(ctx, "attach_on_two_faces");
+    const ElementRef face = s_App->attachSession->face;
+    const ElementRef axis = s_App->attachSession->axis;
+    ctx->KeyPress(ImGuiKey_Enter); // Enter attaches too
+    ctx->Yield(3);
+    IM_CHECK(!ui::AttachToolOpen(*s_App));
+    {
+      const Occurrence* a = s_App->assembly->FindById(r.pinA);
+      IM_CHECK_EQ(a->attachedTo, r.plate);
+      IM_CHECK(a->attachSeat.face.featureId == face.featureId &&
+               a->attachSeat.face.name == face.name);
+      IM_CHECK(a->attachSeat.axis.featureId == axis.featureId &&
+               a->attachSeat.axis.name == axis.name);
+      IM_CHECK(a->attachError.empty());
+      // The seat's origin is where bore A's axis meets the top, (20, 20,
+      // 10), its X the plate's.
+      IM_CHECK(glm::distance(a->attachOffset, glm::dvec3(-12.0, 12.0, 0.0)) <
+               1e-6);
+      IM_CHECK(glm::distance(a->position, start[1].first) < 1e-9);
+    }
+    // The row says what it rides on.
+    ctx->ItemClick(("//###Model/###occ_" + std::to_string(r.pinA)).c_str());
+    ctx->Yield(2);
+    GuiShot(ctx, "attach_row_names_its_parent");
+    // It follows its plate.
+    ui::SnapshotAssembly(*s_App);
+    s_App->assembly->FindById(r.plate)->position = glm::dvec3(10.0, 0.0, 0.0);
+    s_App->assembly->BumpVersion();
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(2);
+    IM_CHECK(glm::distance(s_App->assembly->FindById(r.pinA)->position,
+                           start[1].first + glm::dvec3(10.0, 0.0, 0.0)) < 1e-6);
+  };
+
+  // Refused visibly, changing nothing: the plate is fixed, so it cannot
+  // ride on a pin; a pin cannot ride on a pin that rides (one level); two
+  // faces that are no seat (the bore's axis lies in the front face) say
+  // why. Each with Attach disabled and the reason in the window. Esc
+  // cancels.
+  t = IM_REGISTER_TEST(engine, "assembly", "attach_refusals_show_their_reason");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const AttachRig r = BuildAttachRig(ctx);
+    auto start = AttachState();
+    size_t undo0 = s_App->assemblyHistory.undo.size();
+    const auto refusedWith = [&](const char* needle) {
+      IM_CHECK(ui::AttachToolOpen(*s_App));
+      IM_CHECK(!AttachOffered(ctx));
+      const std::string& w = s_App->attachSession->why;
+      ctx->LogInfo("refused: %s", w.c_str());
+      IM_CHECK(w.find(needle) != std::string::npos);
+      ctx->KeyPress(ImGuiKey_Enter); // a refused Attach is not taken
+      ctx->Yield(2);
+      IM_CHECK(SameAttachState(AttachState(), start));
+      IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0);
+    };
+
+    // A fixed rider.
+    AttachFromRowMenu(ctx, r.plate);
+    ClickWorld(ctx, glm::vec3(45.0f, 20.0f, 30.0f)); // Pin B's top
+    IM_CHECK_EQ(s_App->attachSession->parent, r.pinB);
+    refusedWith("is fixed for the solver");
+    GuiShot(ctx, "attach_refused_fixed");
+    ctx->ItemClick("//###ToolWindow/###attach_cancel");
+    ctx->Yield(2);
+    IM_CHECK(!ui::AttachToolOpen(*s_App));
+
+    std::string why;
+    IM_CHECK(
+        ui::AttachOccurrence(*s_App, r.pinA, r.plate, nullptr, false, &why));
+    ctx->Yield(2);
+    start = AttachState();
+    undo0 = s_App->assemblyHistory.undo.size();
+
+    // One level: Pin B onto Pin A, which rides on the plate.
+    AttachFromRowMenu(ctx, r.pinB);
+    ctx->ItemClick(("//###Model/###occ_" + std::to_string(r.pinA)).c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->attachSession->parent, r.pinA);
+    refusedWith("one level");
+    // Picking the rider as its own parent is a miss, still armed.
+    ctx->ItemClick("//###ToolWindow/###attach_pick_parent");
+    ctx->Yield();
+    ctx->ItemClick(("//###Model/###occ_" + std::to_string(r.pinB)).c_str());
+    ctx->Yield(2);
+    IM_CHECK(s_App->slotPick.miss.find("the part being attached") !=
+             std::string::npos);
+    IM_CHECK_EQ(s_App->attachSession->parent, (uint64_t)0);
+    ctx->KeyPress(ImGuiKey_Escape); // Esc cancels the session
+    ctx->Yield(2);
+    IM_CHECK(!ui::AttachToolOpen(*s_App));
+    IM_CHECK_EQ(s_App->slotPick.featureId, (uint64_t)0);
+
+    // Two faces that are no seat: bore A's wall and the plate's front.
+    AttachFromRowMenu(ctx, r.pinB);
+    ctx->ItemClick("//###ToolWindow/###attach_mode_faces");
+    ctx->Yield();
+    ClickWorld(ctx, glm::vec3(20.0f, 24.0f, 6.0f));
+    ClickWorld(ctx, glm::vec3(35.0f, 0.0f, 5.0f)); // the front face
+    IM_CHECK(s_App->attachSession->face.IsSet());
+    IM_CHECK(s_App->attachSession->axis.IsSet());
+    refusedWith("the seat does not resolve");
+    GuiShot(ctx, "attach_refused_seat");
+    // Every pick in, nothing armed: Esc still cancels.
+    IM_CHECK_EQ(s_App->slotPick.featureId, (uint64_t)0);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
+    IM_CHECK(!ui::AttachToolOpen(*s_App));
+    IM_CHECK(SameAttachState(AttachState(), start));
+  };
+
+  // The Attach command on its defaults
+  // (docs/ui/tool-sessions.md#defaults-and-refusals): nothing selected, so
+  // it opens asking for the part to attach, Attach disabled and the window
+  // saying what to pick; Esc leaves the assembly as it was.
+  t = IM_REGISTER_TEST(engine, "defaults", "attach");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    BuildAttachRig(ctx);
+    const auto start = AttachState();
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ToolbarClick(ctx, "###tb_asm_attach");
+    ctx->Yield(2);
+    IM_CHECK(ui::AttachToolOpen(*s_App));
+    IM_CHECK_EQ(s_App->attachSession->rider, (uint64_t)0);
+    IM_CHECK_EQ(s_App->slotPick.featureId, ui::kAttachToolSlot);
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::AttachRider));
+    IM_CHECK(!s_App->slotPick.prompt.empty());
+    IM_CHECK(!AttachOffered(ctx));
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
+    IM_CHECK(!ui::AttachToolOpen(*s_App));
+    IM_CHECK(SameAttachState(AttachState(), start));
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0);
   };
 }

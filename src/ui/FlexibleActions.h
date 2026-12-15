@@ -79,6 +79,12 @@ std::string MirrorRefusal(AppState& state, const Occurrence& occ);
 [[nodiscard]] bool AttachOccurrence(AppState& state, uint64_t riderId,
                                     uint64_t parentId, const AttachSeat* seat,
                                     bool findHole, std::string* why);
+// Why AttachOccurrence would refuse attaching `riderId` to `parentId` (not
+// 0) with this seat, or "" when it would attach: the same checks, worked
+// out on a copy, so nothing changes either way. The Attach tool asks it
+// while its picks change (docs/assemblies/README.md#attaching-in-the-gui).
+std::string AttachRefusal(AppState& state, uint64_t riderId, uint64_t parentId,
+                          const AttachSeat* seat, bool findHole);
 // A new occurrence of `sourceOcc`'s part, configuration and material, of the
 // other hand, standing where the source's reflection about the plane through
 // `origin` with `normal` (world) stands. It places once and does not follow

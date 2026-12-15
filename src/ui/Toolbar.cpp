@@ -4,6 +4,7 @@
 #include "ui/Toolbar.h"
 #include "ui/AssemblyActions.h"
 #include "ui/AssemblyCutTool.h"
+#include "ui/AttachTool.h"
 #include "ui/JobActions.h" // ActiveCamSetup
 #include "ui/OpeningTool.h"
 #include "ui/RouteTool.h"
@@ -1352,6 +1353,12 @@ void DrawAssemblyToolbar(AppState& state) {
                 "Cut (click a face: a hole or a slot through the parts, made "
                 "in the assembly only)",
                 AssemblyCutToolOpen(state));
+  // One occurrence riding on another where it stands, or seated on a hole
+  // (docs/assemblies/README.md#attaching-in-the-gui).
+  CommandButton(state, "###tb_asm_attach", "assembly.attach",
+                "Attach (the selected part rides on the one clicked next: "
+                "where it stands, on two faces or on the hole under it)",
+                AttachToolOpen(state));
   Divider();
   // The two viewport modes. They open the floating tool window rather than a
   // panel section, so they belong on the bar with the other tools that do

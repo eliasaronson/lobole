@@ -5,6 +5,7 @@
 #include "common/Logger.h"
 #include "ui/AlignTool.h"
 #include "ui/AssemblyCutTool.h"
+#include "ui/AttachTool.h"
 #include "ui/FitTool.h"
 #include "ui/FloatingWindow.h"
 #include "ui/OpeningTool.h"
@@ -707,6 +708,8 @@ void DrawToolWindow(AppState& state) {
       DrawSectionToolWindow(state);
     else if (state.camToolOpen)
       DrawCamToolWindow(state); // the CAM verbs (docs/cam/gui.md#verb-windows)
+    else if (AttachToolOpen(state))
+      DrawAttachToolWindow(state); // assemblies#attaching-in-the-gui
     else if (state.fastenerTool.open)
       DrawFastenerToolWindow(state); // docs/parts/README.md
     else if (state.bearingTool.open)
