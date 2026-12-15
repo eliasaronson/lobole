@@ -301,6 +301,42 @@ def rod(d, name, a, b, r=0.5):
 ROD_R = 0.5   # a rule line's stand-in radius; its clearances read r less
 
 
+def knee(a, b, l1, l2, up):
+    """The joint between 3D points a and b for segments l1, l2, bent
+    toward `up`."""
+    v = [b[k] - a[k] for k in range(3)]
+    dd = math.sqrt(sum(c * c for c in v))
+    u = [c / dd for c in v]
+    x = (l1 ** 2 - l2 ** 2 + dd ** 2) / (2 * dd)
+    h = math.sqrt(max(l1 ** 2 - x ** 2, 0.0))
+    uu = sum(up[k] * u[k] for k in range(3))
+    w = [up[k] - uu * u[k] for k in range(3)]
+    wn = math.sqrt(sum(c * c for c in w))
+    return tuple(a[k] + u[k] * x + w[k] / wn * h for k in range(3))
+
+
+def driver_legs(layout):
+    """The seated driver's legs and feet as capsules (name, a, b, radius):
+    the Driver's thighs, shanks and feet (fs_car.build_driver) on Percy's
+    hip and the pedal face, each leg 95 mm off the centre plane."""
+    p = layout["percy"]
+    hip = (p["hip"][0], 0.0, p["hip"][1])
+    pedal = (S.PEDAL_FACE_X, 0.0, S.PEDAL_FACE_Z)
+    reach = math.dist(hip, pedal)
+    out = []
+    for sgn, side in ((1.0, "L"), (-1.0, "R")):
+        h = (hip[0], sgn * 95.0, hip[2])
+        ball = (pedal[0] + 30.0, sgn * 95.0, pedal[2])
+        lt = ls = reach / 2.0 + 12.0          # a slight knee bend
+        kn = knee(h, ball, lt, ls, (0.0, 0.0, 1.0))
+        out += [(f"thigh {side}", h, kn, 72.0),
+                (f"shank {side}", kn, (ball[0] + 20.0, ball[1],
+                                       ball[2] - 40.0), 48.0),
+                (f"foot {side}", (ball[0] + 45.0, ball[1], ball[2] - 95.0),
+                 (ball[0] - 20.0, ball[1], ball[2] + 70.0), 38.0)]
+    return out
+
+
 def build(d, layout, part_prefix=""):
     """Every template as its own part (a clearance requirement measures
     between occurrences). Returns {part name: what it stands for}."""

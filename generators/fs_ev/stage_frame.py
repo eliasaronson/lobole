@@ -161,6 +161,25 @@ def build_frame(d, g, data):
     d.request("batch", {"calls": calls}, timeout=600.0)
     data["frame_build"] = {"members": len(g.members), "copes": copes,
                            "bodies": len(bodies)}
+    # T 3.8.6: each hoop's inspection hole, through its near wall only
+    holes = []
+    for h in F.inspection_holes(g):
+        n = h["normal"]
+        o = [h["at_mm"][i] + n[i] * 1.0 for i in range(3)]
+        sk = _check(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"{h['hoop']} inspection hole sketch",
+            "plane": {"origin": o, "normal": n, "uAxis": h["axis"]},
+            "entities": [T._circle((0.0, 0.0), F.INSPECTION_HOLE / 2.0)]}),
+            h["hoop"] + " inspection hole sketch")
+        hf = _check(d.call("add_feature", feature={
+            "type": "Hole", "name": f"{h['hoop']} inspection hole",
+            "hole_kind": "simple", "sketch_id": sk["id"],
+            "diameter": F.INSPECTION_HOLE,
+            "depth": 1.0 + h["wall"] + 0.5, "drill_point_deg": 180.0}),
+            h["hoop"] + " inspection hole")
+        holes.append({"hoop": h["hoop"], "feature": hf.get("id"),
+                      "at_mm": h["at_mm"]})
+    data["frame_build"]["inspection_holes"] = holes
     return f
 
 
@@ -837,6 +856,14 @@ def negative_controls(g, data):
          "i_mm4": round(i), "result": "FAIL (as it must)" if not ok_wall
          else "PASSED: BROKEN CHECK"},
     ]
+    # T 4.2.3: a foot raised to 20 mm over the footwell's top must fail the
+    # side view
+    lc = F.leg_control(g, 20.0)
+    data["negative_controls"].append(
+        {"control": "a foot 20 mm over the footwell's top", "rule": "T 4.2.3",
+         "side_view_margin_mm": lc["side"][0], "where": lc["side"][1],
+         "result": "FAIL (as it must)" if lc["side"][0] < 0.0
+         else "PASSED: BROKEN CHECK"})
     return low
 
 

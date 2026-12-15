@@ -590,8 +590,16 @@ RULES = [
          "and IA, side impact structures", {}, "geo", "fs_frame",
          note="not checked as one row: T 3.9-T 3.17's rows check each part"),
     Rule("T 3.2.2", "steel tube: C <= 0.3 %, Mn <= 1.7 %, any other <= "
-         "0.6 %, else an alternative material", {}, "geo", "fs_frame",
-         note="not checked: fs-frame-rules (the steel's grade)"),
+         "0.6 %, else an alternative material", {}, "doc", "fs_frame",
+         note="the frame is 4130 (25CrMo4): its Cr 0.8-1.1 % is over 0.6 "
+         "%, so it is alloyed steel under T 3.2.2 and the SES carries T "
+         "3.4.3's equivalency: the tubes' receipts and mill certificates "
+         "(chemistry and tensile), the welding procedure and filler "
+         "(ER70S-2), the heat treatment (none after welding: normalized as "
+         "supplied), and tensile tests of welded 4130 coupons (strength "
+         "and elongation at break); copies at mechanical inspection (IN "
+         "5.2.1's equivalency forms). Kept over an unalloyed tube because "
+         "the frame's own design cases are sized on 4130's 435 MPa"),
     Rule("T 3.2.3", "holes in primary members (but inspection holes) "
          "considered in the SES", {}, "doc", "fs_frame", note="the SES"),
     Rule("T 3.2.4", "the SES's steel: 200 GPa, 305/365 MPa, welded "
@@ -599,14 +607,17 @@ RULES = [
     Rule("T 3.2.6", "a bent or multi-piece primary member supported at its "
          "largest deviation by a tube of its size, <= 30 deg off its plane",
          {"max_deg": 30.0}, "geo", "fs_frame",
-         note="not checked: fs-frame-rules"),
+         note="fs_frame.multi_piece: the bent primary members (not the "
+         "hoops) and collinear pairs meeting at a bare node"),
     Rule("T 3.2.8", "bonded joints at half their values, in the SES", {},
          "n/a", "fs_frame", note="no bonded joint a rule governs: the IA is "
          "bolted to the AIP (T 3.17.5's row)"),
     Rule("T 3.4.1", "alternative materials: the main hoop and its bracing "
          "steel, the front hoop metal, welded structure steel", {}, "n/a",
-         "fs_frame", note="no alternative material in the primary "
-         "structure or the TSAC (steel tubes; aluminium is EV 5.5.5's own)"),
+         "fs_frame", note="the main hoop, its bracing and every welded "
+         "structure are steel (4130 tubes, alloyed: T 3.2.2's row names "
+         "what that asks); no other material in the primary structure or "
+         "the TSAC (aluminium is EV 5.5.5's own)"),
     Rule("T 3.4.4", "no anisotropic additive parts in the steering, brakes "
          "or suspension", {}, "geo", "fs_car_mount",
          note="not checked: no row reads those parts' process (each part's "
@@ -627,7 +638,7 @@ RULES = [
          "triangulates them (fs_frame); no row states it"),
     Rule("T 3.8.6", "a 4.5 mm inspection hole in each hoop, its tube free "
          "180 deg round there", {"d_mm": 4.5}, "geo", "fs_frame",
-         note="not checked: fs-frame-rules"),
+         note="fs_frame.inspection_holes: a Hole on each hoop's left leg"),
     Rule("T 3.8.7", "items outside the RPE on the main hoop or its braces "
          "braced against rollover bending", {}, "geo", "fs_frame",
          note="not checked: fs-frame-rules"),
@@ -665,10 +676,13 @@ RULES = [
     # --- T 4, T 5: the rest of the cockpit and the restraint ----------------
     Rule("T 4.2.3", "the driver's feet and legs inside the primary "
          "structure in side and front views", {}, "geo", "fs_frame",
-         note="not checked: fs-frame-rules"),
+         note="fs_frame.legs_in_views: the Driver's legs against the "
+         "primary members' side and front outlines; a foot 20 mm over the "
+         "footwell's top is its negative control"),
     Rule("T 4.4.1", "a member alongside the driver's neck: a tube or sheet "
          "so the shoulders cannot pass under it", {}, "geo", "fs_frame",
-         note="not checked: fs-frame-rules"),
+         note="fs_frame.frame_rule_rows: the members beside the neck's "
+         "band"),
     Rule("T 4.5.1", "harness to a monocoque: one M10 or two M8 with 2 mm "
          "backing", {}, "n/a", "fs_joints", note="a tube frame: T 4.5.2's "
          "brackets apply"),

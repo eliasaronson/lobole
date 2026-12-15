@@ -1765,7 +1765,273 @@ def check_rules(g):
                  "it (T 4.2.1 lets it move up and down)", by="fs_templates"))
     rep(R.report("T 3.10.5", None, None, "welded steel front hoop: the SES "
                  "baseline [AMBIG]"))
+    out += frame_rule_rows(g)
     return out
+
+
+PRIMARY_ROLES = ("hoop", "main_hoop", "impact", "structural", "support",
+                 "harness", "harness_bar")
+
+
+def multi_piece(g):
+    """T 3.2.6's members: the primary members (not the roll hoops) that are
+    bent, and the runs of primary members that continue one another (two
+    collinear members of one size meeting at a node nothing else joins:
+    one member made of two tubes)."""
+    out = []
+    prim = [m for m in g.members if m["role"] in PRIMARY_ROLES]
+    for m in prim:
+        if m["role"] not in ("hoop", "main_hoop") and len(m["points"]) > 2:
+            out.append({"members": [m["name"]], "why": "bent"})
+    ends = {}
+    for m in g.members:
+        for k in (0, -1):
+            q = tuple(round(c, 1) for c in m["points"][k])
+            ends.setdefault(q, []).append((m, k))
+    for q, ms in ends.items():
+        if len(ms) != 2:
+            continue
+        (a, ka), (b, kb) = ms
+        if a["role"] not in PRIMARY_ROLES or b["role"] not in PRIMARY_ROLES \
+                or a["size"] != b["size"] \
+                or a["role"] in ("hoop", "main_hoop"):
+            continue
+        da = unit(sub(a["points"][1 if ka == 0 else -2], a["points"][ka]))
+        db = unit(sub(b["points"][1 if kb == 0 else -2], b["points"][kb]))
+        if dot(da, db) < -math.cos(math.radians(5.0)):
+            out.append({"members": [a["name"], b["name"]],
+                        "why": "collinear at a node nothing else joins",
+                        "node": list(q)})
+    return out
+
+
+def _x_envelope(members, x):
+    """The side view's top and bottom (z, the tubes' surfaces) of members
+    at station x; None where no member spans it."""
+    zs = []
+    for m in members:
+        r_ = m["od"] / 2.0
+        P = m["points"]
+        for a, b in zip(P, P[1:]):
+            if min(a[0], b[0]) - r_ <= x <= max(a[0], b[0]) + r_:
+                if abs(b[0] - a[0]) < 1e-9:
+                    zs += [min(a[2], b[2]) - r_, max(a[2], b[2]) + r_]
+                else:
+                    t = min(1.0, max(0.0, (x - a[0]) / (b[0] - a[0])))
+                    z = a[2] + t * (b[2] - a[2])
+                    zs += [z - r_, z + r_]
+    return (min(zs), max(zs)) if zs else None
+
+
+def _yz_hull(members, x0, x1):
+    """The front view's outline of the members that lie (in part) between
+    x0 and x1: the convex hull of their sections' extremes in (|y|, z)."""
+    pts = []
+    for m in members:
+        r_ = m["od"] / 2.0
+        P = m["points"]
+        for a, b in zip(P, P[1:]):
+            if max(a[0], b[0]) < x0 or min(a[0], b[0]) > x1:
+                continue
+            for q in (a, b):
+                for dy, dz in ((r_, 0), (-r_, 0), (0, r_), (0, -r_)):
+                    pts.append((abs(q[1]) + dy, q[2] + dz))
+                    pts.append((-abs(q[1]) - dy, q[2] + dz))
+    return _hull2(pts)
+
+
+def _hull2(pts):
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]
+
+
+def _in_hull(h, p):
+    """How far p lies inside the convex polygon h (counter-clockwise): the
+    least distance to its edges, negative outside."""
+    best = 1e9
+    for i in range(len(h)):
+        a, b = h[i], h[(i + 1) % len(h)]
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        L_ = math.hypot(ex, ey)
+        best = min(best, (ex * (p[1] - a[1]) - ey * (p[0] - a[0])) / L_)
+    return best
+
+
+def legs_in_views(g, legs=None):
+    """T 4.2.3: the driver's legs and feet (fs_templates.driver_legs)
+    inside the primary structure in side and front view. Side: at each
+    station along a leg, its silhouette (the capsule's axis +- its radius
+    in z) between the structure's bottom and top there (between the
+    hoops, the top is the line joining their tops); front: the
+    capsule's section (|y| +- r, z +- r) inside the outline of the
+    members between the feet and the hips. Returns each view's worst
+    margin (mm, negative outside) and where."""
+    L = g.lay
+    legs = legs or T.driver_legs(L)
+    prim = [m for m in g.members if m["role"] in PRIMARY_ROLES]
+    side = (1e9, None)
+    xs = [c[0] for _, a, b, _r in legs for c in (a, b)]
+    hull = _yz_hull(prim, min(xs) - 100.0, max(xs))
+    front = (1e9, None)
+    fh, mh = L["fh_top"], L["mh_top"]
+    for nm, a, b, r_ in legs:
+        for k in range(21):
+            t = k / 20.0
+            q = [a[i] + t * (b[i] - a[i]) for i in range(3)]
+            env = _x_envelope(prim, q[0])
+            if env is not None and fh[0] < q[0] < mh[0]:
+                # (between the hoops the side view's top is the line from
+                # the front hoop's top to the main hoop's: the cockpit's
+                # opening lies under both, it is not outside the
+                # structure; ahead of the front hoop it is the members)
+                t_ = (q[0] - fh[0]) / (mh[0] - fh[0])
+                env = (env[0], max(env[1], fh[1] + t_ * (mh[1] - fh[1])))
+            if env is None:
+                side = min(side, (-1e3, f"{nm}: no structure at x "
+                                         f"{q[0]:.0f}"))
+            else:
+                m_ = min(q[2] - r_ - env[0], env[1] - (q[2] + r_))
+                side = min(side, (round(m_, 1),
+                                  f"{nm} at x {q[0]:.0f} z {q[2]:.0f}"))
+            for dy, dz in ((r_, 0), (-r_, 0), (0, r_), (0, -r_)):
+                p_ = (abs(q[1]) + dy, q[2] + dz)
+                front = min(front, (round(_in_hull(hull, p_), 1),
+                                    f"{nm} at y {q[1]:.0f} z {q[2]:.0f}"))
+    return {"side": side, "front": front}
+
+
+INSPECTION_HOLE = 4.5      # T 3.8.6
+# each hoop's hole: its left leg's lower straight (foot to the first node
+# up it, the bulkhead support's at z 327 / the low V's), at this height, on
+# its forward face (the main hoop's outboard face is behind the coolant
+# shield's last wall, its rear face behind the firewall)
+INSPECTION_Z = 190.0
+
+
+def inspection_holes(g):
+    """T 3.8.6: a 4.5 mm hole in a non-critical straight of each hoop,
+    where its tube is free over 180 deg: (hoop, point on the tube's
+    surface, outward normal, tube direction, the nearest member end along
+    the tube, mm)."""
+    out = []
+    for nm in ("Front hoop", "Main hoop"):
+        m = g.find(nm)
+        P = m["points"]
+        a, b = P[-1], P[-2]              # the left leg, foot up
+        w = unit(sub(b, a))
+        t = (INSPECTION_Z - a[2]) / w[2]
+        c = [a[i] + w[i] * t for i in range(3)]
+        n = (-1.0, 0.0, 0.0)
+        q = [c[i] + n[i] * m["od"] / 2.0 for i in range(3)]
+        near = 1e9
+        for o in g.members:
+            if o is m:
+                continue
+            for e in (o["points"][0], o["points"][-1]):
+                if seg_point_dist(e, a, b)[0] < m["od"]:
+                    near = min(near, norm(sub(e, c)))
+        out.append({"hoop": nm, "at_mm": [round(v, 2) for v in q],
+                    "normal": list(n), "axis": [round(v, 6) for v in w],
+                    "centre": c, "r": m["od"] / 2.0, "wall": m["wall"],
+                    "nearest_node_mm": round(near, 1)})
+    return out
+
+
+def frame_rule_rows(g):
+    """T 3.2.6, T 3.8.6, T 4.2.3 and T 4.4.1 from the graph."""
+    L = g.lay
+    p = L["percy"]
+    out = []
+    holes = inspection_holes(g)
+    # (free over 180 deg: no member ends on the tube within 100 mm of it,
+    # on either side; what later stages fit to a hoop is the car's sweep)
+    out.append(R.report("T 3.8.6", all(h["nearest_node_mm"] >= 100.0
+                                       for h in holes), {
+        "d_mm": INSPECTION_HOLE,
+        "holes": {h["hoop"]: {"at_mm": h["at_mm"], "facing": h["normal"],
+                              "nearest_node_mm": h["nearest_node_mm"]}
+                  for h in holes}},
+        "a Hole feature on each hoop's left leg (stage_frame.build_frame), "
+        "on its forward face between its foot and its first node"))
+    mp = multi_piece(g)
+    out.append(R.report("T 3.2.6", not mp, {
+        "bent_or_multi_piece": mp,
+        "primary_members": sum(m["role"] in PRIMARY_ROLES
+                               for m in g.members)},
+        "every primary member but the roll hoops is one straight tube "
+        "between two nodes: none needs T 3.2.6's support tube"))
+    v = legs_in_views(g)
+    out.append(R.report("T 4.2.3", v["side"][0] >= 0.0 and v["front"][0] >= 0.0,
+                        {"side_view_margin_mm": v["side"][0],
+                         "side_worst": v["side"][1],
+                         "front_view_margin_mm": v["front"][0],
+                         "front_worst": v["front"][1]},
+                        "the Driver's legs and feet (fs_templates."
+                        "driver_legs) inside the primary members' side "
+                        "outline at each station and their front outline"))
+    # T 4.4.1: a chassis member alongside the driver at the neck (between
+    # the shoulder's top and the helmet's bottom, within the shoulders'
+    # reach fore and aft of the neck)
+    z0 = p["shoulder"][1] + p["r_small"]
+    z1 = p["head"][1] - p["r_head"]
+    xn = p["shoulder"][0]
+    beside = []
+    for m in g.members:
+        if m["role"] in ("free", "floor"):
+            continue
+        P = m["points"]
+        for a, b in zip(P, P[1:]):
+            for k in range(41):
+                t = k / 40.0
+                q = [a[i] + t * (b[i] - a[i]) for i in range(3)]
+                if z0 <= q[2] <= z1 and abs(q[0] - xn) <= p["r_small"] \
+                        and abs(q[1]) > 150.0:
+                    beside.append(m["name"])
+                    break
+    beside = sorted(set(beside))
+    out.append(R.report("T 4.4.1", not beside, {
+        "members_alongside_the_neck": beside,
+        "neck_band_z_mm": [round(z0), round(z1)],
+        "neck_x_mm": round(xn)},
+        "no chassis member alongside the driver between the shoulders' "
+        "top and the helmet's bottom (within the shoulder's 100 mm of the "
+        "neck fore and aft, outboard of the 300 mm neck band): nothing "
+        "for the shoulders to pass under"))
+    return out
+
+
+def leg_control(g, dz_over_top=20.0):
+    """T 4.2.3's negative control: a foot raised until it stands
+    dz_over_top over the structure's top at its station; the side view
+    must fail it."""
+    L = g.lay
+    legs = T.driver_legs(L)
+    prim = [m for m in g.members if m["role"] in PRIMARY_ROLES]
+    out = []
+    for nm, a, b, r_ in legs:
+        if nm != "foot L":
+            out.append((nm, a, b, r_))
+            continue
+        top = max(a, b, key=lambda q: q[2])
+        env = _x_envelope(prim, top[0])
+        dz = env[1] - (top[2] + r_) + dz_over_top
+        out.append((nm, (a[0], a[1], a[2] + dz), (b[0], b[1], b[2] + dz),
+                    r_))
+    return legs_in_views(g, out)
 
 
 def untriangulated_bays(g):

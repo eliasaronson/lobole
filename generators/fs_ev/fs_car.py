@@ -604,18 +604,10 @@ def build_driver(d, L, st, out):
     bodies["trunk"] = "trunk"
     _sphere(d, "head", head, 150.0)
     rod(d, "neck", sh, head + np.array([0, 0, -140.0]), 55.0)
-    reach = np.linalg.norm(pedal - hip)
+    # the legs and feet: the templates' (T 4.2.3's row reads the same)
+    for nm, a, b, r in T.driver_legs(L):
+        rod(d, nm, np.asarray(a), np.asarray(b), r)
     for sgn, side in ((1.0, "L"), (-1.0, "R")):
-        dy = np.array([0.0, sgn * 95.0, 0.0])
-        h = hip + dy
-        ball = pedal + dy + np.array([30.0, 0.0, 0.0])
-        lt = ls = reach / 2.0 + 12.0          # a slight knee bend
-        knee = _knee(h, ball, lt, ls, np.array([0, 0, 1.0]))
-        rod(d, f"thigh {side}", h, knee, 72.0)
-        rod(d, f"shank {side}", knee, ball + np.array([20.0, 0, -40.0]),
-            48.0)
-        rod(d, f"foot {side}", ball + np.array([45.0, 0, -95.0]),
-            ball + np.array([-20.0, 0, 70.0]), 38.0)
         s = sh + np.array([0.0, sgn * 175.0, 0.0])
         grip = W + np.array([0.0, sgn * (S.WHEEL_DIAMETER_MM / 2 - 5.0),
                              0.0]) + np.array([40.0, 0, 0])

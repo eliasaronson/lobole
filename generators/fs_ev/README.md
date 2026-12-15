@@ -3623,6 +3623,55 @@ layout: the rear bay's length (the accumulator box, 480 mm, sets it), the
 footwell's (the pedals moved 94 mm forward with the recline) and the
 harness and accumulator mounts' structure are where it is.
 
+### The frame rules as rows
+
+`fs_frame.frame_rule_rows`, in the frame stage's rules:
+
+- **T 3.2.2, the steel: a `doc` row.** The frame stays 4130 (25CrMo4):
+  its 0.8-1.1 % chromium is over the 0.6 % T 3.2.2 allows any other
+  element, so it is an alloyed steel and the SES carries T 3.4.3's
+  equivalency: the tubes' receipts and mill certificates, the welding
+  procedure and filler (ER70S-2), the heat treatment (none after
+  welding, normalized as supplied) and tensile tests of welded coupons
+  (strength and elongation at break), with copies at mechanical
+  inspection (IN 5.2.1). Kept over an unalloyed tube of the same sizes
+  because the rule cases' allowables are the same for both (T 3.2.4) but
+  the frame's own design cases (torsion, the suspension's loads, the
+  jacking) are sized on 4130's 435 MPa: an E355 tube would cut those
+  margins by a fifth for a saving in paperwork only.
+- **T 3.2.6**: no primary member but the two hoops is bent, and no two
+  collinear members of one size meet at a node nothing else joins (one
+  member made of two tubes): nothing needs the support tube
+  (`fs_frame.multi_piece`).
+- **T 3.8.6**: a 4.5 mm Hole through the near wall of each hoop's left
+  leg, on its forward face at z 190, between the foot and the first node
+  (135 mm off it either side; `fs_frame.inspection_holes`, cut in
+  `stage_frame.build_frame`). The main hoop's outboard face there is
+  behind the coolant shield's last wall and its rear face behind the
+  firewall, so the forward face is the one left clear.
+- **T 4.2.3**: the Driver's legs and feet (`fs_templates.driver_legs`,
+  the same capsules `fs_car.build_driver` builds) against the primary
+  members, in side view station by station (each capsule's silhouette
+  between the structure's bottom and top there) and in front view (its
+  section inside the outline of the members between the feet and the
+  hips). Between the two hoops the side view's top is the line joining
+  the hoops' tops: the knees are under the front hoop's braces and the
+  thighs pass 31 mm over the side impact structure's upper tube just aft
+  of the front hoop, inside the cockpit's opening, which a scrutineer
+  reads as inside the structure that both hoops rise over. Ahead of the
+  front hoop the top is the members themselves, and the negative control
+  -- a foot raised to 20 mm over the footwell's top -- fails by 20 mm.
+- **T 4.4.1**: no chassis member lies alongside the driver in the neck's
+  band (the shoulders' top to the helmet's bottom, z 593-623, within 100
+  mm of the neck fore and aft, outboard of 150 mm): nothing for the
+  shoulders to pass under.
+
+Not rows yet: T 3.8.7 (what is fitted to the main hoop or its braces
+outside the RPE, and its bracing), and the spigot joints' sleeves and
+inserts as bodies (`fs_joints` credits them by hand; the frame's mass
+and the clash sweep miss ~4 kg of them):
+[the plan](../../docs/plans/fs-frame-rules.md).
+
 ### Centre of mass
 
 Seat back 50 deg (it was 35): the one lever that lowers both the driver
