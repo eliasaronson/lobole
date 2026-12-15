@@ -2093,6 +2093,12 @@ const std::vector<std::string>& SpringFieldKeys() {
                                                 "body_length_mm",
                                                 "rod_d_mm",
                                                 "max_length_mm",
+                                                "mate",
+                                                "rate_n_mm_per_rad",
+                                                "free_angle_deg",
+                                                "preload_n_mm",
+                                                "min_angle_deg",
+                                                "max_angle_deg",
                                                 "material"};
   return keys;
 }
@@ -2102,7 +2108,8 @@ void ReadSpringFields(const json& j, Spring& s) {
     const std::string k = j.at("kind").get<std::string>();
     const auto kind = spring::KindFromName(k);
     if (!kind)
-      throw std::runtime_error("kind '" + k + "' is not one of spring, damper");
+      throw std::runtime_error("kind '" + k + "' is not one of " +
+                               spring::KindList());
     s.kind = *kind;
   }
   if (j.contains("a"))
@@ -2124,6 +2131,25 @@ void ReadSpringFields(const json& j, Spring& s) {
   num("body_d_mm", s.bodyDMm);
   num("body_length_mm", s.bodyLengthMm);
   num("rod_d_mm", s.rodDMm);
+  num("free_angle_deg", s.freeAngleDeg);
+  num("preload_n_mm", s.preloadNmm);
+  if (j.contains("mate")) {
+    const json& m = j.at("mate");
+    if (!m.is_number_unsigned() || m.get<uint64_t>() == 0)
+      throw std::runtime_error("mate is a mate's id (list_mates)");
+    s.mateId = m.get<uint64_t>();
+  }
+  const auto opt = [&](const char* key, std::optional<double>& out) {
+    if (!j.contains(key))
+      return;
+    if (j.at(key).is_null())
+      out.reset();
+    else
+      out = SpringNumber(j.at(key), key);
+  };
+  opt("rate_n_mm_per_rad", s.rateNmmPerRad);
+  opt("min_angle_deg", s.minAngleDeg);
+  opt("max_angle_deg", s.maxAngleDeg);
   if (j.contains("rate_n_per_mm")) {
     const json& r = j.at("rate_n_per_mm");
     if (r.is_null())
@@ -2165,8 +2191,25 @@ json SpringToJson(const Spring& s) {
   j["id"] = s.id;
   j["name"] = s.name;
   j["kind"] = spring::KindName(s.kind);
-  j["a"] = SpringEndToJson(s.a);
-  j["b"] = SpringEndToJson(s.b);
+  if (s.kind == SpringKind::Torsion) {
+    // vNEXT: at its mate, not between two ends.
+    j["mate"] = s.mateId;
+    if (s.rateNmmPerRad)
+      j["rate_n_mm_per_rad"] = *s.rateNmmPerRad;
+    j["free_angle_deg"] = s.freeAngleDeg;
+    if (s.preloadNmm != 0.0)
+      j["preload_n_mm"] = s.preloadNmm;
+    if (s.minAngleDeg)
+      j["min_angle_deg"] = *s.minAngleDeg;
+    if (s.maxAngleDeg)
+      j["max_angle_deg"] = *s.maxAngleDeg;
+    j["wire_d_mm"] = s.wireDMm;
+    j["coil_d_mm"] = s.coilDMm;
+    j["coils"] = s.coils;
+  } else {
+    j["a"] = SpringEndToJson(s.a);
+    j["b"] = SpringEndToJson(s.b);
+  }
   if (s.kind == SpringKind::Spring) {
     j["free_length_mm"] = s.freeLengthMm;
     if (s.rateNPerMm)
@@ -2182,7 +2225,7 @@ json SpringToJson(const Spring& s) {
     j["wire_d_mm"] = s.wireDMm;
     j["coil_d_mm"] = s.coilDMm;
     j["coils"] = s.coils;
-  } else {
+  } else if (s.kind == SpringKind::Damper) {
     j["damping_n_s_per_mm"] = s.dampingNsPerMm;
     j["body_d_mm"] = s.bodyDMm;
     j["body_length_mm"] = s.bodyLengthMm;
@@ -2213,9 +2256,14 @@ Spring SpringFromJson(const json& j) {
   Spring s;
   s.id = j.at("id").get<uint64_t>();
   const std::string what = "spring " + std::to_string(s.id);
-  if (!j.contains("kind") || !j.contains("a") || !j.contains("b"))
+  const bool torsion = j.contains("kind") && j.at("kind").is_string() &&
+                       spring::KindFromName(j.at("kind").get<std::string>()) ==
+                           SpringKind::Torsion;
+  if (!j.contains("kind") ||
+      (torsion ? !j.contains("mate") : !j.contains("a") || !j.contains("b")))
     throw std::runtime_error(what + ": a spring states its kind and its two "
-                                    "ends a and b");
+                                    "ends a and b (a torsion spring its "
+                                    "mate)");
   try {
     ReadSpringFields(j, s);
   } catch (const std::exception& e) {

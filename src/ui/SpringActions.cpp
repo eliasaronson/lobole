@@ -81,6 +81,20 @@ struct PipeSpec {
 
 std::vector<PipeSpec> SpecsAt(const Spring& s, double lengthMm) {
   std::vector<PipeSpec> out;
+  if (s.kind == SpringKind::Torsion) {
+    // About the hinge's axis, close wound; its legs are not drawn, so the
+    // angle does not change it.
+    PipeSpec p;
+    p.pipeName = s.name;
+    p.pathName = s.name + " coil";
+    p.kind = Curve3DKind::Helix;
+    p.radius = s.coilDMm / 2.0;
+    p.turns = s.coils;
+    p.pitch = spring::TorsionPitchMm(s);
+    p.od = s.wireDMm;
+    out.push_back(p);
+    return out;
+  }
   if (s.kind == SpringKind::Spring) {
     PipeSpec p;
     p.pipeName = s.name;
@@ -241,6 +255,37 @@ SpringSyncReport SyncSprings(AppState& state, AssemblyDocument& asmDoc,
     s.endOccB = ends->occB;
     s.endLocalA = ends->localA;
     s.endLocalB = ends->localB;
+    s.endFrameA = ends->frameA;
+    s.endFrameB = ends->frameB;
+    if (s.kind == SpringKind::Torsion) {
+      const glm::dmat4 wa = asmDoc.FindById(ends->occA)->Rigid();
+      const double nearRad = asmDoc.FindMateById(s.mateId)->rotation;
+      s.angleRad = spring::AngleAt(
+          *ends, wa, asmDoc.FindById(ends->occB)->Rigid(), nearRad);
+      // the live part: the spring writes it, not a configuration
+      Document* part = PartDocById(state, s.partId);
+      if (part == nullptr || part->SpringOwnerOf().spring != s.id ||
+          part->SpringOwnerOf().assembly != asmSlotId) {
+        s.error = "its part (slot " + std::to_string(s.partId) +
+                  ") is gone: remove the spring and add it again";
+        report.errored++;
+        continue;
+      }
+      if (Occurrence* occ = asmDoc.FindById(s.occurrenceId)) {
+        const glm::dmat4 want = spring::TorsionPlacement(s, wa * ends->frameA);
+        if (!SamePlacement(occ->Rigid(), want)) {
+          assembly::DecomposeRigid(want, occ->position, occ->orientation);
+          moved = true;
+        }
+      }
+      if (WriteSpringPart(*part, s, 0.0))
+        report.written++;
+      s.writtenStamp = part->SaveStamp();
+      s.error = spring::StateWhy(s, s.angleRad);
+      if (!s.error.empty())
+        report.errored++;
+      continue;
+    }
     const glm::dvec3 a = glm::dvec3(asmDoc.FindById(ends->occA)->Rigid() *
                                     glm::dvec4(ends->localA, 1.0));
     const glm::dvec3 b = glm::dvec3(asmDoc.FindById(ends->occB)->Rigid() *
@@ -306,6 +351,25 @@ std::string SpringRefusal(AppState& state, const Spring& s) {
            "one (set_active_part)";
   if (std::string why = spring::Refusal(s); !why.empty())
     return why;
+  if (s.kind == SpringKind::Torsion) {
+    const Mate* m = state.assembly->FindMateById(s.mateId);
+    if (m == nullptr)
+      return "no mate " + std::to_string(s.mateId) + " here (list_mates)";
+    if (std::string why = spring::TorsionMateRefusal(*m); !why.empty())
+      return why;
+    std::string why;
+    const auto ends =
+        spring::ResolveEnds(*state.assembly, s, PartResolverFor(state),
+                            AssemblyResolverFor(state), &why);
+    if (!ends)
+      return why;
+    const double t = spring::AngleAt(
+        *ends, state.assembly->FindById(ends->occA)->Rigid(),
+        state.assembly->FindById(ends->occB)->Rigid(), m->rotation);
+    if (std::string st = spring::StateWhy(s, t); !st.empty())
+      return "where the assembly stands " + st;
+    return {};
+  }
   for (const SpringEnd* e : {&s.a, &s.b}) {
     const std::string label = e == &s.a ? "end a" : "end b";
     const Occurrence* o = state.assembly->FindById(e->at.occurrenceId);
@@ -361,7 +425,9 @@ uint64_t AddSpring(AppState& state, Spring s, std::string* error) {
   const uint64_t id = state.assembly->AddSpring(std::move(s));
   Spring* added = state.assembly->FindSpringById(id);
   if (unnamed)
-    added->name = (kind == SpringKind::Damper ? "Damper " : "Spring ") +
+    added->name = (kind == SpringKind::Damper    ? "Damper "
+                   : kind == SpringKind::Torsion ? "Torsion spring "
+                                                 : "Spring ") +
                   std::to_string(id);
   added->partId = MakeSpringPart(state, added->name, asmSlotId, id);
   Occurrence o;
@@ -451,6 +517,14 @@ uint64_t MakeSpringBetween(AppState& state, const SpringEnd& a,
 }
 
 std::string SpringDesignation(const Spring& s) {
+  if (s.kind == SpringKind::Torsion)
+    return std::format("torsion spring, wire {:.6g} mm, coil {:.6g} mm, "
+                       "{:.6g} coils, free at {:.6g} deg, {:.6g} N*mm/rad",
+                       s.wireDMm, s.coilDMm, s.coils, s.freeAngleDeg,
+                       s.rateNmmPerRad.value_or(0.0)) +
+           (s.preloadNmm != 0.0
+                ? std::format(", preload {:.6g} N*mm", s.preloadNmm)
+                : std::string());
   if (s.kind == SpringKind::Damper)
     return std::format("damper, body {:.6g} x {:.6g} mm, rod {:.6g} mm, "
                        "{:.6g} N*s/mm",
@@ -475,8 +549,10 @@ std::string SpringOwnerLabel(const AppState& state, const Document& part) {
       continue;
     if (const AssemblyDocument* a = AssemblyOfSlot(state, o.assembly))
       if (const Spring* s = a->FindSpringById(o.spring))
-        label = std::string(s->kind == SpringKind::Damper ? "damper '"
-                                                          : "spring '") +
+        label = std::string(s->kind == SpringKind::Damper    ? "damper '"
+                            : s->kind == SpringKind::Torsion ? "torsion "
+                                                               "spring '"
+                                                             : "spring '") +
                 s->name + "' (id " + std::to_string(o.spring) + ")";
     return label + " in assembly '" + state.parts[i].name + "'";
   }
@@ -524,7 +600,7 @@ bool SpringPlaybackWorld(const AppState& state, const Occurrence& o,
   if (state.motionPlaybackStudy == 0 || !state.assembly)
     return false;
   const Spring* s = SpringOfOccurrence(state, o.id);
-  if (s == nullptr || !s->endsResolved || !(s->builtLengthMm > 0.0))
+  if (s == nullptr || !s->endsResolved)
     return false;
   const auto worldOf = [&](uint64_t occ) {
     glm::dmat4 w;
@@ -533,6 +609,13 @@ bool SpringPlaybackWorld(const AppState& state, const Occurrence& o,
     const Occurrence* x = state.assembly->FindById(occ);
     return x ? x->Rigid() : glm::dmat4(1.0);
   };
+  if (s->kind == SpringKind::Torsion) {
+    // Its coil turns with the hinge's a side; it does not change shape.
+    out = spring::TorsionPlacement(*s, worldOf(s->endOccA) * s->endFrameA);
+    return true;
+  }
+  if (!(s->builtLengthMm > 0.0))
+    return false;
   const glm::dvec3 a =
       glm::dvec3(worldOf(s->endOccA) * glm::dvec4(s->endLocalA, 1.0));
   const glm::dvec3 b =

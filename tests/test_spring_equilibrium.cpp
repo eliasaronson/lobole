@@ -530,3 +530,141 @@ TEST_CASE("Over a motion study the sprung part follows the driver, settling "
     CHECK(row.rest->coordinates.size() == 1);
   }
 }
+
+namespace {
+
+// A steel block on a hinge about +Y through (0, 20, 15), the middle of its
+// near end: its centre (20, 20, 15) is r = 20 mm out along X, level with
+// the axis where it stands. A torsion spring on the hinge.
+struct TorsionLever {
+  Rig r;
+  double mgr = 0.0; // m g r, N*mm
+  TorsionLever(double rate, double freeDeg, double preload) {
+    r.Body("frame", {{"pivot", {0, 20, 15}, {0, 1, 0}}}, true);
+    r.Body("lever", {{"pivot", {0, 20, 15}, {0, 1, 0}}}, false, SteelBlock());
+    r.Join("hinge", MateType::Revolute, "frame", "pivot", "lever", "pivot");
+    r.SolveOk();
+    Spring s;
+    s.kind = SpringKind::Torsion;
+    s.name = "Return";
+    s.mateId = r.mate["hinge"];
+    s.rateNmmPerRad = rate;
+    s.freeAngleDeg = freeDeg;
+    s.preloadNmm = preload;
+    s.wireDMm = 2.0;
+    s.coilDMm = 16.0;
+    s.coils = 5.0;
+    r.asmDoc.AddSpring(s);
+    mgr = r.MassKg("lever") * glm::length(conv::kGravity) * 20.0;
+  }
+  // The lever's turn about +Y, read off where it stands: its X goes to
+  // (cos t, 0, -sin t).
+  double TurnIn(const equilibrium::Result& rest) const {
+    const glm::dmat4 w = r.WorldIn(rest, "lever");
+    return std::atan2(-w[0].z, w[0].x);
+  }
+};
+
+// The hand: turned by t (down, about +Y) its centre falls 20 sin t, so its
+// weight's moment about the axis is m g r cos t, and the spring's
+// preload + k (t0 - t). They balance where k (t - t0) - preload = m g r
+// cos t; that side grows with t and this one falls on (0, pi/2), so one
+// root, by bisection to the last bit.
+double HandRest(double k, double t0, double preload, double mgr) {
+  const auto f = [&](double t) {
+    return k * (t - t0) - preload - mgr * std::cos(t);
+  };
+  double lo = -std::numbers::pi / 2, hi = std::numbers::pi / 2;
+  REQUIRE(f(lo) < 0.0);
+  REQUIRE(f(hi) > 0.0);
+  for (int i = 0; i < 200; i++) {
+    const double mid = 0.5 * (lo + hi);
+    (f(mid) < 0.0 ? lo : hi) = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+reactions::Solution StaticsAt(Rig& r, const reactions::Request& req) {
+  const assembly::AssemblyMass mass =
+      assembly::MassProperties(r.asmDoc, r.Parts());
+  const reactions::Prepared prep =
+      reactions::Prepare(r.asmDoc, r.Parts(), nullptr, req, &mass);
+  const reactions::Problem pr = reactions::At(
+      prep, [&](uint64_t id) { return r.asmDoc.FindById(id)->Rigid(); });
+  return reactions::Solve(pr);
+}
+
+} // namespace
+
+TEST_CASE("A lever on a torsion spring rests where k (t - t0) - preload = "
+          "m g r cos t, and the hinge passes the spring's moment there",
+          "[assembly][spring][equilibrium]") {
+  const double deg = std::numbers::pi / 180.0;
+  struct Case {
+    double k, t0Deg, preload;
+  };
+  for (const Case c : {Case{100.0, 0.0, 0.0}, Case{150.0, 10.0, 5.0},
+                       Case{400.0, -20.0, -12.0}}) {
+    INFO("k " << c.k << " N*mm/rad, free " << c.t0Deg << " deg, preload "
+              << c.preload << " N*mm");
+    TorsionLever lever(c.k, c.t0Deg, c.preload);
+    const double t0 = c.t0Deg * deg;
+    const double want = HandRest(c.k, t0, c.preload, lever.mgr);
+    reactions::Request req;
+    req.gravity = true;
+    const equilibrium::Result rest = lever.r.Settle(req);
+    REQUIRE(rest.coordinates.size() == 1);
+    const double got = lever.TurnIn(rest);
+    UNSCOPED_INFO("rest: hand " << want << " rad, pipeline " << got
+                                << " rad, mgr " << lever.mgr << " N*mm");
+    CHECK_THAT(got, WithinAbs(want, 1e-6));
+    CHECK_THAT(rest.coordinates.front().value, WithinAbs(want, 1e-6));
+    CHECK(std::abs(got - t0) > 0.05); // it moved
+    REQUIRE(rest.springs.size() == 1);
+    CHECK(rest.springs[0].torsion);
+    CHECK_THAT(rest.springs[0].angleRad, WithinAbs(want, 1e-6));
+    // The spring's moment holds the weight's.
+    CHECK_THAT(rest.springs[0].momentNmm,
+               WithinAbs(-lever.mgr * std::cos(want), 1e-4));
+    // d(-Q)/dt = k + m g r sin t.
+    CHECK_THAT(rest.coordinates.front().stiffness,
+               WithinRel(c.k + lever.mgr * std::sin(want), 1e-4));
+    CHECK(rest.residual < 1e-8);
+
+    // Left there, the statics agree: held, the hinge holds nothing, and
+    // the spring passes k (t0 - t) + preload across it, which is the
+    // weight's moment.
+    equilibrium::ApplyRest(lever.r.asmDoc, rest);
+    lever.r.SolveOk();
+    req.hold.push_back({lever.r.mate["hinge"]});
+    const reactions::Solution s = StaticsAt(lever.r, req);
+    REQUIRE(s.joints.size() == 1);
+    CHECK_THAT(s.joints[0].heldMomentNmm.z, WithinAbs(0.0, 1e-4));
+    CHECK_THAT(s.joints[0].springMomentNmm.z,
+               WithinAbs(c.preload + c.k * (t0 - want), 1e-6));
+    CHECK_THAT(s.joints[0].springMomentNmm.z,
+               WithinAbs(-lever.mgr * std::cos(want), 1e-4));
+  }
+}
+
+TEST_CASE("A lever held against a torsion spring: the hinge holds exactly "
+          "k (t - t0)",
+          "[assembly][spring][reactions]") {
+  const double deg = std::numbers::pi / 180.0;
+  TorsionLever lever(250.0, -10.0, 0.0);
+  // Turned to 35 deg and held there, with no weight.
+  for (Mate& m : lever.r.asmDoc.GetMates())
+    assembly::SetMateDof(m, MateDof::Rotation, 35.0 * deg);
+  lever.r.SolveOk();
+  reactions::Request req;
+  req.hold.push_back({lever.r.mate["hinge"]});
+  const reactions::Solution s = StaticsAt(lever.r, req);
+  REQUIRE(s.joints.size() == 1);
+  const double dTheta = (35.0 - -10.0) * deg;
+  UNSCOPED_INFO("held " << s.joints[0].heldMomentNmm.z << " N*mm, k dtheta "
+                        << 250.0 * dTheta << " N*mm");
+  CHECK_THAT(s.joints[0].heldMomentNmm.z, WithinAbs(250.0 * dTheta, 1e-9));
+  CHECK_THAT(s.joints[0].springMomentNmm.z, WithinAbs(-250.0 * dTheta, 1e-9));
+  // Nothing but the two moments about the axis: no force at the hinge.
+  CHECK_THAT(glm::length(s.joints[0].forceN), WithinAbs(0.0, 1e-9));
+}

@@ -437,6 +437,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A spring's `kind` may be `torsion`: no `a`/`b`, a `mate` (a revolute or cylindrical mate's id), `rate_n_mm_per_rad`, `free_angle_deg`, `preload_n_mm?`, `min_angle_deg?`, `max_angle_deg?`, and its coil (`wire_d_mm`, `coil_d_mm`, `coils`) ([torsion springs](../assemblies/README.md#torsion-springs)). Ends beside a mate, a torsion spring without one or without a rate, and a torsion field on a spring or damper are refused. Golden `assembly/vNEXT-torsion-spring` |
 
 ## Paths in a project
 

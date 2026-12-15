@@ -36,28 +36,39 @@ constexpr MethodDoc SpringsMethods[] = {
      "length), positive pushing the ends apart; solid at coils x wire. kind "
      "'damper': damping_n_s_per_mm (N*s/mm), body_d_mm, body_length_mm, "
      "rod_d_mm; bottomed at the body's length, the rod out at twice it. "
-     "Either: max_length_mm?, material?, name?. It writes a part (a helix "
+     "Either: max_length_mm?, material?, name?. kind 'torsion', no ends: "
+     "`mate` (a revolute or cylindrical, id or name), rate_n_mm_per_rad, "
+     "free_angle_deg, preload_n_mm?, min/max_angle_deg?, and its coil; "
+     "moment = preload + rate (free - angle) N*mm about the mate's axis, "
+     "angle its rotation. It writes a part (a helix "
      "and a pipe; a damper's body and rod) whose placement follows its ends "
      "at every solve: the BOM, STEP and renders take it. Refused when it "
-     "would stand solid or past its maximum where the assembly stands. One "
+     "would stand solid or past a limit where the assembly stands. One "
      "undo step; not in a batch (it makes a tab).",
-     "kind:string, a:object, b:object, name?:string, "
+     "kind:string, a?:object, b?:object, mate?:int|string, name?:string, "
      "free_length_mm?:number>0, rate_n_per_mm?:number>=0, table?:object[], "
      "preload_n?:number, wire_d_mm?:number>0, coil_d_mm?:number>0, "
      "coils?:number>0, damping_n_s_per_mm?:number>0, body_d_mm?:number>0, "
      "body_length_mm?:number>0, rod_d_mm?:number>0, "
-     "max_length_mm?:number>0, material?:string",
+     "max_length_mm?:number>0, rate_n_mm_per_rad?:number>=0, "
+     "free_angle_deg?:number, preload_n_mm?:number, min_angle_deg?:number, "
+     "max_angle_deg?:number, material?:string",
      NotInBatch, Returns<SpringRow>()},
     {"set_spring",
      "Change spring `spring` (id or name): any of add_spring's fields, each "
      "given replacing its own (null clears rate_n_per_mm, table, "
-     "max_length_mm or material). Refused as add_spring is. One undo step.",
-     "spring:int|string, kind?:string, a?:object, b?:object, name?:string, "
+     "max_length_mm, min/max_angle_deg or material). Refused as add_spring "
+     "is. One undo step.",
+     "spring:int|string, kind?:string, a?:object, b?:object, "
+     "mate?:int|string, name?:string, "
      "free_length_mm?:number>0, rate_n_per_mm?:number>=0|null, "
      "table?:object[]|null, preload_n?:number, wire_d_mm?:number>0, "
      "coil_d_mm?:number>0, coils?:number>0, damping_n_s_per_mm?:number>0, "
      "body_d_mm?:number>0, body_length_mm?:number>0, rod_d_mm?:number>0, "
-     "max_length_mm?:number>0|null, material?:string|null",
+     "max_length_mm?:number>0|null, rate_n_mm_per_rad?:number>=0, "
+     "free_angle_deg?:number, preload_n_mm?:number, "
+     "min_angle_deg?:number|null, max_angle_deg?:number|null, "
+     "material?:string|null",
      NoFlags, Returns<SpringRow>()},
     {"remove_spring",
      "Remove spring `spring` (id or name) with its part and placement. One "
@@ -68,13 +79,14 @@ constexpr MethodDoc SpringsMethods[] = {
      "it, with where its ends stand (a.at_mm, b.at_mm), length_mm, force_n "
      "(N; a damper's null), solid_length_mm and state (ok, solid, "
      "over_max), or `error` when it does not stand (its part keeps its last "
-     "good length).",
+     "good length). A torsion spring: angle_deg, moment_n_mm (N*mm).",
      "", NoFlags, Returns<SpringList>()},
     {"spring_report",
      "Each spring over motion study `study`'s stored, current run: per "
      "sample its length_mm, length_per_driver (mm per degree or per mm of "
      "the driver), force_n and state (ok, solid, over_max); its range, the "
-     "samples where it is solid or past its maximum, and `refused`. A "
+     "samples where it is solid or past its maximum, and `refused`; a "
+     "torsion spring's angle_deg, angle_per_driver and moment_n_mm. A "
      "damper's force needs `driver_speed`: the driver's speed, deg/s for a "
      "turning driver, mm/s for a sliding one. `clean`: no spring refused "
      "at any sample. Changes nothing.",
@@ -140,8 +152,23 @@ RestPose RestPoseOf(const Standing& standing, const equilibrium::Result& r) {
          .force_unit = turn ? "N*mm" : "N",
          .stiffness = turn ? angles::ToRadians(c.stiffness) : c.stiffness});
   }
-  for (const equilibrium::SpringAt& s : r.springs)
-    out.springs.push_back({s.spring, s.name, s.lengthMm, s.forceN});
+  for (const equilibrium::SpringAt& s : r.springs) {
+    RestSpring row{.spring = s.spring,
+                   .name = s.name,
+                   .kind = s.torsion ? "torsion" : "spring",
+                   .length_mm = {},
+                   .force_n = {},
+                   .angle_deg = {},
+                   .moment_n_mm = {}};
+    if (s.torsion) {
+      row.angle_deg = angles::ToDegrees(s.angleRad);
+      row.moment_n_mm = s.momentNmm;
+    } else {
+      row.length_mm = s.lengthMm;
+      row.force_n = s.forceN;
+    }
+    out.springs.push_back(std::move(row));
+  }
   for (const auto& [id, w] : r.worlds) {
     const auto it = standing.find(id);
     if (it == standing.end())
@@ -197,11 +224,18 @@ SpringEndRow EndRowOf(const AssemblyDocument& a, const Spring& s, bool b) {
 }
 
 SpringRow RowOf(const AssemblyDocument& a, const Spring& s) {
+  const bool torsion = s.kind == SpringKind::Torsion;
   SpringRow r{.id = s.id,
               .name = s.name,
               .kind = spring::KindName(s.kind),
-              .a = EndRowOf(a, s, false),
-              .b = EndRowOf(a, s, true),
+              .a = {},
+              .b = {},
+              .mate = {},
+              .rate_n_mm_per_rad = {},
+              .free_angle_deg = {},
+              .preload_n_mm = {},
+              .min_angle_deg = {},
+              .max_angle_deg = {},
               .free_length_mm = {},
               .rate_n_per_mm = {},
               .table = {},
@@ -213,16 +247,33 @@ SpringRow RowOf(const AssemblyDocument& a, const Spring& s) {
               .body_d_mm = {},
               .body_length_mm = {},
               .rod_d_mm = {},
-              .solid_length_mm = spring::SolidLengthMm(s),
+              .solid_length_mm = {},
               .max_length_mm = spring::MaxLengthMm(s),
               .material = {},
               .part_id = s.partId,
               .occurrence = s.occurrenceId,
               .length_mm = {},
               .force_n = {},
+              .angle_deg = {},
+              .moment_n_mm = {},
               .state = {},
               .error = {}};
-  if (s.kind == SpringKind::Spring) {
+  if (!torsion) {
+    r.a = EndRowOf(a, s, false);
+    r.b = EndRowOf(a, s, true);
+    r.solid_length_mm = spring::SolidLengthMm(s);
+  }
+  if (torsion) {
+    r.mate = s.mateId;
+    r.rate_n_mm_per_rad = s.rateNmmPerRad;
+    r.free_angle_deg = s.freeAngleDeg;
+    r.preload_n_mm = s.preloadNmm;
+    r.min_angle_deg = s.minAngleDeg;
+    r.max_angle_deg = s.maxAngleDeg;
+    r.wire_d_mm = s.wireDMm;
+    r.coil_d_mm = s.coilDMm;
+    r.coils = s.coils;
+  } else if (s.kind == SpringKind::Spring) {
     r.free_length_mm = s.freeLengthMm;
     r.rate_n_per_mm = s.rateNPerMm;
     if (!s.table.empty()) {
@@ -243,7 +294,11 @@ SpringRow RowOf(const AssemblyDocument& a, const Spring& s) {
   }
   if (!s.material.empty())
     r.material = s.material;
-  if (s.endsResolved && std::isfinite(s.lengthMm)) {
+  if (torsion && s.endsResolved && std::isfinite(s.angleRad)) {
+    r.angle_deg = angles::ToDegrees(s.angleRad);
+    r.moment_n_mm = spring::MomentNmm(s, s.angleRad);
+    r.state = spring::StateName(spring::StateAt(s, s.angleRad));
+  } else if (s.endsResolved && std::isfinite(s.lengthMm)) {
     r.length_mm = s.lengthMm;
     r.state = spring::StateName(spring::StateAt(s, s.lengthMm));
     if (s.kind == SpringKind::Spring)
@@ -269,20 +324,54 @@ json FieldsOf(const RpcParams& p) {
 // spring needs its kind and both ends. A kind changed clears the other
 // kind's fields: they would be refused beside it, and were never stated
 // for it.
-Spring SpringFromParams(const RpcParams& p, Spring base, bool adding) {
-  const json given = FieldsOf(p);
-  if (adding &&
-      (!given.contains("kind") || !given.contains("a") || !given.contains("b")))
-    throw std::runtime_error("add_spring needs `kind` (spring or damper) "
-                             "and its two ends `a` and `b`");
-  if (!adding && given.contains("kind") &&
-      spring::KindFromName(given.at("kind").get<std::string>()) != base.kind) {
+Spring SpringFromParams(const AssemblyDocument& asmDoc, const RpcParams& p,
+                        Spring base, bool adding) {
+  json given = FieldsOf(p);
+  const auto kindOf = [&]() -> std::optional<SpringKind> {
+    if (!given.contains("kind"))
+      return std::nullopt;
+    const std::string k = given.at("kind").get<std::string>();
+    const auto kind = spring::KindFromName(k);
+    if (!kind)
+      throw std::runtime_error("kind '" + k + "' is not one of " +
+                               spring::KindList());
+    return kind;
+  };
+  const std::optional<SpringKind> kind = kindOf();
+  if (adding && (!kind || (*kind == SpringKind::Torsion
+                               ? !given.contains("mate")
+                               : !given.contains("a") || !given.contains("b"))))
+    throw std::runtime_error(
+        "add_spring needs `kind` (" + std::string(spring::KindList()) +
+        ") and its two ends `a` and `b`, or for a torsion spring its `mate`");
+  // A mate by its name too, as list_mates names it.
+  if (given.contains("mate") && given.at("mate").is_string()) {
+    const std::string name = given.at("mate").get<std::string>();
+    uint64_t id = 0;
+    for (const Mate& m : asmDoc.GetMates())
+      if (m.name == name)
+        id = m.id;
+    if (id == 0) {
+      std::string names;
+      for (const Mate& m : asmDoc.GetMates())
+        names += (names.empty() ? "" : ", ") + m.name + " (" +
+                 std::to_string(m.id) + ")";
+      throw std::runtime_error("no mate '" + name + "' here; mates: " +
+                               (names.empty() ? "none" : names));
+    }
+    given["mate"] = id;
+  }
+  if (!adding && kind && *kind != base.kind) {
+    // A kind changed clears the other kind's fields; a torsion spring has
+    // no ends, nor a spring a mate.
     Spring fresh;
     fresh.name = base.name;
-    fresh.a = base.a;
-    fresh.b = base.b;
+    if (*kind != SpringKind::Torsion && base.kind != SpringKind::Torsion) {
+      fresh.a = base.a;
+      fresh.b = base.b;
+      fresh.maxLengthMm = base.maxLengthMm;
+    }
     fresh.material = base.material;
-    fresh.maxLengthMm = base.maxLengthMm;
     base = std::move(fresh);
   }
   DocumentIO::ReadSpringFields(given, base);
@@ -305,15 +394,21 @@ std::vector<MotionSpring> SpringsOverRun(const AssemblyDocument& asmDoc,
                                          std::optional<double> driverSpeed) {
   std::vector<MotionSpring> out;
   for (const Spring& s : asmDoc.GetSprings()) {
+    const bool torsion = s.kind == SpringKind::Torsion;
     MotionSpring m{.spring = s.id,
                    .name = s.name,
                    .kind = spring::KindName(s.kind),
-                   .min_length_mm = 0.0,
-                   .max_length_mm = 0.0,
+                   .min_length_mm = {},
+                   .max_length_mm = {},
                    .min_force_n = {},
                    .max_force_n = {},
+                   .min_angle_deg = {},
+                   .max_angle_deg = {},
+                   .min_moment_n_mm = {},
+                   .max_moment_n_mm = {},
                    .solid_at = {},
                    .over_max_at = {},
+                   .under_min_at = {},
                    .refused = {},
                    .samples = {}};
     if (!s.endsResolved) {
@@ -321,12 +416,21 @@ std::vector<MotionSpring> SpringsOverRun(const AssemblyDocument& asmDoc,
       out.push_back(std::move(m));
       continue;
     }
-    const spring::Ends ends{s.endOccA, s.endOccB, s.endLocalA, s.endLocalB};
+    const spring::Ends ends{s.endOccA,   s.endOccB,   s.endLocalA,
+                            s.endLocalB, s.endFrameA, s.endFrameB};
     const spring::OverRun o = spring::Over(s, ends, asmDoc, run, driverSpeed);
-    m.min_length_mm = o.minLengthMm;
-    m.max_length_mm = o.maxLengthMm;
-    m.min_force_n = o.minForceN;
-    m.max_force_n = o.maxForceN;
+    if (torsion) {
+      m.min_angle_deg = angles::ToDegrees(o.minLengthMm);
+      m.max_angle_deg = angles::ToDegrees(o.maxLengthMm);
+      m.min_moment_n_mm = o.minForceN;
+      m.max_moment_n_mm = o.maxForceN;
+      m.under_min_at = o.underMinAt;
+    } else {
+      m.min_length_mm = o.minLengthMm;
+      m.max_length_mm = o.maxLengthMm;
+      m.min_force_n = o.minForceN;
+      m.max_force_n = o.maxForceN;
+    }
     m.solid_at = o.solidAt;
     m.over_max_at = o.overMaxAt;
     if (!o.refused.empty())
@@ -337,12 +441,25 @@ std::vector<MotionSpring> SpringsOverRun(const AssemblyDocument& asmDoc,
         SpringSampleRow row{.sample = r.sample,
                             .driver = r.driver,
                             .solved = r.solved,
-                            .length_mm = r.lengthMm,
-                            .length_per_driver = r.lengthPerDriver,
+                            .length_mm = {},
+                            .length_per_driver = {},
                             .force_n = {},
+                            .angle_deg = {},
+                            .angle_per_driver = {},
+                            .moment_n_mm = {},
                             .why = {},
                             .state = spring::StateName(r.state)};
-        row.force_n = r.forceN;
+        if (torsion) {
+          // Radians per driver unit here; spring_report turns a turning
+          // driver's into degrees per degree.
+          row.angle_deg = angles::ToDegrees(r.lengthMm);
+          row.angle_per_driver = angles::ToDegrees(r.lengthPerDriver);
+          row.moment_n_mm = r.forceN;
+        } else {
+          row.length_mm = r.lengthMm;
+          row.length_per_driver = r.lengthPerDriver;
+          row.force_n = r.forceN;
+        }
         if (!r.forceN && !r.forceWhy.empty())
           row.why = r.forceWhy;
         v.push_back(std::move(row));
@@ -368,9 +485,9 @@ std::optional<json> HandleSpringsRpc(ui::AppState& state, const std::string& m,
     // rpc-params: kind, a, b, name, free_length_mm, rate_n_per_mm, table
     // rpc-params: preload_n, wire_d_mm, coil_d_mm, coils
     // rpc-params: damping_n_s_per_mm, body_d_mm, body_length_mm, rod_d_mm
-    // rpc-params: max_length_mm, material
-    NeedAssembly(state, m);
-    Spring s = SpringFromParams(p, Spring{}, true);
+    // rpc-params: max_length_mm, material, mate, rate_n_mm_per_rad
+    // rpc-params: free_angle_deg, preload_n_mm, min_angle_deg, max_angle_deg
+    Spring s = SpringFromParams(NeedAssembly(state, m), p, Spring{}, true);
     std::string why;
     const uint64_t id = ui::AddSpring(state, std::move(s), &why);
     if (id == 0)
@@ -381,10 +498,11 @@ std::optional<json> HandleSpringsRpc(ui::AppState& state, const std::string& m,
     // rpc-params: spring, kind, a, b, name, free_length_mm, rate_n_per_mm
     // rpc-params: table, preload_n, wire_d_mm, coil_d_mm, coils
     // rpc-params: damping_n_s_per_mm, body_d_mm, body_length_mm, rod_d_mm
-    // rpc-params: max_length_mm, material
+    // rpc-params: max_length_mm, material, mate, rate_n_mm_per_rad
+    // rpc-params: free_angle_deg, preload_n_mm, min_angle_deg, max_angle_deg
     AssemblyDocument& a = NeedAssembly(state, m);
     const uint64_t id = SpringArg(a, p.at("spring")).id;
-    Spring s = SpringFromParams(p, SpringArg(a, p.at("spring")), false);
+    Spring s = SpringFromParams(a, p, SpringArg(a, p.at("spring")), false);
     std::string why;
     if (!ui::SetSpring(state, id, std::move(s), &why))
       throw std::runtime_error("set_spring: " + why);
@@ -448,7 +566,10 @@ std::optional<json> HandleSpringsRpc(ui::AppState& state, const std::string& m,
       if (turns && ms.samples)
         for (SpringSampleRow& r : *ms.samples) {
           r.driver = angles::ToDegrees(r.driver);
-          r.length_per_driver = angles::ToRadians(r.length_per_driver);
+          if (r.length_per_driver)
+            r.length_per_driver = angles::ToRadians(*r.length_per_driver);
+          if (r.angle_per_driver)
+            r.angle_per_driver = angles::ToRadians(*r.angle_per_driver);
         }
     }
     return remote::Answer(out);

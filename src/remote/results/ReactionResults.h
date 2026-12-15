@@ -47,12 +47,15 @@ struct MateReactionRow {
   bool indeterminate;
   std::optional<ReactionAlongDofs> held;
   std::optional<ReactionAlongDofs> relation;
+  // What a torsion spring on the mate passes from a to b about its axis
+  // (moment_n_mm[2]), put on the parts as a load like `relation`'s.
+  std::optional<ReactionAlongDofs> spring;
   std::optional<bool> unloaded;
 };
 LOBOLE_RESULT(MateReactionRow, mate, name, type, point_mm, force_n, moment_n_mm,
               force_magnitude_n, moment_magnitude_n_mm, axial_n, shear_n,
               torque_n_mm, bending_n_mm, on_a, on_b, indeterminate, held,
-              relation, unloaded)
+              relation, spring, unloaded)
 
 // A force and a moment about the assembly's origin, N and N*mm.
 struct ReactionTotal {
@@ -62,14 +65,20 @@ struct ReactionTotal {
 LOBOLE_RESULT(ReactionTotal, force_n, moment_n_mm)
 
 // A spring's force at the pose, put on its two ends (positive pushing them
-// apart; docs/assemblies/README.md#springs).
+// apart; docs/assemblies/README.md#springs); a torsion spring's angle and
+// moment about its mate's axis instead.
 struct ReactionSpring {
   uint64_t spring;
   std::string name;
-  double length_mm;
-  double force_n;
+  std::string kind;
+  std::optional<double> length_mm;
+  std::optional<double> force_n;
+  std::optional<uint64_t> mate;
+  std::optional<double> angle_deg;
+  std::optional<double> moment_n_mm;
 };
-LOBOLE_RESULT(ReactionSpring, spring, name, length_mm, force_n)
+LOBOLE_RESULT(ReactionSpring, spring, name, kind, length_mm, force_n, mate,
+              angle_deg, moment_n_mm)
 
 struct ReactionPose {
   std::optional<size_t> sample;

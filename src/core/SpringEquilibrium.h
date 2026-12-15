@@ -64,6 +64,11 @@ struct SpringAt {
   std::string name;
   double lengthMm = 0.0;
   double forceN = 0.0; // positive pushing its ends apart
+  // A torsion spring's instead: its mate's angle (radians) and its moment
+  // (N*mm, positive driving the angle up).
+  bool torsion = false;
+  double angleRad = 0.0;
+  double momentNmm = 0.0;
 };
 
 struct Result {

@@ -27,6 +27,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -429,4 +430,192 @@ TEST_CASE("Springs read back as written and refuse what they do not know",
                          "rate_n_per_mm": 2, "free_length_mm": 80,
                          "wire_d_mm": 3, "coil_d_mm": 20, "coils": 10})"),
              ContainsSubstring("end a"));
+}
+
+namespace {
+
+// A lever on a hinge about +Y at the origin, and a torsion spring on it:
+// 120 N*mm/rad, free at -15 deg, 8 N*mm of preload, between -30 and 90 deg.
+void HingeRig(Rig& r) {
+  r.Body("bracket", {{"pivot", {0, 0, 0}, {0, 1, 0}}}, true);
+  r.Body("lever", {{"pivot", {0, 0, 0}, {0, 1, 0}}});
+  r.Join("hinge", MateType::Revolute, "bracket", "pivot", "lever", "pivot");
+  const assembly::SolveReport rep = assembly::Solve(r.asmDoc, r.Parts());
+  REQUIRE(rep.erroredMates == 0);
+}
+
+Spring TorsionOn(uint64_t mate) {
+  Spring s;
+  s.kind = SpringKind::Torsion;
+  s.name = "Return";
+  s.mateId = mate;
+  s.rateNmmPerRad = 120.0;
+  s.freeAngleDeg = -15.0;
+  s.preloadNmm = 8.0;
+  s.minAngleDeg = -30.0;
+  s.maxAngleDeg = 90.0;
+  s.wireDMm = 2.0;
+  s.coilDMm = 16.0;
+  s.coils = 5.0;
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("A torsion spring's law: a moment about its mate's axis, its "
+          "limits, and what it refuses",
+          "[assembly][spring]") {
+  Spring s = TorsionOn(7);
+  CHECK(spring::Refusal(s).empty());
+  CHECK(std::string(spring::KindName(s.kind)) == "torsion");
+  CHECK(spring::KindFromName("torsion") == SpringKind::Torsion);
+  const double deg = std::numbers::pi / 180.0;
+  // preload + rate (free - angle): at 30 deg, 8 + 120 (-45 deg).
+  CHECK_THAT(spring::MomentNmm(s, 30.0 * deg),
+             WithinAbs(8.0 - 120.0 * 45.0 * deg, 1e-12));
+  CHECK_THAT(spring::MomentNmm(s, -15.0 * deg), WithinAbs(8.0, 1e-12));
+  CHECK(spring::StateAt(s, 0.0) == spring::State::Ok);
+  CHECK(spring::StateAt(s, -30.0 * deg) == spring::State::Ok);
+  CHECK(spring::StateAt(s, -31.0 * deg) == spring::State::UnderMin);
+  CHECK(spring::StateAt(s, 91.0 * deg) == spring::State::OverMax);
+  CHECK_THAT(spring::StateWhy(s, 95.0 * deg),
+             ContainsSubstring("wound past its limit") &&
+                 ContainsSubstring("95 deg") && ContainsSubstring("90 deg"));
+  std::string why;
+  CHECK_FALSE(spring::ForceN(s, 0.0, &why));
+  CHECK_THAT(why, ContainsSubstring("moment"));
+
+  Spring ends = s;
+  ends.a.at.occurrenceId = 1;
+  CHECK_THAT(spring::Refusal(ends), ContainsSubstring("not between ends"));
+  Spring noMate = s;
+  noMate.mateId = 0;
+  CHECK_THAT(spring::Refusal(noMate), ContainsSubstring("states `mate`"));
+  Spring noRate = s;
+  noRate.rateNmmPerRad.reset();
+  CHECK_THAT(spring::Refusal(noRate), ContainsSubstring("rate_n_mm_per_rad"));
+  Spring linear = s;
+  linear.freeLengthMm = 50.0;
+  CHECK_THAT(spring::Refusal(linear), ContainsSubstring("free_length_mm"));
+  Spring backwards = s;
+  backwards.minAngleDeg = 100.0;
+  CHECK_THAT(spring::Refusal(backwards), ContainsSubstring("below"));
+  // A linear spring stating a torsion spring's field.
+  Spring other;
+  other.name = "s";
+  other.freeLengthMm = 80.0;
+  other.rateNPerMm = 2.0;
+  other.wireDMm = 3.0;
+  other.coilDMm = 20.0;
+  other.coils = 10.0;
+  other.mateId = 3;
+  CHECK_THAT(spring::Refusal(other), ContainsSubstring("kind 'torsion'"));
+}
+
+TEST_CASE("A torsion spring on a mate that does not turn is refused, naming "
+          "the mate types it takes",
+          "[assembly][spring]") {
+  Rig r;
+  SlideRig(r);
+  const Spring s = TorsionOn(r.mate["slide"]);
+  CHECK(spring::Refusal(s).empty()); // its mate is not looked at there
+  std::string why;
+  CHECK_FALSE(spring::ResolveEnds(r.asmDoc, s, r.Parts(), nullptr, &why));
+  CHECK_THAT(why, ContainsSubstring("'slide' is a slider") &&
+                      ContainsSubstring("revolute or a cylindrical"));
+  r.asmDoc.AddSpring(s);
+  reactions::Request req;
+  req.hold.push_back({r.mate["slide"]});
+  CHECK_THROWS_WITH(
+      reactions::Prepare(r.asmDoc, r.Parts(), nullptr, req, nullptr),
+      ContainsSubstring("revolute or a cylindrical"));
+}
+
+TEST_CASE("A torsion spring over a motion study: its angle is the hinge's "
+          "and its moment the law's at every sample, past its limit refused",
+          "[assembly][spring][motion]") {
+  Rig r;
+  HingeRig(r);
+  const Spring s = TorsionOn(r.mate["hinge"]);
+  std::string why;
+  const auto ends = spring::ResolveEnds(r.asmDoc, s, r.Parts(), nullptr, &why);
+  REQUIRE(ends);
+  CHECK(ends->occA == r.occ["bracket"]);
+  CHECK(ends->occB == r.occ["lever"]);
+  MotionStudy study;
+  study.driverMate = r.mate["hinge"];
+  study.driverDof = MateDof::Rotation;
+  const double deg = std::numbers::pi / 180.0;
+  study.from = -20.0 * deg;
+  study.to = 100.0 * deg;
+  study.samples = 7; // every 20 deg
+  study.checkClash = false;
+  const motion::Result run = motion::Run(r.asmDoc, r.Parts(), nullptr, study);
+  REQUIRE(run.error.empty());
+  const spring::OverRun o = spring::Over(s, *ends, r.asmDoc, run);
+  REQUIRE(o.rows.size() == 7);
+  for (const spring::SampleRow& row : o.rows) {
+    INFO("sample " << row.sample);
+    REQUIRE(row.solved);
+    // Read off the lever's pose: turned about +Y by t, its X goes to
+    // (cos t, 0, -sin t).
+    const glm::dmat4 w =
+        spring::WorldAt(run.samples[row.sample], r.asmDoc, r.occ["lever"]);
+    const double t = std::atan2(-w[0].z, w[0].x);
+    CHECK_THAT(row.lengthMm, WithinAbs(t, 1e-9));
+    CHECK_THAT(row.lengthMm, WithinAbs(row.driver, 1e-9));
+    CHECK_THAT(row.lengthPerDriver, WithinAbs(1.0, 1e-9));
+    REQUIRE(row.forceN);
+    CHECK_THAT(*row.forceN, WithinAbs(8.0 + 120.0 * (-15.0 * deg - t), 1e-6));
+  }
+  // 100 deg is past its 90 deg maximum.
+  CHECK(o.overMaxAt == std::vector<size_t>{6});
+  CHECK(o.underMinAt.empty());
+  CHECK_THAT(o.refused, ContainsSubstring("at sample 6") &&
+                            ContainsSubstring("wound past its limit"));
+}
+
+TEST_CASE("A torsion spring reads back as written",
+          "[assembly][spring][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-torsion-spring.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  const std::vector<Spring>& springs = (*loaded)->GetSprings();
+  REQUIRE(springs.size() == expect.at("springs").size());
+  const nlohmann::json& e = expect.at("springs").at(0);
+  const Spring& s = springs[0];
+  CHECK(s.id == e.at("id").get<uint64_t>());
+  CHECK(s.name == e.at("name").get<std::string>());
+  CHECK(spring::KindName(s.kind) == e.at("kind").get<std::string>());
+  CHECK(s.mateId == e.at("mate").get<uint64_t>());
+  CHECK(*s.rateNmmPerRad == e.at("rate_n_mm_per_rad").get<double>());
+  CHECK(s.freeAngleDeg == e.at("free_angle_deg").get<double>());
+  CHECK(s.preloadNmm == e.at("preload_n_mm").get<double>());
+  CHECK(*s.minAngleDeg == e.at("min_angle_deg").get<double>());
+  CHECK(*s.maxAngleDeg == e.at("max_angle_deg").get<double>());
+  CHECK_THAT(spring::MomentNmm(s, 0.0),
+             WithinAbs(e.at("moment_at_0_n_mm").get<double>(), 1e-12));
+  CHECK(s.a.at.occurrenceId == 0);
+  CHECK(s.partId == e.at("part_id").get<uint64_t>());
+  CHECK(s.occurrenceId == e.at("occurrence").get<uint64_t>());
+  const nlohmann::json written = DocumentIO::SpringToJson(s);
+  CHECK_FALSE(written.contains("a"));
+  CHECK(DocumentIO::SpringToJson(DocumentIO::SpringFromJson(written)) ==
+        written);
+
+  // Refused: ends on a torsion spring, and one with no mate.
+  nlohmann::json withEnds = written;
+  withEnds["a"] = {{"occurrence", 1}, {"frame", 4}};
+  CHECK_THROWS_WITH(DocumentIO::SpringFromJson(withEnds),
+                    ContainsSubstring("not between ends"));
+  nlohmann::json noMate = written;
+  noMate.erase("mate");
+  CHECK_THROWS_WITH(DocumentIO::SpringFromJson(noMate),
+                    ContainsSubstring("torsion spring its mate"));
 }

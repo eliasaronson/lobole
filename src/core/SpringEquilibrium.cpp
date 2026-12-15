@@ -50,7 +50,10 @@ std::string ForceText(MateDof dof, double q) {
 // The force law, carried past a table's ends along its end segments: the
 // search may pass through a length the rest must not stand at, and the
 // final pose is checked against the real law (spring::StateWhy, ForceN).
+// A torsion spring's is its moment, at its angle (`lengthMm` the angle).
 double SearchForce(const Spring& s, double lengthMm) {
+  if (s.kind == SpringKind::Torsion)
+    return spring::MomentNmm(s, lengthMm);
   if (s.kind == SpringKind::Damper)
     return 0.0;
   if (s.rateNPerMm)
@@ -68,8 +71,11 @@ double SearchForce(const Spring& s, double lengthMm) {
   return t[i - 1].forceN + f * (t[i].forceN - t[i - 1].forceN);
 }
 
-// The steepest the law gets, N/mm: what scales the stiffness it can give.
+// The steepest the law gets, N/mm (a torsion spring's N*mm/rad): what
+// scales the stiffness it can give.
 double RateScale(const Spring& s) {
+  if (s.kind == SpringKind::Torsion)
+    return s.rateNmmPerRad.value_or(0.0);
   if (s.kind == SpringKind::Damper)
     return 0.0;
   if (s.rateNPerMm)
@@ -230,8 +236,15 @@ public:
         .loads;
   }
 
+  // A spring's length at a pose; a torsion spring's angle (radians), on
+  // the turn nearest its mate's where the search started.
   double SpringLength(const reactions::Prepared::PSpring& ps,
                       const PoseAt& p) const {
+    if (ps.spring.kind == SpringKind::Torsion)
+      return spring::AngleAt(spring::Ends{ps.occA, ps.occB, ps.localA,
+                                          ps.localB, ps.frameA, ps.frameB},
+                             p.world.at(ps.occA), p.world.at(ps.occB),
+                             ps.nearRad);
     const glm::dvec3 a =
         glm::dvec3(p.world.at(ps.occA) * glm::dvec4(ps.localA, 1.0));
     const glm::dvec3 b =
@@ -346,10 +359,18 @@ namespace {
 
 // The rest of `work`, which it is left at (the coordinates written as its
 // mates' values) when one is found, and left as it was when refused.
-Result SettleOn(AssemblyDocument& work, const reactions::Prepared& prep,
+Result SettleOn(AssemblyDocument& work, const reactions::Prepared& prepared,
                 const reactions::Request& request, const std::vector<Pin>& pins,
                 const assembly::PartResolver& parts,
                 const assembly::AssemblyResolver& asms) {
+  // A torsion spring's angle is read on the turn nearest its mate's here:
+  // over a study's samples the mate may have turned far from where the
+  // problem was prepared.
+  reactions::Prepared prep = prepared;
+  for (reactions::Prepared::PSpring& ps : prep.springs)
+    if (ps.spring.kind == SpringKind::Torsion)
+      if (const Mate* m = work.FindMateById(ps.spring.mateId))
+        ps.nearRad = m->rotation;
   Engine eng(work, prep, parts, asms);
   // Whatever happens, the copy's configurations go back as they were (the
   // holds were the search's), and a refusal leaves its pose too.
@@ -532,8 +553,11 @@ Result SettleOn(AssemblyDocument& work, const reactions::Prepared& prep,
         dampers++;
         continue;
       }
-      ref += std::abs(SearchForce(ps.spring, eng.SpringLength(ps, base))) * lc +
-             RateScale(ps.spring) * lc * lc;
+      // A torsion spring's moment and rate are already N*mm a radian.
+      const double reach = ps.spring.kind == SpringKind::Torsion ? 1.0 : lc;
+      ref +=
+          std::abs(SearchForce(ps.spring, eng.SpringLength(ps, base))) * reach +
+          RateScale(ps.spring) * reach * reach;
     }
   }
   if (ref <= 0.0)
@@ -797,11 +821,26 @@ Result SettleOn(AssemblyDocument& work, const reactions::Prepared& prep,
     if (const std::string st = spring::StateWhy(ps.spring, len); !st.empty())
       Refuse("the springs do not hold the load: at the rest found, spring " +
              st);
+    if (ps.spring.kind == SpringKind::Torsion) {
+      SpringAt at;
+      at.spring = ps.spring.id;
+      at.name = ps.spring.name;
+      at.torsion = true;
+      at.angleRad = len;
+      at.momentNmm = spring::MomentNmm(ps.spring, len);
+      out.springs.push_back(std::move(at));
+      continue;
+    }
     std::string why;
     const auto f = spring::ForceN(ps.spring, len, &why);
     if (!f)
       Refuse("the springs do not hold the load: at the rest found, " + why);
-    out.springs.push_back({ps.spring.id, ps.spring.name, len, *f});
+    SpringAt at;
+    at.spring = ps.spring.id;
+    at.name = ps.spring.name;
+    at.lengthMm = len;
+    at.forceN = *f;
+    out.springs.push_back(std::move(at));
   }
   for (size_t i = 0; i < n; i++) {
     Coordinate c;

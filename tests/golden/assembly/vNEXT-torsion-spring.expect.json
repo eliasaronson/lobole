@@ -1,0 +1,18 @@
+{
+ "springs": [
+  {
+   "id": 4,
+   "name": "Return",
+   "kind": "torsion",
+   "mate": 3,
+   "rate_n_mm_per_rad": 120.0,
+   "free_angle_deg": -15.0,
+   "preload_n_mm": 8.0,
+   "min_angle_deg": -30.0,
+   "max_angle_deg": 90.0,
+   "moment_at_0_n_mm": -23.415926535897928,
+   "part_id": 4,
+   "occurrence": 5
+  }
+ ]
+}

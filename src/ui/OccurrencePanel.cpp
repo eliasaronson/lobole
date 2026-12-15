@@ -1304,12 +1304,20 @@ void DrawMotionBody(AppState& state) {
     for (const Spring& sp : asmDoc.GetSprings()) {
       if (!sp.endsResolved)
         continue;
-      const spring::OverRun o = spring::Over(
-          sp, {sp.endOccA, sp.endOccB, sp.endLocalA, sp.endLocalB}, asmDoc, *r);
+      const spring::OverRun o =
+          spring::Over(sp,
+                       {sp.endOccA, sp.endOccB, sp.endLocalA, sp.endLocalB,
+                        sp.endFrameA, sp.endFrameB},
+                       asmDoc, *r);
       if (o.refused.empty())
         continue;
       ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.4f, 0.4f, 1.0f));
-      ImGui::TextWrapped("Spring %s", o.refused.c_str());
+      // Its kind named: "Torsion spring 'Return' is wound past ...".
+      std::string kind = spring::KindName(sp.kind);
+      kind[0] = static_cast<char>(std::toupper(kind[0]));
+      if (sp.kind == SpringKind::Torsion)
+        kind += " spring";
+      ImGui::TextWrapped("%s %s", kind.c_str(), o.refused.c_str());
       ImGui::PopStyleColor();
     }
     if (r->checkedClashes && !stale)
@@ -1559,9 +1567,16 @@ void DrawMotionSettle(AppState& state) {
                 ";";
       for (const equilibrium::SpringAt& sp : rest.springs) {
         char f[48];
+        if (sp.torsion) {
+          std::snprintf(f, sizeof f, "%.4g N*mm", sp.momentNmm);
+          said += " torsion spring " + sp.name + " " +
+                  units::FormatAngle(angles::ToDegrees(sp.angleRad), u) + ", " +
+                  f + ";";
+          continue;
+        }
         std::snprintf(f, sizeof f, "%.4g N", sp.forceN);
-        said += " " + sp.name + " " + units::FormatLength(sp.lengthMm, u) +
-                ", " + f + ";";
+        said += " spring " + sp.name + " " +
+                units::FormatLength(sp.lengthMm, u) + ", " + f + ";";
       }
       if (rest.dampers > 0)
         said += " dampers carry nothing at rest.";
@@ -2402,6 +2417,10 @@ void DrawSpringsSection(AppState& state) {
                            : std::nullopt;
     if (!sp.error.empty())
       snprintf(tail, sizeof tail, "refused");
+    else if (sp.kind == SpringKind::Torsion)
+      snprintf(tail, sizeof tail, "torsion, %.1f deg, %.1f N*mm",
+               angles::ToDegrees(sp.angleRad),
+               spring::MomentNmm(sp, sp.angleRad));
     else if (force)
       snprintf(tail, sizeof tail, "%.1f mm, %.1f N", sp.lengthMm, *force);
     else
@@ -2431,7 +2450,13 @@ void DrawSpringsSection(AppState& state) {
         edited = true;
       }
     };
-    if (sp.kind == SpringKind::Spring) {
+    if (sp.kind == SpringKind::Torsion) {
+      double rate = edit.rateNmmPerRad.value_or(0.0);
+      field("Rate (N*mm/rad)", "rate", &rate, "%.4g");
+      edit.rateNmmPerRad = rate;
+      field("Free angle (deg)", "free", &edit.freeAngleDeg, "%.2f");
+      field("Preload (N*mm)", "preload", &edit.preloadNmm, "%.2f");
+    } else if (sp.kind == SpringKind::Spring) {
       field("Free length (mm)", "free", &edit.freeLengthMm, "%.2f");
       if (edit.rateNPerMm) {
         double rate = *edit.rateNPerMm;

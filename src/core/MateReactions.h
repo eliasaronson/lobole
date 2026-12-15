@@ -101,12 +101,20 @@ struct Load {
 
 // A spring's force at the pose (docs/assemblies/README.md#springs): put on
 // its two ends along the line between them, positive pushing them apart. A
-// damper carries none in statics.
+// damper carries none in statics. A torsion spring's moment about its
+// mate's axis (`torsion`): on b, and its opposite on a, positive turning b
+// the way the mate's rotation grows; `joint` is its mate's (an index into
+// Problem::joints, -1 when the mate joins two fixed occurrences).
 struct SpringLoad {
   uint64_t spring = 0;
   std::string name;
   double lengthMm = 0.0;
   double forceN = 0.0;
+  SpringKind kind = SpringKind::Spring;
+  bool torsion = false;
+  double angleRad = 0.0;
+  double momentNmm = 0.0;
+  int joint = -1;
 };
 
 struct Problem {
@@ -139,6 +147,10 @@ struct JointReaction {
   // modelled.
   glm::dvec3 relationForceN{0.0};
   glm::dvec3 relationMomentNmm{0.0};
+  // What a torsion spring on the mate passes from a to b about its axis,
+  // in a's connector axes (z): put on the bodies as a load, so not in
+  // forceN/momentNmm either.
+  glm::dvec3 springMomentNmm{0.0};
 };
 
 struct Solution {
@@ -181,11 +193,17 @@ struct Prepared {
   std::vector<PJoint> joints;
   std::vector<Coupling> couplings;
   std::vector<PLoad> loads;
-  // Every spring, its ends in their placements' coordinates.
+  // Every spring, its ends in their placements' coordinates; a torsion
+  // spring's mate's connector frames there, its joint (an index into
+  // `joints`, -1 for none) and the mate's rotation where it was prepared,
+  // which its angle is read on the turn nearest to.
   struct PSpring {
     Spring spring; // the definition
     uint64_t occA = 0, occB = 0;
     glm::dvec3 localA{0.0}, localB{0.0};
+    glm::dmat4 frameA{1.0}, frameB{1.0};
+    int joint = -1;
+    double nearRad = 0.0;
   };
   std::vector<PSpring> springs;
   bool gravity = false;

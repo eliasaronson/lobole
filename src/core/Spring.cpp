@@ -13,7 +13,15 @@
 namespace spring {
 
 const char* KindName(SpringKind k) {
-  return k == SpringKind::Damper ? "damper" : "spring";
+  switch (k) {
+  case SpringKind::Damper:
+    return "damper";
+  case SpringKind::Torsion:
+    return "torsion";
+  case SpringKind::Spring:
+    break;
+  }
+  return "spring";
 }
 
 std::optional<SpringKind> KindFromName(const std::string& name) {
@@ -21,14 +29,90 @@ std::optional<SpringKind> KindFromName(const std::string& name) {
     return SpringKind::Spring;
   if (name == "damper")
     return SpringKind::Damper;
+  if (name == "torsion")
+    return SpringKind::Torsion;
   return std::nullopt;
 }
+
+const char* KindList() { return "spring, damper, torsion"; }
 
 namespace {
 
 bool Positive(double v) { return std::isfinite(v) && v > 0.0; }
 
 std::string Mm(double v) { return std::format("{:.6g} mm", v); }
+std::string Deg(double v) { return std::format("{:.6g} deg", v); }
+
+constexpr double kDegPerRad = 180.0 / std::numbers::pi;
+
+const char* MateTypeWord(MateType t) {
+  switch (t) {
+  case MateType::Fastened:
+    return "fastened";
+  case MateType::Revolute:
+    return "revolute";
+  case MateType::Slider:
+    return "slider";
+  case MateType::Cylindrical:
+    return "cylindrical";
+  case MateType::Planar:
+    return "planar";
+  case MateType::Ball:
+    return "ball";
+  }
+  return "?";
+}
+
+// The coil every kind but a damper states: wire, mean coil diameter, coils.
+std::string CoilRefusal(const Spring& s) {
+  for (const auto& [v, key] :
+       {std::pair{s.wireDMm, "wire_d_mm"}, std::pair{s.coilDMm, "coil_d_mm"},
+        std::pair{s.coils, "coils"}})
+    if (!Positive(v))
+      return std::string(key) + " must be a positive number";
+  if (s.coilDMm <= s.wireDMm)
+    return "coil_d_mm (the mean coil diameter, " + Mm(s.coilDMm) +
+           ") must be larger than wire_d_mm (" + Mm(s.wireDMm) + ")";
+  return {};
+}
+
+bool TorsionStated(const Spring& s) {
+  return s.mateId != 0 || s.rateNmmPerRad || s.freeAngleDeg != 0.0 ||
+         s.preloadNmm != 0.0 || s.minAngleDeg || s.maxAngleDeg;
+}
+
+std::string TorsionRefusal(const Spring& s) {
+  if (s.a.at.occurrenceId != 0 || s.b.at.occurrenceId != 0)
+    return "a torsion spring acts at its mate (`mate`), not between ends a "
+           "and b: leave them out";
+  if (s.mateId == 0)
+    return "a torsion spring states `mate`: the revolute or cylindrical mate "
+           "whose axis it turns about";
+  if (s.freeLengthMm != 0.0 || s.rateNPerMm || !s.table.empty() ||
+      s.preloadN != 0.0 || s.maxLengthMm || s.dampingNsPerMm != 0.0 ||
+      s.bodyDMm != 0.0 || s.bodyLengthMm != 0.0 || s.rodDMm != 0.0)
+    return "a torsion spring states no free_length_mm, rate_n_per_mm, table, "
+           "preload_n, max_length_mm, damping_n_s_per_mm, body_d_mm, "
+           "body_length_mm or rod_d_mm: those are a spring's or a damper's "
+           "(kind 'spring', 'damper'). Its own are rate_n_mm_per_rad, "
+           "free_angle_deg, preload_n_mm, min_angle_deg and max_angle_deg";
+  if (!s.rateNmmPerRad)
+    return "a torsion spring states rate_n_mm_per_rad (N*mm per radian)";
+  if (!(std::isfinite(*s.rateNmmPerRad) && *s.rateNmmPerRad >= 0.0))
+    return "rate_n_mm_per_rad must be a number, zero or more";
+  if (!std::isfinite(s.freeAngleDeg))
+    return "free_angle_deg must be a number";
+  if (!std::isfinite(s.preloadNmm))
+    return "preload_n_mm must be a number";
+  for (const auto& [v, key] : {std::pair{s.minAngleDeg, "min_angle_deg"},
+                               std::pair{s.maxAngleDeg, "max_angle_deg"}})
+    if (v && !std::isfinite(*v))
+      return std::string(key) + " must be a number";
+  if (s.minAngleDeg && s.maxAngleDeg && *s.minAngleDeg >= *s.maxAngleDeg)
+    return "min_angle_deg (" + Deg(*s.minAngleDeg) +
+           ") must be below max_angle_deg (" + Deg(*s.maxAngleDeg) + ")";
+  return CoilRefusal(s);
+}
 
 } // namespace
 
@@ -39,7 +123,14 @@ std::string Refusal(const Spring& s) {
     return {};
   };
   std::string why;
-  if (s.kind == SpringKind::Spring) {
+  if (s.kind != SpringKind::Torsion && TorsionStated(s))
+    return "mate, rate_n_mm_per_rad, free_angle_deg, preload_n_mm, "
+           "min_angle_deg and max_angle_deg are a torsion spring's (kind "
+           "'torsion')";
+  if (s.kind == SpringKind::Torsion) {
+    if (!(why = TorsionRefusal(s)).empty())
+      return why;
+  } else if (s.kind == SpringKind::Spring) {
     if (s.dampingNsPerMm != 0.0 || s.bodyDMm != 0.0 || s.bodyLengthMm != 0.0 ||
         s.rodDMm != 0.0)
       return "a spring states no damping_n_s_per_mm, body_d_mm, "
@@ -106,7 +197,7 @@ std::string Refusal(const Spring& s) {
       return "unknown material '" + s.material +
              "' (known: " + CADMaterials::MaterialLibrary::SlugList() + ")";
   }
-  if (s.maxLengthMm) {
+  if (s.maxLengthMm && s.kind != SpringKind::Torsion) {
     if (!Positive(*s.maxLengthMm))
       return "max_length_mm must be a positive number";
     if (*s.maxLengthMm <= SolidLengthMm(s))
@@ -127,6 +218,8 @@ double SolidLengthMm(const Spring& s) {
 }
 
 std::optional<double> MaxLengthMm(const Spring& s) {
+  if (s.kind == SpringKind::Torsion)
+    return std::nullopt;
   if (s.kind == SpringKind::Damper)
     return s.maxLengthMm ? std::min(*s.maxLengthMm, 2.0 * s.bodyLengthMm)
                          : 2.0 * s.bodyLengthMm;
@@ -141,11 +234,27 @@ const char* StateName(State st) {
     return "solid";
   case State::OverMax:
     return "over_max";
+  case State::UnderMin:
+    return "under_min";
   }
   return "ok";
 }
 
+namespace {
+// An angle AT its limit is inside: degrees to radians and back agree to far
+// better than this.
+constexpr double kAngleSlack = 1e-9;
+} // namespace
+
 State StateAt(const Spring& s, double lengthMm) {
+  if (s.kind == SpringKind::Torsion) {
+    const double deg = lengthMm * kDegPerRad;
+    if (s.minAngleDeg && deg < *s.minAngleDeg - kAngleSlack)
+      return State::UnderMin;
+    if (s.maxAngleDeg && deg > *s.maxAngleDeg + kAngleSlack)
+      return State::OverMax;
+    return State::Ok;
+  }
   if (lengthMm <= SolidLengthMm(s))
     return State::Solid;
   if (const auto mx = MaxLengthMm(s); mx && lengthMm > *mx)
@@ -154,8 +263,22 @@ State StateAt(const Spring& s, double lengthMm) {
 }
 
 std::string StateWhy(const Spring& s, double lengthMm) {
+  if (s.kind == SpringKind::Torsion) {
+    const double deg = lengthMm * kDegPerRad;
+    switch (StateAt(s, lengthMm)) {
+    case State::UnderMin:
+      return "'" + s.name + "' is wound past its limit: its mate stands at " +
+             Deg(deg) + ", its minimum is " + Deg(*s.minAngleDeg);
+    case State::OverMax:
+      return "'" + s.name + "' is wound past its limit: its mate stands at " +
+             Deg(deg) + ", its maximum is " + Deg(*s.maxAngleDeg);
+    default:
+      return {};
+    }
+  }
   switch (StateAt(s, lengthMm)) {
   case State::Ok:
+  case State::UnderMin:
     return {};
   case State::Solid:
     return s.kind == SpringKind::Damper
@@ -171,8 +294,30 @@ std::string StateWhy(const Spring& s, double lengthMm) {
   return {};
 }
 
+double MomentNmm(const Spring& s, double angleRad) {
+  return s.preloadNmm + s.rateNmmPerRad.value_or(0.0) *
+                            (s.freeAngleDeg / kDegPerRad - angleRad);
+}
+
+bool TurnsAboutAxis(MateType type) {
+  return type == MateType::Revolute || type == MateType::Cylindrical;
+}
+
+std::string TorsionMateRefusal(const Mate& m) {
+  if (TurnsAboutAxis(m.type))
+    return {};
+  return "mate '" + m.name + "' is a " + MateTypeWord(m.type) +
+         " mate: a torsion spring turns about a revolute or a cylindrical "
+         "mate's axis";
+}
+
 std::optional<double> ForceN(const Spring& s, double lengthMm,
                              std::string* why) {
+  if (s.kind == SpringKind::Torsion) {
+    if (why)
+      *why = "a torsion spring has a moment, not a force (moment_n_mm)";
+    return std::nullopt;
+  }
   if (s.kind == SpringKind::Damper) {
     if (why)
       *why = "a damper's force is its damping times the stroke speed: give "
@@ -221,6 +366,46 @@ std::optional<Ends> ResolveEnds(const AssemblyDocument& asmDoc, const Spring& s,
     return std::nullopt;
   };
   Ends out;
+  if (s.kind == SpringKind::Torsion) {
+    const Mate* m = asmDoc.FindMateById(s.mateId);
+    if (m == nullptr)
+      return fail("its mate " + std::to_string(s.mateId) + " is gone");
+    if (asmDoc.MateSuppressed(m->id))
+      return fail("its mate '" + m->name +
+                  "' is suppressed in the active configuration");
+    if (std::string w = TorsionMateRefusal(*m); !w.empty())
+      return fail(std::move(w));
+    for (int side = 0; side < 2; side++) {
+      const Connector& c = side == 0 ? m->a : m->b;
+      const Occurrence* occ = asmDoc.FindById(c.occurrenceId);
+      if (occ == nullptr)
+        return fail("its mate '" + m->name + "' joins occurrence " +
+                    std::to_string(c.occurrenceId) + ", which is gone");
+      if (asmDoc.OccurrenceSuppressed(occ->id) || !occ->visible)
+        return fail("its mate '" + m->name + "' is on '" + occ->name +
+                    "', which the active configuration suppresses or which "
+                    "is hidden");
+      if (occ->flexible && !c.innerPath.empty())
+        return fail("its mate '" + m->name + "' is inside '" + occ->name +
+                    "', a flexible placement: a run does not pose its parts "
+                    "per sample for a spring");
+      std::string w;
+      const auto frame =
+          assembly::MateConnectorFrame(*m, side == 1, asmDoc, parts, &w, asms);
+      if (!frame)
+        return fail("its mate '" + m->name +
+                    "': a connector does not "
+                    "resolve" +
+                    (w.empty() ? "" : ": " + w));
+      (side == 0 ? out.occA : out.occB) = occ->id;
+      (side == 0 ? out.frameA : out.frameB) = *frame;
+      (side == 0 ? out.localA : out.localB) = glm::dvec3((*frame)[3]);
+    }
+    if (out.occA == out.occB)
+      return fail("its mate '" + m->name +
+                  "' joins one placement to itself, which never turns");
+    return out;
+  }
   for (int side = 0; side < 2; side++) {
     const SpringEnd& e = side == 0 ? s.a : s.b;
     const std::string label = side == 0 ? "end a" : "end b";
@@ -284,6 +469,30 @@ glm::dmat4 Placement(const glm::dvec3& a, const glm::dvec3& b) {
   return m;
 }
 
+double AngleAt(const Ends& ends, const glm::dmat4& worldA,
+               const glm::dmat4& worldB, double nearRad) {
+  // The mate's adjust is T Rz(rotation) Flip, and the flip about X leaves
+  // X: the rotation is b's X read in a's frame (DeriveMateDofs).
+  const glm::dmat4 rel =
+      glm::inverse(worldA * ends.frameA) * (worldB * ends.frameB);
+  const double turn = std::atan2(rel[0][1], rel[0][0]);
+  const double twoPi = 2.0 * std::numbers::pi;
+  return turn + twoPi * std::round((nearRad - turn) / twoPi);
+}
+
+double TorsionPitchMm(const Spring& s) { return 1.1 * s.wireDMm; }
+
+double TorsionCoilLengthMm(const Spring& s) {
+  return s.coils * TorsionPitchMm(s);
+}
+
+glm::dmat4 TorsionPlacement(const Spring& s, const glm::dmat4& frameAWorld) {
+  glm::dmat4 m = frameAWorld;
+  // Square, unscaled axes: a connector frame is one already.
+  m[3] = frameAWorld[3] - frameAWorld[2] * (0.5 * TorsionCoilLengthMm(s));
+  return m;
+}
+
 glm::dmat4 WorldAt(const motion::Sample& smp, const AssemblyDocument& asmDoc,
                    uint64_t occ) {
   for (const auto& [id, w] : smp.worlds)
@@ -297,9 +506,28 @@ OverRun Over(const Spring& s, const Ends& ends, const AssemblyDocument& asmDoc,
              const motion::Result& run, std::optional<double> driverSpeed) {
   OverRun out;
   const size_t n = run.samples.size();
+  // A torsion spring's "length" is its angle: the mate's rotation as the
+  // run stored it, else read off the poses on the turn nearest the last.
+  const bool torsion = s.kind == SpringKind::Torsion;
+  double nearRad = 0.0;
+  if (torsion)
+    if (const Mate* m = asmDoc.FindMateById(s.mateId))
+      nearRad = m->rotation;
   std::vector<double> len(n, 0.0);
   for (size_t i = 0; i < n; i++) {
     const motion::Sample& smp = run.samples[i];
+    if (torsion) {
+      const auto stored =
+          std::find_if(smp.mates.begin(), smp.mates.end(), [&](const auto& v) {
+            return v.mate == s.mateId && v.path.empty();
+          });
+      len[i] = stored != smp.mates.end()
+                   ? stored->rotation
+                   : AngleAt(ends, WorldAt(smp, asmDoc, ends.occA),
+                             WorldAt(smp, asmDoc, ends.occB), nearRad);
+      nearRad = len[i];
+      continue;
+    }
     const glm::dvec3 a = glm::dvec3(WorldAt(smp, asmDoc, ends.occA) *
                                     glm::dvec4(ends.localA, 1.0));
     const glm::dvec3 b = glm::dvec3(WorldAt(smp, asmDoc, ends.occB) *
@@ -330,10 +558,14 @@ OverRun Over(const Spring& s, const Ends& ends, const AssemblyDocument& asmDoc,
       out.solidAt.push_back(i);
     else if (row.state == State::OverMax)
       out.overMaxAt.push_back(i);
+    else if (row.state == State::UnderMin)
+      out.underMinAt.push_back(i);
     if (row.state != State::Ok && out.refused.empty())
       out.refused =
           "at sample " + std::to_string(i) + " " + StateWhy(s, row.lengthMm);
-    if (s.kind == SpringKind::Damper) {
+    if (torsion) {
+      row.forceN = MomentNmm(s, row.lengthMm);
+    } else if (s.kind == SpringKind::Damper) {
       if (driverSpeed)
         row.forceN = DamperForceN(s, row.lengthPerDriver * *driverSpeed);
       else

@@ -13,6 +13,7 @@ held in mate_reactions, its rest (spring_equilibrium), the refusals, STEP export
 
 Usage: spring_smoke.py <path-to-designer-binary>
 """
+import math
 import os
 import subprocess
 import sys
@@ -231,6 +232,79 @@ def main():
         expect(set(back) == {"Buffer", "Return"} and
                near(back["Return"]["force_n"], 45) and
                back["Return"]["preload_n"] == 5,
+               f"reopened: {back}")
+
+        # A torsion spring on a hinge (docs/assemblies/README.md
+        # #torsion-springs): refused on the slide, which does not turn.
+        refused(d, "add_spring", "revolute or a cylindrical", kind="torsion",
+                mate="slide", rate_n_mm_per_rad=100, free_angle_deg=0,
+                wire_d_mm=2, coil_d_mm=16, coils=5)
+        bracket = link_part(d, "bracket", {"pivot": ([0, 0, 0], [0, 1, 0])})
+        link_part(d, "lever", {"pivot": ([0, 0, 0], [0, 1, 0])})
+        d.call("add_assembly", name="hinge rig")
+        br = d.call("add_occurrence", part="bracket", fixed=True)["id"]
+        lv = d.call("add_occurrence", part="lever")["id"]
+        hinge = d.call("add_mate", type="revolute", name="hinge",
+                       a={"occurrence": br, "frame": "pivot"},
+                       b={"occurrence": lv, "frame": "pivot"},
+                       flipped=False)["id"]
+        torsion = {"rate_n_mm_per_rad": 200, "free_angle_deg": -10,
+                   "preload_n_mm": 5, "max_angle_deg": 80, "wire_d_mm": 2,
+                   "coil_d_mm": 16, "coils": 5}
+        refused(d, "add_spring", "not between ends", kind="torsion",
+                mate="hinge", a={"occurrence": br, "frame": bracket["pivot"]},
+                **torsion)
+        refused(d, "add_spring", "states rate_n_mm_per_rad", kind="torsion",
+                mate=hinge, **{k: v for k, v in torsion.items()
+                               if k != "rate_n_mm_per_rad"})
+        t = d.call("add_spring", kind="torsion", name="Closer", mate="hinge",
+                   **torsion)
+        expect(t["kind"] == "torsion" and t["mate"] == hinge and
+               "a" not in t and near(t["angle_deg"], 0) and
+               near(t["moment_n_mm"], 5 + 200 * math.radians(-10)) and
+               t["state"] == "ok", f"the torsion spring where it stands: {t}")
+        rows = d.call("bom")["rows"]
+        expect(any("torsion spring" in (x.get("designation") or "") and
+                   "200 N*mm/rad" in x["designation"] for x in rows),
+               f"a BOM row for the torsion spring: {rows}")
+        # Turned to 30 deg and held: the hinge holds k (t - t0) - preload,
+        # and its row says what the spring passes across it.
+        d.call("set_mate", id=hinge, rotation_deg=30)
+        t = d.call("list_springs")["springs"][0]
+        want = 5 + 200 * math.radians(-40)
+        expect(near(t["angle_deg"], 30, 1e-9) and
+               near(t["moment_n_mm"], want, 1e-6), f"at 30 deg: {t}")
+        rx = d.call("mate_reactions", hold=[{"mate": hinge}])
+        pose = rx["poses"][0]
+        row = {m["mate"]: m for m in pose["mates"]}[hinge]
+        expect(near(row["held"]["moment_n_mm"][2], -want, 1e-6) and
+               near(row["spring"]["moment_n_mm"][2], want, 1e-6) and
+               pose["springs"][0]["kind"] == "torsion" and
+               pose["springs"][0]["mate"] == hinge and
+               near(pose["springs"][0]["moment_n_mm"], want, 1e-6),
+               f"the hinge holds the torsion spring: {row} {pose['springs']}")
+        refused(d, "set_spring", "wound past its limit", spring="Closer",
+                max_angle_deg=20)
+        # Its rest under 1 N pushing the lever down 50 mm out along X: the
+        # spring's moment balances 50 cos t, by bisection here.
+        load = [{"occurrence": lv, "point_mm": [50, 0, 0],
+                 "force_n": [0, 0, -1]}]
+        f = (lambda x: 200 * (x - math.radians(-10)) - 5 - 50 * math.cos(x))
+        lo, hi = -1.5, 1.5
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if f(mid) < 0 else (lo, mid)
+        eq = d.call("spring_equilibrium", loads=load)["rest"]
+        expect(near(math.radians(eq["coordinates"][0]["value"]), lo, 1e-6) and
+               eq["springs"][0]["kind"] == "torsion" and
+               near(math.radians(eq["springs"][0]["angle_deg"]), lo, 1e-6),
+               f"the lever's rest at {math.degrees(lo)} deg: {eq}")
+        d.call("save_project", path=path)
+        d.call("open_project", path=path)
+        d.call("set_active_part", part="hinge rig")
+        back = d.call("list_springs")["springs"][0]
+        expect(back["kind"] == "torsion" and back["mate"] == hinge and
+               back["max_angle_deg"] == 80 and near(back["angle_deg"], 30),
                f"reopened: {back}")
         print("spring_smoke: ok")
     finally:

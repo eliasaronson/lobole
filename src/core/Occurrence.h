@@ -614,8 +614,10 @@ struct Route {
 // or a damper's body and rod, in the part's own frame -- its origin at end
 // a, its Z toward end b -- and the solve places the occurrence there and
 // rewrites the part when the length moves. The BOM, STEP and renders read
-// it with no change. The law and the ends are core/Spring.h.
-enum class SpringKind { Spring, Damper };
+// it with no change. The law and the ends are core/Spring.h. A torsion
+// spring (vNEXT) acts at a revolute or cylindrical mate instead of between
+// two ends: a moment about its axis.
+enum class SpringKind { Spring, Damper, Torsion };
 // One end: a Frame of a part (`at.anchor.frameId`), or -- with `pointMm` --
 // a point in the part coordinates of `at.occurrenceId` (through
 // `at.innerPath`).
@@ -646,6 +648,17 @@ struct Spring {
   double dampingNsPerMm = 0.0;
   double bodyDMm = 0.0, bodyLengthMm = 0.0, rodDMm = 0.0;
   std::optional<double> maxLengthMm;
+  // A torsion spring: on mate `mateId` (a revolute or a cylindrical; `a`
+  // and `b` unset), moment = preloadNmm + rate (freeAngle - angle), N*mm
+  // about the mate's axis (a's connector Z) turning b, positive driving the
+  // mate's rotation up. `angle` is that rotation. Angles in degrees, as
+  // they are stated. Its coil is wireDMm, coilDMm, coils, wound about the
+  // axis at the hinge.
+  uint64_t mateId = 0;
+  std::optional<double> rateNmmPerRad;
+  double freeAngleDeg = 0.0;
+  double preloadNmm = 0.0;
+  std::optional<double> minAngleDeg, maxAngleDeg;
   std::string material;      // a library slug; "" = none (unweighed)
   uint64_t partId = 0;       // the part slot it writes
   uint64_t occurrenceId = 0; // that part's placement here
@@ -660,6 +673,10 @@ struct Spring {
   bool endsResolved = false;
   uint64_t endOccA = 0, endOccB = 0;
   glm::dvec3 endLocalA{0.0}, endLocalB{0.0};
+  // A torsion spring's: the mate's two connector frames in their
+  // placements' coordinates, and its angle now (radians).
+  glm::dmat4 endFrameA{1.0}, endFrameB{1.0};
+  double angleRad = std::numeric_limits<double>::quiet_NaN();
   double builtLengthMm = 0.0;
   uint64_t writtenStamp = 0;
 };

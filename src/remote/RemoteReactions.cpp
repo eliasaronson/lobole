@@ -8,6 +8,7 @@
 #include "core/MateReactions.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/Spring.h"
 #include "remote/results/ReactionResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
@@ -173,12 +174,20 @@ ReactionPose PoseOf(const reactions::Prepared& prep,
                         .indeterminate = r.indeterminate,
                         .held = {},
                         .relation = {},
+                        .spring = {},
                         .unloaded = {}};
     if (j.held)
       row.held = ReactionAlongDofs{A3(r.heldForceN), A3(r.heldMomentNmm)};
     if (coupled.count(k))
       row.relation =
           ReactionAlongDofs{A3(r.relationForceN), A3(r.relationMomentNmm)};
+    if (r.springMomentNmm != glm::dvec3(0.0) ||
+        std::any_of(pr.springs.begin(), pr.springs.end(),
+                    [&](const reactions::SpringLoad& l) {
+                      return l.torsion && l.joint == static_cast<int>(k);
+                    }))
+      row.spring =
+          ReactionAlongDofs{A3(glm::dvec3(0.0)), A3(r.springMomentNmm)};
     if (r.unloaded)
       row.unloaded = true;
     out.mates.push_back(std::move(row));
@@ -191,8 +200,26 @@ ReactionPose PoseOf(const reactions::Prepared& prep,
   out.shared_among = s.sharedAmong;
   if (!pr.springs.empty()) {
     out.springs.emplace();
-    for (const reactions::SpringLoad& l : pr.springs)
-      out.springs->push_back({l.spring, l.name, l.lengthMm, l.forceN});
+    for (const reactions::SpringLoad& l : pr.springs) {
+      ReactionSpring row{.spring = l.spring,
+                         .name = l.name,
+                         .kind = spring::KindName(l.kind),
+                         .length_mm = {},
+                         .force_n = {},
+                         .mate = {},
+                         .angle_deg = {},
+                         .moment_n_mm = {}};
+      if (l.torsion) {
+        if (l.joint >= 0)
+          row.mate = pr.joints[static_cast<size_t>(l.joint)].mate;
+        row.angle_deg = angles::ToDegrees(l.angleRad);
+        row.moment_n_mm = l.momentNmm;
+      } else {
+        row.length_mm = l.lengthMm;
+        row.force_n = l.forceN;
+      }
+      out.springs->push_back(std::move(row));
+    }
   }
   return out;
 }

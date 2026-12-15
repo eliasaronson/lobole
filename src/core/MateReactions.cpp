@@ -321,6 +321,12 @@ struct DisjointSet {
 Solution Solve(const Problem& problem) {
   Solution out;
   out.joints.resize(problem.joints.size());
+  // What each torsion spring passes across its mate, about the axis.
+  for (const SpringLoad& sl : problem.springs)
+    if (sl.torsion && sl.joint >= 0 &&
+        static_cast<size_t>(sl.joint) < out.joints.size())
+      out.joints[static_cast<size_t>(sl.joint)].springMomentNmm.z +=
+          sl.momentNmm;
 
   // The moving bodies, indexed; ground is -1.
   std::unordered_map<uint64_t, int> bodyIndex;
@@ -875,8 +881,20 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
       Refuse(std::string(spring::KindName(sp.kind)) + " '" + sp.name +
              "' does not stand (" + why +
              "), so the force it puts on its ends is not known");
-    out.springs.push_back(
-        {sp, ends->occA, ends->occB, ends->localA, ends->localB});
+    Prepared::PSpring ps;
+    ps.spring = sp;
+    ps.occA = ends->occA;
+    ps.occB = ends->occB;
+    ps.localA = ends->localA;
+    ps.localB = ends->localB;
+    ps.frameA = ends->frameA;
+    ps.frameB = ends->frameB;
+    if (sp.kind == SpringKind::Torsion) {
+      if (const auto j = jointOf.find(sp.mateId); j != jointOf.end())
+        ps.joint = static_cast<int>(j->second);
+      ps.nearRad = asmDoc.FindMateById(sp.mateId)->rotation;
+    }
+    out.springs.push_back(std::move(ps));
   }
 
   if (request.gravity || request.accelerationG != glm::dvec3(0.0)) {
@@ -978,6 +996,37 @@ Problem At(const Prepared& prepared,
   // them together), on the ends that are not ground. A damper is still in
   // statics: it carries nothing.
   for (const Prepared::PSpring& ps : prepared.springs) {
+    if (ps.spring.kind == SpringKind::Torsion) {
+      // About the mate's axis: b turned by the moment, a the other way.
+      const spring::Ends ends{ps.occA,   ps.occB,   ps.localA,
+                              ps.localB, ps.frameA, ps.frameB};
+      const double t = spring::AngleAt(ends, world.at(ps.occA),
+                                       world.at(ps.occB), ps.nearRad);
+      if (const std::string st = spring::StateWhy(ps.spring, t); !st.empty())
+        Refuse(st);
+      SpringLoad sl;
+      sl.spring = ps.spring.id;
+      sl.name = ps.spring.name;
+      sl.kind = SpringKind::Torsion;
+      sl.torsion = true;
+      sl.angleRad = t;
+      sl.momentNmm = spring::MomentNmm(ps.spring, t);
+      sl.joint = ps.joint;
+      p.springs.push_back(sl);
+      if (sl.momentNmm == 0.0)
+        continue;
+      const glm::dmat4 fa = world.at(ps.occA) * ps.frameA;
+      const glm::dvec3 axis = glm::normalize(glm::dvec3(fa[2]));
+      const glm::dvec3 at(fa[3]);
+      const std::string name = "torsion spring '" + ps.spring.name + "'";
+      if (!body.at(ps.occA)->ground)
+        p.loads.push_back(
+            {ps.occA, name, at, glm::dvec3(0.0), -sl.momentNmm * axis});
+      if (!body.at(ps.occB)->ground)
+        p.loads.push_back(
+            {ps.occB, name, at, glm::dvec3(0.0), sl.momentNmm * axis});
+      continue;
+    }
     const glm::dvec3 a =
         glm::dvec3(world.at(ps.occA) * glm::dvec4(ps.localA, 1.0));
     const glm::dvec3 b =
@@ -985,7 +1034,11 @@ Problem At(const Prepared& prepared,
     const double L = glm::length(b - a);
     if (const std::string st = spring::StateWhy(ps.spring, L); !st.empty())
       Refuse(st);
-    SpringLoad sl{ps.spring.id, ps.spring.name, L, 0.0};
+    SpringLoad sl;
+    sl.spring = ps.spring.id;
+    sl.name = ps.spring.name;
+    sl.lengthMm = L;
+    sl.kind = ps.spring.kind;
     if (ps.spring.kind == SpringKind::Spring) {
       std::string why;
       const auto f = spring::ForceN(ps.spring, L, &why);

@@ -1486,7 +1486,10 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   shear, a pin's bending), and `on_a`/`on_b`: the same wrench on each side
   in that part's own coordinates, opposite -- what a part study of it
   loads. `held` and `relation` are in a's connector axes, the free
-  components only.
+  components only, and so is `spring`: what a
+  [torsion spring](#torsion-springs) on the mate passes from a to b about
+  its axis (`moment_n_mm[2]`), which is put on the two parts as a load and
+  so is in neither `moment_n_mm` nor `held`.
 - **Over a motion study.** `study` with `sample` or `samples` (omitted:
   every sample) answers at a stored, current run's poses (a stale or
   missing run is refused, as `motion_value` refuses one): a load on a
@@ -1567,8 +1570,8 @@ inner_path?}`, the mate connector, `frame` the Frame's id) or a point in a
 part's coordinates (`{occurrence, point_mm, inner_path?}`). An end inside a
 flexible placement is refused, since a run does not pose its inner motion
 per sample, and so are an end on a route's or a spring's own part and two
-ends on one occurrence. `kind` is `spring` or `damper`; anything else is
-refused naming the two.
+ends on one occurrence. `kind` is `spring`, `damper` or `torsion`;
+anything else is refused naming the three.
 
 - **A spring** states `free_length_mm`, then `rate_n_per_mm` or a force
   `table` [{length_mm, force_n}] (lengths increasing; a length outside it
@@ -1585,6 +1588,8 @@ refused naming the two.
   motion its force is the damping times the stroke speed, against it.
 - **Either** may state `max_length_mm` (a damper's at most twice its body)
   and `material`, a known slug.
+- **A torsion spring** has no ends: it acts at a mate. See
+  [torsion springs](#torsion-springs).
 
 **Its part.** As a [route](routing.md) does, a spring writes an ordinary
 part, filed in a `Springs` folder and stamped with its owner (the part's
@@ -1624,6 +1629,48 @@ between them (none on a fixed end), and a pose answers `springs`
 at the pose is refused, naming it. A slide held against a return spring
 holds exactly the spring's force.
 
+### Torsion springs
+
+A lever's return spring, a hinge's closer: a moment about a mate's axis
+(vNEXT). `kind: "torsion"` states `mate` (its id, or its name over the
+RPC) instead of ends `a` and `b`, which it refuses beside it; the mate is a
+revolute or a cylindrical, and any other type is refused naming the two.
+
+- **Its law**, in the linear kind's style: `rate_n_mm_per_rad` (N*mm per
+  radian, zero or more), `free_angle_deg`, `preload_n_mm?`. The moment is
+  `preload + rate (free_angle - angle)`, N*mm about the mate's axis (a's
+  connector Z), turning b about it, positive driving the mate's rotation
+  up and putting its opposite on a. `angle` is the mate's rotation, the
+  value `set_mate` reads in degrees: read off the two connector frames, b's
+  X turned about a's Z, on the turn nearest the mate's own value
+  (`spring::AngleAt`).
+- **Its limits**, optional: `min_angle_deg`, `max_angle_deg`, where it is
+  wound solid or its legs meet a stop. Past one it is refused as a linear
+  spring past solid is (`under_min`, `over_max`).
+- **Its coil**, `wire_d_mm`, `coil_d_mm` (mean), `coils`, as the linear
+  kind's: its part is a helix about the mate's axis, centred on the hinge
+  and wound a tenth of a wire apart, which turns with the mate's a side
+  and does not change with the angle (its legs are not drawn). The BOM's
+  designation is "torsion spring, wire 2 mm, coil 16 mm, 5 coils, free at
+  -15 deg, 120 N*mm/rad".
+- **Where it reads.** `list_springs` answers its `angle_deg` and
+  `moment_n_mm` where it stands; `spring_report` and a run's `springs` per
+  sample its `angle_deg`, `angle_per_driver` (degrees per degree or per mm
+  of the driver) and `moment_n_mm`, the range of each, and `under_min_at`;
+  mate reactions put the moment on its mate's two parts and answer the
+  pose's `springs` with `kind`, `mate`, `angle_deg` and `moment_n_mm`, and
+  its mate's row `spring`; [the rest pose](#the-rest-pose) takes its
+  moment's virtual work through the mate's turn. A mate removed or
+  suppressed leaves it not standing, saying so.
+
+Checked by hand through the real pipeline
+(`tests/test_spring_equilibrium.cpp`): a steel lever hinged at its end
+rests where `k (t - t0) - preload = m g r cos t` (the root bisected to the
+last bit, against the lever's pose, to 1e-6 rad), with its stiffness `k +
+m g r sin t` and the spring's moment the weight's; held there the hinge
+holds nothing and passes `preload + k (t0 - t)`; held at another angle
+with no weight it holds exactly `k (t - t0)`.
+
 **Interchange.** The part is an ordinary part: the [BOM](#bill-of-materials)
 has its row with a `designation` ("coil spring, wire 3 mm, coil 20 mm, 10
 coils, free 80 mm, 2 N/mm", or the damper's body, rod and damping), and
@@ -1657,8 +1704,9 @@ assembly at rest as one undo step. The model is
 - **The generalised force** on each coordinate is the virtual work of every
   load [mate reactions](#mate-reactions) collects -- each body's weight at
   its centre of mass, each stated load (its moment through its body's
-  turn), each spring's force along its line -- per unit of the coordinate,
-  read off the poses a small step either side.
+  turn), each spring's force along its line, each torsion spring's moment
+  through its mate's turn -- per unit of the coordinate, read off the poses
+  a small step either side.
 - **The rest** is the potential energy's minimum: a damped Newton
   iteration on those forces, the stiffness their central differences. Each
   curvature is taken by its size, so a step never climbs toward a maximum,
@@ -1673,7 +1721,8 @@ assembly at rest as one undo step. The model is
 The answer, per coordinate: the mate, `dof`, `start` and `value` (deg or
 mm), `force_left` (the generalised force at rest, N*mm about a turn or N
 along a slide) and `stiffness` there (N*mm/deg or N/mm); each spring's
-`length_mm` and `force_n`; every occurrence the rest moved, with its
+`kind`, `length_mm` and `force_n` (a torsion spring's `angle_deg` and
+`moment_n_mm`); every occurrence the rest moved, with its
 position and how far it moved; and `residual`, the worst force left as a
 fraction of the loads' own scale (each load's size times its reach).
 
@@ -1706,7 +1755,8 @@ Checked against hand calculations through the real pipeline
 (`tests/test_spring_equilibrium.cpp`): a steel block on a sprung vertical
 slide rests at `x = m g / k` below the spring's free length; a lever lifted
 by a spring rests at the angle where the spring's moment balances its
-weight's; a four-bar with a spring and a load rests where a motion study's
+weight's, and one on a [torsion spring](#torsion-springs) where `k (t -
+t0) - preload = m g r cos t`; a four-bar with a spring and a load rests where a motion study's
 own poses show the energy flat and least, and mate reactions hold its
 crank there with no torque.
 
@@ -1718,9 +1768,11 @@ spring is made with defaults derived from what it spans -- free at the
 length it spans now, the coil a quarter of that, the wire an eighth of
 the coil, coils to a pitch of three wires, and the rate a steel coil's
 (`G d^4 / (8 D^3 n)`, G = 79.3 GPa). The Model panel's Springs section
-lists each with its length and force where it stands (or `refused`, the
-reason in its tooltip), edits the free length, rate and preload (a
-damper's damping) as one undo step each, and removes it.
+lists each with its length and force where it stands (a torsion spring's
+kind, angle and moment; or `refused`, the reason in its tooltip), edits the
+free length, rate and preload (a damper's damping; a torsion spring's rate,
+free angle and preload) as one undo step each, and removes it. A torsion
+spring is made over the RPC (`add_spring kind: "torsion"`).
 
 ### The rest pose in the GUI
 
@@ -1730,7 +1782,9 @@ springs** (`###motion_settle`) and **Weight** beside it
 [the rest pose](#the-rest-pose) does, with each moving part's weight or
 without, and the assembly is left at rest as one undo step. Under it the
 window says what it came to -- each free mate's value and each spring's
-length and force -- or, in red, why it has no rest.
+kind, length and force (a torsion spring's angle and moment) -- or, in
+red, why it has no rest. A spring refused over a run is named with its
+kind under the run's verdict.
 
 ## Assembly sequences
 
