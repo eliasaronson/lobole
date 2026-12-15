@@ -82,12 +82,15 @@ def check_generated_surface(app):
            "the feature-type table should carry Frame (v86)")
     # (d) a typo'd keyword is caught HERE, naming what the method takes.
     refused(lambda: app.add_part(named="x"), "named", "it takes", "name")
-    # ...and for a method with no typed contract it is the refusal the app
-    # would send, class and diagnostic, without the round trip.
-    # Any such method will do: a refused call runs no handler.
-    name = next(m for m in sorted(app.methods())
-                if m not in app._schemas and not getattr(app, m).free_form
-                and m.startswith(("list_", "get_")))
+    # ...and it is the refusal the app would send, class and diagnostic,
+    # without the round trip. Every row but set_settings is typed now
+    # (rpc_typed_requests_gate), so the method is an untyped one while any
+    # is left and a typed one after. Any will do: a refused call runs no
+    # handler.
+    readers = [m for m in sorted(app.methods())
+               if not getattr(app, m).free_form
+               and m.startswith(("list_", "get_"))]
+    name = next((m for m in readers if m not in app._schemas), readers[0])
     seen = {}
     for side, call in (("client", lambda: getattr(app, name)(typo_key=1)),
                        ("app", lambda: app.call(name, typo_key=1))):
