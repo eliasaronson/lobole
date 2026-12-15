@@ -593,7 +593,7 @@ TEST_CASE("contact: a roller's pin round-trips and loads from its golden",
   if (const char* out = std::getenv("LOBOLE_WRITE_ROLLER_GOLDEN"))
     REQUIRE(DocumentIO::SaveAssembly(p.rig.asmDoc, out).has_value());
   const fs::path golden = fs::path(TestSourceDir()) /
-                          "tests/golden/assembly/vNEXT-contact-roller.json";
+                          "tests/golden/assembly/v299-contact-roller.json";
   auto g = DocumentIO::LoadAssembly(golden.string());
   REQUIRE(g.has_value());
   const Relation& gr = (*g)->GetRelations()[0];
@@ -1080,7 +1080,7 @@ TEST_CASE("contact: a groove's pose round-trips and loads from its golden",
   if (const char* out = std::getenv("LOBOLE_WRITE_GROOVE_GOLDEN"))
     REQUIRE(DocumentIO::SaveAssembly(t.asmDoc, out).has_value());
   const fs::path golden = fs::path(TestSourceDir()) /
-                          "tests/golden/assembly/vNEXT-contact-groove.json";
+                          "tests/golden/assembly/v299-contact-groove.json";
   auto g = DocumentIO::LoadAssembly(golden.string());
   REQUIRE(g.has_value());
   const Relation& gr = (*g)->GetRelations()[0];

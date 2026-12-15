@@ -1414,11 +1414,11 @@ json RelationToJson(const Relation& r) {
     if (r.followerBody != 0)
       j["follower_body"] = r.followerBody;
     j["toward"] = r.toward < 0 ? "negative" : "positive";
-    if (r.rollerMate != 0) { // vNEXT: a roller on its own pin
+    if (r.rollerMate != 0) { // v299: a roller on its own pin
       j["roller"] = r.rollerMate;
       j["roller_phase"] = r.rollerPhase;
     }
-    if (r.grooved) { // vNEXT: captive in a groove, the pose it was made in
+    if (r.grooved) { // v299: captive in a groove, the pose it was made in
       j["groove"] = {{"a", r.grooveA}, {"b", r.grooveB}};
     }
   }

@@ -945,7 +945,7 @@ struct Relation {
   uint64_t camOccurrence = 0, followerOccurrence = 0;
   uint64_t camBody = 0, followerBody = 0;
   int toward = 0;
-  // A ROLLER on its own pin (vNEXT,
+  // A ROLLER on its own pin (v299,
   // docs/assemblies/relations.md#a-roller-on-its-own-pin): the revolute or
   // cylindrical mate it turns on (0 = none: the follower touches itself).
   // The relation then also turns that pin, rolling without slip, and
@@ -953,7 +953,7 @@ struct Relation {
   // zero, set where the relation is made so adding it moves nothing.
   uint64_t rollerMate = 0;
   double rollerPhase = 0.0;
-  // A follower CAPTIVE in a groove (vNEXT,
+  // A follower CAPTIVE in a groove (v299,
   // docs/assemblies/relations.md#grooves-barrel-and-face-cams): the pose it
   // stood in, free between two walls, when the relation was made -- a's
   // value and b's (radians or mm). It picks the wall the follower rests
