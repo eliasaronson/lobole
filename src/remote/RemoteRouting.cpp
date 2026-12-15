@@ -85,8 +85,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "#clearance) -- and of the routes solved before it (those that do not "
      "steer, then higher `priority`, then lower id), the pair keeping the "
      "larger clearance, its `route_clearance` check naming the route; "
-     "`bundled_with` [routes] names those it may touch (a shared stop "
-     "bundles too). "
+     "`bundled_with` [routes] names those it may touch where their stops "
+     "stand together (one bore shared bundles unnamed), over the stop and "
+     "the lead it needs to bend clear; elsewhere the pair is measured. "
      "`segments` [[a, b], ...] (node ids, 1 = the first of `nodes`, or "
      "names) makes a hose or cable a TREE: a breakout is a via point with "
      "three or more segments, its first two its trunk "
@@ -829,8 +830,9 @@ const Route& RouteArg(const AssemblyDocument& a, const json& v) {
   return *r;
 }
 
-// `bundled_with` [route ids or names]: the routes `r` is not measured
-// against (docs/assemblies/routing.md#routes-keep-clear-of-each-other).
+// `bundled_with` [route ids or names]: the routes `r` may touch where a stop
+// of each stands together (docs/assemblies/routing.md
+// #routes-keep-clear-of-each-other).
 // A route that is not there, `r` itself, or one named twice is refused.
 void ReadBundles(const RpcParams& p, const AssemblyDocument& a, Route& r) {
   if (!p.contains("bundled_with"))
