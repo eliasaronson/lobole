@@ -714,7 +714,7 @@ that matches): the frame from its cut list; plates under 5 mm laser-cut
 hubs, discs, centres, rockers and the brackets machined, the wishbones,
 links and tabs welded, the CFRP parts laid up, each with a drawing; the
 bought parts with vendor and part number (AMK DD5-14-10-POW-18600-B5,
-ISR 22-049, Öhlins GTTX25, Tilton 76-625 and 72-577, SKF 71816 CDGB/P4 +
+ISR 22-048 and 22-049, Öhlins GTTX25, Tilton 76-750, 76-875 and 72-577, SKF 71816 CDGB/P4 +
 61814-2RS1, the Keizer KA-08-08-9 / KA-08-07-8 shells and the Hoosier
 43075 as two rows, a Kirkey SFI 45.2 sheet for the pad), the motor,
 caliper, dampers, rim shells and tire weighed at their catalogue mass by a
@@ -1599,11 +1599,10 @@ no screw holds, a joint says what does: a hose's end on its barb (`clamp`,
 the worm-drive clip), a cable's end on its terminal, a button in its panel
 (the M22 fixing adapter), the cell block in its case (`bond`), a sensor in
 its manifold. `check_attachment` with the frame as the ground, restricted
-to `Systems (car)` and the systems' parts the motors carry: **773 of 775
-leaves reach the frame** (the two TS duct footwell covers float: their
-strap joint is refused, 131 mm off the post), and the car's
+to `Systems (car)` and the systems' parts the motors carry: **all 676
+leaves reach the frame**, and the car's
 `attached` requirement (in `Car with driver`: every system and the
-driver) holds 1758 of 1762.
+driver) holds 1610 of 1610.
 
 **Every part has a source** (`set_part_source`): bought with the vendor's
 part number (and its catalogue mass where the vendor gives one, the
@@ -1751,6 +1750,41 @@ each with a 3/8 in tail; supply into the front port, return from the rear.
 The header tank's outlet feeds the radiator's outlet tank (1/4 in), its
 overflow (a tail out of the neck's rear) the catch can's side inlet.
 
+**The catch cans and the vents** (T 7.2.6, T 7.2.8, T 7.2.9; rows in
+`stage_systems.catch_can_rows` and the `Zone T 7.2.8 catch cans` box of
+`stage_systems.zones`):
+
+- **Size**: the OBP can holds 0.5 L against the most its circuit can push
+  into it, the coolant's expansion from 20 to 100 C (1.3 L x (998.2 /
+  958.4 - 1) = 0.054 L), and T 7.2.6's 10 % of the circuit (0.13 L).
+- **Place**: a `contained_in` row against a box from the firewall's rear
+  face (the hoop's rear surface, the stand-off and both layers, x 1175.1)
+  to 400 mm behind the frame, under the centre of Percy's shoulder circle (z
+  493). Its inlet barb, the can's foremost point, stood 1.1 mm ahead of
+  that face; the can moved 3 mm aft.
+- **The vent hose** (`fs_systems.catch_can_vent`, `Catch can vent hose (1/4
+  in silicone)`, a route): from the breather's barb up over the can, back
+  to x 1300 beside the rear bay's second diagonal, clamped to it, down
+  outboard of it to z 130, back over the hose to the rear motor (which
+  holds y 318-336 at z 85-105 from x 1283 to 1345, where the first drop
+  ran through it) to x 1365, and straight down outboard of the rear lower
+  rail through a hole in the undertray (`stage_systems.vent_openings`: an
+  `add_opening` through the hose, round, 1 mm all round) to 0.5 mm under
+  the undertray's underside (z 35.5; the chassis' bottom 42.3). The row
+  checks its bore (6.35 mm, T 7.2.9's 3 mm), its end under the chassis,
+  a `ray_cast` down from it meeting nothing, and one up from under its
+  wall meeting the hose first: the first ray alone passed an end inside
+  the undertray, since a ray starting in a solid does not see it.
+- **At the tilt** (T 2.9.3's `vents` row, `fs_tilt.vents`, in
+  `car_mass.json` `tilt_vents`): each vented volume's inside (the header
+  tanks, the catch cans, the brake reservoirs) sampled as coaxial
+  cylinders, tilted 60 deg plus the body's roll to either side, filled to
+  its fill (the header tank to its cold line, half its body; the catch can
+  to the 0.054 L it can receive, 10.8 %; a brake reservoir to its MAX
+  line, 80 %): the vent must stand over the fluid's surface. The header
+  tanks keep 22.3 mm, the catch cans 49.8, the brake reservoirs 4.0 (the
+  cap's vent over the diaphragm, on its axis).
+
 **Moulded where a straight hose has no room.** A 3/4 in Samco straight
 hose bends no tighter than 77 mm; the runs between parts fixed to the car
 (radiator to pump, pump to the enclosure's upper union, its lower union
@@ -1855,12 +1889,13 @@ the hoses and every hose but the motors' (the rule's exception) to the
 tallest driver's body under that plane, against the TS firewalls and the
 covers below (`fs_sight.WATER_COVERS`), each counted only with its
 rating recorded on its part (`service_max_c`: the aluminium 100 C, the FR-4
-130 C, the silicone 200 C, the cover panels' layup 100 C). On the built car
-it fails: the covers below, as parts, leave lines past their edges that
-the polygons the generator cast against closed (through the shield's
-cut-outs round the radiator's tabs, low, and over its top through the
-unrated sidepod skin and cockpit surround: [lines of sight and
-envelopes](#lines-of-sight-and-envelopes)).
+130 C, the silicone 200 C, the cover panels', sidepods' and cockpit
+surround's layup 100 C). On the built car it fails (810 038 of 24.6
+million lines, 2026-12-15): the covers below, as parts, leave lines past
+their edges that the polygons the generator cast against closed, through
+the shield's cut-outs round the radiator's spacers and bolts and the
+pump's bracket, through the seat and between the frame's tubes ([what the
+app found](#lines-of-sight-and-envelopes)).
 
 - **The coolant shield** (`fs_systems.coolant_shield`, one part a side):
   1 mm 5052-H32, bent and riveted. Its wall stands on the faces of tabs on
@@ -1886,7 +1921,8 @@ envelopes](#lines-of-sight-and-envelopes)).
   bay lid, the hoses through grommeted holes.
 - **The catch cans' guards**: a 1 mm plate on a tab on each main hoop leg's
   rear face, in the hoop's plane ahead of the catch can (moved 10 mm
-  aft for it), the overflow hose through a grommeted hole.
+  aft for it, and 3 more so its inlet barb is behind the firewall's rear
+  face, T 7.2.8), the overflow hose through a grommeted hole.
 - **The footwell's side and slant panels and the side panel behind the
   front hoop** (`fs_bodywork.COOLANT_COVER_PANELS`) are the cover ahead
   of the shield: the radiators see the driver's feet through the sidepod
@@ -2269,9 +2305,11 @@ frame against the straight line from where it leaves (`systems.json`
 - **The pedal box had no over-travel.** The bar's travel from each
   circuit's fluid (Tilton's dead stroke, the calipers' take-up, the
   circuit's compliance per bar: ESTIMATED, `fs_controls.circuit_stroke`)
-  puts the full travel at T 6.1.10's 2 kN at 15.0 deg over the balance
-  range (40/60 to 60/40); with a circuit failed the bar cocks to its stop
-  (10 deg, ESTIMATED) and the pedal goes at least 17.4 deg at a touch. The
+  puts the full travel at T 6.1.10's 2 kN at 11.4 deg over the balance
+  range (40/60 to 60/40; with the 3/4 + 7/8 in bores, [the brake
+  test](#the-brake-test-in-111)); with a circuit failed the bar cocks to
+  its stop (10 deg, ESTIMATED) and the pedal goes at least 14.5 deg at a
+  touch. The
   pad met the MC bracket's top (z 245) at ~15 deg and the bar's sleeve the
   bracket at 17.5: a failed circuit had nothing left to brake with (T
   6.1.2) and no travel for a BOTS. Now the pivot is under the pad's face
@@ -2279,16 +2317,22 @@ frame against the straight line from where it leaves (`systems.json`
   cylinders' flanges, under the pad's sweep; its braces meet it at 150),
   the reservoirs stand 26 mm outboard of their cylinders on a shelf at 165
   (out of the pad's 70 mm, their feed hoses bent across under it): the
-  pedal's stop is the pad on the bracket at 29.7 deg, where one circuit
-  still makes 242 bar against the 38 the brakes were sized on (T 6.1.2).
+  pedal's stop is the pad on the bracket at 29.7 deg, where either
+  circuit alone still makes its 1.5 g pressure (the rear 663 bar against
+  26, the front 239 against 39: T 6.1.2).
 - **BOTS (T 6.2)**: Eaton's M22-PV (38 mm latching mushroom, pull to
   release: push-pull, T 6.2.3) with an NC M22-K01 in the shutdown circuit,
   on a 3 mm flap over the reservoirs' shelf, facing the pad's back: the
-  pad meets it 0.2 deg past the full travel and latches it at 17.0 deg,
-  before the least failure travel (17.4); past that the flap's spring
+  pad meets it 0.2 deg past the full travel and latches it at 13.5 deg,
+  before the least failure travel (14.5); past that the flap's spring
   hinge (3 N m, ESTIMATED designation) gives and the flap folds forward
-  over the shelf (26.5 deg of its 43 at the pedal's stop), so nothing is
-  crushed. Ahead of the pedal, out of the driver's hands (T 6.2.2). Its two
+  over the shelf (34.8 deg of its 43 at the pedal's stop), so nothing is
+  crushed. The hinge's fixed leaf is screwed to the shelf by two M4 button
+  heads across its width, 9 mm either side of the pedal's line and 5.2 mm
+  ahead of the MC bracket's face (`fs_controls.bots_hinge_holes`): along
+  the leaf, as they were, the larger bores' flap put the rear screw in the
+  bracket's top edge; off the line by more, their nuts meet the
+  cylinders' M8 flange nuts under the shelf. Ahead of the pedal, out of the driver's hands (T 6.2.2). Its two
   wires in the loom's new pedal branch (a junction over the pedal box, the
   APPS down from it, the BOTS across over the cylinders, held on the
   footwell's top diagonal).
@@ -2515,6 +2559,37 @@ seat at 0.4) ([the plan](../../docs/plans/route-clearance-solve.md)). The car
 stage's routes step, 34 runs stating a clearance among them, takes
 13-24 s.
 
+**Routes keep clear of each other** too (the app's `route_clearance`
+row: a route is steered clear of the routes solved before it,
+docs/assemblies/routing.md#routes-keep-clear-of-each-other). What the
+design states:
+
+- **Bundled** (`stage_systems.ROUTE_BUNDLED`): the two 3/4 in hoses at the
+  TS bay's wall, pump to inverter and inverter to tee, leave its upper
+  and lower unions side by side, 3.6 mm apart where they run together.
+  They are one bundle, not a pair to hold 5 mm apart.
+- **Solved first** (`stage_systems.ROUTE_PRIORITY`): the brake hoses.
+  Each one's run is set by its corner's travel, its length cut to it and
+  checked over the motion; a coolant hose round it has length to spare
+  and steers.
+
+What is left (2026-12-15), each pair's later route failing its row:
+
+| pair | gap | kept |
+|---|---|---|
+| header to radiator, beside the hose to the front motor | 3.35 | 5 |
+| hose from the front motor, beside the hose to the front motor | 2.55 | 3.5 |
+| hose to the rear motor, across the rear brake hose over the travel | -10.5 at one end of the travel (5.3 built) | 10 |
+
+The last is two runs to one moving corner that cross as it travels:
+built they pass 5.3 mm apart, but over most of the travel the coolant
+hose goes through the brake hose (the motion check in `cooling_hoses`,
+`route_gap_mm` at each pose). Neither steers out of it within its reach:
+the coolant hose wants a via that holds it above the brake hose's path
+at the upright, or the two runs clipped together to the upright as one
+bundle that moves with it. Before the brake hoses were solved first the
+brake hose took the failing row (T 6.1.8).
+
 ### Lines of sight and envelopes
 
 The rules that ask what can be seen, what a line crosses or what lies
@@ -2551,8 +2626,25 @@ points sampled off its own descriptors.
   team reads them:
   - **a firewall's or a cover's own fasteners are firewall or cover**:
     the leaves riding one (`attached_to`, followed through a stack:
-    `fs_sight.riding`), picked by occurrence, never by a part's name. The
-    seat is neither.
+    `fs_sight.riding`), picked by occurrence, never by a part's name, and
+    the fasteners of what is bolted to it, up to two bolted joints away
+    (`BESIDE_HOPS`: the inverter enclosure's rib bolts, the LV plate's
+    stand-offs; a bolt that seals a hole in the firewall is the
+    firewall's whatever it holds). The seat is neither.
+  - **the firewall's edge is sealed to the main hoop**: its outline runs
+    on the hoop's centreline up to its top (`fs_controls.firewall`), so
+    the hoop below that top is its edge (`fs_sight.firewall_seals`: the
+    hoop clipped at `z_top`).
+  - **a run through the firewall is firewall inside its thickness**: each
+    run through its holes (the LV loom and the rear brake trunk in their
+    grommets, the HV DC and phase cables in theirs) counted only between
+    the firewall's two faces (`line_of_sight`'s `by` clip,
+    [line of sight](../../docs/inspect/README.md#line-of-sight)); its
+    section seals the hole. A grommet's bore is the run's size
+    (`stage_systems.FW_GROMMET_BORE` 0: the lips seal on it). The TS bay
+    lid is cut round the main hoop plane's low V legs, each through a
+    split silicone grommet (`fs_systems.lid_grommets`), and those legs
+    are firewall where they pass it.
   - **the tubes the firewall is cut round are firewall where they pass
     it** (T 4.8.5: a pass-through sealed round it; T 4.8.8: the chassis may
     protrude through it): `by` takes the frame's leaf with only those
@@ -2565,8 +2657,10 @@ points sampled off its own descriptors.
     the comment (`fs_systems.set_service`; 6061-T6 100 C, FR-4 130 C, the
     silicone 200 C, the panels' layup 100 C: `fs_car.PANEL_SERVICE`, the
     class's figure for the layup specified, to confirm on the prepreg's
-    sheet). `cover_ratings_c` in the receipt names each, and a part with
-    none covers nothing.
+    sheet; the sidepods and the cockpit surround are that layup too,
+    `fs_car`). `cover_ratings_c` in the receipt names each, and a part
+    with none covers nothing. The firewall, its sealed edge and the runs
+    in it are covers as well.
   The sources are every TS part inside the RPE (the
   outboard wheel motors' leads are EV 4.4.3's) and the TSAC's walls and
   lid; the plain water's are the radiators, pumps, header tanks, catch
@@ -2607,40 +2701,37 @@ the driver as rods (a trunk of radius 100) and each source as at most
   2026-12-13, 22 of 23 sources had lines to the driver that crossed no
   firewall: through the clearance beside the TS bay's and the firewall's
   bolts, past the tubes through the firewall's holes, and through the
-  holes' gaps. With those readings ([above](#lines-of-sight-and-envelopes):
-  the fasteners, the tubes where they pass, the tubes' grommets) and the
-  routes' grommets, **11 of 23 pass** (the TSAC lid 28 812 failing lines
-  -> 2 595, the junction box 24 947 -> 795, the HVD 15 704 -> 0, the cable
-  gland 17 123 -> 0). What is left (2026-12-14), by where the lines cross:
-  - through the **LV loom's own section in its grommet** at (y -80, z 327):
-    the TSAC lid and wall, the junction box, the data logger and its
-    fuse, the BSPD sensor, the TSMP resistor. The grommet is the
-    firewall; the run in its bore is not counted, because a route's part
-    is one body along its whole run and `by` cannot take only the piece
-    in the panel (docs/plans/pass-through-cutouts.md).
-  - through the **HV DC cables' own sections** where they pass the
-    firewall low on the left (y 205-236, z 130-160; 4 480 lines): the
-    cables are generator parts, not routes, so their holes have no
-    grommet or gland yet (the same plan).
-  - **inside the TS bay**, never crossing the main firewall: the LV
-    battery (86 lines; out past the skirt's top to the left upper arm)
-    and the inverters (245 and 230; past the bolts of the inverter
-    enclosure's centre rib and the LV plate's stand-offs).
+  holes' gaps. With the readings above (the riding fasteners two bolted
+  joints away, the hoop as the firewall's sealed edge, the runs in its
+  thickness, the tubes' grommets) and the lid's grommets round the hoop's
+  V legs, **14 of 23 pass** (2026-12-15): 570 failing lines of 30.4
+  million, from 10 937 in 12 sources on main's build the day before. The
+  rest, by where the worst 64 of each cross the firewall's plane:
+  - **inside a run where it passes the firewall**: the LV loom's sleeve
+    (y -80, z 327) and the rear brake trunk's tube (y 250, z 327). The
+    run is counted as firewall between the firewall's faces, but the ray
+    reads a tube's inside as empty (a crossing pairs with the next), so a
+    line down the loom's sleeve over its wires, or down the brake line's
+    bore, passes. The TSAC's lid (121 lines) and wall (41), the HV DC
+    cables (245), the junction box (30), the logger and its fuse (6) and
+    the TSMP resistor (3) see the driver's left arm this way.
+  - **inside the TS bay, never crossing the firewall's plane**: the LV
+    battery's case (33) and cells (91), out past the skirt's top to the
+    left upper arm, as before.
   The firewall's outline was not extended: no line of these crosses its
-  plane past its edges, at the top corners or outboard of the hoop's
-  legs.
+  plane past its edges.
 - **T 7.2.3 fails** (before: 1 148 736 rays, 0 missed): 26 of 28 sources,
-  0.2-14 % of their lines. The bulkhead unions pass (134 and 138 -> 0,
-  the shields' own fasteners counted). A cover counts only with its
-  recorded rating, so every cover is as before; the rest are within 1-3 %
-  of main's (the catch can 199 374 -> 188 817 of its lines, the
-  radiator 104 774 -> 104 599, the hose clamps 192 373 -> 186 453). The
-  shields were not extended. The paths, traced on the radiator: low,
-  through the shield's cut-outs round the radiator's weld-on tabs (each
-  tab fills its cut-out but for the margin, and is no cover), and
-  inboard to the thighs and feet; high, over the shield's top (z 382)
-  through the sidepod's skin and the cockpit surround, which carry no
-  rating, to the upper arms and trunk.
+  810 038 failing lines of 24.6 million (main's build: 1 672 058). The
+  readings halved it: the covers' own fasteners, the firewall as a cover,
+  and the rated sidepods and cockpit surround. Traced on the radiator
+  (68 435 of 1 399 697), the pump (36 287) and the hose from the pump to
+  the inverter (87 343): low, through the shield's cut-outs round the
+  radiator's spacer stacks and bolts and the pump's bracket and tabs
+  (each cut-out is its part's section and a 3 mm margin, and those parts
+  are not covers); through the seat, which counts for neither rule; and
+  between the frame's tubes, which are not counted as a cover (the frame
+  alone closed 17 412 of the radiator's 50 206 failing lines in an
+  experiment on an earlier build, a reading not taken).
 - **T 2.3.1 passes** (before: 74 400 rays, 13 leaks, 0.018 %; on the
   build of 2026-12-13, 621 of 71 040, 0.87 %): 24 of 71 040 rays leak
   (0.034 %, under `B.LEAK_MAX` 0.1 %). The coolant shields close the
@@ -2663,17 +2754,13 @@ checked before them is recorded stale.
 ### What is checked, and where
 
 - **Clashes**: the car_checks stage's sweep (`car_checks.json` `clash`),
-  every systems part among the car's: **0 pairs to resolve** (1144 leaf
-  clashes, 14 designed, 1077 touching; 2026-12-14).
+  every systems part among the car's: **0 pairs to resolve** (1145 leaf
+  clashes, 13 designed, 1079 touching; 2026-12-15).
 - **Sources** (`systems.json` `sources`): 222 rows, 0 failing; the car's
   486, 0 failing.
-- **Attachment** (`systems.json` `attachment`): 767 checked, 765 held
-  (102 welds, 102 clamps, 12 clips, 12 bonds, 124 route ends, the rest
-  by fasteners and seats). **Not held: the two TS duct footwell covers**:
-  their rear end plate does not build (the duct's mouth hole, 6 mm of
-  grommet round the duct, crosses the plate's 40 mm height) and their
-  strap to the footwell's post is refused (the faces 131 mm apart as the
-  app finds them): `fs_hv.footwell_cover`, open. The
+- **Attachment** (`systems.json` `attachment`): 676 checked, 676 held
+  (2026-12-15); the car and driver's `attached` requirement holds 1610 of
+  1610 (`car_checks.json` `held`). The
   accelerator pedal turns on an M12 8.8 pivot bolt through the pedal box's
   throttle clevises (`stage_systems.accelerator_pivot`, after the mounting
   round drills the brake pedal's), the steering wheel is held by the quick
@@ -2897,8 +2984,10 @@ below are in `systems.json` `round4` (and its `extra_rules`).
 
 ### The brake system
 
-- **Two circuits (T 6.1.2)**, each from a Tilton 76-625 (5/8 in, the
-  pedal stage's choice) through its top -3AN outlet (the end port is
+- **Two circuits (T 6.1.2)**, the front from a Tilton 76-750 (3/4 in)
+  and the rear from a 76-875 (7/8 in), the pedal stage's choice
+  ([the brake test](#the-brake-test-in-111)), each through its top -3AN
+  outlet (the end port is
   plugged: a fitting there would stand ahead of the bulkhead's rear plane,
   T 3.20.1) into the BSE manifold (its pressure sensor), so the BSE reads
   each circuit. The front circuit tees in the manifold; the rear one in a
@@ -2996,50 +3085,80 @@ below are in `systems.json` `round4` (and its `extra_rules`).
 IN 11.1.1 asks all four wheels locked in a straight stop, with the TS
 switched off (IN 11.1.3: no regenerative torque). `fs_brakes.lock_forces`
 predicts it as the `calc` row `IN 11.1.1`, which the `test` row `IN 11.1`
-reads: from the controls' pedal ratio (4.12) and the two 5/8 in master
-cylinders (one a circuit, front on cylinder 1), the balance bar's range
-(`fs_controls.BIAS_RANGE`: the front circuit's share 0.40-0.60), the
-ISR 22-049 on every corner (one 25 mm piston a side), the disc's 88.5 mm
-effective radius, the pads' 0.45, the Hoosier's peak 1.60
-(`fs_laptime.MU`) at the loaded radius, and the car's mass, CoG height
-and front share with its driver (`car_mass`). Quasi-static and rigid:
-the first axle locks where its brake force meets mu of its load under
-the deceleration both brake, the second where its own meets mu of its
-load at mu g. `car_dynamics` computes it, `car_rules` reports it on `Car
-with driver`.
+reads, per circuit: the controls' pedal ratio (4.12), each circuit's
+master cylinder and its calipers, the balance bar's range
+(`fs_controls.BIAS_RANGE`: the push to the front cylinder 0.40-0.60), the
+disc's 88.5 mm effective radius, the pads' 0.45, the Hoosier's peak 1.60
+(`fs_laptime.MU`) at the loaded radius, and the car's mass, CoG height and
+front share with its driver (`car_mass`). Quasi-static and rigid: the
+first axle locks where its brake force meets mu of its load under the
+deceleration both brake, the second where its own meets mu of its load at
+mu g. `car_dynamics` computes it, `car_rules` reports it on `Car with
+driver`.
 
-The car (330.7 kg with its driver, CoG 260 mm high, 46.6 % on the front):
+**The parts.** The rear locked first at every setting the bar allowed
+(the ideal front share 0.736 against the bar's 0.60, the same caliper and
+bore on both circuits). Two real parts move it:
 
-| front share | locks first | rear locks at | front locks at | all four at |
+- **ISR 22-048 at the front** (`fs_corner.CALIPER_FRONT`): the 22-049's
+  four-piston sibling, 4 x 25 mm (two a side), 0.46 kg; the rear keeps the
+  22-049 (one a side). The front circuit's gain doubles (793 against
+  396.5 N of brake force per MPa). Its length and pad pitch are
+  ESTIMATED (108 mm, 84 mm between the mounting bolts) until ISR's
+  drawing is read; it turns 8.6 deg further round the disc than the rear
+  so its inlet end stays where the rear's is (`fs_corner.caliper_angle`),
+  inside the rim's channel the hard line runs in.
+- **The master cylinders**: of every pair of Tilton 76-series bores, those
+  whose bar brackets the ideal front share over mu 1.4-1.8 (0.715-0.786 on
+  the spec's car), and of those the least pedal force for 1.5 g at the
+  ideal whose BOTS still latches before a failed circuit's least travel
+  (T 6.2.1, `fs_controls.bots`) with each good circuit still reaching its
+  1.5 g pressure on the pedal's stop (T 6.1.2): **76-750 front, 76-875
+  rear**, the bar's front share 0.645-0.803, the ideal at 0.525 of its
+  range.
+
+The lighter pairs fail T 6.2.1's travel, not the balance: the front
+circuit's eight pistons take twice the rear's fluid, so a smaller front
+bore is a longer stroke, and the BOTS must latch past the full travel and
+before a failed circuit's. 5/8 + 0.700 (343.6 N on the spec's car) latches
+at 19.3 deg against 16.2; 0.700 + 0.8125 (445.5 N, under the 450 target)
+at 15.21 against 14.95, 0.26 deg short; 3/4 + 7/8 latches at 13.46 against
+14.47 (`controls.json` `pedals.bores_passed_over` lists the pairs passed
+over). The fluid figures behind the travel (`MC_DEAD`, `CAL_TAKEUP`,
+`CIRCUIT_MM3_BAR`, `BAR_COCK_MAX_DEG`) are ESTIMATES: measured on the car,
+0.700 + 0.8125 may pass and is the first pair to try.
+
+The car as built (331.3 kg with its driver, CoG 260 mm high, 46.7 % on the
+front; the ideal front share 0.737, the bar's 0.645-0.803; the first
+column the push to the front cylinder):
+
+| push to the front | locks first | rear locks at | front locks at | all four at |
 |---|---|---|---|---|
-| 0.40 (the bar's rear end) | rear | 386 N | 1158 N | 1158 N |
-| 0.50 | rear | 436 N | 926 N | 926 N |
-| 0.60 (the bar's front end) | rear | 501 N | 772 N | 772 N |
+| 0.400 (the bar's rear end) | rear | 623 N | 836 N | 836 N |
+| 0.500 | rear | 656 N | 669 N | 669 N |
+| 0.507 (all four together) | rear | 659 N | 660 N | 660 N |
+| 0.600 (the bar's front end) | front | 812 N | 532 N | 812 N |
 
-Both axles lock under T 6.1.10's 2 kN at either end of the bar: the row
-passes at 772 N. Its negative control is the bar's rear end, where the
-rear locks first: the row must report the front's 1158 N there, not the
-rear's 386.
+The bar now brackets the ideal: the rear locks first toward its rear end,
+the front toward its front end, and both together at 0.507 of its range,
+where all four lock at 660 N. Under T 6.1.10's 2 kN at every setting the
+row passes at 660 N; its negative control is the bar's rear end, where the
+rear locks first: the row must report the front's 836 N there, not the
+rear's.
 
-What it shows beyond the test: **the rear locks first at every setting
-the bar allows.** Both axles lock together at a front share of 0.736
-(mu W h/L moves 27 % of the weight forward at the lock), and the bar
-reaches 0.60 with the same bore on both circuits. In the test that is
-only the order; braking hard on track it is a rear that slides before
-the front. The remedy is a larger rear cylinder than the front's (the
-front circuit's pressure higher for the same push), or larger front
-calipers; [open design questions](#open-design-questions).
+**The pedal force for 1.5 g** at the ideal balance is 513.9 N on the
+spec's car (280 kg with the driver, the bores' design case) and 618 N
+on the car as built, against the 450 N target (`pedal_force_target_met`
+false in `controls.json`): the least the BOTS allows with real bores. T
+6.1.2's one circuit on the stop reaches 663 bar in the rear circuit
+against its 26 (the front failed) and 239 bar in the front against its 39
+(the rear failed): the 76-750's smaller bore makes the front the tighter
+of the two.
 
-Writing it found the corner's sizing wrong by two: `fs_corner.brake_check`
-divided the clamp by both of the opposed caliper's pistons, where each pad
-is pushed by the one on its side. Fixed (`piston_area_a_side`): the line
-pressure for 1.5 g at the corner's design mass (280 kg) is 76 bar, not
-38, and the pedal force for it 732 N where the master cylinders were
-picked for 366 against a 450 N target; with the car as built (330.7 kg)
-1.5 g takes 590 N on both circuits' cylinders alike. No 76-series bore
-meets the target, so the pick keeps the smallest (5/8 in) and says so
-(`pedal_force_target_met: false` in `controls.json`); T 6.1.2's one
-circuit on the stop still reaches 242 bar against the 76 it needs.
+Writing the test found the corner's sizing wrong by two:
+`fs_corner.brake_check` divided the clamp by both of the opposed caliper's
+pistons, where each pad is pushed by the one on its side. Fixed
+(`piston_area_a_side`).
 
 ### The driver's harness (T 4.5, T 5)
 
@@ -3497,8 +3616,9 @@ gives +0.15 K/s at 16 A).
   80 kW legal under EV 5.8.10 and triples the regen (40 kW). It gains 31
   points over A for 1.4 kg; B and D gain the same or 1 point more for
   13 kg and a third more cells, so they are the fallback, not the choice.
-- **Power map** (`fs_spec.POWER_MAP`): 80 kW for acceleration, skidpad
-  and autocross; **35 kW in endurance with regen-first braking** (the
+- **Power map** (`fs_spec.POWER_MAP`): 77.5 kW for acceleration,
+  skidpad and autocross ([the margin under EV 2.2.1's
+  80](#the-power-maps-margin)); **35 kW in endurance with regen-first braking** (the
   motors take the braking up to the AMS's charge current, the driver
   brakes earlier at ~0.7 g); a cell-temperature derate from 50 C to 0 at
   58 C, so a hot pack slows the car instead of the AMS's 60 C opening the
@@ -3523,6 +3643,34 @@ Sensitivity (A at 35 kW, regen-first): mu 1.5-1.7 moves endurance
 moves it -6/+4 K with forced air; CdA x 1.3 costs 0.29 kWh. The thermal
 numbers are the uncertain ones: measure a cell's DC resistance and the
 container's conductance before the container is built.
+
+### The power map's margin
+
+EV 2.2.1's 80 kW is judged on the officials' logger (EV 4.6: an
+Isabellenhuette IVT-500 in the DC- lead) after a 500 ms moving average
+(D 10.4.1), and one violation loses the run (D 10.4.2). The car limits
+its power on its own sensor, the TSAC's IVT-S-300 (EV 5.8.3), so the map
+stands under 80 by what the two can disagree and what the limiter
+overshoots, each at its worst and added (`fs_spec.POWER_MARGIN`):
+
+| what | allowance |
+|---|---|
+| either sensor's power: current 0.4 % of reading (IVT-S datasheet), voltage 0.5 % (the series' figure as a distributor lists it) | 0.9 % each, 1.8 % apart |
+| the inverters' power loop: its 500 ms average over its setpoint | 1.0 % (a DESIGN LIMIT, to measure on the first test day from the car's own logged 500 ms average) |
+| total | 2.8 % of 80 kW = 2.24 kW: the map's peak **77.5 kW** |
+
+What the car's sensor sees and the logger does not (the fuse's, the AIRs'
+and the connectors' drop between the pack and the outlet) makes the car
+over-read its own power, the safe way. `ev_2_2()`'s row reports the peak
+and the margin.
+
+The lap model at 77.5 instead of 80 (`fs_laptime.P_MAP`, the current
+car: 256.3 kg + driver, the CFD's aero), pack C: acceleration 3.606 ->
+3.628 s, autocross 56.19 -> 56.47 s, skidpad 4.687 -> 4.696 s, the cells' acceleration peak 56.0 ->
+53.7 A; the endurance map (35 kW) is untouched. Every pack loses about
+the same, so the points, scored against the model's own best, move by
+less than 0.5 (C 375.5 with forced air). The table above is the cell
+round's, on the car of that day.
 
 ## The accumulator
 
@@ -3782,7 +3930,7 @@ its datasheet envelope and the stage's receipt says so.
 | damper, Öhlins TTX25 MkII FSAE (GTTX25) | ohlins.com/motorsports/track/ttx25-mkii "CAD Models" (TTX25_stp.zip: 200 and 267 mm, extended and compressed) | **imported** (`vendor_step.py`; drawn at its dimensions when the file is not in scratch): the file's 47 open surface shells split into the body's (less the preload collar and the eye's bearing and pin) and the shaft's, each placed on its eye with the reservoir where the rocker search turned it (`fs_suspension._ohlins_frame`), the preload collar where `fs_dynamics.SETUP` puts it (36 mm from the frame eye, on the 34-81 mm thread) |
 | rim shells, Keizer KA-08-07-8 / KA-08-08-9 | keizerwheels.com CAD zips | **imported** (`corner_wheel.build_rim`) |
 | tire, Hoosier 43075 | none published | drawn from Hoosier's catalogue section (its own part now) |
-| caliper, ISR 22-049 | none (isrbrakes.se is down; HPS gives a datasheet on request only) | drawn; its length and width stay ESTIMATED (80 x 46): nothing public gives them. HPS adds the mounting holes' depth, 27.4 mm |
+| caliper, ISR 22-049 (rear) and 22-048 (front) | none (isrbrakes.se is down; HPS gives a datasheet on request only) | drawn; their lengths and widths stay ESTIMATED (80 x 46, the 22-048 108 long on an 84 mm bolt pitch): nothing public gives them. HPS adds the mounting holes' depth, 27.4 mm |
 | motor, AMK DD5-14-10-POW-18600-B5 | amk-motion.com FSE R25 documentation: step-file_motor_a2370dd_dd5.zip | the envelope taken from it by the systems round (`fs_corner.MOTOR`; [the corner in motion](#the-corner-in-motion)) |
 | inverter, AMK KW26-S5-FSE-4Q | amk-motion.com FSE R25: step-file_inverter_47541_4q_r25.zip (63 MB; the app reads it in 55 s as 208 bodies) | drawn; checked against the STEP: two units on one 339 x 180 x 20 cold plate (as drawn), one above and one below it, 341 x 186 x 244.5 over all; each unit 112.2 over the plate (drawn 111). The envelope holds it; placing the STEP is left (plan item 7) |
 | BSPD current sensor, LEM DHAB S/124 | lem.com 3d_drawing 90.B6.99.118.0 (STEP + IGES) | drawn (its mass corrected) |
@@ -4571,16 +4719,15 @@ stages the round's edits made stale again, every study solved again):
   own part numbers marked `_verified: False`
   (the harness, the AIRs, the fuse, the precharge parts, the connectors,
   the plugs, the brake hoses and unions) are to confirm.
-- **The brakes' balance and pedal force** ([the brake test](#the-brake-test-in-111)):
-  the rear locks first at every setting the balance bar allows (both
-  together at a front share of 0.74, the bar reaches 0.60 with one bore
-  on both circuits), and 1.5 g takes 590 N on the pedal against the 450
-  N target. A larger rear master cylinder (or larger front calipers)
-  moves the balance into the bar's range; a longer pedal ratio than 4.1
-  (the bar 30 mm over the pivot is the least the web allows) or a
-  second caliper piston pair lowers the force. Neither is changed yet:
-  each moves the pedal box's layout, the BOTS's travel and T 6.1.2's
-  one-circuit stop.
+- **The brakes' pedal force** ([the brake test](#the-brake-test-in-111)):
+  the balance bar now brackets the ideal (ISR 22-048 front calipers,
+  Tilton 76-750 / 76-875), but 1.5 g takes 618 N on the pedal of the car
+  as built against the 450 N target: the lighter bores leave the BOTS
+  latching after a failed circuit's least travel (T 6.2.1). The fluid
+  figures behind that travel are estimates; measured, 0.700 + 0.8125 (445
+  N on the spec's car, ~535 on the built one) may pass. Below that the
+  levers are a longer pedal ratio than 4.1 or the car's mass. The 22-048's
+  length and pad pitch are estimates until ISR's drawing is read.
 - **The accumulator's cooling** rests on two correlations past their
   data (the bank's pressure drop and the cells' conductance at a 1.04 D
   pitch along the lane): a cooling test of one compartment measures both

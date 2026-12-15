@@ -8,9 +8,11 @@ already a row of `fs_rules.py` (a check not yet made names its plan in
 the row: [the rules as
 requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
 
-- [fs-firewall-and-coolant](fs-firewall-and-coolant.md): T 4.8.2 and T
-  7.2.3 against the app's lines of sight, the TS duct's footwell covers
-  held, the catch cans (T 7.2.8, T 7.2.9), the vents at the tilt.
+- [fs-firewall-and-coolant](fs-firewall-and-coolant.md): what T 4.8.2's
+  and T 7.2.3's lines of sight leave (the rear brake trunk's and the LV
+  loom's passes, the coolant shield's cut-outs, the sidepod's front). The
+  catch cans (T 7.2.6, T 7.2.8, T 7.2.9) and the vents at the tilt are
+  checked ([the README](../../generators/fs_ev/README.md#cooling-two-circuits-a-radiator-in-each-sidepod)).
 - [fs-ts-wiring](fs-ts-wiring.md): EV 4.4.3's reach, EV 4.5.1's probe at
   every TS enclosure, the rain test (EV 4.5.4 / IN 9), EV 4.5.8, the HV
   DC cables' bends.
