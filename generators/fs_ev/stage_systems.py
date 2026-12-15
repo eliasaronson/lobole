@@ -1056,6 +1056,8 @@ def make_routes(d, D, built, top, systems_path):
             if r.get("max_unsupported_mm"):
                 args["max_unsupported_mm"] = r["max_unsupported_mm"]
             args.update(r.get("length") or {})
+            if r["name"] in ROUTE_PRIORITY:
+                args["priority"] = ROUTE_PRIORITY[r["name"]]
             if r["name"] in ROUTE_BUNDLED:
                 args["bundled_with"] = [
                     n + (" (R)" if right else "")
@@ -1321,6 +1323,13 @@ def route_rule(rr, rid, summary, prefixes, generator, generator_pass):
 ROUTE_BUNDLED = {
     "hose inverter to tee": ("hose pump to inverter",),
 }
+
+# Routes solved before the rest (the later of two yields:
+# docs/assemblies/routing.md#routes-keep-clear-of-each-other): each brake
+# hose's run is set by its corner's travel, its length cut to it and
+# checked over the motion, where a coolant hose round it has length to
+# spare and steers
+ROUTE_PRIORITY = {"Brake hose front": 1, "Brake hose rear": 1}
 
 MOTION_MARGIN = 1.02     # a hose's cut length over its shortest run, at worst
 # Every hose and cable of the car states a clearance the app's solve keeps
