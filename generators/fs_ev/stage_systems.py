@@ -1013,6 +1013,10 @@ def make_routes(d, D, built, top, systems_path):
             if r.get("max_unsupported_mm"):
                 args["max_unsupported_mm"] = r["max_unsupported_mm"]
             args.update(r.get("length") or {})
+            if r["name"] in ROUTE_BUNDLED:
+                args["bundled_with"] = [
+                    n + (" (R)" if right else "")
+                    for n in ROUTE_BUNDLED[r["name"]]]
             if r["kind"] in ("hose", "cable") and "clearance_mm" not in args:
                 # the app keeps it clear of its neighbours
                 # (docs/assemblies/routing.md#clearance): a hose or cable states what it
@@ -1265,6 +1269,15 @@ def route_rule(rr, rid, summary, prefixes, generator, generator_pass):
         out["value"]["why"] = "no route matched " + ", ".join(prefixes)
     return out
 
+
+# The routes that run together by design and may touch
+# (docs/assemblies/routing.md#routes-keep-clear-of-each-other): each name
+# and the earlier routes it is bundled with (the right side's each with its
+# own, " (R)"). The two 3/4 in hoses at the TS bay's wall leave its upper
+# and lower unions side by side (3.6 mm apart where they run together)
+ROUTE_BUNDLED = {
+    "hose inverter to tee": ("hose pump to inverter",),
+}
 
 MOTION_MARGIN = 1.02     # a hose's cut length over its shortest run, at worst
 # Every hose and cable of the car states a clearance the app's solve keeps
