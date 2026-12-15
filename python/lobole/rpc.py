@@ -144,6 +144,7 @@ COLUMNS: dict[str, str] = {
     'delete_print_profile': 'name:string',
     'delete_reference_image': 'image_id:int, sketch_id:int',
     'delete_table': 'name:string',
+    'delete_template': 'name:string',
     'delete_variable': "name:string, scope?:'project'|'part'",
     'derive_occurrence': 'bodies?:int[], body_names?:string[], name?:string, occurrence:int, reference?:bool',
     'derive_pattern': 'face:object, name?:string, occurrence:int, pattern:int',
@@ -169,6 +170,7 @@ COLUMNS: dict[str, str] = {
     'export_stl': 'body?:int>=0, path:string, stl_deflection_mm?:number',
     'export_study_inp': 'body?:string, case?:int|string, id?:int, path?:string, study?:int, simulation?:int|string',
     'export_study_result': 'case?:int|string, id?:int, path?:string, study?:int, simulation?:int|string',
+    'export_templates': 'names?:string[], path:string',
     'export_topo_stl': 'path:string, smooth?:int, study:int, threshold?:number, simulation?:int|string',
     'export_visual': 'deflection_mm?:number, path:string',
     'extract_variables': "apply?:bool, feature_ids?:int[], fields?:string[], merge_equal?:bool, prefix?:string, reuse?:bool, scope?:'project'|'part'",
@@ -201,6 +203,7 @@ COLUMNS: dict[str, str] = {
     'import_parts': 'path:string, parts:string[]',
     'import_sketch': 'path:string, sketch_id?:int>=0, plane?:any, units?:string, layers?:string[], construction_layers?:string[], keep_origin?:bool',
     'import_step': 'allow_large_mesh?:bool, as_assembly?:bool, keep_origin?:bool, min_sides?:int, path:string, placement?:object, representation?:string, scale?:number, turn_deg?:number, units?:string, up_axis?:string',
+    'import_templates': 'path:string, replace?:bool',
     'input_hashes': 'documents?:int[], studies?:object[], motion_studies?:object[], variables?:string[]',
     'insert_route_node': 'route:int|string, node:object, after?:int',
     'interference': "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, deadline_s?:number, touch_tol?:number, leaves?:bool, confirm?:'exact'",
@@ -249,6 +252,7 @@ COLUMNS: dict[str, str] = {
     'list_springs': '',
     'list_studies': 'simulation?:int|string',
     'list_tables': 'name?:string',
+    'list_templates': 'definition?:bool, name?:string',
     'list_tolerances': 'part?:int|string',
     'list_variables': '',
     'load_cases_from_reactions': 'assembly:int|string, cases?:any[], occurrence?:int|string, study:int, simulation?:int|string',
@@ -337,6 +341,7 @@ COLUMNS: dict[str, str] = {
     'save_machine': 'machine:object',
     'save_print_profile': 'from_part?:bool, part?:int|string, profile?:object',
     'save_project': 'path:string, message?:string, force?:bool, overwrite_lossy?:bool',
+    'save_template': 'comment?:string, comments?:object, dry_run?:bool, feature_ids:int[], literals?:object[], name:string, rename?:object, replace?:bool, strings?:object[]',
     'screenshot': 'fit?:bool, path:string, view?:string',
     'scroll': 'amount?:number, ctrl?:bool, dy?:number, shift?:bool, window?:string, x?:number, y?:number',
     'scroll_panel': "to?:'top'|'bottom'|number, window:string",
@@ -421,9 +426,11 @@ COLUMNS: dict[str, str] = {
     'tube_schedule': 'curve?:int, part?:int|string',
     'ui_items': 'depth?:int, ref?:string',
     'undo': '',
+    'unlink_template': 'feature_id^at:int, index^at:int',
     'update_component': 'apply?:bool, expected_revision:object, fingerprint:string, part_id:int, source_part_id:int, source_revision:object',
     'update_derived': 'all?:bool, feature_id?:int, index?:int',
     'update_section': 'base_plane?:string, offset?:number, plane_id?:int, reverse?:bool, tilt_u?:number, tilt_v?:number, visible?:bool, id:int',
+    'update_template_instances': 'all?:bool, feature_id?:int, index?:int, parameters?:object, template?:string',
     'validation_revision': '',
     'verify_assertions': 'id?:int',
     'view': 'fit?:bool, name:@views',
@@ -1352,6 +1359,9 @@ class DeleteReferenceImageParams(TypedDict):
 class DeleteTableParams(TypedDict):
     name: str
 
+class DeleteTemplateParams(TypedDict):
+    name: str
+
 class DeleteVariableParams(TypedDict):
     name: str
     scope: NotRequired[Literal['project', 'part']]
@@ -1493,6 +1503,10 @@ class ExportStudyResultParams(TypedDict):
     path: NotRequired[str]
     study: NotRequired[int]
     simulation: NotRequired[int | str]
+
+class ExportTemplatesParams(TypedDict):
+    names: NotRequired[Sequence[str]]
+    path: str
 
 class ExportTopoStlParams(TypedDict):
     path: str
@@ -1667,6 +1681,10 @@ class ImportStepParams(TypedDict):
     units: NotRequired[str]
     up_axis: NotRequired[str]
 
+class ImportTemplatesParams(TypedDict):
+    path: str
+    replace: NotRequired[bool]
+
 class InputHashesParams(TypedDict):
     documents: NotRequired[Sequence[int]]
     studies: NotRequired[Sequence[Mapping[str, Any]]]
@@ -1786,6 +1804,10 @@ class ListStudiesParams(TypedDict):
     simulation: NotRequired[int | str]
 
 class ListTablesParams(TypedDict):
+    name: NotRequired[str]
+
+class ListTemplatesParams(TypedDict):
+    definition: NotRequired[bool]
     name: NotRequired[str]
 
 class ListTolerancesParams(TypedDict):
@@ -2255,6 +2277,17 @@ class SaveProjectParams(TypedDict):
     message: NotRequired[str]
     force: NotRequired[bool]
     overwrite_lossy: NotRequired[bool]
+
+class SaveTemplateParams(TypedDict):
+    comment: NotRequired[str]
+    comments: NotRequired[Mapping[str, Any]]
+    dry_run: NotRequired[bool]
+    feature_ids: Sequence[int]
+    literals: NotRequired[Sequence[Mapping[str, Any]]]
+    name: str
+    rename: NotRequired[Mapping[str, Any]]
+    replace: NotRequired[bool]
+    strings: NotRequired[Sequence[Mapping[str, Any]]]
 
 class ScreenshotParams(TypedDict):
     fit: NotRequired[bool]
@@ -3005,6 +3038,10 @@ class UiItemsParams(TypedDict):
     depth: NotRequired[int]
     ref: NotRequired[str]
 
+class UnlinkTemplateParams(TypedDict):
+    feature_id: NotRequired[int]
+    index: NotRequired[int]
+
 class UpdateComponentParams(TypedDict):
     apply: NotRequired[bool]
     expected_revision: Mapping[str, Any]
@@ -3027,6 +3064,13 @@ class UpdateSectionParams(TypedDict):
     tilt_v: NotRequired[float]
     visible: NotRequired[bool]
     id: int
+
+class UpdateTemplateInstancesParams(TypedDict):
+    all: NotRequired[bool]
+    feature_id: NotRequired[int]
+    index: NotRequired[int]
+    parameters: NotRequired[Mapping[str, Any]]
+    template: NotRequired[str]
 
 class VerifyAssertionsParams(TypedDict):
     id: NotRequired[int]
@@ -17977,7 +18021,7 @@ class RpcSurface:
     def delete_table(self, _timeout: float | None = None, **params: Unpack[DeleteTableParams]) -> VariableEdit:
         raise NotImplementedError
 
-    def delete_template(self, _timeout: float | None = None, **params: Any) -> Done:
+    def delete_template(self, _timeout: float | None = None, **params: Unpack[DeleteTemplateParams]) -> Done:
         raise NotImplementedError
 
     def delete_variable(self, _timeout: float | None = None, **params: Unpack[DeleteVariableParams]) -> VariableEdit:
@@ -18064,7 +18108,7 @@ class RpcSurface:
     def export_study_result(self, _timeout: float | None = None, **params: Unpack[ExportStudyResultParams]) -> StudyVtuExport:
         raise NotImplementedError
 
-    def export_templates(self, _timeout: float | None = None, **params: Any) -> TemplatesExported:
+    def export_templates(self, _timeout: float | None = None, **params: Unpack[ExportTemplatesParams]) -> TemplatesExported:
         raise NotImplementedError
 
     def export_topo_stl(self, _timeout: float | None = None, **params: Unpack[ExportTopoStlParams]) -> TopoStlExport:
@@ -18169,7 +18213,7 @@ class RpcSurface:
     def import_step(self, _timeout: float | None = None, **params: Unpack[ImportStepParams]) -> ImportStepAnswer:
         raise NotImplementedError
 
-    def import_templates(self, _timeout: float | None = None, **params: Any) -> TemplatesImported:
+    def import_templates(self, _timeout: float | None = None, **params: Unpack[ImportTemplatesParams]) -> TemplatesImported:
         raise NotImplementedError
 
     def input_hashes(self, _timeout: float | None = None, **params: Unpack[InputHashesParams]) -> InputHashesAnswer:
@@ -18325,7 +18369,7 @@ class RpcSurface:
     def list_tables(self, _timeout: float | None = None, **params: Unpack[ListTablesParams]) -> TableList:
         raise NotImplementedError
 
-    def list_templates(self, _timeout: float | None = None, **params: Any) -> TemplateList:
+    def list_templates(self, _timeout: float | None = None, **params: Unpack[ListTemplatesParams]) -> TemplateList:
         raise NotImplementedError
 
     def list_tolerances(self, _timeout: float | None = None, **params: Unpack[ListTolerancesParams]) -> ToleranceList:
@@ -18604,7 +18648,7 @@ class RpcSurface:
     def save_project(self, _timeout: float | None = None, **params: Unpack[SaveProjectParams]) -> SaveProjectAnswer:
         raise NotImplementedError
 
-    def save_template(self, _timeout: float | None = None, **params: Any) -> SaveTemplateAnswer:
+    def save_template(self, _timeout: float | None = None, **params: Unpack[SaveTemplateParams]) -> SaveTemplateAnswer:
         raise NotImplementedError
 
     def screenshot(self, _timeout: float | None = None, **params: Unpack[ScreenshotParams]) -> ScreenshotAnswer:
@@ -18874,7 +18918,7 @@ class RpcSurface:
     def undo(self, _timeout: float | None = None) -> UndoAnswer:
         raise NotImplementedError
 
-    def unlink_template(self, _timeout: float | None = None, **params: Any) -> TemplateUnlinked:
+    def unlink_template(self, _timeout: float | None = None, **params: Unpack[UnlinkTemplateParams]) -> TemplateUnlinked:
         raise NotImplementedError
 
     def update_component(self, _timeout: float | None = None, **params: Unpack[UpdateComponentParams]) -> ComponentUpdate:
@@ -18889,7 +18933,7 @@ class RpcSurface:
     def update_section(self, _timeout: float | None = None, **params: Unpack[UpdateSectionParams]) -> SectionPlaced:
         raise NotImplementedError
 
-    def update_template_instances(self, _timeout: float | None = None, **params: Any) -> TemplatesUpdated:
+    def update_template_instances(self, _timeout: float | None = None, **params: Unpack[UpdateTemplateInstancesParams]) -> TemplatesUpdated:
         raise NotImplementedError
 
     def validate_snapshot(self, _timeout: float | None = None, **params: Any) -> SnapshotValid:

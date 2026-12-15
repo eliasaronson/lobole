@@ -44,8 +44,9 @@ constexpr MethodDoc TemplateMethods[] = {
      "answers what Save as template offers (suggestions) and the template it "
      "would save, changing nothing. One undo step with the project "
      "variables.",
-     "comment, comments, dry_run, feature_ids, literals, name, rename, "
-     "replace, strings",
+     "comment?:string, comments?:object, dry_run?:bool, "
+     "feature_ids:int[], literals?:object[], name:string, "
+     "rename?:object, replace?:bool, strings?:object[]",
      remote::NeedsPart, remote::Returns<SaveTemplateAnswer>()},
     {"list_templates",
      "The project's feature templates {name?, definition?}: each one's "
@@ -53,12 +54,13 @@ constexpr MethodDoc TemplateMethods[] = {
      "every instance in the project with `template_changed` (true when the "
      "library's template is not the one it expands: update_template_instances "
      "follows it). definition: true adds the saved JSON.",
-     "definition, name", remote::NoFlags, remote::Returns<TemplateList>()},
+     "definition?:bool, name?:string", remote::NoFlags,
+     remote::Returns<TemplateList>()},
     {"delete_template",
      "Remove a template from the library {name}. Its instances keep the "
      "definitions they carry and read as no longer in the library. One undo "
      "step with the project variables.",
-     "name", remote::NoFlags, remote::Returns<Done>()},
+     "name:string", remote::NoFlags, remote::Returns<Done>()},
     {"update_template_instances",
      "Move Template instances of the ACTIVE part to the library's revision "
      "{feature_id | index | template (every instance of it) | all: true, "
@@ -67,26 +69,29 @@ constexpr MethodDoc TemplateMethods[] = {
      "kept keeps its id, so its faces keep their names. One undo step each. "
      "Never automatic: an instance reads template_changed until this runs. "
      "Returns {updated: [ids], regen, digest}.",
-     "all, feature_id, index, parameters, template", remote::NeedsPart,
-     remote::Returns<TemplatesUpdated>()},
+     "all?:bool, feature_id?:int, index?:int, parameters?:object, "
+     "template?:string",
+     remote::NeedsPart, remote::Returns<TemplatesUpdated>()},
     {"unlink_template",
      "Turn a Template instance of the ACTIVE part into the plain features it "
      "expands {feature_id | index}: the same ids, so every face keeps its "
      "name and every reference to one still resolves, each expression "
      "reading the document's variables the instance read. One undo step. "
      "Returns {features: [ids], regen, digest}.",
-     "feature_id, index", remote::NeedsPart,
+     "feature_id^at:int, index^at:int", remote::NeedsPart,
      remote::Returns<TemplateUnlinked>()},
     {"export_templates",
      "Write the library's templates (all, or `names`) to a file {path, "
      "names?} (\"designer-templates\" JSON) to carry them to another project.",
-     "names, path", remote::NotInBatch, remote::Returns<TemplatesExported>()},
+     "names?:string[], path:string", remote::NotInBatch,
+     remote::Returns<TemplatesExported>()},
     {"import_templates",
      "Read a templates file into the library {path, replace?}. A name the "
      "library has is refused unless replace, which makes it that template's "
      "next revision (its instances then read template_changed). One undo "
      "step with the project variables.",
-     "path, replace", remote::NotInBatch, remote::Returns<TemplatesImported>()},
+     "path:string, replace?:bool", remote::NotInBatch,
+     remote::Returns<TemplatesImported>()},
 };
 
 std::vector<TemplateParam> ParamsOf(const tmpl::Template& t) {
@@ -153,9 +158,7 @@ tmpl::SaveSpec SpecFrom(const RpcParams& p) {
   tmpl::SaveSpec spec;
   spec.name = p.at("name").get<std::string>();
   spec.comment = p.value("comment", std::string{});
-  if (!p.contains("feature_ids") || !p.at("feature_ids").is_array())
-    throw std::runtime_error("save_template: feature_ids is the list of the "
-                             "features to save (get_state lists their ids)");
+  // The row's contract refuses a call without the feature_ids list.
   spec.featureIds = p.at("feature_ids").get<std::vector<uint64_t>>();
   for (const json& l : p.value("literals", json::array())) {
     if (!l.is_object() || !l.contains("feature_id") || !l.contains("path") ||
