@@ -54,8 +54,12 @@ bool VolumeUnchanged(double before, double after) {
 // at a point inside it, classified against the body before the cut. The
 // tolerance is the checker's, 1e-6 of the part's size and never under ten
 // times the kernel's confusion: a groove that shallow is at the kernels'
-// tolerance, where a groove and no change are both right.
-bool CutLeftAFaceInside(const CADShape& before, const CADShape& after) {
+// tolerance, where a groove and no change are both right. An add is the
+// same question the other way out (`where` OUT): a pin 0.11 mm across
+// standing 2 mm off a 14,000 mm3 body adds 0.019 mm3, 1.4e-6 of it, and was
+// dropped as "the tool lies entirely inside the target body".
+bool LeftAFace(const CADShape& before, const CADShape& after,
+               TopAbs_State where) {
   try {
     TopTools_IndexedMapOfShape kept;
     TopExp::MapShapes(before.GetShape(), TopAbs_FACE, kept);
@@ -75,7 +79,7 @@ bool CutLeftAFaceInside(const CADShape& before, const CADShape& after) {
       if (BOPTools_AlgoTools3D::PointInFace(face, p, uv, ctx) != 0)
         continue;
       inBefore.Perform(p, ptol);
-      if (inBefore.State() == TopAbs_IN)
+      if (inBefore.State() == where)
         return true;
     }
   } catch (const Standard_Failure&) {
@@ -611,7 +615,8 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
     }
     const double before = bodies[target].shape.Volume();
     const double after = fused.shape.Volume();
-    if (VolumeUnchanged(before, after)) {
+    if (VolumeUnchanged(before, after) &&
+        !LeftAFace(bodies[target].shape, fused.shape, TopAbs_OUT)) {
       if (warning)
         *warning = "add merged no new material — the tool lies entirely "
                    "inside the target body (check the sketch plane and "
@@ -759,7 +764,7 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
       // exactly as it found it.
       if (VolumeUnchanged(body.shape.Volume(), cut.shape.Volume()) &&
           cut.shape.SolidCount() == body.shape.SolidCount() &&
-          !CutLeftAFaceInside(body.shape, cut.shape))
+          !LeftAFace(body.shape, cut.shape, TopAbs_IN))
         continue;
       if (cut.fuzzy > 0.0)
         retried += (retried.empty() ? "" : "; ") + cut.warning;

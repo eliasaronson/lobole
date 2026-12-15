@@ -652,3 +652,43 @@ TEST_CASE("A cut 0.001 mm deep is kept and one that only touches is not",
     CHECK(faces.Extent() == 6);
   }
 }
+
+// The add side of the same floor (the action matrix's fuzz/13 face.extrude_add
+// on a 0.11 mm sliver of a face): a pin 0.1 mm across standing 1 mm proud of
+// a 60 x 40 x 20 block adds 0.00785 mm3, 1.6e-7 of the block, and was
+// dropped as "add merged no new material -- the tool lies entirely inside
+// the target body". One that does lie inside still merges nothing.
+TEST_CASE("A tiny add is kept and one inside the body is not",
+          "[boolean][body-mode]") {
+  const auto pin = [](double z0) {
+    std::vector<Body> bodies;
+    bodies.push_back(
+        {"Block",
+         CADShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 60, 40, 20).Shape()), "",
+         1});
+    const CADShape tool(
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(30, 20, z0), gp_Dir(0, 0, 1)),
+                                 0.05, 1.0)
+            .Shape());
+    std::string warning, error;
+    REQUIRE(ApplyBodyMode(bodies, tool, ElementMap{}, ExtrudeMode::Add, "Pin",
+                          "", 9, &warning, &error));
+    CHECK(error.empty());
+    REQUIRE(bodies.size() == 1);
+    return std::pair{bodies[0], warning};
+  };
+  {
+    const auto [body, warning] = pin(20.0); // on the top, standing out
+    CHECK_THAT(body.shape.Volume(),
+               WithinRel(48000.0 + M_PI * 0.05 * 0.05 * 1.0, 1e-12));
+    CHECK(warning.find("merged no new material") == std::string::npos);
+  }
+  {
+    const auto [body, warning] = pin(10.0); // buried
+    CHECK_THAT(body.shape.Volume(), WithinRel(48000.0, 1e-12));
+    CHECK(warning.find("merged no new material") != std::string::npos);
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(body.shape.GetShape(), TopAbs_FACE, faces);
+    CHECK(faces.Extent() == 6);
+  }
+}
