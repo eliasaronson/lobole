@@ -2310,6 +2310,20 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
       continue;
     }
     glm::dvec3 q = g.at + away * (cf.clearance - g.gapMm + 0.1 * in.odMm);
+    // Routes stacked where it crosses them (docs/assemblies/routing.md
+    // #routes-keep-clear-of-each-other): off the nearest run, the point can
+    // land in the next one solved before it there, and the next point,
+    // off that one, back in the first. It goes on the same way past each
+    // run it meets, by that run's shortfall, until it is clear of them.
+    for (int k = 0; k < 16; k++) {
+      const double need = cf.clearance + 0.1 * in.odMm;
+      const FieldGap at = cf.field->Gap(q, 0.5 * in.odMm, need, cf.own);
+      if (!at.any || at.gapMm >= need - 1e-9 ||
+          at.leaf >= cf.field->Leaves().size() ||
+          !cf.field->Leaves()[at.leaf].tube)
+        break;
+      q += away * (need - at.gapMm);
+    }
     // no further than the reach from the blind run
     {
       double d = 0.0;
