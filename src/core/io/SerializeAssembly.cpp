@@ -1418,6 +1418,9 @@ json RelationToJson(const Relation& r) {
       j["roller"] = r.rollerMate;
       j["roller_phase"] = r.rollerPhase;
     }
+    if (r.grooved) { // vNEXT: captive in a groove, the pose it was made in
+      j["groove"] = {{"a", r.grooveA}, {"b", r.grooveB}};
+    }
   }
   if (r.kind == RelationKind::Freewheel || r.kind == RelationKind::Click) {
     j["drives"] = FreewheelDrivesToString(r.drives); // v104, click v105
@@ -2571,6 +2574,7 @@ Relation RelationFromJson(const json& j) {
                               "toward",
                               "roller",
                               "roller_phase",
+                              "groove",
                               "ratio_expr",
                               "phase_expr",
                               "constant_expr",
@@ -2725,7 +2729,7 @@ Relation RelationFromJson(const json& j) {
     r.profileFeature = pj.at("feature").get<uint64_t>();
   }
   for (const char* k : {"cam", "follower", "cam_body", "follower_body",
-                        "toward", "roller", "roller_phase"})
+                        "toward", "roller", "roller_phase", "groove"})
     if (j.contains(k) && r.kind != RelationKind::Contact)
       throw std::runtime_error(std::string("`") + k +
                                "` is a contact relation's; this one is a " +
@@ -2748,6 +2752,18 @@ Relation RelationFromJson(const json& j) {
           "a contact relation's `roller_phase` belongs with its `roller`");
     r.rollerMate = j.value("roller", uint64_t{0});
     r.rollerPhase = j.value("roller_phase", 0.0);
+    if (j.contains("groove")) {
+      const auto& g = j.at("groove");
+      if (!g.is_object() || !g.contains("a") || !g.contains("b") ||
+          !g.at("a").is_number() || !g.at("b").is_number())
+        throw std::runtime_error("a contact relation's `groove` is {a, b}: "
+                                 "the pose it was made in; got " +
+                                 g.dump());
+      readctx::RefuseUnknownKeys(g, {"a", "b"}, "contact relation groove");
+      r.grooved = true;
+      r.grooveA = g.at("a").get<double>();
+      r.grooveB = g.at("b").get<double>();
+    }
   }
   if (r.kind == RelationKind::Freewheel ||
       r.kind == RelationKind::Click) { // v104: the direction is required

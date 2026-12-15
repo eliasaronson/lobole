@@ -275,6 +275,16 @@ struct ContactDrop {
 };
 LOBOLE_RESULT(ContactDrop, at_deg, to_deg, at_mm, to_mm, height_mm, height_deg)
 
+// The pose a captive follower was made in: a's value and b's, each in its
+// own unit.
+struct ContactGroove {
+  std::optional<double> a_deg;
+  std::optional<double> a_mm;
+  std::optional<double> b_deg;
+  std::optional<double> b_mm;
+};
+LOBOLE_RESULT(ContactGroove, a_deg, a_mm, b_deg, b_mm)
+
 // What a contact relation's geometry filled.
 struct ContactTableRow {
   size_t points;
@@ -290,10 +300,16 @@ struct ContactTableRow {
   // contact, or within its mate's limits): the range it covers.
   std::optional<std::array<double, 2>> driver_range_deg;
   std::optional<std::array<double, 2>> driver_range_mm;
+  // A captive follower's play between the walls over the table, least and
+  // most (b's unit); a barrel cam's cut radius.
+  std::optional<std::array<double, 2>> play_mm;
+  std::optional<std::array<double, 2>> play_deg;
+  std::optional<double> barrel_radius_mm;
 };
 LOBOLE_RESULT(ContactTableRow, points, tolerance_mm, bound_mm, bound_deg, drops,
               bridges_deg, bridges_mm, roller_radius_mm, roll_per_turn_deg,
-              driver_range_deg, driver_range_mm)
+              driver_range_deg, driver_range_mm, play_mm, play_deg,
+              barrel_radius_mm)
 
 // A relation as list_relations lists it (docs/assemblies/relations.md).
 struct RelationRow {
@@ -338,6 +354,7 @@ struct RelationRow {
   std::optional<uint64_t> follower_body;
   std::optional<uint64_t> roller;
   std::optional<double> roller_phase_deg;
+  std::optional<ContactGroove> groove;
   std::optional<ContactTableRow> contact;
   std::optional<std::string> ratio_expr;
   std::optional<std::string> phase_expr;
@@ -358,9 +375,9 @@ LOBOLE_RESULT(RelationRow, dof_a, dof_b, id, kind, mate_a, mate_b, name, phase,
               period_deg, slots, start_deg, step, table, mate_b_path,
               mate_a_path, internal, lift, profile, ride, teeth, toward, cam,
               follower, cam_body, follower_body, roller, roller_phase_deg,
-              contact, ratio_expr, phase_expr, constant_expr, start_deg_expr,
-              step_expr, period_deg_expr, duration_deg_expr, lift_expr,
-              ratio_mm_per_deg, ratio_deg_per_mm, teeth_planet_sun,
+              groove, contact, ratio_expr, phase_expr, constant_expr,
+              start_deg_expr, step_expr, period_deg_expr, duration_deg_expr,
+              lift_expr, ratio_mm_per_deg, ratio_deg_per_mm, teeth_planet_sun,
               teeth_planet_ring)
 
 struct RelationList {

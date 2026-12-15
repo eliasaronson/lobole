@@ -34,9 +34,26 @@ struct Outline {
   std::vector<double> radius; // per vertex; 0 = straight
   std::vector<glm::dvec2> centre;
   std::vector<glm::dvec2> tangent; // unit, along the edge's parameter
+  // Per point: the connected boundary (a closed loop, or a wall running
+  // round a barrel) it is on, 0.. in order (FindLoops).
+  std::vector<int> loop;
   glm::dvec2 lo{0.0}, hi{0.0};
   double Size() const { return glm::length(hi - lo); }
 };
+// Groups the outline's points into its connected boundaries: segments join
+// their ends, and ends that coincide (within 1e-7 of the outline's size) are
+// one point.
+void FindLoops(Outline& o);
+// The outline with only the boundaries in `keep` (or all but them, `except`).
+Outline OnlyLoops(const Outline& o, const std::vector<int>& keep,
+                  bool except = false);
+
+// A body cut by the cylinder of `radius` about the plane's Z and unrolled:
+// (radius * angle from `theta0`, z), the angle in (-pi, pi]; a curve
+// crossing the seam is split there. `copies` adds the outline again a
+// period (2 pi radius) either side, for a cam that turns past the seam.
+Outline UnrolledOutline(const TopoDS_Shape& shape, double radius, double theta0,
+                        double deflection, bool copies, std::string* why);
 
 // The section of `shape` (already in the plane frame) by the plane z = `z`.
 // Empty `pts` with `*why` set when the plane misses it.
@@ -62,6 +79,7 @@ struct Touch {
   double followerRadius = 0.0;
   bool bridge = false; // a second point touches within the tolerance
   glm::dvec2 point2{0.0};
+  int camPoint = -1; // a cam point at the touch (its loop says which wall)
 };
 
 // Where the cam stands: turned by `angle` (radians, about the plane's +Z)
@@ -78,15 +96,25 @@ struct CamMotion {
   bool slide = false;
   double sense = 1.0;
   glm::dvec2 dir{1.0, 0.0};
+  // A barrel cam, unrolled: the cam turns, which moves its unrolled cut by
+  // a * dir (dir = radius along u), repeating every `period` of a.
+  double period = 0.0;
 };
 CamPose PoseOf(const CamMotion& motion, double a);
 
 // The follower's first contact with the cam at `pose`, approached with q
 // moving in the `toward` sense (+1/-1) from clear. A turning follower is
 // looked for within half a turn either side of q = `travelRef`.
+// With `from`, the follower is carried from q = *from instead of from
+// clear: the first wall a captive follower reaches.
 Touch FirstTouch(const Outline& cam, const CamPose& pose,
                  const Outline& follower, const Path& path, int toward,
-                 double travelRef, double tol);
+                 double travelRef, double tol,
+                 std::optional<double> from = std::nullopt);
+// Whether the follower at q crosses the cam's boundary (by more than `tol`
+// along its path: lifted that far against `toward` first).
+bool Crosses(const Outline& cam, const CamPose& pose, const Outline& follower,
+             const Path& path, int toward, double q, double tol);
 inline Touch FirstTouch(const Outline& cam, double camAngle,
                         const Outline& follower, const Path& path, int toward,
                         double travelRef, double tol) {
@@ -182,7 +210,34 @@ struct Model {
   int toward = 1;
   Table table;
   std::optional<Roll> roll; // with a roller on its own pin
+  bool slideA = false;      // mate a slides (a sliding cam), else it turns
+  // A barrel cam (the follower slides along the cam's axis): both bodies
+  // are cut by the cylinder of radius `z` (and `width` is the radial width
+  // they share) and unrolled, u = radius * angle from theta0.
+  bool barrel = false;
+  double theta0 = 0.0;
+  // A follower captive in a groove: the pose it was made in (a, b), the
+  // wall it rests on as cut (a loop of the full cut, `fullCam`), and the
+  // play between the walls over the table, b's unit (a groove open on the
+  // other side somewhere has no play there).
+  bool grooved = false;
+  double grooveA = 0.0, grooveB = 0.0;
+  Outline fullCam;
+  double playMin = 0.0, playMax = 0.0;
 };
+
+// The two bodies cut at `level` across the shared width (a height in the
+// plane frame; a barrel's radius), as the model's own cut is: a barrel
+// unrolled, a groove's wall picked. False with `*why` when it misses.
+bool CutAt(const Model& m, double level, Outline* cam, Outline* follower,
+           std::string* why);
+
+// Whether the follower stands captive in a groove at (a, b): clear of the
+// cam with walls on both sides along its path. Null with `*why` when the
+// relation does not prepare.
+std::optional<bool> Captive(const AssemblyDocument& asmDoc, const Relation& r,
+                            const assembly::PartResolver& partById, double a,
+                            double b, std::string* why);
 
 // The roller's pin at driver angle `a` (radians, the relation's
 // rollerPhase excluded): rolling without slip from a = 0. Needs `m.roll`.

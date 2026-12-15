@@ -1939,13 +1939,15 @@ FollowerCheckAnswer CheckFollowersOf(ui::AppState& state, uint64_t studyId,
                                std::to_string(r->id) +
                                " is broken: " + r->error);
     const contact::Model& m = *r->contactModel;
-    if (m.motion.slide)
+    if (m.slideA || m.barrel)
       throw std::runtime_error(
           "check_followers: relation " + std::to_string(r->id) +
-          "'s cam slides (a follower pushed by a sliding follower): the "
-          "check reads a cam that turns; read this one's motion, "
-          "clearance and reactions from the motion study "
-          "(docs/assemblies/relations.md#a-follower-driving-a-follower)");
+          (m.barrel ? " is a barrel cam"
+                    : "'s cam slides (a follower pushed "
+                      "by a sliding follower)") +
+          ": the check reads a disc or face cam turning in its plane; read "
+          "this one's motion and clearance from the motion study "
+          "(docs/assemblies/relations.md#grooves-barrel-and-face-cams)");
     const bool turn = m.turn;
     const double unit = turn ? angles::kDegPerRad : 1.0;
     // A turning follower's keys are `_deg`, a sliding one's `_mm`.

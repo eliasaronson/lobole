@@ -438,7 +438,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A contact relation's roller on its own pin: `roller` (the pin mate) and `roller_phase` (radians), the pin turned by rolling without slip ([relations.md](../assemblies/relations.md#a-roller-on-its-own-pin)). Golden `vNEXT-contact-roller` |
+| vNEXT | A contact relation's roller on its own pin: `roller` (the pin mate) and `roller_phase` (radians), the pin turned by rolling without slip ([relations.md](../assemblies/relations.md#a-roller-on-its-own-pin)); and `groove` `{a, b}` (radians or mm), the pose a follower captive in a groove was made in ([relations.md](../assemblies/relations.md#grooves-barrel-and-face-cams)). Goldens `vNEXT-contact-roller`, `vNEXT-contact-groove` |
 
 ## Paths in a project
 

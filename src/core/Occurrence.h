@@ -953,6 +953,13 @@ struct Relation {
   // zero, set where the relation is made so adding it moves nothing.
   uint64_t rollerMate = 0;
   double rollerPhase = 0.0;
+  // A follower CAPTIVE in a groove (vNEXT,
+  // docs/assemblies/relations.md#grooves-barrel-and-face-cams): the pose it
+  // stood in, free between two walls, when the relation was made -- a's
+  // value and b's (radians or mm). It picks the wall the follower rests
+  // on, the one it reaches first moving `toward` from there.
+  bool grooved = false;
+  double grooveA = 0.0, grooveB = 0.0;
   // Transient, set by the solve: the contact relation's geometry and table
   // (cached on the geometry, never in the file), and the cam relation's
   // motion read from its CamProfile.

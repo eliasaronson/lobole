@@ -19,7 +19,10 @@
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Occurrence.h"
+#include "core/features/CurveFeature.h"
+#include "core/features/ExtrudeFeature.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/io/Serialization.h"
 
 #include <glm/gtc/quaternion.hpp>
@@ -368,12 +371,14 @@ TEST_CASE("contact: a follower a loop's solve leaves a micrometre off "
 
 TEST_CASE("contact: refusals say what a contact relation takes",
           "[assembly][relations][contact]") {
-  SECTION("a follower sliding along the cam's axis") {
+  SECTION("a follower sliding aslant the cam's axis") {
+    // Neither square to it (a disc or face cam) nor along it (a barrel).
     Rig t = MakeRig(Kind::Flat);
-    t.asmDoc.FindById(t.guide)->orientation = glm::dquat(1, 0, 0, 0);
+    t.asmDoc.FindById(t.guide)->orientation =
+        glm::angleAxis(M_PI / 4, glm::dvec3(0, 1, 0));
     assembly::Solve(t.asmDoc, t.Resolver());
     CHECK_THAT(t.asmDoc.FindRelationById(t.rel)->error,
-               ContainsSubstring("disc cam"));
+               ContainsSubstring("along it (a barrel cam)"));
   }
   SECTION("a horizontal slide cannot take its sense from gravity") {
     Rig t = MakeRig(Kind::Flat);
@@ -828,4 +833,265 @@ TEST_CASE("contact: a sliding cam with no travel to cover is refused",
   t.asmDoc.FindMateById(t.slide)->offsetRange = MateRange(11.0, 19.0);
   assembly::Solve(t.asmDoc, parts);
   CHECK(t.asmDoc.FindRelationById(c.rel2)->error.empty());
+}
+
+// ---- grooves: barrel and face cams -----------------------------------------
+// (docs/assemblies/relations.md#grooves-barrel-and-face-cams)
+
+namespace {
+
+// The designed laws, s(theta), theta in radians. The face cam's: a
+// cycloidal rise of kH over 120 degrees, a dwell of 60, a cycloidal return
+// over 120, a dwell of 60. The barrel's: a harmonic rise and return of kH,
+// each over half a turn -- OpenCASCADE's sweep of a tube round a barrel
+// along the cycloidal law (dwells or none) cuts a body BRepCheck rejects
+// (an invalid face near the low turn-round), so the barrel's groove
+// follows the law it can cut.
+constexpr double kH = 12.0;
+double Law(double th, double* slope = nullptr, bool harmonic = false) {
+  th = std::fmod(th, 2 * M_PI);
+  if (th < 0)
+    th += 2 * M_PI;
+  if (harmonic) {
+    if (slope)
+      *slope = 0.5 * kH * std::sin(th);
+    return 0.5 * kH * (1 - std::cos(th));
+  }
+  const double beta = 2 * M_PI / 3;
+  double s = 0, ds = 0;
+  if (th < beta) {
+    const double x = th / beta;
+    s = kH * (x - std::sin(2 * M_PI * x) / (2 * M_PI));
+    ds = kH / beta * (1 - std::cos(2 * M_PI * x));
+  } else if (th < beta + M_PI / 3) {
+    s = kH;
+  } else if (th < 2 * beta + M_PI / 3) {
+    const double x = (th - beta - M_PI / 3) / beta;
+    s = kH * (1 - (x - std::sin(2 * M_PI * x) / (2 * M_PI)));
+    ds = -kH / beta * (1 - std::cos(2 * M_PI * x));
+  }
+  if (slope)
+    *slope = ds;
+  return s;
+}
+
+// A ball of kBall in a groove cut by a tube of kBall + kPlay round a closed
+// spline through the law's pitch curve. Barrel: the pitch curve runs round
+// a cylinder of kPitchR at height Law - kH/2, the ball on a slider along the
+// axis. Face: it runs in a plane kFaceZ up a disc, at radius kRho0 + Law,
+// the ball on a slider along world X.
+constexpr double kBall = 4.0, kPlay = 0.02;
+constexpr double kBarrelR = 24.0, kPitchR = 21.6;
+constexpr double kDiscR = 40.0, kDiscT = 10.0, kFaceZ = 7.6, kRho0 = 20.0;
+
+Rig MakeGrooveRig(bool barrel, double play = kPlay) {
+  Rig t;
+  t.parts[1] = std::make_unique<Document>();
+  auto cam = std::make_unique<Document>();
+  if (barrel)
+    cam->AddFeature(std::make_unique<CylinderFeature>(
+        "Barrel", glm::dvec3(0, 0, -30), glm::dvec3(0, 0, 1), kBarrelR, 60.0));
+  else
+    cam->AddFeature(std::make_unique<CylinderFeature>(
+        "Disc", glm::dvec3(0, 0, 0), glm::dvec3(0, 0, 1), kDiscR, kDiscT));
+  auto pitch = std::make_unique<CurveFeature>("Pitch", Curve3DKind::FitSpline);
+  pitch->closed = true;
+  // Starting at 100 degrees: the closed sweep's own seam away from the
+  // barrel's (at +X) and from where the ball stands.
+  for (int k = 100; k < 460; k++) {
+    const double th = 2 * M_PI * k / 360;
+    if (barrel)
+      pitch->points.push_back({kPitchR * std::cos(th), kPitchR * std::sin(th),
+                               Law(th, nullptr, true) - kH / 2});
+    else {
+      const double rho = kRho0 + Law(th);
+      pitch->points.push_back({rho * std::cos(th), rho * std::sin(th), kFaceZ});
+    }
+  }
+  cam->AddFeature(std::move(pitch));
+  const uint64_t pitchId = cam->GetFeature(1)->GetId();
+  cam->AddFeature(std::make_unique<PipeFeature>(
+      "Groove", pitchId, 2 * (kBall + play), 0.0, ExtrudeMode::Cut));
+  REQUIRE(cam->Regenerate());
+  t.camPart = cam.get();
+  t.parts[2] = std::move(cam);
+  auto ball = std::make_unique<Document>();
+  ball->AddFeature(std::make_unique<SphereFeature>(
+      "Ball", barrel ? glm::dvec3(kPitchR, 0, 0) : glm::dvec3(0, 0, 0), kBall));
+  t.parts[3] = std::move(ball);
+
+  Occurrence f;
+  f.name = "Frame";
+  f.partId = 1;
+  f.fixed = true;
+  t.frame = t.asmDoc.AddOccurrence(std::move(f));
+  Occurrence g;
+  g.name = "Guide";
+  g.partId = 1;
+  g.fixed = true;
+  if (!barrel) {
+    g.position = glm::dvec3(0, 0, kFaceZ);
+    g.orientation = glm::angleAxis(M_PI / 2, glm::dvec3(0, 1, 0)); // Z -> X
+  }
+  t.guide = t.asmDoc.AddOccurrence(std::move(g));
+  Occurrence c;
+  c.name = "Cam";
+  c.partId = 2;
+  t.cam = t.asmDoc.AddOccurrence(std::move(c));
+  Occurrence fo;
+  fo.name = "Ball";
+  fo.partId = 3;
+  t.follower = t.asmDoc.AddOccurrence(std::move(fo));
+  t.axle = t.asmDoc.AddMate(MateOf(MateType::Revolute, t.frame, t.cam));
+  t.slide = t.asmDoc.AddMate(MateOf(MateType::Slider, t.guide, t.follower));
+  // Standing in the groove at the cam's zero: on the pitch curve.
+  assembly::SetMateDof(*t.asmDoc.FindMateById(t.slide), MateDof::Offset,
+                       barrel ? Law(0, nullptr, true) - kH / 2
+                              : kRho0 + Law(0));
+  Relation r;
+  r.kind = RelationKind::Contact;
+  r.mateA = t.axle;
+  r.mateB = t.slide;
+  r.dofA = MateDof::Rotation;
+  r.dofB = MateDof::Offset;
+  r.toward = -1;
+  t.rel = t.asmDoc.AddRelation(r);
+  return t;
+}
+
+// What the cut sees of the play: the tube's and the ball's sections at the
+// cut, kBall / ... below the pitch plane or inside the pitch cylinder.
+double CutPlay(double depth) {
+  const double rt = kBall + kPlay;
+  return std::sqrt(rt * rt - depth * depth) -
+         std::sqrt(kBall * kBall - depth * depth);
+}
+
+} // namespace
+
+TEST_CASE("contact: barrel and face cams follow their groove's law over a "
+          "turn",
+          "[assembly][relations][contact][slow]") {
+  for (bool barrel : {false, true}) {
+    CAPTURE(barrel);
+    Rig t = MakeGrooveRig(barrel);
+    const auto parts = t.Resolver();
+    REQUIRE(t.camPart->GetBodies().size() == 1);
+    // Standing free between the walls: captive.
+    Relation* rel = t.asmDoc.FindRelationById(t.rel);
+    std::string why;
+    const double b0 = barrel ? Law(0, nullptr, true) - kH / 2 : kRho0 + Law(0);
+    const auto captive = contact::Captive(t.asmDoc, *rel, parts, 0.0, b0, &why);
+    INFO(why);
+    REQUIRE(captive);
+    REQUIRE(*captive);
+    rel->grooved = true;
+    rel->grooveA = 0.0;
+    rel->grooveB = b0;
+    assembly::Solve(t.asmDoc, parts);
+    rel = t.asmDoc.FindRelationById(t.rel);
+    INFO(rel->error);
+    REQUIRE(rel->error.empty());
+    const contact::Model& m = *rel->contactModel;
+    CHECK(m.barrel == barrel);
+    CHECK(m.grooved);
+    // The cut: inside the pitch cylinder (barrel) or under the pitch plane
+    // (face), by the same depth in both rigs.
+    const double depth = barrel ? kPitchR - m.z : kFaceZ - m.z;
+    const double cp = CutPlay(depth);
+    INFO("cut at " << m.z << " depth " << depth << " cut play " << cp
+                   << " play " << m.playMin << ".." << m.playMax << " tol "
+                   << m.table.tolerance << " nodes " << m.table.nodes.size());
+    CHECK(m.table.drops.empty());
+    // The play the cut sees: twice the offset, at least, across the groove.
+    CHECK(m.playMin >= 2 * cp - 1e-3);
+    double worstLaw = 0.0, worstRest = 0.0;
+    for (int k = 0; k < 720; k++) {
+      const double a = 2 * M_PI * k / 720 + 1e-3;
+      assembly::SetMateDof(*t.asmDoc.FindMateById(t.axle), MateDof::Rotation,
+                           a);
+      assembly::PropagateRelations(t.asmDoc, t.axle, parts);
+      const double q = t.asmDoc.FindMateById(t.slide)->offset;
+      // The ball, fixed at angle 0, meets the cam's pitch curve at -a.
+      double ds = 0.0;
+      const double s = Law(-a, &ds, barrel);
+      // The pitch curve's slope in the cut: along the unrolled cylinder of
+      // the cut's radius, or against the radius on the face.
+      const double rho = barrel ? m.z : kRho0 + s;
+      const double sec = std::sqrt(1.0 + (ds / rho) * (ds / rho));
+      const double designed = barrel ? s - kH / 2 : kRho0 + s;
+      // Against the designed law: below it by the play the cut sees,
+      // along the wall's normal.
+      worstLaw = std::max(worstLaw, std::abs(q - designed));
+      worstRest = std::max(worstRest, std::abs(q - (designed - cp * sec)));
+    }
+    INFO("worst against the law " << worstLaw << ", against the rest "
+                                  << worstRest);
+    // The designed law within the play (the ball rests on one wall).
+    CHECK(worstLaw <= cp * 1.2 + m.table.tolerance);
+    // ...and resting where the walls put it: the offset of the cut's play
+    // along the wall's normal, to twice the contact tolerance (0.23 um;
+    // found 0.07 on the face, 0.09 on the barrel).
+    CHECK(worstRest <= 2 * m.table.tolerance);
+  }
+}
+
+TEST_CASE("contact: a groove narrower than its follower is refused where it "
+          "pinches",
+          "[assembly][relations][contact]") {
+  // A face groove 0.01 mm narrower than the ball: whichever wall it rests
+  // on, it crosses the other.
+  Rig t = MakeGrooveRig(false, -0.005);
+  Relation* rel = t.asmDoc.FindRelationById(t.rel);
+  const auto parts = t.Resolver();
+  std::string why;
+  // Standing on the pitch curve it overlaps both walls: not captive.
+  const auto captive =
+      contact::Captive(t.asmDoc, *rel, parts, 0.0, kRho0 + Law(0), &why);
+  REQUIRE(captive);
+  CHECK_FALSE(*captive);
+  // Made captive anyway (a file that says so): refused, naming the angle.
+  rel->grooved = true;
+  rel->grooveB = kRho0 + Law(0) + 0.5;
+  assembly::Solve(t.asmDoc, parts);
+  CHECK_THAT(t.asmDoc.FindRelationById(t.rel)->error,
+             ContainsSubstring("the groove pinches the follower at a driver "
+                               "angle of"));
+}
+
+TEST_CASE("contact: a groove's pose round-trips and loads from its golden",
+          "[assembly][relations][contact][golden]") {
+  Rig t = MakeGrooveRig(false);
+  Relation& r = *t.asmDoc.FindRelationById(t.rel);
+  r.grooved = true;
+  r.grooveA = 0.0;
+  r.grooveB = kRho0 + Law(0);
+  const json j = DocumentIO::RelationToJson(r);
+  CHECK(j.at("groove").at("b") == kRho0 + Law(0));
+  const Relation back = DocumentIO::RelationFromJson(j);
+  CHECK(back.grooved);
+  CHECK(back.grooveB == r.grooveB);
+  json bad = j;
+  bad["groove"] = json{{"a", 0.0}};
+  CHECK_THROWS_WITH(DocumentIO::RelationFromJson(bad),
+                    ContainsSubstring("`groove` is {a, b}"));
+
+  if (const char* out = std::getenv("LOBOLE_WRITE_GROOVE_GOLDEN"))
+    REQUIRE(DocumentIO::SaveAssembly(t.asmDoc, out).has_value());
+  const fs::path golden = fs::path(TestSourceDir()) /
+                          "tests/golden/assembly/vNEXT-contact-groove.json";
+  auto g = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(g.has_value());
+  const Relation& gr = (*g)->GetRelations()[0];
+  CHECK(gr.grooved);
+  CHECK(gr.grooveB == r.grooveB);
+  // ...and it rides the wall: a quarter turn on, the ball is inside the
+  // pitch curve by the play the cut sees, within the slope's share.
+  assembly::SetMateDof(*(*g)->FindMateById(t.axle), MateDof::Rotation,
+                       M_PI / 2);
+  assembly::Solve(**g, t.Resolver());
+  REQUIRE(gr.error.empty());
+  const double q = (*g)->FindMateById(t.slide)->offset;
+  CHECK_THAT(q, WithinAbs(kRho0 + Law(-M_PI / 2), 0.03));
+  CHECK(q < kRho0 + Law(-M_PI / 2));
 }

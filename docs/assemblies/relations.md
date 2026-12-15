@@ -316,11 +316,12 @@ where gravity is under 2% of its full weight along the motion — a
 horizontal slide, a pivot under its own mass centre — naming `toward`. It is
 stored, never re-derived, so a file re-solves to the same placement.
 
-**The planar case only.** The cam's axis is mate a's connector Z. A sliding
-follower must slide square to it and a turning one turn about an axis
-parallel to it, within the tilt that moves the contact by less than the
-contact tolerance across the width the two share; anything else (a barrel,
-face or conical cam) is refused. Both bodies are cut across the axis in the
+**The plane.** The cam's axis is mate a's connector Z. A sliding
+follower must slide square to it (a disc or face cam) or along it (a
+[barrel cam](#grooves-barrel-and-face-cams)), and a turning one turn about
+an axis parallel to it, within the tilt that moves the contact by less than
+the contact tolerance across the width the two share; anything else (a
+follower swinging across a barrel, a conical cam) is refused. Both bodies are cut across the axis in the
 middle of the width they share along it (refused when they share none), the
 cam in its frame at a = 0 and the follower at b = 0. A chamfer or draft that
 reaches into the shared width is not in the cut; the exact 3D check of the
@@ -451,6 +452,54 @@ The relation's `error` (and `add_relation`'s refusal) names the chain:
 moves mate 10's offset, then relation 12 (rack) moves mate 5's rotation,
 the cam's driver`. A mate loop closing through linkage, not relations, is
 not a loop of drives; the loop solver closes it as before.
+
+### Grooves: barrel and face cams
+
+A follower between two walls is **captive**: a groove pushes it both ways,
+and which wall it rests on is the one it reaches moving `toward`.
+`add_relation` finds it from the pose the follower stands in: clear of the
+cam (or a hair off a wall), with a wall ahead along its path and another
+behind, the two separate boundaries of the cut (`contact::Captive`). It
+keeps that pose (`groove {a, b}` in the file, `groove {a_deg|a_mm,
+b_mm|b_deg}` in `list_relations`), so the file solves to the same wall: the
+wall is the boundary of the cut the follower reaches first moving `toward`
+from it, and the table is that wall's alone, solved as any cam's. A slot in
+one outline (both walls the same boundary) is not a groove: it is reached
+from clear like any cam. At every node of the table the follower resting on
+its wall must not cross the other walls — else refused, naming the angle
+where **the groove pinches** — and the play to the nearest other wall
+against `toward` is reported, least and most over the table (`play_mm |
+_deg`). The play is the cut's: a ball of radius r in a tube of radius
+r + c, cut a depth d off its centre, sees sqrt((r+c)² − d²) − sqrt(r² − d²)
+either side, slightly more than c.
+
+A **face cam** is a groove in a face with the follower sliding (or swinging)
+in the plane: the planar case with a captive follower. A **barrel cam** has
+the follower sliding along the cam's axis. Both bodies are cut by the
+cylinder about the axis in the middle of the radial width they share
+(`barrel_radius_mm`), and the cut unrolled (`contact::UnrolledOutline`):
+u = radius × angle, from the angle opposite the seam the follower stands
+at, and v = height. A curve crossing the seam is split on it, and the cam's
+cut is repeated a turn either side so a cam turned past the seam still has
+walls there. The pieces are straight between points within the cut's
+deflection (the 3D curve's curvature is not the unrolled one's). The cam
+turning by a moves its cut by radius × a along u, repeating each turn; the
+follower slides along v. The follower check's cuts across the width are
+cylinders at other radii, the same wall picked in each. `check_followers`
+refuses a barrel cam (its pressure angles, forces and torques are read in
+a plane), naming the motion study.
+
+**Checked against the law it was cut for.** `contact: barrel and face cams
+follow their groove's law over a turn` cuts each groove with a tube 0.02 mm
+wider than a Ø8 ball round a closed spline through the law — on the face a
+cycloidal rise, dwell, return and dwell (12 mm over 120°); on the barrel a
+harmonic rise and return of 12 mm (OpenCASCADE's sweep along the cycloidal
+law round a barrel cuts a body BRepCheck rejects) — turns the cam a full
+turn through the real solve and reads the follower back at 720 angles:
+within the cut's play of the law (0.022 mm worst against a play of 0.020
+each side), and within twice the contact tolerance (0.23 µm) of resting on
+the wall, the play offset along the wall's normal (0.07 µm worst on the
+face, 0.09 µm on the barrel).
 
 ## The follower check
 

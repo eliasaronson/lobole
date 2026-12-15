@@ -998,7 +998,7 @@ std::optional<bool> ContactTouches(const std::vector<ContactPair>& pairs,
       if (!mv.path.empty())
         continue;
       if (mv.mate == p.mateA) // a sliding cam reads its offset
-        a = p.model->motion.slide ? mv.offset : mv.rotation;
+        a = p.model->slideA ? mv.offset : mv.rotation;
       if (mv.mate == p.mateB)
         b = p.turn ? mv.rotation : mv.offset;
     }

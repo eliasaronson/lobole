@@ -15,15 +15,19 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Section.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepLProp_CLProps.hxx>
+#include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -179,17 +183,188 @@ Outline SectionOutline(const TopoDS_Shape& shape, double z, double deflection,
       *why = "the plane across the cam's axis misses it";
     o.pts.clear();
   }
+  FindLoops(o);
+  return o;
+}
+
+void FindLoops(Outline& o) {
+  const size_t n = o.pts.size();
+  std::vector<int> parent(n);
+  std::iota(parent.begin(), parent.end(), 0);
+  const auto find = [&](int x) {
+    while (parent[x] != x)
+      x = parent[x] = parent[parent[x]];
+    return x;
+  };
+  const auto join = [&](int a, int b) { parent[find(a)] = find(b); };
+  for (const auto& [a, b] : o.segs)
+    join(a, b);
+  // Coincident points: a grid of cells the merge distance wide, each point
+  // compared with its own cell and the neighbours.
+  const double eps = std::max(1e-7 * o.Size(), 1e-12);
+  std::map<std::pair<long long, long long>, std::vector<int>> grid;
+  const auto cell = [&](glm::dvec2 p) {
+    return std::pair{static_cast<long long>(std::floor(p.x / eps)),
+                     static_cast<long long>(std::floor(p.y / eps))};
+  };
+  for (size_t i = 0; i < n; i++) {
+    const auto [cx, cy] = cell(o.pts[i]);
+    for (long long dx = -1; dx <= 1; dx++)
+      for (long long dy = -1; dy <= 1; dy++) {
+        const auto it = grid.find({cx + dx, cy + dy});
+        if (it == grid.end())
+          continue;
+        for (int j : it->second)
+          if (glm::length(o.pts[j] - o.pts[i]) <= eps)
+            join(int(i), j);
+      }
+    grid[{cx, cy}].push_back(int(i));
+  }
+  std::map<int, int> number;
+  o.loop.assign(n, 0);
+  for (size_t i = 0; i < n; i++) {
+    const int r = find(int(i));
+    const auto it = number.try_emplace(r, int(number.size())).first;
+    o.loop[i] = it->second;
+  }
+}
+
+Outline OnlyLoops(const Outline& o, const std::vector<int>& keep, bool except) {
+  Outline out;
+  std::vector<int> index(o.pts.size(), -1);
+  const auto kept = [&](int i) {
+    const bool in =
+        std::find(keep.begin(), keep.end(), o.loop[i]) != keep.end();
+    return in != except;
+  };
+  out.lo = glm::dvec2(std::numeric_limits<double>::infinity());
+  out.hi = -out.lo;
+  for (size_t i = 0; i < o.pts.size(); i++) {
+    if (!kept(int(i)))
+      continue;
+    index[i] = int(out.pts.size());
+    out.pts.push_back(o.pts[i]);
+    out.radius.push_back(o.radius[i]);
+    out.centre.push_back(o.centre[i]);
+    out.tangent.push_back(o.tangent[i]);
+    out.loop.push_back(o.loop[i]);
+    out.lo = glm::min(out.lo, o.pts[i]);
+    out.hi = glm::max(out.hi, o.pts[i]);
+  }
+  for (const auto& [a, b] : o.segs)
+    if (index[a] >= 0 && index[b] >= 0)
+      out.segs.push_back({index[a], index[b]});
+  if (out.pts.empty())
+    out.lo = out.hi = glm::dvec2(0.0);
+  return out;
+}
+
+Outline UnrolledOutline(const TopoDS_Shape& shape, double radius, double theta0,
+                        double deflection, bool copies, std::string* why) {
+  Outline o;
+  // A cylinder just taller than the body: a vast face sections a small
+  // body badly.
+  Bnd_Box box;
+  BRepBndLib::Add(shape, box);
+  if (box.IsVoid()) {
+    if (why)
+      *why = "it has no extent";
+    return o;
+  }
+  double x0, y0, z0, x1, y1, z1;
+  box.Get(x0, y0, z0, x1, y1, z1);
+  const double margin = 1.0 + 0.01 * (z1 - z0);
+  const TopoDS_Face cyl =
+      BRepBuilderAPI_MakeFace(
+          gp_Cylinder(gp_Ax3(gp_Pnt(0.0, 0.0, z0 - margin), gp_Dir(0, 0, 1)),
+                      radius),
+          0.0, 2.0 * kPi, 0.0, z1 - z0 + 2.0 * margin)
+          .Face();
+  BRepAlgoAPI_Section sec;
+  sec.Approximation(Standard_True);
+  sec.ComputePCurveOn1(Standard_False);
+  sec.ComputePCurveOn2(Standard_False);
+  if (!cad::BuildNonDestructive(sec, shape, cyl) || sec.Shape().IsNull()) {
+    if (why)
+      *why = "cutting it by the cylinder about the cam's axis failed";
+    return o;
+  }
+  const double period = 2.0 * kPi * radius;
+  // One polyline per piece between seam crossings; straight between its
+  // points (the curve's own curvature is the 3D curve's, not the unrolled
+  // one's), within the deflection of the cut.
+  std::vector<std::vector<glm::dvec2>> pieces;
+  for (TopExp_Explorer ex(sec.Shape(), TopAbs_EDGE); ex.More(); ex.Next()) {
+    BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+    const std::vector<cad::CurveSample> params =
+        cad::SampleCurve(c, deflection);
+    if (params.size() < 2)
+      continue;
+    std::vector<glm::dvec2> piece;
+    for (const cad::CurveSample& cs : params) {
+      const gp_Pnt p = c.Value(cs.u);
+      const double th =
+          std::remainder(std::atan2(p.Y(), p.X()) - theta0, 2.0 * kPi);
+      const glm::dvec2 uv{radius * th, p.Z()};
+      if (!piece.empty() && std::abs(uv.x - piece.back().x) > 0.5 * period) {
+        // Across the seam: end this piece on it, start the next there.
+        const glm::dvec2 prev = piece.back();
+        const double side = prev.x > 0.0 ? 1.0 : -1.0;
+        const glm::dvec2 next = uv + glm::dvec2(side * period, 0.0);
+        const double t = (side * 0.5 * period - prev.x) / (next.x - prev.x);
+        const double z = prev.y + t * (next.y - prev.y);
+        piece.push_back({side * 0.5 * period, z});
+        pieces.push_back(std::move(piece));
+        piece = {{-side * 0.5 * period, z}};
+      }
+      piece.push_back(uv);
+    }
+    pieces.push_back(std::move(piece));
+  }
+  o.lo = glm::dvec2(std::numeric_limits<double>::infinity());
+  o.hi = -o.lo;
+  for (int copy = copies ? -1 : 0; copy <= (copies ? 1 : 0); copy++)
+    for (const auto& piece : pieces) {
+      if (piece.size() < 2)
+        continue;
+      const int first = int(o.pts.size());
+      for (size_t i = 0; i < piece.size(); i++) {
+        const glm::dvec2 p = piece[i] + glm::dvec2(copy * period, 0.0);
+        o.pts.push_back(p);
+        o.radius.push_back(0.0);
+        o.centre.push_back(p);
+        const glm::dvec2 d =
+            piece[std::min(i + 1, piece.size() - 1)] - piece[i > 0 ? i - 1 : 0];
+        o.tangent.push_back(glm::length(d) > 0.0 ? glm::normalize(d)
+                                                 : glm::dvec2(0.0));
+        o.lo = glm::min(o.lo, p);
+        o.hi = glm::max(o.hi, p);
+        if (i > 0)
+          o.segs.push_back({first + int(i) - 1, first + int(i)});
+      }
+    }
+  if (o.segs.empty()) {
+    if (why)
+      *why = "the cylinder of radius " + Num(radius) +
+             " mm about the cam's axis misses it";
+    o.pts.clear();
+    return o;
+  }
+  FindLoops(o);
   return o;
 }
 
 CamPose PoseOf(const CamMotion& motion, double a) {
+  if (motion.period > 0.0)
+    a -= motion.period * std::floor(a / motion.period);
   if (motion.slide)
     return {0.0, a * motion.dir};
   return {motion.sense * a, {0.0, 0.0}};
 }
 
 Touch FirstTouch(const Outline& cam, const CamPose& pose, const Outline& fol,
-                 const Path& path, int toward, double travelRef, double tol) {
+                 const Path& path, int toward, double travelRef, double tol,
+                 std::optional<double> from) {
   Touch out;
   const double camAngle = pose.angle;
   const double c = std::cos(camAngle), s = std::sin(camAngle);
@@ -307,7 +482,20 @@ Touch FirstTouch(const Outline& cam, const CamPose& pose, const Outline& fol,
   // The first reached, moving q in the `toward` sense from clear. A turn's
   // q is periodic: each candidate is taken in the turn that starts half a
   // turn behind the reference.
-  if (path.turn) {
+  if (from) {
+    // From a pose instead: what lies ahead of it (a candidate a hair
+    // behind is the wall the follower stands on).
+    const double back = 1e-9 * std::max(1.0, std::abs(*from));
+    if (path.turn)
+      for (Candidate& cd : cands)
+        cd.q = *from - toward * back +
+               toward * Wrap2Pi(toward * (cd.q - *from) + back);
+    std::erase_if(cands, [&](const Candidate& cd) {
+      return toward * (cd.q - *from) < -back;
+    });
+    if (cands.empty())
+      return out;
+  } else if (path.turn) {
     const double start = travelRef - toward * kPi;
     for (Candidate& cd : cands)
       cd.q = start + toward * Wrap2Pi(toward * (cd.q - start));
@@ -320,6 +508,7 @@ Touch FirstTouch(const Outline& cam, const CamPose& pose, const Outline& fol,
   out.found = true;
   out.travel = b.q;
   out.point = b.point;
+  out.camPoint = b.camA;
 
   // The follower carried to the touch, for its segment and its centres.
   const auto carry = [&](glm::dvec2 p) {
@@ -455,6 +644,50 @@ Touch FirstTouch(const Outline& cam, const CamPose& pose, const Outline& fol,
   return out;
 }
 
+bool Crosses(const Outline& cam, const CamPose& pose, const Outline& fol,
+             const Path& path, int toward, double q, double tol) {
+  (void)toward;
+  (void)tol;
+  const double c = std::cos(pose.angle), s = std::sin(pose.angle);
+  const auto camAt = [&](int i) {
+    const glm::dvec2 p = cam.pts[i];
+    return glm::dvec2{c * p.x - s * p.y, s * p.x + c * p.y} + pose.shift;
+  };
+  const auto folAt = [&](int i) {
+    const glm::dvec2 p = fol.pts[i];
+    if (!path.turn)
+      return p + q * path.dir;
+    return path.pivot + Rot(path.sense * q, p - path.pivot);
+  };
+  std::vector<std::array<glm::dvec2, 2>> fs;
+  glm::dvec2 lo(std::numeric_limits<double>::infinity()), hi = -lo;
+  for (const auto& [a, b] : fol.segs) {
+    fs.push_back({folAt(a), folAt(b)});
+    lo = glm::min(lo, glm::min(fs.back()[0], fs.back()[1]));
+    hi = glm::max(hi, glm::max(fs.back()[0], fs.back()[1]));
+  }
+  const auto cross = [](glm::dvec2 a, glm::dvec2 b) {
+    return a.x * b.y - a.y * b.x;
+  };
+  for (const auto& [ia, ib] : cam.segs) {
+    const glm::dvec2 p0 = camAt(ia), p1 = camAt(ib);
+    if (std::max(p0.x, p1.x) < lo.x || std::min(p0.x, p1.x) > hi.x ||
+        std::max(p0.y, p1.y) < lo.y || std::min(p0.y, p1.y) > hi.y)
+      continue;
+    for (const auto& f : fs) {
+      const glm::dvec2 r = p1 - p0, d = f[1] - f[0];
+      const double den = cross(r, d);
+      if (std::abs(den) < 1e-300)
+        continue;
+      const double t = cross(f[0] - p0, d) / den;
+      const double u = cross(f[0] - p0, r) / den;
+      if (t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0)
+        return true;
+    }
+  }
+  return false;
+}
+
 namespace {
 
 // Past this pressure angle a follower falling toward its cam is sliding
@@ -579,9 +812,9 @@ Table BuildTable(const Outline& cam, const CamMotion& motion,
   out.tolerance = qTol;
   double ref = 0.0;
   std::string failAt;
+  const bool angular = !motion.slide || motion.period > 0.0;
   const auto where = [&](double a) {
-    return motion.slide ? Num(a) + " mm"
-                        : Num(angles::ToDegrees(a)) + " degrees";
+    return angular ? Num(angles::ToDegrees(a)) + " degrees" : Num(a) + " mm";
   };
   const auto solve = [&](double a, bool* bridge) -> double {
     const Touch t =
@@ -659,8 +892,7 @@ Table BuildTable(const Outline& cam, const CamMotion& motion,
   }
   if (!failAt.empty()) {
     out.error = "the follower never touches the cam at a driver " +
-                std::string(motion.slide ? "travel" : "angle") + " of " +
-                failAt +
+                std::string(angular ? "angle" : "travel") + " of " + failAt +
                 ": carried toward it, it passes clear (it would travel "
                 "without end), so there is no pose to give it";
     return out;
@@ -689,7 +921,7 @@ Table BuildTable(const Outline& cam, const CamMotion& motion,
   // Steps less than a degree (of a turn, or a millimetre of a slide)
   // apart are one drop: the intervals between them are the follower riding
   // down the step face, read linearly.
-  const double joinGap = motion.slide ? 1.0 : angles::ToRadians(1.0);
+  const double joinGap = angular ? angles::ToRadians(1.0) : 1.0;
   for (size_t i = 0; i < N; i++) {
     if (!n[i].drop)
       continue;
@@ -1175,7 +1407,8 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
 
 // The plane checks and the path, from the mates' transforms.
 bool PathOf(const Setup& s, double widthTol, Path* path, CamMotion* motion,
-            std::string* why) {
+            bool* barrel, std::string* why) {
+  *barrel = false;
   if (s.slideA) {
     // A sliding cam moves along the plane's X by construction, a unit a mm.
     const glm::dvec3 d =
@@ -1202,13 +1435,22 @@ bool PathOf(const Setup& s, double widthTol, Path* path, CamMotion* motion,
   if (!s.turn) {
     const glm::dvec3 d =
         glm::dvec3(FollowerInPlane(s, 1.0)[3]) - glm::dvec3(f0[3]);
+    if (!s.slideA && std::hypot(d.x, d.y) <= widthTol) {
+      // Along the cam's axis: a barrel cam
+      // (docs/assemblies/relations.md#grooves-barrel-and-face-cams), solved
+      // on the unrolled cut; u along the turn, v the axis.
+      *barrel = true;
+      path->turn = false;
+      path->dir = {0.0, d.z > 0.0 ? 1.0 : -1.0};
+      return true;
+    }
     if (std::abs(d.z) > widthTol)
       return (*why = "the follower slides " +
                      Num(angles::ToDegrees(
                          std::asin(std::clamp(d.z, -1.0, 1.0)))) +
-                     " degrees out of the cam's plane: only a follower that "
-                     "slides square to the cam's axis is built (a disc cam); "
-                     "a barrel or face cam is not"),
+                     " degrees out of the cam's plane: a follower slides "
+                     "square to the cam's axis (a disc or face cam) or along "
+                     "it (a barrel cam)"),
              false;
     path->turn = false;
     path->dir = glm::normalize(glm::dvec2(d.x, d.y));
@@ -1226,9 +1468,10 @@ bool PathOf(const Setup& s, double widthTol, Path* path, CamMotion* motion,
   if (tilt > widthTol)
     return (*why = "the follower turns about an axis " +
                    Num(angles::ToDegrees(tilt)) +
-                   " degrees off the cam's: only a follower whose pivot is "
-                   "parallel to the cam's axis is built (a disc cam); a "
-                   "conical or face cam is not"),
+                   " degrees off the cam's: a turning follower's pivot is "
+                   "parallel to the cam's axis (a disc or face cam); one "
+                   "swinging across a barrel, or a conical cam, is not "
+                   "built"),
            false;
   const double ang = std::atan2(rf[0][1], rf[0][0]);
   path->turn = true;
@@ -1320,6 +1563,8 @@ struct Prepared {
   Setup s;
   Path path;
   CamMotion motion;
+  bool barrel = false;
+  double theta0 = 0.0;
   CADShape camPlaced, folPlaced;
   double z = 0.0, tolerance = 0.0, width = 0.0;
   std::optional<Roll> roll; // the pin's sense and centre, with a roller
@@ -1359,8 +1604,39 @@ std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
   // A tilt that moves the contact by less than the tolerance across the
   // shared width is the planar case.
   const double widthTol = std::max(p.tolerance / (zhi - zlo), 1e-9);
-  if (!PathOf(*s, widthTol, &p.path, &p.motion, why))
+  if (!PathOf(*s, widthTol, &p.path, &p.motion, &p.barrel, why))
     return std::nullopt;
+  if (p.barrel) {
+    if (s->mr) {
+      *why = "a roller on its own pin rolls on a disc or face cam; on a "
+             "barrel cam it is not built";
+      return std::nullopt;
+    }
+    // Cut by the cylinder in the middle of the radial width the two share,
+    // the seam opposite the follower.
+    const auto radial = [](glm::dvec3 lo, glm::dvec3 hi) {
+      const double dx = std::max({lo.x, -hi.x, 0.0}),
+                   dy = std::max({lo.y, -hi.y, 0.0});
+      return std::pair{std::hypot(dx, dy), std::hypot(std::max(-lo.x, hi.x),
+                                                      std::max(-lo.y, hi.y))};
+    };
+    const auto [frLo, frHi] = radial(flo, fhi);
+    // A round cam's extent along X or Y is its radius.
+    const double crHi = std::max({-clo.x, chi.x, -clo.y, chi.y});
+    const double rlo = frLo, rhi = std::min(frHi, crHi);
+    if (!(rhi > rlo)) {
+      *why = "the follower does not reach the barrel (the cam reaches " +
+             Num(crHi) + " mm from its axis, the follower " + Num(frLo) +
+             " to " + Num(frHi) + " mm): the two never meet";
+      return std::nullopt;
+    }
+    p.z = 0.5 * (rlo + rhi);
+    p.width = rhi - rlo;
+    p.theta0 = std::atan2(0.5 * (flo.y + fhi.y), 0.5 * (flo.x + fhi.x));
+    p.motion.slide = true;
+    p.motion.dir = {p.motion.sense * p.z, 0.0};
+    p.motion.period = kTwoPi;
+  }
   if (s->mr) {
     // The roller's pin: parallel to the cam's axis, its sense and its
     // centre in the plane (the fixed point of the roller's turn on it).
@@ -1389,6 +1665,44 @@ std::optional<Prepared> Prepare(const AssemblyDocument& asmDoc,
     p.roll = roll;
   }
   return p;
+}
+
+// Both bodies cut at `level` (a height, or a barrel's radius), whole.
+bool CutRaw(const CADShape& camPlaced, const CADShape& folPlaced, bool barrel,
+            double theta0, double level, double deflection, Outline* cam,
+            Outline* fol, std::string* why) {
+  std::string w;
+  *cam = barrel ? UnrolledOutline(camPlaced.GetShape(), level, theta0,
+                                  deflection, true, &w)
+                : SectionOutline(camPlaced.GetShape(), level, deflection, &w);
+  if (cam->pts.empty()) {
+    *why = "the cam: " + w;
+    return false;
+  }
+  *fol = barrel ? UnrolledOutline(folPlaced.GetShape(), level, theta0,
+                                  deflection, false, &w)
+                : SectionOutline(folPlaced.GetShape(), level, deflection, &w);
+  if (fol->pts.empty()) {
+    *why = "the follower: " + w;
+    return false;
+  }
+  return true;
+}
+
+// The wall a captive follower rests on: the boundary it reaches first,
+// moving `toward` from where it stood free (grooveA, grooveB). -1 with
+// `*why` when it reaches none.
+int WallOf(const Outline& cam, const Outline& fol, const Path& path,
+           const CamMotion& motion, int toward, double tol, double a, double b,
+           std::string* why) {
+  const Touch t =
+      FirstTouch(cam, PoseOf(motion, a), fol, path, toward, 0.0, tol, b);
+  if (!t.found || t.camPoint < 0) {
+    *why = "the follower's groove has no wall the way it is held (`toward`) "
+           "from where it stood";
+    return -1;
+  }
+  return cam.loop[t.camPoint];
 }
 
 // Whether cam angle `a` lies in one of the table's drops.
@@ -1759,6 +2073,11 @@ std::shared_ptr<const Model> ModelAt(const AssemblyDocument& asmDoc,
   if (!domain)
     return nullptr;
   std::string key = Key(p->s, r.toward);
+  if (r.grooved) {
+    char b[96];
+    std::snprintf(b, sizeof b, "g%.12g|%.12g|", r.grooveA, r.grooveB);
+    key += b;
+  }
   if (!domain->periodic) {
     char b[96];
     std::snprintf(b, sizeof b, "d%.9g|%.9g|", domain->lo, domain->hi);
@@ -1808,23 +2127,65 @@ std::shared_ptr<const Model> ModelAt(const AssemblyDocument& asmDoc,
   m->tolerance = p->tolerance;
   m->toward = r.toward;
   const double deflection = 0.125 * p->tolerance;
-  std::string w;
-  m->camOutline = SectionOutline(p->camPlaced.GetShape(), p->z, deflection, &w);
-  if (m->camOutline.pts.empty()) {
-    *why = "the cam: " + w;
+  m->slideA = p->s.slideA;
+  m->barrel = p->barrel;
+  m->theta0 = p->theta0;
+  if (!CutRaw(p->camPlaced, p->folPlaced, p->barrel, p->theta0, p->z,
+              deflection, &m->camOutline, &m->followerOutline, why))
     return nullptr;
-  }
-  m->followerOutline =
-      SectionOutline(p->folPlaced.GetShape(), p->z, deflection, &w);
-  if (m->followerOutline.pts.empty()) {
-    *why = "the follower: " + w;
-    return nullptr;
+  if (r.grooved) {
+    // Captive: the table follows the wall it rests on
+    // (docs/assemblies/relations.md#grooves-barrel-and-face-cams).
+    m->grooved = true;
+    m->grooveA = r.grooveA;
+    m->grooveB = r.grooveB;
+    m->fullCam = m->camOutline;
+    const int wall = WallOf(m->fullCam, m->followerOutline, m->path, m->motion,
+                            m->toward, m->tolerance, r.grooveA, r.grooveB, why);
+    if (wall < 0)
+      return nullptr;
+    m->camOutline = OnlyLoops(m->fullCam, {wall});
   }
   m->table = BuildTable(m->camOutline, m->motion, m->followerOutline, m->path,
                         m->toward, m->tolerance, *domain);
   if (!m->table.error.empty()) {
     *why = m->table.error;
     return nullptr;
+  }
+  if (m->grooved) {
+    // The other walls: never crossed (the groove pinches), and how far off
+    // they stand (the play).
+    const int wall = m->camOutline.loop.empty() ? -1 : m->camOutline.loop[0];
+    const Outline others = OnlyLoops(m->fullCam, {wall}, true);
+    const double unit = m->turn ? angles::kDegPerRad : 1.0;
+    m->playMin = std::numeric_limits<double>::infinity();
+    m->playMax = 0.0;
+    for (const Table::Node& n : m->table.nodes) {
+      const CamPose pose = PoseOf(m->motion, n.a);
+      if (Crosses(others, pose, m->followerOutline, m->path, m->toward, n.q,
+                  m->tolerance)) {
+        *why =
+            "the groove pinches the follower at a driver " +
+            std::string(m->slideA ? "travel of " + Num(n.a) + " mm"
+                                  : "angle of " + Num(angles::ToDegrees(n.a)) +
+                                        " degrees") +
+            ": resting on one wall it crosses the other (the groove is "
+            "narrower than the follower there)";
+        return nullptr;
+      }
+      const double off = 2.0 * m->table.tolerance;
+      const Touch t =
+          FirstTouch(others, pose, m->followerOutline, m->path, -m->toward, 0.0,
+                     m->tolerance, n.q - m->toward * off);
+      if (!t.found)
+        continue;
+      const double play = std::abs(t.travel - n.q);
+      m->playMin = std::min(m->playMin, play);
+      m->playMax = std::max(m->playMax, play);
+    }
+    if (!(m->playMin <= m->playMax))
+      m->playMin = m->playMax = 0.0;
+    (void)unit;
   }
   if (p->roll) {
     m->roll = p->roll;
@@ -1879,7 +2240,9 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     const glm::dvec3 com =
         glm::dvec3(o->Rigid() * glm::dvec4(mass->centerOfMass, 1.0));
     glm::dvec3 dx;
-    if (!p->path.turn) {
+    if (p->barrel) {
+      dx = glm::dvec3(planeWorld * glm::dvec4(0.0, 0.0, p->path.dir.y, 0.0));
+    } else if (!p->path.turn) {
       dx = glm::dvec3(planeWorld * glm::dvec4(p->path.dir, 0.0, 0.0));
     } else {
       const glm::dvec3 axis =
@@ -1899,6 +2262,60 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     return 0;
   }
   return q > 0.0 ? 1 : -1;
+}
+
+bool CutAt(const Model& m, double level, Outline* cam, Outline* follower,
+           std::string* why) {
+  if (!CutRaw(m.camPlaced, m.followerPlaced, m.barrel, m.theta0, level,
+              0.125 * m.tolerance, cam, follower, why))
+    return false;
+  if (m.grooved) {
+    const int wall = WallOf(*cam, *follower, m.path, m.motion, m.toward,
+                            m.tolerance, m.grooveA, m.grooveB, why);
+    if (wall < 0)
+      return false;
+    *cam = OnlyLoops(*cam, {wall});
+  }
+  return true;
+}
+
+std::optional<bool> Captive(const AssemblyDocument& asmDoc, const Relation& r,
+                            const assembly::PartResolver& partById, double a,
+                            double b, std::string* why) {
+  auto p = Prepare(asmDoc, r, partById, why);
+  if (!p)
+    return std::nullopt;
+  Outline cam, fol;
+  if (!CutRaw(p->camPlaced, p->folPlaced, p->barrel, p->theta0, p->z,
+              0.125 * p->tolerance, &cam, &fol, why))
+    return std::nullopt;
+  const CamPose pose = PoseOf(p->motion, a);
+  const int toward = r.toward;
+  // b's unit per mm at the follower: a turn's radians are the tolerance
+  // over the reach.
+  double qTol = p->tolerance;
+  if (p->path.turn) {
+    double reach = 0.0;
+    for (glm::dvec2 v : fol.pts)
+      reach = std::max(reach, glm::length(v - p->path.pivot));
+    qTol = p->tolerance / std::max(reach, 1e-9);
+  }
+  // Clear where it stands, or a hair off the wall it rests on.
+  const bool clear =
+      !Crosses(cam, pose, fol, p->path, toward, b, p->tolerance) ||
+      !Crosses(cam, pose, fol, p->path, toward, b - toward * 2.0 * qTol,
+               p->tolerance);
+  if (!clear)
+    return false;
+  const Touch ahead =
+      FirstTouch(cam, pose, fol, p->path, toward, 0.0, p->tolerance, b);
+  const Touch behind = FirstTouch(cam, pose, fol, p->path, -toward, 0.0,
+                                  p->tolerance, b - toward * 2.0 * qTol);
+  // Two walls, and two boundaries: a pocket of one outline (a slot) is
+  // reached from clear as any cam is.
+  return ahead.found && behind.found && ahead.camPoint >= 0 &&
+         behind.camPoint >= 0 &&
+         cam.loop[ahead.camPoint] != cam.loop[behind.camPoint];
 }
 
 CacheStats Stats() {

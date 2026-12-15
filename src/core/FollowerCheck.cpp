@@ -364,17 +364,13 @@ Report Check(const Input& in) {
 
 std::vector<Level> Levels(const contact::Model& m, std::string* why) {
   std::vector<Level> out;
-  const double deflection = 0.125 * m.tolerance;
   const double z0 = m.z - 0.5 * m.width;
   for (int k = 0; k < kLevels; k++) {
     Level l;
     l.z = z0 + (k + 0.5) / kLevels * m.width;
     std::string w;
-    l.cam =
-        contact::SectionOutline(m.camPlaced.GetShape(), l.z, deflection, &w);
-    l.follower = contact::SectionOutline(m.followerPlaced.GetShape(), l.z,
-                                         deflection, &w);
-    if (l.cam.pts.empty() || l.follower.pts.empty()) {
+    // As the model's own cut: a barrel's unrolled, a groove's wall.
+    if (!contact::CutAt(m, l.z, &l.cam, &l.follower, &w)) {
       if (why)
         *why = w;
       continue;

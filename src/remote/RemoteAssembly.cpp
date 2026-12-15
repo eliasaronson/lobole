@@ -622,9 +622,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the way b's value moves to reach the cam, derived from gravity when "
      "omitted (refused where gravity cannot say, a horizontal slide); "
      "{roller?: mate id} names the pin a round roller turns on, which then "
-     "touches and turns, rolling without slip. "
+     "touches and turns, rolling without slip. A follower sliding along the "
+     "cam's axis rides a BARREL cam; one standing free between two walls "
+     "when added is captive in that GROOVE (a barrel's, a face cam's) and "
+     "keeps the pose as `groove`. "
      "Refused: a ratio, phase, lift or rise; a follower off the cam's plane "
-     "(a barrel, face or conical cam is not built); bases that move "
+     "(a conical cam is not built); bases that move "
      "relative to each other; a follower that never touches or does not "
      "overlap the cam along its axis; one that would drive its own cam. "
      "OVER SEVERAL MATES "
@@ -731,7 +734,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "hollow), roller_radius_mm and roll_per_turn_deg (the pin's turn per "
      "turn of the cam) with a roller; a's unit is mm (`_mm`) for a "
      "sliding cam, and driver_range_deg | _mm [lo, hi] is the travel a "
-     "bounded table covers}.",
+     "bounded table covers; play_mm | _deg [least, most] in a groove, "
+     "barrel_radius_mm on a barrel}; `groove` {a_deg|a_mm, b_mm|b_deg}.",
      "", remote::NoFlags, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
@@ -2866,7 +2870,7 @@ ContactTableRow ContactTableOf(const contact::Model& m) {
   out.points = t.nodes.size();
   out.tolerance_mm = m.tolerance;
   (m.turn ? out.bound_deg : out.bound_mm) = t.bound * unit;
-  const bool slide = m.motion.slide; // the driver's unit: mm, else degrees
+  const bool slide = m.slideA; // the driver's unit: mm, else degrees
   const double du = slide ? 1.0 : angles::kDegPerRad;
   for (const contact::Table::DropAt& d : t.drops) {
     ContactDrop& row = out.drops.emplace_back();
@@ -2879,6 +2883,11 @@ ContactTableRow ContactTableOf(const contact::Model& m) {
   if (!t.domain.periodic)
     (slide ? out.driver_range_mm : out.driver_range_deg) =
         std::array<double, 2>{t.domain.lo * du, t.domain.hi * du};
+  if (m.grooved)
+    (m.turn ? out.play_deg : out.play_mm) =
+        std::array<double, 2>{m.playMin * unit, m.playMax * unit};
+  if (m.barrel)
+    out.barrel_radius_mm = m.z;
   if (m.roll) {
     out.roller_radius_mm = m.roll->radius;
     out.roll_per_turn_deg = angles::ToDegrees(m.roll->sense * m.roll->perTurn);
@@ -2983,6 +2992,15 @@ RelationRow RelationRowOf(const Relation& r) {
       if (r.rollerMate != 0) {
         j.roller = r.rollerMate;
         j.roller_phase_deg = angles::ToDegrees(r.rollerPhase);
+      }
+      if (r.grooved) {
+        ContactGroove& g = j.groove.emplace();
+        (r.dofA == MateDof::Offset ? g.a_mm : g.a_deg) =
+            r.dofA == MateDof::Offset ? r.grooveA
+                                      : angles::ToDegrees(r.grooveA);
+        (r.dofB == MateDof::Offset ? g.b_mm : g.b_deg) =
+            r.dofB == MateDof::Offset ? r.grooveB
+                                      : angles::ToDegrees(r.grooveB);
       }
     }
     if (r.kind == RelationKind::Freewheel || r.kind == RelationKind::Click) {
@@ -7854,9 +7872,26 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         if (r.toward == 0)
           throw std::runtime_error(why);
       }
+      // A follower standing free between two walls is captive in a groove
+      // (docs/assemblies/relations.md#grooves-barrel-and-face-cams): the
+      // pose it stands in picks the wall it rests on, and is kept.
+      std::string why;
+      {
+        const double a0 = assembly::MateDofValue(*a, r.dofA);
+        const double b0 = assembly::MateDofValue(*b, r.dofB);
+        const auto captive =
+            contact::Captive(*state.assembly, r, parts, a0, b0, &why);
+        if (!captive)
+          throw std::runtime_error("a contact relation here is refused: " +
+                                   why);
+        if (*captive) {
+          r.grooved = true;
+          r.grooveA = a0;
+          r.grooveB = b0;
+        }
+      }
       // Built now, so a relation that cannot work is refused here rather
       // than added broken; the solve below then reads it from the cache.
-      std::string why;
       const auto model = contact::ModelFor(*state.assembly, r, parts, &why);
       if (!model)
         throw std::runtime_error("a contact relation here is refused: " + why);
