@@ -293,7 +293,8 @@ struct ContactTableRow {
   std::optional<double> bound_deg;
   std::vector<ContactDrop> drops;
   std::vector<std::array<double, 2>> bridges_deg;
-  std::vector<std::array<double, 2>> bridges_mm; // a sliding cam's
+  // A sliding cam's.
+  std::vector<std::array<double, 2>> bridges_mm;
   std::optional<double> roller_radius_mm;
   std::optional<double> roll_per_turn_deg;
   // A table over part of the driver's travel (a cam driven by another

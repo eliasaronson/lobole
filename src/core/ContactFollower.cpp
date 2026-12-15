@@ -1290,9 +1290,10 @@ std::optional<Setup> MakeSetup(const AssemblyDocument& asmDoc,
   if (!pick(r.camOccurrence, s.movA, "cam", "cam", &s.cam))
     return fail(w);
   if (r.rollerMate != 0) {
-    // A roller on its own pin (docs/assemblies/relations.md#a-roller-on-
-    // its-own-pin): the pin's one side rides with the follower, the other
-    // is the roller, and the roller is what touches.
+    // A roller on its own pin
+    // (docs/assemblies/relations.md#a-roller-on-its-own-pin): the pin's one
+    // side rides with the follower, the other is the roller, and the roller
+    // is what touches.
     s.mr = asmDoc.FindMateById(r.rollerMate);
     if (s.mr == nullptr)
       return fail("`roller`: no mate " + std::to_string(r.rollerMate) +
