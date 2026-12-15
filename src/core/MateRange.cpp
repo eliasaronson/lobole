@@ -3,11 +3,14 @@
 
 #include "core/MateRange.h"
 
+#include "cad/KernelThreads.h"
+
 #include "core/Angles.h"
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
 #include "core/MotionPairs.h"
+#include "core/Parallel.h"
 
 #include <algorithm>
 #include <array>
@@ -345,34 +348,14 @@ private:
                        glm::inverse(a1->second) * b1->second, 1e-9);
   }
 
-  // Whether this body pair already overlapped where the mate stood: asked
-  // once, exactly, the first time the pair is a candidate.
-  bool Excluded(const PairId& id) {
-    const auto it = m_preclash.find(id);
-    if (it != m_preclash.end())
-      return it->second;
-    const Placed* a = nullptr;
-    const Placed* b = nullptr;
-    for (const Placed& p : m_start) {
-      if (p.key == id.first.first && p.body == id.first.second)
-        a = &p;
-      if (p.key == id.second.first && p.body == id.second.second)
-        b = &p;
-    }
-    bool clash = false;
-    if (a && b && pairs::BoxesOverlap(*a, *b)) {
-      m_out.exactChecks++;
-      const pairs::Hit h = pairs::ExactHit(*a, *b, nullptr);
-      clash = h.hit;
-      if (clash) {
-        RangePair r = PairOf(*a, *b);
-        r.volume = h.volume;
-        r.centroid = h.centroid;
-        m_out.excluded.push_back(std::move(r));
-      }
-    }
-    m_preclash.emplace(id, clash);
-    return clash;
+  // A body where the mate stood (one key and one body); null when it was
+  // not placed there. Whether a pair already overlapped there is asked once,
+  // exactly, the first time the meshes put the pair up (m_preclash).
+  const Placed* StartOf(const BodyId& id) const {
+    for (const Placed& p : m_start)
+      if (p.key == id.first && p.body == id.second)
+        return &p;
+    return nullptr;
   }
 
   static RangePair PairOf(const Placed& a, const Placed& b) {
@@ -399,8 +382,15 @@ private:
     std::map<Key, glm::dmat4> w;
     for (const Placed& p : placed)
       w.emplace(p.key, p.world);
+    // The candidates: pairs the motion moved whose boxes meet.
+    struct Cand {
+      size_t a, b;
+      PairId id;
+      bool forced = false, mesh = false, preclash = false;
+      pairs::Hit start, now;
+    };
+    std::vector<Cand> cands;
     std::map<std::pair<Key, Key>, bool> moved;
-    std::vector<Clash> out;
     for (size_t i = 0; i < placed.size(); i++)
       for (size_t j = i + 1; j < placed.size(); j++) {
         const Placed& a = placed[i];
@@ -414,24 +404,79 @@ private:
           mv = moved.emplace(kk, Moved(a.key, b.key, w)).first;
         if (!mv->second)
           continue; // rigid to each other: the motion cannot change it
-        m_out.pairsScreened++;
         const PairId id = MakePair(a, b);
-        if (!forced.count(id)) {
-          m_out.meshChecks++;
-          if (!pairs::MeshHit(a, b, m_meshes, 0.0).hit)
-            continue; // clear, or touching on a surface
-        }
-        if (Excluded(id))
-          continue;
-        m_out.exactChecks++;
-        const pairs::Hit h = pairs::ExactHit(a, b, nullptr);
-        if (!h.hit)
-          continue;
-        Clash c{id, PairOf(a, b)};
-        c.pair.volume = h.volume;
-        c.pair.centroid = h.centroid;
-        out.push_back(std::move(c));
+        if (const auto it = m_preclash.find(id);
+            it != m_preclash.end() && it->second)
+          continue; // clashing where the mate stands: left out
+        Cand c{i, j, id};
+        c.forced = forced.count(id) != 0;
+        cands.push_back(std::move(c));
       }
+    m_out.pairsScreened += cands.size();
+    // The meshes, every one built here first: the cache is one map, and
+    // building one writes to its shape.
+    for (const Cand& c : cands)
+      if (!c.forced) {
+        (void)pairs::MeshFor(m_meshes, placed[c.a].body->shape, 0.0);
+        (void)pairs::MeshFor(m_meshes, placed[c.b].body->shape, 0.0);
+      }
+    parallel::For(cands.size(), [&](size_t k) {
+      Cand& c = cands[k];
+      c.mesh = c.forced ||
+               pairs::MeshHit(placed[c.a], placed[c.b], m_meshes, 0.0).hit;
+    });
+    std::vector<size_t> exact;
+    for (size_t k = 0; k < cands.size(); k++) {
+      m_out.meshChecks += cands[k].forced ? 0 : 1;
+      if (cands[k].mesh)
+        exact.push_back(k);
+    }
+    // The booleans on the kernel's workers: where the pair stood at the
+    // start when that is not known yet, and where it stands now.
+    std::vector<const Placed*> startA(exact.size(), nullptr),
+        startB(exact.size(), nullptr);
+    for (size_t e = 0; e < exact.size(); e++) {
+      const Cand& c = cands[exact[e]];
+      if (m_preclash.count(c.id))
+        continue;
+      startA[e] = StartOf(c.id.first);
+      startB[e] = StartOf(c.id.second);
+    }
+    parallel::For(
+        exact.size(),
+        [&](size_t e) {
+          Cand& c = cands[exact[e]];
+          if (startA[e] && startB[e] &&
+              pairs::BoxesOverlap(*startA[e], *startB[e])) {
+            c.start = pairs::ExactHit(*startA[e], *startB[e], nullptr);
+            c.preclash = c.start.hit;
+          }
+          if (!c.preclash)
+            c.now = pairs::ExactHit(placed[c.a], placed[c.b], nullptr);
+        },
+        cad::BooleanWorkers(parallel::Workers()));
+    std::vector<Clash> out;
+    for (size_t e = 0; e < exact.size(); e++) {
+      Cand& c = cands[exact[e]];
+      if (startA[e] && startB[e]) {
+        m_out.exactChecks += pairs::BoxesOverlap(*startA[e], *startB[e]);
+        m_preclash.emplace(c.id, c.preclash);
+        if (c.preclash) {
+          RangePair r = PairOf(*startA[e], *startB[e]);
+          r.volume = c.start.volume;
+          r.centroid = c.start.centroid;
+          m_out.excluded.push_back(std::move(r));
+          continue;
+        }
+      }
+      m_out.exactChecks++;
+      if (!c.now.hit)
+        continue;
+      Clash cl{c.id, PairOf(placed[c.a], placed[c.b])};
+      cl.pair.volume = c.now.volume;
+      cl.pair.centroid = c.now.centroid;
+      out.push_back(std::move(cl));
+    }
     std::sort(out.begin(), out.end(), [](const Clash& x, const Clash& y) {
       return x.pair.volume > y.pair.volume;
     });
