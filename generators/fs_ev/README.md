@@ -135,7 +135,7 @@ chain:
 | `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders, the mass budget's groups and requirements ([the mass budget](#the-mass-budget)); then every requirement the car's stages moved checked again (the suspension's and the corner's rows, checked where they were made, are about parts the car later gives materials, masses, sources and fittings) | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
 | `car_mass` | the app's mass, CoG and inertia of `Car` and `Car with driver`, its groups and the budget's requirements; splits, tilt, ground clearance | `car_joints`', saves nothing | its numbers, the project's input hash it read |
 | `car_dynamics` | `fs_dynamics.check()` on `car_mass`'s numbers, a requirement row per achieved value (no app) | nothing | its numbers |
-| `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and its nuts, `check_fasteners`, `attached` and `sourced` | `car_joints`', saves nothing | its findings, the project's input hash it read |
+| `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and the cost BOM (S 3.4.1), `check_fasteners`, the critical fasteners (T 10: `fs_critical`), `attached` and `sourced` | `car_joints`', saves nothing | its findings, the project's input hash it read |
 | `car_rules` | what `car_mass`, `car_dynamics` and `car_checks` computed, as `reported` requirements of the car ([the rules as requirements](#the-rules-as-requirements)) | `car_joints`' -> `car.lob` | the app's rows |
 | `car_present` | the renders and the film, memoized on the documents and the views | `car_joints`', saves nothing | its files |
 | `car` | `car.json` in the shape every reader has (no app), `fit_fastener` summed over the build, `build_failures` | nothing | `car.json` |
@@ -260,6 +260,7 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts, the pedal pivots, the clevis pins, the wing-stay turnbuckles and the accumulator's pre-drilled brackets/rivnuts/inserts stay direct `add_fastener` / point fits where pattern mates do not apply (mechanisms, blind inserts or pre-drilled parts shared across stage documents). Every pattern-compatible bolted joint across the bodywork panels/shells, cockpit (tabs and master cylinders), aero mounts, brakes, HV, loom, cooling and systems uses hole patterns: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` / `pattern_batch` draws each joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into each mating/spacer part (`facing: same`), mates them by `add_mate {patterns}` in the lowest assembly holding both and fills every hole there (the body panels' own patterns are `fs_bodywork`'s). Those pattern joints have no coordinate fallback: a refusal stops the build |
+| `fs_critical.py` | T 10 from the screws as placed (no app): which are critical (T 10.1.1, by the parts they join), their grade and type, their locking (lock nuts, or the declared safety wire where tapped: `LOCKS`), the thread past every lock nut, the rod ends and spherical bearings, what touches the ground first; each check with its negative control ([critical fasteners](#the-systems)) |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the hoops' plates; stage_systems reports them (the TSAL's visibility, the envelopes' contents and the plain water's lines are `fs_sight`'s) |
 | `fs_sight.py` | the rules the app answers on the built car by lines of sight and convex hulls: the RPE (T 1.1.16) and the surface envelope (T 1.1.18) as `ConvexHull`s of a Derived copy of the frame's primary tubes in reference parts, a `contained_in` row per part a rule keeps inside one, EV 4.10.8's eyes, T 4.8.2's and T 7.2.3's lines to the driver (`line_of_sight` requirements; a firewall's and a cover's own fasteners picked by the occurrence each rides, `riding`; the tubes the firewall is cut round, `firewall_members`; a cover's rating read from its part, `rated_covers`), T 2.3.1's rays from inside the cockpit (`ray_cast`); stage_systems adds and checks them ([lines of sight and envelopes](#lines-of-sight-and-envelopes)) |
 | `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); the `car_dynamics` stage reports it ([Dynamics](#dynamics)) |
@@ -2376,11 +2377,87 @@ frame against the straight line from where it leaves (`systems.json`
   (`susp_hardware.lock_nut`): ISO 7042 all-metal from M5 (good past 80 C,
   in the corners where the brakes and motors run hot, and no taller than
   the plain nut's style 2), ISO 7040 nylon insert at M4 (7042 has none);
-  the app makes both now (`docs/parts/README.md`). Every screw is sized
-  for two threads past its nut. The bodywork's M5 and the LV units' M4 on
-  their plate stay plain (not critical, T 10.1.1). (ISO 7040 everywhere
-  first: its taller nut lengthened screws into a frame tube, a wishbone
-  and the TS bay's lid.)
+  the app makes both (`docs/parts/README.md`). The P-clips' M5 are on ISO
+  7042 too (one holds a brake line to the pedal box). Where a critical
+  screw is threaded into a part (the bearing bolts into the uprights' far
+  ears, the disc and caliper bolts, the lap belt brackets into their
+  pads, the wheel onto its quick release, the brake tee, the TSAC's
+  screws into its inserts and rivnuts) it is safety-wired through a
+  drilled head, declared in `fs_critical.LOCKS`; the wire is not modelled
+  and not in the BOM. The bodywork's M5 and the LV units' M4 on their
+  plate stay plain (not critical, T 10.1.1). (ISO 7040 everywhere first:
+  its taller nut lengthened screws into a frame tube, a wishbone and the
+  TS bay's lid.)
+- **Critical fasteners (T 10)**, read from the screws as placed
+  (`fs_critical`, from `check_fasteners {stacks}` on `Car`,
+  docs/parts/README.md#what-each-screw-stands-in). A screw is critical
+  when a part it joins is of the primary structure, the steering, the
+  brakes, the driver's harness or the suspension (T 10.1.1), the impact
+  attenuator on its plate (T 3.17.5) or the TSAC and its mounts (EV
+  5.5.16), by the joined part's path (`fs_critical.system_of`). Every
+  screw is bought with its class (`fs_spec.SCREW_CLASS`: 8.8 for ISO
+  4017/4014/4762, 10.9 for the ISO 7380 button heads, the class they are
+  stocked in), so its designation carries it (T 10.1.2: identifiable);
+  the inch wheel screws are ASME B18.3, alloy steel to ASTM A574 by
+  their standard. T 10.1.3 admits no button head, so the TSAC's screws,
+  the steering wheel's paddle screws and the BOTS hinge's (in the pedal
+  box) are ISO 4762. Rows: T 10.1.2 (steel, M4 or more, 8.8 or more), T
+  10.1.3 (the types found), T 10.2.1 (a lock nut, or the declared safety
+  wire where tapped), T 10.2.4 measured (`past_nut_mm`: two pitches past
+  every lock nut, the app's fit now sizes for it), T 10.2.5 (every rod
+  end and spherical bearing has a part of its joint on both sides of
+  the ring, or a head or washer wider than its housing's bore) and T
+  10.1.5 (no critical screw on the chassis lower than the frame within
+  100 mm of it, the chassis level at full jounce and tipped onto each
+  side and end about the far wheels, the frame read from its STL along
+  its triangles' edges). Each row runs a negative control on an altered
+  copy of a real screw that it must fail (a 5.6 class, an ISO 7380 head,
+  a tapped joint no declaration covers, a plain nut, one pitch past the
+  nut, the far ear taken from a bearing, a screw 200 mm lower).
+- **The readings T 10 is checked by** (ours to take: a scrutineer's most
+  likely one, conservative where it is genuinely unclear):
+  - *"in the primary structure"* (T 10.1.1) is the screws OF the
+    structure and of the systems the rule names: a screw that only holds
+    a part to a frame tab (the bodywork, the undertray, the seat, the
+    radiator, the LV units) is not critical by being on the frame. The
+    seat counts for neither (the owner's reading). A screw that joins a
+    part of a named system to anything is critical: the paddle screws
+    through the steering wheel (steering), every screw into the pedal box
+    (its APPS bracket, BSE block, BOTS hinge and the P-clip on it: brakes),
+    the brake tee onto the firewall.
+  - the brake lines' P-clips elsewhere hold a line, not the hydraulic
+    circuit: not critical.
+  - *EV 5.5.16* makes every screw within the TSAC and its mounts follow T
+    10; the PCB exemption from T 10.1.2 is not used (every screw there is
+    8.8 anyway), and T 10.1.3's types and T 10.2's locking hold for all.
+  - *"two full threads"* (T 10.2.4) is two pitches past the nut's face,
+    beyond the screw's chamfered end (ISO 4753's up to 2 P of incomplete
+    thread would otherwise sit in the nut's locking element).
+  - *the housing's inner diameter* (T 10.2.5) is the bore the ball sits
+    in: a rod end's ball diameter (dk), a spherical plain bearing's
+    outside diameter (D).
+  - *"attached to the chassis"* and *"adjacent chassis structure"* (T
+    10.1.5): a screw whose parts include the frame or a part welded to it,
+    against the frame and its welded tabs within 100 mm across the
+    ground; a failed suspension tips the chassis about the far wheels
+    until its lowest point touches.
+  - safety wire through a drilled head is the lock where a critical screw
+    is threaded into a part (T 10.2.2's "correctly installed safety
+    wiring").
+  - *a CCBOM part* (S 3.4.1) is one purchase; a unit assembled from
+    several order codes and bought to build one item (an Eaton M22
+    operator with its contact blocks) is one part with its codes listed.
+- **The cost BOM (S 3.4.1)**: `fs_ev_cost_bom.csv`, the export sorted
+  made then bought, by part, and read back: sorted, complete, and no
+  bought row more than one purchase (`stage_car_checks.purchases`: a name
+  or an order code counting items, "the pair", "two a motor", "(x 3)",
+  with those three as its negative controls; a run bought by the metre
+  is one purchase). The TS measuring points are one socket part placed
+  twice and the GND socket its own (another order code), the brake
+  pressure sensors one part placed twice. Rows joining order codes into
+  one assembled item ("M22-PV + M22-A + M22-K01") are listed apart
+  (`combined_order_codes`): whether such a unit is one CCBOM part is the
+  team's to define (S 3.4.3).
 - **Bolted joints (T 3.16)**: every bolted member end is a spigot: the
   member on a welded 4130 insert in a 4130 sleeve (+6.4 mm, 2.4 wall, 60
   long) welded to the node, the bolts across both on the centreline in
@@ -4704,6 +4781,23 @@ stages the round's edits made stale again, every study solved again):
   back within its bend radius, fails ("incomplete", "sweep failed");
   `fs_systems.hose` adds straight leads off each barb and prunes collinear
   points, and `stage_systems` retries a failed pipe at a tighter bend.
+
+## Rule readings for the frame-rules round
+
+Decided by the owner, recorded here for the round that applies them:
+
+- A run's hollow inside (the LV loom's sleeve, the brake line's bore) is
+  not a sealed firewall pass-through: each is sealed with a bulkhead
+  part (the -3AN bulkhead union, the LV bulkhead connector).
+- Frame tubes are not a T 7.2.3 cover.
+- T 4.8: the main hoop below the firewall's top is its sealed edge where
+  the firewall panel seals to it; a run counts only within the
+  firewall's thickness; the fasteners that count as firewall are the
+  firewall's own (not "two bolted joints away"); the sidepods and the
+  cockpit surround count as rated covers only with a stated resin system
+  rated to 100 C or more (a design choice to name); coolant shields
+  count if rated to 100 C or more.
+- The catch can's fill is the full 20 to 100 C expansion.
 
 ## Open design questions
 

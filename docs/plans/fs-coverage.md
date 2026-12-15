@@ -22,8 +22,6 @@ requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
 - [fs-frame-rules](fs-frame-rules.md): T 3.2.6, T 3.8.6, T 3.8.7, T
   4.4.1, T 4.2.3 in views, the spigot joints as bodies, the steel's grade
   (T 3.2.2).
-- [fs-fasteners-and-bom](fs-fasteners-and-bom.md): T 10.1.2, T 10.1.3, T
-  10.1.5, T 10.2.4, T 10.2.5, one purchase a BOM row (S 3.4.1).
 - [fs-documents](fs-documents.md): the SE3D, the SES, ASES and IAD
   inputs, the ESF's shutdown order and TS single-line, the three
   drawings.
