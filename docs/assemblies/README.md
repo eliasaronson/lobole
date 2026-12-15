@@ -1651,7 +1651,12 @@ revolute or a cylindrical, and any other type is refused naming the two.
   (`spring::AngleAt`).
 - **Its limits**, optional: `min_angle_deg`, `max_angle_deg`, where it is
   wound solid or its legs meet a stop. Past one it is refused as a linear
-  spring past solid is (`under_min`, `over_max`).
+  spring past solid is (`under_min`, `over_max`). A limit is not a stop
+  [the rest pose](#the-rest-pose) may lean on: a rest that would lie past
+  one is refused, naming the spring, the angle and the limit, rather than
+  settled at it -- standing there, the spring would carry a stop's
+  reaction it was never sized for. A real stop is a
+  [mate limit](#mate-limits).
 - **Its coil**, `wire_d_mm`, `coil_d_mm` (mean), `coils`, as the linear
   kind's: its part is a helix about the mate's axis, centred on the hinge
   and wound a tenth of a wire apart, which turns with the mate's a side
@@ -1743,7 +1748,9 @@ fraction of the loads' own scale (each load's size times its reach).
 - **unbounded**: a slide that runs away with no spring or limit to stop it;
 - **a load the springs can't hold**: the rest drives a coordinate onto its
   limit (naming the force it presses with), or leaves a spring solid, past
-  its maximum or outside its table;
+  its maximum or outside its table, or a torsion spring wound past its
+  `min_angle_deg` or `max_angle_deg` (refused, not settled at the limit:
+  [torsion springs](#torsion-springs));
 - what mate reactions refuses (nothing fixed, a flexible placement, a mate
   in error, a relation that is not linear), and a relation over several
   mates, which the rest pose does not settle through yet.

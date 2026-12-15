@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "core/Angles.h"
 #include "core/AssemblySolve.h"
 #include "core/Conventions.h"
 #include "core/Document.h"
@@ -667,4 +668,55 @@ TEST_CASE("A lever held against a torsion spring: the hinge holds exactly "
   CHECK_THAT(s.joints[0].springMomentNmm.z, WithinAbs(-250.0 * dTheta, 1e-9));
   // Nothing but the two moments about the axis: no force at the hinge.
   CHECK_THAT(glm::length(s.joints[0].forceN), WithinAbs(0.0, 1e-9));
+}
+
+// A torsion spring's limits are where it is wound solid or its legs meet
+// (docs/assemblies/README.md#torsion-springs): not a stop the rest may lean
+// on. A rest past one is refused, naming the spring and the limit, as a
+// linear spring's past solid is -- settling at the limit would have the
+// spring carry a stop's reaction it was never sized for.
+TEST_CASE("A rest that would wind a torsion spring past its limit is refused, "
+          "naming the limit",
+          "[assembly][spring][equilibrium]") {
+  reactions::Request req;
+  req.gravity = true;
+  SECTION("past its maximum: the weight winds it up") {
+    TorsionLever free(100.0, 0.0, 0.0);
+    const double want = HandRest(100.0, 0.0, 0.0, free.mgr);
+    REQUIRE(want > 0.1);
+    const double maxDeg = 0.5 * angles::ToDegrees(want);
+    // Inside its limit the rest stands, as without one.
+    {
+      TorsionLever wide(100.0, 0.0, 0.0);
+      wide.r.asmDoc.GetSprings()[0].maxAngleDeg = 2.0 * angles::ToDegrees(want);
+      const equilibrium::Result rest = wide.r.Settle(req);
+      CHECK_THAT(wide.TurnIn(rest), WithinAbs(want, 1e-6));
+    }
+    TorsionLever lever(100.0, 0.0, 0.0);
+    lever.r.asmDoc.GetSprings()[0].maxAngleDeg = maxDeg;
+    CHECK_THROWS_WITH(lever.r.Settle(req),
+                      ContainsSubstring("do not hold") &&
+                          ContainsSubstring("'Return'") &&
+                          ContainsSubstring("wound past its limit") &&
+                          ContainsSubstring("its maximum is"));
+    // Refused, nothing moved.
+    CHECK_THAT(
+        static_cast<double>(
+            lever.r.asmDoc.FindMateById(lever.r.mate["hinge"])->rotation),
+        WithinAbs(0.0, 1e-12));
+  }
+  SECTION("under its minimum: the spring winds it back") {
+    // Free at -40 deg, stiff: the rest is well below where it stands (0).
+    const double t0 = -40.0 * std::numbers::pi / 180.0;
+    TorsionLever free(400.0, -40.0, 0.0);
+    const double want = HandRest(400.0, t0, 0.0, free.mgr);
+    REQUIRE(want < -0.1);
+    TorsionLever lever(400.0, -40.0, 0.0);
+    lever.r.asmDoc.GetSprings()[0].minAngleDeg = 0.5 * angles::ToDegrees(want);
+    CHECK_THROWS_WITH(lever.r.Settle(req),
+                      ContainsSubstring("do not hold") &&
+                          ContainsSubstring("'Return'") &&
+                          ContainsSubstring("wound past its limit") &&
+                          ContainsSubstring("its minimum is"));
+  }
 }
