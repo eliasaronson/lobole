@@ -172,8 +172,9 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "(`compensated`) and whether the class is finer than the process holds. "
      "A side with no face may say {print: {process, material}} to ask before "
      "there is a model.",
-     "hole, intent, part, shaft, size", remote::NoFlags,
-     remote::Returns<CheckFitAnswer>()},
+     "hole?:object, intent?:string, part?:int|string, shaft?:object, "
+     "size?:number",
+     remote::NoFlags, remote::Returns<CheckFitAnswer>()},
     {"list_print_profiles",
      "Your print profiles, from ~/.config/lobole/print_profiles/*.json "
      "(docs/tolerances/README.md#print-profiles): each a named copy of an "
@@ -234,12 +235,12 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "name that "
      "would share a file with another. Open parts keep their copy; "
      "get_print_process then reports `match: differs`.",
-     "from_part, part, profile", remote::NotInBatch,
+     "from_part?:bool, part?:int|string, profile?:object", remote::NotInBatch,
      remote::Returns<PrintProfileRow>()},
     {"delete_print_profile",
      "Remove a print profile from your store {name}. A part printed with it "
      "keeps its copy and reports `match: missing`.",
-     "name", remote::NotInBatch, remote::Returns<PrintProfileDeleted>()},
+     "name:string", remote::NotInBatch, remote::Returns<PrintProfileDeleted>()},
     {"set_print_process",
      "Declare how this PART is printed (a thread's `pitch` in mm): "
      "{process, material} — `fdm` with "
@@ -263,8 +264,9 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "answer lists every Thread on the part with what it should be modelled "
      "at. `part` (name, stable id or slot index) sets it on any part, not "
      "only the active one, in that part's undo history.",
-     "clear, material, part, process, profile", remote::NoFlags,
-     remote::Returns<SetPrintProcessAnswer>()},
+     "clear?:bool, material?:string, process?:string, profile?:string, "
+     "part?:int|string",
+     remote::NoFlags, remote::Returns<SetPrintProcessAnswer>()},
     {"get_print_process",
      "This part's print process (null when it is not printed; a thread's "
      "`pitch` in mm) and the whole "
@@ -280,7 +282,8 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "uses yours, save_print_profile {from_part} keeps the part's) or "
      "missing. `stl_deflection_mm` is what export_stl meshes it at. A "
      "printed part also lists its Threads with what to model for each.",
-     "part", remote::Deferrable, remote::Returns<GetPrintProcessAnswer>()},
+     "part?:int|string", remote::Deferrable,
+     remote::Returns<GetPrintProcessAnswer>()},
     {"print_allowance",
      "What to MODEL for one printed diameter (a thread's `pitch` in mm): "
      "{kind: hole|shaft|"
@@ -304,8 +307,9 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "geometry: a generator applies it where it models the part. Refused: "
      "an unknown kind, process, material or profile, naming what is "
      "accepted.",
-     "designation, kind, material, part, process, profile, size_mm, "
-     "stl_deflection_mm",
+     "designation?:string, kind:string, material?:string, "
+     "process?:string, profile?:string, part?:int|string, "
+     "size_mm?:number, stl_deflection_mm?:number",
      remote::Deferrable, remote::Returns<PrintAllowanceAnswer>()},
     {"set_tolerance",
      "Record what a face's SIZE is allowed to vary by: {feature_id, element, "
@@ -337,8 +341,10 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "size, naming why. The reply carries the band (`press_mm`, "
      "`tolerance_mm`, `min`/`max` the face may print at in the model's "
      "terms).",
-     "b, class, comment, element, feature_id, lower, lower_expr, part, "
-     "printed, upper, upper_expr",
+     "b?:object, class?:string, comment?:string, element:string, "
+     "feature_id:int, lower?:number|string, lower_expr?:string, "
+     "part?:int|string, printed?:'press', upper?:number|string, "
+     "upper_expr?:string",
      remote::NoFlags, remote::Returns<ToleranceSet>()},
     {"list_tolerances",
      "Every tolerance on this part, each tagged `kind: size|distance`, with "
@@ -346,11 +352,12 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "or the distance between the two faces. A ref whose element no longer "
      "resolves is listed `resolved: false` rather than dropped: the intent "
      "outlives the topology that carried it.",
-     "part", remote::NoFlags, remote::Returns<ToleranceList>()},
+     "part?:int|string", remote::NoFlags, remote::Returns<ToleranceList>()},
     {"clear_tolerance",
      "Remove one tolerance by {id}, from the active part or `part` (name, "
      "stable id or slot index).",
-     "id, part", remote::NoFlags, remote::Returns<ToleranceCleared>()},
+     "id:int, part?:int|string", remote::NoFlags,
+     remote::Returns<ToleranceCleared>()},
     {"stack_up",
      "Worst case along a STATED chain: {terms: [{tolerance: id, subtract?}]} "
      "gives the summed nominal and the min/max the bands allow. The chain is "
@@ -367,7 +374,8 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "one as zero and silently shortening the chain. Each answered term "
      "names its `tolerance` (the id) and its nominal, lower and upper in mm; "
      "the sum's nominal, min and max are mm.",
-     "part, terms", remote::NeedsPart, remote::Returns<StackUpAnswer>()},
+     "part?:int|string, terms:any[]", remote::NeedsPart,
+     remote::Returns<StackUpAnswer>()},
     {"check_fits",
      "Every fit this assembly declares, checked. A round mate already names "
      "the two faces that mate, so nothing has to pair them up: where both "
@@ -1218,9 +1226,6 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
             "set_print_process {process, material} or {profile} on it, or "
             "pass them here");
     }
-    if (!p.contains("kind"))
-      throw std::runtime_error("print_allowance: `kind` is one of " +
-                               printfit::PrintedNames());
     const std::string kindName = p.at("kind").get<std::string>();
     const auto kind = printfit::PrintedFromName(kindName);
     if (!kind)
@@ -1810,9 +1815,7 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "stack_up");
-    if (!p.contains("terms") || !p.at("terms").is_array())
-      throw std::runtime_error(
-          "stack_up: `terms` is an array of {tolerance: id, subtract?}");
+    // The row's contract refuses `terms` missing or not an array.
     std::vector<tolstack::Term> terms;
     for (const json& tj : p.at("terms")) {
       tolstack::Term t;

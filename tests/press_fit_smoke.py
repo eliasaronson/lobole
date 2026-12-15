@@ -175,7 +175,7 @@ def main():
             refusal = None
         except Exception as e:  # noqa: BLE001
             refusal = str(e)
-        expect(refusal and "accepted: press" in refusal,
+        expect(refusal and "'printed' must be \"press\"" in refusal,
                f"an unknown printed tolerance names what is: {refusal}")
         r = d.call("set_tolerance", feature_id=cf, element=cname,
                    printed="press")

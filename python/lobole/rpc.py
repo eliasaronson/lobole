@@ -94,6 +94,7 @@ COLUMNS: dict[str, str] = {
     'check_containment': 'a:int|string, b:int|string',
     'check_expect': 'volume_mm3?:number>=0, mass_g?:number>=0, body_count?:int>=0, bbox_mm?:number[3], tolerance_pct?:number>=0, part?:string|int',
     'check_fasteners': 'loads?:object|object[], slip_friction?:number, occurrences?:any[]',
+    'check_fit': 'hole?:object, intent?:string, part?:int|string, shaft?:object, size?:number',
     'check_fits': '',
     'check_followers': 'study:int>=0, relations?:int[], speed_rpm?:number>0, max_pressure_angle_deg?:number>0',
     'check_geometry': 'body?:int, deep?:bool',
@@ -113,6 +114,7 @@ COLUMNS: dict[str, str] = {
     'claim_component': 'expected_revision:object, fingerprint:string, key:string, namespace:string, part_id:int',
     'clear_geometry_delta': '',
     'clear_sim_storage': 'simulation?:int|string',
+    'clear_tolerance': 'id:int, part?:int|string',
     'clip_route': 'route:int|string, clip:object, sites?:object[], on?:any[], spacing_mm?:number>0, from?:int|string, to?:int|string, max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, fasten?:object, study?:int, dry_run?:bool',
     'clone_project': 'path:string, url:string',
     'compare_geometry': 'a?:int|string, align?:bool, b?:int|string, extra_path?:string, golden_path?:string, materialize?:bool, metrics?:string, missing_path?:string',
@@ -133,6 +135,7 @@ COLUMNS: dict[str, str] = {
     'delete_machine': 'name:string',
     'delete_mass_item': 'id:int>=0',
     'delete_part': 'part?:string|int, index?:int>=0',
+    'delete_print_profile': 'name:string',
     'delete_reference_image': 'image_id:int, sketch_id:int',
     'delete_table': 'name:string',
     'delete_variable': "name:string, scope?:'project'|'part'",
@@ -173,6 +176,7 @@ COLUMNS: dict[str, str] = {
     'get_assembly_sequence': '',
     'get_keymap': 'context?:string',
     'get_mass_groups': '',
+    'get_print_process': 'part?:int|string',
     'get_print_settings': 'part?:string|int',
     'get_settings': '',
     'get_state': 'part?:string|int',
@@ -230,6 +234,7 @@ COLUMNS: dict[str, str] = {
     'list_springs': '',
     'list_studies': 'simulation?:int|string',
     'list_tables': 'name?:string',
+    'list_tolerances': 'part?:int|string',
     'list_variables': '',
     'load_cases_from_reactions': 'assembly:int|string, cases?:any[], occurrence?:int|string, study:int, simulation?:int|string',
     'machine_part': 'configuration?:int|string|null, name?:string, part?:int|string',
@@ -259,6 +264,7 @@ COLUMNS: dict[str, str] = {
     'ping': '',
     'popup_click': 'button?:int, ref^target:string, id^target:int, item:string',
     'popup_items': 'button?:int, ref^target:string, id^target:int',
+    'print_allowance': 'designation?:string, kind:string, material?:string, process?:string, profile?:string, part?:int|string, size_mm?:number, stl_deflection_mm?:number',
     'probe_study': 'at?:number[3], case?:int|string, face?:object|string, id?:int, layer_normal?:number[3], occurrence?:int|string, study?:int, simulation?:int|string',
     'project_changed_on_disk': '',
     'project_geometry': 'element:string, feature_id:int, kind?:string, sketch_id:int',
@@ -309,6 +315,7 @@ COLUMNS: dict[str, str] = {
     'run_study': 'id?:int>=0, study?:int>=0, async?:bool, outlive_client?:bool, recompute?:bool, timeout_s?:number>0, converge?:string, layer_normal?:number[], simulation?:string|int',
     'sample_study': 'at_mm?:number[3], case?:int|string, id?:int, study?:int, simulation?:int|string',
     'save_machine': 'machine:object',
+    'save_print_profile': 'from_part?:bool, part?:int|string, profile?:object',
     'save_project': 'path:string, message?:string, force?:bool, overwrite_lossy?:bool',
     'screenshot': 'fit?:bool, path:string, view?:string',
     'scroll': 'amount?:number, ctrl?:bool, dy?:number, shift?:bool, window?:string, x?:number, y?:number',
@@ -352,6 +359,7 @@ COLUMNS: dict[str, str] = {
     'set_opening': 'opening:int|string, panel?:object, through?:object[], name?:string, clearance_mm?:number>=0|null, shape?:@opening_shapes, min_web_mm?:number>0, study?:int|null, allowance?:object|null',
     'set_part_mass': 'mass_g?:number, from_source?:bool, basis?:string, note?:string, part?:string|int',
     'set_part_reference': 'part?:string|int, reference:bool',
+    'set_print_process': 'clear?:bool, material?:string, process?:string, profile?:string, part?:int|string',
     'set_print_settings': 'part?:string|int, body?:string|int, clear?:bool, walls?:int|null, top_layers?:int|null, bottom_layers?:int|null, infill_pct?:number|null, infill_pattern?:string|null, supports?:bool|null, brim?:string|null, direction?:number[3]|null',
     'set_reaction_case': 'id:int>=0, name?:string, loads?:object[], gravity?:bool, acceleration_g?:number[3], hold?:object[], motion_study?:int>=0, sample?:int>=0',
     'set_reference_image': 'at?:number[2], opacity?:number, origin?:number[2], rotation?:number, rotation_deg?:number, show_always?:bool, sketch_id:int, units_per_pixel?:number, hidden?:bool, image_id:int',
@@ -369,6 +377,7 @@ COLUMNS: dict[str, str] = {
     'set_spring': 'spring:int|string, kind?:string, a?:object, b?:object, name?:string, free_length_mm?:number>0, rate_n_per_mm?:number>=0|null, table?:object[]|null, preload_n?:number, wire_d_mm?:number>0, coil_d_mm?:number>0, coils?:number>0, damping_n_s_per_mm?:number>0, body_d_mm?:number>0, body_length_mm?:number>0, rod_d_mm?:number>0, max_length_mm?:number>0|null, material?:string|null',
     'set_study': 'converge?:string, filter_radius?:number|string, filter_radius_expr?:string, free?:bool, gravity?:number[3], id?:int, keep?:string|null, load_cases?:object[], material?:object|null, max_iterations?:int, mesh_size?:number|string, mesh_size_expr?:string, model?:string, name?:string, nonlinear?:object|bool|null, num_modes?:int, participants?:object[], shape_from?:object|number|null, solver?:string, study?:int, thermal_load?:object|null, type?:string, volume_fraction?:number|string, volume_fraction_expr?:string, simulation?:int|string',
     'set_table': 'columns:string[], comment?:string, name:string, rows?:object[]',
+    'set_tolerance': "b?:object, class?:string, comment?:string, element:string, feature_id:int, lower?:number|string, lower_expr?:string, part?:int|string, printed?:'press', upper?:number|string, upper_expr?:string",
     'set_topo_ghost': 'on?:bool, study:int, simulation?:int|string',
     'set_units': 'angle?:string, length?:string, mass?:string',
     'set_variable': "name:string, expression:string|number, scope?:'project'|'part', comment?:string",
@@ -378,6 +387,7 @@ COLUMNS: dict[str, str] = {
     'split': 'at:any[], crossing?:int|null|any[], entity_id:int, sketch_id:int',
     'split_for_printing': 'bed_mm:number[3], body?:string, cuts?:object[], dry_run?:bool, part?:int|string, prefix?:string',
     'spring_report': 'study:int>=0, driver_speed?:number',
+    'stack_up': 'part?:int|string, terms:any[]',
     'study_results': 'id?:int, layer_normal?:number[3], members?:string[], nodes?:bool, rotation?:object, study?:int, simulation?:int|string',
     'study_status': 'id?:int, job?:int, study?:int, simulation?:int|string',
     'suppress_feature': 'feature_id:int, suppressed:bool',
@@ -1072,6 +1082,13 @@ class CheckFastenersParams(TypedDict):
     slip_friction: NotRequired[float]
     occurrences: NotRequired[Sequence[Any]]
 
+class CheckFitParams(TypedDict):
+    hole: NotRequired[Mapping[str, Any]]
+    intent: NotRequired[str]
+    part: NotRequired[int | str]
+    shaft: NotRequired[Mapping[str, Any]]
+    size: NotRequired[float]
+
 class CheckFollowersParams(TypedDict):
     study: int
     relations: NotRequired[Sequence[int]]
@@ -1162,6 +1179,10 @@ class ClaimComponentParams(TypedDict):
 class ClearSimStorageParams(TypedDict):
     simulation: NotRequired[int | str]
 
+class ClearToleranceParams(TypedDict):
+    id: int
+    part: NotRequired[int | str]
+
 class ClipRouteParams(TypedDict):
     route: int | str
     clip: Mapping[str, Any]
@@ -1248,6 +1269,9 @@ class DeleteMassItemParams(TypedDict):
 class DeletePartParams(TypedDict):
     part: NotRequired[str | int]
     index: NotRequired[int]
+
+class DeletePrintProfileParams(TypedDict):
+    name: str
 
 class DeleteReferenceImageParams(TypedDict):
     image_id: int
@@ -1476,6 +1500,9 @@ class FrameStatsParams(TypedDict):
 class GetKeymapParams(TypedDict):
     context: NotRequired[str]
 
+class GetPrintProcessParams(TypedDict):
+    part: NotRequired[int | str]
+
 class GetPrintSettingsParams(TypedDict):
     part: NotRequired[str | int]
 
@@ -1633,6 +1660,9 @@ class ListStudiesParams(TypedDict):
 class ListTablesParams(TypedDict):
     name: NotRequired[str]
 
+class ListTolerancesParams(TypedDict):
+    part: NotRequired[int | str]
+
 class LoadCasesFromReactionsParams(TypedDict):
     assembly: int | str
     cases: NotRequired[Sequence[Any]]
@@ -1786,6 +1816,16 @@ class PopupItemsParams(TypedDict):
     button: NotRequired[int]
     ref: NotRequired[str]
     id: NotRequired[int]
+
+class PrintAllowanceParams(TypedDict):
+    designation: NotRequired[str]
+    kind: str
+    material: NotRequired[str]
+    process: NotRequired[str]
+    profile: NotRequired[str]
+    part: NotRequired[int | str]
+    size_mm: NotRequired[float]
+    stl_deflection_mm: NotRequired[float]
 
 class ProbeStudyParams(TypedDict):
     at: NotRequired[Sequence[float]]
@@ -2052,6 +2092,11 @@ class SampleStudyParams(TypedDict):
 
 class SaveMachineParams(TypedDict):
     machine: Mapping[str, Any]
+
+class SavePrintProfileParams(TypedDict):
+    from_part: NotRequired[bool]
+    part: NotRequired[int | str]
+    profile: NotRequired[Mapping[str, Any]]
 
 class SaveProjectParams(TypedDict):
     path: str
@@ -2435,6 +2480,13 @@ class SetPartReferenceParams(TypedDict):
     part: NotRequired[str | int]
     reference: bool
 
+class SetPrintProcessParams(TypedDict):
+    clear: NotRequired[bool]
+    material: NotRequired[str]
+    process: NotRequired[str]
+    profile: NotRequired[str]
+    part: NotRequired[int | str]
+
 class SetPrintSettingsParams(TypedDict):
     part: NotRequired[str | int]
     body: NotRequired[str | int]
@@ -2643,6 +2695,19 @@ class SetTableParams(TypedDict):
     name: str
     rows: NotRequired[Sequence[Mapping[str, Any]]]
 
+class SetToleranceParams(TypedDict):
+    b: NotRequired[Mapping[str, Any]]
+    class_: NotRequired[str]
+    comment: NotRequired[str]
+    element: str
+    feature_id: int
+    lower: NotRequired[float | str]
+    lower_expr: NotRequired[str]
+    part: NotRequired[int | str]
+    printed: NotRequired[Literal['press']]
+    upper: NotRequired[float | str]
+    upper_expr: NotRequired[str]
+
 class SetTopoGhostParams(TypedDict):
     on: NotRequired[bool]
     study: int
@@ -2687,6 +2752,10 @@ class SplitForPrintingParams(TypedDict):
 class SpringReportParams(TypedDict):
     study: int
     driver_speed: NotRequired[float]
+
+class StackUpParams(TypedDict):
+    part: NotRequired[int | str]
+    terms: Sequence[Any]
 
 class StudyResultsParams(TypedDict):
     id: NotRequired[int]
@@ -17550,7 +17619,7 @@ class RpcSurface:
     def check_fasteners(self, _timeout: float | None = None, **params: Unpack[CheckFastenersParams]) -> FastenerCheckAnswer:
         raise NotImplementedError
 
-    def check_fit(self, _timeout: float | None = None, **params: Any) -> CheckFitAnswer:
+    def check_fit(self, _timeout: float | None = None, **params: Unpack[CheckFitParams]) -> CheckFitAnswer:
         raise NotImplementedError
 
     def check_fits(self, _timeout: float | None = None) -> CheckFitsAnswer:
@@ -17622,7 +17691,7 @@ class RpcSurface:
     def clear_sim_storage(self, _timeout: float | None = None, **params: Unpack[ClearSimStorageParams]) -> SimStored:
         raise NotImplementedError
 
-    def clear_tolerance(self, _timeout: float | None = None, **params: Any) -> ToleranceCleared:
+    def clear_tolerance(self, _timeout: float | None = None, **params: Unpack[ClearToleranceParams]) -> ToleranceCleared:
         raise NotImplementedError
 
     def clip_route(self, _timeout: float | None = None, **params: Unpack[ClipRouteParams]) -> RouteClipped:
@@ -17691,7 +17760,7 @@ class RpcSurface:
     def delete_part(self, _timeout: float | None = None, **params: Unpack[DeletePartParams]) -> PartDeleted:
         raise NotImplementedError
 
-    def delete_print_profile(self, _timeout: float | None = None, **params: Any) -> PrintProfileDeleted:
+    def delete_print_profile(self, _timeout: float | None = None, **params: Unpack[DeletePrintProfileParams]) -> PrintProfileDeleted:
         raise NotImplementedError
 
     def delete_reference_image(self, _timeout: float | None = None, **params: Unpack[DeleteReferenceImageParams]) -> ReferenceImageAnswer:
@@ -17850,7 +17919,7 @@ class RpcSurface:
     def get_part_source(self, _timeout: float | None = None, **params: Any) -> PartSourceAnswer:
         raise NotImplementedError
 
-    def get_print_process(self, _timeout: float | None = None, **params: Any) -> GetPrintProcessAnswer:
+    def get_print_process(self, _timeout: float | None = None, **params: Unpack[GetPrintProcessParams]) -> GetPrintProcessAnswer:
         raise NotImplementedError
 
     def get_print_settings(self, _timeout: float | None = None, **params: Unpack[GetPrintSettingsParams]) -> PrintSettingsReport:
@@ -18051,7 +18120,7 @@ class RpcSurface:
     def list_templates(self, _timeout: float | None = None, **params: Any) -> TemplateList:
         raise NotImplementedError
 
-    def list_tolerances(self, _timeout: float | None = None, **params: Any) -> ToleranceList:
+    def list_tolerances(self, _timeout: float | None = None, **params: Unpack[ListTolerancesParams]) -> ToleranceList:
         raise NotImplementedError
 
     def list_variables(self, _timeout: float | None = None) -> VariableList:
@@ -18147,7 +18216,7 @@ class RpcSurface:
     def preview_catalog(self, _timeout: float | None = None, **params: Any) -> CatalogPreview:
         raise NotImplementedError
 
-    def print_allowance(self, _timeout: float | None = None, **params: Any) -> PrintAllowanceAnswer:
+    def print_allowance(self, _timeout: float | None = None, **params: Unpack[PrintAllowanceParams]) -> PrintAllowanceAnswer:
         raise NotImplementedError
 
     def probe_study(self, _timeout: float | None = None, **params: Unpack[ProbeStudyParams]) -> StudyProbe:
@@ -18321,7 +18390,7 @@ class RpcSurface:
     def save_machine(self, _timeout: float | None = None, **params: Unpack[SaveMachineParams]) -> CamMachine:
         raise NotImplementedError
 
-    def save_print_profile(self, _timeout: float | None = None, **params: Any) -> PrintProfileRow:
+    def save_print_profile(self, _timeout: float | None = None, **params: Unpack[SavePrintProfileParams]) -> PrintProfileRow:
         raise NotImplementedError
 
     def save_project(self, _timeout: float | None = None, **params: Unpack[SaveProjectParams]) -> SaveProjectAnswer:
@@ -18474,7 +18543,7 @@ class RpcSurface:
     def set_part_source(self, _timeout: float | None = None, **params: Any) -> PartSourceAnswer:
         raise NotImplementedError
 
-    def set_print_process(self, _timeout: float | None = None, **params: Any) -> SetPrintProcessAnswer:
+    def set_print_process(self, _timeout: float | None = None, **params: Unpack[SetPrintProcessParams]) -> SetPrintProcessAnswer:
         raise NotImplementedError
 
     def set_print_settings(self, _timeout: float | None = None, **params: Unpack[SetPrintSettingsParams]) -> PrintSettingsSet:
@@ -18534,7 +18603,7 @@ class RpcSurface:
     def set_table(self, _timeout: float | None = None, **params: Unpack[SetTableParams]) -> SetTableAnswer:
         raise NotImplementedError
 
-    def set_tolerance(self, _timeout: float | None = None, **params: Any) -> ToleranceSet:
+    def set_tolerance(self, _timeout: float | None = None, **params: Unpack[SetToleranceParams]) -> ToleranceSet:
         raise NotImplementedError
 
     def set_topo_ghost(self, _timeout: float | None = None, **params: Unpack[SetTopoGhostParams]) -> TopoGhost:
@@ -18570,7 +18639,7 @@ class RpcSurface:
     def spring_report(self, _timeout: float | None = None, **params: Unpack[SpringReportParams]) -> SpringReport:
         raise NotImplementedError
 
-    def stack_up(self, _timeout: float | None = None, **params: Any) -> StackUpAnswer:
+    def stack_up(self, _timeout: float | None = None, **params: Unpack[StackUpParams]) -> StackUpAnswer:
         raise NotImplementedError
 
     def study_results(self, _timeout: float | None = None, **params: Unpack[StudyResultsParams]) -> StudyResultAnswer:
