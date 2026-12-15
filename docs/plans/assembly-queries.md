@@ -81,15 +81,17 @@ mode mesh confirms them as the sweep's does. Without `leaves` a named pair
 answers as before. Refused before anything runs: a side inside the other
 (`"Unit"` and `"Unit/Pod"` share leaves), `leaves` on a part tab.
 
-The units are gathered by the sweep's own walk (factored out of the sweep
-branch, `GatherUnits`), so a named pair's leaves are labelled and referred
-to exactly as the sweep's.
+The leaves come from the flattened tree (`asmquery::Leaves`, a new
+`src/core/AssemblyQueries.{h,cpp}`), labelled and referred to exactly as
+the sweep labels its units; the sweep's exact confirmation is factored into
+one lambda both use.
 
-**Verified.** `test_contact_rpc`-style C++ case: an assembly of two nested
-sub-assemblies (a unit holding a unit holding two blocks) against a second
-unit, with one leaf pair sunk by a known depth and one touching: the named
-pair lists exactly the sunk pair, with the volume and depth computed by
-hand. The RPC smoke asks the same over the socket.
+**Verified.** `test_assembly_queries.cpp`: a tree two levels deep (Left =
+Outer holding Inner holding P and Q, and R) against one level (Right
+holding S and T), Q and S sunk 3 mm, T seated on R: the pairs whose boxes
+meet are those two, and only Q x S clashes, 300 mm³ and 3 mm deep.
+`contact_smoke` builds the same tree over the socket and asks it in both
+modes, with `confirm`, and the refusals.
 
 ## 3. Near: the occurrences within a distance
 

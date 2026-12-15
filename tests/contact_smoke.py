@@ -423,6 +423,53 @@ def main():
                f"a cancelled report ends cancelled, with none: {st}")
         refused(d, "contact_status", "no contact report job", job=999999)
 
+        # --- Leaf pairs of two named sub-assemblies ------------------------
+        # (docs/inspect/README.md#leaf-pairs-of-two-named-sides) A tree of
+        # 10 mm blocks: Left = Outer (Inner (P at 0, Q at 30), R at 60),
+        # Right = Other (S at 37, T at 50). Q and S are sunk 3 mm into each
+        # other; T meets R face to face, which is no clash.
+        d.call("add_part", name="Block")
+        d.call("set_active_part", name="Block")
+        box(d, (0, 0, 0), (10, 10, 10), "B")
+
+        def placed(assembly, items):
+            d.call("add_assembly", name=assembly)
+            d.call("set_active_part", name=assembly)
+            for name, ref, x in items:
+                d.call("add_occurrence", part=ref, name=name, fixed=True,
+                       transform={"position": [x, 0, 0]})
+        placed("Inner", [("P", "Block", 0), ("Q", "Block", 30)])
+        placed("Outer", [("Inner", "Inner", 0), ("R", "Block", 60)])
+        placed("Other", [("S", "Block", 37), ("T", "Block", 50)])
+        placed("Tree", [("Left", "Outer", 0), ("Right", "Other", 0)])
+        named = d.call("interference", a="Left", b="Right")
+        expect(named["clash"] and "leaf_clashes" not in named,
+               f"a named pair alone is one verdict: {named}")
+        r = d.call("interference", a="Left", b="Right", leaves=True)
+        leaves = [(c["a"], c["b"]) for c in r["leaf_clashes"]]
+        expect(leaves == [("Left/Inner/Q", "Right/S")],
+               f"the one clashing leaf pair, by path: {r}")
+        hit = r["leaf_clashes"][0]
+        expect(abs(hit["volume_mm3"] - 300) < 1e-6
+               and abs(hit["depth_mm"] - 3) < 1e-6,
+               f"3 x 10 x 10, 3 mm deep: {hit}")
+        expect(r["pairs_checked"] == 2 and r["pairs_box_cleared"] == 4
+               and r["occurrences"] == 5,
+               f"the seat was checked too, the rest box-cleared: {r}")
+        again = d.call("interference", a=hit["a_ref"], b=hit["b_ref"])
+        expect(again["clash"] and abs(again["volume_mm3"] - 300) < 1e-6,
+               f"a leaf pair's refs name it again: {again}")
+        mesh = d.call("interference", a="Left", b="Right", leaves=True,
+                      mode="mesh", confirm="exact")
+        expect([(c["a"], c["b"]) for c in mesh["leaf_clashes"]] == leaves
+               and mesh["leaf_clashes"][0]["exact"]["state"] == "clash"
+               and mesh["confirm"]["states"] == {"clash": 1},
+               f"mesh mode finds it, confirm says it exactly: {mesh}")
+        refused(d, "interference", "is inside", a="Left", b="Left/Inner",
+                leaves=True)
+        refused(d, "interference", "takes both a and b", a="Left",
+                leaves=True)
+
         print("contact_smoke: all checks passed")
         return 0
     finally:

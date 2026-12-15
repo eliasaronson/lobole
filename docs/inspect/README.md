@@ -886,6 +886,33 @@ receipt's "no pair interferes" reads.
   own shapes while the worker reads them; the copies' cached meshes are
   dropped when the run ends (`collide::Forget`).
 
+### Leaf pairs of two named sides
+
+`interference {a, b, leaves: true}` answers which parts of `a` clash with
+which parts of `b`, where a named pair otherwise answers one verdict over
+both subtrees. Each side is an occurrence by id, name or path, a
+sub-assembly at any depth included. Every leaf under `a` is paired with
+every leaf under `b` whose box meets its own, and each pair is checked as
+the sweep checks a flagged pair's leaves: in the mode asked, on the sweep's
+workers, closest box first, within `max_pairs` and `deadline_s`. The
+clashing pairs are listed under `leaf_clashes` [{a, b, a_ref, b_ref, the
+mode's site, and in exact mode the volume and depth}], and `clash` is true
+when there is one. The answer also carries the sweep's coverage
+(`pairs_checked`, `pairs_box_cleared`, `occurrences` counting the leaves of
+both sides) and receipt. With mode mesh, `confirm: 'exact'` checks the
+clashing pairs exactly, as on the sweep. A side inside the other (`"Unit"`
+and `"Unit/Pod"`) is refused before anything runs, and so is `leaves` on a
+part tab. Without `leaves` a named pair answers as it always has.
+
+The leaves are the flattened tree's (`asmquery::Leaves`,
+`src/core/AssemblyQueries.{h,cpp}`), each at its solved placement, labelled
+and referred to as the sweep labels its units: `"Left/Inner/Q"` and
+`"3/7/2"`. `test_assembly_queries.cpp` "A named pair of sub-assemblies is
+resolved to its leaf pairs" holds a tree two levels deep on one side and
+one on the other to the one pair sunk 3 mm (its volume and depth by hand)
+and the seat beside it, which is not a clash; `contact_smoke` asks it over
+the socket.
+
 ### How deep a clash goes
 
 A volume does not rank clashes: four damper shafts each 754 mm³ inside

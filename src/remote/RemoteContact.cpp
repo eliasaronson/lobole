@@ -6,6 +6,7 @@
 
 #include "cad/CADKernel.h"
 #include "cad/KernelThreads.h"
+#include "core/AssemblyQueries.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Configuration.h"
@@ -742,6 +743,11 @@ static constexpr MethodDoc ContactMethods[] = {
      "boolean}, with `confirm` {pairs, checked, states, elapsed_s, "
      "unchecked? (past deadline_s, which this pass gets afresh)}; touch_tol "
      "splits its touching from clear. leaves: false skips the resolution. "
+     "A NAMED pair with leaves: true is resolved the same way "
+     "(docs/inspect/README.md#leaf-pairs-of-two-named-sides): every part "
+     "under a against every part under b whose boxes meet, the clashing "
+     "ones under `leaf_clashes` (confirm 'exact' too), with the sweep's "
+     "bounds, coverage and receipt; a side inside the other is refused. "
      "A part "
      "INSIDE a "
      "sub-assembly is "
@@ -3660,6 +3666,65 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         volumeOnly.distanceKnown = false;
         return volumeOnly;
       };
+      // A mesh check's leaf clashes checked exactly as well, on the
+      // workers: what a caller did with one named exact call a pair. Puts
+      // each pair's answer under its `exact`.
+      const auto confirmLeaves =
+          [](const std::vector<std::pair<const std::vector<Body>*,
+                                         const std::vector<Body>*>>& sides,
+             std::vector<InterferenceLeaf>& leafClashes, double touchTol,
+             double deadline) {
+            // Every mesh the pass reads is built here, on one thread: a mesh
+            // written onto a shape a worker's boolean reads is the race
+            // core/Parallel.h describes (RunContactSweep does the same).
+            {
+              std::vector<const CADShape*> shapes;
+              for (const auto& [a, b] : sides)
+                for (const std::vector<Body>* side : {a, b})
+                  for (const Body& body : *side)
+                    if (body.shape.IsValid())
+                      shapes.push_back(&body.shape);
+              collide::WarmAll(shapes);
+            }
+            SweepPlan exact;
+            for (size_t k = 0; k < sides.size(); ++k) {
+              exact.exact.emplace_back(k, k);
+              exact.gap.push_back(0.0);
+            }
+            std::map<std::string, size_t> states;
+            using Checked = std::variant<InterferenceExact, InterferenceError>;
+            RunSweep(
+                exact, deadline,
+                [&](size_t k, size_t) -> Checked {
+                  // The named pair's answer, on the shared shapes: every
+                  // query boolean is non-destructive.
+                  try {
+                    return ExactPairAnswer(*sides[k].first, *sides[k].second,
+                                           touchTol, false);
+                  } catch (const Standard_Failure& e) {
+                    return InterferenceError{
+                        std::string("interference check failed: ") +
+                        (e.GetMessageString() ? e.GetMessageString()
+                                              : "OpenCASCADE failure")};
+                  } catch (const std::exception& e) {
+                    return InterferenceError{e.what()};
+                  }
+                },
+                [&](size_t k, size_t, const Checked& answer) {
+                  const auto* ok = std::get_if<InterferenceExact>(&answer);
+                  states[ok != nullptr ? ok->state : std::string("error")]++;
+                  leafClashes[k].exact = answer;
+                },
+                nullptr, nullptr, /*booleans=*/true);
+            InterferenceConfirm c;
+            c.pairs = sides.size();
+            c.checked = exact.exact.size();
+            c.states = states;
+            c.elapsed_s = exact.elapsed;
+            if (exact.overBudget != 0)
+              c.unchecked = exact.overBudget; // past deadline_s
+            return c;
+          };
       if (!p.contains("a") && !p.contains("b")) {
         // No pair named: sweep every visible, unsuppressed pair — the
         // whole-assembly clash check a design review actually wants. Only
@@ -3963,57 +4028,12 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         out.clashes = pairs;
         out.mode = mode;
         if (confirmExact) {
-          // Every mesh the pass reads is built here, on one thread: a mesh
-          // written onto a shape a worker's boolean reads is the race
-          // core/Parallel.h describes (RunContactSweep does the same).
-          {
-            std::vector<const CADShape*> shapes;
-            for (const auto& [x, y] : leafUnits)
-              for (const size_t u : {x, y})
-                for (const Body& b : occs[u].bodies)
-                  if (b.shape.IsValid())
-                    shapes.push_back(&b.shape);
-            collide::WarmAll(shapes);
-          }
-          SweepPlan exact;
-          for (size_t k = 0; k < leafUnits.size(); ++k) {
-            exact.exact.emplace_back(k, k);
-            exact.gap.push_back(0.0);
-          }
-          std::map<std::string, size_t> states;
-          using Checked = std::variant<InterferenceExact, InterferenceError>;
-          RunSweep(
-              exact, deadline,
-              [&](size_t k, size_t) -> Checked {
-                const auto& [x, y] = leafUnits[k];
-                // The named pair's answer, on the shared shapes: every
-                // query boolean is non-destructive.
-                try {
-                  return ExactPairAnswer(occs[x].bodies, occs[y].bodies,
-                                         touchTol, false);
-                } catch (const Standard_Failure& e) {
-                  return InterferenceError{
-                      std::string("interference check failed: ") +
-                      (e.GetMessageString() ? e.GetMessageString()
-                                            : "OpenCASCADE failure")};
-                } catch (const std::exception& e) {
-                  return InterferenceError{e.what()};
-                }
-              },
-              [&](size_t k, size_t, const Checked& answer) {
-                const auto* ok = std::get_if<InterferenceExact>(&answer);
-                states[ok != nullptr ? ok->state : std::string("error")]++;
-                leafClashes[k].exact = answer;
-              },
-              nullptr, nullptr, /*booleans=*/true);
-          InterferenceConfirm c;
-          c.pairs = leafUnits.size();
-          c.checked = exact.exact.size();
-          c.states = states;
-          c.elapsed_s = exact.elapsed;
-          if (exact.overBudget != 0)
-            c.unchecked = exact.overBudget; // past deadline_s
-          out.confirm = std::move(c);
+          std::vector<
+              std::pair<const std::vector<Body>*, const std::vector<Body>*>>
+              sides;
+          for (const auto& [x, y] : leafUnits)
+            sides.emplace_back(&occs[x].bodies, &occs[y].bodies);
+          out.confirm = confirmLeaves(sides, leafClashes, touchTol, deadline);
         }
         if (resolveLeaves)
           out.leaf_clashes = std::move(leafClashes);
@@ -4026,6 +4046,174 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         // This sweep declines nothing: the face budget is contact_report's,
         // where a pair of imported meshes can hang a boolean.
         FillSweepCoverage(out, plan, keep.size(), maxPairs, deadline, 0);
+        return remote::Answer(out);
+      }
+      // A named pair resolved to its LEAVES
+      // (docs/inspect/README.md#leaf-pairs-of-two-named-sides): every part
+      // under a against every part under b whose boxes meet, checked as the
+      // sweep checks a flagged pair's leaves, on its workers and within its
+      // bounds. Every parameter is read before the first pair.
+      if (p.value("leaves", false)) {
+        // rpc-params: a, b
+        if (!p.contains("a") || !p.contains("b"))
+          throw std::runtime_error(
+              "interference leaves: true on a named pair takes both a and "
+              "b (with neither, the sweep resolves its leaves already)");
+        const std::vector<uint64_t> ca = CheckSide(state, p, "a",
+                                                   "interference"),
+                                    cb = CheckSide(state, p, "b",
+                                                   "interference");
+        RefuseSameSide(ca, cb);
+        const std::string confirm = p.value("confirm", std::string());
+        if (!confirm.empty() && confirm != "exact")
+          throw std::runtime_error("interference confirm '" + confirm +
+                                   "' is not one of: exact");
+        const bool confirmExact = confirm == "exact";
+        if (confirmExact && mode != "mesh")
+          throw std::runtime_error(
+              "interference confirm: exact re-checks a MESH check's clashes "
+              "exactly; mode exact already checks every pair that way");
+        const double touchTol = p.value("touch_tol", 1e-3);
+        const size_t maxPairs = p.value("max_pairs", size_t{4000});
+        const double deadline = p.value("deadline_s", 20.0);
+        const std::vector<asmquery::Leaf> leaves =
+            asmquery::Leaves(ui::FlattenActiveAssembly(state));
+        const std::vector<size_t> la = asmquery::Under(leaves, ca),
+                                  lb = asmquery::Under(leaves, cb);
+        if (la.empty() || lb.empty())
+          throw std::runtime_error(
+              "'" + ChainText(la.empty() ? ca : cb) +
+              "' resolves to no geometry (missing, hidden or empty)");
+        // The sides as the sweep names them.
+        const auto sideLabel = [&](const char* key,
+                                   const std::vector<uint64_t>& chain) {
+          const json& v = p.at(key);
+          if (v.is_string())
+            return v.get<std::string>();
+          const Occurrence* o = state.assembly->FindById(chain[0]);
+          return o != nullptr ? o->name : ChainText(chain);
+        };
+        const auto refOf = [](const std::vector<uint64_t>& chain)
+            -> std::variant<uint64_t, std::string> {
+          if (chain.size() == 1)
+            return chain[0];
+          return ChainText(chain);
+        };
+        std::vector<Target> units(leaves.size());
+        for (const size_t i : la)
+          units[i] = {nullptr, leaves[i].bodies, leaves[i].label};
+        for (const size_t i : lb)
+          units[i] = {nullptr, leaves[i].bodies, leaves[i].label};
+        SweepPlan plan;
+        for (const asmquery::Pair& c :
+             asmquery::PairsWithin(leaves, la, lb, 0.0, plan.boxCleared)) {
+          if (plan.exact.size() >= maxPairs) {
+            plan.overBudget++;
+            if (plan.overBudget == 1)
+              plan.overBudgetGap = c.boxGap;
+            continue;
+          }
+          plan.exact.emplace_back(c.a, c.b);
+          plan.gap.push_back(c.boxGap);
+        }
+        double meshing = 0.0;
+        if (mode == "mesh") {
+          // Built side by side before the workers, as the sweep builds its
+          // own
+          // (docs/inspect/README.md#a-sweep-meshes-its-bodies-side-by-side).
+          std::vector<const CADShape*> shapes;
+          std::vector<char> planned(leaves.size(), 0);
+          for (const auto& [x, y] : plan.exact)
+            planned[x] = planned[y] = 1;
+          for (size_t i = 0; i < leaves.size(); ++i)
+            if (planned[i])
+              for (const Body& b : leaves[i].bodies)
+                if (b.shape.IsValid())
+                  shapes.push_back(&b.shape);
+          const auto t0 = std::chrono::steady_clock::now();
+          const auto since = [t0] {
+            return std::chrono::duration<double>(
+                       std::chrono::steady_clock::now() - t0)
+                .count();
+          };
+          collide::WarmAll(
+              shapes, [&] { return deadline > 0.0 && since() > deadline; });
+          meshing = since();
+        }
+        struct Hit {
+          bool clash = false;
+          Measure::SetContact contact; // exact mode only
+        };
+        std::vector<InterferenceLeaf> leafClashes;
+        std::vector<
+            std::pair<const std::vector<Body>*, const std::vector<Body>*>>
+            clashing;
+        std::vector<InterferencePressFit> pressFits;
+        RunSweep(
+            plan,
+            deadline > 0.0 ? std::max(deadline - meshing, 1e-9) : deadline,
+            [&](size_t x, size_t y) {
+              Hit h;
+              if (mode == "mesh") {
+                h.clash = pairMesh(units[x], units[y]);
+              } else {
+                h.contact = pairContact(units[x], units[y]);
+                h.clash = h.contact.volume > 1e-9;
+              }
+              return h;
+            },
+            [&](size_t x, size_t y, const Hit& h) {
+              if (!h.contact.pressFits.empty()) {
+                InterferencePressFit fit;
+                fit.a = fit.a_name = leaves[x].label;
+                fit.b = fit.b_name = leaves[y].label;
+                fit.fits = PressFitsOf(h.contact);
+                fit.volume_mm3 = h.contact.pressFitVolume;
+                pressFits.push_back(std::move(fit));
+              }
+              if (!h.clash)
+                return;
+              InterferenceLeaf leaf;
+              leaf.a = leaves[x].label;
+              leaf.b = leaves[y].label;
+              leaf.a_ref = refOf(leaves[x].chain);
+              leaf.b_ref = refOf(leaves[y].chain);
+              if (mode == "mesh") {
+                FillOverlapBound(leaf, glm::max(leaves[x].lo, leaves[y].lo),
+                                 glm::min(leaves[x].hi, leaves[y].hi));
+              } else {
+                leaf.volume_mm3 = h.contact.volume;
+                if (h.contact.overlaps) {
+                  FillOverlapCentre(leaf, h.contact);
+                  FillOverlapPieces(leaf, h.contact);
+                }
+              }
+              leafClashes.push_back(std::move(leaf));
+              clashing.emplace_back(&leaves[x].bodies, &leaves[y].bodies);
+            },
+            nullptr, nullptr, /*booleans=*/mode != "mesh");
+        plan.elapsed += meshing;
+        InterferenceAnswer out{};
+        out.clash = !leafClashes.empty();
+        out.mode = mode;
+        out.a = out.a_name = sideLabel("a", ca);
+        out.b = out.b_name = sideLabel("b", cb);
+        if (ca.size() == 1 && cb.size() == 1) {
+          out.a_id = ca[0];
+          out.b_id = cb[0];
+        }
+        if (confirmExact)
+          out.confirm =
+              confirmLeaves(clashing, leafClashes, touchTol, deadline);
+        out.leaf_clashes = std::move(leafClashes);
+        if (mode == "mesh") {
+          out.deflection_mm = meshDeflection.load();
+          out.relieves = kMeshRelievesNothing;
+        } else {
+          out.press_fits = pressFits;
+        }
+        FillSweepCoverage(out, plan, la.size() + lb.size(), maxPairs, deadline,
+                          0);
         return remote::Answer(out);
       }
       const Target ta = targetOf(p.at("a"));
@@ -4087,6 +4275,10 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                       ta.label + " / " + tb.label));
     }
     const auto& bodies = RequirePartDoc(doc, "interference").GetBodies();
+    if (p.value("leaves", false))
+      throw std::runtime_error(
+          "interference leaves: true resolves the parts under two named "
+          "occurrences of an assembly; a part's bodies have no leaves");
     const double touchTol = p.value("touch_tol", 1e-3);
     const int ia = IntParam(p.at("a"), "a");
     const int ib = IntParam(p.at("b"), "b");
