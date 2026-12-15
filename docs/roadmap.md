@@ -155,8 +155,8 @@ them:
   occurrence left out of the BOM; a quantity per sourced part.
 - **Routes:** the clip-site search does not judge a spacer's own
   clearance (the car's generator tries another site when a stand-off's
-  bolt meets something); a bundle is exempt along its whole length, not
-  only where its runs share a clip
+  bolt meets something); a pair through one clip is measured past a
+  lead its solved runs part more slowly than
   ([routing](assemblies/routing.md#known-limits)).
 - **Frame joins:** a bare pipe end joins only the nearest path, and a
   shallow cope misses its node in `check_frame`; each needs the joint model

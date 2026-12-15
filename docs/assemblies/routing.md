@@ -515,8 +515,11 @@ field:
    is put at its worst place, moved along the direction out of the body
    there (`Field::Away`, from the body's nearest surface point:
    `collide::Mesh::ClosestTo`) by the shortfall and a tenth of the
-   diameter, and the branch is solved again through it as through a soft
-   via whose ball is how far it moved. A point is kept only when the
+   diameter -- and, where that lands it within the clearance of another
+   route's run (routes stacked at one place, each hopping the ones before
+   it), on the same way past each such run by its shortfall -- and the
+   branch is solved again through it as through a soft via whose ball is
+   how far it moved. A point is kept only when the
    branch's worst violation falls and the run still keeps its minimum
    bend radius (one already under it gets no tighter): a run is not made
    clear by bending it tighter than the section allows, which on the car
@@ -645,9 +648,35 @@ answer depend on all of them, and any edit move them all.)
   padded by what it asks beyond the later route's own. Steering reads such
   a leaf as any body (`Field::Away` points off its centreline), so a hose
   crossing another goes over it.
-- **Bundled pairs are not measured**: either route naming the other in
-  `bundled_with` [route ids or names], or a stop of each standing at one
-  point along one axis -- one bore holds both runs (`route::Bundled`).
+- **A bundle is exempt where its runs share, and nowhere else**
+  (`route::SharedStretches`). A stop of each **shares** when the two stand
+  at one point along one axis (one clip's bore holds both runs), or -- the
+  pair bundled by name, either naming the other in `bundled_with` [route
+  ids or names] -- when they stand nearer than the pair keeps clear
+  (centre to centre under both radii and its clearance: a double clip, two
+  unions side by side). The **stretch** they share, along the earlier run:
+  around each shared stop, the later stop's stub (a diameter and a half
+  without one) and a **lead**, the run the later route needs to bend
+  clear of the earlier at its own minimum radius R while the earlier holds
+  its line -- the arc s with R (1 - cos(s/R)) equal to both radii and the
+  clearance less how far apart the stops are, straight on past a quarter
+  turn (`route::BundleLeadMm`; a loom's R and radius are its whole
+  bundle's); and between two shared stops next to each other along both
+  runs, the whole span, since two runs held in the same bores at both ends
+  lie together between them. A point of the later run is not measured
+  against the earlier where the earlier run nearest it is in that stretch
+  (`TubeLine::shared`); everywhere else the pair is measured, steered and
+  reported as any pair, so two hoses through one clip that part ways are
+  held apart once past the lead, and their `route_clearance` row ("...
+  outside the stretch the two share at a stop") and `least_route_gap`
+  give the gap there. The stretch is in the later route's field key: a
+  stop moved into or out of a bundle solves it again.
+- **`bundled_with` with no stop shared exempts nothing.** A pair named
+  but sharing no stop (their stops further apart than they keep clear) is
+  measured along its whole length, as any pair, and its row says so:
+  "`bundled_with` names the pair, but no stop of the two stands
+  together, so it is measured along its whole length". It is not refused,
+  since where two stops stand is the parts' and moves as they do.
   `bundled_with` naming the route itself, a route twice, or a route that
   is not there is refused; `remove_route` takes the id out of every other
   route's list.
@@ -1673,9 +1702,23 @@ panel `src/ui/RoutePanel.cpp`).
   reach is its failing row, not a compromise of both. Raise its priority,
   or give it a via. A dodge larger than the steer reach (twice the minimum
   bend radius) wants a via point.
-- **Bundling is all or nothing.** A bundled pair, named or through a
-  shared stop, is not measured anywhere along it: two hoses through one
-  clip that part ways later are not held apart after it.
+- **A bundle's lead is the later run's, and solved runs part slower.**
+  Past the lead a pair through one clip is measured, but the solve's runs
+  leave a clip on a gentle curve rather than at their minimum radius, so
+  a pair that runs side by side for a while after its clip reads its gap
+  there -- a fail where it is under the clearance. Give each a via where
+  it should turn off, or another shared clip where they should stay
+  together (the span between two shared clips is exempt).
+- **A point of the later run nearest the shared stretch is not measured
+  against any of the earlier run**: an earlier run that comes back past
+  its own shared clip within the clearance is not seen there.
+- **A fan of routes through one point stacks to about a dozen.** Each
+  later run hops the stack the earlier ones built, a steering point going
+  on past every run it meets there (eight hoses in a plane through one
+  point stack 8.5 mm apart, `tests/test_route_pair.cpp`); in a fan of
+  thirteen or more the hops' ramps meet the neighbours' ramps, and three
+  steering points a span do not clear them all. Give such a crossing a
+  via per route, or a clip.
 - **A drag's live line yields to the other routes' document runs**, not to
   their live ones: two routes moved by one drag are kept apart on release.
 - **Over a motion, `route_report {route}` builds the routes it yields to
@@ -1819,17 +1862,24 @@ up at least their clearance apart, centreline to centreline, the later
 one steered off the earlier and the earlier as it was alone, bit for
 bit, route_report's `least_route_gap` and both rows the solve's value; a
 hose held through a hard via on another's run fails its row naming it and
-is in `failing_routes`; a pair `bundled_with` or through one stop is not
-measured (the later run as it is alone), a removed route leaves no list
-naming it; the order (what does not steer, priority, id) in any listing,
+is in `failing_routes`; two hoses through one clip's bore exempt over
+the shared stretch (the stub and `BundleLeadMm`'s lead about the clip)
+and measured past it, the row and `least_route_gap` alike; a pair named in
+`bundled_with` with no stop shared steered and measured bit for bit as
+an unnamed pair, its row saying so; two outlets side by side nearer than
+the pair keeps clear failing there unnamed and exempt there named; eight
+hoses through one point stacking, each the diameter and clearance above
+the last; a removed route leaves no list naming it; the order (what does not steer, priority, id) in any listing,
 a priority that turns who yields; an edit to the later route solves
 neither the earlier nor a route far off, one to the earlier solves the
 later; and an open's job landing every run as an in-place solve has it.
 `tests/test_route_motion.cpp` also: two hoses on the slider-crank, the
 later keeping 4 mm, its worst gap over the samples kept with its sample
 and answered by the earlier too. `tests/route_pair_smoke.py`: the same
-over the RPC, the refusals, a clash in the mutating call's own answer,
-and `priority` and `bundled_with` saved; golden
+over the RPC, the refusals, a named pair with no stop shared still
+measured, two hoses through one clip measured outside their stretch, a
+clash in the mutating call's own answer, and `priority` and
+`bundled_with` saved; golden
 `assembly/v293-route-bundle`.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
