@@ -269,9 +269,19 @@ def joints(axle, g):
     # the inner ear, an outrigger plate the outer, the eye between them
     doff = float(g.get("DOFF", 0.0))
     if abs(doff) > 1e-6:
+        # (a screw tapped into one side of the clevis, nothing proud of
+        # that side. At the front it threads into the outrigger, its head
+        # on the side plate's inner face: a nut or a head outside the
+        # outrigger met the upper wishbone's front pivot bolt at +1.8 deg
+        # of the upper wishbone unless that pivot slid 21 mm forward,
+        # which put the wishbone's leg 0.4 mm off the motor at lock and
+        # bump. At the rear it threads into the side plate, its head
+        # outside the outrigger: a head on the plate's inner face, between
+        # the plates, met the pushrod at 15 mm of bump)
         j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
           gap=2.0 * (abs(doff) - (ROCKER_GAP / 2 + ROCKER_PLATE_T)),
-          outrigger=doff)
+          outrigger=doff,
+          tap_into="outrigger" if front else "plate")
     else:
         j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
           gap=ROCKER_GAP)

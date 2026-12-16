@@ -103,10 +103,13 @@ DAMPER_STATIC_MM = 182.0
 # rise 46 mm to its own 143, through the motor's rear end and the links.
 # The packer ends it at BUMP_STOP_MM (at 30 x 0.85 it met the body at
 # 29.6 mm, the motion ratio there 0.86: mate_range on the LCA, inside the
-# +-30 mm the corner is checked over). Droop is what is left to the
+# +-30 mm the corner is checked over; at 32.5 the wheel rose 31.9 mm and
+# the upper wishbone's front leg came 1.6 mm off the motor at lock, at
+# 31 1.95). Droop
+# is what is left to the
 # damper's full extension (~21 mm): 53 mm of travel, T 2.5.1's 50 with 25
 # of it jounce.
-BUMP_STOP_MM = 32.5
+BUMP_STOP_MM = 30.75
 DAMPER_CLOSED_MM = DAMPER_STATIC_MM - BUMP_STOP_MM * 0.85
 DROOP_REAL_MM = (DAMPER_EXT - DAMPER_STATIC_MM) / 0.85
 
@@ -822,8 +825,11 @@ WHEEL_GAP = 6.0      # T 2.6.4's 5 mm from the rim, and 1 for the facets
 # the app's packaging row (corner_motion, the rear: the search held 3.1 mm
 # where the app read -0.5 over the travel and the roll, the spring's coils
 # and the rear cover's rim as built): the search holds the spring that
-# much further off.
-SPRING_MODEL_OVER = 3.6
+# much further off. 6.8 since the app's coil stays between its seats
+# (it ran half a wire past each end): the rear right then read 0.35 where
+# this held 3.54, the coil's last turn ending at its nearest to the motor's
+# rear cover (the left, the turn's other phase, 2.0).
+SPRING_MODEL_OVER = 6.8
 # This model of the wheel reads ~6 mm under the app's clearance to the
 # rim (the corner stage's rows on the front: the upper wishbone 3.2 by the
 # app against -2.6 here, the tie rod 8.3 / 2.4, the lower wishbone 7.3 /
@@ -2132,23 +2138,40 @@ def pivot_tab_rods(g, k):
     return out
 
 
+HW_GAP_HALF = 8.0   # susp_hardware.ROCKER_GAP / 2: the plates' inner faces
+
+
 def damper_eye_bolt(g):
-    """The damper's rocker-eye bolt as a rod: from its head outside the
-    rocker's far plate to its nut outside the outrigger (an M8 with its
-    washers, r 8), across the clevis the damper stands in beside the
-    rocker (DOFF)."""
+    """The damper's rocker-eye screw as a rod (an M8 with its head and
+    washer, r 8), across the clevis the damper stands in beside the rocker
+    (DOFF)."""
     d = g.get("DOFF", 0.0)
     if abs(d) < 1e-6:
         return None
     u = unit(g["RKU"])
     s = math.copysign(1.0, d)
     a = g["RKD0"] - u * s * (13.0 + 8.0)
-    b = g["RKD0"] + u * (_outrigger_u(g) + s * (2.5 + 9.0))
+    # (tapped into one side, nothing proud of it, susp_hardware.joints:
+    # at the front into the outrigger, its head on the side plate's inner
+    # face; at the rear into the side plate, its head outside the
+    # outrigger)
+    if g.get("AXLE") == "front":
+        b = g["RKD0"] + u * (_outrigger_u(g) + s * 2.5)
+    else:
+        a = g["RKD0"] + u * s * (HW_GAP_HALF + 1.0)
+        b = g["RKD0"] + u * (_outrigger_u(g) + s * (2.5 + 9.0))
     return ("damper eye bolt", a, b, 8.0)
 
 
 TAB_SWEEP_MM = 3.0          # the pivot tabs' check along the travel
-OUTRIGGER_END_R = 11.0      # fs_suspension.outrigger: its round end
+# fs_suspension.outrigger: its round end round the damper eye's tapped
+# M8, 8.5 (a 4.5 mm ligament, e/d 1.06: its tear-out in the 5 mm 7075,
+# 2 x 4.5 x 5 x 330 MPa, is 15 kN against the damper's few; T 10.1.4's
+# e/D 1.5 does not reach suspension tabs). At 9 it met the upper front
+# pivot's bolt head at +1.3 deg with that pivot slid 4.5 mm. At 11 it took the front upper front pivot's
+# bolt head unless that pivot slid 21 mm forward, which put the upper
+# wishbone's leg 0.4 mm off the motor at lock and bump.
+OUTRIGGER_END_R = 8.5
 
 
 def pivot_tab_clearance(g, k):

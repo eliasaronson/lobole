@@ -4169,11 +4169,12 @@ frame). The damper stands at **182 mm** at ride height, not the 171.5 of
 the droop's 30 mm: a Hyperco FS spring (4.4 in free) carrying a corner
 (~690-800 N at the damper) is ~99 mm long, and the thread puts the collar
 no higher than 34 mm from the frame eye, so the spring needs at least
-178.6. Its stroke is ended at 32.5 mm of jounce (`fs_hardpoints.
+178.6. Its stroke is ended at 30.75 mm of jounce (`fs_hardpoints.
 BUMP_STOP_MM`) by a packer on the shaft under the bump rubber (its own
 143 would let the wheel rise 46 mm, through the motor's rear end; at 30 x
 0.85 the packer met the body at 29.6 mm, inside the +-30 the corner is
-checked over: [mate ranges](#mate-ranges)): droop to full extension is
+checked over: [mate ranges](#mate-ranges); at 32.5 the wheel rose 31.9
+and the upper wishbone came 1.6 mm off the motor, at 31 1.95): droop to full extension is
 ~21 mm, the travel 53 (T 2.5.1: 50, 25 of it jounce). The spring is the
 app's `Spring` between the collar on the body and the seat on the shaft
 (`add_spring`: its coil follows its ends, so the seat no longer runs into
@@ -4359,8 +4360,8 @@ reads under the app's.
 | corner in motion (the app, `corner.json`) | least | bound |
 |---|---|---|
 | a wheel to anything (T 2.6.4) | 7.4 mm: the front rim and the lower wishbone at full bump and lock | 5 |
-| the rear motor and the damper's spring | 2.2 mm over the travel (2.4 to the front's 7.5 on the left: the spring's helix is one hand on both sides) | 2 |
-| the front motor and end cap and the upper wishbone | 2.4 mm at full bump and lock | 2 |
+| the rear motor and the damper's spring | 3.8 mm over the travel on the right, 5.7 on the left (the spring's helix is one hand on both sides: its last turn ends nearer the motor on the right) | 2 |
+| the front motor and end cap and the upper wishbone | 2.1 mm at full bump, the rack 12 mm off centre | 2 |
 | the front motor and end cap and the tie rod | 2.8 mm at full rebound and lock | 2 |
 | every other pair | passes | 2 |
 
@@ -4370,15 +4371,20 @@ CAP_RO`, r 50 against the sleeve's 51.5), its rim bevelled 2 mm, and the
 sleeve's outer edge is chamfered 1.5 x 6 mm (`corner_upright.MACH
 "sleeve_end_chamfer"`): the tie rod at full rebound and lock went from
 1.5 to 2.8 mm and the upper wishbone's front leg, its front pivot slid 4
-mm forward along its axis (below), keeps 2.4.
+mm forward along its axis (4.5 now, below), keeps 2.1.
 
 **The search's model against the app's**: the search read the front leg
-and the cap ~1 mm over the app and the rear spring 3.6 mm over it (the
-spring's coils and the rear cover's rim as built); the rocker search
-holds the spring that much further off the motor
-(`fs_hardpoints.SPRING_MODEL_OVER`), and the rear damper stands 8 mm
-further inboard along the rocker's axis (`doff` -40, no kinematic number
-changes), which took the pair from -0.5 to 2.2.
+and the cap ~1 mm over the app and the rear spring 6.8 mm over it (the
+spring's coils and the rear cover's rim as built; 3.6 while the app's
+coil ran half a wire past each seat); the rocker search holds the spring
+that much further off the motor (`fs_hardpoints.SPRING_MODEL_OVER`).
+With the coil drawn between its seats the right rear read 0.35 mm, so the
+rear damper is pitched 3 deg further (`C.pitch` 8, its frame eye 4 mm
+higher; the arm re-solved for the same motion ratio) and stands 2 mm
+further along the rocker's axis (`doff` -42, no kinematic number
+changes): 3.8 on the right, 5.7 on the left. The rocker search's cost
+for the rear went from 24.8 to 22.5 with it (the rest of it is the
+pushrod over the rocker's damper arm, below).
 
 The coolant ports moved to 20 / 160 deg (they were at 70 / 110, either
 side of the top, where the front upper wishbone's front leg swept their
@@ -4416,9 +4422,9 @@ lca +-4.31 deg) and travel studies then run inside those limits.
 
 | mate (front) | range | ends at | written |
 |---|---|---|---|
-| `lca_L` / `lca_R` | -5.26 .. +4.61 deg | droop: the rocker on `chassis_front` (past the damper's full extension at -21 mm); bump: the damper's packer (32.5 mm) | -5.24 .. +4.59 |
-| `uca_L` / `uca_R` | -7.60 .. +6.70 deg | the same two | -7.58 .. +6.68 |
-| `rocker_L` / `rocker_R` | -18.87 .. +21.24 deg | the same two | -18.85 .. +21.22 |
+| `lca_L` / `lca_R` | -5.37 .. +4.37 deg | droop: the rocker on `chassis_front` (past the damper's full extension at -21 mm); bump: the damper's packer (30.75 mm) | -5.35 .. +4.35 |
+| `uca_L` / `uca_R` | -7.76 .. +6.34 deg | the same two | -7.74 .. +6.32 |
+| `rocker_L` / `rocker_R` | -17.81 .. +21.71 deg | the same two | -17.79 .. +21.69 |
 | `rack` | +-38.82 mm | the rack on `chassis_front` | +-36.07 (its stop; lock 35.07) |
 
 (the right side's are the left's mirrored). What the search found first,
@@ -4436,17 +4442,19 @@ and what changed for it:
   (r 11 round the damper eye) 2.2 mm deep between ride height and full
   bump: the rocker search checked the pivot tabs at three poses only and
   modelled the outrigger as a rod of r 9. `pivot_tab_clearance` now
-  sweeps the travel every 3 mm with the outrigger's end as built, and the
-  front upper front pivot slid 21 mm forward along its axis (was 4; no
-  kinematic number moves; `fs_hardpoints.json` `slides`). **It costs the
-  corner its margin to the motor**: that wishbone's front leg passes the
-  motor 0.43 mm off at the rack's stop in full bump (2.37 before; the
-  corner's bound is 2 mm, `corner in motion` fails on it). A slide of 7
-  keeps the motor's 2 mm but the damper eye bolt's hex (head or nut,
-  either way round: the same corner meets it) takes the pivot bolt's head
-  at +1.8 deg of the upper wishbone (`mate_range`), and an outrigger end
-  of r 9.5 does not change that. Open: the eye bolt threaded into the
-  outrigger's boss (nothing proud of it there), then the slide back to 7.
+  sweeps the travel every 3 mm with the outrigger's end as built. A slide
+  of that pivot clear of it (21 mm forward) took the upper wishbone's
+  front leg to 0.43 mm off the motor, and at 7 the damper eye bolt's hex
+  (head or nut, either way round) met the pivot bolt's head at +1.8 deg.
+  So the eye's screw is tapped into the outrigger's boss and plate, its
+  end 1 mm inside the plate, nothing proud of the outrigger (its head on
+  the side plate's inner face; safety-wired, `fs_critical.LOCKS`); the
+  outrigger's end is r 8.5 round the tapped M8 (a 4.5 mm ligament: its
+  tear-out in the 5 mm 7075 is ~15 kN against the damper's few), and the
+  pivot slides 4.5 mm forward (was 4 on main; at 4.5 with r 9 the end met
+  the bolt head at +1.3 deg). The packer ends the stroke at 30.75 mm (the
+  wheel 30.2 at the lock study's bump, the heave's 30 inside it): at 32.5
+  the leg came 1.6 mm off the motor, at 31 1.95, at 30.75 2.1.
 - **The pushrod's bolt at the rocker** (M8, its nut inboard) met the
   frame's tube beside the front rocker from +0.12 deg of bump, a hex head
   there from +1.28: the frame passes 1.75 mm off the rocker's inboard
@@ -4464,17 +4472,20 @@ and what changed for it:
   those two systems only; T 10.1.3's row reports it and a negative
   control fails it anywhere else).
 - **The packer** met the damper's body at 29.6 mm of bump (30 x 0.85 at a
-  motion ratio of 0.86 there): it ends the stroke at 32.5 mm now.
+  motion ratio of 0.86 there): it ends the stroke at 30.75 mm now.
 
-**The rear is found, not written.** Its pushrod meets the rocker's damper
-eye bolt (the M8 x 80 through the outrigger's clevis, its head) from
-+3.41 deg of the lower wishbone, about +19 mm of bump, and the rocker's
-plates before +30 (118 mm3 at +5.25 deg); the rocker search's rod model
-read the pair -0.3 mm at full bump ([the corners](#the-corners)). The
-kinematic studies pass through it, so the rear's limits would stop them;
-the ranges are in the receipt (`lca` -6.40 .. +3.41, `uca` -10.23 ..
-+5.50, `rocker` -11.34 .. +21.24) and the fix (the rear rocker re-searched
-with the eye bolt's head and the plates as built) is open.
+**The rear is found, not written.** Its eye screw is tapped into the
+rocker's side plate, its head outside the outrigger (a head on the plate's
+inner face, between the plates, met the pushrod from +2.6 deg of the
+lower wishbone, ~15 mm of bump). The pushrod then meets the rocker's
+plate itself, at the damper arm, from +3.08 deg (`lca` -7.30 .. +3.08,
+`uca` -11.67 .. +4.96, `rocker` -10.23 .. +24.38; about 18 mm of bump
+against the travel's 30.4); main read the eye bolt's head first at +3.41.
+The rocker search's rod model reads the pushrod over the damper arm by 14
+to 18 mm at full bump and accepts it (the rear's `envelope_violation_mm`).
+The kinematic studies pass through it, so the rear's limits would stop
+them; the fix (the rear rocker re-searched with the pushrod held off the
+damper arm, the plates as built) is open.
 
 ### The right-hand corners are mirrored occurrences
 
@@ -4498,7 +4509,7 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
 | tie rod / toe link | SAKAC 8 M (RH) at the upright, SALKAC 8 M (LH) inboard | the upright's clevis; the rack's end clevis (front), a frame tab (rear) | threaded inserts in the tube |
 | pushrod | SAKAC 8 M at the LCA's clevis, SALKAC 8 M at the rocker | a clevis welded across the LCA's legs, square to the pushrod; the rocker's plates | inserts |
 | rocker | two 6001 in its hub on a 12.9 M12 socket-head pin | a single-shear pivot mount on the tube's side of the rocker (12 mm face, boxed to the tube), the pin tapped into it; 3.9 kN at 14 mm is 323 MPa of bending, 3.3 on its yield | the rocker (two 5 mm plates, a hub; an outrigger plate for the damper's eye) |
-| damper eyes | GE 8 E in each eye | a tab, its bolt square to the reservoir's direction (Öhlins' frame), which the rocker search turns about the damper's axis to its clearest; at the rocker a clevis of its side plate and an outrigger plate, the damper standing beside the rocker along its axis (`doff`, fs_hardpoints.json); a bolt past ISO 4017's 80 mm is an ISO 4014, its nut on the thread | the damper's eyes |
+| damper eyes | GE 8 E in each eye | a tab, its bolt square to the reservoir's direction (Öhlins' frame), which the rocker search turns about the damper's axis to its clearest; at the rocker a clevis of its side plate and an outrigger plate, the damper standing beside the rocker along its axis (`doff`, fs_hardpoints.json), its ISO 4017 screw tapped into the clevis's far side, safety-wired (the front's into the outrigger, the rear's into the side plate: [mate ranges](#mate-ranges)) | the damper's eyes |
 | ARB drop link | SAKAC 6 M at the rocker (its bolt square to the link, through bosses proud of both plates), SALKAC 6 M at the arm | the rocker; a clevis on the ARB's arm | inserts |
 | ARB journal | 61802 | a plate housing on its tab | a sleeve on the solid bar's end (the bar's diameter `fs_dynamics.SETUP`'s) |
 
@@ -4878,15 +4889,15 @@ re-anchored them by position, each on its member (`fs_systems.member`
   `fs_hardpoints.pivot_tab_rods`) off every moving part with the eye's
   bolt over the travel; the front rocker re-searched (its pushrod point
   at (57, 270, 335)), the upper front pivot slid forward along its axis
-  (no kinematic number moves; 4 mm then, 21 now: [mate
+  (no kinematic number moves; 4 mm then, 4.5 now: [mate
   ranges](#mate-ranges)) and the tab notched round the bolt, the
   outrigger and the arm (`fs_suspension.eye_bolt_notch`). The front
   ARB's bearing sits 40 mm inboard of its arm (it stood 4 mm into the
   bulkhead's upper support at 20).
 - **The motor's rear end**: the end cap on the sleeve's last millimetre,
-  the sleeve's edge chamfered ("The corner in motion"); the rear damper 8
-  mm further inboard along the rocker's axis, its frame tab notched round
-  its head.
+  the sleeve's edge chamfered ("The corner in motion"); the rear damper
+  10 mm further inboard along the rocker's axis and pitched 3 deg
+  further, its frame tab notched round its head.
 - **The coolant hoses**: 90 deg elbows on all four motors (the straight
   front fittings turned each hose back on itself); at the front the supply
   takes the rear port and the return the front one over it; at the rear

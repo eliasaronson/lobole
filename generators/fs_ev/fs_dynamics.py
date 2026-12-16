@@ -150,7 +150,7 @@ SEAT_FROM_SHAFT_EYE = 26.0
 COLLAR_L = 20.0
 THREAD = (34.0, 81.0)
 DAMPER_EXT = 200.0
-DAMPER_BUMP = 182.0 - 32.5 * 0.85   # full bump: on the packer under the
+DAMPER_BUMP = 182.0 - 30.75 * 0.85   # full bump: on the packer under the
 #                                     bump rubber (fs_hardpoints.
 #                                     DAMPER_CLOSED_MM, BUMP_STOP_MM)
 

@@ -1657,7 +1657,9 @@ def rocker_plates(B, m, u, J, s):
                 for i in range(len(hull))]
         ents.append({"type": "circle", "center": [0.0, 0.0],
                      "radius": 11.0})
-        ents.append({"type": "circle", "center": [x, y], "radius": hd / 2})
+        if not (k == "RKD0" and J[("rkd", s)].get("tap_into") == "plate"):
+            ents.append({"type": "circle", "center": [x, y],
+                         "radius": hd / 2})
         arms.append((k, ents))
     # both plates sketched on planes facing +u (a plane facing -u would
     # mirror the outline: v = normal x u), the minus one from its outside
@@ -1722,8 +1724,9 @@ def outrigger(B, m, u, J, s):
     hull = _hull(pts)
     ents = [_line(hull[i], hull[(i + 1) % len(hull)])
             for i in range(len(hull))]
-    ents.append({"type": "circle", "center": [x1, y1],
-                 "radius": j["row"]["d_mm"] / 2})
+    if j.get("tap_into") != "outrigger":
+        ents.append({"type": "circle", "center": [x1, y1],
+                     "radius": j["row"]["d_mm"] / 2})
     z0 = o_in if sg > 0 else -(o_in + t)
     plate = B.extrude("outrigger plate", c0 + u * z0, u, w, ents, t)
     # the rib: along the arm from 0.56 to 0.78 of the way to the eye
@@ -1747,9 +1750,22 @@ def outrigger(B, m, u, J, s):
     # the bosses: side plate to the ball, outrigger to the ball
     c, ax, half = j["c"], j["axis"], j["row"]["B_mm"] / 2
     gap = j["gap_mm"]
+    # (the outrigger's side along the bolt: the side its plate stands)
+    so = 1.0 if float(np.dot(ax, u)) * sg > 0 else -1.0
+    # (the side the eye's screw threads into: the outrigger's, or the
+    # rocker's side plate's; susp_hardware.joints)
+    ts = None if not j.get("tap_into") else \
+        (so if j["tap_into"] == "outrigger" else -so)
     for s2 in (1.0, -1.0):
         B.cyl(f"rkd boss {'+' if s2 > 0 else '-'}", c + ax * s2 * half,
-              c + ax * s2 * (gap / 2 + 0.5), 12.0, bore=j["row"]["d_mm"])
+              c + ax * s2 * (gap / 2 + 0.5), 12.0,
+              bore=0.0 if s2 == ts else j["row"]["d_mm"])
+    if ts is not None:
+        # the screw's thread: through the boss and that plate (both t
+        # thick; place_hardware: its end 1 mm inside the plate's far face)
+        B.tap("rkd tapped hole", c, ax * ts, half - 0.5, gap / 2 + t + 0.5,
+              "M8")
+        j["tapped_side"] = ts
 
 
 def oblique_bosses(B, J, s):
@@ -2045,6 +2061,20 @@ def place_hardware(d, axle, occ, J):
                          HW.TAB_T + j["gap_mm"] + j.get(
                              "tapped_mm", BOX_NEAR_T) - 0.5)
             length = max(L_ for L_ in HW.ISO4017_L if L_ <= reach_)
+            nut = None
+        elif j.get("tap_into"):
+            # in from one side of the clevis, tapped into the other's boss
+            # and plate (outrigger.tapped_side), its end 1 mm inside the
+            # plate's far face
+            so = j["tapped_side"]
+            out = -axis * so
+            head = c + out * (j["gap_mm"] / 2 + HW.ROCKER_PLATE_T)
+            reach_ = j["gap_mm"] + 2 * HW.ROCKER_PLATE_T - 1.0
+            length = max(L_ for L_ in HW.ISO4017_L if L_ <= reach_)
+            if length - (j["gap_mm"] / 2 + HW.ROCKER_PLATE_T
+                         + j["row"]["B_mm"] / 2) < 1.5 * 8.0:
+                raise SystemExit(f"{tag}: {length} mm leaves under 1.5 d "
+                                 "of thread in its boss")
             nut = None
         elif j.get("bolt_half"):
             out = axis

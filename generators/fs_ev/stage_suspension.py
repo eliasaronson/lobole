@@ -63,7 +63,7 @@ def lca_deg_at(g, travel):
     return math.degrees(H.lca_angle(g, f(g["LBJ"])))
 
 
-DAMPER_CLOSED = H.DAMPER_CLOSED_MM   # 154.4: on its packer (the TTX25's
+DAMPER_CLOSED = H.DAMPER_CLOSED_MM   # 155.86: on its packer (the TTX25's
 #                                     own bump is 143)
 DAMPER_END_IN = 0.2    # the travel study stops this far (wheel mm) inside
 #                        each end of the damper's stroke

@@ -165,6 +165,9 @@ LOCKS = (
      "the bearing bolts threaded into the upright's and the damper "
      "mount's far ear, and the rocker pivots into their tabs: wired in "
      "pairs across the clevis"),
+    (re.compile(r"/rocker_[FR][LR]$"), "safety wire (drilled head)",
+     "the damper eye's screw threaded into the rocker's outrigger "
+     "boss: wired to the rocker pivot's screw beside it"),
     (re.compile(r"/(hub|caliper)_"), "safety wire (drilled head)",
      "the disc's bolts into the hub and the caliper's into the upright, "
      "wired in pairs (the usual way on a hub)"),
