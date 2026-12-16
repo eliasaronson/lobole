@@ -15,6 +15,8 @@
     │   ├── StaleRevision       code stale_revision
     │   ├── StaleSnapshot       code stale_snapshot
     │   ├── BudgetExceeded      code budget_exceeded
+    │   ├── InsufficientMemory  code insufficient_memory: a mesh or solve
+    │   │                       estimated past the free memory, not started
     │   ├── BatchRolledBack     code batch_rolled_back: a batch with
     │   │                       rollback_on undid itself on a bad result
     │   └── InternalError       code internal: the handler fell over
@@ -150,6 +152,17 @@ class DoesNotFit(Refused):
     fits_mm = property(lambda self: (self._field("fits") or {}).get("fits_mm"))
 
 
+class InsufficientMemory(Refused):
+    """A mesh or a solve the app refused before starting it, because its
+    estimate is past the memory the instance has free
+    (docs/simulation/README.md#a-memory-refusal). `memory` is the guard's
+    record: {stage, need_bytes, available_bytes, machine, dofs?,
+    elements?}. Nothing is wrong with the study: a coarser mesh, or more free memory, runs it."""
+    CODE = "insufficient_memory"
+
+    memory = property(lambda self: self._field("memory") or {})
+
+
 class BatchRolledBack(Refused):
     """A batch sent with `rollback_on` ran, and its result was bad, so it
     undid itself as a failed call does: the document is as it was before the
@@ -251,7 +264,7 @@ _BY_CODE: dict[str, type[Refused]] = {
     cls.CODE: cls for cls in (
         MissingArgument, UnknownArgument, InvalidArgument, StaleRevision,
         StaleSnapshot, BudgetExceeded, InternalError, DeviceLost,
-        DoesNotFit, BatchRolledBack)
+        DoesNotFit, InsufficientMemory, BatchRolledBack)
     if cls.CODE}
 
 

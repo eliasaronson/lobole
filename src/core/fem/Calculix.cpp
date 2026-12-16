@@ -7,6 +7,7 @@
 #include "core/fem/Calculix.h"
 #include "core/Angles.h"
 #include "core/fem/FemBeam.h"
+#include "core/fem/FemMemory.h"
 #include "core/fem/FemShell.h"
 #include "core/fem/FemThermal.h"
 
@@ -293,6 +294,9 @@ uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
 }
 
 uint64_t AvailableMemoryBytes() {
+  // A test's reading (docs/simulation/README.md#a-memory-refusal).
+  if (const uint64_t forced = AvailableMemoryOverrideBytes())
+    return forced;
 #if defined(__linux__)
   return AvailableMemoryBytesUnder("/proc", "/sys/fs/cgroup");
 #elif defined(__APPLE__)
@@ -1431,15 +1435,19 @@ bool SolveBodyOnCalculix(const StudyJobBody& jb,
     const uint64_t estimate = CalculixStaticMemoryEstimate(dofs);
     if (run.estimated)
       run.estimated(estimate);
+    TraceMemoryEstimate("calculix_static", dofs, 0, estimate);
     const uint64_t available =
         run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
     if (available > 0 && estimate > available)
-      return fail("CalculiX would need about " + Gb(estimate) + " for " +
-                  std::to_string(dofs) + " degrees of freedom, and " +
-                  Gb(available) +
-                  " is free: its solver has no out-of-core mode, so the run "
-                  "was not started. A coarser mesh_size, or the in-house "
-                  "solver, solves it");
+      return fail(RefuseForMemory(
+          {"calculix_static", dofs, 0, estimate, available,
+           "CalculiX would need about " + Gb(estimate) + " for " +
+               std::to_string(dofs) + " degrees of freedom, and " +
+               Gb(available) +
+               " is free: its solver has no out-of-core mode, so the run "
+               "was not started. A coarser mesh_size, or the in-house "
+               "solver, solves it",
+           run.availableBytes == 0}));
     std::error_code ec;
     fs::path dir;
     if (!MakeRunDir(run, dir, &err))
@@ -1687,15 +1695,18 @@ bool HeatOnCalculix(const FemMesh& mesh, const std::vector<Material>& mats,
   const uint64_t estimate = CalculixHeatMemoryEstimate(nNodes);
   if (run.estimated)
     run.estimated(estimate);
+  TraceMemoryEstimate("calculix_heat", nNodes, 0, estimate);
   const uint64_t available =
       run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
   if (available > 0 && estimate > available)
-    return fail("CalculiX would need about " + Gb(estimate) +
-                " for a heat run of " + std::to_string(nNodes) +
-                " nodes, and " + Gb(available) +
-                " is free: its solver has no out-of-core mode, so the run was "
-                "not started. A coarser mesh_size, or the in-house solver, "
-                "solves it");
+    return fail(RefuseForMemory(
+        {"calculix_heat", nNodes, 0, estimate, available,
+         "CalculiX would need about " + Gb(estimate) + " for a heat run of " +
+             std::to_string(nNodes) + " nodes, and " + Gb(available) +
+             " is free: its solver has no out-of-core mode, so the run was "
+             "not started. A coarser mesh_size, or the in-house solver, "
+             "solves it",
+         run.availableBytes == 0}));
   std::string err;
   fs::path dir;
   if (!MakeRunDir(run, dir, &err))
@@ -2692,14 +2703,18 @@ bool NonlinearOnCalculix(
   const uint64_t estimate = CalculixNonlinearMemoryEstimate(dofs);
   if (run.estimated)
     run.estimated(estimate);
+  TraceMemoryEstimate("calculix_nonlinear", dofs, 0, estimate);
   const uint64_t available =
       run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
   if (available > 0 && estimate > available)
-    return fail("a nonlinear CalculiX run would need about " + Gb(estimate) +
-                " for " + std::to_string(dofs) + " degrees of freedom, and " +
-                Gb(available) +
-                " is free: its solver has no out-of-core mode, so the run was "
-                "not started. A coarser mesh_size solves it");
+    return fail(RefuseForMemory(
+        {"calculix_nonlinear", dofs, 0, estimate, available,
+         "a nonlinear CalculiX run would need about " + Gb(estimate) + " for " +
+             std::to_string(dofs) + " degrees of freedom, and " +
+             Gb(available) +
+             " is free: its solver has no out-of-core mode, so the run was "
+             "not started. A coarser mesh_size solves it",
+         run.availableBytes == 0}));
 
   // Which pair each slave element face is (the contact stress rows).
   std::map<long, int> pairOf;
@@ -4078,16 +4093,20 @@ bool ShellOnCalculix(const shell::Model& model,
     const uint64_t estimate = CalculixStaticMemoryEstimate(dofs);
     if (run.estimated)
       run.estimated(estimate);
+    TraceMemoryEstimate("calculix_shell", dofs, 0, estimate);
     const uint64_t available =
         run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
     if (available > 0 && estimate > available)
-      return fail("CalculiX would need about " + Gb(estimate) + " for the " +
-                  std::to_string(dofs) +
-                  " degrees of freedom of its expanded shells, and " +
-                  Gb(available) +
-                  " is free: its solver has no out-of-core mode, so the run "
-                  "was not started. A coarser mesh_size, or the in-house "
-                  "solver, solves it");
+      return fail(RefuseForMemory(
+          {"calculix_shell", dofs, 0, estimate, available,
+           "CalculiX would need about " + Gb(estimate) + " for the " +
+               std::to_string(dofs) +
+               " degrees of freedom of its expanded shells, and " +
+               Gb(available) +
+               " is free: its solver has no out-of-core mode, so the run "
+               "was not started. A coarser mesh_size, or the in-house "
+               "solver, solves it",
+           run.availableBytes == 0}));
     std::error_code ec;
     fs::path dir;
     if (!MakeRunDir(run, dir, &err))
@@ -4188,15 +4207,19 @@ bool ShellModesOnCalculix(const shell::Model& model,
   const uint64_t estimate = CalculixStaticMemoryEstimate(dofs);
   if (run.estimated)
     run.estimated(estimate);
+  TraceMemoryEstimate("calculix_shell", dofs, 0, estimate);
   const uint64_t available =
       run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
   if (available > 0 && estimate > available)
-    return fail("CalculiX would need about " + Gb(estimate) + " for the " +
-                std::to_string(dofs) +
-                " degrees of freedom of its expanded shells, and " +
-                Gb(available) +
-                " is free: the run was not started. A coarser mesh_size, or "
-                "the in-house solver, solves it");
+    return fail(RefuseForMemory(
+        {"calculix_shell", dofs, 0, estimate, available,
+         "CalculiX would need about " + Gb(estimate) + " for the " +
+             std::to_string(dofs) +
+             " degrees of freedom of its expanded shells, and " +
+             Gb(available) +
+             " is free: the run was not started. A coarser mesh_size, or "
+             "the in-house solver, solves it",
+         run.availableBytes == 0}));
   std::error_code ec;
   fs::path dir;
   if (!MakeRunDir(run, dir, &err))

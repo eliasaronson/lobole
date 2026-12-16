@@ -133,6 +133,13 @@ inline constexpr double kMeshWarnShare = 0.4;
 // AvailableMemoryBytes); empty when it fits, or when nothing is known.
 [[nodiscard]] std::string MeshMemoryRefusal(const MeshEstimate& e,
                                             uint64_t availableBytes);
+// A run's refusal of `e` (MeshMemoryRefusal's `message`), recorded as the
+// run's memory refusal (fem::RefuseForMemory) and returned.
+// `machine`: `availableBytes` is the machine's free memory, not a caller's
+// figure (MemoryRefusal::machine).
+std::string RecordMeshMemoryRefusal(const MeshEstimate& e,
+                                    uint64_t availableBytes, bool machine,
+                                    std::string message);
 
 // Meshing controls for one body. Sizes are in millimetres (the document unit).
 struct MeshSettings {
@@ -157,6 +164,9 @@ struct MeshSettings {
   // (FemMeshEstimate.h) sets both.
   std::shared_ptr<const MeshWalls> walls;
   uint64_t availableBytes = 0;
+  // `availableBytes` is the machine's free memory (MeshWithinMemory read
+  // it), not a caller's figure: fem::MemoryRefusal::machine.
+  bool availableFromMachine = false;
   // The bytes a tet the run that follows takes (kStaticSolveBytesPerTet for
   // an in-house static study); 0 for a mesh alone.
   uint64_t solveBytesPerTet = 0;

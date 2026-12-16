@@ -23,6 +23,10 @@
 #include <string>
 #include <vector>
 
+namespace fem {
+struct MemoryRefusal;
+}
+
 namespace remote {
 
 // The exception's type name (demangled) when it means the handler fell over;
@@ -33,6 +37,13 @@ std::string InternalErrorType(const std::exception& e);
 // The structured diagnostic of an internal error raised in `operation`.
 nlohmann::json InternalDiagnostic(const std::string& operation,
                                   const std::string& type);
+
+// The diagnostic of a run the memory guard refused (code
+// insufficient_memory; docs/scripting/rpc.md#structured-errors): `memory`
+// {stage, need_bytes, available_bytes, machine, dofs?, elements?}, the guard's
+// own record (fem::MemoryRefusal).
+nlohmann::json MemoryDiagnostic(const std::string& operation,
+                                const fem::MemoryRefusal& refusal);
 
 // The exception in flight, for a `catch (...)` block: its sentence, and its
 // diagnostic (a ContractError's own, an internal error's, or null). A kernel

@@ -3,6 +3,7 @@
 
 #include "remote/RpcErrors.h"
 
+#include "core/fem/FemMemory.h"
 #include "remote/InspectionContracts.h"
 
 #include <Standard_Failure.hxx>
@@ -87,6 +88,16 @@ nlohmann::json InternalDiagnostic(const std::string& operation,
           {"observed", type}};
 }
 
+nlohmann::json MemoryDiagnostic(const std::string& operation,
+                                const fem::MemoryRefusal& r) {
+  return {{"operation", operation},
+          {"code", "insufficient_memory"},
+          {"path", ""},
+          {"expected", std::to_string(r.needBytes) + " bytes free"},
+          {"observed", std::to_string(r.availableBytes) + " bytes free"},
+          {"memory", fem::MemoryRefusalJson(r)}};
+}
+
 CaughtError DescribeCurrentException(const std::string& operation) {
   try {
     throw;
@@ -97,8 +108,14 @@ CaughtError DescribeCurrentException(const std::string& operation) {
     return {e.what(), diagnostic};
   } catch (const std::exception& e) {
     const std::string type = InternalErrorType(e);
-    return {e.what(), type.empty() ? nlohmann::json()
-                                   : InternalDiagnostic(operation, type)};
+    if (!type.empty())
+      return {e.what(), InternalDiagnostic(operation, type)};
+    // A run the memory guard refused, whichever method ran it and however
+    // many layers prefixed its sentence: recognised by the guard's record
+    // (fem::MemoryRefusalIn), not by its words.
+    if (const auto refusal = fem::MemoryRefusalIn(e.what()))
+      return {e.what(), MemoryDiagnostic(operation, *refusal)};
+    return {e.what(), nlohmann::json()};
   } catch (const Standard_Failure& e) {
     const char* said = e.GetMessageString();
     return {std::string("OpenCASCADE error: ") +

@@ -1433,7 +1433,12 @@ or `expect.checks`: [above](#a-batch-that-undoes-itself)), **`does_not_fit`** or
 `returns_contract` (not a refusal: an app checking its own answers found
 one breaking its row, [above](#the-server-checks-its-answers)),
 plus the inspection
-methods' own (`stale_snapshot`, `budget_exceeded`, …), `device_lost` (a
+methods' own (`stale_snapshot`, `budget_exceeded`, …), `insufficient_memory` (a
+mesh or solve refused before it started, its estimate past the free memory:
+`memory` {stage, need_bytes, available_bytes, machine, dofs?, elements?},
+raised as
+`lobole.InsufficientMemory`;
+[simulation](../simulation/README.md#a-memory-refusal)), `device_lost` (a
 method that draws, once the graphics device is lost and a rebuild in place
 could not save it -- while one is being rebuilt requests wait instead:
 [rendering](../rendering/README.md#a-lost-device)), `no_renderer` (a method

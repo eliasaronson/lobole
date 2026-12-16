@@ -13,6 +13,7 @@
 #include "core/Occurrence.h"
 #include "core/Units.h"
 #include "core/fem/Calculix.h"
+#include "core/fem/FemMemory.h"
 #include "core/fem/FemMeshReport.h" // kCoarseWallMeasure
 #include "core/fem/FemReferenceCases.h"
 #include "core/fem/FemShellStudy.h"
@@ -260,8 +261,20 @@ StudyStatus StudyJobOf(ui::AppState& state, uint64_t id, bool cancel) {
     out.running = false;
     out.outcome = f->outcome;
     out.seconds = f->seconds;
-    if (!f->error.empty())
+    if (!f->error.empty()) {
       out.error = f->error;
+      if (const auto r = fem::MemoryRefusalIn(f->error)) {
+        StudyMemoryRefusal m;
+        m.stage = r->stage;
+        m.need_bytes = r->needBytes;
+        m.available_bytes = r->availableBytes;
+        if (r->dofs > 0)
+          m.dofs = r->dofs;
+        if (r->elements > 0)
+          m.elements = r->elements;
+        out.refused_on_memory = m;
+      }
+    }
     if (!f->cancelReason.empty())
       out.cancel_reason = f->cancelReason;
     return out;
@@ -2288,8 +2301,12 @@ static constexpr MethodDoc SimulationMethods[] = {
      "the same thing here) — see remove_study — or `job`, a study job's id "
      "from any tab: {job, kind, study, running, fraction, elapsed_seconds, "
      "cancellable, outlives_client} while it runs, {running: false, outcome "
-     "(done|cancelled|failed), error?, cancel_reason?, seconds} once it has "
-     "ended; an id that names no study job is refused, naming those there "
+     "(done|cancelled|failed), error?, refused_on_memory?, cancel_reason?, "
+     "seconds} once it has ended -- `refused_on_memory` {stage, need_bytes, "
+     "available_bytes, dofs?, elements?} when the run was refused before it "
+     "started because its estimate is past the free memory, as a blocking "
+     "run's diagnostic insufficient_memory says it; an id that names no study "
+     "job is refused, naming those there "
      "are. A running CalculiX study also says `memory_estimate_bytes` once "
      "its mesh is made, and its `solver` names the phase (writing the deck, "
      "solving, checking the answer); a nonlinear one also `load_fraction` "

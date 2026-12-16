@@ -649,11 +649,13 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
 // (ModalSolveBytes). The buckling calibration it used to be refused on read
 // a 694k-DOF wing as 13.1 GB; it peaks 2.8 GB over its mesh
 // (docs/simulation/README.md#the-method).
+// `availableFromMachine`: it is the machine's free memory, not a caller's
+// figure (fem::MemoryRefusal::machine).
 std::optional<std::vector<FemResults::ModeShape>>
 SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
            const Supports& supports, int numModes, std::string* error,
            bool freeFree = false, double* massKg = nullptr,
-           uint64_t availableBytes = 0);
+           uint64_t availableBytes = 0, bool availableFromMachine = false);
 
 // What a modal solve of `dofs` free DOF holds beside its mesh, bytes: the
 // factor's `factorNonZeros` (values and row indices), the permuted copy of

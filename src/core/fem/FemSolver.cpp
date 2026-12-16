@@ -16,6 +16,7 @@
 #include "common/Logger.h"
 #include "core/Parallel.h"
 #include "core/fem/Calculix.h" // AvailableMemoryBytes
+#include "core/fem/FemMemory.h"
 #include "core/fem/FemSolverInternal.h"
 #include "core/fem/FemTopo.h" // TopoLinearSolver, the external solver's seam
 
@@ -1087,8 +1088,13 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
   // when it takes the system (kGpuStaticSolveBytesPerTet).
   const uint64_t available =
       options.availableBytes ? options.availableBytes : AvailableMemoryBytes();
-  const auto refusal = [&](uint64_t perTet, const char* what) {
+  // `final`: the run fails with it (the CPU's assembly), so it is recorded
+  // as the run's memory refusal; the GPU's setup is only declined, since
+  // the CPU then tries its own (fem::DeclineForMemory).
+  const auto refusal = [&](uint64_t perTet, const char* what, bool final) {
     const uint64_t need = perTet * mesh.tets.size();
+    TraceMemoryEstimate(final ? "static_assembly" : "gpu_setup", 0,
+                        mesh.tets.size(), need);
     if (available == 0 || static_cast<double>(need) <=
                               kMeshRefuseShare * static_cast<double>(available))
       return std::string();
@@ -1101,7 +1107,14 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
                   "report's estimate says what sets its count",
                   mesh.tets.size(), need / 1e9, what, perTet / 1e3,
                   available / 1e9);
-    return std::string(buf);
+    const MemoryRefusal r{final ? "static_assembly" : "gpu_setup",
+                          0,
+                          mesh.tets.size(),
+                          need,
+                          available,
+                          buf,
+                          options.availableBytes == 0};
+    return final ? RefuseForMemory(r) : DeclineForMemory(r);
   };
   if (cases.empty())
     return fail("no load case to solve");
@@ -1122,7 +1135,8 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
       return true;
     kWhy = refusal(kCpuStaticSolveBytesPerTet,
                    orderedForm ? "assemble its stiffness and its preconditioner"
-                               : "assemble its stiffness");
+                               : "assemble its stiffness",
+                   true);
     if (!kWhy.empty())
       return false;
     if (orderedForm) {
@@ -1176,7 +1190,8 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
     if (std::find(bad.begin(), bad.end(), 1) != bad.end())
       return fail(kDegenerate);
     // A GPU setup that will not fit leaves the CPU's smaller one to try.
-    declined = refusal(kGpuStaticSolveBytesPerTet, "set up its GPU solve");
+    declined =
+        refusal(kGpuStaticSolveBytesPerTet, "set up its GPU solve", false);
     if (declined.empty()) {
       external = options.makeExternal(&declined);
       if (external &&
@@ -1369,6 +1384,7 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
         BucklingMemoryEstimate(static_cast<size_t>(nFree));
     const uint64_t available = options.availableBytes ? options.availableBytes
                                                       : AvailableMemoryBytes();
+    TraceMemoryEstimate("direct_solve", nFree, 0, estimate);
     if (available > 0 && estimate > available) {
       char buf[320];
       std::snprintf(buf, sizeof(buf),
@@ -1376,7 +1392,9 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
                     "%.2f GB, and %.2f GB is free -- it factors the stiffness, "
                     "so it was not started. A coarser mesh_size solves it",
                     nFree, estimate / 1e9, available / 1e9);
-      return fail(buf);
+      return fail(RefuseForMemory({"direct_solve", static_cast<uint64_t>(nFree),
+                                   0, estimate, available, buf,
+                                   options.availableBytes == 0}));
     }
     direct.compute(K);
     if (direct.info() != Eigen::Success)
@@ -2177,7 +2195,8 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
 std::optional<std::vector<FemResults::ModeShape>>
 SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
            const Supports& supports, int numModes, std::string* error,
-           bool freeFree, double* massKg, uint64_t availableBytes) {
+           bool freeFree, double* massKg, uint64_t availableBytes,
+           bool availableFromMachine) {
   auto fail = [&](const std::string& m)
       -> std::optional<std::vector<FemResults::ModeShape>> {
     if (error)
@@ -2422,6 +2441,7 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
   LOG_INFO("fem: modal solve of {} DOF: factor {} non-zeros, {:.2f} GB "
            "beside the mesh",
            nFree, factorNonZeros, need / 1e9);
+  TraceMemoryEstimate("modal_solve", nFree, 0, need);
   if (availableBytes > 0 && need > availableBytes) {
     char buf[360];
     std::snprintf(buf, sizeof buf,
@@ -2431,7 +2451,9 @@ SolveModal(const FemMesh& mesh, const std::vector<Material>& byDomain,
                   "it was not started. A coarser mesh_size solves it",
                   nFree, need / 1e9, static_cast<double>(factorNonZeros),
                   availableBytes / 1e9);
-    return fail(buf);
+    return fail(
+        RefuseForMemory({"modal_solve", static_cast<uint64_t>(nFree), 0, need,
+                         availableBytes, buf, availableFromMachine}));
   }
   Spectra::SymGEigsShiftSolver<OpType, BOpType, Spectra::GEigsMode::ShiftInvert>
       geigs(op, Bop, nev, ncv, sigma);

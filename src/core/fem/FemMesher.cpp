@@ -3,6 +3,7 @@
 
 #include "core/fem/FemMesher.h"
 #include "cad/Integrate.h"
+#include "core/fem/FemMemory.h"
 
 #include "common/Logger.h"
 
@@ -339,6 +340,14 @@ EstimateFromWalls(const MeshWalls& walls, double sizeMm,
   return e;
 }
 
+std::string RecordMeshMemoryRefusal(const MeshEstimate& e,
+                                    uint64_t availableBytes, bool machine,
+                                    std::string message) {
+  return RefuseForMemory({"mesh", 0, static_cast<uint64_t>(e.tets),
+                          std::max(e.bytes, e.solveBytes), availableBytes,
+                          std::move(message), machine});
+}
+
 std::string MeshMemoryRefusal(const MeshEstimate& e, uint64_t availableBytes) {
   const uint64_t peak = std::max(e.bytes, e.solveBytes);
   if (availableBytes == 0 || peak == 0 ||
@@ -549,6 +558,7 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
     ~Forget() { ForgetNetgenProperties(shape); }
   } forget{shape};
 
+  std::optional<std::pair<MeshEstimate, std::string>> refusedOnMemory;
   try {
     netgen::MeshingParameters mp;
     mp.maxh = settings.maxSize > 0 ? settings.maxSize : AutoSize(shape);
@@ -615,9 +625,16 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
       after = SurfaceEstimate(*ngmesh, *settings.walls, before);
       after.solveBytes = static_cast<uint64_t>(
           after.tets * static_cast<double>(settings.solveBytesPerTet));
+      TraceMemoryEstimate("mesh_surface", 0, static_cast<uint64_t>(after.tets),
+                          std::max(after.bytes, after.solveBytes));
       if (std::string why = MeshMemoryRefusal(after, settings.availableBytes);
-          !why.empty())
-        return fail(why);
+          !why.empty()) {
+        // Refused outside the try: the refusal's hook may throw (a test's
+        // skip, FemMemory.h), which the catch-all below would read as
+        // Netgen's.
+        refusedOnMemory.emplace(after, std::move(why));
+        goto refused_on_memory;
+      }
     }
     mp.perfstepsstart = netgen::MESHCONST_MESHVOLUME;
     mp.perfstepsend = netgen::MESHCONST_OPTVOLUME;
@@ -751,6 +768,10 @@ std::optional<FemMesh> Mesh(const TopoDS_Shape& shape,
   } catch (...) {
     return fail("meshing failed (netgen threw an unknown exception)");
   }
+refused_on_memory:
+  return fail(RecordMeshMemoryRefusal(
+      refusedOnMemory->first, settings.availableBytes,
+      settings.availableFromMachine, std::move(refusedOnMemory->second)));
 }
 
 std::optional<ShellFaceMesh> MeshShellFaces(const TopoDS_Shape& shape,

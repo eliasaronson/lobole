@@ -241,6 +241,9 @@ struct Options {
   // Past this many bytes the direct factor is refused before it is made
   // (its non-zeros counted exactly from the ordering); 0 = no limit.
   uint64_t factorLimitBytes = 0;
+  // The limit is a share of the machine's free memory, not a caller's
+  // figure: fem::MemoryRefusal::machine.
+  bool factorLimitFromMachine = false;
   // One a case: the translations are these, not solved (a model with no
   // ties and no solid elements).
   const std::vector<Given>* given = nullptr;

@@ -5,6 +5,7 @@
 #include "core/ElementHistory.h"
 #include "core/MassProps.h"
 #include "core/PrintedMass.h"
+#include "core/fem/FemMemory.h"
 #include "core/fem/FemMeshEstimate.h"
 
 #include <BRepAdaptor_Surface.hxx>
@@ -4114,6 +4115,7 @@ bool SolveNonlinearBody(StudyJobBody& jb, const std::vector<Material>& mats,
     // with, and the factor the run's cap is twice.
     const size_t dofs = 3 * (nNodes - std::min(nNodes, jb.fixedNodes.size()));
     const uint64_t estimate = BucklingMemoryEstimate(dofs);
+    TraceMemoryEstimate("snap_through", dofs, 0, estimate);
     const uint64_t available = options.availableBytes ? options.availableBytes
                                                       : AvailableMemoryBytes();
     if (available > 0 && estimate > available) {
@@ -4124,7 +4126,8 @@ bool SolveNonlinearBody(StudyJobBody& jb, const std::vector<Material>& mats,
                     "would need about %.2f GB, and %.2f GB is free. A coarser "
                     "mesh_size solves it",
                     dofs, estimate / 1e9, available / 1e9);
-      return fail(buf);
+      return fail(RefuseForMemory({"snap_through", dofs, 0, estimate, available,
+                                   buf, options.availableBytes == 0}));
     }
     Supports sup = sups.front();
     sup.reactions = false;
@@ -4388,7 +4391,8 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       auto modes = SolveModal(
           jb.mesh,
           jb.materials.empty() ? std::vector<Material>{jb.mat} : jb.materials,
-          BaseSupports(jb), in.numModes, &err, in.freeFree, &massKg, available);
+          BaseSupports(jb), in.numModes, &err, in.freeFree, &massKg, available,
+          options.availableBytes == 0);
       if (!modes)
         return fail("body '" + jb.bodyName + "': " + err);
       sbr.results.modes = std::move(*modes);
@@ -4437,6 +4441,7 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
         const size_t n = jb.mesh.nodes.size();
         const size_t dofs = 3 * (n - std::min(n, jb.fixedNodes.size()));
         const uint64_t estimate = BucklingMemoryEstimate(dofs);
+        TraceMemoryEstimate("buckling_solve", dofs, 0, estimate);
         const uint64_t available =
             opts.availableBytes ? opts.availableBytes : AvailableMemoryBytes();
         if (available > 0 && estimate > available) {
@@ -4448,7 +4453,9 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
               "factors the stiffness directly, so it was not started. A "
               "coarser mesh_size solves it",
               jb.bodyName.c_str(), dofs, estimate / 1e9, available / 1e9);
-          return fail(buf);
+          return fail(
+              RefuseForMemory({"buckling_solve", dofs, 0, estimate, available,
+                               buf, opts.availableBytes == 0}));
         }
       }
       // A buckling study's base state: the supports it was solved under,

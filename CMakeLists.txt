@@ -655,6 +655,7 @@ set(core_sources
     src/core/fem/FemStudy.cpp
     src/core/fem/FemMeshReport.cpp
     src/core/fem/FemMeshEstimate.cpp
+    src/core/fem/FemMemory.cpp
     src/core/fem/FemFields.cpp
     src/core/fem/FemVtu.cpp
     src/core/fem/FemCheck.cpp

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/fem/FemMeshEstimate.h"
+#include "core/fem/FemMemory.h"
 
 #include "cad/Integrate.h"
 #include "core/features/OffsetFaceFeature.h" // directedit::WallsUnder
@@ -171,13 +172,19 @@ std::optional<FemMesh> MeshWithinMemory(const TopoDS_Shape& shape,
                                         std::string* error) {
   if (!settings.walls)
     settings.walls = std::make_shared<const MeshWalls>(MeasureWalls(shape));
-  if (settings.availableBytes == 0)
+  if (settings.availableBytes == 0) {
     settings.availableBytes = AvailableMemoryBytes();
+    settings.availableFromMachine = true;
+  }
   const MeshEstimate e = EstimateMesh(shape, settings);
+  TraceMemoryEstimate("mesh", 0, static_cast<uint64_t>(e.tets),
+                      std::max(e.bytes, e.solveBytes));
   if (std::string why = MeshMemoryRefusal(e, settings.availableBytes);
       !why.empty()) {
     if (error)
-      *error = why;
+      *error = RecordMeshMemoryRefusal(e, settings.availableBytes,
+                                       settings.availableFromMachine,
+                                       std::move(why));
     return std::nullopt;
   }
   return Mesh(shape, settings, error);

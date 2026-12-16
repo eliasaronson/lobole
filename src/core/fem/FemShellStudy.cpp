@@ -2042,6 +2042,7 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
       options.availableBytes ? options.availableBytes : AvailableMemoryBytes();
   so.factorLimitBytes =
       available > 0 ? static_cast<uint64_t>(kMeshRefuseShare * available) : 0;
+  so.factorLimitFromMachine = options.availableBytes == 0;
   so.cancelled = options.cancelled;
   if (options.solving)
     options.solving("shell: factoring");

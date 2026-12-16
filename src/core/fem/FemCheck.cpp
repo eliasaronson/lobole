@@ -6,12 +6,14 @@
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/fem/Calculix.h" // AvailableMemoryBytes
+#include "core/fem/FemMemory.h"
 #include "core/fem/FemMeshEstimate.h"
 #include "core/fem/FemSolver.h"
 
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
+#include <algorithm>
 #include <map>
 
 namespace fem {
@@ -403,7 +405,12 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
             plan.solver != Solver::Calculix)
           settings.solveBytesPerTet = kStaticSolveBytesPerTet;
         const MeshEstimate e = EstimateMesh(bp.shape, settings);
+        TraceMemoryEstimate("mesh", 0, static_cast<uint64_t>(e.tets),
+                            std::max(e.bytes, e.solveBytes));
         if (std::string why = MeshMemoryRefusal(e, available); !why.empty()) {
+          // Recorded as a run's refusal is (fem::MemoryRefusal): the run
+          // this check stands for would be refused on memory.
+          why = RecordMeshMemoryRefusal(e, available, true, std::move(why));
           StudyProblem& p = add("mesh_memory", "body '" + bp.bodyName +
                                                    "': " + std::move(why));
           p.body = bp.bodyName;

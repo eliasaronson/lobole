@@ -1244,6 +1244,53 @@ it is reported:
 `fem::NetgenRuns` counts the shapes handed to Netgen, so a test sees that a
 refused mesh never reached it (`tests/test_fem_mesh_estimate.cpp`).
 
+### A memory refusal
+
+Every guard that refuses a run on memory -- the mesh estimate (before
+Netgen and after its surface), the static assembly (`SolveCases`, its
+element count), the direct factor of a static solve
+(`BucklingMemoryEstimate` of its free DOF), the modal factor
+(`ModalSolveBytes`), a buckling or snap-through solve, a shell model's
+factor, and each CalculiX run -- says so in its sentence as before, and
+records the refusal as a `fem::MemoryRefusal` (`src/core/fem/FemMemory.h`):
+which guard (`stage`), the free DOF or the elements it counted, the bytes it
+estimated and the bytes it held them against. `fem::MemoryRefusalIn(error)`
+finds the record an error carries, however many layers put the body or the
+step in front of it, so nothing downstream reads the words:
+
+- every RPC that fails with one (`run_study`, `mesh_study`, a topology run,
+  a requirement that solves) carries the diagnostic code
+  **`insufficient_memory`**, with `memory` {stage, need_bytes,
+  available_bytes, machine, dofs?, elements?}, and `study_status` of a
+  failed job `refused_on_memory`
+  ([structured errors](../scripting/rpc.md#structured-errors)); the SDK
+  raises it as `lobole.InsufficientMemory`;
+- the log says it as one record, `fem memory refusal: {json}`;
+- `check_study`'s `mesh_memory` finding is recorded as the refusal its run
+  would meet;
+- a test skips on it rather than failing, within a ceiling it states
+  ([testing](../ui/testing.md#a-run-refused-on-memory)); the test binary
+  hooks every guard for it (`fem::SetMemoryRefusalHook`), and a refusal
+  against a figure the caller gave (`availableBytes`) is marked as not the
+  machine's (`machine` false), since that is the guard under test.
+
+The GPU's setup of an iterative static solve is declined on memory, not
+refused (`fem::DeclineForMemory`, stage `gpu_setup`): the CPU then solves,
+so nothing is recorded against the run, and only the hook is told.
+
+The refusal is right, and stays: a run past the free memory takes the
+machine with it. Its estimate is what a caller holds against its model --
+a run refused for a model that grew is a different thing from one refused
+because four builds left the machine 0.08 GB.
+
+**`LOBOLE_AVAILABLE_MEMORY_MB`** makes `fem::AvailableMemoryBytes` read
+that many megabytes instead of the machine's figure, for a test that
+forces the guards (`tests/test_fem_memory_refusal.cpp`); a value that is
+not a positive number is said on stderr and ignored. A caller that sets
+`availableBytes` on its options is not affected.
+`LOBOLE_MEMORY_ESTIMATES=1` prints every guard's estimate, refused or not,
+on stderr.
+
 ## Checking a study
 
 A run stops at its first refusal, so a setup with three things wrong took

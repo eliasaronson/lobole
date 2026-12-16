@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/fem/FemShell.h"
+#include "core/fem/FemMemory.h"
 
 #include "core/Angles.h"
 #include "core/fem/FemSolverInternal.h" // a tied tet10's mass
@@ -1116,6 +1117,7 @@ bool Factor(const Model& m, const std::vector<Hold>& holds, const SpMat& K,
   if (options.sized)
     options.sized(st.factorBytes, st.dofs);
   const uint64_t kBytes = static_cast<uint64_t>(K.nonZeros()) * 12;
+  TraceMemoryEstimate("shell_factor", st.dofs, 0, st.factorBytes + kBytes);
   if (options.factorLimitBytes > 0 &&
       st.factorBytes + kBytes > options.factorLimitBytes) {
     char buf[400];
@@ -1126,7 +1128,10 @@ bool Factor(const Model& m, const std::vector<Hold>& holds, const SpMat& K,
                   st.dofs, static_cast<unsigned long long>(st.factorNonZeros),
                   Gb(double(st.factorBytes + kBytes)).c_str(),
                   Gb(double(options.factorLimitBytes)).c_str());
-    return Fail(error, buf);
+    return Fail(error, RefuseForMemory({"shell_factor", st.dofs, 0,
+                                        st.factorBytes + kBytes,
+                                        options.factorLimitBytes, buf,
+                                        options.factorLimitFromMachine}));
   }
   if (options.cancelled && options.cancelled())
     return Fail(error, "cancelled");
@@ -1766,13 +1771,19 @@ SolveModes(const Model& m, const std::vector<Hold>& holds, int numModes,
   st.factorNonZeros = FactorNonZeros(K);
   st.factorBytes = FactorBytes(st.factorNonZeros, st.dofs);
   const uint64_t kBytes = static_cast<uint64_t>(K.nonZeros()) * 24;
+  TraceMemoryEstimate("shell_modal", st.dofs, 0, st.factorBytes + kBytes);
   if (options.factorLimitBytes > 0 &&
       st.factorBytes + kBytes > options.factorLimitBytes) {
-    Fail(error, "the shell model's modal solve (" + std::to_string(st.dofs) +
-                    " degrees of freedom) would take " +
-                    Gb(double(st.factorBytes + kBytes)) + ", over the " +
-                    Gb(double(options.factorLimitBytes)) +
-                    " this run may use; a coarser mesh size solves it");
+    Fail(error,
+         RefuseForMemory(
+             {"shell_modal", st.dofs, 0, st.factorBytes + kBytes,
+              options.factorLimitBytes,
+              "the shell model's modal solve (" + std::to_string(st.dofs) +
+                  " degrees of freedom) would take " +
+                  Gb(double(st.factorBytes + kBytes)) + ", over the " +
+                  Gb(double(options.factorLimitBytes)) +
+                  " this run may use; a coarser mesh size solves it",
+              options.factorLimitFromMachine}));
     return std::nullopt;
   }
   const int n = num.dofs;

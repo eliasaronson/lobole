@@ -821,6 +821,18 @@ struct StudyMeshingEstimate {
 };
 LOBOLE_RESULT(StudyMeshingEstimate, tets, bytes)
 
+// A run the memory guard refused (docs/simulation/README.md#a-memory-refusal):
+// the guard's own record, as a refusal's diagnostic carries it.
+struct StudyMemoryRefusal {
+  std::string stage;
+  uint64_t need_bytes;
+  uint64_t available_bytes;
+  std::optional<uint64_t> dofs;
+  std::optional<uint64_t> elements;
+};
+LOBOLE_RESULT(StudyMemoryRefusal, stage, need_bytes, available_bytes, dofs,
+              elements)
+
 // study_status: a job by its id (running: how far; ended: how), or a study's
 // run -- meshing, solving, optimising -- or, idle, its stored result and its
 // last mesh.
@@ -838,6 +850,8 @@ struct StudyStatus {
   std::optional<std::string> outcome;
   std::optional<double> seconds;
   std::optional<std::string> error;
+  // A failed job's refusal on memory, when that is why it failed.
+  std::optional<StudyMemoryRefusal> refused_on_memory;
   std::optional<std::string> cancel_reason;
   std::optional<bool> meshing;
   std::optional<StudyMeshingEstimate> estimate;
@@ -861,11 +875,11 @@ struct StudyStatus {
 };
 LOBOLE_RESULT(StudyStatus, running, job, kind, study, label, elapsed_seconds,
               cancellable, cancel_requested, outlives_client, fraction, outcome,
-              seconds, error, cancel_reason, meshing, estimate, solver,
-              memory_estimate_bytes, load_fraction, iterations, gpu_declined,
-              iteration, max_iterations, compliance, max_change,
-              volume_fraction, has_results, converged, cancelled, solve_seconds,
-              stale, input_hash, mesh)
+              seconds, error, refused_on_memory, cancel_reason, meshing,
+              estimate, solver, memory_estimate_bytes, load_fraction,
+              iterations, gpu_declined, iteration, max_iterations, compliance,
+              max_change, volume_fraction, has_results, converged, cancelled,
+              solve_seconds, stale, input_hash, mesh)
 
 // cancel_study: whether a job was asked to stop, and which.
 struct StudyCancelled {
