@@ -633,9 +633,8 @@ def hose_poses(axle, a, za, b, zb, length, n=24):
     least-bending cubic) is what the check reads; this is the opening's
     shape only."""
     import fs_hardpoints as H
-    import json
     g = H.corner(axle, H.load()["solution"][axle])
-    hp = json.load(open(os.path.join(HERE, "fs_hardpoints.json")))
+    hp = H.load()
     lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"] \
         if axle == "front" else 0.0
     a, za = np.asarray(a, float), unit(za)

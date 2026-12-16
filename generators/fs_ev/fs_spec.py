@@ -664,6 +664,19 @@ def code_memo(name, fn):
     return st.code_memo(name, fn)
 
 
+def load_json(path):
+    """`json.load` of a data file (fs_hardpoints.json and the like). In
+    build.py's pipeline a stage is keyed on the values it reads of it, not
+    on the whole file (lobole.stages.load_json), so an edit to a hardpoint
+    no code of the frame reads leaves the frame fresh. Outside, json.load."""
+    try:
+        from lobole import stages
+    except ImportError:
+        with open(path) as fh:
+            return json.load(fh)
+    return stages.load_json(path)
+
+
 def read_stage_data(name):
     """Load `name`.json's stage payload (unwrapping lobole.stage-receipt/1 `data`)."""
     p = os.path.join(out_dir(), f"{name}.json")

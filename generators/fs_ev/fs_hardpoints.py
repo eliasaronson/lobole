@@ -1218,7 +1218,7 @@ def envelope_violation(axle, pts):
 # points and stage_frame.py confirms.
 STANDOFF_MM = (15.0, 38.0)
 _FRAME_JSON = os.path.join(HERE, "fs_hardpoints_frame.json")
-_FRAME = json.load(open(_FRAME_JSON)) if os.path.exists(_FRAME_JSON) else {}
+_FRAME = S.load_json(_FRAME_JSON) if os.path.exists(_FRAME_JSON) else {}
 FRAME_MEMBERS = _FRAME.get("members", [])
 FRAME_PANELS = _FRAME.get("panels", {})
 PANEL_TUBE_R = _FRAME.get("panel_tube_r", 12.7)
@@ -2416,8 +2416,7 @@ def export(sols):
 
 
 def load():
-    with open(JSON) as fh:
-        return json.load(fh)
+    return S.load_json(JSON)
 
 
 _DATA = load() if os.path.exists(JSON) else None

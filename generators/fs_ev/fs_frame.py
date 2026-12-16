@@ -65,9 +65,7 @@ SIZES_JSON = os.path.join(HERE, "fs_frame_sizes.json")
 def _load_sizes():
     if not os.path.exists(SIZES_JSON):
         return {}
-    import json
-    with open(SIZES_JSON) as fh:
-        return {k: tuple(v) for k, v in json.load(fh)["sizes"].items()}
+    return {k: tuple(v) for k, v in S.load_json(SIZES_JSON)["sizes"].items()}
 
 
 SIZES = _load_sizes()

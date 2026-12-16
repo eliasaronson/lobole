@@ -64,8 +64,7 @@ def rack_centre():
     """The rack's centre (x, z) and its ends' half-length, from the
     suspension's tie rod inner points (fs_hardpoints.json, read as data;
     the suspension phase owns them)."""
-    with open(HARDPOINTS_JSON) as fh:
-        hp = json.load(fh)
+    hp = S.load_json(HARDPOINTS_JSON)
     tri = hp["PICKUPS"]["front"]["left"]["tie_rod_inner"]
     lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
     import fs_hardpoints as H

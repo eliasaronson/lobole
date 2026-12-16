@@ -1442,7 +1442,7 @@ def routes_over_motion(d, D):
     temporary cable route from where it leaves the chassis (its last clip,
     the conduit's end) to its gland on the motor's end cap, cut to the
     generator's length between."""
-    hp = json.load(open(os.path.join(HERE, "fs_hardpoints.json")))
+    hp = S.load_json(os.path.join(HERE, "fs_hardpoints.json"))
     lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
     M = np.diag([1.0, -1.0, 1.0])
     t0 = time.time()
