@@ -1380,6 +1380,14 @@ add_test(NAME export_3mf_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(export_3mf_smoke PROPERTIES TIMEOUT 300)
 
+# A part written to STEP and read back keeps its volume, solids and faces
+# and stays valid: a hemisphere cut, a cut tangent to a wall, two disjoint
+# solids (docs/interchange/README.md#step-round-trip). Headless.
+add_test(NAME step_roundtrip_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/step_roundtrip_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(step_roundtrip_smoke PROPERTIES TIMEOUT 120)
+
 # V1 contact & connectivity: interference distance/state + contact_report
 # components/near-misses/clashes. Headless (no display).
 add_test(NAME contact_smoke

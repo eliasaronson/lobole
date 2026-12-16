@@ -291,28 +291,33 @@ strip cannot give to a sphere of R262.
 - **Cases:** `solidcraft/import/3845-iges-trim-pieces-miss-by-a-gap`,
   `solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome`.
 
-### A STEP roundtrip loses solid count, sphere-cut volume, or orientation
+### A mirrored sphere's face loses its seam through STEP
 
-- **Symptom:** `export_step` followed by `import_step(keep_origin: true)`
-  fails `--metamorphic`'s `step` check in three ways across 200 seeds:
-  a body holding two disjoint solids re-imports as one body reporting a single
-  solid (`SolidCount() == 1`, `step-25.jsonl` and 10 other seeds) with the
-  same volume and face count; a revolved body with a cylinder cut re-imports
-  as an invalid `unorientable shape` (`bad_faces: 1`, `step-5.jsonl`); and
-  sphere-cut or blended bodies lose volume while passing `BRepCheck`
-  (`step-46.jsonl` drops from `43133.18 mm³` to `34951.95 mm³` — the exact
-  `8181.23 mm³` volume of its Ø25 sphere cut — and seed 163 drops
-  `220.9 mm³`).
-- **Cause:** `CADKernel::SaveSTEP` (`STEPControl_Writer` with
-  `STEPControl_AsIs`) and `CADKernel::LoadSTEPStructured` / `ModelFromXcaf` do
-  not preserve separate solids inside a single shape and mis-orient or drop
-  spherical/revolved cut faces on roundtrip.
-- **Where:** `CADKernel::SaveSTEP`, `CADKernel::LoadSTEPStructured`,
-  `ModelFromXcaf`, and `CADShape::SolidCount` (`src/cad/CADKernel.cpp`).
-- **Likely fix:** write each solid explicitly in the STEP product tree and
-  repair spherical/trimmed face orientation on STEP import.
-- **Cases:** `tests/fuzz/open/step-5.jsonl`, `step-25.jsonl`,
-  `step-46.jsonl`.
+- **Symptom:** `export_step` then `import_step(keep_origin: true)` fails
+  `--metamorphic`'s `step` check on seed 163: a Ø10 sphere added on a half
+  ring's top face and mirrored across YZ reads back 220.9 mm³ short
+  (5801.31 against 5580.42 mm³; the minimised case 5671.19 against
+  5147.59), valid. The mirrored sphere's face comes back as 39.2 mm² of its
+  274.9: the reader drops the seam that runs from the south pole up to the
+  ring's top plane, and the part of the face below it. The same sphere
+  unmirrored, in the same body, reads back whole. Of seeds 0-199 (191
+  run) it is the one `step` failure of this kind; seed 181 fails the same
+  check's blend half, a Fillet of 1.11 mm the built body refuses ("the
+  largest radius that fits is 0.933 mm") and its re-import does not, on
+  main before this round as after it; not looked at.
+- **Cause:** not traced. The face is on a left-handed sphere whose
+  boundary runs along the seam meridian above the point where the seam
+  stops being one; `StepReady` turns it right-handed and its pcurves are
+  continuous in the first period, and the loss is the same without that
+  (`docs/interchange/README.md#step-round-trip`). Neither reading with
+  `read.surfacecurve.mode` 3 (pcurves recomputed: 4623.99 mm³) nor giving
+  the edge on the seam its second pcurve before writing brings it back.
+- **Where:** OpenCASCADE's STEP reader (`StepToTopoDS_TranslateEdgeLoop`)
+  or the pcurves the writer derives for that face.
+- **Likely fix:** read the written file in a second STEP reader to say
+  which side is wrong; then patch the reader, or split such a face at its
+  seam before writing.
+- **Cases:** `tests/fuzz/open/step-163.jsonl`.
 
 ## Kernel
 

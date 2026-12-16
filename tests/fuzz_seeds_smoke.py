@@ -45,9 +45,9 @@ SEEDS = list(range(40))
 
 # Seeds that fail a metamorphic check, by the first class each fails, for a
 # bug in docs/known-bugs.md with its case in tests/fuzz/open/ (self: the
-# nudged self-union; step: the STEP round trip; order: a chamfer's edge
-# order). They still run the base checks and boolean identities here, and
-# skip the seven metamorphic end checks until that bug is fixed. Each fails
+# nudged self-union; order: a chamfer's edge order). They still run the
+# base checks and boolean identities here, and skip the seven metamorphic
+# end checks until that bug is fixed. Each fails
 # the same way on every run (DETERMINISM_SEED below holds one to that): a
 # seed that seems to pass in one run and fail in the next is a run that did
 # not reach it (tools/fuzz.py's report names those as not run).
@@ -55,7 +55,7 @@ OPEN_METAMORPHIC = {
     0: "self",
     2: "self",
     3: "self",
-    5: "step",
+    5: "self",
     6: "self",
     7: "order",
     9: "self",
@@ -64,7 +64,7 @@ OPEN_METAMORPHIC = {
     17: "self",
     18: "self",
     19: "self",
-    25: "step",
+    25: "self",
     27: "self",
     30: "self",
     32: "self",

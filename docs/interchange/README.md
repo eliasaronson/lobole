@@ -1326,6 +1326,38 @@ writes one STEP per member, each one product named after the member.
 that write raw shapes, and `SaveSTEPStructured` writes a flat `ImportedModel`
 through `SaveSTEPModel` for the import tests' fixtures.
 
+### STEP round trip
+
+A part written and read back is the part: its volume, solids and faces,
+and a valid B-Rep (`tests/step_roundtrip_smoke.py`). OpenCASCADE's writer
+prepares every shape before it translates it, and two of its default
+preparations broke that, so the writer runs none (`NoShapeProcessing`) and
+`StepReady` (`src/cad/CADKernel.cpp`) does the one that is needed itself:
+
+- **Every surface right-handed, every face in its surface's first period.**
+  The writer's own pass turns a left-handed surface right-handed by
+  mirroring its u, and leaves the face's pcurves where that puts them: a
+  hemisphere cut at u in [π, 2π] went out at [-2π, -π], outside the
+  [0, 2π) a STEP sphere is parametrized over, and the reader closed it
+  across three half-turns into a face larger than its whole sphere. The
+  cut came back as solid, 8181 mm³ of a Ø25 sphere gone. `StepReady` turns
+  the surfaces (`ShapeCustom::DirectFaces`), then moves the pcurves of the
+  faces on each periodic surface into its first period -- every face on
+  one surface by the same amount, since an edge between two of them holds
+  one pair of pcurves for both -- on a copy, since the pcurves are written
+  in place.
+- **Loops keep a shared vertex.** The writer's `SplitCommonVertex` gives an
+  inner loop that touches the outer loop a vertex of its own, but compares
+  vertices with their orientation, so a closed edge (a hole's circle
+  touching the face's boundary) got the new vertex at one end only, a
+  circle between two vertices at one point, and read back as an
+  unorientable shell. Loops sharing a vertex are valid STEP, and the reader
+  takes them as they are.
+
+OpenCASCADE 7.9 takes the writer's operations as flags; before 7.9 they
+are the resource sequence `write.step.sequence` names, which is set to one
+the resource does not define.
+
 **Reading our own files back.** `CADKernel::LoadSTEP` (used by
 `compare_geometry {golden_path}`) returns one shape per placed leaf, so a
 structured multi-body file still yields one shape per body.
@@ -1519,6 +1551,7 @@ of the same part labelled as millimetres, and is not pinned.
 | `tests/scan_align_smoke.py` | a noisy scan of a modelled box, turned and moved, laid onto the box by `best_fit` through the RPC (its bounding box the box's, the note, the B-Rep's chord), a datum on it, the placement and the datum read back after save and reopen; `cancel_align`: the `align` job listed, cancelled from another connection, the call refused and the document unchanged |
 | `tests/test_assembly_flatten.cpp` | `Flatten`'s levels compose to exactly its world placement |
 | [the kernel cases](../modeling/README.md#kernel-cases) `import` area | exporters' quirks (B-spline edges over tiny knot spans, a vertex off its edge, a cylinder written as a near-zero cone, a void shell oriented `.F.`, IGES trims end to start or with gaps) and our own STEP round trips, each held to its hand-worked answer |
+| `tests/step_roundtrip_smoke.py` | [the STEP round trip](#step-round-trip): a hemisphere cut, a cut tangent to a wall and a body of two disjoint solids read back with their volume, solids and faces, valid |
 | `tests/headless_smoke.py` | STEP / STL / BREP round trips, `keep_origin`, `as_assembly`; every import fixture through `import_step` / `import_sketch` with its reply read |
 | `tests/refused_calls_smoke.py` | an unknown `up_axis`, `units` on IGES, a drawing given to `import_step`, a scale of -1 and an unknown placement key; `align_import`'s unknown mode, a parameter of another mode, a point off the import, three points in a line, a missing distance; best_fit without `onto`, onto no feature or the import itself, with a `scale`, pairs in a line or two of them, a region of a third body or off the import, `onto` on a floor; each changing nothing |
 | GUI `import/solidworks_part_stands_up_and_lies_down` | the pill, the editor's axis combo, undo |

@@ -75,6 +75,11 @@
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <ShapeCustom.hxx>
+#include <gp_Vec2d.hxx>
+#if OCC_VERSION_HEX >= 0x070900
+#include <ShapeProcess.hxx>
+#endif
 #include <Standard_Failure.hxx>
 #include <Standard_Handle.hxx>
 #include <Standard_Version.hxx>
@@ -102,6 +107,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListIteratorOfListOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
+#include <TopTools_MapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
@@ -3037,6 +3043,145 @@ bool CADKernel::FacetsFromMesh(const mesh::TriMesh& m, CADShape& shape,
   return true;
 }
 
+namespace {
+
+// A shape as STEP should receive it, and the writer told to leave it alone
+// (docs/interchange/README.md#step-round-trip). Two of the writer's own
+// default preparations broke a round trip through OpenCASCADE's reader:
+//
+//   - DirectFaces turns a left-handed surface right-handed by mirroring its
+//     u, and keeps the face's pcurves where that leaves them: a hemisphere
+//     cut at u in [pi, 2pi] went out at [-2pi, -pi], outside the [0, 2pi)
+//     a STEP spherical_surface is parametrized over. The reader closed that
+//     wire across three half-turns, a face larger than its whole sphere,
+//     and the cut came back as solid: 8181 mm3 of a Ø25 sphere gone.
+//   - SplitCommonVertex gives an inner loop that touches the outer loop its
+//     own vertex, and compares the vertices with their orientation: a
+//     closed edge (a hole's circle touching the face's edge) got the new
+//     vertex at one end only and went out as a circle between two vertices
+//     at one point, which the reader joined into an unorientable shell.
+//
+// So the right-handed surfaces are made here, every face on a periodic
+// surface has its pcurves moved into the first period, and the writer runs
+// no shape processing of its own. Sharing a vertex between loops is valid
+// STEP, and the reader takes it as it is.
+TopoDS_Shape StepReady(const TopoDS_Shape& in) {
+  if (in.IsNull())
+    return in;
+  // A mesh body's faces carry triangles and no surface: nothing to do.
+  for (TopExp_Explorer fx(in, TopAbs_FACE); fx.More(); fx.Next())
+    if (BRep_Tool::Surface(TopoDS::Face(fx.Current())).IsNull())
+      return in;
+  try {
+    TopoDS_Shape s = ShapeCustom::DirectFaces(in);
+    // How far a surface's faces sit from its first period: by the lowest
+    // parameter of any face on it, since an edge between two faces on one
+    // surface holds ONE pair of pcurves for both, and moving them for one
+    // face moves them for the other.
+    struct OnSurface {
+      const Geom_Surface* surface = nullptr;
+      TopLoc_Location location;
+      std::vector<TopoDS_Face> faces;
+      double u0 = std::numeric_limits<double>::infinity();
+      double v0 = std::numeric_limits<double>::infinity();
+    };
+    const auto group = [](const TopoDS_Shape& shape) {
+      std::vector<OnSurface> out;
+      for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
+        const TopoDS_Face& f = TopoDS::Face(fx.Current());
+        TopLoc_Location loc;
+        const Handle(Geom_Surface) surf = BRep_Tool::Surface(f, loc);
+        if (!surf->IsUPeriodic() && !surf->IsVPeriodic())
+          continue;
+        auto it = std::find_if(out.begin(), out.end(), [&](const OnSurface& o) {
+          return o.surface == surf.get() && o.location.IsEqual(loc);
+        });
+        if (it == out.end()) {
+          out.push_back({surf.get(), loc, {}});
+          it = std::prev(out.end());
+        }
+        OnSurface& g = *it;
+        Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+        BRepTools::UVBounds(f, u0, u1, v0, v1);
+        g.faces.push_back(f);
+        g.u0 = std::min(g.u0, u0);
+        g.v0 = std::min(g.v0, v0);
+      }
+      return out;
+    };
+    const auto shiftOf = [](const OnSurface& g) {
+      const Handle(Geom_Surface) surf = BRep_Tool::Surface(g.faces.front());
+      const auto shift = [](bool periodic, double period, double lo) {
+        return periodic ? -std::floor((lo + Precision::PConfusion()) / period) *
+                              period
+                        : 0.0;
+      };
+      return gp_Vec2d(shift(surf->IsUPeriodic(),
+                            surf->IsUPeriodic() ? surf->UPeriod() : 1.0, g.u0),
+                      shift(surf->IsVPeriodic(),
+                            surf->IsVPeriodic() ? surf->VPeriod() : 1.0, g.v0));
+    };
+    bool any = false;
+    for (const OnSurface& g : group(s))
+      any = any || shiftOf(g).SquareMagnitude() > 0.0;
+    if (!any)
+      return s;
+    // The pcurves are written in place, so on a copy: DirectFaces shares
+    // every face it did not turn with the document's own body.
+    s = BRepBuilderAPI_Copy(s, /*copyGeom=*/Standard_True).Shape();
+    BRep_Builder builder;
+    for (const OnSurface& g : group(s)) {
+      const gp_Vec2d d = shiftOf(g);
+      if (d.SquareMagnitude() == 0.0)
+        continue;
+      TopTools_MapOfShape done;
+      for (const TopoDS_Face& face : g.faces)
+        for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+          const TopoDS_Edge edge =
+              TopoDS::Edge(ex.Current().Oriented(TopAbs_FORWARD));
+          if (!done.Add(edge))
+            continue;
+          Standard_Real first = 0.0, last = 0.0;
+          const Handle(Geom2d_Curve) c1 =
+              BRep_Tool::CurveOnSurface(edge, face, first, last);
+          if (c1.IsNull())
+            continue;
+          const Handle(Geom2d_Curve) m1 =
+              Handle(Geom2d_Curve)::DownCast(c1->Translated(d));
+          const Standard_Real tol = BRep_Tool::Tolerance(edge);
+          if (BRep_Tool::IsClosed(edge, face)) {
+            Standard_Real f2 = 0.0, l2 = 0.0;
+            const Handle(Geom2d_Curve) c2 = BRep_Tool::CurveOnSurface(
+                TopoDS::Edge(edge.Reversed()), face, f2, l2);
+            builder.UpdateEdge(
+                edge, m1, Handle(Geom2d_Curve)::DownCast(c2->Translated(d)),
+                face, tol);
+          } else {
+            builder.UpdateEdge(edge, m1, face, tol);
+          }
+          builder.Range(edge, face, first, last);
+        }
+    }
+    return s;
+  } catch (const Standard_Failure&) {
+    return in; // as before: the writer gets the body as it is
+  }
+}
+
+// The writer's own shape processing off (see StepReady). 7.9 takes it as
+// flags; before, it is the resource sequence named by write.step.sequence,
+// and a sequence the resource does not define runs no operation.
+template <class Writer> void NoShapeProcessing(Writer& writer) {
+#if OCC_VERSION_HEX >= 0x070900
+  writer.SetShapeProcessFlags(ShapeProcess::OperationsFlags());
+#else
+  (void)writer;
+  Interface_Static::SetCVal("write.step.sequence", "LoboleNoProcessing");
+#endif
+}
+
+} // namespace
+
 bool CADKernel::SaveSTEP(const std::string& filename,
                          const std::vector<CADShape>& shapes) {
   if (shapes.empty())
@@ -3044,10 +3189,11 @@ bool CADKernel::SaveSTEP(const std::string& filename,
 
   std::scoped_lock exchange(DataExchangeMutex()); // XcafDocument.h
   STEPControl_Writer writer;
+  NoShapeProcessing(writer);
 
   for (const auto& shape : shapes) {
     if (shape.IsValid()) {
-      writer.Transfer(shape.GetShape(), STEPControl_AsIs);
+      writer.Transfer(StepReady(shape.GetShape()), STEPControl_AsIs);
     }
   }
 
@@ -3256,6 +3402,7 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
       if (bake.IsDone())
         shape = bake.Shape();
     }
+    shape = StepReady(shape);
     TDF_Label label = shapes->AddShape(shape, /*makeAssembly=*/Standard_False);
     name(label, b.name);
     paint(label, b.color);
@@ -3349,6 +3496,7 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
   shapes->UpdateAssemblies();
 
   STEPCAFControl_Writer writer;
+  NoShapeProcessing(writer);
   try {
     if (!writer.Transfer(doc, STEPControl_AsIs))
       return fail("the STEP translator refused the model");
