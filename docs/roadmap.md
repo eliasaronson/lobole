@@ -132,10 +132,15 @@ them:
 - **A spring's force in the motion, beyond statics.** An assembly settles
   under its springs, weight and loads, where it stands or at every sample
   of a study ([the rest pose](assemblies/README.md#the-rest-pose)), but
-  nothing moves in time: a damper acts only through a speed the caller
-  states, and no mass is accelerated by a spring. A ball or planar mate's
-  free coordinates and settling through a relation over several mates are
-  not built.
+  nothing moves in time in the app: a damper acts only through a speed the
+  caller states, and no mass is accelerated by a spring. The dynamics are
+  reached by exporting the mechanism to MuJoCo
+  ([MJCF and URDF](interchange/README.md#exporting-mjcf-and-urdf)); not
+  built: running it in the app and bringing the trajectory back as a
+  study's samples, and a cam's or contact relation's follower held on its
+  cam there other than by the two hulls. A ball or planar mate's free
+  coordinates and settling through a relation over several mates are not
+  built.
 - **Contact beyond the cams built.** The `contact` relation solves disc,
   face and barrel cams, a follower driving the next one and a roller on its
   own pin ([relations.md](assemblies/relations.md#contact)). Not built: a

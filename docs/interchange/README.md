@@ -1503,6 +1503,133 @@ parts and the zip, with no geometry of its own).
   `deflection_mm` used and `deflection_from`, `watertight` and
   `not_watertight`.
 
+## Exporting MJCF and URDF
+
+`export_mjcf {path, collision?, floating?, drivers?, deflection_mm?,
+timestep_s?}` and `export_urdf {path, collision?, floating?,
+deflection_mm?}`, and File › Export to `.xml` / `.mjcf` or `.urdf` on an
+assembly tab, write the assembly as a mechanism for a physics engine:
+MuJoCo's MJCF, and URDF, which ROS, Gazebo, Isaac, PyBullet and MuJoCo read.
+A motion study is kinematic ([what it leaves
+out](../assemblies/README.md#not-built)); MuJoCo adds the dynamics -- a
+spring that accelerates a mass, a follower that falls, impact, friction.
+The app writes XML and links no MuJoCo. Both come through `ui::ExportSim`
+(`src/ui/SimExport.{h,cpp}`), which reads the assembly into a `sim::Input`;
+`sim::Build` (`src/core/io/SimModel.{h,cpp}`, pure) maps it to a
+`sim::Model`, and `src/core/io/MjcfWriter` and `UrdfWriter` write that.
+Everything is SI -- metres, kilograms, seconds, radians -- Z up, gravity
+`0 0 -9.81`.
+
+- **What it reads** is the assembly as last solved. Its leaves are
+  Flatten's, each with the geometry it has in the assembly: a leaf an
+  [assembly cut](../assemblies/README.md#assembly-cuts) reaches is written
+  cut, as [STEP](#exporting-step) writes it. A [flexible
+  placement](../assemblies/README.md#flexible-sub-assemblies) is read
+  through `ExpandFlexible`, the copy the solver runs on: its moving
+  occurrences are bodies of their own and its mates, relations and holds
+  are the top's, named back by their path (`not_mapped` rows carry it).
+  A solve that left an error, inside a flexible placement too, is refused,
+  naming it: the model's starting pose would break its own constraints.
+- **Bodies.** What cannot move against each other is one body: a fastened
+  mate (a fastener mate too), a [joint](../assemblies/README.md#joints-and-attachment)
+  mate, a rider and what it rides, a rigid sub-assembly's leaves, and a
+  spring's or route's part with the body at its end a (visual only: that
+  geometry bends as the mechanism moves). Grounded occurrences are the
+  world body. A body's mass, centre and inertia are mass_properties' rows
+  for its leaves and the [mass items](../assemblies/README.md#mass-items)
+  on them, combined about its centre and written explicitly (`inertial`,
+  `inertiafromgeom="false"`); its frame stands at its centre of mass on the
+  world's axes. `merged` lists each body's occurrences. A moving body of
+  unknown or no mass is refused, naming its leaves; a spring's or route's
+  part with no material is left out of the mass, and said so.
+- **Joints.** A spanning tree grows from the world over the remaining
+  mates, sliders, cylindricals and planars first (they cannot close a
+  loop), then the mates a relation, a study driver, a hold or a torsion
+  spring reads. Each tree mate is a joint (or a few) in its child, at b's
+  connector origin, on a's Z -- reversed when a's side is the child -- so
+  a joint's coordinate is its mate's value. MJCF writes `ref` = the value
+  as exported, so `qpos` reads the mate's own value; URDF has no `ref`, so
+  each link's frame is its joint's at mate value 0 and the same holds.
+
+  | mate | MJCF | URDF |
+  |---|---|---|
+  | revolute | hinge | revolute, continuous when unranged |
+  | slider | slide | prismatic (unranged: ±1000 m) |
+  | cylindrical | slide + hinge | prismatic + revolute through a massless link |
+  | planar | slide x, slide y (+ the gap's slide when ranged), hinge | the same chain through massless links |
+  | ball | ball (its cone as the range) | three revolutes about the body's axes |
+  | fastened, joint | merged | merged |
+
+  A planar's joints follow `MateAdjustFor`'s order (translate in a's plane,
+  then turn), and where a's side is the child, turn first. A ranged value
+  is the joint's `range`; an unranged slide is written unlimited and named.
+  A body no mate holds to the ground is refused unless `floating: true`,
+  which gives its component's heaviest body a free joint.
+- **Loops** close as equalities: a revolute as two `connect`s on its axis
+  (as far apart as the bodies are big), a ball as one. A loop only a
+  slider, a cylindrical or a planar could close is refused, naming the
+  mate: a point equality would leave the mechanism the wrong freedom. A
+  closure between two bodies another mate already joins is listed as
+  redundant. URDF holds a tree, so it lists every loop-closing mate as not
+  held.
+- **Relations.** Gear, chain, rack, screw, worm and linear are a joint
+  equality, `polycoef="0 ratio 0 0 0"`: MuJoCo reads it about `qpos0`, the
+  pose exported, so the phase is already held. Linear_n, epicyclic,
+  planet and sum are a fixed tendon over their terms held by a tendon
+  equality (a sum drives forward only in the app; MuJoCo holds the same
+  equation both ways, as a differential does). Ratios and coefficients are
+  converted to SI (mm per radian to m per radian). Cam, contact,
+  intermittent, freewheel, click and table_2d have no equivalent: each is
+  in `not_mapped`, its follower moving only as its own joint lets it and
+  touching the cam as their hulls do. URDF writes the joint equalities as
+  `mimic`, the offset read off the pose exported, and lists the rest.
+- **Springs.** A spring is a spatial tendon between sites at its ends,
+  `stiffness` its rate and `springlength` its free length plus
+  preload / rate; a damper a tendon with its `damping`; either takes its
+  solid and maximum lengths as its `range` when it has both. A torsion
+  spring is its hinge's `stiffness` and `springref`. A force-table spring
+  is not linear: left out. URDF holds none of them.
+- **Drivers.** Each motion study's driven joint gets one actuator
+  (`drivers`: `position`, default, `velocity` or `none`), its gains from
+  the inertia below the joint, critically damped at a natural period of 50
+  timesteps; a position servo's `ctrlrange` is the study's range, and the
+  keyframe `as_exported` starts each servo at its joint's value. A
+  configuration's hold on a mate is an active equality pinning its joint;
+  a study's holds are written switched off (`active="false"`), since they
+  hold only while that study runs. URDF has no actuators.
+- **Timestep:** `timestep_s`, else a twentieth of the stiffest spring's
+  period over the mass it moves when that is under MuJoCo's 0.002 s, else
+  0.002 s; `timestep_from` says which (`stated`, `springs`, `default`).
+- **Geometry.** Each part body is one mesh, written once per product (part,
+  configuration, material, hand, assembly cut) as binary STL in metres in
+  `<stem>_meshes/` beside the file, at `deflection_mm` (0.1), coloured as
+  STEP colours it. `collision`: `hull` (default) collides each body as its
+  convex hull, MuJoCo's own way, and `hull_excess` names the meshes whose
+  hull is largest against their volume (worst first, up to five over
+  1.1); `none` writes visuals only. Any other word -- `decompose`
+  included: a convex decomposition is not built in -- is refused naming
+  the two. Mated bodies are excluded from colliding (`<contact><exclude>`);
+  URDF has no exclusion and says so. Friction is MuJoCo's default: the
+  materials carry none.
+- **Refused, nothing written:** an unknown `collision` or `drivers` word, a
+  `timestep_s` not in (0, 0.1], a `deflection_mm` outside [0.0001, 1000], a
+  part tab, a path in a folder that does not exist, a solve error, a loop
+  only a slider closes, a moving body of unknown mass, a body held to
+  nothing grounded without `floating`.
+- **The answer:** the counts (MJCF: `bodies` besides the world, `joints`,
+  `equalities`, `tendons`, `actuators`; URDF: `links`, `joints`), `merged`,
+  `mesh_files` and `meshes_dir`, the timestep and `timestep_from` (MJCF),
+  `hull_excess`, and `not_mapped`: [{kind, id, name, path, why}], a row for
+  everything left out or held only approximately. File › Export's status
+  line says how many items were not mapped.
+
+The physics is checked against the app's own numbers in MuJoCo
+(`tests/mjcf_export_smoke.py`): a pendulum's period, a four-bar's coupler
+path, springs settling where `spring_equilibrium` puts them, a gear's and
+an epicyclic's speeds; the python `mujoco` package is not a dependency,
+and the [nightly run](../ui/testing.md#every-suite-runs-nightly) provides
+it.
+
 ## Exporting visual meshes
 
 `export_visual {path, deflection_mm?}` and the Export dialog write glTF (`.glb`
@@ -1536,7 +1663,8 @@ OpenCASCADE's `RWGltf_CafWriter` / `RWObj_CafWriter` / `RWPly_CafWriter`).
 
 File > Export (`file.export`; `ui::ExportDialog` in `src/ui/FileDialogs.cpp`)
 offers STEP first. A part tab offers STEP, 3MF, STL, BREP, glTF, OBJ and PLY; an
-assembly tab STEP, 3MF, STL and the visual formats; a drawing tab SVG and PDF. After
+assembly tab STEP, 3MF, STL, the visual formats, MuJoCo (`.xml`, `.mjcf`)
+and URDF ([MJCF and URDF](#exporting-mjcf-and-urdf)); a drawing tab SVG and PDF. After
 the dialog everything is `ui::ExportActiveDocument(state, path)`, which the
 tests drive directly because a native dialog cannot be driven -- except a
 drawing tab's, which goes through `ui::ExportActiveDrawingWhenProjected` and
@@ -1583,6 +1711,7 @@ of the same part labelled as millimetres, and is not pinned.
 | `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | one shape of the active part; STL also every placed body of the assembly |
 | `export_3mf {path, body?, deflection_mm?}` | RemoteProject | [3MF](#exporting-3mf) of the part or the assembly as placed |
 | `export_visual {path, deflection_mm?}` | RemoteProject | glTF / OBJ / PLY of the part or assembly |
+| `export_mjcf {path, collision?, floating?, drivers?, deflection_mm?, timestep_s?}`, `export_urdf {path, collision?, floating?, deflection_mm?}` | RemoteProject | the assembly as a mechanism for MuJoCo or URDF readers ([MJCF and URDF](#exporting-mjcf-and-urdf)); reached through `rpc()`, not an MCP tool of its own |
 | `export_members {dir}` | RemoteTube | one STEP per tube member |
 | `export_dxf` | RemoteSheetMetal | a flat pattern as R12 DXF |
 | `export_print_job {path, plates, slicer_config?, name?}` | RemotePrint | a print job, one 3MF of plates for Bambu Studio ([print jobs](../tolerances/README.md#print-jobs)) |
@@ -1620,12 +1749,23 @@ of the same part labelled as millimetres, and is not pinned.
 | `tests/export_3mf_smoke.py` | a three-body part read back with zipfile and xml: one object of three components, each mesh's volume that body's `mass_properties` volume within the chords, closed; a body's material and a face's appearance as base materials; an assembly with a part placed twice and a sub-assembly: the part's mesh once, every placed centroid where `mass_properties` puts it; the refusals write nothing; Bambu Studio's CLI (and PrusaSlicer's, when installed) slices the part's file at its height |
 | GUI `interchange/a_3mf_from_file_export_is_the_rpcs` | File › Export to `.3mf` on a part and on an assembly writes the file the helper writes, and says so in the viewport |
 | `tests/part_configuration_smoke.py` | one part placed in two configurations and two materials exports as two products |
+| `tests/test_sim_export.cpp` `[mjcf]` | [MJCF and URDF](#exporting-mjcf-and-urdf): fastened and joint mates, riders and grounded occurrences merge; a slider-crank's tree takes the slider and closes on a revolute; a slider-only loop, an unknown or missing mass and nothing grounded refused (floating gives a free joint); a merged body's inertia about its centre; every relation kind in an equality or `not_mapped`; a rack's ratio in m per radian; a spring's rest length with its preload, a torsion spring on its hinge, a table left out; the options refused by name; the MJCF's `ref` and polycoef and the URDF's mimic offset; on a real assembly a fastened pair and a rigid sub-assembly one body whose inertia is mass_properties' in SI, and File › Export by extension, an assembly only |
+| `tests/mjcf_export_smoke.py` | each export loaded and run in MuJoCo: a pendulum's period from MJCF and from URDF within 0.5 % of 2π√(I/mgd); a four-bar driven by its velocity actuator tracing the app's coupler path within 0.2 % of its crank, the URDF listing its loop; a slider on a spring and a damper and an arm on a torsion spring settling where `spring_equilibrium` puts them; a gear's ratio and an epicyclic's Willis within 1e-4; a flexible unit's crank chained to the top's drive and a rigid one grounded; an assembly cut's hole in the exported mesh; the refusals writing nothing. Skips (77) without the `mujoco` package; `mjcf_export_woodcutter_smoke` (`slow`) steps the woodcutter's mechanism 2 s at its drive |
 
 `export_step` is an MCP tool, so a change to it is measured by the
 benchmark's `reference.py`, `negative_controls.py` and `villain.py` too
 (`benchmarks/README.md`).
 
 ## Not done
+
+- A convex decomposition for collision (CoACD, V-HACD): `hull` collides a
+  concave part as its hull, and `hull_excess` says where that is coarse.
+- Running MuJoCo in the app: a `simulate` RPC bringing a trajectory back as
+  a motion study's samples, to be played, filmed and clash-checked.
+  `sim::Model` is kept apart from the writers so it could build the MuJoCo
+  model directly.
+- Friction from the materials, and a cam's or contact relation's follower
+  held on its cam other than by the two hulls.
 
 - **Lining up the photo meshes of several resting positions.** Each set of
   photos is its own mesh ([photos.md](photos.md)); the space common to

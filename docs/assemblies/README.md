@@ -3589,13 +3589,17 @@ one.
   check adds gravity and a steady drive speed (`check_followers`), not
   springs, friction or impact.
 - A spring's force acting in a motion study: a study is kinematic, so a
-  spring is measured over it and refuses it, but does not move it; a
+  spring is measured over it and refuses it, but does not move it (the
+  dynamics are reached outside the app, by exporting the mechanism to
+  MuJoCo: [MJCF and
+  URDF](../interchange/README.md#exporting-mjcf-and-urdf)); a
   spring's force in `check_followers`; a spring or damper end inside a
   flexible placement; a nonlinear damper (a force table against speed); a
   spring's buckling or its stress (`spring_report` gives the force, not
   the wire's shear).
-- A follower in free fall in a study, its Play or its film. A study is
-  kinematic: over a cam's drop its follower comes down the step face with
+- A follower in free fall in a study, its Play or its film (an MJCF
+  export lets it fall in MuJoCo, its cam held only by the two parts'
+  convex hulls). A study is kinematic: over a cam's drop its follower comes down the step face with
   the cam, which is not how fast it falls. The woodcutter's axe lands 58
   ms early in a film at 60 rpm, against the 108 ms `check_followers` times
   its fall at (generators/woodcutter/README.md#the-films).

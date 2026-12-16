@@ -614,6 +614,19 @@ tests' names, GUI ones marked `gui:`) to `history.tsv` there and rewrites
 first thing and bisected across that night's merges the same morning, so a
 break is never more than a day old.
 
+The nightly run is also where the MuJoCo checks run
+([MJCF and URDF](../interchange/README.md#exporting-mjcf-and-urdf)). The app
+links no MuJoCo and shell.nix carries no `mujoco` package, so merges, other
+worktrees and CI never build it; `tests/mjcf_export_smoke.py` skips (77)
+where `import mujoco` fails. The script builds the package from the shell's
+own nixpkgs (`python3.withPackages (ps: [ps.mujoco])`, the shell's python
+version, so its extension loads) and hands its `site-packages` to the
+headless suite as `LOBOLE_MUJOCO_SITE`, which the smoke appends to its path:
+`mjcf_export_smoke` and the slow `mjcf_export_woodcutter_smoke` run there.
+A build that fails leaves the variable unset and the two skip, saying so in
+the log. To run them by hand, set it the same way:
+`LOBOLE_MUJOCO_SITE=$(tools/mujoco-site.sh) tools/ctest -L mjcf`.
+
 ## The area suites
 
 A few tests take half a minute or more each, and in a lane that is
