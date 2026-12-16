@@ -3,13 +3,14 @@
 
 #include "core/MeasureSight.h"
 
+#include "core/FaceLine.h"
+
 #include "core/Document.h"
 #include "core/ElementHistory.h"
 #include "core/Occurrence.h"
 #include "core/Parallel.h"
 
 #include <BRepBuilderAPI_Copy.hxx>
-#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <Precision.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Datum3D.hxx>
@@ -38,6 +39,7 @@ namespace {
 
 constexpr size_t kRefineWorkers = 8;
 constexpr size_t kMaxWorstLines = 64;
+std::atomic<uint64_t> g_intersectorsBuilt{0};
 
 void TransformBox(const glm::dmat4& m, const glm::dvec3& lo,
                   const glm::dvec3& hi, glm::dvec3& outLo, glm::dvec3& outHi) {
@@ -131,68 +133,73 @@ TopoDS_Shape PrivateFace(const TopoDS_Shape& face) {
   return BRepBuilderAPI_Copy(placed, Standard_True, Standard_True).Shape();
 }
 
-struct IntersectorCache {
-  std::unordered_map<uint64_t, std::unique_ptr<IntCurvesFace_ShapeIntersector>>
-      byKey;
+} // namespace
 
-  IntCurvesFace_ShapeIntersector* Get(const Scene::Item& item,
-                                      uint32_t faceIndex) {
-    if (faceIndex >= item.bRepFaces.size())
-      return nullptr;
-    const uint64_t key = (static_cast<uint64_t>(item.index) << 32) | faceIndex;
-    const auto it = byKey.find(key);
-    if (it != byKey.end())
-      return it->second.get();
-    auto inter = std::make_unique<IntCurvesFace_ShapeIntersector>();
-    const TopoDS_Shape copy = PrivateFace(item.bRepFaces[faceIndex]);
-    inter->Load(copy, Precision::Confusion());
-    IntCurvesFace_ShapeIntersector* raw = inter.get();
-    byKey.emplace(key, std::move(inter));
-    return raw;
-  }
-};
-
-// The intersector caches of ONE evaluation. A cache is keyed on (item, face
-// index), which names a face only within the scene it was built for: kept
-// past the call (it was a thread_local once) it answered the next scene's
-// grazes against the faces of the last one, so a cylinder grown since was
-// still checked at its old radius. A task borrows a cache, uses it alone,
-// and gives it back; every cache dies with the pool.
-class IntersectorPool {
-public:
-  class Lease {
-  public:
-    Lease(IntersectorPool& pool, std::unique_ptr<IntersectorCache> cache)
-        : m_pool(pool), m_cache(std::move(cache)) {}
-    Lease(const Lease&) = delete;
-    Lease& operator=(const Lease&) = delete;
-    ~Lease() { m_pool.Give(std::move(m_cache)); }
-    IntersectorCache& operator*() { return *m_cache; }
-    IntersectorCache* operator->() { return m_cache.get(); }
-
-  private:
-    IntersectorPool& m_pool;
-    std::unique_ptr<IntersectorCache> m_cache;
+struct FaceIntersectors::State {
+  struct Hash {
+    size_t operator()(const TopoDS_Face& f) const {
+      return std::hash<TopoDS_Shape>{}(f);
+    }
   };
-
-  Lease Take() {
-    std::lock_guard lock(m_mutex);
-    if (m_free.empty())
-      return Lease(*this, std::make_unique<IntersectorCache>());
-    std::unique_ptr<IntersectorCache> c = std::move(m_free.back());
-    m_free.pop_back();
-    return Lease(*this, std::move(c));
-  }
-
-private:
-  void Give(std::unique_ptr<IntersectorCache> c) {
-    std::lock_guard lock(m_mutex);
-    m_free.push_back(std::move(c));
-  }
-
-  std::mutex m_mutex;
-  std::vector<std::unique_ptr<IntersectorCache>> m_free;
+  struct Same {
+    bool operator()(const TopoDS_Face& a, const TopoDS_Face& b) const {
+      return a.IsEqual(b);
+    }
+  };
+  std::mutex mutex;
+  // The key holds its face, so no other face takes its address.
+  std::unordered_map<TopoDS_Face, std::vector<std::unique_ptr<FaceLine>>, Hash,
+                     Same>
+      free;
+  size_t kept = 0;
 };
+
+FaceIntersectors::FaceIntersectors() : m_state(std::make_unique<State>()) {}
+FaceIntersectors::~FaceIntersectors() = default;
+
+std::shared_ptr<FaceIntersectors> FaceIntersectors::Hold() {
+  static std::mutex mutex;
+  static std::weak_ptr<FaceIntersectors> live;
+  std::lock_guard lock(mutex);
+  std::shared_ptr<FaceIntersectors> store = live.lock();
+  if (!store) {
+    store = std::shared_ptr<FaceIntersectors>(new FaceIntersectors());
+    live = store;
+  }
+  return store;
+}
+
+uint64_t FaceIntersectors::Built() { return g_intersectorsBuilt.load(); }
+
+FaceIntersectors::Loan::Loan(FaceIntersectors& store, const TopoDS_Face& face,
+                             std::unique_ptr<FaceLine> inter)
+    : m_store(store), m_face(face), m_inter(std::move(inter)) {}
+
+FaceIntersectors::Loan::~Loan() {
+  State& st = *m_store.m_state;
+  std::lock_guard lock(st.mutex);
+  if (st.kept >= kKept) // past it, this one goes
+    return;
+  st.free[m_face].push_back(std::move(m_inter));
+  st.kept++;
+}
+
+FaceIntersectors::Loan FaceIntersectors::Borrow(const TopoDS_Face& face) {
+  {
+    std::lock_guard lock(m_state->mutex);
+    const auto it = m_state->free.find(face);
+    if (it != m_state->free.end() && !it->second.empty()) {
+      auto inter = std::move(it->second.back());
+      it->second.pop_back();
+      m_state->kept--;
+      return {*this, face, std::move(inter)};
+    }
+  }
+  g_intersectorsBuilt.fetch_add(1, std::memory_order_relaxed);
+  return {*this, face, std::make_unique<FaceLine>(PrivateFace(face))};
+}
+
+namespace {
 
 struct GrazeCandidate {
   size_t itemIndex = 0;
@@ -604,11 +611,12 @@ void MeshEvalList(
 }
 
 // Refines a list of grazed (itemIndex, faces) for segment [a, b] against
-// B-Rep faces using `cache`, returning the earliest B-Rep hit with t <= tMax.
+// B-Rep faces with the store's intersectors, returning the earliest B-Rep hit
+// with t <= tMax.
 RawHit RefineGrazesFirst(const std::vector<Scene::Item>& items,
                          const glm::dvec3& a, const glm::dvec3& b,
                          const std::vector<GrazeCandidate>& grazes, double tMax,
-                         IntersectorCache& cache) {
+                         FaceIntersectors& store) {
   RawHit best;
   best.t = tMax;
   const glm::dvec3 dir = b - a;
@@ -632,18 +640,12 @@ RawHit RefineGrazesFirst(const std::vector<Scene::Item>& items,
     const double wLimit = best.t * lenLoc;
 
     for (const uint32_t fi : g.faces) {
-      IntCurvesFace_ShapeIntersector* inter = cache.Get(item, fi);
-      if (inter == nullptr)
+      if (fi >= item.bRepFaces.size())
         continue;
-      inter->Perform(line, 0.0, wLimit);
-      if (!inter->IsDone())
-        continue;
-      for (int k = 1; k <= inter->NbPnt(); k++) {
-        if (inter->Transition(k) == IntCurveSurface_Tangent)
-          continue;
-        const double w = inter->WParameter(k);
-        if (w < 0.0 || w > wLimit)
-          continue;
+      const FaceIntersectors::Loan inter = store.Borrow(item.bRepFaces[fi]);
+      thread_local std::vector<double> crossings;
+      inter->Crossings(line, wLimit, crossings);
+      for (const double w : crossings) {
         const double tWorld = w / lenLoc;
         if (!best.hit || tWorld < best.t) {
           best.hit = true;
@@ -1523,17 +1525,16 @@ Scene::CastRays(const std::vector<RayQuery>& queries) const {
       for (const GrazeCandidate& g : works[qi].grazes)
         EnsureFaces(g.itemIndex);
 
-    IntersectorPool pool;
+    const std::shared_ptr<FaceIntersectors> store = FaceIntersectors::Hold();
     parallel::For(
         grazedIndices.size(),
         [&](size_t gi) {
-          IntersectorPool::Lease cache = pool.Take();
           const size_t qi = grazedIndices[gi];
           const RayQuery& q = queries[qi];
           RayWork& w = works[qi];
           if (!q.all) {
             const RawHit ref = RefineGrazesFirst(m_items, w.a, w.b, w.grazes,
-                                                 w.solidBest.t, *cache);
+                                                 w.solidBest.t, *store);
             const RawHit winner =
                 (ref.hit && (!w.solidBest.hit || ref.t < w.solidBest.t))
                     ? ref
@@ -1563,18 +1564,13 @@ Scene::CastRays(const std::vector<RayQuery>& queries) const {
             const gp_Lin line(gp_Pnt(pLoc.x, pLoc.y, pLoc.z),
                               gp_Dir(unitLoc.x, unitLoc.y, unitLoc.z));
             for (const uint32_t fi : g.faces) {
-              IntCurvesFace_ShapeIntersector* inter = cache->Get(item, fi);
-              if (inter == nullptr)
+              if (fi >= item.bRepFaces.size())
                 continue;
-              inter->Perform(line, 0.0, lenLoc);
-              if (!inter->IsDone())
-                continue;
-              for (int k = 1; k <= inter->NbPnt(); k++) {
-                if (inter->Transition(k) == IntCurveSurface_Tangent)
-                  continue;
-                const double pW = inter->WParameter(k);
-                if (pW < 0.0 || pW > lenLoc)
-                  continue;
+              const FaceIntersectors::Loan inter =
+                  store->Borrow(item.bRepFaces[fi]);
+              thread_local std::vector<double> crossings;
+              inter->Crossings(line, lenLoc, crossings);
+              for (const double pW : crossings) {
                 const double tWorld = pW / lenLoc;
                 w.allHits.push_back(
                     {tWorld, g.itemIndex, fi, w.a + dir * tWorld, true});
@@ -1865,14 +1861,13 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
       RawHit hit;
     };
     std::vector<GrazeVerdict> verdicts(allGrazes.size());
-    IntersectorPool pool;
+    const std::shared_ptr<FaceIntersectors> store = FaceIntersectors::Hold();
     parallel::For(
         allGrazes.size(),
         [&](size_t k) {
-          IntersectorPool::Lease cache = pool.Take();
           const GrazeTask& gt = *allGrazes[k];
           const RawHit ref = RefineGrazesFirst(m_items, gt.a, gt.b, gt.grazes,
-                                               gt.solidBest.t, *cache);
+                                               gt.solidBest.t, *store);
           verdicts[k].hit =
               (ref.hit && (!gt.solidBest.hit || ref.t < gt.solidBest.t))
                   ? ref

@@ -8,6 +8,7 @@
 #include "cad/CADKernel.h"
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
+#include "core/FaceLine.h"
 #include "core/Feature.h"
 #include "core/MeasureSight.h"
 #include "core/MeshCollide.h"
@@ -17,6 +18,13 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <BRepBuilderAPI_Copy.hxx>
+#include <BRep_Builder.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
+#include <gp_Lin.hxx>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -25,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -595,6 +604,17 @@ TEST_CASE("Graze refinement answers each scene against its own faces",
   const sight::RayQuery ray{mid - dir * 50.0, dir, 100.0, false, {}};
   CHECK(sceneBig->CastRay(ray).hit);
   CHECK_FALSE(sceneSmall->CastRay(ray).hit);
+
+  // With one store held over both, as a requirement check holds it: the
+  // same answers, and each face's intersector built once however many
+  // evaluations graze it.
+  const auto held = sight::FaceIntersectors::Hold();
+  const uint64_t before = sight::FaceIntersectors::Built();
+  for (int pass = 0; pass < 3; pass++) {
+    CHECK(evalOn(*sceneBig)->failing == 1);
+    CHECK(evalOn(*sceneSmall)->failing == 0);
+  }
+  CHECK(sight::FaceIntersectors::Built() - before == 2);
 }
 
 // A line through the sliver between a hole's rim and the chords that mesh
@@ -1006,4 +1026,65 @@ TEST_CASE("TSAL-sized cost check: 20 000 points x 100 samples over 200+ "
   // About 0.75 CPU-s on the 22-thread development machine under load (0.08 s
   // wall); the budget is three times that.
   CHECK_COST(cpuTaken < 2.5);
+}
+
+TEST_CASE("A line crosses a face where OpenCASCADE says, and one that misses "
+          "builds no classifier",
+          "[sight]") {
+  // Faces on each closed-form surface with holes and loose edges, whose
+  // misses the intersector classifies twice, the second time afresh.
+  auto& k = CADKernel::Instance();
+  CADShape cut = k.CreateBox(glm::dvec3(-40, -40, 0), glm::dvec3(40, 40, 6));
+  for (int i = 0; i < 9; i++)
+    cut = cut.Difference(k.CreateCylinder(
+        glm::dvec3(25.0 * (i % 3) - 25.0, 25.0 * (i / 3) - 25.0, -1),
+        glm::dvec3(0, 0, 1), 6.0, 10.0));
+  const CADShape plate = cut;
+  const CADShape post =
+      k.CreateCylinder(glm::dvec3(0, 0, -30), glm::dvec3(0, 0, 1), 20.0, 60.0)
+          .Difference(k.CreateCylinder(glm::dvec3(-30, 0, 0),
+                                       glm::dvec3(1, 0, 0), 8.0, 60.0));
+  const CADShape ball =
+      k.CreateSphere(glm::dvec3(0, 0, 0), 25.0)
+          .Difference(k.CreateCylinder(glm::dvec3(0, 0, -30),
+                                       glm::dvec3(0, 1, 1), 7.0, 80.0));
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  size_t crossed = 0, missed = 0;
+  uint64_t full = 0, own = 0;
+  for (const CADShape* shape : {&plate, &post, &ball})
+    for (TopExp_Explorer f(shape->GetShape(), TopAbs_FACE); f.More();
+         f.Next()) {
+      const TopoDS_Shape face =
+          BRepBuilderAPI_Copy(f.Current(), true, true).Shape();
+      int n = 0;
+      for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next())
+        if (n++ % 2 == 0)
+          BRep_Builder().UpdateEdge(TopoDS::Edge(e.Current()), 0.02);
+      FaceLine line(face);
+      for (int i = 0; i < 400; i++) {
+        const gp_Pnt a(60 * u(rng), 60 * u(rng), 60 * u(rng));
+        const gp_Pnt b(40 * u(rng), 40 * u(rng), 10 * u(rng));
+        const double to = a.Distance(b) * 1.5;
+        const gp_Lin l(a, gp_Dir(gp_Vec(a, b)));
+        std::vector<double> want, got;
+        FaceLine::Own(false);
+        uint64_t before = FaceLine::Asked();
+        line.Crossings(l, to, want);
+        full += FaceLine::Asked() - before;
+        FaceLine::Own(true);
+        before = FaceLine::Asked();
+        line.Crossings(l, to, got);
+        own += FaceLine::Asked() - before;
+        std::sort(want.begin(), want.end());
+        std::sort(got.begin(), got.end());
+        REQUIRE(got == want); // to the bit
+        (want.empty() ? missed : crossed)++;
+      }
+    }
+  INFO(crossed << " crossed, " << missed << " missed; OpenCASCADE asked " << own
+               << " of " << full);
+  CHECK(crossed > 500);
+  CHECK(missed > 500);
+  CHECK(own * 20 < full);
 }

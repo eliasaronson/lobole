@@ -2298,9 +2298,14 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   ends with (`SettleGrazes`): the walk takes a leaf's items in their order,
   not the line's, and searched every item it met, mostly to drop the ones
   behind what blocks the line; on the car's line-of-sight requirements the
-  search was the costliest part of a line. The intersectors are cached for
-  one evaluation only -- they are keyed on a face's index, which names a
-  face only in the scene they were built from.
+  search was the costliest part of a line. An intersector classifies its
+  face once, the first time it is asked, and that is most of what a graze
+  costs: `sight::FaceIntersectors` keeps them by the face itself (the
+  `TopoDS_Face`, held) and lends one to a thread at a time, so a face has
+  at most one a thread. The store lives as long as something holds it: one
+  evaluation, or the whole of a requirement check, whose rows look at the
+  same bodies
+  ([settling a graze](#settling-a-graze)).
 - **`ray_cast`** takes a single ray `{origin_mm, direction | to_mm, max_mm?,
   all?, ignore?}`, `rays: [...]`, or `origins_mm` with `directions: {sphere:
   n}` (evenly over the unit sphere). Each ray reports `hit`, and when hit,
@@ -2350,6 +2355,21 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   moved. A requirement over a motion study casts its poses on the check's
   worker ([checking is a job](../requirements/README.md#checking-is-a-job);
   `LOBOLE_TEST_SIGHT_EVAL_MS` holds each evaluation, tests only).
+
+### Settling a graze
+
+Where a line crosses a face is `IntCurvesFace_ShapeIntersector`'s answer.
+It classifies each crossing of the line and the face's surface at the
+tightest tolerance of the face's edges, and one that is out there again at
+the loosest, with a classifier it builds for that line alone: beside a panel
+of many holes, three quarters of a graze. `FaceLine`
+(`src/core/FaceLine.{h,cpp}`) asks the same two questions of two classifiers
+it keeps, for a face on a plane, cylinder, cone, sphere or torus, with the
+line intersected in closed form by the same `IntCurveSurface_HInter`. A
+crossing on the border only at the looser tolerance -- the intersector then
+looks for the loose edge it is by -- and any other surface go to the
+intersector itself. The crossings are its own to the bit (`test_sight.cpp`
+"A line crosses a face where OpenCASCADE says").
 
 ### The faces near a line
 

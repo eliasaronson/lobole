@@ -460,6 +460,7 @@ set(core_sources
     src/core/RouteSolve.cpp
     src/core/Spring.cpp
     src/core/RouteField.cpp
+    src/core/FaceLine.cpp
     src/core/Opening.cpp
     src/core/AssemblyCut.cpp
     src/core/AssemblyCutPush.cpp

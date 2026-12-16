@@ -33,7 +33,9 @@ class AssemblyDocument;
 // passes within a body's tessellation deflection without crossing it, or
 // crosses within it of a face boundary or curved silhouette, is a GRAZE and
 // is settled against the B-Rep faces on private copies
-// (IntCurvesFace_ShapeIntersector).
+// (core/FaceLine.h).
+class FaceLine;
+
 namespace sight {
 
 // A reference to a placed body in the scene.
@@ -167,6 +169,49 @@ struct SightResult {
   std::vector<SightGroupSummary> groups; // populated when hasGroups
   std::vector<SightBlocker> blockedBy;
   std::vector<SightLineRecord> worst;
+};
+
+// The exact ray intersectors a graze is settled with, one face each, lent to
+// one worker at a time and kept for the next graze on that face: building one
+// classifies the face's outline, which costs far more than a ray. Keyed by the
+// face itself, never by its place in a scene (an index named another scene's
+// face once, and a cylinder grown since was checked at its old radius); each
+// works on its own copy of the face.
+class FaceIntersectors {
+public:
+  // The store alive now, or a new one: an evaluation holds it while it
+  // settles its grazes, and a requirement check holds it over all of its
+  // rows, so they share it (docs/inspect/README.md#line-of-sight).
+  static std::shared_ptr<FaceIntersectors> Hold();
+  ~FaceIntersectors();
+  FaceIntersectors(const FaceIntersectors&) = delete;
+  FaceIntersectors& operator=(const FaceIntersectors&) = delete;
+
+  class Loan {
+  public:
+    Loan(FaceIntersectors& store, const TopoDS_Face& face,
+         std::unique_ptr<FaceLine> inter);
+    ~Loan();
+    Loan(const Loan&) = delete;
+    Loan& operator=(const Loan&) = delete;
+    FaceLine* operator->() const { return m_inter.get(); }
+
+  private:
+    FaceIntersectors& m_store;
+    const TopoDS_Face& m_face;
+    std::unique_ptr<FaceLine> m_inter;
+  };
+  // `face` outlives the loan. Any thread.
+  [[nodiscard]] Loan Borrow(const TopoDS_Face& face);
+
+  // How many have been built in this process: what a test counts.
+  [[nodiscard]] static uint64_t Built();
+
+private:
+  FaceIntersectors();
+  static constexpr size_t kKept = 30000;
+  struct State;
+  std::unique_ptr<State> m_state;
 };
 
 class Scene {

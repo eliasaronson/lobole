@@ -29,6 +29,7 @@
 #include "core/Measure.h"
 #include "core/MeasureContainment.h"
 #include "core/MeasureSeal.h"
+#include "core/MeasureSight.h"
 #include "core/MeshCollide.h"
 #include "core/MeshMeasure.h"
 #include "core/MotionClearance.h"
@@ -4532,6 +4533,9 @@ struct CheckRun {
   int returnTo = -1;
   bool busy = false;
   size_t checked = 0, reused = 0;
+  // The line-of-sight rows settle their grazes on the same faces.
+  std::shared_ptr<sight::FaceIntersectors> faces =
+      sight::FaceIntersectors::Hold();
 };
 
 void Restore(ui::AppState& state, int slot) {
