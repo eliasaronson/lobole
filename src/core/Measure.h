@@ -529,8 +529,8 @@ double RealGapMm(const CADShape& shape);
 // searches for the size that does not leave one. On the action matrix
 // every such blend or shell was wrong downstream (a STEP round trip, a
 // boolean through the gap or the mesh lost volume), the least of them
-// 0.143 mm, and no blend kept below it left more than 0.072 mm
-// (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
+// 0.143 mm. Below 0.1 mm no width separates sound results from broken
+// ones (docs/modeling/README.md#where-the-line-is-drawn).
 inline constexpr double kGrowthWarnMm = 0.1;
 inline constexpr double kGrowthWarnFactor = 100.0;
 // The warning, or empty: `before` are the bodies' shapes before a feature

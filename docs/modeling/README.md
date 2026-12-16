@@ -2468,10 +2468,12 @@ builder cannot make the blend's end, it closes it with a vertex whose
 tolerance spans what it could not build, and the tolerance reaches faces
 the vertex does not bound. `check_geometry` reports such a vertex as
 `loose` ([inspect](../inspect/README.md#geometry-checks)); a Fillet or
-Chamfer result with one past `Measure::kBuilderGapFloorMm` (1e-3 mm, ten
-times the builder's approximation tolerance) is not kept, as an invalid
-one is not (`Measure::LooseGap`), at the size asked and at every size the
-[search](#the-size-that-fits) tries. The case is a picked edge that ends on
+Chamfer result with one the body did not already carry, of any width past
+the watch's own floor (`Measure::kLooseWatchFloorMm`, 1.5e-5 mm), is not
+kept, as an invalid one is not (`Measure::LooseGapLeft`), at the size asked
+and at every size the [search](#the-size-that-fits) tries; nor is one that
+leaves its end open by a gap its tolerances close
+([below](#where-the-line-is-drawn)). The case is a picked edge that ends on
 the seam between two faces meeting tangentially, which the edge crosses
 rather than runs on into: a snap hook's flank edge on its root round
 (golden `v238-snap-hook`, 1.77 mm at R0.61), a sheet-metal relief's edge on
@@ -2513,7 +2515,87 @@ then what to do:
 > that made them, or leave them out of the fillet
 
 (`FilletFeature.cpp`'s `LooseGapClause`, "A round refused for a loose vertex
-names it and the short sides").
+names it and the short sides"). A round or chamfer refused for a gap says
+the gap at the size asked after the size that fits ("...; at 1.12 mm the
+fillet left a body whose tolerances close a gap of 0.44 mm, ...").
+
+#### Where the line is drawn
+
+Two lines, both measured on the action matrix's results of `edge.fillet`,
+`edge.chamfer`, `face.shell`, `face.offset_in`, `face.offset_out` and
+`face.delete` (25,515 actions on the 273 designs, `--deep`). Each result
+was rebuilt and its tolerances read vertex by vertex (the gap each closes,
+`ShapeAnalysis_Edge`, and how far it lies from what it does not bound),
+then put through what comes after it: a tilted box through the place,
+subtracted and intersected (both valid, the two volumes summing to the
+body's; the same box on the body before is the control), a STEP export
+read back (valid, the same volume), a further round of the nearest edge,
+and an STL.
+
+**A loose tolerance, at any width, is refused.** Seventeen accepted results
+left a `loose` vertex or edge, which `check_geometry` failed and the
+blends' own watch, then at 1e-3 mm, passed under that width. None was the
+builder's approximation, a tolerance grazing a neighbour it happened to be
+near:
+
+- ten Shells left a face lying on another (reach 0, the gap the tolerance
+  closes 1e-7 mm): an opened floor between walls kept as a lid of no
+  thickness, the hollow's ceiling on it (`reference/19-shell-box`, the L
+  and the cup, `fuzz/9`, `fuzz/10`, five of `fuzz/21`). The builder's
+  tolerance changes nothing: at 1e-7 mm it builds the same lid;
+- four direct edits and two rounds made an edge 6e-7 to 2.7e-4 mm long
+  (the shortest before was 0.15 mm or more), each within its tolerance of a
+  face or edge it does not bound (Offset Face of `fuzz/19`, `fuzz/34` and
+  `fuzz/37`, Delete Face of `fuzz/37`, two rounds of golden
+  `v168-twist-extrude`);
+- a Shell of golden `v198-cam-profile` reached a face 0.5 mm away with a
+  tolerance of 0.525 mm closing a gap that wide.
+
+The box through the place was invalid on 14 of them (13 where the same box
+on the body before was valid), and the STEP round trip, whose reader
+stamps 1e-7 mm, was still self-intersecting on 15: the defect is in the
+geometry, not in the width of the tolerance. A passing result has no loose
+entry, so a floor under 1e-3 mm costs none: the floor is the watch's own
+(`kLooseWatchFloorMm`, 1.5e-5 mm), and a loose entry the body already
+carried is not the feature's (`Measure::LooseGapLeft`).
+
+**A blend or shell that opens a gap of 0.1 mm is refused**, and the size
+search runs: `Measure::RealGapMm` of the result at least `kGrowthWarnMm`
+and `kGrowthWarnFactor` times the input's largest tolerance
+(`Measure::ToleranceGrowth`, which other features still only warn of).
+Sixteen results did: rounds and chamfers of fuzz designs, a twisted
+extrude and a modelled thread's flank, 0.143 to 0.44 mm, and the cam
+profile's shell. Every one came back from the STEP round trip with
+another volume (7e-6 to 57 % of it, where a sound body moves 1e-12) or
+invalid, three broke or unbalanced the box through the gap, and the
+twisted extrude's rounds lost 2.4 % in the mesh. `fuzz/31`'s R1.118 round
+(0.44 mm) is refused, and no smaller round builds there while 3.35 mm
+does; `fuzz/38`'s chamfer (0.159 mm) fits at 0.275. Two kernel cases move
+with it: `cov-junction-tee-equal-round` (0.93 mm at R1, which its runner
+did not grade; 0.101 fits) and `15437-fillet-round-ends-at-crease-beside-drafted-side`
+(0.143 mm at R2.6, the wrong volume it was known for; 1.8 fits) are
+refused ([not built](#not-built)).
+
+Under 0.1 mm the two populations overlap, and no width separates them. Of
+the passing blends that opened a gap of 0.01 to 0.1 mm (172: 129
+edges of a gear wheel's teeth, and at most four per design and action
+elsewhere), 36 broke the box
+through it where the body before took it cleanly: 4 of 11 between 0.01 and
+0.02 mm, 18 of 143 between 0.02 and 0.05, 14 of 18 between 0.05 and 0.1.
+A gear wheel's identical teeth, each rounded or chamfered to leave 0.022 to
+0.024 mm, broke it on 17 of 129; a sheet-metal chamfer that left 0.033 mm
+of a 0.036 mm chamfer did not. A line under 0.1 mm would refuse more sound
+results than defective ones at a width fitted to this corpus, so it stays
+where every result measured was wrong; telling the two apart below it is
+[not built](#not-built). The four that opened 1e-3 to 1e-2 mm broke
+nothing.
+
+The cases are `tests/test_builder_gap.cpp`, on the bodies the actions
+acted on (`tests/fixtures/occ/shell-floor-between-walls.brep`,
+`offset-face-sliver.brep`, `delete-face-sliver.brep`,
+`fillet-twist-micro-edge.brep`, `fillet-open-end.brep`,
+`chamfer-open-end.brep`): each is refused, and where a size fits its
+result is valid, loose-free and opens no gap.
 
 ## Kernel calls build on a copy of the cached body
 
@@ -2652,9 +2734,12 @@ whichever way Accept is reached (`draft/accept_refuses_a_draft_that_fails`).
 Editing a committed Draft's angle in the Properties panel still applies
 the edit in place, broken or not. A Draft that builds and changes the body
 by more than a quarter warns, giving how far the farthest drafted face
-moves: its reach from the neutral plane times tan(angle). A Draft that leaves a `loose`
-vertex or edge past `Measure::kBuilderGapFloorMm` is refused too, as a
-blend is ([below](#a-blend-that-leaves-a-gap-is-refused)). Before it
+moves: its reach from the neutral plane times tan(angle). A Draft, a Shell or a
+direct edit (Delete, Offset, Move and Replace Face, through
+`directedit::CheckResult`) that leaves a `loose` vertex or edge the body
+did not carry is refused too, as a blend is
+([above](#a-blend-that-leaves-a-gap-is-refused)); a Shell refused so
+searches for the wall that does not. Before it
 builds, a Draft refuses a drafted face that goes on, on its own plane or
 cylinder, into a face it does not draft (the hem-inset golden's wall end
 and the blank's end below it, split by the bend's tangent line): the edge
@@ -3792,6 +3877,10 @@ reference case.
   and a reference finds its body by the name it carries
   ([refused on the bodies](#refused-on-the-bodies)); a name two of them
   carry is refused, not told apart.
+- Telling a sound blend from a defective one by the gap it opens under
+  0.1 mm: between 0.01 and 0.1 mm both occur at every width
+  ([where the line is drawn](#where-the-line-is-drawn)), and what decides
+  it is not known.
 - A thin extrude of an OPEN profile: `thin` walls every closed loop, and an
   open polyline is refused as "sketch has no closed profile", naming its
   [open ends](../sketching/README.md#open-ends).
@@ -3811,6 +3900,11 @@ reference case.
     has to roll over the convex one's end, a joint round whose joint a
     tube's seam vertex cuts 0.37 mm short of a chamfer's crease (with the
     seam elsewhere it builds);
+  - a round that leaves its end open by a gap of 0.1 mm or more its
+    tolerances cover ([where the line is drawn](#where-the-line-is-drawn)):
+    two equal tubes' tee at R1 (0.93 mm where the rounds meet at the
+    saddle; 0.101 fits) and a round ending at a crease beside a drafted
+    side at R2.6 (0.143 mm, run on across the crease; 1.8 fits);
   - a Shell whose wall is thicker than a round inside it, that opens the
     side of a thin rib, or whose floor falls away to a drain, and a Shell
     with no open face (a sealed void);

@@ -141,7 +141,10 @@ strip cannot give to a sphere of R262.
   way: split the run at the vertex (a face split across the crease) or end
   the builder's contour there, neither of which BRepFilletAPI offers.
 - **Case:**
-  `solidcore/fillets/15437-fillet-round-ends-at-crease-beside-drafted-side`.
+  `solidcore/fillets/15437-fillet-round-ends-at-crease-beside-drafted-side`,
+  whose R2.6 is now refused for the 0.143 mm gap the run leaves at its end
+  ([where the line is drawn](modeling/README.md#where-the-line-is-drawn));
+  the size search finds 1.8.
 
 ### A size search seeds from one face's curvature at the edge's middle
 

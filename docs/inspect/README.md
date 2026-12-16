@@ -1599,8 +1599,9 @@ carrying `{kind, element?, tolerance_mm, reach_mm, vertex_mm?, reason}`
 ("a tolerance of X mm at (x, y, z) reaches face 'N', which it does not
 bound"); `reach_mm` is how far away that face or edge is, never more than
 the tolerance. **A loose entry fails `valid`**, whatever its width (the
-[thresholds](#the-thresholds)). A Fillet, Chamfer or Draft refuses its
-own result on one past 1e-3 mm, and a Fillet or Chamfer's refusal names the
+[thresholds](#the-thresholds)). A Fillet, Chamfer, Draft, Shell or direct
+edit refuses its own result on one, at any width the watch sees, that the
+body it acted on did not carry, and a Fillet or Chamfer's refusal names the
 place, the face it reaches and the short edges beside it
 ([modeling](../modeling/README.md#a-blend-that-leaves-a-gap-is-refused)). The watch is the RPC's alone: the
 validity check every regeneration runs (`Measure::CheckGeometry` without
@@ -1788,7 +1789,10 @@ shell's 1e-3 mm, Offset Faces and a Delete Face at 2e-4 to 3.5e-4 mm, and
 fillets of a twisted extrude at 5e-4 mm -- and every one the deep check was
 asked of (14) is self-intersecting to it; in most a vertex lies on a face
 it does not bound (`reach_mm` under 1e-6). One more, a Shell of the cam
-profile, carries 0.525 mm and is warned of first (below). The one entry
+profile, carries 0.525 mm. Measured one by one, none of them was the
+builder's approximation: each is a face lying on another or an edge under
+a micrometre long, and each is now refused by the feature that made it
+([where the line is drawn](../modeling/README.md#where-the-line-is-drawn)). The one entry
 outside the matrix, NIST's `ctc_02`, is a vertex 8.7e-5 mm from an edge it
 does not bound, where the deep check runs out of time. No healthy body has
 an entry. A floor of 0.1 mm would have caught one of these bodies and 1e-3
@@ -1811,14 +1815,18 @@ curves on its faces, or from a vertex to those curves' ends,
 `ShapeAnalysis_Edge`), not the number stamped on them: a builder stamps
 some vertices ten times wider than the gap there (a closed spline's round,
 0.13 mm over 0.013 mm), and those are not warned of. In the matrix 16
-actions are: rounds and chamfers of a thread flank (0.14 mm), a twisted
+actions were: rounds and chamfers of a thread flank (0.14 mm), a twisted
 extrude (0.22 mm) and fuzz designs (0.16 to 0.44 mm), and the cam profile's
-Shell (0.525 mm, loose as well). In the kernel cases two would be (their
+Shell (0.525 mm, loose as well). Each was wrong downstream, so a Fillet,
+Chamfer or Shell now refuses such a result instead and searches for the
+size that does not leave one
+([where the line is drawn](../modeling/README.md#where-the-line-is-drawn));
+the warning is left to the features that cannot. In the kernel cases two would be (their
 runner does not grade warnings): a round that comes out the wrong volume
 (0.14 mm, [known](../known-bugs.md#a-round-runs-on-across-a-crease-of-a-few-degrees-and-says-so))
 and the equal-tee round (0.93 mm, a vertex whose edges end that far apart;
-its volume is right, since the faces are); in the fuzz run, one chamfer
-(0.75 mm). The deep check passes all but the Shell: a vertex its edges miss
+its STEP round trip moves the volume 4e-5), both refused now; in the fuzz
+run, one chamfer (0.75 mm). The deep check passes all but the Shell: a vertex its edges miss
 is not a self-intersection, and only this sees it. At 0.2 mm the known-bad
 round would pass unwarned. Growth alone separates nothing -- a blend on a
 1e-7 mm box routinely leaves 1e-4 mm, a factor of 1e3 -- and a feature
@@ -1828,10 +1836,12 @@ come in at 0.104 and 0.108 mm, clean). The check costs one pass over a
 changed body's tolerances; the gap is measured only past the stamped
 threshold.
 
-`deep` stays diagnostic: the matrix's 55 deep failures without a loose
-entry are mostly Shells of plain boxes and cups at the shell's 1e-3 mm,
-and whether the analyzer is right about them has not been checked against
-a section.
+`deep` stays diagnostic. In the matrix's passing results of its blends,
+shells and direct edits (18,249, `--deep`), 155 fail it without a loose
+entry: 58 chamfers, 32 rounds, 9 Delete Faces and 56 Shells. Whether the
+analyzer is right about those has not been checked one by one; of the
+blends among them, some (rounds of `fuzz/15` that open a 0.055 mm gap)
+also broke a boolean through the place.
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`
