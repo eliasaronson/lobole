@@ -634,8 +634,6 @@ static constexpr uint64_t kGpuWaitSliceNs = 100'000'000; // 0.1 s
 static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
   VkSemaphore image_acquired_semaphore =
       wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
-  VkSemaphore render_complete_semaphore =
-      wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
   VkResult err;
   {
     watchdog::Label label("waiting on the GPU: swapchain image");
@@ -653,6 +651,10 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
     return;
 
   ImGui_ImplVulkanH_Frame* fd = &wd->Frames[wd->FrameIndex];
+  // By IMAGE, not by turn as the acquire's: the present waits on it, and only
+  // acquiring the same image again says that present is done with it.
+  VkSemaphore render_complete_semaphore =
+      wd->FrameSemaphores[wd->FrameIndex].RenderCompleteSemaphore;
   {
     {
       watchdog::Label label("waiting on the GPU: frame fence");
@@ -744,7 +746,7 @@ static bool FramePresent(ImGui_ImplVulkanH_Window* wd) {
   if (g_SwapChainRebuild || g_App.renderer.lost)
     return false;
   VkSemaphore render_complete_semaphore =
-      wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
+      wd->FrameSemaphores[wd->FrameIndex].RenderCompleteSemaphore;
   VkPresentInfoKHR info = {};
   info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
   info.waitSemaphoreCount = 1;
