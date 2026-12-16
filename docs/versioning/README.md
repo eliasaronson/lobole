@@ -466,6 +466,33 @@ the save stamp ([above](#unsaved-changes)), so a tolerance-only edit is
 autosaved like any other. A clean exit (the stamp at the last save, every
 slot) removes the sidecar; a dirty one keeps it.
 
+**A copy of the saved file is not unsaved work.** The stamp only grows, so a
+document can read dirty with its content as saved — a solve that put every
+placement back on its saved bits, an edit undone by hand. Offered back, such
+a sidecar was the saved file under another name, and "Recover autosave?" came
+up on projects the person had only looked at. So each slot keeps a hash of
+its content as opened or saved (`PartSlot::savedContent`, the hash of its
+`DocumentIO::*Fingerprint`: what a save would write, nothing a session moves),
+and before writing a dirty document `ui::AutosaveProject` compares: one whose
+content is as saved is not written, any copy an earlier autosave left of it
+is deleted, and it is stamped saved again — the title, `ping.dirty` and a
+clean exit then agree. The hashes cost one serialization of every document
+at open and at save.
+
+**Who autosaves.** `--headless` and `--hidden` instances autosave only when
+`--autosave` says so: they are an agent's, a generator's or a test's, no
+person's work lives in them, and they share the person's projects. A
+generator's build instance, autosaving on the person's interval, left
+sidecars beside the saved projects it had read and moved on from, or was
+stopped in the middle of, and the person's next open of one offered them
+back. The person's windowed app autosaves on the preference, as before.
+
+**Saved under another name.** A save under a new path (Save As, or a script
+that opened one project and saved what it made as another) clears the
+autosave of the project it was, as a save there would: its work is saved,
+in the new one. It used to stay and be offered on the next open of the old
+project.
+
 Where it goes:
 
 | project | sidecar |
@@ -534,7 +561,13 @@ A clean save clears every sidecar of the project it saved, and this
 instance's unsaved slot — never another instance's. Recovery:
 
 - GUI: on open, a "Recover autosave?" modal names how many documents have
-  newer work; accepting lays every recovered document over the project
+  newer work and when it was autosaved. It does not say what ended the
+  session that wrote it, because that is not known here: a crash, a stop
+  ([below](#a-stop-offers-unsaved-work-back): `tools/dev-watch.sh`
+  relaunching on every rebuild is one) and closing the window with unsaved
+  changes all leave one -- there is no unsaved-changes prompt, so the
+  sidecar is the only copy of what a close or an open of another project
+  dropped. "Open saved file" deletes it. Accepting lays every recovered document over the project
   (`ui::RecoverProject`). All or nothing — half from one session and half
   from another is a state nobody can reason about: every sidecar is read
   before any is laid over the project, and one that does not load refuses
@@ -1030,6 +1063,8 @@ hidden `[.reader_corpus]` case over generator output under `scratch/`
 | `tests/test_autosaver.cpp` `[autosave]` | sidecar paths, fires only when dirty + changed + due, a replaced document at the same version still autosaves; `Clear("")` takes this instance's unsaved slot and no other's; orphaned slots pruned beyond the count, never a live one; each slot's kind recorded, only a windowed instance's (or an unrecorded one) offered, the record going with its slot |
 | `tests/autosave_instances_smoke.py` | two instances on one state dir: each autosaves its own unsaved slot, and one's save leaves the other's alone |
 | `tests/test_save_stamp.cpp` `[savestamp]` | each kind of saved edit that regenerates nothing (tolerance, units, tube, print process, configuration, study, asset; assembly units and undo; drawing undo; a job's GUI and RPC edits and undo) reads dirty and clean after a save; a study run is not an edit; autosave writes them |
+| `tests/test_save_stamp.cpp` `[autosave]` | a solve that re-derives an unseated rider and puts it back on its saved bits is not an edit; a document (one or one of several) whose stamp moved with its content as saved gets no autosave, loses the one it had and reads saved; a save under another name clears the old project's autosave |
+| `tests/autosave_headless_smoke.py` | a `--headless` instance writes no autosave on the person's interval, and does with `--autosave` |
 | `tests/test_conventions.cpp` | every `Document` mutator regenerates or marks the edit; no new mutable accessor |
 | `tests/unsaved_edits_smoke.py` | the same edits over the RPC read `ping.dirty` until saved; reading the model does not |
 | `tests/test_projectstamp.cpp` `[stamp]` | stability, external edits, `.git/` and `geometry/` ignored at every depth, invalid never matching |
