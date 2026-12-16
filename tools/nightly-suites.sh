@@ -82,7 +82,7 @@ if [[ "$verdict" == green ]]; then
   ((passed < total)) && verdict=red
   failed="$(sed -n '/The following tests FAILED:/,/^Errors while running/p' "$log" \
     | grep -E '^\s+[0-9]+ - ' | sed -E 's/^\s+[0-9]+ - //; s/ \((Failed|Timeout|.*)\).*$//' \
-    | paste -sd ';' -)"
+    | paste -sd ';' - || true)" # a green log names none: not an error
   guifail="$(grep -aoE '[A-Za-z0-9_/]+ test failed' "$log" | sed 's/ test failed$//' | sort -u | paste -sd ';' - || true)"
   [[ -n "$guifail" ]] && failed="${failed:+$failed;}gui:$guifail"
 fi
