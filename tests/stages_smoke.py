@@ -7,7 +7,10 @@
 Exercises a two-stage pipeline (steel bar under load -> assembly with a motion
 study opening stage 1's project), covering:
 - skip-if-unchanged (`reused`);
-- module import trace + comment edit -> `rebuilt, unchanged` skipping downstream;
+- module import trace: a comment edit reruns nothing; a code edit that
+  builds the same -> `rebuilt, unchanged` skipping downstream;
+- a stage's saved project damaged after the run: it reruns, and so does the
+  stage that opened it (its content, not its stamp alone, is the key);
 - changed `params` -> downstream runs and output hash moves;
 - `--studies`: rebuild from nothing adopts stored FEM & motion results by input
   hash (`reused` + `from`), `study_status` agrees; changing load solves (`solved`);
@@ -459,10 +462,17 @@ def main() -> int:
                    dry.stdout)
             shutil.rmtree(out_copy)
 
-            # 3. Comment in s1's module -> --dry-run names module -> s1 rebuilds
+            # 3. A comment in s1's module reruns nothing; a code edit that
+            # builds the same -> --dry-run names module -> s1 rebuilds
             # with `rebuilt, unchanged`, s2 does not run (`reused`).
             (pkg / "mod_s1.py").write_text(
                 MOD_S1_PY + "\n# harmless comment\n", encoding="utf-8")
+            dry = run_cli(work, pipe_py, port, cfg_path, "--dry-run")
+            expect("s1: fresh" in dry.stdout and "s2: fresh" in dry.stdout,
+                   f"a comment reran a stage: {dry.stdout}")
+            (pkg / "mod_s1.py").write_text(MOD_S1_PY.replace(
+                "    app = st.app\n", "    app = st.app\n    _same = 0\n", 1),
+                encoding="utf-8")
             dry = run_cli(work, pipe_py, port, cfg_path, "--dry-run")
             expect(dry.returncode == 0, dry.stdout + dry.stderr)
             expect("s1: stale (" in dry.stdout and "mod_s1.py" in dry.stdout,
@@ -476,15 +486,34 @@ def main() -> int:
             expect(read_json(out_dir / "s2.json")["ran"] == "reused",
                    read_json(out_dir / "s2.json"))
 
-            # Comment in static helper module also invalidates only s1.
+            # A helper's value written another way invalidates only s1.
             (pkg / "mod_helper.py").write_text(
-                MOD_HELPER_PY + "\n# helper comment\n", encoding="utf-8")
+                MOD_HELPER_PY.replace("1.0", "1.0 * 1"), encoding="utf-8")
             res = run_cli(work, pipe_py, port, cfg_path)
             expect(res.returncode == 0, res.stdout + res.stderr)
             expect(read_json(out_dir / "s1.json")["ran"] == "rebuilt, unchanged",
                    read_json(out_dir / "s1.json"))
             expect(read_json(out_dir / "s2.json")["ran"] == "reused",
                    read_json(out_dir / "s2.json"))
+
+            # 3b. s1's saved project damaged after the run: s1 reruns (its
+            # output is not what it wrote) and s2 reruns (what it opened
+            # is not what it read), rather than either being reused.
+            s1_lob = Path(r1["outputs"]["saves"])
+            s1_lob = s1_lob if s1_lob.is_absolute() else out_dir / s1_lob
+            (s1_lob / "damage.json").write_text("{}", encoding="utf-8")
+            dry = run_cli(work, pipe_py, port, cfg_path, "--dry-run")
+            expect("s1: stale (" in dry.stdout and "output:" in dry.stdout
+                   and "s2: stale (" in dry.stdout and "file:" in dry.stdout,
+                   dry.stdout)
+            res = run_cli(work, pipe_py, port, cfg_path)
+            expect(res.returncode == 0, res.stdout + res.stderr)
+            expect(read_json(out_dir / "s1.json")["ran"] != "reused" and
+                   read_json(out_dir / "s2.json")["ran"] != "reused",
+                   "a damaged output was reused: " + res.stdout)
+            dry = run_cli(work, pipe_py, port, cfg_path, "--dry-run")
+            expect("s1: fresh" in dry.stdout and "s2: fresh" in dry.stdout,
+                   dry.stdout)
 
             # 4. Changed params value rebuilds s1, moves output hash, runs s2.
             prev_s1_proj = read_json(out_dir / "s1.json")["outputs"]["project"]
@@ -696,7 +725,8 @@ def main() -> int:
             # calc rebuilt to the same data: `rebuilt, unchanged`, report
             # stays reused
             (pkg / "chain_calc.py").write_text(
-                CHAIN_CALC_PY + "# a comment\n", encoding="utf-8")
+                CHAIN_CALC_PY + "_same = cfg.get('unused')\n",
+                encoding="utf-8")
             res = run_cli(work, chain, port, cfg_path)
             expect(res.returncode == 0, res.stdout + res.stderr)
             expect(read_json(out_ch / "calc.json")["ran"] ==

@@ -1557,6 +1557,14 @@ add_test(NAME stages_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(stages_smoke PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
 
+# What a lobole.stages stage is keyed on (docs/scripting/sdk.md#what-a-stage-is-keyed-on):
+# a module's syntax tree by the functions that ran, a JSON file by the
+# values read, a code memo's keys handed on, and a project a stage wrote or
+# opened by its content (damaged, both rerun). No app.
+add_test(NAME stages_keys
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/stages_keys_test.py)
+set_tests_properties(stages_keys PROPERTIES TIMEOUT 180)
+
 # An uncertain volume says so in the reply that reports it: with the
 # integrator's halvings capped at zero (LOBOLE_TEST_INTEGRATE_HALVINGS), a
 # body trimmed by intersection curves carries its uncertainty and a warning

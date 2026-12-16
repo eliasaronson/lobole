@@ -559,12 +559,13 @@ Stages can be Python functions (`@p.stage(...)`) or standalone scripts
 reading `stages.current()`), both bounded optionally by `cap_s` seconds.
 
 - **Freshness and skipping.** Each stage hashes its `after` dependencies, its
-  canonical JSON `params`, the SHA-256 of every Python module imported under the
-  pipeline directory or `roots=` (excluding `out`), and a disk stamp of its
-  saved project. Unchanged stages are skipped (`ran: "reused"`); if a stage
-  rebuilds because a module changed and yields the exact same
-  `input_hashes()["project"]`, it records `ran: "rebuilt, unchanged"` and
-  unchanged downstream stages stay skipped.
+  canonical JSON `params`, every Python module it imported and file it read
+  under the pipeline directory or `roots=` (excluding `out`), the projects
+  under `out` it opened and wrote, and a disk stamp of its saved project:
+  [what a stage is keyed on](#what-a-stage-is-keyed-on). Unchanged stages
+  are skipped (`ran: "reused"`); if a stage rebuilds because a module
+  changed and yields the exact same `input_hashes()["project"]`, it records
+  `ran: "rebuilt, unchanged"` and unchanged downstream stages stay skipped.
 - **Where module names start.** A module is named relative to the git
   checkout holding the pipeline, else to the pipeline directory. A `.git`
   counts only when git would take it for a repository (a directory with a
@@ -588,16 +589,22 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
   receipt (`ran: "skipped"`) whose failure names the stage that failed and
   its first failure, so a reader of that receipt sees why, and the next run
   runs it. `--keep-going` still runs the stages that do not depend on it.
+- **What failed last runs first.** A stage whose last run failed runs as
+  early as its `after` allows (it, and what it waits for, before the
+  stages that need not precede it): what failed last time is what most
+  likely fails again, and found first it costs the time of what it waits
+  for, not of every stage declared before it.
 - **Pure-Python work shared across stages.** `st.code_memo(name, fn)` runs
   a module-level function of no arguments (a layout, a search: Python that
   asks no app) once for the whole pipeline. On a miss it runs in a clean
   child process under the module trace and its value is pickled to
-  `<out>/memos/code/<name>.pickle` beside the SHA-256 of every file it
-  imported or opened there (generator sources, their data files, other
-  stages' receipts). Any stage answers from it while each of those files is
-  unchanged, and hashing them puts them in that stage's own module trace,
-  exactly as if it had computed the value itself. `--recompute` and
-  `--check` compute it again.
+  `<out>/memos/code/<name>.pickle` beside its keys: every module it
+  imported, every data file it read through `load_json`, every other file
+  it opened there (other stages' receipts), each keyed as a stage keys it
+  ([what a stage is keyed on](#what-a-stage-is-keyed-on)). Any stage
+  answers from it while each key is unchanged, and takes the memo's keys
+  as its own, exactly as if it had computed the value itself. `--recompute`
+  and `--check` compute it again.
 - **Modes.** By default, studies do not solve (`st.study()` / `st.motion()`
   return `how: "reused"` if an input-hash match exists, else `"unchecked"`, and
   `st.reading()` returns `"unchecked"`). `--studies` solves missing or moved
@@ -639,4 +646,66 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
   output`: it runs only if that stage's rerun moves its output, so the
   lines name an edit's whole possible scope.
 
-`stages_smoke` gates it.
+`stages_smoke` gates it, and `stages_keys` (no app) the keys below.
+
+### What a stage is keyed on
+
+A stage reruns when something its result could depend on moved, and only
+then; a key finer than a file is what keeps an edit from rerunning every
+stage that imports the file it is in.
+
+- **A Python module: its syntax tree, by the functions that ran.** The
+  key is the module's AST without docstrings (comments are not in it),
+  with the body of every function that did not run in the stage left out
+  (`py:`; the qualified names that ran are the receipt's `inputs.ran`).
+  What ran is recorded with `sys.monitoring`, one `PY_START` per code
+  object, disabled after its first call, so it costs nothing measurable.
+  Module-level code, a class body, a decorator or a default argument runs
+  where the def does and always counts; so does a docstring the stage reads
+  as data (`f.__doc__` in any of its modules keys every `f`'s docstring).
+- **A module-level constant: where something keyed reads it.** A
+  module-level `NAME = value` whose value only computes (no call but a
+  builtin constructor or `math`/`numpy`/`os.path`) and that nothing else
+  binds (no second assignment, no `global` rebinding it) is its own unit:
+  it is in the key only when code in the key reads it -- the module's own
+  module-level code, a body that ran, another constant that is in, or
+  another of the stage's modules through `alias.NAME` or `from m import
+  NAME` (or `getattr(alias, "NAME")`). The modules' keys are taken together
+  for that; a function's own local of an alias's name is not the alias. A
+  module used as a value (passed, `getattr` by a name not written out, its
+  `__dict__`) has every constant read, as does one whose code calls
+  `globals()`, and every module does once any of them uses `eval` or
+  `exec`. So `SPRING_MODEL_OVER` edited reruns the stages whose code reads
+  it, not every stage that imports the module. Why that is enough: what a stage
+  does is decided by the code that ran, the data it read and its
+  upstream inputs; a body that did not run can start running only after
+  one of those changed, which reruns the stage anyway. A stage that forks
+  or starts a Python child process (a pool) cannot see what ran there, so
+  its modules are keyed whole (`pyall:`), as is a module the stage only
+  read as text.
+- **A data file read through `stages.load_json`: the values read.** Inside
+  a stage, `load_json(path)` hands out a dict that records what is read of
+  it, by key path (`inputs.reads`): a value (`d[k]` of a number, a string
+  or a list), a dict's key set (iteration, `len`, `in`, a missing key), or
+  a whole subtree when it is compared, printed, copied, pickled or
+  changed. An edit to a value nothing read leaves the stage fresh, and
+  `--dry-run` names the first key path that moved
+  (`module:fs_hardpoints.json [PICKUPS.front.left.uca_front]`). A raw
+  `open()` of the same file keys the whole file. Outside a stage it is
+  `json.load`.
+- **Any other file: its bytes**, as is a receipt's key from before these
+  kinds.
+- **The projects it opened and wrote: their content.** `lobole.client`'s
+  request hook shows the stage every path under `out` it hands the app.
+  What it saves, exports or renders is an output (`outputs.files`), what it
+  opens or imports an input (`inputs.files`), each with a digest of its
+  files' bytes (`content_digest`: `.git` left out, and in a JSON file the
+  keys a save writes about when and how long, `checked_at` and `seconds`,
+  so the same model saved twice has one digest). Freshness re-checks both:
+  a project changed since its stage wrote it reruns that stage
+  (`output:<path> (changed since it was written)`), and one that differs
+  from what a stage read reruns the reader (`file:<path> (changed since
+  read)`), even when the stage upstream handed on the same input hash. A
+  file a stage reads and then rewrites is its output. The digests are
+  cached in `<out>/.content-digests.json` by the files' stat (size, times,
+  inode).

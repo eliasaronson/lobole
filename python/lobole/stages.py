@@ -31,7 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from lobole.client import pop_observer, push_observer
+from lobole.client import (pop_observer, pop_request_hook, push_observer,
+                           push_request_hook)
 from lobole.errors import Refused, SdkError
 from lobole.sdk import App, connect
 
@@ -39,7 +40,7 @@ from lobole.sdk import App, connect
 RECEIPT_SCHEMA = "lobole.stage-receipt/1"
 SUMMARY_SCHEMA = "lobole.pipeline-summary/1"
 MEMO_SCHEMA = "lobole.stage-memo/1"
-CODE_MEMO_SCHEMA = "lobole.code-memo/1"
+CODE_MEMO_SCHEMA = "lobole.code-memo/2"
 
 MODES = ("default", "studies", "recompute", "check")
 
@@ -240,10 +241,20 @@ class _TraceState:
     read: set[str] = field(default_factory=set)
     written: set[str] = field(default_factory=set)
     executed: set[str] = field(default_factory=set)
+    # load_json's files, and what was read of each ({entry: digest})
+    json_files: set[Path] = field(default_factory=set)
+    json_reads: dict[Path, dict[str, str]] = field(default_factory=dict)
+    json_seen: set[tuple[int, tuple[Any, ...], str]] = field(
+        default_factory=set)
+    # the keys of the code memos this stage was answered from
+    memo_keys: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
-    if not _ACTIVE_TRACERS:
+    if event == "subprocess.Popen":
+        _python_child(args)
+        return
+    if not _ACTIVE_TRACERS or _QUIET[0]:
         return
     if event == "open":
         if not args or args[0] is None or isinstance(args[0], int):
@@ -333,6 +344,9 @@ def _static_local_imports(entry_file: Path, watch_roots: Sequence[Path],
     return seen
 
 
+_Keys = tuple[dict[str, str], dict[str, list[str]], dict[str, dict[str, str]]]
+
+
 def _collect_watched_modules(
     raw_reads: Iterable[str],
     raw_writes: Iterable[str],
@@ -344,18 +358,31 @@ def _collect_watched_modules(
     t_start: float,
     allow_static_roots: bool = True,
     pipeline_file: Path | None = None,
-) -> dict[str, str]:
+    *,
+    tracer: _TraceState | None = None,
+    ran: _RanRecorder | None = None,
+    imported: set[Path] | None = None,
+    keep_out: bool = False,
+) -> _Keys:
+    """A stage's keys on the files under its watched roots: (modules
+    {name: key}, ran {name: [qualified names]}, reads {name: {entry:
+    digest}}). An imported module is keyed on its syntax tree and the
+    bodies of the functions that ran (`ran`; every body when it is None
+    or blind); a file read through load_json and nothing else, on what was
+    read of it; any other file, on its bytes. A code memo the stage was
+    answered from adds its own keys (`tracer.memo_keys`)."""
     written: set[Path] = set()
     for w in raw_writes:
         p = _source_path_for(w)
         if p is not None:
             written.add(p)
 
-    candidates: set[Path] = set()
+    raw: set[Path] = set()
     for r in raw_reads:
         p = _source_path_for(r)
         if p is not None:
-            candidates.add(p)
+            raw.add(p)
+    candidates: set[Path] = set(raw)
     for ef in extra_files:
         p = _source_path_for(str(ef))
         if p is not None:
@@ -373,13 +400,49 @@ def _collect_watched_modules(
                 _static_local_imports(c, watch_roots, static_more)
         candidates |= static_more
 
+    # what ran, by file; what was read of each JSON; the memos' own keys
+    ran_by: dict[Path, set[str] | None] = {}
+    blind = ran is None or ran.blind is not None
+    if ran is not None:
+        for fname, quals in ran.ran.items():
+            sp = _source_path_for(fname)
+            if sp is not None:
+                ran_by.setdefault(sp, set()).update(quals)  # type: ignore[union-attr]
+    json_by: dict[Path, dict[str, str]] = {}
+    if tracer is not None:
+        for jp in tracer.json_files:
+            json_by.setdefault(jp, {})
+        for jp, entries in tracer.json_reads.items():
+            json_by.setdefault(jp, {}).update(entries)
+    memo_full: set[Path] = set()
+    memo_py: set[Path] = set()
+    for mk in (tracer.memo_keys if tracer is not None else []):
+        for rel, key in (mk.get("modules") or {}).items():
+            mp = _resolve_module_key(rel, pipeline_dir, repo_root)
+            mp = _source_path_for(str(mp)) or mp
+            candidates.add(mp)
+            if key.startswith(_PY_KEY):
+                memo_py.add(mp)
+                cur = ran_by.setdefault(mp, set())
+                if cur is not None:
+                    cur.update((mk.get("ran") or {}).get(rel, []))
+            elif key.startswith(_PYALL_KEY):
+                memo_py.add(mp)
+                memo_full.add(mp)
+            elif key.startswith(_JSON_KEY):
+                json_by.setdefault(mp, {}).update(
+                    (mk.get("reads") or {}).get(rel, {}))
+            else:
+                raw.add(mp)
+    candidates |= set(json_by)
+
     anchor = repo_root or pipeline_dir
     out_resolved = out_dir.resolve()
-    modules: dict[str, str] = {}
+    keep: list[tuple[Path, str]] = []
     for p in sorted(candidates):
         if p in written:
             continue
-        if p.is_relative_to(out_resolved):
+        if p.is_relative_to(out_resolved) and not keep_out:
             continue
         if not any(p.is_relative_to(rt) for rt in watch_roots):
             continue
@@ -387,14 +450,107 @@ def _collect_watched_modules(
             key = p.relative_to(anchor).as_posix()
         except ValueError:
             key = str(p)
+        keep.append((p, key))
+    # the Python modules' keys are taken together: a constant is keyed
+    # where any of them reads it (_py_keys)
+    py_mods: dict[Path, set[str] | None] = {}
+    for p, _key in keep:
+        if p.suffix != ".py" or not p.is_file():
+            continue
+        if (imported is None or p in imported or p in memo_py) and not (
+                blind or p in memo_full):
+            py_mods[p] = set(ran_by.get(p) or ())
+        else:
+            py_mods[p] = None
+    with _quiet():
+        py_keys = _py_keys(py_mods)
+    modules: dict[str, str] = {}
+    ran_out: dict[str, list[str]] = {}
+    reads_out: dict[str, dict[str, str]] = {}
+    for p, key in keep:
         try:
             if p.stat().st_mtime > t_start:
                 modules[key] = "edited during the run"
-            else:
-                modules[key] = _sha256_file(p)
+                continue
+            with _quiet():
+                if p in py_keys:
+                    modules[key] = py_keys[p]
+                    ran_set = py_mods[p]
+                    if ran_set is not None and modules[key].startswith(
+                            _PY_KEY):
+                        ran_out[key] = sorted(ran_set)
+                elif p in json_by and p not in raw:
+                    entries = dict(sorted(json_by[p].items()))
+                    modules[key] = _JSON_KEY + _sha256_text(
+                        _canonical_json(entries))
+                    reads_out[key] = entries
+                else:
+                    modules[key] = _sha256_file(p)
         except OSError:
             modules[key] = "missing"
-    return dict(sorted(modules.items()))
+    return (dict(sorted(modules.items())), dict(sorted(ran_out.items())),
+            dict(sorted(reads_out.items())))
+
+
+def _imported_files() -> set[Path]:
+    """The source files of every module this process has imported."""
+    out: set[Path] = set()
+    for mod in list(sys.modules.values()):
+        mf = getattr(mod, "__file__", None)
+        sp = _source_path_for(mf) if mf else None
+        if sp is not None:
+            out.add(sp)
+    return out
+
+
+def _current_keys(
+    keys: Mapping[str, str], ran: Mapping[str, Sequence[str]],
+    reads: Mapping[str, Mapping[str, str]], resolve: Callable[[str], Path],
+) -> dict[str, tuple[str, str | None]]:
+    """{name: (the key it has now, in the kind it was taken, and for a JSON
+    key the first entry that moved)} of a receipt's or memo's keys; the
+    Python modules' taken together, as they were (_py_keys). A file gone
+    is ("missing", None)."""
+    out: dict[str, tuple[str, str | None]] = {}
+    py: dict[Path, Iterable[str] | None] = {}
+    names: dict[Path, str] = {}
+    for rel, old in keys.items():
+        p = resolve(rel)
+        if not p.is_file():
+            out[rel] = ("missing", None)
+        elif str(old).startswith((_PY_KEY, _PYALL_KEY)):
+            py[p] = (ran.get(rel) or ()) if str(old).startswith(_PY_KEY) \
+                else None
+            names[p] = rel
+        else:
+            out[rel] = _current_key(p, str(old), reads.get(rel))
+    with _quiet():
+        for p, k in _py_keys(py).items():
+            out[names[p]] = (k, None)
+    return out
+
+
+def _current_key(path: Path, old: str,
+                 reads: Mapping[str, str] | None) -> tuple[str, str | None]:
+    """(the key a data file or other file has now, in the kind `old` was
+    taken, and for a JSON key the first entry that moved)."""
+    with _quiet():
+        if old.startswith(_JSON_KEY):
+            try:
+                cur = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return "unreadable", None
+            entries = {}
+            moved = None
+            for name, dig in sorted((reads or {}).items()):
+                keys, kind = json.loads(name)
+                now = _json_entry(cur, keys, kind)
+                entries[name] = now
+                if now != dig and moved is None:
+                    moved = ".".join(str(k) for k in keys) or "(root)"
+            return (_JSON_KEY + _sha256_text(_canonical_json(entries)),
+                    moved)
+        return _sha256_file(path), None
 
 
 def _resolve_module_key(key: str, pipeline_dir: Path,
@@ -414,6 +570,906 @@ def _mode_satisfies(prev_mode: str | None, cur_mode: str) -> bool:
     if cur_mode == "default":
         return prev_mode in ("default", "studies", "recompute")
     return False
+
+
+# ---------------------------------------------------------------------------
+# What a stage's result depends on, finer than a file
+# (docs/scripting/sdk.md#staged-pipelines: what a stage is keyed on).
+#
+# A Python module is keyed on its syntax tree without docstrings (comments
+# are not in it), with the body of every function that did not run in the
+# stage left out ("py:"; "pyall:" keeps every body). A JSON file read through
+# load_json is keyed on the values the stage read ("json:"). Anything else
+# is the SHA-256 of its bytes, as is a receipt's key from before.
+
+_PY_KEY = "py:"
+_PYALL_KEY = "pyall:"
+_JSON_KEY = "json:"
+_KEY_SALT = f"lobole.stages-keys/2 python {sys.version_info[0]}.{sys.version_info[1]}"
+
+_QUIET = [0]          # >0: the pipeline's own reads, not the stage's
+
+
+@contextmanager
+def _quiet():
+    _QUIET[0] += 1
+    try:
+        yield
+    finally:
+        _QUIET[0] -= 1
+
+
+def _is_docstring(stmt: ast.stmt) -> bool:
+    return (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)
+            and isinstance(stmt.value.value, str))
+
+
+class _DropDocstrings(ast.NodeTransformer):
+    def _strip(self, node: Any) -> Any:
+        body = getattr(node, "body", None)
+        if body and _is_docstring(body[0]):
+            node.body = body[1:] or [ast.Pass()]
+        self.generic_visit(node)
+        return node
+
+    visit_Module = visit_ClassDef = _strip
+    visit_FunctionDef = visit_AsyncFunctionDef = _strip
+
+
+@dataclass
+class _Refs:
+    """What a piece of code can read: names (of its own module), `A.x` on
+    an import alias, `from m import x`, an alias used as a value (the
+    module escapes: anything of it can be read), and whether it reaches
+    globals dynamically (`globals()`, `vars()`, `eval`, `__dict__`)."""
+    names: set[str] = field(default_factory=set)
+    attrs: set[tuple[str, str]] = field(default_factory=set)
+    imports: set[tuple[str, str]] = field(default_factory=set)
+    escapes: set[str] = field(default_factory=set)
+    dynamic: bool = False
+
+
+def _own_locals(fn: ast.AST) -> set[str]:
+    """The names a function binds in its own scope (its arguments, what it
+    assigns, the defs and classes it holds, `for`/`with`/`except` names),
+    less what it declares `global` or imports: a name it binds shadows a
+    module alias of that name everywhere in it. Nested scopes and
+    comprehension targets are not its own."""
+    out: set[str] = set()
+    glob: set[str] = set()
+    imported: set[str] = set()
+    args = getattr(fn, "args", None)
+    if isinstance(args, ast.arguments):
+        for x in args.posonlyargs + args.args + args.kwonlyargs:
+            out.add(x.arg)
+        for va in (args.vararg, args.kwarg):
+            if va is not None:
+                out.add(va.arg)
+    stack = list(getattr(fn, "body", []))
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                          ast.ClassDef)):
+            out.add(n.name)
+            continue            # its own scope
+        if isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp,
+                          ast.DictComp, ast.GeneratorExp)):
+            continue
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store,
+                                                          ast.Del)):
+            out.add(n.id)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            out.add(n.name)
+        elif isinstance(n, ast.Global):
+            glob.update(n.names)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for al in n.names:
+                imported.add((al.asname or al.name).split(".")[0])
+        stack.extend(ast.iter_child_nodes(n))
+    return out - glob - imported
+
+
+def _refs_of(node: ast.AST, aliases: Mapping[str, Any],
+             shadowed: Iterable[str] = ()) -> _Refs:
+    """What `node` can read (_Refs). `shadowed`: names that are not the
+    module aliases of that name here (a function's own locals)."""
+    r = _Refs()
+    hidden = set(shadowed)
+    al = {k: v for k, v in aliases.items() if k not in hidden}
+    bases: set[int] = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Attribute):
+            v = n.value
+            if isinstance(v, ast.Name) and v.id in al:
+                r.attrs.add((v.id, n.attr))
+                bases.add(id(v))
+                if n.attr == "__dict__":
+                    r.escapes.add(v.id)
+            elif (isinstance(v, ast.Call) and isinstance(v.func, ast.Name)
+                  and v.func.id == "__import__" and v.args
+                  and isinstance(v.args[0], ast.Constant)
+                  and isinstance(v.args[0].value, str)):
+                # __import__("m").x
+                r.imports.add((v.args[0].value, n.attr))
+                bases.add(id(v.func))
+        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+              and n.func.id in ("getattr", "hasattr") and len(n.args) >= 2
+              and isinstance(n.args[0], ast.Name) and n.args[0].id in al
+              and isinstance(n.args[1], ast.Constant)
+              and isinstance(n.args[1].value, str)):
+            # getattr(M, "NAME", ...): an attribute by its name
+            r.attrs.add((n.args[0].id, n.args[1].value))
+            bases.add(id(n.args[0]))
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            for a in n.names:
+                r.imports.add((n.module, a.name))
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and (
+                n.func.id == "globals"
+                or (n.func.id == "vars" and not n.args)):
+            # its own module's globals by name
+            r.escapes.add("")
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            r.names.add(n.id)
+            if n.id in ("eval", "exec"):
+                r.dynamic = True
+            if n.id == "__import__" and id(n) not in bases:
+                r.dynamic = True
+            if n.id in al and id(n) not in bases:
+                r.escapes.add(n.id)
+    return r
+
+
+def _bound_names(stmt: ast.stmt) -> set[str]:
+    out: set[str] = set()
+    for n in ast.walk(stmt):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store,
+                                                          ast.Del)):
+            out.add(n.id)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                            ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                out.add((a.asname or a.name).split(".")[0])
+        elif isinstance(n, ast.Global):
+            out.update(n.names)
+    return out
+
+
+_PURE_CALLS = frozenset((
+    "dict", "list", "tuple", "set", "frozenset", "float", "int", "str",
+    "bool", "round", "abs", "min", "max", "sum", "len", "sorted", "range",
+    "zip", "enumerate", "reversed", "any", "all", "map", "filter"))
+_PURE_MODULES = frozenset(("math", "np", "numpy", "os.path"))
+
+
+def _pure(expr: ast.AST) -> bool:
+    """Whether evaluating `expr` at import can do nothing but compute its
+    value: no call but to a builtin constructor or math, no walrus, no
+    yield. A lambda's body does not run there."""
+    for n in ast.walk(expr):
+        if isinstance(n, (ast.NamedExpr, ast.Yield, ast.YieldFrom,
+                          ast.Await)):
+            return False
+        if isinstance(n, ast.Call):
+            f = n.func
+            if isinstance(f, ast.Name) and f.id in _PURE_CALLS:
+                continue
+            if isinstance(f, ast.Attribute):
+                base = ast.unparse(f.value)
+                if base in _PURE_MODULES:
+                    continue
+            return False
+    return True
+
+
+def _const_targets(stmt: ast.stmt) -> list[str] | None:
+    """The names a module-level constant assignment binds (`X = ...`,
+    `A, B = ...`, `X: T = ...` with a pure value), else None."""
+    if isinstance(stmt, ast.Assign):
+        names: list[str] = []
+        for t in stmt.targets:
+            elts = t.elts if isinstance(t, ast.Tuple) else [t]
+            for e in elts:
+                if not isinstance(e, ast.Name):
+                    return None
+                names.append(e.id)
+        return names if _pure(stmt.value) else None
+    if (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+            and stmt.value is not None and _pure(stmt.value)):
+        return [stmt.target.id]
+    return None
+
+
+class _Skeleton(ast.NodeTransformer):
+    """The module with every function's body taken out (its decorators,
+    arguments and defaults stay: they run where the def does), each body's
+    digest and what it reads kept by the function's qualified name."""
+
+    def __init__(self, aliases: Mapping[str, Any]) -> None:
+        self.stack: list[str] = []
+        self.bodies: dict[str, list[str]] = {}
+        self.body_refs: dict[str, _Refs] = {}
+        self.aliases = aliases
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> Any:
+        self.stack.append(node.name)
+        self.generic_visit(node)
+        self.stack.pop()
+        return node
+
+    def _func(self, node: Any) -> Any:
+        qual = ".".join(self.stack + [node.name])
+        body = ast.Module(body=node.body, type_ignores=[])
+        self.bodies.setdefault(qual, []).append(
+            _sha256_text(ast.dump(body)))
+        r = _refs_of(body, self.aliases, _own_locals(node))
+        prev = self.body_refs.get(qual)
+        if prev is not None:
+            r = _merge_refs(prev, r)
+        self.body_refs[qual] = r
+        node.body = [ast.Expr(ast.Constant(qual))]
+        return node
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _func
+
+
+def _merge_refs(a: _Refs, b: _Refs) -> _Refs:
+    return _Refs(a.names | b.names, a.attrs | b.attrs, a.imports | b.imports,
+                 a.escapes | b.escapes, a.dynamic or b.dynamic)
+
+
+@dataclass
+class _PyUnits:
+    skeleton: str                       # the module: bodies, docstrings and
+    #                                     constants out
+    skeleton_refs: _Refs
+    bodies: dict[str, list[str]]        # qualname -> its bodies' digests
+    body_refs: dict[str, _Refs]
+    consts: dict[str, str]              # a module-level constant -> digest
+    const_refs: dict[str, _Refs]
+    aliases: dict[str, set[str]]        # import alias -> module names
+    docs: dict[str, list[str]]          # a def's or class's name -> its
+    #                                     docstrings' digests ("" the module)
+    doc_reads: set[str]                 # names whose `.__doc__` it reads
+    reads_own_doc: bool                 # a bare `__doc__`: its own
+
+
+_PY_UNITS: dict[str, _PyUnits | None] = {}
+# where a pipeline keeps the units it parsed, by the source's digest
+# (<out>/.py-units): a dry run parses only what changed
+_PY_UNITS_DIR: list[Path | None] = [None]
+
+
+def _py_units(path: Path) -> _PyUnits | None:
+    """A module's units, or None when it does not parse (then it is keyed
+    on its bytes)."""
+    data = path.read_bytes()
+    k = hashlib.sha256(_KEY_SALT.encode() + b"\0" + data).hexdigest()
+    if k in _PY_UNITS:
+        return _PY_UNITS[k]
+    cache = (_PY_UNITS_DIR[0] / f"{k}.pickle"
+             if _PY_UNITS_DIR[0] is not None else None)
+    if cache is not None and cache.is_file():
+        try:
+            with _quiet(), cache.open("rb") as f:
+                got = pickle.load(f)
+            if isinstance(got, _PyUnits):
+                _PY_UNITS[k] = got
+                return got
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError,
+                ValueError):
+            pass
+    got = _parse_units(data, path)
+    _PY_UNITS[k] = got
+    if cache is not None and got is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_name(f"{cache.name}.tmp{os.getpid()}")
+            with tmp.open("wb") as f:
+                pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+    return got
+
+
+def _parse_units(data: bytes, path: Path) -> _PyUnits | None:
+    try:
+        tree = ast.parse(data, filename=str(path))
+    except (SyntaxError, ValueError):
+        return None
+    docs: dict[str, list[str]] = {}
+    doc_reads: set[str] = set()
+    own = False
+    # import alias -> every module it is bound to anywhere in the file
+    aliases: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                              ast.AsyncFunctionDef))
+                and body and _is_docstring(body[0])):
+            docs.setdefault(getattr(node, "name", ""), []).append(
+                _sha256_text(body[0].value.value))  # type: ignore[attr-defined]
+        if isinstance(node, ast.Attribute) and node.attr == "__doc__":
+            v = node.value
+            if isinstance(v, ast.Name):
+                doc_reads.add(v.id)
+            elif isinstance(v, ast.Attribute):
+                doc_reads.add(v.attr)
+        elif isinstance(node, ast.Name) and node.id == "__doc__":
+            own = True
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                aliases.setdefault(a.asname or a.name.split(".")[0],
+                                   set()).add(a.name if a.asname
+                                              else a.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            # `from pkg import mod` may bind a module: the stage's modules
+            # say whether one is called that (`_py_keys`)
+            for a in node.names:
+                aliases.setdefault(a.asname or a.name, set()).add(
+                    f"{node.module}.{a.name}")
+    tree = _DropDocstrings().visit(tree)
+    # module-level constants: a unit each, keyed only where something the
+    # stage keys reads it; a name bound anywhere else at module level (or
+    # rebound by a function's `global`) stays in the skeleton
+    cands: dict[str, list[ast.stmt]] = {}
+    other_bound: set[str] = set()
+    for stmt in tree.body:
+        names = _const_targets(stmt)
+        if names is None:
+            other_bound |= _bound_names(stmt) if not isinstance(
+                stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ) else {stmt.name}
+        else:
+            for n in names:
+                cands.setdefault(n, []).append(stmt)
+    for g in ast.walk(tree):
+        if isinstance(g, ast.Global):
+            other_bound.update(g.names)
+    sep: dict[int, ast.stmt] = {}
+    for name, stmts in cands.items():
+        if name in other_bound or len(stmts) > 1:
+            continue
+        s = stmts[0]
+        if all(nm not in other_bound and len(cands[nm]) == 1
+               for nm in (_const_targets(s) or [])):
+            sep[id(s)] = s
+    consts: dict[str, str] = {}
+    const_refs: dict[str, _Refs] = {}
+    for s in sep.values():
+        dig = _sha256_text(ast.dump(s))
+        r = _refs_of(s.value, aliases)  # type: ignore[attr-defined]
+        for nm in _const_targets(s) or []:
+            consts[nm] = dig
+            const_refs[nm] = r
+    tree.body = [s for s in tree.body if id(s) not in sep]
+    sk = _Skeleton(aliases)
+    tree = sk.visit(tree)
+    return _PyUnits(_sha256_text(ast.dump(tree)), _refs_of(tree, aliases),
+                    sk.bodies, sk.body_refs, consts, const_refs, aliases,
+                    docs, doc_reads, own)
+
+
+def _doc_reads(paths: Iterable[Path]) -> frozenset[str]:
+    """The names whose docstring any of these modules reads (`X.__doc__`):
+    a docstring read as data is keyed like code."""
+    out: set[str] = set()
+    for p in paths:
+        if p.suffix != ".py":
+            continue
+        try:
+            u = _py_units(p)
+        except OSError:
+            continue
+        if u is not None:
+            out |= u.doc_reads
+    return frozenset(out)
+
+
+def _py_keys(mods: Mapping[Path, Iterable[str] | None]) -> dict[Path, str]:
+    """The keys of a stage's Python modules, taken together: each module's
+    skeleton, the bodies of its functions that ran (`mods[path]`; every
+    body when None: "pyall:"), the docstrings the stage reads as data, and
+    the module-level constants something of that reads -- its own code,
+    another module's through `alias.NAME` or `from m import NAME`, another
+    constant -- found to a fixed point. A module used as a value (passed,
+    `getattr` on it, its `__dict__`) has every constant read; so does
+    every module when any of them reaches globals dynamically."""
+    units: dict[Path, _PyUnits] = {}
+    keys: dict[Path, str] = {}
+    for p in mods:
+        u = _py_units(p)
+        if u is None:
+            keys[p] = _sha256_file(p)
+        else:
+            units[p] = u
+    by_stem: dict[str, list[Path]] = {}
+    for p in units:
+        by_stem.setdefault(p.stem, []).append(p)
+
+    def targets(mod_name: str) -> list[Path]:
+        return by_stem.get(mod_name.split(".")[-1], [])
+
+    doc_names: set[str] = set()
+    for u in units.values():
+        doc_names |= u.doc_reads
+    want: dict[Path, set[str]] = {p: set() for p in units}
+    full: set[Path] = set()
+    every = False
+    seen: set[tuple[Path, str]] = set()
+    work: list[tuple[Path, _Refs]] = []
+    for p, u in units.items():
+        ran = mods[p]
+        work.append((p, u.skeleton_refs))
+        for q, r in u.body_refs.items():
+            if ran is None or q in set(ran):
+                work.append((p, r))
+    while work:
+        p, r = work.pop()
+        u = units[p]
+        if r.dynamic:
+            every = True
+        for nm in r.names:
+            if nm in u.consts and (p, nm) not in seen:
+                seen.add((p, nm))
+                want[p].add(nm)
+                work.append((p, u.const_refs[nm]))
+        hits: list[tuple[str, str]] = [
+            (m, x) for a, x in r.attrs for m in u.aliases.get(a, ())]
+        hits += list(r.imports)
+        whole: list[Path] = [t for a in r.escapes
+                             for m in u.aliases.get(a, ()) for t in targets(m)]
+        if "" in r.escapes:         # globals(): its own, by name
+            whole.append(p)
+        for mod_name, x in hits:
+            for t in targets(mod_name):
+                tu = units[t]
+                if x == "*":        # from m import *: all of it
+                    whole.append(t)
+                    continue
+                if x in tu.consts and (t, x) not in seen:
+                    seen.add((t, x))
+                    want[t].add(x)
+                    work.append((t, tu.const_refs[x]))
+        for t in whole:
+            if t not in full:
+                full.add(t)
+                for x, xr in units[t].const_refs.items():
+                    if (t, x) not in seen:
+                        seen.add((t, x))
+                        want[t].add(x)
+                        work.append((t, xr))
+    for p, u in units.items():
+        ran = mods[p]
+        names = sorted(u.bodies) if ran is None else sorted(
+            q for q in set(ran) if q in u.bodies)
+        parts = [_KEY_SALT, u.skeleton]
+        for q in names:
+            parts.append(q + "=" + ",".join(u.bodies[q]))
+        consts = sorted(u.consts) if every else sorted(want[p])
+        for c in consts:
+            parts.append(f"const {c}={u.consts[c]}")
+        wanted = doc_names | ({""} if u.reads_own_doc else set())
+        for n in sorted(wanted & set(u.docs)):
+            parts.append(f"doc {n}=" + ",".join(u.docs[n]))
+        keys[p] = ((_PYALL_KEY if ran is None else _PY_KEY)
+                   + _sha256_text("\n".join(parts)))
+    return keys
+
+
+def _py_key(path: Path, ran: Iterable[str] | None,
+            doc_names: Iterable[str] = ()) -> str:
+    """One module's key on its own (`_py_keys` of it alone)."""
+    del doc_names       # read from the module itself
+    return _py_keys({path: ran})[path]
+
+
+# --- what ran: sys.monitoring, one PY_START per code object ---------------
+_RAN_RECORDERS: list[_RanRecorder] = []
+_MON_TOOL: list[int | None] = [None]
+_FORK_HOOKED = [False]
+_OWN_CHILD = [0]      # >0: a child process the pipeline starts itself
+
+
+@dataclass
+class _RanRecorder:
+    ran: dict[str, set[str]] = field(default_factory=dict)
+    # a Python child (a fork, a pool, a python subprocess) runs code this
+    # process cannot see: its modules are keyed whole
+    blind: str | None = None
+
+
+def _on_py_start(code: Any, _offset: int) -> Any:
+    for rec in _RAN_RECORDERS:
+        rec.ran.setdefault(code.co_filename, set()).add(code.co_qualname)
+    return sys.monitoring.DISABLE
+
+
+def _on_fork() -> None:
+    for rec in _RAN_RECORDERS:
+        rec.blind = rec.blind or "a fork"
+
+
+def _ran_start() -> _RanRecorder:
+    rec = _RanRecorder()
+    mon = getattr(sys, "monitoring", None)
+    if mon is None:
+        rec.blind = "no sys.monitoring"
+        return rec
+    if _MON_TOOL[0] is None:
+        for tid in (4, 3, 2, 1):
+            try:
+                mon.use_tool_id(tid, "lobole.stages")
+            except ValueError:
+                continue
+            mon.register_callback(tid, mon.events.PY_START, _on_py_start)
+            _MON_TOOL[0] = tid
+            break
+        else:
+            rec.blind = "no free sys.monitoring tool"
+            return rec
+    if not _FORK_HOOKED[0] and hasattr(os, "register_at_fork"):
+        os.register_at_fork(before=_on_fork)
+        _FORK_HOOKED[0] = True
+    _RAN_RECORDERS.append(rec)
+    tool = _MON_TOOL[0]
+    assert tool is not None
+    # a code object another recorder saw was DISABLEd: see it again
+    mon.restart_events()
+    mon.set_events(tool, mon.events.PY_START)
+    return rec
+
+
+def _ran_stop(rec: _RanRecorder) -> None:
+    if rec in _RAN_RECORDERS:
+        _RAN_RECORDERS.remove(rec)
+    mon = getattr(sys, "monitoring", None)
+    if mon is not None and _MON_TOOL[0] is not None and not _RAN_RECORDERS:
+        mon.set_events(_MON_TOOL[0], 0)
+
+
+def _python_child(args: tuple[Any, ...]) -> None:
+    """The audit hook's subprocess.Popen: a Python child blinds the
+    recorders (the pipeline's own children excepted)."""
+    if _OWN_CHILD[0] or not _RAN_RECORDERS:
+        return
+    try:
+        exe, argv = args[0], args[1]
+        first = (os.fspath(argv[0]) if isinstance(argv, (list, tuple))
+                 and argv else os.fspath(argv) if argv else "")
+        names = [os.path.basename(os.fspath(exe)) if exe else "",
+                 os.path.basename(str(first).split()[0]) if first else ""]
+    except (TypeError, IndexError, ValueError):
+        names = ["?"]
+    if any(n.startswith("python") or n == os.path.basename(sys.executable)
+           or n == "?" for n in names):
+        for rec in _RAN_RECORDERS:
+            rec.blind = rec.blind or "a Python child process"
+
+
+# --- JSON read through load_json, keyed on what was read ------------------
+@dataclass
+class _JsonRoot:
+    path: Path
+    pristine: Any
+    tracer: _TraceState | None
+
+
+def _json_at(obj: Any, keys: Sequence[Any]) -> tuple[bool, Any]:
+    for k in keys:
+        if not isinstance(obj, dict) or k not in obj:
+            return False, None
+        obj = obj[k]
+    return True, obj
+
+
+def _json_entry(obj: Any, keys: Sequence[Any], kind: str) -> str:
+    """The digest of one read: `v` a value, `k` a dict's key set, `t` its
+    type (a dict reached on the way to something below it)."""
+    found, val = _json_at(obj, keys)
+    if not found:
+        return "missing"
+    if kind == "k":
+        return _sha256_text(_canonical_json(
+            sorted(val) if isinstance(val, dict) else val))
+    if kind == "t":
+        return type(val).__name__
+    return _sha256_text(_canonical_json(val))
+
+
+def _entry_name(keys: Sequence[Any], kind: str) -> str:
+    return json.dumps([list(keys), kind])
+
+
+def _record_read(root: _JsonRoot, keys: tuple[Any, ...], kind: str) -> None:
+    if _QUIET[0] or not _ACTIVE_TRACERS:
+        return
+    tracer = _ACTIVE_TRACERS[-1]
+    seen = (id(root), keys, kind)
+    if seen in tracer.json_seen:
+        return
+    tracer.json_seen.add(seen)
+    if tracer is not root.tracer:
+        # loaded before this stage began: what it read at load is not
+        # known here, so the whole file is
+        tracer.read.add(str(root.path))
+        return
+    entries = tracer.json_reads.setdefault(root.path, {})
+    name = _entry_name(keys, kind)
+    if name not in entries:
+        entries[name] = _json_entry(root.pristine, keys, kind)
+
+
+def _plain(obj: Any) -> Any:
+    if isinstance(obj, _TrackedDict):
+        return {k: _plain(v) for k, v in dict.items(obj)}
+    if isinstance(obj, list):
+        return [_plain(v) for v in obj]
+    return obj
+
+
+class _TrackedDict(dict):  # type: ignore[type-arg]
+    """A dict from load_json that records what is read of it: a value
+    (`d[k]` of a leaf or a list), a key set (iteration, len, `in`, a missing
+    key), or the whole subtree (compared, printed, copied, pickled or
+    changed). A dict below it is handed out tracked in turn."""
+
+    __slots__ = ("_lj_keys", "_lj_root")
+    _lj_keys: tuple[Any, ...]
+    _lj_root: _JsonRoot
+
+    def _lj(self, kind: str, keys: tuple[Any, ...] | None = None) -> None:
+        _record_read(self._lj_root, self._lj_keys if keys is None else keys,
+                     kind)
+
+    def _child(self, k: Any, v: Any) -> Any:
+        keys = self._lj_keys + (k,)
+        if type(v) is dict:
+            w = _TrackedDict(v)
+            w._lj_root, w._lj_keys = self._lj_root, keys
+            dict.__setitem__(self, k, w)
+            v = w
+        if isinstance(v, _TrackedDict):
+            _record_read(self._lj_root, keys, "t")
+        else:
+            _record_read(self._lj_root, keys, "v")
+        return v
+
+    def __getitem__(self, k: Any) -> Any:
+        try:
+            v = dict.__getitem__(self, k)
+        except KeyError:
+            self._lj("k")
+            raise
+        return self._child(k, v)
+
+    def get(self, k: Any, default: Any = None) -> Any:
+        if dict.__contains__(self, k):
+            return self[k]
+        self._lj("k")
+        return default
+
+    def __contains__(self, k: Any) -> bool:
+        self._lj("k")
+        return dict.__contains__(self, k)
+
+    def __iter__(self) -> Any:
+        self._lj("k")
+        return dict.__iter__(self)
+
+    def __len__(self) -> int:
+        self._lj("k")
+        return dict.__len__(self)
+
+    def keys(self) -> Any:
+        self._lj("k")
+        return dict.keys(self)
+
+    def values(self) -> Any:
+        self._lj("k")
+        return [self._child(k, dict.__getitem__(self, k))
+                for k in list(dict.keys(self))]
+
+    def items(self) -> Any:
+        self._lj("k")
+        return [(k, self._child(k, dict.__getitem__(self, k)))
+                for k in list(dict.keys(self))]
+
+    def copy(self) -> dict[Any, Any]:
+        return dict(self.items())
+
+    __copy__ = copy
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Any:
+        self._lj("v")
+        return copy.deepcopy(_plain(self), memo)
+
+    def __reduce_ex__(self, protocol: Any) -> Any:
+        self._lj("v")
+        return (dict, (_plain(self),))
+
+    def __eq__(self, other: object) -> bool:
+        self._lj("v")
+        return _plain(self) == _plain(other)
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        self._lj("v")
+        return repr(_plain(self))
+
+    def __or__(self, other: Any) -> Any:
+        self._lj("v")
+        return _plain(self) | _plain(other)
+
+    def __ror__(self, other: Any) -> Any:
+        self._lj("v")
+        return _plain(other) | _plain(self)
+
+
+def _mutator(name: str) -> Callable[..., Any]:
+    base = getattr(dict, name)
+
+    def method(self: _TrackedDict, *a: Any, **kw: Any) -> Any:
+        self._lj("v")
+        return base(self, *a, **kw)
+    method.__name__ = name
+    return method
+
+
+for _m in ("__setitem__", "__delitem__", "__ior__", "pop", "popitem",
+           "setdefault", "update", "clear"):
+    setattr(_TrackedDict, _m, _mutator(_m))
+
+
+def load_json(path: str | os.PathLike[str]) -> Any:
+    """`json.load` of a data file, keyed on what the stage reads of it.
+
+    Inside a stage (or a code memo) the stage is keyed on the values it
+    read, by key path, not on the whole file: an edit to a value no code
+    of the stage read leaves it fresh. Outside one it is `json.load`.
+    A dict comes back as a dict subclass that records the reads; a list
+    is read whole."""
+    p = Path(path).resolve()
+    if not _ACTIVE_TRACERS:
+        with open(p, encoding="utf-8") as fh:
+            return json.load(fh)
+    tracer = _ACTIVE_TRACERS[-1]
+    with _quiet():
+        text = p.read_text(encoding="utf-8")
+    tracer.json_files.add(p)
+    root = _JsonRoot(path=p, pristine=json.loads(text), tracer=tracer)
+    live = json.loads(text)
+    if type(live) is not dict:
+        _record_read(root, (), "v")
+        return live
+    w = _TrackedDict(live)
+    w._lj_root, w._lj_keys = root, ()
+    return w
+
+
+# --- the content of the projects a stage writes and opens -----------------
+_DIGEST_CACHE_FILE = ".content-digests.json"
+# what a save writes about when and how long, not about what: a project
+# saved twice from the same model differs in these alone (a requirement's
+# evidence's `checked_at`, a motion result's `seconds`)
+_VOLATILE_KEYS = ("checked_at", "seconds")
+_VOLATILE_TOKENS = tuple(f'"{k}"'.encode() for k in _VOLATILE_KEYS)
+
+
+def _strip_volatile(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {k: _strip_volatile(v) for k, v in obj.items()
+                if k not in _VOLATILE_KEYS}
+    if isinstance(obj, list):
+        return [_strip_volatile(v) for v in obj]
+    return obj
+
+
+def _file_content_digest(fp: Path) -> str:
+    """A file's bytes' SHA-256; a JSON file that holds a volatile key, its
+    canonical JSON's without them."""
+    data = fp.read_bytes()
+    if fp.suffix == ".json" and any(tok in data for tok in _VOLATILE_TOKENS):
+        try:
+            return "j:" + _sha256_text(_canonical_json(
+                _strip_volatile(json.loads(data))))
+        except ValueError:
+            pass
+    return hashlib.sha256(data).hexdigest()
+_WRITE_PREFIXES = ("save", "export", "render", "screenshot", "capture",
+                   "write")
+
+
+def _stat_stamp(path: Path) -> tuple[str, list[tuple[str, Path]]] | None:
+    """(a digest of every file's name, size, times and inode, [(its name
+    under `path`, the file)]): a cache key for the content digest. `.git`
+    is left out."""
+    rows: list[tuple[str, Path, os.stat_result]] = []
+    if path.is_file():
+        rows.append((path.name, path, path.stat()))
+    elif path.is_dir():
+        def walk(d: str, rel: str) -> None:
+            # os.walk's order: a folder's files by name, then its folders
+            with os.scandir(d) as it:
+                ents = sorted(it, key=lambda e: e.name)
+            subs = []
+            for e in ents:
+                if e.is_dir():
+                    if e.name != ".git" and not e.is_symlink():
+                        subs.append(e)
+                elif e.is_file():
+                    rows.append((f"{rel}{e.name}", Path(e.path), e.stat()))
+            for e in subs:
+                walk(e.path, f"{rel}{e.name}/")
+        walk(str(path), "")
+    else:
+        return None
+    h = hashlib.sha256()
+    for r, _fp, s in rows:
+        h.update(f"{r}\0{s.st_size}\0{s.st_mtime_ns}\0{s.st_ctime_ns}\0"
+                 f"{s.st_ino}\n".encode())
+    return h.hexdigest(), [(r, fp) for r, fp, _s in rows]
+
+
+def content_digest(path: str | os.PathLike[str],
+                   cache_dir: str | os.PathLike[str] | None = None
+                   ) -> str | None:
+    """The SHA-256 over a file's bytes, or a project folder's files (their
+    names and bytes, `.git` left out; a JSON file without what a save
+    writes about when and how long: `_VOLATILE_KEYS`), so the same model
+    saved twice has one digest; None when it does not exist. Cached
+    in `<cache_dir>/.content-digests.json` by the files' stat (size, times,
+    inode), which a copy, an edit or a save all move."""
+    p = Path(path).resolve()
+    with _quiet():
+        st = _stat_stamp(p)
+        if st is None:
+            return None
+        stamp, files = st
+        cache_p = (Path(cache_dir) / _DIGEST_CACHE_FILE
+                   if cache_dir is not None else None)
+        cache: dict[str, Any] = {}
+        if cache_p is not None and cache_p.is_file():
+            try:
+                cache = json.loads(cache_p.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                cache = {}
+        hit = cache.get(str(p))
+        if isinstance(hit, dict) and hit.get("stamp") == stamp:
+            return str(hit["digest"])
+        h = hashlib.sha256()
+        for rel, fp in files:
+            h.update(rel.encode() + b"\0" + _file_content_digest(fp).encode()
+                     + b"\n")
+        digest = h.hexdigest()
+        if cache_p is not None:
+            cache[str(p)] = {"stamp": stamp, "digest": digest}
+            try:
+                _atomic_write_json(cache_p, cache)
+            except OSError:
+                pass
+        return digest
+
+
+def _paths_in(value: Any, depth: int = 0) -> Iterable[str]:
+    if depth > 6:
+        return
+    if isinstance(value, str):
+        if os.sep in value or value.endswith(".lob"):
+            yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _paths_in(v, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _paths_in(v, depth + 1)
 
 
 def _canonical_study_ref(ref: Any, default_sim: int | None = None
@@ -540,6 +1596,58 @@ class StageContext:
         self._adopted_seen_keys: set[tuple[str, int, int]] = set()
         self._adopted_once = False
         self._saved_early = False
+        # the projects under `out` this stage handed the app to open (with
+        # their content digest as it read them) and to write
+        self._files_read: dict[Path, str | None] = {}
+        self._files_written: set[Path] = set()
+
+    def _observe_request(self, method: str, params: Any) -> None:
+        """lobole.client's request hook: the paths under `out` a request
+        names. A save, export or render writes; anything else reads."""
+        if not params:
+            return
+        write = method.startswith(_WRITE_PREFIXES)
+        out = self.out.resolve()
+        for raw in _paths_in(params):
+            try:
+                p = Path(raw)
+                p = (p if p.is_absolute() else Path.cwd() / p).resolve()
+            except (OSError, ValueError):
+                continue
+            if p == out or not p.is_relative_to(out):
+                continue
+            if write:
+                self._files_written.add(p)
+            elif (p not in self._files_written and p not in self._files_read
+                  and p.exists()):
+                self._files_read[p] = content_digest(p, out)
+
+    def _file_keys(self, saves_p: Path | None
+                   ) -> tuple[dict[str, str], dict[str, str]]:
+        """(inputs.files, outputs.files): {path under out: content
+        digest}. A file it read and then changed is an output; its own
+        saved project is never an input (adopting its previous results
+        opens it)."""
+        out = self.out.resolve()
+        written = set(self._files_written)
+        if saves_p is not None:
+            written.add(saves_p.resolve())
+        ins: dict[str, str] = {}
+        for p, dig in self._files_read.items():
+            if p in written:
+                continue
+            now = content_digest(p, out)
+            if now != dig:
+                written.add(p)
+                continue
+            if dig is not None:
+                ins[p.relative_to(out).as_posix()] = dig
+        outs: dict[str, str] = {}
+        for p in written:
+            dig = content_digest(p, out) if p.is_relative_to(out) else None
+            if dig is not None:
+                outs[p.relative_to(out).as_posix()] = dig
+        return dict(sorted(ins.items())), dict(sorted(outs.items()))
 
     @property
     def failed(self) -> bool:
@@ -1162,10 +2270,15 @@ class StageContext:
                 "roots": [str(r) for r in roots], "out": str(self.out),
                 "anchor": str(self.pipeline.repo_root
                               or self.pipeline.pipeline_dir)}
-        res = subprocess.run(
-            [sys.executable, "-c", "import sys, lobole.stages as s; "
-             "sys.exit(s._exec_code_memo(sys.argv[1]))", json.dumps(spec)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        _OWN_CHILD[0] += 1
+        try:
+            res = subprocess.run(
+                [sys.executable, "-c", "import sys, lobole.stages as s; "
+                 "sys.exit(s._exec_code_memo(sys.argv[1]))",
+                 json.dumps(spec)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        finally:
+            _OWN_CHILD[0] -= 1
         if res.stdout:
             print(res.stdout, end="", flush=True)
         got = self._code_memo_load(path)
@@ -1182,27 +2295,36 @@ class StageContext:
         return got[1]
 
     def _code_memo_load(self, path: Path) -> tuple[str, Any] | None:
-        """(digest, value) when every file the memo read is unchanged; the
-        files are hashed by opening them, which this stage's trace sees."""
+        """(digest, value) when every key the memo took is unchanged (its
+        modules by what ran, its JSON by what was read, other files by
+        their bytes); the stage takes the memo's keys as its own."""
         try:
-            with path.open("rb") as f:
+            with _quiet(), path.open("rb") as f:
                 head = pickle.load(f)
                 if not (isinstance(head, dict)
                         and head.get("schema") == CODE_MEMO_SCHEMA
-                        and isinstance(head.get("files"), dict)):
+                        and isinstance(head.get("modules"), dict)):
                     return None
-                for key, sha in head["files"].items():
-                    p = _resolve_module_key(key, self.pipeline.pipeline_dir,
-                                            self.pipeline.repo_root)
-                    try:
-                        if _sha256_file(p) != sha:
-                            return None
-                    except OSError:
-                        return None
-                return str(head.get("digest")), pickle.load(f)
+                ran = head.get("ran") or {}
+                reads = head.get("reads") or {}
+                try:
+                    now = _current_keys(
+                        head["modules"], ran, reads,
+                        lambda key: _resolve_module_key(
+                            key, self.pipeline.pipeline_dir,
+                            self.pipeline.repo_root))
+                except OSError:
+                    return None
+                if any(now[k][0] != v for k, v in head["modules"].items()):
+                    return None
+                value = pickle.load(f)
         except (OSError, EOFError, pickle.UnpicklingError, AttributeError,
                 ImportError, ValueError):
             return None
+        if _ACTIVE_TRACERS:
+            _ACTIVE_TRACERS[-1].memo_keys.append(
+                {"modules": head["modules"], "ran": ran, "reads": reads})
+        return str(head.get("digest")), value
 
     def verify(self, *, ids: Sequence[int] | None = None,
                recompute: bool | None = None) -> dict[str, Any]:
@@ -1432,6 +2554,7 @@ class Pipeline:
         self.repo_root = _find_repo_root(self.pipeline_dir)
         anchor = self.repo_root or self.pipeline_dir
         self.out = _resolve_out(name, out, anchor)
+        _PY_UNITS_DIR[0] = self.out / ".py-units"
 
         resolved_roots: list[Path] = [self.pipeline_dir]
         for r in roots:
@@ -1555,6 +2678,56 @@ class Pipeline:
             visit(sd)
         return order
 
+    def _failed_first(self, selected: list[StageDef]) -> list[StageDef]:
+        """The selected stages in an order their `after` allows, a stage
+        whose last run failed as early as it can go: what failed last
+        time is what most likely fails again, so it is found before the
+        stages that need not precede it have run."""
+        def failed(sd: StageDef) -> bool:
+            rec = self._load_receipt(sd.name)
+            return (rec is not None and rec.get("standing") == "failed"
+                    and rec.get("ran") != "skipped")
+        if not any(failed(sd) for sd in selected):
+            return selected
+        names = {sd.name for sd in selected}
+        # what each must wait for: its `after`, directly or through a
+        # stage not selected
+        def needs(sd: StageDef, seen: set[str]) -> set[str]:
+            out: set[str] = set()
+            for dep in sd.after:
+                if dep in seen:
+                    continue
+                seen.add(dep)
+                if dep in names:
+                    out.add(dep)
+                else:
+                    out |= needs(self._by_name[dep], seen)
+            return out
+        need = {sd.name: needs(sd, set()) for sd in selected}
+        # a failed stage pulls what it needs forward with it
+        urgent: set[str] = set()
+        stack = [sd.name for sd in selected if failed(sd)]
+        while stack:
+            n = stack.pop()
+            if n not in urgent:
+                urgent.add(n)
+                stack.extend(need[n])
+        order = ([sd for sd in selected if sd.name in urgent]
+                 + [sd for sd in selected if sd.name not in urgent])
+        done: set[str] = set()
+        out: list[StageDef] = []
+        pending = list(order)
+        while pending:
+            for i, sd in enumerate(pending):
+                if need[sd.name] <= done:
+                    out.append(pending.pop(i))
+                    done.add(sd.name)
+                    break
+            else:       # a cycle: _ordered_stages refuses it before here
+                out.extend(pending)
+                break
+        return out
+
     def _evaluate_params(self, stage: StageDef
                          ) -> tuple[dict[str, Any], str, set[Path], set[str]]:
         if stage.params is None:
@@ -1655,13 +2828,35 @@ class Pipeline:
                     moved.append(f"after:{dep}")
 
         prev_mods = prev_inputs.get("modules") or {}
-        for rel, old_sha in sorted(prev_mods.items()):
-            mp = _resolve_module_key(rel, self.pipeline_dir, self.repo_root)
-            if not mp.is_file():
+        now = _current_keys(
+            prev_mods, prev_inputs.get("ran") or {},
+            prev_inputs.get("reads") or {},
+            lambda rel: _resolve_module_key(rel, self.pipeline_dir,
+                                            self.repo_root))
+        for rel, old_key in sorted(prev_mods.items()):
+            cur, which = now[rel]
+            if cur == "missing":
                 moved.append(f"module:{rel} (missing)")
-            else:
-                if _sha256_file(mp) != old_sha:
-                    moved.append(f"module:{rel}")
+                continue
+            if cur != old_key:
+                moved.append(f"module:{rel}" + (f" [{which}]" if which
+                                                 else ""))
+
+        # the projects it opened, as it read them; what it wrote, as it
+        # left them (a file damaged since, or rewritten by a rerun
+        # upstream that handed on the same input hash, is not reused)
+        for rel, dig in sorted((prev_inputs.get("files") or {}).items()):
+            got = content_digest(self.out / rel, self.out)
+            if got != dig:
+                moved.append(f"file:{rel} " + ("(missing)" if got is None
+                                               else "(changed since read)"))
+        prev_outs = (prev.get("outputs") or {}).get("files") or {}
+        for rel, dig in sorted(prev_outs.items()):
+            got = content_digest(self.out / rel, self.out)
+            if got != dig:
+                moved.append(f"output:{rel} " + (
+                    "(missing)" if got is None
+                    else "(changed since it was written)"))
 
         saves_p = self._saves_path(stage)
         if saves_p is not None:
@@ -1812,6 +3007,8 @@ class Pipeline:
             prev_alarm = signal.signal(signal.SIGALRM, _on_alarm)
             signal.setitimer(signal.ITIMER_REAL, float(stage.cap_s))
 
+        push_request_hook(st._observe_request)
+        ran = _ran_start()
         sys.setprofile(_prof)
         try:
             app.new()
@@ -1820,6 +3017,8 @@ class Pipeline:
             st.fail(stage.name, str(exc))
         finally:
             sys.setprofile(prev_profile)
+            _ran_stop(ran)
+            pop_request_hook(st._observe_request)
             if stage.cap_s is not None:
                 signal.setitimer(signal.ITIMER_REAL, 0.0)
                 if prev_alarm is not None:
@@ -1845,6 +3044,7 @@ class Pipeline:
             tracer.read, tracer.written, extra_files, self.watch_roots,
             self.out, self.pipeline_dir, self.repo_root, t_wall_start,
             allow_static_roots=True, pipeline_file=self.pipeline_file,
+            tracer=tracer, ran=ran, imported=_imported_files(),
         )
         return self._finalize_build(
             stage, st, app, mode, params_hash, after_h, modules,
@@ -1999,7 +3199,7 @@ class Pipeline:
         mode: str,
         params_hash: str,
         after_h: dict[str, str],
-        modules: dict[str, str],
+        modules: _Keys,
         saves_p: Path | None,
         prev_receipt: dict[str, Any] | None,
         t0: float,
@@ -2064,6 +3264,8 @@ class Pipeline:
             skip_set = set(_validate_names(skip, "--skip"))
             selected = [s for s in selected if s.name not in skip_set]
 
+        selected = self._failed_first(selected)
+
         if force is None:
             force_set: set[str] = set()
         elif len(force) == 0:
@@ -2111,11 +3313,14 @@ class Pipeline:
                 s.fn is not None or mode == "check"
                 for s in selected
             )
-            if need_app or port is None:
+            # a pipeline whose stages all run without the app (app=False)
+            # connects to none
+            any_app = need_app or any(s.app for s in selected)
+            if need_app or (port is None and any_app):
                 app = connect(port)
-            assert port is not None or app is not None
-            run_port = int(port) if port is not None else int(
+            run_port = (int(port) if port is not None else int(
                 app._remote._address[1])  # type: ignore[union-attr]
+                if app is not None else 0)
 
             def skip_dependents(failed: str, rest: list[StageDef]) -> None:
                 """Every selected stage after `failed` (directly or not)
@@ -2455,7 +3660,7 @@ def _finalize_build_receipt(
     mode: str,
     params_hash: str,
     after_h: dict[str, str],
-    modules: dict[str, str],
+    modules: _Keys,
     saves_p: Path | None,
     prev_receipt: dict[str, Any] | None,
     t0: float,
@@ -2505,13 +3710,19 @@ def _finalize_build_receipt(
     else:
         ran = "built"
 
+    files_in, files_out = st._file_keys(saves_p)
+    outputs["files"] = files_out
     wall_s = round(time.monotonic() - t0, 3)
+    mods, ran_keys, reads = modules
     inputs_obj = {
         "after": after_h,
         "params": params_hash,
         "mode": mode,
-        "modules": modules,
-        "modules_digest": _sha256_text(_canonical_json(modules)),
+        "modules": mods,
+        "modules_digest": _sha256_text(_canonical_json(mods)),
+        "ran": ran_keys,
+        "reads": reads,
+        "files": files_in,
     }
     receipt = _build_receipt(
         stage_name=stage_name,
@@ -2537,61 +3748,52 @@ def _finalize_build_receipt(
 
 def _exec_code_memo(spec_json: str) -> int:
     """StageContext.code_memo's child: import the function by name, run it
-    under the module trace, and pickle its value beside the SHA-256 of
-    every file under the watched roots it imported or read."""
+    under the module trace, and pickle its value beside its keys: every
+    module it imported (by the functions that ran), every JSON it read
+    through load_json (by what it read), every other file it opened under
+    the watched roots or the pipeline's output (by its bytes)."""
     import importlib
     spec = json.loads(spec_json)
     sys.path[:] = list(spec["sys_path"])
     roots = [Path(r).resolve() for r in spec["roots"]]
     out = Path(spec["out"]).resolve()
+    _PY_UNITS_DIR[0] = out / ".py-units"
     anchor = Path(spec["anchor"])
     _ensure_audit_hook()
     tracer = _TraceState()
     _ACTIVE_TRACERS.append(tracer)
+    ran = _ran_start()
     t_start = time.time()
     try:
         obj: Any = importlib.import_module(spec["module"])
         for part in spec["qualname"].split("."):
             obj = getattr(obj, part)
         value = obj()
+        # pickled while traced: a tracked dict in the value is read whole
+        payload = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
     finally:
+        _ran_stop(ran)
         _ACTIVE_TRACERS.pop()
-    cands: set[Path] = set()
-    for raw in tracer.read:
-        sp = _source_path_for(raw)
-        if sp is not None:
-            cands.add(sp)
-    for mod in list(sys.modules.values()):
-        mf = getattr(mod, "__file__", None)
-        sp = _source_path_for(mf) if mf else None
-        if sp is not None:
-            cands.add(sp)
-    written = {p for p in (_source_path_for(w) for w in tracer.written)
-               if p is not None}
+    imported = _imported_files()
     # (a stage's output it read, under `out`, is kept as well: the memo
     # must not be answered once that output moved)
-    shas: dict[str, str] = {}
-    for p in sorted(cands):
-        if p in written or not (p.is_relative_to(out) or any(
-                p.is_relative_to(rt) for rt in roots)):
-            continue
-        if p.stat().st_mtime > t_start:
-            print(f"code_memo {spec['name']}: {p} edited while it ran; "
-                  "not kept", flush=True)
+    mods, ran_out, reads = _collect_watched_modules(
+        tracer.read, tracer.written, imported, [*roots, out], out,
+        anchor, anchor, t_start, allow_static_roots=False,
+        tracer=tracer, ran=ran, imported=imported, keep_out=True)
+    for key, val in mods.items():
+        if val in ("edited during the run", "missing"):
+            print(f"code_memo {spec['name']}: {key} {val}; not kept",
+                  flush=True)
             return 1
-        try:
-            key = p.relative_to(anchor).as_posix()
-        except ValueError:
-            key = str(p)
-        shas[key] = _sha256_file(p)
     path = Path(spec["path"])
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
     with tmp.open("wb") as f:
         pickle.dump({"schema": CODE_MEMO_SCHEMA, "name": spec["name"],
-                     "digest": _sha256_text(_canonical_json(shas)),
-                     "files": shas}, f)
-        pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
+                     "digest": _sha256_text(_canonical_json(mods)),
+                     "modules": mods, "ran": ran_out, "reads": reads}, f)
+        f.write(payload)
     os.replace(tmp, path)
     return 0
 
@@ -2652,6 +3854,8 @@ def _exec_stage_subprocess(spec_path: str) -> int:
     if app is not None:
         app._remote.observer = st._observe_rpc
     push_observer(st._observe_rpc)
+    push_request_hook(st._observe_request)
+    ran = _ran_start()
 
     sys.argv = [str(script_path), "--port", str(spec["port"])] + list(
         spec.get("extra_args", []))
@@ -2668,24 +3872,23 @@ def _exec_stage_subprocess(spec_path: str) -> int:
     except BaseException as exc:
         st.fail(stage_name, str(exc))
     finally:
+        _ran_stop(ran)
+        pop_request_hook(st._observe_request)
         pop_observer(st._observe_rpc)
         if app is not None:
             app._remote.observer = None
         _ACTIVE_CURRENT = prev_cur
         _ACTIVE_TRACERS.pop()
 
-    extra_files = {script_path.resolve()}
-    for mod in list(sys.modules.values()):
-        mf = getattr(mod, "__file__", None)
-        if mf:
-            sp = _source_path_for(mf)
-            if sp is not None:
-                extra_files.add(sp)
+    imported = _imported_files()
+    extra_files = {script_path.resolve()} | imported
+    imported.add(script_path.resolve())
 
     modules = _collect_watched_modules(
         tracer.read, tracer.written, extra_files, watch_roots,
         out_dir, pipeline_dir, repo_root, t_wall_start,
         allow_static_roots=False, pipeline_file=pipeline_file,
+        tracer=tracer, ran=ran, imported=imported,
     )
     try:
         receipt = _finalize_build_receipt(

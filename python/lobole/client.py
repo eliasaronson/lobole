@@ -52,6 +52,21 @@ def pop_observer(observer: ResponseObserver | None = None) -> None:
         _ACTIVE_OBSERVERS.remove(observer)
 
 
+RequestHook = Callable[[str, Any], None]
+_REQUEST_HOOKS: list[RequestHook] = []
+
+
+def push_request_hook(hook: RequestHook) -> None:
+    """`hook(method, params)` sees every request any Client sends, before
+    it is sent (lobole.stages records the paths a stage hands the app)."""
+    _REQUEST_HOOKS.append(hook)
+
+
+def pop_request_hook(hook: RequestHook) -> None:
+    if hook in _REQUEST_HOOKS:
+        _REQUEST_HOOKS.remove(hook)
+
+
 def _check_result(method, result):
     """A strict client holds an answer to its row's typed `returns` column
     (docs/scripting/rpc.md#typed-results): every smoke runs strict, so a
@@ -181,6 +196,8 @@ class Client:
                 self._notify(method, None, err)
                 raise err
             return self.help((params or {}).get("method", ""))
+        for hook in list(_REQUEST_HOOKS):
+            hook(method, params)
         self._id += 1
         request = {"id": self._id, "method": method, "params": {} if params is None else params}
         line = json.dumps(request, allow_nan=False, default=_jsonable) + "\n"
