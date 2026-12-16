@@ -458,7 +458,20 @@ RANGE_MARGIN_DEG = 0.02
 RANGE_MARGIN_MM = 0.1
 
 
-def mate_ranges(d, asm, mates, cf, front):
+def driven_span(g, front):
+    """The lower wishbone's rotation (deg) the motion studies drive or
+    hold it at, (least, most): heave, roll, the travel study, and at the
+    front the steer and lock configurations."""
+    z_reb, z_bump = damper_ends(g)
+    zs = [-H.DROOP_MM, H.JOUNCE_MM, -27.0, 27.0, z_reb + DAMPER_END_IN,
+          z_bump - DAMPER_END_IN]
+    if front:
+        zs += [-STEER_BUMP_MM, STEER_BUMP_MM, 0.0]
+    degs = [lca_deg_at(g, z) for z in zs]
+    return min(degs), max(degs)
+
+
+def mate_ranges(d, asm, mates, cf, front, need=None):
     """Each moving mate's range from where its parts first touch (the
     app's mate_range: docs/assemblies/README.md#finding-a-mates-range),
     the wishbones, rockers and (front) the rack, the corner under `heave`
@@ -469,7 +482,13 @@ def mate_ranges(d, asm, mates, cf, front):
     refused. At the rear the ranges are found and kept in the receipt but
     not written: its pushrod meets the rocker's damper eye bolt from +19
     mm of bump and the rocker itself before +30 (README "Mate ranges"), so
-    limits there would stop the heave the corner is checked over."""
+    limits there would stop the heave the corner is checked over.
+
+    `need` {mate: (least, most)}: what the studies drive the mate over.
+    Where the limits are written, a range found inside it is refused as
+    soon as that mate's range is found (the studies would stop on the
+    limit), not after the other mates' ranges (~40 s each) and the
+    studies."""
     d.call("set_active_part", part=asm)
     plan = [(f"{k}_{s}", "heave") for k in ("lca", "uca", "rocker")
             for s in FS.SIDES]
@@ -490,6 +509,20 @@ def mate_ranges(d, asm, mates, cf, front):
         row["excluded"] = [f"{x['a_name']} / {x['b_name']}"
                            for x in r.get("excluded", [])]
         found[mn] = row
+        if front and need and mn in need and turns:
+            lo_n, hi_n = need[mn]
+            for end in ("min", "max"):
+                v = row[end]["limit_deg"]
+                inside = v is not None and (
+                    v + RANGE_MARGIN_DEG > lo_n if end == "min"
+                    else v - RANGE_MARGIN_DEG < hi_n)
+                if inside:
+                    raise SystemExit(
+                        f"{asm} {mn}: its range ends at {v:.3f} deg "
+                        f"({row[end]['text']}), inside the "
+                        f"{lo_n:.3f}..{hi_n:.3f} deg the motion studies "
+                        "drive it over: written as its limit, it would "
+                        "stop them")
     d.call("set_active_configuration", id=0)
     lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
     for mn, row in found.items():
@@ -603,8 +636,15 @@ def main():
             if "thread_past_nut_mm" in v}
         with step(f"{axle}: every tab body on a tube"):
             rec["tab_bodies_on_tubes"] = tab_bodies_on_tubes(d, axle, name, J)
-        if sol.get("errored_mates"):
-            print("errored mates:", sol["errored_mates"])
+        if sol.get("errored_mates") or sol.get("loops_closed") is False:
+            # every study and range after it drives this assembly: one
+            # that does not solve at rest solves no pose (said here, at
+            # ~30 s, not as an empty analysis after the mate ranges)
+            raise SystemExit(
+                f"{axle}: the assembly does not solve at rest: "
+                f"errored mates {sol.get('errored_mates')}, loops closed "
+                f"{sol.get('loops_closed')}, residual "
+                f"{sol.get('residual_mm')} mm")
         # configurations
         front = axle == "front"
         held = []
@@ -628,7 +668,9 @@ def main():
                     cf[k] = cfg(k, [{"mate": mates["lca_L"],
                                      "rotation_deg": th.get(z, 0.0)}], ["roll"])
         with step(f"{axle}: mate ranges"):
-            rec["mate_ranges"] = mate_ranges(d, name, mates, cf, front)
+            rec["mate_ranges"] = mate_ranges(
+                d, name, mates, cf, front,
+                need={"lca_L": driven_span(g, front)})
         studies = {}
 
         def study(sname, driver, dof, lo, hi, c):
@@ -690,6 +732,9 @@ def main():
                                  f"{r['stopped_by'].get('text')}")
             unsolved = [s["index"] for s in r["samples"]
                         if not s.get("solved", True)]
+            if r["samples"] and len(unsolved) == len(r["samples"]):
+                raise SystemExit(f"{axle} {sname}: no pose of its "
+                                 f"{len(unsolved)} solved")
             runs[sname] = r
             rec.setdefault("studies", {})[sname] = {
                 "id": sid, "unsolved": unsolved,

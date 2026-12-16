@@ -494,6 +494,9 @@ def main():
         import corner_motion as CMO
         w = CMO.car_wheels_over_motion(d)
         data["rules"].extend(w.pop("rows"))
+        # its time is the step's: a stage that saves no project hands on
+        # its data, and a time in it reran car_rules and the merge each run
+        w.pop("s", None)
         data["wheels_in_motion"] = w
     with st.step("BOM"):
         bom(d, data, str(st.out))

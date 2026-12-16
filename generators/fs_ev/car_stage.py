@@ -54,6 +54,36 @@ def open_saved(st, stage):
     ok(client(st).call("open_project", path=str(path)), f"open {path}")
 
 
+def check_corner(d):
+    """What the car's stages take from the corner stage's project, checked
+    as car_parts opens it, before ~5 min of building on it: both
+    suspensions, and on each the four motor end caps the systems' parts
+    are fastened to (car_assemble's place_on_motors). A project missing
+    one (an old corner, or one damaged) is refused here, naming what is
+    missing, not after car_parts by a KeyError in car_assemble."""
+    lp = d.call("list_parts")
+    parts = {p["name"] for p in lp["parts"]}
+    active = next((p["name"] for p in lp["parts"]
+                   if p.get("id") == lp.get("active_id")), None)
+    missing = [a for a in ("susp_front", "susp_rear") if a not in parts]
+    for ax in ("front", "rear"):
+        asm = f"susp_{ax}"
+        if asm not in parts:
+            continue
+        d.call("set_active_part", part=asm)
+        have = {o["name"] for o in d.call("list_occurrences")["occurrences"]}
+        missing += [f"{asm}/{n}" for n in
+                    (f"motor end cap {ax[0].upper()}{h}" for h in "LR")
+                    if n not in have]
+    if active is not None:
+        d.call("set_active_part", part=active)
+    if missing:
+        raise SystemExit(
+            "the corner stage's project lacks what the car's stages take "
+            f"from it: {', '.join(missing)}; rerun the corner stage "
+            "(build.py --port P --from corner)")
+
+
 def project_hash(d):
     """The open project's input hash (every document and variable): what a
     sub-stage computed its numbers from, which `car_rules` holds car.lob

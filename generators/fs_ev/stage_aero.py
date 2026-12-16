@@ -617,21 +617,9 @@ def main():
     d.call("rename_part", part=d.call("list_parts")["parts"][0]["name"],
            new_name="scratch")
     ids = {}
-    with st.step("wings (sections, endplates, beads, brackets, pylons, "
-                 "fused)"):
-        for wn, dw in D.items():
-            t = time.time()
-            part(d, wn)
-            ids[wn] = A.build_wing(d, dw)
-            for i in range(len(d.call("get_state")["bodies"])):
-                ok(d.call("set_material", body=i, material="carbon_fibre"),
-                   "material")
-            print(f"   {wn}: {time.time() - t:.1f} s")
-        # the models the studies need besides the wings themselves: the
-        # rear wing with its crossed stays (its laminate shell study's),
-        # the front wing's solid model (the cross-check's one case)
-        ids.update(build_models(d, D))
-
+    # the bodywork first: its panels' rounds are what the app has
+    # refused (a radius that does not fit), and a refusal is found
+    # before the wings' ~90-250 s, not after them
     with st.step("bodywork (undertray and diffuser, nose, sidepods, "
                  "panels, floor closeout, tabs)"):
         t = time.time()
@@ -659,6 +647,21 @@ def main():
         ok(d.call("set_material", body=0, material="carbon_fibre"),
            "material")
         print(f"   bodywork: {time.time() - t:.1f} s")
+
+    with st.step("wings (sections, endplates, beads, brackets, pylons, "
+                 "fused)"):
+        for wn, dw in D.items():
+            t = time.time()
+            part(d, wn)
+            ids[wn] = A.build_wing(d, dw)
+            for i in range(len(d.call("get_state")["bodies"])):
+                ok(d.call("set_material", body=i, material="carbon_fibre"),
+                   "material")
+            print(f"   {wn}: {time.time() - t:.1f} s")
+        # the models the studies need besides the wings themselves: the
+        # rear wing with its crossed stays (its laminate shell study's),
+        # the front wing's solid model (the cross-check's one case)
+        ids.update(build_models(d, D))
 
     with st.step("geometry and mass"):
         geo = {}

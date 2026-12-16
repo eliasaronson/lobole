@@ -31,6 +31,7 @@ def main():
     with st.step("open the suspension + left corners"):
         CS.ok(d.call("open_project", path=os.path.join(
             str(st.out), "corner_on_suspension.lob")), "open")
+        CS.check_corner(d)
     with st.step("suspension materials"):
         mats = {}
         for pn in K.part_ids(d):
