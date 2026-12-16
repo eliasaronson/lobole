@@ -248,6 +248,9 @@ private:
   // `l`'s inverse, box and identity from its world placement
   static void Place(L& l);
   std::vector<L> m_leaves;
+  // the bodies a panel had before its openings, which its leaves point into
+  // (BodiesBefore): kept alive as long as they are
+  std::vector<std::shared_ptr<const std::vector<Body>>> m_held;
   std::string m_error;
 };
 

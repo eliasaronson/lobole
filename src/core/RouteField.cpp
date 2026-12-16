@@ -456,15 +456,20 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
     // A panel the assembly cuts openings in is measured as it is before
     // them: a run through its opening never depends on the cut
     // (docs/assemblies/routing.md#a-route-through-its-opening).
+    // Its bodies before the Opening feature, keyed by that history's chain
+    // hash: from the regeneration cache or, opened from saved geometry, the
+    // history rebuilt (BodiesBefore). Read only from the cache, a part opened
+    // baked was measured cut and keyed by its tip, so every route near a
+    // panel missed its saved run's key on open and was solved again.
     const std::vector<Body>* input = &inst.part->GetBodies();
     uint64_t content = inst.part->TipChainHash();
     for (size_t k = 0; k < inst.part->FeatureCount(); k++)
       if (dynamic_cast<const OpeningFeature*>(inst.part->GetFeature(k))) {
         if (k > 0)
-          if (const std::vector<Body>* before =
-                  inst.part->CachedBodiesAfter(k - 1)) {
-            input = before;
-            content = inst.part->ChainHashAt(k - 1);
+          if (const size_t key = inst.part->ChainHashAt(k - 1); key != 0) {
+            m_held.push_back(BodiesBefore(*inst.part, k));
+            input = m_held.back().get();
+            content = key;
           }
         break;
       }

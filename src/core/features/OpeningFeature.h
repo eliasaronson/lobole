@@ -7,6 +7,7 @@
 #include "core/OpeningCut.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -54,3 +55,21 @@ public:
   // (docs/assemblies/routing.md#how-an-opening-is-solved).
   uint64_t key = 0;
 };
+
+class Document;
+
+// What `doc`'s bodies were before its feature `index` (all of them when
+// `index` is past its last): the panel an Opening feature at `index` cuts,
+// as an opening's solve cuts it and a route is measured against it
+// (docs/assemblies/routing.md#a-route-through-its-opening). From the
+// regeneration cache when it holds them; a part whose bodies an open
+// installed from its saved geometry does not, and its history up to there is
+// rebuilt on a copy, once: the result is kept by the chain hash of that
+// history (the regeneration cache's own key, so identical inputs, identical
+// bodies), the last few histories. Main thread. The pointer keeps a rebuilt
+// list alive; one from the cache or the document lives as long as they do.
+std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
+                                                      size_t index);
+// How many times BodiesBefore rebuilt a history on a copy in this process:
+// what a test counts.
+size_t BodiesBeforeRebuilds();

@@ -13,6 +13,7 @@
 #include "core/Occurrence.h"
 #include "core/Opening.h"
 #include "core/RouteField.h"
+#include "core/RouteSolve.h"
 #include "core/SheetMetal.h"
 #include "core/features/BaseFlangeFeature.h"
 #include "core/features/EdgeFlangeFeature.h"
@@ -311,12 +312,12 @@ TEST_CASE("A panel opened from its saved geometry has its history rebuilt "
   REQUIRE(state.assembly);
   ui::SolveActiveAssembly(state);
   const uint64_t slot = ui::ActiveSlotId(state);
-  const size_t before = ui::OpeningInputRebuilds();
+  const size_t before = BodiesBeforeRebuilds();
   for (int k = 0; k < 4; k++)
     (void)ui::SyncOpenings(state, *state.assembly, slot);
   // Once at most (the open's own solve may have made it already), not
   // once a sync.
-  CHECK(ui::OpeningInputRebuilds() - before <= 1);
+  CHECK(BodiesBeforeRebuilds() - before <= 1);
   // The same cut from the kept bodies as from the rebuilt ones.
   const Document* plate = nullptr;
   for (size_t i = 0; i < state.parts.size(); i++)
@@ -334,6 +335,45 @@ TEST_CASE("A panel opened from its saved geometry has its history rebuilt "
     v += b.shape.Volume();
   CHECK_THAT(v, WithinRel(volume, 1e-9));
   CHECK(state.assembly->GetOpenings().front().error.empty());
+  fs::remove_all(path);
+}
+
+TEST_CASE("A route keeping a clearance past a panel's opening is not solved "
+          "again when the project opens",
+          "[opening][route]") {
+  // A route keeping a clearance is measured against the panel as it was
+  // before its openings, keyed by that history. A part opened from its saved
+  // geometry has none of it in its regeneration cache, and the route was
+  // measured against the cut panel under another key: every route near a
+  // panel was solved again at every open.
+  namespace fs = std::filesystem;
+  const fs::path path =
+      fs::temp_directory_path() / "opening_route_reopened.lob";
+  {
+    Rig r;
+    Route line = *r.state.assembly->FindRouteById(r.route);
+    line.clearanceMm = 1.0;
+    std::string why;
+    REQUIRE(ui::SetRoute(r.state, r.route, line, &why));
+    REQUIRE(ui::AddOpening(r.state, r.Through(2.0), &why) != 0);
+    REQUIRE(r.state.assembly->FindRouteById(r.route)->error.empty());
+    fs::remove_all(path);
+    REQUIRE(ui::SaveProject(r.state, path.string(), &why));
+  }
+  ui::AppState state;
+  std::string why;
+  const uint64_t before = route::BuildCount();
+  REQUIRE(ui::OpenProject(state, path.string(), &why));
+  INFO(why);
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].kind == ui::DocKind::Assembly)
+      ui::SetActivePart(state, i);
+  REQUIRE(state.assembly);
+  ui::SolveActiveAssembly(state);
+  CHECK(route::BuildCount() - before == 0);
+  const Route& r = state.assembly->GetRoutes().front();
+  CHECK(r.error.empty());
+  REQUIRE(r.solved);
   fs::remove_all(path);
 }
 

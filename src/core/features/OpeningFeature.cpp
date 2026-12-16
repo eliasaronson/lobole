@@ -5,6 +5,7 @@
 
 #include "cad/SketchPlane.h"
 #include "core/BodyMode.h"
+#include "core/Document.h"
 #include "core/sheet/Unfold.h"
 #include "core/sketch/SketchProfile.h"
 
@@ -15,6 +16,8 @@
 #include <gp_Pln.hxx>
 
 #include <algorithm>
+#include <deque>
+#include <mutex>
 
 OpeningFeature::OpeningFeature(const std::string& name) { m_name = name; }
 
@@ -126,4 +129,46 @@ bool OpeningFeature::Execute(RegenContext& ctx) {
     body->elementMap = std::move(res.map);
   }
   return true;
+}
+
+namespace {
+std::mutex g_beforeMutex;
+std::deque<std::pair<size_t, std::shared_ptr<const std::vector<Body>>>>
+    g_before;
+size_t g_beforeRebuilds = 0;
+} // namespace
+
+std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
+                                                      size_t index) {
+  // borrowed: the list lives in the document, or in its regeneration cache
+  const auto borrow = [](const std::vector<Body>& b) {
+    return std::shared_ptr<const std::vector<Body>>(std::shared_ptr<void>(),
+                                                    &b);
+  };
+  if (index >= doc.FeatureCount())
+    return borrow(doc.GetBodies());
+  if (index > 0)
+    if (const std::vector<Body>* b = doc.CachedBodiesAfter(index - 1))
+      return borrow(*b);
+  const size_t hash = index > 0 ? doc.ChainHashAt(index - 1) : 0;
+  std::lock_guard lock(g_beforeMutex);
+  if (hash != 0)
+    for (const auto& [h, bodies] : g_before)
+      if (h == hash)
+        return bodies;
+  g_beforeRebuilds++;
+  Document copy(doc);
+  copy.SetRollback(static_cast<int>(index));
+  auto bodies = std::make_shared<const std::vector<Body>>(copy.GetBodies());
+  if (hash != 0) {
+    g_before.emplace_back(hash, bodies);
+    if (g_before.size() > 8)
+      g_before.pop_front();
+  }
+  return bodies;
+}
+
+size_t BodiesBeforeRebuilds() {
+  std::lock_guard lock(g_beforeMutex);
+  return g_beforeRebuilds;
 }
