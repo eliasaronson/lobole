@@ -16,6 +16,7 @@
 #include "core/features/FrameFeature.h"
 #include "core/features/PipeFeature.h"
 #include "core/io/SerializationInternal.h"
+#include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
@@ -205,6 +206,41 @@ TEST_CASE("A project reopened with nothing changed solves no route, and one "
     CHECK(RunOf(*plain)["key"] != saved["Plain"]["key"]);
     CHECK(plain->solved->nodes.back().at.y > 130.0);
   }
+  fs::remove_all(path);
+}
+
+TEST_CASE("A datum added to a part a route keeps clear of solves no route; "
+          "a body added solves it",
+          "[route]") {
+  // A body in a route's field is keyed by its part's history; a datum (a
+  // Frame: a fitting's port, a marker) changes no body, so it is not part of
+  // that key. Keyed by the tip, a Frame added to a part solved every route
+  // near it again.
+  const fs::path path = fs::temp_directory_path() / "route_datum_rig.lob";
+  (void)SaveRig(path);
+  ui::AppState state;
+  REQUIRE(OpenAndCount(state, path) == 0);
+  Document* post = nullptr;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].name == "Post")
+      post = ui::SlotDoc(state, i);
+  REQUIRE(post != nullptr);
+  const auto solveCount = [&] {
+    const uint64_t before = route::BuildCount();
+    state.assembly->BumpVersion();
+    ui::SolveActiveAssembly(state);
+    return route::BuildCount() - before;
+  };
+  AddPort(*post, "Marker", {0, 0, 1}, 3.0);
+  post->Regenerate();
+  CHECK(solveCount() == 0);
+  for (const Route& r : state.assembly->GetRoutes())
+    CHECK(r.error.empty());
+  // a body is: the route keeping clear of the post is solved again
+  post->AddFeature(
+      std::make_unique<BoxFeature>("Lug", glm::dvec3(0, 20, 0), 5.0, 5.0, 5.0));
+  post->Regenerate();
+  CHECK(solveCount() == 1);
   fs::remove_all(path);
 }
 

@@ -463,6 +463,19 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
     // panel missed its saved run's key on open and was solved again.
     const std::vector<Body>* input = &inst.part->GetBodies();
     uint64_t content = inst.part->TipChainHash();
+    // A datum changes no body (Feature::IsDatum): the bodies after the last
+    // feature that is not one are these, keyed by its chain hash, so a Frame
+    // added to a part solves no route near it again. Only while the chain
+    // covers the whole history (no rollback bar short of its end).
+    if (const size_t n = inst.part->FeatureCount();
+        n > 1 && content != 0 && inst.part->ChainHashAt(n - 1) == content)
+      for (size_t k = n - 1; k > 0 && inst.part->GetFeature(k)->IsDatum();
+           k--) {
+        const size_t before = inst.part->ChainHashAt(k - 1);
+        if (before == 0)
+          break;
+        content = before;
+      }
     for (size_t k = 0; k < inst.part->FeatureCount(); k++)
       if (dynamic_cast<const OpeningFeature*>(inst.part->GetFeature(k))) {
         if (k > 0)

@@ -1291,10 +1291,12 @@ meshing to the field key's flatten, about 0.15 s, and `open_project` from
 - **The keys are the same in every process.** A node's frame is the
   placement the solve read; a body in the field is its part's chain hash
   (`Document::TipChainHash`, what [baked
-  geometry](../versioning/README.md#baked-geometry) is checked against; a
-  panel an opening cuts, the chain hash before the opening's feature:
-  [a route through its opening](#a-route-through-its-opening)), its
-  body index, its hand and its placement -- not which document instance
+  geometry](../versioning/README.md#baked-geometry) is checked against, less
+  the datums at its end, which change no body: a Frame added to a part
+  solves no route near it; a panel an opening cuts, the chain hash before
+  the opening's feature: [a route through its
+  opening](#a-route-through-its-opening)), its body index, its hand and its
+  placement -- not which document instance
   holds it (`route::Leaves::Key`). A part with no chain hash (a heavy
   feature not yet built) keys on its instance, salted per process, and so
   never matches a saved key: that route builds.
