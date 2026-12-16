@@ -1804,10 +1804,12 @@ def routes_over_motion(d, D, restore=True):
     """Each run that moves with an upright -- the brake hoses, the motors'
     coolant tails and the phase cables -- over the corner's travel (the
     suspension's heave study, T 2.5.1's +-30 mm) by the rack to either lock
-    and straight ahead (front), with the app's route_report over a motion
-    study (docs/assemblies/routing.md#over-a-motion): the suspension placed
-    flexible in the car, a study per rack position driving the lower
-    wishbone, each run checked at every sample at its cut length.
+    and straight ahead (front), with the app's route_report over motion
+    studies (docs/assemblies/routing.md#over-a-motion): the suspension
+    placed flexible in the car, a study per rack position (held by the
+    study's `holds`) driving the lower wishbone, each run checked at its
+    cut length over all its axle's studies in one report, whose rows are
+    the worst of them and name the study and the sample.
 
     The hub's parts the runs end on (the coolant fittings, the brake hose
     ends, the front leads' glands) are the motors' (place_on_motors: in
@@ -1981,7 +1983,8 @@ def routes_over_motion(d, D, restore=True):
             except Exception as e:      # noqa: BLE001 - the row says
                 out["runs"][rn] = {"pass": False, "error": str(e)[:400]}
     # --- the studies: the suspension flexible, the rack held -------------
-    worst = {}
+    reps = {}        # route name -> its report over its axle's studies
+    racks = {}       # study id -> the rack it holds
     for ax in ("front", "rear"):
         sub = f"susp_{ax}"
         d.call("set_active_part", part=sub)
@@ -1990,83 +1993,92 @@ def routes_over_motion(d, D, restore=True):
                d.call("list_relations")["relations"]}
         heave = [s for s in d.call("list_motion_studies")["studies"]
                  if s["name"] == f"{ax} heave"][0]
-        held = []
+        cfg = heave["configuration"]
         if ax == "front":
-            for rack in (-lock, 0.0, lock):
-                c = d.call("add_configuration",
-                           name=f"route check rack {rack:+.1f}")["id"]
-                d.call("set_configuration", id=c, mate_overrides=[
-                    {"mate": mates["rack"], "offset": rack}],
-                    suppressed_relations=[rel["roll"]])
-                held.append((rack, c))
-        else:
-            held.append((0.0, heave["configuration"]))
+            # the heave's configuration holds the rack at centre: one that
+            # leaves it to the studies' holds (as corner_motion's)
+            cfg = d.call("add_configuration",
+                         name="route check (rack free)")["id"]
+            d.call("set_configuration", id=cfg,
+                   suppressed_relations=[rel["roll"]])
         d.call("set_active_part", part="Car")
         occ = {o["name"]: o["id"] for o in
                d.call("list_occurrences")["occurrences"]}
         d.request("set_occurrence_flexible", {"id": occ[sub],
                                               "flexible": True})
+        d.request("set_occurrence_configuration",
+                  {"id": occ[sub], "configuration": cfg})
         wheels = [f"{sub}/{wp}_{ax[0].upper()}{s}" for s in "LR"
                   for wp in ("tire", "rim")]
-        mine = [rn for rn, x in runs.items() if x["axle"] == ax]
-        for rack, c in held:
-            d.request("set_occurrence_configuration",
-                      {"id": occ[sub], "configuration": c})
+        sids = []
+        for rack in ((-lock, 0.0, lock) if ax == "front" else (0.0,)):
+            kw = {"from": heave["from"], "to": heave["to"]}
+            if ax == "front":
+                kw["holds"] = [{"mate": mates["rack"], "path": [occ[sub]],
+                                "value_mm": rack}]
             st = d.call("add_motion_study",
                         name=f"routes {ax} rack {rack:+.1f}",
                         driver=mates["lca_L"], driver_path=[occ[sub]],
                         dof="rotation", samples=MOTION_SAMPLES,
-                        check_clash=False,
-                        **{"from": heave["from"], "to": heave["to"]})
-            t = time.time()
-            rs = d.request("run_motion_study", {"study": st["id"]},
-                           timeout=1800)
+                        check_clash=False, **kw)
             out["studies"][st["name"]] = {
-                "id": st["id"], "samples": len(rs.get("samples", [])),
-                "run_s": round(time.time() - t, 1),
-                "lca_deg": [heave["from"], heave["to"]], "rack_mm": rack}
-            for rn in mine:
-                t = time.time()
-                rep = d.request("route_report", {
-                    "route": rn, "study": st["id"],
-                    "clearance_to": wheels}, timeout=600)["routes"][0]
-                out["studies"][st["name"]].setdefault("report_s", {})[rn] = \
-                    round(time.time() - t, 2)
-                worst.setdefault(rn, []).append((rack, rep))
+                "id": st["id"], "lca_deg": [heave["from"], heave["to"]],
+                "rack_mm": rack}
+            sids.append(st["id"])
+            racks[st["id"]] = rack
+        # (run once all are added: a study added makes one already run stale)
+        for x in [x for x in out["studies"].values() if x["id"] in sids]:
+            t = time.time()
+            rs = d.request("run_motion_study", {"study": x["id"]},
+                           timeout=1800)
+            x.update(samples=len(rs.get("samples", [])),
+                     run_s=round(time.time() - t, 1))
+        for rn in [rn for rn, x in runs.items() if x["axle"] == ax]:
+            t = time.time()
+            reps[rn] = d.request("route_report", {
+                "route": rn, "studies": sids, "clearance_to": wheels},
+                timeout=1800)["routes"][0]
+            if len(sids) == 1:
+                # (over one study the answer does not name it)
+                for x in (reps[rn].get("checks", []) +
+                          reps[rn].get("poses", [])):
+                    x.setdefault("study", sids[0])
+            out.setdefault("report_s", {})[rn] = round(time.time() - t, 2)
         # back to static, rigid as built
         d.request("set_occurrence_configuration",
                   {"id": occ[sub], "configuration": 0})
         d.request("set_occurrence_flexible", {"id": occ[sub],
                                               "flexible": False})
-    # --- the rows: each run's worst over every study ---------------------
+    # --- the rows: each run's checks, the worst over its studies ---------
     for rn, info in runs.items():
-        reps = worst.get(rn, [])
-        rows, poses = {}, []
-        err = [r_.get("error") for _, r_ in reps if r_.get("error")]
-        for rack, rep in reps:
-            for c in rep.get("checks", []):
-                cur = rows.get(c["name"])
-                bad = c["status"] == "fail"
-                if cur is None or (bad and cur["status"] != "fail") or (
-                        c["name"] in ("bend_radius", "clearance")
-                        and (cur["status"] == "fail") == bad
-                        and c["value"] < cur["value"]) or (
-                        c["name"] == "does_not_reach"
-                        and c["limit"] > cur["limit"]):
-                    rows[c["name"]] = dict(c, rack_mm=round(rack, 1))
-            for p_ in rep.get("poses", []):
-                poses.append({k: (round(v, 2) if isinstance(v, float) else v)
-                              for k, v in p_.items()} | {"rack_mm":
-                                                          round(rack, 1)})
-        bend = rows.get("bend_radius")
+        rep = reps.get(rn) or {}
+        err = [rep["error"]] if rep.get("error") else []
+        rows = rep.get("checks", [])
+
+        def row_of(name):
+            """Its row: a chain's one, or per stated span the one nearest
+            failing (least over its limit)."""
+            return min((c for c in rows if c["name"] == name), key=lambda c:
+                       (c["status"] != "fail", c["value"] - c["limit"]),
+                       default=None)
+
+        def where(c):
+            return {"rack_mm": round(racks[c["study"]], 1), **{
+                k: c[k] for k in ("sample", "driver_deg") if k in c}} \
+                if c and "study" in c else None
+        poses = [{k: (round(v, 2) if isinstance(v, float) else v)
+                  for k, v in p_.items()} |
+                 {"rack_mm": round(racks[p_["study"]], 1)}
+                 for p_ in rep.get("poses", [])]
+        bend = row_of("bend_radius")
         reach = [p_["reach_mm"] for p_ in poses if p_.get("reach_mm")]
         taut = [p_["taut_mm"] for p_ in poses if p_.get("taut_mm")]
-        clear = rows.get("clearance")
+        clear = row_of("clearance")
         L = info.get("length_mm")
         reach_max = max(reach) if reach else None
-        fails = [c["name"] + ": " + c["note"] for c in rows.values()
+        fails = [c["name"] + ": " + c["note"] for c in rows
                  if c["status"] == "fail"]
-        passed = (not err and bool(reps) and not fails and reach_max is not None
+        passed = (not err and bool(rep) and not fails and reach_max is not None
                   and L >= MOTION_MARGIN * reach_max)
         out["runs"][rn] = info | {
             "min_radius_mm": round(bend["value"], 1) if bend else None,
@@ -2075,6 +2087,8 @@ def routes_over_motion(d, D, restore=True):
             "taut_max_mm": round(max(taut), 1) if taut else None,
             "margin": round(L / reach_max, 3) if reach_max else None,
             "tire_clear_mm": round(clear["value"], 1) if clear else None,
+            "worst_at": {k: where(row_of(k)) for k in (
+                "bend_radius", "does_not_reach", "clearance")},
             "failing": fails, "error": err[:2] or None,
             "pass": bool(passed), "poses": poses}
     out["s"] = round(time.time() - t0, 1)

@@ -3461,9 +3461,10 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   tighter than 2 in and keep 10 mm off the wheel. Front 400 mm against a
   reach of 388 at most, tightest bend 56.5 mm; rear 305 against 293, 60 mm.
   `T 6.1.8` reads both that and the app's `route_report` of the hose
-  as built. It still reads its studies one at a time and takes the worst
-  itself; `route_report {studies}` would read them at once
-  ([the plan](../../docs/plans/motion-clearance-flexible.md)).
+  as built. Each run is one `route_report {studies}` over its axle's
+  studies (the suspension in one configuration that leaves the rack free,
+  each study holding it), its rows the worst of them, naming the rack,
+  the sample and the angle (`worst_at`).
 - **The pedal box**: the cylinders, their reservoirs (Tilton 72-577), the
   reservoirs' -4 feed hoses and the balance bar (Tilton 72-250) are each
   their own part now (`Master cylinders` was two cylinders and two
