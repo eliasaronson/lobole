@@ -1372,10 +1372,9 @@ ROUTE_CLEAR_MM = {
     # leaves the TS duct's end beside the footwell's tube (the duct's end
     # sits on it)
     "Phase cables front (motor lead)": 1.0,
-    # (the LV loom states the default: at 5 mm the VCU's right plug's leg,
-    # leaving the plug toward the firewall and turning up on its bend to
-    # the junction over the plugs, still reads 0.05 mm into the
-    # firewall's FR4 at (1170, -70, 285): README "Route clearance")
+    # (the LV loom states the default 5 mm; what it holds of it is in the
+    # route report, the trunk's least between the seat's side and the
+    # front TS duct: README "Route clearance")
 }
 TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
 MOTION_SAMPLES = 9       # each study's samples over the travel
