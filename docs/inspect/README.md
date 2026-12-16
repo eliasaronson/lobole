@@ -2268,9 +2268,14 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   copies (`refined`). The body's first crossing past the graze that is not
   one still counts: a line through the sliver between a hole's rim and the
   chords that mesh it is cleared by the B-Rep there, and the same body's
-  wall further on blocks it. The intersectors are cached for one evaluation
-  only -- they are keyed on a face's index, which names a face only in the
-  scene they were built from.
+  wall further on blocks it. Which faces a graze passes near is looked for
+  after the walk, only for the items it entered before the solid hit it
+  ends with (`SettleGrazes`): the walk takes a leaf's items in their order,
+  not the line's, and searched every item it met, mostly to drop the ones
+  behind what blocks the line; on the car's line-of-sight requirements the
+  search was the costliest part of a line. The intersectors are cached for
+  one evaluation only -- they are keyed on a face's index, which names a
+  face only in the scene they were built from.
 - **`ray_cast`** takes a single ray `{origin_mm, direction | to_mm, max_mm?,
   all?, ignore?}`, `rays: [...]`, or `origins_mm` with `directions: {sphere:
   n}` (evenly over the unit sphere). Each ray reports `hit`, and when hit,

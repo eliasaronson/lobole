@@ -943,7 +943,10 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   the surface and the clip on the spacer.
 - **The stop.** The clip's bore frame is inserted into the route where it
   falls (`insert_route_node`): a hose then runs through the clip; a stop
-  inside a stated span is refused, as insert_route_node refuses it.
+  inside a stated span is refused, as insert_route_node refuses it. The
+  routes are solved with the stops in the run, once: the assembly solve
+  that places the clips leaves them (`ui::RouteSyncHeld`), since every
+  route near a clip would be built against a run about to change.
 - **What holds it.** A `clip` joint mate where the clip touches the
   surface ([joints and attachment](README.md#joints-and-attachment), its
   faces found where they touch), and the spacer's own to the surface; or,
@@ -1077,9 +1080,13 @@ edge is a notch: the cut removes what it covers, and the answer says
 `notch: true` with `web_to_edge_mm` 0.
 
 It solves against the panel's body as it is BEFORE the opening's feature
-(`Document::CachedBodiesAfter` of the feature before it, or a rolled-back
-copy for a part an open installed from saved geometry), so the cut never
-reads itself. Its key is the opening's definition, the panel's placement,
+(`BodiesBefore`, `src/core/features/OpeningFeature.cpp`: the regeneration
+cache's entry for the feature before it, or, for a part an open installed
+from saved geometry, which has none, the history up to the feature rebuilt
+on a copy), so the cut never reads itself. A rebuilt history is kept by
+its chain hash, the regeneration cache's own key, so it is rebuilt once and
+not at each solve: every route edit ends in the openings' sync, and on the
+car's undertray each rebuild took seconds. Its key is the opening's definition, the panel's placement,
 the panel's history up to the feature (`Document::ChainHashAt`) and what
 passes (a route's solve key, a part's tip chain hash, configuration and
 placement): a solve that moves none of them does no work, and one whose
@@ -1134,11 +1141,13 @@ consequence, not its input. So the clearance field
 the route through apart (`Field::Own` marks it 2):
 
 - It is measured as its body is BEFORE the openings' feature
-  (`Document::CachedBodiesAfter`), keyed by the history up to it, so the
-  run never depends on the cut and one pass settles -- mates, routes,
-  openings, the panel's regeneration. (A part opened from its saved
-  geometry has no such cache: its cut body is measured until it is
-  regenerated.)
+  (`BodiesBefore`, as the opening's own solve reads it), keyed by the
+  history up to it (`Document::ChainHashAt`), so the run never depends on
+  the cut and one pass settles -- mates, routes, openings, the panel's
+  regeneration. A part opened from its saved geometry is measured and keyed
+  the same way: read from the regeneration cache alone, it was measured cut
+  and keyed by its tip, and every route near a panel missed its [saved
+  key](#a-saved-solution) and was solved again at each open.
 - Along the run, the stretch whose centreline is inside the panel, widened
   either way by (r + clearance) / sin(angle to the face), is not measured
   against it: within that reach the tube comes near the face's plane only
@@ -1282,7 +1291,9 @@ meshing to the field key's flatten, about 0.15 s, and `open_project` from
 - **The keys are the same in every process.** A node's frame is the
   placement the solve read; a body in the field is its part's chain hash
   (`Document::TipChainHash`, what [baked
-  geometry](../versioning/README.md#baked-geometry) is checked against), its
+  geometry](../versioning/README.md#baked-geometry) is checked against; a
+  panel an opening cuts, the chain hash before the opening's feature:
+  [a route through its opening](#a-route-through-its-opening)), its
   body index, its hand and its placement -- not which document instance
   holds it (`route::Leaves::Key`). A part with no chain hash (a heavy
   feature not yet built) keys on its instance, salted per process, and so
