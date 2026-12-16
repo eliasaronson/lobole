@@ -263,7 +263,7 @@ strip cannot give to a sphere of R262.
 ### A self-boolean nudged by 1e-6 mm fails, bloats, or turns invalid
 
 - **Symptom:** under `--metamorphic`, the union of a body with its copy
-  moved `1e-6 mm` along a seeded direction (`A u A''`) fails on 16 of the
+  moved `1e-6 mm` along a seeded direction (`A u A''`) fails on 18 of the
   40 seeds `fuzz_seeds_smoke` runs: the fuse is refused for leaving a face
   inside the tool, comes out `INVALID` (`self-intersecting wire`,
   `intersecting wires`, `bad wire nesting`, `unorientable shape`), loses
@@ -285,7 +285,8 @@ strip cannot give to a sphere of R262.
   an invalid result.
 - **Cases:** `tests/fuzz/open/self-0.jsonl`, `self-6.jsonl`, `self-9.jsonl`,
   `self-15.jsonl`, `self-16.jsonl`, `self-19.jsonl`, `self-27.jsonl`,
-  `self-30.jsonl`, `self-34.jsonl`, `self-139.jsonl`.
+  `self-30.jsonl`, `self-32.jsonl`, `self-34.jsonl`, `self-36.jsonl`,
+  `self-139.jsonl`.
 
 ## Interchange
 

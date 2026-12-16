@@ -67,8 +67,10 @@ OPEN_METAMORPHIC = {
     25: "step",
     27: "self",
     30: "self",
+    32: "self",
     34: "self",
     35: "self",
+    36: "self",
     38: "self",
     39: "self",
 }
