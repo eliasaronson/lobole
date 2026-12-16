@@ -11,12 +11,16 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ui {
 struct AppState;
 }
 namespace attach {
 struct Report;
+}
+namespace assembly {
+struct SolveError;
 }
 
 // Assembly RPC handlers (add_occurrence..) carved out of RemoteServer's
@@ -50,6 +54,15 @@ bool LeaveAssemblyMeshing(ui::AppState& state, const std::string& method,
 // check_attachment's answer (its row's `returns`), for a caller that ran
 // the check itself: the `attached` requirement on its worker.
 nlohmann::json AttachmentJson(const attach::Report& report);
+
+// What an errored_mates counts, named
+// (docs/assemblies/README.md#errors-inside-a-flexible-placement): the rows
+// of `errors`, and those of the active assembly as the dispatcher puts them
+// beside an errored_mates (null when nothing is in error).
+struct SolveErrorRow;
+std::vector<SolveErrorRow>
+SolveErrorRowsOf(const std::vector<assembly::SolveError>& errors);
+nlohmann::json SolveErrorsJson(const ui::AppState& state);
 
 // One row per RPC this module dispatches (for the describe endpoint).
 std::span<const MethodDoc> AssemblyMethodDocs();

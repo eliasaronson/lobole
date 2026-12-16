@@ -1774,6 +1774,13 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           const auto routes = [&](json& at) {
             if (!at.is_object() || !at.contains("errored_mates"))
               return;
+            // ...and what errored_mates counts, named: an inner mate or
+            // relation of a flexible placement by its path
+            // (docs/assemblies/README.md#errors-inside-a-flexible-placement).
+            if (!at.contains("errors") && at["errored_mates"].is_number() &&
+                at["errored_mates"] != 0)
+              if (json er = remote::SolveErrorsJson(state); !er.is_null())
+                at["errors"] = std::move(er);
             // Solved once the heavy features building land: what they
             // would say now is the run before this call
             // (docs/assemblies/routing.md#solving-off-the-frame).

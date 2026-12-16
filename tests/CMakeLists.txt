@@ -2540,6 +2540,16 @@ add_test(NAME flexible_subassembly_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(flexible_subassembly_smoke PROPERTIES TIMEOUT 180)
 
+# Errors inside a flexible placement named by path over RPC
+# (docs/assemblies/README.md#errors-inside-a-flexible-placement): a table
+# held off its grid by the placement's configuration, named in
+# solve_assembly, the occurrence edit, a study's samples, list_relations by
+# path and set_variable's regen; an inner mate the same way. Headless.
+add_test(NAME flexible_inner_errors_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/flexible_inner_errors_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(flexible_inner_errors_smoke PROPERTIES TIMEOUT 180)
+
 # Clearance over a motion through a flexible placement
 # (docs/assemblies/README.md#nearest-approach-over-a-motion): a wheel corner
 # heaving under a wall while a study holds the rack; motion_clearance, a

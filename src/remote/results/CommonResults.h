@@ -96,12 +96,16 @@ struct RegenUnbuilt {
 LOBOLE_RESULT(RegenUnbuilt, index, name, state)
 
 // An assembly's route the edit broke (remote::AttachBrokenRoutes).
+// One inside a flexible placement carries its `path` [placement], `id` the
+// sub-assembly's own
+// (docs/assemblies/README.md#errors-inside-a-flexible-placement).
 struct RegenAssemblyFailed {
   std::string owner;
   uint64_t id;
   std::string error;
+  std::optional<std::vector<uint64_t>> path;
 };
-LOBOLE_RESULT(RegenAssemblyFailed, owner, id, error)
+LOBOLE_RESULT(RegenAssemblyFailed, owner, id, error, path)
 
 struct RegenAssembly {
   std::string assembly;

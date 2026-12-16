@@ -5,6 +5,7 @@
 #include "remote/ExprArgs.h"
 
 #include "core/Angles.h"
+#include "remote/RemoteAssembly.h"
 #include "remote/RemoteHelpers.h"
 
 #include "core/AssemblySolve.h"
@@ -882,6 +883,8 @@ MotionResult ResultOf(const AssemblyDocument& asmDoc, const motion::Result& r,
                     .held_apart = sm.heldApart};
     for (const motion::Clash& c : sm.clashes)
       sj.clashes.push_back(ClashOf(c));
+    if (!sm.errors.empty())
+      sj.errors = SolveErrorRowsOf(sm.errors);
     if (sm.refined)
       sj.refined = true;
     if (const auto& b = sm.branchJump) {

@@ -56,6 +56,18 @@ struct InnerPose {
   }
 };
 
+// What the last solve left broken INSIDE a flexible placement
+// (docs/assemblies/README.md#errors-inside-a-flexible-placement): a mate or
+// relation of its sub-assembly, by that document's own id, or the placement
+// itself (Placement, id 0) when it could not move at all.
+struct InnerError {
+  enum class Kind { Placement, Mate, Relation };
+  Kind kind = Kind::Mate;
+  uint64_t id = 0;
+  std::string name;
+  std::string error;
+};
+
 // A mate of a flexible placement's sub-assembly as THIS placement has it
 // posed (v129): every value a mate can move, by the mate's id there.
 struct InnerMateDof {
@@ -217,6 +229,10 @@ struct Occurrence {
   bool flexible = false;
   std::vector<InnerPose> innerPoses;       // the moving inner occurrences
   std::vector<InnerMateDof> innerMateDofs; // every inner mate with a DOF
+  // Transient, never saved: what the last solve left in error inside this
+  // placement (CollapseFlexible writes it; a mate's `error` is the same
+  // thing for this document's own mates).
+  std::vector<InnerError> innerErrors;
 
   const InnerPose* FindInnerPose(uint64_t innerOccurrence) const {
     for (const InnerPose& p : innerPoses)

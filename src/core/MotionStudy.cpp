@@ -1568,6 +1568,10 @@ Result Run(const AssemblyDocument& asmDocIn,
       assembly::CollapseFlexible(ex, asmDoc, &rep);
     const AssemblyDocument& solved = collapse ? asmDoc : ex.doc;
     s.erroredMates = rep.erroredMates;
+    // ...named, an inner one by its path: a count alone sends the caller
+    // hunting (docs/assemblies/README.md#errors-inside-a-flexible-placement).
+    if (rep.erroredMates > 0)
+      s.errors = assembly::SolveErrorsOf(solved);
     s.residualMm = rep.residualMm;
     s.heldApart = rep.heldApartMates;
     s.solved = rep.erroredMates == 0 && rep.loopsClosed;
@@ -1847,6 +1851,15 @@ Verdict Summarize(const Result& r, const MotionStudy& study, bool stale) {
                   unsolved, r.samples.size());
     v.level = Verdict::Level::Bad;
     v.text = line;
+    // The first thing in error there, by name and path: the count alone
+    // sends the caller hunting.
+    if (!first->errors.empty())
+      v.text +=
+          " First: " + assembly::SolveErrorText(first->errors.front()) +
+          (first->errors.size() > 1
+               ? " (and " + std::to_string(first->errors.size() - 1) + " more)"
+               : std::string()) +
+          ".";
     return v;
   }
   // Did it stay on its branch? A jump that the finest step still makes is

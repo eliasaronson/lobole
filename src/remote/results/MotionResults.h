@@ -547,6 +547,8 @@ struct MotionSample {
   double value;
   bool solved;
   int errored_mates;
+  // what errored_mates counts, named; an inner one by its path
+  std::optional<std::vector<SolveErrorRow>> errors;
   double residual_mm;
   std::vector<MotionClash> clashes;
   size_t joints_held_apart;
@@ -558,9 +560,9 @@ struct MotionSample {
   std::optional<std::vector<MotionPose>> poses;
   std::optional<std::vector<MotionMateValue>> mates;
 };
-LOBOLE_RESULT(MotionSample, index, t, value, solved, errored_mates, residual_mm,
-              clashes, joints_held_apart, held_apart, refined, branch_jump,
-              touching, unknown_contacts, poses, mates)
+LOBOLE_RESULT(MotionSample, index, t, value, solved, errored_mates, errors,
+              residual_mm, clashes, joints_held_apart, held_apart, refined,
+              branch_jump, touching, unknown_contacts, poses, mates)
 
 // Why a run ended before its last sample: a follower at its limit (the
 // limit in the mate's unit, where it stopped in the driver's).
@@ -755,6 +757,7 @@ struct MotionPoseSet {
   std::string unit;
   int errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<SolveErrorRow>> errors;
   // the routes wait for heavy features building: solved when they land
   // (docs/assemblies/routing.md#solving-off-the-frame)
   std::optional<std::string> routes_pending;
@@ -762,7 +765,7 @@ struct MotionPoseSet {
   std::optional<std::vector<RequirementChange>> requirements;
 };
 LOBOLE_RESULT(MotionPoseSet, t, value, unit, errored_mates, errored_routes,
-              routes_pending, failing_routes, requirements)
+              errors, routes_pending, failing_routes, requirements)
 
 // export_motion: the GLB written.
 struct MotionGlbExport {

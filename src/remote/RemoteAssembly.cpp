@@ -493,8 +493,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "pairs) and, when its layouts do not line up, `misaligned_mm` (the "
      "worst hole's distance). A fastener mate fit_fastener made carries "
      "`bolted: true` (docs/assemblies/README.md#fasteners), whatever it is "
-     "named.",
-     "", remote::NoFlags, remote::Returns<MateList>()},
+     "named. With {path: [placement]} it lists a flexible placement's "
+     "sub-assembly mates as that placement runs them: its configuration, "
+     "its poses (offset in mm, ball_rotation [x,y,z,w]), its last "
+     "solve's errors "
+     "(docs/assemblies/README.md#errors-inside-a-flexible-placement).",
+     "path?:int[]|null", remote::NoFlags, remote::Returns<MateList>()},
     {"list_patterns",
      "Every hole pattern the active assembly places "
      "(docs/assemblies/README.md#pattern-mates): `path` and `occurrence` "
@@ -751,8 +755,11 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "barrel_radius_mm on a barrel}; `groove` {a_deg|a_mm, b_mm|b_deg}. A "
      "sum or a table_2d lists its terms [x, y, driven] and, as made, "
      "`inputs`, mate_b, dof_b, a sum's phase and a table's values_deg | "
-     "values_mm.",
-     "", remote::NoFlags, remote::Returns<RelationList>()},
+     "values_mm. With {path: [placement]}: a flexible placement's "
+     "sub-assembly relations, each `error` its last solve's there (a "
+     "cam's lift as add_relation takes it, degrees against mm or "
+     "degrees).",
+     "path?:int[]|null", remote::NoFlags, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
     {"solve_assembly",
@@ -785,7 +792,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "such placement per path: {occurrence, name, configuration_id, "
      "placed_by_mates, placed_by_transform, mates[]{path, id, name, status, "
      "error?, residual_mm?, rotation_deg?, offset?}} or its `error` when it "
-     "could not move. `errored_routes` [{id, name, error}] when the "
+     "could not move. `errors` [{kind: mate|relation|placement, id, name, "
+     "error, path?}] names what errored_mates counts, beside it in every "
+     "answer that carries it: an inner one by `path` and its "
+     "sub-assembly id. `errored_routes` [{id, name, error}] when the "
      "assembly has routes: those this solve left errored; `failing_routes` "
      "[{id, name, checks}] those whose solve fails a check, each with its "
      "failing rows (docs/assemblies/routing.md#errors).",
@@ -2853,6 +2863,36 @@ std::optional<FlexibleRow> FlexibleRowOf(ui::AppState& state,
   return found;
 }
 
+std::vector<SolveErrorRow>
+SolveErrorRowsOf(const std::vector<assembly::SolveError>& errors) {
+  std::vector<SolveErrorRow> out;
+  for (const assembly::SolveError& e : errors) {
+    SolveErrorRow& row = out.emplace_back();
+    row.kind = e.kind == InnerError::Kind::Mate       ? "mate"
+               : e.kind == InnerError::Kind::Relation ? "relation"
+                                                      : "placement";
+    row.id = e.id;
+    row.name = e.name;
+    row.error = e.error;
+    if (!e.path.empty())
+      row.path = e.path;
+  }
+  return out;
+}
+
+nlohmann::json SolveErrorsJson(const ui::AppState& state) {
+  if (!state.assembly)
+    return nullptr;
+  const std::vector<assembly::SolveError> errors =
+      assembly::SolveErrorsOf(*state.assembly);
+  if (errors.empty())
+    return nullptr;
+  nlohmann::json out = nlohmann::json::array();
+  for (const SolveErrorRow& row : SolveErrorRowsOf(errors))
+    out.push_back(Answer(row));
+  return out;
+}
+
 namespace {
 
 // The `name` a call placing a standard part may give the occurrence it
@@ -3146,6 +3186,50 @@ void TwoInputsRowOf(const Relation& r, RelationRow& j) {
                         r.table2d.values.begin() + long((i + 1) * ny));
     (outTurns ? j.values_deg : j.values_mm) = std::move(rows);
   }
+}
+
+// The flexible placement a list's `path` names, and its sub-assembly
+// (docs/assemblies/README.md#errors-inside-a-flexible-placement); nullopt
+// for no path, refused naming why for one that names no flexible placement.
+struct ListPath {
+  const Occurrence* placement = nullptr;
+  const AssemblyDocument* sub = nullptr;
+};
+std::optional<ListPath> ListPathOf(ui::AppState& state, const RpcParams& p) {
+  if (!p.contains("path") || p.at("path").is_null())
+    return std::nullopt;
+  const json& pj = p.at("path");
+  if (!pj.is_array() || pj.size() != 1 || !pj.at(0).is_number_unsigned())
+    throw std::runtime_error(
+        "path is one flexible placement, [occurrence id]: only one level of "
+        "sub-assembly is flexible, not " +
+        pj.dump());
+  const uint64_t id = pj.at(0).get<uint64_t>();
+  const Occurrence* F = state.assembly->FindById(id);
+  if (F == nullptr)
+    throw std::runtime_error("the path names occurrence " + std::to_string(id) +
+                             ", which is not in this assembly. Occurrences: " +
+                             OccurrenceCandidates(*state.assembly));
+  if (!F->flexible)
+    throw std::runtime_error(
+        "'" + F->name +
+        "' is not flexible, so nothing inside it is solved here; its own "
+        "tab lists its sub-assembly's");
+  const AssemblyDocument* sub = ui::AssemblyDocById(state, F->partId);
+  if (sub == nullptr)
+    throw std::runtime_error("the sub-assembly '" + F->name +
+                             "' places is not loaded");
+  return ListPath{F, sub};
+}
+
+// What the last solve left in error inside the placement, for one of its
+// mates or relations; empty when none.
+std::string InnerErrorOf(const Occurrence& F, InnerError::Kind kind,
+                         uint64_t id) {
+  for (const InnerError& e : F.innerErrors)
+    if (e.kind == kind && e.id == id)
+      return e.error;
+  return {};
 }
 
 // A relation as list_relations lists it: the file's keys
@@ -7325,11 +7409,47 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(PatternListOf(state, p));
   }
   if (m == "list_mates") {
+    // rpc-params: path
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
     MateList out;
+    // A flexible placement's mates as THAT placement runs them: its
+    // configuration, its poses, the errors its last solve left.
+    if (const std::optional<ListPath> at = ListPathOf(state, p)) {
+      const Occurrence& F = *at->placement;
+      const Configuration* cfg = at->sub->ConfigurationFor(F.configurationId);
+      for (Mate mate : at->sub->GetMates()) {
+        if (const InnerMateDof* d = F.FindInnerMateDof(mate.id)) {
+          mate.rotation = d->rotation;
+          mate.offset = d->offset;
+          mate.dx = d->dx;
+          mate.dy = d->dy;
+          mate.ballRotation = d->ballRotation;
+        }
+        mate.error = InnerErrorOf(F, InnerError::Kind::Mate, mate.id);
+        mate.residualMm = 0.0;
+        MateRow& mj = out.mates.emplace_back(MateRowOf(mate));
+        if (!mate.error.empty())
+          mj.error = mate.error;
+        if (at->sub->MateSuppressedIn(F.configurationId, mate.id)) {
+          mj.suppressed = true;
+          mj.status = "suppressed";
+        }
+        if (const MateOverride* hold =
+                cfg != nullptr ? cfg->OverrideForMate(mate.id) : nullptr) {
+          MateHeld& h = mj.held.emplace();
+          if (hold->rotation) {
+            h.rotation = hold->rotation->value;
+            h.rotation_deg = hold->rotation->Degrees();
+          }
+          if (hold->offset)
+            h.offset = hold->offset->value;
+        }
+      }
+      return remote::Answer(out);
+    }
     for (const Mate& mate : state.assembly->GetMates()) {
       // Same word as solve_assembly's. list_mates does not re-solve, so
       // "redundant" is not knowable here: a mate is either carrying an
@@ -8551,11 +8671,24 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(ProjectEdit{});
   }
   if (m == "list_relations") {
+    // rpc-params: path
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
     RelationList out;
+    // A flexible placement's relations, with the errors ITS last solve left
+    // (the sub-assembly's own tab says its own).
+    if (const std::optional<ListPath> at = ListPathOf(state, p)) {
+      for (Relation r : at->sub->GetRelations()) {
+        if (at->sub->RelationSuppressedIn(at->placement->configurationId, r.id))
+          continue;
+        r.error =
+            InnerErrorOf(*at->placement, InnerError::Kind::Relation, r.id);
+        out.relations.push_back(RelationRowOf(r));
+      }
+      return remote::Answer(out);
+    }
     for (const Relation& r : state.assembly->GetRelations())
       out.relations.push_back(RelationRowOf(r));
     return remote::Answer(out);

@@ -3612,6 +3612,9 @@ SolveReport SolveOnce(AssemblyDocument& asmDoc, const PartResolver& partById,
   for (const Occurrence& o : asmDoc.GetOccurrences())
     flexible = flexible || o.flexible;
   if (!flexible || !asmById) {
+    // Nothing collapses, so nothing inside a placement is in error now.
+    for (Occurrence& o : asmDoc.GetOccurrences())
+      o.innerErrors.clear();
     Driven own = driven;
     if (!driven.path.empty())
       own.mate = 0; // a path with nothing to expand names no mate here

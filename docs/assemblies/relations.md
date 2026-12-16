@@ -143,7 +143,10 @@ skipped, never half-applied: a mate gone, a DOF the mate no longer has, a DOF
 coupled to itself, a cam table with fewer than two points, a freewheel or
 click with no direction, a missing or unsupported screw thread. A relation
 suppressed by the active configuration (or coupling a suppressed mate) is
-skipped without an error.
+skipped without an error. Each one in error is counted in the solve's
+`errored_mates` and named in the `errors` beside it; one inside a flexible
+placement by its path and its own id there
+([errors inside a flexible placement](README.md#errors-inside-a-flexible-placement)).
 
 ### When relations disagree
 

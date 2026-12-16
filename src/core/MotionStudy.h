@@ -114,6 +114,10 @@ struct Sample {
   double value = 0.0; // the driver DOF at this sample (radians or mm)
   bool solved = true; // every mate placed, every loop closed
   int erroredMates = 0;
+  // What erroredMates counts, named: each mate and relation in error at
+  // this sample, one inside a flexible placement by its path
+  // (docs/assemblies/README.md#errors-inside-a-flexible-placement).
+  std::vector<assembly::SolveError> errors;
   double residualMm = 0.0;
   // Joint mates the motion held apart at this sample
   // (docs/assemblies/solver.md#holding-mates): a check, like a clash, not a

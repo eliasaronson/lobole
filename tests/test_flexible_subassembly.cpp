@@ -606,3 +606,320 @@ TEST_CASE("A flexible unit whose base keeps two disagreeing relations in a "
   REQUIRE(res.error.empty());
   REQUIRE(res.samples.size() == 9);
 }
+
+// ---- Errors inside a flexible placement, named
+// (docs/assemblies/README.md#errors-inside-a-flexible-placement) ----------
+
+namespace {
+
+constexpr uint64_t kPumpSlot = 300, kOuterSlot = 301;
+
+// A pump the way the engine places one: a fixed housing, a camshaft
+// (revolute), a rack (slider) and a valve (slider) a table over the
+// camshaft and the rack lifts. Its configurations hold the rack: "Full" on
+// the table's grid (0..9 mm), "Overload" past it. The parent turns a drive
+// chained 1:1 to the camshaft.
+struct PumpRig {
+  std::unique_ptr<Document> empty, housing;
+  AssemblyDocument pump, outer, top;
+  uint64_t cam = 0, rack = 0, valve = 0, lift = 0, full = 0, overload = 0;
+  uint64_t housingOcc = 0, drive = 0, unitOcc = 0;
+
+  assembly::PartResolver Parts() {
+    return [this](uint64_t id, uint64_t) -> const Document* {
+      return id == 10 ? housing.get() : empty.get();
+    };
+  }
+  assembly::AssemblyResolver Subs() {
+    return [this](uint64_t id) -> const AssemblyDocument* {
+      return id == kPumpSlot ? &pump : id == kOuterSlot ? &outer : nullptr;
+    };
+  }
+  Occurrence& Unit() { return *top.FindById(unitOcc); }
+};
+
+PumpRig MakePumpRig() {
+  PumpRig r;
+  r.empty = std::make_unique<Document>();
+  r.housing = BoxPart({-5, -5, -5}, {10, 10, 10});
+  Occurrence h;
+  h.name = "Housing";
+  h.partId = 10;
+  h.fixed = true;
+  r.housingOcc = r.pump.AddOccurrence(std::move(h));
+  const auto moving = [&](const char* name, MateType type) {
+    Occurrence o;
+    o.name = name;
+    o.partId = 11;
+    const uint64_t occ = r.pump.AddOccurrence(std::move(o));
+    Mate m;
+    m.type = type;
+    m.name = name;
+    m.a = Origin(r.housingOcc);
+    m.b = Origin(occ);
+    m.flipped = false;
+    return r.pump.AddMate(std::move(m));
+  };
+  r.cam = moving("camshaft", MateType::Revolute);
+  r.rack = moving("rack", MateType::Slider);
+  r.valve = moving("valve", MateType::Slider);
+  Relation t;
+  t.kind = RelationKind::Table2D;
+  t.name = "lift";
+  t.ratio = 1.0;
+  RelationTerm x, y, d;
+  x.mate = r.cam;
+  x.dof = MateDof::Rotation;
+  y.mate = r.rack;
+  y.dof = MateDof::Offset;
+  d.mate = r.valve;
+  d.dof = MateDof::Offset;
+  t.terms = {x, y, d};
+  t.table2d.x = {0.0, 90.0, 180.0, 270.0, 360.0};
+  t.table2d.y = {0.0, 9.0};
+  for (double gx : t.table2d.x)
+    for (double gy : t.table2d.y)
+      t.table2d.values.push_back(gx / 90.0 + gy / 3.0);
+  r.lift = r.pump.AddRelation(t);
+  Configuration& full = r.pump.AddConfiguration("Full");
+  full.mateOverrides.push_back({r.rack, std::nullopt, ExprValue(5.0)});
+  r.full = full.id;
+  Configuration& over = r.pump.AddConfiguration("Overload");
+  over.mateOverrides.push_back({r.rack, std::nullopt, ExprValue(12.0)});
+  r.overload = over.id;
+
+  Occurrence f;
+  f.name = "Frame";
+  f.partId = 1;
+  f.fixed = true;
+  const uint64_t frame = r.top.AddOccurrence(std::move(f));
+  Occurrence dr;
+  dr.name = "Drive";
+  dr.partId = 2;
+  const uint64_t driveOcc = r.top.AddOccurrence(std::move(dr));
+  Mate dm;
+  dm.type = MateType::Revolute;
+  dm.name = "drive";
+  dm.a = Origin(frame);
+  dm.b = Origin(driveOcc);
+  dm.flipped = false;
+  r.drive = r.top.AddMate(dm);
+  Occurrence u;
+  u.name = "Pump";
+  u.partId = kPumpSlot;
+  u.refKind = OccurrenceRef::Assembly;
+  u.fixed = true;
+  u.flexible = true;
+  u.position = {100, 0, 0};
+  r.unitOcc = r.top.AddOccurrence(std::move(u));
+  Relation chain;
+  chain.kind = RelationKind::Chain;
+  chain.name = "drive to camshaft";
+  chain.mateA = r.drive;
+  chain.mateB = r.cam;
+  chain.mateBPath = {r.unitOcc};
+  chain.ratio = 1.0;
+  r.top.AddRelation(chain);
+  return r;
+}
+
+const assembly::SolveError* Named(const std::vector<assembly::SolveError>& es,
+                                  InnerError::Kind kind, uint64_t id,
+                                  std::vector<uint64_t> path) {
+  for (const assembly::SolveError& e : es)
+    if (e.kind == kind && e.id == id && e.path == path)
+      return &e;
+  return nullptr;
+}
+
+// No 17-digit synthetic id (from 2^56) leaks into a text a caller reads.
+bool NoSyntheticId(const std::string& s) {
+  return s.find("7205759") == std::string::npos;
+}
+
+} // namespace
+
+TEST_CASE("A relation in error inside a flexible placement is named by path "
+          "and id, and goes when its input is back on the table",
+          "[assembly][solver][motion][relations]") {
+  PumpRig r = MakePumpRig();
+  r.Unit().configurationId = r.overload;
+  const assembly::SolveReport rep = assembly::Solve(r.top, r.Parts(), r.Subs());
+  CHECK(rep.erroredMates > 0);
+
+  // The report, by the pump's own relation id.
+  REQUIRE(rep.innerRelations.size() == 1);
+  const auto& ir = rep.innerRelations.front();
+  CHECK(ir.occurrence == r.unitOcc);
+  CHECK(ir.relation == r.lift);
+  CHECK(ir.name == "lift");
+  CHECK_THAT(ir.error, ContainsSubstring("outside the table's 0..9"));
+  // ...naming the rack by ITS id, not the expanded copy's.
+  CHECK_THAT(ir.error,
+             ContainsSubstring("(mate " + std::to_string(r.rack) + ")"));
+  CHECK(NoSyntheticId(ir.error));
+
+  // The placement keeps it, so every answer reading the document sees it.
+  REQUIRE(r.Unit().innerErrors.size() == 1);
+  CHECK(r.Unit().innerErrors.front().kind == InnerError::Kind::Relation);
+  CHECK(r.Unit().innerErrors.front().id == r.lift);
+  const std::vector<assembly::SolveError> errs = assembly::SolveErrorsOf(r.top);
+  const assembly::SolveError* e =
+      Named(errs, InnerError::Kind::Relation, r.lift, {r.unitOcc});
+  REQUIRE(e != nullptr);
+  CHECK_THAT(assembly::SolveErrorText(*e),
+             ContainsSubstring("relation 'lift' (id " + std::to_string(r.lift) +
+                               ") in 'Pump' [path " +
+                               std::to_string(r.unitOcc) + "]: input y"));
+
+  // A motion study's unsolved samples name it, and so does its verdict.
+  MotionStudy s;
+  s.name = "turn";
+  s.driverMate = r.drive;
+  s.from = 0.0;
+  s.to = kPi / 2.0;
+  s.samples = 3;
+  s.checkClash = false;
+  {
+    const motion::Result res = motion::Run(r.top, r.Parts(), r.Subs(), s);
+    REQUIRE(res.error.empty());
+    REQUIRE_FALSE(res.samples.empty());
+    for (const motion::Sample& sm : res.samples) {
+      CHECK_FALSE(sm.solved);
+      CHECK(Named(sm.errors, InnerError::Kind::Relation, r.lift, {r.unitOcc}) !=
+            nullptr);
+    }
+    const motion::Verdict v = motion::Summarize(res, s, false);
+    CHECK_THAT(v.text, ContainsSubstring("relation 'lift' (id " +
+                                         std::to_string(r.lift) +
+                                         ") in "
+                                         "'Pump'"));
+    CHECK(NoSyntheticId(v.text));
+  }
+
+  // The input back on the grid: nothing in error, anywhere.
+  r.Unit().configurationId = r.full;
+  const assembly::SolveReport ok = assembly::Solve(r.top, r.Parts(), r.Subs());
+  CHECK(ok.erroredMates == 0);
+  CHECK(ok.innerRelations.empty());
+  CHECK(r.Unit().innerErrors.empty());
+  CHECK(assembly::SolveErrorsOf(r.top).empty());
+  const motion::Result res = motion::Run(r.top, r.Parts(), r.Subs(), s);
+  REQUIRE(res.error.empty());
+  for (const motion::Sample& sm : res.samples) {
+    CHECK(sm.solved);
+    CHECK(sm.errors.empty());
+  }
+
+  // Rigid again, nothing inside is solved, and nothing is left saying so.
+  r.Unit().configurationId = r.overload;
+  assembly::Solve(r.top, r.Parts(), r.Subs());
+  REQUIRE_FALSE(r.Unit().innerErrors.empty());
+  r.Unit().flexible = false;
+  assembly::Solve(r.top, r.Parts(), r.Subs());
+  CHECK(r.Unit().innerErrors.empty());
+}
+
+TEST_CASE("A mate in error inside a flexible placement is named by path and "
+          "id",
+          "[assembly][solver][motion]") {
+  PumpRig r = MakePumpRig();
+  r.Unit().configurationId = r.full;
+  // The valve's mate on a face of the housing that is not there.
+  Mate& vm = *r.pump.FindMateById(r.valve);
+  vm.a.anchor.origin = false;
+  vm.a.anchor.face = ElementRef{999, "999/gone"};
+  const assembly::SolveReport rep = assembly::Solve(r.top, r.Parts(), r.Subs());
+  CHECK(rep.erroredMates > 0);
+  const std::vector<assembly::SolveError> errs = assembly::SolveErrorsOf(r.top);
+  const assembly::SolveError* e =
+      Named(errs, InnerError::Kind::Mate, r.valve, {r.unitOcc});
+  REQUIRE(e != nullptr);
+  CHECK(e->name == "valve");
+  CHECK_THAT(e->error, ContainsSubstring("connector A"));
+  CHECK(NoSyntheticId(e->error));
+  // Only the mate: the pump's own mates are not this document's.
+  for (const assembly::SolveError& x : errs)
+    CHECK(x.path == std::vector<uint64_t>{r.unitOcc});
+
+  MotionStudy s;
+  s.driverMate = r.drive;
+  s.from = 0.0;
+  s.to = 1.0;
+  s.samples = 2;
+  s.checkClash = false;
+  const motion::Result res = motion::Run(r.top, r.Parts(), r.Subs(), s);
+  REQUIRE(res.error.empty());
+  REQUIRE_FALSE(res.samples.empty());
+  CHECK(Named(res.samples.front().errors, InnerError::Kind::Mate, r.valve,
+              {r.unitOcc}) != nullptr);
+
+  // The face back on the origin: gone.
+  r.pump.FindMateById(r.valve)->a.anchor.origin = true;
+  r.pump.FindMateById(r.valve)->a.anchor.face = {};
+  CHECK(assembly::Solve(r.top, r.Parts(), r.Subs()).erroredMates == 0);
+  CHECK(assembly::SolveErrorsOf(r.top).empty());
+}
+
+TEST_CASE("Two levels deep: the placement that cannot move says so by path, "
+          "and the inner assembly's own solve names its placement's errors",
+          "[assembly][solver][motion]") {
+  PumpRig r = MakePumpRig();
+  // OUTER: a fixed base and the pump placed flexibly in it, under the
+  // configuration whose rack is off the table.
+  Occurrence base;
+  base.name = "Base";
+  base.partId = 10;
+  base.fixed = true;
+  r.outer.AddOccurrence(std::move(base));
+  Occurrence p;
+  p.name = "Inner pump";
+  p.partId = kPumpSlot;
+  p.refKind = OccurrenceRef::Assembly;
+  p.fixed = true;
+  p.flexible = true;
+  p.configurationId = r.overload;
+  const uint64_t innerPump = r.outer.AddOccurrence(std::move(p));
+  // The top places OUTER flexibly beside the pump.
+  Occurrence o;
+  o.name = "Outer";
+  o.partId = kOuterSlot;
+  o.refKind = OccurrenceRef::Assembly;
+  o.fixed = true;
+  o.flexible = true;
+  const uint64_t outerOcc = r.top.AddOccurrence(std::move(o));
+
+  // Only one level moves: Outer is refused, and the refusal is named by its
+  // path as a placement error.
+  const assembly::SolveReport rep = assembly::Solve(r.top, r.Parts(), r.Subs());
+  CHECK(rep.erroredMates > 0);
+  const std::vector<assembly::SolveError> errs = assembly::SolveErrorsOf(r.top);
+  const assembly::SolveError* e =
+      Named(errs, InnerError::Kind::Placement, 0, {outerOcc});
+  REQUIRE(e != nullptr);
+  CHECK_THAT(e->error, ContainsSubstring("flexible itself"));
+  CHECK_THAT(assembly::SolveErrorText(*e),
+             ContainsSubstring("flexible placement 'Outer' could not move"));
+  MotionStudy s;
+  s.driverMate = r.drive;
+  s.from = 0.0;
+  s.to = 1.0;
+  s.samples = 2;
+  s.checkClash = false;
+  const motion::Result res = motion::Run(r.top, r.Parts(), r.Subs(), s);
+  REQUIRE(res.error.empty());
+  REQUIRE_FALSE(res.samples.empty());
+  CHECK(Named(res.samples.front().errors, InnerError::Kind::Placement, 0,
+              {outerOcc}) != nullptr);
+
+  // Outer solved as its own document: its pump's relation, by path there.
+  assembly::Solve(r.outer, r.Parts(), r.Subs());
+  CHECK(Named(assembly::SolveErrorsOf(r.outer), InnerError::Kind::Relation,
+              r.lift, {innerPump}) != nullptr);
+  // Made rigid in Outer, the top moves Outer, and nothing is in error.
+  r.outer.FindById(innerPump)->flexible = false;
+  assembly::Solve(r.outer, r.Parts(), r.Subs());
+  CHECK(assembly::SolveErrorsOf(r.outer).empty());
+  CHECK(assembly::Solve(r.top, r.Parts(), r.Subs()).erroredMates == 0);
+  CHECK(assembly::SolveErrorsOf(r.top).empty());
+}

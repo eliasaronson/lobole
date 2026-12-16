@@ -12,6 +12,8 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <set>
 #include <string>
 #include <vector>
@@ -45,6 +47,48 @@ InnerMateDof DofOf(const Mate& m) {
 
 std::string Quoted(const std::string& name, uint64_t id) {
   return name.empty() ? "#" + std::to_string(id) : "'" + name + "'";
+}
+
+// An error text written on the expanded copy names its synthetic ids
+// ("input y (mate 72057594037927940)"), which mean nothing outside it: each
+// is put back as the sub-assembly's own id, and, in a text of the parent's
+// (`parent` set), the placement it is in.
+std::string Unsynthesized(const FlexibleExpansion& ex, const std::string& text,
+                          const AssemblyDocument* parent) {
+  if (text.empty() || !ex.any)
+    return text;
+  std::string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size();) {
+    if (!std::isdigit(static_cast<unsigned char>(text[i]))) {
+      out += text[i++];
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && std::isdigit(static_cast<unsigned char>(text[j])))
+      j++;
+    const std::string run = text.substr(i, j - i);
+    i = j;
+    uint64_t id = 0;
+    const auto [end, ec] =
+        std::from_chars(run.data(), run.data() + run.size(), id);
+    const std::pair<uint64_t, uint64_t>* back = nullptr;
+    if (ec == std::errc() && end == run.data() + run.size() &&
+        id >= kSyntheticBase)
+      for (const auto* map : {&ex.mateOf, &ex.occOf, &ex.relOf})
+        if (const auto it = map->find(id); it != map->end())
+          back = &it->second;
+    if (back == nullptr) {
+      out += run;
+      continue;
+    }
+    out += std::to_string(back->second);
+    if (parent != nullptr) {
+      const Occurrence* F = parent->FindById(back->first);
+      out += " in '" + (F != nullptr ? F->name : std::string()) + "'";
+    }
+  }
+  return out;
 }
 
 } // namespace
@@ -311,6 +355,7 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
           continue;
         cp.id = next++;
         cp.error.clear();
+        ex.relOf[cp.id] = {F.id, r.id};
         doc.GetRelations().push_back(std::move(cp));
         continue;
       }
@@ -327,6 +372,7 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
         cp.rideMate = rm != ex.mateIdOf.end() ? rm->second : 0;
       }
       cp.error.clear();
+      ex.relOf[cp.id] = {F.id, r.id};
       doc.GetRelations().push_back(std::move(cp));
     }
     ex.any = true;
@@ -449,7 +495,7 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
     if (const auto it = mate.find(m.id); it != mate.end()) {
       const Mate& e = *it->second;
       ApplyDof(m, DofOf(e));
-      m.error = e.error;
+      m.error = Unsynthesized(ex, e.error, &parent);
       m.residualMm = e.residualMm;
       m.misalignedMm = e.misalignedMm;
       m.hold = e.hold;
@@ -457,7 +503,7 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
     }
   for (Relation& r : parent.GetRelations())
     if (const auto it = rel.find(r.id); it != rel.end()) {
-      r.error = it->second->error;
+      r.error = Unsynthesized(ex, it->second->error, &parent);
       r.lead = it->second->lead;
       r.rideApplied = it->second->rideApplied;
       r.held = it->second->held;
@@ -471,11 +517,33 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
   if (report != nullptr)
     redundant.insert(report->redundantMates.begin(),
                      report->redundantMates.end());
+  // What is in error inside each placement, kept on it by the sub-assembly's
+  // own ids: the copies' ids are synthetic and gone after this
+  // (docs/assemblies/README.md#errors-inside-a-flexible-placement).
+  for (Occurrence& o : parent.GetOccurrences())
+    o.innerErrors.clear();
+  for (const Relation& r : doc.GetRelations()) {
+    if (r.error.empty())
+      continue;
+    const auto it = ex.relOf.find(r.id);
+    if (it == ex.relOf.end())
+      continue;
+    const auto [root, id] = it->second;
+    Occurrence* F = parent.FindById(root);
+    if (F == nullptr)
+      continue;
+    const std::string error = Unsynthesized(ex, r.error, nullptr);
+    F->innerErrors.push_back({InnerError::Kind::Relation, id, r.name, error});
+    if (report != nullptr)
+      report->innerRelations.push_back({root, id, r.name, error});
+  }
   for (const FlexibleUnit& u : ex.units) {
     Occurrence* F = parent.FindById(u.root);
     if (F == nullptr)
       continue;
     if (!u.error.empty()) {
+      F->innerErrors.push_back(
+          {InnerError::Kind::Placement, 0, F->name, u.error});
       if (report != nullptr) {
         report->innerMates.push_back({u.root, 0, F->name, u.error, 0.0, false});
         report->erroredMates++;
@@ -513,9 +581,12 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
         d.mate = m;
         F->innerMateDofs.push_back(d);
       }
-      if (report != nullptr && (!e.error.empty() || redundant.count(id)))
-        report->innerMates.push_back({u.root, m, e.name, e.error, e.residualMm,
-                                      e.error.empty() && redundant.count(id)});
+      const std::string error = Unsynthesized(ex, e.error, nullptr);
+      if (!error.empty())
+        F->innerErrors.push_back({InnerError::Kind::Mate, m, e.name, error});
+      if (report != nullptr && (!error.empty() || redundant.count(id)))
+        report->innerMates.push_back({u.root, m, e.name, error, e.residualMm,
+                                      error.empty() && redundant.count(id)});
     }
   }
   if (report != nullptr) {
@@ -542,6 +613,33 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
       return false;
     });
   }
+}
+
+std::vector<SolveError> SolveErrorsOf(const AssemblyDocument& doc) {
+  std::vector<SolveError> out;
+  for (const Mate& m : doc.GetMates())
+    if (!m.error.empty())
+      out.push_back({InnerError::Kind::Mate, {}, m.id, m.name, m.error});
+  for (const Relation& r : doc.GetRelations())
+    if (!r.error.empty())
+      out.push_back({InnerError::Kind::Relation, {}, r.id, r.name, r.error});
+  for (const Occurrence& o : doc.GetOccurrences())
+    for (const InnerError& e : o.innerErrors)
+      out.push_back({e.kind, {o.id}, e.id, e.name, e.error, o.name});
+  return out;
+}
+
+std::string SolveErrorText(const SolveError& e) {
+  if (e.kind == InnerError::Kind::Placement)
+    return "flexible placement " + Quoted(e.placement, e.path.front()) +
+           " could not move: " + e.error;
+  std::string s = e.kind == InnerError::Kind::Mate ? "mate " : "relation ";
+  s += Quoted(e.name, e.id);
+  if (!e.path.empty())
+    s += " (id " + std::to_string(e.id) + ") in " +
+         Quoted(e.placement, e.path.front()) + " [path " +
+         std::to_string(e.path.front()) + "]";
+  return s + ": " + e.error;
 }
 
 const Mate* MateAtPath(const AssemblyDocument& doc,

@@ -96,6 +96,14 @@ struct SolveReport {
     bool redundant = false;
   };
   std::vector<InnerMate> innerMates;
+  // ...and its relations the solve left in error, by the sub-assembly's id.
+  struct InnerRelation {
+    uint64_t occurrence = 0; // the flexible placement
+    uint64_t relation = 0;   // the sub-assembly's relation id
+    std::string name;
+    std::string error;
+  };
+  std::vector<InnerRelation> innerRelations;
 
   // Mate limits (docs/assemblies/README.md#mate-limits): every mate whose
   // value this solve left OUTSIDE its range (a relation drove it there in a
@@ -497,6 +505,8 @@ struct FlexibleExpansion {
   // synthetic id <-> (root, the sub-assembly's id), for occurrences and mates
   std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> occOf, mateOf;
   std::map<std::pair<uint64_t, uint64_t>, uint64_t> occIdOf, mateIdOf;
+  // ...and for relations: synthetic id -> (root, the sub-assembly's id).
+  std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> relOf;
   // A parent relation whose path named no mate: its error, by relation id.
   std::map<uint64_t, std::string> relationErrors;
 
@@ -515,6 +525,22 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
 // inner mates by path rather than by synthetic id.
 void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
                       SolveReport* report);
+
+// Everything the last solve left in error, by what a caller names it with
+// (docs/assemblies/README.md#errors-inside-a-flexible-placement): this
+// document's mates and relations (empty path), and every flexible
+// placement's innerErrors with the path [placement].
+struct SolveError {
+  InnerError::Kind kind = InnerError::Kind::Mate;
+  std::vector<uint64_t> path;
+  uint64_t id = 0;
+  std::string name;
+  std::string error;
+  std::string placement; // the path's placement's name, for the text
+};
+std::vector<SolveError> SolveErrorsOf(const AssemblyDocument& doc);
+// "relation 'Rack' (id 7) in 'Pump' [path 5]: ...", for a line of text.
+std::string SolveErrorText(const SolveError& e);
 
 // A mate named {path, mate} (v129): the mate a relation, a study driver or
 // set_mate means, read from the sub-assembly the path's placement holds —

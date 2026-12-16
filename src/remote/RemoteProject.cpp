@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteProject.h"
+#include "core/AssemblySolve.h"
 #include "core/GeneratedComponent.h"
 #include "core/Measure.h"
 #include "core/features/ImportFeature.h"
@@ -900,6 +901,21 @@ ProjectExprProblems ProjectExprProblemsOf(ui::AppState& state) {
         addFailure("relation " + (r.name.empty() ? std::to_string(r.id)
                                                  : "'" + r.name + "'"),
                    r.id, r.error);
+      }
+      // Inside a flexible placement, by its path and the sub-assembly's own
+      // id (docs/assemblies/README.md#errors-inside-a-flexible-placement).
+      for (const assembly::SolveError& e : assembly::SolveErrorsOf(*a)) {
+        if (e.path.empty())
+          continue; // this assembly's own: above
+        const std::string in = " in '" + e.placement + "'";
+        std::string owner =
+            e.kind == InnerError::Kind::Placement
+                ? "flexible placement '" + e.placement + "'"
+                : (e.kind == InnerError::Kind::Mate ? "mate " : "relation ") +
+                      (e.name.empty() ? std::to_string(e.id)
+                                      : "'" + e.name + "'") +
+                      in;
+        failed.push_back({std::move(owner), e.id, e.error, e.path});
       }
       for (const Occurrence& o : a->GetOccurrences()) {
         if (o.attachError.empty())

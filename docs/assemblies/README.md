@@ -406,7 +406,8 @@ document. A relation's sides (`add_relation {a_path, b_path}`, saved as
 `mate_a_path`/`mate_b_path`), a motion study's driver (`driver_path`) and
 `set_mate {id, path}` take it. `set_mate` with a path sets this placement's
 pose of the mate and nothing else. `solve_assembly` reports every flexible
-placement under `flexible`, with its mates by path.
+placement under `flexible`, with its mates by path, and what is in error
+inside it in `errors` ([below](#errors-inside-a-flexible-placement)).
 
 **Configurations.** A flexible placement runs its mechanism under its own
 `configuration_id` (0 = the sub-assembly's active one): that configuration
@@ -473,6 +474,38 @@ takes `path`, refusing a placement that is not flexible; with such a part
 selected the explode gizmo writes that step. A path is ignored while the
 placement is rigid (its parts explode as one block), and auto-explode stays
 top-level.
+
+### Errors inside a flexible placement
+
+What the solve leaves in error inside a flexible placement is named by the
+placement's path and the sub-assembly's OWN ids, never the expanded copy's.
+`CollapseFlexible` keeps it on the placement as `innerErrors` (transient,
+never saved, as a mate's `error` is): each inner mate and relation in error,
+and the placement itself (id 0) when it could not move at all -- a
+sub-assembly that places something flexible, two levels deep, is one. An
+error text written on the copy names synthetic ids; they are put back as the
+sub-assembly's (`relation 'lift' ... input y (mate 7)` is the pump's mate 7).
+
+Every answer reads that record:
+
+- **`errors`** beside every non-zero `errored_mates` -- `solve_assembly`,
+  `set_mate`, `add_mate`, `add_occurrence`, an occurrence edit's `solve`,
+  `set_motion_pose` -- `[{kind: mate | relation | placement, id, name,
+  error, path?}]`: what the count counts, this assembly's own with no path
+  (`assembly::SolveErrorsOf`, put there by the dispatcher beside
+  `errored_routes`);
+- **a motion study's samples**: each with errored mates carries the same
+  `errors`, and the verdict's "does not solve at sample N" names the first;
+- **`list_mates {path}` and `list_relations {path}`**: the placement's
+  sub-assembly as THAT placement runs it -- its configuration's
+  suppressions and holds, its pose of each mate, its errors;
+- **the regen honesty answer**: a call that left one broken (a variable a
+  hold reads, a part an inner mate is on) names it in
+  `regen.assemblies[].failed` with its `path`, as it names the assembly's
+  own.
+
+Change what caused it -- the configuration's hold, the placement's
+configuration, the mate -- and the next solve's record is empty.
 
 ## Mates and the solve
 
