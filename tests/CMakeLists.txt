@@ -51,6 +51,7 @@ add_executable(designer_tests
     test_route_deferral.cpp
     test_harness_drawing.cpp
     test_step_export.cpp
+    test_sim_export.cpp
     test_face_appearance.cpp
     test_cam_workholding.cpp
     test_cadkernel.cpp
@@ -939,6 +940,23 @@ add_test(NAME contact_relation_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/contact_relation_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(contact_relation_smoke PROPERTIES TIMEOUT 120)
+
+# export_mjcf and export_urdf loaded and run in MuJoCo (the python `mujoco`
+# package), held to the app's own numbers
+# (docs/interchange/README.md#exporting-mjcf-and-urdf). The app links no
+# MuJoCo; the test skips (77) where the package does not import, and the
+# nightly run provides it (docs/ui/testing.md#every-suite-runs-nightly). The
+# woodcutter case builds a generator's mechanism, so it is `slow`.
+add_test(NAME mjcf_export_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mjcf_export_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(mjcf_export_smoke PROPERTIES LABELS "interchange;mjcf"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77)
+add_test(NAME mjcf_export_woodcutter_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mjcf_export_smoke.py
+                 $<TARGET_FILE:designer> --woodcutter)
+set_tests_properties(mjcf_export_woodcutter_smoke PROPERTIES
+                     LABELS "interchange;mjcf;slow" TIMEOUT 600 SKIP_RETURN_CODE 77)
 
 add_test(NAME follower_check_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/follower_check_smoke.py

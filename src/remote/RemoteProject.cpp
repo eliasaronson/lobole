@@ -11,6 +11,7 @@
 #include "remote/results/ProjectResults.h"
 #include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AssemblyActions.h"
+#include "ui/SimExport.h"
 #include "ui/StepExport.h"
 #include "ui/StlExport.h"
 #include "ui/ThreeMfExport.h"
@@ -305,6 +306,46 @@ static constexpr MethodDoc ProjectMethods[] = {
      "(docs/interchange/README.md#exporting-3mf).",
      "body?:int>=0, deflection_mm?:number, path:string", remote::NotInBatch,
      remote::Returns<Export3mfAnswer>(), 1, "io"},
+    {"export_mjcf",
+     "Export the ASSEMBLY on this tab to MuJoCo's MJCF {path}, for "
+     "dynamics the motion studies leave out -- springs that accelerate a "
+     "mass, followers that fall, impact, friction. SI units (m, kg, s, "
+     "rad), Z up, gravity -Z. Parts that cannot move against each other "
+     "(fastened and joint mates, riders, a rigid sub-assembly) merge into "
+     "one body with its mass and inertia from mass_properties; each other "
+     "mate is a joint whose coordinate is the mate's value; loops close as "
+     "equalities; gear-like relations and relations over several mates "
+     "couple joints; springs and dampers are tendons; each motion study's "
+     "driver gets an actuator (`drivers`: position, velocity or none). "
+     "Meshes are written as STL in metres beside the file, in "
+     "<stem>_meshes/, at `deflection_mm` (0.1). `collision`: hull (each "
+     "part body collides as its convex hull) or none (visuals only). "
+     "`floating`: true gives a body no mate holds to a grounded one a free "
+     "joint instead of refusing. `timestep_s` overrides the timestep, else "
+     "a twentieth of the stiffest spring's period, else MuJoCo's 0.002. "
+     "Replies the counts, `merged` (each body's occurrences), the timestep "
+     "and where it came from, `hull_excess` ([{mesh, hull_over_volume}]: the "
+     "meshes whose convex hull is largest against their volume, a ratio), "
+     "and `not_mapped`: everything "
+     "left out or approximated (a cam, a contact, a freewheel, a force-table "
+     "spring...), with why. Refused before anything is written: a solve "
+     "error, a moving body of unknown mass, a loop only a slider closes "
+     "(docs/interchange/README.md#exporting-mjcf-and-urdf).",
+     "collision?:string, deflection_mm?:number, drivers?:string, "
+     "floating?:bool, path:string, timestep_s?:number",
+     remote::NotInBatch, remote::Returns<ExportMjcfAnswer>(), 1, "io"},
+    {"export_urdf",
+     "Export the ASSEMBLY on this tab to URDF {path}: the tree MJCF's "
+     "export_mjcf writes, as links and joints (each link's frame its "
+     "joint's at mate value 0), meshes as STL in metres in <stem>_meshes/. "
+     "URDF holds a tree: a loop-closing mate, springs, relations over "
+     "several mates, actuators and contact exclusions are listed in "
+     "`not_mapped` as not held; gear-like relations are mimics; a ball is "
+     "three revolutes. `collision`, `floating`, `deflection_mm` and "
+     "`hull_excess` ({mesh, hull_over_volume}, a ratio) as export_mjcf's "
+     "(docs/interchange/README.md#exporting-mjcf-and-urdf).",
+     "collision?:string, deflection_mm?:number, floating?:bool, path:string",
+     remote::NotInBatch, remote::Returns<ExportUrdfAnswer>(), 1, "io"},
     {"export_brep",
      "Export to BREP {path}: the exact solid, so no `deflection` (that is "
      "export_stl's tessellation tolerance).",
@@ -628,6 +669,58 @@ std::optional<double> DeflectionParam(const RpcParams& p, const char* key) {
                              "[0.0001, 1000]; got " +
                              p.at(key).dump());
   return d;
+}
+
+// export_mjcf's and export_urdf's shared parameters, read and checked
+// before anything is written, and their answer's rows.
+ui::SimExportOptions SimOptionsParam(ui::AppState& state,
+                                     const std::string& method,
+                                     const RpcParams& p) {
+  if (state.assembly == nullptr)
+    throw std::runtime_error(method +
+                             " writes an assembly; the active document is "
+                             "not one -- switch to an assembly tab");
+  ui::SimExportOptions o;
+  if (p.contains("collision"))
+    o.collision = p.at("collision").get<std::string>();
+  if (p.contains("floating"))
+    o.floating = p.at("floating").get<bool>();
+  o.deflectionMm = DeflectionParam(p, "deflection_mm");
+  return o;
+}
+
+std::vector<SimNotMappedRow> SimNotMappedRows(const ui::SimExportResult& r) {
+  std::vector<SimNotMappedRow> rows;
+  for (const sim::NotMapped& n : r.notMapped) {
+    SimNotMappedRow row;
+    row.kind = n.kind;
+    if (n.ref.id != 0)
+      row.id = n.ref.id;
+    if (!n.ref.name.empty())
+      row.name = n.ref.name;
+    if (!n.ref.path.empty())
+      row.path = n.ref.path;
+    row.why = n.why;
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
+std::vector<SimMergedRow> SimMergedRows(const ui::SimExportResult& r) {
+  std::vector<SimMergedRow> rows;
+  for (const auto& [body, occs] : r.merged)
+    rows.push_back({body, occs});
+  return rows;
+}
+
+std::optional<std::vector<SimHullRow>>
+SimHullRows(const ui::SimExportResult& r) {
+  if (r.hullExcess.empty())
+    return std::nullopt;
+  std::vector<SimHullRow> rows;
+  for (const auto& [mesh, k] : r.hullExcess)
+    rows.push_back({mesh, k});
+  return rows;
 }
 } // namespace
 
@@ -2332,6 +2425,58 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       return remote::Answer(
           BrepExportAnswer{path, only < 0 ? bodies.size() : size_t{1}});
     }
+  }
+  if (m == "export_mjcf") {
+    // rpc-params: collision, deflection_mm, drivers, floating, path, timestep_s
+    // The one helper File > Export calls too
+    // (docs/interchange/README.md#exporting-mjcf-and-urdf); every parameter
+    // and every refusal before the first file.
+    ui::SimExportOptions o = SimOptionsParam(state, m, p);
+    if (p.contains("drivers"))
+      o.drivers = p.at("drivers").get<std::string>();
+    if (p.contains("timestep_s"))
+      o.timestepS = p.at("timestep_s").get<double>();
+    const std::string path = p.at("path").get<std::string>();
+    const auto r = ui::ExportSim(state, ui::SimFormat::Mjcf, o, path);
+    if (!r)
+      throw std::runtime_error(m + ": " + r.error());
+    ExportMjcfAnswer out;
+    out.actuators = r->actuators;
+    out.bodies = r->bodies;
+    out.collision = r->collision;
+    out.deflection_mm = r->deflectionMm;
+    out.equalities = r->equalities;
+    out.joints = r->joints;
+    out.mesh_files = r->meshFiles;
+    out.meshes_dir = r->meshesDir;
+    out.merged = SimMergedRows(*r);
+    out.not_mapped = SimNotMappedRows(*r);
+    out.path = path;
+    out.tendons = r->tendons;
+    out.timestep_from = r->timestepFrom;
+    out.timestep_s = r->timestepS;
+    out.hull_excess = SimHullRows(*r);
+    return remote::Answer(out);
+  }
+  if (m == "export_urdf") {
+    // rpc-params: collision, deflection_mm, floating, path
+    const ui::SimExportOptions o = SimOptionsParam(state, m, p);
+    const std::string path = p.at("path").get<std::string>();
+    const auto r = ui::ExportSim(state, ui::SimFormat::Urdf, o, path);
+    if (!r)
+      throw std::runtime_error(m + ": " + r.error());
+    ExportUrdfAnswer out;
+    out.collision = r->collision;
+    out.deflection_mm = r->deflectionMm;
+    out.joints = r->joints;
+    out.links = r->bodies;
+    out.mesh_files = r->meshFiles;
+    out.meshes_dir = r->meshesDir;
+    out.merged = SimMergedRows(*r);
+    out.not_mapped = SimNotMappedRows(*r);
+    out.path = path;
+    out.hull_excess = SimHullRows(*r);
+    return remote::Answer(out);
   }
   if (m == "export_3mf") {
     // rpc-params: body, deflection_mm, path

@@ -27,6 +27,14 @@ struct StepExportCounts {
   size_t instances = 0; // placed parts (1 for a part export)
 };
 
+// Every body of `part` in its on-screen colour, `palette` seeded the way
+// the tab showing it seeds it, `wears` a placement's material ("" = the
+// part's own); reference bodies are never written. What an assembly's
+// product holds: STEP, 3MF and the MJCF/URDF meshes read it.
+std::vector<CADKernel::StepBody> PartStepBodies(const Document& part,
+                                                size_t palette,
+                                                const std::string& wears = {});
+
 // A part: one product named `name`, one body product per non-reference body
 // (only `bodyIndex`'s when >= 0; it indexes the non-reference bodies, as
 // get_state lists them). Refuses a part with nothing to write.

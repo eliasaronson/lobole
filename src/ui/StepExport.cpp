@@ -50,12 +50,13 @@ std::string MaterialName(const Body& b, const BodyLook& look,
   return slug.empty() || !look.hasMaterial ? std::string{} : look.mat.name;
 }
 
+} // namespace
+
 // Every body of `part` in its on-screen colour, `palette` seeded the way the
 // tab showing it seeds it; reference bodies advance the count (the part tab
 // draws them) but are never written — they are another part's geometry.
-std::vector<CADKernel::StepBody> PartBodies(const Document& part,
-                                            size_t palette,
-                                            const std::string& wears = {}) {
+std::vector<CADKernel::StepBody>
+PartStepBodies(const Document& part, size_t palette, const std::string& wears) {
   std::vector<CADKernel::StepBody> out;
   for (const Body& b : part.GetBodies()) {
     // a placement of another material than its part exports as that
@@ -79,8 +80,6 @@ std::vector<CADKernel::StepBody> PartBodies(const Document& part,
   }
   return out;
 }
-
-} // namespace
 
 std::expected<CADKernel::StepExportModel, std::string>
 BuildPartStepModel(const Document& part, const std::string& name,
@@ -168,8 +167,8 @@ BuildAssemblyStepModel(AppState& state) {
     if (it != partIndex.end())
       return it->second;
     // Seeded from the PART, as the assembly renderer seeds it.
-    std::vector<CADKernel::StepBody> bodies =
-        PartBodies(*inst.part, static_cast<size_t>(inst.partId), inst.material);
+    std::vector<CADKernel::StepBody> bodies = PartStepBodies(
+        *inst.part, static_cast<size_t>(inst.partId), inst.material);
     long index = -1;
     if (!bodies.empty()) {
       std::string name = SlotName(state, inst.partId);

@@ -108,6 +108,71 @@ LOBOLE_RESULT(Export3mfAnswer, components, deflection_from, deflection_mm,
               triangles, watertight, chord_share, smallest_gap_side_mm, warning,
               mesh_bodies, mesh_note)
 
+// --- export_mjcf, export_urdf
+// -------------------------------------------------
+
+// Something of the assembly left out of the model, or held approximately:
+// its kind ("mate", "relation", "spring", ...), its id (with `path` for one
+// inside a flexible placement) and why.
+struct SimNotMappedRow {
+  std::string kind;
+  std::optional<uint64_t> id;
+  std::optional<std::string> name;
+  std::optional<std::vector<uint64_t>> path;
+  std::string why;
+};
+LOBOLE_RESULT(SimNotMappedRow, kind, id, name, path, why)
+
+// A body of the model and the occurrences merged into it.
+struct SimMergedRow {
+  std::string body;
+  std::vector<std::string> occurrences;
+};
+LOBOLE_RESULT(SimMergedRow, body, occurrences)
+
+// A mesh whose convex hull (what MuJoCo collides) is much larger than it.
+struct SimHullRow {
+  std::string mesh;
+  double hull_over_volume;
+};
+LOBOLE_RESULT(SimHullRow, mesh, hull_over_volume)
+
+struct ExportMjcfAnswer {
+  size_t actuators;
+  size_t bodies;
+  std::string collision;
+  double deflection_mm;
+  size_t equalities;
+  size_t joints;
+  size_t mesh_files;
+  std::string meshes_dir;
+  std::vector<SimMergedRow> merged;
+  std::vector<SimNotMappedRow> not_mapped;
+  std::string path;
+  size_t tendons;
+  std::string timestep_from;
+  double timestep_s;
+  std::optional<std::vector<SimHullRow>> hull_excess;
+};
+LOBOLE_RESULT(ExportMjcfAnswer, actuators, bodies, collision, deflection_mm,
+              equalities, joints, mesh_files, meshes_dir, merged, not_mapped,
+              path, tendons, timestep_from, timestep_s, hull_excess)
+
+struct ExportUrdfAnswer {
+  std::string collision;
+  double deflection_mm;
+  size_t joints;
+  size_t links;
+  size_t mesh_files;
+  std::string meshes_dir;
+  std::vector<SimMergedRow> merged;
+  std::vector<SimNotMappedRow> not_mapped;
+  std::string path;
+  std::optional<std::vector<SimHullRow>> hull_excess;
+};
+LOBOLE_RESULT(ExportUrdfAnswer, collision, deflection_mm, joints, links,
+              mesh_files, meshes_dir, merged, not_mapped, path, hull_excess)
+
 // --- list_variables ----------------------------------------------------------
 
 struct VariableRow {

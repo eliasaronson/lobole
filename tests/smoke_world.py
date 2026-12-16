@@ -140,7 +140,9 @@ def build_fixture(d, cam, rich=False):
     part = d.call("list_parts")["parts"][0]
     d.call("add_assembly", name="Asm")
     d.call("set_active_part", part="Asm")
-    occ = d.call("add_occurrence", part=part["id"])
+    # Grounded, so the assembly exports as a mechanism (export_mjcf) with
+    # nothing weighed: the part has no material.
+    occ = d.call("add_occurrence", part=part["id"], fixed=True)
     d.call("set_active_part", part=part["name"])
     d.call("create_drawing", name="Dwg")
     d.call("set_active_part", part=part["name"])
@@ -269,6 +271,9 @@ def outside_baselines(part, setup, out, cam):
         (part["name"], "import_parts",
          {"path": path("src.lob"), "parts": ["Import me"]}),
         ("Asm", "export_bom", {"path": path("bom.csv")}),
+        # Its one occurrence is grounded: one world body, no joint.
+        ("Asm", "export_mjcf", {"path": path("a.xml")}),
+        ("Asm", "export_urdf", {"path": path("a.urdf")}),
         ("Dwg", "export_drawing", {"path": path("d.svg")}),
         ("Job", "cam_post",
          {"setup": setup, "path": path("j.nc")}),

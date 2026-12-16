@@ -548,6 +548,9 @@ set(core_sources
     src/core/io/SerializePrintSettings.cpp
     src/core/io/PrintJob3mf.cpp
     src/core/io/ThreeMf.cpp
+    src/core/io/SimModel.cpp
+    src/core/io/MjcfWriter.cpp
+    src/core/io/UrdfWriter.cpp
     src/core/io/SerializeConfigurations.cpp
     src/core/io/SerializeAssembly.cpp
     src/core/features/SketchFeature.cpp
@@ -1168,6 +1171,7 @@ set(app_sources
     src/ui/StepExport.cpp
     src/ui/StlExport.cpp
     src/ui/ThreeMfExport.cpp
+    src/ui/SimExport.cpp
     src/ui/PrintCheckActions.cpp
     src/ui/PrintJobActions.cpp
     src/ui/Bom.cpp

@@ -294,6 +294,12 @@ def main():
                   {"path": path("late.stl"), "deflection": 0.1},
                   needle="'deflection' (renamed: it is 'stl_deflection_mm' "
                          "now)", tab=part["name"])
+            # A convex decomposition is not built in: refused by name before
+            # a mesh is written (docs/interchange/README.md
+            # #exporting-mjcf-and-urdf).
+            check("export_mjcf decompose", "export_mjcf",
+                  {"path": path("late.xml"), "collision": "decompose"},
+                  needle="hull, none", tab="Asm")
             check("save_project message", "save_project",
                   {"path": path("late"), "message": 5},
                   tab=part["name"])

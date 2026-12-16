@@ -7,6 +7,7 @@
 #include "ui/ImportJob.h"
 #include "ui/MotionActions.h"
 #include "ui/OpenJob.h"
+#include "ui/SimExport.h"
 #include "ui/SimulationView.h"
 #include "ui/StepExport.h"
 #include "ui/StlExport.h"
@@ -979,15 +980,19 @@ void ExportDialog(AppState& state) {
     return;
   // STEP first on both: it is the format another CAD system opens. An
   // assembly writes STL as its placed bodies, but no BREP (one fused part).
+  // MuJoCo and URDF write the assembly as a mechanism for a physics engine
+  // (docs/interchange/README.md#exporting-mjcf-and-urdf).
   const nfdu8filteritem_t asmFilters[] = {{"STEP", "step,stp"},
-                                          {"Mesh", "3mf,stl,glb,gltf,obj,ply"}};
+                                          {"Mesh", "3mf,stl,glb,gltf,obj,ply"},
+                                          {"MuJoCo", "xml,mjcf"},
+                                          {"URDF", "urdf"}};
   const nfdu8filteritem_t partFilters[] = {
       {"CAD / mesh", "step,stp,3mf,stl,brep,glb,gltf,obj,ply"}};
   nfdu8char_t* outPath = nullptr;
   if (InDialog([&] {
         return NFD_SaveDialogU8(&outPath,
                                 haveAssembly ? asmFilters : partFilters,
-                                haveAssembly ? 2 : 1, nullptr,
+                                haveAssembly ? 4 : 1, nullptr,
                                 haveAssembly ? "assembly.step" : "part.step");
       }) != NFD_OKAY) {
     return;
@@ -1262,10 +1267,32 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
     state.exportNoteFailed = false;
     return true;
   }
+  // MuJoCo (MJCF) and URDF: the assembly as a mechanism, through the one
+  // helper export_mjcf and export_urdf use
+  // (docs/interchange/README.md#exporting-mjcf-and-urdf).
+  if (ext == ".xml" || ext == ".mjcf" || ext == ".urdf") {
+    if (!state.assembly)
+      return fail("MuJoCo and URDF export write an assembly: switch to an "
+                  "assembly tab");
+    const auto r = ExportSim(
+        state, ext == ".urdf" ? SimFormat::Urdf : SimFormat::Mjcf, {}, path);
+    state.exportNoteUntil =
+        (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0) + 6.0;
+    if (!r) {
+      state.exportNote = "Export failed: " + r.error();
+      state.exportNoteFailed = true;
+      return fail(r.error());
+    }
+    state.exportNote = "Exported " +
+                       std::filesystem::path(path).filename().string() + " — " +
+                       SimExportSummary(*r);
+    state.exportNoteFailed = false;
+    return true;
+  }
   if (ext != ".stl" && ext != ".brep")
     return fail("unknown export format \"" + ext +
-                "\" — use .step/.stp, .3mf, .stl, .brep, .glb, .gltf, .obj or "
-                ".ply");
+                "\" — use .step/.stp, .3mf, .stl, .brep, .glb, .gltf, .obj, "
+                ".ply, or on an assembly .xml/.mjcf (MuJoCo) or .urdf");
   // BREP is one fused part: the part tab only. STL is also every placed body
   // of an assembly (docs/interchange/README.md#an-assembly-as-stl).
   if (!state.document && !(ext == ".stl" && state.assembly))

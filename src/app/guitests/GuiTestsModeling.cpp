@@ -63,6 +63,7 @@
 #include "ui/ScanCompareTool.h"
 #include "ui/SceneOverlays.h"
 #include "ui/SettingsWindow.h" // OpenPreferences
+#include "ui/SimExport.h"
 #include "ui/SimulationView.h" // ShownField
 #include "ui/TemplateActions.h"
 #include "ui/ThreeMfExport.h"
@@ -6790,6 +6791,58 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->exportNoteFailed);
     std::filesystem::remove(viaMenu);
     std::filesystem::remove(viaRpc);
+    s_App->exportNoteUntil = 0.0;
+  };
+
+  // File > Export to MuJoCo (.xml) and URDF on an assembly writes what
+  // export_mjcf's and export_urdf's helper writes and says so in the
+  // viewport; on a part tab it is refused, saying so
+  // (docs/interchange/README.md#exporting-mjcf-and-urdf).
+  t = IM_REGISTER_TEST(engine, "interchange",
+                       "a_mjcf_from_file_export_is_the_rpcs");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield(2);
+    const auto dir =
+        std::filesystem::temp_directory_path() /
+        ("designer_gui_mjcf_" + std::to_string(static_cast<long>(::getpid())));
+    std::filesystem::create_directories(dir);
+    const auto text = [](const std::filesystem::path& path) {
+      std::ifstream in(path);
+      return std::string((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+    };
+    std::string error;
+    IM_CHECK(
+        !ui::ExportActiveDocument(*s_App, (dir / "part.xml").string(), &error));
+    IM_CHECK(error.find("assembly tab") != std::string::npos);
+    IM_CHECK(!std::filesystem::exists(dir / "part.xml"));
+
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Stand");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence o;
+    o.name = "Box";
+    o.partId = partId;
+    o.fixed = true;
+    s_App->assembly->AddOccurrence(o);
+    ctx->Yield(3);
+    for (const char* name : {"menu.xml", "menu.urdf"}) {
+      IM_CHECK(ui::ExportActiveDocument(*s_App, (dir / name).string(), &error));
+      ctx->LogInfo("note: %s", s_App->exportNote.c_str());
+      IM_CHECK(!s_App->exportNoteFailed);
+      IM_CHECK(s_App->exportNote.find("joints") != std::string::npos);
+    }
+    const auto viaRpc = ui::ExportSim(*s_App, ui::SimFormat::Mjcf, {},
+                                      (dir / "menu.xml").string());
+    IM_CHECK(viaRpc.has_value());
+    IM_CHECK(text(dir / "menu.xml").find("<mujoco model=\"menu\">") !=
+             std::string::npos);
+    IM_CHECK(text(dir / "menu.urdf").find("<robot name=\"menu\">") !=
+             std::string::npos);
+    IM_CHECK(std::filesystem::exists(dir / "menu_meshes"));
+    std::filesystem::remove_all(dir);
     s_App->exportNoteUntil = 0.0;
   };
 }

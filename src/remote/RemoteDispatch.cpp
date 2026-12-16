@@ -255,6 +255,8 @@ RenamedParams() {
           // a chord tolerance carries its unit (docs/conventions.md)
           {{"export_visual", "deflection"}, "deflection_mm"},
           {{"export_3mf", "deflection"}, "deflection_mm"},
+          {{"export_mjcf", "deflection"}, "deflection_mm"},
+          {{"export_urdf", "deflection"}, "deflection_mm"},
       };
   return renamed;
 }
