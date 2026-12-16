@@ -57,6 +57,7 @@
 #include "ui/SketchToolbar.h"
 #include "ui/TemplatePanel.h" // DrawSaveTemplateWindow
 #include "ui/TerminalPanel.h"
+#include "ui/UnsavedPrompt.h"
 #include "ui/VariablesPanel.h"
 #include "ui/ViewActions.h" // LargestFreeRect (the empty-state hint)
 #include "ui/ViewportHandleDraw.h"
@@ -1000,6 +1001,7 @@ void DrawUI(AppState& state) {
   state.viewportObstacles.swap(state.viewportObstaclesNext);
   state.viewportObstaclesNext.clear();
 
+  ClaimUnsavedPromptKeys(state);
   DrawMainMenuBar(state);
   BeginDockspace(state);
   DrawPartTabs(state);

@@ -1122,6 +1122,7 @@ set(app_sources
     src/ui/ImportJob.cpp
     src/ui/FeatureBuildJob.cpp
     src/ui/OpenJob.cpp
+    src/ui/UnsavedPrompt.cpp
     src/ui/FloatingWindow.cpp
     src/ui/SyncJob.cpp
     src/ui/SettingsWindow.cpp

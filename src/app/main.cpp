@@ -75,6 +75,7 @@
 #include "ui/TerminalPanel.h"
 #include "ui/Theme.h"
 #include "ui/UI.h"
+#include "ui/UnsavedPrompt.h"
 #include "ui/ViewActions.h"
 #include <algorithm>
 #include <atomic>
@@ -2893,6 +2894,20 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
 #endif
     relaunch({});
   };
+  // The window's close button and File > Exit, one road
+  // (docs/versioning/README.md#the-unsaved-changes-prompt). GLFW has set the
+  // flag by the time it calls back; it is taken down again, and goes up when
+  // nothing is left to ask. A signal never comes here: it ends the process.
+  g_App.unsaved.asks = !args.runGuiTests && !args.hidden;
+  g_App.quit = [window] { glfwSetWindowShouldClose(window, GLFW_TRUE); };
+  glfwSetWindowCloseCallback(window, [](GLFWwindow* w) {
+    glfwSetWindowShouldClose(w, GLFW_FALSE);
+    ui::RequestQuit(g_App);
+    // Closed from a taskbar while minimised: nothing is drawn there.
+    if (ui::UnsavedPromptUp(g_App) &&
+        glfwGetWindowAttrib(w, GLFW_ICONIFIED) != 0)
+      glfwRestoreWindow(w);
+  });
   g_App.setAsideAndRestart = [&] {
     for (const std::string& file :
          {g_App.safeMode.settingsPath, g_App.safeMode.layoutPath}) {
@@ -3394,6 +3409,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   // They hold references into this function's frame.
   g_App.restartNormally = nullptr;
   g_App.setAsideAndRestart = nullptr;
+  glfwSetWindowCloseCallback(window, nullptr);
+  g_App.quit = nullptr;
   lossQuestion.reset();
 
   // Never orphan a child process: the panel's session dies with the app.
@@ -3401,8 +3418,9 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   remoteServer.Stop();
 
   // Clean exit with nothing unsaved: the sidecar has no recovery value.
-  // A dirty exit deliberately KEEPS it (safety over tidiness).
-  if (g_App.document && !ui::ProjectDirty(g_App)) {
+  // A dirty exit deliberately KEEPS it (safety over tidiness), unless
+  // Discard was the answer: autosave also ran in the frame that quit.
+  if ((g_App.document && !ui::ProjectDirty(g_App)) || g_App.discardedWork) {
     Autosaver::Clear(g_App.projectPath);
   }
 

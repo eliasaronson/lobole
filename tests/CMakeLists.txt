@@ -1812,7 +1812,8 @@ set_tests_properties(startup_failure_smoke PROPERTIES LABELS "gui;pygui"
 # and --headless.
 # A stop with never-saved work offers it back at the next windowed start,
 # and opening it comes up untitled and dirty
-# (docs/versioning/README.md#a-stop-offers-unsaved-work-back). The windowed
+# (docs/versioning/README.md#a-stop-offers-unsaved-work-back). Stopped with
+# the unsaved-changes prompt up: the prompt does not hold the stop. The windowed
 # app needs the display tools/xvfb-exec.sh gives, hence pygui.
 add_test(NAME unsaved_work_smoke
          COMMAND ${XVFB_EXEC} python3

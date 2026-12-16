@@ -46,6 +46,7 @@
 #include "ui/SketchToolbar.h"
 #include "ui/TemplateActions.h"
 #include "ui/TerminalPanel.h"
+#include "ui/UnsavedPrompt.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
 #include "ui/ViewportInput.h" // AlignToSurfacePoint
@@ -392,14 +393,17 @@ const std::vector<Command>& Table() {
     // only the swap, so a keyboard New left the old part tabs, tab folders and
     // section cuts in place while the menu's New cleared them — two commands
     // wearing one name.
-    add("file.new", nullptr, [](AppState& s) {
-      ReplaceDocument(s, std::make_unique<Document>());
-      s.parts.clear();
-      s.tabFolders.clear();
-      s.nextPartId = 1;
-      ClearSections(s); // a new project starts uncut
-      EnsureParts(s, "Part 1");
-      MarkProjectOpened(s, ""); // a fresh document has no home yet
+    add("file.new", nullptr, [](AppState& state) {
+      AfterUnsaved(state, "starting a new project", [](AppState& s) {
+        ReplaceDocument(s, std::make_unique<Document>());
+        s.parts.clear();
+        s.tabFolders.clear();
+        s.nextPartId = 1;
+        ClearSections(s); // a new project starts uncut
+        EnsureParts(s, "Part 1");
+        MarkProjectOpened(s, ""); // a fresh document has no home yet
+        return true;
+      });
     });
     add(
         "file.open", [](AppState&) { return FileDialogsAvailable(); },

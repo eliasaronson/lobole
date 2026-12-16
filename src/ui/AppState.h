@@ -1546,6 +1546,34 @@ struct Selection {
   }
 };
 
+// How a save a person started ended. `Asking`: refused, and its own question
+// (changed on disk, a lossy open) is up.
+enum class SaveOutcome { None, Saved, Cancelled, Asking, Failed };
+
+struct LastSave {
+  SaveOutcome outcome = SaveOutcome::None;
+  std::string error;
+};
+
+// The unsaved-changes prompt (ui/UnsavedPrompt.h).
+struct UnsavedPrompt {
+  // Whether this instance asks at all: the person's visible window only, set
+  // by main(). A hidden, headless or GUI-test run has nobody to answer.
+  bool asks = false;
+  std::function<bool(AppState&)> go; // the held action; empty = none
+  std::string doing;                 // "closing Loböle"
+  std::string whyNoSave;             // set: no Save button, and this instead
+  std::string error;                 // why the last Save did not land
+  bool quits = false;
+  bool saving = false; // waits on the save's own question
+
+  void Clear() {
+    const bool keep = asks;
+    *this = {};
+    asks = keep;
+  }
+};
+
 struct AppState {
   // V3 render_sheet capture in flight: viewport overlays (the view cube)
   // hide so the composited tiles show geometry only. Driven per-frame by
@@ -2011,7 +2039,20 @@ struct AppState {
   // native dialog goes through the desktop portal, which draws on the user's
   // real screen even under Xvfb; this is how a test clicks a button that
   // saves. Consumed by the dialog it answers.
+  // "" is the dialog cancelled (Save As only).
   std::optional<std::string> saveDialogAnswer;
+
+  // The action held while "Save / Discard / Cancel" is asked, and how the
+  // last save a person started ended (ui/UnsavedPrompt.h).
+  UnsavedPrompt unsaved;
+  LastSave lastSave;
+  // Discard was chosen for the project at this path ("" = never saved): its
+  // autosaves are deleted, and once more when the project taking its place
+  // lands, since autosave may have written between (ui::DiscardWork).
+  std::optional<std::string> discardedWork;
+  // Bumped when that project stays open after all (the open failed), so the
+  // autosaver writes its unsaved work again (AutosaveProject).
+  uint64_t autosaveEpoch = 0;
 
   // UI state
   // The tolerance editor in the Measure tool window
@@ -3692,6 +3733,9 @@ struct AppState {
   // the settings and layout aside (renamed *.bad-<stamp>) and then start
   // again. Each ends this process.
   std::function<void()> restartNormally;
+  // Ends the app, set by main() while its window lives. Only
+  // ui::RequestQuit calls it, once nothing is left to ask.
+  std::function<void()> quit;
   std::function<void()> setAsideAndRestart;
   // A settings file that could not be read and was set aside
   // (settings::Load's note): shown once, then cleared.

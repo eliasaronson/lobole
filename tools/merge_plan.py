@@ -176,7 +176,8 @@ SKETCH = ["sketch", "dims", "drag", "region", "trim", "mirror", "infer",
           "constraints", "dimension", "split", "pick"]
 ASSEMBLY = ["assembly", "parts", "joint", "isolation", "flexible", "configs"]
 PROJECT = ["tabs", "history", "disk", "conflicts", "file", "autosave",
-           "crash", "templates", "parity", "derived", "requirements"]
+           "crash", "templates", "parity", "derived", "requirements",
+           "unsaved"]
 VIEWPORT = ["viewport", "view", "camera", "pick", "select", "selection",
             "section", "handles", "render", "measure"]
 SHELL = ["app", "toolbar", "keys", "palette", "shortcuts", "help", "settings",
@@ -280,7 +281,8 @@ GUI_AREAS = [
     ("the project and its files", [
         "src/core/io/*", "src/ui/ProjectActions*", "src/ui/DocumentSlots*",
         "src/ui/DiskPoller*", "src/ui/HistoryPanel*", "src/ui/ConflictsPanel*",
-        "src/ui/FileDialogs*", "src/ui/SyncJob*", "src/ui/ListSelection*"],
+        "src/ui/FileDialogs*", "src/ui/SyncJob*", "src/ui/ListSelection*",
+        "src/ui/UnsavedPrompt*"],
      PROJECT),
     ("background jobs", ["src/ui/BackgroundJob*", "src/ui/JobActions*"],
      ["frametime", "file", "disk", "cradle", "align", "import"]),

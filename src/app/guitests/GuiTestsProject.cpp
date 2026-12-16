@@ -27,12 +27,15 @@
 #include "ui/RequirementsPanel.h"
 #include "ui/SceneOverlays.h"
 #include "ui/SelectionPipeline.h"
+#include "ui/UnsavedPrompt.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewportHandle.h"
 
 #include <nlohmann/json.hpp>
 
 #include "common/Platform.h" // CurrentPid
+
+#include <GLFW/glfw3.h> // the window's close callback
 
 #include <chrono>
 #include <fstream>
@@ -120,6 +123,107 @@ void DragRefFrameAndCheck(ImGuiTestContext* ctx, uint64_t occ,
   const glm::dvec3 want =
       glm::dvec3(before->worldFrame[3]) + glm::dvec3(dir) * moved;
   IM_CHECK(glm::length(glm::dvec3(after->worldFrame[3]) - want) < 0.05);
+}
+
+// A person's session for the unsaved-changes prompt: it asks, a quit is
+// counted instead of ending the run, and `project` is saved with one box and
+// given a second, unsaved and autosaved.
+struct UnsavedFixture {
+  std::filesystem::path dir;
+  std::string project;
+  mutable int quits = 0;
+  std::function<void()> realQuit;
+
+  UnsavedFixture(ImGuiTestContext* ctx, const std::string& name)
+      : dir(std::filesystem::temp_directory_path() /
+            (name + "-" + std::to_string(platform::CurrentPid()) + ".lob")),
+        project(dir.string()), realQuit(s_App->quit) {
+    Clean();
+    RecentProjects::Clear();
+    s_App->quit = [this] { quits++; };
+    s_App->unsaved.asks = true;
+    ctx->Yield();
+  }
+  ~UnsavedFixture() {
+    s_App->quit = realQuit;
+    s_App->unsaved = {};
+    Clean();
+    RecentProjects::Clear();
+  }
+  UnsavedFixture(const UnsavedFixture&) = delete;
+  UnsavedFixture& operator=(const UnsavedFixture&) = delete;
+
+  std::filesystem::path Other() const { return dir.string() + "-other.lob"; }
+  void Clean() const {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::remove_all(Other(), ec);
+    Autosaver::Clear(project);
+    Autosaver::Clear("");
+  }
+
+  // A fresh project saved as `path`, with one box. Through the app's own
+  // New, so what was open is dropped without a question.
+  void SaveNew(ImGuiTestContext* ctx, const std::filesystem::path& path) const {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+    s_App->unsaved.asks = false;
+    IM_CHECK(ui::RunCommand(*s_App, "file.new"));
+    ctx->Yield(2);
+    AddFixtureBox(ctx);
+    std::string err;
+    IM_CHECK(ui::SaveProject(*s_App, path.string(), &err));
+    ui::MarkProjectSaved(*s_App, path.string(), "test");
+    ctx->Yield(2);
+    s_App->unsaved.asks = true;
+  }
+  std::string SaveOther(ImGuiTestContext* ctx) const {
+    SaveNew(ctx, Other());
+    return Other().string();
+  }
+  void StartClean(ImGuiTestContext* ctx) const {
+    Autosaver::Clear(project);
+    SaveNew(ctx, dir);
+  }
+  void StartDirty(ImGuiTestContext* ctx) const {
+    StartClean(ctx);
+    AddFixtureSphere(ctx);
+    IM_CHECK(ui::ProjectDirty(*s_App));
+    Autosave();
+  }
+  void Autosave() const {
+    Autosaver autosaver(0.001);
+    autosaver.Prime(0.0);
+    IM_CHECK_EQ(ui::AutosaveProject(*s_App, autosaver, 1.0), 1);
+  }
+  size_t SavedFeatures() const {
+    const auto saved = DocumentIO::Load(project);
+    IM_CHECK_RETV(saved.has_value(), 0);
+    return (*saved)->FeatureCount();
+  }
+  // What GLFW does when the window manager closes the window: the flag goes
+  // up, then the app's callback runs.
+  void PressClose() const {
+    const GLFWwindowclosefun close =
+        glfwSetWindowCloseCallback(s_App->window, nullptr);
+    IM_CHECK(close != nullptr);
+    glfwSetWindowCloseCallback(s_App->window, close);
+    glfwSetWindowShouldClose(s_App->window, GLFW_TRUE);
+    close(s_App->window);
+    // The app's own quit is counted here, so the flag is down either way.
+    IM_CHECK(!glfwWindowShouldClose(s_App->window));
+  }
+};
+
+bool UnsavedPromptShown() {
+  const ImGuiWindow* w = ImGui::FindWindowByName("###UnsavedPrompt");
+  return ui::UnsavedPromptUp(*s_App) && w != nullptr && w->Active;
+}
+
+// `answer`: "save", "discard" or "cancel".
+void AnswerUnsaved(ImGuiTestContext* ctx, const std::string& answer) {
+  ctx->ItemClick(("//###UnsavedPrompt/###unsaved_prompt_" + answer).c_str());
+  ctx->Yield(3);
 }
 } // namespace
 
@@ -3798,5 +3902,352 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     s_App->requirements.clear();
     s_App->requirementsEdits++;
     ctx->Yield(2);
+  };
+
+  // The unsaved-changes prompt (ui/UnsavedPrompt.h,
+  // docs/versioning/README.md#the-unsaved-changes-prompt). A GUI-test run
+  // asks nothing by default; these turn it on as the person's window has it.
+  //
+  // Close, New and Open, each answered Save, Discard and Cancel, by the
+  // buttons a person presses: the window's close callback, the menu.
+  t = IM_REGISTER_TEST(engine, "unsaved", "close_new_and_open_ask_first");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    namespace fs = std::filesystem;
+    const UnsavedFixture f(ctx, "lobole_unsaved_asks");
+    const std::string other = f.SaveOther(ctx);
+    enum class Act { Close, New, Open };
+    for (const Act act : {Act::Close, Act::New, Act::Open}) {
+      for (const char* answer : {"cancel", "save", "discard"}) {
+        ctx->LogInfo("action %d, %s", static_cast<int>(act), answer);
+        f.StartDirty(ctx);
+        const size_t features = Doc()->FeatureCount();
+        IM_CHECK(Autosaver::HasNewerAutosave(f.project));
+        const int quits = f.quits;
+        if (act == Act::Close) {
+          f.PressClose();
+        } else {
+          ctx->SetRef("//##MainMenuBar");
+          // `other` was saved first, so the project is the newer entry.
+          ctx->MenuClick(act == Act::New ? "File/New"
+                                         : "File/Open Recent/###recent1");
+        }
+        ctx->Yield(3);
+        // Held: the project is as it was and the prompt names it.
+        IM_CHECK(UnsavedPromptShown());
+        IM_CHECK_EQ(f.quits, quits);
+        IM_CHECK_EQ(s_App->projectPath, f.project);
+        IM_CHECK_EQ(Doc()->FeatureCount(), features);
+        IM_CHECK_EQ(ui::DirtyDocumentCount(*s_App), (size_t)1);
+        if (act == Act::Close && answer == std::string("cancel"))
+          GuiShot(ctx, "unsaved_prompt");
+        AnswerUnsaved(ctx, answer);
+        IM_CHECK(WaitForOpen(ctx));
+        IM_CHECK(!UnsavedPromptShown());
+        const bool went = answer != std::string("cancel");
+        IM_CHECK_EQ(f.quits, quits + (went && act == Act::Close ? 1 : 0));
+        if (went && act == Act::New) {
+          IM_CHECK(s_App->projectPath.empty());
+          IM_CHECK_EQ(Doc()->FeatureCount(), (size_t)0);
+        } else if (went && act == Act::Open) {
+          IM_CHECK(fs::equivalent(s_App->projectPath, other));
+        } else {
+          IM_CHECK_EQ(s_App->projectPath, f.project);
+          IM_CHECK_EQ(Doc()->FeatureCount(), features);
+        }
+        // Cancel keeps the recovery copy; Save and Discard leave none.
+        IM_CHECK_EQ(Autosaver::HasNewerAutosave(f.project), !went);
+        if (!went)
+          IM_CHECK(ui::ProjectDirty(*s_App));
+        // What is on disk: the edit only after Save.
+        const size_t saved = f.SavedFeatures();
+        IM_CHECK_EQ(saved,
+                    answer == std::string("save") ? features : features - 1);
+      }
+    }
+  };
+
+  // Nothing unsaved, nothing asked -- and a project read again from disk is
+  // not unsaved: a reload used to leave the old documents' stamps behind.
+  t = IM_REGISTER_TEST(engine, "unsaved", "a_clean_project_is_not_asked_about");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const UnsavedFixture f(ctx, "lobole_unsaved_clean");
+    f.StartClean(ctx);
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+    f.PressClose();
+    ctx->Yield(2);
+    IM_CHECK_EQ(f.quits, 1);
+    IM_CHECK(!UnsavedPromptShown());
+
+    f.StartDirty(ctx);
+    std::string err;
+    ui::DiscardWork(*s_App); // as every Reload does
+    IM_CHECK(ui::ReopenProject(*s_App, &err));
+    ctx->Yield(2);
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield(2);
+    IM_CHECK(!UnsavedPromptShown());
+    IM_CHECK(s_App->projectPath.empty());
+    ctx->MenuClick("File/Exit");
+    ctx->Yield(2);
+    IM_CHECK_EQ(f.quits, 2);
+    IM_CHECK(!UnsavedPromptShown());
+    ctx->MenuClick("File/Open Recent/###recent0");
+    IM_CHECK(WaitForOpen(ctx));
+    IM_CHECK_EQ(s_App->projectPath, f.project);
+    IM_CHECK(!ui::ProjectDirty(*s_App)); // merely opened
+    f.PressClose();
+    ctx->Yield(2);
+    IM_CHECK_EQ(f.quits, 3);
+    IM_CHECK(!UnsavedPromptShown());
+  };
+
+  // A never-saved project: Save asks where. Cancelling that, or a save that
+  // fails, keeps the work and does not go on; the failure says why and the
+  // prompt stays for another answer.
+  t = IM_REGISTER_TEST(engine, "unsaved", "never_saved_asks_where");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    namespace fs = std::filesystem;
+    const UnsavedFixture f(ctx, "lobole_unsaved_never");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    AddFixtureBox(ctx);
+    f.Autosave();
+    const fs::path slot(Autosaver::SidecarPath(""));
+    IM_CHECK(fs::exists(slot));
+
+    f.PressClose();
+    ctx->Yield(3);
+    IM_CHECK(UnsavedPromptShown());
+    s_App->saveDialogAnswer = ""; // the dialog, cancelled
+    AnswerUnsaved(ctx, "save");
+    IM_CHECK(!s_App->saveDialogAnswer); // it was asked
+    IM_CHECK(!UnsavedPromptShown());
+    IM_CHECK_EQ(f.quits, 0);
+    IM_CHECK(ui::ProjectDirty(*s_App));
+    IM_CHECK(fs::exists(slot));
+
+    f.PressClose();
+    ctx->Yield(3);
+    const fs::path file = f.dir.string() + "-a-file";
+    std::ofstream(file) << "not a folder\n";
+    s_App->saveDialogAnswer = (file / "x.lob").string(); // cannot be written
+    AnswerUnsaved(ctx, "save");
+    IM_CHECK(UnsavedPromptShown());
+    IM_CHECK(!s_App->unsaved.error.empty());
+    GuiShot(ctx, "unsaved_prompt_failed_save");
+    IM_CHECK_EQ(f.quits, 0);
+    IM_CHECK_EQ(Doc()->FeatureCount(), (size_t)1);
+    IM_CHECK(fs::exists(slot));
+    fs::remove(file);
+
+    s_App->saveDialogAnswer = f.dir.string();
+    AnswerUnsaved(ctx, "save");
+    IM_CHECK_EQ(f.quits, 1);
+    IM_CHECK(fs::exists(f.dir));
+    IM_CHECK(!fs::exists(slot));
+
+    // Discarded, the never-saved work is not offered back.
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    AddFixtureBox(ctx);
+    f.Autosave();
+    IM_CHECK(fs::exists(slot));
+    f.PressClose();
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "discard");
+    IM_CHECK_EQ(f.quits, 2);
+    IM_CHECK(!fs::exists(slot));
+  };
+
+  // A save refused because the project moved on disk asks its own question,
+  // as File > Save does, and the held action waits for that answer.
+  t = IM_REGISTER_TEST(engine, "unsaved", "a_blocked_save_holds_the_close");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const UnsavedFixture f(ctx, "lobole_unsaved_disk");
+    f.StartDirty(ctx);
+    std::ofstream(f.dir / "NOTES.txt") << "not this app\n";
+    f.PressClose();
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "save");
+    IM_CHECK(s_App->diskChangeBlockedSave);
+    IM_CHECK(!UnsavedPromptShown());
+    IM_CHECK_EQ(f.quits, 0);
+    ctx->ItemClick("//Project changed on disk/Cancel###disk_cancel");
+    ctx->Yield(3);
+    IM_CHECK_EQ(f.quits, 0);
+    IM_CHECK(!s_App->unsaved.go); // dropped, not asked again
+    IM_CHECK(ui::ProjectDirty(*s_App));
+
+    f.PressClose();
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "save");
+    ctx->ItemClick("//Project changed on disk/Save anyway###disk_overwrite");
+    ctx->Yield(3);
+    IM_CHECK_EQ(f.quits, 1);
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+
+    // Reload from disk gives the edits up: their autosave goes too, and the
+    // close that was waiting on the save does not follow.
+    f.StartDirty(ctx);
+    std::ofstream(f.dir / "NOTES.txt") << "again, not this app\n";
+    // By the file: the write above made the folder newer than it.
+    const std::string sidecar = Autosaver::SidecarPath(f.project);
+    IM_CHECK(std::filesystem::exists(sidecar));
+    f.PressClose();
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "save");
+    ctx->ItemClick("//Project changed on disk/Reload from disk###disk_reload");
+    ctx->Yield(3);
+    IM_CHECK_EQ(f.quits, 1);
+    IM_CHECK(!std::filesystem::exists(sidecar));
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+  };
+
+  // Opening the same project again after Discard opens the saved file, not
+  // an offer of what was just discarded; and an open that fails leaves the
+  // old project open, its work autosaved again.
+  t = IM_REGISTER_TEST(engine, "unsaved", "discard_then_open");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    namespace fs = std::filesystem;
+    const UnsavedFixture f(ctx, "lobole_unsaved_open");
+    f.StartDirty(ctx);
+    const size_t features = Doc()->FeatureCount();
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/Open Recent/###recent0");
+    ctx->Yield(3);
+    IM_CHECK(UnsavedPromptShown());
+    AnswerUnsaved(ctx, "discard");
+    IM_CHECK(WaitForOpen(ctx));
+    IM_CHECK(s_App->recoveryOffer.empty());
+    IM_CHECK_EQ(Doc()->FeatureCount(), features - 1);
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+
+    f.StartDirty(ctx);
+    Autosaver autosaver(0.001);
+    autosaver.Prime(0.0);
+    IM_CHECK_EQ(ui::AutosaveProject(*s_App, autosaver, 1.0), 1);
+    const fs::path broken = f.dir.string() + "-broken.json";
+    std::ofstream(broken) << "{ not json";
+    std::string err;
+    IM_CHECK(ui::OpenPickedFile(*s_App, broken.string(), &err));
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "discard");
+    IM_CHECK(WaitForOpen(ctx));
+    ctx->Yield(2);
+    IM_CHECK(!s_App->openError.empty());
+    IM_CHECK_EQ(s_App->projectPath, f.project);
+    IM_CHECK_EQ(Doc()->FeatureCount(), features);
+    IM_CHECK(!Autosaver::HasNewerAutosave(f.project));
+    IM_CHECK_EQ(ui::AutosaveProject(*s_App, autosaver, 2.0), 1);
+    IM_CHECK(Autosaver::HasNewerAutosave(f.project));
+    ctx->ItemClick("//###open_project_modal/Close###open_error_close");
+    fs::remove(broken);
+  };
+
+  // Escape is Cancel, and only that: the feature preview behind the prompt
+  // used to read the same key and cancel itself.
+  t = IM_REGISTER_TEST(engine, "unsaved", "escape_is_cancel");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const UnsavedFixture f(ctx, "lobole_unsaved_esc");
+    f.StartDirty(ctx);
+    PrimitiveOnBasePlane(ctx, "###tb_box", 0);
+    ctx->Yield(3);
+    const uint64_t pending = s_App->pendingFeatureId;
+    IM_CHECK(pending != 0);
+    f.PressClose();
+    ctx->Yield(3);
+    IM_CHECK(UnsavedPromptShown());
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(3);
+    IM_CHECK(!UnsavedPromptShown());
+    IM_CHECK_EQ(f.quits, 0);
+    IM_CHECK_EQ(s_App->pendingFeatureId, pending);
+    ui::CancelPendingFeature(*s_App);
+    ctx->Yield();
+  };
+
+  // Finishing a merge reopens the project, and a save now would write over
+  // the merge: the prompt offers Discard and Cancel only, saying why.
+  t = IM_REGISTER_TEST(engine, "unsaved", "a_merge_offers_no_save");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const UnsavedFixture f(ctx, "lobole_unsaved_merge");
+    f.StartDirty(ctx);
+    static int went;
+    went = 0;
+    const auto ask = [] {
+      return ui::AfterUnsavedNoSave(*s_App, "finishing the merge",
+                                    "Saving now would write over the merge.",
+                                    [](ui::AppState&) {
+                                      went++;
+                                      return false; // nothing replaced
+                                    });
+    };
+    IM_CHECK(ask());
+    IM_CHECK(!ask()); // one question at a time
+    ctx->Yield(3);
+    IM_CHECK(ctx->ItemExists("//###UnsavedPrompt/###unsaved_prompt_discard"));
+    IM_CHECK(!ctx->ItemExists("//###UnsavedPrompt/###unsaved_prompt_save"));
+    AnswerUnsaved(ctx, "cancel");
+    IM_CHECK_EQ(went, 0);
+    IM_CHECK(ask());
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "discard");
+    IM_CHECK_EQ(went, 1);
+    IM_CHECK(!s_App->discardedWork); // still open: protected again
+  };
+
+  // The History panel's Reload drops what is open here, so it asks too.
+  t = IM_REGISTER_TEST(engine, "unsaved", "reload_asks_first");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const UnsavedFixture f(ctx, "lobole_unsaved_reload");
+    f.StartDirty(ctx);
+    const size_t features = Doc()->FeatureCount();
+    std::ofstream(f.dir / "NOTES.txt") << "not this app\n";
+    IM_CHECK(PollDiskNow(ctx));
+    ImGuiWindow* panel = ImGui::FindWindowByName(ui::kPanelHistory);
+    IM_CHECK(panel != nullptr);
+    ctx->ItemClick(panel->TabId);
+    ctx->Yield(2);
+    ctx->ItemClick("//###History/Reload###hist_disk_reload");
+    ctx->Yield(3);
+    IM_CHECK(UnsavedPromptShown());
+    AnswerUnsaved(ctx, "cancel");
+    IM_CHECK_EQ(Doc()->FeatureCount(), features);
+    ctx->ItemClick("//###History/Reload###hist_disk_reload");
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "discard");
+    IM_CHECK_EQ(Doc()->FeatureCount(), features - 1);
+    IM_CHECK(!s_App->diskChanged);
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+  };
+
+  // A one-document autosave recovered over an open project of several: the
+  // old tabs go with the project they were in. They used to stay, and the
+  // next save wrote them into the recovered one.
+  t = IM_REGISTER_TEST(engine, "autosave", "recovering_one_document_is_alone");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const UnsavedFixture f(ctx, "lobole_unsaved_alone");
+    f.StartDirty(ctx);
+    const size_t features = Doc()->FeatureCount();
+    s_App->unsaved.asks = false;
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    ui::AddPart(*s_App, "Second");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)2);
+    ui::OpenProjectOrOfferRecovery(*s_App, f.project);
+    ctx->Yield(3);
+    ctx->ItemClick("//Recover autosave?/Recover autosave");
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->projectPath, f.project);
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)1);
+    IM_CHECK_EQ(Doc()->FeatureCount(), features);
+    IM_CHECK(ui::ProjectDirty(*s_App));
   };
 }

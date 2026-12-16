@@ -3,7 +3,7 @@
 
 #include "ui/HistoryPanel.h"
 #include "core/io/Serialization.h" // kProjectExtension
-#include "ui/DockLayout.h" // PanelHeading
+#include "ui/DockLayout.h"         // PanelHeading
 #include "ui/PanelTitles.h"
 
 #include "common/Logger.h"
@@ -15,6 +15,7 @@
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
 #include "ui/SyncJob.h"
+#include "ui/UnsavedPrompt.h"
 
 #include "imgui.h"
 
@@ -105,7 +106,7 @@ bool SwitchToBranch(AppState& state, const std::string& branch,
   InvalidateConflicts(state);
   // The working tree is a different project now; the documents in memory are
   // the old one, and the next save would write them straight back over it.
-  return OpenProject(state, state.projectPath, error);
+  return ReopenProject(state, error);
 }
 
 bool MergeBranch(AppState& state, const std::string& branch,
@@ -128,7 +129,7 @@ bool MergeBranch(AppState& state, const std::string& branch,
   }
   if (status == GitVault::MergeStatus::UpToDate)
     return true;
-  return OpenProject(state, state.projectPath, error);
+  return ReopenProject(state, error);
 }
 
 bool CanVersionProject(const AppState& state) {
@@ -223,9 +224,8 @@ bool RestoreVersion(AppState& state, const std::string& commit,
   if (!GitVault::CommitAll(state.projectPath, "Restore \"" + label + "\"",
                            &commitError))
     LOG_WARN("Restored, but could not record it: {}", commitError);
-  if (!OpenProject(state, state.projectPath, error))
+  if (!ReopenProject(state, error))
     return false;
-  MarkProjectOpened(state, state.projectPath);
   state.historyStamp = -1.0;
   return true;
 }
@@ -275,14 +275,16 @@ void DrawHistoryPanel(AppState& state) {
                        "to it.");
     ImGui::PopTextWrapPos();
     if (ImGui::SmallButton("Reload###hist_disk_reload")) {
-      std::string reloadError;
-      if (OpenProject(state, state.projectPath, &reloadError))
-        actionError.clear();
-      else
-        actionError = reloadError;
+      AfterUnsaved(state, "reloading it from disk", [](AppState& s) {
+        std::string reloadError;
+        const bool ok = ReopenProject(s, &reloadError);
+        actionError = ok ? std::string() : reloadError;
+        return ok;
+      });
     }
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Open what is on disk. Unsaved changes here are lost.");
+      ImGui::SetTooltip("Open what is on disk. Asks first when there are "
+                        "unsaved changes here.");
     ImGui::Separator();
   }
 

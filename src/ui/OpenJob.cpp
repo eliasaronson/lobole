@@ -9,7 +9,7 @@
 #include "ui/ImportJob.h" // ImportRunning
 #include "ui/ProjectActions.h"
 #include "ui/RouteActions.h"
-#include "ui/Widgets.h"   // DrawJobProgress
+#include "ui/Widgets.h" // DrawJobProgress
 
 #include "imgui.h"
 
@@ -35,12 +35,14 @@ bool Finish(AppState& state, const std::shared_ptr<OpenJob>& job,
   if (bg.cancel.load()) {
     LOG_INFO("Opening '{}' cancelled; the open project is unchanged",
              job->path);
+    KeepDiscardedWork(state); // it is still the open project
     return true;
   }
   if (!job->result) {
     state.openError =
         "Could not open " + job->path + ": " + job->result.error();
     LOG_ERROR("{}", state.openError);
+    KeepDiscardedWork(state);
     return true;
   }
   std::string error;
@@ -50,6 +52,7 @@ bool Finish(AppState& state, const std::shared_ptr<OpenJob>& job,
   if (!AdoptProject(state, std::move(*job->result), &error)) {
     state.openError = "Could not open " + job->path + ": " + error;
     LOG_ERROR("{}", state.openError);
+    KeepDiscardedWork(state);
     return true;
   }
   MarkProjectOpened(state, job->path);

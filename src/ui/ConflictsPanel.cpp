@@ -10,6 +10,7 @@
 #include "core/io/ProjectMerge.h"
 #include "ui/DiskPoller.h"
 #include "ui/ProjectActions.h"
+#include "ui/UnsavedPrompt.h"
 
 #include "imgui.h"
 
@@ -118,7 +119,7 @@ bool FinishMerge(AppState& state, std::string* error) {
   state.historyStamp = -1.0;
   // Reopen: the documents in memory are the pre-merge ones, and the next
   // save would write them straight back over the merge.
-  return OpenProject(state, state.projectPath, error);
+  return ReopenProject(state, error);
 }
 
 bool AbandonMerge(AppState& state, std::string* error) {
@@ -127,7 +128,7 @@ bool AbandonMerge(AppState& state, std::string* error) {
   InvalidateConflicts(state);
   state.historyStamp = -1.0;
   state.conflictsBreakage.clear();
-  return OpenProject(state, state.projectPath, error);
+  return ReopenProject(state, error);
 }
 
 void DrawConflictsPanel(AppState& state) {
@@ -282,11 +283,17 @@ void DrawConflictsPanel(AppState& state) {
 
   ImGui::BeginDisabled(decisions > 0);
   if (ImGui::Button("Finish###cf_finish")) {
-    std::string error;
-    if (FinishMerge(state, &error))
-      actionError.clear();
-    else
-      actionError = error;
+    AfterUnsavedNoSave(
+        state, "finishing the merge",
+        "Finishing the merge opens the project as merged, which drops them. "
+        "Saving now would write over the merge; File > Save Project As keeps "
+        "them as a project of their own.",
+        [](AppState& s) {
+          std::string error;
+          const bool ok = FinishMerge(s, &error);
+          actionError = ok ? std::string() : error;
+          return ok;
+        });
   }
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -298,11 +305,17 @@ void DrawConflictsPanel(AppState& state) {
   if (state.conflicts.inMerge) {
     ImGui::SameLine();
     if (ImGui::Button("Throw the merge away###cf_abort")) {
-      std::string error;
-      if (AbandonMerge(state, &error))
-        actionError.clear();
-      else
-        actionError = error;
+      AfterUnsavedNoSave(
+          state, "throwing the merge away",
+          "Throwing the merge away opens the project as it was before the "
+          "merge, which drops them. File > Save Project As keeps them as a "
+          "project of their own.",
+          [](AppState& s) {
+            std::string error;
+            const bool ok = AbandonMerge(s, &error);
+            actionError = ok ? std::string() : error;
+            return ok;
+          });
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Put the project back to before the merge. Nothing "

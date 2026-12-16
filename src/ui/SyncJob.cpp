@@ -9,6 +9,7 @@
 #include "ui/ConflictsPanel.h"
 #include "ui/HistoryPanel.h"
 #include "ui/ProjectActions.h"
+#include "ui/UnsavedPrompt.h"
 
 #include <memory>
 #include <thread>
@@ -151,19 +152,26 @@ void Apply(AppState& state, const SyncJob& job, bool cancelled) {
       state.syncFailed = true;
       return;
     }
-    std::string error;
-    if (!MergeBranch(state, upstream, &error)) {
-      state.syncMessage = error;
-      state.syncFailed = true;
-      return;
-    }
-    InvalidateConflicts(state);
-    state.divergence = GitVault::AheadBehind(state.projectPath);
-    // A conflicted merge is an outcome, not a failure — the Conflicts panel
-    // appears on its own and takes it from there.
-    state.syncMessage = GitVault::InMerge(state.projectPath)
-                            ? "Merged with conflicts to resolve"
-                            : "Up to date";
+    // Edits made while the fetch ran: the merge reopens the project.
+    state.syncMessage = "Fetched, not merged";
+    AfterUnsaved(state, "merging what was fetched", [upstream](AppState& s) {
+      std::string error;
+      if (!MergeBranch(s, upstream, &error)) {
+        s.syncMessage = error;
+        s.syncFailed = true;
+        return false;
+      }
+      InvalidateConflicts(s);
+      s.divergence = GitVault::AheadBehind(s.projectPath);
+      // A conflicted merge is an outcome, not a failure — the Conflicts panel
+      // appears on its own and takes it from there.
+      s.syncMessage = GitVault::InMerge(s.projectPath)
+                          ? "Merged with conflicts to resolve"
+                          : "Up to date";
+      s.remotesStamp = -1.0;
+      // A conflicted merge, or nothing to merge, reopened nothing.
+      return !s.discardedWork.has_value();
+    });
     break;
   }
   case SyncJob::Kind::Push:

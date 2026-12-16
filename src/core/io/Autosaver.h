@@ -181,7 +181,11 @@ public:
   void NoteSaved(uint64_t docId, uint64_t instanceId, uint64_t version);
 
   // A different project (or the same one reopened): nothing tracked applies.
-  void Forget() { m_saved.clear(); }
+  void Forget() {
+    m_saved.clear();
+    m_lastSavedDocInstance = 0; // no document has this id
+    m_lastSavedDocVersion = 0;
+  }
 
   // Call before autosaving: forgets the per-document tracking when the
   // project has been replaced under us.

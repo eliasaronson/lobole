@@ -134,7 +134,11 @@ solver) cannot stop mid-pass: cancelling abandons whatever is queued and lets
 the pass in flight finish, and a finished pass's result is kept because it was
 paid for. The registry entry joins its thread on destruction, so closing the
 app or a tab mid-pass blocks for the remainder of one pass, not the whole
-operation. A `SIGTERM` to `--headless` does not wait on it
+operation. Closing the window, File > New and the opens ask first when there
+is unsaved work, whatever is running
+([the prompt](../versioning/README.md#the-unsaved-changes-prompt)); the import
+and open modals give way to it and come back after a Cancel. A `SIGTERM` to
+`--headless` does not wait on a job
 past a few seconds ([stopping](../architecture.md#stopping)).
 
 ## CAM: toolpath passes

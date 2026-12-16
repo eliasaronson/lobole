@@ -204,6 +204,12 @@ void AdoptAssertionsAsRequirements(AppState& state);
 // The opens a person starts go through StartOpenProject (ui/OpenJob.h).
 bool OpenProject(AppState& state, const std::string& path, std::string* error);
 
+// The open project read again from disk -- a reload, a branch switched, a
+// merge finished -- and marked opened, so it reads as saved: the stamps of
+// the documents it replaced said nothing about the new ones, and a project
+// just read was dirty.
+bool ReopenProject(AppState& state, std::string* error);
+
 // One study (FEM or motion) of the open project, and whether
 // AdoptProjectResults matched and installed a saved result for it from `path`.
 struct AdoptedStudyRow {
@@ -282,6 +288,22 @@ void MarkProjectRecovered(AppState& state, const std::string& path);
 // True when any document in the project (every tab, not just the active one)
 // has edits since its last clean save/open.
 bool ProjectDirty(AppState& state);
+// The same for the document in slot `i`.
+bool SlotDirty(AppState& state, size_t i);
+
+// Stamps saved every dirty document whose content is what was opened or
+// saved -- an edit undone, a solve back on its saved bits -- as autosave does
+// before it writes one, so a question about unsaved work is asked only when
+// there is some.
+void SettleUnchangedDocuments(AppState& state);
+
+// The open project's unsaved work is given up, on the person's word: its
+// autosaves (or this instance's unsaved slot) are deleted now, and again when
+// the project that takes its place is marked opened.
+void DiscardWork(AppState& state);
+// ...and the replacement did not happen: the project is still open, so
+// autosave writes its unsaved work again. No-op when nothing was discarded.
+void KeepDiscardedWork(AppState& state);
 // The stamp slot `i`'s dirty check compares against its lastSavedVersion,
 // whichever kind of document it holds; 0 for an empty slot.
 uint64_t SlotVersion(AppState& state, size_t i);

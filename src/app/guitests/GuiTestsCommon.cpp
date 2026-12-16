@@ -169,6 +169,16 @@ void ResetAppForTest() {
   // engine locates "**/" items by focusing windows, and a competing
   // SetWindowFocus every frame can make a click land on nothing — silently.
   s_App->focusPanel.clear();
+  // Nothing asks about unsaved work here, except a test that turns it on
+  // (the prompt is its subject): every test starts with File > New over
+  // whatever the last one left.
+  s_App->unsaved = {};
+  s_App->lastSave = {};
+  s_App->discardedWork.reset();
+  s_App->saveDialogAnswer.reset();
+  s_App->diskChangeBlockedSave = false;
+  s_App->lossySaveBlocked = false;
+  s_App->recoveryOffer.clear();
   s_App->focusPanelFrames = 0;
   // A force-enabled idle pacer left armed makes every later frame a 100 ms
   // event-wait — the whole suite crawls if the pacer test aborts mid-way.

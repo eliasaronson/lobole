@@ -14,6 +14,7 @@
 #include "ui/SectionToSketch.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/StudyPanel.h" // DrawSimulationToolWindow
+#include "ui/UnsavedPrompt.h"
 
 #include "ui/DrawingAnnotate.h" // the frame, datum and detail sessions
 #include "ui/DrawingPanel.h"    // DrawAddViewToolWindow
@@ -884,7 +885,9 @@ void DrawToolWindow(AppState& state) {
   // ignore key REPEAT (a held Enter from the field would re-fire otherwise).
   static int idleFrames = 0;
   idleFrames = ImGui::IsAnyItemActive() ? 0 : idleFrames + 1;
-  if (idleFrames > 1 && !state.handleDrag.active && !state.primitive.dragging) {
+  // Nor may an answer to the unsaved-changes prompt: Enter there is Save.
+  if (idleFrames > 1 && !state.handleDrag.active && !state.primitive.dragging &&
+      !UnsavedPromptUp(state)) {
     if (!blocking && (ImGui::IsKeyPressed(ImGuiKey_Enter, /*repeat=*/false) ||
                       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter,
                                           /*repeat=*/false)))

@@ -452,9 +452,61 @@ catalogs, requirements and their evidence. `MarkProjectSaved` /
 rollback and regenerates without being an edit, so it re-stamps a clean
 document (`SetViewRollbackKeepingDirt`).
 
+A project read again from disk -- a reload, a branch switch, a finished or
+abandoned merge -- goes through `ui::ReopenProject`, which marks it opened:
+without that the stamps of the documents it replaced stayed, and a project
+just read was unsaved.
+
 A version number is not an identity: versions restart at 0 whenever a
 document is replaced, so anything that tracks "this document at this
 version" also keys on `Document::InstanceId()`.
+
+### The unsaved-changes prompt
+
+An action of the person's that would drop unsaved work is held, and
+**Save / Discard / Cancel** asks first, naming the project and how many
+documents have unsaved changes (`src/ui/UnsavedPrompt.{h,cpp}`).
+`ui::AfterUnsaved` is the one way in: it runs the action at once when
+`ProjectDirty` is false, after stamping saved any document whose content is
+[as it was saved](#autosave-and-recovery).
+
+What goes through it: the window's close button and File > Exit
+(`ui::RequestQuit`), File > New, Open Project, Open File, Open Recent and its
+Unsaved work, recovering from the stop offer or the crash notice, Reload in
+the History panel, the merge half of Pull (for edits made while it fetched),
+Finish and Throw the merge away in the Conflicts panel, and safe mode's two
+restart buttons. A new button that replaces or ends the document belongs
+there too. Restore, Checkout, Merge and Pull in the History panel are
+disabled while there are unsaved changes, so they have nothing to ask.
+
+- **Save** is File > Save. A never-saved project asks where, and cancelling
+  that dialog drops the held action. A project
+  [changed on disk](#changes-made-outside-the-app), or one whose
+  [open lost content](#a-lossy-load), gets its own question; the held action
+  goes on if that ends in a save and is dropped otherwise. A save that fails
+  leaves the prompt up with the reason.
+- **Discard** deletes the project's autosaves, or this instance's unsaved
+  slot (`ui::DiscardWork`), so discarded work is not offered back. They are
+  deleted again when the replacement is marked opened, since an open runs off
+  the frame and autosave may write in between. An open that fails or is
+  cancelled leaves the old project open, and its work is autosaved again
+  (`ui::KeepDiscardedWork`).
+- **Cancel**, and Escape, drop the action and leave everything, the autosave
+  included. Escape reaches nothing behind the prompt.
+
+Finishing or throwing away a merge offers no Save: it would write the open
+documents over the merge. The prompt says so, and that Save Project As keeps
+them elsewhere.
+
+Only the person's visible window asks (`AppState::unsaved.asks`, set by
+`main()`). `--headless`, `--hidden` and `--gui-tests` runs have nobody to
+answer and go straight on, and so does every RPC (`open_project`,
+`new_project`), which calls the open itself; `menu_click` on the person's
+window is the menu, and asks. SIGTERM, SIGINT and SIGHUP end the windowed
+app where it is, prompt or no prompt, and what was autosaved is
+[offered back](#a-stop-offers-unsaved-work-back). A window whose graphics
+device is [lost for good](../rendering/README.md#a-lost-device) draws
+nothing, so it closes unasked; its work was autosaved when the device went.
 
 ## Autosave and recovery
 
@@ -564,10 +616,10 @@ instance's unsaved slot — never another instance's. Recovery:
   newer work and when it was autosaved. It does not say what ended the
   session that wrote it, because that is not known here: a crash, a stop
   ([below](#a-stop-offers-unsaved-work-back): `tools/dev-watch.sh`
-  relaunching on every rebuild is one) and closing the window with unsaved
-  changes all leave one -- there is no unsaved-changes prompt, so the
-  sidecar is the only copy of what a close or an open of another project
-  dropped. "Open saved file" deletes it. Accepting lays every recovered document over the project
+  relaunching on every rebuild is one) and an RPC that opened another project
+  over it all leave one; closing the window or opening another project by
+  hand [asks first](#the-unsaved-changes-prompt) and leaves none.
+  "Open saved file" deletes it. Accepting lays every recovered document over the project
   (`ui::RecoverProject`). All or nothing — half from one session and half
   from another is a state nobody can reason about: every sidecar is read
   before any is laid over the project, and one that does not load refuses
@@ -619,8 +671,9 @@ When it does not:
 - a stop with nothing unsaved, or whose work was saved as a project: the
   note names no slot with a document, and goes;
 - a crash: the crash notice offers the report's copy instead;
-- closing the window: the person chose to leave (and was asked about
-  unsaved changes), so there is no note;
+- closing the window: the person chose to leave, and was
+  [asked about unsaved changes](#the-unsaved-changes-prompt), so there is no
+  note;
 - `--headless`, `--hidden` and `--gui-tests` runs: they leave
   no note when stopped and take none when started. A hidden window is an
   agent's or a test's, and every instance on the machine shares the state
@@ -1077,6 +1130,9 @@ hidden `[.reader_corpus]` case over generator output under `scratch/`
 | `tests/lossy_open_smoke.py` | `open_project` reports an unlisted feature file in `dropped`; `save_project` over it is refused until `overwrite_lossy`, and a save elsewhere is not |
 | GUI `disk/a_lossy_open_asks_before_saving_over` | Save raises the choice; Cancel keeps the file, Overwrite anyway saves over it (Save a copy… is not clicked: it opens the system dialog) |
 | GUI `autosave/recovers_every_document` | a multi-document project autosaves each dirty document and recovers all of them |
+| GUI `autosave/recovering_one_document_is_alone` | a one-document autosave recovered over an open project of several replaces all of it |
+| GUI `unsaved/*` | [the prompt](#the-unsaved-changes-prompt): close, New and Open Recent each answered Save, Discard and Cancel, with the autosave gone or kept; never saved with the dialog cancelled and with a save that fails; a save the disk guard blocks; Discard then reopening the same project, and then an open that fails; Escape with a preview behind it; the History panel's Reload; nothing asked of a clean or a reloaded project |
+| `tests/unsaved_work_smoke.py` | a visible window asks before File > New, a SIGTERM with the prompt up ends it at once and the next start offers the work; a hidden window does not ask |
 | GUI `disk/*` | the moved-project modal and the History banner (the menu-bar notice itself is not asserted: a disabled main-menu `MenuItem` does not resolve through the test engine; the flag behind it is); `disk/the_poll_does_not_hold_the_frame` holds the walk 500 ms (`LOBOLE_TEST_STAMP_MS`) and asserts frames are drawn while it is held, then that an outside write still raises the banner |
 | `tests/test_disk_poller.cpp` `[disk]` | a held poll answer is applied while it still describes the project, and discarded after another project opened, after a save, or (its log part) after the panel refreshed; a held conflicts scan lands, and is discarded after an invalidation, a synchronous scan or another project |
 | GUI `disk/a_save_does_not_hold_the_frame_for_the_scan` | with the conflicts scan held 500 ms (`LOBOLE_TEST_SCAN_MS`), frames are drawn while the scan a save owes is running, and its answer lands |

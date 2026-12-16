@@ -27,6 +27,7 @@
 #include "ui/HistoryPanel.h"
 #include "ui/ImportActions.h"
 #include "ui/ProjectActions.h"
+#include "ui/UnsavedPrompt.h"
 #include "ui/ViewActions.h"
 
 #include "imgui.h"
@@ -91,12 +92,30 @@ bool NothingToSave(const AppState& state) {
 // only right for recovery sidecars (always flat).
 // Off the frame, with a progress bar when it is slow (ui/OpenJob.h); the job
 // marks the project opened once it has been adopted.
-void OpenPickedProject(AppState& state, const std::string& path) {
+bool OpenPickedProject(AppState& state, const std::string& path) {
   std::string error;
-  if (!StartOpenProject(state, path, &error)) {
-    state.openError = "Could not open " + path + ": " + error;
-    LOG_ERROR("{}", state.openError);
+  if (StartOpenProject(state, path, &error))
+    return true;
+  state.openError = "Could not open " + path + ": " + error;
+  LOG_ERROR("{}", state.openError);
+  return false;
+}
+
+// Every save a person starts ends here, and leaves how it ended in
+// `state.lastSave` for an action waiting on it (ui/UnsavedPrompt.h).
+void SaveTo(AppState& state, const std::string& path, bool overwrite = false,
+            bool overwriteLossy = false) {
+  std::string error;
+  if (SaveProject(state, path, &error, overwrite, overwriteLossy)) {
+    MarkProjectSaved(state, path);
+    state.lastSave = {SaveOutcome::Saved, ""};
+    return;
   }
+  LOG_ERROR("Failed to save project: {}", error);
+  state.lastSave = {state.diskChangeBlockedSave || state.lossySaveBlocked
+                        ? SaveOutcome::Asking
+                        : SaveOutcome::Failed,
+                    error};
 }
 
 // What the fallback browser is for: File > Import's CAD files, or File >
@@ -189,7 +208,7 @@ int64_t AutosaveWritten(const std::string& project) {
 // The picked project has an autosave newer than its saved form: work a
 // session autosaved and never saved. What ended that session is not known
 // here -- a crash, a stop (tools/dev-watch.sh relaunching on a rebuild, a
-// logout) and closing the window with unsaved changes all leave one -- so
+// logout) and an RPC that opened another project over it all leave one -- so
 // the text says what is known: when it was written, and that it was never
 // saved (docs/versioning/README.md#autosave-and-recovery).
 void DrawRecoveryModal(AppState& state) {
@@ -218,30 +237,34 @@ void DrawRecoveryModal(AppState& state) {
                          state.recoveryOffer.c_str(), written.c_str());
     }
     ImGui::TextDisabled("The session that made them ended without saving: a "
-                        "crash, a stop or restart, or a close with unsaved "
-                        "changes.");
+                        "crash, or a stop or restart.");
     if (ImGui::Button("Recover autosave")) {
       if (documents > 0) {
         // Open the project and lay the autosaved documents over it — NOT
         // open a sidecar as if it were the project, which on a multi-part
         // project would replace it with one part.
         std::string error;
-        if (!RecoverProject(state, state.recoveryOffer, &error))
+        if (!RecoverProject(state, state.recoveryOffer, &error)) {
           LOG_ERROR("Could not recover the project: {}", error);
+          KeepDiscardedWork(state);
+        }
       } else {
         std::string error;
         if (OpenProjectFile(state, Autosaver::SidecarPath(state.recoveryOffer),
                             &error))
           MarkProjectRecovered(state, state.recoveryOffer);
-        else
+        else {
           LOG_ERROR("Could not recover the autosave: {}", error);
+          KeepDiscardedWork(state);
+        }
       }
       state.recoveryOffer.clear();
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
     if (ImGui::Button("Open saved file")) {
-      OpenPickedProject(state, state.recoveryOffer);
+      if (!OpenPickedProject(state, state.recoveryOffer))
+        KeepDiscardedWork(state);
       Autosaver::Clear(state.recoveryOffer); // explicit discard
       state.recoveryOffer.clear();
       ImGui::CloseCurrentPopup();
@@ -307,7 +330,7 @@ void DrawCrashNoticeModal(AppState& state) {
   if (!ImGui::BeginPopupModal(title, nullptr,
                               ImGuiWindowFlags_AlwaysAutoResize))
     return;
-  const crash::Report& r = *notice;
+  const crash::Report r = *notice; // a copy: recovering ends the notice
   // A lost device is not a crash: that session saved the work, wrote this
   // report and restarted (docs/rendering/README.md#a-lost-device).
   ImGui::TextUnformatted(
@@ -328,10 +351,16 @@ void DrawCrashNoticeModal(AppState& state) {
   bool close = false;
   if (!r.autosaves.empty() &&
       ImGui::Button("Recover unsaved work###crash_recover")) {
-    std::string error;
-    if (!RecoverFromReport(state, r, &error))
+    // Held by the unsaved-changes prompt, the notice stays for a Cancel.
+    AfterUnsaved(state, "recovering the last session's work", [r](AppState& s) {
+      crash::SetNotice(std::nullopt);
+      std::string error;
+      if (RecoverFromReport(s, r, &error))
+        return true;
       LOG_ERROR("Could not recover the unsaved work: {}", error);
-    close = true;
+      return false;
+    });
+    close = !crash::Notice();
   }
   if (!r.autosaves.empty())
     ImGui::SameLine();
@@ -400,10 +429,17 @@ void DrawUnsavedOfferModal(AppState& state) {
   } else {
     ImGui::BeginDisabled(several);
     if (ImGui::Button("Recover###unsaved_recover")) {
-      std::string error;
-      if (!RecoverUnsavedWork(state, slot.path, &error))
-        state.openError = error;
-      close = true;
+      // Held by the unsaved-changes prompt, the offer stays for a Cancel.
+      AfterUnsaved(state, "recovering the last session's work",
+                   [path = slot.path](AppState& s) {
+                     crash::SetUnsavedOffer(std::nullopt);
+                     std::string error;
+                     if (RecoverUnsavedWork(s, path, &error))
+                       return true;
+                     s.openError = error;
+                     return false;
+                   });
+      close = !crash::PendingUnsavedOffer();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -534,14 +570,21 @@ void DrawSafeModeBanner(AppState& state) {
                          "file opened. Nothing is written over yours:");
   ImGui::TextDisabled("  %s", state.safeMode.settingsPath.c_str());
   ImGui::TextDisabled("  %s", state.safeMode.layoutPath.c_str());
-  if (ImGui::Button("Restart normally###safe_restart") && state.restartNormally)
-    state.restartNormally();
+  if (ImGui::Button("Restart normally###safe_restart"))
+    AfterUnsaved(state, "restarting", [](AppState& s) {
+      if (s.restartNormally)
+        s.restartNormally();
+      return true;
+    });
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Start again with your own settings and layout.");
   ImGui::SameLine();
-  if (ImGui::Button("Set them aside and restart###safe_set_aside") &&
-      state.setAsideAndRestart)
-    state.setAsideAndRestart();
+  if (ImGui::Button("Set them aside and restart###safe_set_aside"))
+    AfterUnsaved(state, "restarting", [](AppState& s) {
+      if (s.setAsideAndRestart)
+        s.setAsideAndRestart();
+      return true;
+    });
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Rename both files *.bad-<date> (kept, not deleted), "
                       "then start again on the defaults.");
@@ -577,9 +620,15 @@ void DrawDiskChangeModal(AppState& state) {
   ImGui::Spacing();
 
   if (ImGui::Button("Reload from disk###disk_reload")) {
+    // An answer to what becomes of the unsaved work, so nothing more is
+    // asked, and an action waiting on the save is dropped.
     std::string error;
-    if (!OpenProject(state, state.projectPath, &error))
+    DiscardWork(state);
+    if (!ReopenProject(state, &error)) {
       LOG_ERROR("Could not reload the project: {}", error);
+      KeepDiscardedWork(state);
+    }
+    state.lastSave = {SaveOutcome::Cancelled, ""};
     state.diskChangeBlockedSave = false;
     state.diskChanged = false;
     ImGui::CloseCurrentPopup();
@@ -588,12 +637,8 @@ void DrawDiskChangeModal(AppState& state) {
     ImGui::SetTooltip("Throw away what is open here and open what is on disk.");
   ImGui::SameLine();
   if (ImGui::Button("Save anyway###disk_overwrite")) {
-    std::string error;
-    if (SaveProject(state, state.projectPath, &error, /*overwrite=*/true))
-      MarkProjectSaved(state, state.projectPath);
-    else
-      LOG_ERROR("Failed to save project: {}", error);
     state.diskChangeBlockedSave = false;
+    SaveTo(state, state.projectPath, /*overwrite=*/true);
     ImGui::CloseCurrentPopup();
   }
   if (ImGui::IsItemHovered())
@@ -605,6 +650,7 @@ void DrawDiskChangeModal(AppState& state) {
     // The banner stays: the project HAS moved, and dismissing the save does
     // not un-move it.
     state.diskChangeBlockedSave = false;
+    state.lastSave = {SaveOutcome::Cancelled, ""};
     ImGui::CloseCurrentPopup();
   }
   ImGui::EndPopup();
@@ -651,13 +697,9 @@ void DrawLossySaveModal(AppState& state) {
     ImGui::SetTooltip("Save to another project. The one on disk is kept.");
   ImGui::SameLine();
   if (ImGui::Button("Overwrite anyway###lossy_overwrite")) {
-    std::string error;
-    if (SaveProject(state, state.projectPath, &error, /*overwrite=*/false,
-                    /*overwriteLossy=*/true))
-      MarkProjectSaved(state, state.projectPath);
-    else
-      LOG_ERROR("Failed to save project: {}", error);
     state.lossySaveBlocked = false;
+    SaveTo(state, state.projectPath, /*overwrite=*/false,
+           /*overwriteLossy=*/true);
     ImGui::CloseCurrentPopup();
   }
   if (ImGui::IsItemHovered())
@@ -666,6 +708,7 @@ void DrawLossySaveModal(AppState& state) {
   ImGui::SameLine();
   if (ImGui::Button("Cancel###lossy_cancel")) {
     state.lossySaveBlocked = false;
+    state.lastSave = {SaveOutcome::Cancelled, ""};
     ImGui::CloseCurrentPopup();
   }
   ImGui::EndPopup();
@@ -777,13 +820,18 @@ bool NativeDialogsSafe() {
 } // namespace
 
 void DrawFileBrowser(AppState& state) {
-  DrawRecoveryModal(state);
-  DrawCrashNoticeModal(state);
-  DrawUnsavedOfferModal(state);
-  DrawStartupNotices(state);
+  // First, and alone while it is up: two modals opened in one frame replace
+  // each other, and the window can be closed while any of these shows.
+  DrawUnsavedPrompt(state);
+  if (!UnsavedPromptUp(state)) {
+    DrawRecoveryModal(state);
+    DrawCrashNoticeModal(state);
+    DrawUnsavedOfferModal(state);
+    DrawStartupNotices(state);
+    DrawDiskChangeModal(state);
+    DrawLossySaveModal(state);
+  }
   DrawSafeModeBanner(state);
-  DrawDiskChangeModal(state);
-  DrawLossySaveModal(state);
   DrawBrowserWindow(state);
 }
 
@@ -838,16 +886,23 @@ bool OpenPickedFile(AppState& state, const std::string& path,
 }
 
 void OpenProjectOrOfferRecovery(AppState& state, const std::string& path) {
-  // Unsaved work is opened as what it is, never offered "its" autosave.
-  if (!Autosaver::IsUnsavedSlotPath(path) &&
-      (Autosaver::HasNewerAutosave(path) ||
-       !Autosaver::RecoverableDocuments(path).empty())) {
-    // Defer to the recovery modal (DrawFileBrowser) — the user picks
-    // between the saved file and the newer autosave.
-    state.recoveryOffer = path;
-    return;
-  }
-  OpenPickedProject(state, path);
+  // The work open now first; the autosave of `path` is looked for after,
+  // since it may be the same project and its autosave just discarded.
+  const std::string name = std::filesystem::path(path).filename().string();
+  AfterUnsaved(state, "opening " + (name.empty() ? path : name),
+               [path](AppState& s) {
+                 // Unsaved work is opened as what it is, never offered "its"
+                 // autosave.
+                 if (!Autosaver::IsUnsavedSlotPath(path) &&
+                     (Autosaver::HasNewerAutosave(path) ||
+                      !Autosaver::RecoverableDocuments(path).empty())) {
+                   // Defer to the recovery modal (DrawFileBrowser) — the user
+                   // picks between the saved file and the newer autosave.
+                   s.recoveryOffer = path;
+                   return true;
+                 }
+                 return OpenPickedProject(s, path);
+               });
 }
 
 #ifdef HAVE_NATIVEFILEDIALOG
@@ -947,37 +1002,6 @@ void OpenFileDialog(AppState& state) {
   } else if (result != NFD_CANCEL) {
     LOG_ERROR("Error opening file dialog: {}", NFD_GetError());
     OpenBrowserFallback(state, /*documents=*/true);
-  }
-}
-
-void SaveProjectDialog(AppState& state) {
-  if (NothingToSave(state)) {
-    LOG_WARN("Save As: there is no document to save");
-    return;
-  }
-  if (!NativeDialogsSafe())
-    return;
-  nfdu8char_t* outPath = nullptr;
-  // `.lob` ONLY — a project saved from the GUI is always the directory form.
-  // The flat single-file form is still loaded (legacy files, the RPC, tests),
-  // but offering it here created projects that File > Open Project could
-  // never return: it is a FOLDER picker, so a flat `foo.json` was reachable
-  // only through Open Recent. ProjectSaveTarget enforces it for a name typed
-  // by hand, which the filter alone does not.
-  const nfdu8filteritem_t filters[] = {{"Lobole project", "lob"}};
-  if (InDialog([&] {
-        return NFD_SaveDialogU8(&outPath, filters, 1, nullptr, "project.lob");
-      }) == NFD_OKAY) {
-    std::string path = DocumentIO::ProjectSaveTarget(outPath);
-    NFD_FreePathU8(outPath);
-    // SaveProject, not DocumentIO::Save: a multi-document project writes the
-    // container form; a lone part still lands in the flat form.
-    std::string error;
-    if (!SaveProject(state, path, &error)) {
-      LOG_ERROR("Failed to save project: {}", error);
-    } else {
-      MarkProjectSaved(state, path);
-    }
   }
 }
 
@@ -1138,10 +1162,6 @@ void OpenProjectDialog(AppState&) {
   LOG_WARN("Open Project requires nativefiledialog");
 }
 
-void SaveProjectDialog(AppState&) {
-  LOG_WARN("Save Project requires nativefiledialog");
-}
-
 void ExportDialog(AppState&) { LOG_WARN("Export requires nativefiledialog"); }
 
 void ExportBomDialog(AppState&) {
@@ -1153,6 +1173,62 @@ void ExportMotionDialog(AppState&, uint64_t) {
 }
 
 #endif
+
+void SaveProjectDialog(AppState& state) {
+  if (NothingToSave(state)) {
+    LOG_WARN("Save As: there is no document to save");
+    state.lastSave = {SaveOutcome::Failed, "there is no document to save"};
+    return;
+  }
+  std::string path;
+  if (state.saveDialogAnswer) {
+    path = *state.saveDialogAnswer;
+    state.saveDialogAnswer.reset();
+    if (path.empty()) {
+      state.lastSave = {SaveOutcome::Cancelled, ""};
+      return;
+    }
+  } else {
+#ifdef HAVE_NATIVEFILEDIALOG
+    if (!NativeDialogsSafe()) {
+      state.lastSave = {SaveOutcome::Failed,
+                        "no file dialog can open here to ask where"};
+      return;
+    }
+    nfdu8char_t* outPath = nullptr;
+    // `.lob` ONLY — a project saved from the GUI is always the directory form.
+    // The flat single-file form is still loaded (legacy files, the RPC,
+    // tests), but offering it here created projects that File > Open Project
+    // could never return: it is a FOLDER picker, so a flat `foo.json` was
+    // reachable only through Open Recent. ProjectSaveTarget enforces it for a
+    // name typed by hand, which the filter alone does not.
+    const nfdu8filteritem_t filters[] = {{"Lobole project", "lob"}};
+    const nfdresult_t result = InDialog([&] {
+      return NFD_SaveDialogU8(&outPath, filters, 1, nullptr, "project.lob");
+    });
+    if (result == NFD_CANCEL) {
+      state.lastSave = {SaveOutcome::Cancelled, ""};
+      return;
+    }
+    if (result != NFD_OKAY) {
+      const char* why = NFD_GetError();
+      state.lastSave = {SaveOutcome::Failed, why ? why : "the dialog failed"};
+      LOG_ERROR("Error opening file dialog: {}", state.lastSave.error);
+      return;
+    }
+    path = outPath;
+    NFD_FreePathU8(outPath);
+#else
+    LOG_WARN("Save Project requires nativefiledialog");
+    state.lastSave = {SaveOutcome::Failed,
+                      "this build has no file dialog to ask where"};
+    return;
+#endif
+  }
+  // SaveProject, not DocumentIO::Save: a multi-document project writes the
+  // container form; a lone part still lands in the flat form.
+  SaveTo(state, DocumentIO::ProjectSaveTarget(path));
+}
 
 void ExportMotionVideoDialog(AppState& state, uint64_t studyId) {
   if (!state.assembly)
@@ -1378,23 +1454,19 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
 void SaveProjectAction(AppState& state) {
   if (NothingToSave(state)) {
     LOG_WARN("Save: there is no document to save");
+    state.lastSave = {SaveOutcome::Failed, "there is no document to save"};
     return;
   }
   if (state.projectPath.empty()) {
     SaveProjectDialog(state); // first save: pick a home
     return;
   }
-  std::string error;
-  if (SaveProject(state, state.projectPath, &error)) {
-    MarkProjectSaved(state, state.projectPath);
-  } else {
-    LOG_ERROR("Failed to save project: {}", error);
-    // A .dsgn whose .lob is already taken: the project needs another name,
-    // so ask for one rather than leave the save a line in the log.
-    if (ProjectWriteTarget(state.projectPath) != state.projectPath &&
-        !state.lossySaveBlocked && !state.diskChangeBlockedSave)
-      SaveProjectDialog(state);
-  }
+  SaveTo(state, state.projectPath);
+  // A .dsgn whose .lob is already taken: the project needs another name,
+  // so ask for one rather than leave the save a line in the log.
+  if (state.lastSave.outcome == SaveOutcome::Failed &&
+      ProjectWriteTarget(state.projectPath) != state.projectPath)
+    SaveProjectDialog(state);
 }
 
 } // namespace ui

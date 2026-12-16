@@ -30,6 +30,7 @@
 #include "ui/SettingsWindow.h"
 #include "ui/SketchInteraction.h"
 #include "ui/TerminalPanel.h"
+#include "ui/UnsavedPrompt.h"
 #include "ui/VariableActions.h"
 
 #include "imgui.h"
@@ -162,11 +163,14 @@ void DrawOpenRecentMenu(AppState& state, bool fileMenuAppearing) {
     RecentProjects::Forget(forget);
   if (!recover.empty()) {
     unsavedAt = -1.0;
-    std::string error;
-    if (!RecoverUnsavedWork(state, recover, &error)) {
-      state.openError = error;
+    AfterUnsaved(state, "opening other unsaved work", [recover](AppState& s) {
+      std::string error;
+      if (RecoverUnsavedWork(s, recover, &error))
+        return true;
+      s.openError = error;
       LOG_ERROR("{}", error);
-    }
+      return false;
+    });
   }
 }
 
@@ -223,7 +227,7 @@ void DrawFileMenu(AppState& state) {
     RunCommand(state, "sketch.image");
   ImGui::Separator();
   if (ImGui::MenuItem("Exit")) {
-    glfwSetWindowShouldClose(state.window, GLFW_TRUE);
+    RequestQuit(state);
   }
   ImGui::EndMenu();
 }

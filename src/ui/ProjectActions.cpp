@@ -1437,6 +1437,14 @@ bool OpenProject(AppState& state, const std::string& path, std::string* error) {
   return AdoptProject(state, std::move(*loaded), error);
 }
 
+bool ReopenProject(AppState& state, std::string* error) {
+  const std::string path = state.projectPath;
+  if (!OpenProject(state, path, error))
+    return false;
+  MarkProjectOpened(state, path);
+  return true;
+}
+
 std::expected<std::vector<AdoptedStudyRow>, std::string>
 AdoptProjectResults(AppState& state, const std::string& path) {
   namespace fs = std::filesystem;
@@ -2242,14 +2250,37 @@ bool ProjectDirty(AppState& state) {
   if (state.parts.empty())
     return state.document &&
            state.document->SaveStamp() != state.lastSavedVersion;
-  for (size_t i = 0; i < state.parts.size(); i++) {
-    const uint64_t saved = static_cast<int>(i) == state.activePart
-                               ? state.lastSavedVersion
-                               : state.parts[i].lastSavedVersion;
-    if (SlotVersion(state, i) != saved)
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (SlotDirty(state, i))
       return true;
-  }
   return false;
+}
+
+bool SlotDirty(AppState& state, size_t i) {
+  const uint64_t saved = static_cast<int>(i) == state.activePart
+                             ? state.lastSavedVersion
+                             : state.parts[i].lastSavedVersion;
+  return SlotVersion(state, i) != saved;
+}
+
+void DiscardWork(AppState& state) {
+  Autosaver::Clear(state.projectPath);
+  state.discardedWork = state.projectPath;
+}
+
+void KeepDiscardedWork(AppState& state) {
+  if (!state.discardedWork)
+    return;
+  state.discardedWork.reset();
+  state.autosaveEpoch++;
+}
+
+// Another project is in place of the one whose work was discarded: whatever
+// autosave wrote of it since goes too.
+static void SettleDiscardedWork(AppState& state) {
+  if (state.discardedWork)
+    Autosaver::Clear(*state.discardedWork);
+  state.discardedWork.reset();
 }
 
 std::string WindowTitle(AppState& state) {
@@ -2273,6 +2304,7 @@ void MarkProjectSaved(AppState& state, const std::string& requested,
     state.savedAsNoticeUntil = -2.0;
   }
   LOG_INFO("save: {}", path);
+  state.discardedWork.reset(); // saved after all
   // Saved under another name (Save As, or a script saving what it opened
   // under a new path): the work an autosave beside the project it was holds
   // is saved now, here. Left, it was offered back on the next open of the
@@ -2394,6 +2426,7 @@ void TrimHeapAfterClose() {
 
 void MarkProjectOpened(AppState& state, const std::string& path) {
   ReleaseClosedProject();
+  SettleDiscardedWork(state);
   if (!path.empty() && Autosaver::IsUnsavedSlotPath(path)) {
     MarkUnsavedWorkOpened(state, path);
     return;
@@ -2777,9 +2810,22 @@ bool SameAsSaved(AppState& state, size_t i, const std::string& sidecar) {
 }
 } // namespace
 
+void SettleUnchangedDocuments(AppState& state) {
+  namespace fs = std::filesystem;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (SlotDirty(state, i))
+      SameAsSaved(state, i,
+                  state.parts.size() == 1
+                      ? Autosaver::SidecarPath(state.projectPath)
+                      : (fs::path(Autosaver::SidecarDir(state.projectPath)) /
+                         (SlotDir(state, i) + ".json"))
+                            .string());
+}
+
 int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
   namespace fs = std::filesystem;
-  autosaver.NoteProject(state.projectPath, state.projectGeneration);
+  autosaver.NoteProject(state.projectPath,
+                        state.projectGeneration + state.autosaveEpoch);
   // One document IS the project: the single-file sidecar, unchanged. This is
   // the shape F2 designed for and every existing autosave test covers.
   if (state.parts.size() <= 1) {
@@ -2921,6 +2967,7 @@ bool ProjectChangedOnDisk(AppState& state) {
 }
 
 void MarkProjectRecovered(AppState& state, const std::string& path) {
+  SettleDiscardedWork(state);
   state.projectPath = path;
   // Recovered work is unsaved whatever it holds: no content is "as saved"
   // for autosave to take it back to (AutosaveProject).

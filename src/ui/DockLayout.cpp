@@ -14,6 +14,7 @@
 
 #include "ui/Theme.h" // UiScale (raw pixel literals must scale)
 #include "ui/Toolbar.h"
+#include "ui/UnsavedPrompt.h"
 
 #include <glm/glm.hpp>
 
@@ -206,9 +207,13 @@ void BeginDockspace(AppState& state) {
   // Import progress. Here, at host-window level, because it must outlive the
   // toolbar branch it would otherwise be opened from — materializing an
   // import switches the active tab from part to assembly halfway through.
-  DrawImportModal(state);
-  DrawOpenProjectModal(state);
-  DrawCamRefusalModal(state);
+  // The unsaved-changes prompt goes first: a window can be closed while one
+  // of these is up, and two modals opened in one frame replace each other.
+  if (!UnsavedPromptUp(state)) {
+    DrawImportModal(state);
+    DrawOpenProjectModal(state);
+    DrawCamRefusalModal(state);
+  }
 
   // Dockspace filling the rest; passthru central node shows the 3D behind it.
   // V2 (U8-0): versioned id — an imgui.ini written for the old layout has

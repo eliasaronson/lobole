@@ -14,8 +14,9 @@ slot the note names.
 In a scratch XDG_STATE_HOME shared by these launches and nothing else:
 
   1. a windowed app (a visible window, on the display tools/xvfb-exec.sh
-     gives) makes an unsaved edit and autosaves it; SIGTERM stops it, and
-     the stop note is left;
+     gives) makes an unsaved edit and autosaves it; File > New asks first,
+     and SIGTERM stops it with that prompt unanswered; the stop note and the
+     autosave are left;
   2. a --headless start and a --hidden window offer nothing, and leave the
      note for the start it is for; the headless one leaves never-saved work
      of its own, recorded as a headless instance's;
@@ -23,11 +24,14 @@ In a scratch XDG_STATE_HOME shared by these launches and nothing else:
      crash report, and lists the headless instance's work as not offered
      (File > Open Recent > Unsaved work shows only a windowed instance's);
   4. open_project on the offered slot recovers it: untitled, dirty, never
-     saved, the offer answered, autosaving into the new instance's own slot.
+     saved, the offer answered, autosaving into the new instance's own slot;
+  5. an RPC's new_project is not asked about; File > Exit asks, and Discard
+     closes the app and deletes the autosave.
 
 Usage: unsaved_work_smoke.py <path-to-designer-binary>
 """
 import glob
+import json
 import os
 import shutil
 import signal
@@ -89,8 +93,23 @@ def main():
             expect(os.path.exists(kind_file) and
                    open(kind_file).read().strip() == "windowed",
                    "the slot records that a windowed instance wrote it")
+            # A person's window asks before File > New drops the work
+            # (docs/versioning/README.md#the-unsaved-changes-prompt), goes on
+            # answering meanwhile, and a stop does not wait for the answer.
+            d.call("menu_click", path="File/New")
+            asked_with = json.dumps(d.call("ui_items",
+                                           ref="//###UnsavedPrompt"))
+            expect(all(b in asked_with
+                       for b in ("Save", "Discard", "Cancel")),
+                   f"File > New asks Save / Discard / Cancel ({asked_with})")
+            expect("StoppedBox" in [f.get("name") for f in
+                                    d.call("get_state")["features"]],
+                   "and the work is still open")
+            asked = time.time()
             app.proc.send_signal(signal.SIGTERM)
             app.proc.wait(timeout=30)
+            expect(time.time() - asked < 5.0,
+                   "SIGTERM ends it at once, the prompt unanswered")
         notes = glob.glob(os.path.join(sessions, "*.stopped"))
         expect(len(notes) == 1, f"the stop left a note ({notes})")
         expect(not glob.glob(os.path.join(sessions, "*.json")),
@@ -121,6 +140,13 @@ def main():
                     headless=False) as hidden:
             expect(hidden.client.call("autosave_status")["unsaved_offer"]
                    is None, "a hidden window offers nothing")
+            # Nor does it ask: a script's File > New goes straight through.
+            hidden.client.call("add_feature", feature={
+                "type": "Box", "name": "ScriptBox", "on": "Top",
+                "width": 5, "depth": 5, "height": 5})
+            hidden.client.call("menu_click", path="File/New")
+            expect(not hidden.client.call("get_state")["features"],
+                   "and File > New there does not ask")
         expect(len(glob.glob(os.path.join(sessions, "*.stopped"))) == 1,
                "and both left the note for a visible start")
 
@@ -167,6 +193,29 @@ def main():
             expect(os.path.exists(own) and
                    "StoppedBox" in open(own, errors="replace").read(),
                    "and the work is in that slot")
+
+            # 5 ---------------------------------------------------------
+            # An RPC's New and open are its own decision: never held.
+            d.call("new_project")
+            expect(not d.call("get_state")["features"],
+                   "new_project goes straight through, dirty or not")
+            d.call("add_feature", feature={
+                "type": "Box", "name": "DroppedBox", "on": "Top",
+                "width": 5, "depth": 5, "height": 5})
+            d.call("autosave_now")
+            expect("DroppedBox" in open(own, errors="replace").read(),
+                   "new work is autosaved")
+            d.call("menu_click", path="File/Exit")
+            expect(app.proc.poll() is None and d.call("ping")["dirty"],
+                   "File > Exit asks and does not close")
+            try:
+                d.call("item_click",
+                       ref="//###UnsavedPrompt/###unsaved_prompt_discard")
+            except Exception as e:  # noqa: BLE001 -- it may quit first
+                print(f"  (the app left before answering: {e})")
+            app.proc.wait(timeout=30)
+            expect(app.proc.returncode == 0 and not os.path.exists(own),
+                   "Discard closes it and leaves no autosave behind")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     print("unsaved_work_smoke: PASS")

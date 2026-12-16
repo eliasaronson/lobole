@@ -2111,7 +2111,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     std::string openError;
     if (status != GitVault::MergeStatus::Conflicted &&
         status != GitVault::MergeStatus::UpToDate &&
-        !ui::OpenProject(state, state.projectPath, &openError)) {
+        !ui::ReopenProject(state, &openError)) {
       // A merge git calls clean can still leave a project that does not
       // load — both sides minted the same feature id. That is a conflict to
       // decide, and conflict_list names it; the loader's message alone reads
@@ -2202,7 +2202,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (status != GitVault::MergeStatus::Conflicted &&
         status != GitVault::MergeStatus::UpToDate) {
       std::string error;
-      if (!ui::OpenProject(state, state.projectPath, &error))
+      if (!ui::ReopenProject(state, &error))
         throw std::runtime_error(error);
     }
     const auto report = ProjectMerge::Scan(state.projectPath);
