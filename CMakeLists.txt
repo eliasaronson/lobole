@@ -1068,6 +1068,7 @@ set(app_sources
     src/app/GpuOwners.cpp
     src/app/FramePacer.cpp
     src/app/FrameReuse.cpp
+    src/app/WaylandFrames.cpp
     src/app/StartupReport.cpp
     src/render/VulkanCommon.cpp
     src/render/GpuTimer.cpp

@@ -10,8 +10,10 @@
 #include "app/GpuOwners.h"
 #include "app/GuiTests.h"
 #include "app/ParentWatch.h"
+#include "app/PresentGate.h"
 #include "app/StartupReport.h"
 #include "app/StopSignal.h"
+#include "app/WaylandFrames.h"
 #include "cad/FaceSelector.h"
 #include "common/ChildProcess.h"
 #include "common/DesignerVersion.h"
@@ -172,6 +174,9 @@ static bool g_SwapChainRebuild = false;
 // Whether an idle frame may leave the picture on screen instead of drawing
 // it again (app/FrameReuse.h).
 static app::FrameReuse s_frameReuse;
+// Whether the compositor is showing what is presented
+// (docs/rendering/frame-pacing.md#a-window-that-is-not-shown).
+static app::PresentGate s_presentGate;
 // The system asked for the window to be painted again (uncovered, restored):
 // what it shows may not be our last frame any more, so the next one draws.
 static bool s_windowDamaged = false;
@@ -631,24 +636,36 @@ static void ApplyFramebufferSize(int fb_width, int fb_height) {
 // (docs/architecture.md#crashes-and-stalls). A loss ends the wait.
 static constexpr uint64_t kGpuWaitSliceNs = 100'000'000; // 0.1 s
 
-static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
+// True when the frame was submitted and can be presented.
+static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
   VkSemaphore image_acquired_semaphore =
       wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
   VkResult err;
   {
     watchdog::Label label("waiting on the GPU: swapchain image");
+    const bool bounded = s_presentGate.Bounded();
+    const uint64_t slice = bounded
+                               ? s_presentGate.TimeoutMs() * uint64_t{1'000'000}
+                               : kGpuWaitSliceNs;
+    uint32_t image = wd->FrameIndex;
     do {
-      err = vkAcquireNextImageKHR(g_Device, wd->Swapchain, kGpuWaitSliceNs,
+      err = vkAcquireNextImageKHR(g_Device, wd->Swapchain, slice,
                                   image_acquired_semaphore, VK_NULL_HANDLE,
-                                  &wd->FrameIndex);
-    } while (err == VK_TIMEOUT || err == VK_NOT_READY);
+                                  &image);
+    } while (!bounded && (err == VK_TIMEOUT || err == VK_NOT_READY));
+    // Every image is still with a compositor that is not showing them.
+    if (err == VK_TIMEOUT || err == VK_NOT_READY) {
+      s_presentGate.NoImage(glfwGetTime());
+      return false;
+    }
+    wd->FrameIndex = image;
   }
   if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR) {
     g_SwapChainRebuild = true;
-    return;
+    return false;
   }
   if (!FrameOk(err, "acquiring a swapchain image"))
-    return;
+    return false;
 
   ImGui_ImplVulkanH_Frame* fd = &wd->Frames[wd->FrameIndex];
   // By IMAGE, not by turn as the acquire's: the present waits on it, and only
@@ -664,11 +681,11 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
       } while (err == VK_TIMEOUT);
     }
     if (!FrameOk(err, "at the frame fence"))
-      return;
+      return false;
 
     err = vkResetFences(g_Device, 1, &fd->Fence);
     if (!FrameOk(err, "resetting the frame fence"))
-      return;
+      return false;
   }
   // The fence above completed this slot's PREVIOUS submission, so its query
   // results are ready to read without waiting — the GpuTimer contract.
@@ -681,13 +698,13 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
   {
     err = vkResetCommandPool(g_Device, fd->CommandPool, 0);
     if (!FrameOk(err, "resetting the frame's command pool"))
-      return;
+      return false;
     VkCommandBufferBeginInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     info.flags |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     err = vkBeginCommandBuffer(fd->CommandBuffer, &info);
     if (!FrameOk(err, "beginning the frame's commands"))
-      return;
+      return false;
   }
   g_GpuTimer.BeginFrame(fd->CommandBuffer, wd->FrameIndex);
 
@@ -733,18 +750,28 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
 
     err = vkEndCommandBuffer(fd->CommandBuffer);
     if (!FrameOk(err, "ending the frame's commands"))
-      return;
+      return false;
     err = vkQueueSubmit(g_Queue, 1, &info, fd->Fence);
     if (!FrameOk(err, "submitting the frame"))
-      return;
+      return false;
   }
   g_App.frameTimer.Mark(render::FramePhase::Record, glfwGetTime());
+  return true;
 }
 
-// True when the frame reached the screen.
+// Presents the frame FrameRender submitted, or the one held back. True when it
+// reached the screen; false with the gate Held when the window is not shown.
 static bool FramePresent(ImGui_ImplVulkanH_Window* wd) {
   if (g_SwapChainRebuild || g_App.renderer.lost)
     return false;
+  if (s_presentGate.Bounded()) {
+    watchdog::Label label("waiting for the compositor to show a frame");
+    if (!app::wlframes::Shown(s_presentGate.TimeoutMs())) {
+      s_presentGate.Hold(glfwGetTime());
+      return false;
+    }
+    app::wlframes::Expect();
+  }
   VkSemaphore render_complete_semaphore =
       wd->FrameSemaphores[wd->FrameIndex].RenderCompleteSemaphore;
   VkPresentInfoKHR info = {};
@@ -757,15 +784,14 @@ static bool FramePresent(ImGui_ImplVulkanH_Window* wd) {
   VkResult err;
   {
     // A FIFO present on Wayland waits for the compositor's frame callback,
-    // and a compositor sends none to a window it is not showing (minimised,
-    // in sway's scratchpad, on a hidden workspace): the present then blocks
-    // until the window is shown again. It has no timeout to loop on, as the
-    // acquire has, so the label is what turns "main thread stalled" with a
-    // stack in libwayland into the reason
+    // which a window that is not shown never gets. The wait above has seen
+    // that callback, so this returns. Where it could not be made this can
+    // stop until the window is shown: the label turns "main thread stalled"
+    // with a stack in libwayland into the reason
     // (docs/architecture.md#crashes-and-stalls).
     // At most 63 characters: the label is a fixed buffer (Watchdog.cpp).
     watchdog::Label label(
-        OnWayland()
+        OnWayland() && !s_presentGate.Bounded()
             ? "presenting: compositor sends no frames to a hidden window"
             : "presenting a frame");
     err = vkQueuePresentKHR(g_Queue, &info);
@@ -776,8 +802,17 @@ static bool FramePresent(ImGui_ImplVulkanH_Window* wd) {
   }
   if (!FrameOk(err, "presenting the frame"))
     return false;
+  s_presentGate.Presented();
   wd->SemaphoreIndex = (wd->SemaphoreIndex + 1) % wd->SemaphoreCount;
   return true;
+}
+
+// On every new swapchain: the frame before is forgotten with the old one.
+static bool s_seesFramesShown = false; // app::wlframes::Attach
+static void ResetPresentGate() {
+  app::wlframes::Forget();
+  s_presentGate.Reset(s_seesFramesShown &&
+                      g_MainWindowData.PresentMode == VK_PRESENT_MODE_FIFO_KHR);
 }
 
 #ifdef HAVE_TEST_ENGINE
@@ -2943,10 +2978,12 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     recreateFailing = false;
     g_MainWindowData.FrameIndex = 0;
     s_frameReuse.Forget(); // a new swapchain shows nothing of ours yet
+    ResetPresentGate();
 #ifdef HAVE_TEST_ENGINE
     s_CaptureFrame = -1; // a capture renders again, on the new renderers
 #endif
   };
+  s_seesFramesShown = OnWayland() && app::wlframes::Attach(window);
   afterBuild();
 
   const ui::ClearColor vp = ui::ViewportClearColor();
@@ -2965,6 +3002,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     // runs still renders exactly as before.
     if (paceIdle)
       glfwWaitEventsTimeout(app::FramePacer::kIdleTimeoutSeconds);
+    else if (s_presentGate.Hidden()) // no present paces the loop
+      glfwWaitEventsTimeout(app::PresentGate::kPaceSeconds);
     watchdog::Beat(); // per iteration: a minimized window finishes no frame
     crash::NoteProject(g_App.projectPath); // the marker names the project
 
@@ -3104,6 +3143,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
         recreateFailing = false;
         g_App.swapchainImages = g_MainWindowData.ImageCount;
         s_frameReuse.Forget(); // new images, none of them drawn
+        ResetPresentGate();
         SetupDepthBuffer(&g_MainWindowData);
         g_MainWindowData.FrameIndex = 0;
         g_SwapChainRebuild = false;
@@ -3277,6 +3317,11 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       // The key is built only on idle-paced iterations, so a frame at full
       // rate pays nothing for it; never with a request run this iteration
       // or a capture in flight, which want this frame drawn.
+      //
+      // A frame held back while the window was not shown goes first; until it
+      // can, nothing more is drawn and the rest of the iteration runs as
+      // always (docs/rendering/frame-pacing.md#a-window-that-is-not-shown).
+      const bool drawable = !s_presentGate.Held() || FramePresent(wd);
       bool keyed = false;
       uint64_t frameKey = 0;
       bool reused = false;
@@ -3290,12 +3335,12 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
         reused = s_frameReuse.Reuse(paceIdle, frameKey);
       }
       s_windowDamaged = false;
-      g_App.frameTimer.SetDrawn(!reused);
+      const bool drawn = drawable && !reused && FrameRender(wd, draw_data);
+      g_App.frameTimer.SetDrawn(drawn);
       if (!reused) {
-        FrameRender(wd, draw_data);
         // The first frame on screen: this start did not die starting up
         // (crash::NoteFirstFrame), which is what safe mode counts.
-        const bool presented = FramePresent(wd);
+        const bool presented = drawn && FramePresent(wd);
         if (presented && keyed)
           s_frameReuse.Shown(frameKey);
         else
@@ -3305,6 +3350,13 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
           crash::NoteFirstFrame();
           gpuowners::StartedDrawing(); // the driver did not die starting
         }
+      }
+      {
+        static bool said = false;
+        const bool hidden = s_presentGate.HiddenFor(glfwGetTime()) > 1.0;
+        if (hidden && !said)
+          LOG_INFO("The window is not on screen: serving without drawing");
+        said = hidden;
       }
       // Before the uncapped-mode sleep below: the frame is over when the
       // image is presented, not when we have finished idling.
@@ -3461,6 +3513,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   ImGuiTestEngine_DestroyContext(testEngine);
 #endif
 
+  app::wlframes::Detach();
   glfwDestroyWindow(window);
   glfwTerminate();
 

@@ -58,6 +58,60 @@ mapping. It is prevented by construction (the slot rule above), not caught.
   helped, and shows itself there.
 - `remote_smoke` asserts the windowed app got at least three images.
 
+## A window that is not shown
+
+A window minimised on X11 or Windows is reported by GLFW and
+[draws nothing](../architecture.md#crashes-and-stalls). Wayland tells a client
+nothing: a compositor simply stops sending frame callbacks to a window in the
+scratchpad or on a workspace not on screen, and a FIFO present waits for the
+callback of the one before it, inside the driver and with no timeout. So on
+Wayland the loop never enters a present that could wait
+(`app::PresentGate`, `FramePresent` in `main.cpp`):
+
+- Just before each present the loop asks Wayland for a frame callback of its
+  own on the window's surface (`app::wlframes`, `src/app/WaylandFrames.cpp`),
+  which the present's commit carries beside the driver's. Before the next
+  present it waits for that callback, for at most 0.1 s. It is the wait the
+  driver would have made, at the same point, after the frame is recorded and
+  submitted, so a visible window is paced as before. It needs nothing of the
+  device or the driver. `VK_KHR_present_wait` was tried and does not answer
+  this: on Mesa and on NVIDIA its wait ended for a frame a hidden window never
+  showed, and the next present blocked.
+- When the wait runs out the frame is **held**: drawn, its image acquired,
+  presented later. Until then every iteration runs whole -- requests, jobs,
+  autosave, the interface, a `screenshot` (which renders into an image of its
+  own) -- and draws nothing into the swapchain. It looks for the
+  callback without waiting, so a call is answered as fast as in a visible
+  window; only the first one after the window went can meet the 0.1 s.
+- No present paces these iterations, so the loop waits for events between
+  them: 1/60 s while something is going on, the [idle
+  throttle's](#idle-throttle) 0.1 s at rest. As at rest, the wait is not
+  frame time, so `frame_stats.fps` says what such an iteration costs, not how
+  often one runs.
+- The callback ends that wait when it comes: the held frame is presented and
+  the current one drawn in the same iteration.
+- The acquire has the same bound, for a driver that queues its presents and
+  runs out of images instead. A new swapchain forgets the held frame.
+- Hidden for over a second, the log says `The window is not on screen:
+  serving without drawing`.
+
+A frame that takes the GPU longer than 0.1 s is held too, harmlessly: it goes
+at the first iteration after the one before it is shown.
+
+Nothing changes on X11, Windows and macOS, nor under `--gui-tests`, whose
+MAILBOX presents do not wait. `libwayland-client` is the copy GLFW has
+loaded, so nothing new is linked or shipped; one without the functions this
+uses (none known) is said in the log at start and keeps the blocking present,
+and a hidden window then silences the remote until it is shown, named by the
+[watchdog](../architecture.md#crashes-and-stalls).
+
+`tests/hidden_window_smoke.py` holds it on a real compositor, a headless sway
+of its own (`tests/nested_sway.py`; it skips without sway, as on CI): hidden
+both ways, calls, an edit, a screenshot and the autosave, the CPU at rest,
+no stall reported, and the picture after it is shown. `tools/present-bench.py`
+measures frame times and CPU the same way, visible and hidden, to compare two
+binaries.
+
 ## The frame-time instrument
 
 The loop always measures itself (a few `glfwGetTime()` calls a frame) and

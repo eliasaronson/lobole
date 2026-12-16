@@ -860,15 +860,14 @@ second's.
   a stall also silences the remote, and this log line is where it is
   explained. Nothing is watched before the first beat, so start-up is not
   reported.
-- **A window that is not shown.** The present is labelled too (`presenting
-  a frame`), and on Wayland `presenting: compositor sends no frames to a
-  hidden window`: a FIFO present there waits for the compositor's frame
-  callback, a compositor sends none to a window it is not showing
-  (minimised, in sway's scratchpad, on a workspace not on screen), and the
-  present has no timeout to loop on, so the main thread stops until the
-  window is shown again and then resumes. That is a real stall — the
-  remote is silent meanwhile — and the label is what names it, where the
-  stack alone said `wl_display_dispatch_queue`. A window that is never
+- **A window that is not shown** does not stall the loop. On Wayland, where
+  a compositor shows no frame of a window in sway's scratchpad or on a
+  workspace not on screen and a FIFO present would wait for one, the loop
+  waits with a timeout first and goes on serving without drawing
+  ([frame pacing](rendering/frame-pacing.md#a-window-that-is-not-shown)).
+  Only where that wait cannot be made does the present still stop the main
+  thread until the window is shown, a real stall named `presenting:
+  compositor sends no frames to a hidden window`. A window that is never
   shown would wait forever, so `--hidden` is refused on Wayland at start-up
   (exit 2), naming `--headless` and X11. A window MINIMISED on X11 or
   Windows, which GLFW reports, draws nothing but still serves: requests,

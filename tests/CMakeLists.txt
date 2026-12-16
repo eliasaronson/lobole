@@ -27,6 +27,7 @@ add_executable(designer_tests
     test_conventions.cpp
     test_frame_pacer.cpp
     test_frame_reuse.cpp
+    test_present_gate.cpp
     # The sanitizer runtime options, in the binary rather than in the caller's
     # environment (empty unless ENABLE_SANITIZERS=ON). See the top-level
     # CMakeLists for why this is per-executable.
@@ -1821,6 +1822,17 @@ add_test(NAME unsaved_work_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(unsaved_work_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77)
+
+# A Wayland window that is not on screen keeps serving
+# (docs/rendering/frame-pacing.md#a-window-that-is-not-shown), on a headless
+# sway of its own rather than Xvfb (of xvfb-exec it takes only the GPU lock);
+# skips without sway.
+add_test(NAME hidden_window_smoke
+         COMMAND ${CMAKE_COMMAND} -E env LOBOLE_NO_XVFB=1 ${XVFB_EXEC} python3 ${CMAKE_CURRENT_SOURCE_DIR}/hidden_window_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(hidden_window_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # A reference Frame picked in the assembly viewport is reported by
 # get_state as a `ref_frame` item carrying the Frame's feature id, and that id
