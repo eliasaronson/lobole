@@ -151,9 +151,9 @@ them:
   forces are read in a plane); and a contact's separating force in a
   reaction case (it passes load along the DOFs, as a gear does).
 
-- **Queries across an assembly:** a `contact` per body; a separating
-  translation proven least where no ball inside the overlap shows it (it
-  is the shortest of the directions tried:
+- **Queries across an assembly:** a separating translation proven least
+  where no ball inside the overlap shows it (it is the shortest of the
+  directions tried:
   [how far it has to move](inspect/README.md#how-far-it-has-to-move)).
 - **Placement and structure:** a part riding on an occurrence inside a
   flexible placement; compound planets in `epicyclic`; parts from another

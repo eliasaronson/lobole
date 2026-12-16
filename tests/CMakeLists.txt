@@ -1395,6 +1395,13 @@ add_test(NAME contact_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(contact_smoke PROPERTIES TIMEOUT 120)
 
+# A contact per body: interference and the contact requirement narrowed to
+# one body of a multi-body part (docs/inspect/README.md#one-body-of-a-part).
+add_test(NAME contact_body_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/contact_body_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(contact_body_smoke PROPERTIES TIMEOUT 120)
+
 # Interference of two spur gears against their outlines' own overlap,
 # sampled without the kernel, at a tooth-on-tooth pose and either side; a
 # meshing pair at its exactly symmetric pose and a bar tangent on two sides

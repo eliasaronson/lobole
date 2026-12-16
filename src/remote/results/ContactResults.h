@@ -288,6 +288,9 @@ struct InterferenceAnswer {
   std::optional<std::string> b_name;
   std::optional<uint64_t> a_id;
   std::optional<uint64_t> b_id;
+  // A side narrowed to one body of its part (a_body/b_body): its name.
+  std::optional<std::string> a_body;
+  std::optional<std::string> b_body;
   std::optional<double> volume_mm3;
   std::optional<double> distance;
   std::optional<double> distance_mm;
@@ -329,15 +332,16 @@ struct InterferenceAnswer {
   std::optional<Receipt> receipt;
 };
 LOBOLE_RESULT(InterferenceAnswer, clash, mode, state, a, b, a_name, b_name,
-              a_id, b_id, volume_mm3, distance, distance_mm, tolerance_mm,
-              deflection_mm, relieves, press_fits, engaged_thread_pairs,
-              thread_engagement_volume_mm3, ring_grip_pairs,
-              ring_grip_volume_mm3, press_fit_pairs, press_fit_volume_mm3,
-              press_fit_refused, snap_engagements, snap_volume_mm3,
-              snap_refused, centroid_mm, bbox_min_mm, bbox_max_mm, depth_mm,
-              depth_dir, separation, sites, site_count, pairs, clashes, confirm,
-              leaf_clashes, occurrences, pairs_checked, pairs_box_cleared,
-              elapsed_s, truncated, pairs_unchecked, truncation, receipt)
+              a_id, b_id, a_body, b_body, volume_mm3, distance, distance_mm,
+              tolerance_mm, deflection_mm, relieves, press_fits,
+              engaged_thread_pairs, thread_engagement_volume_mm3,
+              ring_grip_pairs, ring_grip_volume_mm3, press_fit_pairs,
+              press_fit_volume_mm3, press_fit_refused, snap_engagements,
+              snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
+              bbox_max_mm, depth_mm, depth_dir, separation, sites, site_count,
+              pairs, clashes, confirm, leaf_clashes, occurrences, pairs_checked,
+              pairs_box_cleared, elapsed_s, truncated, pairs_unchecked,
+              truncation, receipt)
 
 // --- near -------------------------------------------------------------------
 

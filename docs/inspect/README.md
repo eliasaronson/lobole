@@ -919,6 +919,38 @@ one on the other to the one pair sunk 3 mm (its volume and depth by hand)
 and the seat beside it, which is not a clash; `contact_smoke` asks it over
 the socket.
 
+### One body of a part
+
+An occurrence is all of its part's bodies at once, so a named pair of a
+multi-body part answers one state for the lot: a housing whose cover body
+seats on the frame while its lug clashes with it is a clash, and nothing
+says which body. `interference {a, b, a_body?, b_body?}` narrows either
+side to one body of the part it places, by the body's name or the id of
+the feature that created it (the vocabulary `section_area`'s `bodies`
+reads). The body stands where the occurrence puts it, and the pair is
+checked as any named pair is -- exact or mesh, `touch_tol`, `separate`,
+off the frame -- with the answer naming the body as `a_body` / `b_body`,
+as a part tab's `contact_report` names one. A `contact` requirement takes
+the same two keys ([requirements](../requirements/README.md#measures)), so
+"the cover seats on the frame" can be held while the lug is a known clash.
+
+Nothing else moves. The sweep and `contact_report` still pair whole
+occurrences, and an occurrence's state is the worst of its bodies': a clash
+when any body clashes, touching when none does and one touches. A
+per-body answer refines a sweep entry; it never contradicts one.
+
+Refused before anything is measured, naming what is accepted: a body on
+the sweep (no pair), with `leaves: true` or on a part tab (where `a` and
+`b` are bodies already); a side that is a sub-assembly (name the part
+inside it by path); a body the part does not have (its bodies listed by
+name and feature id); a name or id two bodies share (pass the other); a
+reference body, a ghost that is not matter. A mesh body is answered as its
+whole occurrence's pair answers it ([mesh bodies](#mesh-bodies)).
+`contact_body_smoke` holds a two-body part whose seat touches a bar while
+its lug sinks 2 mm into it: the seat touching, the lug the 200 mm³ clash,
+the whole pair that same clash as before, the requirement per body, and
+each refusal.
+
 ### Near
 
 `near {of, within_mm, against?, mode?, limit?, deadline_s?}` answers what

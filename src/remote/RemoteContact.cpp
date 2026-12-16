@@ -136,6 +136,76 @@ std::vector<uint64_t> CheckSide(ui::AppState& state, const Params& p,
                                     "or a path into a sub-assembly");
   return CheckSideValue(state, p.at(key), what);
 }
+// One body of the part a side places (`a_body`/`b_body` of a named
+// interference pair, docs/inspect/README.md#one-body-of-a-part): by its
+// name or the id of the feature that created it, the vocabulary
+// section_area's `bodies` reads. Refused: a side that is a sub-assembly, a
+// body the part does not have (its bodies listed), a name or id two bodies
+// share, a reference body (a ghost, not matter).
+struct SideBodyPick {
+  std::string name;
+  uint64_t createdBy = 0;
+};
+SideBodyPick SideBody(ui::AppState& state, const std::vector<uint64_t>& chain,
+                      const json& v, const std::string& what) {
+  if (!v.is_string() && !v.is_number_unsigned())
+    throw std::runtime_error(what +
+                             " is a body's name or the id of the feature "
+                             "that created it, not " +
+                             v.dump());
+  const Document* part = nullptr;
+  bool under = false;
+  for (const assembly::FlatInstance& inst : ui::FlattenActiveAssembly(state)) {
+    std::vector<uint64_t> c{inst.rootOccurrenceId};
+    c.insert(c.end(), inst.innerIds.begin(), inst.innerIds.end());
+    if (c == chain) {
+      part = inst.part;
+      break;
+    }
+    under = under || (c.size() > chain.size() &&
+                      std::equal(chain.begin(), chain.end(), c.begin()));
+  }
+  if (part == nullptr)
+    throw std::runtime_error(
+        what + ": '" + ChainText(chain) + "' " +
+        (under ? "is a sub-assembly, and a body belongs to a part: name the "
+                 "part inside it by path (\"Unit/Pod\")"
+               : "places no part"));
+  std::vector<const Body*> hits;
+  std::vector<std::string> known;
+  for (const Body& b : part->GetBodies()) {
+    if (!b.reference)
+      known.push_back("'" + b.name + "' (" + std::to_string(b.createdBy) + ")");
+    if (v.is_string() ? b.name == v.get<std::string>()
+                      : b.createdBy == v.get<uint64_t>())
+      hits.push_back(&b);
+  }
+  if (hits.empty())
+    throw std::runtime_error(what + ": no body " + v.dump() + " on '" +
+                             ChainText(chain) +
+                             "'; its bodies (name and feature id): " +
+                             remote::KnownList(known, known.size()));
+  if (hits.size() > 1) {
+    std::vector<std::string> named;
+    for (const Body* b : hits)
+      named.push_back("'" + b->name + "' (" + std::to_string(b->createdBy) +
+                      ")");
+    throw std::runtime_error(what + ": " + std::to_string(hits.size()) +
+                             " bodies on '" + ChainText(chain) +
+                             "' answer to " + v.dump() + " (" +
+                             remote::KnownList(named, named.size()) +
+                             "), so it does not say which: pass " +
+                             (v.is_string() ? "the feature id" : "the name"));
+  }
+  if (hits.front()->reference)
+    throw std::runtime_error(what + ": '" + hits.front()->name +
+                             "' is a reference body, a ghost drawn on and "
+                             "not matter, so nothing touches or clashes "
+                             "with it; its bodies: " +
+                             remote::KnownList(known, known.size()));
+  return {hits.front()->name, hits.front()->createdBy};
+}
+
 // A pair of sides that are one thing: the same occurrence, or one inside
 // the other (a part and the sub-assembly that holds it).
 void RefuseSameSide(const std::vector<uint64_t>& a,
@@ -775,6 +845,9 @@ static constexpr MethodDoc ContactMethods[] = {
      "under a against every part under b whose boxes meet, the clashing "
      "ones under `leaf_clashes` (confirm 'exact' too), with the sweep's "
      "bounds, coverage and receipt; a side inside the other is refused. "
+     "a_body/b_body narrow a named pair's side to one body of its part, "
+     "by name or creating feature id, answered as `a_body`/`b_body` "
+     "(docs/inspect/README.md#one-body-of-a-part). "
      "A part "
      "INSIDE a "
      "sub-assembly is "
@@ -841,7 +914,8 @@ static constexpr MethodDoc ContactMethods[] = {
      "MESH body's pair is intersected off the triangles by manifold, exact "
      "to the mesh (`mode` mesh, `tolerance_mm` the B-Rep side's "
      "tessellation); an open mesh is refused.",
-     "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, "
+     "a?:string|int, b?:string|int, a_body?:string|int, b_body?:string|int, "
+     "mode?:'exact'|'mesh', max_pairs?:int>=0, "
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
      "confirm?:'exact', separate?:bool",
      remote::NoFlags, remote::Returns<InterferenceAnswer>()},
@@ -1613,9 +1687,11 @@ std::unique_ptr<Parking> ParkInsertionRequest(ui::AppState& state,
 
 std::optional<NamedInterference> PrepareNamedInterference(ui::AppState& state,
                                                           const json& params) {
-  if (!params.is_object() || params.size() != 2 || !params.contains("a") ||
-      !params.contains("b"))
+  if (!params.is_object() || !params.contains("a") || !params.contains("b"))
     return std::nullopt;
+  for (const auto& [key, value] : params.items())
+    if (key != "a" && key != "b" && key != "a_body" && key != "b_body")
+      return std::nullopt;
   RpcParams p{params};
   OffFrameInterference slot;
   g_offFrame = &slot;
@@ -3672,6 +3748,20 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       // (docs/inspect/README.md#how-far-it-has-to-move): tens of booleans a
       // clash, so asked for.
       const bool separate = p.value("separate", false);
+      // One body of a side's part (docs/inspect/README.md#one-body-of-a-part)
+      // narrows a named pair; the sweep and a named pair's leaves pair
+      // whole parts.
+      const bool oneBody = p.contains("a_body") || p.contains("b_body");
+      if (oneBody && !(p.contains("a") && p.contains("b")))
+        throw std::runtime_error(
+            "interference a_body/b_body narrow a named pair {a, b} to one "
+            "body of a side's part; the sweep (no pair) pairs whole "
+            "occurrences");
+      if (oneBody && p.value("leaves", false))
+        throw std::runtime_error(
+            "interference a_body/b_body narrow a side to one body of its "
+            "part; leaves: true resolves a side to its parts -- leave one "
+            "of them out");
       // Written from every worker of the parallel sweep below, so it cannot
       // be a plain double: the pairs run on all cores and each wants to
       // widen the same maximum. A CAS loop, because atomic<double> has no
@@ -4289,10 +4379,27 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                           0);
         return remote::Answer(out);
       }
-      const Target ta = targetOf(p.at("a"));
-      const Target tb = targetOf(p.at("b"));
+      Target ta = targetOf(p.at("a"));
+      Target tb = targetOf(p.at("b"));
       if (ta.occ == tb.occ)
         throw std::runtime_error("pick two different occurrences");
+      // A side narrowed to one body of its part, where the occurrence puts
+      // it (docs/inspect/README.md#one-body-of-a-part).
+      // rpc-params: a_body, b_body
+      std::optional<std::string> bodyA, bodyB;
+      for (const char* key : {"a", "b"}) {
+        const std::string bodyKey = std::string(key) + "_body";
+        if (!p.contains(bodyKey))
+          continue;
+        const SideBodyPick pick =
+            SideBody(state, CheckSide(state, p, key, "interference"),
+                     p.at(bodyKey), "interference " + bodyKey);
+        Target& t = key[0] == 'a' ? ta : tb;
+        std::erase_if(t.bodies, [&](const Body& b) {
+          return b.name != pick.name || b.createdBy != pick.createdBy;
+        });
+        (key[0] == 'a' ? bodyA : bodyB) = pick.name;
+      }
       const double touchTol = p.value("touch_tol", 1e-3);
       if (ta.bodies.empty() || tb.bodies.empty())
         throw std::runtime_error(
@@ -4336,6 +4443,8 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         }
         out.relieves = kMeshRelievesNothing;
         nameSides(out, ta, tb);
+        out.a_body = bodyA;
+        out.b_body = bodyB;
         return remote::Answer(out);
       }
       InterferenceAnswer base{};
@@ -4343,11 +4452,17 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       base.a = ta.label;
       base.b = tb.label;
       nameSides(base, ta, tb);
+      base.a_body = bodyA;
+      base.b_body = bodyB;
       return remote::Answer(ExactPair(ta.bodies, tb.bodies, touchTol,
                                       std::move(base),
                                       ta.label + " / " + tb.label, separate));
     }
     const auto& bodies = RequirePartDoc(doc, "interference").GetBodies();
+    if (p.contains("a_body") || p.contains("b_body"))
+      throw std::runtime_error(
+          "interference a_body/b_body name one body of an assembly side's "
+          "part; on a part tab a and b are body indices already");
     if (p.value("leaves", false))
       throw std::runtime_error(
           "interference leaves: true resolves the parts under two named "

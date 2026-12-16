@@ -1,0 +1,8 @@
+{"features": 1, "bodies": 1,
+ "volumes": [16000.0],
+ "requirements": [
+   {"name": "the cover seats on the frame", "kind": "contact",
+    "bound": "pass", "revision": 1, "evidence": true},
+   {"name": "the housing's insert clears the pin", "kind": "contact",
+    "bound": "pass", "revision": 1, "evidence": false}
+ ]}

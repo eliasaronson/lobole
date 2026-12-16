@@ -1342,6 +1342,11 @@
       "source": "tests/golden/v291-template-frame.json"
     },
     {
+      "design": "golden/vNEXT-contact-body",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-contact-body.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

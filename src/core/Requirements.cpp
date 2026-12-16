@@ -58,7 +58,7 @@ const std::vector<KindSpec>& Specs() {
       {"contact",
        false,
        "assembly",
-       {"document", "a", "b", "expect"},
+       {"document", "a", "b", "expect", "a_body", "b_body"},
        {"document", "a", "b", "expect"}},
       {"seal",
        true,
@@ -638,8 +638,18 @@ void ValidateValues(const std::string& kind, const json& m) {
       oneOf("entry", {"positive", "negative", "either"});
       if (m.contains("axis"))
         ValidateInsertionAxis(m);
-    } else if (kind == "contact")
+    } else if (kind == "contact") {
       oneOf("expect", {"clear", "touching", "not_clashing"});
+      // One body of a side's part (docs/inspect/README.md#one-body-of-a-part)
+      for (const char* key : {"a_body", "b_body"})
+        if (m.contains(key) &&
+            !(m.at(key).is_string() && !m.at(key).get<std::string>().empty()) &&
+            !(m.at(key).is_number_integer() && m.at(key).get<int64_t>() > 0))
+          throw std::runtime_error(std::string("contact ") + key +
+                                   " is a body's name or the id of the "
+                                   "feature that created it, not " +
+                                   m.at(key).dump());
+    }
     const std::vector<uint64_t> a = OccurrenceChain(m.at("a"), kind + " a"),
                                 b = OccurrenceChain(m.at("b"), kind + " b");
     if (a == b)

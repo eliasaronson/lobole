@@ -159,7 +159,8 @@ const MethodDoc RequirementMethods[] = {
      "smallest gap over that study's samples, a side inside a flexible "
      "placement moving as its parts do; studies?: [ids], the worst over "
      "several, here and in seal and contained_in}, contact {document, a, b, "
-     "expect: clear|touching|not_clashing}, seal {document: assembly, a, "
+     "a_body?, b_body?, expect: clear|touching|not_clashing}, seal {document: "
+     "assembly, a, "
      "b: occurrence ids, motion_study?: the worst of its samples} (mm: the "
      "widest ring a and b's contact closes round its axis, by its narrowest "
      "-- 0 when none closes; check_seal), insertion {document: assembly, a "
@@ -2626,7 +2627,11 @@ Taken MeasureContact(ui::AppState& state, const json& m, const Ctx& ctx) {
     const std::vector<uint64_t> c = req::OccurrenceChain(m.at(key), key);
     return c.size() == 1 ? json(c.front()) : json(req::OccurrenceChainText(c));
   };
-  const json params{{"a", side("a")}, {"b", side("b")}};
+  json params{{"a", side("a")}, {"b", side("b")}};
+  // One body of a side's part (docs/inspect/README.md#one-body-of-a-part).
+  for (const char* key : {"a_body", "b_body"})
+    if (m.contains(key))
+      params[key] = m.at(key);
   const std::string want = m.at("expect").get<std::string>();
   // Off the frame, the boolean goes to a worker on deep copies, as a parked
   // `interference` call's does; a pair the meshes prove apart is answered

@@ -439,6 +439,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A `contact` requirement's measure may carry `a_body` and `b_body`, each a body's name or the id of the feature that created it: the side is that one body of the part its occurrence places ([one body of a part](../inspect/README.md#one-body-of-a-part)). A value that is neither is refused; an older build refuses the keys. Golden `vNEXT-contact-body` |
 
 ## Paths in a project
 

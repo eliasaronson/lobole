@@ -1,0 +1,20 @@
+{
+  "format": "designer-document",
+  "version": 300,
+  "requirements": [
+    {"id": 1, "name": "the cover seats on the frame", "revision": 1,
+     "measure": {"kind": "contact", "document": 4, "a": 12, "b": 14,
+                 "a_body": "Cover", "expect": "touching"},
+     "bound": {"kind": "pass"},
+     "evidence": {"pass": true, "input_hash": "0x0123456789abcdef",
+                  "revision": 1, "checked_at": "2026-12-16T12:00:00Z"}},
+    {"id": 2, "name": "the housing's insert clears the pin", "revision": 1,
+     "measure": {"kind": "contact", "document": 4, "a": 12, "b": "3/17",
+                 "a_body": 2, "b_body": "Pin", "expect": "not_clashing"},
+     "bound": {"kind": "pass"}}
+  ],
+  "features": [
+    {"type": "Box", "name": "Plate", "id": 1, "position": [0, 0, 0],
+     "width": 80, "depth": 40, "height": 5}
+  ]
+}
