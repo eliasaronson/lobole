@@ -275,7 +275,7 @@ ExportSim(AppState& state, SimFormat format, const SimExportOptions& options,
       options.deflectionMm.value_or(kUnprintedDeflectionMm);
   std::vector<MeshData> meshes;
   std::map<std::tuple<uint64_t, uint64_t, std::string, bool, uint64_t>,
-           std::vector<std::pair<size_t, glm::vec4>>>
+           std::vector<std::pair<size_t, glm::dvec4>>>
       products;
   std::map<size_t, std::pair<glm::dvec3, glm::dvec3>> boxes; // per mesh
   std::map<uint64_t, std::pair<glm::dvec3, glm::dvec3>> extents;
@@ -292,7 +292,7 @@ ExportSim(AppState& state, SimFormat format, const SimExportOptions& options,
                                     inst.material, inst.mirrored, inst.cutKey);
     auto it = products.find(pk);
     if (it == products.end()) {
-      std::vector<std::pair<size_t, glm::vec4>> list;
+      std::vector<std::pair<size_t, glm::dvec4>> list;
       for (const CADKernel::StepBody& b : PartStepBodies(
                *inst.part, static_cast<size_t>(inst.partId), inst.material)) {
         const CADShape::Mesh mesh =
@@ -313,8 +313,8 @@ ExportSim(AppState& state, SimFormat format, const SimExportOptions& options,
         md.indices = mesh.indices;
         const glm::vec3 c = b.color.value_or(glm::vec3(0.8f));
         boxes[meshes.size()] = {lo, hi};
-        list.push_back({meshes.size(), glm::vec4(SrgbOf(c.r), SrgbOf(c.g),
-                                                 SrgbOf(c.b), 1.0f)});
+        list.push_back({meshes.size(), glm::dvec4(SrgbOf(c.r), SrgbOf(c.g),
+                                                  SrgbOf(c.b), 1.0f)});
         meshes.push_back(std::move(md));
       }
       it = products.emplace(pk, std::move(list)).first;

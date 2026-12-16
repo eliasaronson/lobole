@@ -47,7 +47,7 @@ struct NotMapped {
 struct GeomIn {
   size_t mesh = 0;       // index into the caller's mesh list
   glm::dmat4 world{1.0}; // the mesh's frame in the world, metres
-  glm::vec4 rgba{0.8f, 0.8f, 0.8f, 1.0f};
+  glm::dvec4 rgba{0.8, 0.8, 0.8, 1.0};
   bool collide = true; // false: visual only (a spring's or route's part)
 };
 
@@ -191,7 +191,7 @@ struct Geom {
   size_t mesh = 0;
   glm::dvec3 pos{0.0}; // in its body's frame
   glm::dquat quat{1.0, 0.0, 0.0, 0.0};
-  glm::vec4 rgba{0.8f};
+  glm::dvec4 rgba{0.8, 0.8, 0.8, 1.0};
   bool collide = true;
 };
 

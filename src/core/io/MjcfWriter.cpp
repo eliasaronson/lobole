@@ -51,7 +51,7 @@ std::string Quat(const glm::dquat& q) { // MuJoCo: w x y z
   return Num(q.w) + " " + Num(q.x) + " " + Num(q.y) + " " + Num(q.z);
 }
 
-std::string Rgba(const glm::vec4& c) {
+std::string Rgba(const glm::dvec4& c) {
   return Num(c.r) + " " + Num(c.g) + " " + Num(c.b) + " " + Num(c.a);
 }
 

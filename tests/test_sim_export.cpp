@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// An assembly as a rigid-body model (docs/interchange/README.md#exporting-
-// mjcf-and-urdf): the mapping (core/io/SimModel.h) on hand-made inputs, the
-// two writers' text, and ExportSim on a real assembly. The physics -- the
-// files loaded and run in MuJoCo -- is tests/mjcf_export_smoke.py's.
+// An assembly as a rigid-body model
+// (docs/interchange/README.md#exporting-mjcf-and-urdf): the mapping
+// (core/io/SimModel.h) on hand-made inputs, the two writers' text, and
+// ExportSim on a real assembly. The physics -- the files loaded and run in
+// MuJoCo -- is tests/mjcf_export_smoke.py's.
 
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
