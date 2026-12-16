@@ -601,7 +601,10 @@ copy, a trial, a test, a sweep's worker -- builds it inline as before, and
 files what it built in the store.
 
 `ui::PollFeatureBuilds` (`src/ui/FeatureBuildJob.h`, part of
-`PollBackgroundJobs`) starts one `feature` job per part with a request. On
+`PollBackgroundJobs`) starts one `feature` job per part with a request. The
+RPC pump also runs it between any two calls it answers in one tick, so a
+build a call left waiting -- an open's, on a part other than the active
+one -- is listed by `background_jobs` however soon the next call comes. On
 the main thread it deep-copies the input bodies (`heavy::Detach`:
 OpenCASCADE writes to a builder's arguments and the frame meshes the
 document's shapes); the worker runs the feature's own Execute on them

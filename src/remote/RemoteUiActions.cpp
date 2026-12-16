@@ -1420,6 +1420,13 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     // gone. Only the backstop refuses (below).
     if (state.renderer.lost && !state.renderer.backstop)
       return activity + 1;
+    // A build the last call left waiting is a job before the next call is
+    // read, as it is at the head of the tick: a call queued behind an
+    // open_project that left a part other than the active one building
+    // found no job, the build waiting for the next tick
+    // (heavy_feature_smoke.py::placed_while_building).
+    if (activity > 0)
+      ui::PollFeatureBuilds(state);
     Request request;
     {
       std::lock_guard<std::mutex> lock(m_queueMutex);

@@ -26,8 +26,10 @@ worker first, so "while it builds" is a state the test reaches.
 
 Usage: heavy_feature_smoke.py <path-to-designer-binary>
 """
+import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -88,6 +90,27 @@ class Call:
         self.thread.join(timeout=600)
         expect(not self.thread.is_alive(), "the call never answered")
         return self
+
+
+def pipelined(port, calls):
+    """The calls written in one send on a connection of their own, and their
+    answers in order: each is queued before the one ahead of it answers."""
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        sock.sendall(b"".join(
+            json.dumps({"id": i, "method": m, "params": p}).encode() + b"\n"
+            for i, (m, p) in enumerate(calls)))
+        answers, buf = {}, b""
+        sock.settimeout(120)
+        while len(answers) < len(calls):
+            chunk = sock.recv(65536)
+            expect(chunk, f"the connection closed after {len(answers)} answers")
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                msg = json.loads(line)
+                if msg.get("id") in range(len(calls)):
+                    answers[msg["id"]] = msg
+        return [answers[i] for i in range(len(calls))]
 
 
 def drilled(d):
@@ -286,7 +309,17 @@ def placed_while_building(binary, tmp):
     with launch(binary, env=env(5000)) as app:
         d = app.client
         other = Client.wait_for(app.port)
-        d.call("open_project", path=project)
+        # The open's rebuild is a job by the next call, however soon that
+        # comes: written in the same send, background_jobs is queued before
+        # the open answers, so the pump reaches it with no tick between.
+        # It found the build not yet started, since only a tick started the
+        # job of a part other than the active one; under load an ordinary
+        # client's next call arrived that soon too.
+        opened, jobs = pipelined(app.port, [
+            ("open_project", {"path": project}), ("background_jobs", {})])
+        expect("result" in opened, f"open_project failed: {opened}")
+        expect([j for j in jobs["result"]["jobs"] if j["kind"] == "feature"],
+               f"the open's rebuild is not a job by the next call: {jobs}")
         d.call("set_active_part", part="Tab")
         expect(feature_jobs(other), "the open's rebuild is not building")
         # The edit moves Tab, which Rig places beside the building part:
