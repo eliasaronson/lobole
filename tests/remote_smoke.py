@@ -1260,7 +1260,7 @@ def main():
                 "ball"} == set(desc["mate_types"]), "mate types described")
         expect({"gear", "rack", "screw", "linear", "chain", "cam",
             "freewheel", "click", "worm", "linear_n", "epicyclic",
-            "planet", "intermittent", "contact"} ==
+            "planet", "intermittent", "contact", "sum", "table_2d"} ==
                set(desc["relation_kinds"]), "relation kinds described")
         expect("add_relation" in " ".join(
             m["doc"] for m in desc["methods"] if m["name"] == "add_mate"),
