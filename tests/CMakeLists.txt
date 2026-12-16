@@ -1785,6 +1785,14 @@ add_test(NAME autosave_instances_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(autosave_instances_smoke PROPERTIES TIMEOUT 120)
 
+# A headless instance autosaves only when told to (--autosave): its sidecars
+# beside the projects a script built were offered to the person
+# (docs/versioning/README.md#autosave-and-recovery).
+add_test(NAME autosave_headless_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/autosave_headless_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(autosave_headless_smoke PROPERTIES TIMEOUT 120)
+
 # A start that cannot draw says why and exits 3; the device ladder, a missing
 # renderer, LOBOLE_RENDERER=software, and safe mode after two early crashes
 # (docs/architecture.md#when-the-renderer-cannot-start). The windowed half

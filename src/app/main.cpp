@@ -921,7 +921,8 @@ void printUsage(const char* programName) {
                "     device or Mesa's lavapipe; ui_action needs a window)"
             << std::endl;
   std::cout << "  --autosave <sec>     Autosave interval in seconds "
-               "(default 60, 0 = off)"
+               "(default 60, 0 = off; off by default\n                       "
+               "with --headless and --hidden)"
             << std::endl;
   std::cout << "  --record <file>      Record the --remote session's semantic "
                "requests as replayable JSONL"
@@ -2266,6 +2267,15 @@ int main(int argc, char** argv) {
     autosaveFromFlag = autosaveFromFlag || std::string(argv[i]) == "--autosave";
   if (!autosaveFromFlag)
     args.autosaveSeconds = g_App.settings.autosaveInterval;
+  // --headless and --hidden are an agent's, a generator's or a test's: no
+  // person's work lives there to recover, and every instance on the machine
+  // shares the projects. Their autosaves beside a saved project -- written
+  // while a script read an input project and moved on, or stopped dirty --
+  // were offered to the person as "Recover autosave?" on its next open. So
+  // they autosave only when told to
+  // (docs/versioning/README.md#autosave-and-recovery).
+  if (!autosaveFromFlag && (args.headless || args.hidden))
+    args.autosaveSeconds = 0.0;
 
   g_DisableVSync = args.runGuiTests;
 
