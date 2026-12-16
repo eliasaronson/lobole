@@ -43,6 +43,10 @@ sys.path.insert(0, str(HERE))
 from lobole.client import Client  # noqa: E402
 from smoke_app import launch  # noqa: E402
 
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.16, "dofs": 10000, "elements": 2100}
+
 
 def expect(cond: bool, msg: str) -> None:
     if not cond:
@@ -380,7 +384,7 @@ def main() -> int:
             data.update(kw)
             cfg_path.write_text(json.dumps(data), encoding="utf-8")
 
-        with launch(binary) as app:
+        with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
             port = app.port
             d = Client(port, timeout=120)
 

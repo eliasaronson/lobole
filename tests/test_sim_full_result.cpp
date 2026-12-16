@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/fem/FemSolver.h"
@@ -107,6 +108,7 @@ size_t SavedResultBytes(const fem::SimDocument& sim, uint64_t id) {
 TEST_CASE("A full result keeps its interior against the stored mesh, and "
           "reopens with it",
           "[fem][simdoc][io][keepfull]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   Bar bar;
   fem::SimDocument sim;
   sim.SetSubject({fem::SubjectKind::Part, 1, 0, "Bar"});
@@ -117,10 +119,10 @@ TEST_CASE("A full result keeps its interior against the stored mesh, and "
       AddStudy(sim, bar.Bend(fem::KeepMode::Surface, fem::ConvergeMode::Never));
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunSimStudy(sim, bar.Context(), full, rt, &err));
+  REQUIRE_RUN(fem::RunSimStudy(sim, bar.Context(), full, rt, &err));
   INFO(err);
   fem::StudyRuntime rs;
-  REQUIRE(fem::RunSimStudy(sim, bar.Context(), surface, rs, &err));
+  REQUIRE_RUN(fem::RunSimStudy(sim, bar.Context(), surface, rs, &err));
   // One mesh: both studies are on the document's.
   REQUIRE(sim.KeptMeshKeys().size() == 1);
   const uint64_t key = sim.KeptMeshKeys()[0];
@@ -195,6 +197,7 @@ TEST_CASE("A full result keeps its interior against the stored mesh, and "
 
 TEST_CASE("A converged full result keeps its refined mesh as a child",
           "[fem][simdoc][io][keepfull][slow]") {
+  MEMORY_CEILING(0.15, 9000, 11000);
   Bar bar;
   fem::SimDocument sim;
   sim.SetSubject({fem::SubjectKind::Part, 1, 0, "Bar"});
@@ -203,7 +206,7 @@ TEST_CASE("A converged full result keeps its refined mesh as a child",
       AddStudy(sim, bar.Bend(fem::KeepMode::Full, fem::ConvergeMode::Always));
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunSimStudy(sim, bar.Context(), id, rt, &err));
+  REQUIRE_RUN(fem::RunSimStudy(sim, bar.Context(), id, rt, &err));
   INFO(err);
   const fem::StudyRuntime& kept = *sim.StudyResults(id);
   REQUIRE(kept.convergence.steps.size() > 1); // it refined

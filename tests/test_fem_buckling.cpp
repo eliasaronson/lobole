@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "CostCheck.h"
+#include "MemoryRefusal.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
@@ -119,6 +120,7 @@ fem::Study Column(Document& doc, double w, double d, double length,
 TEST_CASE("a fixed-free column buckles at Euler's load, a 10 x 20 one in its "
           "weak and strong axes four apart",
           "[fem][buckling][slow]") {
+  MEMORY_CEILING(0.95, 130000, 26000);
   constexpr double E = 210000.0, L = 200.0, P = 1000.0; // library steel
   {
     Document doc;
@@ -160,6 +162,7 @@ TEST_CASE("a fixed-free column buckles at Euler's load, a 10 x 20 one in its "
 
 TEST_CASE("a buckling result is saved and read back as it was",
           "[fem][buckling]") {
+  MEMORY_CEILING(0.15, 6700, 1300);
   Document doc;
   fem::Study s = Column(doc, 10.0, 10.0, 100.0, 1000.0, 4.0);
   fem::StudyRuntime rt = Run(doc, s);
@@ -192,6 +195,7 @@ TEST_CASE("a buckling result is saved and read back as it was",
 TEST_CASE("a thin cylinder buckles at the classical load, and is knocked "
           "down by SP-8007 at its R/t",
           "[fem][buckling][slow][asan_slow]") {
+  MEMORY_CEILING(1.7, 200000, 49000);
   // A steel tube of mean radius 25 and wall 1 (R/t 25), 40 long, open and
   // clamped at its base and closed by a 5 mm cap it is pushed down on: the
   // cap holds the loaded edge round, as the classical case's support does.
@@ -248,6 +252,7 @@ TEST_CASE("a thin cylinder buckles at the classical load, and is knocked "
 
 TEST_CASE("a wide cantilever plate buckles at its plate stiffness",
           "[fem][buckling]") {
+  MEMORY_CEILING(0.21, 26000, 4300);
   // A steel plate 60 wide, 1 thick and 20 long, clamped on one long edge
   // and pushed along its length on the other: a wide column whose bending
   // stiffness is the plate's, D = E t^3 / 12 (1 - nu^2), per width.
@@ -283,6 +288,7 @@ TEST_CASE("a wide cantilever plate buckles at its plate stiffness",
 }
 
 TEST_CASE("a pull buckles nothing, and says so", "[fem][buckling]") {
+  MEMORY_CEILING(0.15, 6700, 1300);
   Document doc;
   fem::Study s = Column(doc, 10.0, 10.0, 100.0, -1000.0, 4.0);
   const fem::StudyRuntime rt = Run(doc, s);
@@ -298,6 +304,7 @@ TEST_CASE("a pull buckles nothing, and says so", "[fem][buckling]") {
 TEST_CASE("a stocky strut fails below both its buckling and its yield "
           "factor, by Rankine-Gordon",
           "[fem][buckling]") {
+  MEMORY_CEILING(0.25, 34000, 6800);
   // Euler's load of a 10 x 10 steel post 131.4 mm tall, fixed-free, is its
   // squash load at 250 MPa (pi^2 E I / (4 L^2) = 25 kN at E 210 GPa): the
   // two meet.
@@ -326,24 +333,25 @@ TEST_CASE("a buckling study refuses load cases", "[fem][buckling]") {
   s.loads[1].loadCase = "a";
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   CHECK_THAT(err, ContainsSubstring("takes no load cases"));
 }
 
 TEST_CASE("a buckling run that will not fit in memory is refused, naming "
           "both numbers",
           "[fem][buckling]") {
+  MEMORY_CEILING(0.15, 6700, 1300);
   Document doc;
   fem::Study s = Column(doc, 10.0, 10.0, 100.0, 1000.0, 4.0);
   fem::StudyPlan plan;
   std::string err;
   REQUIRE(fem::PlanStudy(doc, s, plan, &err));
   fem::StudyJobInput in;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
   fem::SolveOptions options;
   options.availableBytes = 1000;
   fem::StudyRuntime rt;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err, options));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err, options));
   CHECK_THAT(err, ContainsSubstring("degrees of freedom would need about"));
   CHECK_THAT(err, ContainsSubstring("GB is free"));
   CHECK(rt.bodies.empty());
@@ -376,6 +384,7 @@ fem::Study ColumnCases(Document& doc) {
 TEST_CASE("a study's load cases above the iterative threshold solve each "
           "case iteratively, the GPU offered first, and never factor",
           "[fem][solver]") {
+  MEMORY_CEILING(0.15, 6700, 1300);
   // A study with several load cases once read as one factorisation shared by
   // every case, and ran a machine out of memory. The count never chooses:
   // above the threshold each case is iterative -- the GPU first -- and so
@@ -386,7 +395,7 @@ TEST_CASE("a study's load cases above the iterative threshold solve each "
   std::string err;
   REQUIRE(fem::PlanStudy(doc, s, plan, &err));
   fem::StudyJobInput in;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
   // Memory its assembly fits in (docs/simulation/README.md
   // #the-mesh-estimate) and no factor does.
   const size_t tets = in.bodies[0].mesh.tets.size();
@@ -395,7 +404,7 @@ TEST_CASE("a study's load cases above the iterative threshold solve each "
   REQUIRE(available <
           fem::BucklingMemoryEstimate(3 * in.bodies[0].mesh.nodes.size() / 2));
   fem::SolveOptions options;
-  options.iterativeAboveDofs = 100; // the column is far above it
+  options.iterativeAboveDofs = 100;   // the column is far above it
   options.availableBytes = available; // no factor would fit
   int offered = 0;
   options.makeExternal = [&](std::string* why) {
@@ -425,20 +434,21 @@ TEST_CASE("a study's load cases above the iterative threshold solve each "
   direct.iterativeAboveDofs = 1 << 30;
   direct.availableBytes = available;
   fem::StudyRuntime rd;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err)); // a solve takes its mesh
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rd, &err, direct));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err)); // a solve takes its mesh
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rd, &err, direct));
   CHECK_THAT(err, ContainsSubstring("a direct solve of"));
   CHECK_THAT(err, ContainsSubstring("degrees of freedom would need about"));
   CHECK_THAT(err, ContainsSubstring("GB is free"));
   direct.availableBytes = 0; // what the machine has: it fits
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
-  CHECK(fem::SolvePreparedStudy(in, rd, &err, direct));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
+  CHECK_RUN(fem::SolvePreparedStudy(in, rd, &err, direct));
   CHECK(rd.solver == fem::kDirectSolverName);
 }
 
 TEST_CASE("a modal run that will not fit in memory is refused, naming both "
           "numbers",
           "[fem][modal]") {
+  MEMORY_CEILING(0.012, 6700, 1300);
   Document doc;
   fem::Study s = Column(doc, 10.0, 10.0, 100.0, 1000.0, 4.0);
   s.type = fem::AnalysisType::Modal;
@@ -447,11 +457,11 @@ TEST_CASE("a modal run that will not fit in memory is refused, naming both "
   std::string err;
   REQUIRE(fem::PlanStudy(doc, s, plan, &err));
   fem::StudyJobInput in;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
   fem::SolveOptions options;
   options.availableBytes = 1000;
   fem::StudyRuntime rt;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err, options));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err, options));
   CHECK_THAT(err, ContainsSubstring("a modal solve of"));
   CHECK_THAT(err, ContainsSubstring("GB is free"));
   CHECK(rt.bodies.empty());
@@ -464,7 +474,7 @@ TEST_CASE("a modal run that will not fit in memory is refused, naming both "
   const size_t dofs =
       3 * (n - std::min(n, in.bodies.front().fixedNodes.size()));
   options.availableBytes = fem::BucklingMemoryEstimate(dofs) / 2;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
   fem::StudyRuntime fits;
   const bool ok = fem::SolvePreparedStudy(in, fits, &err, options);
   INFO(err);
@@ -584,6 +594,7 @@ TEST_CASE("calibrate the buckling memory estimate", "[.][buckling-calibrate]") {
 // same path under it.
 TEST_CASE("a buckling run of 240k DOF costs what it was measured to",
           "[fem][buckling][slow][asan_slow]") {
+  MEMORY_CEILING(4.8, 440000, 92000);
   Document doc;
   fem::Study s = Column(doc, 10.0, 10.0, 200.0, 1000.0, 1.28);
   const double base = PeakRssBytes();

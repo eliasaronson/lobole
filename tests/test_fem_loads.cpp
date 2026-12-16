@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
@@ -195,6 +196,7 @@ TEST_CASE("a torque's nodal loads are T about the axis and no net force",
 // its surface carries the shear Tr/J -- von Mises sqrt(3) times it.
 TEST_CASE("a torque on a shaft's end twists it by TL/GJ with shear Tr/J",
           "[fem][loads][solver]") {
+  MEMORY_CEILING(0.17, 15000, 2600);
   const fem::FemMesh mesh = ShaftMesh();
   const double T = 2000.0; // N*mm
   fem::FaceLoad load;
@@ -247,6 +249,7 @@ TEST_CASE("a torque on a shaft's end twists it by TL/GJ with shear Tr/J",
 TEST_CASE("a remote load is its force and moment, and the support answers "
           "them",
           "[fem][loads][solver]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   const double L = 100, b = 10, h = 10;
   const CADShape beam = CADKernel::Instance().CreateBox(L, b, h);
   fem::MeshSettings ms;
@@ -321,6 +324,7 @@ TEST_CASE("a remote load is its force and moment, and the support answers "
 // the free end, which the global peak is not on, reads less than it.
 TEST_CASE("a face's probed stress is Mc/I where the face begins",
           "[fem][loads][probe]") {
+  MEMORY_CEILING(0.18, 18000, 3100);
   const double L = 100, b = 10, h = 10;
   const TopoDS_Shape near =
       CADKernel::Instance().CreateBox(L / 2, b, h).GetShape();
@@ -383,6 +387,7 @@ TEST_CASE("a face's probed stress is Mc/I where the face begins",
 // evenly along the length, it twists the free end by TL/2GJ.
 TEST_CASE("a torque on a shaft's cylindrical face turns it about its own axis",
           "[fem][loads][run]") {
+  MEMORY_CEILING(0.19, 15000, 23000);
   Document doc;
   auto cyl = std::make_unique<CylinderFeature>("Shaft", glm::dvec3(0, 0, 0),
                                                glm::dvec3(0, 0, 1), kR, kL);
@@ -423,7 +428,7 @@ TEST_CASE("a torque on a shaft's cylindrical face turns it about its own axis",
   s.loads.push_back(tq);
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunStudy(doc, s, rt, &err));
+  REQUIRE_RUN(fem::RunStudy(doc, s, rt, &err));
   INFO(err);
   REQUIRE(rt.bodies.size() == 1);
 
@@ -443,7 +448,7 @@ TEST_CASE("a torque on a shaft's cylindrical face turns it about its own axis",
 
   // The same load on the flat end, with no axis, is refused by the run.
   s.loads[1].face = top;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   CHECK_THAT(err, ContainsSubstring("not cylindrical"));
 }
 
@@ -455,6 +460,7 @@ TEST_CASE("a torque on a shaft's cylindrical face turns it about its own axis",
 // all.
 TEST_CASE("a pull on half a cantilever's end bends it by its eccentricity",
           "[fem][loads][region][run][slow]") {
+  MEMORY_CEILING(0.92, 36000, 120000);
   const double L = 100.0, b = 10.0, h = 10.0, F = 2000.0;
   Document doc;
   auto box = std::make_unique<BoxFeature>("Beam", glm::dvec3(0), L, b, h);
@@ -501,7 +507,7 @@ TEST_CASE("a pull on half a cantilever's end bends it by its eccentricity",
     fem::StudyRuntime rt;
     std::string err;
     INFO(err);
-    REQUIRE(fem::RunStudy(doc, st, rt, &err));
+    REQUIRE_RUN(fem::RunStudy(doc, st, rt, &err));
     fem::ResolvedFace rf;
     REQUIRE(fem::ResolveFace(doc, tip, "tip", rf, &err));
     const auto fm = fem::FitFaceMotion(
@@ -525,14 +531,14 @@ TEST_CASE("a pull on half a cantilever's end bends it by its eccentricity",
   s.loads[1].region.radiusMm = 1.0;
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   CHECK_THAT(err, ContainsSubstring("region holds none"));
   // An empty band is refused before anything is meshed.
   s.loads[1].region.kind = fem::LoadRegion::Kind::Band;
   s.loads[1].region.normal = glm::dvec3(0, 0, 1);
   s.loads[1].region.fromMm = 3.0;
   s.loads[1].region.toMm = 3.0;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   CHECK_THAT(err, ContainsSubstring("larger to_mm"));
 }
 

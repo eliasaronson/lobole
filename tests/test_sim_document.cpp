@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
@@ -496,7 +497,7 @@ TEST_CASE("A simulation refuses what its planner does not build yet",
     topo.type = fem::AnalysisType::Topology;
     const uint64_t topoId = AddStudy(sim, topo);
     fem::StudyRuntime rt;
-    CHECK_FALSE(fem::RunSimStudy(sim, world.Context(), topoId, rt, &err));
+    CHECK_FALSE_RUN(fem::RunSimStudy(sim, world.Context(), topoId, rt, &err));
     CHECK_THAT(err, ContainsSubstring("a topology study optimises one part"));
     CHECK_THAT(err, ContainsSubstring("1 rigid, bonded or contact neighbour"));
     CHECK(sim.FindStudy(topoId)->error == err);
@@ -504,7 +505,7 @@ TEST_CASE("A simulation refuses what its planner does not build yet",
     ctx.sim = &sim;
     fem::TopoInput input;
     std::string prepErr;
-    CHECK_FALSE(fem::PrepareSimTopology(ctx, topoId, input, &prepErr));
+    CHECK_FALSE_RUN(fem::PrepareSimTopology(ctx, topoId, input, &prepErr));
     CHECK(prepErr == err);
     const auto checked = fem::CheckSimStudy(ctx, topoId);
     REQUIRE(checked.size() == 1);
@@ -554,6 +555,7 @@ TEST_CASE("A simulation refuses what its planner does not build yet",
 
 TEST_CASE("A simulation's part study checks as the part's study does",
           "[fem][simdoc]") {
+  MEMORY_CEILING(0.011, 0, 1000);
   Bar bar;
   fem::SimDocument sim = PartSim();
   fem::SimContext ctx = PartContext(bar);
@@ -571,13 +573,18 @@ TEST_CASE("A simulation's part study checks as the part's study does",
     }
     return got;
   };
-  CHECK(same(AddStudy(sim, bar.Bend())).empty());
+  // Each check runs before its assertion: a refusal on memory skips from
+  // there, not inside one (tests/MemoryRefusal.h).
+  const auto bends = same(AddStudy(sim, bar.Bend()));
+  CHECK(bends.empty());
   fem::Study unheld = bar.Bend();
   unheld.loads.erase(unheld.loads.begin());
-  CHECK_FALSE(same(AddStudy(sim, unheld)).empty());
+  const auto unheldProblems = same(AddStudy(sim, unheld));
+  CHECK_FALSE(unheldProblems.empty());
   fem::Study cut = bar.Bend();
   cut.shapeFrom.study = 77;
-  CHECK_FALSE(same(AddStudy(sim, cut)).empty());
+  const auto cutProblems = same(AddStudy(sim, cut));
+  CHECK_FALSE(cutProblems.empty());
 
   // A load naming an occurrence on a part subject: the route's refusal.
   fem::Study wrong = bar.Bend(5);
@@ -607,6 +614,7 @@ void CheckSameAnswer(const fem::StudyRuntime& a, const fem::StudyRuntime& b) {
 TEST_CASE("A part study through the simulation answers as today's RunStudy, "
           "and its studies share one mesh",
           "[fem][simdoc]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   Bar bar;
   fem::Study today = NewStudy(bar.doc, "Bend");
   {
@@ -617,14 +625,14 @@ TEST_CASE("A part study through the simulation answers as today's RunStudy, "
   }
   fem::StudyRuntime expected;
   std::string err;
-  REQUIRE(fem::RunStudy(bar.doc, today, expected, &err));
+  REQUIRE_RUN(fem::RunStudy(bar.doc, today, expected, &err));
   INFO(err);
 
   fem::SimDocument sim = PartSim();
   const uint64_t first = AddStudy(sim, bar.Bend());
   fem::StudyRuntime rt;
   int made = -1;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), first, rt, &err, &made));
+  REQUIRE_RUN(fem::RunSimStudy(sim, PartContext(bar), first, rt, &err, &made));
   CheckSameAnswer(rt, expected);
   CHECK(made == 1);
   CHECK(sim.Meshes().size() == 1);
@@ -639,7 +647,8 @@ TEST_CASE("A part study through the simulation answers as today's RunStudy, "
   heavier.loads[1].magnitude = 900.0;
   const uint64_t second = AddStudy(sim, heavier);
   fem::StudyRuntime rt2;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), second, rt2, &err, &made));
+  REQUIRE_RUN(
+      fem::RunSimStudy(sim, PartContext(bar), second, rt2, &err, &made));
   CHECK(made == 0);
   CHECK(sim.Meshes().size() == 1);
   CHECK(rt2.bodies[0].mesh.nodes == rt.bodies[0].mesh.nodes);
@@ -652,7 +661,7 @@ TEST_CASE("A part study through the simulation answers as today's RunStudy, "
   coarse.meshSize = 6.0;
   const uint64_t third = AddStudy(sim, coarse);
   fem::StudyRuntime rt3;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), third, rt3, &err, &made));
+  REQUIRE_RUN(fem::RunSimStudy(sim, PartContext(bar), third, rt3, &err, &made));
   CHECK(made == 1);
   CHECK(sim.Meshes().size() == 2);
 
@@ -674,6 +683,7 @@ TEST_CASE("A part study through the simulation answers as today's RunStudy, "
 
 TEST_CASE("The part as an assembly's one occurrence answers as the part",
           "[fem][simdoc]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   BarAssembly world;
   fem::SimDocument asmSim = world.Sim();
   const uint64_t asmStudy = AddStudy(asmSim, world.bar.Bend(world.occ));
@@ -681,9 +691,9 @@ TEST_CASE("The part as an assembly's one occurrence answers as the part",
   const uint64_t partStudy = AddStudy(partSim, world.bar.Bend());
   fem::StudyRuntime a, b;
   std::string err;
-  REQUIRE(
+  REQUIRE_RUN(
       fem::RunSimStudy(partSim, PartContext(world.bar), partStudy, a, &err));
-  REQUIRE(fem::RunSimStudy(asmSim, world.Context(), asmStudy, b, &err));
+  REQUIRE_RUN(fem::RunSimStudy(asmSim, world.Context(), asmStudy, b, &err));
   INFO(err);
   CheckSameAnswer(a, b);
   CHECK(asmSim.StudyResults(asmStudy)->inputHash ==
@@ -693,6 +703,7 @@ TEST_CASE("The part as an assembly's one occurrence answers as the part",
 TEST_CASE("An assembly study through the simulation answers as today's "
           "assembly planner",
           "[fem][simdoc][assembly]") {
+  MEMORY_CEILING(0.14, 4200, 960);
   Blocks world;
   fem::Study today = world.Pressed();
   today.id = 1;
@@ -704,14 +715,14 @@ TEST_CASE("An assembly study through the simulation answers as today's "
   fem::StudyRuntime expected;
   fem::ConvergeOptions never;
   never.mode = fem::ConvergeMode::Never;
-  REQUIRE(fem::SolveConverged(plan, input, expected, never, &err));
+  REQUIRE_RUN(fem::SolveConverged(plan, input, expected, never, &err));
   INFO(err);
 
   fem::SimDocument sim = world.Sim();
   const uint64_t id = AddStudy(sim, world.Pressed());
   fem::StudyRuntime rt;
   int made = -1;
-  REQUIRE(fem::RunSimStudy(sim, world.Context(), id, rt, &err, &made));
+  REQUIRE_RUN(fem::RunSimStudy(sim, world.Context(), id, rt, &err, &made));
   CheckSameAnswer(rt, expected);
   CHECK(made == 1);
   CHECK(sim.StudyResults(id)->inputHash ==
@@ -719,7 +730,7 @@ TEST_CASE("An assembly study through the simulation answers as today's "
 
   // Run again: the stored mesh, the same answer.
   fem::StudyRuntime again;
-  REQUIRE(fem::RunSimStudy(sim, world.Context(), id, again, &err, &made));
+  REQUIRE_RUN(fem::RunSimStudy(sim, world.Context(), id, again, &err, &made));
   CHECK(made == 0);
   CheckSameAnswer(again, expected);
 }
@@ -727,6 +738,7 @@ TEST_CASE("An assembly study through the simulation answers as today's "
 TEST_CASE("A simulation meshes a study as its run does, and the run then "
           "meshes nothing",
           "[fem][simdoc]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   Bar bar;
   fem::SimDocument sim = PartSim();
   const uint64_t id = AddStudy(sim, bar.Bend());
@@ -734,8 +746,8 @@ TEST_CASE("A simulation meshes a study as its run does, and the run then "
   std::vector<fem::MeshBodyReport> reports;
   std::string err;
   int made = -1;
-  REQUIRE(fem::MeshSimStudy(sim, PartContext(bar), id, &meshes, &err, &made,
-                            &reports));
+  REQUIRE_RUN(fem::MeshSimStudy(sim, PartContext(bar), id, &meshes, &err, &made,
+                                &reports));
   INFO(err);
   CHECK(made == 1);
   REQUIRE(meshes.size() == 1);
@@ -747,11 +759,12 @@ TEST_CASE("A simulation meshes a study as its run does, and the run then "
   CHECK(sim.FindMesh(sim.DocumentMeshKeys()[0]) != nullptr);
 
   // Meshing again reads the store.
-  REQUIRE(fem::MeshSimStudy(sim, PartContext(bar), id, nullptr, &err, &made));
+  REQUIRE_RUN(
+      fem::MeshSimStudy(sim, PartContext(bar), id, nullptr, &err, &made));
   CHECK(made == 0);
 
   fem::StudyRuntime rt;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), id, rt, &err, &made));
+  REQUIRE_RUN(fem::RunSimStudy(sim, PartContext(bar), id, rt, &err, &made));
   CHECK(made == 0);
   REQUIRE(rt.bodies.size() == 1);
   CHECK(rt.bodies[0].mesh.stats.tetCount == meshes[0].mesh.tets.size());
@@ -761,6 +774,7 @@ TEST_CASE("A simulation meshes a study as its run does, and the run then "
 TEST_CASE("A simulation's thermal load from a thermal study solves and "
           "hashes as on the part",
           "[fem][simdoc][thermal]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   Bar bar;
   fem::Study heat = NewStudy(bar.doc, "Heat");
   heat.type = fem::AnalysisType::Thermal;
@@ -797,7 +811,7 @@ TEST_CASE("A simulation's thermal load from a thermal study solves and "
   const fem::StudySiblings siblings = studies.Siblings();
   fem::StudyRuntime expected;
   std::string err;
-  REQUIRE(fem::RunStudy(bar.doc, st, expected, &err, &siblings));
+  REQUIRE_RUN(fem::RunStudy(bar.doc, st, expected, &err, &siblings));
   INFO(err);
   REQUIRE(expected.bodies.size() == 1);
   CHECK(expected.bodies[0].thermal.load);
@@ -812,7 +826,7 @@ TEST_CASE("A simulation's thermal load from a thermal study solves and "
   CHECK(key != 0);
   CHECK(key == fem::StudyInputKey(bar.doc, st, &siblings));
   fem::StudyRuntime rt;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), staticId, rt, &err));
+  REQUIRE_RUN(fem::RunSimStudy(sim, PartContext(bar), staticId, rt, &err));
   CheckSameAnswer(rt, expected);
   CHECK(rt.bodies[0].thermal.maxC == expected.bodies[0].thermal.maxC);
   const auto stamps = [](uint64_t) { return uint64_t{7}; };
@@ -829,6 +843,7 @@ TEST_CASE("A simulation's thermal load from a thermal study solves and "
 TEST_CASE("A simulation optimises its part, and a static study of the shape "
           "solves and hashes as on the part",
           "[fem][simdoc][topopt]") {
+  MEMORY_CEILING(0.15, 6700, 1100);
   Bar bar;
   fem::Study topo = NewStudy(bar.doc, "Generative");
   {
@@ -877,7 +892,8 @@ TEST_CASE("A simulation optimises its part, and a static study of the shape "
   std::string err;
   fem::StudyRuntime topoRt;
   int made = -1;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), topoId, topoRt, &err, &made));
+  REQUIRE_RUN(
+      fem::RunSimStudy(sim, PartContext(bar), topoId, topoRt, &err, &made));
   INFO(err);
   CHECK(made == 0);
   CHECK(topoRt.topology);
@@ -890,7 +906,7 @@ TEST_CASE("A simulation optimises its part, and a static study of the shape "
   // The async path's preparation is the run's.
   {
     fem::TopoInput input;
-    REQUIRE(fem::PrepareSimTopology(ctx, topoId, input, &err));
+    REQUIRE_RUN(fem::PrepareSimTopology(ctx, topoId, input, &err));
     CHECK(input.mesh.tets.size() == topoRt.bodies[0].mesh.tets.size());
   }
 
@@ -901,9 +917,10 @@ TEST_CASE("A simulation optimises its part, and a static study of the shape "
   CHECK(key != 0);
   CHECK(key == fem::StudyInputKey(bar.doc, shape, &siblings));
   fem::StudyRuntime expected;
-  REQUIRE(fem::RunStudy(bar.doc, shape, expected, &err, &siblings));
+  REQUIRE_RUN(fem::RunStudy(bar.doc, shape, expected, &err, &siblings));
   fem::StudyRuntime rt;
-  REQUIRE(fem::RunSimStudy(sim, PartContext(bar), shapeId, rt, &err, &made));
+  REQUIRE_RUN(
+      fem::RunSimStudy(sim, PartContext(bar), shapeId, rt, &err, &made));
   CHECK(made == 0); // the shape is cut from the result, not meshed
   CheckSameAnswer(rt, expected);
   CHECK(rt.shapeVolume == expected.shapeVolume);

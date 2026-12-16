@@ -37,7 +37,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch  # noqa: E402
+
 import smoke_shapes as shapes  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.24, "dofs": 31000, "elements": 5500}
 
 SKIP = 77  # ctest SKIP_RETURN_CODE: built without Netgen
 PLANE_Z0 = {"origin": [0, 0, 0], "normal": [0, 0, 1], "uAxis": [1, 0, 0]}
@@ -597,7 +602,7 @@ def printed_layers(d, study, created_by, fixed_face, res):
 def main():
     binary = sys.argv[1]
     try:
-        with launch(binary) as app:
+        with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
             d = app.client
             expect(d.call("ping")["ok"], "ping")
 

@@ -28,6 +28,7 @@ under test) -- averaged over a quarter of the CPUs, or a compiler ran. The
 it. The rest of the test runs either way.
 """
 import glob
+import json
 import os
 import time
 
@@ -214,4 +215,66 @@ def judge(window, cond, msg, expect, label):
               flush=True)
         return False
     expect(False, msg)
+    return True
+
+
+
+MEMORY_REFUSAL_LOG = "fem memory refusal: "
+
+
+def memory_refusals(error=None, app_log=""):
+    """The app's refusals on memory a smoke met: the `memory` record of a
+    refused call's diagnostic (code `insufficient_memory`), and every
+    `fem memory refusal: {json}` line of the app's log -- a refusal that
+    reached the smoke some other way (a job's status, a requirement's
+    result). Records, never the refusal's words; held against the machine
+    only (`machine`): one a test provoked with its own figure is the guard
+    under test."""
+    found = []
+    if getattr(error, "code", None) == "insufficient_memory":
+        found.append((getattr(error, "diagnostic", None) or {}).get("memory")
+                     or {})
+    for line in (app_log or "").splitlines():
+        at = line.find(MEMORY_REFUSAL_LOG)
+        if at >= 0:
+            try:
+                found.append(json.loads(line[at + len(MEMORY_REFUSAL_LOG):]))
+            except ValueError:
+                pass
+    return [m for m in found if m.get("machine", True)]
+
+
+def refused_on_memory(refusals, ceiling, label):
+    """Whether a smoke that failed was refused on memory
+    (docs/ui/testing.md#a-run-refused-on-memory), for it to SKIP rather
+    than fail. `refusals` are memory_refusals(); `ceiling` is what the
+    smoke's largest model needs, with room: {"gb", "dofs", "elements"}. An
+    estimate past it is a model that grew, and so is a refusal in a smoke
+    that states none (None): both raise AssertionError on any machine.
+    Within it, prints the skip and its reason and returns True; with no
+    refusal, returns False, for the failure to stand."""
+    if not refusals:
+        return False
+    for m in refusals:
+        need = m.get("need_bytes", 0)
+        dofs = m.get("dofs", 0)
+        elements = m.get("elements", 0)
+        estimate = (f"{need / 1e9:.3f} GB, {dofs} DOF, {elements} elements "
+                    f"({m.get('stage')})")
+        if ceiling is None:
+            raise AssertionError(
+                f"{label}: refused on memory ({estimate}), and the smoke "
+                f"states no memory_ceiling: state what its model needs "
+                f"(tests/smoke_app.py launch)")
+        if (need > ceiling["gb"] * 1e9 or dofs > ceiling.get("dofs", 0)
+                or elements > ceiling.get("elements", 0)):
+            raise AssertionError(
+                f"{label}: refused on memory, and its estimate {estimate} is "
+                f"past what the smoke's model needs ({ceiling}): the model "
+                f"grew")
+    m = refusals[0]
+    print(f"{label}: skipped, refused on memory "
+          f"({m.get('need_bytes', 0) / 1e9:.3f} GB needed, "
+          f"{m.get('available_bytes', 0) / 1e9:.3f} GB free, "
+          f"{m.get('stage')})", flush=True)
     return True

@@ -14,6 +14,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -140,6 +141,7 @@ std::string Run(Document& doc, fem::Study& s, fem::StudyRuntime& rt) {
 TEST_CASE("a prescribed displacement carries the reaction the stiffness "
           "predicts",
           "[fem][supports][run]") {
+  MEMORY_CEILING(0.14, 2100, 350);
   const double L = 40.0, w = 8.0, delta = 0.02;
   Document doc;
   AddBox(doc, L, w, w);
@@ -178,6 +180,7 @@ TEST_CASE("a prescribed displacement carries the reaction the stiffness "
 // The bar of a cantilever, cut in half along its plane of symmetry and held
 // there by a roller, bends as the whole bar does under half the load.
 TEST_CASE("a half bar on a roller is the whole bar", "[fem][supports][run]") {
+  MEMORY_CEILING(0.19, 21000, 3600);
   const double L = 60.0, w = 10.0, F = 400.0;
   const auto tip = [&](double width, double force, bool half) {
     Document doc;
@@ -216,6 +219,7 @@ TEST_CASE("a half bar on a roller is the whole bar", "[fem][supports][run]") {
 // a) / (E (b^2 - a^2)) (Timoshenko & Goodier, Theory of Elasticity, s. 28).
 TEST_CASE("a quarter of Lame's cylinder on rollers is the closed form",
           "[fem][supports][run]") {
+  MEMORY_CEILING(0.14, 4900, 950);
   const double a = 10.0, bR = 20.0, h = 4.0, p = 10.0;
   Document doc;
   doc.AddFeature(std::make_unique<CylinderFeature>("Outer", glm::dvec3(0),
@@ -284,6 +288,7 @@ TEST_CASE("a quarter of Lame's cylinder on rollers is the closed form",
 // its axis-aligned image reads.
 TEST_CASE("an inclined symmetry plane is its axis-aligned image",
           "[fem][supports][run]") {
+  MEMORY_CEILING(0.15, 9300, 2100);
   const double L = 50.0, r = 5.0, F = 1000.0;
   const auto stretch = [&](const glm::dvec3& dir) {
     Document doc;
@@ -342,6 +347,7 @@ TEST_CASE("an inclined symmetry plane is its axis-aligned image",
 // the plane through its middle: the half bar on a roller there has it as
 // its first mode, and the whole bar's sideways twin is held out.
 TEST_CASE("a mode survives halving on a roller", "[fem][supports][run]") {
+  MEMORY_CEILING(0.039, 16000, 2700);
   const double L = 80.0, w = 8.0;
   const auto first = [&](double width, bool half) {
     Document doc;
@@ -383,6 +389,7 @@ TEST_CASE("a mode survives halving on a roller", "[fem][supports][run]") {
 // (docs/simulation/README.md#every-piece-needs-a-support)
 TEST_CASE("a body of pieces that share no node needs a support on each",
           "[fem][supports][run]") {
+  MEMORY_CEILING(0.14, 1500, 720);
   Document doc;
   for (int i = 0; i < 3; ++i) {
     auto box = std::make_unique<BoxFeature>(
@@ -429,6 +436,7 @@ TEST_CASE("a body of pieces that share no node needs a support on each",
 TEST_CASE("roller, held and cylindrical supports refuse what they cannot "
           "mean",
           "[fem][supports][run]") {
+  MEMORY_CEILING(0.011, 0, 820);
   Document doc;
   AddBox(doc, 40.0, 10.0, 10.0);
   const ElementRef x0 = FlatAt(doc, 0, 0.0), x1 = FlatAt(doc, 0, 40.0),
@@ -444,40 +452,71 @@ TEST_CASE("roller, held and cylindrical supports refuse what they cannot "
   };
   const auto fixed = Support(doc, fem::LoadType::Fixed, x0);
   SECTION("a held support that holds nothing") {
-    CHECK_THAT(refusal(fem::AnalysisType::Static,
-                       {fixed, Held(doc, x1, {false, false, false})}),
-               ContainsSubstring("holds no direction"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why =
+          refusal(fem::AnalysisType::Static,
+                  {fixed, Held(doc, x1, {false, false, false})});
+      CHECK_THAT(why, ContainsSubstring("holds no direction"));
+    }
   }
   SECTION("a cylindrical support off a cylinder") {
     fem::Load c = Support(doc, fem::LoadType::Cylindrical, x1);
     c.hold = {true, false, false};
-    CHECK_THAT(refusal(fem::AnalysisType::Static, {fixed, c}),
-               ContainsSubstring("goes on a cylindrical face"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why = refusal(fem::AnalysisType::Static, {fixed, c});
+      CHECK_THAT(why, ContainsSubstring("goes on a cylindrical face"));
+    }
   }
   SECTION("a prescribed displacement on a modal or buckling study") {
     const auto moved = Held(doc, x1, {true, false, false}, {0.1, 0.0, 0.0});
-    CHECK_THAT(refusal(fem::AnalysisType::Modal, {fixed, moved}),
-               ContainsSubstring("a static study's"));
-    CHECK_THAT(refusal(fem::AnalysisType::Buckling, {fixed, moved}),
-               ContainsSubstring("a static study's"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why = refusal(fem::AnalysisType::Modal, {fixed, moved});
+      CHECK_THAT(why, ContainsSubstring("a static study's"));
+    }
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why =
+          refusal(fem::AnalysisType::Buckling, {fixed, moved});
+      CHECK_THAT(why, ContainsSubstring("a static study's"));
+    }
   }
   SECTION("a displacement on a direction not held") {
     fem::Load h = Held(doc, x1, {true, false, false});
     h.prescribedMm[1] = 0.2;
-    CHECK_THAT(refusal(fem::AnalysisType::Static, {fixed, h}),
-               ContainsSubstring("y is not held"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why = refusal(fem::AnalysisType::Static, {fixed, h});
+      CHECK_THAT(why, ContainsSubstring("y is not held"));
+    }
   }
   SECTION("a roller with directions or a frame") {
     fem::Load r = Support(doc, fem::LoadType::Roller, x1);
     r.hold = {true, false, false};
-    CHECK_THAT(refusal(fem::AnalysisType::Static, {fixed, r}),
-               ContainsSubstring("takes no hold"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why = refusal(fem::AnalysisType::Static, {fixed, r});
+      CHECK_THAT(why, ContainsSubstring("takes no hold"));
+    }
   }
   SECTION("any of them on a topology study") {
-    CHECK_THAT(refusal(fem::AnalysisType::Topology,
-                       {fixed, Support(doc, fem::LoadType::Roller, x1),
-                        Force(doc, y1, 10.0, glm::dvec3(0, -1, 0))}),
-               ContainsSubstring("topology study's supports are fixed"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why =
+          refusal(fem::AnalysisType::Topology,
+                  {fixed, Support(doc, fem::LoadType::Roller, x1),
+                   Force(doc, y1, 10.0, glm::dvec3(0, -1, 0))});
+      CHECK_THAT(why, ContainsSubstring("topology study's supports are fixed"));
+    }
   }
   SECTION("two held faces that meet at displacements that disagree") {
     const std::string why =
@@ -488,22 +527,35 @@ TEST_CASE("roller, held and cylindrical supports refuse what they cannot "
     CHECK_THAT(why, ContainsSubstring("held support"));
   }
   SECTION("a held face that moves a fixed face's nodes") {
-    CHECK_THAT(
-        refusal(fem::AnalysisType::Static,
-                {fixed, Held(doc, y1, {true, false, false}, {0.1, 0.0, 0.0})}),
-        ContainsSubstring("holds where it is"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why = refusal(
+          fem::AnalysisType::Static,
+          {fixed, Held(doc, y1, {true, false, false}, {0.1, 0.0, 0.0})});
+      CHECK_THAT(why, ContainsSubstring("holds where it is"));
+    }
   }
   SECTION("a frame that is not a datum") {
     fem::Load h = Held(doc, x1, {true, false, false});
     h.frame = doc.GetFeature(0)->GetId(); // the box: no frame
-    CHECK_THAT(refusal(fem::AnalysisType::Static, {fixed, h}),
-               ContainsSubstring("is no Frame"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why = refusal(fem::AnalysisType::Static, {fixed, h});
+      CHECK_THAT(why, ContainsSubstring("is no Frame"));
+    }
   }
   SECTION("rollers alone that leave the part free to slide") {
-    CHECK_THAT(refusal(fem::AnalysisType::Static,
-                       {Support(doc, fem::LoadType::Roller, x0),
-                        Force(doc, x1, 10.0, glm::dvec3(1, 0, 0))}),
-               ContainsSubstring("free to"));
+    {
+      // Run first: a refusal on memory skips from here, not inside
+      // the assertion (tests/MemoryRefusal.h).
+      const std::string why =
+          refusal(fem::AnalysisType::Static,
+                  {Support(doc, fem::LoadType::Roller, x0),
+                   Force(doc, x1, 10.0, glm::dvec3(1, 0, 0))});
+      CHECK_THAT(why, ContainsSubstring("free to"));
+    }
   }
 }
 
@@ -537,6 +589,7 @@ TEST_CASE("check_study finds a held support that holds nothing and a "
 // Held in a datum's frame: a Frame turned about z holds its own x, and the
 // bar's end moves along it.
 TEST_CASE("a held support takes a datum's axes", "[fem][supports][run]") {
+  MEMORY_CEILING(0.14, 2300, 350);
   const double L = 30.0, w = 6.0, delta = 0.01;
   Document doc;
   AddBox(doc, L, w, w);

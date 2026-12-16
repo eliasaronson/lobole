@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
 #include "core/fem/FemFields.h"
 #include "core/fem/FemMesher.h"
@@ -219,6 +220,7 @@ int NodeNearest(const fem::FemMesh& m, const glm::dvec3& p) {
 
 TEST_CASE("A pulled bar's principal stresses are F/A and nothing",
           "[fem][fields][solver]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   const double L = 100, W = 10, F = 10000.0;
   CADShape bar = CADKernel::Instance().CreateBox(L, W, W);
   fem::MeshSettings ms;
@@ -271,6 +273,7 @@ TEST_CASE("A pulled bar's principal stresses are F/A and nothing",
 TEST_CASE("A pressurised cylinder's principal stresses are Lame's, and its "
           "export keeps the curve",
           "[fem][fields][vtu][solver][slow]") {
+  MEMORY_CEILING(0.26, 36000, 7000);
   // The tube of the Lame von Mises case: a = 10, b = 20, p = 10 MPa, both
   // ends clamped, read at the bore's mid-plane (plane strain there).
   const double a = 10, b = 20, H = 60, p = 10, nu = 0.3;

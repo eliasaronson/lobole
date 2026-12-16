@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -146,6 +147,7 @@ double YieldOf(const char* material) {
 // F / ((w - d) t), raised by the hole's concentration at its sides.
 TEST_CASE("a pinned lug bears on the loaded half of its bore",
           "[fem][pin][run]") {
+  MEMORY_CEILING(0.077, 0, 9700);
   const double L = 60.0, w = 20.0, t = 4.0, d = 8.0, x0 = 12.0, F = 400.0;
   auto p = MakePlate(L, w, t, d, {x0}, "steel");
   Document& doc = p->doc;
@@ -222,6 +224,7 @@ TEST_CASE("a pinned lug bears on the loaded half of its bore",
 TEST_CASE("a lever on two pins: reactions balance the load and the clamp's "
           "spike is gone",
           "[fem][pin][run][slow][asan_slow]") {
+  MEMORY_CEILING(0.29, 0, 43000);
   const double L = 100.0, w = 12.0, t = 6.0, d = 5.0, x1 = 8.0, x2 = 30.0,
                F = 20.0;
   auto p = MakePlate(L, w, t, d, {x1, x2}, "pla");
@@ -319,6 +322,7 @@ TEST_CASE("a lever on two pins: reactions balance the load and the clamp's "
 // other, peaks at the hole, far from the clamp.
 TEST_CASE("a peak on a support's edge is flagged, and one elsewhere is not",
           "[fem][pin][run][slow]") {
+  MEMORY_CEILING(0.36, 32000, 60000);
   {
     auto p = MakePlate(80.0, 10.0, 10.0, 0.0, {}, "steel");
     Document& doc = p->doc;
@@ -328,7 +332,7 @@ TEST_CASE("a peak on a support's edge is flagged, and one elsewhere is not",
     s.loads.push_back(Force(doc, p->endX1, 500.0, glm::dvec3(0, 0, -1)));
     fem::StudyRuntime rt;
     std::string err;
-    REQUIRE(fem::RunStudy(doc, s, rt, &err));
+    REQUIRE_RUN(fem::RunStudy(doc, s, rt, &err));
     const fem::FemResults& r = rt.bodies[0].results;
     REQUIRE(r.supportEdgePeak.flagged);
     CHECK(r.supportEdgePeak.support == s.loads[0].id);
@@ -348,7 +352,7 @@ TEST_CASE("a peak on a support's edge is flagged, and one elsewhere is not",
     s.loads.push_back(Force(doc, p->endX1, 1000.0, glm::dvec3(1, 0, 0)));
     fem::StudyRuntime rt;
     std::string err;
-    REQUIRE(fem::RunStudy(doc, s, rt, &err));
+    REQUIRE_RUN(fem::RunStudy(doc, s, rt, &err));
     const fem::FemResults& r = rt.bodies[0].results;
     INFO("peak at x " << r.maxVmAt.x);
     CHECK(std::abs(r.maxVmAt.x - 60.0) < 6.0);
@@ -360,6 +364,7 @@ TEST_CASE("a peak on a support's edge is flagged, and one elsewhere is not",
 // A pin that leaves a mechanism is refused, naming it -- never factored.
 TEST_CASE("a pin is refused where it cannot hold the part",
           "[fem][pin][slow]") {
+  MEMORY_CEILING(0.24, 31000, 12000);
   auto p = MakePlate(60.0, 12.0, 5.0, 5.0, {8.0, 30.0}, "pla");
   Document& doc = p->doc;
   fem::StudyRuntime rt;
@@ -369,7 +374,7 @@ TEST_CASE("a pin is refused where it cannot hold the part",
     fem::Study s = NewStudy(doc, "Flat");
     s.loads.push_back(Support(doc, fem::LoadType::Pin, p->endX0));
     s.loads.push_back(Force(doc, p->endX1, 10.0, glm::dvec3(0, -1, 0)));
-    CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+    CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
     CHECK_THAT(err, ContainsSubstring("cylindrical face"));
   }
 #ifdef HAVE_NETGEN // found on the meshed part
@@ -378,7 +383,7 @@ TEST_CASE("a pin is refused where it cannot hold the part",
     s.meshSize = 2.0;
     s.loads.push_back(Support(doc, fem::LoadType::Pin, p->bores[0]));
     s.loads.push_back(Force(doc, p->endX1, 10.0, glm::dvec3(0, -1, 0)));
-    CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+    CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
     CHECK_THAT(err,
                ContainsSubstring("free to turn") &&
                    ContainsSubstring("pin " + std::to_string(s.loads[0].id)) &&
@@ -405,7 +410,7 @@ TEST_CASE("a pin is refused where it cannot hold the part",
     s.loads.push_back(half);
     s.loads.push_back(other);
     s.loads.push_back(Force(q->doc, q->endX1, 10.0, glm::dvec3(0, -1, 0)));
-    CHECK_FALSE(fem::RunStudy(q->doc, s, rt, &err));
+    CHECK_FALSE_RUN(fem::RunStudy(q->doc, s, rt, &err));
     CHECK_THAT(err, ContainsSubstring("free to turn"));
   }
   SECTION("a load that lifts the part off the halves of its bores") {
@@ -432,11 +437,11 @@ TEST_CASE("a pin is refused where it cannot hold the part",
     fem::Study s = NewStudy(doc, "Modal");
     s.type = fem::AnalysisType::Modal;
     s.loads.push_back(Support(doc, fem::LoadType::Pin, p->bores[0], true));
-    CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+    CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
     CHECK_THAT(err, ContainsSubstring("modal study's supports are fixed"));
     s.type = fem::AnalysisType::Topology;
     s.loads.push_back(Force(doc, p->endX1, 10.0, glm::dvec3(0, -1, 0)));
-    CHECK_FALSE(fem::RunTopology(doc, s, rt, &err));
+    CHECK_FALSE_RUN(fem::RunTopology(doc, s, rt, &err));
     CHECK_THAT(err, ContainsSubstring("topology study's supports are fixed"));
   }
 }
@@ -448,6 +453,7 @@ TEST_CASE("a pin is refused where it cannot hold the part",
 TEST_CASE("a pinned study solves iteratively as it does directly, and the "
           "GPU says it declined",
           "[fem][pin][run]") {
+  MEMORY_CEILING(0.26, 37000, 6500);
   auto p = MakePlate(60.0, 20.0, 4.0, 8.0, {12.0}, "steel");
   Document& doc = p->doc;
   fem::Study s = NewStudy(doc, "Lug");
@@ -456,7 +462,7 @@ TEST_CASE("a pinned study solves iteratively as it does directly, and the "
   s.loads.push_back(Force(doc, p->endX1, 400.0, glm::dvec3(1, 0, 0)));
   std::string err;
   fem::StudyJobInput in;
-  REQUIRE(fem::PrepareStudy(doc, s, in, &err));
+  REQUIRE_RUN(fem::PrepareStudy(doc, s, in, &err));
   fem::StudyJobInput again = in;
   fem::StudyRuntime direct, iterative;
   {
@@ -547,6 +553,7 @@ std::unique_ptr<Bushing> MakeBushing(double od, double len, double fd,
 TEST_CASE("a short sleeve on a pin, leaned on off its end, settles on its "
           "two ends",
           "[fem][pin][slow]") {
+  MEMORY_CEILING(0.17, 15000, 2600);
   // The woodcutter's left bushing: a 14.8 x 6.2 mm sleeve under a 2 mm
   // flange, on a pin over its sleeve held from turning, loaded through its
   // bore by 35 N 22 mm off the sleeve's middle. The load tilts it, pressing
@@ -594,6 +601,7 @@ TEST_CASE("a short sleeve on a pin, leaned on off its end, settles on its "
 TEST_CASE("a pin pressed in a seat and bent outside it peaks where its "
           "moment does, not where its contact ends",
           "[fem][pin][slow][asan_slow]") {
+  MEMORY_CEILING(0.28, 40000, 11000);
   // The woodcutter's handle pin: a round pin held by a pin support over the
   // length of its seat, pushed down along its free length. Bending
   // stretches its surface along the axis; a pin that held every node it
@@ -681,6 +689,7 @@ TEST_CASE("a pin pressed in a seat and bent outside it peaks where its "
 // pin's.
 TEST_CASE("two pins held from turning on one bore answer as one",
           "[fem][pin][run]") {
+  MEMORY_CEILING(0.17, 15000, 2400);
   auto p = MakePlate(40.0, 12.0, 4.0, 5.0, {8.0}, "pla");
   Document& doc = p->doc;
   const auto solve = [&](int pins, fem::StudyRuntime& rt) {
@@ -710,6 +719,7 @@ TEST_CASE("two pins held from turning on one bore answer as one",
 // pin's holds in the first's frame at the nodes they share; that is refused,
 // naming both, rather than solved wrong.
 TEST_CASE("pins whose faces meet off one axis are refused", "[fem][pin]") {
+  MEMORY_CEILING(0.13, 0, 15000);
   Document doc;
   auto box =
       std::make_unique<BoxFeature>("Block", glm::dvec3(0), 40.0, 40.0, 20.0);
@@ -749,7 +759,7 @@ TEST_CASE("pins whose faces meet off one axis are refused", "[fem][pin]") {
   s.loads.push_back(Force(doc, end, 10.0, glm::dvec3(0, -1, 0)));
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   CHECK_THAT(err, ContainsSubstring("share nodes"));
   CHECK_THAT(err, ContainsSubstring(std::to_string(s.loads[0].id)));
   CHECK_THAT(err, ContainsSubstring(std::to_string(s.loads[1].id)));
@@ -763,6 +773,7 @@ TEST_CASE("pins whose faces meet off one axis are refused", "[fem][pin]") {
 // is a term of the second too: each tie must still hold in the answer, not
 // lose a term or read a DOF the reduction removed (an index of -1).
 TEST_CASE("two ties that share their DOF both hold", "[fem][pin]") {
+  MEMORY_CEILING(0.14, 3000, 480);
   const double L = 40.0, W = 4.0;
   const fem::FemMesh mesh = GenerateBoxMesh(10, 2, 2, L, W, W);
   fem::Supports sup;
@@ -917,6 +928,7 @@ TEST_CASE("the stiffness assembled in place is the triplets' to the bit",
 // half.
 TEST_CASE("a lug under a bearing load bears (4/pi) F/(dt) on its bore",
           "[fem][pin][bearing][run]") {
+  MEMORY_CEILING(0.077, 0, 9700);
   const double L = 60.0, w = 20.0, t = 4.0, d = 8.0, x0 = 12.0, F = 400.0;
   auto p = MakePlate(L, w, t, d, {x0}, "steel");
   Document& doc = p->doc;

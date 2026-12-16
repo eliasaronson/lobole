@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "MemoryRefusal.h"
 #include "TestIO.h"
 #include "cad/CADKernel.h"
 #include "core/Command.h"
@@ -536,11 +537,12 @@ Document MakeTopoDoc(fem::Study* out) {
 
 TEST_CASE("RunTopology optimizes the loaded body end to end",
           "[topopt][mesh][slow]") {
+  MEMORY_CEILING(0.013, 0, 2700);
   fem::Study s;
   Document doc = MakeTopoDoc(&s);
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunTopology(doc, s, rt, &err));
+  REQUIRE_RUN(fem::RunTopology(doc, s, rt, &err));
   INFO(err);
   REQUIRE(rt.topology);
   REQUIRE(rt.bodies.size() == 1);
@@ -582,12 +584,13 @@ TEST_CASE("RunTopology rejects a multi-body study (v1 is single-body)",
   load(cbB, 1, fem::LoadType::Force);
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunTopology(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunTopology(doc, s, rt, &err));
   CHECK(err.find("single") != std::string::npos);
 }
 
 TEST_CASE("Topology result persists and reloads through the directory format",
           "[topopt][mesh][serialize][slow]") {
+  MEMORY_CEILING(0.013, 0, 2700);
   namespace fs = std::filesystem;
   fem::Study study;
   Document doc = MakeTopoDoc(&study);
@@ -597,7 +600,7 @@ TEST_CASE("Topology result persists and reloads through the directory format",
   sim.RestoreStudy(study);
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunTopology(doc, *sim.StudyForRun(studyId), rt, &err));
+  REQUIRE_RUN(fem::RunTopology(doc, *sim.StudyForRun(studyId), rt, &err));
   const std::vector<double> density = rt.bodies[0].density; // copy to compare
   sim.StoreStudyResults(studyId, std::move(rt));
 

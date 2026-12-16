@@ -45,9 +45,14 @@ from lobole.sdk import connect  # noqa: E402
 from fem_smoke import build_bar  # noqa: E402
 from slider_crank import build as build_crank  # noqa: E402
 from smoke_app import launch  # noqa: E402
+
 import host_load  # noqa: E402
 from smoke_shapes import box, cylinder  # noqa: E402
 from tolerances_smoke import housing  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.25, "dofs": 34000, "elements": 6100}
 
 
 def expect(condition, message):
@@ -569,14 +574,13 @@ def mesher_available(d):
     return bool(feats.get("fem") and feats.get("mesher"))
 
 
-
 def off_frame(binary):
     """A slow check runs beside the frame
     (docs/requirements/README.md#checking-is-a-job): the measure holds 2 s, and the instance answers
     another client's calls meanwhile."""
     hold = 2.0
     env = dict(os.environ, LOBOLE_TEST_REQUIREMENT_MS=str(int(hold * 1000)))
-    with launch(binary, env=env) as app:
+    with launch(binary, env=env, memory_ceiling=MEMORY_CEILING) as app:
         d = Client(app.port, timeout=300)
         other = Client(app.port, timeout=30)
         a = connect(app.port)
@@ -784,7 +788,8 @@ def several_at_once(binary):
     hold = 1.5
 
     def run(env):
-        with launch(binary, env=dict(os.environ, **env)) as app:
+        with launch(binary, env=dict(os.environ, **env),
+                    memory_ceiling=MEMORY_CEILING) as app:
             d = Client(app.port, timeout=300)
             a = connect(app.port)
             _, axle, _, _ = build_crank(a, 20.0, 70.0)
@@ -849,7 +854,7 @@ def main():
     binary = sys.argv[1]
     off_frame(binary)
     several_at_once(binary)
-    with launch(binary) as app:
+    with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
         d = Client(app.port, timeout=300)
         study, created_by, _, load_face = build_bar(d)
         d.call("set_variable", name="yield_mpa", expression="250")
@@ -988,7 +993,7 @@ def reported_requirement(binary):
     import shutil
     tmp = tempfile.mkdtemp(prefix="lobole_rep_smoke_")
     try:
-        with launch(binary) as app:
+        with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
             a = connect(app.port)
             d = Client(app.port, timeout=120)
             build_bar(d)

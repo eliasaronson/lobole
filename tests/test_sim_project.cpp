@@ -30,6 +30,7 @@
 #include "ui/StudyHost.h"
 #include "ui/VariableActions.h" // GlobalUndo
 
+#include "MemoryRefusal.h"
 #include "TestPaths.h"
 
 #include <nlohmann/json.hpp>
@@ -498,6 +499,7 @@ void PumpUntil(ui::AppState& state, const std::function<bool()>& done) {
 #ifdef HAVE_NETGEN
 TEST_CASE("A simulation tab's study runs through the app and lands in it",
           "[fem][simdoc][jobs]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   ui::AppState state = StateWithBar();
   const uint64_t partId = state.parts[0].id;
   fem::SimDocument made;
@@ -521,7 +523,7 @@ TEST_CASE("A simulation tab's study runs through the app and lands in it",
   REQUIRE(sim != nullptr);
   CHECK(ui::ActiveSimSlotId(state) == 0);
   std::string err;
-  REQUIRE(ui::RunSimStudyAndCache(state, simSlot, studyId, &err));
+  REQUIRE_RUN(ui::RunSimStudyAndCache(state, simSlot, studyId, &err));
   INFO(err);
   const fem::StudyRuntime* rt = sim->StudyResults(studyId);
   REQUIRE(rt != nullptr);
@@ -556,6 +558,7 @@ TEST_CASE("A simulation tab's study runs through the app and lands in it",
   const uint64_t epoch = sim->StudyResultsEpoch();
   ui::SetActivePart(state, 1);
   PumpUntil(state, [&] { return !ui::BackgroundJobRunning(state, "study"); });
+  ActOnOffThreadMemoryRefusals(); // the job's worker refused it on memory
   sim = ui::SimBySlotId(state, simSlot);
   CHECK(sim->StudyResultsEpoch() > epoch);
   CHECK(sim->StudyResults(studyId)->bodies[0].results.maxVonMises > 0.0);
@@ -563,7 +566,7 @@ TEST_CASE("A simulation tab's study runs through the app and lands in it",
 
   // Meshing alone keeps the report under the simulation's slot; the check
   // reads it until the subject moves.
-  REQUIRE(ui::MeshSimStudyNow(state, simSlot, studyId, &err));
+  REQUIRE_RUN(ui::MeshSimStudyNow(state, simSlot, studyId, &err));
   const ui::MeshReport* report = ui::SimMeshReportFor(state, simSlot, studyId);
   REQUIRE(report != nullptr);
   REQUIRE(report->bodies.size() == 1);
@@ -595,12 +598,13 @@ TEST_CASE("A simulation tab's study runs through the app and lands in it",
   CHECK_THAT(err, ContainsSubstring("not a topology study"));
 
   // A simulation that is gone takes nothing.
-  CHECK_FALSE(ui::RunSimStudyAndCache(state, 999999, studyId, &err));
+  CHECK_FALSE_RUN(ui::RunSimStudyAndCache(state, 999999, studyId, &err));
   CHECK_THAT(err, ContainsSubstring("no such simulation"));
 }
 
 TEST_CASE("An assembly simulation's study runs on the placed part",
           "[fem][simdoc][jobs]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   ui::AppState state = StateWithBar();
   const uint64_t partId = state.parts[0].id;
   const Document& bar = *state.document;
@@ -646,7 +650,7 @@ TEST_CASE("An assembly simulation's study runs on the placed part",
   CHECK(ctx.placedBodies(occ).size() == 1);
 
   std::string err;
-  REQUIRE(ui::RunSimStudyAndCache(state, simSlot, studyId, &err));
+  REQUIRE_RUN(ui::RunSimStudyAndCache(state, simSlot, studyId, &err));
   INFO(err);
   const fem::StudyRuntime* rt = sim->StudyResults(studyId);
   REQUIRE(rt != nullptr);

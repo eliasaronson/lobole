@@ -27,7 +27,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch  # noqa: E402
+
 import smoke_shapes as shapes  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.18, "dofs": 14000, "elements": 20300}
 
 SKIP = 77
 
@@ -70,7 +75,7 @@ def frame(d, name, origin):
 
 def main():
     binary = os.path.abspath(sys.argv[1])
-    with launch(binary) as app:
+    with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
         d = app.client
         if not d.call("ping").get("features", {}).get("mesher"):
             print("reaction_loads_smoke: SKIP (built without Netgen)")

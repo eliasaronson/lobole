@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "CostCheck.h"
+#include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -161,7 +162,7 @@ TEST_CASE("A thin skin is refused before Netgen starts, naming the wall",
     const std::size_t runs = fem::NetgenRuns();
     const auto t0 = std::chrono::steady_clock::now();
     fem::StudyJobInput input;
-    CHECK_FALSE(fem::MeshPlannedStudy(plan, input, &err));
+    CHECK_FALSE_RUN(fem::MeshPlannedStudy(plan, input, &err));
     INFO(err);
     CHECK(fem::NetgenRuns() == runs); // Netgen was never handed the shape
     CHECK(SecondsSince(t0) < 1.0);
@@ -186,7 +187,7 @@ TEST_CASE("A thin skin is refused before Netgen starts, naming the wall",
     const std::size_t runs = fem::NetgenRuns();
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<fem::StudyBodyMesh> meshes;
-    CHECK_FALSE(fem::MeshPlanned(plan, meshes, &err));
+    CHECK_FALSE_RUN(fem::MeshPlanned(plan, meshes, &err));
     INFO(err);
     CHECK(fem::NetgenRuns() == runs);
     CHECK(SecondsSince(t0) < 1.0);
@@ -208,6 +209,7 @@ TEST_CASE("check_study lists a mesh the instance cannot hold",
           "[fem][meshestimate][check]") {
   // Ten square metres of 1.2 mm skin at 2 mm: no machine holds it,
   // whatever this one has. Nothing is meshed.
+  const MemoryRefusalExpected expected;
   Document doc;
   fem::Study s = SkinStudy(doc, 4000.0, 2500.0, 1.2, 2.0);
   const std::size_t runs = fem::NetgenRuns();
@@ -221,6 +223,7 @@ TEST_CASE("check_study lists a mesh the instance cannot hold",
 
 TEST_CASE("A static solve that will not fit is refused before it assembles",
           "[fem][meshestimate]") {
+  MEMORY_CEILING(0.15, 6800, 1100);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -228,13 +231,13 @@ TEST_CASE("A static solve that will not fit is refused before it assembles",
   fem::Study s = SkinStudy(doc, 60.0, 20.0, 5.0, 4.0);
   fem::StudyJobInput input;
   std::string err;
-  REQUIRE(fem::PrepareStudy(doc, s, input, &err));
+  REQUIRE_RUN(fem::PrepareStudy(doc, s, input, &err));
   const std::size_t tets = input.bodies[0].mesh.tets.size();
   fem::SolveOptions options;
   // Under what its assembly needs, over what its mesh took.
   options.availableBytes = fem::kStaticSolveBytesPerTet * tets / 2;
   fem::StudyRuntime rt;
-  CHECK_FALSE(fem::SolvePreparedStudy(input, rt, &err, options));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(input, rt, &err, options));
   INFO(err);
   CHECK_THAT(err, ContainsSubstring("a static solve of " +
                                     std::to_string(tets) + " elements"));
@@ -560,7 +563,7 @@ TEST_CASE("calibrate the static solve's memory", "[.][solve-calibrate]") {
     }
     fem::StudyJobInput input;
     std::string err;
-    REQUIRE(fem::PrepareStudy(doc, s, input, &err));
+    REQUIRE_RUN(fem::PrepareStudy(doc, s, input, &err));
     const size_t tets = input.bodies[0].mesh.tets.size();
     const size_t nodes = input.bodies[0].mesh.nodes.size();
 #if defined(__GLIBC__)

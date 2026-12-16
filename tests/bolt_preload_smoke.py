@@ -19,7 +19,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from smoke_app import launch  # noqa: E402
+
 import smoke_shapes as shapes  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.19, "dofs": 1000, "elements": 22000}
 
 SKIP = 77  # ctest SKIP_RETURN_CODE: built without Netgen
 
@@ -158,7 +163,7 @@ def run(d):
 
 def main():
     try:
-        with launch(sys.argv[1]) as app:
+        with launch(sys.argv[1], memory_ceiling=MEMORY_CEILING) as app:
             run(app.client)
             return 0
     except Exception as e:

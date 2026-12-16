@@ -20,6 +20,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "common/ChildProcess.h"
 #include "core/Document.h"
@@ -227,6 +228,7 @@ double Rel(double a, double b) {
 
 TEST_CASE("CalculiX solves a hand-made cantilever as the in-house solver does",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.14, 3000, 480);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   const fem::StudyJobBody jb = HandCantilever();
@@ -244,8 +246,8 @@ TEST_CASE("CalculiX solves a hand-made cantilever as the in-house solver does",
   options.calculix = RunWith(*ccx, scratch.dir / "runs");
   std::vector<fem::FemResults> theirs;
   fem::SolveReport report;
-  REQUIRE(fem::SolveBodyOnCalculix(jb, mats, rhs, kHeavy, options, theirs,
-                                   report, &err));
+  REQUIRE_RUN(fem::SolveBodyOnCalculix(jb, mats, rhs, kHeavy, options, theirs,
+                                       report, &err));
   INFO(err);
   REQUIRE(theirs.size() == 1);
   CHECK(report.solver == ccx->Name());
@@ -299,7 +301,7 @@ TEST_CASE("no CalculiX: every way to install it is named, and nothing starts",
   in.gravity = kHeavy / 1000.0;
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err));
   CHECK_THAT(err, ContainsSubstring("CalculiX"));
   CHECK(rt.bodies.empty());
 }
@@ -332,7 +334,7 @@ TEST_CASE("CalculiX solves static, buckling and thermal studies, and a "
   in.bodies.push_back(HandCantilever());
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err));
   CHECK_THAT(err, ContainsSubstring("solved in-house"));
 
   // So does a file: the study loads as nothing else.
@@ -360,6 +362,7 @@ TEST_CASE("CalculiX solves static, buckling and thermal studies, and a "
 TEST_CASE("a CalculiX failure is refused with its own *ERROR line, and its "
           "run is kept",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.12, 3000, 0);
   Scratch scratch;
   std::string why;
   const auto fake = fem::ProbeCalculix(
@@ -376,8 +379,8 @@ TEST_CASE("a CalculiX failure is refused with its own *ERROR line, and its "
   std::vector<fem::FemResults> out;
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   CHECK_THAT(err, ContainsSubstring(
                       "*ERROR in calinput: the deck is not what I wanted"));
   CHECK_THAT(err, !ContainsSubstring("second complaint"));
@@ -391,6 +394,7 @@ TEST_CASE("a CalculiX failure is refused with its own *ERROR line, and its "
 
 TEST_CASE("a CalculiX run past timeout_s is killed and refused",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.12, 3000, 0);
   Scratch scratch;
   const fs::path pidFile = scratch.dir / "pid";
   const auto fake =
@@ -407,8 +411,8 @@ TEST_CASE("a CalculiX run past timeout_s is killed and refused",
   fem::SolveReport report;
   std::string err;
   const auto t0 = std::chrono::steady_clock::now();
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   const double took =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
           .count();
@@ -421,6 +425,7 @@ TEST_CASE("a CalculiX run past timeout_s is killed and refused",
 
 TEST_CASE("a cancelled CalculiX run leaves no ccx and no run directory",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.12, 3000, 0);
   Scratch scratch;
   const fs::path pidFile = scratch.dir / "pid";
   const auto fake =
@@ -440,8 +445,8 @@ TEST_CASE("a cancelled CalculiX run leaves no ccx and no run directory",
   std::vector<fem::FemResults> out;
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   CHECK(err == "cancelled");
   long pid = 0;
   std::ifstream(pidFile) >> pid;
@@ -451,6 +456,7 @@ TEST_CASE("a cancelled CalculiX run leaves no ccx and no run directory",
 
 TEST_CASE("ccx factors on one thread, whatever the machine has",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.12, 3000, 0);
   // SPOOLES's multithreaded factorisation races: Ubuntu's ccx 2.21 answered
   // a bar wrongly about once in a hundred runs on a loaded machine, and the
   // residual rule refused it. Every other phase may use the workers.
@@ -468,8 +474,8 @@ TEST_CASE("ccx factors on one thread, whatever the machine has",
   std::vector<fem::FemResults> out;
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   std::ifstream in(envFile);
   REQUIRE(in);
   std::set<std::string> env;
@@ -498,8 +504,8 @@ TEST_CASE("a CalculiX run larger than the memory free is refused before it "
   std::vector<fem::FemResults> out;
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   CHECK(told > run->availableBytes);
   CHECK_THAT(err, ContainsSubstring("0.00 GB is free"));
   CHECK_THAT(err, ContainsSubstring("degrees of freedom"));
@@ -509,6 +515,7 @@ TEST_CASE("a CalculiX run larger than the memory free is refused before it "
 
 TEST_CASE("an answer that does not solve our own stiffness is refused",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.12, 3000, 480);
   // A stand-in that prints a displacement that is no answer at all: one
   // millimetre at every node along x. Held to our K, it is refused.
   Scratch scratch;
@@ -532,8 +539,8 @@ TEST_CASE("an answer that does not solve our own stiffness is refused",
   std::vector<fem::FemResults> out;
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   CHECK_THAT(err, ContainsSubstring("does not solve this study's own "
                                     "stiffness"));
   CHECK_THAT(err, ContainsSubstring("the run is kept in"));
@@ -542,12 +549,13 @@ TEST_CASE("an answer that does not solve our own stiffness is refused",
 TEST_CASE("a CalculiX result is saved naming its solver, an in-house one "
           "naming none",
           "[fem][calculix][serialize]") {
+  MEMORY_CEILING(0.14, 3000, 480);
   fem::StudyJobInput in;
   in.bodies.push_back(HandCantilever());
   in.gravity = kHeavy / 1000.0;
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::SolvePreparedStudy(in, rt, &err));
+  REQUIRE_RUN(fem::SolvePreparedStudy(in, rt, &err));
   nlohmann::json j;
   REQUIRE(DocumentIO::StudyResultToJson(rt, j));
   CHECK_FALSE(j.contains("solver"));
@@ -690,6 +698,7 @@ fem::StudyJobInput Meshed(Document& doc, fem::Study& s) {
 TEST_CASE("CalculiX and the in-house solver agree on a column clamped at its "
           "base, pushed sideways and weighed",
           "[fem][calculix][run]") {
+  MEMORY_CEILING(0.34, 61000, 12000);
   REQUIRE_CCX(ccx);
   Document doc;
   auto box =
@@ -714,6 +723,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a column clamped at its "
 TEST_CASE("CalculiX and the in-house solver agree on a lug on a pin held from "
           "turning, a lever on two free pins",
           "[fem][calculix][run][heavy_fem]") {
+  MEMORY_CEILING(0.29, 50000, 8700);
   REQUIRE_CCX(ccx);
   Document doc;
   auto plate =
@@ -771,6 +781,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a lug on a pin held from "
 TEST_CASE("CalculiX and the in-house solver agree on rollers, a cylindrical "
           "support and a prescribed displacement",
           "[fem][calculix][run][supports]") {
+  MEMORY_CEILING(0.15, 11000, 2100);
   REQUIRE_CCX(ccx);
   Document doc;
   const glm::dvec3 dir = glm::normalize(glm::dvec3(1.0, 0.4, 0.2));
@@ -809,6 +820,7 @@ TEST_CASE("CalculiX and the in-house solver agree on rollers, a cylindrical "
 TEST_CASE("CalculiX and the in-house solver agree on a shaft under a torque "
           "and a remote load",
           "[fem][calculix][run]") {
+  MEMORY_CEILING(0.25, 35000, 6800);
   REQUIRE_CCX(ccx);
   Document doc;
   auto cyl = std::make_unique<CylinderFeature>("Shaft", glm::dvec3(0, 0, 0),
@@ -836,6 +848,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a shaft under a torque "
 
 TEST_CASE("CalculiX and the in-house solver agree on a pull on part of a face",
           "[fem][calculix][run]") {
+  MEMORY_CEILING(0.26, 36000, 6300);
   REQUIRE_CCX(ccx);
   Document doc;
   auto box =
@@ -866,6 +879,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a pull on part of a face",
 TEST_CASE("CalculiX and the in-house solver agree on a steel block bonded to "
           "an aluminium one",
           "[fem][calculix][run]") {
+  MEMORY_CEILING(0.16, 13000, 2800);
   REQUIRE_CCX(ccx);
   auto lower = std::make_unique<Document>();
   auto upper = std::make_unique<Document>();
@@ -932,7 +946,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a steel block bonded to "
   std::string err;
   REQUIRE(fem::PlanAssemblyStudy(asmDoc, s, ctx, plan, &err));
   fem::StudyJobInput input;
-  REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, input, &err));
   REQUIRE(input.bodies.size() == 1);
   REQUIRE(input.bodies[0].materials.size() == 2);
   SolveBoth(input, *ccx, "bonded steel on aluminium");
@@ -940,6 +954,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a steel block bonded to "
 
 TEST_CASE("the deck export_study_inp writes is one ccx runs",
           "[fem][calculix][run]") {
+  MEMORY_CEILING(0.011, 0, 750);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   Document doc;
@@ -1039,6 +1054,7 @@ void BucklingBoth(fem::StudyJobInput input, const fem::CalculixInstall& ccx,
 TEST_CASE("CalculiX and the in-house solver buckle a column at the same "
           "factors",
           "[fem][calculix][buckling][run]") {
+  MEMORY_CEILING(0.17, 15000, 2500);
   REQUIRE_CCX(ccx);
   Document doc;
   auto box =
@@ -1064,6 +1080,7 @@ TEST_CASE("CalculiX and the in-house solver buckle a column at the same "
 TEST_CASE("CalculiX and the in-house solver buckle a bracket on a pin at the "
           "same factors",
           "[fem][calculix][buckling][run]") {
+  MEMORY_CEILING(0.18, 17000, 2600);
   REQUIRE_CCX(ccx);
   Document doc;
   auto plate =
@@ -1100,6 +1117,7 @@ TEST_CASE("CalculiX and the in-house solver buckle a bracket on a pin at the "
 TEST_CASE("CalculiX and the in-house solver buckle a shaft under a torque "
           "and a remote load at the same factors",
           "[fem][calculix][buckling][run]") {
+  MEMORY_CEILING(0.21, 26000, 5400);
   REQUIRE_CCX(ccx);
   Document doc;
   auto cyl = std::make_unique<CylinderFeature>("Shaft", glm::dvec3(0, 0, 0),
@@ -1129,6 +1147,7 @@ TEST_CASE("CalculiX and the in-house solver buckle a shaft under a torque "
 TEST_CASE("CalculiX and the in-house solver buckle a steel column bonded to "
           "an aluminium one at the same factors",
           "[fem][calculix][buckling][run]") {
+  MEMORY_CEILING(0.18, 18000, 2900);
   REQUIRE_CCX(ccx);
   auto lower = std::make_unique<Document>();
   auto upper = std::make_unique<Document>();
@@ -1196,7 +1215,7 @@ TEST_CASE("CalculiX and the in-house solver buckle a steel column bonded to "
   std::string err;
   REQUIRE(fem::PlanAssemblyStudy(asmDoc, s, ctx, plan, &err));
   fem::StudyJobInput input;
-  REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, input, &err));
   REQUIRE(input.bodies.size() == 1);
   REQUIRE(input.bodies[0].materials.size() == 2);
   BucklingBoth(input, *ccx, "bonded steel on aluminium");
@@ -1208,6 +1227,7 @@ TEST_CASE("CalculiX and the in-house solver buckle a steel column bonded to "
 // on the way in -- does not balance our K.
 TEST_CASE("a deck a tenth of a percent away from its study is refused",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.12, 3000, 480);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   const auto stiffer = fem::ProbeCalculix(
@@ -1221,8 +1241,8 @@ TEST_CASE("a deck a tenth of a percent away from its study is refused",
   std::vector<fem::FemResults> out;
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options, out,
-                                       report, &err));
+  CHECK_FALSE_RUN(fem::SolveBodyOnCalculix(jb, {jb.mat}, {{}}, kHeavy, options,
+                                           out, report, &err));
   CHECK_THAT(err, ContainsSubstring("does not balance this study's own "
                                     "stiffness"));
 }
@@ -1366,7 +1386,7 @@ TEST_CASE("a nonlinear study is refused in-house, on another analysis, with "
   in.bodies.push_back(HandCantilever());
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err));
   CHECK_THAT(err, ContainsSubstring("in-house solver is linear"));
   CHECK(rt.bodies.empty());
 }
@@ -1374,6 +1394,7 @@ TEST_CASE("a nonlinear study is refused in-house, on another analysis, with "
 TEST_CASE("a nonlinear run that stops converging is refused with the load "
           "it reached, and nothing is stored",
           "[fem][calculix][nonlinear]") {
+  MEMORY_CEILING(0.13, 3000, 0);
   Scratch scratch;
   fem::CalculixInstall ccx;
   ccx.path = StallingCcx(scratch.dir, 0.4);
@@ -1389,7 +1410,7 @@ TEST_CASE("a nonlinear run that stops converging is refused with the load "
   options.calculix = RunWith(ccx, scratch.dir / "runs");
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err, options));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err, options));
   INFO(err);
   CHECK_THAT(err, ContainsSubstring("stopped converging at 40 % of the load"));
   CHECK_THAT(err, ContainsSubstring("increment size smaller than minimum"));
@@ -1497,7 +1518,7 @@ TEST_CASE("a contact is refused where a nonlinear study is: in-house, on "
   in.bodies.back().contacts.push_back(pair);
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::SolvePreparedStudy(in, rt, &err));
+  CHECK_FALSE_RUN(fem::SolvePreparedStudy(in, rt, &err));
   CHECK_THAT(err, ContainsSubstring("a study with a contact solves on"));
   CHECK(rt.bodies.empty());
 }
@@ -1628,6 +1649,7 @@ const CADMaterials::MaterialProperties& Steel() {
 TEST_CASE("a cantilever at P L^2 / EI = 1 bends as Bisshopp and Drucker's "
           "elastica, where linear theory is 10 % out",
           "[fem][calculix][nonlinear]") {
+  MEMORY_CEILING(0.15, 12000, 1300);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   Document doc;
@@ -1690,6 +1712,7 @@ TEST_CASE("a cantilever at P L^2 / EI = 1 bends as Bisshopp and Drucker's "
 TEST_CASE("at a load too small to deform it, a large-deformation run answers "
           "the linear one: a pressure, a torque, a remote load and a pin",
           "[fem][calculix][nonlinear]") {
+  MEMORY_CEILING(0.2, 23000, 4700);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   // A shaft under a torque and a remote load, a plate under a pressure on a
@@ -1727,7 +1750,7 @@ TEST_CASE("at a load too small to deform it, a large-deformation run answers "
     fem::ConvergeOptions never;
     never.mode = fem::ConvergeMode::Never;
     std::string err;
-    REQUIRE(fem::RunStudy(doc, s, own, never, &err));
+    REQUIRE_RUN(fem::RunStudy(doc, s, own, never, &err));
   }
   s.nonlinear.largeDeformation = true;
   const fem::StudyRuntime theirs = RunNonlinear(doc, s, *ccx, scratch, nullptr);
@@ -1750,6 +1773,7 @@ TEST_CASE("at a load too small to deform it, a large-deformation run answers "
 TEST_CASE("a shallow arch snaps through at its closed form's load, half its "
           "linear buckling factor",
           "[fem][calculix][nonlinear][slow][asan_slow]") {
+  MEMORY_CEILING(0.31, 45000, 8500);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   // A circular arch between two pins, a rectangular h x b section, rise e
@@ -1853,6 +1877,7 @@ TEST_CASE("a shallow arch snaps through at its closed form's load, half its "
 TEST_CASE("a column seeded with its first mode peaks below its linear factor, "
           "and nearer it as the seed shrinks",
           "[fem][calculix][nonlinear][slow]") {
+  MEMORY_CEILING(0.16, 12000, 1800);
   REQUIRE_CCX(ccx);
   std::vector<double> peaks;
   double linear = 0.0;
@@ -1992,6 +2017,7 @@ fem::StudyRuntime RunContact(const fem::StudyPlan& plan,
 TEST_CASE("a block on the ground lifts off under a moment only past its "
           "kern, its contact carrying the load where statics says",
           "[fem][calculix][contact]") {
+  MEMORY_CEILING(0.17, 15000, 2800);
   REQUIRE_CCX(ccx);
   // A 20 x 20 x 40 steel block standing on a frictionless rigid floor, a
   // force P down at the top, e off the axis (a remote load: P/A plus the
@@ -2087,6 +2113,7 @@ TEST_CASE("a block on the ground lifts off under a moment only past its "
 TEST_CASE("a thin bridge held by its contact alone is held by its contact, "
           "not by the weak springs",
           "[fem][calculix][contact]") {
+  MEMORY_CEILING(0.29, 45000, 7600);
   REQUIRE_CCX(ccx);
   // A 1 mm steel strip 60 x 6 on two 4 mm feet, standing on a
   // frictionless rigid floor, pressed down by 1 N over its top. Its span
@@ -2155,6 +2182,7 @@ TEST_CASE("a thin bridge held by its contact alone is held by its contact, "
 TEST_CASE("a part on a frictionless contact pushed sideways is refused: the "
           "weak springs would hold it",
           "[fem][calculix][contact]") {
+  MEMORY_CEILING(0.14, 4700, 800);
   REQUIRE_CCX(ccx);
   // What the equilibrium check on the weak springs exists for: nothing
   // but they resist the push along a frictionless floor, so they carry it
@@ -2186,7 +2214,8 @@ TEST_CASE("a part on a frictionless contact pushed sideways is refused: the "
   converge.mode = fem::ConvergeMode::Never;
   fem::StudyJobInput input;
   fem::StudyRuntime rt;
-  CHECK_FALSE(fem::SolveConverged(plan, input, rt, converge, &err, options));
+  CHECK_FALSE_RUN(
+      fem::SolveConverged(plan, input, rt, converge, &err, options));
   CHECK_THAT(err, Catch::Matchers::ContainsSubstring("weak springs"));
   CHECK_THAT(err, Catch::Matchers::ContainsSubstring("friction"));
 }
@@ -2245,6 +2274,7 @@ void AddBall(Document& doc, double R, double at, double cap, double stem) {
 TEST_CASE("a steel ball pressed on a rigid flat touches over Hertz's "
           "circle",
           "[fem][calculix][contact][slow]") {
+  MEMORY_CEILING(0.41, 69000, 17000);
   REQUIRE_CCX(ccx);
   // Hertz: a sphere of radius R pressed with F on a rigid flat touches over
   // a circle of radius a = (3 F R / 4 E*)^(1/3), E* = E / (1 - nu^2), its
@@ -2332,6 +2362,7 @@ TEST_CASE("a steel ball pressed on a rigid flat touches over Hertz's "
 TEST_CASE("a block standing on a slab, each meshed, presses where statics "
           "says",
           "[fem][calculix][contact]") {
+  MEMORY_CEILING(0.15, 12000, 2200);
   REQUIRE_CCX(ccx);
   // A contact participant: a 20 x 20 x 30 steel block (meshed apart, held
   // by its contact alone) standing on a 40 x 40 x 10 aluminium slab clamped
@@ -2587,6 +2618,7 @@ TEST_CASE("a plastic study is refused where a nonlinear one is, and on a "
 TEST_CASE("under its yield a plastic run reads CalculiX's own stress, which "
           "is the elastic one",
           "[fem][calculix][plasticity]") {
+  MEMORY_CEILING(0.14, 7700, 860);
   REQUIRE_CCX(ccx);
   // The stress of a plastic run is read at the Gauss points, not computed
   // from U: below yield it must be the elastic stress of the same U, node
@@ -2651,6 +2683,7 @@ TEST_CASE("under its yield a plastic run reads CalculiX's own stress, which "
 TEST_CASE("a bar pressed past its yield yields uniformly, as its hardening "
           "line says, and is left shorter by its plastic strain",
           "[fem][calculix][plasticity]") {
+  MEMORY_CEILING(0.14, 3700, 680);
   REQUIRE_CCX(ccx);
   // A 10 x 10 x 40 steel bar standing on a frictionless ground, pressed
   // down on its top face to sigma = 300 MPa. Nothing holds its sides or
@@ -2758,6 +2791,7 @@ TEST_CASE("a bar pressed past its yield yields uniformly, as its hardening "
 TEST_CASE("a rectangular bar bent past its yield collapses at its plastic "
           "moment, M_p = f_y b h^2 / 4",
           "[fem][calculix][plasticity][slow]") {
+  MEMORY_CEILING(0.17, 15000, 2100);
   REQUIRE_CCX(ccx);
   // A b x h x L bar clamped at one end and bent by a moment M about x at
   // the other (a torque about a transverse axis: the linear traction of
@@ -2938,6 +2972,7 @@ void HeatFin(fem::FemMesh& mesh, fem::HeatLoads& loads,
 
 TEST_CASE("CalculiX and the in-house solver agree on a fin's heat",
           "[fem][calculix][thermal]") {
+  MEMORY_CEILING(0.12, 2100, 0);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   fem::FemMesh mesh;
@@ -2946,18 +2981,18 @@ TEST_CASE("CalculiX and the in-house solver agree on a fin's heat",
   HeatFin(mesh, loads, mats);
   fem::HeatSolution own;
   std::string err;
-  REQUIRE(fem::SolveHeat(mesh, mats, loads, {}, own, &err));
+  REQUIRE_RUN(fem::SolveHeat(mesh, mats, loads, {}, own, &err));
   fem::SolveOptions options;
   options.calculix = RunWith(*ccx, scratch.dir / "runs");
   std::vector<double> T;
-  REQUIRE(fem::HeatOnCalculix(mesh, mats, loads, "Fin", options, T, &err));
+  REQUIRE_RUN(fem::HeatOnCalculix(mesh, mats, loads, "Fin", options, T, &err));
   INFO(err);
   fem::GivenTemperatures given;
   given.temperature = &T;
   given.precision = fem::kCalculixDatPrecision;
   given.name = ccx->Name();
   fem::HeatSolution theirs;
-  REQUIRE(fem::SolveHeat(mesh, mats, loads, {}, theirs, &err, &given));
+  REQUIRE_RUN(fem::SolveHeat(mesh, mats, loads, {}, theirs, &err, &given));
   double worstT = 0.0;
   for (size_t n = 0; n < T.size(); ++n)
     worstT = std::max(worstT, std::abs(T[n] - own.temperature[n]) /
@@ -2980,6 +3015,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a fin's heat",
 
 TEST_CASE("a heat deck a tenth of a percent away from its study is refused",
           "[fem][calculix][thermal]") {
+  MEMORY_CEILING(0.12, 2100, 0);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   fem::FemMesh mesh;
@@ -2992,13 +3028,13 @@ TEST_CASE("a heat deck a tenth of a percent away from its study is refused",
   options.calculix = RunWith(*ccx, scratch.dir / "runs");
   std::vector<double> T;
   std::string err;
-  REQUIRE(fem::HeatOnCalculix(mesh, off, loads, "Fin", options, T, &err));
+  REQUIRE_RUN(fem::HeatOnCalculix(mesh, off, loads, "Fin", options, T, &err));
   fem::GivenTemperatures given;
   given.temperature = &T;
   given.precision = fem::kCalculixDatPrecision;
   given.name = ccx->Name();
   fem::HeatSolution theirs;
-  CHECK_FALSE(fem::SolveHeat(mesh, mats, loads, {}, theirs, &err, &given));
+  CHECK_FALSE_RUN(fem::SolveHeat(mesh, mats, loads, {}, theirs, &err, &given));
   CHECK_THAT(err, Catch::Matchers::ContainsSubstring("differ"));
 }
 
@@ -3074,6 +3110,7 @@ struct HeatedBar {
 TEST_CASE("CalculiX and the in-house solver agree on a thermal study and a "
           "static one under its temperature",
           "[fem][calculix][thermal]") {
+  MEMORY_CEILING(0.14, 4800, 710);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   HeatedBar bar(5.0);
@@ -3126,6 +3163,7 @@ TEST_CASE("CalculiX and the in-house solver agree on a thermal study and a "
 TEST_CASE("a steel bar clamped along its axis, heated past yield and cooled, "
           "keeps the plastic strain its hardening line says",
           "[fem][calculix][thermal][plasticity]") {
+  MEMORY_CEILING(0.14, 3700, 680);
   REQUIRE_CCX(ccx);
   // A 10 x 10 x 40 steel bar between two frictionless grounds, heated
   // uniformly by 200 K: held along its axis and free across it, its strain
@@ -3223,6 +3261,7 @@ TEST_CASE("a steel bar clamped along its axis, heated past yield and cooled, "
 TEST_CASE("a steel and brass strip bonded in an assembly curls as "
           "Timoshenko's bimetal, in-house and on CalculiX",
           "[fem][calculix][thermal][heavy_fem]") {
+  MEMORY_CEILING(0.63, 120000, 23000);
   REQUIRE_CCX(ccx);
   const double L = 40.0, b = 5.0, t = 0.5;
   auto lower = std::make_unique<Document>();
@@ -3290,7 +3329,7 @@ TEST_CASE("a steel and brass strip bonded in an assembly curls as "
   REQUIRE(fem::PlanAssemblyStudy(asmDoc, s, ctx, plan, &err));
   INFO(err);
   fem::StudyJobInput input;
-  REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, input, &err));
   REQUIRE(input.bodies.size() == 1);
   REQUIRE(input.bodies[0].materials.size() == 2);
   const Agreement a = SolveBoth(input, *ccx, "steel/brass bimetal");
@@ -3302,10 +3341,10 @@ TEST_CASE("a steel and brass strip bonded in an assembly curls as "
   fem::StudyJobInput onCcx = input;
   onCcx.solver = fem::Solver::Calculix;
   fem::StudyRuntime own, theirs;
-  REQUIRE(fem::SolvePreparedStudy(input, own, &err));
+  REQUIRE_RUN(fem::SolvePreparedStudy(input, own, &err));
   fem::SolveOptions options;
   options.calculix = RunWith(*ccx, scratch.dir / "runs");
-  REQUIRE(fem::SolvePreparedStudy(onCcx, theirs, &err, options));
+  REQUIRE_RUN(fem::SolvePreparedStudy(onCcx, theirs, &err, options));
   const fem::FemMesh& mesh = own.bodies[0].mesh;
   std::vector<int> tipFaces;
   for (const auto& tri : mesh.boundary) {
@@ -3349,6 +3388,7 @@ TEST_CASE("a steel and brass strip bonded in an assembly curls as "
 TEST_CASE("an exact answer printed to ccx's seven digits balances a thin bent "
           "sheet's stiffness, and a deck that differs still does not",
           "[fem][calculix]") {
+  MEMORY_CEILING(0.7, 110000, 17000);
   // A 0.5 mm 1.4301 sheet with a 90 degree bend at R 0.75 (1.5 t), each
   // leg 20 mm, meshed at its thickness and its bend at half: a soft part,
   // little energy for how stiff its elements are. Its exact answer
@@ -3512,7 +3552,7 @@ TEST_CASE("CalculiX solves a beam study's frame on B32R beams, beside the "
   cases[2].nodal = {{tip, {0, 0, 0, 50000.0, 0, 0}}};
   cases[3].gravity = {0, 0, -9.81};
   Solution own, theirs;
-  REQUIRE(Solve(model, supports, cases, own, &err));
+  REQUIRE_RUN(Solve(model, supports, cases, own, &err));
   fem::SolveOptions options;
   options.calculix = RunWith(*ccx, scratch.dir / "runs");
   const bool ok = BeamOnCalculix(model, supports, cases, options, theirs, &err);
@@ -3565,8 +3605,8 @@ TEST_CASE("CalculiX solves a beam study's frame on B32R beams, beside the "
   one[0].nodal = {{ell.anchorNodes[1], {100.0, 0, -60.0, 0, 0, 0}}};
   const std::vector<Support> held{BeamFixed(ell.anchorNodes[0], 1)};
   Solution ownEll, theirsEll;
-  REQUIRE(Solve(ell, held, one, ownEll, &err));
-  REQUIRE(BeamOnCalculix(ell, held, one, options, theirsEll, &err));
+  REQUIRE_RUN(Solve(ell, held, one, ownEll, &err));
+  REQUIRE_RUN(BeamOnCalculix(ell, held, one, options, theirsEll, &err));
   const int n = ell.anchorNodes[1];
   for (int k = 0; k < 3; k += 2)
     CHECK(Rel(theirsEll.cases[0].u[n][k], ownEll.cases[0].u[n][k]) < 0.03);
@@ -3668,6 +3708,7 @@ glm::dvec3 ReactionSum(const fem::shell::CaseResult& r) {
 
 TEST_CASE("CalculiX solves a shell model on S6: a simply supported plate",
           "[fem][calculix][shells]") {
+  MEMORY_CEILING(0.17, 20000, 0);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   // Timoshenko & Woinowsky-Krieger table 8: w = 0.00406 q a^4 / D.
@@ -3710,6 +3751,7 @@ TEST_CASE("CalculiX solves a shell model on S6: a simply supported plate",
 TEST_CASE("CalculiX solves a shell model on S6: MacNeal and Harder's pinched "
           "cylinder and hemisphere",
           "[fem][calculix][shells][slow]") {
+  MEMORY_CEILING(0.41, 77000, 0);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   constexpr double kPi = 3.14159265358979323846;
@@ -3781,6 +3823,7 @@ TEST_CASE("CalculiX solves a shell model on S6: MacNeal and Harder's pinched "
 TEST_CASE("CalculiX solves a laminated shell: each ply's fibre where the "
           "section turns it",
           "[fem][calculix][shells]") {
+  MEMORY_CEILING(0.17, 20000, 0);
   REQUIRE_CCX(ccx);
   Scratch scratch;
   // A 100 x 20 strip of one ply, clamped at x = 0 and pushed up at its tip.

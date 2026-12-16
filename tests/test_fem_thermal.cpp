@@ -16,6 +16,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "CostCheck.h"
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -203,15 +204,15 @@ TEST_CASE("a heat solve refuses what it cannot answer", "[fem][thermal]") {
   f.tris = TrisAtPlane(mesh, 0, 0.0, 1e-9);
   f.totalMW = 1000.0;
   flux.fluxes.push_back(f);
-  CHECK_FALSE(fem::SolveHeat(mesh, Conductor(), flux, {}, out, &err));
+  CHECK_FALSE_RUN(fem::SolveHeat(mesh, Conductor(), flux, {}, out, &err));
   CHECK_THAT(err, ContainsSubstring("nowhere to go"));
   fem::HeatLoads held;
   held.held.push_back({1, TrisAtPlane(mesh, 0, 0.0, 1e-9), 20.0});
-  CHECK_FALSE(fem::SolveHeat(mesh, Conductor(0.0), held, {}, out, &err));
+  CHECK_FALSE_RUN(fem::SolveHeat(mesh, Conductor(0.0), held, {}, out, &err));
   CHECK_THAT(err, ContainsSubstring("conductivity"));
   // Two faces that meet, held at two temperatures.
   held.held.push_back({2, TrisAtPlane(mesh, 1, 0.0, 1e-9), 30.0});
-  CHECK_FALSE(fem::SolveHeat(mesh, Conductor(), held, {}, out, &err));
+  CHECK_FALSE_RUN(fem::SolveHeat(mesh, Conductor(), held, {}, out, &err));
   CHECK_THAT(err, ContainsSubstring("two temperatures"));
 }
 
@@ -228,7 +229,7 @@ TEST_CASE("an iterative heat solve answers what the direct one does",
   it.iterativeAboveDofs = 0;
   fem::HeatSolution pcg;
   std::string err;
-  REQUIRE(fem::SolveHeat(mesh, Conductor(), loads, it, pcg, &err));
+  REQUIRE_RUN(fem::SolveHeat(mesh, Conductor(), loads, it, pcg, &err));
   CHECK(pcg.solver == fem::kIterativeSolverName);
   for (size_t n = 0; n < mesh.nodes.size(); ++n)
     CHECK_THAT(pcg.temperature[n], WithinRel(direct.temperature[n], 1e-6));
@@ -273,6 +274,7 @@ fem::FemResults Static(const fem::FemMesh& mesh, const fem::Supports& sup,
 
 TEST_CASE("a bar clamped along its axis and heated carries -E alpha dT",
           "[fem][thermal]") {
+  MEMORY_CEILING(0.14, 5300, 960);
   const fem::FemMesh mesh = Bar();
   fem::Supports sup;
   Hold(mesh, 0, 0.0, 0, sup);
@@ -297,6 +299,7 @@ TEST_CASE("a bar clamped along its axis and heated carries -E alpha dT",
 TEST_CASE("a cube held on every face and heated carries -E alpha dT / "
           "(1 - 2 nu)",
           "[fem][thermal]") {
+  MEMORY_CEILING(0.14, 750, 330);
   const fem::FemMesh mesh = GenerateBoxMesh(3, 3, 3, 30, 30, 30);
   fem::Supports sup;
   for (const fem::FemMesh::BoundaryTri& t : mesh.boundary)
@@ -312,6 +315,7 @@ TEST_CASE("a cube held on every face and heated carries -E alpha dT / "
 TEST_CASE("a free bar under a gradient through its depth bends without "
           "stress, at alpha dT / h",
           "[fem][thermal]") {
+  MEMORY_CEILING(0.15, 6200, 960);
   const fem::FemMesh mesh = Bar();
   // Held statically determinately: a corner in all three, the far corner
   // along its length in two, a third corner in one.
@@ -433,6 +437,7 @@ fem::FaceMotion HeatedStrip(const fem::Material& lower,
 TEST_CASE("a steel and brass strip heated from flat curls as Timoshenko's "
           "bimetal, and a steel pair does not",
           "[fem][thermal][slow]") {
+  MEMORY_CEILING(0.058, 0, 9600);
   // The library's steel (E 210 GPa, nu 0.3, 12e-6/K: EN 1993-1-1 §3.2.6)
   // under C26000 brass (E 110.3 GPa, nu 0.333, 19.2e-6/K: Wieland
   // Concast's datasheet).
@@ -676,6 +681,7 @@ void Tube(Document& doc) {
 TEST_CASE("a pipe held at its bore and cooled outside carries the radial "
           "heat",
           "[fem][thermal]") {
+  MEMORY_CEILING(0.028, 0, 20000);
   Document doc;
   Tube(doc);
   REQUIRE(doc.GetBodies().size() == 1);
@@ -716,6 +722,7 @@ TEST_CASE("a pipe held at its bore and cooled outside carries the radial "
 TEST_CASE("a heated rod peaks at q R^2 / 4k + q R / 2h over its ambient, and "
           "the loop settles it",
           "[fem][thermal]") {
+  MEMORY_CEILING(0.023, 0, 15000);
   Document doc;
   auto rod = std::make_unique<CylinderFeature>("Rod", glm::dvec3(0, 0, 0),
                                                glm::dvec3(0, 0, 1), 10.0, 40.0);
@@ -779,6 +786,7 @@ TEST_CASE("a heated rod peaks at q R^2 / 4k + q R / 2h over its ambient, and "
 
 TEST_CASE("a static study takes a thermal study's temperature on its own mesh",
           "[fem][thermal]") {
+  MEMORY_CEILING(0.14, 4800, 710);
   Document doc;
   auto bar =
       std::make_unique<BoxFeature>("Bar", glm::dvec3(0), 100.0, 10.0, 10.0);
@@ -820,7 +828,7 @@ TEST_CASE("a static study takes a thermal study's temperature on its own mesh",
   {
     fem::StudyRuntime rt;
     std::string err;
-    CHECK_FALSE(fem::RunStudy(doc, st, rt, &err, &siblings));
+    CHECK_FALSE_RUN(fem::RunStudy(doc, st, rt, &err, &siblings));
     CHECK_THAT(err, ContainsSubstring("stress_free_c"));
   }
   st.thermalLoad.hasStressFree = true;
@@ -860,6 +868,7 @@ TEST_CASE("a static study takes a thermal study's temperature on its own mesh",
 constexpr double kThermalCostBoundSeconds = 200.0;
 TEST_CASE("a thermal study of 228k nodes costs what it was measured to",
           "[fem][thermal][slow][asan_slow]") {
+  MEMORY_CEILING(0.37, 0, 400000);
   Document doc;
   auto bar =
       std::make_unique<BoxFeature>("Bar", glm::dvec3(0), 100.0, 20.0, 20.0);
@@ -912,6 +921,7 @@ TEST_CASE("a thermal study of 228k nodes costs what it was measured to",
 // stress, governs.
 TEST_CASE("stress where two materials meet is each material's own",
           "[fem][materials]") {
+  MEMORY_CEILING(0.18, 17000, 2900);
   const double L = 60.0, W = 4.0, H = 4.0, F = 1000.0;
   fem::FemMesh mesh = GenerateBoxMesh(30, 4, 2, L, W, H);
   mesh.tetDomain.clear();

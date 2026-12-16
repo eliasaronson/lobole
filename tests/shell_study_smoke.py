@@ -30,6 +30,11 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch  # noqa: E402
 
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.49, "dofs": 91000, "elements": 17000}
+
+
 SKIP = 77
 W, D, H, T = 60.0, 40.0, 40.0, 2.0
 
@@ -78,7 +83,7 @@ def bracket(d):
 
 def main():
     binary = os.path.abspath(sys.argv[1])
-    with launch(binary) as app:
+    with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
         d = app.client
         if not d.call("ping").get("features", {}).get("mesher"):
             print("shell_study_smoke: SKIP (built without Netgen)")

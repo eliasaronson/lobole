@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "MemoryRefusal.h"
 #include "TestIO.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -138,6 +139,7 @@ TEST_CASE("RemoveIslands takes what holds no support and no load",
 
 TEST_CASE("SolveCases answers each case as its own solve would",
           "[fem][topobuild]") {
+  MEMORY_CEILING(0.14, 1800, 290);
   const double Lx = 60;
   const fem::FemMesh mesh = GenerateBoxMesh(6, 2, 2, Lx, 10, 10);
   const fem::Material steel{210000.0, 0.3};
@@ -510,16 +512,17 @@ Document MakeBar(fem::Study* out) {
 
 TEST_CASE("A keep-out leaves its tets out of the design domain",
           "[topopt][topobuild][mesh]") {
+  MEMORY_CEILING(0.013, 0, 2700);
   fem::Study s;
   Document doc = MakeBar(&s);
   fem::TopoInput plain;
   std::string err;
-  REQUIRE(fem::PrepareTopology(doc, s, plain, &err));
+  REQUIRE_RUN(fem::PrepareTopology(doc, s, plain, &err));
   REQUIRE(plain.cases.size() == 2);
 
   s.keepOuts.push_back({"", {30, -1, 15}, {50, 31, 31}});
   fem::TopoInput cut;
-  REQUIRE(fem::PrepareTopology(doc, s, cut, &err));
+  REQUIRE_RUN(fem::PrepareTopology(doc, s, cut, &err));
   REQUIRE(cut.keepOuts.size() == 1);
   CHECK(cut.keepOuts[0].tets > 0);
   CHECK(cut.mesh.tets.size() == plain.mesh.tets.size() - cut.keepOuts[0].tets);
@@ -533,19 +536,20 @@ TEST_CASE("A keep-out leaves its tets out of the design domain",
   SECTION("one over the support is refused, naming it") {
     s.keepOuts.back() = {"", {-1, -1, -1}, {4, 31, 31}};
     fem::TopoInput bad;
-    CHECK_FALSE(fem::PrepareTopology(doc, s, bad, &err));
+    CHECK_FALSE_RUN(fem::PrepareTopology(doc, s, bad, &err));
     CHECK(err.find("support") != std::string::npos);
   }
   SECTION("a body the part does not have is refused, naming those it has") {
     s.keepOuts.back() = {"worm block", {}, {}};
     fem::TopoInput bad;
-    CHECK_FALSE(fem::PrepareTopology(doc, s, bad, &err));
+    CHECK_FALSE_RUN(fem::PrepareTopology(doc, s, bad, &err));
     CHECK(err.find("'Envelope'") != std::string::npos);
   }
 }
 
 TEST_CASE("A static study of the optimised shape against the solid",
           "[topopt][topobuild][mesh][slow]") {
+  MEMORY_CEILING(0.17, 14000, 2700);
   // In a simulation of the bar, as the shape studies read their topology
   // result from one.
   fem::Study topo;
@@ -562,7 +566,7 @@ TEST_CASE("A static study of the optimised shape against the solid",
   {
     fem::StudyRuntime rt;
     std::string err;
-    REQUIRE(fem::RunTopology(doc, *sim.StudyForRun(topoId), rt, &err));
+    REQUIRE_RUN(fem::RunTopology(doc, *sim.StudyForRun(topoId), rt, &err));
     REQUIRE(rt.caseCompliance.size() == 2);
     rt.solvedPartVersions = ctx.subjectStamps;
     sim.StoreStudyResults(topoId, std::move(rt));
@@ -579,9 +583,9 @@ TEST_CASE("A static study of the optimised shape against the solid",
   const uint64_t solidId = shapeStudy(true);
   fem::StudyRuntime shape, solid;
   std::string err;
-  REQUIRE(fem::RunSimStudy(sim, ctx, shapeId, shape, &err));
+  REQUIRE_RUN(fem::RunSimStudy(sim, ctx, shapeId, shape, &err));
   INFO(err);
-  REQUIRE(fem::RunSimStudy(sim, ctx, solidId, solid, &err));
+  REQUIRE_RUN(fem::RunSimStudy(sim, ctx, solidId, solid, &err));
   REQUIRE(shape.caseNames.size() == 2);
   REQUIRE(shape.bodies.size() == 1);
   REQUIRE(shape.bodies[0].cases.size() == 2);

@@ -12,6 +12,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -338,6 +339,7 @@ TEST_CASE("check_study returns every planted problem at once, each with "
 TEST_CASE("check_study is empty for a study that runs, and finds a region "
           "off its face once there is a mesh",
           "[fem][check][mesher]") {
+  MEMORY_CEILING(0.011, 0, 280);
   Document doc;
   auto box =
       std::make_unique<BoxFeature>("Bar", glm::dvec3(0), 100.0, 10.0, 10.0);
@@ -357,18 +359,18 @@ TEST_CASE("check_study is empty for a study that runs, and finds a region "
   force.magnitude = 100.0;
   force.direction = {0, 0, -1};
   s.loads.push_back(force);
-  CHECK(fem::CheckStudy(doc, s).empty());
+  CHECK_RUN(fem::CheckStudy(doc, s).empty());
 
   // A sphere region nowhere near the face: nothing wrong until a mesh shows
   // it holds no facet.
   s.loads[1].region.kind = fem::LoadRegion::Kind::Sphere;
   s.loads[1].region.center = {50, 5, 500};
   s.loads[1].region.radiusMm = 1.0;
-  CHECK(fem::CheckStudy(doc, s).empty());
+  CHECK_RUN(fem::CheckStudy(doc, s).empty());
   std::vector<fem::StudyBodyMesh> meshes;
   std::string err;
   fem::Study meshed = s;
-  REQUIRE(fem::MeshStudy(doc, meshed, meshes, &err));
+  REQUIRE_RUN(fem::MeshStudy(doc, meshed, meshes, &err));
   std::vector<fem::CheckMesh> view;
   for (const fem::StudyBodyMesh& bm : meshes)
     view.push_back({bm.bodyIndex, &bm.mesh});

@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
@@ -212,6 +213,7 @@ TEST_CASE("FemMesher reports a clear error when built without Netgen",
 
 TEST_CASE("MeshStudy meshes the loaded body and errors on a dangling ref",
           "[fem][study][mesh]") {
+  MEMORY_CEILING(0.011, 0, 240);
   // Build a bar body via an extrude so faces carry stable element names.
   Document doc;
   doc.AddFeature(
@@ -234,14 +236,14 @@ TEST_CASE("MeshStudy meshes the loaded body and errors on a dangling ref",
   std::vector<fem::StudyBodyMesh> meshes;
   std::string err;
   INFO(err);
-  REQUIRE(fem::MeshStudy(doc, s, meshes, &err));
+  REQUIRE_RUN(fem::MeshStudy(doc, s, meshes, &err));
   REQUIRE(meshes.size() == 1);
   CHECK(meshes[0].mesh.stats.tetCount > 0);
   CHECK(s.error.empty());
 
   // A ref to a non-existent element is a first-class study error.
   s.loads[0].face.name = "nope/does-not-exist";
-  CHECK_FALSE(fem::MeshStudy(doc, s, meshes, &err));
+  CHECK_FALSE_RUN(fem::MeshStudy(doc, s, meshes, &err));
   CHECK_FALSE(s.error.empty());
 }
 
@@ -286,6 +288,7 @@ std::vector<int> TrisAtPlane(const fem::FemMesh& m, int axis, double value,
 
 TEST_CASE("Solver: uniaxial bar matches sigma=F/A and u=FL/EA",
           "[fem][solver]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   const double L = 100, W = 10; // 100 x 10 x 10 mm
   CADShape bar = CADKernel::Instance().CreateBox(L, W, W);
   fem::MeshSettings ms;
@@ -335,6 +338,7 @@ TEST_CASE("Solver: uniaxial bar matches sigma=F/A and u=FL/EA",
 
 TEST_CASE("Solver: cantilever tip deflection near Euler-Bernoulli",
           "[fem][solver]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   // L=100, cross-section b=10 (y) x h=10 (z). Fix x=0, transverse tip load in
   // -z.
   const double L = 100, b = 10, h = 10;
@@ -447,6 +451,7 @@ TEST_CASE("Solver: a cantilever's bending stress is its largest principal "
           "stress on the tension side and the stress across layers stacked "
           "along it",
           "[fem][solver][stress]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   // The cantilever above. At mid-span the top fibre carries
   // sigma = M c / I in tension and the bottom the same in compression.
   const double L = 100, b = 10, h = 10;
@@ -560,6 +565,7 @@ struct TwoMaterialBeam {
 
 TEST_CASE("Solver: the iterative solve agrees with the direct one",
           "[fem][solver]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   // The beam-theory tests hold the element to 3-12 %, which cannot see a
   // solver's error. This holds PCG to LDLT on the same K: two materials of
   // different Poisson's ratio, two load cases, gravity in both.
@@ -602,6 +608,7 @@ TEST_CASE("Solver: the iterative solve agrees with the direct one",
 
 TEST_CASE("Solver: the iterative solve refuses an under-constrained model",
           "[fem][solver]") {
+  MEMORY_CEILING(0.022, 0, 3700);
   // One line of nodes held: the beam can still turn about it, so K is
   // singular, and CG must say so instead of iterating to its cap or
   // returning what it reached.
@@ -617,14 +624,14 @@ TEST_CASE("Solver: the iterative solve refuses an under-constrained model",
   fem::SolveOptions iterative;
   iterative.iterativeAboveDofs = 0;
   std::string err;
-  CHECK_FALSE(beam.Solve(iterative, nullptr, &err).has_value());
+  CHECK_FALSE_RUN(beam.Solve(iterative, nullptr, &err).has_value());
   CHECK(err.find("constrained") != std::string::npos);
   // Read from the supports before any solve, naming what they leave free:
   // a failed iterative solve says nothing about why it failed, and a slow
   // one is not a singular one.
   CHECK(err.find("free to turn about an axis") != std::string::npos);
   fem::SolveReport report;
-  CHECK_FALSE(beam.Solve(iterative, &report, &err).has_value());
+  CHECK_FALSE_RUN(beam.Solve(iterative, &report, &err).has_value());
   CHECK(report.iterations == 0);
 }
 
@@ -676,6 +683,7 @@ private:
 TEST_CASE("Solver: a GPU solve that falls short is finished on the CPU from "
           "where it got to, and says why",
           "[fem][solver]") {
+  MEMORY_CEILING(0.031, 0, 3700);
   TwoMaterialBeam beam;
   fem::SolveOptions cold;
   cold.iterativeAboveDofs = 0;
@@ -729,6 +737,7 @@ TEST_CASE("Solver: a GPU solve that falls short is finished on the CPU from "
 
 TEST_CASE("Solver: a GPU answer finished at the energy floor is an answer",
           "[fem][solver]") {
+  MEMORY_CEILING(0.031, 0, 3700);
   // A GPU that falls short stops where three steps gain less energy than
   // fp64 can tell (TopoGpuSolver's Refine), a little above its 1e-7. Its
   // iterate, finished on the CPU, then gains nothing the stall window can
@@ -768,6 +777,7 @@ TEST_CASE("Solver: a GPU answer finished at the energy floor is an answer",
 }
 
 TEST_CASE("Solver: an iterative solve stops when cancelled", "[fem][solver]") {
+  MEMORY_CEILING(0.022, 0, 3700);
   TwoMaterialBeam beam;
   fem::SolveOptions iterative;
   iterative.iterativeAboveDofs = 0;
@@ -776,7 +786,7 @@ TEST_CASE("Solver: an iterative solve stops when cancelled", "[fem][solver]") {
   iterative.cancelled = [&] { return ++asked > 1; };
   fem::SolveReport report;
   std::string err;
-  CHECK_FALSE(beam.Solve(iterative, &report, &err).has_value());
+  CHECK_FALSE_RUN(beam.Solve(iterative, &report, &err).has_value());
   CHECK(err == "cancelled");
   CHECK(report.iterations > 0);
 }
@@ -828,6 +838,7 @@ TEST_CASE("FitFaceMotion recovers a rigid motion of a face", "[fem][probe]") {
 // beam's tip deflection and turns by its tip slope, P L^2 / 2EI.
 TEST_CASE("FitFaceMotion of a cantilever's end face is the tip's slope",
           "[fem][probe]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   const double L = 100, b = 10, h = 10;
   CADShape beam = CADKernel::Instance().CreateBox(L, b, h);
   fem::MeshSettings ms;
@@ -867,6 +878,7 @@ TEST_CASE("FitFaceMotion of a cantilever's end face is the tip's slope",
 
 TEST_CASE("Solver: pressure on a face compresses along the inward normal",
           "[fem][solver]") {
+  MEMORY_CEILING(0.15, 7400, 1400);
   // Fix x=0, apply pressure on x=L: it must push inward (-x) => compression,
   // validating the pressure sign and the outward-normal convention.
   const double L = 40, W = 10;
@@ -917,6 +929,7 @@ TEST_CASE("Solver: pressure on a face compresses along the inward normal",
 
 TEST_CASE("Solver: Lame thick-wall cylinder von Mises on a curved surface",
           "[fem][solver]") {
+  MEMORY_CEILING(0.26, 36000, 7000);
   // A pressurized thick tube — the one benchmark with CURVED geometry, so it
   // validates the second-order (tet10) midside projection onto curved faces.
   // a=10, b=20 mm, internal p=10 MPa, along z, length H. Both ends fully
@@ -1069,7 +1082,7 @@ TEST_CASE("RunStudy errors when the body material has no stiffness data",
 
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   CHECK(err.find("stiffness") != std::string::npos);
   CHECK_FALSE(s.error.empty());
 }
@@ -1080,6 +1093,7 @@ TEST_CASE("RunStudy errors when the body material has no stiffness data",
 TEST_CASE("A study's own material reaches the solver: a tip deflection "
           "scales as 1/E",
           "[fem][run]") {
+  MEMORY_CEILING(0.14, 5200, 850);
   Document doc;
   doc.AddFeature(std::make_unique<BoxFeature>("Bar", glm::vec3(0, 0, 0), 100.0,
                                               10.0, 10.0));
@@ -1108,7 +1122,7 @@ TEST_CASE("A study's own material reaches the solver: a tip deflection "
     fem::Study run = s;
     fem::StudyRuntime rt;
     std::string err;
-    REQUIRE_FALSE(fem::RunStudy(doc, run, rt, &err));
+    REQUIRE_FALSE_RUN(fem::RunStudy(doc, run, rt, &err));
   }
   const auto tip = [&](double youngGPa) {
     fem::Study run = s;
@@ -1137,7 +1151,7 @@ TEST_CASE("A study's own material reaches the solver: a tip deflection "
   modal.material = fem::StudyMaterial{200.0, 0.3};
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(doc, modal, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, modal, rt, &err));
   CHECK(err.find("density") != std::string::npos);
 
   // What is not a material is refused, naming the range.
@@ -1190,7 +1204,7 @@ TEST_CASE("RunStudy errors when a loaded body has no fixed support",
 
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(doc, s, rt, &err));
   // Fails either on material (default) or on missing fixed support — both are
   // valid pre-solve errors; assert it did not silently "succeed".
   CHECK_FALSE(err.empty());
@@ -1198,6 +1212,7 @@ TEST_CASE("RunStudy errors when a loaded body has no fixed support",
 
 TEST_CASE("RunStudy solves multiple loaded bodies and aggregates the maxima",
           "[fem][run][slow]") {
+  MEMORY_CEILING(0.19, 20000, 30000);
   // Two disjoint steel bars in one study, loaded to different stress levels.
   // Exercises the per-body solve loop and the cross-body max aggregation.
   Document doc;
@@ -1238,7 +1253,7 @@ TEST_CASE("RunStudy solves multiple loaded bodies and aggregates the maxima",
   fem::StudyRuntime rt;
   std::string err;
   INFO(err);
-  REQUIRE(fem::RunStudy(doc, s, rt, &err));
+  REQUIRE_RUN(fem::RunStudy(doc, s, rt, &err));
 
   REQUIRE(rt.bodies.size() == 2);
   // Per-body results, and the aggregate max drawn from the higher-loaded bar.
@@ -1558,6 +1573,7 @@ TEST_CASE("Modal: requires a fixed support and density", "[fem][modal]") {
 
 TEST_CASE("Solver: cantilever self-weight tip deflection",
           "[fem][solver][gravity]") {
+  MEMORY_CEILING(0.18, 18000, 3700);
   // Steel cantilever under gravity (-z). Tip deflection vs distributed-load
   // beam theory delta = w L^4 / (8 E I), with w = rho*g*A (force per length).
   const double L = 100, W = 10;
@@ -1645,6 +1661,7 @@ TEST_CASE("a study refuses an unknown analysis or load type", "[fem][enums]") {
 
 TEST_CASE("PlanStudy + MeshPlannedStudy is PrepareStudy, on copied shapes",
           "[fem][mesh][jobs]") {
+  MEMORY_CEILING(0.011, 0, 990);
   Document doc;
   auto bar =
       std::make_unique<BoxFeature>("Bar", glm::vec3(0, 0, 0), 100, 10, 10);
@@ -1676,7 +1693,7 @@ TEST_CASE("PlanStudy + MeshPlannedStudy is PrepareStudy, on copied shapes",
 
   std::string err;
   fem::StudyJobInput whole;
-  REQUIRE(fem::PrepareStudy(doc, s, whole, &err));
+  REQUIRE_RUN(fem::PrepareStudy(doc, s, whole, &err));
   REQUIRE(whole.bodies.size() == 1);
 
   fem::StudyPlan plan;
@@ -1687,7 +1704,7 @@ TEST_CASE("PlanStudy + MeshPlannedStudy is PrepareStudy, on copied shapes",
   CHECK(plan.bodies[0].loads.size() == 2);
   CHECK(plan.bodies[0].settings.faceSizes.size() == 1);
   fem::StudyJobInput split;
-  REQUIRE(fem::MeshPlannedStudy(plan, split, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, split, &err));
   REQUIRE(split.bodies.size() == 1);
   CHECK(split.bodies[0].mesh.nodes.size() == whole.bodies[0].mesh.nodes.size());
   CHECK(split.bodies[0].mesh.tets.size() == whole.bodies[0].mesh.tets.size());
@@ -1700,13 +1717,13 @@ TEST_CASE("PlanStudy + MeshPlannedStudy is PrepareStudy, on copied shapes",
 
   // And the mesh-only pair.
   std::vector<fem::StudyBodyMesh> meshed;
-  REQUIRE(fem::MeshStudy(doc, s, meshed, &err));
+  REQUIRE_RUN(fem::MeshStudy(doc, s, meshed, &err));
   fem::MeshPlan mplan;
   REQUIRE(fem::PlanStudyMesh(doc, s, mplan, &err));
   CHECK_FALSE(
       mplan.bodies[0].shape.IsSame(doc.GetBodies()[0].shape.GetShape()));
   std::vector<fem::StudyBodyMesh> planned;
-  REQUIRE(fem::MeshPlanned(mplan, planned, &err));
+  REQUIRE_RUN(fem::MeshPlanned(mplan, planned, &err));
   REQUIRE(planned.size() == meshed.size());
   CHECK(planned[0].mesh.stats.nodeCount == meshed[0].mesh.stats.nodeCount);
   CHECK(planned[0].mesh.stats.tetCount == meshed[0].mesh.stats.tetCount);
@@ -1998,6 +2015,7 @@ struct TwoBlocks {
 TEST_CASE("S1: an assembly study clamps the meshed part where its rigid "
           "support touches it, and nowhere else",
           "[fem][assembly]") {
+  MEMORY_CEILING(0.14, 4200, 960);
   TwoBlocks world(16.0f);
   REQUIRE_FALSE(world.UpperTopFace().empty());
   fem::Study study = world.StudyWithContactSupport();
@@ -2029,7 +2047,7 @@ TEST_CASE("S1: an assembly study clamps the meshed part where its rigid "
 #ifdef HAVE_NETGEN
   SECTION("the fixed nodes all lie on the interface plane") {
     fem::StudyJobInput input;
-    REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+    REQUIRE_RUN(fem::MeshPlannedStudy(plan, input, &err));
     INFO(err);
     REQUIRE(input.bodies.size() == 1);
     const fem::StudyJobBody& jb = input.bodies[0];
@@ -2044,7 +2062,7 @@ TEST_CASE("S1: an assembly study clamps the meshed part where its rigid "
     CHECK(topNodes > 0);
     // A static solve under the pressure completes, in world coordinates.
     fem::StudyRuntime rt;
-    REQUIRE(fem::SolvePreparedStudy(input, rt, &err));
+    REQUIRE_RUN(fem::SolvePreparedStudy(input, rt, &err));
     INFO(err);
     CHECK(rt.maxDisplacement > 0.0);
     CHECK(rt.maxVonMises > 0.0);
@@ -2128,6 +2146,7 @@ int ComponentsOf(const fem::FemMesh& mesh) { return MeshComponents(mesh); }
 TEST_CASE("S2: a bonded neighbour joins the mesh with its own material, and "
           "the answer sits between rigid and absent",
           "[fem][assembly]") {
+  MEMORY_CEILING(0.15, 8300, 1900);
   TwoBlocks world(16.0f);
   // Two materials, so the domain-to-member mapping is visible in the answer.
   world.lower->GetFeature(0)->SetMaterial("aluminum_6061_t6");
@@ -2147,7 +2166,7 @@ TEST_CASE("S2: a bonded neighbour joins the mesh with its own material, and "
   CHECK_FALSE(plan.bonds[0].facesB.empty());
 
   fem::StudyJobInput input;
-  REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, input, &err));
   INFO(err);
   REQUIRE(input.bodies.size() == 1);
   const fem::StudyJobBody& jb = input.bodies[0];
@@ -2177,7 +2196,7 @@ TEST_CASE("S2: a bonded neighbour joins the mesh with its own material, and "
     CHECK(std::abs(jb.mesh.nodes[n].z) < 1e-6);
 
   fem::StudyRuntime rtBonded;
-  REQUIRE(fem::SolvePreparedStudy(input, rtBonded, &err));
+  REQUIRE_RUN(fem::SolvePreparedStudy(input, rtBonded, &err));
   INFO(err);
   CHECK(rtBonded.maxDisplacement > 0.0);
 
@@ -2190,9 +2209,9 @@ TEST_CASE("S2: a bonded neighbour joins the mesh with its own material, and "
   REQUIRE(fem::PlanAssemblyStudy(world.asmDoc, rigid, world.Context(), planR,
                                  &err));
   fem::StudyJobInput inputR;
-  REQUIRE(fem::MeshPlannedStudy(planR, inputR, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(planR, inputR, &err));
   fem::StudyRuntime rtRigid;
-  REQUIRE(fem::SolvePreparedStudy(inputR, rtRigid, &err));
+  REQUIRE_RUN(fem::SolvePreparedStudy(inputR, rtRigid, &err));
   CHECK(rtBonded.maxDisplacement > rtRigid.maxDisplacement);
 }
 #endif // HAVE_NETGEN
@@ -2309,6 +2328,7 @@ TEST_CASE("S2: a bonded participant that touches nothing is refused by name",
 TEST_CASE("An assembly study of a mirrored part is the study of its mirror "
           "image",
           "[fem][assembly][mirror]") {
+  MEMORY_CEILING(0.15, 9100, 1500);
   // An L in XY, 40 long and 30 up its short arm, 8 wide, 10 thick; `sign`
   // -1 builds its mirror image about XZ by hand.
   const auto buildL = [](double sign) {
@@ -2396,9 +2416,9 @@ TEST_CASE("An assembly study of a mirrored part is the study of its mirror "
     std::string err;
     REQUIRE(fem::PlanAssemblyStudy(asmDoc, s, ctx, plan, &err));
     fem::StudyJobInput input;
-    REQUIRE(fem::MeshPlannedStudy(plan, input, &err));
+    REQUIRE_RUN(fem::MeshPlannedStudy(plan, input, &err));
     fem::StudyRuntime rt;
-    REQUIRE(fem::SolvePreparedStudy(input, rt, &err));
+    REQUIRE_RUN(fem::SolvePreparedStudy(input, rt, &err));
     INFO(err);
     return std::pair{rt.maxDisplacement, rt.maxVonMises};
   };

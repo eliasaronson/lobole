@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
@@ -318,6 +319,7 @@ TEST_CASE("An assembly's studies move into one simulation per participants "
 TEST_CASE("A simulation with a mesh and a result round-trips, and reopened "
           "solves on the stored mesh",
           "[fem][simdoc][io]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   Bar bar;
   fem::SimDocument sim;
   sim.SetSubject({fem::SubjectKind::Part, 1, 0, "Bar"});
@@ -326,7 +328,7 @@ TEST_CASE("A simulation with a mesh and a result round-trips, and reopened "
   fem::StudyRuntime rt;
   std::string err;
   int made = -1;
-  REQUIRE(fem::RunSimStudy(sim, bar.Context(), id, rt, &err, &made));
+  REQUIRE_RUN(fem::RunSimStudy(sim, bar.Context(), id, rt, &err, &made));
   INFO(err);
   REQUIRE(made == 1);
   REQUIRE(sim.KeptMeshKeys().size() == 1);
@@ -382,7 +384,7 @@ TEST_CASE("A simulation with a mesh and a result round-trips, and reopened "
 
     // Run again: the stored mesh, no meshing, the same answer.
     fem::StudyRuntime again;
-    REQUIRE(fem::RunSimStudy(back, bar.Context(), id, again, &err, &made));
+    REQUIRE_RUN(fem::RunSimStudy(back, bar.Context(), id, again, &err, &made));
     CHECK(made == 0);
     CHECK(again.maxVonMises == rt.maxVonMises);
     fs::remove_all(dir);
@@ -450,7 +452,7 @@ TEST_CASE("A simulation with a mesh and a result round-trips, and reopened "
     CHECK_THAT(report.Summary(), ContainsSubstring("mesh"));
     CHECK_THAT(report.Summary(), ContainsSubstring("study 999"));
     // Run: it meshes again.
-    REQUIRE(fem::RunSimStudy(**back, bar.Context(), id, rt, &err, &made));
+    REQUIRE_RUN(fem::RunSimStudy(**back, bar.Context(), id, rt, &err, &made));
     CHECK(made == 1);
     fs::remove_all(dir);
   }
@@ -459,6 +461,7 @@ TEST_CASE("A simulation with a mesh and a result round-trips, and reopened "
 TEST_CASE("A part's studies move into one simulation whose results stay "
           "current",
           "[fem][simdoc][migration]") {
+  MEMORY_CEILING(0.16, 11000, 1900);
   Bar bar;
   // As the reader keeps an old part file's studies and results.
   fem::OldStudies old;
@@ -475,7 +478,7 @@ TEST_CASE("A part's studies move into one simulation whose results stay "
       old.studies.emplace_back(NewStudy(bar.doc, "Unrun")).id;
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunStudy(bar.doc, old.studies[0], rt, &err));
+  REQUIRE_RUN(fem::RunStudy(bar.doc, old.studies[0], rt, &err));
   INFO(err);
   rt.inputHash = fem::StudyInputKey(bar.doc, old.studies[0]);
   old.results[id] = rt;
@@ -615,6 +618,7 @@ TEST_CASE("A stored result that solved nothing keeps no mesh",
 
 TEST_CASE("adopt_results installs saved FEM and motion results by input hash",
           "[fem][simdoc][motion]") {
+  MEMORY_CEILING(0.15, 9000, 1500);
   const auto buildState = [](double width, uint64_t femStudyId,
                              const std::string& femName, int dummyMotionStudies,
                              const std::string& motionName) {
@@ -711,7 +715,7 @@ TEST_CASE("adopt_results installs saved FEM and motion results by input hash",
   {
     auto src = buildState(80.0, 11, "Bend", 0, "Swing");
     std::string err;
-    REQUIRE(
+    REQUIRE_RUN(
         ui::RunSimStudyAndCache(src.state, src.simSlot, src.femStudy, &err));
     INFO(err);
     ui::SetActivePart(src.state, src.asmSlot);

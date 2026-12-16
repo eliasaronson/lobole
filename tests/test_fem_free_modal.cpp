@@ -12,6 +12,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -63,6 +64,7 @@ CADMaterials::MaterialProperties Steel() {
 
 TEST_CASE("a free-free beam: six rigid modes at zero, then its closed form",
           "[fem][modal][free]") {
+  MEMORY_CEILING(0.36, 85000, 12000);
   const double L = 200.0, h = 10.0;
   auto beam = MakeBeam(L, h);
   fem::Study s = NewStudy(beam->doc, "Hanging free");
@@ -119,6 +121,7 @@ TEST_CASE("a free-free beam: six rigid modes at zero, then its closed form",
 
 TEST_CASE("a cantilever's modes hold its mass, the first its closed share",
           "[fem][modal][free]") {
+  MEMORY_CEILING(0.041, 17000, 3000);
   const double L = 100.0, h = 10.0;
   auto beam = MakeBeam(L, h);
   fem::Study s = NewStudy(beam->doc, "Cantilever");
@@ -132,7 +135,7 @@ TEST_CASE("a cantilever's modes hold its mass, the first its closed share",
   s.loads.push_back(fix);
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::RunStudy(beam->doc, s, rt, &err));
+  REQUIRE_RUN(fem::RunStudy(beam->doc, s, rt, &err));
   const fem::FemResults& r = rt.bodies[0].results;
   REQUIRE(r.modes.size() == 8);
   const double mass = r.modalMassKg;
@@ -181,7 +184,7 @@ TEST_CASE("free-free is a modal study's, with nothing holding it",
   CHECK_THAT(fem::FreeFreeRefusal(s), ContainsSubstring("no support"));
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunStudy(beam->doc, s, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(beam->doc, s, rt, &err));
   CHECK_THAT(err, ContainsSubstring("free: false"));
   fem::Study held = NewStudy(beam->doc, "Unheld");
   held.type = fem::AnalysisType::Modal;
@@ -191,6 +194,6 @@ TEST_CASE("free-free is a modal study's, with nothing holding it",
   force.face = beam->endX0;
   force.magnitude = 10.0;
   held.loads.push_back(force);
-  CHECK_FALSE(fem::RunStudy(beam->doc, held, rt, &err));
+  CHECK_FALSE_RUN(fem::RunStudy(beam->doc, held, rt, &err));
   CHECK_THAT(err, ContainsSubstring("free: true"));
 }

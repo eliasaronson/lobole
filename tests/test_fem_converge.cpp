@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "MemoryRefusal.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
@@ -304,13 +305,14 @@ TEST_CASE("a refinement leaves nothing in Netgen's property table",
 // and the property-table one put refinement under it.
 TEST_CASE("a hole's refinement meshes clean and reads the converged peak",
           "[fem][mesher][slow][asan_slow]") {
+  MEMORY_CEILING(3, 0, 820000);
   auto p = HolePlate();
   for (const double h : {0.3, 0.2, 0.15}) {
     INFO("refinement " << h << " mm");
     StudyOf(*p).refinements = {{p->hot, ExprValue{h}, 0}};
     std::vector<fem::StudyBodyMesh> meshes;
     std::string err;
-    REQUIRE(fem::MeshStudy(p->doc, StudyOf(*p), meshes, &err));
+    REQUIRE_RUN(fem::MeshStudy(p->doc, StudyOf(*p), meshes, &err));
     REQUIRE(meshes.size() == 1);
     CHECK(meshes[0].mesh.stats.worstQuality >= 0.1);
     if (h < 0.2)
@@ -326,6 +328,7 @@ TEST_CASE("a hole's refinement meshes clean and reads the converged peak",
 // stayed 5 % low, down to 353 k nodes.
 TEST_CASE("a hole's and a fillet's peak converge where they are",
           "[fem][converge][slow]") {
+  MEMORY_CEILING(0.22, 21000, 25000);
   fem::ConvergeOptions always;
   always.mode = fem::ConvergeMode::Always;
   const auto t0 = std::chrono::steady_clock::now();
@@ -371,6 +374,7 @@ TEST_CASE("a hole's and a fillet's peak converge where they are",
 // costs under its limit.
 TEST_CASE("converge: never is not checked, and auto stops for time",
           "[fem][converge]") {
+  MEMORY_CEILING(0.15, 8900, 1400);
   auto p = HolePlate();
   fem::ConvergeOptions never;
   never.mode = fem::ConvergeMode::Never;
@@ -395,6 +399,7 @@ TEST_CASE("converge: never is not checked, and auto stops for time",
 // loop reads the stress away from the edge, and that settles.
 TEST_CASE("a clamped cantilever settles away from its clamp's edge",
           "[fem][converge][pin]") {
+  MEMORY_CEILING(0.22, 28000, 4500);
   auto p = ClampedPlate(2.0);
   fem::ConvergeOptions always;
   always.mode = fem::ConvergeMode::Always;
@@ -422,6 +427,7 @@ TEST_CASE("a clamped cantilever settles away from its clamp's edge",
 // singularity with it (40.7 -> 44.7 MPa from auto to 0.4 mm).
 TEST_CASE("a clamp's away value holds still as the mesh refines",
           "[fem][converge][slow]") {
+  MEMORY_CEILING(0.39, 6200, 51000);
   auto p = ClampedPlate(2.0);
   std::vector<double> away;
   for (const double h : {0.0, 1.5, 0.75}) {
@@ -441,12 +447,13 @@ TEST_CASE("a clamp's away value holds still as the mesh refines",
 // clamp's face.
 TEST_CASE("a support's reach is a quarter of what it holds",
           "[fem][converge]") {
+  MEMORY_CEILING(0.013, 0, 870);
   auto p = ClampedPlate(2.0);
   fem::StudyPlan plan;
   std::string err;
   REQUIRE(fem::PlanStudy(p->doc, StudyOf(*p), plan, &err));
   fem::StudyJobInput in;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
   REQUIRE(in.bodies.size() == 1);
   REQUIRE(in.bodies[0].supports.size() == 1);
   // The 20 x 2 end face: a quarter of 20.
@@ -476,6 +483,7 @@ TEST_CASE("a support's reach is a quarter of what it holds",
 // part carries.
 TEST_CASE("the stress across layers is read away from a clamp's edge",
           "[fem][converge]") {
+  MEMORY_CEILING(0.15, 6200, 930);
   auto p = ClampedPlate(2.0, "pla");
   const fem::StudyRuntime rt = Run(*p);
   const fem::StudyBodyResult& b = rt.bodies[0];

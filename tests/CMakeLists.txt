@@ -20,6 +20,9 @@ add_executable(designer_tests
     # Freed memory filled with a set byte when LOBOLE_MALLOC_PERTURB=1
     # (docs/ui/testing.md#freed-memory-is-overwritten).
     MallocPerturb.cpp
+    # A run refused on memory skips its case, within the ceiling the case
+    # states (docs/ui/testing.md#a-run-refused-on-memory).
+    MemoryRefusal.cpp
     test_actions.cpp
     test_conventions.cpp
     test_frame_pacer.cpp
@@ -306,6 +309,7 @@ add_executable(designer_tests
     test_fem_shell.cpp
     test_fem_free_modal.cpp
     test_fem_supports.cpp
+    test_fem_memory_refusal.cpp
     test_fem_buckling.cpp
     test_fem_thermal.cpp
     test_fem_calculix.cpp
@@ -527,7 +531,7 @@ set_tests_properties(version_cli PROPERTIES
 # Vulkan. Each case SKIPs itself when no usable compute device is present, so
 # these are safe to run headlessly (a compute queue needs no display).
 if(TARGET fem_gpu)
-    add_executable(femgpu_tests test_femgpu.cpp)
+    add_executable(femgpu_tests test_femgpu.cpp MemoryRefusal.cpp)
     target_link_libraries(femgpu_tests PRIVATE fem_gpu designer_core
                           Catch2::Catch2WithMain)
     target_include_directories(femgpu_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -705,7 +709,7 @@ set_tests_properties(rpc_gate_smoke PROPERTIES TIMEOUT 120)
 add_test(NAME refused_calls_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/refused_calls_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(refused_calls_smoke PROPERTIES TIMEOUT 300)
+set_tests_properties(refused_calls_smoke PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # `--file` opens a saved project, and imports anything else.
 add_test(NAME startup_file_smoke
@@ -1194,7 +1198,7 @@ set_tests_properties(sheetmetal_smoke PROPERTIES TIMEOUT 120)
 add_test(NAME snap_hook_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/snap_hook_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(snap_hook_smoke PROPERTIES LABELS "slow" TIMEOUT 180)
+set_tests_properties(snap_hook_smoke PROPERTIES LABELS "slow" TIMEOUT 180 SKIP_RETURN_CODE 77)
 
 # Assemblies A4 propagation: editing a part re-solves the assembly on tab
 # activation, without an explicit solve_assembly. Headless (no display).
@@ -1317,7 +1321,7 @@ set_tests_properties(hose_clamp_smoke PROPERTIES LABELS "route;hose_clamp"
 add_test(NAME requirements_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/requirements_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(requirements_smoke PROPERTIES TIMEOUT 240)
+set_tests_properties(requirements_smoke PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
 
 # The design sweep (docs/requirements/README.md#design-sweep) on a generator
 # part: the pan/tilt head's camera swept over cam_d breaks where its grip
@@ -1532,7 +1536,7 @@ set_tests_properties(regen_honesty_smoke PROPERTIES TIMEOUT 120)
 add_test(NAME input_hashes_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/input_hashes_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(input_hashes_smoke PROPERTIES TIMEOUT 180)
+set_tests_properties(input_hashes_smoke PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
 
 # import_parts (docs/modeling/README.md#importing-parts): parts copied from a
 # saved project hash as they did, read rather than built; their requirements
@@ -1551,7 +1555,7 @@ set_tests_properties(import_parts_smoke PROPERTIES TIMEOUT 180)
 add_test(NAME stages_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/stages_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(stages_smoke PROPERTIES TIMEOUT 240)
+set_tests_properties(stages_smoke PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
 
 # An uncertain volume says so in the reply that reports it: with the
 # integrator's halvings capped at zero (LOBOLE_TEST_INTEGRATE_HALVINGS), a
@@ -1642,7 +1646,7 @@ set_tests_properties(papercuts_smoke PROPERTIES TIMEOUT 120)
 add_test(NAME friction_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/friction_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(friction_smoke PROPERTIES TIMEOUT 120)
+set_tests_properties(friction_smoke PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
 # Blind-spot suite: tests/blindspots/NN_*.py, one file per known agent
 # mistake — the wrong pattern must be caught loudly, the right one works.
@@ -2088,6 +2092,36 @@ add_test(NAME fem_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fem_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(fem_smoke PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+
+# A run refused on memory is a skip, never a failure
+# (docs/ui/testing.md#a-run-refused-on-memory): the roller case and
+# fem_smoke with the guards' reading forced to 1 MB each skip, saying why --
+# and pass here only by saying it; a case whose ceiling the model outgrew
+# fails, naming its estimate. Catch wraps its messages at 80 columns, so a
+# phrase may break anywhere.
+add_test(NAME fem_case_refused_on_memory
+         COMMAND designer_tests "a half bar on a roller is the whole bar")
+set_tests_properties(fem_case_refused_on_memory PROPERTIES TIMEOUT 120
+                     LABELS "fem;memory"
+                     ENVIRONMENT "LOBOLE_AVAILABLE_MEMORY_MB=1"
+                     PASS_REGULAR_EXPRESSION "SKIPPED:[^\n]*\n[^\n]*\n +refused[\n ]+on[\n ]+memory")
+add_test(NAME fem_case_grew_on_memory
+         COMMAND designer_tests "a case whose model outgrew its ceiling fails when refused")
+set_tests_properties(fem_case_grew_on_memory PROPERTIES TIMEOUT 120
+                     LABELS "fem;memory"
+                     ENVIRONMENT "LOBOLE_AVAILABLE_MEMORY_MB=1"
+                     PASS_REGULAR_EXPRESSION "FAILED:[^\n]*\n[^\n]*\n +refused[\n ]+on[\n ]+memory,[\n ]+and[\n ]+its[\n ]+estimate[^:]*:[\n ]+the[\n ]+model[\n ]+grew")
+add_test(NAME memory_refusal_judge
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/memory_refusal_judge_test.py)
+set_tests_properties(memory_refusal_judge PROPERTIES TIMEOUT 30
+                     LABELS "fem;memory")
+add_test(NAME fem_smoke_refused_on_memory
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fem_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(fem_smoke_refused_on_memory PROPERTIES TIMEOUT 180
+                     LABELS "fem;memory"
+                     ENVIRONMENT "LOBOLE_AVAILABLE_MEMORY_MB=1"
+                     PASS_REGULAR_EXPRESSION "fem_smoke: skipped, refused on memory")
 
 # A screw's preload as a load on an assembly study over the wire: add_load
 # type preload, its refusals, study_results' bolts and check_fasteners off

@@ -20,7 +20,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "python"))
 from lobole.client import Client  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
+
 from smoke_shapes import box  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 2.2, "dofs": 1000, "elements": 252000}
 
 
 def expect(condition, message):
@@ -241,7 +246,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="designer_snap_hook_")
     env["XDG_STATE_HOME"] = tmp
     env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
-    app = launch_app(binary, env=env)
+    app = launch_app(binary, env=env, memory_ceiling=MEMORY_CEILING)
     try:
         d = Client.wait_for(app.port)
         d.call("new_project")

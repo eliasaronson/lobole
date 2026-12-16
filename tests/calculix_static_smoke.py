@@ -27,7 +27,12 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch  # noqa: E402
+
 import smoke_shapes as shapes  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.15, "dofs": 9000, "elements": 1600}
 
 SKIP = 77
 
@@ -50,7 +55,7 @@ def main():
     binary = os.path.abspath(sys.argv[1])
     work = tempfile.mkdtemp(prefix="lobole_ccx_smoke_")
     try:
-        with launch(binary) as app:
+        with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
             d = app.client
             features = d.call("ping").get("features", {})
             if not features.get("mesher"):

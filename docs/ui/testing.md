@@ -333,6 +333,71 @@ used to wait for it inside ctest's clock: `remote_smoke` waited 9.5 of its
 the selection holds such a test, `tools/ctest` takes the GPU lock once for
 the whole run, before ctest starts, and says it is waiting.
 
+## A run refused on memory
+
+A mesh or a solve whose estimate is past the memory the machine has free
+is refused before it starts
+([the guard](../simulation/README.md#a-memory-refusal)). That is right, and
+it is not what a test of a roller, a buckling factor or a study's receipt
+checks: two FEM tests failed a merge while four agents were building, the
+guard reading 0.08 GB free, and passed on the rerun. So a run refused on
+memory is a SKIP with the guard's sentence as its reason, never a
+failure -- within a ceiling the test states, so that a model that grew
+still fails:
+
+- **Catch2**: a case that solves states its ceiling first,
+  `MEMORY_CEILING(gb, dofs, elements)` (`tests/MemoryRefusal.h`): the most
+  bytes, free DOF and elements any guard estimates for its model, about
+  twice what was measured. The test binary hooks every guard
+  (`fem::SetMemoryRefusalHook`, `tests/MemoryRefusal.cpp`): a refusal held
+  against the machine's memory on the case's thread `SKIP`s the case where
+  the guard refuses it -- within the ceiling; past it, or in a case that
+  states none, it `FAIL`s, naming the estimate. A refusal the case provoked
+  by giving the guard its own `availableBytes` is the guard under test and
+  passes through untouched (`MemoryRefusal::machine`), and a case whose
+  model no machine holds, provoking the guard against the machine on
+  purpose, says so with `MemoryRefusalExpected` for its scope.
+
+  Catch2 reports a `SKIP` thrown inside an assertion's expression as a
+  failure ("nested SKIP() called"), so a solve asserted on is run as a
+  statement first: `REQUIRE_RUN(fem::RunStudy(...))`, and `CHECK_RUN`,
+  `REQUIRE_FALSE_RUN`, `CHECK_FALSE_RUN`, assert its answer after. A
+  refusal on another thread (a parallel solve's worker, a job's) is kept:
+  a `_RUN` assertion whose run answered false judges the ones made under
+  it, and a case that waited out a background job calls
+  `ActOnOffThreadMemoryRefusals()` after it, or `SkipIfRefusedOnMemory(err)`
+  on the error it reads -- the same verdicts.
+- **python smokes**: a smoke that solves passes
+  `memory_ceiling={"gb", "dofs", "elements"}` to `smoke_app.launch` (or
+  `launch_app`). When it fails and the app refused a run on memory on the
+  way -- a refused call's diagnostic `insufficient_memory`, or the app's
+  `fem memory refusal: {json}` log record, for a refusal that came back
+  some other way (a job's status, a requirement's result) --
+  `host_load.refused_on_memory` holds the record to the ceiling, prints
+  `<smoke>: skipped, refused on memory (...)` and the smoke exits 77, its
+  ctest's `SKIP_RETURN_CODE`. Past the ceiling, or with none, it fails.
+
+Both recognise a refusal by the guard's record, never by its words. The
+GUI suite does not yet: the ImGui test engine has no skip status, so a
+GUI test whose solve is refused on memory (`GuiTestsSimulation.cpp`,
+`GuiTestsDemo.cpp`) still fails.
+
+**Measuring a ceiling.** `LOBOLE_MEMORY_ESTIMATES=1` prints every guard's
+estimate, refused or not (`fem memory estimate: <stage> N DOF M elements X
+GB`), from the test binary or the app; run the case with memory free and
+take the largest of each. **Forcing the guards.**
+`LOBOLE_AVAILABLE_MEMORY_MB=1` makes every guard read 1 MB free, so every
+case that solves meets a refusal at its first guard: run the suites that
+way and nothing may fail -- a case that does states no ceiling, or reads a
+job's error without judging it. `tests/test_fem_memory_refusal.cpp` holds
+the record, the verdicts and the RPC's diagnostic; ctest's
+`fem_case_refused_on_memory`, `fem_case_grew_on_memory` and
+`fem_smoke_refused_on_memory` run a case, a case whose ceiling is below its
+estimate, and `fem_smoke` under 1 MB, and pass only on the skip, "the model
+grew", and the smoke's skip. `memory_refusal_judge` holds the smokes'
+verdicts without an app: a record within the ceiling skips, one past it in
+bytes, DOF or elements fails, and so does a smoke with no ceiling.
+
 ## Freed memory is overwritten
 
 A case that reads memory after freeing it passes while the freed block

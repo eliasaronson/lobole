@@ -6,6 +6,7 @@
 // variable's range on copies, where it breaks bracketed and named, and the
 // user's document left as it was.
 
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "core/Angles.h"
 #include "core/DesignSweep.h"
@@ -670,12 +671,13 @@ double Reading(const json& point, const std::string& name) {
 TEST_CASE("a sweep of wall thickness solves its study at every point, "
           "reused on a rerun",
           "[requirements][design_sweep][fem][slow]") {
+  MEMORY_CEILING(0.15, 0, 22000);
   App app;
   const uint64_t sid = WallCantilever(app, 4.0);
   // The base solved in the app first: its stored result answers that point.
   std::string err;
   const uint64_t simSlot = app.state.parts.at(1).id;
-  REQUIRE(ui::RunSimStudyAndCache(app.state, simSlot, sid, &err));
+  REQUIRE_RUN(ui::RunSimStudyAndCache(app.state, simSlot, sid, &err));
   INFO(err);
   ui::SetActivePart(app.state, 0);
   const json req = {

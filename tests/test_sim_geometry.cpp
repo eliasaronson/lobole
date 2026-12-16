@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
@@ -158,6 +159,7 @@ double Volume(const Document& doc) {
 TEST_CASE("Suppressed fastener holes mesh the plate to a fraction of the "
           "elements and leave the part as it is",
           "[fem][simdoc][simgeom]") {
+  MEMORY_CEILING(0.024, 0, 14000);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: nothing here meshes");
 #endif
@@ -244,6 +246,7 @@ TEST_CASE("A load on a suppressed feature's face is refused naming it",
 
 TEST_CASE("Suppression, a feature it breaks and the input hash",
           "[fem][simdoc][simgeom]") {
+  MEMORY_CEILING(0.057, 0, 7700);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: nothing here meshes");
 #endif
@@ -336,6 +339,7 @@ double Reaction(const fem::StudyRuntime& rt, uint64_t support) {
 
 TEST_CASE("A half model on a symmetry plane answers as the whole",
           "[fem][simdoc][simgeom]") {
+  MEMORY_CEILING(0.24, 32000, 6000);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: nothing here meshes");
 #endif
@@ -628,6 +632,7 @@ ElementRef BodyFace(const Document& doc, size_t body, const glm::dvec3& n) {
 // carries the load, with no support of its own.
 TEST_CASE("A solid tied to a shell is solved because it is tied",
           "[fem][simdoc][shells]") {
+  MEMORY_CEILING(0.011, 5100, 500);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: nothing here meshes");
 #endif
@@ -767,7 +772,7 @@ TEST_CASE("A shell support that reaches nothing says how far it missed",
   const uint64_t id = AddStudy(sim, s);
   fem::StudyRuntime rt;
   std::string err;
-  CHECK_FALSE(fem::RunSimStudy(sim, Context(doc), id, rt, &err));
+  CHECK_FALSE_RUN(fem::RunSimStudy(sim, Context(doc), id, rt, &err));
   INFO(err);
   CHECK_THAT(err, ContainsSubstring("reaches none of the shell"));
   CHECK_THAT(err, ContainsSubstring("tested against face '" + bossTop.name));

@@ -26,7 +26,12 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch  # noqa: E402
+
 import smoke_shapes as shapes  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.26, "dofs": 37000, "elements": 6600}
 
 SKIP = 77
 
@@ -83,7 +88,7 @@ def main():
 
 def run(binary, tmp):
     path = os.path.join(tmp, "lug.lob")
-    with launch(binary) as app:
+    with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
         d = app.client
         if not d.call("ping").get("features", {}).get("mesher"):
             print("sim_loads_results_smoke: SKIP (built without Netgen)")
@@ -181,7 +186,7 @@ def run(binary, tmp):
                "the full result is written against the stored mesh")
 
     # ---- Closed, and opened again in a new instance ------------------------
-    with launch(binary) as app:
+    with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
         d = app.client
         d.call("open_project", path=path)
         studies = {s["id"]: s for s in d.call("list_studies")["studies"]}

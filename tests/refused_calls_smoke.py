@@ -38,10 +38,16 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from smoke_app import launch  # noqa: E402
+from lobole import InsufficientMemory  # noqa: E402  (smoke_app's path)
+
 from smoke_meshes import stepped_shaft  # noqa: E402
 from smoke_shapes import cylinder, mesh_sphere, sphere  # noqa: E402
 from smoke_world import (World, build_fixture, changed,  # noqa: E402
                          outside_baselines)
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.13, "dofs": 400, "elements": 240}
 
 BOGUS = "__not_a_parameter__"
 BAD = {"__bad__": True}  # an object: no scalar key accepts it
@@ -73,6 +79,11 @@ def expect(cond, msg):
 def call(d, method, params):
     try:
         return True, d.request(method, params, timeout=120)
+    except InsufficientMemory:
+        # The machine's free memory, not the refusal a check is after: the
+        # smoke stops here, and `launch` skips it (or fails it, past its
+        # ceiling).
+        raise
     except Exception as e:  # noqa: BLE001 — the message is the result
         return False, str(e)
 
@@ -88,7 +99,7 @@ def main():
     os.chdir(work)
     problems = []
     try:
-        with launch(binary) as app:
+        with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
             d = app.client
             features = d.call("ping").get("features", {})
             cam = features.get("cam", True)

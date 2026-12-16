@@ -26,6 +26,11 @@ import time
 from lobole.client import Client  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
 
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.22, "dofs": 27300, "elements": 5300}
+
+
 SKIP = 77
 
 
@@ -70,7 +75,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="designer_topobuild_")
     env["XDG_STATE_HOME"] = tmp
     env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
-    app = launch_app(binary, env=env)
+    app = launch_app(binary, env=env, memory_ceiling=MEMORY_CEILING)
     try:
         d = Client.wait_for(app.port)
         d.call("new_project")

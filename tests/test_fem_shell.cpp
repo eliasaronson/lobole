@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/fem/FemShell.h"
@@ -324,7 +325,7 @@ TEST_CASE("shell: a tie carries a node on its master as a rigid link",
       Section::Isotropic(Mat(E, 0.3), 1.0));
   g.model.ties = {{1, 0}, {2, 1}};
   std::string err;
-  CHECK_FALSE(
+  CHECK_FALSE_RUN(
       SolveStatic(g.model, {HoldOf(0, {0, 1, 2, 3, 4, 5})}, {Case{}}, &err));
   CHECK(err.find("master and another's slave") != std::string::npos);
 }
@@ -504,7 +505,7 @@ TEST_CASE("shell: supports that leave a motion free are named",
   Case c;
   c.nodal.push_back({g.Node(2, 4), {0, 0, 1, 0, 0, 0}});
   std::string err;
-  CHECK_FALSE(SolveStatic(g.model, holds, {c}, &err));
+  CHECK_FALSE_RUN(SolveStatic(g.model, holds, {c}, &err));
   CHECK(err.find("free to turn") != std::string::npos);
   // Clamped, it holds.
   for (Hold& h : holds)
@@ -574,7 +575,7 @@ PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
   const fem::StudyPlan plan = PlatePlan(loads, size);
   fem::StudyJobInput in;
   std::string err;
-  REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+  REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
   fem::StudyRuntime rt;
   const bool ok = fem::SolvePreparedStudy(in, rt, &err);
   INFO(err);
@@ -586,6 +587,7 @@ PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
 
 TEST_CASE("shell study: a plate meshed by Netgen, held and loaded on faces",
           "[fem][shells]") {
+  MEMORY_CEILING(0.013, 9000, 0);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -658,6 +660,7 @@ TEST_CASE("shell study: a plate meshed by Netgen, held and loaded on faces",
 // plate under a central load deflects 0.00560 P a^2 / D (Timoshenko, Table
 // 31), the clamps carry it all, and a point off the wall is refused.
 TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
+  MEMORY_CEILING(0.015, 10000, 0);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -678,7 +681,7 @@ TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
   {
     fem::StudyJobInput in;
     std::string err;
-    REQUIRE(fem::MeshPlannedStudy(plan({50.0, 50.0, 0.5}), in, &err));
+    REQUIRE_RUN(fem::MeshPlannedStudy(plan({50.0, 50.0, 0.5}), in, &err));
     fem::StudyRuntime rt;
     const bool ok = fem::SolvePreparedStudy(in, rt, &err);
     INFO(err);
@@ -708,7 +711,8 @@ TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
     fem::StudyJobInput in;
     fem::StudyRuntime rt;
     std::string err;
-    REQUIRE(fem::SolveConverged(plan({50.0, 50.0, 0.5}), in, rt, always, &err));
+    REQUIRE_RUN(
+        fem::SolveConverged(plan({50.0, 50.0, 0.5}), in, rt, always, &err));
     const fem::Convergence& c = rt.convergence;
     REQUIRE(c.checked);
     INFO("last change " << c.lastChangePct << " %");
@@ -717,7 +721,7 @@ TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
   }
   fem::StudyJobInput in;
   std::string err;
-  CHECK_FALSE(fem::MeshPlannedStudy(plan({50.0, 50.0, 5.0}), in, &err));
+  CHECK_FALSE_RUN(fem::MeshPlannedStudy(plan({50.0, 50.0, 5.0}), in, &err));
   CHECK(err.find("mm from the mid-surface") != std::string::npos);
 }
 
@@ -729,6 +733,7 @@ TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
 // the rim and nu of it along it (the rim does not curve along itself).
 TEST_CASE("shell study: the convergence check refines a shell's face",
           "[fem][shells][converge]") {
+  MEMORY_CEILING(0.038, 28000, 0);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -827,6 +832,7 @@ int FaceNear(const TopoDS_Shape& s, const glm::dvec3& n,
 // and with Timoshenko's simply supported beam.
 TEST_CASE("shell study: a rim support holds the rim's own nodes",
           "[fem][shells]") {
+  MEMORY_CEILING(0.0032, 4200, 0);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -856,7 +862,7 @@ TEST_CASE("shell study: a rim support holds the rim's own nodes",
     plan.bodies.push_back(bp);
     fem::StudyJobInput in;
     std::string err;
-    REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+    REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
     fem::StudyRuntime rt;
     const bool ok = fem::SolvePreparedStudy(in, rt, &err);
     INFO(err);
@@ -898,6 +904,7 @@ TEST_CASE("shell study: a rim support holds the rim's own nodes",
 TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
           "shut, and matches its solid",
           "[fem][shells][slow][asan_slow]") {
+  MEMORY_CEILING(0.57, 38000, 67000);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -955,7 +962,7 @@ TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
     plan.bodies.push_back(bp);
     fem::StudyJobInput in;
     std::string err;
-    REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+    REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
     if (ties)
       *ties = in.bodies[0].shell ? in.bodies[0].shell->model.ties.size() : 0;
     fem::StudyRuntime rt;
@@ -986,6 +993,7 @@ TEST_CASE("shell study: a section closed by a filled trailing edge is tied "
 TEST_CASE("shell study: a web standing on a flange's far side is tied to "
           "it, and the T matches its solid",
           "[fem][shells][slow][asan_slow]") {
+  MEMORY_CEILING(0.37, 31000, 52000);
 #ifndef HAVE_NETGEN
   SKIP("built without Netgen: no study mesh");
 #endif
@@ -1042,7 +1050,7 @@ TEST_CASE("shell study: a web standing on a flange's far side is tied to "
     plan.bodies.push_back(bp);
     fem::StudyJobInput in;
     std::string err;
-    REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
+    REQUIRE_RUN(fem::MeshPlannedStudy(plan, in, &err));
     if (ties)
       *ties = in.bodies[0].shell ? in.bodies[0].shell->model.ties.size() : 0;
     fem::StudyRuntime rt;

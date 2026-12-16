@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "TestIO.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -339,6 +340,7 @@ std::unique_ptr<Bar> BarOf(fem::AnalysisType type) {
 TEST_CASE("A study result of each kind reopens current, its part hashing as "
           "it did, and reads stale once an input moves",
           "[fem][topopt][mesh][serialize][studyjobs]") {
+  MEMORY_CEILING(0.15, 9000, 11000);
   namespace fs = std::filesystem;
   for (const fem::AnalysisType type :
        {fem::AnalysisType::Static, fem::AnalysisType::Modal,
@@ -564,12 +566,13 @@ TEST_CASE("A shape hashes the same as itself read back from the project",
 TEST_CASE("A static result keeps its surface as float, in a .bin beside its "
           "json, and an unchanged save leaves both files alone",
           "[fem][mesh][serialize][studyjobs]") {
+  MEMORY_CEILING(0.15, 9000, 11000);
   namespace fs = std::filesystem;
   auto bar = BarOf(fem::AnalysisType::Static);
   fem::StudyRuntime raw;
   {
     std::string err;
-    REQUIRE(fem::RunStudy(bar->doc, StudyOf(*bar), raw, &err));
+    REQUIRE_RUN(fem::RunStudy(bar->doc, StudyOf(*bar), raw, &err));
   }
   fem::SimDocument sim = SimOf(*bar);
   RunAndStore(*bar, sim);

@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "cad/CADMaterials.h"
 #include "core/Command.h"
 #include "core/Document.h"
@@ -390,6 +391,7 @@ const Document* PartDoc(ui::AppState& state, uint64_t id) {
 // equally: 2 kN of tension each, no shear.
 TEST_CASE("Bolt loads read off a bonded assembly study share its interface",
           "[bolts][parts][fem][slow]") {
+  MEMORY_CEILING(0.081, 0, 9500);
   TwoPlateJoint j("8.8",
                   {glm::dvec3(15.0, 30.0, 20.0), glm::dvec3(45.0, 30.0, 20.0)});
   const std::string bottom = PlateFaceAt(*PartDoc(j.state, j.lowerId), 0.0);
@@ -436,7 +438,7 @@ TEST_CASE("Bolt loads read off a bonded assembly study share its interface",
   CHECK_THAT(why, ContainsSubstring("no result"));
 
   std::string err;
-  REQUIRE(ui::RunSimStudyAndCache(j.state, simSlot, studyId, &err));
+  REQUIRE_RUN(ui::RunSimStudyAndCache(j.state, simSlot, studyId, &err));
   INFO(err);
   const fem::StudyRuntime* rt = sim->StudyResults(studyId);
   REQUIRE(rt != nullptr);
@@ -483,6 +485,7 @@ TEST_CASE("Bolt loads read off a bonded assembly study share its interface",
 TEST_CASE("A fasteners requirement reads its loads off a study it solves "
           "first, and goes stale when the load is edited",
           "[bolts][requirements][fem][slow]") {
+  MEMORY_CEILING(0.081, 0, 9500);
   TwoPlateJoint j("8.8",
                   {glm::dvec3(15.0, 30.0, 20.0), glm::dvec3(45.0, 30.0, 20.0)});
   const std::string bottom = PlateFaceAt(*PartDoc(j.state, j.lowerId), 0.0);
@@ -683,6 +686,7 @@ struct PreloadedStack {
 TEST_CASE("A preloaded screw presses the plate under its head with F_i over "
           "its bearing ring",
           "[bolts][fem][slow]") {
+  MEMORY_CEILING(0.33, 0, 39000);
   PreloadedStack st(0.0, 4.0, 1.0, 60.0, 80.0);
   const fem::PreloadedBolt bolt = st.Bolt();
   INFO(bolt.why);
@@ -758,6 +762,7 @@ TEST_CASE("A preloaded screw presses the plate under its head with F_i over "
 TEST_CASE("A preloaded joint under a pull below separation puts its "
           "stiffness share on the screw",
           "[bolts][fem][slow]") {
+  MEMORY_CEILING(0.21, 0, 25000);
   const double P = 4000.0;
   PreloadedStack st(P, 2.0, 1.0, 20.0, 20.0);
   const fem::PreloadedBolt bolt = st.Bolt();
@@ -834,7 +839,7 @@ TEST_CASE("A preload the solver cannot honour is refused", "[bolts][fem]") {
   PreloadedStack st(0.0, 6.0, 3.0, 20.0, 40.0);
   const auto refused = [&](const char* what) {
     std::string err;
-    CHECK_FALSE(
+    CHECK_FALSE_RUN(
         ui::RunSimStudyAndCache(st.j.state, st.simSlot, st.studyId, &err));
     CHECK_THAT(err, ContainsSubstring(what));
   };

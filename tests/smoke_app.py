@@ -71,6 +71,16 @@ kill its app when that thread ends. A launcher that is PID 1 (a container's
 entry point) sets nothing: the app refuses 1, and a pid namespace's other
 processes die with its init anyway. The app's pid is printed to stderr — kill
 it by that, never by a pattern.
+
+A RUN REFUSED ON MEMORY IS A SKIP
+---------------------------------
+A smoke that solves states `memory_ceiling={"gb", "dofs", "elements"}` --
+the most any guard estimates for its largest model, with room. When it
+fails and the app refused a run on memory on the way (a refused call's
+`insufficient_memory`, or the app's `fem memory refusal:` log record), the
+smoke exits 77, its ctest's SKIP_RETURN_CODE, printing why; past the ceiling,
+or with none stated, it fails as before
+(docs/ui/testing.md#a-run-refused-on-memory, host_load.refused_on_memory).
 """
 import contextlib
 import dataclasses
@@ -85,6 +95,7 @@ import threading
 import time
 
 from lobole.client import Client  # noqa: E402
+import host_load  # noqa: E402
 
 # Every client a smoke makes is strict: an answer holding NaN or infinity
 # (sent as null, listed under `nonfinite`) fails the smoke instead of reading
@@ -212,9 +223,10 @@ class AppProcess:
     def log(self):
         try:
             with open(self._log_path) as f:
-                return f.read()
+                self._last_log = f.read()
         except OSError:
-            return ""
+            pass
+        return getattr(self, "_last_log", "")
 
     @property
     def tmp(self):
@@ -231,6 +243,9 @@ class AppProcess:
         try:
             return self._proc.wait(timeout=timeout)
         finally:
+            # Read before the directory goes: the excepthook judges a
+            # failure on it after a smoke's `finally:` waited.
+            self.log()
             shutil.rmtree(self._tmp, ignore_errors=True)
 
     def poll(self):
@@ -245,7 +260,7 @@ class AppProcess:
 
 
 def launch_app(binary, extra_args=(), env=None, timeout=30.0, headless=True,
-               scope=None, cpus=None, renders=False):
+               scope=None, cpus=None, renders=False, memory_ceiling=None):
     """Start the app on a kernel-chosen port; returns an AppProcess.
 
     Also installs an excepthook that prints the app's log before an uncaught
@@ -264,6 +279,15 @@ def launch_app(binary, extra_args=(), env=None, timeout=30.0, headless=True,
 
     def hook(exc_type, exc, tb):
         said = app.log().strip()
+        if issubclass(exc_type, Exception):
+            try:
+                skip = _skip_on_memory(exc, said, memory_ceiling)
+            except AssertionError as grew:
+                print(grew, file=sys.stderr)
+                skip = False
+            if skip:
+                sys.stdout.flush()
+                os._exit(SKIP)
         if said:
             print("--- lobole log ---\n" + said + "\n--- end ---",
                   file=sys.stderr)
@@ -273,9 +297,24 @@ def launch_app(binary, extra_args=(), env=None, timeout=30.0, headless=True,
     return app
 
 
+SKIP = 77  # ctest SKIP_RETURN_CODE
+
+
+def _label():
+    return os.path.splitext(os.path.basename(sys.argv[0]))[0] or "smoke"
+
+
+def _skip_on_memory(error, app_log, ceiling):
+    """True when the failure `error` met a refusal on memory within
+    `ceiling` (said, for the caller to exit SKIP); raises past it."""
+    return host_load.refused_on_memory(
+        host_load.memory_refusals(error, app_log), ceiling, _label())
+
+
 @contextlib.contextmanager
 def launch(binary, extra_args=(), env=None, timeout=30.0, headless=True,
-           scope=None, cpus=None, archive=True, renders=False):
+           scope=None, cpus=None, archive=True, renders=False,
+           memory_ceiling=None):
     """Start `binary`, wait for it to name its port, yield a LaunchedApp.
 
     Raises RuntimeError with the app's own log attached if it never reports a
@@ -291,11 +330,14 @@ def launch(binary, extra_args=(), env=None, timeout=30.0, headless=True,
     app = LaunchedApp(proc, port, log_path, tmp)
     try:
         yield app
-    except BaseException:
+    except BaseException as e:
         if not archive:
             raise
         # The whole point: say what the app said, before the traceback.
         said = app.log().strip()
+        if isinstance(e, Exception) and _skip_on_memory(e, said,
+                                                        memory_ceiling):
+            raise SystemExit(SKIP) from e
         if said:
             print("--- lobole log ---\n" + said + "\n--- end ---",
                   file=sys.stderr)

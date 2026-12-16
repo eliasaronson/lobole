@@ -57,6 +57,7 @@
 
 #include <set>
 
+#include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
@@ -3204,6 +3205,7 @@ TEST_CASE("a cancelled clone keeps what it cloned and does not open it",
 TEST_CASE("a study solved on the registry lands in its own simulation, not "
           "the active tab",
           "[actions][jobs][fem]") {
+  MEMORY_CEILING(0.14, 5200, 850);
   // A3 phase 3. The FEM polls used to take "the active document", so a solve
   // started on one tab and left for another was not reaped until you came
   // back — and would have been stored into the WRONG document had the poll
@@ -3263,6 +3265,7 @@ TEST_CASE("a study solved on the registry lands in its own simulation, not "
   ui::AddPart(state, "Other");
   REQUIRE(state.parts[state.activePart].id != barSlot);
   PumpUntil(state, [&] { return !ui::BackgroundJobRunning(state, "study"); });
+  ActOnOffThreadMemoryRefusals(); // the job's worker refused it on memory
   CHECK_FALSE(ui::GetStudyRunStatus(state, studyId, simSlot).running);
   CHECK(state.studyJob == nullptr);
 
@@ -3283,6 +3286,7 @@ TEST_CASE("a study solved on the registry lands in its own simulation, not "
   CHECK(ui::GetMeshRunStatus(state, studyId, simSlot).running);
   CHECK(ui::SimMeshReportFor(state, simSlot, studyId) == nullptr);
   PumpUntil(state, [&] { return !ui::BackgroundJobRunning(state, "mesh"); });
+  ActOnOffThreadMemoryRefusals(); // the job's worker refused it on memory
   const ui::MeshReport* report = ui::SimMeshReportFor(state, simSlot, studyId);
   REQUIRE(report != nullptr);
   CHECK(report->error.empty());
@@ -3298,6 +3302,7 @@ TEST_CASE("a study solved on the registry lands in its own simulation, not "
   REQUIRE(ui::StartSimMeshRun(state, simSlot, studyId, &err));
   REQUIRE(ui::CancelBackgroundJobs(state, "mesh") == 1);
   PumpUntil(state, [&] { return !ui::BackgroundJobRunning(state, "mesh"); });
+  ActOnOffThreadMemoryRefusals(); // the job's worker refused it on memory
   CHECK(ui::SimMeshReportFor(state, simSlot, studyId) == nullptr);
   CHECK(barDoc->Version() == version);
   CHECK(ui::SimBySlotId(state, simSlot)->StudyResults(studyId) != nullptr);

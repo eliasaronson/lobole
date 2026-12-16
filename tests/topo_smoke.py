@@ -23,12 +23,15 @@ import time
 
 from lobole.client import Client  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
+
 import host_load  # noqa: E402
 from smoke_shapes import box  # noqa: E402
 
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.02, "dofs": 1000, "elements": 720}
+
 SKIP = 77  # ctest SKIP_RETURN_CODE: built without Netgen
-
-
 
 
 def expect(condition, message):
@@ -63,7 +66,7 @@ def main():
     # preferences: set_settings persists immediately (headless runs no GUI
     # loop to debounce it), so a suite reset their font size to 120%.
     env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
-    app = launch_app(binary, env=env)
+    app = launch_app(binary, env=env, memory_ceiling=MEMORY_CEILING)
     try:
         d = Client.wait_for(app.port)
         expect(d.call("ping")["ok"], "ping")

@@ -32,14 +32,19 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch  # noqa: E402
+
 import host_load  # noqa: E402
 from fem_smoke import build_bar, expect, SKIP  # noqa: E402
+
+# What the largest model here needs, with room: a run refused on memory
+# within it skips, past it fails (docs/ui/testing.md#a-run-refused-on-memory).
+MEMORY_CEILING = {"gb": 0.25, "dofs": 34000, "elements": 6100}
 
 
 def main():
     binary = sys.argv[1]
     try:
-        with launch(binary) as app:
+        with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
             d = app.client
             study, _, _, _ = build_bar(d)
 

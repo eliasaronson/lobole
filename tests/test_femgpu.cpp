@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "MemoryRefusal.h"
 #include "femgpu/ComputeContext.h"
 #include "femgpu/TopoSpmv.h"
 #include "gpu_sanity_spv.h"
@@ -516,7 +517,7 @@ TEST_CASE("femgpu: CG solves the reduced system to tolerance", "[femgpu][cg]") {
     REQUIRE(cg->SetScales(scales, &err));
     std::vector<float> x(sys.nFree, 0.0f);
     gpu::CgStats stats;
-    REQUIRE(cg->Solve(f, x, 1e-4f, 20000, &stats, &err));
+    REQUIRE_RUN(cg->Solve(f, x, 1e-4f, 20000, &stats, &err));
     const double res = ResidualNorm(sys, scales, x, f);
     INFO("iterations: " << stats.iterations << "  claimed: "
                         << stats.relResidual << "  fp64-verified: " << res);
@@ -528,7 +529,7 @@ TEST_CASE("femgpu: CG solves the reduced system to tolerance", "[femgpu][cg]") {
 
     // Warm start: re-solving the same system starts at the solution.
     gpu::CgStats warm;
-    REQUIRE(cg->Solve(f, x, 1e-4f, 20000, &warm, &err));
+    REQUIRE_RUN(cg->Solve(f, x, 1e-4f, 20000, &warm, &err));
     INFO("warm-start iterations: " << warm.iterations);
     CHECK(warm.iterations == 0);
   }
@@ -541,7 +542,7 @@ TEST_CASE("femgpu: CG solves the reduced system to tolerance", "[femgpu][cg]") {
     REQUIRE(cg->SetScales(scales, &err));
     std::vector<float> x(sys.nFree, 0.0f);
     gpu::CgStats stats;
-    REQUIRE(cg->Solve(f, x, 1e-6f, 20000, &stats, &err));
+    REQUIRE_RUN(cg->Solve(f, x, 1e-6f, 20000, &stats, &err));
     const double res = ResidualNorm(sys, scales, x, f);
     INFO("iterations: " << stats.iterations << "  claimed: "
                         << stats.relResidual << "  fp64-verified: " << res);
@@ -623,7 +624,7 @@ TEST_CASE("femgpu probe: the fp32 residual floor vs slenderness",
       REQUIRE(cg->SetScales(scales, &err));
       std::vector<float> x(sys.nFree, 0.0f);
       gpu::CgStats stats;
-      REQUIRE(cg->Solve(f, x, 1e-5f, 20000, &stats, &err));
+      REQUIRE_RUN(cg->Solve(f, x, 1e-5f, 20000, &stats, &err));
       std::printf("%-40s %-10s nFree %5d  iters %5d  true %.2e  converged %d\n",
                   c.name, pc, sys.nFree, stats.iterations,
                   ResidualNorm(sys, scales, x, f), (int)stats.converged);
@@ -714,7 +715,7 @@ TEST_CASE("femgpu probe: what zeroes the slender solve", "[.][fp32floor]") {
       REQUIRE(cg->SetScales(scales, &err));
       std::vector<float> x(sys.nFree, 0.0f);
       gpu::CgStats stats;
-      REQUIRE(cg->Solve(f, x, 1e-5f, 20000, &stats, &err));
+      REQUIRE_RUN(cg->Solve(f, x, 1e-5f, 20000, &stats, &err));
       double xmax = 0.0;
       for (float v : x)
         xmax = std::max(xmax, (double)std::abs(v));
@@ -864,7 +865,7 @@ TEST_CASE("femgpu: refinement solves the fp32-floor systems to 1e-5",
   for (const double bulk : {0.027, 0.04}) {
     INFO("bulk scale " << bulk);
     const std::vector<double> scale = FloorScales(mesh, c, bulk);
-    REQUIRE(solver->Solve(scale, F, u, &err));
+    REQUIRE_RUN(solver->Solve(scale, F, u, &err));
     REQUIRE(static_cast<int>(u.size()) == dofs.nFree);
 
     const Eigen::SparseMatrix<double> K =
@@ -1255,6 +1256,7 @@ TEST_CASE("femgpu: load cases land on the CPU design via the GPU solver",
 // which is what a beam-shaped part meshes to.
 TEST_CASE("femgpu: a static study solves on the GPU as the CPU's LDLT does",
           "[femgpu][cg][static]") {
+  MEMORY_CEILING(0.14, 3600, 480);
   std::string gerr;
   if (!gpu::TopoGpuSolver::Create(/*allowSoftware=*/true, &gerr))
     SKIP("no usable compute device: " << gerr);
@@ -1608,7 +1610,7 @@ TEST_CASE("femgpu bench: GPU CG vs CPU CG-IC on the bulky cube",
       REQUIRE(cg->SetScales(scales, &err));
       gpu::CgStats stats;
       const auto t0 = clk::now();
-      REQUIRE(cg->Solve(f, x, 1e-5f, 40000, &stats, &err));
+      REQUIRE_RUN(cg->Solve(f, x, 1e-5f, 40000, &stats, &err));
       const double ms =
           std::chrono::duration<double, std::milli>(clk::now() - t0).count();
       WARN(name << " solve " << pass << ": " << ms << " ms, "
@@ -1871,7 +1873,7 @@ TEST_CASE("femgpu bench: multigrid scaling on a fine mesh", "[.][mgscale]") {
     std::vector<float> x(sys.nFree, 0.0f);
     gpu::CgStats stats;
     const auto t1 = clk::now();
-    REQUIRE(cg->Solve(f, x, 1e-5f, 40000, &stats, &err));
+    REQUIRE_RUN(cg->Solve(f, x, 1e-5f, 40000, &stats, &err));
     const double setupMs =
         std::chrono::duration<double, std::milli>(t1 - t0).count();
     const double solveMs =
@@ -2060,6 +2062,7 @@ TEST_CASE("femgpu: refinement does not stop while its residual still falls",
 TEST_CASE("femgpu: a thin sheet's static solve reaches its tolerance on the "
           "GPU",
           "[femgpu][cg][static][slow]") {
+  MEMORY_CEILING(0.33, 0, 39000);
   std::string gerr;
   if (!gpu::TopoGpuSolver::Create(/*allowSoftware=*/true, &gerr))
     SKIP("no usable compute device: " << gerr);
@@ -2147,6 +2150,7 @@ TEST_CASE("femgpu: a static solve that is not getting anywhere hands over "
 TEST_CASE("femgpu: a thin plate meshed coarser than its thickness solves on "
           "the GPU",
           "[femgpu][cg][static]") {
+  MEMORY_CEILING(0.36, 54000, 8800);
   std::string gerr;
   if (!gpu::TopoGpuSolver::Create(/*allowSoftware=*/true, &gerr))
     SKIP("no usable compute device: " << gerr);
