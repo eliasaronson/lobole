@@ -20,6 +20,12 @@ row checks yet, by area, in [the coverage plans](../../docs/plans/fs-coverage.md
 
 ## Running it
 
+**A geometry question is a probe, not a build.** "Does the eye bolt hit
+the pivot at +1.8 deg?", "how far does the wishbone swing before it meets
+the motor?", "what is the gap between these two at a 3 mm move?": ask
+`probe.py` first ([the probe](#the-probe)), in seconds on the project a
+stage already saved. Build only for what the saved project cannot express.
+
 Against your own instance, never the human's:
 
 ```sh
@@ -34,15 +40,22 @@ accumulator, controls, aero, the car's chain of sub-stages and its merge
 `car` ([the car's stages](#the-cars-stages)), equipment, systems) through
 [staged pipelines](../../docs/scripting/sdk.md#staged-pipelines)
 (`lobole.stages.Pipeline`). Each stage runs in its own subprocess with module
-and file tracing enabled: `Pipeline` hashes the Python modules and files read
-under `generators/`, the stage parameters, the mode, and the upstream stage
-outputs (`after=`), and skips any stage whose receipt is still fresh. So an
-edit re-runs only the stages that read the edited file or sit downstream of a
-changed stage: editing `fs_aero.py` re-runs aero, the car's chain, equipment
-and systems. A stage whose rerun hands on the same output (`rebuilt,
-unchanged`: the same project, or for a stage that saves none the same
-numbers) stops the chain there, and `--dry-run` names every stage that waits
-on a stale one.
+and file tracing enabled, and is keyed on what it used, not on whole files
+([what a stage is keyed on](../../docs/scripting/sdk.md#what-a-stage-is-keyed-on)):
+the functions of each module that ran in it and the module-level constants
+something that ran reads (a comment or a docstring is in no key), the
+values it read of `fs_hardpoints.json` and `fs_hardpoints_frame.json`
+(read through `S.load_json`), the stage parameters, the mode, the upstream
+stage outputs (`after=`), and the content of every project it opened or
+wrote. A stage whose receipt is still fresh is skipped, so an edit re-runs
+only the stages whose code, constants or data it touched, or that sit
+downstream of a changed stage ([what an edit reruns](#what-an-edit-reruns)).
+A stage whose rerun hands on the same output (`rebuilt, unchanged`: the
+same project, or for a stage that saves none the same numbers) stops the
+chain there, and `--dry-run` names every stage that waits on a stale one,
+and for a data file the first key path that moved. A stage that failed
+last time runs first among those that can run, and what used to fail
+late in a stage is checked early in it ([checks first](#checks-first)).
 
 **Studies are off by default.** Iterating on geometry, `st.study(...)` and
 `st.motion(...)` adopt matching cached study results from the stage's previous
@@ -119,6 +132,118 @@ panels' tabs test the frame's nodes in one pass (systems 169 -> 61 s,
 bodywork 67 -> 38 s). The stage is now a chain of sub-stages:
 [the car's stages](#the-cars-stages).
 
+### The probe
+
+`probe.py` opens a copy of a stage's saved project (`scratch/fs_ev/probe/`;
+never the stage's own file, which a stage's freshness checks by content),
+applies a change where the saved model expresses it, and asks a geometry
+question:
+
+```sh
+# where the lower wishbone first meets something, each way (heave: both
+# sides moving, the rack held; the limits the stage wrote cleared)
+tools/nix-run "python3 generators/fs_ev/probe.py --port P --project suspension \
+    --asm susp_front --config heave --no-limits --range lca_L"
+#   lca_L min: -5.37°: chassis_front hits rocker_FL
+#   lca_L max: 4.37°: damper_body_FL hits damper_shaft_FL      (23 s)
+# the wheel at +4 deg of the lower wishbone: the gap between two parts
+tools/nix-run "python3 generators/fs_ev/probe.py --port P --project suspension \
+    --asm susp_front --config heave --mate 'lca_L:rotation_deg=4.0' \
+    --clearance uca_FL rocker_FL --clash uca_FL rocker_FL"            # (2 s)
+# the front lower pickup 3 mm up: the range again, and what did not follow
+tools/nix-run "python3 generators/fs_ev/probe.py --port P --project suspension \
+    --asm susp_front --config heave --no-limits --hp 'f.lca_f=0,0,3' \
+    --range lca_L"                                                     # (25 s)
+```
+
+Against the 6-18 min of a suspension stage per try, that is the
+difference between asking ten questions and asking one.
+
+- `--project`: `suspension` (`suspension.lob`), `corner`
+  (`corner_on_suspension.lob`: the suspension with the left corners),
+  `car` (`cache/car_joints.lob`: the car as mounted), or a path.
+- Changes: `--hp f.<point>=dx,dy,dz` moves a suspension point (the left
+  one; the right is its mirror) through its `hp_*` variables
+  ([the skeleton](#the-skeleton)); `--var NAME=EXPR` any project variable;
+  `--feature PART/FEATURE key=value ...` a feature's field (its row from
+  `get_state`, changed and sent back); `--mate NAME:key=value` a mate's
+  value in `--asm`, then the assembly solved; `--config NAME` a
+  configuration (the suspension's ranges are found under `heave`: in the
+  base one the roll relation holds the wishbones); `--no-limits` clears
+  `--asm`'s mate limits, so a range ends where the parts first touch, not
+  on a limit a stage wrote.
+- Questions: `--range MATE` (`mate_range`: each end, what it meets, where);
+  `--clash A B` (exact `interference` of two occurrences, by name or id
+  chain); `--clearance A B` (`measure` between them). `--json` prints the
+  answer as one object.
+- **What it cannot express it refuses**, naming the stage to rebuild (exit
+  2): a point or a variable the project does not hold, a part, feature,
+  mate or configuration it does not have. A moved point that a part's
+  baked rest was computed from (a tab's ears, the rocker plates' outline,
+  the dampers' lengths: `fs_skeleton --stale`) is answered, and the parts
+  that did not follow are named: until the suspension stage runs, their
+  shapes are the old ones.
+
+### What an edit reruns
+
+`build.py --dry-run` after a full build names every stage an edit can
+rerun: `stale` ones run, and `fresh, unless X hands on a new output` ones
+run only if X's rerun moves its output. Counted after a full build of the
+same car (2026-12-16), before (every stage keyed on whole files) and after
+(keyed on what it ran and read,
+[what a stage is keyed on](../../docs/scripting/sdk.md#what-a-stage-is-keyed-on)),
+of the 18 stages:
+
+| edit | before | after |
+|---|---|---|
+| a rear wishbone pivot's slide (`solution.rear.slides.UIR` in `fs_hardpoints.json`; no frame code reads it) | 15 + 3 | 9 + 7, the frame, accumulator and controls not among them |
+| the dampers' static length (`AXES.rear.damper_static_len_mm`; nothing reads it) | 15 + 3 | 0 |
+| a front inboard pickup (`PICKUPS.front.*.uca_front`; the frame stands on it) | 15 + 3 | 12 + 6 |
+| `BUMP_STOP_MM` in `fs_hardpoints.py` (the suspension and the dynamics read it) | 15 + 3 | 2 + 13 |
+| `SPRING_MODEL_OVER` in `fs_hardpoints.py` (the search's) | 15 + 3 | 0 |
+| a body only the search runs (`fs_hardpoints.pivot_tab_rods`) | 15 + 3 | 0 |
+| a body the suspension runs (`fs_suspension.outrigger`) | 13 + 5 | 1 + 14 |
+| a docstring and a comment in `vendor_step.py` | 13 + 5 | 0 |
+| a docstring and a comment in `fs_systems.py` | 11 + 4 | 0 |
+| a docstring and a comment in `fs_hardpoints.py` | 15 + 3 | 0 |
+
+(stale + waiting.) A stage that waits runs only if the one before it
+hands on a new output: `BUMP_STOP_MM` runs the suspension and
+`car_dynamics`, and the corner and the car's chain only if the
+suspension's project moved. `--dry-run` itself takes ~6 s.
+
+A docstring edited in `vendor_step.py` was a 13-stage rebuild; run for
+real it is now an 8 s pass that reuses all 18. A forced full build costs
+what it did: 62 -> 48 min and 44 -> 40 min in two pairs run alternately
+on a shared machine (load 7-19: most of the difference is the load), with
+the same rules (174 pass, 4 fail, 63 not checked), clash `to_resolve` 0,
+683 of 683 parts attached and 331.68 kg. The keys cost a few seconds a
+stage: the first content digest of a car-sized project 1.5 s, parsing a
+stage's 43 modules 2 s, both cached after (`<out>/.content-digests.json`,
+`<out>/.py-units/`).
+
+### Checks first
+
+What failed late in a build is checked where it costs least:
+
+- **A stage that failed last time runs first** among the stages that can
+  run (with what it waits for): a re-failing aero is found in the first
+  minutes, not after frame, suspension, corner and accumulator.
+- **The aero stage builds the bodywork before the wings**: a panel's round
+  the app refuses (a radius that does not fit) is found before the wings'
+  fused bodies and fillets.
+- **`car_parts` checks the corner's project as it opens it**: both
+  suspensions and the four motor end caps `car_assemble` fastens the
+  systems' parts to (`car_stage.check_corner`), so a corner project that
+  lacks one is refused there, not after `car_parts`' build by a KeyError in
+  `car_assemble`.
+- **The suspension refuses an assembly that does not solve at rest** (its
+  parts and mates built, ~30 s in), a lower wishbone whose range found by
+  `mate_range` ends inside the travel the motion studies drive (as soon as
+  that range is found, not after the other mates' ranges, ~40 s each), and
+  a motion study that solved no pose, by name, where an empty analysis used
+  to fail after the mate ranges.
+
 ### The car's stages
 
 The car is built and judged by nine sub-stages and a merge, each a script
@@ -141,7 +266,14 @@ chain:
 | `car` | `car.json` in the shape every reader has (no app), `fit_fastener` summed over the build, `build_failures` | nothing | `car.json` |
 
 What crosses a boundary crosses as a project or a receipt the next stage
-runs `after`; nothing is carried in Python. `fs_frame.design` (its post
+runs `after`; nothing is carried in Python. A project is keyed on its
+content where it is written and where it is opened: `corner_on_suspension.lob`
+is the corner stage's output and `car_parts`' input, so one changed after
+the corner wrote it (an instance that opened and saved it, a damaged
+copy) reruns the corner, and `car_parts` reruns whenever the file differs
+from the one it read, even if the corner's rerun handed on the same input
+hash; a save's own times (`checked_at`, a study's `seconds`) are not
+content. `fs_frame.design` (its post
 settling) and `fs_systems.design`, which half the stages need, are
 computed once for the whole pipeline (`code_memo`,
 [staged pipelines](../../docs/scripting/sdk.md#staged-pipelines)), not once
@@ -241,7 +373,7 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_frame.py` (+ `fs_frame_sizes.json`) | the frame's node graph designed from the templates, the pickups and the accumulator, each member's role and its tube; built with the tube system |
 | `fs_frame_beam.py` | the frame's analysis on the app's beam study: the torsion, the car's design cases, every rule load case, the suspension's loads resolved to the pickups, the sizing |
 | `fs_frame_fem.py` | the generator's own beam model, kept for the torsion's cross-check |
-| `fs_hardpoints.py` (+ `.json`) | the suspension hardpoints, searched against kinematic targets inside the frame's pickup envelope |
+| `fs_hardpoints.py` (+ `.json`) | the suspension hardpoints, searched against kinematic targets inside the frame's pickup envelope; the JSON read through `S.load_json`, so a stage is keyed on the values it reads of it ([what an edit reruns](#what-an-edit-reruns)) |
 | `fs_suspension.py` | the suspension's parts and assembly: wishbones with their welded housings, links with threaded inserts, the rocker's plates, the frame's tabs; its mates, motion studies and requirements |
 | `susp_hardware.py` | what each joint is (the bought bearing or rod end, its bolt, which part holds which), and the joints' loads |
 | `fs_corner.py`, `corner_upright.py`, `corner_assembly.py` | motor, planetary, bearings, the brake's layout inside the bought rim; the upright's topology study and its machined form; the corners on the suspension, the right ones mirrored |
@@ -283,6 +415,7 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `cfd/` | the car's aerodynamics in OpenFOAM (external): the case made from the app's export of the car, its runs, forces and pictures; `cfd/aero_cfd.json` is what fs_laptime and the aero stage read ([its README](cfd/README.md), [aero](#aero-cfd)) |
 | `fs_car_mount.py`, `fs_mount.py`, `corner_mounting.py` | what holds every part to the frame (welds, bolts, press fits, clamps, the tabs and brackets they need) and where every part comes from (bought or made, with its output), as the car stage's last build step ([How the car is held together](#how-the-car-is-held-together)) |
 | `fs_tree.py` | the leaves of an assembly with their world placement and id chain (the mounting's `Tree`, the ground clearance's walk) |
+| `probe.py` | a geometry question asked of a stage's saved project in seconds: a change applied in place where the model expresses it (a hardpoint's variables, a variable, a feature's field, a mate), then `mate_range`, a clash or a clearance on a named pair; what it cannot express refused, naming the stage to rebuild ([the probe](#the-probe)) |
 | `stage_*.py` | one script per stage: build, check, write the receipt |
 | `build.py` | every stage in order, the overall receipt, the rules report |
 
