@@ -1636,27 +1636,27 @@
  "tray_holes": [],
  "firewall_holes": [
   [
-   240.0,
-   127.0,
-   26.2,
+   193.1,
+   143.4,
+   27.7,
    "HV DC+ (HVD to the inverters)"
   ],
   [
-   210.0,
-   155.0,
-   26.2,
+   184.3,
+   175.4,
+   28.7,
    "HV DC- (logger to the inverters)"
   ],
   [
-   140.0,
+   141.0,
    103.5,
-   27.6,
+   28.2,
    "phase cable rear L"
   ],
   [
-   -140.0,
+   -141.0,
    103.5,
-   27.6,
+   28.2,
    "phase cable rear L"
   ],
   [

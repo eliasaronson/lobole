@@ -2433,13 +2433,15 @@ frame against the straight line from where it leaves (`systems.json`
   The box's busbars and its inside wiring are not modelled. Its LV side
   is a 12-way Deutsch in its right wall on a branch of the loom
   ([cov2](#the-rules-the-cov2-round-added)).
-- **The HV DC runs** (four Coroplast 9-2611 16 mm2): from the TSAC's plug
-  up outside its left wall, over its lid at two levels (inboard of the
-  fans' inlets) into glands in the box's floor, and back down in front
-  of the TSAC through the firewall to the enclosure's rear wall. The
-  **BSPD's current sensor** (LEM DHAB S/124, 75 A channel: 5 kW is 8.5 A
-  at 588 V) is clipped round DC+ under the box (T 11.6.6, outside the
-  TSAC: T 11.6.9); the **AMS's** is an Isabellenhuette IVT-S-300 in the
+- **The HV DC runs** (four Coroplast 9-2611 16 mm2, every corner on a 35.7
+  mm former, below): from the TSAC's plug straight out, round in the window between the rear bay's post and its
+  first diagonal and over the lid's edge into glands in the box's floor;
+  back down diagonally over the lid to its front left corner, between it
+  and the firewall, through the firewall and the enclosure's rear wall to
+  the DC terminals. The **BSPD's current sensor** (LEM DHAB S/124, 75 A
+  channel: 5 kW is 8.5 A at 588 V) is clipped round DC+ on its long
+  straight over the lid (T 11.6.6, outside the TSAC: T 11.6.9); the
+  **AMS's** is an Isabellenhuette IVT-S-300 in the
   TSAC's front bay (EV 5.8.3).
 - **The TSMPs** (EV 4.7): the master switch panel now hangs inboard of the
   rear upper rail on two tabs (outboard of the hoop's leg and the rail
@@ -2506,13 +2508,19 @@ frame against the straight line from where it leaves (`systems.json`
   are cut with round the suspension; from where the gland actually goes,
   out to the lead's length, none does. The interlocks along the TS
   wiring and a suspension member (EV 4.4.3b) are not checked.
-- **The HV DC runs' bends** (`HV DC cables' bends (design)`): each run's
-  former as drawn and the largest radius its corners admit, against 4 x
-  the cable's OD (`fs_systems_calc.CABLE["hv_dc_16"]`, LAPP's figure
-  for the same FHLR2GCB2G construction, assumed): the runs fail, drawn
-  on an 8 mm former with corners that admit 3.8-14 mm
-  ([fs-ts-wiring](../../docs/plans/fs-ts-wiring.md) lays them again).
-
+- **The HV DC runs' bends** (`HV DC cables' bends (design)`): the cable
+  maker's sheet (Coroflex technical
+  information 9-2611 / 16 mm2, index A13 of 2020-04-01, page 2/5) gives
+  a minimum bend radius of 3 x the cable's OD laid static and 6 x
+  dynamic: 30.6 mm for the 10.2 mm cable, which nothing moves. **Reading:**
+  the sheet does not say whether that is the cable's axis or the inside of
+  its bend; it is held at the inside, the stricter, so the axis runs on
+  35.7 (`fs_hv.DC_BEND_R`). The row (`stage_systems.dc_bends`) reads each
+  run's former and the largest radius its corners admit -- on every leg
+  the tangents of the corners at its two ends must fit it together, R
+  (tan a/2 + tan b/2); a run's end legs have one -- less half the cable.
+  The corners (`fs_hv.DC_VIA`) are few and wide so that they do: four a
+  run where there were seven to nine, on an 8 mm former, admitting 3.8.
 - **Mass** (`car.json`): 242.4 -> 246.7 kg without the driver (the
   junction box with the logger's 0.8 kg, the HVD and the resistors, the
   longer DC runs, the duct, its cover and the skirt, the straps); the CoG
@@ -3130,9 +3138,10 @@ checked before them is recorded stale.
   TSAC](#the-tractive-system-outside-the-tsac)); the phase cables outboard
   of the frame run 0-1.4 % longer than the straight line from where they
   leave (stated; EV 4.4.3b, with the interlocks, not checked).
-- **The HV DC runs' bends** (`HV DC cables' bends (design)`): FAIL, the
-  runs drawn tighter than the cable's minimum
-  ([the plan](../../docs/plans/fs-ts-wiring.md)).
+- **The HV DC runs' bends** (`HV DC cables' bends (design)`): pass, none
+  under the cable maker's 30.6 mm at the inside of the bend
+  ([the tractive system outside the
+  TSAC](#the-tractive-system-outside-the-tsac)).
 - **The tractive system outside the TSAC** (`systems.json` `hv`, its rows
   in `fs_rules.py`): the rating walk, the discharge, the TSMPs, the HVD's
   height and reach, the grounding and what conductive is within 100 mm

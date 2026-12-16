@@ -1635,37 +1635,42 @@ def ev_4_4_3_reach(d, D, g, top="Car with driver"):
 
 def dc_bends(D):
     """The HV DC runs' bends against the cable maker's minimum
-    (fs_systems_calc.CABLE["hv_dc_16"]): each run's bend radius as drawn
-    (the Pipe's former) and the largest its corners admit (each corner's
-    tangent no longer than half the shorter leg beside it)."""
+    (fs_systems_calc.CABLE["hv_dc_16"]), at the inside of the bend: each
+    run's former as drawn (the Pipe's, on the cable's axis) and the largest
+    its corners admit (on every leg the tangents of the corners at its two
+    ends fit it together; a leg at a run's end has one), less half the
+    cable."""
     import math
     lim = SC.CABLE["hv_dc_16"]["bend_fixed_mm"]
     rows = {}
     for r in D["routes"]:
         if not r["name"].startswith("HV DC"):
             continue
-        P = np.asarray(r["points"], float)
-        best = 1e9
-        for a, b, c in zip(P, P[1:], P[2:]):
-            u, v = b - a, c - b
-            la, lb = np.linalg.norm(u), np.linalg.norm(v)
-            if la < 1e-9 or lb < 1e-9:
-                continue
-            th = math.acos(max(-1.0, min(1.0, float(u @ v) / (la * lb))))
-            if th < 1e-3:
-                continue
-            best = min(best, min(la, lb) / 2.0 / math.tan(th / 2.0))
-        rb = float(r.get("bend_r") or 0.0)
-        rows[r["name"]] = {"radius_mm": round(min(rb, best), 1),
-                           "corners_admit_mm": round(best, 1)}
-    ok_ = bool(rows) and all(v["radius_mm"] >= lim for v in rows.values())
+        legs = np.diff(np.asarray(r["points"], float), axis=0)
+        ln = np.linalg.norm(legs, axis=1)
+        # tan(half the turn) at each leg's two ends: none at the run's
+        t_ = [0.0] + [math.tan(math.acos(max(-1.0, min(1.0, float(
+            u @ v) / (a * b)))) / 2.0) for u, v, a, b in
+            zip(legs, legs[1:], ln, ln[1:])] + [0.0]
+        best = min(float(a) / max(p + q, 1e-9)
+                   for a, p, q in zip(ln, t_, t_[1:]))
+        rb = min(float(r.get("bend_r") or 0.0), best)
+        half = float(r["od"]) / 2.0
+        rows[r["name"]] = {"inside_radius_mm": round(rb - half, 1),
+                           "axis_radius_mm": round(rb, 1),
+                           "corners_admit_mm": round(best - half, 1)}
+    ok_ = bool(rows) and all(v["inside_radius_mm"] >= lim
+                             for v in rows.values())
     return {"id": "HV DC cables' bends (design)",
             "summary": "each HV DC run (Coroplast 9-2611 16 mm2) bent no "
-            f"tighter than the maker's fixed-laying minimum ({lim:g} mm)",
+            f"tighter than the maker's minimum laid static ({lim:g} mm: 3 x "
+            "its OD, at the inside of the bend)",
             "result": "pass" if ok_ else "FAIL",
-            "value": {"limit_mm": lim, "runs": rows},
+            "value": {"limit_mm": lim, "source":
+                      SC.CABLE["hv_dc_16"]["source"], "runs": rows},
             "how": "the generator's runs as drawn: the Pipe's former and "
-            "the largest radius each run's corners admit"}
+            "the largest radius each run's corners admit, less half the "
+            "cable's OD"}
 
 
 def masses(D):

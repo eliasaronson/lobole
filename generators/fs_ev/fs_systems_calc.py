@@ -401,13 +401,17 @@ def lv_budget():
 # insulation, the braid and the jacket, where the vendor gives none)
 CABLE = {
     "hv_dc_16": {"what": "Coroplast 9-2611 FHLR2GCB2G 16 mm2, orange, "
-                 "shielded, single core", "od_mm": 10.2, "kg_m": 0.22,
-                 # its bend: 4 x its OD laid fixed, ASSUMED as LAPP's
-                 # figure for the same FHLR2GCB2G construction (the
-                 # phase cables'); Coroplast's sheet for 9-2611 not read
-                 "bend_fixed_mm": 4.0 * 10.2,
-                 "why": "16 mm2 Cu 0.142 kg/m, insulation, braid and jacket "
-                        "(estimate: Coroplast publishes no kg/km)"},
+                 "shielded, single core", "od_mm": 10.2, "kg_m": 0.221,
+                 # Coroflex's technical information 9-2611 / 16 mm2
+                 # (index A13, 2020-04-01), page 2/5: "Bend radius: min. 3
+                 # x cable dia static installation, min. 6 x dynamic";
+                 # nothing here moves. The sheet does not say where the
+                 # radius is measured: READ at the inside of the bend, the
+                 # stricter (its axis then runs on 35.7)
+                 "bend_fixed_mm": 3.0 * 10.2, "bend_moving_mm": 6.0 * 10.2,
+                 "source": "Coroflex TI 9-2611 / 16 mm2, A13 (2020-04-01), "
+                 "p. 2/5",
+                 "why": "ca. 221 g/m (the same sheet, p. 2/5)"},
     # each motor's three phases: LAPP OLFLEX HV EV T6 FHLR2GCB2G 1x4,
     # single-core screened (550000000806: OD 5.4 +-0.4, 85 kg/km, LAPP's
     # data sheet), laid as a trefoil (2.155 x the core: 11.6 mm across);

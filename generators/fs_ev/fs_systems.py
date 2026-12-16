@@ -4273,12 +4273,18 @@ def harness(D, g, info):
     D.body(plug, SH.rplate("latch", (hx0 + 12.0, hy + 4.0, hz + 24.0),
                            (1, 0, 0), (0, 1, 0), rect(0, 34.0, 0, 16.0),
                            4.0, 2.0, look=SH.ORANGE))
+    # (each cable seal's mouth flared: the runs bend from the plug's back
+    # on, and in the seal's 6 mm the axis leaves the straight by
+    # 6^2 / (2 DC_BEND_R) = 0.5)
+    sag = 6.0 ** 2 / (2.0 * HV.DC_BEND_R)
+    rc = C["hv_dc_16"]["od_mm"] / 2.0
     for k, dz in enumerate((-14.0, 14.0)):
         D.body(plug, SH.rev(f"cable seal {k + 1}", (hx0 + 20.0 + 20.0 * k,
                                                      hy + 22.0, hz + dz),
-                            (0, 1, 0), [(5.1, 0.0), (8.0, 0.0),
-                                        (8.0, 6.0, 1.0), (6.0, 9.0),
-                                        (5.1, 9.0)], look=SH.ORANGE))
+                            (0, 1, 0), [(rc, 0.0), (8.0, 0.0),
+                                        (8.0, 4.0, 1.0), (7.0, 6.0),
+                                        (rc + sag + 0.2, 6.0), (rc, 0.2)],
+                            look=SH.ORANGE))
     D.joint("clip", (plug, ((hx0 + hx1) / 2, hy, hz), "plane", None,
                      (0, -1, 0)),
             ({"ext": ["Accumulator", "TSAC box", "TSAC open",
@@ -4515,13 +4521,39 @@ def clips(D, g):
     D._clips = rows
 
 
+def on_former(pts, R, step_deg=5.0):
+    """A run's axis as it is bent: its polyline with an arc of radius R at
+    each corner (as a Pipe's bent path lays it), the arc in chords."""
+    pts = np.asarray(pts, float)
+    out = [pts[0]]
+    for a, b, c in zip(pts, pts[1:], pts[2:]):
+        u, v = unit(b - a), unit(c - b)
+        th = math.acos(max(-1.0, min(1.0, float(u @ v))))
+        if th < 1e-3 or not R:
+            out.append(b)
+            continue
+        n = unit(v - u * float(u @ v))
+        s = b - u * R * math.tan(th / 2.0)
+        for q in np.linspace(0.0, th, 2 + int(math.degrees(th) / step_deg)):
+            out.append(s + R * (math.sin(q) * u + (1.0 - math.cos(q)) * n))
+    out.append(pts[-1])
+    return np.array(out)
+
+
+FW_WEB = 5.0     # mm: the firewall left between two of the routes' holes
+
+
 def firewall_crossings(D, x_fw=1174.0):
     """Where each route crosses the main firewall's plane: a grommeted hole
-    6 mm over its diameter (T 4.8.5), both hands for a mirrored route."""
+    6 mm over its diameter (T 4.8.5), both hands for a mirrored route. An
+    HV run crosses on its bend where a corner is near: read on its former,
+    not on its polyline's corners. Two holes nearer than FW_WEB each give
+    up half of what is missing of their room for the grommet."""
     out = []
     for r in D.routes:
         for pts in r.get("polylines") or [r["points"]]:  # a tree's runs
-            pts = np.asarray(pts, float)
+            pts = on_former(pts, r["bend_r"]) if r["kind"] == "hv" \
+                else np.asarray(pts, float)
             for a, b in zip(pts, pts[1:]):
                 if (a[0] - x_fw) * (b[0] - x_fw) < 0:
                     t = (x_fw - a[0]) / (b[0] - a[0])
@@ -4534,6 +4566,15 @@ def firewall_crossings(D, x_fw=1174.0):
                             out.append((x_fw, float(q[1] * s), float(q[2]),
                                         round(r["od"] / max(c_, 0.3) + 16.0,
                                               1), r["name"]))
+    for i, a in enumerate(out):
+        for j in range(i):
+            b = out[j]
+            short = FW_WEB + (a[3] + b[3]) / 2.0 - \
+                math.hypot(a[1] - b[1], a[2] - b[2])
+            if short > 0.0:
+                a, out[j] = (h[:3] + (round(h[3] - short, 1),) + h[4:]
+                             for h in (a, b))
+                out[i] = a
     return out
 
 

@@ -14,8 +14,7 @@ requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
   catch cans (T 7.2.6, T 7.2.8, T 7.2.9) and the vents at the tilt are
   checked ([the README](../../generators/fs_ev/README.md#cooling-two-circuits-a-radiator-in-each-sidepod)).
 - [fs-ts-wiring](fs-ts-wiring.md): EV 4.5.1's probe at every TS
-  enclosure, the rain test (EV 4.5.4 / IN 9), EV 4.5.8, the HV DC cables'
-  bends laid on the cable's radius.
+  enclosure, the rain test (EV 4.5.4 / IN 9), EV 4.5.8.
 - [fs-bodywork-sight-markings](fs-bodywork-sight-markings.md): the lamps
   and the driver's field of vision by line of sight, the markings, T
   2.3.2, T 8.2.4 and T 2.1.3 on the whole car.

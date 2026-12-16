@@ -740,58 +740,71 @@ def junction_box(D, g, info):
 DC_PART = "HV DC cables (Coroplast 9-2611 16 mm2)"
 
 
+# the former the runs are bent on, the cable's axis: the maker's least
+# radius at the inside of the bend (fs_systems_calc.CABLE "hv_dc_16"), up
+# to the next 0.1
+DC_BEND_R = math.ceil(10.0 * (SY.SC.CABLE["hv_dc_16"]["bend_fixed_mm"] +
+                              SY.SC.CABLE["hv_dc_16"]["od_mm"] / 2.0)) / 10.0
+# the corners between each run's ends, few and wide so that each has the
+# straight its tangent needs on DC_BEND_R: placed against the built car's
+# surfaces (6 mm to everything at the outs, 4 at the ins' tightest, 5
+# between any two runs). The ins leave the plug straight out, bulge to y
+# ~290 in the window between the rear bay's post 1 and its first diagonal,
+# and climb over the TSAC's lid's edge; the outs drop past the lid's front
+# left corner, between it and the firewall, and cross the firewall 35 deg
+# off its normal, 32 mm apart
+DC_VIA = {
+    "+ in": [(None, 324.8, None), (1297.5, 267.5, 181.5),
+             (1322.0, 187.0, 319.5), (None, None, 326.5)],
+    "- in": [(None, 298.2, None), (1210.5, 283.0, 219.0),
+             (1356.5, 247.5, 308.0), (None, None, 280.0)],
+    "+ out": [(None, None, 330.0), (1220.0, 254.0, 255.5),
+              (1178.0, 194.5, 145.0), (1152.0, 183.0, 129.5)],
+    "- out": [(None, None, 326.0), (1195.5, 241.0, 258.0),
+              (1179.0, 183.0, 176.0), (1149.5, 180.0, 158.5)]}
+
+
+def _vias(which, a, b):
+    """DC_VIA's corners, None the end's own coordinate: the first corner's
+    from `a` (the run leaves it straight), the last's from `b`."""
+    v = DC_VIA[which]
+    return [tuple(float(e if c is None else c) for c, e in
+                  zip(p, a if i == 0 else b)) for i, p in enumerate(v)]
+
+
 def dc_runs(D, hx0, hy, hz, ends, x_inv_term, e_x1):
     """Four runs: DC+ from the TSAC's plug to the HVD and on to the
-    inverters, DC- from the plug to the logger and on. Returns the runs'
-    polylines by name. The inverter end is as before: through the
-    firewall at y 225 and the enclosure's rear wall at yw."""
+    inverters, DC- from the plug to the logger and on, every corner on
+    DC_BEND_R. Returns the runs' polylines by name. At the inverter each
+    goes through the enclosure's rear wall (x `e_x1`) square to it, onto
+    the DC terminal block."""
     C = SY.SC.CABLE
     od = C["hv_dc_16"]["od_mm"]
     src = bought("Coroplast", "9-2611 (FHLR2GCB2G 16 mm2, orange, "
-                 "shielded)", None, None, "OD 10.2 (Coroflex TI 9-2611 / "
-                 "16 mm2); kg/m ESTIMATED (Coroplast gives none)")
+                 "shielded)", None, None, "OD 10.2, ca. 221 g/m, bent no "
+                 "tighter than 3 x its OD laid static (Coroflex TI 9-2611 "
+                 "/ 16 mm2, A13, 2020-04-01)")
     out = {}
     GL = "Cable gland (TS, nickel-plated brass)"
-    # each run's levels: the two runs in over the TSAC's lid above the two
-    # out, each pair 16 mm apart (a 10.2 cable, 5.8 between); the outs
-    # down in front of the TSAC (x 1188: between the firewall and the
-    # TSAC's lid flange) and through the firewall at y 210 / 240
     for k, pol in enumerate("+-"):
         z = hz + (-14.0, 14.0)[k]
         px = hx0 + 20.0 + 20.0 * k
-        xr = 1316.0 - 20.0 * k        # where it climbs, outside the left
-        #                               wall, inboard of the rear bay's
-        #                               first diagonal
-        zr = 300.0 + 16.0 * k         # its level over the TSAC's lid
         gi = np.array(ends[f"DC{pol} in"]["p"], float)
         go = np.array(ends[f"DC{pol} out"]["p"], float)
-        yw = 178.0 - 12.0 * k
-        pin = [(px, hy + 22.0, z), (px, hy + 30.0, z),
-               (px + 14.0, 262.0, z), (xr - 14.0, 262.0, z),
-               (xr, 262.0, z + 20.0), (xr, 262.0, zr - 30.0),
-               (xr + 20.0, 236.0, zr), (gi[0] - 30.0, gi[1] + 60.0, zr),
-               (gi[0], gi[1], zr + 20.0), tuple(gi)]
+        p0 = (px, hy + 22.0, z)
+        pin = [p0] + _vias(f"{pol} in", p0, gi) + [tuple(gi)]
         nm_in = f"HV DC{pol} (TSAC to {'HVD' if pol == '+' else 'logger'})"
         D.route(nm_in, "hv", pin, od, part=DC_PART, mirror=False,
                 source=src, material="copper", kg_m=C["hv_dc_16"]["kg_m"],
-                bend_r=8.0)
-        # out: down from the box under the runs in, forward over the lid
-        # outboard of the fans' inlets, down in front of the TSAC, through
-        # the firewall, into the enclosure's rear wall
-        yo = 186.0 - 16.0 * k       # DC+ the outer, over DC-
-        zo = 282.0 - 16.0 * k
-        yf = 240.0 - 30.0 * k
-        pout = [tuple(go), (go[0], go[1], zo + 22.0),
-                (go[0] - 22.0, go[1] + 22.0, zo),
-                (1300.0, yo, zo), (1190.0, yo, zo),
-                (1188.0, yo + 12.0, zo - 30.0), (1188.0, yf, z + 50.0),
-                (1188.0, yf, z), (1160.0, yf, z),
-                (e_x1 + 8.0, yw, z), (x_inv_term, yw, z)]
+                bend_r=DC_BEND_R)
+        pout = [tuple(go)] + _vias(f"{pol} out", go, go)
+        _, yw, z = pout[-1]
+        pout.append((x_inv_term, yw, z))
         nm_out = f"HV DC{pol} ({'HVD' if pol == '+' else 'logger'} to the " \
             "inverters)"
         D.route(nm_out, "hv", pout, od, part=DC_PART, mirror=False,
                 source=src, material="copper", kg_m=C["hv_dc_16"]["kg_m"],
-                bend_r=8.0)
+                bend_r=DC_BEND_R)
         D._enc_wall_holes["rear"].append((yw, z, od + 2.0))
         for nm, end in ((nm_in, pin[-1]), (nm_out, pout[0])):
             D.joint("clamp", (DC_PART, end, "plane", None, None),
@@ -1329,14 +1342,23 @@ def ground_path(name):
 BSPD_SENSOR = "BSPD current sensor (LEM DHAB S/124)"
 
 
+BSPD_AT = 0.61     # of the leg over the TSAC's lid (bspd_sensor)
+
+
 def bspd_sensor(D, runs):
     """LEM's DHAB S/124 (two channels, 75 A and 500 A, open loop) clamped
-    round DC+ where it leaves the junction box: outside the TSAC (T
-    11.6.9); its 75 A channel reads the BSPD's 5 kW threshold (8.5 A at
-    588 V, T 11.6.6)."""
-    pts = runs["HV DC+ (HVD to the inverters)"]
-    a, b = np.asarray(pts[0], float), np.asarray(pts[1], float)
-    c = a + 0.5 * (b - a)
+    round DC+ between the junction box and the inverters: outside the TSAC
+    (T 11.6.9); its 75 A channel reads the BSPD's 5 kW threshold (8.5 A at
+    588 V, T 11.6.6). Square to the cable on the run's long straight over
+    the TSAC's lid, BSPD_AT of the way down it: past where DC+ in crosses
+    over it, its long side upright, 4 mm off DC- out beside it. (Right
+    under the gland the first bend leaves no straight for it.)"""
+    a, b = (np.asarray(p, float) for p in
+            runs["HV DC+ (HVD to the inverters)"][1:3])
+    w = unit(b - a)
+    e2 = unit(np.array([0.0, 0.0, 1.0]) - w[2] * w)
+    e1 = np.cross(e2, w)
+    c = a + BSPD_AT * (b - a)
     D.part(BSPD_SENSOR, "plastic_black", bought(
         "LEM", "DHAB S/124 (2 channels: 75 A and 500 A, 5 V, open loop)",
         82.0, "https://www.lem.com/sites/default/files/products_"
@@ -1347,15 +1369,15 @@ def bspd_sensor(D, runs):
         "11 mm aperture (the buy round corrected the mass)",
         verified=True), mass_g=82.0)
     od = SY.SC.CABLE["hv_dc_16"]["od_mm"]
-    D.body(BSPD_SENSOR, dict(plate("housing", (c[0] - 14.0, c[1] - 22.0,
-                                               c[2] - 11.0), (1, 0, 0),
-                                   (0, 1, 0), rect(0, 30.0, 0, 44.0), 22.0,
-                                   [(14.0, 22.0, od)]),
+    D.body(BSPD_SENSOR, dict(plate("housing", c - 15.0 * e1 - 22.0 * e2 -
+                                   11.0 * w, e1, e2,
+                                   rect(0, 30.0, 0, 44.0), 22.0,
+                                   [(15.0, 22.0, od)]),
                              look=SH.BLACK))
-    D.joint("clamp", (BSPD_SENSOR, tuple(c + np.array([od / 2, 0, 0])),
-                      "cylinder", od / 2, None),
-            (DC_PART, tuple(c + np.array([od / 2, 0, 0])), "cylinder",
-             od / 2, None), "the BSPD's sensor clipped round DC+")
+    on = tuple(c + od / 2.0 * e1)
+    D.joint("clamp", (BSPD_SENSOR, on, "cylinder", od / 2, None),
+            (DC_PART, on, "cylinder", od / 2, None),
+            "the BSPD's sensor clipped round DC+")
     return c
 
 
