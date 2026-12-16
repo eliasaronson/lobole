@@ -273,7 +273,11 @@ def _first_render(which):
 # history replaces them after the first run.
 REBUILD_S = {"om615": 300, "engine": 90, "clock": 900, "planetary": 400}
 
-def _open_baked(fx):
+def _open_baked(fx, kind="headless"):
+    # "lazy" is the instance nobody configured (an MCP or agent instance):
+    # it can render, so an open that frames the camera exactly instead of
+    # leaving that to the first look costs here and not in the "headless"
+    # row, which cannot render (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
     def setup(ctx):
         ctx.working_copy()
         ctx.call("new_project")
@@ -285,9 +289,12 @@ def _open_baked(fx):
                    f"a baked open rebuilt {rebuilt} part(s) "
                    f"({r.get('rebuild_reason')})")
 
+    name = f"open/baked/{fx}" if kind == "headless" else \
+        f"open/baked-{kind}/{fx}"
     return Workload(
-        f"open/baked/{fx}", f"open_project of {fx}, baked by this build",
-        "headless", body, setup, reset=_new_project, fixture=fx,
+        name, f"open_project of {fx}, baked by this build, on a {kind} "
+        "instance",
+        kind, body, setup, reset=_new_project, fixture=fx,
         set=FIXTURES[fx].set, estimate_s=REBUILD_S.get(fx, 30) // 10 + 10,
         setup_s=10)
 
@@ -1068,6 +1075,9 @@ def _all():
     rows = [_startup(), _first_render("gpu"), _first_render("software")]
     for fx in FIXTURES:
         rows.append(_open_baked(fx))
+    # The biggest default assembly once more, on the instance kind an agent
+    # gets when it configures nothing.
+    rows.append(_open_baked("om615", "lazy"))
     for fx in FIXTURES:
         rows.append(_open_rebuild(fx))
     rows.append(Workload(

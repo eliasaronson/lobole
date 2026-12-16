@@ -104,6 +104,7 @@ what has regressed before or what a user waits on.
 | `startup/headless` | launch to the first `ping`, no `LOBOLE_RENDERER` | the instance is headless with its renderer `not_started` |
 | `first-render/gpu`, `first-render/software` | launch with `LOBOLE_RENDERER=hardware` / `software` to the first `screenshot` answered: the renderer's bring-up plus one capture | the PNG was written |
 | `open/baked/<fixture>` | `open_project` of a copy baked by this build | `rebuilt_parts` is 0 |
+| `open/baked-lazy/om615` | the same open on the instance an agent gets when it configures nothing (no `LOBOLE_RENDERER`): it can render, so a camera fit done during the open costs here and not in the row above ([the camera fit waits for a look](../rendering/README.md#the-camera-fit-waits-for-a-look)) | `rebuilt_parts` is 0 |
 | `open/rebuild/<fixture>` | `open_project` of a copy with every part's `geometry/` removed | every part that had geometry rebuilt, reason "no saved geometry" |
 | `history/om615-head` | on the cylinder head, evaluated once untimed: rollback to the start and back, the second Extrude's distance edited (a value no repeat used), undo, redo | the edit executes; `regen.executed == 0` after the return, the undo and the redo |
 | `boolean/plate-holes` | one `batch`: a plate with a 20 × 20 Hole pattern (one point sketch) beside a plate of 400 separate Cylinder cuts | the hole count of each plate, from `list_elements` |
