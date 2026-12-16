@@ -389,8 +389,10 @@ mate, the Geneva's, its slots (no default) and where the window opens; its
 step and window are shown, derived, and it is made where the parts stand.
 A Sum of two takes, for each input and the driven mate, whether it
 turns or slides and its mate, each input's ratio in b's unit per its own
-("Ratio x (mm per deg)") and a phase; a loop of drives is said on the red
-line. Its editor shows the members, the ratios and the phase; a
+("Ratio x (mm per deg)") and a phase. The phase starts where the three
+stand, as `add_relation`'s does, and follows the members and ratios until
+one is typed, so Accept on the defaults moves nothing; a loop of drives is
+said on the red line. Its editor shows the members, the ratios and the phase; a
 table_2d's shows its members and the table's size ("table 2-D 180x11"
 in the row's tail).
 A cam contact takes the mate the cam turns on, whether the follower slides

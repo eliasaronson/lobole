@@ -3249,8 +3249,8 @@ step.
 - **Occurrence panel** (`src/ui/OccurrencePanel.cpp`): occurrences, mates
   (status, Flip, Rotate 90°, DOF fields, re-pick connector), relations (ratio,
   phase, a freewheel's `lead` read-only, a contact relation's sense; Add
-  relation makes a gear, internal gear, linear, epicyclic, Geneva carry or
-  cam contact), right-click a row to open what it references.
+  relation makes a gear, internal gear, linear, epicyclic, Geneva carry,
+  cam contact or sum of two), right-click a row to open what it references.
 - **Joint tool** (`src/ui/JointTool.cpp`): a weld, braze, bond, press
   fit, clamp or clip joint mate by picking a face on each part
   ([joints and attachment](#joints-and-attachment)).
@@ -3551,8 +3551,8 @@ one.
 - Editing into a sub-assembly from its parent.
 - A per-occurrence appearance override (a placement's `material` exists).
 - A gear relation's phase derived from the gears' geometry; creating the
-  kinds other than gear, internal gear, linear, epicyclic, a Geneva carry
-  and a cam contact from the GUI.
+  kinds other than gear, internal gear, linear, epicyclic, a Geneva carry,
+  a cam contact and a sum of two from the GUI.
 - Contact dynamics: gears and cams are kinematic relations, checked for
   clash statically and over motion studies. A contact relation's follower
   check adds gravity and a steady drive speed (`check_followers`), not

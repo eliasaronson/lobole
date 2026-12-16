@@ -764,6 +764,15 @@ assembly::AssemblyResolver AssemblyResolverFor(AppState& state) {
   };
 }
 
+double ConstantAsItStands(AppState& state, const Relation& r) {
+  double k = 0.0;
+  for (const RelationTerm& t : r.terms)
+    k += t.coefficient * assembly::MateDofAt(*state.assembly, t.path, t.mate,
+                                             t.dof, AssemblyResolverFor(state))
+                             .value_or(0.0);
+  return k;
+}
+
 // The leaf parts of the active assembly, placed. Empty (with the reason
 // logged once) when the tree cannot be walked — a cycle, or nesting past the
 // depth cap. Callers render/aggregate what they get; refusing to draw

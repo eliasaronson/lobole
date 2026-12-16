@@ -863,6 +863,12 @@ const Document* MeshPartDoc(AppState& state, const DocumentRenderMesh& mesh,
 
 assembly::AssemblyResolver AssemblyResolverFor(AppState& state);
 
+// Where a relation over several mates stands: its constant (sum(coefficient
+// * dof)) as the members are posed now, so making it with this constant
+// moves nothing. add_relation's default for a sum and an epicyclic, and the
+// Add relation window's (docs/assemblies/relations.md#sum).
+double ConstantAsItStands(AppState& state, const Relation& r);
+
 // The active assembly's leaf parts, placed in world space — the one walk
 // every geometry consumer uses (render, BOM, mass, contact, export, drawings,
 // ray tracing, section caps). Empty when the tree cannot be walked, with the

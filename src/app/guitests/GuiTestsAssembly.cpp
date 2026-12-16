@@ -36,6 +36,7 @@
 #include "ui/ViewActions.h"
 
 #include "core/Literals.h"
+#include "remote/RemoteAssembly.h"
 #include "remote/RemoteSprings.h"
 #include "render/MeshRenderer.h"   // InstanceHighlightRanges (the step's)
 #include "render/SketchRenderer.h" // PrimVertex (the reaction arrows)
@@ -2911,6 +2912,86 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK(ctx->ItemExists("//###ToolWindow/###rel_phase"));
     ctx->ItemClick("//###ToolWindow/###rel_edit_done");
+    ctx->Yield();
+  };
+
+  // A sum made in the window with its defaults moves nothing, wherever the
+  // mates stand: its phase starts where the three are, as add_relation's
+  // does (docs/assemblies/relations.md#sum), and is the same number.
+  t = IM_REGISTER_TEST(engine, "assembly", "add_relation_sum_keeps_the_pose");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const std::vector<uint64_t> m = RelationRig(ctx, 3, false);
+    const double at[3] = {0.3, -0.2, 0.7};
+    for (int k = 0; k < 3; k++)
+      s_App->assembly->FindMateById(m[k])->rotation = at[k];
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(2);
+    // What add_relation makes of the same inputs, given no phase.
+    const nlohmann::json params = {
+        {"type", "sum"},
+        {"inputs",
+         {{{"mate", m[0]}, {"ratio", 0.5}}, {{"mate", m[1]}, {"ratio", 0.5}}}},
+        {"b", m[2]}};
+    remote::RpcParams rp(params);
+    IM_CHECK(remote::HandleAssemblyRpc(*s_App, "add_relation", rp).has_value());
+    IM_CHECK_EQ(s_App->assembly->RelationCount(), (size_t)1);
+    const double rpcPhase = s_App->assembly->GetRelations()[0].phase.value;
+    IM_CHECK(
+        s_App->assembly->RemoveRelation(s_App->assembly->GetRelations()[0].id));
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(2);
+    std::vector<std::pair<uint64_t, glm::dmat4>> before;
+    for (const Occurrence& o : s_App->assembly->GetOccurrences())
+      before.emplace_back(o.id, o.Rigid());
+
+    ctx->SetRef("//##MainMenuBar");
+    ctx->ItemClick("//###Model/###rel_add");
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###rel_kind/###rel_kind_sum");
+    ctx->ComboClick(RelCombo("rel_sum_x", m[0]).c_str());
+    ctx->ComboClick(RelCombo("rel_sum_y", m[1]).c_str());
+    ctx->ComboClick(RelCombo("rel_sum_b", m[2]).c_str());
+    ctx->ItemInputValue("###rel_sum_ratio_x", "0.5");
+    ctx->ItemInputValue("###rel_sum_ratio_y", "0.5");
+    ctx->Yield(2);
+    // The field shows where they stand, in degrees: 0.7 - 0.15 + 0.1 rad.
+    IM_CHECK(std::abs(s_App->relationDraft.phase - glm::degrees(0.65)) < 1e-9);
+    IM_CHECK_STR_EQ(s_App->asmEditRefusal.c_str(), "");
+    ctx->ItemClick("###rel_new_accept");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->RelationCount(), (size_t)1);
+    const Relation& r = s_App->assembly->GetRelations()[0];
+    IM_CHECK(r.kind == RelationKind::Sum);
+    IM_CHECK(std::abs(r.phase.value - rpcPhase) < 1e-12);
+    IM_CHECK_STR_EQ(r.error.c_str(), "");
+    for (int k = 0; k < 3; k++)
+      IM_CHECK(std::abs(s_App->assembly->FindMateById(m[k])->rotation - at[k]) <
+               1e-9);
+    for (const auto& [id, rigid] : before) {
+      const Occurrence* o = s_App->assembly->FindById(id);
+      IM_CHECK(o != nullptr);
+      for (int c = 0; c < 4; c++)
+        for (int row = 0; row < 4; row++)
+          IM_CHECK(std::abs(o->Rigid()[c][row] - rigid[c][row]) < 1e-9);
+    }
+    // A phase typed is the phase made, wherever the members stand.
+    IM_CHECK(s_App->assembly->RemoveRelation(r.id));
+    ui::SolveActiveAssembly(*s_App);
+    ctx->ItemClick("//###Model/###rel_add");
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###rel_kind/###rel_kind_sum");
+    ctx->ComboClick(RelCombo("rel_sum_x", m[0]).c_str());
+    ctx->ComboClick(RelCombo("rel_sum_y", m[1]).c_str());
+    ctx->ComboClick(RelCombo("rel_sum_b", m[2]).c_str());
+    ctx->ItemInputValue("###rel_new_phase", "10");
+    ctx->ItemInputValue("###rel_sum_ratio_x", "0.5");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->relationDraft.phase, 10.0);
+    ctx->ItemClick("###rel_new_cancel");
+    ctx->SetRef("//##MainMenuBar");
     ctx->Yield();
   };
 

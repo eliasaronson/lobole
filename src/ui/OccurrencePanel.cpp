@@ -3321,15 +3321,43 @@ RelationTerm TermOf(const Draft::Member& m) {
   return t;
 }
 
-// Where a relation over several mates stands: its constant as the members
-// are posed, so making it moves nothing — add_relation's default too.
-double ConstantAsItStands(AppState& state, const Relation& r) {
-  double k = 0.0;
-  for (const RelationTerm& t : r.terms)
-    k += t.coefficient * assembly::MateDofAt(*state.assembly, t.path, t.mate,
-                                             t.dof, AssemblyResolverFor(state))
-                             .value_or(0.0);
-  return k;
+// The sum the draft describes (docs/assemblies/relations.md#sum):
+// driven = ratio_x x + ratio_y y + phase, held as sum(c dof) = -phase, each
+// ratio in b's unit per its input's (degrees or mm, as the window shows
+// them) and the phase in b's.
+Relation SumOf(const Draft& d) {
+  const Draft::Member* m[3] = {&d.a, &d.y, &d.b};
+  Relation r;
+  r.kind = RelationKind::Sum;
+  r.ratio = 1.0;
+  const bool outTurns = d.sumTurns[2];
+  for (int k = 0; k < 3; k++) {
+    RelationTerm t = TermOf(*m[k]);
+    t.dof = d.sumTurns[k] ? MateDof::Rotation : MateDof::Offset;
+    if (k < 2) {
+      // b's unit per the input's, the solve's radians where they turn.
+      const double v = k == 0 ? d.ratioX : d.ratioY;
+      const bool turns = d.sumTurns[k];
+      t.coefficient = turns == outTurns ? v
+                      : turns           ? v / glm::radians(1.0)
+                                        : v * glm::radians(1.0);
+    } else {
+      t.coefficient = -1.0;
+    }
+    r.terms.push_back(std::move(t));
+  }
+  r.phase = -(outTurns ? glm::radians(d.phase) : d.phase);
+  return r;
+}
+
+// The phase that keeps the driven mate where it stands, in b's unit as the
+// window shows it: add_relation's default for a sum, so the window's
+// default moves nothing either. Nothing until all three mates are picked.
+std::optional<double> SumPhaseAsItStands(AppState& state, const Draft& d) {
+  if (d.a.mate == 0 || d.y.mate == 0 || d.b.mate == 0)
+    return std::nullopt;
+  const double k = ConstantAsItStands(state, SumOf(d));
+  return d.sumTurns[2] ? glm::degrees(-k) : -k;
 }
 
 // The relations the draft makes, or why it cannot make them yet. The same
@@ -3383,26 +3411,7 @@ DraftRelations(AppState& state) {
       if ((k == 0 ? d.ratioX : d.ratioY) == 0.0)
         return std::unexpected(std::string("a ratio of zero: ") + what[k] +
                                " input counts for nothing");
-    Relation r;
-    r.kind = RelationKind::Sum;
-    r.ratio = 1.0;
-    const bool outTurns = d.sumTurns[2];
-    for (int k = 0; k < 3; k++) {
-      RelationTerm t = TermOf(*m[k]);
-      t.dof = d.sumTurns[k] ? MateDof::Rotation : MateDof::Offset;
-      if (k < 2) {
-        // b's unit per the input's, the solve's radians where they turn.
-        const double v = k == 0 ? d.ratioX : d.ratioY;
-        const bool turns = d.sumTurns[k];
-        t.coefficient = turns == outTurns ? v
-                        : turns           ? v / glm::radians(1.0)
-                                          : v * glm::radians(1.0);
-      } else {
-        t.coefficient = -1.0;
-      }
-      r.terms.push_back(std::move(t));
-    }
-    r.phase = -(outTurns ? glm::radians(d.phase) : d.phase);
+    Relation r = SumOf(d);
     if (std::string why = assembly::RelationProblem(*state.assembly, r,
                                                     AssemblyResolverFor(state));
         !why.empty())
@@ -3559,6 +3568,12 @@ void DrawAddRelationWindow(AppState& state) {
             i == static_cast<int>(Draft::Kind::Linear) && !d.linearTurns;
         if (slides != (d.kind == Draft::Kind::Linear && !d.linearTurns))
           d.a = d.b = {};
+        // A phase belongs to its kind: one carried from a sum would move
+        // a gear, and the sum's follows where its members stand.
+        if (i != kind) {
+          d.phase = 0.0;
+          d.phaseTyped = false;
+        }
         d.kind = static_cast<Draft::Kind>(i);
       }
     }
@@ -3676,8 +3691,18 @@ void DrawAddRelationWindow(AppState& state) {
                 &d.ratioX, "%.5g");
     NumberField(state, ("Ratio y (" + unit(1) + ")").c_str(), "rel_sum_ratio_y",
                 &d.ratioY, "%.5g");
-    NumberField(state, d.sumTurns[2] ? "Phase (deg)" : "Phase (mm)",
-                "rel_new_phase", &d.phase, "%.5g");
+    // Where the three stand until a phase is typed, as add_relation's
+    // default: making it moves nothing.
+    if (!d.phaseTyped)
+      if (const auto atRest = SumPhaseAsItStands(state, d))
+        d.phase = *atRest;
+    if (NumberField(state, d.sumTurns[2] ? "Phase (deg)" : "Phase (mm)",
+                    "rel_new_phase", &d.phase, "%.5g"))
+      d.phaseTyped = true;
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("In the driven mate's unit. Starts where the three "
+                        "stand, so making it moves nothing; follows the "
+                        "members and ratios until typed.");
     break;
   }
   case Draft::Kind::Geneva: {

@@ -1866,6 +1866,8 @@ struct AppState {
     double ratio = 1.0;       // linear
     bool linearTurns = false; // a linear between two turns, else two slides
     double phase = 0.0;       // b's unit; an epicyclic's constant
+    // A sum's phase follows where its members stand until one is typed.
+    bool phaseTyped = false;
     Member sun, ring, carrier;
     std::vector<Member> planets;
     // Stepped planets: the planet's gear meshing the sun and the one meshing

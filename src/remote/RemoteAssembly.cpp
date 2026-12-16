@@ -2561,18 +2561,6 @@ RelationTerm TermFromRequest(ui::AppState& state, const json& j,
   return t;
 }
 
-// Where a relation over several mates stands: its constant, as the members
-// are posed now, so adding one moves nothing.
-double ConstantAsItStands(ui::AppState& state, const Relation& r) {
-  double k = 0.0;
-  for (const RelationTerm& t : r.terms)
-    k += t.coefficient * assembly::MateDofAt(*state.assembly, t.path, t.mate,
-                                             t.dof,
-                                             ui::AssemblyResolverFor(state))
-                             .value_or(0.0);
-  return k;
-}
-
 // A relation with two inputs, as add_relation takes it
 // (docs/assemblies/relations.md#relations-with-two-inputs): `inputs` [x, y],
 // each {mate, dof?} with a sum's ratio or a table's grid in its unit, and
@@ -2757,7 +2745,7 @@ Relation TwoInputsFromRequest(ui::AppState& state, const RpcParams& p,
     // term's coefficient -1. Where they stand when not given: adding one
     // moves nothing.
     r.phase = p.contains("phase") ? -p.at("phase").get<double>()
-                                  : ConstantAsItStands(state, r);
+                                  : ui::ConstantAsItStands(state, r);
   }
   r.name = p.value("name", std::string{});
   if (std::string why = assembly::RelationProblem(
@@ -7613,7 +7601,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             if (pj.contains("constant"))
               planet.phase = pj.at("constant").get<double>();
             else
-              planet.phase = ConstantAsItStands(state, planet);
+              planet.phase = ui::ConstantAsItStands(state, planet);
             made.push_back(std::move(planet));
           }
         }
@@ -7625,7 +7613,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       made[0].name = p.value("name", std::string{});
       made[0].phase = p.contains("constant")
                           ? p.at("constant").get<double>()
-                          : ConstantAsItStands(state, made[0]);
+                          : ui::ConstantAsItStands(state, made[0]);
       BindRelation(ex, made[0], state.projectSymbols);
       for (const Relation& each : made)
         if (std::string why = assembly::RelationProblem(
