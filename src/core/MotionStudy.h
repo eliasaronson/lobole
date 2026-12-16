@@ -193,9 +193,15 @@ struct Result {
   double deflectionMm = 0.0;
   size_t pairsCached = 0;
   // Pair checks answered by an earlier sample of THIS run whose relative
-  // pose was the same (a dwell, a full turn): counted in pairsChecked, not
-  // computed again.
+  // pose was the same (a dwell, a full turn), or the same up to what a seat
+  // allows (a pin turned in its bore, a ball tilted in its socket): counted
+  // in pairsChecked, not computed again.
   size_t pairsRepeated = 0;
+  // The exact checks that ran the kernel's boolean: what is left of
+  // pairsChecked once the cache, the repeats and the pairs the meshes prove
+  // apart are out. Unset on a result read back from a file, which does not
+  // keep it, and when no clash check ran.
+  std::optional<size_t> exactChecks;
   size_t pairsUnknown = 0;
   // Every press fit an exact check relieved (PressFit, above). A mesh check
   // relieves none, and reports such a pair as the clash its triangles see.
@@ -235,7 +241,8 @@ struct Result {
 // `meshes` is a cache of collision meshes by CADShape::GeometryId, filled
 // on demand — or PRE-FILLED by the caller, which is how a run on a worker
 // thread avoids tessellating (the one step that mutates a shape) off the
-// main thread.
+// main thread. An exact run's own meshes are cut from copies, and need no
+// filling.
 using MeshCache = std::map<const void*, std::shared_ptr<const collide::Mesh>>;
 Result Run(const AssemblyDocument& asmDoc, const assembly::PartResolver& parts,
            const assembly::AssemblyResolver& assemblies,

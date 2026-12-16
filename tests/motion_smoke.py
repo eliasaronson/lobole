@@ -112,7 +112,8 @@ def main():
         expect(warm["reused"] is False, "recompute runs")
         expect(warm["pairs_cached"] + warm["pairs_repeated"] ==
                warm["pairs_checked"], "repeat reuses exact checks")
-        expect(warm["pairs_executed"] == 0, "repeat executes no booleans")
+        expect(warm["pairs_executed"] == 0 and warm["exact_checks"] == 0,
+               "repeat executes no booleans")
         expect(warm["samples"] == r["samples"], "cached results preserve collision locations")
         expect(not d.call("motion_status", study=sid)["stale"], "fresh result")
         # A geometry edit below the assembly must invalidate the verdict.

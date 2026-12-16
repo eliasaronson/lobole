@@ -916,8 +916,9 @@ the cylinder in it), so the meshes send it to the boolean at every step,
 and only the boolean tells the seat from a clash. On the car's suspension
 that was nearly all of the search: ten bearing pairs took 98% of the
 booleans of `lca_L` and none of them ever clashed. What the bodies' own
-geometry proves now answers them instead (`src/core/MateRangeSeats.{h,cpp}`,
-read-only on the shapes, asked on the search's own thread):
+geometry proves now answers them instead (`src/core/MotionSeats.{h,cpp}`,
+read-only on the shapes, asked on the search's own thread; an exact motion
+study reads the same rules, [below](#clash-sweeps-what-a-check-costs)):
 
 - **The same pose up to turns.** A solid of revolution is unchanged by a
   turn about its axis (`seats::RevolutionOf`: every face a plane square to
@@ -3203,7 +3204,31 @@ reader's sync finishes it, and leaving the tab lets it go.
   entry: a dwell, a full turn come round) takes that answer instead of a
   second boolean (`pairs_repeated`); a clash is asked again, since where it
   is is in world space.
-  Shapes are warmed single-threaded first, and every query boolean is
+- **An exact study asks a boolean only where one can answer.** Two more
+  kinds of pair are answered without one, with the answer the boolean gives:
+  - **A seat**, by the range search's rules
+    ([a seat is asked once](#a-seat-is-asked-once)): a pose the same up to
+    the two bodies' own turns, or a ball whose centre its socket holds, takes
+    the answer of the earlier sample it repeats, and counts in
+    `pairs_repeated`. Only within one pair of occurrences, so the press fit a
+    clear answer lists is that pair's own; not when that sample clashed or
+    could not be checked; and not for a pair with a snap hook's nose, whose
+    depth is a measure of each pose.
+  - **A pair the two meshes prove apart** (`Measure::ProvenApart`, the rule
+    [a named pair](../inspect/README.md#threads) skips its boolean by): the
+    tessellations further apart than both deflections and the contact fuzz,
+    and neither solid inside the other. A wishbone's end stands inside the
+    rim's box at every sample, 30 mm from the rim. Each body is meshed once,
+    on a copy (`collide::MeshOf`), and the answer goes into the contact
+    cache as the boolean's would. A rigid pair, one boolean a run, meshes
+    nothing of its own, and mesh mode is as it was.
+
+  Every link from one sample to another is made on the run's own thread
+  before the booleans start; what the workers share is read-only.
+  `exact_checks` says how many booleans ran (absent on a run read back from
+  its file). The car's twelve suspension studies validated: 96,086 booleans
+  became 7,888 and 6,570 CPU-s became 420, with the same answers.
+- Shapes are warmed single-threaded first, and every query boolean is
   non-destructive ([inspect](../inspect/README.md#query-booleans-are-non-destructive)).
 - Pairs are box-pruned before the exact check, and pairs rigid to each other
   across the motion are checked once, at the first sample, then skipped
@@ -3228,7 +3253,8 @@ relative pose, to within 1e-9 per matrix entry (OpenCASCADE's confusion
 distance is 1e-7 mm), so two bodies carried together, or a `recompute` whose
 solve landed a hair away from the last run's, is a hit; a clash is matched
 only at its exact world poses. Motion replies separate `pairs_cached` and
-`pairs_repeated` from `pairs_executed`. The cache is not serialized.
+`pairs_repeated` from `pairs_executed`, and `exact_checks` is how many of
+those ran a boolean. The cache is not serialized.
 
 ## Background motion copies without regenerating
 
@@ -3448,7 +3474,7 @@ one.
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
 | `src/core/MotionPairs.h` | the pair checks a run and a range search share: bodies placed with their boxes, the mesh and exact checks |
 | `src/core/MateRange.{h,cpp}` | [finding a mate's range](#finding-a-mates-range): the search, its refusals; the job and the write are `src/ui/MotionActions.cpp`'s (`StartMateRange`, `ApplyMateRange`) |
-| `src/core/MateRangeSeats.{h,cpp}` | [a seat is asked once](#a-seat-is-asked-once): a body's axis of revolution, its ball, a socket's clearance, two poses the same up to turns |
+| `src/core/MotionSeats.{h,cpp}` | [a seat is asked once](#a-seat-is-asked-once), for a range search and a motion study: a body's axis of revolution, its ball, a socket's clearance, two poses the same up to turns |
 | `src/core/MateReactions.{h,cpp}` | [mate reactions](#mate-reactions): the request, the problem at a pose, the statics |
 | `src/core/Spring.{h,cpp}` | [springs](#springs): the law, the states, the ends resolved, a spring over a run; its part is written by `src/ui/SpringActions.{h,cpp}` |
 | `src/core/SpringEquilibrium.{h,cpp}` | [the rest pose](#the-rest-pose): the free coordinates, the generalised forces, the search, its refusals, a rest per sample |

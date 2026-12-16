@@ -7,10 +7,10 @@
 
 #include "core/Angles.h"
 #include "core/Document.h"
-#include "core/MateRangeSeats.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
 #include "core/MotionPairs.h"
+#include "core/MotionSeats.h"
 #include "core/Parallel.h"
 
 #include <algorithm>
@@ -29,8 +29,6 @@ namespace {
 
 using pairs::Key;
 using pairs::Placed;
-using seats::Ball;
-using seats::Revolution;
 
 constexpr double kTurn = 2.0 * 3.14159265358979323846;
 
@@ -522,29 +520,6 @@ private:
     return out;
   }
 
-  const Revolution& RevolutionFor(const Body* b) {
-    const auto it = m_revolutions.find(b);
-    if (it != m_revolutions.end())
-      return it->second;
-    return m_revolutions.emplace(b, seats::RevolutionOf(*b)).first->second;
-  }
-  const Ball& BallFor(const Body* b) {
-    const auto it = m_balls.find(b);
-    if (it != m_balls.end())
-      return it->second;
-    return m_balls.emplace(b, seats::BallOf(*b)).first->second;
-  }
-
-  // Whether one body of the pair is a ball turning in a socket of the
-  // other's (docs/assemblies/README.md#a-seat-is-asked-once), asked the
-  // first time the pair needs an exact check, at that pose (`rel`: B in
-  // A's frame); then whether this pose keeps the ball's centre on the
-  // socket's, where no turn of it can clash.
-  struct Socket {
-    int ball = -1; // the pair's body that is the ball: 0 A, 1 B; -1 none
-    glm::dvec3 centre{0.0}; // the ball's, in its own frame
-    glm::dvec3 at{0.0};     // the socket's, in the other's frame
-  };
   // B's pose in A's frame, A the pair's first body.
   static glm::dmat4 RelOf(const Placed& x, const Placed& y, const PairId& id) {
     const bool inOrder = BodyId{x.key, x.body} == id.first;
@@ -553,33 +528,22 @@ private:
     return glm::inverse(a.world) * b.world;
   }
 
-  // `ask` false: only a socket found already answers.
+  // Whether one body of the pair is a ball turning in a socket of the
+  // other's (docs/assemblies/README.md#a-seat-is-asked-once), asked the
+  // first time the pair needs an exact check, at that pose (`rel`: B in
+  // A's frame); then whether this pose keeps it there. `ask` false: only a
+  // socket found already answers.
   bool InSocket(const PairId& id, const glm::dmat4& rel, bool ask = true) {
     auto it = m_sockets.find(id);
     if (it == m_sockets.end()) {
       if (!ask)
         return false;
-      Socket s;
-      const Body* a = id.first.second;
-      const Body* b = id.second.second;
-      if (const Ball& bb = BallFor(b); bb.ok) {
-        const glm::dvec3 at(rel * glm::dvec4(bb.c, 1.0));
-        if (seats::SocketClear(*a, at, bb.r))
-          s = {1, bb.c, at};
-      }
-      if (const Ball& ba = BallFor(a); s.ball < 0 && ba.ok) {
-        const glm::dvec3 at(glm::inverse(rel) * glm::dvec4(ba.c, 1.0));
-        if (seats::SocketClear(*b, at, ba.r))
-          s = {0, ba.c, at};
-      }
-      it = m_sockets.emplace(id, s).first;
+      it = m_sockets
+               .emplace(id, m_seats.SocketAt(*id.first.second,
+                                             *id.second.second, rel))
+               .first;
     }
-    const Socket& s = it->second;
-    if (s.ball < 0)
-      return false;
-    const glm::dmat4 into = s.ball == 1 ? rel : glm::inverse(rel);
-    return glm::length(glm::dvec3(into * glm::dvec4(s.centre, 1.0)) - s.at) <=
-           seats::kCentreTolerance;
+    return seats::Holds(it->second, rel);
   }
 
   // A pose of the pair, B in A's frame, the exact check found clear at.
@@ -587,10 +551,8 @@ private:
     const auto it = m_clear.find(id);
     if (it == m_clear.end())
       return false;
-    const Revolution& a = RevolutionFor(id.first.second);
-    const Revolution& b = RevolutionFor(id.second.second);
     for (const glm::dmat4& k : it->second)
-      if (seats::SameUpToTurns(k, rel, a, b))
+      if (m_seats.Same(*id.first.second, *id.second.second, k, rel))
         return true;
     return false;
   }
@@ -729,9 +691,8 @@ private:
   std::map<Key, glm::dmat4> m_startWorld;
   std::map<const Body*, LocalBox> m_boxes;
   std::map<PairId, bool> m_preclash;
-  std::map<const Body*, Revolution> m_revolutions;
-  std::map<const Body*, Ball> m_balls;
-  std::map<PairId, Socket> m_sockets;
+  seats::Seats m_seats;
+  std::map<PairId, seats::Socket> m_sockets;
   std::map<PairId, std::vector<glm::dmat4>> m_clear; // Kept, Keep
   int m_dirShare = 0;
 };

@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -70,6 +71,14 @@ std::shared_ptr<const collide::Mesh> MeshFor(MeshCache& cache, const Body& body,
 // The exact boolean, volume only (`hit` = more than 1e-9 mm3 of overlap).
 Hit ExactHit(const Placed& a, const Placed& b,
              collide::ExactContactCache* contacts);
+// The exact answer without a boolean, or nullopt: one `contacts` holds (null:
+// none), or, given both bodies' meshes, a clear pair they prove apart
+// (Measure::ProvenApart), which `contacts` then holds as it would the
+// boolean's. Writes nothing to the bodies.
+std::optional<Hit> KnownHit(const Placed& a, const Placed& b,
+                            const collide::Mesh* meshA,
+                            const collide::Mesh* meshB,
+                            collide::ExactContactCache* contacts);
 // The meshes: overlapping, touching (met on a surface only) or clear.
 Hit MeshHit(const Placed& a, const Placed& b, MeshCache& meshes,
             double deflectionMm);

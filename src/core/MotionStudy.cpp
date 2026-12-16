@@ -13,6 +13,7 @@
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
 #include "core/MotionPairs.h"
+#include "core/MotionSeats.h"
 #include "core/Parallel.h"
 #include "core/io/Serialization.h"
 
@@ -29,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace motion {
 
@@ -852,34 +854,19 @@ static bool WorldBox(const Body& b, const glm::dmat4& world, glm::dvec3& lo,
   return Measure::WorldBounds(one, world, lo, hi);
 }
 
-// The boolean. ContactBetween, not InterferenceVolume: it is the same boolean
-// and it hands back WHERE the overlap is as well as how much, which is what
-// a caller needs to act on the answer. It is also the one the named-pair
-// `interference` RPC and contact_report take, so the checks agree rather
-// than differing by a fuzz nobody could see. Volume only: a study asks
-// whether two parts collide, never how far apart they are when they do not,
-// and the separation pass is two thirds of a contact check.
-Hit ExactHit(const Placed& a, const Placed& b,
-             collide::ExactContactCache* contacts) {
+// The contact cache keys on the shapes alone, so a pair whose answer depends
+// on more than its shapes -- an engaged thread, a ring's grip, a press fit's
+// bands, a snap hook's nose -- is asked directly, and so is a mesh body, which
+// has no shape to key it by.
+static bool Cacheable(const Body& a, const Body& b) {
+  return a.threadRegions.empty() && b.threadRegions.empty() &&
+         a.ringGrips.empty() && b.ringGrips.empty() &&
+         (a.fitBands.empty() || b.fitBands.empty()) && a.snapNoses.empty() &&
+         b.snapNoses.empty() && !a.IsMesh() && !b.IsMesh();
+}
+
+static Hit HitOf(const collide::ExactContactCache::Answer& answer) {
   Hit h;
-  std::vector<Body> ba(1), bb(1);
-  ba[0] = *a.body;
-  bb[0] = *b.body;
-  // The contact cache keys on the shapes alone, so a pair whose answer
-  // depends on more than its shapes -- an engaged thread, a ring's grip, a
-  // press fit's bands, a snap hook's nose -- is asked directly.
-  const bool fitted = !ba[0].fitBands.empty() && !bb[0].fitBands.empty();
-  const bool snaps = !ba[0].snapNoses.empty() || !bb[0].snapNoses.empty();
-  // ... and a mesh body has no shape to key it by.
-  const bool meshes = ba[0].IsMesh() || bb[0].IsMesh();
-  const auto answer =
-      contacts && ba[0].threadRegions.empty() && bb[0].threadRegions.empty() &&
-              ba[0].ringGrips.empty() && bb[0].ringGrips.empty() && !fitted &&
-              !snaps && !meshes
-          ? contacts->Check(ba[0].shape, a.world, bb[0].shape, b.world)
-          : collide::ExactContactCache::Answer{
-                Measure::ContactBetween(ba, a.world, bb, b.world, false),
-                false};
   h.cached = answer.cached;
   if (const auto& c = answer.contact) {
     h.known = true;
@@ -894,6 +881,43 @@ Hit ExactHit(const Placed& a, const Placed& b,
     h.snaps = c->snapEngagements;
   }
   return h;
+}
+
+// The boolean. ContactBetween, not InterferenceVolume: it is the same boolean
+// and it hands back WHERE the overlap is as well as how much, which is what
+// a caller needs to act on the answer. It is also the one the named-pair
+// `interference` RPC and contact_report take, so the checks agree rather
+// than differing by a fuzz nobody could see. Volume only: a study asks
+// whether two parts collide, never how far apart they are when they do not,
+// and the separation pass is two thirds of a contact check.
+Hit ExactHit(const Placed& a, const Placed& b,
+             collide::ExactContactCache* contacts) {
+  if (contacts && Cacheable(*a.body, *b.body))
+    return HitOf(
+        contacts->Check(a.body->shape, a.world, b.body->shape, b.world));
+  const std::vector<Body> ba(1, *a.body), bb(1, *b.body);
+  return HitOf(
+      {Measure::ContactBetween(ba, a.world, bb, b.world, false), false});
+}
+
+std::optional<Hit> KnownHit(const Placed& a, const Placed& b,
+                            const collide::Mesh* meshA,
+                            const collide::Mesh* meshB,
+                            collide::ExactContactCache* contacts) {
+  const bool keyed = contacts && Cacheable(*a.body, *b.body);
+  if (keyed)
+    if (const auto held =
+            contacts->Find(a.body->shape, a.world, b.body->shape, b.world);
+        held.cached)
+      return HitOf(held);
+  if (meshA == nullptr || meshB == nullptr ||
+      !Measure::ProvenApart(*a.body, a.world, *meshA, *b.body, b.world, *meshB))
+    return std::nullopt;
+  Measure::SetContact clear;
+  clear.distanceKnown = false; // proven more than the fuzz, not measured
+  if (keyed)
+    contacts->Keep(a.body->shape, a.world, b.body->shape, b.world, clear);
+  return HitOf({clear, false});
 }
 
 Hit MeshHit(const Placed& a, const Placed& b, MeshCache& meshes,
@@ -1057,6 +1081,12 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
     // one's when it found them clear; a clash is asked again, since where it
     // is is in world space.
     long repeatOf = -1;
+    // An earlier check of the same two bodies of the same two occurrences
+    // whose seat this one's is
+    // (docs/assemblies/README.md#a-seat-is-asked-once): the same pose up to
+    // the bodies' own turns, or a ball tilted in its socket. Its answer is
+    // this one's when it found them clear, too.
+    long seatOf = -1;
   };
   std::vector<Cand> cands;
   for (size_t s = 0; s < placed.size(); s++) {
@@ -1109,6 +1139,42 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
     }
   }
 
+  // Poses that are another sample's up to the two bodies' own turns: a pin
+  // turning in its bore. Within one pair of occurrences, so what a clear
+  // answer still reports (a press fit, listed at the first sample that
+  // found it) is that pair's own.
+  using SeatId = std::tuple<Key, const Body*, Key, const Body*>;
+  const auto seatId = [&](const Cand& cd) {
+    const Placed& pa = placed[cd.s][cd.a];
+    const Placed& pb = placed[cd.s][cd.b];
+    return SeatId{pa.key, pa.body, pb.key, pb.body};
+  };
+  const auto relOf = [&](const Cand& cd) {
+    return glm::inverse(placed[cd.s][cd.a].world) * placed[cd.s][cd.b].world;
+  };
+  seats::Seats seatRules;
+  if (exact) {
+    std::map<SeatId, std::vector<std::pair<glm::dmat4, size_t>>> seen;
+    for (size_t k = 0; k < cands.size(); k++) {
+      Cand& cd = cands[k];
+      if (cd.rigid || cd.repeatOf >= 0)
+        continue;
+      const Body& a = *placed[cd.s][cd.a].body;
+      const Body& b = *placed[cd.s][cd.b].body;
+      if (!seatRules.Turns(a, b))
+        continue;
+      const glm::dmat4 rel = relOf(cd);
+      auto& bucket = seen[seatId(cd)];
+      for (const auto& [r, idx] : bucket)
+        if (seatRules.Same(a, b, r, rel)) {
+          cd.seatOf = static_cast<long>(idx);
+          break;
+        }
+      if (cd.seatOf < 0)
+        bucket.emplace_back(rel, k);
+    }
+  }
+
   // Mesh mode caches per shape in a shared map, so every mesh it will want
   // is built HERE, single-threaded, before anything reads it.
   if (!exact)
@@ -1120,15 +1186,18 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
 
   // The callbacks are the caller's and need not be thread-safe: the workers
   // take turns at them.
+  std::atomic<size_t> booleans{0};
   std::mutex callbacks;
   std::atomic<bool> stop{false};
   std::atomic<size_t> finished{0};
   size_t toRun = 0;
   for (const Cand& c : cands)
-    toRun += c.repeatOf < 0 ? 1 : 0;
+    toRun += c.repeatOf < 0 && c.seatOf < 0 ? 1 : 0;
   std::vector<Hit> hits(cands.size());
   std::vector<char> done(cands.size(), 0);
-  const auto check = [&](size_t k) {
+  // Runs `ask` on candidate `k` unless the run was stopped; false leaves it
+  // for a later pass.
+  const auto attempt = [&](size_t k, const auto& ask) {
     if (stop.load())
       return;
     if (cancelled) {
@@ -1138,14 +1207,8 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
         return;
       }
     }
-    const Cand& cd = cands[k];
-    const Placed& pa = placed[cd.s][cd.a];
-    const Placed& pb = placed[cd.s][cd.b];
-    // A rigid pair is always asked exactly: a fastened pair's engaged thread
-    // and press fit are relieved only by an exact check.
-    hits[k] = exact || cd.rigid
-                  ? ExactHit(pa, pb, contacts)
-                  : MeshHit(pa, pb, meshes, study.clashDeflectionMm);
+    if (!ask(k))
+      return;
     done[k] = 1;
     const size_t n = finished.fetch_add(1) + 1;
     if (progress && toRun > 0) {
@@ -1155,37 +1218,130 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
                                                    static_cast<double>(toRun)));
     }
   };
-  std::vector<size_t> first;
-  for (size_t k = 0; k < cands.size(); k++)
-    if (cands[k].repeatOf < 0)
-      first.push_back(k);
+  const auto check = [&](size_t k) {
+    attempt(k, [&](size_t i) {
+      const Cand& cd = cands[i];
+      const Placed& pa = placed[cd.s][cd.a];
+      const Placed& pb = placed[cd.s][cd.b];
+      // A rigid pair is always asked exactly: a fastened pair's engaged
+      // thread and press fit are relieved only by an exact check.
+      if (exact || cd.rigid) {
+        hits[i] = ExactHit(pa, pb, contacts);
+        booleans.fetch_add(hits[i].cached ? 0 : 1);
+      } else {
+        hits[i] = MeshHit(pa, pb, meshes, study.clashDeflectionMm);
+      }
+      return true;
+    });
+  };
   // An exact check is booleans, and on a kernel whose error-handler stack
   // is shared, more threads of them are slower (cad/KernelThreads.h). A
   // mesh check is arithmetic, with no lock to queue on.
-  const bool booleans =
+  const bool anyExact =
       exact || std::any_of(cands.begin(), cands.end(),
                            [](const Cand& c) { return c.rigid; });
   const size_t cap =
-      booleans ? cad::BooleanWorkers(parallel::Workers()) : parallel::Workers();
+      anyExact ? cad::BooleanWorkers(parallel::Workers()) : parallel::Workers();
+  std::vector<size_t> first;
+  for (size_t k = 0; k < cands.size(); k++)
+    if (cands[k].repeatOf < 0 && cands[k].seatOf < 0)
+      first.push_back(k);
+  if (exact) {
+    // What needs no boolean: an answer the contact cache holds, and a pair
+    // the two bodies' meshes prove apart (Measure::ProvenApart) -- a
+    // wishbone's end inside the rim's box and nowhere near the rim, which is
+    // most of what meets boxes in an assembly. Every body is meshed once,
+    // here, on a copy (collide::MeshOf), so the workers below only read. A
+    // rigid pair is one boolean over the whole run: it meshes nothing of its
+    // own, and reads the meshes the moving pairs had made.
+    std::map<const Body*, std::shared_ptr<const collide::Mesh>> tess;
+    for (const size_t k : first) {
+      const Cand& cd = cands[k];
+      if (cd.rigid)
+        continue;
+      const Placed& pa = placed[cd.s][cd.a];
+      const Placed& pb = placed[cd.s][cd.b];
+      if (pa.body->IsMesh() || pb.body->IsMesh() ||
+          KnownHit(pa, pb, nullptr, nullptr, contacts))
+        continue;
+      tess.try_emplace(pa.body);
+      tess.try_emplace(pb.body);
+    }
+    std::vector<std::pair<const Body*, std::shared_ptr<const collide::Mesh>*>>
+        build;
+    for (auto& [body, mesh] : tess)
+      build.emplace_back(body, &mesh);
+    parallel::For(build.size(), [&](size_t i) {
+      if (stop.load())
+        return;
+      try {
+        *build[i].second = collide::MeshOf({&build[i].first->shape, nullptr});
+      } catch (...) {
+        // No mesh, no proof: its pairs are asked by the boolean.
+      }
+    });
+    const auto meshOf = [&](const Body* b) {
+      const auto it = tess.find(b);
+      return it == tess.end() ? nullptr : it->second.get();
+    };
+    parallel::For(first.size(), [&](size_t i) {
+      attempt(first[i], [&](size_t k) {
+        const Placed& pa = placed[cands[k].s][cands[k].a];
+        const Placed& pb = placed[cands[k].s][cands[k].b];
+        const auto known =
+            KnownHit(pa, pb, meshOf(pa.body), meshOf(pb.body), contacts);
+        if (known)
+          hits[k] = *known;
+        return known.has_value();
+      });
+    });
+    // A ball tilted in its socket, of the pairs still to ask: the socket is
+    // looked for at a pair's first pose, on this thread, and the poses that
+    // keep the ball's centre in it wait for that one's answer.
+    std::map<SeatId, std::pair<seats::Socket, size_t>> sockets;
+    for (const size_t k : first) {
+      Cand& cd = cands[k];
+      if (done[k] || cd.rigid || stop.load())
+        continue;
+      const glm::dmat4 rel = relOf(cd);
+      const auto [it, fresh] = sockets.try_emplace(seatId(cd));
+      if (fresh)
+        it->second = {seatRules.SocketAt(*placed[cd.s][cd.a].body,
+                                         *placed[cd.s][cd.b].body, rel),
+                      k};
+      else if (seats::Holds(it->second.first, rel))
+        cd.seatOf = static_cast<long>(it->second.second);
+    }
+    std::erase_if(
+        first, [&](size_t k) { return done[k] != 0 || cands[k].seatOf >= 0; });
+  }
   parallel::For(first.size(), [&](size_t i) { check(first[i]); }, cap);
   // A repeat takes its original's answer when that was clear, and is asked
-  // itself when it was a clash or unknown.
-  std::vector<size_t> again;
-  for (size_t k = 0; k < cands.size(); k++) {
-    const long r = cands[k].repeatOf;
-    if (r < 0 || !done[r])
-      continue;
-    const Hit& h = hits[r];
-    if (h.known && !h.hit) {
-      hits[k] = h;
-      hits[k].cached = false;
-      done[k] = 1;
-      out.pairsRepeated++;
-    } else {
-      again.push_back(k);
+  // itself when it was a clash or unknown. The seats first: a socket's own
+  // original can wait on no other, and a same-pose repeat can be of either.
+  // How deep a snap hook's nose stands is a measure of its own, so a pair
+  // with one takes only the very same pose's.
+  const auto repeats = [&](long Cand::* of) {
+    std::vector<size_t> again;
+    for (size_t k = 0; k < cands.size(); k++) {
+      const long r = cands[k].*of;
+      if (r < 0 || !done[r] || done[k])
+        continue;
+      const Hit& h = hits[r];
+      if (h.known && !h.hit && (of == &Cand::repeatOf || h.snaps.empty())) {
+        hits[k] = h;
+        hits[k].cached = false;
+        done[k] = 1;
+        out.pairsRepeated++;
+      } else {
+        again.push_back(k);
+      }
     }
-  }
-  parallel::For(again.size(), [&](size_t i) { check(again[i]); }, cap);
+    parallel::For(again.size(), [&](size_t i) { check(again[i]); }, cap);
+  };
+  repeats(&Cand::seatOf);
+  repeats(&Cand::repeatOf);
+  out.exactChecks = booleans.load();
 
   // How far the batch got: the leading samples whose every check is done.
   size_t complete = placed.size();

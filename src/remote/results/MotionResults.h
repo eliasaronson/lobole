@@ -649,6 +649,8 @@ struct MotionResult {
   size_t pairs_cached;
   size_t pairs_repeated;
   size_t pairs_executed;
+  // the kernel's booleans among them; only of a run of this session
+  std::optional<size_t> exact_checks;
   size_t pairs_unknown;
   std::string collision_status;
   size_t pairs_rigid;
@@ -676,9 +678,9 @@ struct MotionResult {
 };
 LOBOLE_RESULT(MotionResult, clean, seated_contacts, appeared, samples,
               worst_sample, pairs_checked, pairs_cached, pairs_repeated,
-              pairs_executed, pairs_unknown, collision_status, pairs_rigid,
-              pairs_rigid_checked, rigid_checked_at_sample, rigid_clashes,
-              seconds, refined_samples, branch_jumps,
+              pairs_executed, exact_checks, pairs_unknown, collision_status,
+              pairs_rigid, pairs_rigid_checked, rigid_checked_at_sample,
+              rigid_clashes, seconds, refined_samples, branch_jumps,
               samples_with_joints_held_apart, unit, table, deflection_mm,
               stopped_by, press_fits, snap_engagements, relieves, cancelled,
               error, input_hash, receipt, trace, last_clean, springs)
@@ -702,6 +704,7 @@ struct MotionRun {
   std::optional<size_t> pairs_cached;
   std::optional<size_t> pairs_repeated;
   std::optional<size_t> pairs_executed;
+  std::optional<size_t> exact_checks;
   std::optional<size_t> pairs_unknown;
   std::optional<std::string> collision_status;
   std::optional<size_t> pairs_rigid;
@@ -733,12 +736,13 @@ struct MotionRun {
 LOBOLE_RESULT(MotionRun, started, running, job, kind, outlives_client, reused,
               clean, seated_contacts, appeared, samples, worst_sample,
               pairs_checked, pairs_cached, pairs_repeated, pairs_executed,
-              pairs_unknown, collision_status, pairs_rigid, pairs_rigid_checked,
-              rigid_checked_at_sample, rigid_clashes, seconds, refined_samples,
-              branch_jumps, samples_with_joints_held_apart, unit, table,
-              deflection_mm, stopped_by, press_fits, snap_engagements, relieves,
-              cancelled, error, input_hash, receipt, trace, left_at,
-              left_at_value, left_solves, requirements, springs)
+              exact_checks, pairs_unknown, collision_status, pairs_rigid,
+              pairs_rigid_checked, rigid_checked_at_sample, rigid_clashes,
+              seconds, refined_samples, branch_jumps,
+              samples_with_joints_held_apart, unit, table, deflection_mm,
+              stopped_by, press_fits, snap_engagements, relieves, cancelled,
+              error, input_hash, receipt, trace, left_at, left_at_value,
+              left_solves, requirements, springs)
 
 // motion_status: the run in progress, and the stored result.
 struct MotionStatus {

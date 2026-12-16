@@ -166,7 +166,12 @@ constexpr MethodDoc MotionMethods[] = {
      "`table` (the same as text, for a report), "
      "`deflection_mm` for a mesh check (the coarsest tessellation it "
      "decided on: the study's clash_deflection_mm when it sets one), and "
-     "`pairs_checked`. An exact "
+     "`pairs_checked` -- of them `pairs_cached` (held from an earlier run), "
+     "`pairs_repeated` (an earlier sample's pose, the same up to a pin's turn "
+     "in its bore or a ball's tilt in its socket) and `pairs_executed`, whose "
+     "`exact_checks` ran a boolean: the rest, under an exact check, the two "
+     "bodies' meshes proved apart (absent on a run read back from a file). "
+     "An exact "
      "check relieves an engaged thread, a ring in its groove and a PRESS "
      "FIT (two coaxial round faces whose size bands allow the overlap, "
      "docs/tolerances/README.md#press-fits); `press_fits` lists each "
@@ -1013,6 +1018,7 @@ MotionResult ResultOf(const AssemblyDocument& asmDoc, const motion::Result& r,
   out.pairs_cached = r.pairsCached;
   out.pairs_repeated = r.pairsRepeated;
   out.pairs_executed = r.pairsChecked - r.pairsCached - r.pairsRepeated;
+  out.exact_checks = r.exactChecks;
   out.pairs_unknown = r.pairsUnknown;
   out.collision_status = !r.error.empty()    ? "error"
                          : !r.checkedClashes ? "not_checked"
@@ -2218,6 +2224,7 @@ MotionRun RunOf(MotionResult&& r) {
   out.pairs_cached = r.pairs_cached;
   out.pairs_repeated = r.pairs_repeated;
   out.pairs_executed = r.pairs_executed;
+  out.exact_checks = r.exact_checks;
   out.pairs_unknown = r.pairs_unknown;
   out.collision_status = std::move(r.collision_status);
   out.pairs_rigid = r.pairs_rigid;

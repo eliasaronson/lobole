@@ -1925,6 +1925,18 @@ bool AnySolidInside(const TopoDS_Shape& inner, const TopoDS_Shape& outer) {
   return false;
 }
 
+// Whether two bodies carry a designed overlap that is reported whether they
+// overlap or not (two printed presses, two engaging thread regions, a ring
+// and its groove): such a pair is always weighed.
+bool WeighedEitherWay(const Body& a, const Body& b, bool bothThreaded,
+                      bool bothGripped) {
+  const auto printedPress = [](const Body& x) {
+    return std::any_of(x.fitBands.begin(), x.fitBands.end(),
+                       [](const FitBand& f) { return f.printedPress; });
+  };
+  return bothThreaded || bothGripped || (printedPress(a) && printedPress(b));
+}
+
 // ContactBetween and ClearanceBetween: the overlap pass (a boolean per
 // box-overlapping body pair) when `wantOverlap`, then the distance pass when
 // nothing overlapped and `wantDistance`.
@@ -2051,14 +2063,10 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
         // meshes on a worker; and not for a pair the designed-overlap step
         // reports whether it overlaps or not (two printed presses, two
         // engaging thread regions, a ring and its groove).
-        const auto printedPress = [](const Body& b) {
-          return std::any_of(b.fitBands.begin(), b.fitBands.end(),
-                             [](const FitBand& f) { return f.printedPress; });
-        };
         const bool designed =
-            (printedPress(*pa[i].body) && printedPress(*pb[j].body)) ||
-            (!pa[i].threads.empty() && !pb[j].threads.empty()) ||
-            (!pa[i].grips.empty() && !pb[j].grips.empty());
+            WeighedEitherWay(*pa[i].body, *pb[j].body,
+                             !pa[i].threads.empty() && !pb[j].threads.empty(),
+                             !pa[i].grips.empty() && !pb[j].grips.empty());
         if (wantDistance && !designed) {
           const collide::Gap gap =
               collide::Distance(*pa[i].source, xfA, *pb[j].source, xfB);
@@ -2357,6 +2365,29 @@ ContactBetween(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
                bool wantDistance, bool wantDepth, bool wantSeparation) {
   return ContactImpl(bodiesA, xfA, bodiesB, xfB, true, wantDistance, wantDepth,
                      wantSeparation);
+}
+
+bool ProvenApart(const Body& a, const glm::dmat4& xfA,
+                 const collide::Mesh& meshA, const Body& b,
+                 const glm::dmat4& xfB, const collide::Mesh& meshB) {
+  if (a.IsMesh() || b.IsMesh() || a.shape.GetShape().IsNull() ||
+      b.shape.GetShape().IsNull() || meshA.Empty() || meshB.Empty() ||
+      WeighedEitherWay(a, b,
+                       !a.threadRegions.empty() && !b.threadRegions.empty(),
+                       !a.ringGrips.empty() && !b.ringGrips.empty()))
+    return false;
+  if (meshA.AnyWithin(xfA, meshB, xfB,
+                      meshA.Deflection() + meshB.Deflection() + kContactFuzz))
+    return false;
+  try {
+    const TopoDS_Shape pa =
+        a.shape.GetShape().Moved(TopLoc_Location(ToTrsf(xfA)));
+    const TopoDS_Shape pb =
+        b.shape.GetShape().Moved(TopLoc_Location(ToTrsf(xfB)));
+    return !AnySolidInside(pa, pb) && !AnySolidInside(pb, pa);
+  } catch (const Standard_Failure&) {
+    return false;
+  }
 }
 
 std::optional<SetContact> ClearanceBetween(const std::vector<Body>& bodiesA,

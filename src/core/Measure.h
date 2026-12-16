@@ -329,6 +329,19 @@ ContactBetween(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
                bool wantDistance = true, bool wantDepth = false,
                bool wantSeparation = false);
 
+// Whether two placed bodies are PROVEN apart, so that ContactBetween's
+// boolean would find no overlap and nothing to report: their meshes further
+// apart than both deflections and the contact fuzz, and no solid of one
+// inside the other (docs/inspect/README.md#threads, the rule ContactBetween
+// skips a boolean by when it has to mesh the pair anyway). False proves
+// nothing. The meshes are the caller's, in the bodies' own coordinates; the
+// bodies are read and nothing is written to them, so workers may ask it side
+// by side.
+[[nodiscard]] bool ProvenApart(const Body& a, const glm::dmat4& xfA,
+                               const collide::Mesh& meshA, const Body& b,
+                               const glm::dmat4& xfB,
+                               const collide::Mesh& meshB);
+
 // The least straight move of A (at xfA) that leaves it apart from B, along
 // which the overlap never grows: a pull that frees the part without driving
 // it deeper into the other. `pieces` are the overlap's solids as

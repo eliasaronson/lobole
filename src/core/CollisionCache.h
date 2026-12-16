@@ -41,67 +41,75 @@ public:
 
   Answer Check(const CADShape& a, const glm::dmat4& worldA, const CADShape& b,
                const glm::dmat4& worldB) {
-    Key key{};
-    key.a = reinterpret_cast<uintptr_t>(a.GeometryId());
-    key.b = reinterpret_cast<uintptr_t>(b.GeometryId());
-    key.localA = a.PlacementId();
-    key.localB = b.PlacementId();
-    bool finite = key.a != 0 && key.b != 0;
-    size_t i = 0;
-    for (const auto* world : {&worldA, &worldB})
-      for (int c = 0; c < 4; ++c)
-        for (int r = 0; r < 4; ++r) {
-          const double value = (*world)[c][r];
-          finite = finite && std::isfinite(value);
-          key.poses[i++] = std::bit_cast<uint64_t>(value);
-        }
-    const RelKey rkey{key.a, key.b, key.localA, key.localB};
-    const glm::dmat4 rel = glm::inverse(worldA) * worldB;
-    if (finite) {
-      std::lock_guard lock(mutex_);
-      if (const auto it = entries_.find(key); it != entries_.end() &&
-                                              it->second.a.SameGeometryAs(a) &&
-                                              it->second.b.SameGeometryAs(b))
-        return {it->second.contact, true};
-      if (const auto it = relative_.find(rkey); it != relative_.end())
-        for (const RelEntry& e : it->second)
-          if (SameRelative(e.rel, rel) && e.a.SameGeometryAs(a) &&
-              e.b.SameGeometryAs(b))
-            return {e.contact, true};
-    }
+    if (Answer known = Find(a, worldA, b, worldB); known.cached)
+      return known;
     std::vector<Body> ba(1), bb(1);
     ba[0].shape = a;
     bb[0].shape = b;
     auto contact = Measure::ContactBetween(ba, worldA, bb, worldB, false);
-    if (contact && finite && capacity_ > 0) {
-      std::lock_guard lock(mutex_);
-      if (!entries_.contains(key)) {
-        while (entries_.size() >= capacity_) {
-          entries_.erase(order_.front());
-          order_.pop_front();
-        }
-        entries_.emplace(key, Entry{a, b, *contact});
-        order_.push_back(key);
-      } else {
-        entries_.at(key) = Entry{a, b, *contact};
-      }
-      if (!contact->overlaps && contact->volume <= 1e-9) {
-        while (relativeCount_ >= capacity_ && !relativeOrder_.empty()) {
-          auto& bucket = relative_[relativeOrder_.front()];
-          if (!bucket.empty()) {
-            bucket.erase(bucket.begin());
-            relativeCount_--;
-          }
-          if (bucket.empty())
-            relative_.erase(relativeOrder_.front());
-          relativeOrder_.pop_front();
-        }
-        relative_[rkey].push_back(RelEntry{rel, a, b, *contact});
-        relativeOrder_.push_back(rkey);
-        relativeCount_++;
-      }
-    }
+    if (contact)
+      Keep(a, worldA, b, worldB, *contact);
     return {contact, false};
+  }
+
+  // The answer held for the pair at these poses; `cached` false when none
+  // is.
+  Answer Find(const CADShape& a, const glm::dmat4& worldA, const CADShape& b,
+              const glm::dmat4& worldB) const {
+    Key key{};
+    if (!KeyOf(a, worldA, b, worldB, key))
+      return {};
+    const glm::dmat4 rel = glm::inverse(worldA) * worldB;
+    std::lock_guard lock(mutex_);
+    if (const auto it = entries_.find(key); it != entries_.end() &&
+                                            it->second.a.SameGeometryAs(a) &&
+                                            it->second.b.SameGeometryAs(b))
+      return {it->second.contact, true};
+    if (const auto it =
+            relative_.find(RelKey{key.a, key.b, key.localA, key.localB});
+        it != relative_.end())
+      for (const RelEntry& e : it->second)
+        if (SameRelative(e.rel, rel) && e.a.SameGeometryAs(a) &&
+            e.b.SameGeometryAs(b))
+          return {e.contact, true};
+    return {};
+  }
+
+  // Holds `contact` as the pair's exact answer at these poses: the
+  // boolean's, or what a proof gives in its place.
+  void Keep(const CADShape& a, const glm::dmat4& worldA, const CADShape& b,
+            const glm::dmat4& worldB, const Measure::SetContact& contact) {
+    Key key{};
+    if (!KeyOf(a, worldA, b, worldB, key) || capacity_ == 0)
+      return;
+    const RelKey rkey{key.a, key.b, key.localA, key.localB};
+    const glm::dmat4 rel = glm::inverse(worldA) * worldB;
+    std::lock_guard lock(mutex_);
+    if (!entries_.contains(key)) {
+      while (entries_.size() >= capacity_) {
+        entries_.erase(order_.front());
+        order_.pop_front();
+      }
+      entries_.emplace(key, Entry{a, b, contact});
+      order_.push_back(key);
+    } else {
+      entries_.at(key) = Entry{a, b, contact};
+    }
+    if (!contact.overlaps && contact.volume <= 1e-9) {
+      while (relativeCount_ >= capacity_ && !relativeOrder_.empty()) {
+        auto& bucket = relative_[relativeOrder_.front()];
+        if (!bucket.empty()) {
+          bucket.erase(bucket.begin());
+          relativeCount_--;
+        }
+        if (bucket.empty())
+          relative_.erase(relativeOrder_.front());
+        relativeOrder_.pop_front();
+      }
+      relative_[rkey].push_back(RelEntry{rel, a, b, contact});
+      relativeOrder_.push_back(rkey);
+      relativeCount_++;
+    }
   }
 
   // Entries of a relative pose B-in-A agree when every matrix entry does to
@@ -135,6 +143,25 @@ private:
     std::array<uint64_t, 32> poses{};
     auto operator<=>(const Key&) const = default;
   };
+  // False when the pair has no key: a shape with no geometry, or a pose
+  // that is not finite.
+  static bool KeyOf(const CADShape& a, const glm::dmat4& worldA,
+                    const CADShape& b, const glm::dmat4& worldB, Key& key) {
+    key.a = reinterpret_cast<uintptr_t>(a.GeometryId());
+    key.b = reinterpret_cast<uintptr_t>(b.GeometryId());
+    key.localA = a.PlacementId();
+    key.localB = b.PlacementId();
+    bool finite = key.a != 0 && key.b != 0;
+    size_t i = 0;
+    for (const auto* world : {&worldA, &worldB})
+      for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) {
+          const double value = (*world)[c][r];
+          finite = finite && std::isfinite(value);
+          key.poses[i++] = std::bit_cast<uint64_t>(value);
+        }
+    return finite;
+  }
   struct Entry {
     CADShape a, b;
     Measure::SetContact contact;

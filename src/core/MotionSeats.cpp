@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-#include "core/MateRangeSeats.h"
+#include "core/MotionSeats.h"
 
 #include "core/CollisionCache.h"
 #include "core/Feature.h"
@@ -260,6 +260,51 @@ bool SocketClear(const Body& body, const glm::dvec3& c, double r) {
   } catch (const Standard_Failure&) {
     return false;
   }
+}
+
+bool Holds(const Socket& s, const glm::dmat4& rel) {
+  if (s.ball < 0)
+    return false;
+  const glm::dmat4 into = s.ball == 1 ? rel : glm::inverse(rel);
+  return glm::length(glm::dvec3(into * glm::dvec4(s.centre, 1.0)) - s.at) <=
+         kCentreTolerance;
+}
+
+const Revolution& Seats::RevolutionFor(const Body& b) {
+  const auto it = m_revolutions.find(&b);
+  if (it != m_revolutions.end())
+    return it->second;
+  return m_revolutions.emplace(&b, RevolutionOf(b)).first->second;
+}
+
+const Ball& Seats::BallFor(const Body& b) {
+  const auto it = m_balls.find(&b);
+  if (it != m_balls.end())
+    return it->second;
+  return m_balls.emplace(&b, BallOf(b)).first->second;
+}
+
+bool Seats::Same(const Body& a, const Body& b, const glm::dmat4& kept,
+                 const glm::dmat4& now) {
+  return SameUpToTurns(kept, now, RevolutionFor(a), RevolutionFor(b));
+}
+
+bool Seats::Turns(const Body& a, const Body& b) {
+  return RevolutionFor(a).ok || RevolutionFor(b).ok;
+}
+
+Socket Seats::SocketAt(const Body& a, const Body& b, const glm::dmat4& rel) {
+  if (const Ball& ball = BallFor(b); ball.ok) {
+    const glm::dvec3 at(rel * glm::dvec4(ball.c, 1.0));
+    if (SocketClear(a, at, ball.r))
+      return {1, ball.c, at};
+  }
+  if (const Ball& ball = BallFor(a); ball.ok) {
+    const glm::dvec3 at(glm::inverse(rel) * glm::dvec4(ball.c, 1.0));
+    if (SocketClear(b, at, ball.r))
+      return {0, ball.c, at};
+  }
+  return {};
 }
 
 } // namespace motion::seats

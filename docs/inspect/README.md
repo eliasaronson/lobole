@@ -2400,6 +2400,9 @@ face/face intersections and the rest in the distance pass. Two changes:
   long list. A pair the designed-overlap step reports either way (two
   printed presses, two engaging thread regions, a ring and its groove) is
   always weighed. On the clock's threads: 1.7 s to 0.7 s, 4.4 s to 1.4 s.
+  An exact motion study asks the same proof (`Measure::ProvenApart`, without
+  the finer copies) of meshes it makes for the purpose
+  ([what a check costs](../assemblies/README.md#clash-sweeps-what-a-check-costs)).
 - **An exact named pair waits off the frame**
   ([requests that wait](../architecture.md#requests-that-wait)):
   `ParkInspectionRequest` lets the handler resolve the two sides and

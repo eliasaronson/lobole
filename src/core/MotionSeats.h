@@ -3,18 +3,20 @@
 
 #pragma once
 
-// The seats a range search asks once
+// The seats a check over many poses asks once
 // (docs/assemblies/README.md#a-seat-is-asked-once): what a body's geometry
 // proves about a pair of bodies seated by design, so a pose the exact check
 // would answer as it answered another -- or that cannot clash at all -- is
 // not asked again. A pin turning in its bore, a rocker on its bearing, a
-// spherical bearing's ring tilting in its race.
+// spherical bearing's ring tilting in its race. Read by the range search
+// (MateRange.cpp) and a motion study's clash check (MotionStudy.cpp).
 //
 // Everything here reads the shapes and writes nothing to them; it is asked
-// on one thread, before the booleans start. Internal to src/core: the range
-// search (MateRange.cpp) and its tests read it.
+// on one thread, before the booleans start. Internal to src/core.
 
 #include <glm/glm.hpp>
+
+#include <map>
 
 struct Body;
 
@@ -76,5 +78,39 @@ struct Ball {
 // check's fuzz (1e-3 mm, Measure.cpp's kContactFuzz: "far below any
 // interference a designer could intend"), which that check calls seated.
 inline constexpr double kCentreTolerance = 1e-4;
+
+// A pair's socket: which of its two bodies is the ball, the ball's centre in
+// its own frame and where the socket holds it in the other's.
+struct Socket {
+  int ball = -1; // 0 the first body, 1 the second; -1 none
+  glm::dvec3 centre{0.0};
+  glm::dvec3 at{0.0};
+};
+// Whether the second body standing at `rel` in the first's frame keeps the
+// ball's centre on the socket's, where no turn of it can clash.
+[[nodiscard]] bool Holds(const Socket& s, const glm::dmat4& rel);
+
+// The rules above over a run's bodies, what they read of each body kept: one
+// check's, used on one thread. A body is known by its address, so the
+// documents must outlive it.
+class Seats {
+public:
+  // SameUpToTurns, by the two bodies' own axes.
+  [[nodiscard]] bool Same(const Body& a, const Body& b, const glm::dmat4& kept,
+                          const glm::dmat4& now);
+  // Whether either body is a solid of revolution: with neither, Same is the
+  // same pose and nothing more.
+  [[nodiscard]] bool Turns(const Body& a, const Body& b);
+  // The socket one body of the pair makes for the other at `rel` (b in a's
+  // frame); `ball` -1 when neither is a ball seated in the other there.
+  [[nodiscard]] Socket SocketAt(const Body& a, const Body& b,
+                                const glm::dmat4& rel);
+
+private:
+  const Revolution& RevolutionFor(const Body& b);
+  const Ball& BallFor(const Body& b);
+  std::map<const Body*, Revolution> m_revolutions;
+  std::map<const Body*, Ball> m_balls;
+};
 
 } // namespace motion::seats

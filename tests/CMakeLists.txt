@@ -136,6 +136,7 @@ add_executable(designer_tests
     test_solver_clusters.cpp
     test_mate_limits.cpp
     test_mate_range.cpp
+    test_motion_seats.cpp
     test_assembly_exprs.cpp
     test_job_exprs.cpp
     test_drawing_exprs.cpp
