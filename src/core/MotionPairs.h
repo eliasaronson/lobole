@@ -50,6 +50,9 @@ struct Hit {
   bool cached = false;
   bool hit = false, known = false;
   bool touching = false; // a mesh check: met on the surface only
+  // false: an open mesh body crosses the other, a clash that bounds no
+  // volume (docs/inspect/README.md#mesh-bodies-in-the-contact-checks)
+  bool volumeKnown = true;
   double volume = 0.0, deflection = 0.0;
   glm::dvec3 centroid{0.0}, bboxMin{0.0}, bboxMax{0.0};
   // The press fits the exact check relieved (Measure::SetContact).
@@ -58,10 +61,11 @@ struct Hit {
   std::vector<Measure::SetContact::SnapEngagement> snaps;
 };
 
-// The collision mesh of a LOCAL shape, built once (on the calling thread:
-// tessellating mutates the shape) and placed by matrix after.
-std::shared_ptr<const collide::Mesh>
-MeshFor(MeshCache& cache, const CADShape& shape, double deflectionMm);
+// The collision mesh of a LOCAL body, built once (on the calling thread:
+// tessellating mutates the shape) and placed by matrix after. A mesh body's
+// is its own triangles, whatever the deflection asked.
+std::shared_ptr<const collide::Mesh> MeshFor(MeshCache& cache, const Body& body,
+                                             double deflectionMm);
 
 // The exact boolean, volume only (`hit` = more than 1e-9 mm3 of overlap).
 Hit ExactHit(const Placed& a, const Placed& b,

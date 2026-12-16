@@ -1026,7 +1026,8 @@ MotionResult ResultOf(const AssemblyDocument& asmDoc, const motion::Result& r,
       [](const motion::Sample& sm) { return !sm.heldApart.empty(); });
   out.unit = rot ? "deg" : "mm";
   out.table = motion::Table(r, s);
-  if (s.clashMode == "mesh" && s.checkClash)
+  // Exact too when a mesh body took part: its pairs hold to it.
+  if ((s.clashMode == "mesh" || r.deflectionMm > 0.0) && s.checkClash)
     out.deflection_mm = r.deflectionMm;
   // Why the run ended before its last sample, when it did
   // (docs/assemblies/README.md#mate-limits): a follower at its limit.

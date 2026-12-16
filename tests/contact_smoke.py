@@ -86,6 +86,89 @@ def cancel_interference(d, port):
     other.close()
 
 
+def write_box_stl(path, lo, hi, open_top=False):
+    """A box as a binary STL (float32, outward), or without its top face:
+    a scan with a hole."""
+    import struct
+    v = [((hi[0] if k & 1 else lo[0]), (hi[1] if k & 2 else lo[1]),
+          (hi[2] if k & 4 else lo[2])) for k in range(8)]
+    tris = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4),
+            (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
+    if open_top:
+        tris = tris[:2] + tris[4:]
+    with open(path, "wb") as f:
+        f.write(b"\0" * 80 + struct.pack("<I", len(tris)))
+        for t in tris:
+            f.write(struct.pack("<3f", 0, 0, 0))
+            for i in t:
+                f.write(struct.pack("<3f", *v[i]))
+            f.write(b"\0\0")
+
+
+def mesh_bodies(d, tmp):
+    """Mesh bodies in the assembly's checks
+    (docs/inspect/README.md#mesh-bodies-in-the-contact-checks): a closed scan
+    sunk 3 mm into a block is a clash of 108 mm3, 3 mm deep, to the
+    tolerance the answer states, in the named pair, the sweep and
+    contact_report; an open one pushed in is a clash with no volume, and
+    says why."""
+    closed = os.path.join(tmp, "scan.stl")
+    opened = os.path.join(tmp, "scan-open.stl")
+    # Inside the block's outline in plan, so no face is flush with its sides.
+    write_box_stl(closed, (2, 2, 0), (8, 8, 10))
+    write_box_stl(opened, (3, 3, 0), (7, 7, 10), open_top=True)
+    for name, path in (("Scan", closed), ("OpenScan", opened)):
+        d.call("add_part", name=name)
+        d.call("set_active_part", name=name)
+        d.call("import_step", path=path, representation="mesh",
+               keep_origin=True)
+    d.call("add_assembly", name="ScanRig")
+    d.call("set_active_part", name="ScanRig")
+    for name, ref, at in (("Base", "Block", (0, 0, 0)),
+                          ("Sunk", "Scan", (0, 0, 7)),
+                          ("Base2", "Block", (40, 0, 0)),
+                          ("Pushed", "OpenScan", (40, 0, 8))):
+        d.call("add_occurrence", part=ref, name=name, fixed=True,
+               transform={"position": list(at)})
+
+    r = d.call("interference", a="Base", b="Sunk")
+    tol = r.get("tolerance_mm")
+    expect(r["clash"] and tol is not None and tol >= 0,
+           f"a scan sunk into a block clashes, to a stated tolerance: {r}")
+    expect(abs(r["volume_mm3"] - 108) <= 144 * tol + 1e-6
+           and abs(r["depth_mm"] - 3) <= tol + 1e-6,
+           f"6 x 6 x 3, 3 mm deep: {r}")
+    r = d.call("interference", a="Base2", b="Pushed")
+    expect(r["clash"] and r["state"] == "clash" and r["volume_mm3"] == 0
+           and "open mesh" in r.get("volume_refused", "")
+           and abs(r["depth_mm"] - 2) <= r["tolerance_mm"] + 1e-6,
+           f"an open scan pushed 2 mm in: a clash, no volume, why: {r}")
+    r = d.call("interference", a="Base2", b="Pushed", mode="mesh")
+    expect(r["clash"], f"the mesh screen sees the crossing: {r}")
+
+    sweep = d.call("interference")
+    pairs = {frozenset((c["a"], c["b"])): c for c in sweep["clashes"]}
+    expect(set(pairs) == {frozenset(("Base", "Sunk")),
+                          frozenset(("Base2", "Pushed"))},
+           f"the sweep finds both, and nothing else: {sweep}")
+    hit = pairs[frozenset(("Base", "Sunk"))]
+    expect(abs(hit["volume_mm3"] - 108) <= 144 * tol + 1e-6
+           and "tolerance_mm" in hit,
+           f"the sweep's entry says its tolerance: {hit}")
+    expect("volume_refused" in pairs[frozenset(("Base2", "Pushed"))],
+           f"and the open one's why: {sweep}")
+    mesh = d.call("interference", mode="mesh")
+    expect({frozenset((c["a"], c["b"])) for c in mesh["clashes"]}
+           == set(pairs), f"the mesh sweep finds the same two: {mesh}")
+
+    rep = d.call("contact_report")
+    clashes = {frozenset((c["a"], c["b"])): c for c in rep["clashes"]}
+    expect(set(clashes) == set(pairs),
+           f"contact_report finds the same two: {rep}")
+    expect(abs(clashes[frozenset(("Base", "Sunk"))]["volume_mm3"] - 108)
+           <= 144 * tol + 1e-6, f"and weighs the closed one: {rep}")
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -518,6 +601,8 @@ def main():
                 against=["Right/S"])
         refused(d, "near", "must be one of: mesh, exact", of="Right/S",
                 within_mm=5, mode="wibble")
+
+        mesh_bodies(d, tmp)
 
         print("contact_smoke: all checks passed")
         return 0

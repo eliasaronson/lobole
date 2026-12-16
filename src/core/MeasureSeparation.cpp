@@ -9,6 +9,8 @@
 
 #include "cad/Integrate.h"
 #include "core/Angles.h"
+#include "core/MeshMeasure.h"
+#include "core/mesh/TriMesh.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -105,11 +107,11 @@ double BallDiameter(const TopoDS_Shape& piece, const gp_Pnt& centre) {
 
 } // namespace
 
-SetContact::Separation
-SeparatingTranslation(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
-                      const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
-                      const std::vector<TopoDS_Shape>& pieces, double volume,
-                      size_t maxChecks) {
+SetContact::Separation SeparatingTranslation(
+    const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
+    const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
+    const std::vector<TopoDS_Shape>& pieces, double volume, size_t maxChecks,
+    const std::vector<std::shared_ptr<const mesh::TriMesh>>& meshPieces) {
   using State = SetContact::Separation::State;
   SetContact::Separation out;
   try {
@@ -164,6 +166,18 @@ SeparatingTranslation(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
         add({a.X(), a.Y(), a.Z()});
       }
     }
+    // A mesh pair's pieces
+    // (docs/inspect/README.md#mesh-bodies-in-the-contact-checks): each one's
+    // thinnest width, the largest four.
+    std::vector<std::shared_ptr<const mesh::TriMesh>> meshBySize = meshPieces;
+    std::stable_sort(
+        meshBySize.begin(), meshBySize.end(),
+        [](const auto& a, const auto& b) { return a->Volume() > b->Volume(); });
+    if (meshBySize.size() > 4)
+      meshBySize.resize(4);
+    for (const auto& piece : meshBySize)
+      if (const auto w = meshmeasure::ThinnestWidth(*piece))
+        add(w->direction);
     const OrientedBox boxA = OrientedBoxOf(bodiesA, xfA);
     const OrientedBox boxB = OrientedBoxOf(bodiesB, xfB);
     for (const OrientedBox* b : {&boxA, &boxB})
@@ -201,6 +215,12 @@ SeparatingTranslation(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
             whi = std::max(whi, hi);
           }
         }
+        for (const auto& piece : meshBySize) {
+          double lo, hi;
+          Project(piece->positions, d, lo, hi);
+          wlo = std::min(wlo, lo);
+          whi = std::max(whi, hi);
+        }
         x.width = whi > wlo ? whi - wlo : x.upper;
         dirs.push_back(x);
       }
@@ -217,7 +237,8 @@ SeparatingTranslation(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
       const glm::dmat4 moved = glm::translate(glm::dmat4(1.0), t * d) * xfA;
       const auto c = ContactBetween(bodiesA, moved, bodiesB, xfB,
                                     /*wantDistance=*/false);
-      if (!c) {
+      // An open mesh crossing has no volume to follow.
+      if (!c || c->openCrossing) {
         failed = true;
         return -1.0;
       }

@@ -273,6 +273,20 @@ struct SetContact {
     size_t checks = 0;     // volume checks run (a boolean each)
   };
   std::optional<Separation> separation;
+  // A MESH BODY took part
+  // (docs/inspect/README.md#mesh-bodies-in-the-contact-checks): its pairs were
+  // read off triangles, so their numbers hold to `meshToleranceMm` -- the B-Rep
+  // sides' tessellation deflections summed, 0 between two meshes -- not
+  // exactly.
+  bool mesh = false;
+  double meshToleranceMm = 0.0;
+  // An OPEN mesh (a scan with holes) crosses the other side: a clash, but
+  // one that bounds no volume, so `volume` leaves it out and
+  // `volumeRefused` says why.
+  bool openCrossing = false;
+  std::string volumeRefused;
+  // Overlapping: past 1e-9 mm3 of overlap, or an open mesh crossing.
+  [[nodiscard]] bool Clashes() const { return volume > 1e-9 || openCrossing; }
 };
 
 // The thinnest width of a solid over a set of directions: the normals of
@@ -326,11 +340,12 @@ ContactBetween(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
 // beat the best found costs one check. A ContactBetween volume check each
 // (non-destructive booleans, safe on a worker), at most `maxChecks`
 // (docs/inspect/README.md#how-far-it-has-to-move).
-[[nodiscard]] SetContact::Separation
-SeparatingTranslation(const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
-                      const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
-                      const std::vector<TopoDS_Shape>& pieces, double volume,
-                      size_t maxChecks = 200);
+[[nodiscard]] SetContact::Separation SeparatingTranslation(
+    const std::vector<Body>& bodiesA, const glm::dmat4& xfA,
+    const std::vector<Body>& bodiesB, const glm::dmat4& xfB,
+    const std::vector<TopoDS_Shape>& pieces, double volume,
+    size_t maxChecks = 200,
+    const std::vector<std::shared_ptr<const mesh::TriMesh>>& meshPieces = {});
 
 // The distance pass alone, without the boolean: for two sets a mesh screen
 // (contact_report {mode: "mesh"}) found not crossing. It answers only when

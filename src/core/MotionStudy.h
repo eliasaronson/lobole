@@ -179,12 +179,14 @@ struct Result {
   // relieves a fastened pair's engaged thread and press fit.
   size_t pairsRigid = 0;
   size_t pairsRigidChecked = 0;
-  int rigidCheckedAt = -1;   // -1: never (no clash check ran)
-  bool clean = true;         // no clash at any sample, every one solved,
-                             // and none jumped branch
-  size_t worstSample = 0;    // the sample with the most clashes (or the
-                             // first unsolved one)
-  double deflectionMm = 0.0; // the mesh check's deflection, 0 for exact
+  int rigidCheckedAt = -1; // -1: never (no clash check ran)
+  bool clean = true;       // no clash at any sample, every one solved,
+                           // and none jumped branch
+  size_t worstSample = 0;  // the sample with the most clashes (or the
+                           // first unsolved one)
+  // The mesh check's deflection; an exact check's is 0 unless a mesh body
+  // took part, whose pairs hold to its tolerance (the B-Rep side's).
+  double deflectionMm = 0.0;
   size_t pairsCached = 0;
   // Pair checks answered by an earlier sample of THIS run whose relative
   // pose was the same (a dwell, a full turn): counted in pairsChecked, not

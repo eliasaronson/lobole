@@ -604,7 +604,18 @@ ContactSeparation SeparationOf(const Measure::SetContact::Separation& s) {
 
 // An overlap's centre and bounds, as remote::AddOverlapSite says them, and
 // how deep it goes (docs/inspect/README.md#how-deep-a-clash-goes).
+// A mesh body's pair holds to its tessellation tolerance, and an open
+// mesh's crossing has no volume
+// (docs/inspect/README.md#mesh-bodies-in-the-contact-checks).
+template <class T> void FillMeshTolerance(T& j, const Measure::SetContact& c) {
+  if (c.mesh)
+    j.tolerance_mm = c.meshToleranceMm;
+  if (!c.volumeRefused.empty())
+    j.volume_refused = c.volumeRefused;
+}
+
 template <class T> void FillOverlapCentre(T& j, const Measure::SetContact& c) {
+  FillMeshTolerance(j, c);
   j.centroid_mm = Xyz(c.centroid);
   j.bbox_min_mm = Xyz(c.overlapMin);
   j.bbox_max_mm = Xyz(c.overlapMax);
@@ -638,7 +649,7 @@ void FillOverlapBound(T& j, const glm::dvec3& lo, const glm::dvec3& hi) {
   j.within_max_mm = Xyz(hi);
 }
 const char* ContactState(const Measure::SetContact& c, double touchTol) {
-  if (c.volume > 1e-9)
+  if (c.Clashes())
     return "clash";
   return c.distance <= touchTol ? "touching" : "clear";
 }
@@ -910,10 +921,12 @@ static constexpr MethodDoc ContactMethods[] = {
      "`snap_volume_mm3`; what is left past the nose, deeper than the hook "
      "bends or on its beam, stays a clash with `snap_refused` [{hook, "
      "reason, volume_mm3}]. Mesh "
-     "mode relieves none of these, and says so in `relieves`. On a part, a "
-     "MESH body's pair is intersected off the triangles by manifold, exact "
-     "to the mesh (`mode` mesh, `tolerance_mm` the B-Rep side's "
-     "tessellation); an open mesh is refused.",
+     "mode relieves none of these, and says so in `relieves`. A MESH "
+     "body's pair (docs/inspect/README.md#mesh-bodies-in-the-contact-checks) "
+     "is read off the triangles, its overlap by manifold, so its numbers "
+     "hold to `tolerance_mm` (the B-Rep side's tessellation, 0 between "
+     "meshes), not exactly; an open mesh that crosses is a clash with no "
+     "volume, `volume_refused` saying why.",
      "a?:string|int, b?:string|int, a_body?:string|int, b_body?:string|int, "
      "mode?:'exact'|'mesh', max_pairs?:int>=0, "
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
@@ -977,7 +990,9 @@ static constexpr MethodDoc ContactMethods[] = {
      "without a boolean when it is positive and neither side is inside "
      "the other (`checked`: distance | boolean per pair, `mesh_cleared` "
      "the count settled by distance). The answer is the exact one either "
-     "way: same states, distances, clashes and press fits. {async: true} runs "
+     "way: same states, distances, clashes and press fits. A mesh body's "
+     "pair is read as interference reads it (`tolerance_mm`, "
+     "`volume_refused`). {async: true} runs "
      "it as a background job (`contact` in "
      "background_jobs, one at a time) and answers `job`: contact_status "
      "{job} reports progress and then the report, cancel_background_job "
@@ -1067,9 +1082,12 @@ ContactSweep ContactParams(const RpcParams& p) {
 
 // What the gather keeps of a body: the body itself on the synchronous path,
 // a deep copy at the same placement on an async one.
+// A mesh body's triangles are immutable and shared, so a worker reads them
+// as they are; on an assembly they are placed (PlacedBody), not its shape.
 Body ContactBody(const Body& b, const CADShape& placed, bool copy) {
   Body nb = b;
-  nb.shape = copy ? placed.DetachedUnlocated().LocatedLike(placed) : placed;
+  if (!b.IsMesh())
+    nb.shape = copy ? placed.DetachedUnlocated().LocatedLike(placed) : placed;
   return nb;
 }
 
@@ -1107,18 +1125,20 @@ InterferenceExact ExactPairAnswer(const std::vector<Body>& a,
   if (copies)
     for (const std::vector<Body>* side : {&a, &b})
       for (const Body& x : *side)
-        collide::Forget(x.shape);
+        if (!x.IsMesh())
+          collide::Forget(x.shape);
   if (!c)
     throw std::runtime_error(
         "interference check failed — an OpenCASCADE boolean/extrema "
         "threw, usually on an invalid or empty body; run "
         "check_geometry on both sides");
   InterferenceExact out{};
-  out.clash = c->volume > 1e-9;
+  out.clash = c->Clashes();
   out.volume_mm3 = c->volume;
   out.distance = c->distance;
   out.state = ContactState(*c, touchTol);
   FillOverlapSite(out, *c);
+  FillMeshTolerance(out, *c);
   return out;
 }
 
@@ -1150,6 +1170,8 @@ InterferenceAnswer WithExact(InterferenceAnswer out,
   out.separation = e.separation;
   out.sites = e.sites;
   out.site_count = e.site_count;
+  out.tolerance_mm = e.tolerance_mm;
+  out.volume_refused = e.volume_refused;
   return out;
 }
 
@@ -1166,6 +1188,9 @@ bool MeshesProveApart(const std::vector<Body>& a, const std::vector<Body>& b,
   const double margin = std::max(kFuzz, touchTol);
   for (const Body& x : a)
     for (const Body& y : b) {
+      // A mesh body's pair is read off its triangles on the worker.
+      if (x.IsMesh() || y.IsMesh())
+        return false;
       if (x.shape.GetShape().IsNull() || y.shape.GetShape().IsNull())
         continue;
       // Stops at the first triangle pair within reach: a pair that is not
@@ -1247,7 +1272,9 @@ void GatherContactOccurrences(ContactSweep& sw, ui::AppState& state) {
       if (b.reference)
         continue;
       byRoot[inst.rootOccurrenceId].push_back(
-          ContactBody(b, b.shape.Transformed(inst.world), sw.copies));
+          b.IsMesh()
+              ? PlacedBody(b, inst.world)
+              : ContactBody(b, b.shape.Transformed(inst.world), sw.copies));
     }
   }
   for (const Occurrence& o : state.assembly->GetOccurrences()) {
@@ -1280,6 +1307,12 @@ void GatherContactOccurrences(ContactSweep& sw, ui::AppState& state) {
     sw.mates.push_back({mt.name, mt.id, mt.a.occurrenceId, mt.b.occurrenceId});
 }
 
+// A body as a side of a mesh query: its shape, or a mesh body's triangles.
+collide::Side SideOf(const Body& b) {
+  return b.IsMesh() ? collide::Side{nullptr, b.mesh}
+                    : collide::Side{&b.shape, nullptr};
+}
+
 // The mesh screen: whether the tessellations of the two sides cross, or one
 // lies inside the other (collide::Overlap). A pair whose triangles cross is
 // overlapping to within the deflection and goes straight to the boolean,
@@ -1288,13 +1321,18 @@ void GatherContactOccurrences(ContactSweep& sw, ui::AppState& state) {
 // that proves it apart.
 bool MeshCrosses(const ContactEnt& a, const ContactEnt& b, double& deflection) {
   for (const Body& x : a.bodies) {
-    if (!x.shape.IsValid())
+    if (!x.IsMesh() && !x.shape.IsValid())
       continue;
     for (const Body& y : b.bodies) {
-      if (!y.shape.IsValid())
+      if (!y.IsMesh() && !y.shape.IsValid())
         continue;
+      // A mesh body by its own triangles (collide::MeshOf).
       const collide::Result r =
-          collide::Overlap(x.shape, glm::dmat4(1.0), y.shape, glm::dmat4(1.0));
+          x.IsMesh() || y.IsMesh()
+              ? collide::Overlap(SideOf(x), glm::dmat4(1.0), SideOf(y),
+                                 glm::dmat4(1.0))
+              : collide::Overlap(x.shape, glm::dmat4(1.0), y.shape,
+                                 glm::dmat4(1.0));
       deflection = std::max(deflection, r.deflection);
       // Touching too: a seated pair is in contact, and the boolean is
       // what says so exactly.
@@ -1437,6 +1475,7 @@ ContactReport RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
         if (sw.mesh)
           pair.checked = r.screened ? "distance" : "boolean";
         FillPressFits(pair, c);
+        FillMeshTolerance(pair, c);
         out.pairs.push_back(std::move(pair));
         if (!c.pressFits.empty()) {
           ContactFitPair fit{};
@@ -3649,8 +3688,11 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         std::vector<Body> bodies;
         std::string label;
       };
+      // An occurrence that places no matter is its reference envelopes (a
+      // swept volume), when a side names it, as the requirements read it
+      // (docs/assemblies/README.md#reading-an-envelope).
       const auto subtreeOf = [&](uint64_t rootId) {
-        return ui::OccurrenceSubtreeBodies(state, rootId);
+        return ui::OccurrenceChainVolume(state, {rootId});
       };
       // One vocabulary with run_motion_study and contact_report: every pair
       // names its sides `a_name`/`b_name`, and carries `a_id`/`b_id` when
@@ -3724,7 +3766,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
               break;
             at = slash + 1;
           }
-          t.bodies = ui::OccurrenceChainBodies(state, chain);
+          t.bodies = ui::OccurrenceChainVolume(state, chain);
           return t;
         }
         throw std::runtime_error(
@@ -3782,13 +3824,18 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                 bool* touching = nullptr) {
         bool touch = false;
         for (const Body& a : ta.bodies) {
-          if (!a.shape.IsValid())
+          if (!a.IsMesh() && !a.shape.IsValid())
             continue;
           for (const Body& b : tb.bodies) {
-            if (!b.shape.IsValid())
+            if (!b.IsMesh() && !b.shape.IsValid())
               continue;
-            const collide::Result r = collide::Overlap(
-                a.shape, glm::dmat4(1.0), b.shape, glm::dmat4(1.0));
+            // A mesh body by its own triangles (collide::MeshOf).
+            const collide::Result r =
+                a.IsMesh() || b.IsMesh()
+                    ? collide::Overlap(SideOf(a), glm::dmat4(1.0), SideOf(b),
+                                       glm::dmat4(1.0))
+                    : collide::Overlap(a.shape, glm::dmat4(1.0), b.shape,
+                                       glm::dmat4(1.0));
             widenDeflection(r.deflection);
             if (r.intersects)
               return true;
@@ -4071,7 +4118,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                 a.clash = pairMesh(ta, tb);
               } else {
                 a.contact = pairContact(ta, tb);
-                a.clash = a.contact.volume > 1e-9;
+                a.clash = a.contact.Clashes();
               }
               const std::vector<size_t>& la = leavesOf[keep[ki]];
               const std::vector<size_t>& lb = leavesOf[keep[kj]];
@@ -4096,7 +4143,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                     hit = pairMesh(occs[x], occs[y]);
                   } else {
                     h.contact = pairContact(occs[x], occs[y]);
-                    hit = h.contact.volume > 1e-9;
+                    hit = h.contact.Clashes();
                   }
                   if (hit)
                     a.leaves.push_back(std::move(h));
@@ -4321,7 +4368,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                 h.clash = pairMesh(units[x], units[y]);
               } else {
                 h.contact = pairContact(units[x], units[y]);
-                h.clash = h.contact.volume > 1e-9;
+                h.clash = h.contact.Clashes();
               }
               return h;
             },
@@ -4424,10 +4471,15 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
           bool known = false;
           for (const Body& a : ta.bodies)
             for (const Body& b : tb.bodies) {
-              if (!a.shape.IsValid() || !b.shape.IsValid())
+              if ((!a.IsMesh() && !a.shape.IsValid()) ||
+                  (!b.IsMesh() && !b.shape.IsValid()))
                 continue;
-              const collide::Gap g = collide::Distance(
-                  a.shape, glm::dmat4(1.0), b.shape, glm::dmat4(1.0), least);
+              const collide::Gap g =
+                  a.IsMesh() || b.IsMesh()
+                      ? collide::MeshBodyDistance(SideOf(a), glm::dmat4(1.0),
+                                                  SideOf(b), glm::dmat4(1.0))
+                      : collide::Distance(a.shape, glm::dmat4(1.0), b.shape,
+                                          glm::dmat4(1.0), least);
               if (!g.known)
                 continue;
               known = true;
@@ -4478,25 +4530,8 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     std::vector<Body> va(1), vb(1);
     va[0] = bodies[ia];
     vb[0] = bodies[ib];
-    // A mesh body: its triangles against the other's (a B-Rep tessellated),
-    // intersected by manifold -- exact to the mesh, which is its geometry
-    // (docs/inspect/README.md#mesh-bodies).
-    if (va[0].IsMesh() || vb[0].IsMesh()) {
-      std::string why;
-      const auto ov = meshmeasure::Interference(va, vb, why);
-      if (!ov)
-        throw std::runtime_error("interference: " + why);
-      InterferenceAnswer out{};
-      out.clash = ov->volume > 1e-9;
-      out.volume_mm3 = ov->volume;
-      out.distance = ov->distance;
-      out.state = ov->volume > 1e-9          ? "overlapping"
-                  : ov->distance <= touchTol ? "touching"
-                                             : "clear";
-      out.mode = "mesh";
-      out.tolerance_mm = ov->toleranceMm;
-      return remote::Answer(out);
-    }
+    // A mesh body is read off its triangles on the same path
+    // (docs/inspect/README.md#mesh-bodies-in-the-contact-checks).
     return remote::Answer(ExactPair(va, vb, touchTol, InterferenceAnswer{},
                                     va[0].name + " / " + vb[0].name,
                                     p.value("separate", false)));

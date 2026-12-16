@@ -438,6 +438,68 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
   return mesh;
 }
 
+std::shared_ptr<const Mesh> Mesh::FromTriangles(const mesh::TriMesh& m) {
+  auto out = std::shared_ptr<Mesh>(new Mesh());
+  out->m_open = !m.Closed();
+  if (m.triangles.empty())
+    return out;
+  glm::dvec3 lo(1e300), hi(-1e300);
+  out->m_tris.reserve(m.triangles.size());
+  for (uint32_t t = 0; t < m.triangles.size(); t++) {
+    Tri tri;
+    tri.a = m.Corner(t, 0);
+    tri.b = m.Corner(t, 1);
+    tri.c = m.Corner(t, 2);
+    tri.lo = glm::min(tri.a, glm::min(tri.b, tri.c));
+    tri.hi = glm::max(tri.a, glm::max(tri.b, tri.c));
+    const glm::dvec3 ab = tri.b - tri.a, ac = tri.c - tri.a;
+    const glm::dvec3 nn = glm::cross(ab, ac);
+    const double ln = glm::length(nn);
+    if (ln > 1e-4 * glm::length(ab) * glm::length(ac) && ln > 0.0)
+      tri.n = glm::vec3(nn / ln);
+    // One face: every edge another triangle shares is no boundary chord.
+    if (m.neighbour.size() == m.triangles.size())
+      for (int k = 0; k < 3; k++)
+        if (m.neighbour[t][k] != mesh::kNone)
+          tri.inner |= static_cast<uint8_t>(1u << k);
+    lo = glm::min(lo, tri.lo);
+    hi = glm::max(hi, tri.hi);
+    out->m_tris.push_back(tri);
+  }
+  out->m_min = lo;
+  out->m_max = hi;
+  out->m_centre = 0.5 * (lo + hi);
+  out->m_halfDiagonal = 0.5 * glm::length(hi - lo);
+  out->m_deflection = 0.0;
+  const double farthest = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
+  out->m_planeEps = 3.0 * 6e-8 * farthest + 1e-9;
+  // Its own, already welded: the boolean takes it as it is.
+  out->m_welded = std::make_shared<const mesh::TriMesh>(m);
+  std::call_once(out->m_weldOnce, [] {});
+  out->m_order.resize(out->m_tris.size());
+  for (uint32_t i = 0; i < out->m_order.size(); i++)
+    out->m_order[i] = i;
+  out->m_nodes.reserve(2 * out->m_tris.size() / 4 + 8);
+  out->m_nodes.push_back(Node{});
+  out->BuildNode(0, static_cast<uint32_t>(out->m_order.size()), 0);
+  return out;
+}
+
+std::shared_ptr<const mesh::TriMesh> Mesh::Welded() const {
+  std::call_once(m_weldOnce, [this] {
+    std::vector<glm::dvec3> soup;
+    soup.reserve(m_tris.size() * 3);
+    for (const Tri& t : m_tris) {
+      soup.push_back(t.a);
+      soup.push_back(t.b);
+      soup.push_back(t.c);
+    }
+    m_welded = std::make_shared<const mesh::TriMesh>(
+        mesh::FromSoup(soup, mesh::Float32Quantum(soup)));
+  });
+  return m_welded;
+}
+
 uint32_t Mesh::BuildNode(uint32_t start, uint32_t count, int depth) {
   const uint32_t self = static_cast<uint32_t>(m_nodes.size()) - 1;
   Node node;
@@ -1714,7 +1776,7 @@ std::shared_ptr<const mesh::Bvh> Mesh::Tree() const {
 }
 
 bool Mesh::Contains(const glm::dvec3& point) const {
-  if (m_tris.empty())
+  if (m_tris.empty() || m_open)
     return false;
   if (point.x < m_min.x || point.x > m_max.x || point.y < m_min.y ||
       point.y > m_max.y || point.z < m_min.z || point.z > m_max.z)
@@ -1950,6 +2012,75 @@ Result Overlap(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
   const auto ma = CachedMesh(a);
   const auto mb = CachedMesh(b);
   Result out;
+  out.deflection = std::max(ma->Deflection(), mb->Deflection());
+  const Mesh::Contact c = ma->Classify(xfA, *mb, xfB);
+  out.intersects = c == Mesh::Contact::Overlapping;
+  out.touching = c == Mesh::Contact::Touching;
+  return out;
+}
+
+namespace {
+
+// A mesh body's collision mesh, by the triangles it was built from: kept
+// while they live (the weak handle says so; the address alone could be a
+// later mesh's), dropped once they are gone.
+struct TriEntry {
+  std::weak_ptr<const mesh::TriMesh> source;
+  std::shared_ptr<const Mesh> mesh;
+};
+std::mutex& g_triMutex = *new std::mutex;
+std::map<const mesh::TriMesh*, TriEntry>& g_triCache =
+    *new std::map<const mesh::TriMesh*, TriEntry>;
+size_t g_triPruneAt = 64;
+
+} // namespace
+
+std::shared_ptr<const Mesh> MeshOf(const Side& side) {
+  if (side.mesh) {
+    const mesh::TriMesh* key = side.mesh.get();
+    {
+      std::lock_guard<std::mutex> lock(g_triMutex);
+      const auto it = g_triCache.find(key);
+      if (it != g_triCache.end() && it->second.source.lock() == side.mesh)
+        return it->second.mesh;
+    }
+    // Pure data: built outside the lock, so two workers may both build one
+    // the first time, and the second keeps the first's.
+    auto built = Mesh::FromTriangles(*side.mesh);
+    std::lock_guard<std::mutex> lock(g_triMutex);
+    if (g_triCache.size() >= g_triPruneAt) {
+      for (auto it = g_triCache.begin(); it != g_triCache.end();)
+        it = it->second.source.expired() ? g_triCache.erase(it) : std::next(it);
+      g_triPruneAt = std::max<size_t>(64, 2 * g_triCache.size());
+    }
+    TriEntry& e = g_triCache[key];
+    if (e.source.lock() != side.mesh)
+      e = TriEntry{side.mesh, std::move(built)};
+    return e.mesh;
+  }
+  if (side.shape == nullptr || !side.shape->IsValid())
+    return nullptr;
+  if (auto found = Find(*side.shape))
+    return found;
+  // Meshed on a copy (a stated deflection), as the cache's own would be at
+  // 0.2% of the diagonal, and filed under the shape.
+  glm::dvec3 lo, hi;
+  side.shape->GetBoundingBox(lo, hi);
+  const double deflection = std::max(glm::length(hi - lo) * 0.002, 1e-6);
+  auto built = Mesh::Build(*side.shape, deflection);
+  Adopt(*side.shape, built);
+  if (auto found = Find(*side.shape))
+    return found;
+  return built;
+}
+
+Result Overlap(const Side& a, const glm::dmat4& xfA, const Side& b,
+               const glm::dmat4& xfB) {
+  Result out;
+  const auto ma = MeshOf(a);
+  const auto mb = MeshOf(b);
+  if (!ma || !mb)
+    return out;
   out.deflection = std::max(ma->Deflection(), mb->Deflection());
   const Mesh::Contact c = ma->Classify(xfA, *mb, xfB);
   out.intersects = c == Mesh::Contact::Overlapping;
@@ -2203,6 +2334,10 @@ CADShape::HeldCounts HeldShapes() {
 }
 
 void ClearCache() {
+  {
+    std::lock_guard<std::mutex> lock(g_triMutex);
+    g_triCache.clear();
+  }
   std::lock_guard<std::mutex> lock(g_mutex);
   g_cache.clear();
   g_pruneAt = kPruneFloor;

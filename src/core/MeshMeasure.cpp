@@ -3,6 +3,8 @@
 
 #include "core/MeshMeasure.h"
 
+#include "core/MeshCollide.h"
+#include "core/mesh/MeshBoolean.h"
 #include "core/mesh/MeshBvh.h"
 #include "core/mesh/Slice.h"
 
@@ -284,6 +286,289 @@ Cut Section(const std::vector<Body>& bodies, const glm::dvec3& origin,
   std::sort(cut.regions.begin(), cut.regions.end(),
             [](const auto& a, const auto& b) { return a.area > b.area; });
   return cut;
+}
+
+} // namespace meshmeasure
+
+namespace meshmeasure {
+
+namespace {
+
+// A micron: Measure.cpp's kContactFuzz. An overlap piece no thicker is two
+// faces seated on each other, as the exact check's fuzzy boolean reads it.
+constexpr double kFuzzMm = 1e-3;
+
+// Each connected piece of `m` as a mesh of its own.
+std::vector<mesh::TriMesh> Pieces(const mesh::TriMesh& m) {
+  std::vector<uint32_t> of;
+  const size_t n = mesh::Components(m, of);
+  std::vector<mesh::TriMesh> out(n);
+  std::vector<std::vector<uint32_t>> remap(n);
+  for (uint32_t t = 0; t < m.triangles.size(); t++) {
+    mesh::TriMesh& p = out[of[t]];
+    std::vector<uint32_t>& r = remap[of[t]];
+    if (r.empty())
+      r.assign(m.positions.size(), mesh::kNone);
+    std::array<uint32_t, 3> tri{};
+    for (int c = 0; c < 3; c++) {
+      const uint32_t v = m.triangles[t][c];
+      if (r[v] == mesh::kNone) {
+        r[v] = static_cast<uint32_t>(p.positions.size());
+        p.positions.push_back(m.positions[v]);
+      }
+      tri[c] = r[v];
+    }
+    p.triangles.push_back(tri);
+  }
+  for (mesh::TriMesh& p : out) {
+    p.quantum = m.quantum;
+    mesh::BuildAdjacency(p);
+  }
+  return out;
+}
+
+// A collision mesh's box carried into the frame `xf` places it in.
+void PlacedBox(const collide::Mesh& m, const glm::dmat4& xf, glm::dvec3& lo,
+               glm::dvec3& hi) {
+  lo = glm::dvec3(std::numeric_limits<double>::infinity());
+  hi = -lo;
+  for (int k = 0; k < 8; k++) {
+    const glm::dvec3 c((k & 1) ? m.Max().x : m.Min().x,
+                       (k & 2) ? m.Max().y : m.Min().y,
+                       (k & 4) ? m.Max().z : m.Min().z);
+    const glm::dvec3 w(xf * glm::dvec4(c, 1.0));
+    lo = glm::min(lo, w);
+    hi = glm::max(hi, w);
+  }
+}
+
+} // namespace
+
+std::optional<Measure::Width> ThinnestWidth(const mesh::TriMesh& piece) {
+  if (piece.triangles.empty() || piece.positions.empty())
+    return std::nullopt;
+  // The larger triangles' normals first (a slab between two faces is
+  // across one), then the world axes, each once, at most 32.
+  constexpr size_t kMaxDirections = 32;
+  std::vector<std::pair<double, uint32_t>> byArea;
+  byArea.reserve(piece.triangles.size());
+  for (uint32_t t = 0; t < piece.triangles.size(); t++)
+    byArea.emplace_back(piece.Area(t), t);
+  const size_t keep = std::min<size_t>(byArea.size(), 256);
+  std::partial_sort(
+      byArea.begin(), byArea.begin() + keep, byArea.end(),
+      [](const auto& x, const auto& y) { return x.first > y.first; });
+  std::vector<glm::dvec3> dirs;
+  const auto add = [&dirs](glm::dvec3 d) {
+    const double n = glm::length(d);
+    if (!(n > 1e-12) || dirs.size() >= kMaxDirections)
+      return;
+    d /= n;
+    for (const glm::dvec3& e : dirs)
+      if (std::abs(glm::dot(e, d)) > 1.0 - 1e-9)
+        return;
+    dirs.push_back(d);
+  };
+  for (size_t k = 0; k < keep && dirs.size() + 3 < kMaxDirections; k++)
+    add(piece.AreaNormal(byArea[k].second));
+  add({1.0, 0.0, 0.0});
+  add({0.0, 1.0, 0.0});
+  add({0.0, 0.0, 1.0});
+  std::optional<Measure::Width> best;
+  for (const glm::dvec3& d : dirs) {
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (const glm::dvec3& p : piece.positions) {
+      const double x = glm::dot(p, d);
+      lo = std::min(lo, x);
+      hi = std::max(hi, x);
+    }
+    if (!best || hi - lo < best->width)
+      best = Measure::Width{hi - lo, d, 0};
+  }
+  if (best)
+    best->directions = dirs.size();
+  return best;
+}
+
+PairContact ContactOf(const Body& a, const glm::dmat4& xfA, const Body& b,
+                      const glm::dmat4& xfB, bool wantDistance, bool wantDepth,
+                      bool wantPieces) {
+  PairContact out;
+  const collide::Side sa{a.IsMesh() ? nullptr : &a.shape, a.mesh};
+  const collide::Side sb{b.IsMesh() ? nullptr : &b.shape, b.mesh};
+  const auto ma = collide::MeshOf(sa), mb = collide::MeshOf(sb);
+  if (!ma || !mb || ma->Empty() || mb->Empty())
+    return out;
+  out.known = true;
+  out.toleranceMm = ma->Deflection() + mb->Deflection();
+  const collide::Mesh::Contact c = ma->Classify(xfA, *mb, xfB);
+  if (c == collide::Mesh::Contact::Clear) {
+    if (wantDistance) {
+      out.distance = ma->Closest(xfA, *mb, xfB).distance;
+      out.distanceKnown = true;
+    }
+    return out;
+  }
+  out.distanceKnown = true; // they meet: 0
+
+  // How far an open side reaches inside the closed one: its vertices and
+  // its triangles' centroids, inside by the winding number, how deep by the
+  // nearest triangle. Centroids too, because a scan's face can lie across a
+  // part with every vertex on the part's surface (flush sides), which the
+  // triangle test calls touching.
+  struct Reach {
+    bool any = false;
+    glm::dvec3 lo{std::numeric_limits<double>::infinity()}, hi{-lo};
+    double depth = 0.0;
+    glm::dvec3 dir{0.0};
+  };
+  const bool oneOpen = ma->Open() != mb->Open();
+  const auto reach = [&](double deeperThan) {
+    Reach r;
+    const bool aOpen = ma->Open();
+    const collide::Mesh& closedMesh = aOpen ? *mb : *ma;
+    const Body& closedBody = aOpen ? b : a;
+    const glm::dmat4& xfOpen = aOpen ? xfA : xfB;
+    const glm::dmat4& xfClosed = aOpen ? xfB : xfA;
+    const std::shared_ptr<const mesh::Bvh> tree =
+        closedBody.IsMesh() ? mesh::Bvh::For(closedBody.mesh)
+                            : closedMesh.Tree();
+    const mesh::TriMesh& open = *(aOpen ? a.mesh : b.mesh);
+    const glm::dmat4 openToClosed = glm::inverse(xfClosed) * xfOpen;
+    const glm::dmat3 closedLinear(xfClosed);
+    const auto at = [&](const glm::dvec3& v) {
+      const glm::dvec3 p(openToClosed * glm::dvec4(v, 1.0));
+      if (glm::any(glm::lessThan(p, closedMesh.Min())) ||
+          glm::any(glm::greaterThan(p, closedMesh.Max())))
+        return;
+      if (tree->Winding(p) <= 0.5)
+        return;
+      const mesh::Bvh::Closest closest = tree->ClosestPoint(p);
+      if (!closest.found || closest.distance <= deeperThan)
+        return;
+      const glm::dvec3 w(xfOpen * glm::dvec4(v, 1.0));
+      r.lo = glm::min(r.lo, w);
+      r.hi = glm::max(r.hi, w);
+      r.any = true;
+      if (closest.distance > r.depth) {
+        r.depth = closest.distance;
+        const glm::dvec3 d = closedLinear * (closest.point - p);
+        r.dir = glm::length(d) > 0.0 ? glm::normalize(d) : glm::dvec3(0.0);
+      }
+    };
+    for (const glm::dvec3& v : open.positions)
+      at(v);
+    for (const auto& t : open.triangles)
+      at((open.positions[t[0]] + open.positions[t[1]] + open.positions[t[2]]) /
+         3.0);
+    return r;
+  };
+
+  std::optional<Reach> reached;
+  if (c == collide::Mesh::Contact::Touching) {
+    // A seat, unless an open side's face runs through the closed one by
+    // more than the closed side's tessellation can put it there.
+    if (oneOpen) {
+      const double noise =
+          std::max(kFuzzMm, (ma->Open() ? mb : ma)->Deflection());
+      Reach r = reach(noise);
+      if (r.any)
+        reached = r;
+    }
+    if (!reached) {
+      out.state = PairContact::State::Touching;
+      return out;
+    }
+  }
+  out.state = PairContact::State::Overlapping;
+
+  // --- an open side: where it crosses, and how deep, but no volume -------
+  const auto noVolume = [&](const Body& open) {
+    out.crossing = true;
+    out.volumeRefused =
+        "body '" + open.name +
+        "' is an open mesh, which bounds no volume: where it crosses is "
+        "reported, the overlap's volume is not -- close its holes in "
+        "MeshLab, Blender or the scanning app";
+    glm::dvec3 loA, hiA, loB, hiB;
+    PlacedBox(*ma, xfA, loA, hiA);
+    PlacedBox(*mb, xfB, loB, hiB);
+    out.crossLo = glm::max(loA, loB);
+    out.crossHi = glm::max(out.crossLo, glm::min(hiA, hiB));
+  };
+  if (ma->Open() || mb->Open()) {
+    noVolume(ma->Open() ? a : b);
+    if (!oneOpen)
+      return out; // two surfaces: they cross, and nothing is inside either
+    const Reach r = reached ? *reached : reach(0.0);
+    if (r.any) {
+      out.crossLo = r.lo;
+      out.crossHi = r.hi;
+      if (wantDepth) {
+        out.depthKnown = true;
+        out.depth = r.depth;
+        out.depthDir = r.dir;
+      }
+    }
+    return out;
+  }
+
+  // --- both closed: the overlap, by manifold -----------------------------
+  const std::shared_ptr<const mesh::TriMesh> wa = ma->Welded(),
+                                             wb = mb->Welded();
+  for (const auto& [w, body] : {std::pair{wa, &a}, std::pair{wb, &b}})
+    if (!w->Closed()) {
+      noVolume(*body);
+      out.volumeRefused = "the tessellation of body '" + body->name +
+                          "' does not close, so it bounds no volume to "
+                          "weigh the overlap by: run check_geometry on it";
+      return out;
+    }
+  const glm::dmat4 I(1.0);
+  const mesh::TriMesh placedA = xfA == I ? *wa : mesh::Transformed(*wa, xfA);
+  const mesh::TriMesh placedB = xfB == I ? *wb : mesh::Transformed(*wb, xfB);
+  mesh::TriMesh common;
+  std::string err;
+  if (!mesh::Boolean(placedA, placedB, mesh::BooleanOp::Intersect, common,
+                     err)) {
+    noVolume(a.IsMesh() ? a : b);
+    out.volumeRefused = "the overlap could not be weighed: " + err;
+    return out;
+  }
+  for (mesh::TriMesh& piece : Pieces(common)) {
+    const double v = piece.Volume();
+    if (!(v > 1e-9))
+      continue;
+    const auto width = ThinnestWidth(piece);
+    if (!width || width->width <= kFuzzMm)
+      continue; // a seat, as the exact check's fuzz reads one
+    Measure::SetContact::Site site;
+    site.volume = v;
+    site.centroid = mesh::ComputeMassProperties(piece).centroid;
+    piece.Bounds(site.lo, site.hi);
+    if (wantDepth) {
+      site.depth = width->width;
+      site.depthDir = width->direction;
+      if (!out.depthKnown || width->width > out.depth) {
+        out.depthKnown = true;
+        out.depth = width->width;
+        out.depthDir = width->direction;
+      }
+    }
+    out.volume += v;
+    out.sites.push_back(site);
+    if (wantPieces)
+      out.pieces.push_back(
+          std::make_shared<const mesh::TriMesh>(std::move(piece)));
+  }
+  if (out.sites.empty()) {
+    out.state = PairContact::State::Touching;
+    return out;
+  }
+  std::stable_sort(
+      out.sites.begin(), out.sites.end(),
+      [](const auto& x, const auto& y) { return x.volume > y.volume; });
+  return out;
 }
 
 } // namespace meshmeasure

@@ -111,11 +111,6 @@ them:
   made there is not built.
 - **Cross-part linked sketch copies.** A linked copy follows a sketch in the
   same part; across parts it falls back to a plain paste.
-- **Mesh bodies in an assembly's checks.** A
-  [mesh body](interchange/README.md#mesh-bodies) in an assembly is drawn,
-  picked and measured, and mates reach it through the datums fitted to it;
-  clashes, the contact sweep and motion studies there still read B-Rep
-  shapes only.
 - **Other designed overlaps.** The contact checks relieve an engaged
   thread, a retaining ring's grip, a press fit whose size bands allow it
   and a snap hook's nose

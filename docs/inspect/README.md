@@ -335,11 +335,12 @@ geometry, so what is measured on it is exact to the mesh
 - **`mass_properties`** uses the divergence theorem over the triangles
   (`mesh::ComputeMassProperties`: volume, area, centroid, inertia) for a
   closed mesh, and refuses an open one naming its loops.
-- **`interference`** between two bodies of a part, one a mesh, intersects
-  their triangles with manifold (the B-Rep side tessellated as above), so
-  the volume is exact to the mesh; `mode: mesh` and `tolerance_mm` say so.
-  An open mesh is refused.
-- **Exact mode** anywhere -- `measure`, a `clearance` requirement,
+- **`interference`, `contact_report` and motion studies** read a mesh body
+  on a part tab and in an assembly alike, off its triangles
+  ([mesh bodies in the contact checks](#mesh-bodies-in-the-contact-checks)):
+  a closed pair's overlap weighed by manifold, an open mesh's crossing a
+  clash with no volume, every number to the `tolerance_mm` it states.
+- **Exact mode** in a measurement -- `measure`, a `clearance` requirement,
   `motion_clearance` -- refuses a mesh body by name
   (`meshmeasure::ExactRefusal`). A reference mesh body is measured when
   `measure` names it by `feature_id`.
@@ -1617,6 +1618,93 @@ included). A stored motion result keeps each sample's `touching` (v180).
 yes/no riding on a cheap check, and an exact contact on concentric bodies (a
 spoked wheel) costs hundreds of times the validity check.
 
+### Mesh bodies in the contact checks
+
+A [mesh body](../interchange/README.md#mesh-bodies) -- a scan, an imported
+STL kept as triangles, a [swept volume](../assemblies/README.md#swept-volumes)
+made matter -- takes part in every contact check: `interference` (the named
+pair, the sweep, its leaves and `confirm`), `contact_report` and a motion
+study's clash check, on a part tab and in an assembly. A boolean cannot
+take a mesh, so a pair with a mesh body on either side is read off
+triangles, and **its numbers hold to the mesh's tolerance, not exactly**:
+the answer's `tolerance_mm` is the B-Rep side's tessellation deflection
+(0.2% of its diagonal), summed over the two sides, and 0 between two mesh
+bodies, whose triangles are their geometry.
+
+Every exact check goes through `Measure::ContactBetween`, which splits each
+body pair: a B-Rep pair as before, a pair with a mesh body to
+`meshmeasure::ContactOf` (`src/core/MeshMeasure.cpp`), merged into the same
+answer. A set with no mesh body pays one look at each body.
+
+- **The broad phase** is the mesh sweep's own: a mesh body becomes a
+  `collide::Mesh` of its triangles (`collide::Mesh::FromTriangles`, kept
+  while its triangles live, so a pair and a sample ask one tree), and
+  `Classify` calls the pair clear, touching or overlapping by the
+  triangle-vs-triangle test ([touching is not a clash](#touching-is-not-a-clash)).
+  A B-Rep side is the shared cache's tessellation, or one made on a copy and
+  filed there, so a worker never meshes a shape another reads. Boxes
+  (`WorldBounds`, the oriented box) take a mesh body's vertices' box.
+- **Apart**, the gap is the distance between the triangles.
+- **Overlapping, both closed**: the overlap is the two meshes intersected by
+  manifold (`mesh::Boolean`), each connected piece a site with its volume,
+  centroid and box. A piece no thicker than the contact fuzz (1 µm) is a
+  seat, as the exact check's fuzzy boolean reads one. Its depth is the
+  piece's thinnest extent over its larger triangles' normals and the world
+  axes (`meshmeasure::ThinnestWidth`), as [the B-Rep one](#how-deep-a-clash-goes)
+  is over its planar faces' normals. `separate: true` looks for the
+  separating translation the same way, the mesh pieces' widths among its
+  directions, a manifold intersection each check
+  ([how far it has to move](#how-far-it-has-to-move)).
+- **An open mesh** (a scan with holes) bounds no volume, so it contains
+  nothing: seated on a part it is touching, and where its triangles pierce
+  the part, or one of its faces lies across the part's inside with every
+  corner on the part's surface (flush sides, which the triangle test reads
+  as touching: its vertices and triangle centres are tried by the winding
+  number, deeper than the part's tessellation), it is a clash with
+  `volume_mm3` 0 and `volume_refused` saying
+  why (`body 'scan' is an open mesh, which bounds no volume: ...`). Its
+  depth is how far its vertices reach inside the closed side (the winding
+  number says inside, the nearest triangle how deep), and its site the box
+  of those vertices. Two open meshes crossing are a clash with neither. No
+  separating translation is looked for: there is no volume to steer by.
+- **A motion study** places mesh bodies as matter, its mesh check classifies
+  their own triangles, and its exact check weighs them as above; a clash
+  with an open mesh keeps `known` false (no volume), as a mesh check's
+  does, and an exact study's `deflection_mm` is the tolerance its mesh
+  pairs held to.
+- **A named side** that places no matter is its reference envelopes (a
+  swept volume), as [the requirements read one](../assemblies/README.md#reading-an-envelope);
+  no sweep takes one by default.
+- Designed overlaps (threads, rings, press fits, snap hooks) are B-Rep
+  features, so a mesh pair relieves none.
+
+**What it costs** (measured on a loaded machine, wall clock over the
+socket). The SO-101 arm as one open STL scan, 752,714 triangles, placed
+among twelve 20 mm blocks and a 400 mm bar: the first sweep 2.0-2.5 s,
+nearly all of it building the scan's collision tree once; every later
+`interference` or `contact_report` on the unchanged assembly, exact or mesh,
+0.01-0.05 s, and a 48-sample motion study of the bar turning through it
+0.2-1.4 s. That reuse needs the placed mesh to be the same one each call:
+`PlacedBody` keeps a mesh body placed where it was last placed (up to 4M
+triangles, least recently used dropped), since a fresh copy per call was
+rebuilding the tree each time (1.1 s a named pair). A closed 96,584-triangle
+mesh sunk into a block: 0.12 s a named pair (the manifold intersection of
+the whole mesh), 2.4-4.9 s with `separate: true`, 0.11 s the sweep. An
+assembly with no mesh body is as before: the engine's 176-pair sweep
+1.2-2.4 s and its `contact_report` 12-15 s, on this branch and on main
+alike.
+
+`tests/test_mesh_contact.cpp` holds each to the geometry: a closed mesh box
+sunk 3 mm into a block (300 mm³ and 3 mm deep, to the stated tolerance,
+turned off the axes too; seated, it touches; wholly inside, its own volume;
+the move that frees it 3 mm up), two mesh boxes (their overlap to 1e-9, two
+pieces as two sites), an open scan seated (touching) and pushed 2 mm in (a
+clash, depth 2, no volume and why), and a motion study whose arm swings
+through a mesh-body stop, closed and open, in both modes, clashing at the
+stop's angle and nowhere else. `contact_smoke` asks `interference` (named,
+swept, mesh mode) and `contact_report` over the socket of an imported STL
+sunk into a block and an open one pushed into another.
+
 ## Geometry checks
 
 `check_geometry {body?, deep?}` → `{ok, valid, body_count, feature_errors, bodies[]
@@ -2451,6 +2539,14 @@ over 200+ occurrences) and
 GUI suite, and the measure parity phase in `remote_smoke`.
 
 ## What it does not do yet
+
+- Crop a mesh pair to where it meets before weighing it: the manifold
+  intersection takes both meshes whole, so a big scan pays its size for
+  every pair it overlaps
+  ([mesh bodies in the contact checks](#mesh-bodies-in-the-contact-checks)).
+- Read a mesh body in `near` or in an exact-mode measurement (`measure`, a
+  `clearance` requirement): `near` measures B-Rep pairs only, and exact mode
+  refuses a mesh body by name.
 
 - Prove a separating translation least except where a ball inside the
   overlap shows it: otherwise it is the shortest of the directions tried,

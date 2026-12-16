@@ -91,6 +91,46 @@ std::optional<Overlap> Interference(const std::vector<Body>& a,
                                     const std::vector<Body>& b,
                                     std::string& why);
 
+// One body pair of a contact check with a mesh body on a side
+// (docs/inspect/README.md#mesh-bodies-in-the-contact-checks), what
+// Measure::ContactBetween merges into its set's answer. Both sides as
+// collide::Mesh (collide::MeshOf: a B-Rep as its tessellation, whose
+// deflection is the tolerance), classified clear, touching or overlapping
+// by their triangles. Overlapping and both closed: the overlap is the
+// intersection of the two by manifold, each connected piece a site, a
+// piece thinner than the contact fuzz a seat and not a clash. With an open
+// side: a crossing, no volume, and why. Pure data once the meshes exist.
+struct PairContact {
+  bool known = false; // false: a side has no triangles
+  enum class State { Clear, Touching, Overlapping } state = State::Clear;
+  double volume = 0.0;
+  bool crossing = false;     // overlapping with an open side: no volume
+  std::string volumeRefused; // why the volume is not known
+  double distance = 0.0;     // apart, when asked; 0 otherwise
+  bool distanceKnown = false;
+  double toleranceMm = 0.0;
+  std::vector<Measure::SetContact::Site> sites; // largest first
+  // The deepest site's depth, or (an open crossing) how far the open
+  // mesh's vertices reach inside the closed side.
+  bool depthKnown = false;
+  double depth = 0.0;
+  glm::dvec3 depthDir{0.0};
+  // Where an open crossing is: the open mesh's vertices inside the other,
+  // else the region the two sides' boxes share.
+  glm::dvec3 crossLo{0.0}, crossHi{0.0};
+  // The overlap's pieces, in the frame the bodies were placed in, when
+  // asked (a separating translation's axes).
+  std::vector<std::shared_ptr<const mesh::TriMesh>> pieces;
+};
+PairContact ContactOf(const Body& a, const glm::dmat4& xfA, const Body& b,
+                      const glm::dmat4& xfB, bool wantDistance, bool wantDepth,
+                      bool wantPieces);
+
+// A closed piece's thinnest extent over its larger triangles' normals and
+// the world axes, and the direction it is taken along (its sign means
+// nothing): Measure::ThinnestWidth's, for a mesh.
+std::optional<Measure::Width> ThinnestWidth(const mesh::TriMesh& piece);
+
 // A body set as one triangle mesh in its frame: mesh bodies' own triangles,
 // a B-Rep's tessellated (on a copy) at a thousandth of its size, which
 // `deflection` reports. Reference bodies are left out. Null when there is

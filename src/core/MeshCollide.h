@@ -71,6 +71,17 @@ public:
   // (CADShape::GenerateMeshDetached). Empty when the shape has no triangles.
   static std::shared_ptr<const Mesh> Build(const CADShape& shape,
                                            double deflectionMm = 0.0);
+  // A MESH BODY's own triangles (docs/inspect/README.md#mesh-bodies), at
+  // deflection 0: they are its geometry. One not Closed() is OPEN (a scan
+  // with holes): it bounds no volume, so it Contains nothing, and a pair
+  // with it is touching where it seats on the other and overlapping where
+  // its triangles pierce the other's.
+  static std::shared_ptr<const Mesh> FromTriangles(const mesh::TriMesh& m);
+  [[nodiscard]] bool Open() const { return m_open; }
+  // These triangles welded into one indexed mesh, adjacency built (a
+  // B-Rep's tessellation is a block of vertices a face), on first use:
+  // what a mesh boolean takes. Closed() when the tessellation closes.
+  [[nodiscard]] std::shared_ptr<const mesh::TriMesh> Welded() const;
 
   [[nodiscard]] bool Empty() const { return m_tris.empty(); }
   [[nodiscard]] size_t TriangleCount() const { return m_tris.size(); }
@@ -316,6 +327,9 @@ private:
   glm::dvec3 m_centre{0.0};
   double m_halfDiagonal = 0.0;
   double m_deflection = 0.0;
+  bool m_open = false; // FromTriangles of a mesh that does not close
+  mutable std::once_flag m_weldOnce;
+  mutable std::shared_ptr<const mesh::TriMesh> m_welded;
   // Per B-Rep face (Tri::face), whether it is a plane; empty when none is.
   std::vector<uint8_t> m_planeFace;
   // How far a plane's triangle may sit off it: its vertices are floats.
@@ -365,6 +379,18 @@ struct Side {
   const CADShape* shape = nullptr;
   std::shared_ptr<const mesh::TriMesh> mesh;
 };
+
+// The collision mesh of a side: a mesh body's own (Mesh::FromTriangles,
+// kept while its triangles live, so every pair and sample asks one tree),
+// or a B-Rep's -- the shared cache's when it holds one, else meshed on a
+// COPY at the derived deflection and filed there (Adopt), so a worker
+// never writes a triangulation onto a shape another worker reads. Null
+// when the side has neither.
+std::shared_ptr<const Mesh> MeshOf(const Side& side);
+
+// Overlap(), for sides that may be mesh bodies (MeshOf).
+Result Overlap(const Side& a, const glm::dmat4& xfA, const Side& b,
+               const glm::dmat4& xfB);
 
 // The gap between two placed sides, at least one a mesh body: MeshBvh's
 // distance between the triangles (what `measure` reads between a mesh body

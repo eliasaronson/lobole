@@ -163,13 +163,18 @@ struct InterferenceExact {
   std::optional<ContactSeparation> separation;
   std::optional<std::vector<ContactSite>> sites;
   std::optional<size_t> site_count;
+  // A mesh body took part: its numbers hold to this, not exactly.
+  std::optional<double> tolerance_mm;
+  // An open mesh crossed: why the volume is not known.
+  std::optional<std::string> volume_refused;
 };
 LOBOLE_RESULT(InterferenceExact, clash, volume_mm3, distance, state, press_fits,
               engaged_thread_pairs, thread_engagement_volume_mm3,
               ring_grip_pairs, ring_grip_volume_mm3, press_fit_pairs,
               press_fit_volume_mm3, press_fit_refused, snap_engagements,
               snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
-              bbox_max_mm, depth_mm, depth_dir, separation, sites, site_count)
+              bbox_max_mm, depth_mm, depth_dir, separation, sites, site_count,
+              tolerance_mm, volume_refused)
 
 // A confirm pass's pair whose exact check fell over.
 struct InterferenceError {
@@ -198,10 +203,13 @@ struct InterferenceLeaf {
   std::optional<std::vector<ContactSite>> sites;
   std::optional<size_t> site_count;
   std::optional<std::variant<InterferenceExact, InterferenceError>> exact;
+  std::optional<double> tolerance_mm;
+  std::optional<std::string> volume_refused;
 };
 LOBOLE_RESULT(InterferenceLeaf, a, b, a_ref, b_ref, within_min_mm,
               within_max_mm, volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm,
-              depth_mm, depth_dir, separation, sites, site_count, exact)
+              depth_mm, depth_dir, separation, sites, site_count, exact,
+              tolerance_mm, volume_refused)
 
 // A clashing pair of the sweep's units, by label, name, id (both top-level
 // occurrences) and ref, with the leaf pairs under a sub-assembly side.
@@ -239,6 +247,8 @@ struct InterferencePair {
   std::optional<ContactSeparation> separation;
   std::optional<std::vector<ContactSite>> sites;
   std::optional<size_t> site_count;
+  std::optional<double> tolerance_mm;
+  std::optional<std::string> volume_refused;
 };
 LOBOLE_RESULT(InterferencePair, a, b, a_name, b_name, a_id, b_id, clash, a_ref,
               b_ref, leaf_pairs, leaf_pairs_checked, within_min_mm,
@@ -247,7 +257,8 @@ LOBOLE_RESULT(InterferencePair, a, b, a_name, b_name, a_id, b_id, clash, a_ref,
               ring_grip_volume_mm3, press_fit_pairs, press_fit_volume_mm3,
               press_fit_refused, snap_engagements, snap_volume_mm3,
               snap_refused, centroid_mm, bbox_min_mm, bbox_max_mm, depth_mm,
-              depth_dir, separation, sites, site_count)
+              depth_dir, separation, sites, site_count, tolerance_mm,
+              volume_refused)
 
 // A pair the sweep relieved as press fits: not a clash, listed apart.
 struct InterferencePressFit {
@@ -295,6 +306,7 @@ struct InterferenceAnswer {
   std::optional<double> distance;
   std::optional<double> distance_mm;
   std::optional<double> tolerance_mm;
+  std::optional<std::string> volume_refused;
   std::optional<double> deflection_mm;
   std::optional<std::string> relieves;
   std::optional<std::variant<std::vector<ContactPressFit>,
@@ -333,7 +345,7 @@ struct InterferenceAnswer {
 };
 LOBOLE_RESULT(InterferenceAnswer, clash, mode, state, a, b, a_name, b_name,
               a_id, b_id, a_body, b_body, volume_mm3, distance, distance_mm,
-              tolerance_mm, deflection_mm, relieves, press_fits,
+              tolerance_mm, volume_refused, deflection_mm, relieves, press_fits,
               engaged_thread_pairs, thread_engagement_volume_mm3,
               ring_grip_pairs, ring_grip_volume_mm3, press_fit_pairs,
               press_fit_volume_mm3, press_fit_refused, snap_engagements,
@@ -409,6 +421,8 @@ struct ContactClash {
   double volume_mm3;
   std::optional<std::vector<ContactPressFit>> press_fits;
   std::optional<double> press_fit_volume_mm3;
+  std::optional<double> tolerance_mm;
+  std::optional<std::string> volume_refused;
 };
 LOBOLE_RESULT(ContactClash, a, a_id, b, b_id, bbox_max_mm, depth_mm, depth_dir,
               separation, bbox_min_mm, centroid_mm, engaged_thread_pairs,
@@ -416,7 +430,7 @@ LOBOLE_RESULT(ContactClash, a, a_id, b, b_id, bbox_max_mm, depth_mm, depth_dir,
               snap_volume_mm3, snap_refused, ring_grip_pairs,
               ring_grip_volume_mm3, site_count, sites,
               thread_engagement_volume_mm3, volume_mm3, press_fits,
-              press_fit_volume_mm3)
+              press_fit_volume_mm3, tolerance_mm, volume_refused)
 
 // A pair apart by no more than near_tol.
 struct ContactNearMiss {
@@ -444,10 +458,13 @@ struct ContactPair {
   std::optional<double> snap_volume_mm3;
   std::optional<std::vector<ContactSnapRefused>> snap_refused;
   std::optional<std::string> checked;
+  std::optional<double> tolerance_mm;
+  std::optional<std::string> volume_refused;
 };
 LOBOLE_RESULT(ContactPair, a, a_id, b, b_id, distance, press_fit_volume_mm3,
               press_fits, state, volume_mm3, press_fit_refused,
-              snap_engagements, snap_volume_mm3, snap_refused, checked)
+              snap_engagements, snap_volume_mm3, snap_refused, checked,
+              tolerance_mm, volume_refused)
 
 // A pair carrying press fits, with them.
 struct ContactFitPair {

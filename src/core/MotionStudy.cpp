@@ -825,13 +825,15 @@ namespace pairs {
 // tractable at all.
 // One run asks for one deflection (MotionStudy::clashDeflectionMm, 0 =
 // derived per body), so the cache need not key on it.
-std::shared_ptr<const collide::Mesh>
-MeshFor(MeshCache& cache, const CADShape& shape, double deflectionMm) {
-  const void* key = shape.GeometryId();
+std::shared_ptr<const collide::Mesh> MeshFor(MeshCache& cache, const Body& body,
+                                             double deflectionMm) {
+  const void* key = body.IsMesh() ? static_cast<const void*>(body.mesh.get())
+                                  : body.shape.GeometryId();
   const auto it = cache.find(key);
   if (it != cache.end())
     return it->second;
-  auto mesh = collide::Mesh::Build(shape, deflectionMm);
+  auto mesh = body.IsMesh() ? collide::MeshOf({nullptr, body.mesh})
+                            : collide::Mesh::Build(body.shape, deflectionMm);
   cache[key] = mesh;
   return mesh;
 }
@@ -840,6 +842,7 @@ static bool WorldBox(const Body& b, const glm::dmat4& world, glm::dvec3& lo,
                      glm::dvec3& hi) {
   std::vector<Body> one(1);
   one[0].shape = b.shape;
+  one[0].mesh = b.mesh;
   return Measure::WorldBounds(one, world, lo, hi);
 }
 
@@ -861,10 +864,12 @@ Hit ExactHit(const Placed& a, const Placed& b,
   // press fit's bands, a snap hook's nose -- is asked directly.
   const bool fitted = !ba[0].fitBands.empty() && !bb[0].fitBands.empty();
   const bool snaps = !ba[0].snapNoses.empty() || !bb[0].snapNoses.empty();
+  // ... and a mesh body has no shape to key it by.
+  const bool meshes = ba[0].IsMesh() || bb[0].IsMesh();
   const auto answer =
       contacts && ba[0].threadRegions.empty() && bb[0].threadRegions.empty() &&
               ba[0].ringGrips.empty() && bb[0].ringGrips.empty() && !fitted &&
-              !snaps
+              !snaps && !meshes
           ? contacts->Check(ba[0].shape, a.world, bb[0].shape, b.world)
           : collide::ExactContactCache::Answer{
                 Measure::ContactBetween(ba, a.world, bb, b.world, false),
@@ -876,7 +881,9 @@ Hit ExactHit(const Placed& a, const Placed& b,
     h.centroid = c->centroid;
     h.bboxMin = c->overlapMin;
     h.bboxMax = c->overlapMax;
-    h.hit = c->volume > 1e-9;
+    h.hit = c->Clashes();
+    h.volumeKnown = !c->openCrossing;
+    h.deflection = c->meshToleranceMm; // 0 unless a mesh body took part
     h.pressFits = c->pressFits;
     h.snaps = c->snapEngagements;
   }
@@ -886,8 +893,8 @@ Hit ExactHit(const Placed& a, const Placed& b,
 Hit MeshHit(const Placed& a, const Placed& b, MeshCache& meshes,
             double deflectionMm) {
   Hit h;
-  const auto ma = MeshFor(meshes, a.body->shape, deflectionMm);
-  const auto mb = MeshFor(meshes, b.body->shape, deflectionMm);
+  const auto ma = MeshFor(meshes, *a.body, deflectionMm);
+  const auto mb = MeshFor(meshes, *b.body, deflectionMm);
   h.deflection = std::max(ma->Deflection(), mb->Deflection());
   const collide::Mesh::Contact c = ma->Classify(a.world, *mb, b.world);
   h.hit = c == collide::Mesh::Contact::Overlapping;
@@ -924,7 +931,9 @@ std::vector<Placed> PlaceBodies(const AssemblyDocument& asmDoc,
       name += "/" + (inst.levels.size() >= 2 ? inst.levels[1].name : inst.name);
     }
     for (const Body& b : inst.part->GetBodies()) {
-      if (b.reference || !b.shape.IsValid())
+      // A mesh body is matter too, read off its triangles
+      // (docs/inspect/README.md#mesh-bodies-in-the-contact-checks).
+      if (b.reference || (!b.IsMesh() && !b.shape.IsValid()))
         continue;
       Placed p{key, name, &b, inst.world};
       if (WorldBox(b, inst.world, p.lo, p.hi))
@@ -1099,8 +1108,8 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
   if (!exact)
     for (const Cand& c : cands)
       if (!c.rigid) {
-        MeshFor(meshes, placed[c.s][c.a].body->shape, study.clashDeflectionMm);
-        MeshFor(meshes, placed[c.s][c.b].body->shape, study.clashDeflectionMm);
+        MeshFor(meshes, *placed[c.s][c.a].body, study.clashDeflectionMm);
+        MeshFor(meshes, *placed[c.s][c.b].body, study.clashDeflectionMm);
       }
 
   // The callbacks are the caller's and need not be thread-safe: the workers
@@ -1286,7 +1295,7 @@ size_t CheckAllClashes(const std::vector<std::vector<Placed>>& placed,
       continue;
     Clash c;
     c.rigid = cd.rigid;
-    c.known = h.known;
+    c.known = h.known && h.volumeKnown;
     c.volume = h.volume;
     c.centroid = h.centroid;
     c.bboxMin = h.bboxMin;

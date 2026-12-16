@@ -779,7 +779,13 @@ std::optional<double> InterferenceVolume(const std::vector<Body>& bodiesA,
              !b.fitBands.empty() || !b.snapNoses.empty();
     });
   };
-  if (threaded(bodiesA) || threaded(bodiesB)) {
+  // A mesh body is read off its triangles, which ContactBetween does.
+  const auto meshed = [](const auto& bodies) {
+    return std::any_of(bodies.begin(), bodies.end(),
+                       [](const Body& b) { return b.IsMesh(); });
+  };
+  if (threaded(bodiesA) || threaded(bodiesB) || meshed(bodiesA) ||
+      meshed(bodiesB)) {
     const auto c = ContactBetween(bodiesA, xfA, bodiesB, xfB, false);
     return c ? std::optional<double>(c->volume) : std::nullopt;
   }
@@ -840,12 +846,34 @@ std::optional<double> InterferenceVolume(const std::vector<Body>& bodiesA,
   }
 }
 
+namespace {
+
+// A mesh body's box (its vertices') carried by `xf`, its eight corners:
+// a box that holds it, wherever it is turned.
+void AddMeshCorners(const Body& b, const glm::dmat4& xf, Bnd_Box& box) {
+  glm::dvec3 lo, hi;
+  if (!BodyBounds(b, lo, hi))
+    return;
+  for (int k = 0; k < 8; k++) {
+    const glm::dvec3 c((k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y,
+                       (k & 4) ? hi.z : lo.z);
+    const glm::dvec3 w(xf * glm::dvec4(c, 1.0));
+    box.Add(gp_Pnt(w.x, w.y, w.z));
+  }
+}
+
+} // namespace
+
 bool WorldBounds(const std::vector<Body>& bodies, const glm::dmat4& xf,
                  glm::dvec3& min, glm::dvec3& max) {
   try {
     const TopLoc_Location loc(ToTrsf(xf));
     Bnd_Box box;
     for (const Body& b : bodies) {
+      if (b.IsMesh()) {
+        AddMeshCorners(b, xf, box);
+        continue;
+      }
       if (b.shape.GetShape().IsNull())
         continue;
       BRepBndLib::Add(b.shape.GetShape().Moved(loc), box);
@@ -873,6 +901,14 @@ Bnd_OBB PlacedOBB(const std::vector<Body>& bodies, const glm::dmat4& xf) {
   const TopLoc_Location loc(ToTrsf(xf));
   Bnd_OBB obb;
   for (const Body& b : bodies) {
+    if (b.IsMesh()) {
+      // Its box's corners, placed: never smaller than the mesh.
+      Bnd_Box box;
+      AddMeshCorners(b, xf, box);
+      if (!box.IsVoid())
+        obb.Add(Bnd_OBB(box));
+      continue;
+    }
     if (b.shape.GetShape().IsNull())
       continue;
     Bnd_OBB one;
@@ -1937,7 +1973,40 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
     };
     std::vector<Placed> pa = place(bodiesA, la);
     std::vector<Placed> pb = place(bodiesB, lb);
-    if (pa.empty() || pb.empty())
+    // The body pairs with a MESH BODY on a side
+    // (docs/inspect/README.md#mesh-bodies-in-the-contact-checks): read off
+    // their triangles (meshmeasure::ContactOf), never by a boolean. A set
+    // with no mesh body has none, and takes the path it always took.
+    struct MeshPair {
+      const Body* a = nullptr;
+      const Body* b = nullptr;
+      double boxDist = 0.0;
+    };
+    std::vector<MeshPair> meshPairs;
+    {
+      const auto boxOf = [&](const Body& x, const glm::dmat4& xf,
+                             Bnd_Box& box) {
+        if (x.IsMesh())
+          AddMeshCorners(x, xf, box);
+        else
+          BRepBndLib::Add(x.shape.GetShape().Moved(TopLoc_Location(ToTrsf(xf))),
+                          box);
+        return !box.IsVoid();
+      };
+      for (const Body& x : bodiesA)
+        for (const Body& y : bodiesB) {
+          if (!x.IsMesh() && !y.IsMesh())
+            continue;
+          if ((!x.IsMesh() && x.shape.GetShape().IsNull()) ||
+              (!y.IsMesh() && y.shape.GetShape().IsNull()))
+            continue;
+          Bnd_Box bx, by;
+          if (!boxOf(x, xfA, bx) || !boxOf(y, xfB, by))
+            continue;
+          meshPairs.push_back({&x, &y, bx.Distance(by)});
+        }
+    }
+    if ((pa.empty() || pb.empty()) && meshPairs.empty())
       return std::nullopt;
     // Every thread of each side, for what one body's runs on into.
     std::vector<Measure::ThreadSpan> threadsA, threadsB;
@@ -2109,8 +2178,61 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
           }
         }
       }
-    if (out.volume > 0.0) {
-      out.centroid = weighted / out.volume;
+    // The mesh pairs' overlap: the triangles classified, and between two
+    // closed sides the overlap weighed by manifold. Only a pair whose boxes
+    // meet can overlap.
+    std::vector<std::shared_ptr<const mesh::TriMesh>> meshPieces;
+    glm::dvec3 crossLo(std::numeric_limits<double>::infinity()),
+        crossHi(-std::numeric_limits<double>::infinity());
+    std::vector<char> meshTouching(meshPairs.size(), 0);
+    if (!meshPairs.empty())
+      out.mesh = true;
+    for (size_t k = 0; k < meshPairs.size() && wantOverlap; ++k) {
+      const MeshPair& mp = meshPairs[k];
+      if (mp.boxDist > 0.0)
+        continue;
+      const meshmeasure::PairContact pc = meshmeasure::ContactOf(
+          *mp.a, xfA, *mp.b, xfB, false, wantDepth, wantSeparation);
+      if (!pc.known)
+        continue;
+      out.meshToleranceMm = std::max(out.meshToleranceMm, pc.toleranceMm);
+      if (pc.state == meshmeasure::PairContact::State::Touching)
+        meshTouching[k] = 1;
+      if (pc.state != meshmeasure::PairContact::State::Overlapping)
+        continue;
+      out.overlaps = true;
+      if (pc.crossing) {
+        out.openCrossing = true;
+        if (out.volumeRefused.empty())
+          out.volumeRefused = pc.volumeRefused;
+        crossLo = glm::min(crossLo, pc.crossLo);
+        crossHi = glm::max(crossHi, pc.crossHi);
+        overlapBox.Add(gp_Pnt(pc.crossLo.x, pc.crossLo.y, pc.crossLo.z));
+        overlapBox.Add(gp_Pnt(pc.crossHi.x, pc.crossHi.y, pc.crossHi.z));
+        if (pc.depthKnown && (!out.depthKnown || pc.depth > out.depth)) {
+          out.depthKnown = true;
+          out.depth = pc.depth;
+          out.depthDir = pc.depthDir;
+        }
+        continue;
+      }
+      out.volume += pc.volume;
+      for (const SetContact::Site& site : pc.sites) {
+        weighted += site.volume * site.centroid;
+        overlapBox.Add(gp_Pnt(site.lo.x, site.lo.y, site.lo.z));
+        overlapBox.Add(gp_Pnt(site.hi.x, site.hi.y, site.hi.z));
+        out.sites.push_back(site);
+      }
+      if (pc.depthKnown && (!out.depthKnown || pc.depth > out.depth)) {
+        out.depthKnown = true;
+        out.depth = pc.depth;
+        out.depthDir = pc.depthDir;
+      }
+      meshPieces.insert(meshPieces.end(), pc.pieces.begin(), pc.pieces.end());
+    }
+    if (out.volume > 0.0 || out.openCrossing) {
+      out.centroid =
+          out.volume > 0.0 ? weighted / out.volume : 0.5 * (crossLo + crossHi);
       std::stable_sort(
           out.sites.begin(), out.sites.end(),
           [](const SetContact::Site& a, const SetContact::Site& b) {
@@ -2125,9 +2247,11 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
         out.overlapMin = {lo[0], lo[1], lo[2]};
         out.overlapMax = {hi[0], hi[1], hi[2]};
       }
-      if (wantSeparation && !pieces.empty())
-        out.separation = SeparatingTranslation(bodiesA, xfA, bodiesB, xfB,
-                                               pieces, out.volume);
+      // Not across an open mesh: no volume to steer the moves by.
+      if (wantSeparation && (!pieces.empty() || !meshPieces.empty()) &&
+          !out.openCrossing)
+        out.separation = SeparatingTranslation(
+            bodiesA, xfA, bodiesB, xfB, pieces, out.volume, 200, meshPieces);
       return out; // overlapping sets: separation is 0 by definition
     }
 
@@ -2171,6 +2295,30 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
       }
       best = std::min(best, ExactDistance(*pa[c.i].source, pa[c.i].shape, xfA,
                                           *pb[c.j].source, pb[c.j].shape, xfB));
+    }
+    // The mesh pairs' gaps, off their triangles: nearest boxes first, a pair
+    // whose box is no nearer than the best passed over. Without the
+    // boolean (ClearanceBetween) a pair the triangles do not call clear
+    // proves nothing, and the caller asks ContactBetween.
+    if (std::any_of(meshTouching.begin(), meshTouching.end(),
+                    [](char t) { return t != 0; }))
+      best = 0.0; // a seat: they meet
+    std::stable_sort(meshPairs.begin(), meshPairs.end(),
+                     [](const MeshPair& x, const MeshPair& y) {
+                       return x.boxDist < y.boxDist;
+                     });
+    for (const MeshPair& mp : meshPairs) {
+      if (mp.boxDist >= best)
+        break;
+      const meshmeasure::PairContact pc =
+          meshmeasure::ContactOf(*mp.a, xfA, *mp.b, xfB, true, false, false);
+      if (!pc.known)
+        continue;
+      out.meshToleranceMm = std::max(out.meshToleranceMm, pc.toleranceMm);
+      if (!wantOverlap && pc.state != meshmeasure::PairContact::State::Clear)
+        return std::nullopt;
+      if (pc.distanceKnown)
+        best = std::min(best, pc.distance);
     }
     if (!std::isfinite(best))
       return std::nullopt;

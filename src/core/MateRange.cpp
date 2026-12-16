@@ -417,8 +417,8 @@ private:
     // building one writes to its shape.
     for (const Cand& c : cands)
       if (!c.forced) {
-        (void)pairs::MeshFor(m_meshes, placed[c.a].body->shape, 0.0);
-        (void)pairs::MeshFor(m_meshes, placed[c.b].body->shape, 0.0);
+        (void)pairs::MeshFor(m_meshes, *placed[c.a].body, 0.0);
+        (void)pairs::MeshFor(m_meshes, *placed[c.b].body, 0.0);
       }
     parallel::For(cands.size(), [&](size_t k) {
       Cand& c = cands[k];

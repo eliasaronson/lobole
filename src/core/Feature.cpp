@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 
 void VisitRefs(const AxisRef& ref, const Feature::RefVisitor& visit) {
@@ -213,11 +214,67 @@ bool BodyBounds(const Body& body, glm::dvec3& lo, glm::dvec3& hi, bool tight) {
   return true;
 }
 
+namespace {
+
+// A mesh body placed where it was placed last time is the same placed
+// mesh, not a fresh copy: the contact checks file a mesh's collision tree
+// by the TriMesh it was built from, and a 750k-triangle scan rebuilt its
+// tree on every interference call because each call placed it anew
+// (docs/inspect/README.md#mesh-bodies-in-the-contact-checks). Kept while
+// its source lives, the least recently used dropped past a budget of
+// triangles, so a mesh moved through a motion leaves no trail.
+struct PlacedMesh {
+  std::weak_ptr<const mesh::TriMesh> source;
+  const mesh::TriMesh* key = nullptr;
+  glm::dmat4 xf{1.0};
+  std::shared_ptr<const mesh::TriMesh> placed;
+  uint64_t used = 0;
+};
+std::mutex g_placedMutex;
+std::vector<PlacedMesh> g_placed;
+uint64_t g_placedClock = 0;
+constexpr size_t kPlacedTriangleBudget = 4'000'000;
+
+std::shared_ptr<const mesh::TriMesh>
+PlacedMeshOf(const std::shared_ptr<const mesh::TriMesh>& source,
+             const glm::dmat4& xf) {
+  if (xf == glm::dmat4(1.0))
+    return source;
+  {
+    std::lock_guard<std::mutex> lock(g_placedMutex);
+    for (PlacedMesh& e : g_placed)
+      if (e.key == source.get() && e.xf == xf && !e.source.expired()) {
+        e.used = ++g_placedClock;
+        return e.placed;
+      }
+  }
+  auto placed =
+      std::make_shared<const mesh::TriMesh>(mesh::Transformed(*source, xf));
+  std::lock_guard<std::mutex> lock(g_placedMutex);
+  std::erase_if(g_placed,
+                [](const PlacedMesh& e) { return e.source.expired(); });
+  g_placed.push_back({source, source.get(), xf, placed, ++g_placedClock});
+  size_t total = 0;
+  for (const PlacedMesh& e : g_placed)
+    total += e.placed->triangles.size();
+  while (total > kPlacedTriangleBudget && g_placed.size() > 1) {
+    auto oldest =
+        std::min_element(g_placed.begin(), g_placed.end() - 1,
+                         [](const PlacedMesh& a, const PlacedMesh& b) {
+                           return a.used < b.used;
+                         });
+    total -= oldest->placed->triangles.size();
+    g_placed.erase(oldest);
+  }
+  return placed;
+}
+
+} // namespace
+
 Body PlacedBody(const Body& body, const glm::dmat4& xf) {
   Body out = body;
   if (body.IsMesh())
-    out.mesh = std::make_shared<const mesh::TriMesh>(
-        mesh::Transformed(*body.mesh, xf));
+    out.mesh = PlacedMeshOf(body.mesh, xf);
   else
     out.shape = body.shape.Transformed(xf);
   if (!body.hullPlanes.empty()) {

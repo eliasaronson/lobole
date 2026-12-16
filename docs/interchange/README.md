@@ -1153,7 +1153,8 @@ holding only a `Poly_Triangulation`, which BRepMesh leaves alone.
   measure or a clearance check, and every CAM op but the surface passes
   ([CAM on a mesh body](../cam/setup.md#mesh-bodies)). A drawing view
   draws one as its outline ([drawings](../drawings/README.md#mesh-bodies)),
-  and the mesh-mode checks read its triangles.
+  and the mesh-mode checks read its triangles, as do the clash and contact
+  checks ([mesh bodies in the contact checks](../inspect/README.md#mesh-bodies-in-the-contact-checks)).
 
 A body a [Cradle](../modeling/README.md#cradle) or a
 [mesh Boolean](../modeling/README.md#mesh-booleans) made a mesh says so in

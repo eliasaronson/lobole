@@ -1058,6 +1058,11 @@ together in order.
   `bbox_min_mm`/`bbox_max_mm`; a mesh check knows only that two bodies
   overlap and gives `within_min_mm`/`within_max_mm`, the region their boxes
   share.
+- A mesh body (a scan, an imported STL) is matter like any other part, read
+  off its triangles in both modes; an exact study weighs its overlaps by
+  manifold to the tolerance `deflection_mm` reports, and a clash with an
+  open scan has no volume
+  ([mesh bodies in the contact checks](../inspect/README.md#mesh-bodies-in-the-contact-checks)).
 - An exact check relieves what is meant to overlap — an engaged thread, a
   ring in its groove, a press fit
   ([designed overlaps](../inspect/README.md#designed-overlaps)) — and the
@@ -1477,9 +1482,15 @@ motion needs, and the assembly's checks measure against it.
   its winding number (`meshmeasure::Containment`). `exact` mode refuses a
   mesh body by name (`meshmeasure::ExactRefusal`): its triangles are its
   geometry, there is no B-Rep to be exact about.
+- **Clashes.** `interference` and `contact_report` read a mesh body off its
+  triangles, and so does a motion study's clash check
+  ([mesh bodies in the contact checks](../inspect/README.md#mesh-bodies-in-the-contact-checks)):
+  an envelope made matter (`reference: false`) clashes with what enters it,
+  to `tolerance_mm`.
 - **Named, never by default.** A reference envelope is not matter: an
   occurrence that places none is measured as its reference envelopes (hulls
-  and mesh bodies, `assembly::IsReferenceEnvelope`) when a side names it,
+  and mesh bodies, `assembly::IsReferenceEnvelope`) when a side names it
+  (`interference` too),
   and no default -- "everything that moves", "every visible leaf" -- takes
   one, so an arm is never measured against its own envelope.
 - **`reference: false`** makes the envelope matter, so a mesh Boolean cuts
