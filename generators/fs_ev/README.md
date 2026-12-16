@@ -1810,9 +1810,18 @@ to the lid (0.5 Al + 1.5 FR4, bolted to the enclosure's front wall,
 overlapped 3 mm by the lid), and beside the LV battery a skirt of the same
 two layers hangs from the lid's left edge to the battery's feet, round the
 SIS's rear diagonal where it crosses (lines from the battery's outboard
-side passed under the lid's edge to the driver's elbows); ahead of x 805
-under the diagonal the cold plates' two hoses cross it, in a split
-grommet plate that is not modelled. Everything in
+side passed under the lid's edge to the driver's elbows). Ahead of x 805
+under the diagonal the cold plates' two hoses cross it: the app cuts a
+round hole in each layer round each hose as it lays it, 0.5 mm all round
+and a split silicone grommet's 1 mm more (`stage_systems.skirt_openings`,
+in `car_joints`: the app lays those hoses up to 15 mm off their drawn
+path, so a hole drawn beforehand missed them). Ahead of where the SIS
+diagonal crosses the skirt's plane the band round it is a moulded
+silicone grommet whose bore is the tube's own section (`Firewall grommet
+(TS bay skirt, SIS diagonal)`, as the lid's round the hoop's legs), and
+the skirt's front edge turns in over the front plate's face (a 2.5 mm
+slit between the plate's edge, |y| 259, and the skirt let the battery's
+lines out ahead of the plate). Everything in
 the bay -- the units, the LV battery, the coolant pipes, the HV cables --
 is behind two layers; what leaves it does so in glands in the front plate
 or grommets in the firewall.
@@ -2353,7 +2362,7 @@ the trefoil's 43.2). P-clips (HellermannTyton ALU series) on weld-on tabs
 and spacers hold the duct to the SIS uppers and the rear runs to the
 lower rails. EV 4.4.3: the length of each phase cable outboard of the
 frame against the straight line from where it leaves (`systems.json`
-`ev_4_4_3`).
+`ev_4_4_3`), and where each can reach when it breaks (below).
 
 ### The tractive system outside the TSAC
 
@@ -2460,6 +2469,35 @@ frame against the straight line from where it leaves (`systems.json`
   (the cover). The RPE is the convex hull of the frame graph's member
   ends (then `fs_hv.rpe_planes`; now the app's hull,
   [lines of sight and envelopes](#lines-of-sight-and-envelopes)).
+- **Where a broken motor lead can reach (EV 4.4.3).** TS wiring outside
+  the RPE must not reach the cockpit opening or the driver wherever it
+  breaks. **Reading:** a broken lead's free end swings about the hold on
+  its side of the break, no further than the lead's length from that hold
+  to the next, and not through anything solid (a cable does not pass a
+  panel or a tube). So each hold of each lead -- the rear's last P-clip
+  on the lower rail and its gland on the motor (495.5 mm between them),
+  the front's duct end and its gland (265 mm, its cut length) -- casts
+  2000 rays over the sphere out to that length (`ray_cast` on the car
+  with its driver, the lead, its glands and its clips ignored), the
+  gland's from where the upright carries it at each end of the travel
+  and, at the front, with the rack at either lock and straight ahead
+  (`stage_systems.gland_poses`, the corner's kinematics: 9 places in
+  front, 3 at the rear). A ray fails where the first thing it meets is
+  the driver, or where it passes into the cockpit opening's template (T
+  4.1.1, swept down to its place: `fs_templates.opening_template`) before
+  anything (`stage_systems.ev_4_4_3_reach`; `systems.json`
+  `ev_4_4_3_reach`). Cast from the front gland's static place out to its
+  length plus a 60 mm allowance for its excursion, 6-7 rays of 2000 met
+  the driver's knees at 299-321 mm, through the openings the side panels
+  are cut with round the suspension; from where the gland actually goes,
+  out to the lead's length, none does. The interlocks along the TS
+  wiring and a suspension member (EV 4.4.3b) are not checked.
+- **The HV DC runs' bends** (`HV DC cables' bends (design)`): each run's
+  former as drawn and the largest radius its corners admit, against 4 x
+  the cable's OD (`fs_systems_calc.CABLE["hv_dc_16"]`, LAPP's figure
+  for the same FHLR2GCB2G construction, assumed): the runs fail, drawn
+  on an 8 mm former with corners that admit 3.8-14 mm
+  ([fs-ts-wiring](../../docs/plans/fs-ts-wiring.md) lays them again).
 
 - **Mass** (`car.json`): 242.4 -> 246.7 kg without the driver (the
   junction box with the logger's 0.8 kg, the HVD and the resistors, the
@@ -2979,7 +3017,7 @@ the driver as rods (a trunk of radius 100) and each source as at most
   the lamp, and the app samples the whole lit face where the generator
   cast to 96 points. With the lamp behind the bar (2026-12-14, [the
   TSAL](#the-tsal-and-ev-4108s-reading)): 74 hidden.
-- **T 4.8.2 fails** (before: 3 850 944 rays, 0 missed). On the build of
+- **T 4.8.2 passes** (before: 3 850 944 rays, 0 missed). On the build of
   2026-12-13, 22 of 23 sources had lines to the driver that crossed no
   firewall: through the clearance beside the TS bay's and the firewall's
   bolts, past the tubes through the firewall's holes, and through the
@@ -2992,17 +3030,22 @@ the driver as rods (a trunk of radius 100) and each source as at most
   ray reads a tube's inside as empty). With the brake tee and the LV loom
   through bulkhead fittings instead (the owner's reading: a run's hollow
   inside is no seal), **22 of 25 pass** (2026-12-15, evening): 125
-  failing lines of 30.3 million.
-  - **inside the TS bay, never crossing the firewall's plane**: the LV
-    battery's case (33) and cells (91), out past the skirt's top to the
-    left upper arm, as before.
-  - **one line of the HV DC cables'** (of 3.6 million), from the cable 14
-    mm ahead of the firewall up through the TS bay lid at (1141, 197,
-    212), where the main hoop plane's low V leg passes it in its grommet:
-    a ray straight down there meets the tube and neither the lid nor the
-    grommet, a sliver between the grommet's bore and the tube, which are
-    one diameter and meshed apart.
-  The firewall's outline was not extended: no line of these crosses its
+  failing lines of 30.3 million. **All 25 pass** (2026-12-16): the LV
+  battery's case (33) and cells (91) saw the driver's left arm from
+  inside the TS bay, never crossing the firewall's plane -- the case's
+  through the slit between the front plate's edge and the skirt, the
+  cells' through the skirt's open band under the SIS diagonal ahead of
+  x 805 -- now closed by the skirt's front return, its band's grommet
+  and its low piece run forward past the cold plates' hoses in their
+  holes ([the TS bay](#inverters-the-amk-kit-under-the-seats-back)).
+  **Reading:** the skirt is sealed round what passes through it (T
+  4.8.5), so the SIS diagonal and the two hoses are the skirt inside its
+  two layers' thickness (`fs_sight.skirt_seals`), as the runs through
+  the main firewall are; the hoses' grommets are the opening's allowance,
+  not bodies.
+  The HV DC cables' one line through the sliver between the lid's
+  grommet and the hoop's leg (2026-12-15) no longer fails. The
+  firewall's outline was not extended: no line of these crossed its
   plane past its edges.
 - **T 7.2.3 fails** (before: 1 148 736 rays, 0 missed): 26 of 28 sources,
   611 866 failing lines of 22.6 million (2026-12-15, evening; 810 038 of
@@ -3058,10 +3101,16 @@ checked before them is recorded stale.
   requirement's `source`): all 11 pass.
 - **Lines of sight and envelopes** (EV 4.10.8, T 4.8.2, T 7.2.3, T 2.3.1
   and the RPE's and surface envelope's rows), the app's on the built car:
-  EV 4.10.8, T 4.8.2 and T 7.2.3 fail
+  EV 4.10.8 and T 7.2.3 fail, T 4.8.2 passes
   ([lines of sight and envelopes](#lines-of-sight-and-envelopes)).
-- **EV 4.4.3**: the phase cables outboard of the frame run 0-1.4 % longer
-  than the straight line from where they leave.
+- **EV 4.4.3**: no motor lead can reach the driver or the cockpit
+  opening wherever it breaks ([the tractive system outside the
+  TSAC](#the-tractive-system-outside-the-tsac)); the phase cables outboard
+  of the frame run 0-1.4 % longer than the straight line from where they
+  leave (stated; EV 4.4.3b, with the interlocks, not checked).
+- **The HV DC runs' bends** (`HV DC cables' bends (design)`): FAIL, the
+  runs drawn tighter than the cable's minimum
+  ([the plan](../../docs/plans/fs-ts-wiring.md)).
 - **The tractive system outside the TSAC** (`systems.json` `hv`, its rows
   in `fs_rules.py`): the rating walk, the discharge, the TSMPs, the HVD's
   height and reach, the grounding and what conductive is within 100 mm
@@ -3070,9 +3119,10 @@ checked before them is recorded stale.
   ([lines of sight and envelopes](#lines-of-sight-and-envelopes)).
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
   the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
-  the HV DC cables' bend radii, the interlocks along the TS wiring and a
-  suspension member (EV 4.4.3), the 200 N pull on each HV cable's mount
-  (EV 4.5.8), the probe test (EV 4.5.1).
+  the interlocks along the TS wiring and a suspension member (EV 4.4.3b),
+  the 200 N pull on each HV cable's mount (EV 4.5.8), the probe test at
+  every TS enclosure (EV 4.5.1), the rain (EV 4.5.4, IN 9):
+  [fs-ts-wiring](../../docs/plans/fs-ts-wiring.md).
 
 ### Mass: what the allowance became
 

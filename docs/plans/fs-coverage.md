@@ -8,15 +8,14 @@ already a row of `fs_rules.py` (a check not yet made names its plan in
 the row: [the rules as
 requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
 
-- [fs-firewall-and-coolant](fs-firewall-and-coolant.md): what T 4.8.2's
-  and T 7.2.3's lines of sight leave (the LV battery past the skirt, the
-  coolant shield's cut-outs, the right shroud's front, the sidepod's
-  front). The
+- [fs-firewall-and-coolant](fs-firewall-and-coolant.md): what T 7.2.3's
+  lines of sight leave (the coolant shield's cut-outs, the right shroud's
+  front, the sidepod's front); T 4.8.2 passes. The
   catch cans (T 7.2.6, T 7.2.8, T 7.2.9) and the vents at the tilt are
   checked ([the README](../../generators/fs_ev/README.md#cooling-two-circuits-a-radiator-in-each-sidepod)).
-- [fs-ts-wiring](fs-ts-wiring.md): EV 4.4.3's reach, EV 4.5.1's probe at
-  every TS enclosure, the rain test (EV 4.5.4 / IN 9), EV 4.5.8, the HV
-  DC cables' bends.
+- [fs-ts-wiring](fs-ts-wiring.md): EV 4.5.1's probe at every TS
+  enclosure, the rain test (EV 4.5.4 / IN 9), EV 4.5.8, the HV DC cables'
+  bends laid on the cable's radius.
 - [fs-bodywork-sight-markings](fs-bodywork-sight-markings.md): the lamps
   and the driver's field of vision by line of sight, the markings, T
   2.3.2, T 8.2.4 and T 2.1.3 on the whole car.

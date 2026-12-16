@@ -1,20 +1,21 @@
-# The FS EV's tractive system: the wiring and enclosures in the rain
+# The FS EV's tractive system: what the enclosures, the rain and the cable ends still ask
 
-The tractive system outside the TSAC is built and its ratings, discharge,
-measuring points, HVD and grounding are rows
+The tractive system outside the TSAC is built, and its ratings,
+discharge, measuring points, HVD, grounding, EV 4.4.3's reach and the HV
+DC runs' bends are rows
 ([the README](../../generators/fs_ev/README.md#the-tractive-system-outside-the-tsac)).
 This plan is what the rules ask of the TS wiring and enclosures that no
-row checks: where a broken cable can reach, what a finger or the rain
-can reach, and what holds each cable's end.
+row checks yet -- what a finger or the rain can reach, what holds each
+cable's end -- and the DC runs' bends, which their row now fails.
 
 ## The problem
 
-- **EV 4.4.3's reach clause is not checked.** TS wiring outside the RPE
-  must be "not able to reach the cockpit opening or the driver regardless
-  of where it breaks". `stage_systems.harness_lengths` checks only that
-  the phase cables outboard of the frame are near their straight length.
-  (The interlock routed along the TS wiring and a suspension member is
-  [formula-student-ev](formula-student-ev.md) item 9.)
+- **The HV DC runs bend tighter than the cable allows.** `HV DC cables'
+  bends (design)` fails: the four Coroplast 9-2611 16 mm2 runs are drawn
+  on an 8 mm former, and the runs from the TSAC to the junction box have
+  corners close enough to admit 3.8 mm, against 4 x the cable's 10.2 mm
+  OD (40.8 mm: LAPP's figure for the same construction, assumed;
+  Coroplast's sheet for 9-2611 is not read).
 - **EV 4.5.1's probe is checked at one opening.** Live parts must be
   untouchable by a 6 mm, 100 mm insulated probe with the enclosures in
   place; `fs_cov2` checks the TSAC's fan openings only. The inverter
@@ -29,53 +30,48 @@ can reach, and what holds each cable's end.
 - **EV 4.5.8's 200 N is not checked**: TS wiring outside an enclosure
   must be mounted at each end to take 200 N without straining the crimp
   (bodywork is not an enclosure). The cable ends are clamped
-  (`D.joint("clamp", ...)`); nothing says a clamp's rating.
-- **The HV DC cables' bend radii are not checked** (README "What is
-  checked, and where"); the phase cables' are, over the motion.
+  (`D.joint("clamp", ...)`); nothing says a clamp's or a gland's rating.
 
 ## The shape of the fix
 
-1. **EV 4.4.3's reach**: for each TS cable outside the RPE, its free
-   length on either side of every point along it (to the next clamp, at
-   the suspension's worst pose) swung about that point as a sphere; a
-   row per cable that the sphere misses the cockpit opening's template
-   (T 4.1.1) and the driver's body. A cable that fails gets a clamp
-   added at the point that shortens its longest free length.
+1. **The DC runs laid on the cable's radius**: each corner of
+   `fs_hv.dc_runs`' runs given legs of at least R tan(half its turn)
+   either side, R the cable's minimum, on a former of R, through the
+   junction box's floor glands and the firewall's grommets where they
+   are. Coroplast's minimum for 9-2611 read first and put in
+   `fs_systems_calc.CABLE["hv_dc_16"]` with its source.
 2. **The probe on every TS enclosure**: each enclosure's openings (vents,
-   gland bores, gaps at lids and covers, the TSMP cover closed) as the
-   app finds them in the built part, each against a 6 mm cylinder 100 mm
-   long pushed in along the opening's axis; a row per enclosure, failing
-   on any live part the probe's tip reaches. Live parts are the TS parts
-   inside the enclosure (tagged so in `fs_hv`).
+   gland bores, gaps at lids and covers, the TSMP cover closed) against a
+   6 mm probe 100 mm long pushed in along the opening's axis: seven
+   parallel rays (its axis and six on its 3 mm radius) from points 6 mm
+   outside each face, the probe reaching a live part when all seven pass
+   the enclosure and its axis meets the part within 100 mm. A row per
+   enclosure; live parts are the TS parts inside it (tagged so in
+   `fs_hv`). `fs_cov2`'s EV 4.5.1 moves into it.
 3. **The rain**: `line_of_sight` from a sphere of directions outside the
    car (the bodywork on, the car on its jacks with every driven wheel
    removed as IN 9.2.3 sets it: here all four, so the hub motors and
    their leads are open to it) to each TS enclosure's openings and each
    TS connector outside an enclosure; every one a line reaches must have
-   an IP rating of IPX4 or better (splashing from any direction: IN 9.2.6
-   asks rain, not a jet) recorded in its `bought(...)` source from its
-   datasheet, or a cover. A row per opening; `fs_rules`' `test` rows for
-   IN 9 and EV 4.5.4 then name it in `predicts`
-   ([the rules as requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)).
+   an IP rating of IPX4 or better recorded in its `bought(...)` source
+   from its datasheet, or a cover. A row per opening; `fs_rules`' `test`
+   rows for IN 9 and EV 4.5.4 then name it in `predicts`.
 4. **EV 4.5.8**: each TS cable end's clamp or gland as a bought part with
-   its retention force from its datasheet (a P-clip's, a gland's pull-out
-   rating), a row that every end holds 200 N or more.
-5. **The HV DC cables' bend radii** against the cable maker's minimum
-   (`fs_systems_calc.CABLE`), the same row the phase cables have.
+   its retention force from its datasheet (a P-clip's, a gland's
+   strain-relief rating), a row that every end holds 200 N or more.
 
 ## Files
 
-`generators/fs_ev/`: `fs_hv.py` (the enclosures' live parts and
-openings, the clamps' ratings, the IP ratings in the sources),
-`stage_systems.py` (`harness_lengths` becomes the reach row; the probe
-and rain rows), `fs_sight.py` (the rain's directions and targets),
-`fs_systems_calc.py` (the DC cables' minimum radius), `fs_cov2.py` (EV
-4.5.1 moves out to the per-enclosure row), `fs_rules.py`.
+`generators/fs_ev/`: `fs_hv.py` (the DC runs, the enclosures' live parts
+and openings, the clamps' ratings, the IP ratings in the sources),
+`stage_systems.py` (the probe and rain rows), `fs_sight.py` (the rain's
+directions and targets), `fs_systems_calc.py` (the DC cable's minimum
+radius), `fs_cov2.py` (EV 4.5.1 moves out to the per-enclosure row),
+`fs_rules.py`.
 
 ## Verification
 
-`python3 generators/fs_ev/build.py --port <port>`: EV 4.4.3, EV 4.5.1,
-EV 4.5.8 and the rain rows are carried and pass, each naming the cable,
-enclosure or opening it checked; the probe row fails when the TSMP
-cover is left open (a negative control), and the reach row fails for a
-phase cable with its last clamp removed.
+`python3 generators/fs_ev/build.py --port <port>`: `HV DC cables' bends
+(design)`, EV 4.5.1, EV 4.5.8 and the rain rows pass, each naming the
+cable, enclosure or opening it checked; the probe row fails when the
+TSMP cover is left open (a negative control).

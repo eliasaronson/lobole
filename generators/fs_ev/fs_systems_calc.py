@@ -402,6 +402,10 @@ def lv_budget():
 CABLE = {
     "hv_dc_16": {"what": "Coroplast 9-2611 FHLR2GCB2G 16 mm2, orange, "
                  "shielded, single core", "od_mm": 10.2, "kg_m": 0.22,
+                 # its bend: 4 x its OD laid fixed, ASSUMED as LAPP's
+                 # figure for the same FHLR2GCB2G construction (the
+                 # phase cables'); Coroplast's sheet for 9-2611 not read
+                 "bend_fixed_mm": 4.0 * 10.2,
                  "why": "16 mm2 Cu 0.142 kg/m, insulation, braid and jacket "
                         "(estimate: Coroplast publishes no kg/km)"},
     # each motor's three phases: LAPP OLFLEX HV EV T6 FHLR2GCB2G 1x4,

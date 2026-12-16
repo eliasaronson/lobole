@@ -918,6 +918,73 @@ def firewall_openings(d, top="Car"):
     return rows
 
 
+# the coolant hoses through the TS bay's skirt ahead of the SIS diagonal's
+# crossing (fs_hv.bay_skirt: D["info"]["bay_skirt"]["grommeted"]): a round
+# hole in each layer cut round the hose as the app lays it, this much all
+# round, with a split silicone grommet in it the model does not place
+# (the opening's allowance)
+SKIRT_HOLE_CLEARANCE = 0.5
+SKIRT_GROMMET_MM = 1.0
+
+
+def skirt_openings(d, D, top="Car"):
+    """A hole in each of the TS bay skirt's two layers where each hose
+    fs_hv.bay_skirt grommets crosses it (its low piece, ahead of the SIS
+    diagonal's crossing: the app lays those hoses up to 15 mm off their
+    drawn path, so the hole is cut round the run as laid). Returns a row
+    per hose and layer: the opening's id, its crossings' gaps, errors."""
+    import fs_hv as HV
+    sk = (D.get("info") or {}).get("bay_skirt") or {}
+    names = sk.get("grommeted") or []
+    if not names:
+        return []
+
+    def occ_ids(part):
+        d.call("set_active_part", part=part)
+        return {o["name"]: o["id"] for o in
+                d.call("list_occurrences")["occurrences"]}
+    top_ = occ_ids(top)
+    sysm = occ_ids("Systems (car)")
+    sub = next(k for k in sysm if k.startswith("TS bay and inverters"))
+    bay = occ_ids(f"Systems: {sub}") if f"Systems: {sub}" in {
+        p["name"] for p in d.call("list_parts")["parts"]} else None
+    if bay is None:
+        raise SystemExit("skirt_openings: no part for the systems' "
+                         f"sub-assembly {sub!r}")
+    d.call("set_active_part", part=top)
+    routes = {r["name"]: r["id"] for r in d.call("list_routes")["routes"]}
+    rows = []
+    for layer in (HV.SKIRT_AL, HV.SKIRT_IN):
+        d.call("set_active_part", part=layer)
+        body = next((b["created_by"] for b in d.call("get_state")["bodies"]
+                     if b.get("name") == "skirt"), None)
+        d.call("set_active_part", part=top)
+        if body is None:
+            raise SystemExit(f"skirt_openings: {layer} has no body 'skirt'")
+        for rn in names:
+            if rn not in routes:
+                raise SystemExit(f"skirt_openings: no route {rn!r}")
+            a = d.request("add_opening", {
+                "panel": {"occurrence": top_["Systems (car)"],
+                          "inner_path": [sysm[sub], bay[layer]],
+                          "body_id": body},
+                "name": f"{rn} through the {layer}",
+                "through": [{"route": routes[rn]}], "shape": "round",
+                "clearance_mm": SKIRT_HOLE_CLEARANCE,
+                "allowance": {"for": "grommet", "mm": SKIRT_GROMMET_MM}},
+                timeout=1200)
+            o = a.get("opening") or {}
+            rows.append({"route": rn, "layer": layer,
+                         "opening": o.get("id"),
+                         "gap_mm": [round(c["gap_mm"], 2)
+                                    for c in o.get("crossings", [])],
+                         "notch": any(x.get("notch") for x in
+                                      o.get("outlines") or []),
+                         "errors": (a.get("errored_openings") or [])
+                         + ([o["error"]] if o.get("error") else [])})
+    return rows
+
+
 def vent_openings(d, top="Car"):
     """A hole in the undertray where each catch can's vent hose passes it
     to its end under the undertray (T 7.2.9: out of the bodywork), round,
@@ -1294,6 +1361,180 @@ def harness_lengths(D, g):
                     "straight_mm": round(straight, 0),
                     "excess_pct": round(100 * (L / straight - 1), 1)})
     return out
+
+
+# EV 4.4.3: TS wiring outside the RPE cannot reach the cockpit opening or
+# the driver wherever it breaks. A broken cable's free end swings about the
+# hold on its side of the break (a clip, a gland, the duct's end), no
+# further than the cable's length from that hold to the next: a ray from
+# each hold in every direction, out to that length, meets the first solid
+# in its way (a cable does not pass through a panel or a tube), and fails
+# where that is the driver or where it passes into the cockpit opening's
+# template (T 4.1.1) first. A hold that moves with a wheel (the motor's
+# gland) is cast from where the upright puts it at each end of the travel
+# and (front) the rack at either lock and straight ahead
+# (fs_hardpoints' kinematics).
+REACH_RAYS = 2000
+REACH_STEP_MM = 10.0        # the opening's prism sampled along each ray
+DRIVER_OCC = "Driver"
+REACH_IGNORE = ("Phase cables", "Motor lead gland", "P-clip 12 mm",
+                "Harness clip tabs")
+
+
+def gland_poses(axle, P):
+    """Where the upright carries a point P (the left corner's, car frame)
+    over the travel's ends and static, and at the front the rack at
+    either lock and straight ahead: a list of points."""
+    import fs_hardpoints as H
+    hp = H.load()
+    g = H.corner(axle, hp["solution"][axle])
+    lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
+    racks = (-lock, 0.0, lock) if axle == "front" else (0.0,)
+    out = []
+    P = np.asarray(P, float)
+    for rack in racks:
+        for tz in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
+            x = H.solve_pose(g, tz, rack)
+            out.append(H.pose_points(g, x)[1](P))
+    return out
+
+
+def phase_holds(D):
+    """Each motor lead outside the RPE as (cable, hold, points, free
+    length): held at the chassis (the rear's last P-clip on the lower rail,
+    the front's at the duct's end) and at its gland on the motor (where
+    the upright carries it: gland_poses); its free length between them
+    its length along the run."""
+    R = {r["name"]: r for r in D["routes"]}
+    out = []
+    mir = np.diag([1.0, -1.0, 1.0])
+    rear = np.asarray(R["phase cable rear L"]["points"], float)
+    x_clip = 1272.0         # fs_systems.clips: its clip on the rear rail
+    q, _ = SY.on_route(rear, x_clip)
+    i0 = int(np.argmax(rear[:, 0] > x_clip))
+    tail = np.vstack([q, rear[i0:]])
+    L_r = SY.route_length(tail)
+    front = R.get(SY.PHASE_FRONT)
+    fp = np.asarray(front["points"], float)
+    L_f = float(SY.PHASE_FRONT_LEN)
+    gl = {"rear": gland_poses("rear", rear[-1]),
+          "front": gland_poses("front", fp[-1])}
+    for right in (False, True):
+        M = mir if right else np.eye(3)
+        tag = " (R)" if right else ""
+        out.append((f"phase cable rear{tag}", "clip on the rear lower rail",
+                    [M @ q], L_r))
+        out.append((f"phase cable rear{tag}", "gland on the motor",
+                    [M @ p for p in gl["rear"]], L_r))
+        out.append((f"phase cable front{tag}", "the duct's end",
+                    [M @ fp[0]], L_f))
+        out.append((f"phase cable front{tag}", "gland on the motor",
+                    [M @ p for p in gl["front"]], L_f))
+    return out
+
+
+def _in_poly(x, y, poly):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def ev_4_4_3_reach(d, D, g, top="Car with driver"):
+    """EV 4.4.3's reach (above): per cable, each hold's rays, what the
+    nearest of them first met and whether any reached the driver or the
+    cockpit opening. Returns {cable: {...}, "pass": bool}."""
+    import fs_mount as FMn
+    TW = FMn.Tree(d, top)
+    ign = [{"occurrence": "/".join(str(i) for i in lf["ids"])}
+           for k, lf in TW.leaves.items()
+           if lf["part"].startswith(REACH_IGNORE)]
+    lay = getattr(g, "lay", {}) or {}
+    opening = T.opening_template(lay["opening_x"]) \
+        if "opening_x" in lay else None
+    z_open = lay.get("opening_z_bottom")
+    out, ok_all = {}, True
+    d.call("set_active_part", part=top)
+    for cable, hold, Ps, L in phase_holds(D):
+        R_ = float(L)
+        a = d.request("ray_cast", {
+            "origins_mm": [[float(v) for v in P] for P in Ps],
+            "directions": {"sphere": REACH_RAYS}, "max_mm": R_,
+            "ignore": ign}, timeout=600)
+        driver, into, firsts = 0, 0, {}
+        for ry in a.get("rays") or []:
+            hit = ry.get("hit")
+            occ = ry.get("occurrence") or ""
+            dist = float(ry.get("distance_mm") or R_) if hit else R_
+            if hit:
+                nm = occ.split("/")[-1]
+                firsts[nm] = min(firsts.get(nm, 1e9), dist)
+                # (the driver's own occurrence, by its whole name: the
+                # push bar is under "Driver safety, IA and jacking")
+                if DRIVER_OCC in occ.split("/"):
+                    driver += 1
+                    continue
+            if opening is not None and z_open is not None:
+                o = np.asarray(ry["origin_mm"], float)
+                u = np.asarray(ry["direction"], float)
+                u = u / max(np.linalg.norm(u), 1e-12)
+                for t in np.arange(0.0, dist, REACH_STEP_MM):
+                    q = o + u * t
+                    if q[2] >= z_open and _in_poly(q[0], q[1], opening):
+                        into += 1
+                        break
+        ok_ = driver == 0 and into == 0
+        ok_all = ok_all and ok_
+        row = out.setdefault(cable, {"holds": [], "pass": True})
+        row["holds"].append({
+            "hold": hold, "at_mm": [[round(float(v), 1) for v in P]
+                                    for P in Ps],
+            "free_mm": round(float(L), 1),
+            "rays": len(a.get("rays") or []), "to_driver": driver,
+            "into_opening": into,
+            "nearest": sorted(((round(v, 1), k) for k, v in firsts.items()),
+                              key=lambda x: x[0])[:4]})
+        row["pass"] = row["pass"] and ok_
+    out["pass"] = ok_all
+    return out
+
+
+def dc_bends(D):
+    """The HV DC runs' bends against the cable maker's minimum
+    (fs_systems_calc.CABLE["hv_dc_16"]): each run's bend radius as drawn
+    (the Pipe's former) and the largest its corners admit (each corner's
+    tangent no longer than half the shorter leg beside it)."""
+    import math
+    lim = SC.CABLE["hv_dc_16"]["bend_fixed_mm"]
+    rows = {}
+    for r in D["routes"]:
+        if not r["name"].startswith("HV DC"):
+            continue
+        P = np.asarray(r["points"], float)
+        best = 1e9
+        for a, b, c in zip(P, P[1:], P[2:]):
+            u, v = b - a, c - b
+            la, lb = np.linalg.norm(u), np.linalg.norm(v)
+            if la < 1e-9 or lb < 1e-9:
+                continue
+            th = math.acos(max(-1.0, min(1.0, float(u @ v) / (la * lb))))
+            if th < 1e-3:
+                continue
+            best = min(best, min(la, lb) / 2.0 / math.tan(th / 2.0))
+        rb = float(r.get("bend_r") or 0.0)
+        rows[r["name"]] = {"radius_mm": round(min(rb, best), 1),
+                           "corners_admit_mm": round(best, 1)}
+    ok_ = bool(rows) and all(v["radius_mm"] >= lim for v in rows.values())
+    return {"id": "HV DC cables' bends (design)",
+            "summary": "each HV DC run (Coroplast 9-2611 16 mm2) bent no "
+            f"tighter than the maker's fixed-laying minimum ({lim:g} mm)",
+            "result": "pass" if ok_ else "FAIL",
+            "value": {"limit_mm": lim, "runs": rows},
+            "how": "the generator's runs as drawn: the Pipe's former and "
+            "the largest radius each run's corners admit"}
 
 
 def masses(D):
@@ -2075,6 +2316,25 @@ def main():
     data["cov2"] = cv
     data["rules"] += cv_rows
     data["rules"].append(V.cockpit_row(data["cockpit_rays"]))
+    # EV 4.4.3: where a broken motor lead can reach (ray_cast from its
+    # holds), and the HV DC runs' bends against the cable maker's minimum
+    with st.step("EV 4.4.3: the motor leads' reach (ray_cast)"):
+        reach = ev_4_4_3_reach(d, D, g)
+    data["ev_4_4_3_reach"] = reach
+    import fs_rules as R_
+    data["rules"].append(R_.report(
+        "EV 4.4.3", reach["pass"],
+        {k: {"pass": v["pass"],
+             "holds": [{kk: h[kk] for kk in ("hold", "free_mm", "rays",
+                                              "to_driver", "into_opening")}
+                       for h in v["holds"]]}
+         for k, v in reach.items() if k != "pass"},
+        f"from each hold of each motor lead ({REACH_RAYS} rays over the "
+        "sphere, out to its free length to the next hold; the gland's from "
+        "each end of the travel and the lock): none meets the "
+        "driver or passes into the cockpit opening's template before "
+        "something solid (ray_cast on the car with its driver)"))
+    data["extra_rules"].append(dc_bends(D))
     with st.step("the rules as requirements (reported)"):
         sdk = FR.as_app(d)
         # what each line read: the car with its systems (the HV, the

@@ -582,6 +582,13 @@ def systems_sight(d, g, D):
                              [2], "runs": sorted(runs)}
     seals = [edge] + list(runs.values())
     fw = fw + seals
+    # the TS bay's skirt is sealed round the SIS diagonal it is cut for
+    # (its band's grommet) and round the coolant hoses through its holes
+    # (their split grommets): each, inside the skirt's two layers, is the
+    # skirt (T 4.8.5's sealed pass-through, as the main firewall's runs)
+    sk = skirt_seals(TW, D)
+    out["skirt_seals"] = sorted(sk)
+    fw = fw + list(sk.values())
     rows += blocked_rows(
         d, wd[WITH_DRIVER], src, DRIVER, z, fw, "T 4.8.2",
         "behind a firewall from the driver", SIGHT_SPACING_MM,
@@ -674,6 +681,29 @@ def firewall_seals(TW, D):
                                or lf["part"].startswith(fittings))):
             runs[k] = {"occurrence": _chain(lf), "clip": slab}
     return edge, runs
+
+
+def skirt_seals(TW, D):
+    """What passes through the TS bay's skirt clipped to its thickness
+    ({name: target}): the frame's members it is cut round (its band's
+    grommet seals on the SIS diagonal) and the hoses through its holes
+    (fs_hv.bay_skirt: D["info"]["bay_skirt"])."""
+    sk = (D.get("info") or {}).get("bay_skirt") or {}
+    if not sk.get("slab_y"):
+        return {}
+    y0, y1 = (float(v) for v in sk["slab_y"])
+    slab = [{"origin_mm": [0.0, y0, 0.0], "normal": [0.0, 1.0, 0.0]},
+            {"origin_mm": [0.0, y1, 0.0], "normal": [0.0, -1.0, 0.0]}]
+    out = {}
+    if sk.get("seal_members"):
+        out["frame: " + ", ".join(sk["seal_members"])] = {
+            "occurrence": _chain(TW[f"Car/{FRAME_LEAF}"]),
+            "bodies": list(sk["seal_members"]), "clip": slab}
+    for rn in sk.get("grommeted") or []:
+        lf = TW.leaves.get(f"Car/{rn}")
+        if lf is not None:
+            out[rn] = {"occurrence": _chain(lf), "clip": slab}
+    return out
 
 
 # the clauses whose every check is a row above: their data["rules"] line

@@ -830,11 +830,15 @@ RULES = [
          "doc", "fs_hv", note="the ESF"),
     Rule("EV 4.3.6", "TS and LV on one PCB: Table 3's spacing", {}, "doc",
          "fs_hv", note="the ESF (PCB layouts)"),
-    Rule("EV 4.4.3", "outboard motors: interlocks along the TS wiring and a "
-         "suspension member, the wiring cannot reach the driver, minimum "
-         "length outside the RPE", {}, "geo", "fs_hv",
-         note="not checked: fs-ts-wiring (the reach), formula-student-ev "
-         "(the interlocks along the TS wiring)"),
+    Rule("EV 4.4.3", "outboard motors: the TS wiring outside the RPE "
+         "cannot reach the cockpit opening or the driver wherever it "
+         "breaks", {}, "geo", "stage_systems"),
+    Rule("EV 4.4.3b", "outboard motors: interlocks along the TS wiring and "
+         "a suspension member; the wiring outside the RPE minimum length",
+         {}, "geo", "fs_hv",
+         note="not checked: formula-student-ev item 9 (the interlocks "
+         "along the TS wiring); the length outside the RPE is stated "
+         "(systems.json ev_4_4_3), no bound read"),
     Rule("EV 4.5.3", "TS wiring and its parts rated >= 85 C", {
         "min_c": 85.0}, "calc", "fs_hv", note="not checked: no plan holds "
          "it (EV 3.2.2's rating walk reads current only)"),
@@ -1042,6 +1046,8 @@ DESIGN = [
          "bends, clips, ends on their ports", {}, "geo", "stage_systems"),
     Rule("T 7.2 (hoses, design)", "the coolant hoses as routes, and each "
          "motor's over the travel and the lock", {}, "geo", "stage_systems"),
+    Rule("HV DC cables' bends (design)", "the HV DC runs bent no tighter "
+         "than the cable maker's minimum", {}, "geo", "stage_systems"),
     Rule("phase cables over the motion (design)", "each motor's phase "
          "cables at their cut length over the travel and the lock", {},
          "geo", "stage_systems"),

@@ -92,6 +92,12 @@ def main():
             if r["errors"] or r["fit"] != "pass":
                 st.fail("firewall_openings", r)
         d.call("set_active_part", part="Car")
+    with st.step("systems: the hoses through the TS bay's skirt"):
+        s["skirt_openings"] = SS.skirt_openings(d, D_sys, "Car")
+        for r in s["skirt_openings"]:
+            if r["errors"] or r["opening"] is None:
+                st.fail("skirt_openings", r)
+        d.call("set_active_part", part="Car")
     with st.step("systems: the catch cans' vents through the undertray"):
         s["vent_openings"] = SS.vent_openings(d, "Car")
         for r in s["vent_openings"]:

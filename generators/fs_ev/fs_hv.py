@@ -1543,6 +1543,9 @@ def footwell_cover(D, g):
 
 SKIRT_AL = "TS bay side skirt (aluminium 0.5)"
 SKIRT_IN = "TS bay side skirt insulator (FR4)"
+SKIRT_GROMMET = "Firewall grommet (TS bay skirt, SIS diagonal)"
+RETURN_Y0 = 255.0      # the skirt's return reaches in over the front plate
+RETURN_GAP = 0.5       # its pieces' ends off the tube and the duct passing
 
 
 def hz_ok(h, z0):
@@ -1559,11 +1562,15 @@ def bay_skirt(D, g):
     passed under the lid's edge to the driver's elbows."""
     y = 262.0
     x0, x1 = 750.0, 1150.0           # from ahead of the front plate
-    # (under the SIS diagonal's band it starts aft of the cold plates' two
-    # hoses, x 760-800, which the app lays up to 15 mm off their drawn
-    # path: the gap round them closed by a split grommet plate, not
-    # modelled; the lines of sight take the skirt from x0)
-    x0_low = 805.0
+    # (under the SIS diagonal's band too: the cold plates' two hoses cross
+    # it there, x 760-800, where the app lays them up to 15 mm off their
+    # drawn path, so their holes are the app's: an opening each, cut round
+    # the hose as laid with a split silicone grommet in it,
+    # stage_systems.skirt_openings, in car_joints. Before, the skirt began
+    # aft of them at x 805 and the LV battery saw the driver's arm through
+    # the gap: T 4.8.2's last lines)
+    x0_low = x0
+    x_grommet = 805.0                # a hose crossing ahead of this: grommeted
     z0, z1 = 76.0, SY.ENC["lid_z"]     # over the battery's feet
     lvb_feet_x = [b_["o"][0] + 12.0 for b_ in D.parts["LV battery feet"][
         "bodies"]]
@@ -1585,7 +1592,7 @@ def bay_skirt(D, g):
            drawing=True)
     # the coolant hoses that cross it (to and from the cold plates): a
     # grommeted hole each (T 4.8.5)
-    holes = []
+    holes, grommeted = [], []
     for r in D.routes:
         if r.get("kind") != "hose" and not r["name"].startswith("hose"):
             continue
@@ -1593,7 +1600,9 @@ def bay_skirt(D, g):
         for pa, pb in zip(P, P[1:]):
             if (pa[1] - y) * (pb[1] - y) < 0:
                 q = pa + (pb - pa) * (y - pa[1]) / (pb[1] - pa[1])
-                if x0_low < q[0] < x1 and z0 < q[2] < z1:
+                if x0_low < q[0] < x_grommet and z0 < q[2] < z1:
+                    grommeted.append(r["name"])
+                elif x0_low < q[0] < x1 and z0 < q[2] < z1:
                     holes.append((float(q[0]), float(q[2]),
                                   r["od"] + 2.0))
     low_h = [(hx, hz, dd) for hx, hz, dd in holes if hz < z_axis(hx)]
@@ -1630,6 +1639,57 @@ def bay_skirt(D, g):
                                poly, 0.5, hh))
         D.body(SKIRT_IN, plate(nm, (0.0, y + 1.5, 0.0), (1, 0, 0),
                                (0, 0, 1), poly, 1.5, hh))
+    # its front edge turned in to the TS bay front plate's face: a 2.5 mm
+    # slit between the plate's edge (|y| 259) and the skirt (261.5) let the
+    # LV battery's lines out ahead of the plate (T 4.8.2). The return
+    # stands against the plate's FR4 face, its aluminium on the TS side
+    # (x, z) in a plate (y, z): n = y x z = +x
+    # (in two pieces: the SIS diagonal and the front duct pass the plate's
+    # edge between them, each its own seal there -- the diagonal its
+    # band's grommet, the duct the plate's)
+    xr = SY.ENC["x"][0] - 2.5           # the front plate FR4's front face
+    incl = math.atan2(b_[2] - a_[2], math.hypot(b_[0] - a_[0],
+                                                b_[1] - a_[1]))
+    z_tube = z_axis(xr - 2.0) - m["od"] / 2.0 / math.cos(incl) - RETURN_GAP
+    duct = next(r for r in D.routes if r["name"] == "phase cable front L")
+    qd, _ = SY.on_route(duct["points"], xr - 1.0)
+    dh = DUCT_IN_W / 2.0 + DUCT_AL_T + DUCT_FR4_T + RETURN_GAP
+    for nm, za, zb in (("skirt return low", z0, z_tube),
+                       ("skirt return high", float(qd[2]) + dh, z1)):
+        ret = [(RETURN_Y0, za), (y - 0.5, za), (y - 0.5, zb),
+               (RETURN_Y0, zb)]
+        D.body(SKIRT_AL, plate(nm, (xr - 0.5, 0.0, 0.0), (0, 1, 0),
+                               (0, 0, 1), ret, 0.5))
+        D.body(SKIRT_IN, plate(nm, (xr - 2.0, 0.0, 0.0), (0, 1, 0),
+                               (0, 0, 1), ret, 1.5))
+    # the band round the SIS diagonal ahead of where it has crossed the
+    # skirt's plane (x0 .. x_band): a moulded silicone grommet between the
+    # skirt's low and high pieces, its bore the tube's own section (a Pipe
+    # of its diameter along its axis, subtracted), so it seals on the tube
+    # as the TS bay lid's do round the hoop's legs; the tube is the
+    # firewall within the skirt's thickness (fs_sight: D["skirt"]
+    # "seal_members"). The battery's lines passed the open band inboard of
+    # the tube (T 4.8.2)
+    D.part(SKIRT_GROMMET, "rubber", bought(
+        "generic", "silicone (VMQ) strip moulded to the skirt's band and "
+        "the SIS diagonal's oblique section", None, None, "moulded to the "
+        "drawing's outline (a silicone moulder's one-off), the skirt's 2 "
+        "mm", verified=False))
+    xg1 = min(x_band, x_up)
+    gpoly = [(x0, z_axis(x0) - band), (xg1, z_axis(xg1) - band),
+             (xg1, z_axis(xg1) + band), (x0, z_axis(x0) + band)]
+    gb = plate("band", (0.0, y + 1.5, 0.0), (1, 0, 0), (0, 0, 1), gpoly,
+               2.0, [])
+    ext = [a_ + (b_ - a_) * t for t in (0.0, 1.0)]
+    gb["cut_pipes"] = [([[float(v) for v in q] for q in ext],
+                        float(m["od"]))]
+    D.body(SKIRT_GROMMET, gb)
+    xg = (x0 + xg1) / 2.0
+    D.joint("clamp", (SKIRT_GROMMET, (xg, y, z_axis(xg) - band), "plane",
+                      None, (0, 0, -1)),
+            (SKIRT_AL, (xg, y, z_axis(xg) - band), "plane", None,
+             (0, 0, 1)), "the band's grommet bonded on the skirt's edge "
+            "under it")
     xm = (x_top + x1) / 2.0
     D.joint("clamp", (SKIRT_AL, (xm, y - 0.25, z1), "plane", None,
                       (0, 0, 1)),
@@ -1641,7 +1701,11 @@ def bay_skirt(D, g):
             (SKIRT_AL, (xm, y, (z0 + z1) / 2.0), "plane", None, (0, 1, 0)),
             "the skirt's FR4 bonded on its aluminium")
     D._skirt = {"x": [x0, x1], "y": y, "z": [z0, z1], "low": low,
-                "high": high}
+                "high": high, "grommeted": sorted(set(grommeted)),
+                # its two layers' slab (the aluminium 261.5-262, the FR4
+                # 262-263.5): what passes through it inside is the skirt
+                "slab_y": [y - 0.5, y + 1.5],
+                "seal_members": [m["name"]]}
     return {k: v for k, v in D._skirt.items()}
 
 
