@@ -684,13 +684,16 @@ def spacer_way(d, c, S, hand, rigid):
     y = hand * np.cross(n, t)
     top = np.asarray(c["foot_mm"], float) + n * st
     hb = bolt_at(S)
-    for du, dv in ((0.0, 0.0), (0.4 * WIDTH, 0.0), (-0.4 * WIDTH, 0.0),
-                   (0.0, -0.8 * POST_R), (0.0, hb), (0.0, hb + 0.8 * EAR)):
-        o = top + du * t + dv * y
-        r = d.call("ray_cast", origin_mm=[float(v) for v in o],
-                   direction=[float(v) for v in -n], all=True,
-                   max_mm=st - 0.3)
-        for h in r.get("hits") or []:
+    # (the six in one call: ray_cast takes a list)
+    rays = [{"origin_mm": [float(v) for v in top + du * t + dv * y],
+             "direction": [float(v) for v in -n], "all": True,
+             "max_mm": st - 0.3}
+            for du, dv in ((0.0, 0.0), (0.4 * WIDTH, 0.0),
+                           (-0.4 * WIDTH, 0.0), (0.0, -0.8 * POST_R),
+                           (0.0, hb), (0.0, hb + 0.8 * EAR))]
+    r = d.call("ray_cast", rays=rays)
+    for ry in r.get("rays") or []:
+        for h in ry.get("hits") or []:
             if h.get("occurrence") != c["on"]:
                 return f"{h.get('occurrence')} ({h.get('body')})"
     return None

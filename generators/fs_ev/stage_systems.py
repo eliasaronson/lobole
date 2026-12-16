@@ -345,6 +345,150 @@ def build_body(d, b):
 BUILD_ERRORS = []
 
 
+def body_calls(b):
+    """The add_feature calls that build body `b` without an answer between
+    them (a box, a revolved profile, a plate with its tapped holes), each
+    naming an earlier one by {"$ref": n} (1-based within the list), and
+    the 1-based index of the call that makes the body; None for a body
+    whose later features need an answer first (a pipe's former retried, a
+    sweep, a hull, a notch or a cut through it). The same features, in the
+    same order, as build_body adds them one call at a time."""
+    def af(f):
+        return {"method": "add_feature", "params": {"feature": f}}
+    k = b["k"]
+    if k == "box":
+        (x0, x1), (y0, y1), (z0, z1) = b["x"], b["y"], b["z"]
+        return [af({"type": "Sketch", "name": b["name"] + " profile",
+                    "plane": T._plane_xy(z0),
+                    "entities": T._poly([(x0, y0), (x1, y0), (x1, y1),
+                                         (x0, y1)])}),
+                af({"type": "Extrude", "name": b["name"],
+                    "sketch_id": {"$ref": 1}, "distance": float(z1 - z0),
+                    "mode": "new_body", "end_mode": "blind"})], 2
+    if k == "rev":
+        e, w = np.array(b["e"]), np.array(b["w"])
+        plane = {"origin": b["a"], "normal": [float(c) for c in
+                                              np.cross(e, w)],
+                 "uAxis": b["e"]}
+        ents = SH.rounded_entities([(r, z) for r, z, _ in b["prof"]],
+                                   [rr for _, _, rr in b["prof"]])
+        return [af({"type": "Sketch", "name": b["name"] + " profile",
+                    "plane": plane, "entities": ents}),
+                af({"type": "Revolve", "name": b["name"],
+                    "sketch_id": {"$ref": 1}, "axis": {
+                        "kind": "custom", "origin": b["a"],
+                        "direction": b["w"]},
+                    "angle_deg": 360.0, "mode": "new_body"})], 2
+    if k == "plate" and not (b.get("cuts") or b.get("cut_bodies")
+                             or b.get("cut_pipes")):
+        n = np.array(b["n"])
+        plane = {"origin": b["o"], "normal": b["n"], "uAxis": b["u"]}
+        outline = SH.rounded_entities(b["poly"], b["radii"]) \
+            if any(r > 0 for r in b.get("radii") or ()) \
+            else T._poly(b["poly"])
+        ents = outline + [_circle((a, c), dd) for a, c, dd in b["holes"]]
+        for lp in b.get("loops", []):
+            ents += T._poly(lp)
+        calls = [af({"type": "Sketch", "name": b["name"] + " sketch",
+                     "plane": plane, "entities": ents}),
+                 af({"type": "Extrude", "name": b["name"],
+                     "sketch_id": {"$ref": 1}, "distance": b["t"],
+                     "mode": "new_body", "end_mode": "blind"})]
+        for k_, (a_, c_, sz, dp, near) in enumerate(b.get("taps") or []):
+            t_ = float(b["t"])
+            o_ = np.asarray(b["o"], float) + \
+                (n * -0.5 if near else n * (t_ + 0.5))
+            nn = -n if near else n
+            calls.append(af({"type": "Sketch",
+                             "name": f"{b['name']} tap {k_ + 1}",
+                             "plane": {"origin": [float(c) for c in o_],
+                                       "normal": [float(c) for c in nn],
+                                       "uAxis": b["u"]},
+                             "entities": [_circle((a_, -c_ if near else c_),
+                                                  2.0)]}))
+            depth = (t_ + 1.0) if dp is None else dp + 0.5
+            calls.append(af({"type": "Hole",
+                             "name": f"{b['name']} {sz} tap {k_ + 1}",
+                             "hole_kind": "simple",
+                             "sketch_id": {"$ref": len(calls)},
+                             "depth": depth, "thread_depth": depth,
+                             "drill_point_deg": 180.0,
+                             "fit": {"thread": sz, "kind": "tapped"}}))
+        return calls, 2
+    return None
+
+
+def _shift_refs(x, by):
+    if isinstance(x, dict):
+        if set(x) == {"$ref"}:
+            return {"$ref": x["$ref"] + by}
+        return {k: _shift_refs(v, by) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_shift_refs(v, by) for v in x]
+    return x
+
+
+def _build_bodies(d, bodies, log=print):
+    """Each body's creating feature id, in order: the bodies body_calls
+    can say in one go as one batch (one regeneration, one round trip:
+    the car's systems were ~3000 add_feature calls), the rest one call at
+    a time; a batch the app refuses or whose regeneration fails is rolled
+    back and its bodies built one by one, so a body that fails is named
+    as before."""
+    fids = [None] * len(bodies)
+    pend = []                           # (index, calls, its creating call)
+
+    def one(i):
+        b = bodies[i]
+        try:
+            fids[i] = build_body(d, b)
+        except (SystemExit, Exception) as e:      # noqa: BLE001
+            # a failed body is the receipt's, not the whole build's: undo
+            # its half-made features and carry on
+            log(f"   error {d_part[0]} / {b['name']}: {str(e)[:160]}")
+            BUILD_ERRORS.append({"part": d_part[0], "body": b["name"],
+                                 "error": str(e)[:300]})
+            st = d.call("get_state")
+            for f in reversed(st.get("features", [])):
+                if f.get("name", "").startswith(b["name"]):
+                    d.call("delete_feature", feature_id=f["id"])
+
+    def flush():
+        if not pend:
+            return
+        calls, at = [], []
+        for i, cl, ci in pend:
+            at.append((i, len(calls) + ci))
+            calls += _shift_refs(cl, len(calls))
+        try:
+            r = d.request("batch", {"calls": calls, "rollback_on": "regen"},
+                          timeout=600.0)
+            bad = r.get("failed") or (r.get("regen") or {}).get("failed")
+        except Exception as e:      # noqa: BLE001 - one by one below
+            r, bad = None, str(e)
+        if r is not None and not bad:
+            res = r.get("results") or []
+            for i, n in at:
+                fids[i] = res[n - 1].get("id")
+        else:
+            for i, _, _ in pend:
+                one(i)
+        pend.clear()
+
+    for i, b in enumerate(bodies):
+        bc = body_calls(b)
+        if bc is None:
+            flush()
+            one(i)
+        else:
+            pend.append((i, bc[0], bc[1]))
+    flush()
+    return fids
+
+
+d_part = [""]
+
+
 def build_part(d, p, log=print):
     d.call("add_part", name=p["name"])
     d.call("set_active_part", part=p["name"])
@@ -354,21 +498,8 @@ def build_part(d, p, log=print):
         proc, mat = p["print"]
         ok(d.call("set_print_process", process=proc, material=mat),
            p["name"])
-    fids = []
-    for b in p["bodies"]:
-        try:
-            fids.append(build_body(d, b))
-        except (SystemExit, Exception) as e:      # noqa: BLE001
-            # a failed body is the receipt's, not the whole build's: undo
-            # its half-made features and carry on
-            log(f"   error {p['name']} / {b['name']}: {str(e)[:160]}")
-            BUILD_ERRORS.append({"part": p["name"], "body": b["name"],
-                                 "error": str(e)[:300]})
-            st = d.call("get_state")
-            for f in reversed(st.get("features", [])):
-                if f.get("name", "").startswith(b["name"]):
-                    d.call("delete_feature", feature_id=f["id"])
-            fids.append(None)
+    d_part[0] = p["name"]
+    fids = _build_bodies(d, p["bodies"], log)
     # the frames routes pass through (Design.frame): a port, a clip's bore
     for f in p.get("frames", []):
         rb = {"bore_mm": f["bore_mm"]}
@@ -1664,7 +1795,7 @@ def _frame_on(d, top, path, name, o, z, bore, stub):
     return ids
 
 
-def routes_over_motion(d, D):
+def routes_over_motion(d, D, restore=True):
     """Each run that moves with an upright -- the brake hoses, the motors'
     coolant tails and the phase cables -- over the corner's travel (the
     suspension's heave study, T 2.5.1's +-30 mm) by the rack to either lock
@@ -1941,8 +2072,14 @@ def routes_over_motion(d, D):
             "tire_clear_mm": round(clear["value"], 1) if clear else None,
             "failing": fails, "error": err[:2] or None,
             "pass": bool(passed), "poses": poses}
+    out["s"] = round(time.time() - t0, 1)
+    if not restore:
+        # (the caller drops this model: it saved the car before, and opens
+        # that again)
+        return out
     # every run back as built (its nodes, spans, length and clearance),
     # so the saved project is the one the static route_report reads
+    t1 = time.time()
     d.call("set_active_part", part="Car")
     out["restored"] = {}
     for rn, r in built.items():
@@ -1963,7 +2100,7 @@ def routes_over_motion(d, D):
         d.request("remove_route", {"route": nm})
     d.call("remove_occurrence", id=mo)
     d.call("delete_part", part=MARKERS)
-    out["s"] = round(time.time() - t0, 1)
+    out["restore_s"] = round(time.time() - t1, 1)
     return out
 
 
@@ -2179,7 +2316,12 @@ def main():
     data["ev_4_4_3"] = harness_lengths(D, g)
     data["requirements"] = data["zones"].get("rows", [])
     with st.step("runs over the travel and the lock (route_report study)"):
-        rom = routes_over_motion(d, D)
+        # checked on a model this stage then drops: the car saved first and
+        # opened again after, where putting 28 runs back as built (each a
+        # solve), the temporary cables and their markers took 30-45 s
+        ok(d.call("save_project", path=dst), "save before the motion")
+        rom = routes_over_motion(d, D, restore=False)
+        ok(d.call("open_project", path=dst), "open again")
         motion = rom["runs"]
         data["routes_over_motion"] = {k: v for k, v in rom.items()
                                       if k != "runs"}

@@ -363,6 +363,20 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
   a route now keys its inputs to the nanometre
   ([where the solve runs](../../docs/assemblies/routing.md#where-the-solve-runs)).
 
+- **The speed round's cheap ones** (2026-12-16, each measured alone):
+  the systems' parts are built a part at a time in one `batch` each
+  where no feature needs an answer before the next
+  (`stage_systems.body_calls`: a box, a revolved profile, a plate and
+  its tapped holes): built twice each way, alternated, in the car's
+  project, 56 and 37 s against 70 and 161 (in a fresh project the two
+  are even, ~20-26 s: the cost is the car's size per call). The systems
+  stage checks the runs over the motion on a model it then drops: it
+  saves the car (1.8 s) and opens it again (1.0 s) where putting the 28
+  runs back as built, the temporary cables and their markers took 31.5
+  s. T 7.2.3's lines are sampled at 50 mm ([lines of sight and
+  envelopes](#lines-of-sight-and-envelopes)): the sight step's app CPU
+  2153 -> 1793 s. A clip's spacer casts its six rays in one `ray_cast`.
+
 ## Modules
 
 | module | what |
@@ -2984,9 +2998,16 @@ points sampled off its own descriptors.
   The sources are every TS part inside the RPE (the
   outboard wheel motors' leads are EV 4.4.3's) and the TSAC's walls and
   lid; the plain water's are the radiators, pumps, header tanks, catch
-  cans, the fittings and every hose but the wheel motors'. Each is
-  sampled at 25 mm (`SIGHT_SPACING_MM`; a stated spacing thins a fine
-  tessellation to it, [line of sight](../../docs/inspect/README.md#line-of-sight)).
+  cans, the fittings and every hose but the wheel motors'. T 4.8.2's
+  sources are sampled at 25 mm (`SIGHT_SPACING_MM`; a stated spacing
+  thins a fine tessellation to it,
+  [line of sight](../../docs/inspect/README.md#line-of-sight)), T 7.2.3's
+  at 50 (`WATER_SPACING_MM`): on the car as built every row of either
+  rule had the same verdict at 25 and 50, and the 28 water rows' lines
+  took 67 s at 50 against 219 at 25 (one at a time, 2026-12-16). T
+  4.8.2's stay at 25 because they pass: a coarser sample is what could
+  pass a gap a finer one sees (the LV battery's case read 33 failing
+  lines at 25, 12 at 50).
 - **T 2.3.1**: `ray_cast` from a grid inside the cockpit
   (`fs_bodywork.cockpit_origins`, an origin inside a body dropped) in 96
   directions over the sphere, against what closes the cockpit (the frame,

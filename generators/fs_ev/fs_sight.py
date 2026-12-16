@@ -492,6 +492,12 @@ def is_water(part):
 # the TSAC: its container's front and top face the driver
 TSAC_SOURCES = ("TSAC wall U", "TSAC lid")
 SIGHT_SPACING_MM = 25.0
+# T 7.2.3's sources at twice that: every row's verdict the same at 25 and
+# 50 (2026-12-16, on the car as built: the 28 rows' lines checked in 219 s
+# at 25, 67 s at 50; each failing row still failing). T 4.8.2's stay at 25:
+# they pass, and a coarser sample is what could pass a gap a finer one
+# sees (the LV battery's case read 33 failing lines at 25, 12 at 50)
+WATER_SPACING_MM = 50.0
 
 
 def _z_cut():
@@ -628,7 +634,7 @@ def systems_sight(d, g, D):
                              for k, lf in wa.items()}, DRIVER,
         z, wc, "T 7.2.3",
         "covered from the driver",
-        SIGHT_SPACING_MM,
+        WATER_SPACING_MM,
         "every straight line from the plain-water part to the tallest "
         "driver below 100 mm over the helmet's bottom crosses a firewall "
         "or a cover")
