@@ -160,6 +160,7 @@ bool ToolIn(const AssemblyCut& cut, const glm::dmat4& planeToPart,
   out.plane.normal = n;
   out.plane.xDir = x;
   out.lengthMm = length;
+  out.pastPlaneMm = start - hair;
   out.loops = LoopsOf(cut);
   out.tag = (1ull << 62) | cut.id;
   return true;

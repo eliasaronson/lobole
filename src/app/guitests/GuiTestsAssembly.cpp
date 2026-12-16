@@ -4458,7 +4458,8 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
   // through a stack of two plates of one part, a third placed aside. The
   // row's menu pushes it; refused because the plate aside would be drilled
   // too, the row says so and offers every placement; that pushes it -- one
-  // Hole in the part, every plate drilled, the cut gone -- and one Ctrl+Z
+  // Hole in the part, every plate drilled (and still through once the plate
+  // is made thicker), the cut gone -- and one Ctrl+Z
   // takes the cut and the part back together.
   t = IM_REGISTER_TEST(engine, "assembly", "push_cut_from_the_model_panel");
   t->TestFunc = [](ImGuiTestContext* ctx) {
@@ -4543,6 +4544,24 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     for (const double v : volumes())
       IM_CHECK(std::abs(v - drilled) < 1e-3);
     IM_CHECK(!ctx->ItemExists(all.c_str()));
+
+    // The hole is the part's own through Hole, from the cut's plane: the
+    // plate made thicker afterwards is still drilled through, every
+    // placement of it.
+    {
+      Document* part = ui::PartDocById(*s_App, partId);
+      auto* block = dynamic_cast<BoxFeature*>(part->GetFeature(0));
+      IM_CHECK_SILENT(block != nullptr);
+      block->depth = 15.0;
+      part->Regenerate();
+      ctx->Yield(2);
+      const double thick = 40.0 * 40.0 * 15.0 - std::numbers::pi * 16.0 * 15.0;
+      for (const double v : volumes())
+        IM_CHECK(std::abs(v - thick) < 1e-3);
+      block->depth = 10.0;
+      part->Regenerate();
+      ctx->Yield(2);
+    }
 
     // One Ctrl+Z: the cut is back and the part as designed.
     ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);

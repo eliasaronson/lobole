@@ -186,6 +186,15 @@ std::string SlotName(const AppState& state, uint64_t slotId) {
   return "part " + std::to_string(slotId);
 }
 
+// Two placements of a part cut alike in its frame by a through cut that
+// keys from past the part (assemblycut::ToolIn) may see the cut's plane at
+// different heights above it. The part's one feature starts on the farthest:
+// each placement is then cut through everything under its own plane, and
+// the part grown towards it later still is.
+void Farther(assemblycut::Tool& kept, const assemblycut::Tool& other) {
+  kept.pastPlaneMm = std::min(kept.pastPlaneMm, other.pastPlaneMm);
+}
+
 std::string Listed(const std::vector<std::string>& names) {
   std::string out;
   for (size_t i = 0; i < names.size(); i++)
@@ -223,6 +232,8 @@ PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
     return fail(cutName + " has an error, so there is nothing to push: " +
                 (st == status.end() ? std::string("it cuts nothing")
                                     : st->second.error));
+  if (std::string why = assemblycut::PushRefusal(cut, gui); !why.empty())
+    return fail(cutName + " cannot be pushed into its parts: " + why);
   const assembly::CutStatus& cs = st->second;
 
   // What it cuts now: the top-level occurrences, in the order it cuts them.
@@ -323,9 +334,13 @@ PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
       plan = std::prev(plans.end());
     }
     plan->placements.push_back(t);
-    if (std::none_of(plan->tools.begin(), plan->tools.end(),
-                     [&](const auto& kt) { return kt.first == key; }))
+    const auto same =
+        std::find_if(plan->tools.begin(), plan->tools.end(),
+                     [&](const auto& kt) { return kt.first == key; });
+    if (same == plan->tools.end())
       plan->tools.emplace_back(key, std::move(tool));
+    else
+      Farther(same->second, tool);
     before[t] = SolidVolume(leaf->part);
   }
 
@@ -333,7 +348,7 @@ PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
   // cut already cuts the same way in its frame is covered (and leaves the
   // cut with the pushed ones); any other is refused unless allPlacements.
   std::vector<uint64_t> covered;
-  for (const PartPlan& plan : plans) {
+  for (PartPlan& plan : plans) {
     const auto pushedHere = [&](uint64_t occ) {
       return std::find(plan.placements.begin(), plan.placements.end(), occ) !=
              plan.placements.end();
@@ -349,6 +364,7 @@ PushCutResult PushAssemblyCut(AppState& state, uint64_t id,
         assemblycut::Tool tool;
         if (toolOf(f, tool) && plan.tools.size() == 1 &&
             assemblycut::KeyOf({tool}) == plan.tools.front().first) {
+          Farther(plan.tools.front().second, tool);
           covered.push_back(f.rootOccurrenceId);
           before[f.rootOccurrenceId] = SolidVolume(f.part);
           continue;

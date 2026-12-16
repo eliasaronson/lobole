@@ -13,6 +13,7 @@
 #include "core/AssemblyCut.h"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 class Feature;
@@ -34,12 +35,23 @@ namespace assemblycut {
 [[nodiscard]] Tool Reaching(const std::vector<Body>& bodies, const Tool& tool,
                             AssemblyCutKind kind);
 
-// The part's own features for `tool` (the cut placed in its frame): a sketch
-// on the tool's start plane -- a Point at each hole centre, or the outlines
-// as lines and circles -- and a Hole (the cut's diameter or fit, through or
-// the tool's length deep with a flat floor) or an Extrude cut into -normal
-// (through all or the tool's length). Both named after the cut. The cut
-// feature's sketch id is the caller's to set, once the sketch has one.
+// Why `cut` cannot be pushed as a part's own features ("it is ..."), or "":
+// a hole cut
+// both sides of its plane, since a part's Hole drills one way from its
+// sketch. `gui` words the way out in the GUI's terms.
+[[nodiscard]] std::string PushRefusal(const AssemblyCut& cut, bool gui);
+
+// The part's own features for `tool` (the cut placed in its frame), which
+// keep the cut's meaning when the part changes later: a sketch on the cut's
+// own plane (a hair out of it, as the tool starts) -- a Point at each hole
+// centre, or the outlines as lines and circles -- and a Hole (the cut's
+// diameter or fit, through, or the tool's length deep with a flat floor) or
+// an Extrude cut into -normal (through all, through all both ways for a
+// `bothSides` cut, or the tool's length). A blind cut so keeps its depth
+// from where the assembly cut starts, and a through one reaches through
+// whatever the part grows into. Both named after the cut. The cut feature's
+// sketch id is the caller's to set, once the sketch has one. A cut
+// PushRefusal refuses is not one to call this with.
 struct PartFeatures {
   std::unique_ptr<SketchFeature> sketch;
   std::unique_ptr<Feature> cut;

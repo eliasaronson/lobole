@@ -81,6 +81,11 @@ std::vector<opening::Loop> LoopsOf(const AssemblyCut& cut);
 struct Tool {
   opening::Plane plane;
   double lengthMm = 0.0;
+  // How far past the cut's own plane, along the normal, the prism starts
+  // beyond the hair every tool starts outside it: a through cut keyed from
+  // past the part's far side (ToolIn). Not in the key: a pushed cut starts
+  // on the cut's plane (AssemblyCutPush.h).
+  double pastPlaneMm = 0.0;
   std::vector<opening::Loop> loops;
   uint64_t tag = 0; // names the faces it makes (the cut's id, high bit set)
 };

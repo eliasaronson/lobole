@@ -56,11 +56,27 @@ Tool Reaching(const std::vector<Body>& bodies, const Tool& tool,
   return out;
 }
 
+std::string PushRefusal(const AssemblyCut& cut, bool gui) {
+  if (cut.kind == AssemblyCutKind::Hole && cut.throughAll && cut.bothSides)
+    return std::string("it is a hole through all both sides of its plane, "
+                       "and a part's Hole drills one way from its sketch: "
+                       "pushed, it would stop where the part ends now. ") +
+           (gui ? "Draw it on the face it is drilled from in the Cut tool, "
+                  "or cut it as an outline"
+                : "Cut it one way, from the face it is drilled from "
+                  "(both_sides false), or as an extrude outline, which a "
+                  "part cuts through all both ways");
+  return {};
+}
+
 PartFeatures FeaturesFor(const AssemblyCut& cut, const Tool& tool) {
   PartFeatures out;
   const std::string name = cut.name.empty() ? "Assembly cut" : cut.name;
-  const SketchPlane plane(tool.plane.origin, tool.plane.normal,
-                          tool.plane.xDir);
+  // On the cut's own plane, not where a through tool is keyed from past the
+  // part's far side: the part grown past that would stay uncut.
+  const SketchPlane plane(tool.plane.origin -
+                              tool.plane.normal * tool.pastPlaneMm,
+                          tool.plane.normal, tool.plane.xDir);
   out.sketch = std::make_unique<SketchFeature>(name + " sketch", plane);
   if (cut.kind == AssemblyCutKind::Hole) {
     double diameter = cut.holeDiameterMm;
@@ -93,8 +109,9 @@ PartFeatures FeaturesFor(const AssemblyCut& cut, const Tool& tool) {
   }
   auto extrude = std::make_unique<ExtrudeFeature>(
       name, 0, tool.lengthMm, ExtrudeMode::Cut, /*reversed=*/true);
-  extrude->endMode =
-      cut.throughAll ? ExtrudeEnd::ThroughAll : ExtrudeEnd::Blind;
+  extrude->endMode = !cut.throughAll ? ExtrudeEnd::Blind
+                     : cut.bothSides ? ExtrudeEnd::ThroughAllBoth
+                                     : ExtrudeEnd::ThroughAll;
   out.cut = std::move(extrude);
   return out;
 }

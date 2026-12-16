@@ -2522,9 +2522,10 @@ targets?, all_placements?}` makes the cut the parts' own
 (`ui::PushAssemblyCut`, `src/core/AssemblyCutPush.h`). `targets` are the
 top-level part placements the cut cuts; none, every one it cuts.
 
-**What each part gets.** The cut placed in the part's frame exactly as
-Flatten places it (`assemblycut::ToolIn`: its start plane and length), at
-the end of the part's history: a sketch on that plane and
+**What each part gets.** The cut placed in the part's frame as Flatten
+places it (`assemblycut::ToolIn`), at the end of the part's history: a
+sketch on the cut's own plane in that frame (a hair out of it, as the
+assembly's prism starts) and
 
 - for a hole, a Point at each hole centre that drills this part (the
   others are another part's) and a Hole of the cut's diameter or `fit
@@ -2534,13 +2535,23 @@ the end of the part's history: a sketch on that plane and
   tool's blind default, twice the diameter (what shows once Through all
   is unticked), not the cut's length;
 - for an extrude, its outlines as lines and circles and an Extrude cut into
-  the material, through all or as deep.
+  the material: `through_all`, `through_all_both` for a `both_sides` cut,
+  or as deep.
 
-A through-all cut starts on its own plane, or past the part's far side when
-the part lies wholly under the plane or the cut is `both_sides` -- which so
-becomes a through-all cut from that side. A part placed mirrored gets the
-cut reflected back into its own hand. Both features are named after the
-cut. The call answers the `parts` it wrote, each with its `occurrences` and
+**It means what the cut meant when the part changes.** The features say
+what the cut said, not where the part stood at the push: a through cut is
+the part's own through-all, so a part made longer or thicker afterwards is
+still cut through (one way from the plane, or both ways), and a blind cut
+keeps its depth from the cut's plane. Flatten keys a through cut from past
+the part's far side so that placements cut alike share one copy; the push
+does not start there, since a part grown past that point would keep the
+material it grew. Two placements of a part sharing one copy with the plane
+at different heights above them get the farthest of those planes. **A hole
+through all both sides is refused**: a part's Hole drills one way from its
+sketch, so it would stop where the part ends now; draw it from the face
+it is drilled from, or cut it as an outline. A part placed mirrored gets
+the cut reflected back into its own hand. Both features are named after
+the cut. The call answers the `parts` it wrote, each with its `occurrences` and
 the `features` it added.
 
 **The assembly side.** The pushed placements leave the cut's `targets`; a
@@ -2569,7 +2580,8 @@ that suppresses a feature by id never names them. A configuration whose
 parameters move the material is cut where the hole sits in the part's
 frame; the tool is placed from the pushed placement's own configuration.
 
-**Refused, nothing changed:** a cut with an `error`; a target that is not
+**Refused, nothing changed:** a cut with an `error`; a hole through all
+`both_sides`; a target that is not
 an occurrence, is named twice or is one the cut does not cut; a
 sub-assembly placement (push it from the sub-assembly's tab, where every
 placement of it gets it); a part that is not the project's to cut -- a

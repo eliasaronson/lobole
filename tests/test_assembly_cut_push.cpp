@@ -112,6 +112,22 @@ struct Two {
       cut.points = {glm::dvec2(0.0)};
     return cut;
   }
+  // Remakes `part`'s block to run from z0 up `thickness` in its frame, as a
+  // designer would after the push, and regenerates it: what the part's own
+  // features make of it now.
+  void Grow(uint64_t part, double z0, double thickness) {
+    Document* d = ui::PartDocById(state, part);
+    auto* box = dynamic_cast<BoxFeature*>(d->GetFeature(0));
+    REQUIRE(box != nullptr);
+    box->position.z = z0;
+    box->depth = thickness;
+    REQUIRE(d->Regenerate());
+    for (size_t i = 0; i < d->FeatureCount(); i++) {
+      INFO(d->GetFeature(i)->GetName());
+      CHECK(d->GetFeature(i)->GetError().empty());
+      CHECK(d->GetFeature(i)->GetWarning().empty());
+    }
+  }
   uint64_t Add(AssemblyCut cut) {
     std::string why;
     const uint64_t id = ui::AddAssemblyCut(state, std::move(cut), &why);
@@ -235,7 +251,7 @@ TEST_CASE("Pushed outlines become an Extrude cut: through all, both sides "
       const auto* e = dynamic_cast<const ExtrudeFeature*>(s.Last(part));
       REQUIRE(e != nullptr);
       CHECK(e->mode == ExtrudeMode::Cut);
-      CHECK(e->endMode == ExtrudeEnd::ThroughAll);
+      CHECK(e->endMode == ExtrudeEnd::ThroughAllBoth);
       CHECK(e->GetError().empty());
     }
     Same(before, s.Placements());
@@ -262,6 +278,152 @@ TEST_CASE("Pushed outlines become an Extrude cut: through all, both sides "
     CHECK(e->endMode == ExtrudeEnd::Blind);
     Same(before, s.Placements());
   }
+}
+
+// What is pushed keeps the assembly cut's meaning when the part changes
+// afterwards: the part's own feature is the cut as the assembly would make it
+// of the part as it is now, not of the part as it stood at the push.
+TEST_CASE("A pushed through cut still goes through a part grown after the "
+          "push",
+          "[assembly][assembly_cut]") {
+  opening::Loop rect;
+  rect.points = {{-8, -3}, {8, -3}, {8, 3}, {-8, 3}};
+  const double slot = 16.0 * 6.0;
+
+  SECTION("a hole from above the base, the base grown up and down") {
+    Two s;
+    AssemblyCut hole = s.OnTop(AssemblyCutKind::Hole, 12.0, 25.0);
+    hole.holeDiameterMm = 6.0;
+    const uint64_t id = s.Add(hole);
+    const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+    INFO(r.why);
+    REQUIRE(r.ok);
+    // Up to just under the cut's plane (z = 15), which it drills from.
+    s.Grow(s.basePart, 0.0, 14.0);
+    CHECK_THAT(s.Placements().at(s.base).volume,
+               WithinRel(1600.0 * 14.0 - HoleVolume(6.0, 14.0), 1e-6));
+    s.Grow(s.basePart, -30.0, 40.0);
+    CHECK_THAT(s.Placements().at(s.base).volume,
+               WithinRel(1600.0 * 40.0 - HoleVolume(6.0, 40.0), 1e-6));
+  }
+  SECTION("a hole from a plane far above both parts") {
+    // The part's through Hole starts on the cut's plane, 90 mm over the
+    // base: farther than the base's box is across, which a through Hole's
+    // bore must still reach past.
+    Two s;
+    AssemblyCut hole = s.OnTop(AssemblyCutKind::Hole, 12.0, 25.0);
+    hole.plane.origin.z = 100.0;
+    hole.holeDiameterMm = 6.0;
+    const uint64_t id = s.Add(hole);
+    const auto before = s.Placements();
+    const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+    INFO(r.why);
+    REQUIRE(r.ok);
+    Same(before, s.Placements());
+    s.Grow(s.basePart, -10.0, 40.0);
+    CHECK_THAT(s.Placements().at(s.base).volume,
+               WithinRel(1600.0 * 40.0 - HoleVolume(6.0, 40.0), 1e-6));
+  }
+  SECTION("an outline from above the base, the base grown up and down") {
+    Two s;
+    AssemblyCut cut = s.OnTop(AssemblyCutKind::Extrude, 15.0, 15.0);
+    cut.profile = {rect};
+    const uint64_t id = s.Add(cut);
+    const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+    INFO(r.why);
+    REQUIRE(r.ok);
+    s.Grow(s.basePart, 0.0, 14.0);
+    CHECK_THAT(s.Placements().at(s.base).volume,
+               WithinRel(1600.0 * 14.0 - slot * 14.0, 1e-6));
+    s.Grow(s.basePart, -30.0, 40.0);
+    CHECK_THAT(s.Placements().at(s.base).volume,
+               WithinRel(1600.0 * 40.0 - slot * 40.0, 1e-6));
+  }
+  SECTION("an outline both sides of the plane between the parts, each grown "
+          "across it") {
+    Two s;
+    AssemblyCut cut = s.OnTop(AssemblyCutKind::Extrude, 15.0, 15.0);
+    cut.plane.origin.z = 10.0;
+    cut.profile = {rect};
+    cut.bothSides = true;
+    const uint64_t id = s.Add(cut);
+    const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+    INFO(r.why);
+    REQUIRE(r.ok);
+    for (const uint64_t part : {s.basePart, s.lidPart}) {
+      const auto* e = dynamic_cast<const ExtrudeFeature*>(s.Last(part));
+      REQUIRE(e != nullptr);
+      CHECK(e->endMode == ExtrudeEnd::ThroughAllBoth);
+    }
+    s.Grow(s.basePart, -5.0, 30.0); // z -5..25, the plane at 10
+    s.Grow(s.lidPart, -20.0, 30.0); // z -20..10, the plane at 0
+    const auto now = s.Placements();
+    CHECK_THAT(now.at(s.base).volume,
+               WithinRel(1600.0 * 30.0 - slot * 30.0, 1e-6));
+    CHECK_THAT(now.at(s.lid).volume,
+               WithinRel(1600.0 * 30.0 - slot * 30.0, 1e-6));
+  }
+}
+
+TEST_CASE("A pushed blind cut keeps its depth from where the assembly cut "
+          "started",
+          "[assembly][assembly_cut]") {
+  SECTION("a pocket in the lid, the lid grown down") {
+    Two s;
+    opening::Loop rect;
+    rect.points = {{-8, -3}, {8, -3}, {8, 3}, {-8, 3}};
+    AssemblyCut pocket = s.OnTop(AssemblyCutKind::Extrude, 15.0, 15.0);
+    pocket.profile = {rect};
+    pocket.throughAll = false;
+    pocket.depthMm = 3.0;
+    const uint64_t id = s.Add(pocket);
+    const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+    INFO(r.why);
+    REQUIRE(r.ok);
+    const auto* e = dynamic_cast<const ExtrudeFeature*>(s.Last(s.lidPart));
+    REQUIRE(e != nullptr);
+    CHECK(e->endMode == ExtrudeEnd::Blind);
+    s.Grow(s.lidPart, -15.0, 20.0); // z -15..5: its top where it was
+    CHECK_THAT(s.Placements().at(s.lid).volume,
+               WithinRel(1600.0 * 20.0 - 16.0 * 6.0 * 3.0, 1e-6));
+  }
+  SECTION("a hole through the lid into the base, the base grown up") {
+    Two s;
+    AssemblyCut hole = s.OnTop(AssemblyCutKind::Hole, 20.0, 20.0);
+    hole.holeDiameterMm = 6.0;
+    hole.throughAll = false;
+    hole.depthMm = 7.0; // through the 5 mm lid, 2 mm into the base
+    const uint64_t id = s.Add(hole);
+    const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+    INFO(r.why);
+    REQUIRE(r.ok);
+    // Its floor stays 7 mm under the cut's plane (z = 15): the base grown
+    // to z = 12 is drilled 4 mm.
+    s.Grow(s.basePart, 0.0, 12.0);
+    CHECK_THAT(s.Placements().at(s.base).volume,
+               WithinRel(1600.0 * 12.0 - HoleVolume(6.0, 4.0), 1e-6));
+  }
+}
+
+TEST_CASE("A hole cut both sides of its plane is refused, nothing changed",
+          "[assembly][assembly_cut]") {
+  Two s;
+  AssemblyCut hole = s.OnTop(AssemblyCutKind::Hole, 12.0, 25.0);
+  hole.plane.origin.z = 10.0;
+  hole.holeDiameterMm = 6.0;
+  hole.bothSides = true;
+  const uint64_t id = s.Add(hole);
+  const size_t baseFeatures = s.Features(s.basePart);
+  const size_t lidFeatures = s.Features(s.lidPart);
+  const uint64_t version = s.state.assembly->Version();
+  const ui::PushCutResult r = ui::PushAssemblyCut(s.state, id, {}, false);
+  CHECK_FALSE(r.ok);
+  CHECK_THAT(r.why, ContainsSubstring("both sides"));
+  CHECK_THAT(r.why, ContainsSubstring("drills one way"));
+  CHECK(s.Features(s.basePart) == baseFeatures);
+  CHECK(s.Features(s.lidPart) == lidFeatures);
+  CHECK(s.state.assembly->Version() == version);
+  CHECK(s.state.assembly->GetCuts().size() == 1);
 }
 
 TEST_CASE("Pushing some targets leaves the cut on the rest", "[assembly]"
