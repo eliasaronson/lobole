@@ -4764,9 +4764,10 @@ def plumbing(D, g):
     # outboard of the catch can, x 1198-1288, |y| 306-396)
     q_up, _ = closest_on(ru, (x_p1 + 165.0, 300.0, 360.0))
     P_TO = (float(q_lo[0]), float(q_lo[1]) + 27.0, float(q_lo[2]) + 36.0)
-    # (the return beside the rail, outboard: under it the damper's
-    # reservoir stands up to z 339, over it the TS cover lies on the rail)
-    P_FROM = (float(q_up[0]), float(q_up[1]) + 35.0, float(q_up[2]) + 3.0)
+    # (the return beside the rail, outboard and up: it passes over the
+    # damper's reservoir, whose top stands at z 369 there, and the TS cover
+    # lies on the rail inboard of it)
+    P_FROM = (float(q_up[0]), float(q_up[1]) + 42.0, float(q_up[2]) + 26.0)
     # Each motor's hoses: few points, each a place the hose must pass
     # (a point on a straight between two of them is no bend), and two
     # P-clips on the fan shroud's outboard wall at the front, one on the
@@ -4902,8 +4903,8 @@ TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
              # (from its clip beside the upper rail free to the rear
              # port's elbow at its cut length: taut through three points
              # outboard of the rocker and behind the upper wishbone's rear
-             # leg it bent on 27.9 mm against 33; free it keeps 53.6 mm,
-             # 5.3 mm off the upper wishbone)
+             # leg it bent on 27.9 mm against 33; free it keeps its
+             # radius and 3 mm off the upper wishbone at static)
              "hose from the rear motor": []}
 
 
@@ -4921,10 +4922,11 @@ TAIL_LEN = {"hose to the front motor": 502.0,
             # travel (245.8 mm); it keeps 35 mm there, 8.5 mm off the
             # frame at static
             "hose to the rear motor": 258.0,
-            # the rear return: its run as built through its old points,
-            # 1.21 x its longest reach (310 mm); it keeps 36.6 mm over the
-            # travel
-            "hose from the rear motor": 375.0}
+            # the rear return: over the damper's reservoir from its raised
+            # clip, as short as its reach over the travel lets it be (longer,
+            # its slack lay into the damper's frame bolt; shorter, on the
+            # rocker's)
+            "hose from the rear motor": 345.0}
 # what each keeps off its neighbours at static: its P-clip on the shroud's
 # outboard wall holds it 1.8 mm off the radiator's side plate, and from
 # there the app's solve takes it 2.6 / 4.0 mm clear at the most (a sweep of

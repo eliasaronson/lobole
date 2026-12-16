@@ -124,7 +124,7 @@ def grade_fault(f):
 
 
 # T 10.1.6: in steering and suspension a screw of another type is allowed
-# where its equivalence to T 10.1.2 and T 10.1.3 is shown. The front
+# where its equivalence to T 10.1.2 and T 10.1.3 is shown. Each
 # rocker's pushrod screw is an ISO 10642 countersunk socket screw, 10.9,
 # its head sunk in the rocker's inboard plate (the frame's tube passes
 # that plate at full bump closer than any listed head stands proud:
@@ -166,7 +166,7 @@ LOCKS = (
      "mount's far ear, and the rocker pivots into their tabs: wired in "
      "pairs across the clevis"),
     (re.compile(r"/rocker_[FR][LR]$"), "safety wire (drilled head)",
-     "the damper eye's screw threaded into the rocker's outrigger "
+     "the damper eye's screw threaded into the rocker's eye plate's "
      "boss: wired to the rocker pivot's screw beside it"),
     (re.compile(r"/(hub|caliper)_"), "safety wire (drilled head)",
      "the disc's bolts into the hub and the caliper's into the upright, "

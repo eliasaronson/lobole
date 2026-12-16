@@ -479,16 +479,12 @@ def mate_ranges(d, asm, mates, cf, front, need=None):
     configuration; then written as the mates' limits, each end pulled in by
     the margin. The rack keeps its stop (the lock + 1 mm, T 2.8.3) where
     that is inside the range found: a rack that touches before its stop is
-    refused. At the rear the ranges are found and kept in the receipt but
-    not written: its pushrod meets the rocker's damper eye bolt from +19
-    mm of bump and the rocker itself before +30 (README "Mate ranges"), so
-    limits there would stop the heave the corner is checked over.
+    refused.
 
-    `need` {mate: (least, most)}: what the studies drive the mate over.
-    Where the limits are written, a range found inside it is refused as
-    soon as that mate's range is found (the studies would stop on the
-    limit), not after the other mates' ranges (~8-12 s each) and the
-    studies."""
+    `need` {mate: (least, most)}: what the studies drive the mate over. A
+    range found inside it is refused as soon as that mate's range is found
+    (the studies would stop on the limit), not after the other mates'
+    ranges (~8-12 s each) and the studies."""
     d.call("set_active_part", part=asm)
     plan = [(f"{k}_{s}", "heave") for k in ("lca", "uca", "rocker")
             for s in FS.SIDES]
@@ -509,7 +505,7 @@ def mate_ranges(d, asm, mates, cf, front, need=None):
         row["excluded"] = [f"{x['a_name']} / {x['b_name']}"
                            for x in r.get("excluded", [])]
         found[mn] = row
-        if front and need and mn in need and turns:
+        if need and mn in need and turns:
             lo_n, hi_n = need[mn]
             for end in ("min", "max"):
                 v = row[end]["limit_deg"]
@@ -526,9 +522,6 @@ def mate_ranges(d, asm, mates, cf, front, need=None):
     d.call("set_active_configuration", id=0)
     lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
     for mn, row in found.items():
-        if not front:
-            row["written"] = None       # found, not written (the docstring)
-            continue
         turns = row["dof"] == "rotation"
         u = "deg" if turns else "mm"
         m = RANGE_MARGIN_DEG if turns else RANGE_MARGIN_MM

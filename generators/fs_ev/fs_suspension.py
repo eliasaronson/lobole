@@ -671,8 +671,9 @@ def eye_bolt_notch(B, key, g, s, bodies):
         # (the rocker's damper arm and the outrigger plate beside the eye
         # too: the rocker grazed the ear's edge)
         for i, e in enumerate(list(out)):
-            cut = B.cyl(f"{key} arm cut {k} {i}", mir(gp["RKA"], s),
-                        mir(gp["RKD0"], s), 2.0 * (13.0 + EYE_BOLT_CLEAR))
+            a_, b_, r_ = H.damper_arm(gp)
+            cut = B.cyl(f"{key} arm cut {k} {i}", mir(a_, s), mir(b_, s),
+                        2.0 * (r_ + EYE_BOLT_CLEAR))
             out[i] = B.boolean(f"{key} arm notch {k} {i}", e, cut,
                                "subtract")
         ou = H.unit(gp["RKU"]) * H._outrigger_u(gp)
@@ -1624,7 +1625,9 @@ def leg_blade(B, name, jb, pivot, od, leg_od=WISHBONE_TUBE[0]):
 def rocker_plates(B, m, u, J, s):
     """The rocker's two plates square to its axis, ROCKER_GAP apart: each
     a Y of three arms (the hub's circle to each eye's), unioned, a hole at
-    each eye and the hub's at the pivot."""
+    each eye and the hub's at the pivot. Where the damper's arm stands
+    outside them (`damper_outside`) each has the two other arms and
+    `outrigger` makes the damper's."""
     c0 = m("RKA")
     w = HW.perp(m("RKP") - c0, u)
     v = np.cross(u, w)
@@ -1634,13 +1637,18 @@ def rocker_plates(B, m, u, J, s):
     # it, and its bosses (oblique_bosses) carry it
     hb = jb["row"]["d_mm"] + 2 * ((HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
                                   * math.tan(tilt) + 1.0)
-    # the pushrod's screw countersunk in the inboard plate (susp_hardware)
+    # the pushrod's screw countersunk in the inboard plate, the side its
+    # head is on (susp_hardware)
     csk = J[("rkp", s)].get("std") == "iso10642"
+    head = J[("rkp", s)].get("head_toward", 1.0)
     R_HUB, R_EYE_ARM = 15.0, 9.0
     arms = []
     # (the damper's arm in the plates' plane: its eye may stand beside
     # them, RKD0 is where its arm ends)
-    for k, hd in (("RKP", 8.0), ("RKD0", 8.0), ("RKB", hb)):
+    ks = [("RKP", 8.0), ("RKD0", 8.0), ("RKB", hb)]
+    if J[("rkd", s)].get("damper_outside"):
+        ks.pop(1)
+    for k, hd in ks:
         p = m(k) - c0
         x, y = float(p @ w), float(p @ v)
         pts = []
@@ -1672,15 +1680,15 @@ def rocker_plates(B, m, u, J, s):
         body = ids[0]
         for i in ids[1:]:
             body = B.boolean(f"plate {tag} union", body, i, "union")
-        if sg < 0 and csk:
+        if csk and sg * head > 0:
             # the inboard plate's countersink for the pushrod's screw
             # (susp_hardware: its head flush, the frame's tube beside it)
             p_ = m("RKP")
-            face = p_ - u * float((p_ - c0) @ u) - \
-                u * (HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
+            face = p_ - u * float((p_ - c0) @ u) + \
+                u * sg * (HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
             r0 = HW.ROCKER_CSK_D / 2.0
             cs = B._add({"type": "Sketch", "name": "rkp countersink sketch",
-                         "plane": {"origin": L(face), "normal": L(u),
+                         "plane": {"origin": L(face), "normal": L(-sg * u),
                                    "uAxis": L(any_perp(u))},
                          "entities": [{"type": "circle",
                                        "center": [0.0, 0.0],
@@ -1691,21 +1699,24 @@ def rocker_plates(B, m, u, J, s):
                            "distance": float(HW.ROCKER_PLATE_T),
                            "taper_deg": 45.0, "mode": "new_body"},
                           "rkp countersink")["id"]
-            B.boolean("plate - countersunk", body, cone, "subtract")
+            B.boolean(f"plate {tag} countersunk", body, cone, "subtract")
 
 
 def outrigger(B, m, u, J, s):
     """The damper eye's clevis beside the rocker: an outrigger plate along
     the damper's arm at twice the eye's offset less the side plate, a rib
     from the side plate to it along the arm (clear of the eye), the bosses
-    the eye's ball bears on."""
+    the eye's ball bears on. With `damper_outside` (the rear) the inner ear
+    is a plate of its own on the side plate's outside, from the hub's
+    circle to the eye: the pushrod, between the rocker's plates, swings
+    past it into bump (README "Mate ranges")."""
     j = J[("rkd", s)]
     d = j.get("outrigger")
     if d is None:
         return
     sg = 1.0 if d > 0 else -1.0
     t = HW.ROCKER_PLATE_T
-    side = HW.ROCKER_GAP / 2 + t                  # the side plate's outside
+    side = abs(d) - j["gap_mm"] / 2               # the inner ear's outside
     o_in = 2 * abs(d) - side                      # the outrigger's inside
     c0 = m("RKA")
     p_eye = m("RKD0")
@@ -1715,6 +1726,17 @@ def outrigger(B, m, u, J, s):
     x1, y1 = e2(p_eye)
     # (from past halfway out the arm: the pivot's mount reaches 40 mm round
     # the pivot, so the outrigger stays outside that circle)
+    if j.get("damper_outside"):
+        arm = [(r * math.cos(2 * math.pi * i / 24) + cx,
+                r * math.sin(2 * math.pi * i / 24) + cy)
+               for (cx, cy, r) in ((0.0, 0.0, 15.0), (x1, y1, 9.0))
+               for i in range(24)]
+        hull = _hull(arm)
+        B.extrude("damper plate", c0 + u * (side - t if sg > 0 else -side),
+                  u, w, [_line(hull[i], hull[(i + 1) % len(hull)])
+                         for i in range(len(hull))]
+                  + [{"type": "circle", "center": [0.0, 0.0],
+                      "radius": 11.0}], t)
     xs, ys = 0.58 * x1, 0.58 * y1
     pts = []
     for (cx, cy, r) in ((xs, ys, 9.0), (x1, y1, H.OUTRIGGER_END_R)):

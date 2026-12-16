@@ -247,7 +247,12 @@ AXLE = {
              # at full droop (motor_clearance)
              "prl_in": PRL_IN + 10.0,
              "rkp": (-30.0, 215.0, 395.0), "damper_dir": (-1.0, 0.0, 0.0),
-             "arb_dir": 1.0},
+             "arb_dir": 1.0,
+             # the pushrod and the damper stand 74 deg apart, so the
+             # rocker's damper arm turns over the pushrod into bump: the
+             # arm is a plate outside the rocker's two, beside the pushrod
+             # (damper_plate_side; README "Mate ranges")
+             "damper_arm": "outside"},
 }
 # Steering lock at the inner wheel. The tightest FS hairpin is ~4.5 m
 # outside radius: the outer front wheel at ~4.4 m needs asin(1540/4400) =
@@ -399,6 +404,9 @@ def add_rocker(axle, g, r2):
     g["RKD"] = g["RKD"] + u * doff
     g["DMF"] = g["DMF"] + u * doff
     g["DOFF"] = doff
+    # where the damper's arm stands (damper_plate_side): in the rocker's
+    # two plates, or on the outside of the one beside the damper
+    g["DARM"] = L.get("damper_arm", "plates")
     # the reservoir's angle about the damper's axis (deg from the rocker's
     # axis made square to the damper, toward ed x that): the frame eye's
     # bolt is square to it (Öhlins' frame: x the eye, z the reservoir)
@@ -1362,10 +1370,14 @@ def moving_parts(g, axle=None):
     cbar = g["ARBC"].copy()
     cbar[1] = 2.0
     # the rocker is two 5 mm plates 16 apart (fs_suspension): 26 mm thick
-    # along its axis, 18 wide at its arms' ends
+    # along its axis, 18 wide at its arms' ends; the pushrod arm on past
+    # its eye by the plate's rim round the countersunk screw (its end met
+    # the rear upper rail at 18 mm of bump, where the arm cut square at
+    # the eye read clear: mate_range on the built car)
     return [("pushrod", g["PRL"] + ep * 15, g["RKP"] - ep * 15, 15.88 / 2),
-            ("rocker arm p", g["RKA"], g["RKP"], 13.0),
-            ("rocker arm d", g["RKA"], g.get("RKD0", g["RKD"]), 13.0),
+            ("rocker arm p", g["RKA"], g["RKP"] + ROCKER_P_RIM * unit(
+                g["RKP"] - g["RKA"]), 13.0),
+            ("rocker arm d",) + damper_arm(g),
             ("rocker arm b", g["RKA"], g["RKB"], 13.0),
             # the outrigger plate that makes the damper eye's clevis
             # (fs_suspension: ROCKER_PLATE_T beyond the eye's gap)
@@ -1397,14 +1409,62 @@ def posed(g, travel, x0=None):
     return out
 
 
+ROCKER_P_RIM = 11.6    # fs_suspension.rocker_plates: susp_hardware.
+#                        ROCKER_CSK_D / 2 and 2.5 mm
+ROCKER_T = 5.0         # susp_hardware.ROCKER_PLATE_T
+ROCKER_SIDE = 13.0     # a rocker plate's outside from its middle plane
+#                        (susp_hardware: half the 16 mm gap and the plate)
+
+
+def damper_plate_side(g):
+    """mm from the rocker's middle plane to the outside of the damper
+    clevis' inner ear. `DARM` "plates" (the front): the rocker's own side
+    plate, the damper's arm cut in both plates. "outside" (the rear): a
+    plate of its own on that side plate's outside, no arm in the plates
+    themselves, so the pushrod swings past the damper's arm instead of
+    into it (the arms are 74 deg apart there: README "Mate ranges")."""
+    return ROCKER_SIDE + (ROCKER_T if g.get("DARM") == "outside" else 0.0)
+
+
+def damper_arm(g):
+    """The rocker's damper arm as a rod (a, b, radius): both plates', or
+    the one plate outside them (its 18 mm width round its middle)."""
+    a = np.asarray(g["RKA"], float)
+    b = np.asarray(g.get("RKD0", g["RKD"]), float)
+    if g.get("DARM") != "outside":
+        return a, b, 13.0
+    o = unit(g["RKU"]) * math.copysign(
+        damper_plate_side(g) - ROCKER_T / 2, g["DOFF"])
+    return a + o, b + o, 9.0
+
+
+def _plate_clear(p0, p1, rad, g, n=96):
+    """mm between a rod and the damper's arm as the plate it is (DARM
+    "outside"): 18 wide with round ends, ROCKER_T thick, square to the
+    rocker's axis. The rod's axis sampled."""
+    a, b, hw = damper_arm(g)
+    u = unit(g["RKU"])
+    t = np.linspace(0.0, 1.0, n + 1)[:, None]
+    P = p0[None, :] + t * (p1 - p0)[None, :]
+    off = (P - a) @ u
+    Q = P - off[:, None] * u[None, :]
+    ab = b - a
+    s = np.clip((Q - a) @ ab / (ab @ ab), 0.0, 1.0)
+    flat = np.linalg.norm(Q - a - s[:, None] * ab[None, :], axis=1) - hw
+    return float(np.hypot(np.maximum(flat, 0.0),
+                          np.maximum(np.abs(off) - ROCKER_T / 2,
+                                     0.0)).min()) - rad
+
+
 def _outrigger_u(g):
     """Where along the rocker's axis its outrigger plate's middle is: the
-    damper's eye at DOFF, its inner ear the rocker's side plate (whose
-    outside is at 13), the outer ear as far out again, 5 mm thick."""
+    damper's eye at DOFF, its inner ear damper_plate_side out, the outer
+    ear as far out again, ROCKER_T thick."""
     d = g.get("DOFF", 0.0)
     if abs(d) < 1e-6:
         return 0.0
-    return math.copysign(2 * abs(d) - 13.0 + 2.5, d)
+    return math.copysign(2 * abs(d) - damper_plate_side(g)
+                         + ROCKER_T / 2, d)
 
 
 def _keep_out():
@@ -1542,6 +1602,12 @@ def part_clearance(g, skip=(), only=None):
     for x, y in PART_PAIRS:
         if x in mp and y in mp and (only is None or x in only
                                     or y in only):
+            if (x, y) == ("pushrod", "rocker arm d") and \
+                    g.get("DARM") == "outside":
+                # (side by side, 5 mm between: the rod round the plate
+                # reads them crossed)
+                out[f"{x} / {y}"] = round(_plate_clear(*mp[x], g), 1)
+                continue
             out[f"{x} / {y}"] = round(_pair_clear(*mp[x], *mp[y]), 1)
     if only is not None:
         out = {k: v for k, v in out.items()
@@ -2138,9 +2204,6 @@ def pivot_tab_rods(g, k):
     return out
 
 
-HW_GAP_HALF = 8.0   # susp_hardware.ROCKER_GAP / 2: the plates' inner faces
-
-
 def damper_eye_bolt(g):
     """The damper's rocker-eye screw as a rod (an M8 with its head and
     washer, r 8), across the clevis the damper stands in beside the rocker
@@ -2158,7 +2221,7 @@ def damper_eye_bolt(g):
     if g.get("AXLE") == "front":
         b = g["RKD0"] + u * (_outrigger_u(g) + s * 2.5)
     else:
-        a = g["RKD0"] + u * s * (HW_GAP_HALF + 1.0)
+        a = g["RKD0"] + u * s * (damper_plate_side(g) - ROCKER_T + 1.0)
         b = g["RKD0"] + u * (_outrigger_u(g) + s * (2.5 + 9.0))
     return ("damper eye bolt", a, b, 8.0)
 

@@ -35,7 +35,7 @@
     "doff": -40.0,
     "r2": 85.6441909345813,
     "res": 240.0,
-    "envelope_violation_mm": 11.2
+    "envelope_violation_mm": 18.3
    },
    "cost_A": 5.015110457994638,
    "cost_B": 3.9999007634290873,
@@ -70,17 +70,17 @@
    ],
    "C": {
     "rkp": [
-     -11.0,
-     324.8888888888889,
-     325.0
+     -14.3,
+     330.59,
+     328.2
     ],
-    "yaw": -25.0,
-    "pitch": 8.0,
+    "yaw": -21.1,
+    "pitch": 16.7,
     "arb": "opposite",
-    "doff": -42.0,
-    "r2": 84.75002843900631,
+    "doff": -42.1,
+    "r2": 83.91808675956409,
     "res": 100.0,
-    "envelope_violation_mm": 22.5
+    "envelope_violation_mm": 0.0
    },
    "cost_A": 2.025,
    "cost_B": 0.023829452456063605,
@@ -202,19 +202,19 @@
      117.12
     ],
     "rocker_pivot": [
-     1575.79,
-     341.55,
-     330.73
+     1574.15,
+     342.23,
+     332.33
     ],
     "damper_frame": [
-     1375.15,
-     324.03,
-     291.9
+     1369.67,
+     336.41,
+     322.81
     ],
     "arb_bearing": [
-     1676.41,
-     331.12,
-     307.86
+     1679.14,
+     333.4,
+     308.35
     ],
     "toe_link_inner": [
      1620.0,
@@ -244,19 +244,19 @@
      117.12
     ],
     "rocker_pivot": [
-     1575.79,
-     -341.55,
-     330.73
+     1574.15,
+     -342.23,
+     332.33
     ],
     "damper_frame": [
-     1375.15,
-     -324.03,
-     291.9
+     1369.67,
+     -336.41,
+     322.81
     ],
     "arb_bearing": [
-     1676.41,
-     -331.12,
-     307.86
+     1679.14,
+     -333.4,
+     308.35
     ],
     "toe_link_inner": [
      1620.0,
@@ -406,24 +406,24 @@
      114.19
     ],
     "rocker_pushrod": [
-     1529.0,
-     324.89,
-     325.0
+     1525.7,
+     330.59,
+     328.2
     ],
     "rocker_damper": [
-     1538.5,
-     400.2,
-     266.57
+     1532.3,
+     399.17,
+     270.51
     ],
     "rocker_arb": [
-     1586.41,
-     331.12,
-     367.86
+     1589.14,
+     333.4,
+     368.35
     ],
     "arb_arm_end": [
-     1676.41,
-     331.12,
-     367.86
+     1679.14,
+     333.4,
+     368.35
     ]
    },
    "right": {
@@ -458,24 +458,24 @@
      114.19
     ],
     "rocker_pushrod": [
-     1529.0,
-     -324.89,
-     325.0
+     1525.7,
+     -330.59,
+     328.2
     ],
     "rocker_damper": [
-     1538.5,
-     -400.2,
-     266.57
+     1532.3,
+     -399.17,
+     270.51
     ],
     "rocker_arb": [
-     1586.41,
-     -331.12,
-     367.86
+     1589.14,
+     -333.4,
+     368.35
     ],
     "arb_arm_end": [
-     1676.41,
-     -331.12,
-     367.86
+     1679.14,
+     -333.4,
+     368.35
     ]
    }
   }
@@ -497,9 +497,9 @@
     "uca_rear": 23.7,
     "lca_front": 19.7,
     "lca_rear": 29.8,
-    "rocker_pivot": 37.3,
-    "damper_frame": 29.4,
-    "arb_bearing": 34.9,
+    "rocker_pivot": 37.7,
+    "damper_frame": 36.6,
+    "arb_bearing": 36.5,
     "tri": 15.6
    }
   },
@@ -523,14 +523,14 @@
   },
   "rear": {
    "rocker_axis_left": [
-    0.35,
-    -0.87,
-    -0.35
+    0.25,
+    -0.91,
+    -0.33
    ],
    "rocker_axis_right": [
-    0.35,
-    0.87,
-    -0.35
+    0.25,
+    0.91,
+    -0.33
    ],
    "damper_static_len_mm": 182.0,
    "spin_axis_left": [
@@ -1017,19 +1017,19 @@
       30.0
      ],
      "rocker arm p": [
-      3.6,
+      0.8,
       30.0
      ],
      "rocker arm p / damper body": [
-      55.3,
+      53.5,
       -21.176470588235293
      ],
      "rocker arm p / damper head": [
-      92.6,
+      82.7,
       -21.176470588235293
      ],
      "rocker arm p / damper reservoir": [
-      107.3,
+      104.1,
       -21.176470588235293
      ],
      "rocker arm p / damper seat": [
@@ -1037,7 +1037,7 @@
       -21.176470588235293
      ],
      "rocker arm p / damper spring": [
-      46.7,
+      45.4,
       -21.176470588235293
      ],
      "rocker outrigger": [
@@ -1069,7 +1069,7 @@
       -21.176470588235293
      ]
     },
-    "part_clearance_least_mm": 1.8,
+    "part_clearance_least_mm": 0.8,
     "damper_reservoir_deg": 240.0,
     "spring_od_mm": 53.5,
     "ackermann_pct": 50.28122665752408,
@@ -1139,7 +1139,7 @@
     "motion_ratio": {
      "target": 0.85,
      "tol": 0.02,
-     "achieved": 0.8499999999891941
+     "achieved": 0.849999999989393
     }
    },
    "detail": {
@@ -1217,63 +1217,63 @@
       0.002205394733945907
      ]
     ],
-    "motion_ratio": 0.8499999999891941,
+    "motion_ratio": 0.849999999989393,
     "motion_ratio_curve": [
      [
       -30.0,
-      0.847870214335444
+      0.8481712778436474
      ],
      [
       -25.0,
-      0.8457209579979406
+      0.8461098577361952
      ],
      [
       -20.0,
-      0.8449067891437494
+      0.8453261580689286
      ],
      [
       -15.0,
-      0.8451589485110276
+      0.8455536379921398
      ],
      [
       -10.0,
-      0.8462398802488451
+      0.8465561143738398
      ],
      [
       -5.0,
-      0.8479271386909204
+      0.8481117964487908
      ],
      [
       0.0,
-      0.8499999999891941
+      0.849999999989393
      ],
      [
       5.0,
-      0.8522271670651378
+      0.8519889373599767
      ],
      [
       10.0,
-      0.8543543372681199
+      0.8538233609110364
      ],
      [
       15.0,
-      0.856090545863907
+      0.855210981276457
      ],
      [
       20.0,
-      0.8570921780432457
+      0.8558065627001668
      ],
      [
       25.0,
-      0.8569433832336415
+      0.8551924403436999
      ],
      [
       30.0,
-      0.8551313260217626
+      0.8528539073976447
      ]
     ],
-    "damper_stroke_used_mm": 51.0407768544668,
-    "arb_twist_deg_per_deg_roll": 7.143429152787397,
+    "damper_stroke_used_mm": 51.021215475453886,
+    "arb_twist_deg_per_deg_roll": 7.18214996450493,
     "motor_clearance_mm": {
      "tie rod": [
       19.18,
@@ -1301,309 +1301,309 @@
       "rim"
      ],
      "pushrod": [
-      5.17,
+      4.29,
       "travel -21",
       "adapter plate"
      ]
     },
     "rocker_corner_clearance_mm": {
-     "rocker arm p": 83.57,
-     "rocker arm d": 33.95,
-     "rocker arm b": 83.57,
-     "rocker outrigger": 12.99,
-     "damper head": 61.0,
-     "damper body": 18.95,
-     "damper spring": 3.53,
-     "damper seat": 12.18,
-     "damper shaft": 13.92,
-     "damper reservoir": 68.81,
-     "drop link": 125.76,
-     "arb arm": 116.31,
-     "arb bar": 114.37
+     "rocker arm p": 84.82,
+     "rocker arm d": 30.41,
+     "rocker arm b": 84.82,
+     "rocker outrigger": 18.86,
+     "damper head": 76.22,
+     "damper body": 29.89,
+     "damper spring": 11.52,
+     "damper seat": 19.89,
+     "damper shaft": 20.55,
+     "damper reservoir": 76.91,
+     "drop link": 124.31,
+     "arb arm": 117.58,
+     "arb bar": 115.64
     },
     "part_clearance_mm": {
      "arb arm": [
-      21.7,
+      24.1,
       -21.176470588235293
      ],
      "arb arm / damper body": [
-      176.8,
+      184.1,
       30.0
      ],
      "arb arm / damper head": [
-      241.7,
+      249.4,
       -21.176470588235293
      ],
      "arb arm / damper reservoir": [
-      183.8,
-      0.0
+      187.4,
+      -21.176470588235293
      ],
      "arb arm / damper seat": [
-      137.0,
+      143.2,
       -21.176470588235293
      ],
      "arb arm / damper shaft": [
-      137.2,
+      142.6,
       -21.176470588235293
      ],
      "arb arm / damper spring": [
-      136.2,
+      142.7,
       -21.176470588235293
      ],
      "arb bar": [
-      4.4,
+      3.7,
       -21.176470588235293
      ],
      "arb bar / damper body": [
-      174.9,
+      182.1,
       30.0
      ],
      "arb bar / damper head": [
-      239.6,
+      247.8,
       -21.176470588235293
      ],
      "arb bar / damper reservoir": [
-      182.5,
+      187.9,
       0.0
      ],
      "arb bar / damper seat": [
-      135.0,
+      141.3,
       -21.176470588235293
      ],
      "arb bar / damper shaft": [
-      135.2,
+      140.7,
       -21.176470588235293
      ],
      "arb bar / damper spring": [
-      134.3,
+      140.8,
       -21.176470588235293
      ],
      "arb bar / rocker arm b": [
-      76.8,
+      76.0,
       30.0
      ],
      "arb bar / rocker arm d": [
-      82.3,
-      -21.176470588235293
-     ],
-     "arb bar / rocker arm p": [
-      88.5,
-      -21.176470588235293
-     ],
-     "damper body": [
-      16.5,
-      30.0
-     ],
-     "damper head": [
-      3.9,
-      30.0
-     ],
-     "damper reservoir": [
-      7.6,
-      30.0
-     ],
-     "damper seat": [
-      29.9,
-      30.0
-     ],
-     "damper shaft": [
-      30.3,
-      -21.176470588235293
-     ],
-     "damper spring": [
-      2.8,
-      30.0
-     ],
-     "drop link": [
-      28.3,
-      -21.176470588235293
-     ],
-     "drop link / damper body": [
-      115.9,
-      -21.176470588235293
-     ],
-     "drop link / damper head": [
-      160.1,
-      -21.176470588235293
-     ],
-     "drop link / damper reservoir": [
       98.2,
       -21.176470588235293
      ],
-     "drop link / damper seat": [
-      102.4,
+     "arb bar / rocker arm p": [
+      93.8,
       -21.176470588235293
      ],
-     "drop link / damper shaft": [
-      113.4,
+     "damper body": [
+      25.4,
+      30.0
+     ],
+     "damper head": [
+      17.5,
       -21.176470588235293
      ],
-     "drop link / damper spring": [
-      97.7,
-      -21.176470588235293
+     "damper reservoir": [
+      15.8,
+      30.0
      ],
-     "drop link / rocker arm d": [
+     "damper seat": [
+      30.4,
+      30.0
+     ],
+     "damper shaft": [
       36.0,
       -21.176470588235293
      ],
+     "damper spring": [
+      15.6,
+      30.0
+     ],
+     "drop link": [
+      31.8,
+      -21.176470588235293
+     ],
+     "drop link / damper body": [
+      115.2,
+      -21.176470588235293
+     ],
+     "drop link / damper head": [
+      159.5,
+      -21.176470588235293
+     ],
+     "drop link / damper reservoir": [
+      97.6,
+      -21.176470588235293
+     ],
+     "drop link / damper seat": [
+      101.7,
+      -21.176470588235293
+     ],
+     "drop link / damper shaft": [
+      112.8,
+      -21.176470588235293
+     ],
+     "drop link / damper spring": [
+      97.1,
+      -21.176470588235293
+     ],
+     "drop link / rocker arm d": [
+      36.5,
+      -21.176470588235293
+     ],
      "drop link / rocker arm p": [
-      23.7,
+      24.5,
       -21.176470588235293
      ],
      "drop link / rocker outrigger": [
-      106.0,
+      102.9,
       -21.176470588235293
      ],
      "pushrod": [
-      16.7,
+      20.2,
       30.0
      ],
      "pushrod / arb arm": [
-      131.6,
+      137.5,
       30.0
      ],
      "pushrod / arb bar": [
-      130.1,
+      135.9,
       30.0
      ],
      "pushrod / damper body": [
-      26.0,
+      31.2,
       30.0
      ],
      "pushrod / damper head": [
-      92.1,
+      94.3,
       0.0
      ],
      "pushrod / damper reservoir": [
-      39.1,
+      40.9,
       0.0
      ],
      "pushrod / damper seat": [
-      11.2,
+      11.3,
       0.0
      ],
      "pushrod / damper shaft": [
-      21.0,
-      30.0
-     ],
-     "pushrod / damper spring": [
-      6.4,
+      22.2,
       0.0
      ],
+     "pushrod / damper spring": [
+      7.3,
+      -21.176470588235293
+     ],
      "pushrod / drop link": [
-      67.4,
+      70.3,
       30.0
      ],
      "pushrod / rocker arm b": [
-      29.7,
+      30.9,
       30.0
      ],
      "pushrod / rocker arm d": [
-      -17.7,
+      3.7,
       30.0
      ],
      "pushrod / rocker outrigger": [
-      55.0,
+      50.6,
       30.0
      ],
      "rocker arm b": [
-      17.1,
+      19.5,
       -21.176470588235293
      ],
      "rocker arm b / damper body": [
-      79.8,
+      79.3,
       -21.176470588235293
      ],
      "rocker arm b / damper head": [
-      138.0,
+      137.7,
       -21.176470588235293
      ],
      "rocker arm b / damper reservoir": [
-      75.8,
+      75.6,
       0.0
      ],
      "rocker arm b / damper seat": [
-      64.3,
+      63.5,
       -21.176470588235293
      ],
      "rocker arm b / damper shaft": [
-      75.3,
+      74.5,
       -21.176470588235293
      ],
      "rocker arm b / damper spring": [
-      59.6,
+      58.8,
       -21.176470588235293
      ],
      "rocker arm d": [
-      9.0,
+      21.4,
       -21.176470588235293
      ],
      "rocker arm d / damper body": [
-      24.7,
+      22.2,
       30.0
      ],
      "rocker arm d / damper head": [
-      96.7,
+      99.4,
       30.0
      ],
      "rocker arm d / damper reservoir": [
-      55.5,
+      52.5,
       30.0
      ],
      "rocker arm p": [
-      1.5,
+      3.0,
       30.0
      ],
      "rocker arm p / damper body": [
-      44.0,
+      33.1,
       -21.176470588235293
      ],
      "rocker arm p / damper head": [
-      89.5,
-      -21.176470588235293
+      78.1,
+      0.0
      ],
      "rocker arm p / damper reservoir": [
-      35.3,
-      -21.176470588235293
+      28.5,
+      0.0
      ],
      "rocker arm p / damper seat": [
-      47.3,
+      42.3,
       -21.176470588235293
      ],
      "rocker arm p / damper spring": [
-      33.6,
+      23.9,
       -21.176470588235293
      ],
      "rocker outrigger": [
-      18.9,
+      21.6,
       -21.176470588235293
      ],
      "rocker outrigger / damper body": [
-      23.6,
+      22.2,
       30.0
      ],
      "rocker outrigger / damper head": [
-      99.5,
+      99.4,
       30.0
      ],
      "rocker outrigger / damper reservoir": [
-      49.2,
+      48.1,
       30.0
      ],
      "tab ARBC": [
-      25.4,
+      28.4,
       -21.176470588235293
      ],
      "tab DMF": [
-      52.1,
+      81.5,
       -21.176470588235293
      ],
      "tab RKA": [
-      27.0,
+      29.4,
       -21.176470588235293
      ]
     },
-    "part_clearance_least_mm": -17.7,
+    "part_clearance_least_mm": 3.0,
     "damper_reservoir_deg": 100.0,
     "spring_od_mm": 53.5
    }

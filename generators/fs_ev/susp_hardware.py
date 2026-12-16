@@ -241,15 +241,16 @@ def joints(axle, g):
     # the clevis on the LCA is drilled square to the pushrod (its bolt the
     # LCA's axis made square to the rod): no tilt at ride height
     j("prl", g["PRL"], perp(u_l, ep), "lca", "pushrod", ROD_M8[0], shank=ep)
-    # (at the front a countersunk screw, its head sunk flush in the
-    # rocker's inboard plate, its nut outboard: the frame's tube beside the
-    # rocker passes 1.75 mm off that plate at full bump, and mate_range on
-    # the LCA found the nut and the bolt's tail on it from +0.12 deg of
-    # bump, a hex head there from +1.28. At the rear the frame stands
-    # outboard of it, and the nut stays inboard)
+    # (a countersunk screw, its head sunk flush in the rocker's inboard
+    # plate, its nut outboard: the frame's tube stands inboard of both
+    # rockers. The front's passes 1.75 mm off that plate at full bump, and
+    # mate_range on the LCA found the nut and the bolt's tail on it from
+    # +0.12 deg of bump, a hex head there from +1.28; the rear's met a hex
+    # head from +3.47. The rocker's axis points outboard at the front,
+    # inboard at the rear)
     j("rkp", g["RKP"], ru, "rocker", "pushrod", ROD_M8[1], shank=-ep,
-      gap=ROCKER_GAP, **(dict(head_toward=-1.0, std="iso10642")
-                         if front else {}))
+      gap=ROCKER_GAP, head_toward=1.0 if ru[1] < 0.0 else -1.0,
+      std="iso10642")
     # the rocker on two 6001s on an M12 through its tab
     # The rocker turns on a pin from ONE side: its mount reaches from
     # beside the rocker to the tube (a second ear's path to the frame
@@ -265,8 +266,9 @@ def joints(axle, g):
     j("dmf", g["DMF"], H.damper_frame(g)[2] if "RES_DEG" in g
       else perp(ru, ed), "tab", "damper_body", GE_DAMPER, gap=10.0,
       eye_from_search="RES_DEG" in g)
-    # beside the rocker (fs_hardpoints DOFF): the rocker's side plate is
-    # the inner ear, an outrigger plate the outer, the eye between them
+    # beside the rocker (fs_hardpoints DOFF): the rocker's side plate (at
+    # the rear a plate on its outside: H.damper_plate_side) is the inner
+    # ear, an outrigger plate the outer, the eye between them
     doff = float(g.get("DOFF", 0.0))
     if abs(doff) > 1e-6:
         # (a screw tapped into one side of the clevis, nothing proud of
@@ -279,8 +281,9 @@ def joints(axle, g):
         # outside the outrigger: a head on the plate's inner face, between
         # the plates, met the pushrod at 15 mm of bump)
         j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
-          gap=2.0 * (abs(doff) - (ROCKER_GAP / 2 + ROCKER_PLATE_T)),
+          gap=2.0 * (abs(doff) - H.damper_plate_side(g)),
           outrigger=doff,
+          damper_outside=g.get("DARM") == "outside",
           tap_into="outrigger" if front else "plate")
     else:
         j("rkd", g["RKD"], ru, "rocker", "damper_shaft", GE_DAMPER,
