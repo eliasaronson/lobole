@@ -47,6 +47,15 @@ verdict=green passed=0 total=0 failed=""
     echo "nightly-suites: the build failed"
     exit 3
   fi
+  # The MuJoCo checks run here and nowhere else: the package is built for
+  # this run, not carried by shell.nix (docs/ui/testing.md
+  # #every-suite-runs-nightly). Without it they skip, saying so.
+  if site="$(tools/mujoco-site.sh 2>"$state/mujoco-site.err")"; then
+    export LOBOLE_MUJOCO_SITE="$site"
+    echo "nightly-suites: mujoco from $site"
+  else
+    echo "nightly-suites: no mujoco, its smokes skip: $(tail -3 "$state/mujoco-site.err")"
+  fi
   tools/ctest -LE gui -j"$(nproc)" --output-on-failure 2>&1 || true
   ./tools/gui-tests-xvfb.sh 2>&1 || true
   tools/ctest -L pygui -j1 --output-on-failure 2>&1 || true
