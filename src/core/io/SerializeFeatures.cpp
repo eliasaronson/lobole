@@ -1613,7 +1613,7 @@ json FeatureToJson(const Feature& feature) {
     j["reversed"] = ext->reversed;
     j["mode"] = ExtrudeModeToString(ext->mode);
     if (ext->endMode != ExtrudeEnd::Blind) { // v18; omit the default
-      // through_all v52, through_all_both vNEXT
+      // through_all v52, through_all_both v302
       j["end_mode"] = ExtrudeEndName(ext->endMode);
       if (ext->endMode == ExtrudeEnd::TwoSided) {
         WriteExpr(j, "distance2", ext->distance2);
@@ -4142,7 +4142,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     for (const ExtrudeEnd e :
          {ExtrudeEnd::Blind, ExtrudeEnd::Symmetric, ExtrudeEnd::TwoSided,
           ExtrudeEnd::UpToFace, ExtrudeEnd::ThroughAll, // v52
-          ExtrudeEnd::ThroughAllBoth})                  // vNEXT
+          ExtrudeEnd::ThroughAllBoth})                  // v302
       if (end == ExtrudeEndName(e)) {
         ext->endMode = e;
         knownEnd = true;

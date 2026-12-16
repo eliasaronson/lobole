@@ -18,7 +18,7 @@ enum class ExtrudeMode { NewBody, Add, Cut };
 // `distance2` backward; UpToFace sweeps to a referenced planar face
 // (endTarget), following it across upstream edits. ThroughAll (v52, Cut
 // only) sweeps past every body's extent, ignoring `distance`; `reversed`
-// picks the side like a blind cut. ThroughAllBoth (vNEXT, Cut only) does so
+// picks the side like a blind cut. ThroughAllBoth (v302, Cut only) does so
 // both ways from the sketch plane. All build ONE prism of the computed total
 // length translated back along the normal, so element names are identical to
 // a blind extrude's.
