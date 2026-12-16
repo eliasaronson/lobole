@@ -33,4 +33,10 @@ std::optional<nlohmann::json> HandleSimulationRpc(ui::AppState& state,
 // One row per RPC this module dispatches (for the describe endpoint).
 std::span<const MethodDoc> SimulationMethodDocs();
 
+// How many times a simulation's shells were resolved on its part
+// (fem::ResolveShells) for its listed row in this process: a row asked
+// again of an unchanged part and geometry is answered from the last. For
+// the cost test.
+size_t SimShellResolves();
+
 } // namespace remote

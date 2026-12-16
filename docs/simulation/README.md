@@ -4783,7 +4783,10 @@ the worse of top and bottom, top, mid-surface or bottom), as
   torsion. `list_simulations` answers each shell with what it resolves
   to now (`resolved`: body, faces and walls with each one's `over_fill`,
   the volumes and `filled_volume_mm3`, `left_out` and a note), and so does
-  every result's body (`shell`, without the fill). What is left out does
+  every result's body (`shell`, without the fill). That measure is exact
+  and costs seconds on a wing's skin, so the last answers are kept by the
+  part's instance and version and the geometry step: a listing of a part
+  and step that did not change measures nothing. What is left out does
   not stiffen the model, so its stiffness is a lower bound. An entry with
   `fill: true` models that fill as tets in the same body ([a fill in the
   same body](#a-fill-in-the-same-body)).

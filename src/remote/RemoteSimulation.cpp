@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1172,6 +1173,8 @@ SimLayup LayupOf(const fem::Layup& layup) {
   return ReadBackStrict<SimLayup>(DocumentIO::LayupToJson(layup), "layup");
 }
 
+size_t g_shellResolves = 0;
+
 SimGeometryRow SimGeometryOf(ui::AppState& state, const fem::SimDocument& sim) {
   const fem::SimGeometry& g = sim.Geometry();
   SimGeometryRow out;
@@ -1208,10 +1211,40 @@ SimGeometryRow SimGeometryOf(ui::AppState& state, const fem::SimDocument& sim) {
   const Document* subject = sim.Subject().kind == fem::SubjectKind::Part
                                 ? ui::PartDocById(state, sim.Subject().docId)
                                 : nullptr;
+  // Resolving the shells measures the part's faces and walls exactly
+  // (seconds on a wing's skin), and list_simulations makes every row: the
+  // last answers are kept by the part's instance and version and the
+  // geometry step itself, so a listing of what did not change measures
+  // nothing.
+  struct Resolved {
+    uint64_t instance = 0, version = 0;
+    fem::SimGeometry geometry;
+    bool ok = false;
+    std::vector<fem::ResolvedShell> shells;
+    std::string why;
+  };
+  static std::deque<Resolved> memo;
   std::vector<fem::ResolvedShell> resolved;
   std::string why;
-  const bool ok = subject != nullptr && !g.shells.empty() &&
-                  fem::ResolveShells(*subject, g, resolved, &why);
+  bool ok = false;
+  if (subject != nullptr && !g.shells.empty()) {
+    const auto hit = std::find_if(memo.begin(), memo.end(), [&](const auto& m) {
+      return m.instance == subject->InstanceId() &&
+             m.version == subject->Version() && m.geometry == g;
+    });
+    if (hit != memo.end()) {
+      ok = hit->ok;
+      resolved = hit->shells;
+      why = hit->why;
+    } else {
+      g_shellResolves++;
+      ok = fem::ResolveShells(*subject, g, resolved, &why);
+      memo.push_back(
+          {subject->InstanceId(), subject->Version(), g, ok, resolved, why});
+      if (memo.size() > 16)
+        memo.pop_front();
+    }
+  }
   for (size_t i = 0; i < g.shells.size(); ++i) {
     const fem::ShellRegion& r = g.shells[i];
     SimShellRow row;
@@ -7368,5 +7401,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
   }
   return std::nullopt;
 }
+
+size_t SimShellResolves() { return g_shellResolves; }
 
 } // namespace remote

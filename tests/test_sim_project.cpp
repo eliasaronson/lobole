@@ -909,6 +909,48 @@ TEST_CASE("A project's recovered part sidecar moves its studies into a "
 // that is not a beam is refused, whatever its type -- a topology result
 // once dropped them silently -- and a thermal result that solved no body
 // has no peak, answered null rather than a zero at the origin.
+TEST_CASE("list_simulations measures a simulation's shells once while its "
+          "part and geometry stay",
+          "[fem][simdoc][rpc]") {
+  // A row's shells are resolved on the part (its faces and walls measured
+  // exactly: seconds on a wing's skin), and a stage lists its simulations
+  // again and again.
+  ui::AppState state = StateWithBox();
+  fem::SimDocument sim;
+  sim.SetSubject({fem::SubjectKind::Part, state.parts[0].id, 0, "Part 1"});
+  fem::SimGeometry g;
+  fem::ShellRegion shell;
+  shell.body = "Box";
+  shell.thickness = ExprValue{1.0};
+  g.shells.push_back(shell);
+  sim.SetGeometry(g);
+  REQUIRE(ui::AddSimulation(state, "Sim", std::move(sim)) == 1);
+  const auto list = [&] {
+    const auto out = remote::HandleSimulationRpc(
+        state, state.document.get(), "list_simulations",
+        remote::RpcParams(nlohmann::json::object()));
+    REQUIRE(out.has_value());
+    return *out;
+  };
+  const size_t before = remote::SimShellResolves();
+  const nlohmann::json first = list();
+  REQUIRE(first.at("simulations").size() == 1);
+  REQUIRE(first.at("simulations")[0].at("geometry").at("shells").size() == 1);
+  CHECK(remote::SimShellResolves() - before == 1);
+  // the same part, the same step: the same answer, nothing measured
+  CHECK(list() == first);
+  CHECK(list() == first);
+  CHECK(remote::SimShellResolves() - before == 1);
+  // the part changed: measured again
+  Document* part = ui::SlotDoc(state, 0);
+  REQUIRE(part != nullptr);
+  part->AddFeature(
+      std::make_unique<BoxFeature>("Lug", glm::vec3(20, 0, 0), 2, 2, 2));
+  part->Regenerate();
+  (void)list();
+  CHECK(remote::SimShellResolves() - before == 2);
+}
+
 TEST_CASE("study_results refuses beam probes off a beam and answers a "
           "bodiless thermal peak null",
           "[fem][simdoc][rpc]") {
