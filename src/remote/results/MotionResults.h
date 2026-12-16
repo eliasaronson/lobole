@@ -396,6 +396,9 @@ struct MateRangeAnswer {
   size_t pairs_screened;
   size_t mesh_checks;
   size_t exact_checks;
+  // pairs a seat answered with no boolean: a pose already found clear up
+  // to the two bodies' own turns, or a ball turning in its socket
+  size_t exact_reused;
   double seconds;
   // `apply`: the range written, each end pulled in by the margin.
   std::optional<bool> applied;
@@ -405,8 +408,8 @@ struct MateRangeAnswer {
 LOBOLE_RESULT(MateRangeAnswer, mate, name, dof, start_deg, start_mm, max, min,
               excluded, moving, step_deg, step_mm, bound_deg, bound_mm,
               resolution_deg, resolution_mm, step_stated, rate_mm, thin_mm,
-              solves, pairs_screened, mesh_checks, exact_checks, seconds,
-              applied, limits_deg, limits_mm)
+              solves, pairs_screened, mesh_checks, exact_checks, exact_reused,
+              seconds, applied, limits_deg, limits_mm)
 
 // --- the study edits ---------------------------------------------------------
 

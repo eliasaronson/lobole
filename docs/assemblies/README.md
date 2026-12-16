@@ -871,20 +871,18 @@ for the button while it runs; then each end and what it hits, the pairs
 left out, and **Set as limits**, the same write with no margin.
 
 **Cost**: the answer counts its `solves`, the pairs screened by their
-boxes, the mesh checks, the exact checks and the seconds. Each pose's
-meshes are classified on every core and its booleans run on the kernel's
-boolean workers, as a motion run's are. The exact checks are what it
-costs: a pair the meshes call overlapping where the exact check finds
-it seated -- a spherical bearing's ball in its race, a pin in its bore --
-is asked again at every pose, since only the boolean tells that seat from
-the overlap that ends the range. On the FS car's front suspension
-(`suspension.lob`, 185 occurrences, 28 ball mates):
+boxes, the mesh checks, the exact checks, the pairs a seat answered
+(`exact_reused`, [below](#a-seat-is-asked-once)) and the seconds. Each
+pose's meshes are classified on every core and its booleans run on the
+kernel's boolean workers, as a motion run's are. On the FS car's front
+suspension (`suspension.lob`, 185 occurrences, 28 ball mates), when it was
+first run:
 
-| mate | moves | found | cost |
-|---|---|---|---|
-| `rack` (slider) | 21 parts | ±25.75 mm: the rack's end met its own housing, inside its 36.07 mm stop | 166 solves, 19,773 pairs screened, 1,366 exact, 17 s |
-| `lca_L` (revolute, under `heave`) | 51 parts | +0.00° (the damper's shaft into its spring's solid stand-in) .. −5.25° (the rocker meets `chassis_front`) | 55 solves, 1,798 exact, 30 s |
-| `rocker_L` | 51 parts | −0.02° .. +21.2°, the same two contacts | 86 solves, 2,796 exact, 48 s |
+| mate | moves | found |
+|---|---|---|
+| `rack` (slider) | 21 parts | ±25.75 mm: the rack's end met its own housing, inside its 36.07 mm stop |
+| `lca_L` (revolute, under `heave`) | 51 parts | +0.00° (the damper's shaft into its spring's solid stand-in) .. −5.25° (the rocker meets `chassis_front`) |
+| `rocker_L` | 51 parts | −0.02° .. +21.2°, the same two contacts |
 
 The car's README states 34.8 mm of rack to lock and ±12° of wishbone
 (T 2.5.1's ±30 mm); its studies run kinematics only, so neither contact
@@ -892,7 +890,7 @@ had been checked, and `interference` confirms both (clear at the limit, a
 clash 0.05° or 0.05 mm past it). Every DOF of the corner finds the same
 rocker contact at the same place, as a coupled mechanism should. The
 damper's body and shaft, modelled overlapping, are left out as standing
-clashes. The rack's search took 52 s with its checks one at a time.
+clashes.
 
 Each contact was then fixed in the car and the search run again, one
 contact at a time, until the stated travel was clear (the car's README,
@@ -903,12 +901,67 @@ bolt's head on the rocker's outrigger, the pushrod's nut on the frame and
 the damper's packer, each hidden until the one before it was gone. The
 car's suspension stage now writes the ranges it finds into the mates as
 their limits: `rack` ±38.82 mm (its stop at ±36.07 kept), `lca_L` −5.26°
-.. +4.61° (the packer), `rocker_L` −18.87° .. +21.24°, 30-55 s each on a
-loaded machine.
+.. +4.61° (the packer), `rocker_L` −18.87° .. +21.24°.
 
 As an RPC it is a job like `motion_clearance`: the documents are copied and
 every collision mesh built on the frame, the search runs on a worker, and
 the call answers when it lands; inside a `batch` it runs in place.
+
+#### A seat is asked once
+
+A pair seated by design -- a pin in its bore, a rocker on its bearing, a
+spherical bearing's inner ring in its race, a rod end's ring in its eye --
+has meshes that pierce at every pose (a tessellated bore's facets cross
+the cylinder in it), so the meshes send it to the boolean at every step,
+and only the boolean tells the seat from a clash. On the car's suspension
+that was nearly all of the search: ten bearing pairs took 98% of the
+booleans of `lca_L` and none of them ever clashed. What the bodies' own
+geometry proves now answers them instead (`src/core/MateRangeSeats.{h,cpp}`,
+read-only on the shapes, asked on the search's own thread):
+
+- **The same pose up to turns.** A solid of revolution is unchanged by a
+  turn about its axis (`seats::RevolutionOf`: every face a plane square to
+  one axis or a cylinder, cone, torus, sphere or surface of revolution
+  about it, and every edge a circle about it, a seam or degenerate -- a
+  face that is part of a turn ends on some other edge, and fails; a mesh
+  body and a snap nose fail; thread regions, ring grips and fit bands are
+  coaxial spans of a face, and turn with it). Each pose a pair's boolean
+  found clear is kept (B's frame in A's); a later pose is the same
+  question when B's axis -- B's frame, B not one -- lands where it stood at
+  a kept pose after one turn about A's axis (none, A not one), to 1e-9 mm,
+  the exact cache's tolerance on a relative pose (`seats::SameUpToTurns`).
+  A rocker turning on its bearing is the first pose at every step.
+- **A ball in its socket.** A spherical bearing's ring tilts as well as
+  turns, so no turn makes one pose another. But the ring lies within its
+  sphere's radius of the sphere's centre (`seats::BallOf`, bounded face by
+  face, never sampled: a spherical face about that centre reaches its
+  radius, a plane, cylinder or cone face lies within the hull of its edges
+  and vertices, a circle's furthest point is closed-form), and the race
+  keeps out of that ball (`seats::SocketClear`: its distance from the
+  centre, `BRepExtrema_DistShapeShape`, at least the radius less the
+  kernel's confusion, and the centre outside it), so about that centre it
+  turns any way and never clashes. Asked once per pair, the first time it
+  needs a boolean; from then on a pose that keeps the ring's centre within
+  1e-4 mm of the socket's is clear. Not the 1e-9 of a pose: a ball mate's
+  centre is solved to 1.3e-5 mm on the car's rod ends, and every step
+  missed; off by a tenth of the exact check's fuzz (1e-3 mm, which it
+  calls touching) the ring reaches no deeper, and the test holds the
+  boolean to calling it seated there, tilted three ways.
+
+A pair a seat answers is clear with no boolean, and, once its seat is
+known, with no mesh check either; it is counted in `exact_reused`. A clash
+is never reused (its centroid is in world space). Nothing else changes --
+the steps, the step-back, the bisection, the pairs they ask -- and a pair
+that is neither (a damper's shaft sliding in its body) is asked as
+before, so the stops are the ones the booleans find: on the car's 13
+ranges (the suspension stage's plan, limits cleared) every end's value,
+`clash_at` and pair came out bit for bit the same, at 834 CPU-s and 126 s
+of wall where it was 3566 and 718; `lca_L` 253 → 47 CPU-s, 2670 booleans
+→ 124. What is left is the meshes of the pairs a seat does not answer and
+the solves. `test_mate_range.cpp` holds a pin turning in its bore to the
+bare hinge's booleans plus the one that found it seated, a D-pin (a flat
+ground on it: no solid of revolution) to a boolean a step, and the seat
+geometry to its answers on primitives.
 
 ### A mate on an imported face
 
@@ -3395,6 +3448,7 @@ one.
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
 | `src/core/MotionPairs.h` | the pair checks a run and a range search share: bodies placed with their boxes, the mesh and exact checks |
 | `src/core/MateRange.{h,cpp}` | [finding a mate's range](#finding-a-mates-range): the search, its refusals; the job and the write are `src/ui/MotionActions.cpp`'s (`StartMateRange`, `ApplyMateRange`) |
+| `src/core/MateRangeSeats.{h,cpp}` | [a seat is asked once](#a-seat-is-asked-once): a body's axis of revolution, its ball, a socket's clearance, two poses the same up to turns |
 | `src/core/MateReactions.{h,cpp}` | [mate reactions](#mate-reactions): the request, the problem at a pose, the statics |
 | `src/core/Spring.{h,cpp}` | [springs](#springs): the law, the states, the ends resolved, a spring over a run; its part is written by `src/ui/SpringActions.{h,cpp}` |
 | `src/core/SpringEquilibrium.{h,cpp}` | [the rest pose](#the-rest-pose): the free coordinates, the generalised forces, the search, its refusals, a rest per sample |
@@ -3443,7 +3497,8 @@ one.
   mate_range`: a hinge's leaf against its stop and a slider in its slot,
   each end clear at the value found and clashing just past it; an arm that
   turns freely; a pair clashing where the mate stands left out; a four-bar
-  crank whose loop locks; the refusals), `test_assembly_relations.cpp` (every
+  crank whose loop locks; the refusals; a pin in its bore asked once, a
+  D-pin at every pose, and the seat geometry on primitives), `test_assembly_relations.cpp` (every
   relation kind, propagation order, freewheel/reverser/click, loop rows),
   `test_contact_relation.cpp`, `test_follower_check.cpp`,
   `test_assembly_flatten.cpp`, `test_motion.cpp`, `test_attachment.cpp`

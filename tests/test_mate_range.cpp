@@ -10,13 +10,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
 #include "core/MateRange.h"
+#include "core/MateRangeSeats.h"
 #include "core/Measure.h"
 #include "core/Occurrence.h"
+#include "core/features/BooleanFeature.h"
 #include "core/features/FrameFeature.h"
 
 #include <cmath>
@@ -120,6 +123,53 @@ Hinge MakeHinge(bool withStop, double stopDeg = 90.0) {
   }
   h.r.Join(MateType::Revolute, carrier, h.arm);
   return h;
+}
+
+// The hinge's arm on a hub, bored through on the axle, and a pin standing
+// in the bore on the carrier: seated by design, the bore's facets cross the
+// pin's at every pose, and only the exact check calls it touching. `flat`
+// grinds a flat on the pin 0.5 mm deep (a D-pin): no longer a solid of
+// revolution, though the bore still seats on the round of it.
+struct PinnedHinge {
+  Hinge h;
+  uint64_t pin = 0;
+};
+
+PinnedHinge MakePinnedHinge(bool flat) {
+  PinnedHinge p{MakeHinge(true)};
+  auto arm = std::make_unique<Document>();
+  arm->AddFeature(std::make_unique<BoxFeature>("Hub", glm::dvec3(-6, -6, -2),
+                                               12.0, 12.0, 4.0));
+  const uint64_t hub = arm->GetFeatures().back()->GetId();
+  arm->AddFeature(std::make_unique<BoxFeature>("Bar", glm::dvec3(2, -2, -2),
+                                               28.0, 4.0, 4.0));
+  const uint64_t bar = arm->GetFeatures().back()->GetId();
+  arm->AddFeature(
+      std::make_unique<BooleanFeature>("Arm", hub, bar, BooleanOp::Union));
+  const uint64_t joined = arm->GetFeatures().back()->GetId();
+  arm->AddFeature(std::make_unique<CylinderFeature>(
+      "Bore", glm::dvec3(0, 0, -3), glm::dvec3(0, 0, 1), 2.0, 6.0));
+  const uint64_t bore = arm->GetFeatures().back()->GetId();
+  arm->AddFeature(std::make_unique<BooleanFeature>("Bored", joined, bore,
+                                                   BooleanOp::Subtract));
+  arm->Regenerate();
+  p.h.r.parts[2] = std::move(arm);
+
+  auto pin = std::make_unique<Document>();
+  pin->AddFeature(std::make_unique<CylinderFeature>(
+      "Pin", glm::dvec3(0, 0, -4), glm::dvec3(0, 0, 1), 2.0, 8.0));
+  if (flat) {
+    const uint64_t round = pin->GetFeatures().back()->GetId();
+    pin->AddFeature(std::make_unique<BoxFeature>(
+        "Flat", glm::dvec3(1.5, -3, -5), 2.0, 6.0, 10.0));
+    const uint64_t cutter = pin->GetFeatures().back()->GetId();
+    pin->AddFeature(std::make_unique<BooleanFeature>("D", round, cutter,
+                                                     BooleanOp::Subtract));
+  }
+  pin->Regenerate();
+  p.h.r.parts[4] = std::move(pin);
+  p.pin = p.h.r.Place("Pin", 4, true);
+  return p;
 }
 
 } // namespace
@@ -405,4 +455,203 @@ TEST_CASE("A range search refuses what it cannot drive, naming what it can",
       h.r.asmDoc, h.r.Parts(), nullptr, {999, MateDof::Rotation});
   CHECK_FALSE(res.error.empty());
   CHECK(res.solves == 0);
+}
+
+TEST_CASE("A pin turning in its bore is asked exactly once",
+          "[assembly][limits][mate_range]") {
+  // The pin is a solid of revolution and the arm turns about its axis, so
+  // every pose of the pair is the first one turned about the pin: one
+  // boolean finds it seated, and that answers every step
+  // (docs/assemblies/README.md#a-seat-is-asked-once).
+  PinnedHinge p = MakePinnedHinge(false);
+  const motion::RangeResult res =
+      motion::FindRange(p.h.r.asmDoc, p.h.r.Parts(), nullptr, {p.h.r.mate});
+  INFO(res.error);
+  REQUIRE(res.error.empty());
+  std::printf("pinned hinge: up %s, down %s; %zu solves, %zu mesh, "
+              "%zu exact, %zu reused, %.3f s\n",
+              motion::RangeEndText(res, res.up).c_str(),
+              motion::RangeEndText(res, res.down).c_str(), res.solves,
+              res.meshChecks, res.exactChecks, res.exactReused, res.seconds);
+  CHECK(res.excluded.empty());
+  REQUIRE(res.up.state == motion::RangeEnd::State::Collides);
+  REQUIRE(res.down.state == motion::RangeEnd::State::Collides);
+  for (const motion::RangeEnd* e : {&res.up, &res.down})
+    CHECK(((e->pair.aName == "Arm" && e->pair.bName == "Stop") ||
+           (e->pair.aName == "Stop" && e->pair.bName == "Arm")));
+  // The same stops as the bare hinge's: the pin changes nothing it meets.
+  const double phi = std::atan2(2.0, 18.0);
+  const double first = std::acos(2.0 / std::hypot(18.0, 2.0)) - phi;
+  CHECK_THAT(res.up.value, WithinAbs(first, 2.0 * res.resolution));
+  CHECK_THAT(res.down.value,
+             WithinAbs((kPi - first) - 2.0 * kPi, 2.0 * res.resolution));
+  for (const motion::RangeEnd* e : {&res.up, &res.down}) {
+    const double sgn = e == &res.up ? 1.0 : -1.0;
+    CHECK(OverlapAt(p.h.r, MateDof::Rotation, e->value, p.h.arm, p.h.stop) <=
+          1e-9);
+    CHECK(OverlapAt(p.h.r, MateDof::Rotation,
+                    e->value + 2.0 * sgn * res.resolution, p.h.arm,
+                    p.h.stop) > 1e-9);
+    // ... and the pin is seated, not clashing, where each end stops.
+    CHECK(OverlapAt(p.h.r, MateDof::Rotation, e->value, p.h.arm, p.pin) <=
+          1e-9);
+  }
+  // The cost: the meshes put the pin up at every pose, and the booleans
+  // asked of it are the bare hinge's plus the one that found it seated.
+  Hinge bare = MakeHinge(true);
+  const motion::RangeResult plain =
+      motion::FindRange(bare.r.asmDoc, bare.r.Parts(), nullptr, {bare.r.mate});
+  REQUIRE(plain.error.empty());
+  CHECK(res.exactReused >= res.up.steps + res.down.steps);
+  CHECK(res.exactChecks <= plain.exactChecks + 2);
+}
+
+TEST_CASE("A D-pin in its bore is asked at every pose",
+          "[assembly][limits][mate_range]") {
+  // The flat makes the pin no solid of revolution, and the arm is none:
+  // no turn of either makes one pose another, so the seat is asked
+  // exactly wherever the meshes put it up, as before. The search finds
+  // the same stops, at the cost of a boolean a step.
+  PinnedHinge p = MakePinnedHinge(true);
+  const motion::RangeResult res =
+      motion::FindRange(p.h.r.asmDoc, p.h.r.Parts(), nullptr, {p.h.r.mate});
+  INFO(res.error);
+  REQUIRE(res.error.empty());
+  REQUIRE(res.up.state == motion::RangeEnd::State::Collides);
+  REQUIRE(res.down.state == motion::RangeEnd::State::Collides);
+  const double phi = std::atan2(2.0, 18.0);
+  const double first = std::acos(2.0 / std::hypot(18.0, 2.0)) - phi;
+  CHECK_THAT(res.up.value, WithinAbs(first, 2.0 * res.resolution));
+  // Reused only where the pose is one it stood at before: the step back to
+  // the last pose found clear, once each way.
+  CHECK(res.exactReused <= 2);
+  CHECK(res.exactChecks >= res.up.steps + res.down.steps);
+}
+
+namespace {
+
+// `a` op `b`, the result's one body.
+std::unique_ptr<Document> Combined(std::unique_ptr<Feature> a,
+                                   std::unique_ptr<Feature> b, BooleanOp op) {
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(std::move(a));
+  const uint64_t first = doc->GetFeatures().back()->GetId();
+  doc->AddFeature(std::move(b));
+  const uint64_t second = doc->GetFeatures().back()->GetId();
+  doc->AddFeature(std::make_unique<BooleanFeature>("Op", first, second, op));
+  doc->Regenerate();
+  return doc;
+}
+
+glm::dmat4 Turn(double deg, const glm::dvec3& axis) {
+  return glm::mat4_cast(
+      glm::angleAxis(deg * kPi / 180.0, glm::normalize(axis)));
+}
+
+} // namespace
+
+TEST_CASE("A seat's geometry: solids of revolution, balls and sockets",
+          "[assembly][limits][mate_range]") {
+  using namespace motion::seats;
+  // A pin is a solid of revolution about its axis; a box is none, and a
+  // pin with a flat ground on it is none.
+  CylinderFeature pinF("Pin", {1, 2, -4}, {0, 0, 1}, 2.0, 8.0);
+  Document pin;
+  pin.AddFeature(std::make_unique<CylinderFeature>(pinF));
+  pin.Regenerate();
+  const Revolution r = RevolutionOf(pin.GetBodies().front());
+  REQUIRE(r.ok);
+  CHECK(glm::length(glm::cross(r.u, glm::dvec3(0, 0, 1))) < 1e-12);
+  CHECK(glm::length(glm::cross(r.o - glm::dvec3(1, 2, 0), r.u)) < 1e-9);
+  CHECK_FALSE(
+      RevolutionOf(BoxPart({0, 0, 0}, {4, 4, 4})->GetBodies().front()).ok);
+  const auto dpin =
+      Combined(std::make_unique<CylinderFeature>(pinF),
+               std::make_unique<BoxFeature>("Flat", glm::dvec3(2.5, -2, -5),
+                                            2.0, 8.0, 10.0),
+               BooleanOp::Subtract);
+  CHECK_FALSE(RevolutionOf(dpin->GetBodies().front()).ok);
+
+  // Turned about its own axis, the pin is the same question; tilted, or
+  // slid along it, it is not. Against a box (no symmetry) only the pin's
+  // turn is free.
+  const Revolution none;
+  const glm::dmat4 at = glm::translate(glm::dmat4(1.0), {5, 0, 0});
+  const glm::dmat4 spun = at * glm::translate(glm::dmat4(1.0), {1, 2, 0}) *
+                          Turn(33.0, {0, 0, 1}) *
+                          glm::translate(glm::dmat4(1.0), {-1, -2, 0});
+  CHECK(SameUpToTurns(at, spun, none, r));
+  CHECK_FALSE(SameUpToTurns(at, at * Turn(1e-3, {1, 0, 0}), none, r));
+  CHECK_FALSE(SameUpToTurns(
+      at, at * glm::translate(glm::dmat4(1.0), {0, 0, 1e-6}), none, r));
+  CHECK_FALSE(SameUpToTurns(at, spun, none, none));
+  // The box turned about the pin's axis (the pin as A): the same.
+  const glm::dmat4 boxAt = glm::translate(glm::dmat4(1.0), {9, 1, 3});
+  const glm::dmat4 about = glm::translate(glm::dmat4(1.0), {1, 2, 0}) *
+                           Turn(-71.0, {0, 0, 1}) *
+                           glm::translate(glm::dmat4(1.0), {-1, -2, 0});
+  CHECK(SameUpToTurns(boxAt, about * boxAt, r, none));
+  CHECK_FALSE(SameUpToTurns(boxAt, Turn(-71.0, {0, 0, 1}) * boxAt, r, none));
+
+  // A spherical bearing: the inner ring (a ball 6 in radius cut to a 6 mm
+  // band, bored 3) lies within its ball; the outer ring (a disc bored by
+  // the same ball) keeps out of it.
+  const auto band =
+      Combined(std::make_unique<SphereFeature>("Ball", glm::dvec3(0.0), 6.0),
+               std::make_unique<BoxFeature>("Band", glm::dvec3(-7, -7, -3),
+                                            14.0, 14.0, 6.0),
+               BooleanOp::Intersect);
+  auto inner = std::make_unique<Document>();
+  inner->AddFeature(
+      std::make_unique<SphereFeature>("Ball", glm::dvec3(0.0), 6.0));
+  const uint64_t ball = inner->GetFeatures().back()->GetId();
+  inner->AddFeature(std::make_unique<BoxFeature>("Band", glm::dvec3(-7, -7, -3),
+                                                 14.0, 14.0, 6.0));
+  const uint64_t slab = inner->GetFeatures().back()->GetId();
+  inner->AddFeature(std::make_unique<BooleanFeature>("Ring", ball, slab,
+                                                     BooleanOp::Intersect));
+  const uint64_t ring = inner->GetFeatures().back()->GetId();
+  inner->AddFeature(std::make_unique<CylinderFeature>(
+      "Bore", glm::dvec3(0, 0, -4), glm::dvec3(0, 0, 1), 3.0, 8.0));
+  const uint64_t bore = inner->GetFeatures().back()->GetId();
+  inner->AddFeature(std::make_unique<BooleanFeature>("Bored", ring, bore,
+                                                     BooleanOp::Subtract));
+  REQUIRE(inner->Regenerate());
+  const Ball b = BallOf(inner->GetBodies().front());
+  REQUIRE(b.ok);
+  CHECK(glm::length(b.c) < 1e-9);
+  CHECK_THAT(b.r, WithinAbs(6.0, 1e-9));
+  CHECK(BallOf(band->GetBodies().front()).ok);
+  // No spherical face, no ball.
+  CHECK_FALSE(BallOf(BoxPart({0, 0, 0}, {4, 4, 4})->GetBodies().front()).ok);
+
+  const auto outer = Combined(
+      std::make_unique<CylinderFeature>("Disc", glm::dvec3(0, 0, -2),
+                                        glm::dvec3(0, 0, 1), 10.0, 4.0),
+      std::make_unique<SphereFeature>("Ball", glm::dvec3(0.0), 6.0),
+      BooleanOp::Subtract);
+  const Body& race = outer->GetBodies().front();
+  CHECK(SocketClear(race, b.c, b.r));
+  // A ball a tenth too big, or a centre half a millimetre off, is no seat.
+  CHECK_FALSE(SocketClear(race, b.c, b.r + 0.1));
+  CHECK_FALSE(SocketClear(race, b.c + glm::dvec3(0, 0, 0.5), b.r));
+  // ... nor is a centre inside the material, however far from a face.
+  const auto block = BoxPart({-20, -20, -20}, {40, 40, 40});
+  CHECK_FALSE(SocketClear(block->GetBodies().front(), glm::dvec3(0.0), 6.0));
+
+  // What the exact check says of it, turned and tilted about the centre,
+  // and with its centre off the socket's by as much as a seat may be: the
+  // ring is seated, never clashing.
+  for (const glm::dvec3& axis :
+       {glm::dvec3(1, 0, 0), glm::dvec3(0.3, 1, 0.2), glm::dvec3(0, 0, 1)})
+    for (const double off : {0.0, kCentreTolerance}) {
+      const glm::dmat4 pose =
+          glm::translate(glm::dmat4(1.0), off * glm::normalize(glm::dvec3(
+                                                    axis.z, axis.x, 1.0))) *
+          Turn(25.0, axis);
+      const auto c = Measure::ContactBetween(
+          inner->GetBodies(), pose, outer->GetBodies(), glm::dmat4(1.0), false);
+      REQUIRE(c.has_value());
+      CHECK_FALSE(c->Clashes());
+    }
 }

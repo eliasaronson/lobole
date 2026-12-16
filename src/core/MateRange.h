@@ -83,6 +83,10 @@ struct RangeResult {
   std::vector<std::string> moving; // the parts the DOF moves, by name
   // What it cost.
   size_t solves = 0, pairsScreened = 0, meshChecks = 0, exactChecks = 0;
+  // Pairs a seat answered with no boolean (and, once known, no mesh): a
+  // pose already found clear, the same up to the two bodies' own turns, or
+  // a ball in its socket (docs/assemblies/README.md#a-seat-is-asked-once).
+  size_t exactReused = 0;
   double seconds = 0.0;
 };
 

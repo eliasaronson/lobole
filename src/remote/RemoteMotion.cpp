@@ -396,7 +396,10 @@ constexpr MethodDoc MotionMethods[] = {
      "centroid_mm}, why, text}, `excluded` (pairs already clashing where "
      "the mate stands, left out), the step, bound and resolution, rate_mm "
      "(mm the fastest point moves per degree or mm), thin_mm, and the cost "
-     "(solves, pairs_screened, mesh_checks, exact_checks, seconds). A job "
+     "(solves, pairs_screened, mesh_checks, exact_checks, exact_reused: "
+     "pairs a seat answered with no boolean -- a pose already found clear "
+     "up to the bodies' own turns, or a ball turning in its socket -- "
+     "seconds). A job "
      "(`mate_range`, background_jobs): the call answers when it lands. "
      "Without apply nothing changes.",
      "mate:int>=0, dof?:'rotation'|'offset', step_deg?:number>0, "
@@ -1637,6 +1640,7 @@ MateRangeAnswer RangeAnswer(ui::AppState& state, const RangeCall& call,
   a.pairs_screened = r.pairsScreened;
   a.mesh_checks = r.meshChecks;
   a.exact_checks = r.exactChecks;
+  a.exact_reused = r.exactReused;
   a.seconds = r.seconds;
   if (call.apply) {
     std::string why;
