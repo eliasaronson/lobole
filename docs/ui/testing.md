@@ -591,26 +591,28 @@ of the whole sweep (`-L action_matrix`), stands for the merge's run when
 main's tree after the pick differs from the stamped one only off the
 matrix's ground.
 
-## The slow set runs nightly
+## Every suite runs nightly
 
-No merge and no `test-fast.sh` runs a test labelled `slow`, so between
-releases nothing ran them: two went red unseen, one for a day after the
+No merge and no `test-fast.sh` runs a test labelled `slow`, and a merge
+runs only the suites its paths reach, so between releases nothing ran the
+whole of it: two slow tests went red unseen, one for a day after the
 change that broke it (a smoke comparing a revision across two instances)
 and one for longer (a fuzz seed falling into a known kernel bug). Running
-the ones a merge's paths reach would cost a FEM-touching merge the
+the slow tests a merge's paths reach would cost a FEM-touching merge the
 eleven-minute buckling case on its own, and a night of merges an hour or
-more; the whole set once a night costs about 23 minutes at `-j4` (124
-tests, 86 minutes of test time) and blocks nothing.
+more; the whole of it once a night blocks no merge.
 
-`tools/nightly-slow.sh` is that run: it builds main's checkout as it
-stands, runs `tools/ctest -L slow -j4`, keeps the whole log under
-`<state>/lobole/nightly-slow/`, appends one line (date, commit, verdict,
-passed/total, wall time, uncommitted file count, the failing tests' names)
-to `history.tsv` there and rewrites `latest.txt`; a red run raises a
-desktop notification. `tools/nightly-slow.sh --status` prints the last
-line. A user systemd timer starts it early each morning, after the
-night's merges. A red line is read first thing and bisected across that
-night's merges the same morning, so a break is never more than a day old.
+So the last item of every night's work queue, after its last merge, is
+`tools/nightly-suites.sh`: it builds main's checkout as it stands and runs
+the headless suite (`-LE gui`, the slow tests included), the GUI suite and
+the python GUI smokes (`-L pygui`). It keeps the whole log under
+`<state>/lobole/nightly/`, appends one line (date, commit, verdict,
+passed/total over all three, wall time, uncommitted file count, the failing
+tests' names, GUI ones marked `gui:`) to `history.tsv` there and rewrites
+`latest.txt`; a red run raises a desktop notification.
+`tools/nightly-suites.sh --status` prints the last line. A red line is read
+first thing and bisected across that night's merges the same morning, so a
+break is never more than a day old.
 
 ## The area suites
 

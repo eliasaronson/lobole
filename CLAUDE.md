@@ -140,9 +140,9 @@ by name, while you iterate on it.
 `-LE 'gui|slow|heavy_'`. Tag a new heavy test `[slow]` where you write it — a by-name
 list kept elsewhere drifts. `heavy_fem`/`heavy_photo` are the few half-minute
 tests a merge runs only when the branch touches their area
-(docs/ui/testing.md#the-area-suites). No merge runs `[slow]`: it runs nightly
-(`tools/nightly-slow.sh --status` says how the last run went;
-docs/ui/testing.md#the-slow-set-runs-nightly).
+(docs/ui/testing.md#the-area-suites). No merge runs `[slow]`: every suite runs as the
+last item of each night's queue (`tools/nightly-suites.sh`; `--status` says
+how the last run went; docs/ui/testing.md#every-suite-runs-nightly).
 
 While iterating, run the area's tags (`tools/ctest -L <tag>`); before
 reporting a branch, run `LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh` once on
