@@ -277,7 +277,11 @@ angle after its own cylinder's firing TDC); the alternator, fan and
 vacuum-pump turns against their ratios; the vacuum-pump diaphragm's travel;
 and the injection pump (`check_pump`, `pump-motion-report.json`): its
 camshaft's turn per 720° from the study's own mate values (exactly 1.0);
-every plunger's 7.0 mm stroke; the plungers peaking 1-3-4-2; and each
+every plunger's 7.0 mm stroke; the plungers peaking 1-3-4-2; each
+delivery valve's lift at every sample against the pump's helix law at the
+full-load rack (a table over the pump camshaft and the rack,
+generators/pes_pump/README.md#how-it-moves), and each one off its seat;
+and each
 element's port closing 24 ± 0.5° before its own cylinder's compression TDC,
 computed from the MEASURED phases of the pump's and the engine's camshafts
 (exact) and the pump's port-closing law, not interpolated between samples a

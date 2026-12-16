@@ -949,6 +949,11 @@ def main():
               f"{r['pairs_checked']} pair checks "
               f"({r.get('pairs_rigid', 0)} skipped as rigid to each other) "
               f"in {r['seconds']:.1f}s")
+        unsolved = [s["index"] for s in r["samples"] if not s["solved"]]
+        if unsolved:
+            # Not clean, but not a clash: say which, as the table does.
+            raise SdkError(f"the mechanism does not solve at samples "
+                           f"{unsolved} — see the table above")
         if not r["clean"]:
             raise SdkError("the mechanism collides — see the table above")
         timings["motion_s"] = r["seconds"]
@@ -993,7 +998,8 @@ def _mate_track(r, mate, path=()):
 def check_pump(r, main_mate, cam_mate, pump):
     """The injection pump, measured from the study: its camshaft turns once
     per two crank turns; every plunger strokes the cam's lift; they peak in
-    the firing order; and each element's port closes SPILL_ADVANCE_DEG
+    the firing order; each delivery valve lifts by the helix law at the
+    full-load rack; and each element's port closes SPILL_ADVANCE_DEG
     before its own cylinder's compression TDC. The timing is computed from
     the MEASURED phases of the pump's and the engine's camshafts, which are
     exact, and the pump's own port-closing law — not by interpolating
@@ -1036,6 +1042,24 @@ def check_pump(r, main_mate, cam_mate, pump):
         if abs(advance - SPILL_ADVANCE_DEG) > 0.5:
             failures.append(f"element {k} closes {advance:.2f} deg before TDC, "
                             f"not {SPILL_ADVANCE_DEG}")
+    # The delivery valves follow the camshaft AND the rack (a table over
+    # both, held at full load by the placement's configuration): each one's
+    # lift at every sample against the pump's helix law, read off its mate
+    # by path, and each one off its seat somewhere in the two turns.
+    for k in range(1, PS.N_EL + 1):
+        vid = pump["ids"][f"valve_mate{k}"]
+        lifts = [next(m["offset"] for m in s["mates"] if m["mate"] == vid
+                      and m.get("path", []) == [pump["occ"].id])
+                 for s in r["samples"]]
+        worst = max(abs(got - PS.valve_lift(k, c, PS.RACK_TRAVEL))
+                    for got, c in zip(lifts, pcam))
+        out[f"delivery valve {k} most lift sampled"] = round(max(lifts), 4)
+        out[f"delivery valve {k} worst miss of the helix law"] = round(worst, 5)
+        if worst > 0.02:
+            failures.append(f"delivery valve {k} misses the helix law by "
+                            f"{worst:.4f} mm")
+        if max(lifts) < 0.1:
+            failures.append(f"delivery valve {k} never lifts")
     order = [k for k, _ in sorted(peaks.items(), key=lambda kv: kv[1])]
     i = order.index(1)
     order = "-".join(str(k) for k in order[i:] + order[:i])
