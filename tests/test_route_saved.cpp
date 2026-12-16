@@ -10,6 +10,7 @@
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Occurrence.h"
+#include "core/RouteAsked.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
@@ -118,8 +119,10 @@ uint64_t SaveRig(const fs::path& path) {
   return b2;
 }
 
-// Opens `path` with the assembly in front; route::BuildCount's rise.
+// Opens `path` with the assembly in front, as an app just started would (no
+// run kept from before); route::BuildCount's rise.
 uint64_t OpenAndCount(ui::AppState& state, const fs::path& path) {
+  route::RunStore::Shared().Clear();
   const uint64_t before = route::BuildCount();
   std::string why;
   REQUIRE(ui::OpenProject(state, path.string(), &why));
@@ -311,6 +314,7 @@ void ForgetSolutions(const fs::path& path) {
 // Opens `path` as a person's open does (StartOpenProject's adopt): the
 // routes it would build are left to the `route` job.
 void OpenOffFrame(ui::AppState& state, const fs::path& path) {
+  route::RunStore::Shared().Clear();
   std::string why;
   {
     ui::RouteSolvesOffFrame offFrame;

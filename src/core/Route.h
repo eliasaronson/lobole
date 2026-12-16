@@ -186,6 +186,8 @@ struct Box {
   }
 };
 
+struct Asked;
+
 // A region as boxes along a run: what a route's solve can read
 // (Solved::reads). A tube of boxes rather than one round the whole run, so
 // a long diagonal run or a loom across a car reads the bodies near it, not
@@ -318,6 +320,9 @@ struct Solved {
   };
   std::vector<Steered> steered;
   Reach reads;
+  // What the solve asked within `reads` (core/RouteAsked.h). Null without a
+  // clearance, and for a run read from a file: never saved.
+  std::shared_ptr<const Asked> asked;
   // Each node's placement as the solve read it (ResolvedNode::frame), in
   // `nodes` order: what its steering points are carried in to another pose.
   std::vector<glm::dmat4> nodeFrames;

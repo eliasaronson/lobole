@@ -20,6 +20,8 @@
 
 namespace route {
 
+class AskedLog;
+
 // The section `r` is built with: its library type, or its custom section
 // stated in full. nullopt with `why` naming what is missing.
 std::optional<Section> ResolveSection(const Route& r,
@@ -93,11 +95,13 @@ Build(const Route& r, const Section& section, const Resolution& nodes,
       const std::vector<SteerSeed>* seeds = nullptr);
 // The same, the field asked of `around` for the region the blind run says
 // the solve can read (Solved::reads), on the calling thread; only a route
-// with `clearance_mm` asks.
+// with `clearance_mm` asks. `log`, when given, gathers what the solve asked
+// of the field (core/RouteAsked.h).
 std::shared_ptr<const Solved>
 BuildAround(const Route& r, const Section& section, const Resolution& nodes,
             std::string* why, const FieldFor& around,
-            const std::vector<SteerSeed>* seeds = nullptr);
+            const std::vector<SteerSeed>* seeds = nullptr,
+            AskedLog* log = nullptr);
 
 // The region a BuildAround of `r` would ask its field for (Solved::reads:
 // its blind run, grown), without measuring or steering anything: what a

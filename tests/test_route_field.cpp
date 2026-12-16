@@ -14,6 +14,7 @@
 #include "core/InputHash.h"
 #include "core/MeshCollide.h"
 #include "core/Occurrence.h"
+#include "core/RouteAsked.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
@@ -644,4 +645,126 @@ TEST_CASE("A placement a few ULP off keys the same route and field",
   s.a.FindById(s.bOcc)->position.x += 1e-3;
   CHECK(s.Res().key != key);
   CHECK(route::Leaves(s.a, s.Parts(), nullptr).Key(all) != field);
+}
+
+namespace {
+
+// Everything a solve answers, to the bit.
+uint64_t WholeHash(const route::Solved& s) {
+  inputhash::Hasher h;
+  const auto point = [&](const glm::dvec3& p) {
+    h.F64(p.x);
+    h.F64(p.y);
+    h.F64(p.z);
+  };
+  h.U64(RunHash(s));
+  h.F64(s.minRadiusMm);
+  for (const glm::dvec3& p : s.samples)
+    point(p);
+  for (const route::Solved::Steered& t : s.steered) {
+    point(t.at);
+    point(t.from);
+    h.Str(t.body);
+  }
+  for (const route::Check& c : s.checks) {
+    h.Str(c.name);
+    h.Str(c.status);
+    h.F64(c.value);
+    h.F64(c.limit);
+    h.Str(c.note);
+    if (c.where)
+      point(*c.where);
+  }
+  return h.Digest();
+}
+
+} // namespace
+
+TEST_CASE("A run from the store is the run built afresh, and a body away "
+          "from all it asked re-solves nothing",
+          "[route]") {
+  // The arch under its block, bodies about it that move at random, a step
+  // or a hair at a time, and another route's run past it: after every move
+  // the run BuildStored gives is the one a build gives, to the bit.
+  Arch s;
+  for (int k = 0; k < 4; k++) {
+    Occurrence o;
+    o.name = "Block " + std::to_string(k + 2);
+    o.partId = 2;
+    o.fixed = true;
+    o.position = {120.0 * (k - 1), 0.0, (k % 2 ? -1.0 : 1.0) * 120.0};
+    s.a.AddOccurrence(o);
+  }
+  Route other;
+  other.id = 3;
+  other.name = "Other";
+  other.kind = RouteKind::Hose;
+  other.clearanceMm = 5.0;
+  const auto tubeAt = [&](double z) {
+    auto run = std::make_shared<route::Solved>();
+    route::Solved::Branch b;
+    b.nodes = {1, 2};
+    b.diameterMm = 10.0;
+    for (int i = 0; i <= 60; i++) {
+      b.samples.push_back({-200.0 + 10.0 * i, 30.0, z});
+      b.sampleS.push_back(10.0 * i);
+    }
+    b.nodeS = {0.0, 600.0};
+    b.lengthMm = 600.0;
+    run->branches.push_back(b);
+    return route::MakeTube(other, run);
+  };
+  route::RunStore store;
+  const route::Resolution res = s.Res();
+  const auto both = [&](const std::vector<route::Tube>& before) {
+    const route::Leaves leaves(s.a, s.Parts(), nullptr);
+    const route::Surroundings around{&leaves, &before};
+    std::string why;
+    const route::StoredBuild got = route::BuildStored(
+        s.r, *s.sec, res, &why, &around, nullptr, false, store);
+    REQUIRE(got.run);
+    const auto fresh = route::BuildAround(
+        s.r, *s.sec, res, &why, [&](const route::Reach& reads) {
+          return route::WithTubes(leaves.Take(reads),
+                                  route::TubeLeaves(s.r, res.nodes,
+                                                    route::SizeOf(*s.sec),
+                                                    before, reads, nullptr));
+        });
+    REQUIRE(fresh);
+    CHECK(WholeHash(*got.run) == WholeHash(*fresh));
+    return got.reused;
+  };
+  std::vector<route::Tube> before{tubeAt(60.0)};
+  CHECK_FALSE(both(before));
+  CHECK(both(before));
+  // a body in its region, beyond all it asked: nothing solved
+  const uint64_t far = s.a.GetOccurrences().back().id;
+  s.a.FindById(far)->position.z -= 1.0;
+  {
+    const uint64_t builds = route::BuildCount();
+    CHECK(both(before));
+    CHECK(route::BuildCount() == builds + 1); // the fresh one's
+  }
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  size_t reused = 0, solved = 0;
+  double z = 60.0;
+  for (int i = 0; i < 250; i++) {
+    const double step = i % 3 == 0 ? 40.0 : i % 3 == 1 ? 1.0 : 1e-9;
+    if (i % 7 == 6) {
+      z = std::clamp(z + step * u(rng), -80.0, 80.0);
+      before = {tubeAt(z)};
+    } else {
+      auto& occs = s.a.GetOccurrences();
+      Occurrence& o = *s.a.FindById(
+          occs[1 + static_cast<size_t>(i) % (occs.size() - 1)].id);
+      o.position += step * glm::dvec3(u(rng), u(rng), u(rng));
+      o.position =
+          glm::clamp(o.position, glm::dvec3(-200.0), glm::dvec3(200.0));
+    }
+    (both(before) ? reused : solved)++;
+  }
+  INFO(reused << " from the store, " << solved << " solved");
+  CHECK(reused > 50);
+  CHECK(solved > 50);
 }

@@ -9,6 +9,7 @@
 #include "core/Document.h"
 #include "core/InputHash.h"
 #include "core/Parallel.h"
+#include "core/RouteAsked.h"
 #include "core/RouteHermite.h"
 #include "core/features/FrameFeature.h"
 
@@ -821,6 +822,21 @@ double MinimiseScalar(const std::function<double(double, double)>& f, double lo,
   return f(x, fb) <= fb ? x : lo + h * best;
 }
 
+// Notes what `g`, the least gap of `pts` within `horizonMm`, depended on: a
+// leaf further off than that gap (or than the stop it was answered under)
+// could not have changed it
+// (docs/assemblies/routing.md#what-a-solve-asked).
+void Logged(AskedLog* log, const std::vector<Probe>& pts, double horizonMm,
+            const FieldGap& g,
+            double stopBelowMm = -std::numeric_limits<double>::infinity(),
+            Measure m = Measure::All) {
+  if (log)
+    log->Add(pts,
+             g.any ? std::min(horizonMm, std::max(g.gapMm, stopBelowMm))
+                   : horizonMm,
+             m);
+}
+
 // A branch against the bodies around it (docs/assemblies/routing.md
 // #clearance): what the solve scores its choices by when the route keeps a
 // clearance and its blind run does not. A choice's violation is the
@@ -829,6 +845,7 @@ struct ChainField {
   const Field* field = nullptr;
   std::vector<char> own; // the leaves a stop of the route is a frame of
   double clearance = 0.0;
+  AskedLog* log = nullptr; // one thread's: a branch's own
   // `stopAbove`: once the violation is known to be above it, that is
   // answered (no less than it, and above `stopAbove`).
   // `stopped`, when given, says whether the answer is such a bound.
@@ -837,6 +854,7 @@ struct ChainField {
                    bool* stopped = nullptr) const {
     const double stopBelow = clearance - stopAbove;
     const FieldGap g = field->Least(pts, clearance, own, nullptr, stopBelow);
+    Logged(log, pts, clearance, g, stopBelow);
     if (at)
       *at = g;
     // Least answers at the first gap under its stop, and only then is one
@@ -2317,7 +2335,9 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
     // run it meets, by that run's shortfall, until it is clear of them.
     for (int k = 0; k < 16; k++) {
       const double need = cf.clearance + 0.1 * in.odMm;
-      const FieldGap at = cf.field->Gap(q, 0.5 * in.odMm, need, cf.own);
+      const std::vector<Probe> here{{q, 0.5 * in.odMm}};
+      const FieldGap at = cf.field->Least(here, need, cf.own);
+      Logged(cf.log, here, need, at);
       if (!at.any || at.gapMm >= need - 1e-9 ||
           at.leaf >= cf.field->Leaves().size() ||
           !cf.field->Leaves()[at.leaf].tube)
@@ -2701,7 +2721,8 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
                                       std::string* why, const FieldFor* around,
                                       std::shared_ptr<const Field>* field,
                                       SteerBudget& budget,
-                                      const std::vector<SteerSeed>* seeds) {
+                                      const std::vector<SteerSeed>* seeds,
+                                      AskedLog* log) {
   auto dec = Decompose(r, section, nodes, why);
   if (!dec)
     return nullptr;
@@ -2769,6 +2790,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
       cf.field = field->get();
       cf.own = (*field)->Own(r);
       cf.clearance = *r.clearanceMm;
+      cf.log = log;
       // A stop free to turn turns again, scored against the bodies
       // (clearance first, radius second); steering starts from there.
       for (size_t k = 0; k < brs.size() && !turned.empty(); k++) {
@@ -2801,6 +2823,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         ChainOut out;
         SteerBudget budget;
         std::vector<Solved::Steered> steered;
+        AskedLog log;
       };
       // each seed to the branch whose blind run passes nearest it
       std::vector<std::vector<SteerSeed>> brSeeds(brs.size());
@@ -2824,9 +2847,15 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         spec[k].out = outs[k];
         spec[k].budget.left = budget.left;
         spec[k].budget.reachMm = budget.reachMm;
-        SteerChain(r, ins[k], spec[k].out, cf, spec[k].budget, spec[k].steered,
-                   brSeeds[k]);
+        ChainField mine = cf;
+        mine.log = log ? &spec[k].log : nullptr;
+        SteerChain(r, ins[k], spec[k].out, mine, spec[k].budget,
+                   spec[k].steered, brSeeds[k]);
       });
+      // taken or not, what it asked decided which
+      if (log)
+        for (const Spec& sp : spec)
+          log->Merge(sp.log);
       for (size_t k = 0; k < brs.size(); k++) {
         if (spec[k].budget.kept < budget.left) {
           outs[k] = std::move(spec[k].out);
@@ -3081,8 +3110,8 @@ namespace {
 // The clearance row of a route that keeps one: measured against `field`,
 // or unchecked without one; a failing row says what the solve tried.
 void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
-                  const Field* field, const SteerBudget& budget,
-                  Solved& solved) {
+                  const Field* field, const SteerBudget& budget, Solved& solved,
+                  AskedLog* log) {
   Check c;
   if (field == nullptr) {
     c.name = "clearance";
@@ -3094,15 +3123,25 @@ void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
     return;
   }
   const double horizon = *r.clearanceMm + kClearanceHorizonMm;
-  c = ClearanceCheck(
-      r, field->Worst(r, solved, nodes, horizon, nullptr, Measure::Bodies),
-      *r.clearanceMm, horizon);
+  const auto worst = [&](Measure m) {
+    const FieldGap g = field->Worst(r, solved, nodes, horizon, nullptr, m);
+    if (log) {
+      std::vector<Probe> pts;
+      for (const Solved::Branch& b : solved.branches) {
+        const std::vector<Probe> more = BranchProbes(b, nodes);
+        pts.insert(pts.end(), more.begin(), more.end());
+      }
+      Logged(log, pts, horizon, g, -std::numeric_limits<double>::infinity(), m);
+    }
+    return g;
+  };
+  c = ClearanceCheck(r, worst(Measure::Bodies), *r.clearanceMm, horizon);
   // The routes solved before it, when one is in its region
   // (docs/assemblies/routing.md#routes-keep-clear-of-each-other): a row of
   // their own, so the bodies' row reads as it did without them.
   std::optional<Check> rc;
   if (field->HasRoutes(r))
-    rc = RouteClearanceRow(r, *field, solved, nodes);
+    rc = RouteClearanceRow(r, *field, worst(Measure::Routes));
   const auto tried = [&](Check& row) {
     if (r.kind == RouteKind::Rigid)
       row.note += ": a hard line is bent where its via points are, not "
@@ -3136,7 +3175,8 @@ void ClearanceRow(const Route& r, const std::vector<ResolvedNode>& nodes,
 std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
                                         const Resolution& res, std::string* why,
                                         const FieldFor* around,
-                                        const std::vector<SteerSeed>* seeds) {
+                                        const std::vector<SteerSeed>* seeds,
+                                        AskedLog* log) {
   g_builds++;
   t_builds++;
   auto solved = std::make_shared<Solved>();
@@ -3161,9 +3201,9 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
     SteerBudget budget;
     std::shared_ptr<const Field> field;
     auto built = BuildFlexible(r, section, nodes, solved, why, around, &field,
-                               budget, seeds);
+                               budget, seeds, log);
     if (built && r.clearanceMm)
-      ClearanceRow(r, nodes, field.get(), budget, *built);
+      ClearanceRow(r, nodes, field.get(), budget, *built, log);
     return built;
   }
   solved->lengthMode = "bent";
@@ -3408,7 +3448,7 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
     std::shared_ptr<const Field> field;
     if (around && *around)
       field = (*around)(solved->reads);
-    ClearanceRow(r, nodes, field.get(), SteerBudget{}, *solved);
+    ClearanceRow(r, nodes, field.get(), SteerBudget{}, *solved, log);
   }
   return solved;
 }
@@ -3420,18 +3460,18 @@ std::shared_ptr<const Solved> Build(const Route& r, const Section& section,
                                     const Field* around,
                                     const std::vector<SteerSeed>* seeds) {
   if (around == nullptr)
-    return BuildWith(r, section, res, why, nullptr, seeds);
+    return BuildWith(r, section, res, why, nullptr, seeds, nullptr);
   const FieldFor given = [around](const Reach&) {
     return std::shared_ptr<const Field>(std::shared_ptr<const Field>(), around);
   };
-  return BuildWith(r, section, res, why, &given, seeds);
+  return BuildWith(r, section, res, why, &given, seeds, nullptr);
 }
 
 std::shared_ptr<const Solved>
 BuildAround(const Route& r, const Section& section, const Resolution& res,
             std::string* why, const FieldFor& around,
-            const std::vector<SteerSeed>* seeds) {
-  return BuildWith(r, section, res, why, &around, seeds);
+            const std::vector<SteerSeed>* seeds, AskedLog* log) {
+  return BuildWith(r, section, res, why, &around, seeds, log);
 }
 
 namespace {
@@ -3451,7 +3491,7 @@ Reach BlindReads(const Route& r, const Section& section,
   };
   std::string why;
   try {
-    (void)BuildWith(r, section, nodes, &why, &take, nullptr);
+    (void)BuildWith(r, section, nodes, &why, &take, nullptr, nullptr);
   } catch (const ReadsTaken&) {
   }
   g_builds--; // a look ahead, not a build: BuildCount counts solves

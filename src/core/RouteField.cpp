@@ -45,12 +45,12 @@ uint64_t ProcessSalt() {
   return salt;
 }
 
+} // namespace
+
 bool LeafBefore(const FieldLeaf& a, const FieldLeaf& b) {
   return std::tie(a.path, a.root, a.inner, a.body) <
          std::tie(b.path, b.root, b.inner, b.body);
 }
-
-} // namespace
 
 Field::Field(std::vector<FieldLeaf> leaves) : m_leaves(std::move(leaves)) {
   std::stable_sort(m_leaves.begin(), m_leaves.end(), LeafBefore);
@@ -584,6 +584,21 @@ void Leaves::Place(L& l) {
       h.U64(
           static_cast<uint64_t>(std::llround(w[c][rr] * (c == 3 ? 1e6 : 1e9))));
   l.identity = h.Digest();
+  // To the bit, and by the names and ids a solve answers and skips it by.
+  inputhash::Hasher e;
+  e.U64(l.identity);
+  e.Str(l.leaf.path);
+  e.U64(l.leaf.root);
+  e.U64(l.leaf.inner.size());
+  for (const uint64_t id : l.leaf.inner)
+    e.U64(id);
+  for (int c = 0; c < 4; c++)
+    for (int rr = 0; rr < 4; rr++)
+      e.F64(w[c][rr]);
+  l.leaf.identity = e.Digest();
+  // collide::Mesh::Build's 0.2% of the mesh's diagonal, which its body's
+  // box is no smaller than but for rounding
+  l.leaf.deflectionMm = 0.00205 * glm::length(hi - lo) + 1e-6;
 }
 
 bool Leaves::Repose(const AssemblyDocument& asmDoc) {
@@ -654,6 +669,15 @@ std::vector<size_t> Meeting(const std::vector<FieldLeaf>& leaves,
   for (size_t i = 0; i < leaves.size(); i++)
     if (test.Meets(leaves[i].box))
       out.push_back(i);
+  return out;
+}
+
+std::vector<const FieldLeaf*> Leaves::Near(const Reach& reads) const {
+  const ReachTest test(reads);
+  std::vector<const FieldLeaf*> out;
+  for (const L& l : m_leaves)
+    if (test.Meets(l.leaf.box))
+      out.push_back(&l.leaf);
   return out;
 }
 
@@ -1170,12 +1194,8 @@ std::optional<Check> RouteClearanceCheck(const Route& r,
                   worst->gap.inside, worst->gap.deflectionMm, worst->bundle);
 }
 
-Check RouteClearanceRow(const Route& r, const Field& field,
-                        const Solved& solved,
-                        const std::vector<ResolvedNode>& nodes) {
+Check RouteClearanceRow(const Route& r, const Field& field, const FieldGap& g) {
   const double horizon = *r.clearanceMm + kClearanceHorizonMm;
-  const FieldGap g =
-      field.Worst(r, solved, nodes, horizon, nullptr, Measure::Routes);
   if (!g.any) {
     Check c;
     c.name = "route_clearance";

@@ -1272,6 +1272,34 @@ What a solve costs:
   meshes there; steering only when that run comes too near
   ([clearance](#clearance)).
 
+### What a solve asked
+
+The region a solve may read is a tube 50 mm and more wide round its blind
+run, and a clip put on one hose stands in the tubes of every run near it.
+What a solve asks is narrower: each question is whether anything is nearer
+a point than the least so far (`Field::Least`), and a body further from
+every point asked than the answer could not have changed it. The solve
+notes its points, in 8 mm cells, each with how far from it a body could
+have mattered (`route::Asked`, `src/core/RouteAsked.h`), and a hash of the
+bodies within that of them and of the stretches of other runs there -- what
+and where they are, to the bit.
+
+The runs solved lately are kept by everything else their solve read: the
+route's content, its nodes to the bit, its steering seeds
+(`route::RunStore`, 192 MB, the least lately used dropped first). Before a
+route is built the store is asked for a run of the same inputs whose hash,
+taken over the bodies there are now, is the same; that run is the one the
+build would give, bit for bit, and nothing is solved
+(`route::BuildStored`). So a body moved in a route's region but away from
+all it asked re-solves nothing, an undo brings back the run it left, and
+[a report over a motion](#over-a-motion) -- which builds every route the
+one asked yields to, at every sample -- builds each once however many
+routes are reported. A run read from a file has no note of what it asked
+and is solved again the first time its field key differs. The job off the
+frame solves without the store. Held by
+`test_route_field.cpp` against `route::BuildCount`, with each run compared
+to one built afresh.
+
 ### A saved solution
 
 A route's run is kept with the project, so an open does not solve it again

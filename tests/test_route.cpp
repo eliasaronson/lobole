@@ -515,9 +515,15 @@ TEST_CASE("A route keeping a clearance re-solves when a body near it moves, "
   a.FindById(far)->position = {140, 3100, -10};
   ui::SolveActiveAssembly(r.state);
   CHECK(route::BuildCount() == builds);
-  // The near one moved, still clear: one solve, to the same run, and the
-  // part holds it already, so nothing is written.
+  // The near one moved where the solve could have read it, but further off
+  // than anything it asked reached (Solved::asked): no solve either.
   a.FindById(near)->position = {140, 170, -10};
+  ui::SolveActiveAssembly(r.state);
+  CHECK(route::BuildCount() == builds);
+  CHECK(part->SaveStamp() == stamp);
+  // Beside the run, still clear: one solve, to the same run, and the part
+  // holds it already, so nothing is written.
+  a.FindById(near)->position = {140, 80, -10};
   ui::SolveActiveAssembly(r.state);
   CHECK(route::BuildCount() == builds + 1);
   CHECK(part->SaveStamp() == stamp);

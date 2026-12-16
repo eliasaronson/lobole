@@ -11,6 +11,7 @@
 #include "core/InputHash.h"
 #include "core/MeshCollide.h"
 #include "core/Parallel.h"
+#include "core/RouteAsked.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
@@ -1153,25 +1154,17 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       behindJob = true;
       return;
     }
-    built++;
-    uint64_t fieldKey = 0;
-    const auto solved =
-        !r.clearanceMm
-            ? route::Build(r, *section, res, &why)
-            : route::BuildAround(
-                  r, *section, res, &why,
-                  [&](const route::Reach& reads)
-                      -> std::shared_ptr<const route::Field> {
-                    const route::Leaves& all = allLeaves();
-                    uint64_t tk = 0;
-                    std::vector<route::FieldLeaf> others =
-                        route::TubeLeaves(r, res.nodes, route::SizeOf(*section),
-                                          tubes, reads, &tk);
-                    fieldKey = route::CombineKeys(all.Key(reads), tk);
-                    if (!all.Error().empty())
-                      return nullptr; // unchecked, and the row says so
-                    return route::WithTubes(all.Take(reads), std::move(others));
-                  });
+    // Moved in its region, but nothing this solve asked about -- or a pose
+    // solved before (an undo): that run, not a solve
+    // (docs/assemblies/routing.md#what-a-solve-asked).
+    const route::Surroundings around{r.clearanceMm ? &allLeaves() : nullptr,
+                                     &tubes};
+    const route::StoredBuild build = route::BuildStored(
+        r, *section, res, &why, r.clearanceMm ? &around : nullptr);
+    const std::shared_ptr<const route::Solved>& solved = build.run;
+    const uint64_t fieldKey = build.fieldKey;
+    if (!build.reused)
+      built++;
     if (!solved) {
       r.error = why;
       report.errored++;

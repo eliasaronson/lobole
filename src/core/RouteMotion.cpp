@@ -4,6 +4,7 @@
 #include "core/RouteMotion.h"
 
 #include "core/Document.h"
+#include "core/RouteAsked.h"
 
 #include <algorithm>
 #include <cmath>
@@ -333,6 +334,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   }
   // Swivel direction is chosen once, for the worst sample, and held across
   // all samples: a fitting is tightened once.
+  const std::vector<Tube> noTubes;
   if (anySwivel) {
     struct SwivelWorst {
       int failKind = -1; // 2 = fold/build fail, 1 = does_not_reach, 0 = built
@@ -376,16 +378,13 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
         if (keeps) {
           if (!steerAgainst)
             steerAgainst.emplace(*posed, in.parts, in.assemblies);
-          const FieldFor fieldFor =
-              [&](const Reach& reads) -> std::shared_ptr<const Field> {
-            if (!steerAgainst->Error().empty())
-              return nullptr;
-            field = steerAgainst->Take(reads);
-            return field;
-          };
-          built = BuildAround(p.held, *p.section, res, &why, fieldFor);
+          const Surroundings against{&*steerAgainst, &noTubes};
+          const StoredBuild b = BuildStored(p.held, *p.section, res, &why,
+                                            &against, nullptr, true);
+          built = b.run;
+          field = b.field;
         } else {
-          built = Build(p.held, *p.section, res, &why);
+          built = BuildStored(p.held, *p.section, res, &why, nullptr).run;
         }
         SwivelWorst sc;
         if (!built) {
@@ -423,22 +422,18 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       const bool keeps = in.clearance && r.clearanceMm.has_value();
       std::shared_ptr<const Solved> built;
       if (keeps) {
-        Leaves steerAgainst(posed, in.parts, in.assemblies);
-        const FieldFor fieldFor =
-            [&](const Reach& reads) -> std::shared_ptr<const Field> {
-          return steerAgainst.Error().empty() ? steerAgainst.Take(reads)
-                                              : nullptr;
-        };
-        built = BuildAround(p.held, *p.section, res, &why, fieldFor);
+        const Leaves steerAgainst(posed, in.parts, in.assemblies);
+        const Surroundings against{&steerAgainst, &noTubes};
+        built = BuildStored(p.held, *p.section, res, &why, &against).run;
       } else {
-        built = Build(p.held, *p.section, res, &why);
+        built = BuildStored(p.held, *p.section, res, &why, nullptr).run;
       }
       if (!built) {
         Route taut = p.held;
         taut.fixedLengthMm.reset();
         taut.slackPct.reset();
         taut.spans.clear();
-        built = Build(taut, *p.section, res, &why);
+        built = BuildStored(taut, *p.section, res, &why, nullptr).run;
       }
       if (built && built->nodes.size() == res.nodes.size())
         for (size_t i = 0; i < res.nodes.size(); i++)
@@ -515,7 +510,8 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
         taut.slackPct.reset();
         taut.spans.clear();
         std::string tw;
-        if (const auto t = Build(taut, *p.section, res, &tw)) {
+        if (const auto t =
+                BuildStored(taut, *p.section, res, &tw, nullptr).run) {
           if (p.chain) {
             row.tautMm = t->tautMm;
             row.reachMm = t->reachMm;
@@ -581,18 +577,16 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       if (keeps) {
         if (!steerAgainst)
           steerAgainst.emplace(*posed, in.parts, in.assemblies);
-        const FieldFor fieldFor =
-            [&](const Reach& reads) -> std::shared_ptr<const Field> {
-          if (!steerAgainst->Error().empty())
-            return nullptr;
-          std::vector<FieldLeaf> others = TubeLeaves(
-              p.held, res.nodes, SizeOf(*p.section), tubes, reads, nullptr);
-          field = WithTubes(steerAgainst->Take(reads), std::move(others));
-          return field;
-        };
-        built = BuildAround(p.held, *p.section, res, &why, fieldFor, &seeds);
+        // A run already solved here -- by the report of another route that
+        // yields to the same ones -- is that run
+        // (docs/assemblies/routing.md#what-a-solve-asked).
+        const Surroundings against{&*steerAgainst, &tubes};
+        const StoredBuild b =
+            BuildStored(p.held, *p.section, res, &why, &against, &seeds, true);
+        built = b.run;
+        field = b.field;
       } else {
-        built = Build(p.held, *p.section, res, &why);
+        built = BuildStored(p.held, *p.section, res, &why, nullptr).run;
       }
       if (!built) {
         row.error = why;

@@ -96,7 +96,14 @@ struct FieldLeaf {
   // the two stands together, so nothing is.
   enum class Bundle : char { None, Shares, NamedOnly };
   Bundle bundle = Bundle::None;
+  // A body's, from Leaves: a hash of what and where it is, to the bit
+  // (Leaves::Key's is to the nanometre), and a bound of its mesh's
+  // deflection that needs no mesh. What Asked::KeyOver reads.
+  uint64_t identity = 0;
+  double deflectionMm = 0.0;
 };
+// The order a field keeps its leaves in.
+bool LeafBefore(const FieldLeaf& a, const FieldLeaf& b);
 
 // What a measure of a route's run reads (Field::Own): every leaf, the
 // bodies only (the `clearance` row), or the other routes only (the
@@ -214,6 +221,8 @@ public:
   // The leaves whose box meets `reads`, their meshes fetched now (meshing
   // writes the shape: the main thread's job).
   std::shared_ptr<const Field> Take(const Reach& reads) const;
+  // The same leaves where they lie, without their meshes.
+  std::vector<const FieldLeaf*> Near(const Reach& reads) const;
 
   // Leaf `i` (path order) without its mesh, its body's shape and the
   // identity Key hashes: what a caller copies to answer Key and Take on
@@ -369,11 +378,10 @@ std::vector<PairGap> PairGaps(const std::vector<PairRoute>& routes,
 // of it is checked and it keeps no clearance.
 std::optional<Check> RouteClearanceCheck(const Route& r,
                                          const std::vector<PairGap>& pairs);
-// The solve's own route_clearance row: `solved` against the routes in
-// `field` (Measure::Routes), each pair's limit its pad over r's clearance.
-Check RouteClearanceRow(const Route& r, const Field& field,
-                        const Solved& solved,
-                        const std::vector<ResolvedNode>& nodes);
+// The solve's own route_clearance row: `g`, the run's least gap to the
+// routes in `field` (Measure::Routes), each pair's limit its pad over r's
+// clearance.
+Check RouteClearanceRow(const Route& r, const Field& field, const FieldGap& g);
 
 // How far past its `clearanceMm` a clearance looks for the nearest body:
 // one further than that is reported as "nothing within" it.
