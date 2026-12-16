@@ -327,7 +327,11 @@ naming the input, where it stands and the table's range, and the driven
 DOF is left where it was: the table says nothing there, and an
 extrapolation would be a plausible wrong answer. (A loop solve evaluating
 past an edge reads the end cell extended, so its differences stay
-smooth; the solve's answer is checked as above.)
+smooth; the solve's answer is checked as above.) An input within a
+millionth of the axis's span past an end stands ON it: a DOF held at the
+grid's end comes back from a loop solve a few ulps over (a configuration
+holds it by a row), and a pump's rack held at full load inside an engine's
+loops is not outside its table.
 
 **Everywhere else.** A reaction case carries load through it linear at the
 pose: x's and y's terms are ∂T/∂x and ∂T/∂y where they stand (a motion

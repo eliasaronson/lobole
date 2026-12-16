@@ -495,6 +495,56 @@ TEST_CASE("A table inside a mate loop is a row, and solves to the tree's "
   CHECK_THAT(s.solved[2].offset, WithinAbs(F(52.0, 3.0), 1e-3));
 }
 
+TEST_CASE("A rack held at the table's end inside a loop is on the table, not "
+          "past it",
+          "[assembly][relations][two_inputs][loops]") {
+  // The OM615's injection pump: its rack held at full load, the grid's last
+  // point, by a configuration, and the valve's table a row of the engine's
+  // loop solve. The hold is a row there too, so the rack came back a few
+  // ulps past 15 mm wherever the table's slope along it was not zero, and
+  // the relation said its input stood outside the table.
+  Valve v;
+  Mate guide; // a second guide on the valve closes a loop
+  guide.type = MateType::Slider;
+  guide.a = Origin(v.r.carrier);
+  guide.b = Origin(v.r.occOf[v.d]);
+  guide.flipped = false;
+  v.r.d.AddMate(guide);
+  Configuration& full = v.r.d.AddConfiguration("Full load");
+  MateOverride hold;
+  hold.mate = v.y;
+  hold.offset = kGy.back();
+  full.mateOverrides.push_back(hold);
+  const uint64_t fullId = full.id;
+  REQUIRE(v.r.d.SetActiveConfiguration(fullId));
+  for (double xd : {5.0, 17.0, 33.0, 52.0, 75.0}) {
+    INFO("x " << xd << " deg");
+    const assembly::SolveReport rep =
+        v.r.Drive(v.x, MateDof::Rotation, angles::ToRadians(xd));
+    CHECK(rep.loopsClosed);
+    CHECK(rep.erroredMates == 0);
+    CHECK(v.r.Rel(v.rel).error.empty());
+    // To the loop's closure, as the relation's own check reads it.
+    CHECK_THAT(v.r.Val(v.d, MateDof::Offset),
+               WithinAbs(F(xd, kGy.back()), 1e-4));
+  }
+  // At the ends to the last digits, on the table; a step past, outside.
+  const Relation::Table2D& t = v.r.Rel(v.rel).table2d;
+  int outside = 0;
+  const double atEnd =
+      Table2DValue(t, true, false, false, angles::ToRadians(30.0), 9.0 + 1e-11,
+                   nullptr, nullptr, &outside);
+  CHECK(outside == 0);
+  CHECK(atEnd ==
+        Table2DValue(t, true, false, false, angles::ToRadians(30.0), 9.0));
+  Table2DValue(t, true, false, false, angles::ToRadians(30.0), -1e-11, nullptr,
+               nullptr, &outside);
+  CHECK(outside == 0);
+  Table2DValue(t, true, false, false, angles::ToRadians(30.0), 9.001, nullptr,
+               nullptr, &outside);
+  CHECK(outside == 2);
+}
+
 TEST_CASE("A motion study turns the camshaft and the valve follows the table "
           "at the rack it holds",
           "[assembly][relations][two_inputs][motion]") {

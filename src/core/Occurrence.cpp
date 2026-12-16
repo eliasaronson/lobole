@@ -427,7 +427,8 @@ double HermiteAxis(const std::vector<double>& g, bool periodic, Value f,
     u = g[0] + std::fmod(std::fmod(u - g[0], period) + period, period);
     if (u >= g[0] + period)
       u = g[0];
-  } else if (u < g.front() || u > g.back()) {
+  } else if (const double tol = 1e-6 * std::max(1.0, g.back() - g.front());
+             u < g.front() - tol || u > g.back() + tol) {
     if (outside)
       *outside = true;
     const long k = u < g.front() ? 0 : long(n) - 1;
@@ -435,6 +436,11 @@ double HermiteAxis(const std::vector<double>& g, bool periodic, Value f,
     if (slope)
       *slope = m;
     return f(size_t(k)) + m * (u - g[size_t(k)]);
+  } else {
+    // An input a hair past an end stands on it: a DOF the loop solve holds
+    // by a row comes back a few ulps off (a rack held at the grid's 15 mm
+    // read 15.00000000001), and that is not outside the table.
+    u = std::clamp(u, g.front(), g.back());
   }
   // The cell [node(c), node(c + 1)] holding u.
   long c = long(std::upper_bound(g.begin(), g.end(), u) - g.begin()) - 1;
