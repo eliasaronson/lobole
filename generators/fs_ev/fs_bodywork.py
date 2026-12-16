@@ -1227,6 +1227,14 @@ PANEL_CORE_KG_M3 = 52.0   # Rohacell 51 IG-F (Evonik datasheet)
 PANEL_R = 3.2             # outer-face edges (T 2.4.1: >= 3 forward-facing;
 #                           a 3.0 round reads 2.9999999 in min_radius)
 PLAN_R = 8.0              # an outline's convex corners, in its plane
+# An opening's corners, in the sheet's plane: arcs, so the loop the outer
+# face's R3.2 round runs on is tangent all the way. Round a polygon whose
+# sides meet at a few degrees (a hull of discs) the blend at each vertex
+# left tolerances closing a 0.2-0.3 mm gap, which the app refuses
+# (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused): the
+# front side panel, on main's layout as on this one. 4 mm takes at most 1.7 mm off
+# OPEN_GAP at a square corner, under a tenth of a millimetre at a hull's.
+OPEN_CORNER_R = 4.0
 STANDOFF = 2.0            # inner face off the outermost tube: the tab
 NODE_EXTRA = 1.5          # the slant's plane, over the bulkhead's top
 #                           corner, this much more (the tube ends there
@@ -2570,9 +2578,10 @@ def build_panel(d, name, p, thick=PANEL_T, rounds=True):
                  _rounded(p["outline"]))
     body = _extrude(d, name, sk, thick)
     for i, h in enumerate(p.get("openings", [])):
+        # (its corners arcs of OPEN_CORNER_R: the outer face's round then
+        # runs on a loop whose edges meet tangent)
         sk = _sketch(d, f"{name} opening {i + 1}", pl.sketch_plane(-1.0),
-                     [_line(h["poly"][k], h["poly"][(k + 1) % len(h["poly"])])
-                      for k in range(len(h["poly"]))])
+                     _rounded(h["poly"], OPEN_CORNER_R))
         _extrude(d, f"{name} opening {i + 1} ({', '.join(h['through'])})"
                  [:120], sk, thick + 2.0, mode="cut")
     rep = {"dropped": []}

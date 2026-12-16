@@ -1098,8 +1098,15 @@ would otherwise face.
   itself ([the modeling docs](../../docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused)).
   So each side shorter than the round is merged into its neighbours
   (`fs_bodywork._no_short_sides`): the opening grows by a fraction of a
-  millimetre, and the front side panels' rounds take 121 edges, not 218,
-  and the TS cover's 166, not 209. A round that is not made, or that leaves an edge out,
+  millimetre. The sides of a hull of discs also meet at a few degrees,
+  and the round's blend at each such vertex left tolerances closing a
+  0.2-0.3 mm gap (each of the front side panel's openings alone, at 0.23
+  to 0.30), which the app refuses since it draws that line at 0.1 mm: so
+  each opening's corners are arcs of 4 mm in the sheet's plane
+  (`fs_bodywork.OPEN_CORNER_R`; at most 1.7 mm off the 6 at a square
+  corner, under 0.1 at a hull's), and the round runs on loops whose edges
+  meet tangent: the front side panels take 219 edges, the TS cover 283,
+  none rounded under R3.2. A round that is not made, or that leaves an edge out,
   fails the stage, naming the panel and the app's refusal
   (`build_panel`). An edge rounded alone under R3.2 is listed in the
   receipt's `panel_build` (aero) and `bodywork.panel_rounds` (car_parts).
