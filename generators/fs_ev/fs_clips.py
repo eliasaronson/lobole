@@ -17,13 +17,17 @@ Frames). What holds each one:
 - on a panel (the firewall's TS face, the pedal box's tray, the fan
   shroud's wall): the clip's ear on the panel, or on an aluminium spacer
   on it, an M5 through both drilled where the clip landed
-  (`fit_fastener {through, holes: drill}`) and a nut behind.
+  (`fit_fastener {through, holes: drill}`) and a nut behind;
+- on a sheet whose back no nut reaches (STUDDED: the coolant shield): an
+  internally threaded stud welded to its face (STUD), the clip screwed
+  into it (`fasten`).
 
 A loom's branches are bundles of different sizes: each support takes the
 clip of its branch's size (`size_for`), the search asked once per size
 (the app judges a site on the bundle of the branch it is on).
 """
 import contextlib
+import itertools
 import math
 import re
 
@@ -38,6 +42,17 @@ POST_R = 5.0        # its post (10 mm bar)
 STEP = 2.0          # stand-offs are cut in these steps
 MIN_STANDOFF = 8.0  # the shortest stand-off (its cap the whole of it): an M5 x 8
 MIN_BLOCK = 1.0     # the thinnest block under a clip on a panel
+# the stud welded to a sheet: DIN EN ISO 13918 type IT, internal thread M5,
+# AlMg3, capacitor discharge with tip ignition (it marks a 1 mm sheet's
+# back, no hole), in the lengths OBO lists ("4 IM 5 x 7 x L"). Its body and
+# flange from the same catalogue's table; its thread's tensile limit there
+# (NR,d = 14.2 mm2 x 180 MPa / (1.25 x 1.1)) is 1.8 kN, a clip's load (at
+# most 0.4 m of loom, under 0.06 kg) 12 N at 20 g
+STUD = {"lengths": (10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0),
+        "d": 7.1, "flange_d": 9.0, "flange_t": 1.0,
+        "url": "https://media.voog.com/0000/0048/2629/files/Pages%20INTERNAL"
+               "%20THREAD%20COR%20%20%20from%20OBTEC_Katalog_Qualitaets-"
+               "Schweissbolzen_en-2.pdf"}
 MIN_CAP = 6.0       # a hard line's shortest stand-off: a cap tapped through,
                     # an M5 x 6 in it
 
@@ -128,6 +143,29 @@ def standoff_part(S, L, prefix, weld=True, hand=1):
          "x": [1.0, 0.0, 0.0]}]}
 
 
+def stud_part(L, seats, prefix):
+    """The weld stud L tall: its flange on the face, its body tapped M5
+    down from the top. `seats`: (clip size, hand) of each clip it is used
+    under, a seat Frame each (as standoff_part's: under the run, Z toward
+    the clip, X along the run), the stud under that clip's ear."""
+    import fs_shapes as SH
+    import fs_systems as SY
+    r, t0 = STUD["d"] / 2.0, STUD["flange_t"] - 0.01
+    return {"name": f"{prefix} clip weld stud M5 x {L:g}", "bodies": [
+        SY.cyl("flange", (0.0, 0.0, 0.0), (0.0, 0.0, STUD["flange_t"]),
+               STUD["flange_d"] / 2.0),
+        SH.rplate("stud", (-r, -r, t0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
+                  SY.rect(0.0, 2.0 * r, 0.0, 2.0 * r), L - t0,
+                  radii=r - 0.01, taps=[(r, r, "M5", CAP_T - 2.0)])],
+        "frames": [], "extra_frames": [stud_seat(S, h) for S, h in seats]}
+
+
+def stud_seat(S, hand):
+    return {"name": f"seat {S:g} mm{HAND[hand]}",
+            "o": [0.0, -bolt_at(S) * hand, 0.0], "z": [0.0, 0.0, 1.0],
+            "x": [1.0, 0.0, 0.0]}
+
+
 def standoff_length(s):
     """The stand-off cut for a site that stands s off: STEP steps, at
     least MIN_STANDOFF."""
@@ -156,6 +194,9 @@ FRAME = "Frame (car)/Frame"
 # LV plate's breakout has no tube nearer)
 MAX_STAND_OFF = 95.0
 MAX_BLOCK = 25.0    # a block under a clip on a panel no taller than this
+MAX_BLOCK_FW = 36.0  # on the firewall's driver side: what an M5 x 50 (the
+                     # longest made) leaves over the ear, the two layers
+                     # and a nut
 
 
 class Kind:
@@ -220,6 +261,32 @@ def ensure_standoff(d, kind, S, L, weld, log=print, hand=1):
     return name
 
 
+def ensure_stud(d, kind, S, L, log=print, hand=1):
+    """The weld stud L tall with its seat for a clip of size S:
+    (part, the seat frame's name)."""
+    import fs_systems as SY
+    import stage_systems as SS
+    seat = stud_seat(S, hand)
+    name = stud_part(L, (), kind.prefix)["name"]
+    if name not in _parts(d):
+        build(d, stud_part(L, ((S, hand),), kind.prefix),
+              "aluminum_6061_t6", SY.bought(
+                  "OBO Bettermann", f"4 IM 5 x 7 x {L:g} (DIN EN ISO "
+                  "13918 IT, M5, AlMg3)", None, STUD["url"],
+                  "capacitor-discharge welded to the sheet; diameters, "
+                  "flange and lengths from the catalogue; 6061 stands in "
+                  "for AlMg3", verified=True), None, log)
+        return name, seat["name"]
+    d.call("set_active_part", part=name)
+    if not any(x.get("type") == "Frame" and x.get("name") == seat["name"]
+               for x in d.call("get_state")["features"]):
+        SS.add(d, {"type": "Frame", "name": seat["name"],
+                   "kind": "explicit", "origin": seat["o"],
+                   "z_axis": seat["z"], "x_axis": seat["x"]},
+               f"{name} frame {seat['name']}")
+    return name, seat["name"]
+
+
 def _branch_ods(d, route):
     r = next(x for x in d.call("list_routes")["routes"]
              if route in (x["id"], x["name"]))
@@ -237,10 +304,23 @@ def _fits(c, od, panel):
         if s <= 0.0:
             return ("seat", 0.0)
         L = max(2.0, STEP * round(s / STEP))
-        return ("block", L) if abs(L - s) <= tol and L <= MAX_BLOCK \
-            else None
+        return ("block", L) if abs(L - s) <= tol and L <= (
+            MAX_BLOCK_FW if c["on"] == FIREWALL_IN else MAX_BLOCK) else None
     L = standoff_length(s)
     return ("weld", L) if s > 0.0 and abs(L - s) <= tol else None
+
+
+def _holds(c, od, panels):
+    """Every way candidate c can be held: what _fits says, or on a sheet
+    of STUDDED the weld stud of the length that stands nearest."""
+    on = c["on"]
+    if on in STUDDED:
+        s_ = float(c.get("stand_off_mm") or 0.0)
+        L = min(STUD["lengths"], key=lambda v: abs(v - s_))
+        return [("stud", L)] if abs(L - s_) <= 0.5 * od - 0.1 else []
+    panel = not on.startswith(FRAME) or any(on.startswith(p) for p in panels)
+    f = _fits(c, od, panel)
+    return [f] if f else []
 
 
 def _as_placed(c, cands):
@@ -276,6 +356,9 @@ def _excluded(c, exclude):
 
 
 DENSE = 100.0    # mm: the closer search's spacing past a window
+SETTLES = 8.0    # mm: what a 400 mm run shortens by through its clips as
+                 # placed, against the search's (the TS side's stretch
+                 # over the firewall: 415 as searched, 406.7 as solved)
 SPACING_MARGIN = 0.95   # of a route's max_unsupported_mm, searched at
 STEP_EXACT = 0.05  # mm: a hard line's stand-off cut to this
 NEAR_JUNCTION = 60.0  # mm: no clip nearer a loom's breakout than this
@@ -293,19 +376,19 @@ def _alts(picks):
     not reach through it: the firewall's two skins; under the pedal box's
     tray the floor closeout leaves no seat for a nut)."""
     out, at = [], set()
-    for c, f in picks:      # (one per place and body)
-        k = (tuple(round(v) for v in c["at_mm"]), c["on"])
+    for c, f in picks:      # (one per place, body and hold)
+        k = (tuple(round(v) for v in c["at_mm"]), c["on"], f[0])
         if k not in at:
             at.add(k)
             out.append((c, f))
-    seen = {}
-    for c, _ in out[:ALTS + 1]:
-        seen[c["on"]] = ALTS_OTHER
+    # (a body held another way is another body's)
+    seen = {(c["on"], f[0]): ALTS_OTHER for c, f in out[:ALTS + 1]}
     rest = []
     for c, f in out[ALTS + 1:]:
-        if seen.get(c["on"], 0) < ALTS_OTHER:
+        k = (c["on"], f[0])
+        if seen.get(k, 0) < ALTS_OTHER:
             rest.append((c, f))
-            seen[c["on"]] = seen.get(c["on"], 0) + 1
+            seen[k] = seen.get(k, 0) + 1
     return out[:ALTS + 1] + rest
 
 
@@ -336,11 +419,9 @@ def _past_window(d, kind, rid, S, on, keep_clear, ws, bi, ods, panels,
             off = sc - hi if sc > hi else (lo - sc if sc < lo else 0.0)
             if off > PAST:
                 continue
-            panel = not c["on"].startswith(FRAME) or \
-                any(c["on"].startswith(p) for p in panels)
-            f = _fits(c, ods[bi] if bi < len(ods) else ods[0], panel)
+            f = _holds(c, ods[bi] if bi < len(ods) else ods[0], panels)
             if f and (best is None or off < best[0]):
-                best = (off, c, f)
+                best = (off, c, f[0])
     return (best[1], best[2]) if best else None
 
 
@@ -392,11 +473,8 @@ def sites(d, kind, route, on, panels, keep_clear=None, spacing=None,
                     c["at_mm"] == q[0]["at_mm"] and c["on"] == q[0]["on"]
                     for q in picks):
                 continue
-            panel = not c["on"].startswith(FRAME) or \
-                any(c["on"].startswith(p) for p in panels)
-            f = _fits(c, ods[bi] if bi < len(ods) else ods[0], panel)
-            if f:
-                picks.append((c, f))
+            picks += [(c, f) for f in _holds(
+                c, ods[bi] if bi < len(ods) else ods[0], panels)]
         picks = _alts(picks)
         pick = picks[0] if picks else None
         if pick is None:
@@ -434,6 +512,9 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
          "max_stand_off_mm": MAX_STAND_OFF}
     if keep_clear is not None:
         q["keep_clear"] = list(keep_clear)
+    if how == "stud":
+        sp, seat = ensure_stud(d, kind, S, L, log, hand)
+        q["spacer"] = {"part": sp, "frame": seat}
     if how in ("weld", "block"):
         sp = ensure_standoff(d, kind, S, L, how == "weld", log, hand)
         q["spacer"] = {"part": sp, "frame": "seat"}
@@ -456,17 +537,17 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
                 L = L2
                 sp = ensure_standoff(d, kind, S, L, how == "weld", log, hand)
                 q["spacer"] = {"part": sp, "frame": "seat"}
-    if how == "weld":
+    if how in ("weld", "stud"):
         q["fasten"] = {"size": "M5", "standard": "iso4762"}
     d.call("set_active_part", part="Car")
     pred = None
-    if how in ("weld", "block"):
+    if how in ("weld", "block", "stud"):
         way = spacer_way(d, c, S, hand, kind.rigid)
         if way:
             # (named as _meets names it: the next site is tried)
             raise RuntimeError(f"clip_route: its spacer's way to the "
                                f"clip crosses {way}")
-    if how != "weld":
+    if how not in ("weld", "stud"):
         # the bolt through the panel, decided on its axis before the clip
         # is placed (placing one is a route solve and the car's: seconds)
         pred = predicted_bolt(c, S, hand, kind.rigid)
@@ -489,25 +570,38 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
     mine = [x for x in (pc.get("spacer"), pc["occurrence"]) if x is not None]
     mine += sorted(ids1 - ids0 - set(mine))
     hit = _meets(d, mine, c["at_mm"], weld=how == "weld" and
-                 pc.get("spacer") is not None)
+                 pc.get("spacer") is not None,
+                 # (the sheet a stud stands on may turn a corner beside it)
+                 also=[c["on"]] if how == "stud" else [])
+    if not hit and kind is HARNESS:
+        # (nor the loom itself, which the bore clears by half a
+        # millimetre: where it fans out beside the clip, another branch
+        # may graze the band. A hose's liner grips it: its own clips do)
+        own = next(x["occurrence"] for x in d.call("list_routes")["routes"]
+                   if x["id"] == rid)
+        if any(not _apart(d, o, own) and
+               d.call("interference", a=o, b=own).get("clash") for o in mine):
+            hit = "its own run"
     if hit:
         d.call("set_active_part", part="Car")
         d.request("undo", {})
         raise RuntimeError(f"clip_route: its clip or spacer meets {hit}")
-    out = {"route": rid, "at": [round(v, 1) for v in c["at_mm"]],
-           "on": c["on"], "S": S, "hold": how, "stand_off_mm":
-           round(float(c.get("stand_off_mm") or 0.0), 1),
+    out = {"route": rid, "branch": row.get("branch", 0),
+           "at": [round(v, 1) for v in c["at_mm"]], "on": c["on"],
+           "S": S, "hold": how,
+           "stand_off_mm": round(float(c.get("stand_off_mm") or 0.0), 1),
            "occurrence": pc["occurrence"], "spacer": pc.get("spacer"),
            "mates": pc.get("mates"), "fasteners": pc.get("fasteners")}
-    if how == "weld":
-        # the stand-off is welded to its tube: its joint to the surface a
-        # weld, not a clip
+    if how in ("weld", "stud"):
+        # the stand-off is welded to its tube, the stud to its sheet: its
+        # joint to the surface that, not a clip
         ms = {m["id"]: m for m in d.call("list_mates")["mates"]}
         for mid in pc.get("mates") or []:
             m = ms.get(mid)
             if m and not m.get("bolted") and pc.get("spacer") in (
                     m["a"].get("occurrence"), m["b"].get("occurrence")):
-                d.request("set_mate", {"id": mid, "joint": {"kind": "weld"}})
+                d.request("set_mate", {"id": mid,
+                                       "joint": {"kind": "weld"}})
                 out["weld"] = mid
     else:
         # bolted through the panel: the ear's hole is the clip's, the
@@ -614,14 +708,14 @@ def _apart(d, a, b):
             and float(dist) > float(tol))
 
 
-def _meets(d, occs, at, weld=False):
-    """The first body (AROUND, or a clip placed within NEAR_PLACED) one of
-    occs overlaps by more than a trace (exact), else None. A pair the meshes
-    prove apart (_apart) is not asked exactly."""
+def _meets(d, occs, at, weld=False, also=()):
+    """The first body (AROUND, `also`, or a clip placed within
+    NEAR_PLACED) one of occs overlaps by more than a trace (exact), else
+    None. A pair the meshes prove apart (_apart) is not asked exactly."""
     at = np.asarray(at, float)
     near = [o for o, p in PLACED if np.linalg.norm(p - at) < NEAR_PLACED]
     for o in occs:
-        for b in AROUND + near:
+        for b in AROUND + [x for x in also if x not in AROUND] + near:
             try:
                 if _apart(d, o, b):
                     continue
@@ -791,6 +885,13 @@ BRAKE = Kind("Brake line", "Automec", "brake pipe P-clip, rubber lined, M5 "
 FIREWALL_TS = "Cockpit (car)/Firewall aluminium (TS side)"
 PEDAL_BOX = "Cockpit (car)/Pedal box"
 SHROUD = "Systems (car)/Cooling"
+FIREWALL_IN = "Cockpit (car)/Firewall insulator (FR4, driver side)"
+SHIELD_R = "Systems (car)/Cooling/Coolant shield (R)"
+# the sheets a clip's stand-off is a weld stud on: the coolant shield's
+# 1 mm, behind which is the radiator's fan. Metal to metal, so the clip is
+# grounded through the shield (EV 3.1.4 beside the phase cables), which an
+# adhesive-bonded stand-off is not
+STUDDED = (SHIELD_R,)
 
 
 def _node_spec(n):
@@ -831,7 +932,8 @@ def place_routes(d, D, log=print):
     its length from its last clip (a span stating it). Returns the
     receipt: each clip, each support no made part holds, each route's
     checks after."""
-    out = {"clips": [], "unsupported": [], "errors": [], "routes": {}}
+    out = {"clips": [], "unsupported": [], "held_by_neighbours": [],
+           "errors": [], "routes": {}}
     ex = (D.get("no_clip_members") or []) + (D.get("no_clip_points") or [])
     PLACED.clear()
     _TREE.clear()
@@ -890,6 +992,9 @@ def place_routes(d, D, log=print):
             return
         for u in uns:
             out["unsupported"].append(dict(u, route=rn))
+        near_breakouts(rn, rows, uns, lambda: sites(
+            d, kind, rn, on, list(panels), spacing=spacing,
+            exclude=excl(rn, corners=False), log=log)[1])
         for row in rows:
             tried = place_any(kind, rid, rn, row)
             if tried is not None:
@@ -897,6 +1002,117 @@ def place_routes(d, D, log=print):
                              "on": row["site"]["on"]}, tried)
         if again:
             repair(kind, rn, on, panels)
+        settle(rn)
+
+    def near_breakouts(rn, rows, uns, by_corners):
+        """A branch between two breakouts that holds no clip is bridged by
+        its neighbours: the search's windows do not know it (each reaches
+        half the spacing from its breakout; the branch's own length on top
+        is too much). Each pair of supports across it takes the first two
+        of their sites that keep the spacing over the three together; where
+        none do, with the sites by a corner's via too (`by_corners` asks
+        for them: as repair's, a clip by a corner beats none)."""
+        rt = next(x for x in d.call("list_routes")["routes"]
+                  if x["name"] == rn)
+        lim = next((float(c["limit"]) for c in rt.get("checks") or []
+                    if c["name"] == "clip_spacing"), None)
+        brs = rt.get("branches") or []
+        if lim is None or not brs:
+            return
+        ends = [(b["nodes"][0], b["nodes"][-1]) for b in brs]
+
+        def out_to(opt, bi, j):      # along the branch, breakout to site
+            s = float(opt["site"]["s_mm"])
+            return s if ends[bi][0] == j else brs[bi]["length_mm"] - s
+
+        def options(row):
+            return [{"site": row["site"], "hold": row["hold"]}] + row["alts"]
+
+        def fitting(o1, b1, j1, o2, b2, j2, spare):
+            """The two supports' sites (as indices) that keep the spacing
+            across the branch `spare` long: on each support's own body
+            before another (what else is in reach may have the firewall
+            between it and the loom), then with the search's margin. Where
+            none do, the nearest two on their own bodies if within
+            SETTLES: the run is solved again through the clips it gets and
+            comes out that much straighter (spacing_fails reads it)."""
+            def other(o, i):
+                return o[i]["site"]["on"] != o[0]["site"]["on"]
+            best = None
+            for i, k in itertools.product(range(len(o1)), range(len(o2))):
+                run_ = out_to(o1[i], b1, j1) + out_to(o2[k], b2, j2) + spare
+                if run_ <= lim:
+                    key = (other(o1, i) + other(o2, k),
+                           run_ > SPACING_MARGIN * lim, i + k, i)
+                    best = min(best or (key, (i, k)), (key, (i, k)))
+            if best:
+                return best[1]
+            own = [(out_to(o1[i], b1, j1) + out_to(o2[k], b2, j2) + spare,
+                    (i, k)) for i in range(len(o1)) for k in range(len(o2))
+                   if not other(o1, i) and not other(o2, k)]
+            return min(own)[1] if own and min(own)[0] <= lim + SETTLES \
+                else None
+        more = None
+
+        for u in uns:
+            b = u["branch"]
+            if any(sum(j in e for e in ends) < 2 for j in ends[b]):
+                continue        # (one end a connector: nothing past it)
+            # each end's supports: the nearest on each other branch there
+            near = []
+            for j in ends[b]:
+                by = {}
+                for row in rows:
+                    bi = row["branch"]
+                    if bi == b or j not in ends[bi]:
+                        continue
+                    at = out_to(options(row)[0], bi, j)
+                    if bi not in by or at < by[bi][0]:
+                        by[bi] = (at, row)
+                near.append([(j, r) for _, r in by.values()])
+            for (j1, r1), (j2, r2) in itertools.product(*near):
+                o1, o2 = options(r1), options(r2)
+                args = (r1["branch"], j1, r2["branch"], j2,
+                        brs[b]["length_mm"])
+                got = fitting(o1, *args[:2], o2, *args[2:])
+                if got is None:
+                    if more is None:
+                        more = {r["support"]: options(r)
+                                for r in by_corners()}
+                    o1 += more.get(r1["support"], [])
+                    o2 += more.get(r2["support"], [])
+                    got = fitting(o1, *args[:2], o2, *args[2:])
+                if got is None:
+                    continue
+                left = lim - brs[b]["length_mm"]
+                at1 = out_to(o1[got[0]], r1["branch"], j1)
+                at2 = out_to(o2[got[1]], r2["branch"], j2)
+                # (what is tried next keeps the spacing too, where it can)
+                for row, o, i, j, room in ((r1, o1, got[0], j1, left - at2),
+                                           (r2, o2, got[1], j2, left - at1)):
+                    rest = sorted(o[:i] + o[i + 1:], key=lambda x: (
+                        out_to(x, row["branch"], j) > room,
+                        x["site"]["on"] != o[i]["site"]["on"]))
+                    row.update(o[i], alts=rest)
+
+    def settle(rn):
+        """The supports the first search found no site for, read again once
+        every clip stands. Its windows hold each breakout at half the
+        spacing either side (docs/assemblies/routing.md#clip-sites), closer
+        than the route asks, and a stretch's own clip may since stand in
+        one. Where the route's clip_spacing passes (its longest run between
+        holds, through the breakouts, within the limit) a window whose
+        branch holds a clip now is held, and one without is held by its
+        neighbours; where it fails each stays unsupported."""
+        if spacing_fails(rn):
+            return
+        held = {c.get("branch") for c in out["clips"] if c["route"] == rn}
+        mine = [u for u in out["unsupported"]
+                if u["route"] == rn and "window_mm" in u]
+        out["held_by_neighbours"] += [u for u in mine
+                                      if u["branch"] not in held]
+        out["unsupported"][:] = [u for u in out["unsupported"]
+                                 if u not in mine]
 
     def refused(rn, where, tried):
         """A support whose every site clip_route (or its bolt, or what its
@@ -957,7 +1173,8 @@ def place_routes(d, D, log=print):
             # (a clip is owed here: one by a corner beats none)
             exr = excl(rn, corners=False)
             best = []
-            for S in sorted({kind.size(_branch_ods(d, rn)[1][i]) for i in brs}):
+            ods = _branch_ods(d, rn)[1]
+            for S in sorted({kind.size(ods[i]) for i in brs}):
                 cn = ensure_clip(d, kind, S, log)
                 d.call("set_active_part", part="Car")
                 a = d.request("route_clip_sites", {
@@ -969,28 +1186,27 @@ def place_routes(d, D, log=print):
                         for c in w.get("candidates") or []]
                 for c in allc:          # (each body at a place: _alts)
                     bi = c.get("branch", 0)
-                    if bi not in brs or _excluded(c, exr):
+                    # (each branch in its own size's search only)
+                    if bi not in brs or _excluded(c, exr) or \
+                            kind.size(ods[bi]) != S:
                         continue
                     P = np.asarray(c["at_mm"], float)
                     da, db = np.linalg.norm(P - A), np.linalg.norm(P - B)
                     if max(da, db) > lim:
                         continue
-                    panel = not c["on"].startswith(FRAME) or \
-                        any(c["on"].startswith(q) for q in panels)
-                    f = _fits(c, _branch_ods(d, rn)[1][bi], panel)
-                    if f:
-                        best.append((abs(da - db), c, f, S, bi))
+                    best += [(abs(da - db), c, f) for f in
+                             _holds(c, ods[bi], panels)]
             best.sort(key=lambda x: (round(x[0]),
                                      float(x[1].get("offset_mm") or 0.0)))
             if not best:
                 out["unsupported"].append({"route": rn, "stretch": ends,
                                            "value": sf.get("value")})
                 return
-            _, c, f, S, bi = best[0]
-            alts = _alts([(x[1], x[2]) for x in best if x[3] == S])
-            row = {"support": f"stretch {ends}", "S": S, "branch": bi,
-                   "od": _branch_ods(d, rn)[1][bi], "site": c, "hold": f,
-                   "alts": [{"site": x[0], "hold": x[1]} for x in alts[1:]]}
+            alts = [{"site": c, "hold": f, "branch": c.get("branch", 0),
+                     "S": kind.size(ods[c.get("branch", 0)]),
+                     "od": ods[c.get("branch", 0)]}
+                    for c, f in _alts([(x[1], x[2]) for x in best])]
+            row = dict(alts[0], support=f"stretch {ends}", alts=alts[1:])
             tried = place_any(kind, rt["id"], rn, row)
             if tried is not None:
                 refused(rn, {"stretch": ends}, tried)
@@ -1119,12 +1335,34 @@ def place_routes(d, D, log=print):
         if r["name"].startswith("Brake line ") and "upright" not in \
                 r["name"]:
             run(BRAKE, r["name"], [FRAME, PEDAL_BOX, FIREWALL_TS])
-    # the loom: on the frame's tubes, the firewall's TS face and the pedal
-    # box
-    run(HARNESS, "LV harness", [FRAME, FIREWALL_TS, PEDAL_BOX])
+    # the loom: on the frame's tubes, the firewall's faces, the pedal box
+    # and the coolant shield
+    run(HARNESS, "LV harness", [FRAME, FIREWALL_TS, PEDAL_BOX, FIREWALL_IN,
+                                SHIELD_R])
     run(HARNESS, "LV harness (TS side)", [FRAME, FIREWALL_TS])
     out["routes"] = route_checks(d, D)
+    named_apart(d, out)
     return out
+
+
+def named_apart(d, out):
+    """Every clip and stand-off placed under its own name: clip_route names
+    each clip of a part "<part> 1", so a check that asks by name (EV
+    3.1.4's 100 mm, stage_systems.ground_proximity) would be refused, or
+    would read the first of them only."""
+    d.call("set_active_part", part="Car")
+    taken = {}
+    for o in d.call("list_occurrences")["occurrences"]:
+        taken.setdefault(o["name"], []).append(o["id"])
+    mine = {x for c in out["clips"] for x in (c["occurrence"], c["spacer"])
+            if x is not None}
+    for name, ids in list(taken.items()):
+        base, n = re.sub(r" \d+$", "", name), 1
+        for i in [x for x in ids[1:] if x in mine]:
+            while f"{base} {n}" in taken:
+                n += 1
+            taken[f"{base} {n}"] = [i]
+            d.request("rename_occurrence", {"id": i, "name": f"{base} {n}"})
 
 
 def route_checks(d, D):

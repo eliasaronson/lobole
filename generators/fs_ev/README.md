@@ -2317,10 +2317,25 @@ still checked placed, as above; a pair the meshes already prove apart
 (their distance past both deflections) is not asked exactly. `car.json` `build.systems.clips` lists each clip,
 its stand-off and fastener, the supports no made part holds (each with
 every site tried and why it was refused) and each route's checks after.
-**The loom's run from the dash's breakout aft along the TS duct has no
-clip that keeps clear**: every frame site's stand-off crosses the duct,
-so the loom's `clip_spacing` fails there (it failed before too, at
-437 mm, with the fins the generator placed).
+**On the coolant shield** (1 mm sheet, the radiator's fan close behind
+it: no nut) the mount is an internally threaded weld stud, DIN EN ISO
+13918 type IT, M5, AlMg3, 10-40 mm (OBO 4 IM 5 x 7 x L, `fs_clips.STUD`;
+`vendor/obo_iso13918_it`), capacitor-discharge welded to the sheet, the
+clip's ear screwed into it: the thread holds 1.8 kN, a clip 12 N at 20 g,
+and the clip is grounded through the shield beside the phase cables (EV
+3.1.4), which an adhesive-bonded stand-off is not. On the firewall's
+driver side the clip is bolted through both sheets on a block up to 36 mm
+(what an M5 x 50 leaves), its nut on the aluminium. A clip that overlaps
+its own loom, where another branch fans out beside it, is taken back too.
+
+A support whose window holds no site is read again once every clip stands
+(`settle`): the search's windows hold each breakout at half the spacing
+([a known limit](../../docs/assemblies/routing.md#known-limits)), closer
+than the loom asks. It is listed `held_by_neighbours` only where the
+route's own `clip_spacing` passes at 400 mm, else `unsupported`. The
+branch between two breakouts 122 mm apart behind the firewall can hold no
+clip (none goes within 60 mm of either); the supports either side of it
+take sites that keep the spacing across it (`near_breakouts`).
 
 **Its bends** (`bend_radius`, every branch at 6 x its bundle) pass.
 What was moved: the VCU 14 mm forward on its plate (x 936; the plate's

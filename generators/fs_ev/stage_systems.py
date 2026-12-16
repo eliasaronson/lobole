@@ -2533,7 +2533,9 @@ def ground_proximity(d):
     (metal, CFRP) and whose mesh comes within 100 mm of a TS leaf (the
     TSAC's box, the motors, the systems' TS parts: fs_hv.is_ts_part), and
     its ground path (fs_hv.ground_path, by its part's name, then its
-    path); fasteners are grounded through what they clamp."""
+    path); fasteners are grounded through what they clamp. A pair the app
+    could not measure is `unread` and fails the row: it is not a part that
+    is far enough."""
     import fs_hv as HV
     import fs_mount as M
     T = M.Tree(d, "Car")
@@ -2575,7 +2577,7 @@ def ground_proximity(d):
         elif any(c in m for m in mats for c in CONDUCTIVE) and \
                 not fastener(lf["part"]):
             cand.append((k, lf["part"], lo, hi, mats))
-    near, pairs = {}, 0
+    near, pairs, unread = {}, 0, []
     for k, part, lo, hi, mats in cand:
         for tk, tlo, thi in ts:
             gap = np.maximum(0.0, np.maximum(tlo - hi, lo - thi))
@@ -2587,7 +2589,8 @@ def ground_proximity(d):
                     r = d.call("measure", a={"occurrence": k},
                                b={"occurrence": tk}, mode="mesh",
                                within_mm=100.0)
-            except Exception:              # noqa: BLE001
+            except Exception as e:         # noqa: BLE001
+                unread.append(f"{k} to {tk}: {str(e)[:160]}")
                 continue
             if r.get("within"):
                 near[k] = {"part": part, "materials": mats, "ts": tk,
@@ -2597,7 +2600,8 @@ def ground_proximity(d):
     missing = sorted(k for k, v in near.items() if not v["path"])
     return {"count": len(near), "pairs_measured": pairs,
             "ts_leaves": len(ts), "candidates": len(cand),
-            "parts": near, "missing": missing, "pass": not missing,
+            "parts": near, "missing": missing, "unread": unread,
+            "pass": not missing and not unread,
             "how": "the app's meshes (measure within_mm 100) between every "
             "conductive leaf of Car and every TS leaf whose boxes come "
             "within 100 mm; each found part's ground path from "

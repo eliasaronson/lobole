@@ -1293,7 +1293,9 @@ GROUND_PATHS = [
      "and end cap bolted to it (EV 3.1.5: the rotating parts need none)"),
     (r"^susp_", "suspension: its rod ends and bearings on welded tabs "
      "(metal to metal, < 100 Ohm)"),
-    (r"P-clip|Spacer|clip tabs|Harness clip", "bolted to a welded tab"),
+    (r"P-clip|Spacer|clip tabs|Harness clip", "bolted to a welded tab or "
+     "stand-off, to a stud welded to the grounded coolant shield, or "
+     "through the firewall's aluminium (a nut on it)"),
     (r"Brake (line|union|tee|hose)", "the line's unions on welded tabs"),
     (r"^LV battery|^LV electronics plate|^VCU|^DC-DC|^LV fuse|^BSPD|"
      r"^Shutdown circuit board|^Inertia switch", "the LV system: on "
@@ -1874,7 +1876,8 @@ def report(D, g, ground=None, sight=None):
     else:
         rows.append(R.report("EV 3.1.4", ground["pass"], {
             "conductive_within_100mm": ground["count"],
-            "without_a_path": ground["missing"]}, ground["how"]))
+            "without_a_path": ground["missing"],
+            "not_measured": ground["unread"]}, ground["how"]))
     if sight is not None:
         rows += [r for r in V.summary_rows(sight)
                  if r["id"] in ("EV 4.4.1", "T 4.8.2")]
