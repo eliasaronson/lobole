@@ -27,7 +27,9 @@
 #include "ui/AssemblyActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/OpeningActions.h"
+#include "ui/ProjectActions.h"
 #include "ui/RouteActions.h"
+#include "ui/SimulationActions.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <TopExp.hxx>
@@ -277,6 +279,62 @@ TEST_CASE("The opening follows the line in the same solve, and a solve "
   const uint64_t moved = r.PlateDoc().Version();
   ui::SolveActiveAssembly(r.state);
   CHECK(r.PlateDoc().Version() == moved);
+}
+
+TEST_CASE("A panel opened from its saved geometry has its history rebuilt "
+          "once for its openings, not at every solve",
+          "[opening][route]") {
+  // A baked open seeds the panel's regeneration cache with its tip alone,
+  // so the bodies the opening is cut from (the history up to its feature)
+  // are rebuilt on a copy. Each route edit ends in SyncOpenings, and on a
+  // car that rebuild cost seconds a call while it was made again each time.
+  namespace fs = std::filesystem;
+  const fs::path path = fs::temp_directory_path() / "opening_rebuilt_once.lob";
+  std::vector<opening::Cut> cuts;
+  double volume = 0.0;
+  {
+    Rig r;
+    std::string why;
+    REQUIRE(ui::AddOpening(r.state, r.Through(2.0), &why) != 0);
+    cuts = r.Feature()->cuts;
+    volume = r.PlateVolume();
+    fs::remove_all(path);
+    REQUIRE(ui::SaveProject(r.state, path.string(), &why));
+  }
+  ui::AppState state;
+  std::string why;
+  REQUIRE(ui::OpenProject(state, path.string(), &why));
+  INFO(why);
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].kind == ui::DocKind::Assembly)
+      ui::SetActivePart(state, i);
+  REQUIRE(state.assembly);
+  ui::SolveActiveAssembly(state);
+  const uint64_t slot = ui::ActiveSlotId(state);
+  const size_t before = ui::OpeningInputRebuilds();
+  for (int k = 0; k < 4; k++)
+    (void)ui::SyncOpenings(state, *state.assembly, slot);
+  // Once at most (the open's own solve may have made it already), not
+  // once a sync.
+  CHECK(ui::OpeningInputRebuilds() - before <= 1);
+  // The same cut from the kept bodies as from the rebuilt ones.
+  const Document* plate = nullptr;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].name == "Plate")
+      plate = ui::SlotDoc(state, i);
+  REQUIRE(plate != nullptr);
+  const OpeningFeature* f = nullptr;
+  for (const auto& feat : plate->GetFeatures())
+    if (auto* op = dynamic_cast<const OpeningFeature*>(feat.get()))
+      f = op;
+  REQUIRE(f != nullptr);
+  CHECK(opening::SameCuts(f->cuts, cuts));
+  double v = 0.0;
+  for (const Body& b : plate->GetBodies())
+    v += b.shape.Volume();
+  CHECK_THAT(v, WithinRel(volume, 1e-9));
+  CHECK(state.assembly->GetOpenings().front().error.empty());
+  fs::remove_all(path);
 }
 
 TEST_CASE("A line that no longer crosses errors the opening and leaves its "

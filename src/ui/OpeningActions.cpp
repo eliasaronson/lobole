@@ -240,6 +240,8 @@ struct Input {
   std::string error;
 };
 
+size_t g_inputRebuilds = 0;
+
 Input InputOf(const Document& placed, uint64_t asmSlot, uint64_t bodyId) {
   Input in;
   size_t idx = 0;
@@ -256,10 +258,30 @@ Input InputOf(const Document& placed, uint64_t asmSlot, uint64_t bodyId) {
       return in;
     }
   // Not in the regeneration cache (a part whose bodies an open installed
-  // from its saved geometry): the history up to it, rebuilt on a copy.
+  // from its saved geometry): the history up to it, rebuilt on a copy --
+  // once. The copy's evaluation is not the part's, so the part's cache
+  // stays as it was, and every sync after a route solve (each set_route,
+  // each solve landing) used to rebuild it again: seconds a call on a
+  // car's undertray. Kept here by the chain hash, which is the
+  // regeneration cache's own key (identical inputs all the way down, so
+  // identical bodies, ids included); the last few histories, since a
+  // panel's changes when its part is edited.
+  static std::deque<std::pair<size_t, std::vector<Body>>> rebuilt;
+  if (in.hash != 0)
+    for (const auto& [hash, bodies] : rebuilt)
+      if (hash == in.hash) {
+        in.bodies = bodies;
+        return in;
+      }
+  g_inputRebuilds++;
   Document copy(placed);
   copy.SetRollback(static_cast<int>(before));
   in.bodies = copy.GetBodies();
+  if (in.hash != 0) {
+    rebuilt.emplace_back(in.hash, in.bodies);
+    if (rebuilt.size() > 8)
+      rebuilt.pop_front();
+  }
   return in;
 }
 
@@ -1098,6 +1120,8 @@ std::vector<route::Check> OpeningFitChecks(const AssemblyDocument& asmDoc,
   }
   return out;
 }
+
+size_t OpeningInputRebuilds() { return g_inputRebuilds; }
 
 OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
                                uint64_t asmSlotId) {

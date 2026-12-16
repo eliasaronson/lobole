@@ -42,6 +42,12 @@ struct OpeningSyncReport {
 OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
                                uint64_t asmSlotId);
 
+// How many times an opening's panel had its history rebuilt up to its
+// Opening feature on a copy, since the process started: what a solve
+// against a part opened from its saved geometry costs, once per history
+// (the bodies are kept by its chain hash). For the cost test.
+size_t OpeningInputRebuilds();
+
 // Why `o` cannot be added or set in the active assembly as it stands
 // (nothing through it, no clearance, a panel that is not a placed part, a
 // part of several bodies with none named, something that does not cross),
