@@ -1667,10 +1667,15 @@ def check_step_metamorphic(run, d, design, final, orig_els, step_records):
         run.call("export_step", {"path": step_path})
         run.call("add_part", {"name": "StepFinal"})
         run.call("set_active_part", {"part": "StepFinal"})
-        run.call("import_step", {"path": step_path, "keep_origin": True})
+        imported = run.call("import_step", {"path": step_path,
+                                            "keep_origin": True})
         geom = run.call("check_geometry", {})
-        reimp_info = _sorted_step_info(run.bodies(), run.elements(),
-                                       _volume_slack(run))
+        # The import's own digest, not get_state's bodies: get_state carries
+        # no `solids`, so every re-imported body read as one solid and a
+        # body of two disjoint solids failed against its own digest.
+        reimp_info = _sorted_step_info(
+            imported.get("digest", {}).get("bodies") or run.bodies(),
+            run.elements(), _volume_slack(run))
         check_step_roundtrip_pair(orig_info, reimp_info, geom)
 
         blends = [s for s in design if s["op"] in ("fillet", "chamfer")]
