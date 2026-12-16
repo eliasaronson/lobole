@@ -11,24 +11,6 @@ the heading if it is not here yet.
 
 ## Inspection
 
-### `interference` reports a phantom clash at an exactly symmetric pose
-
-- **Symptom:** two meshing gears read *touching* at every pose of a tooth
-  pitch except the one where a tooth sits exactly centred in the gap, flanks
-  tangent, where they read *clash* with about a whole tooth's volume
-  (162 mm³ on an m2 pair); 0.005 rad either side they read touching again. A
-  script that sweeps poses and takes the worst case reports a clash.
-- **Cause:** the common boolean already runs with the contact fuzz
-  (`kContactFuzz`), but at coincident tangent faces it still returns a solid;
-  `ContactState` calls any common volume above 1e-9 a clash, and `touch_tol`
-  is compared only against distances, never against the common solid.
-- **Where:** `InterferenceVolume` and `ContactBetween` in
-  `src/core/Measure.cpp`; `ContactState` in `src/remote/RemoteContact.cpp`.
-- **Likely fix:** before calling a common solid a clash, check it is real:
-  every face of it within `touch_tol` of a face of both inputs is a touch; or
-  re-run with the pose nudged by ±ε and treat a volume that vanishes as
-  touching.
-
 ### A loose plane on a round offers a sphere on macOS
 
 A plane asked of a scanned round, at three times the scan's own tolerance

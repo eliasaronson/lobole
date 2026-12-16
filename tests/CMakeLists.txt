@@ -1387,6 +1387,15 @@ add_test(NAME contact_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(contact_smoke PROPERTIES TIMEOUT 120)
 
+# Interference of two spur gears against their outlines' own overlap,
+# sampled without the kernel, at a tooth-on-tooth pose and either side; a
+# meshing pair at its exactly symmetric pose and a bar tangent on two sides
+# read touching (docs/inspect/README.md#clashes-contact-and-floating-parts). Headless.
+add_test(NAME gear_mesh_contact_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/gear_mesh_contact_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(gear_mesh_contact_smoke PROPERTIES TIMEOUT 120)
+
 # A scan laid onto a body by align_import best_fit, its datum, a save and
 # reopen, and a cancelled fit (docs/interchange/README.md#laying-a-scan-onto-a-body).
 # Headless.

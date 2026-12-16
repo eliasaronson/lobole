@@ -794,7 +794,12 @@ default keeps the half opposite the plane's normal (z ≤ offset for `xy`);
   `{clash, volume_mm3, distance, state: clash | touching | clear}`. `touch_tol`
   (mm, default 0.001) splits touching from clear, and the contact boolean
   runs with the same 1 µm fuzz, so parts designed to touch report contact,
-  not a sliver of clash. Assert every bolted joint `touching` and every
+  not a sliver of clash. The same holds for a part tangent on two sides at
+  once: a meshing gear's tooth centred in its gap, flanks tangent, or a bar
+  seated in a V, reads touching, and pushed a hundredth deeper reads a
+  clash (`tests/gear_mesh_contact_smoke.py`, which holds the volume of a
+  tooth-on-tooth pose to the outlines' overlap sampled without the kernel).
+  Assert every bolted joint `touching` and every
   designed clearance by number; a clash-only check passes exactly when
   nothing touches. A side named by path is the visible matter under it at
   the SOLVED placements, the same bodies a `clearance` or `contact`
