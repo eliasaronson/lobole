@@ -611,7 +611,10 @@ def _vm(s):
 
 # ---------------------------------------------------------------------------
 def thermal_receipt(out_dir, st=None):
-    """fs_acc_thermal's receipt (no app, ~5 s): memoized on its sources."""
+    """fs_acc_thermal's receipt (no app, ~5 s): memoized on its sources
+    and on what the lap model reads of the car beside them (its mass and
+    CoG, the aero, the lateral grip, the scoring: fs_laptime.external_inputs),
+    so a heavier car's hottest cell is not the lighter one's."""
     import fs_acc_thermal as T
     import fs_laptime as LT
     srcs = [A.__file__, T.__file__, LT.__file__, S.__file__]
@@ -647,7 +650,8 @@ def thermal_receipt(out_dir, st=None):
             os.path.basename(f): hashlib.sha256(open(f, "rb").read()).hexdigest()
             for f in srcs
         }
-        return st.memo("thermal", src_hashes, compute)
+        return st.memo("thermal", {"sources": src_hashes,
+                                   "car": LT.external_inputs()}, compute)
     if (not os.path.exists(thermal_p)
             or os.path.getmtime(thermal_p) < max(os.path.getmtime(f)
                                                  for f in srcs)):

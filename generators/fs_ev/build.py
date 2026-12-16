@@ -55,6 +55,13 @@ def _digest(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str)
                           .encode()).hexdigest()
 
+def _thermal_inputs():
+    """What fs_laptime reads of the car beyond its code (EV 5.8.4's hottest
+    cell depends on it): fs_laptime.external_inputs."""
+    import fs_laptime as LT
+    return {"thermal": _digest(LT.external_inputs())}
+
+
 def build_pipeline(out_dir=None):
     """Build and return the fs_ev ``Pipeline``."""
     out = out_dir or S.out_dir()
@@ -65,8 +72,11 @@ def build_pipeline(out_dir=None):
             cap_s=1800)
     p.stage("corner", script="stage_corner.py", after=("suspension",),
             saves="corner.lob", cap_s=3600)
+    # the cells' heating reads the car the later stages weigh (car_mass),
+    # the aero and the dynamics: their values are the stage's params, so a
+    # heavier car reruns it (its project unchanged stops the chain there)
     p.stage("accumulator", script="stage_accumulator.py",
-            saves="accumulator.lob", cap_s=2400)
+            saves="accumulator.lob", cap_s=2400, params=_thermal_inputs)
     p.stage("controls", script="stage_controls.py", after=("corner",),
             saves="controls.lob", cap_s=1800)
     p.stage("aero", script="stage_aero.py", saves="aero.lob", cap_s=3600)

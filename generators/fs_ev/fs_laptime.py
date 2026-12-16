@@ -59,6 +59,46 @@ def _car():
         return {}
 
 
+def external_inputs():
+    """What the model reads besides its own code, by value: the car's mass,
+    CoG height and front share (car_mass's receipt, else car.json's), the
+    aero stage's hand estimate, the CFD's summary, fs_dynamics' lat_grip
+    and its LLTD scale (dynamics.json) and the scoring assumptions
+    (laptime.json). A memo of anything this model computes is keyed on
+    these as well as on its code (stage_accumulator.thermal_receipt): a
+    car that weighs more runs its cells hotter."""
+    def dig(d, *ks):
+        for k in ks:
+            if not isinstance(d, dict) or k not in d:
+                return None
+            d = d[k]
+        return d
+
+    def out_json(name):
+        try:
+            with open(os.path.join(S.out_dir(), name)) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+    car = _car()
+    try:
+        aero = S.read_stage_data("aero") or {}
+    except (OSError, ValueError):
+        aero = {}
+    dyn = out_json("dynamics.json")
+    return {
+        "car": {"mass_kg": dig(car, "mass", "without_driver", "mass_kg"),
+                "cog_mm": dig(car, "mass", "with_driver", "cog_mm"),
+                "front_pct": dig(car, "splits", "front_pct")},
+        "aero_forces": dig(aero, "aero_forces", "rows"),
+        "cfd": aero_cfd(),
+        "lat_grip": dyn.get("lat_grip"),
+        "lat_grip_lltd_scale": dyn.get("lat_grip_lltd_scale"),
+        "scoring_assumptions": out_json("laptime.json").get(
+            "scoring_assumptions"),
+    }
+
+
 def car_mass_kg():
     try:
         return _car()["mass"]["without_driver"]["mass_kg"]
