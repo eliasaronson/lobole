@@ -539,7 +539,9 @@ bool HoleFeature::Execute(RegenContext& ctx) {
     }
     flatAt = RoofAt(r);
   }
-  // Through-all: drill well past any body (bbox diagonal of all bodies).
+  // Through-all: drill well past any body -- the bbox diagonal of all
+  // bodies, or from a plane that stands off the part (a cut pushed from an
+  // assembly starts on the assembly's plane) to past the box's far corner.
   glm::dvec3 lo(1e30), hi(-1e30);
   for (const auto& b : ctx.bodies) {
     glm::dvec3 bmin, bmax;
@@ -548,8 +550,16 @@ bool HoleFeature::Execute(RegenContext& ctx) {
     hi = glm::max(hi, glm::dvec3(bmax));
   }
   double boreDepth = depth;
-  if (through)
-    boreDepth = ctx.bodies.empty() ? depth : glm::length(hi - lo) + 1.0;
+  if (through && !ctx.bodies.empty()) {
+    double reach = glm::length(hi - lo);
+    for (const glm::dvec3& c : centers)
+      for (int k = 0; k < 8; ++k) {
+        const glm::dvec3 corner{k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y,
+                                k & 4 ? hi.z : lo.z};
+        reach = std::max(reach, glm::dot(corner - c, axis));
+      }
+    boreDepth = reach + 1.0;
+  }
 
   auto& kernel = CADKernel::Instance();
 
