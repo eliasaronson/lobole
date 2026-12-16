@@ -1694,6 +1694,84 @@ bool Mesh::IsGrazeHit(const RayHit& hit, const glm::dvec3& p,
   return false;
 }
 
+namespace {
+
+// Counted only once something has asked for the count: a sight query asks
+// millions of lines on every core, and one shared counter would be what
+// they wait for.
+std::atomic<uint64_t> g_nearTests{0};
+std::atomic<bool> g_nearCounted{false};
+std::atomic<bool> g_nearBound{true};
+
+// A line seen end on: across its direction, a triangle is three points of a
+// plane and the line the plane's origin. An axis of that plane that has all
+// three further than `reach` to one side holds the whole triangle further
+// than `reach` from the line, and so from any segment of it
+// (docs/inspect/README.md#the-faces-near-a-line).
+struct EndOnLine {
+  glm::dvec3 o{0.0}, u{0.0}, v{0.0};
+  double reach2 = 0.0;
+
+  // `size`: the coordinates' largest, for the slack the rounding of the
+  // projection and of the exact test asks.
+  EndOnLine(const glm::dvec3& p, const glm::dvec3& dir, double radius,
+            double size)
+      : o(p) {
+    const glm::dvec3 w = glm::normalize(dir);
+    const glm::dvec3 aw = glm::abs(w);
+    const glm::dvec3 ref = aw.x <= aw.y && aw.x <= aw.z ? glm::dvec3(1, 0, 0)
+                           : aw.y <= aw.z               ? glm::dvec3(0, 1, 0)
+                                                        : glm::dvec3(0, 0, 1);
+    u = glm::normalize(glm::cross(w, ref));
+    v = glm::cross(w, u);
+    const double reach = radius + 1e-8 * (1.0 + size);
+    reach2 = reach * reach;
+  }
+  glm::dvec2 At(const glm::dvec3& x) const {
+    const glm::dvec3 d = x - o;
+    return {glm::dot(d, u), glm::dot(d, v)};
+  }
+  // Whether edge a-b is beyond the reach.
+  bool PastEdge(const glm::dvec2& a, const glm::dvec2& b) const {
+    const glm::dvec2 e = b - a;
+    const double s = e.x * a.y - e.y * a.x;
+    return s * s > reach2 * glm::dot(e, e);
+  }
+  // Whether triangle a, b, c is, by one of its edges' normals. Not asked of
+  // one seen nearly edge on: where the line runs almost in its plane the
+  // exact test's own crossing is rounding, and its answer is kept.
+  bool PastTriangle(const glm::dvec3& A, const glm::dvec3& B,
+                    const glm::dvec3& C) const {
+    const glm::dvec2 a = At(A), b = At(B), c = At(C);
+    const glm::dvec2 ab = b - a, ac = c - a;
+    const double area = ab.x * ac.y - ab.y * ac.x;
+    const glm::dvec3 e1 = B - A, e2 = C - A;
+    if (!(area * area > 1e-12 * glm::dot(e1, e1) * glm::dot(e2, e2)))
+      return false;
+    const auto past = [&](const glm::dvec2& p, const glm::dvec2& q,
+                          const glm::dvec2& r) {
+      const glm::dvec2 e = q - p;
+      const double s = e.x * p.y - e.y * p.x; // p's (and q's) side
+      const double f = e.x * r.y - e.y * r.x; // r's
+      if (!((s > 0.0 && f > 0.0) || (s < 0.0 && f < 0.0)))
+        return false;
+      const double m = std::min(std::abs(s), std::abs(f));
+      return m * m > reach2 * glm::dot(e, e);
+    };
+    return past(a, b, c) || past(b, c, a) || past(c, a, b);
+  }
+};
+
+} // namespace
+
+namespace testing {
+uint64_t NearTests() {
+  g_nearCounted.store(true, std::memory_order_relaxed);
+  return g_nearTests.load(std::memory_order_relaxed);
+}
+void NearBound(bool on) { g_nearBound.store(on, std::memory_order_relaxed); }
+} // namespace testing
+
 bool Mesh::SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
                             double radius, std::vector<uint32_t>& faces) const {
   if (m_tris.empty() || m_nodes.empty() || radius < 0.0)
@@ -1702,16 +1780,22 @@ bool Mesh::SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
   if (glm::dot(dir, dir) == 0.0)
     return false;
   const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
-  const double pad =
-      radius + 1e-12 * (1.0 + std::max({std::abs(m_min.x), std::abs(m_min.y),
-                                        std::abs(m_min.z), std::abs(m_max.x),
-                                        std::abs(m_max.y), std::abs(m_max.z)}));
+  const double size =
+      std::max({std::abs(m_min.x), std::abs(m_min.y), std::abs(m_min.z),
+                std::abs(m_max.x), std::abs(m_max.y), std::abs(m_max.z)});
+  const double pad = radius + 1e-12 * (1.0 + size);
   const double r2 = radius * radius;
   const size_t before = faces.size();
   std::array<uint32_t, 64> stack;
   size_t top = 0;
   if (RayBoxSegment(p, inv, m_nodes[0].lo, m_nodes[0].hi, 1.0, pad) > 1.0)
     return false;
+  const bool bound = g_nearBound.load(std::memory_order_relaxed);
+  const EndOnLine line(
+      p, dir, radius,
+      std::max({size, std::abs(p.x), std::abs(p.y), std::abs(p.z),
+                std::abs(q.x), std::abs(q.y), std::abs(q.z)}));
+  uint64_t tested = 0;
   stack[top++] = 0;
   while (top > 0) {
     const Node& n = m_nodes[stack[--top]];
@@ -1726,23 +1810,27 @@ bool Mesh::SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
           continue;
         if (RayBoxSegment(p, inv, tri.lo, tri.hi, 1.0, pad) > 1.0)
           continue;
+        // a face listed already: this triangle has nothing to add
+        if (std::find(faces.begin() + before, faces.end(), tri.face) !=
+            faces.end())
+          continue;
         if (isPlane) {
           const glm::dvec3 vs[3] = {tri.a, tri.b, tri.c};
-          bool hitEdge = false;
           for (int k = 0; k < 3; k++) {
             if (tri.inner & (1u << k))
               continue;
-            if (SegmentDistance2(p, q, vs[k], vs[(k + 1) % 3]) <= r2) {
-              hitEdge = true;
+            const glm::dvec3 &a = vs[k], &b = vs[(k + 1) % 3];
+            if (bound && line.PastEdge(line.At(a), line.At(b)))
+              continue;
+            tested++;
+            if (SegmentDistance2(p, q, a, b) <= r2) {
+              faces.push_back(tri.face);
               break;
             }
           }
-          if (hitEdge && std::find(faces.begin() + before, faces.end(),
-                                   tri.face) == faces.end())
-            faces.push_back(tri.face);
-        } else if (SegmentTriangleDist2(p, q, tri.a, tri.b, tri.c) <= r2) {
-          if (std::find(faces.begin() + before, faces.end(), tri.face) ==
-              faces.end())
+        } else if (!bound || !line.PastTriangle(tri.a, tri.b, tri.c)) {
+          tested++;
+          if (SegmentTriangleDist2(p, q, tri.a, tri.b, tri.c) <= r2)
             faces.push_back(tri.face);
         }
       }
@@ -1755,6 +1843,8 @@ bool Mesh::SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
     if (RayBoxSegment(p, inv, l.lo, l.hi, 1.0, pad) <= 1.0)
       stack[top++] = n.left;
   }
+  if (g_nearCounted.load(std::memory_order_relaxed))
+    g_nearTests.fetch_add(tested, std::memory_order_relaxed);
   return faces.size() > before;
 }
 

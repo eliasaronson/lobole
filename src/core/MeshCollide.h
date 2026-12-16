@@ -481,6 +481,11 @@ uint64_t TriangleTests();
 // measured, as before a plane passed over the ones beyond it. No answer may
 // depend on it.
 void PlaneBound(bool on);
+// How many triangles (a planar face's boundary edges) Mesh::SegmentNearFaces
+// has measured in this process, and the same switch for the ones it passes
+// over seen along the line (docs/inspect/README.md#the-faces-near-a-line).
+uint64_t NearTests();
+void NearBound(bool on);
 } // namespace testing
 
 // The shared cache's current size, and a way to drop it (a document closing,

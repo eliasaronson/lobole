@@ -2351,6 +2351,21 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   worker ([checking is a job](../requirements/README.md#checking-is-a-job);
   `LOBOLE_TEST_SIGHT_EVAL_MS` holds each evaluation, tests only).
 
+### The faces near a line
+
+Which of a body's faces a line passes within the deflection of
+(`collide::Mesh::SegmentNearFaces`) is asked for every line at every body it
+grazes, and the triangle tree hands it every triangle whose box the line
+enters, which beside a long thin triangle is most of them. Two things are
+asked before a triangle is measured. One whose face is already listed adds
+nothing. And seen along the line a triangle is three points and the line
+one: where one edge, carried on as a line, has the whole triangle on its far
+side and the line further off than the radius, the triangle is that far from
+the line (`EndOnLine`). The bound is slacker than the measure by more than
+either rounds, and it is not asked of a triangle seen edge on, so the faces
+and their order are those of measuring every triangle
+(`test_meshcollide.cpp` compares the two).
+
 ## Before delivering a model
 
 [review-checklist.md](review-checklist.md) is the pre-delivery list, one RPC

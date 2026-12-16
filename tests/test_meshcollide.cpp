@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <random>
 
 using Catch::Matchers::WithinAbs;
 
@@ -697,4 +698,55 @@ TEST_CASE("A triangle beyond the other's plane is passed over, and every "
   INFO("AnyWithin, tab beside the tube: " << tabAnyWith << " against "
                                           << tabAnyWithout);
   CHECK(tabAnyWith * 5 < tabAnyWithout * 4);
+}
+
+TEST_CASE("The faces near a line are the same with the far triangles passed "
+          "over",
+          "[collide][sight]") {
+  // Seen along the line, a triangle an edge's line holds further off than
+  // the radius is not measured; nor is one whose face is listed already.
+  auto& k = CADKernel::Instance();
+  const CADShape bore =
+      k.CreateBox(glm::dvec3(-30, -30, 0), glm::dvec3(30, 30, 20))
+          .Difference(k.CreateCylinder(glm::dvec3(0, 0, -1),
+                                       glm::dvec3(0, 0, 1), 20.0, 22.0));
+  const CADShape tube = k.CreateCylinder(
+      glm::dvec3(0.0), glm::normalize(glm::dvec3(1, 1, 0.5)), 12.7, 600.0);
+  const CADShape ball = k.CreateSphere(glm::dvec3(0, 0, 10), 25.0);
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  for (const CADShape* shape : {&bore, &tube, &ball}) {
+    const auto mesh = collide::Cached(*shape);
+    REQUIRE((mesh && !mesh->Empty()));
+    const glm::dvec3 mid = 0.5 * (mesh->Min() + mesh->Max());
+    const glm::dvec3 half = 0.5 * (mesh->Max() - mesh->Min());
+    uint64_t with = 0, without = 0;
+    size_t near = 0;
+    for (int i = 0; i < 4000; i++) {
+      glm::dvec3 p = mid + 1.6 * half * glm::dvec3(u(rng), u(rng), u(rng));
+      glm::dvec3 q = mid + 1.6 * half * glm::dvec3(u(rng), u(rng), u(rng));
+      if (i % 5 == 0) // along an axis: edge on to the planar faces
+        q[(i / 5) % 3] = p[(i / 5) % 3];
+      if (i % 7 == 0) // square to two axes at once
+        q = p + glm::dvec3(0, 0, 90.0 * u(rng));
+      const double radius = i % 3 == 0 ? 2.0 : mesh->Deflection();
+      const auto read = [&](bool bound, uint64_t& tests) {
+        collide::testing::NearBound(bound);
+        const uint64_t before = collide::testing::NearTests();
+        std::vector<uint32_t> faces;
+        (void)mesh->SegmentNearFaces(p, q, radius, faces);
+        tests += collide::testing::NearTests() - before;
+        collide::testing::NearBound(true);
+        return faces;
+      };
+      const std::vector<uint32_t> full = read(false, without);
+      const std::vector<uint32_t> got = read(true, with);
+      REQUIRE(got == full); // the faces, and their order
+      near += full.empty() ? 0 : 1;
+    }
+    INFO(with << " measured, " << without << " without the bound, " << near
+              << " lines near a face");
+    CHECK(near > 200);
+    CHECK(with * 2 < without);
+  }
 }
