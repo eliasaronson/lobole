@@ -2052,6 +2052,17 @@ Mesh::Contact Mesh::Classify(const glm::dmat4& xfA, const Mesh& other,
     }
     return Contact::Touching;
   }
+  return InsideAt(bToA, other) ? Contact::Overlapping : Contact::Clear;
+}
+
+bool Mesh::OneInsideOther(const glm::dmat4& xfA, const Mesh& other,
+                          const glm::dmat4& xfB) const {
+  if (m_tris.empty() || other.m_tris.empty())
+    return false;
+  return InsideAt(glm::inverse(xfA) * xfB, other);
+}
+
+bool Mesh::InsideAt(const glm::dmat4& bToA, const Mesh& other) const {
   // No triangle crosses. One may still be wholly INSIDE the other — a bolt
   // buried in a block — which a surface test alone calls clear.
   //
@@ -2086,15 +2097,13 @@ Mesh::Contact Mesh::Classify(const glm::dmat4& xfA, const Mesh& other,
     return glm::dvec3(into * glm::dvec4(c, 1.0));
   };
   if (boxInside(bLo, bHi, m_min, m_max))
-    return Contains(pointOf(other, bToA)) ? Contact::Overlapping
-                                          : Contact::Clear;
+    return Contains(pointOf(other, bToA));
   const glm::dmat4 aToB = glm::inverse(bToA);
   glm::dvec3 aLo, aHi;
   TransformBox(aToB, m_min, m_max, aLo, aHi);
   if (boxInside(aLo, aHi, other.m_min, other.m_max))
-    return other.Contains(pointOf(*this, aToB)) ? Contact::Overlapping
-                                                : Contact::Clear;
-  return Contact::Clear;
+    return other.Contains(pointOf(*this, aToB));
+  return false;
 }
 
 Result Overlap(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,

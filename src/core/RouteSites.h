@@ -153,6 +153,12 @@ struct Sites {
 // (docs/assemblies/routing.md#clip-sites).
 Sites FindClipSites(const SitesIn& in);
 
+// How many times a clip at a place has been measured against a body round it
+// in this process, and how many times walked to tell a touch from an overlap:
+// what a test counts to show that a search asks only what it has to.
+uint64_t ClipClearanceTests();
+uint64_t ClipOverlapWalks();
+
 // The site at the centreline point nearest `point` on leaf `leaf` of `in.on`,
 // judged by the same rules (its spans left 0): what clip_route re-examines
 // a site it is handed with. `found` false when the branch has no point

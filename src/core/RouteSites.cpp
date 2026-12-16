@@ -8,6 +8,7 @@
 #include "core/Parallel.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <map>
@@ -17,6 +18,9 @@
 namespace route {
 
 namespace {
+
+std::atomic<uint64_t> g_clearanceTests{0};
+std::atomic<uint64_t> g_overlapWalks{0};
 
 // A seat touches its surface within a joint's touch (attach::kJointTouchMm):
 // what add_mate {joint} accepts as touching.
@@ -267,22 +271,57 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
     }
     const double horizon = in.clip.widthMm + in.clip.reachMm;
     const Box around = box.Grown(horizon);
-    double least = std::numeric_limits<double>::infinity();
-    for (const FieldLeaf& k : in.keepClear->Leaves()) {
+    const std::vector<FieldLeaf>& leaves = in.keepClear->Leaves();
+    std::vector<std::pair<double, size_t>> close; // its box's gap, the leaf
+    for (size_t i = 0; i < leaves.size(); i++) {
+      const FieldLeaf& k = leaves[i];
       if (!k.mesh || !k.box.Meets(around))
         continue;
       if (k.root == leaf.root && k.inner == leaf.inner && k.body == leaf.body)
         continue; // the surface it sits on
-      double d = 0.0;
-      if (in.clip.mesh->Overlaps(xf, *k.mesh, k.world))
-        d = -1.0;
-      else
-        d = in.clip.mesh->Closest(xf, *k.mesh, k.world, horizon).distance;
-      if (d < least) {
+      close.push_back(
+          {glm::length(glm::max(glm::max(k.box.lo - box.hi, box.lo - k.box.hi),
+                                glm::dvec3(0.0))),
+           i});
+    }
+    // The first body it runs into, or the nearest (the first of several as
+    // near). Distances first, the bodies whose boxes are nearest first, each
+    // looked for only a hair past the least so far. A least above 0 says no
+    // triangles cross, and what is left of the overlap is whether one body
+    // is inside the other: the walk that asks it all was a third of a
+    // loom's search (docs/assemblies/routing.md#clip-sites).
+    std::vector<std::pair<double, size_t>> byGap = close;
+    std::stable_sort(
+        byGap.begin(), byGap.end(),
+        [](const auto& x, const auto& y) { return x.first < y.first; });
+    double least = std::numeric_limits<double>::infinity();
+    size_t of = SIZE_MAX;
+    for (const auto& [gap, i] : byGap) {
+      const double below = std::min(horizon, least * (1.0 + 1e-9) + 1e-9);
+      if (gap > below + 1e-3) // a mesh is a float's rounding off its box
+        break;
+      g_clearanceTests.fetch_add(1, std::memory_order_relaxed);
+      const double d =
+          in.clip.mesh->Closest(xf, *leaves[i].mesh, leaves[i].world, below)
+              .distance;
+      if (std::isfinite(d) && (d < least || (d == least && i < of))) {
         least = d;
-        c.clearOf = k.path;
+        of = i;
       }
     }
+    for (const auto& [gap, i] : close) {
+      const FieldLeaf& k = leaves[i];
+      if (least <= 0.0)
+        g_overlapWalks.fetch_add(1, std::memory_order_relaxed);
+      if (least > 0.0 ? in.clip.mesh->OneInsideOther(xf, *k.mesh, k.world)
+                      : in.clip.mesh->Overlaps(xf, *k.mesh, k.world)) {
+        least = -1.0;
+        of = i;
+        break;
+      }
+    }
+    if (of != SIZE_MAX)
+      c.clearOf = leaves[of].path;
     if (std::isfinite(least)) {
       c.clearanceMm = std::max(least, 0.0);
       if (least < 0.0) {
@@ -306,6 +345,14 @@ bool Better(const SiteCandidate& a, const SiteCandidate& b, double mid) {
 }
 
 } // namespace
+
+uint64_t ClipOverlapWalks() {
+  return g_overlapWalks.load(std::memory_order_relaxed);
+}
+
+uint64_t ClipClearanceTests() {
+  return g_clearanceTests.load(std::memory_order_relaxed);
+}
 
 SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& point, size_t leaf,
                      bool* found) {

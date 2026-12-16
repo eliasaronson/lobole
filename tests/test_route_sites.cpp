@@ -9,8 +9,10 @@
 // bends; a surface not square to the run is turned down by that rule; and
 // no spacing is refused.
 
+#include "cad/CADKernel.h"
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
+#include "core/MeshCollide.h"
 #include "core/Occurrence.h"
 #include "core/RouteField.h"
 #include "core/RouteSites.h"
@@ -24,8 +26,11 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <limits>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -530,4 +535,105 @@ TEST_CASE("A loom's sites are judged on the bundle of the branch they are on",
     onBranch++;
   }
   CHECK(onBranch == 2);
+}
+
+TEST_CASE("A clip's clearance is to the nearest body, and only bodies that "
+          "could be nearest are measured",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Plate", -100, 1100);
+  // Rods along the run over it, at distances no order of their names gives,
+  // one standing where a clip would: each turned, so its box is no bound of
+  // its own.
+  for (int i = 0; i < 24; i++) {
+    const double up = 14.0 + static_cast<double>((i * 37) % 24);
+    b.Plate("Rod " + std::to_string(i), {-40, 0, 0}, {80, 3, 3},
+            {40.0 * i, i == 12 ? 2.0 : up, (i % 5) * 4.0 - 8.0},
+            glm::angleAxis(0.1 * i, glm::normalize(glm::dvec3(1, 2, 1))));
+  }
+  b.Solve();
+  route::SitesIn in;
+  in.route = &b.r;
+  in.solved = b.solved.get();
+  in.nodes = &b.res.nodes;
+  in.spacingMm = 150.0;
+  in.clip.reachMm = 20.0;
+  in.clip.widthMm = 10.0;
+  in.clip.boreMm = 10.0;
+  in.maxStandOffMm = 20.0;
+  // a block standing for the clip: from the seat to a little over the run
+  in.clip.mesh = collide::Cached(CADKernel::Instance().CreateBox(
+      glm::dvec3(-7, -20, -5), glm::dvec3(7, 7, 5)));
+  std::vector<route::FieldLeaf> plate;
+  for (const route::FieldLeaf& l : b.field->Leaves())
+    if (l.path == "Plate")
+      plate.push_back(l);
+  const route::Field on(plate);
+  in.on = &on;
+  in.keepClear = b.field.get();
+  const uint64_t t0 = route::ClipClearanceTests();
+  const route::Sites all = route::FindClipSites(in);
+  const uint64_t tests = route::ClipClearanceTests() - t0;
+  REQUIRE(all.error.empty());
+  const auto placesOf = [](const route::Sites& s) {
+    std::map<double, route::SiteCandidate> by;
+    for (const route::SiteWindow& w : s.supports)
+      for (const route::SiteCandidate& c : w.candidates)
+        by[c.sMm] = c;
+    for (const route::SiteCandidate& c : s.rejected)
+      by[c.sMm] = c;
+    return by;
+  };
+  // Against each body alone, in the field's order: the first it runs into,
+  // else the first of the least.
+  struct Least {
+    double mm = std::numeric_limits<double>::infinity();
+    std::string of;
+  };
+  std::map<double, Least> want;
+  uint64_t alone = 0, ranInto = 0;
+  const uint64_t w0 = route::ClipOverlapWalks();
+  for (const route::FieldLeaf& l : b.field->Leaves()) {
+    const route::Field one(std::vector<route::FieldLeaf>{l});
+    in.keepClear = &one;
+    const uint64_t a0 = route::ClipClearanceTests();
+    const route::Sites s = route::FindClipSites(in);
+    alone += route::ClipClearanceTests() - a0;
+    for (const auto& [at, c] : placesOf(s)) {
+      if (c.clearOf.empty())
+        continue;
+      const double d = c.rule == "clearance" ? -1.0 : *c.clearanceMm;
+      ranInto += d < 0.0 || d == 0.0;
+      Least& w = want[at];
+      if (d < w.mm)
+        w = {d, c.clearOf};
+    }
+  }
+  const uint64_t overlapWalks = route::ClipOverlapWalks() - w0;
+  size_t met = 0, measured = 0;
+  for (const auto& [at, c] : placesOf(all)) {
+    INFO("at " << at);
+    const auto it = want.find(at);
+    if (it == want.end()) {
+      CHECK(c.clearOf.empty());
+      continue;
+    }
+    CHECK(c.clearOf == it->second.of);
+    if (it->second.mm < 0.0) {
+      CHECK(c.rule == "clearance");
+      met++;
+    } else {
+      REQUIRE(c.clearanceMm);
+      CHECK(*c.clearanceMm == it->second.mm);
+      measured++;
+    }
+  }
+  CHECK(met > 0);
+  CHECK(measured > 20);
+  INFO(tests << " asked together, " << alone << " each body alone");
+  CHECK(tests * 10 < alone * 8);
+  // The walk that tells a touch from an overlap is asked only where the
+  // distance is 0; more than that says nothing crosses.
+  CHECK(overlapWalks == ranInto);
 }

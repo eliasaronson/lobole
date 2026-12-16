@@ -154,6 +154,10 @@ public:
   Closest(const glm::dmat4& xfA, const Mesh& other, const glm::dmat4& xfB,
           double below = std::numeric_limits<double>::infinity(),
           TriSeed* seed = nullptr) const;
+  // Of two meshes no triangles of which cross (Closest found more than 0),
+  // whether one lies inside the other: all of Overlaps there is left to ask.
+  [[nodiscard]] bool OneInsideOther(const glm::dmat4& xfA, const Mesh& other,
+                                    const glm::dmat4& xfB) const;
   [[nodiscard]] std::vector<FacePair> PairsWithin(const glm::dmat4& xfA,
                                                   const Mesh& other,
                                                   const glm::dmat4& xfB,
@@ -273,6 +277,7 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> shallow;
     size_t shallowSeen = 0;
   };
+  bool InsideAt(const glm::dmat4& bToA, const Mesh& other) const;
   void Descend(uint32_t nodeA, const Mesh& other, uint32_t nodeB,
                const glm::dmat4& bToA, Meeting& meet) const;
   // One recursion, two jobs: with `faces` null it MINIMISES (pruning against

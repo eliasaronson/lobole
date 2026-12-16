@@ -869,7 +869,10 @@ route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
   it, seat toward the surface, seated on the surface when it seats -- is
   measured against every body under `keep_clear` (unset: every body)
   but the one it sits on, and one that would run into a body is turned
-  down (`clearance`); the gap is in the answer.
+  down (`clearance`); the gap is in the answer. Distances are measured nearest
+  box first, each only as far as the least so far; a least gap above 0
+  says nothing crosses, and only whether one body is inside the other is
+  left to ask.
 - **The answer** is per support: its window, its candidates best first
   (seated before stood off, then nearest the window's middle), and
   `chosen`: one per support such that every stretch keeps the spacing --
