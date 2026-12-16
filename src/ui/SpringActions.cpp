@@ -99,13 +99,19 @@ std::vector<PipeSpec> SpecsAt(const Spring& s, double lengthMm) {
     return out;
   }
   if (s.kind == SpringKind::Spring) {
+    // Its length is over the wire, end to end, as a spring's free and solid
+    // lengths are: the wire's centre runs from half a wire in at end a to
+    // half a wire short of end b, and at solid each turn sits on the last.
+    // (A helix from the end itself drew the coil a wire longer than the
+    // spring, into the seats it stands on.)
     PipeSpec p;
     p.pipeName = s.name;
     p.pathName = s.name + " coil";
     p.kind = Curve3DKind::Helix;
     p.radius = s.coilDMm / 2.0;
-    p.turns = s.coils;
-    p.pitch = lengthMm / s.coils;
+    p.turns = s.coils > 1.0 ? s.coils - 1.0 : s.coils;
+    p.z0 = s.wireDMm / 2.0;
+    p.pitch = (lengthMm - s.wireDMm) / p.turns;
     p.od = s.wireDMm;
     out.push_back(p);
     return out;
@@ -141,7 +147,8 @@ bool Holds(const CurveFeature& cv, const PipeFeature& pipe, const PipeSpec& p,
     return false;
   if (p.kind == Curve3DKind::Helix)
     return Near(cv.radius.value, p.radius) && Near(cv.turns.value, p.turns) &&
-           Near(cv.pitch.value * p.turns, p.pitch * p.turns);
+           Near(cv.pitch.value * p.turns, p.pitch * p.turns) &&
+           Near(cv.axisOrigin.z, p.z0);
   return cv.points.size() == 2 && Near(cv.points[0].z, p.z0) &&
          Near(cv.points[1].z, p.z1);
 }
@@ -171,7 +178,7 @@ bool WriteSpringPart(Document& part, const Spring& s, double lengthMm) {
     const PipeSpec& p = specs[k];
     auto cv = std::make_unique<CurveFeature>(p.pathName, p.kind);
     if (p.kind == Curve3DKind::Helix) {
-      cv->axisOrigin = glm::dvec3(0.0);
+      cv->axisOrigin = glm::dvec3(0.0, 0.0, p.z0);
       cv->axisDir = glm::dvec3(0.0, 0.0, 1.0);
       cv->radius = p.radius;
       cv->pitch = p.pitch;

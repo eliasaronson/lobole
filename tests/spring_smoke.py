@@ -108,6 +108,13 @@ def main():
         expect(len(mine) == 1 and mine[0]["id"] == s["occurrence"],
                f"list_occurrences names the spring's: {occs}")
         refused(d, "remove_occurrence", "remove_spring", id=s["occurrence"])
+        # Its coil spans its length over the wire, end to end, and no more:
+        # from the post at x -60 to the carriage at 0, the wire inside both.
+        box = [o for o in d.call("list_occurrences", bounds=True)[
+            "occurrences"] if o["id"] == s["occurrence"]][0]
+        expect(near(box["bbox_min"][0], -60, 0.01) and
+               near(box["bbox_max"][0], 0, 0.01),
+               f"the coil stands between its ends: {box}")
 
         rows = d.call("bom")["rows"]
         row = [x for x in rows if x["part_id"] == s["part_id"]]
