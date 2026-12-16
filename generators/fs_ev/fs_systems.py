@@ -2755,6 +2755,16 @@ def coolant_shield(D, g):
                          cuts=wc))
         trims += edge_trims(D, f"wall {i + 1}", o, u, v, T, poly, wh, wc,
                             found)
+        if trims and not getattr(D, "_trims_bonded", False):
+            # the trims cast in the wall's cut-outs, bonded to their edges
+            # (one joint holds the part: the app joins every face pair
+            # that touches)
+            q = tuple(D._trim_sites[0]["point"])
+            D.joint("bond", (EDGE_TRIM, q, "plane", None, None),
+                    (SH_, q, "plane", None, None),
+                    "the edge trims cast in the shield wall's cut-outs, "
+                    "bonded to their edges", mirror=True)
+            D._trims_bonded = True
         cover("shield wall", np.array([xa, ya, 0.0]), u, v,
               rect(0.0, Ln, zb, top + T))
     # --- the catch cans' guards, in the hoop's plane ahead of them -------

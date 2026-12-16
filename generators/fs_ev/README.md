@@ -1909,7 +1909,8 @@ app found](#lines-of-sight-and-envelopes)).
   (silicone)`, a body per cut-out): each of the shield wall's cut-outs
   that closes round a part passing it is filled with silicone cast in
   place (DOWSIL 736 RTV: 260 C continuous, `service_max_c` 200) round
-  that part's own solid, over the cut-outs of what passes alone (filled
+  that part's own solid and bonded to the cut-out's edges (a `bond`
+  joint to the wall: unjoined, the attachment check read them floating), over the cut-outs of what passes alone (filled
   corner to corner, a cut-out that had taken in a screw's hole took the
   screw in). The lid has none: its cut-outs are round the cockpit
   surround's and the sidepods' screws, which other stages make. No clip
