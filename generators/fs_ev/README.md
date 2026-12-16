@@ -462,7 +462,12 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   a kg in points against a held yardstick (`mass_price`).
 - `accumulator_thermal.json`: `fs_acc_thermal.py`'s operating point, the
   cells' conductance, the fan arrangements compared, endurance lap by lap
-  (the stage runs it when it is older than its modules).
+  (the accumulator stage runs it, memoized on its modules and on what
+  the lap model reads of the car: `car_mass`' mass, CoG and split, the
+  aero, the CFD's summary and `dynamics.json`'s lateral grip,
+  `fs_laptime.external_inputs`; those values are the stage's params too,
+  so a car that weighs more reruns it and EV 5.8.4's hottest cell is
+  never the lighter car's).
 - `friction-*.md`: what the app made hard, per stage; `coordination.md`:
   what the stages asked of each other.
 
