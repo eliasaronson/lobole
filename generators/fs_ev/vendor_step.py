@@ -181,10 +181,11 @@ def ohlins_halves():
 
 
 def ohlins_breps(d):
-    """The halves as BREP files (the cache): the body's STEP takes the app
-    ~3 minutes to read (OpenCASCADE's healing adds p-curves to every
-    edge of its B-spline faces), its BREP 3 s, and an Import feature
-    re-reads its file at every regeneration of its part. Converted once
+    """The halves as BREP files (the cache): the body's STEP still costs
+    the app seconds to read (OpenCASCADE's healing adds p-curves to every
+    edge of its B-spline faces; minutes on a kernel without our
+    occt-pcurve-bounded-newton patch), and an Import feature re-reads its
+    file at every regeneration of its part. Converted once
     through the app (a scratch part, import_step, export_brep). None when
     Öhlins' STEP is not in scratch; then the dampers are drawn."""
     halves = ohlins_halves()

@@ -213,7 +213,7 @@ as `LoadSTEPStructured` reads it, and again with the repair switched off
 | an ESP32 module (KiCad's library) | 4.3 MB | 1 (1) | 0.41 | 0.19 | 2.31 | 0.86 |
 | a stacked USB 3 connector | 4.6 MB | 12 (12) | 0.53 | 0.18 | 1.95 | 0.83 |
 | the FS car's AMK motor | 3.8 MB | 14 (13) | 0.31 | 0.32 | 1.03 | 0.38 |
-| Öhlins' damper (surfaces only) | 9.2 MB | 1 (1) | 0.71 | 0.22 | 464 | 0.29 |
+| Öhlins' damper (surfaces only) | 9.2 MB | 1 (1) | 0.71 | 0.22 | 464 (patched: 5.3, [below](#a-p-curve-past-a-faces-boundary)) | 0.29 |
 | a Keizer rim half | 117 KB | 1 (1) | 0.009 | 0.004 | 0.049 | 0.008 |
 | `plate_100_holes.step` | 160 KB | 1 (1) | 0.02 | 0.01 | 0.11 | 0.15 |
 | the bike, our own export | 10.7 MB | 26 (22) | 0.70 | 0.57 | 1.87 | 1.28 |
@@ -236,11 +236,66 @@ of periodic faces (a rim half's 80 edges become 159). A pass does not mean
 the repair would change nothing either: one of the motor's products, two
 faces, passes with no edges at all and is repaired to four.
 
-Where the repair's time goes on the damper (`tools/profile.sh`) is computing
-those missing p-curves: `ShapeFix_Edge::FixAddPCurve` projecting each edge
-onto its B-spline surface point by point (`Extrema_GenExtPS`). Making that
-faster, or fixing a file's products side by side, is what could cut a read
-([roadmap](../roadmap.md#5-interchange)).
+#### A p-curve past a face's boundary
+
+The damper's repair was those missing p-curves, and nearly all of it one
+face: timed face by face, 399 of the 407 s that
+`ShapeFix_Edge::FixAddPCurve` spent went to the flank of its thread, a
+ruled B-spline of 2 x 607 knots (degree 1 x 2) with 112 edges. The repair
+projects an edge point by point, each from the last
+(`ShapeAnalysis_Surface::NextValueOfUV`, a Newton iteration), and falls
+back to a global search (`ValueOfUV`: `Extrema_GenExtPS` over a 44 x 1213
+grid, rebuilding the B-spline's cache in nearly every cell, then the
+boundary isos) only when that Newton fails. The flank's edges along its
+boundary lie 1e-5 to 3e-4 mm past it, so the nearest point of each of their
+points is on the boundary, and the Newton gave up as soon as an iterate
+left the parameter range: every point paid a global search, 291 for one
+53 mm edge, 3.7 s.
+
+The kernel carries `nix/patches/occt-pcurve-bounded-newton.patch`
+(nix/patches/upstream/pcurve-bounded-newton.md): where the free Newton
+fails, the same Newton held inside the range runs first, a coordinate
+that would leave it staying on the bound while the descent points
+outward, and its answer is taken under the free Newton's rule. The global
+search still answers what it does not. CPU seconds of the read's transfer
+and repair on a loaded machine, stock kernel and patched:
+
+| file | stock | patched |
+|---|---|---|
+| Öhlins' damper, 200 mm, extended | 415 | 5.3 |
+| Öhlins' damper, 200 mm, compressed | 413 | 4.8 |
+| Öhlins' damper, 267 mm, extended | 608 | 7.9 |
+| Öhlins' damper, 267 mm, compressed | 552 | 7.1 |
+| the FS car's AMK motor | 0.99 | 0.85 |
+| a Keizer rim half (inner, outer) | 0.03, 0.03 | 0.03, 0.03 |
+| the bike, our own export | 1.23 | 1.23 |
+| the quadcopter, our own export | 0.27 | 0.27 |
+| `plate_100_holes.step` | 0.06 | 0.06 |
+
+The import fixtures and the kernel cases' STEPs read in milliseconds
+either way. The ESP32 module and the USB connector of the table above were
+not on the machine for this comparison.
+
+The repaired shapes are the stock kernel's, compared face by face and edge
+by edge on these, the import fixtures and the kernel cases' STEPs (35
+files): the same faces, edges, volume and validity, and
+the same p-curve deviations, except where the bounded Newton answered. On
+a damper at most four of its 6,240 p-curves move, by at most 5e-6 mm,
+2 to 4 faces' areas by at most 1.2e-5 of themselves, and 109 to 147 edge
+tolerances by up to 7 %; on the motor two p-curves come 1e-6 mm closer.
+The cut and section are the same
+(`BRepAlgoAPI_Cut` of each solid by a half-space, `BRepAlgoAPI_Section`
+by a plane). CI's stock kernel does not carry the patch: there the read
+is as slow as it was, and gives the same shapes. A test holds it
+(`test_occ_patches.cpp`, a thread flank of 300 spans written in the test
+whose edges bow 2e-4 mm past it: 10 s unpatched, 0.1 s patched).
+
+A section of the repaired damper by one plane still costs 900 to 1,600
+CPU-s, in the same global search: the pave filler's face/face tolerance
+(`IntTools_FaceFace::ComputeTolReached3d`, through
+`GeomAPI_ProjectPointOnSurf`), the grid rebuilding the cache as above.
+That search, and fixing a file's products side by side for a read of many
+products, are what is left ([roadmap](../roadmap.md#5-interchange)).
 
 ## Editing a downloaded part
 

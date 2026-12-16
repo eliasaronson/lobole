@@ -219,13 +219,19 @@ them:
 - **PMI in STEP** (AP242 GD&T and tolerances); tolerances stay in the app.
 - **IGES export**, and **3MF import** (3MF is written:
   [exporting 3MF](interchange/README.md#exporting-3mf)).
-- **A faster read-time repair of a STEP.** OpenCASCADE's repair is most
-  of a STEP read and nearly every file needs it, so it cannot be skipped
-  ([what a STEP read costs](interchange/README.md#what-a-step-read-costs)).
-  Its time is computing the p-curves a writer left out: about 460 CPU-s
-  for Öhlins' damper. A cheaper projection, or fixing a file's products on
-  several threads (the motor has 14), could cut it; the second means
-  repairing after the transfer and keeping each product's face colours.
+- **A faster read-time repair of a STEP, product by product.**
+  OpenCASCADE's repair is most of a STEP read and nearly every file needs
+  it ([what a STEP read costs](interchange/README.md#what-a-step-read-costs));
+  the p-curves past a face's boundary that cost Öhlins' damper 460 CPU-s
+  are found locally now. Fixing a file's products on several threads (the
+  motor has 14) could cut a read of many; it means repairing after the
+  transfer and keeping each product's face colours.
+- **A cheaper global point-on-surface search.** `Extrema_GenExtPS`
+  rebuilds a B-spline's evaluation cache in nearly every grid cell; on the
+  damper's thread flank (607 knots) one search costs about 10 ms, and a
+  section of the repaired damper by one plane about 900 CPU-s, in the pave
+  filler's face/face tolerance
+  ([a p-curve past a face's boundary](interchange/README.md#a-p-curve-past-a-faces-boundary)).
 
 ## 6. The agent interface
 
