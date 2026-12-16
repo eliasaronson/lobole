@@ -814,7 +814,12 @@ enum class RelationKind {
   Epicyclic,
   Planet,
   Intermittent,
-  Contact
+  Contact,
+  // Two inputs, one driven DOF (vNEXT,
+  // docs/assemblies/relations.md#relations-with-two-inputs): directed, so
+  // they drive forward only and a loop of drives through them is refused.
+  Sum,
+  Table2D
 };
 enum class MateDof { Rotation, Offset };
 
@@ -965,9 +970,28 @@ struct Relation {
   // motion read from its CamProfile.
   std::shared_ptr<const contact::Model> contactModel;
   std::shared_ptr<const cammech::PreparedMotion> profileMotion;
+  // A relation with two inputs (vNEXT): terms are [x, y, driven]. A sum's
+  // coefficients are (cx, cy, -1) and its constant -phase, so it is
+  // linear_n's equation read one way; a table's coefficients are unused and
+  // its value is `table2d`'s.
+  //
+  // `table2d` holds the grid as authored: each axis in its input's unit
+  // (DEGREES for a turn, mm for a slide) and the values in the driven
+  // DOF's, `values[i * y.size() + j]` at (x[i], y[j]). A PERIODIC axis
+  // (a turning input only) spans one turn, 0 <= x < 360, and wraps.
+  struct Table2D {
+    std::vector<double> x, y;
+    std::vector<double> values;
+    bool periodicX = false, periodicY = false;
+  } table2d;
   bool HasTerms() const {
     return kind == RelationKind::LinearN || kind == RelationKind::Epicyclic ||
-           kind == RelationKind::Planet;
+           kind == RelationKind::Planet || kind == RelationKind::Sum ||
+           kind == RelationKind::Table2D;
+  }
+  // Two inputs driving terms.back() forward only (vNEXT).
+  bool TwoInputs() const {
+    return kind == RelationKind::Sum || kind == RelationKind::Table2D;
   }
   std::string error; // set by the solve: a mate gone, a DOF missing
   // Transient too: a relation over several mates that the solve had to
@@ -991,6 +1015,22 @@ double IntermittentLaw(const Relation::Intermittent& i, double t);
 std::string
 IntermittentTableError(const std::vector<std::pair<double, double>>& table);
 double IntermittentValue(const Relation& r, double aRad);
+
+// A table_2d relation (docs/assemblies/relations.md#a-table-over-two-inputs).
+// Why the table is not one (empty when it is): each axis at least two
+// points, strictly rising; a periodic one inside [0, 360); x.size() *
+// y.size() finite values.
+std::string Table2DError(const Relation::Table2D& t);
+// The driven value at inputs (x, y), all in the solve's units (radians for
+// a turn, mm for a slide; `turnX`, `turnY`, `turnOut` say which), and its
+// partial derivatives in those units. Separable cubic Hermite with
+// three-point tangents: exact for a function quadratic in each input.
+// Outside a non-periodic axis the end cell is extended linearly, and
+// `*outside` (when given) names the input that is out: the loop solver
+// differentiates across the edge, the relation reports it.
+double Table2DValue(const Relation::Table2D& t, bool turnX, bool turnY,
+                    bool turnOut, double x, double y, double* dx = nullptr,
+                    double* dy = nullptr, int* outside = nullptr);
 
 // The lift a cam profile gives at `angleRad`, and its slope (mm per radian).
 // Periodic over one turn: the table wraps, so a crank turning past 360 sees

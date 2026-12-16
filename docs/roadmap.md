@@ -129,8 +129,6 @@ them:
   of a bolt under a varying load (VDI 2230's alternating stress);
   Phillips drives; a countersunk screw in a plain bore (refused today);
   inserts, rivets, dowel pins and spring washers.
-- **Relations with two inputs:** a relation reads one mate; a delivery valve
-  whose timing follows both the camshaft and the rack cannot be expressed.
 - **A spring's force in the motion, beyond statics.** An assembly settles
   under its springs, weight and loads, where it stands or at every sample
   of a study ([the rest pose](assemblies/README.md#the-rest-pose)), but

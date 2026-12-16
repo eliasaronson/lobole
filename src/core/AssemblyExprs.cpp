@@ -61,6 +61,9 @@ ExprSlot DofSlot(ExprValue& v, MateDof dof, const std::string& path) {
 namespace assembly {
 
 void VisitRelationExprs(Relation& r, const ExprVisitor& visit) {
+  // A sum's ratios and phase and a table's values are numbers (vNEXT).
+  if (r.TwoInputs())
+    return;
   if (r.HasTerms()) {
     // The constant of sum(coefficient * dof): radians, as the RPC has it.
     visit(ExprSlot::Radians(r.phase.expr, r.phase.value, "constant"));

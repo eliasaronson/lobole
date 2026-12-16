@@ -2866,6 +2866,54 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_STR_EQ(s_App->assembly->GetRelations()[0].error.c_str(), "");
   };
 
+  // A sum of two inputs, made in the window
+  // (docs/assemblies/relations.md#sum): the third arm turns at half the
+  // first's and half the second's, forward only, one undo step.
+  t = IM_REGISTER_TEST(engine, "assembly", "add_relation_sum_of_two");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const std::vector<uint64_t> m = RelationRig(ctx, 3, false);
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ctx->ItemClick("//###Model/###rel_add");
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###rel_kind/###rel_kind_sum");
+    ctx->Yield(2);
+    // Nothing typed: refused until its members are picked.
+    IM_CHECK(s_App->asmEditRefusal.find("pick the") != std::string::npos);
+    ctx->ComboClick(RelCombo("rel_sum_x", m[0]).c_str());
+    ctx->ComboClick(RelCombo("rel_sum_y", m[1]).c_str());
+    ctx->ComboClick(RelCombo("rel_sum_b", m[0]).c_str());
+    ctx->Yield(2);
+    IM_CHECK(s_App->asmEditRefusal.find("is both") != std::string::npos);
+    ctx->ComboClick(RelCombo("rel_sum_b", m[2]).c_str());
+    ctx->ItemInputValue("###rel_sum_ratio_x", "0.5");
+    ctx->ItemInputValue("###rel_sum_ratio_y", "0.5");
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(s_App->asmEditRefusal.c_str(), "");
+    ctx->ItemClick("###rel_new_accept");
+    ctx->SetRef("//##MainMenuBar");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->RelationCount(), (size_t)1);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    const Relation& r = s_App->assembly->GetRelations()[0];
+    IM_CHECK(r.kind == RelationKind::Sum);
+    IM_CHECK_EQ(r.terms.size(), (size_t)3);
+    s_App->assembly->FindMateById(m[0])->rotation = 0.4;
+    s_App->assembly->FindMateById(m[1])->rotation = 0.2;
+    ui::SolveActiveAssemblyDriven(*s_App, m[0], MateDof::Rotation);
+    ctx->Yield(2);
+    IM_CHECK(std::abs(s_App->assembly->FindMateById(m[2])->rotation - 0.3) <
+             1e-9);
+    IM_CHECK_STR_EQ(s_App->assembly->GetRelations()[0].error.c_str(), "");
+    // The editor shows its ratios and phase, not a constant.
+    const std::string row = "//###Model/###rel_row_" + std::to_string(r.id);
+    ctx->ItemDoubleClick(row.c_str());
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###rel_phase"));
+    ctx->ItemClick("//###ToolWindow/###rel_edit_done");
+    ctx->Yield();
+  };
+
   // What the window refuses, it says on its red line, and Accept makes
   // nothing: a member not picked, one mate used twice.
   t = IM_REGISTER_TEST(engine, "assembly", "add_relation_refusals");

@@ -634,6 +634,8 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
     // the coefficients already divided by the largest.
     std::vector<std::pair<int, double>> terms;
     std::function<double(double)> value; // intermittent (v174)
+    // table_2d (vNEXT): terms are [x, y, driven], the row driven - T(x, y)
+    std::function<double(double, double)> value2;
   };
   std::vector<RelationRow> relRows;
   for (const LoopRelation& r : problem.relations) {
@@ -658,6 +660,11 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
       if (!all)
         continue;
       row.phase = r.phase / scale;
+      if (r.value2 && row.terms.size() == 3) {
+        // In the driven DOF's own unit, weighed as a rotation when it turns.
+        row.rotationB = r.terms[2].dof == MateDof::Rotation;
+        row.value2 = r.value2;
+      }
       relRows.push_back(std::move(row));
       continue;
     }
@@ -730,6 +737,13 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
     // part is, so radians and millimetres weigh alike in the least squares.
     for (size_t k = 0; k < relRows.size(); k++) {
       const RelationRow& rr = relRows[k];
+      if (rr.value2) {
+        const double v =
+            qq[rr.terms[2].first] -
+            rr.value2(qq[rr.terms[0].first], qq[rr.terms[1].first]);
+        r[cutRows + static_cast<int>(k)] = rr.rotationB ? v * charLen : v;
+        continue;
+      }
       if (!rr.terms.empty()) {
         double v = -rr.phase;
         for (const auto& [col, c] : rr.terms)

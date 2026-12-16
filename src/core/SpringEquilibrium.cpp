@@ -413,6 +413,12 @@ Result SettleOn(AssemblyDocument& work, const reactions::Prepared& prepared,
   for (const Relation& r : work.GetRelations()) {
     if (work.RelationSuppressed(r.id))
       continue;
+    // Two inputs drive their third forward: it is set, they settle.
+    if (r.TwoInputs() && r.terms.size() == 3) {
+      dependent.insert(
+          {r.terms.back().mate, static_cast<int>(r.terms.back().dof)});
+      continue;
+    }
     if (r.HasTerms())
       Refuse("relation '" + r.name +
              "' couples several mates, and the rest pose does not settle "

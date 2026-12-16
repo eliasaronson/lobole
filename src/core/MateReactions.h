@@ -102,6 +102,16 @@ struct Coupling {
   double aHere = 0.0; // a where the assembly stands
   int aTerm = -1;
   int push = 0;
+  // A table_2d (docs/assemblies/relations.md#a-table-over-two-inputs):
+  // linear at a pose too, driven = T(x, y), so x's and y's terms are the
+  // table's partial derivatives where they stand (At sets them; `inTerm`
+  // is each one's index, -1 when it moves nothing).
+  std::shared_ptr<const Relation::Table2D> table2d;
+  std::array<uint64_t, 2> inMate{};
+  std::array<MateDof, 2> inDof{MateDof::Rotation, MateDof::Rotation};
+  MateDof outDof = MateDof::Rotation;
+  std::array<double, 2> inHere{};
+  std::array<int, 2> inTerm{-1, -1};
 };
 
 // A load at the pose, world.

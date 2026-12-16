@@ -376,7 +376,9 @@ constexpr std::pair<const char*, RelationKind> kRelationKinds[] = {
     {"epicyclic", RelationKind::Epicyclic},
     {"planet", RelationKind::Planet},
     {"intermittent", RelationKind::Intermittent},
-    {"contact", RelationKind::Contact}};
+    {"contact", RelationKind::Contact},
+    {"sum", RelationKind::Sum},
+    {"table_2d", RelationKind::Table2D}};
 
 template <typename T, size_t N>
 std::string NameList(const std::pair<const char*, T> (&table)[N]) {
@@ -1196,6 +1198,10 @@ const char* RelationKindToString(RelationKind kind) {
     return "intermittent";
   case RelationKind::Contact:
     return "contact";
+  case RelationKind::Sum:
+    return "sum";
+  case RelationKind::Table2D:
+    return "table_2d";
   }
   return "gear";
 }
@@ -1229,6 +1235,10 @@ RelationKind RelationKindFromString(const std::string& s) {
     return RelationKind::Intermittent;
   if (s == "contact")
     return RelationKind::Contact;
+  if (s == "sum")
+    return RelationKind::Sum;
+  if (s == "table_2d")
+    return RelationKind::Table2D;
   throw std::runtime_error("unknown relation type '" + s +
                            "' (expected one of: " + NameList(kRelationKinds) +
                            ")");
@@ -1338,6 +1348,26 @@ json RelationToJson(const Relation& r) {
     if (r.planetTeethSun > 0 && r.planetTeethRing > 0) { // v242: stepped
       j["teeth_planet_sun"] = r.planetTeethSun;
       j["teeth_planet_ring"] = r.planetTeethRing;
+    }
+    if (r.kind == RelationKind::Table2D) {
+      // vNEXT: the grid as authored, each axis in its input's unit (degrees
+      // for a turn, mm for a slide), the values in the driven DOF's, one
+      // row per x point.
+      const Relation::Table2D& t = r.table2d;
+      json rows = json::array();
+      for (size_t i = 0; i < t.x.size(); i++) {
+        json row = json::array();
+        for (size_t k = 0; k < t.y.size(); k++)
+          row.push_back(i * t.y.size() + k < t.values.size()
+                            ? t.values[i * t.y.size() + k]
+                            : 0.0);
+        rows.push_back(std::move(row));
+      }
+      j["table_2d"] = {{"x", t.x},
+                       {"y", t.y},
+                       {"values", std::move(rows)},
+                       {"periodic_x", t.periodicX},
+                       {"periodic_y", t.periodicY}};
     }
     return j;
   }
@@ -2539,6 +2569,7 @@ Relation RelationFromJson(const json& j) {
                               "kind",
                               "terms",
                               "constant",
+                              "table_2d",
                               "mate_a",
                               "mate_b",
                               "mate_a_path",
@@ -2610,6 +2641,37 @@ Relation RelationFromJson(const json& j) {
     }
     ReadExpr(j, "constant", r.phase);
     r.ratio = 1.0;
+    if (r.TwoInputs() && r.terms.size() != 3)
+      throw std::runtime_error(std::string("a ") +
+                               RelationKindToString(r.kind) +
+                               " relation has three terms: x, y and the "
+                               "driven mate");
+    if (r.kind == RelationKind::Table2D) { // vNEXT
+      if (!j.contains("table_2d") || !j.at("table_2d").is_object())
+        throw std::runtime_error("a table_2d relation needs its `table_2d`");
+      const json& tj = j.at("table_2d");
+      readctx::RefuseUnknownKeys(
+          tj, {"x", "y", "values", "periodic_x", "periodic_y"}, "table_2d");
+      Relation::Table2D& t = r.table2d;
+      t.x = tj.at("x").get<std::vector<double>>();
+      t.y = tj.at("y").get<std::vector<double>>();
+      for (const json& row : tj.at("values")) {
+        if (!row.is_array() || row.size() != t.y.size())
+          throw std::runtime_error(
+              "table_2d: each row of values has one entry per y point");
+        for (const json& v : row)
+          t.values.push_back(v.get<double>());
+      }
+      t.periodicX = tj.value("periodic_x", false);
+      t.periodicY = tj.value("periodic_y", false);
+      if (std::string why = Table2DError(t); !why.empty())
+        throw std::runtime_error("table_2d: " + why);
+    } else if (j.contains("table_2d")) {
+      throw std::runtime_error(std::string("relation: table_2d is a "
+                                           "table_2d relation's; this one "
+                                           "is a ") +
+                               RelationKindToString(r.kind));
+    }
     // v242: a stepped planet's two counts, as a pair and only on an
     // epicyclic. The coefficients above are what the solve reads; the
     // counts are what they came from, so set_relation can edit them.

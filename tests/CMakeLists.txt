@@ -136,6 +136,7 @@ add_executable(designer_tests
     test_drawing_exprs.cpp
     test_part_exprs.cpp
     test_assembly_relations.cpp
+    test_two_input_relations.cpp
     test_derived.cpp
     test_links.cpp
     test_templates.cpp

@@ -569,6 +569,30 @@ std::string RelationProblem(const AssemblyDocument& doc, const Relation& r,
 std::string RelationTermRole(const Relation& r, size_t index);
 bool RelationTermHasTeeth(const Relation& r, size_t index);
 
+// ---- Directed relations and loops of drives --------------------------------
+// (docs/assemblies/relations.md#loops-of-drives-are-refused)
+//
+// A cam, a contact (and its roller's pin), an intermittent, a sum and a
+// table_2d drive FORWARD only: from their inputs to their driven DOFs.
+// Every other relation can be driven from either end. Why `r` would close a
+// loop of drives (empty when it does not): one of its driven DOFs reaching
+// one of its inputs through the assembly's relations, the directed ones
+// forward and the rest both ways. Named by the relations in it.
+std::string DriveCycle(const AssemblyDocument& asmDoc, const Relation& r);
+// A (mate, DOF) as the solve's graph holds it.
+struct DofNode {
+  uint64_t mate = 0;
+  MateDof dof = MateDof::Rotation;
+  bool operator==(const DofNode& o) const {
+    return mate == o.mate && dof == o.dof;
+  }
+};
+// A directed relation's inputs and driven DOFs; both empty for a relation
+// that drives either way.
+bool IsDirected(const Relation& r);
+std::vector<DofNode> DirectedInputs(const Relation& r);
+std::vector<DofNode> DirectedOutputs(const Relation& r);
+
 // ---- Flatten: the one tree walk (A5) --------------------------------------
 //
 // An assembly may place other assemblies. Every consumer that wants GEOMETRY

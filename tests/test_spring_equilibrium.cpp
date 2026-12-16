@@ -396,6 +396,59 @@ TEST_CASE("A lever balanced upright falls to hang below its pivot",
              WithinAbs(std::numbers::pi, 1e-7));
 }
 
+TEST_CASE("Two sprung inputs settle through a table that drives a loaded "
+          "third: each where its spring holds the load's virtual work",
+          "[assembly][spring][equilibrium][two_inputs]") {
+  // Two sprung slides, x (2 N/mm) and y (4 N/mm), and a third, d, that a
+  // table_2d sets to 0.5 x + 0.25 y + 0.01 x^2 (quadratic, so the table is
+  // exact between its points). 10 N pushes d down. At rest each input's
+  // spring balances the load through the table's slope:
+  //   2 x = -10 (0.5 + 0.02 x)  ->  x = -5 / 2.2;   4 y = -10 * 0.25.
+  Rig r;
+  r.Body("frame", {{"wx", {0, 0, 0}}, {"wy", {100, 0, 0}}, {"wd", {200, 0, 0}}},
+         true);
+  r.Body("x", {{"way", {0, 0, 0}}});
+  r.Body("y", {{"way", {100, 0, 0}}});
+  r.Body("d", {{"way", {200, 0, 0}}});
+  r.Join("x", MateType::Slider, "frame", "wx", "x", "way");
+  r.Join("y", MateType::Slider, "frame", "wy", "y", "way");
+  r.Join("d", MateType::Slider, "frame", "wd", "d", "way");
+  const auto f = [](double x, double y) {
+    return 0.5 * x + 0.25 * y + 0.01 * x * x;
+  };
+  Relation t;
+  t.kind = RelationKind::Table2D;
+  t.ratio = 1.0;
+  for (const char* m : {"x", "y", "d"}) {
+    RelationTerm term;
+    term.mate = r.mate[m];
+    term.dof = MateDof::Offset;
+    t.terms.push_back(term);
+  }
+  for (int i = -4; i <= 4; i++)
+    t.table2d.x.push_back(2.5 * i);
+  for (int j = -2; j <= 2; j++)
+    t.table2d.y.push_back(2.5 * j);
+  for (double gx : t.table2d.x)
+    for (double gy : t.table2d.y)
+      t.table2d.values.push_back(f(gx, gy));
+  r.asmDoc.AddRelation(t);
+  r.SolveOk();
+  r.AddSpring("x spring", "frame", {0, 0, -100}, "x", {0, 0, 0}, 100.0, 2.0);
+  r.AddSpring("y spring", "frame", {100, 0, -100}, "y", {100, 0, 0}, 100.0,
+              4.0);
+  reactions::Request req;
+  req.loads.push_back(
+      PointLoad(r.occ["d"], {200.0, 0.0, 0.0}, {0.0, 0.0, -10.0}));
+  const equilibrium::Result rest = r.Settle(req);
+  // The driven slide is set by the table, not a coordinate.
+  REQUIRE(rest.coordinates.size() == 2);
+  CHECK_THAT(CoordOf(rest, r.mate["x"]).value, WithinAbs(-5.0 / 2.2, 1e-6));
+  CHECK_THAT(CoordOf(rest, r.mate["y"]).value, WithinAbs(-0.625, 1e-6));
+  CHECK_THAT(glm::dvec3(r.WorldIn(rest, "d")[3]).z,
+             WithinAbs(f(-5.0 / 2.2, -0.625), 1e-6));
+}
+
 TEST_CASE("The rest pose refuses what has no rest, naming why",
           "[assembly][spring][equilibrium]") {
   reactions::Request weight;

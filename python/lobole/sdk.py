@@ -3454,6 +3454,19 @@ def _member(mate, **extra):
     return out
 
 
+def _input(spec):
+    """An input of a sum or a table_2d: `{mate, ...}` with the mate
+    resolved to its id."""
+    if not isinstance(spec, dict) or "mate" not in spec:
+        raise SdkError("an input is {'mate': m, ...} with its ratio or grid")
+    out = dict(spec)
+    if isinstance(out["mate"], InnerMate):
+        raise SdkError("a relation with two inputs reads this assembly's "
+                       "mates, not one inside a flexible placement")
+    out["mate"] = ref_of(out["mate"])
+    return out
+
+
 class Asm(_Tab):
     def place(self, part, at=None, fixed=False, name=None, flexible=False,
               configuration=None, material=None) -> Occurrence:
@@ -3780,6 +3793,27 @@ class Asm(_Tab):
             mate, coefficient, dof = (tuple(t) + (None,))[:3]
             out.append(_member(mate, coefficient=coefficient, dof=dof))
         return self.app.add_relation(type="linear_n", terms=out, **kw)
+
+    def sum(self, x, y, driven, **kw) -> dict[str, Any]:
+        """driven = ratio_x * x + ratio_y * y + phase, forward only
+        (docs/assemblies/relations.md#sum). `x` and `y` are
+        `{"mate": m, "ratio": r}` dicts (or `ratio_mm_per_deg` /
+        `ratio_deg_per_mm` across units, `dof` for a cylindrical mate);
+        `phase` (b's unit, radians or mm) defaults to where they stand."""
+        self.activate()
+        return self.app.add_relation(type="sum", inputs=[_input(x), _input(y)],
+                                     b=ref_of(driven), **kw)
+
+    def table_2d(self, x, y, driven, **kw) -> dict[str, Any]:
+        """driven = T(x, y) from a table over two inputs, forward only
+        (docs/assemblies/relations.md#a-table-over-two-inputs). `x` and `y`
+        are `{"mate": m, "grid_deg" | "grid_mm": [...], "periodic": bool}`
+        dicts; `values_deg` (a turning driven mate) or `values_mm` (a
+        sliding one) is one row per x point, one entry per y point."""
+        self.activate()
+        return self.app.add_relation(type="table_2d",
+                                     inputs=[_input(x), _input(y)],
+                                     b=ref_of(driven), **kw)
 
     def worm(self, worm_mate, wheel_mate, starts, teeth, hand,
              **kw) -> dict[str, Any]:

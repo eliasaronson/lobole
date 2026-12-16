@@ -563,7 +563,13 @@ public:
           for (const RelationTerm& t : r.terms)
             if (set.count({t.mate, rot(t.dof)}) == 0)
               open.push_back({t.mate, rot(t.dof)});
-          if (open.size() < r.terms.size() && !open.empty()) {
+          // Two inputs drive their third forward only: an input set, the
+          // other stands (driven or held) and the third follows.
+          const bool inputSet =
+              !r.TwoInputs() || r.terms.size() != 3 ||
+              set.count({r.terms[0].mate, rot(r.terms[0].dof)}) != 0 ||
+              set.count({r.terms[1].mate, rot(r.terms[1].dof)}) != 0;
+          if (inputSet && open.size() < r.terms.size() && !open.empty()) {
             set.insert(open.begin(), open.end());
             done[i] = reached = true;
           }

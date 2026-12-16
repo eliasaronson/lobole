@@ -695,6 +695,7 @@ bool IsLinear(RelationKind k) {
   case RelationKind::LinearN:
   case RelationKind::Epicyclic:
   case RelationKind::Planet:
+  case RelationKind::Sum:
     return true;
   default:
     return false;
@@ -817,13 +818,18 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
     if (asmDoc.RelationSuppressed(r.id))
       continue;
     const bool contactRel = r.kind == RelationKind::Contact;
-    if (!IsLinear(r.kind) && !contactRel)
+    const bool tableRel = r.kind == RelationKind::Table2D;
+    if (!IsLinear(r.kind) && !contactRel && !tableRel)
       Refuse(std::string("relation '") + r.name + "' (" +
              DocumentIO::RelationKindToString(r.kind) +
              ") is not linear, and the statics carry load through gear, "
-             "rack, screw, linear, chain, worm, linear_n, epicyclic, planet "
-             "and contact relations only; suppress it in a configuration "
-             "for the case (a cam's contact forces are check_followers')");
+             "rack, screw, linear, chain, worm, linear_n, epicyclic, planet, "
+             "sum, table_2d and contact relations only; suppress it in a "
+             "configuration for the case (a cam's contact forces are "
+             "check_followers')");
+    if (tableRel && (!r.error.empty() || r.terms.size() != 3))
+      Refuse("relation '" + r.name + "' (table_2d) is broken" +
+             (r.error.empty() ? std::string() : ": " + r.error));
     if (contactRel && (!r.error.empty() || !r.contactModel))
       Refuse("relation '" + r.name + "' (contact) is broken" +
              (r.error.empty() ? std::string() : ": " + r.error));
@@ -857,6 +863,23 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
       if (c.terms.size() > before)
         c.aTerm = static_cast<int>(before);
       term(r.mateB, r.mateBPath, r.dofB, -1.0);
+    } else if (tableRel) {
+      // Linear at a pose: driven = T(x, y), its partials set where x and y
+      // stand (At), the driven DOF's term -1.
+      c.table2d = std::make_shared<const Relation::Table2D>(r.table2d);
+      c.outDof = r.terms[2].dof;
+      for (size_t k = 0; k < 2; k++) {
+        const RelationTerm& t = r.terms[k];
+        c.inMate[k] = t.mate;
+        c.inDof[k] = t.dof;
+        c.inHere[k] =
+            assembly::MateDofValue(*asmDoc.FindMateById(t.mate), t.dof);
+        const size_t before = c.terms.size();
+        term(t.mate, t.path, t.dof, 0.0);
+        if (c.terms.size() > before)
+          c.inTerm[k] = static_cast<int>(before);
+      }
+      term(r.terms[2].mate, r.terms[2].path, r.terms[2].dof, -1.0);
     } else if (r.HasTerms()) {
       for (const RelationTerm& t : r.terms)
         term(t.mate, t.path, t.dof, static_cast<double>(t.coefficient));
@@ -1030,6 +1053,24 @@ Problem At(const Prepared& prepared,
     double slope = 0.0;
     contact::Value(*c.contact, a.value_or(c.aHere), &slope);
     c.terms[c.aTerm].coefficient = slope;
+  }
+  // A table's x and y terms: its partial derivatives where they stand here.
+  for (Coupling& c : p.couplings) {
+    if (!c.table2d)
+      continue;
+    std::array<double, 2> in = c.inHere;
+    for (size_t k = 0; k < 2; k++)
+      if (mateValue)
+        if (const std::optional<double> v = mateValue(c.inMate[k], c.inDof[k]))
+          in[k] = *v;
+    double dx = 0.0, dy = 0.0;
+    Table2DValue(*c.table2d, c.inDof[0] == MateDof::Rotation,
+                 c.inDof[1] == MateDof::Rotation, c.outDof == MateDof::Rotation,
+                 in[0], in[1], &dx, &dy);
+    if (c.inTerm[0] >= 0)
+      c.terms[c.inTerm[0]].coefficient = dx;
+    if (c.inTerm[1] >= 0)
+      c.terms[c.inTerm[1]].coefficient = dy;
   }
   for (const Prepared::PLoad& pl : prepared.loads) {
     const glm::dmat4& w = world.at(pl.spec.occurrence);

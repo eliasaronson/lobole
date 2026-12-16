@@ -440,6 +440,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Relations with two inputs: kinds `sum` and `table_2d`, each written as three `terms` [x, y, driven] and a `constant` (a sum's: ratio_x, ratio_y, −1 and −phase; a table's coefficients unused), a table's grid and values in `table_2d` `{x, y, values, periodic_x, periodic_y}`, each axis in its input's unit (degrees for a turn, mm for a slide) and the values in the driven DOF's, one row per x point. An older build refuses the new kinds by name ([relations with two inputs](../assemblies/relations.md#relations-with-two-inputs)). Golden `assembly/vNEXT-two-input-relations` |
 
 ## Paths in a project
 

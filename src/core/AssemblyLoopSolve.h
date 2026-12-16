@@ -127,6 +127,9 @@ struct LoopRelation {
   // An intermittent relation (v174): when set, the row is
   // dofB - value(dofA), its phase included, rather than a ratio's.
   std::function<double(double)> value;
+  // A table_2d (vNEXT): with three terms [x, y, driven], the row is
+  // driven - value2(x, y) rather than the coefficients' sum.
+  std::function<double(double, double)> value2;
 };
 
 // A DOF held at a value while the loop closes around it (v88 fix): the mate
@@ -146,8 +149,8 @@ struct LoopPin {
 
 struct LoopProblem {
   std::vector<LoopMate> mates;
-  std::vector<LoopTreeEdge> tree;                     // in placement order
-  std::vector<size_t> cut;                            // indices into `mates`
+  std::vector<LoopTreeEdge> tree;                      // in placement order
+  std::vector<size_t> cut;                             // indices into `mates`
   std::vector<std::pair<uint64_t, glm::dmat4>> anchor; // pinned occ -> world
   std::vector<LoopRelation> relations;
   std::vector<LoopPin> pinned;
@@ -236,7 +239,7 @@ struct LoopSolution {
   std::vector<LoopLimit> limits;
   // One per failing component, when the problem asked to `diagnose`.
   std::vector<LoopDiagnosis> diagnoses;
-  std::vector<LoopMate> solved;      // `mates` with their DOF updated
+  std::vector<LoopMate> solved; // `mates` with their DOF updated
   std::unordered_map<uint64_t, glm::dmat4> world; // solved placements
   std::vector<LoopComponentStat> stats; // one per component with a cut
   // Non-empty when this build has no Eigen: the caller keeps A3 behaviour and

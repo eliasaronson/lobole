@@ -247,6 +247,22 @@ struct RelationTermRow {
 LOBOLE_RESULT(RelationTermRow, mate, dof, coefficient, coefficient_expr, path,
               teeth)
 
+// An input of a sum or a table_2d (docs/assemblies/relations.md
+// #relations-with-two-inputs), as add_relation takes it: a sum's ratio in
+// the unit it was stated in, a table's grid in the input's unit.
+struct RelationInputRow {
+  uint64_t mate;
+  std::string dof;
+  std::optional<double> ratio;
+  std::optional<double> ratio_mm_per_deg;
+  std::optional<double> ratio_deg_per_mm;
+  std::optional<std::vector<double>> grid_deg;
+  std::optional<std::vector<double>> grid_mm;
+  std::optional<bool> periodic;
+};
+LOBOLE_RESULT(RelationInputRow, mate, dof, ratio, ratio_mm_per_deg,
+              ratio_deg_per_mm, grid_deg, grid_mm, periodic)
+
 // A cam's profile, a feature of a part.
 struct RelationProfile {
   uint64_t part;
@@ -369,6 +385,9 @@ struct RelationRow {
   std::optional<double> ratio_deg_per_mm;
   std::optional<int> teeth_planet_sun;
   std::optional<int> teeth_planet_ring;
+  std::optional<std::vector<RelationInputRow>> inputs;
+  std::optional<std::vector<std::vector<double>>> values_deg;
+  std::optional<std::vector<std::vector<double>>> values_mm;
 };
 LOBOLE_RESULT(RelationRow, dof_a, dof_b, id, kind, mate_a, mate_b, name, phase,
               ratio, thread_feature, thread_part, type, teeth_a, teeth_b,
@@ -379,7 +398,7 @@ LOBOLE_RESULT(RelationRow, dof_a, dof_b, id, kind, mate_a, mate_b, name, phase,
               groove, contact, ratio_expr, phase_expr, constant_expr,
               start_deg_expr, step_expr, period_deg_expr, duration_deg_expr,
               lift_expr, ratio_mm_per_deg, ratio_deg_per_mm, teeth_planet_sun,
-              teeth_planet_ring)
+              teeth_planet_ring, inputs, values_deg, values_mm)
 
 struct RelationList {
   std::vector<RelationRow> relations;

@@ -1,17 +1,20 @@
 # Relations
 
-A relation couples mates' degrees of freedom — two, or, for an epicyclic
-train, several. Mates alone give each gear of a pair its own free rotation
+A relation couples mates' degrees of freedom — two; three for a
+[relation with two inputs](#relations-with-two-inputs); or, for an
+epicyclic train, several. Mates alone give each gear of a pair its own free rotation
 on a carrier; a relation makes turning one turn the other. Tooth contact is not simulated — once module and centre
 distance match, the ratio is the kinematic model — and a wrong ratio or phase
 shows up as teeth overlapping in the clash checks, which is the static test
 that stands in for contact.
 
-Code: `Relation` in `src/core/Occurrence.h`; `PropagateRelations`,
+Code: `Relation` in `src/core/Occurrence.h` (and `Table2DValue` in
+`src/core/Occurrence.cpp`); `PropagateRelations`,
 `RelationValue` and the residual check in `src/core/AssemblySolve.cpp`; the
 derivation from teeth and the checks before a relation is made
 (`DeriveFromTeeth`, `RelationProblem`) in `src/core/AssemblyRelations.cpp`;
-the loop row in `src/core/AssemblyLoopSolve.cpp`; `add_relation` /
+the directed kinds and `DriveCycle` there too; the loop row in
+`src/core/AssemblyLoopSolve.cpp`; `add_relation` /
 `set_relation` in `src/remote/RemoteAssembly.cpp`; the panel rows and the
 Add relation window in `src/ui/OccurrencePanel.cpp`. Tests:
 `tests/test_assembly_relations.cpp`, `tests/assembly_relations_smoke.py`,
@@ -47,6 +50,8 @@ or `offset`). Most kinds are one equation:
 | `planet` | a planet's turn on its carrier, from the sun's and the carrier's | from `teeth_sun` and the planet's teeth |
 | `intermittent` | rotation → rotation or offset, one step a turn | none: a step, a window and a law ([Intermittent](#intermittent)) |
 | `contact` | rotation → offset or rotation | none: the shapes of the cam and the follower ([Contact](#contact)) |
+| `sum` | two inputs → a third, forward only | a ratio per input ([Sum](#sum)) |
+| `table_2d` | two inputs → a third, forward only | none: a table over both ([A table over two inputs](#a-table-over-two-inputs)) |
 
 The ratio is derived from the kind's own numbers when they are given (tooth
 counts, pitch radius, pitch) and otherwise taken as a bare `ratio`; a relation
@@ -99,7 +104,23 @@ slide can each take their own relation. The walk:
    (the first member, for one over several mates) — and continues. One root
    at a time, not all at once: seeding every `a` would settle every mate
    that is both a follower and a driver before anything reached it, and a
-   chain would be applied at its two ends only.
+   chain would be applied at its two ends only. Only then is an input of a
+   [relation with two inputs](#relations-with-two-inputs) that nothing
+   drove held where it stands.
+
+### The order a walk takes
+
+A cam, a contact, an intermittent, a sum and a table_2d drive forward
+only, from their inputs to what they drive. While one of them waits for an
+input, what it will set — its driven DOF and everything the walk would
+carry on to from there, those relations forward and the rest both ways — is
+not a root and not held: a root there would claim a DOF from a stale value
+before the relation that drives it ran. So the walk takes the relations in
+the order of their inputs, a DAG: an input driven through its own chain (a
+rack moved by a governor through a relation added after the valve's) is
+set before the relation reads it, whatever order the relations were made
+in. A [loop of drives](#loops-of-drives-are-refused) has no such order and
+is refused, so one always exists.
 
 Driven-first is what lets dragging either gear turn the other, and keeps a
 free mate from claiming a node the driver is about to set from a stale value.
@@ -227,6 +248,109 @@ moves with the placement only when all of its members do, and a parent's
 term may name an inner mate by path; the freewheel cycle search walks from
 each member to every other.
 
+## Relations with two inputs
+
+A relation that reads two mates and drives a third, forward only: a
+delivery valve whose timing follows both the camshaft and the rack, a
+timing offset by a rack, a mixer. `add_relation {type: "sum" | "table_2d",
+inputs: [x, y], b, dof_b?}`, each input `{mate, dof?, …}` (`dof` required
+of a cylindrical mate, which has both). They are stored as three terms [x,
+y, driven], so everything that walks a relation's members — a
+configuration suppressing one, a flexible placement moving with all of
+them, the freewheel cycle search — reads them as it reads an epicyclic.
+
+How they are walked: the driven DOF is set once both inputs are settled,
+never inverted (a valve held by hand moves neither camshaft nor rack, and
+the relation says `not satisfied`); an input nothing drives is held where
+it stands and named in `held`; inputs reached through their own chains are
+set first ([the order a walk takes](#the-order-a-walk-takes)), and a loop
+of drives through one is refused. In a mate loop each is one row: a sum's
+as linear_n's, a table's driven − T(x, y).
+
+The two inputs are two degrees of freedom, not necessarily two mates: a
+cylindrical mate's turn and slide may be x and y (a PES plunger turned by
+the rack and lifted by the cam). The same DOF twice is refused, as are an
+input the mate lacks (a slider's turn, a fastened mate's anything), and,
+for now, an inner mate of a flexible placement (`{path}`).
+
+`linear_n` is still the relation for a real differential: there every
+member may drive, and driving the carrier and one wheel turns the other.
+A sum is the directed form, for an output that only follows.
+
+### Sum
+
+    driven = ratio_x · x + ratio_y · y + phase
+
+Each input states its ratio as a [linear](#linear) does: a bare `ratio`
+like to like (mm per mm, degrees per degree), `ratio_mm_per_deg` for a
+turning input driving a slide, `ratio_deg_per_mm` for a slide driving a
+turn; the other key, given, is refused naming the right one, and a zero
+ratio is refused. `phase` is in b's unit (radians or mm) and defaults to
+where the three stand, so adding one moves nothing. Stored as linear_n's
+terms (ratio_x, ratio_y, −1) and constant (−phase), in the solve's radians
+and mm; `list_relations` answers the `terms` and `constant` and, beside
+them, `inputs` with each ratio in the unit it was stated in, and `phase`.
+`set_relation` takes its `phase` and `name`; other inputs or ratios are a
+new relation. A reaction case carries load through it by its ratios, as a
+linear one.
+
+### A table over two inputs
+
+    driven = T(x, y)
+
+Each input carries its grid, in its own unit: `grid_deg` for a turning
+input, `grid_mm` for a sliding one, at least two points, strictly rising.
+`periodic: true` (a turning input only) makes the grid one turn, 0 ≤ deg <
+360, that wraps: a camshaft past a turn reads the table again, like a
+cam's lift table. The values are in b's unit — `values_deg` for a turning
+b, `values_mm` for a sliding one — one row per x point, one entry per y
+point. The wrong key (`values_deg` on a slide, `grid_mm` on a turn), a row
+of the wrong length, too few rows, a grid that does not rise or a periodic
+one outside a turn are refused, naming which.
+
+**The interpolation** (`Table2DValue`, `src/core/Occurrence.cpp`) is
+separable: a cubic Hermite along each axis whose tangents are three-point
+differences over the neighbouring points (one-sided at a non-periodic end,
+the secant with two points), limited as a cam's lift table's are: zero
+where the values turn or stand still, and at most three times either
+neighbouring slope. So the curve never leaves the span of the two points it
+runs between — a valve shut on its seat over a dwell stays on it, and a
+lift does not overshoot its peak — and its slope is continuous, which the
+loop solver's differences and a reaction case's partial derivatives need.
+Where the values rise (or fall) along an axis it is exact for any function
+quadratic in that input, the cross term too. A narrow feature wants points
+close enough to resolve it: the PES pump's delivery valve has a quarter
+degree of cam across its window and ten degrees elsewhere.
+
+**Outside its grid** a non-periodic input makes the relation's `error`,
+naming the input, where it stands and the table's range, and the driven
+DOF is left where it was: the table says nothing there, and an
+extrapolation would be a plausible wrong answer. (A loop solve evaluating
+past an edge reads the end cell extended, so its differences stay
+smooth; the solve's answer is checked as above.)
+
+**Everywhere else.** A reaction case carries load through it linear at the
+pose: x's and y's terms are ∂T/∂x and ∂T/∂y where they stand (a motion
+study sample's values for a case on a study), the driven term −1, so a
+load on the valve is held at the camshaft by F ∂T/∂x and at the rack by F
+∂T/∂y. The rest pose (`spring_equilibrium`) takes the driven DOF as set
+and the inputs as coordinates, so each settles where its spring holds the
+load's virtual work through the table. A motion study sets the driven DOF
+from the driver and the other input (held by the study or a
+configuration); `mate_range` reads it through the same solve.
+`list_relations` answers the `inputs` with their grids and `values_deg` |
+`values_mm`; `set_relation` takes only its `name`.
+
+Tests: `tests/test_two_input_relations.cpp` — a sum holding (x + y)/2
+exactly over a grid of both, and across units; a table against its own
+grid points and midpoints through the solve; a periodic input across the
+seam; an input reached through its own chain before the table reads it; a
+loop of drives refused, naming it; each refusal; a table as a loop row; a
+motion study at three rack positions; a reaction case against the driven
+value's differences between neighbouring samples; the round trip and the
+golden. `tests/test_spring_equilibrium.cpp`: two sprung inputs settling
+through a table to the closed form.
+
 ## In the app
 
 The occurrence panel's Relations section lists each relation with what it
@@ -243,8 +367,9 @@ window and edits where the window opens, with no ratio.
 
 **Add relation** (shown once the assembly has a mate that turns or slides)
 opens the same window in create mode. Its Kind combo lists what the window
-can make: Gear, Internal gear, Linear, Epicyclic, Geneva carry and Cam
-contact; the other kinds are made by `add_relation` or the SDK. A gear takes its two sides (started on
+can make: Gear, Internal gear, Linear, Epicyclic, Geneva carry, Cam
+contact and Sum of two; the other kinds (a table_2d among them, whose
+table is typed as a cam's is) are made by `add_relation` or the SDK. A gear takes its two sides (started on
 the first two mates that turn), both tooth counts (no default: a count is
 read off the part) and a phase; Linear takes whether it couples slides or
 turns, the two sides, a ratio and a phase (a turn to a slide is
@@ -255,6 +380,12 @@ planet, and the picked one's mate and teeth (none for a stepped planet)
 below it. A Geneva carry takes the driving
 mate, the Geneva's, its slots (no default) and where the window opens; its
 step and window are shown, derived, and it is made where the parts stand.
+A Sum of two takes, for each input and the driven mate, whether it
+turns or slides and its mate, each input's ratio in b's unit per its own
+("Ratio x (mm per deg)") and a phase; a loop of drives is said on the red
+line. Its editor shows the members, the ratios and the phase; a
+table_2d's shows its members and the table's size ("table 2-D 180x11"
+in the row's tail).
 A cam contact takes the mate the cam turns on, whether the follower slides
 or turns, its mate, and the sense it is held in (From gravity, the
 default, or Positive / Negative); the window builds it as it is drafted, so
@@ -443,15 +574,23 @@ its turn. `check_followers` reads a turning cam (a rocker's included), so it
 refuses a sliding one, naming the motion study as where its motion,
 clearance and reactions are read.
 
-**Loops of drives are refused.** A contact (or a cam, or an intermittent)
-drives forward only, and every other relation both ways; a contact whose
-follower reaches its own cam's driver through the relations — a rack from
-the second follower back to the camshaft — would have no order to solve in.
-The relation's `error` (and `add_relation`'s refusal) names the chain:
-`relation 7 (contact) moves mate 6's rotation, then relation 11 (contact)
-moves mate 10's offset, then relation 12 (rack) moves mate 5's rotation,
-the cam's driver`. A mate loop closing through linkage, not relations, is
-not a loop of drives; the loop solver closes it as before.
+#### Loops of drives are refused
+
+A contact (or a cam, an intermittent, a sum or a table_2d) drives forward
+only, and every other relation both ways; a contact whose follower reaches
+its own cam's driver through the relations — a rack from the second
+follower back to the camshaft — would have no order to solve in, and nor
+would a table whose valve turns its own camshaft. The relation's `error`
+(and `add_relation`'s refusal, and the Add relation window's red line)
+names the chain: `relation 7 (contact) moves mate 6's rotation, then
+relation 11 (contact) moves mate 10's offset, then relation 12 (rack) moves
+mate 5's rotation, the cam's driver`; for a relation with two inputs it
+ends at `its input x` or `y` (`assembly::DriveCycle`,
+`src/core/AssemblyRelations.cpp`). Checked for contacts, sums and tables;
+a cam or an intermittent in such a loop is applied once and the other
+driver reported as `not satisfied`. A mate loop closing through linkage,
+not relations, is not a loop of drives; the loop solver closes it as
+before.
 
 ### Grooves: barrel and face cams
 
@@ -791,7 +930,8 @@ simulated.
   `warnings`.
 - `set_relation {id, ratio?, phase?, name?, lead?, start_deg?, toward?,
   cam_body?, follower_body?}` — `toward` and the bodies only for a contact
-  relation, which refuses a ratio and a phase;
+  relation, which refuses a ratio and a phase; a sum takes only `phase`
+  and `name`, a table_2d only `name`;
   `start_deg` only for an intermittent relation, which refuses a ratio;
   `lead` only for a
   freewheel or click; `ratio` refused on a thread-backed screw (edit the
@@ -803,7 +943,7 @@ simulated.
 - `set_mate` and a drag within a mate propagate from the mate they changed.
 - The occurrence panel lists, edits and makes them ([In the app](#in-the-app));
   a freewheel's `lead` is read-only there. The SDK has
-  `Asm.gear(…, internal=)/epicyclic/linear_n/chain/rack/screw/cam/contact/freewheel/click/worm/intermittent`.
+  `Asm.gear(…, internal=)/epicyclic/linear_n/chain/rack/screw/cam/contact/freewheel/click/worm/intermittent/sum/table_2d`.
 - Stored in the assembly's `relations/` directory, one file per relation
   ([../versioning/format.md](../versioning/format.md)).
 

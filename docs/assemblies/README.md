@@ -11,8 +11,9 @@ Two topic pages carry the detail:
 - [relations.md](relations.md) — couplings between mates' degrees of
   freedom: gear (external or internal), chain, rack, screw, linear, cam,
   freewheel, click, worm, intermittent (a carry, a Geneva), contact (a
-  follower solved from its cam's shape), and over several mates linear_n,
-  epicyclic and planet; and the follower check.
+  follower solved from its cam's shape), over several mates linear_n,
+  epicyclic and planet, and with two inputs sum and table_2d; and the
+  follower check.
 - [routing.md](routing.md) — routes: hard lines, hoses, cables and
   branching looms with their wires run between parts, following them,
   written as parts of their own; the route-type library.
@@ -917,7 +918,7 @@ the literals lint walk that one hook.
 |---|---|
 | mate | `rotation` (its text in degrees, the value radians), `offset`, `dx`, `dy`; each limit's `min` and `max` (degrees for a rotation range) and the ball's `cone` |
 | occurrence | each coordinate of `position`, on an occurrence nothing else places (a fixed one, or one no mate reaches; a mated one is where its mates put it, and binding it is refused); a flexible placement's pose of an inner mate, `rotation` and `offset` |
-| relation | `ratio` (where it is the relation's own: not one made from teeth, a thread or a worm's hand, nor a cam's, a contact's or an intermittent relation's), `phase` (in b's unit, its text in degrees for a turn), each lift table entry's angle and lift, an intermittent relation's `step`, `period_deg`, `duration_deg` (not a Geneva's, which its slots set) and `start_deg`, a linear_n's `constant` and term `coefficient`s |
+| relation | `ratio` (where it is the relation's own: not one made from teeth, a thread or a worm's hand, nor a cam's, a contact's or an intermittent relation's), `phase` (in b's unit, its text in degrees for a turn), each lift table entry's angle and lift, an intermittent relation's `step`, `period_deg`, `duration_deg` (not a Geneva's, which its slots set) and `start_deg`, a linear_n's `constant` and term `coefficient`s (a sum's and a table_2d's numbers are literal) |
 | exploded view | each step's offset coordinates |
 | motion study | `from`, `to` (degrees for a rotation), `samples` (a count: a fractional one is refused), `clash_deflection_mm` |
 | sequence | `allowance_mm`, a step's `distance_mm` and `turn_deg`, a pose value |
@@ -967,9 +968,11 @@ phase` for gear, chain, rack, screw and linear; a lift table for a cam (or
 the motion a CamProfile feature was cut for); the cam's own shape for a
 contact relation, the follower standing where it first touches; a
 one-way drive for a freewheel; a pawl for a click; one step a turn, standing
-still between, for an intermittent relation (a carry); and Σ cᵢ · dofᵢ = constant
+still between, for an intermittent relation (a carry); Σ cᵢ · dofᵢ = constant
 over several mates for linear_n and an epicyclic train (Willis, and each
-planet's turn on its carrier). In a mate tree it is enforced by propagation
+planet's turn on its carrier); and a third DOF driven from two, by a sum
+or a table over both (a delivery valve following the camshaft and the
+rack). In a mate tree it is enforced by propagation
 before placement; inside a loop it is a residual row in the loop solve.
 Dragging or `set_mate` on a member moves the others. The occurrence panel
 lists, edits and makes them (Add relation). See
@@ -1226,7 +1229,7 @@ solve cannot tell. So the run watches every coordinate the loop solve
 CHOOSES (each moving mate's rotation and offset, `motion::Run`'s
 `BranchWatch`) -- not the driver's, and not one a relation sets as a
 function of another (a gear, a cam, an intermittent, a screw, a member of a
-relation over several mates), walked outward from the driver as
+relation over several mates, the driven DOF of a sum or a table_2d), walked outward from the driver as
 propagation walks it. Those have no branch to flip to: a tangent cam's
 follower leaving its base circle after a dwell changes its rate at once,
 and that is the lift table, not a jump (`tests/test_motion.cpp`, a cam
@@ -1562,12 +1565,14 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   [{mate}]` holds a mate's free DOFs for the case (a damper's slide, a
   motor's shaft), and its answer's `held` is the force or torque that holds
   it. A linear relation (gear, rack, screw, linear, chain, worm, linear_n,
-  epicyclic, planet) carries load between the mates it ties, by its
+  epicyclic, planet, sum) carries load between the mates it ties, by its
   ratio: an ideal coupling of the DOFs, so the mate's `relation` is what it
   passes along them, while a gear mesh's separating force is not modelled
   (the bearings carry no tooth load). A contact relation does too, linear
   at the pose by its table's slope, and refuses a case where its follower
-  would lift off ([contact in a reaction case](relations.md#contact-in-a-reaction-case)).
+  would lift off ([contact in a reaction case](relations.md#contact-in-a-reaction-case)),
+  and a table_2d, linear at the pose by its partial derivatives
+  ([a table over two inputs](relations.md#a-table-over-two-inputs)).
   Any other relation (a cam, a freewheel) is refused, naming it; a cam's
   contact forces are [`check_followers`'](relations.md#contact-forces). A free DOF the loads
   do work on is refused, naming the mate and the generalised force on it
@@ -1855,7 +1860,8 @@ fraction of the loads' own scale (each load's size times its reach).
   [torsion springs](#torsion-springs));
 - what mate reactions refuses (nothing fixed, a flexible placement, a mate
   in error, a relation that is not linear), and a relation over several
-  mates, which the rest pose does not settle through yet.
+  mates, which the rest pose does not settle through yet (a sum's and a
+  table_2d's driven DOF is set from its inputs, which settle).
 
 **Over a study.** With `study`, the rest at every sample: the driver held at
 the sample's value (the study's holds and configuration as a run applies
@@ -3305,7 +3311,7 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
 
 The Python SDK (`python/lobole/sdk.py`) wraps these on `Asm`: `gear`,
 `chain`, `rack`, `screw`, `cam`, `contact`, `freewheel`, `click`, `worm`,
-`intermittent`, `epicyclic`, `linear_n`, `motion`, `check`
+`intermittent`, `epicyclic`, `linear_n`, `sum`, `table_2d`, `motion`, `check`
 (connectivity, declared clearances and clashes, with an `allow` map of exact
 pairs and volume ceilings for intended contact). `Occurrence.frame(name)`
 reads where a part's named frame sits in the world; `Part.frame(...)` creates

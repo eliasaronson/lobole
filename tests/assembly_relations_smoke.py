@@ -589,6 +589,91 @@ def main():
                start_deg=0, step_deg=36, duration_deg=36)
         expect(abs(math.degrees(rot(t)) - 17.0) < 1e-6,
                f"adding one moved the follower: {math.degrees(rot(t))}")
+
+        # Two inputs (docs/assemblies/relations.md#relations-with-two-inputs):
+        # a valve lifted by a table over a camshaft and a rack, a timing
+        # summed from both, and the refusals in words.
+        d.call("add_assembly", name="pump")
+        base = d.call("add_occurrence", part="carrier", fixed=True)["id"]
+        occ = {k: d.call("add_occurrence", part="gear")["id"]
+               for k in ("cam", "rack", "valve", "timing", "bolt")}
+        cam = origin_mate(d, "revolute", base, occ["cam"], name="camshaft")
+        rack = origin_mate(d, "slider", base, occ["rack"], name="rack")
+        valve = origin_mate(d, "slider", base, occ["valve"], name="valve")
+        timing = origin_mate(d, "revolute", base, occ["timing"], name="timing")
+        bolt = origin_mate(d, "fastened", base, occ["bolt"], name="bolt")
+        gx, gy = [0.0, 90.0, 180.0, 270.0], [0.0, 5.0, 10.0]
+        rows = [[0.01 * x + 0.1 * y for y in gy] for x in gx]
+        cam_in = {"mate": cam, "grid_deg": gx, "periodic": True}
+        rack_in = {"mate": rack, "grid_mm": gy}
+        refused(d, "add_relation", "so the table's values are values_mm",
+                type="table_2d", inputs=[cam_in, rack_in], b=valve,
+                values_deg=rows)
+        refused(d, "add_relation", "so its grid is grid_deg, not grid_mm",
+                type="table_2d", inputs=[{"mate": cam, "grid_mm": gx},
+                                         rack_in], b=valve, values_mm=rows)
+        refused(d, "add_relation", "row 2 has 2 entries", type="table_2d",
+                inputs=[cam_in, rack_in], b=valve,
+                values_mm=[rows[0], rows[1][:2]] + rows[2:])
+        refused(d, "add_relation", "has 3 rows", type="table_2d",
+                inputs=[cam_in, rack_in], b=valve, values_mm=rows[:3])
+        refused(d, "add_relation", "is both the x and the y",
+                type="table_2d", inputs=[rack_in, rack_in], b=valve,
+                values_mm=[[0.0] * 3] * 3)
+        refused(d, "add_relation", "no mate 9999", type="table_2d",
+                inputs=[cam_in, {"mate": 9999, "grid_mm": gy}], b=valve,
+                values_mm=rows)
+        refused(d, "add_relation", "neither turns nor slides",
+                type="table_2d", inputs=[cam_in, {"mate": bolt,
+                                                  "grid_mm": gy}],
+                b=valve, values_mm=rows)
+        refused(d, "add_relation", "periodic is a turning input's",
+                type="table_2d", inputs=[cam_in, dict(rack_in, periodic=True)],
+                b=valve, values_mm=rows)
+        refused(d, "add_relation", "a mate inside a flexible placement",
+                type="table_2d", inputs=[cam_in, dict(rack_in, path=[base])],
+                b=valve, values_mm=rows)
+        made = d.call("add_relation", type="table_2d", name="delivery valve",
+                      inputs=[cam_in, rack_in], b=valve, values_mm=rows)
+        expect(made["kind"] == "table_2d" and made["values_mm"] == rows
+               and made["inputs"][0]["grid_deg"] == gx
+               and made["inputs"][0]["periodic"] is True
+               and made["mate_b"] == valve, f"the table as made: {made}")
+        d.call("set_mate", id=rack, offset=7.5)
+        d.call("set_mate", id=cam, rotation_deg=135.0 + 360.0)
+        lift = mate(d, valve)["offset"]
+        expect(abs(lift - (1.35 + 0.75)) < 1e-9,
+               f"the valve follows both, the camshaft past a turn: {lift}")
+        # A sum across units: the timing is the camshaft plus 2 deg per mm
+        # of rack, plus 10 deg.
+        refused(d, "add_relation", "its ratio is ratio_deg_per_mm",
+                type="sum", inputs=[{"mate": cam, "ratio": 1.0},
+                                    {"mate": rack, "ratio": 2.0}], b=timing)
+        refused(d, "add_relation", "values_mm is a table_2d's", type="sum",
+                inputs=[{"mate": cam, "ratio": 1.0},
+                        {"mate": rack, "ratio_deg_per_mm": 2.0}], b=timing,
+                values_mm=rows)
+        summed = d.call("add_relation", type="sum",
+                        inputs=[{"mate": cam, "ratio": 1.0},
+                                {"mate": rack, "ratio_deg_per_mm": 2.0}],
+                        b=timing, phase=math.radians(10.0))
+        expect(abs(summed["inputs"][1]["ratio_deg_per_mm"] - 2.0) < 1e-12
+               and abs(summed["phase"] - math.radians(10.0)) < 1e-12,
+               f"the sum as made: {summed}")
+        got = mate(d, timing)["rotation_deg"]
+        expect(abs(got - (135.0 + 360.0 + 15.0 + 10.0)) < 1e-9,
+               f"the timing sums both: {got}")
+        d.call("set_relation", id=summed["id"], phase=0.0)
+        got = mate(d, timing)["rotation_deg"]
+        expect(abs(got - (135.0 + 360.0 + 15.0)) < 1e-9, f"phase edited: {got}")
+        refused(d, "set_relation", "remove it and add_relation again",
+                id=made["id"], ratio=2.0)
+        refused(d, "set_relation", "remove it and add_relation again",
+                id=summed["id"], ratio=2.0)
+        # The valve's lift turning the camshaft back: a loop of drives.
+        refused(d, "add_relation", "its input x", type="table_2d",
+                inputs=[{"mate": timing, "grid_deg": gx}, rack_in], b=cam,
+                values_deg=rows)
         d.close()
     finally:
         app.terminate()

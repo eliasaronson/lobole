@@ -654,7 +654,18 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "nothing; ratio and phase are refused. In a mate tree the last "
      "unsettled member is solved for; when two are left a member is HELD "
      "where it stands, the first in term order (the ring before the carrier "
-     "when the sun is driven), and the relation's `held` says which.",
+     "when the sun is driven), and the relation's `held` says which. "
+     "TWO INPUTS (docs/assemblies/relations.md#relations-with-two-inputs) "
+     "drive b forward only from inputs [x, y], each {mate, dof?}: SUM "
+     "b = (x ratio)*x + (y ratio)*y + phase, each input with its ratio | "
+     "ratio_mm_per_deg | ratio_deg_per_mm as a linear's, phase (b's unit) "
+     "defaulting to where they stand; TABLE_2D b = T(x, y), each input "
+     "with grid_deg | grid_mm (its unit, rising; periodic: true for one "
+     "turn that wraps) and values_deg | values_mm (b's unit) one row per x "
+     "point, one entry per y point, cubic between. Refused: the same DOF "
+     "twice, the wrong unit key, a table of the wrong shape, an inner "
+     "mate, a loop of drives (named); an input outside a table is the "
+     "relation's error.",
      "thread_part?:int, thread_feature?:int, a?:int, "
      "a_path?:int[]|null, b?:int, b_path?:int[]|null, cam?:int, "
      "cam_body?:int, carrier?:int, constant?:number, dof_a?:string, "
@@ -672,6 +683,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "pitch_radius?:number, ratio?:number, rise?:number, "
      "rise_deg?:number, start_deg?:number, starts?:int, "
      "teeth_a?:number, teeth_b?:number, type:string, "
+     "inputs?:object[], values_deg?:any[], values_mm?:any[], "
      "ratio_expr?:string, phase_expr?:string, constant_expr?:string, "
      "start_deg_expr?:string, step_deg_expr?:string, "
      "step_mm_expr?:string, duration_deg_expr?:string, "
@@ -690,7 +702,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "{constant?} (radians) instead of a phase. An intermittent relation "
      "takes {start_deg?} (its window's timing) and {phase?}, and refuses a "
      "ratio. A contact relation takes {toward?, cam_body?, follower_body?} "
-     "and refuses a ratio or a phase. A linear between a turn and a slide "
+     "and refuses a ratio or a phase. A sum takes {phase?, name?} and a "
+     "table_2d {name?} only. A linear between a turn and a slide "
      "takes its ratio as ratio_mm_per_deg or ratio_deg_per_mm, as made, and "
      "refuses a bare one. ratio_expr, phase_expr (degrees for "
      "a turning b), constant_expr (degrees) and start_deg_expr bind those "
@@ -735,7 +748,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "turn of the cam) with a roller; a's unit is mm (`_mm`) for a "
      "sliding cam, and driver_range_deg | _mm [lo, hi] is the travel a "
      "bounded table covers; play_mm | _deg [least, most] in a groove, "
-     "barrel_radius_mm on a barrel}; `groove` {a_deg|a_mm, b_mm|b_deg}.",
+     "barrel_radius_mm on a barrel}; `groove` {a_deg|a_mm, b_mm|b_deg}. A "
+     "sum or a table_2d lists its terms [x, y, driven] and, as made, "
+     "`inputs`, mate_b, dof_b, a sum's phase and a table's values_deg | "
+     "values_mm.",
      "", remote::NoFlags, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
@@ -2535,6 +2551,214 @@ RelationTerm TermFromRequest(ui::AppState& state, const json& j,
   return t;
 }
 
+// Where a relation over several mates stands: its constant, as the members
+// are posed now, so adding one moves nothing.
+double ConstantAsItStands(ui::AppState& state, const Relation& r) {
+  double k = 0.0;
+  for (const RelationTerm& t : r.terms)
+    k += t.coefficient * assembly::MateDofAt(*state.assembly, t.path, t.mate,
+                                             t.dof,
+                                             ui::AssemblyResolverFor(state))
+                             .value_or(0.0);
+  return k;
+}
+
+// A relation with two inputs, as add_relation takes it
+// (docs/assemblies/relations.md#relations-with-two-inputs): `inputs` [x, y],
+// each {mate, dof?} with a sum's ratio or a table's grid in its unit, and
+// the driven mate `b` (`dof_b` for a cylindrical one). Everything is checked
+// here, before anything changes.
+Relation TwoInputsFromRequest(ui::AppState& state, const RpcParams& p,
+                              RelationKind kind) {
+  const bool sum = kind == RelationKind::Sum;
+  const std::string kindWord = sum ? "sum" : "table_2d";
+  for (const char* k : {"a", "a_path", "b_path", "ratio", "constant", "terms",
+                        "dof_a", "ratio_mm_per_deg", "ratio_deg_per_mm"})
+    if (p.contains(k))
+      throw std::runtime_error(
+          std::string("a ") + kindWord + " relation takes no " + k +
+          ": its inputs are `inputs` [{mate, dof?, " +
+          (sum ? "ratio | ratio_mm_per_deg | ratio_deg_per_mm"
+               : "grid_deg | grid_mm, periodic?") +
+          "}, {...}] and its driven mate `b`");
+  for (const char* k :
+       sum ? std::initializer_list<const char*>{"values_deg", "values_mm"}
+           : std::initializer_list<const char*>{"phase"})
+    if (p.contains(k))
+      throw std::runtime_error(std::string(k) + " is a " +
+                               (sum ? "table_2d" : "sum") + "'s, not a " +
+                               kindWord + "'s" +
+                               (sum ? "" : ": the table's values are b's own"));
+  // A mate and the DOF it gives: dof as named, else the one the mate has.
+  const auto mateDof = [&](uint64_t id, const json* dofJ,
+                           const std::string& role) {
+    const Mate* m = state.assembly->FindMateById(id);
+    if (m == nullptr)
+      throw std::runtime_error(role + ": no mate " + std::to_string(id) +
+                               " in this assembly (list_mates)");
+    if (dofJ != nullptr)
+      return DocumentIO::MateDofFromString(dofJ->get<std::string>());
+    const bool turns = assembly::MateHasDof(m->type, MateDof::Rotation);
+    const bool slides = assembly::MateHasDof(m->type, MateDof::Offset);
+    if (turns && slides)
+      throw std::runtime_error(
+          role + ": mate " + std::to_string(id) +
+          " is cylindrical and both turns and slides — name which (dof: "
+          "rotation or offset)");
+    if (!turns && !slides)
+      throw std::runtime_error(
+          role + ": mate " + std::to_string(id) +
+          " neither turns nor slides — an input or a driven mate is a "
+          "revolute, slider or cylindrical mate");
+    return slides ? MateDof::Offset : MateDof::Rotation;
+  };
+  if (!p.contains("inputs") || !p.at("inputs").is_array() ||
+      p.at("inputs").size() != 2)
+    throw std::runtime_error(
+        "a " + kindWord + " relation has two inputs: `inputs` [x, y], each " +
+        (sum ? "{mate, dof?, ratio | ratio_mm_per_deg | ratio_deg_per_mm}"
+             : "{mate, dof?, grid_deg | grid_mm, periodic?}"));
+  if (!p.contains("b"))
+    throw std::runtime_error("a " + kindWord +
+                             " relation drives mate `b` (dof_b for a "
+                             "cylindrical one)");
+  Relation r;
+  r.kind = kind;
+  r.ratio = 1.0;
+  RelationTerm driven;
+  driven.mate = p.at("b").get<uint64_t>();
+  driven.dof =
+      mateDof(driven.mate, p.contains("dof_b") ? &p.at("dof_b") : nullptr, "b");
+  driven.coefficient = sum ? -1.0 : 1.0;
+  const bool outTurns = driven.dof == MateDof::Rotation;
+  for (size_t k = 0; k < 2; k++) {
+    const json& in = p.at("inputs").at(k);
+    const std::string role = std::string("input ") + (k == 0 ? "x" : "y");
+    if (!in.is_object() || !in.contains("mate"))
+      throw std::runtime_error(role + " is {mate, dof?, " +
+                               (sum ? "ratio | ratio_mm_per_deg | "
+                                      "ratio_deg_per_mm}"
+                                    : "grid_deg | grid_mm, periodic?}"));
+    for (auto it = in.begin(); it != in.end(); ++it) {
+      const std::string& key = it.key();
+      const bool ok =
+          key == "mate" || key == "dof" ||
+          (sum ? key == "ratio" || key == "ratio_mm_per_deg" ||
+                     key == "ratio_deg_per_mm"
+               : key == "grid_deg" || key == "grid_mm" || key == "periodic");
+      if (!ok)
+        throw std::runtime_error(
+            role + " has no '" + key + "'" +
+            (key == "path"
+                 ? ": a mate inside a flexible placement is not built for a "
+                   "relation with two inputs"
+                 : std::string(" — it is {mate, dof?, ") +
+                       (sum ? "ratio | ratio_mm_per_deg | ratio_deg_per_mm}"
+                            : "grid_deg | grid_mm, periodic?}")));
+    }
+    RelationTerm t;
+    t.mate = in.at("mate").get<uint64_t>();
+    t.dof = mateDof(t.mate, in.contains("dof") ? &in.at("dof") : nullptr, role);
+    const bool turns = t.dof == MateDof::Rotation;
+    if (sum) {
+      // Like a linear's: a bare ratio like to like, a unit across.
+      const char* want = turns == outTurns ? "ratio"
+                         : turns           ? "ratio_mm_per_deg"
+                                           : "ratio_deg_per_mm";
+      for (const char* key : {"ratio", "ratio_mm_per_deg", "ratio_deg_per_mm"})
+        if (in.contains(key) && std::string(key) != want)
+          throw std::runtime_error(role + " " + (turns ? "turns" : "slides") +
+                                   " and b " + (outTurns ? "turns" : "slides") +
+                                   ", so its ratio is " + want + ", not " +
+                                   key);
+      if (!in.contains(want))
+        throw std::runtime_error(role + " needs its " + want +
+                                 ": the relation is driven = ratio_x * x + "
+                                 "ratio_y * y + phase");
+      const double v = in.at(want).get<double>();
+      t.coefficient = turns == outTurns ? v
+                      : turns           ? v / angles::ToRadians(1.0)
+                                        : angles::ToRadians(v);
+    } else {
+      const char* want = turns ? "grid_deg" : "grid_mm";
+      const char* other = turns ? "grid_mm" : "grid_deg";
+      if (in.contains(other))
+        throw std::runtime_error(role + " " + (turns ? "turns" : "slides") +
+                                 ", so its grid is " + want + ", not " + other);
+      if (!in.contains(want) || !in.at(want).is_array())
+        throw std::runtime_error(role + " needs its " + want +
+                                 ": the points the table's rows (x) or "
+                                 "columns (y) stand at, rising");
+      std::vector<double>& g = k == 0 ? r.table2d.x : r.table2d.y;
+      for (const json& v : in.at(want)) {
+        if (!v.is_number())
+          throw std::runtime_error(role + "'s " + want + " holds numbers");
+        g.push_back(v.get<double>());
+      }
+      if (in.contains("periodic")) {
+        if (!in.at("periodic").is_boolean())
+          throw std::runtime_error(role + "'s periodic is true or false");
+        const bool periodic = in.at("periodic").get<bool>();
+        if (periodic && !turns)
+          throw std::runtime_error(role +
+                                   " slides, and a periodic grid spans one "
+                                   "turn: periodic is a turning input's");
+        (k == 0 ? r.table2d.periodicX : r.table2d.periodicY) = periodic;
+      }
+      t.coefficient = 1.0; // unused: the table is the relation
+    }
+    r.terms.push_back(std::move(t));
+  }
+  r.terms.push_back(driven);
+  if (!sum) {
+    const char* want = outTurns ? "values_deg" : "values_mm";
+    const char* other = outTurns ? "values_mm" : "values_deg";
+    if (p.contains(other))
+      throw std::runtime_error(
+          std::string("b ") + (outTurns ? "turns" : "slides") +
+          ", so the table's values are " + want + ", not " + other);
+    if (!p.contains(want) || !p.at(want).is_array())
+      throw std::runtime_error(std::string("a table_2d needs ") + want +
+                               ": one row per x grid point, one entry per "
+                               "y point, in b's unit");
+    const json& rows = p.at(want);
+    const size_t nx = r.table2d.x.size(), ny = r.table2d.y.size();
+    if (rows.size() != nx)
+      throw std::runtime_error(std::string(want) + " has " +
+                               std::to_string(rows.size()) +
+                               " rows, and input x's grid has " +
+                               std::to_string(nx) + " points: one row each");
+    for (size_t i = 0; i < rows.size(); i++) {
+      const json& row = rows.at(i);
+      if (!row.is_array() || row.size() != ny)
+        throw std::runtime_error(
+            std::string(want) + " row " + std::to_string(i + 1) + " has " +
+            (row.is_array() ? std::to_string(row.size()) : "no") +
+            " entries, and input y's grid has " + std::to_string(ny) +
+            " points: one entry each");
+      for (const json& v : row) {
+        if (!v.is_number())
+          throw std::runtime_error(std::string(want) + " holds numbers");
+        r.table2d.values.push_back(v.get<double>());
+      }
+    }
+  } else {
+    // driven = cx x + cy y + phase is sum(c dof) = -phase, the driven
+    // term's coefficient -1. Where they stand when not given: adding one
+    // moves nothing.
+    r.phase = p.contains("phase") ? -p.at("phase").get<double>()
+                                  : ConstantAsItStands(state, r);
+  }
+  r.name = p.value("name", std::string{});
+  if (std::string why = assembly::RelationProblem(
+          *state.assembly, r, ui::AssemblyResolverFor(state));
+      !why.empty())
+    throw std::runtime_error(why);
+  if (std::string why = assembly::DriveCycle(*state.assembly, r); !why.empty())
+    throw std::runtime_error(why);
+  return r;
+}
+
 // A tooth count: a whole positive number.
 // A linear between a turn and a slide (docs/assemblies/relations.md#linear)
 // states its ratio with its unit; the solve holds it in mm per radian or
@@ -2553,18 +2777,6 @@ int TeethFromRequest(const json& j, const std::string& key) {
     throw std::runtime_error(key + " is a tooth count, a whole number above "
                                    "zero");
   return static_cast<int>(z);
-}
-
-// Where a relation over several mates stands: its constant, as the members
-// are posed now, so adding one moves nothing.
-double ConstantAsItStands(ui::AppState& state, const Relation& r) {
-  double k = 0.0;
-  for (const RelationTerm& t : r.terms)
-    k += t.coefficient * assembly::MateDofAt(*state.assembly, t.path, t.mate,
-                                             t.dof,
-                                             ui::AssemblyResolverFor(state))
-                             .value_or(0.0);
-  return k;
 }
 
 // The mates inside every flexible placement, by path, as solve_assembly
@@ -2895,6 +3107,47 @@ ContactTableRow ContactTableOf(const contact::Model& m) {
   return out;
 }
 
+// A sum's or a table's inputs as add_relation takes them, beside its terms
+// (docs/assemblies/relations.md#relations-with-two-inputs).
+void TwoInputsRowOf(const Relation& r, RelationRow& j) {
+  const RelationTerm& d = r.terms[2];
+  const bool outTurns = d.dof == MateDof::Rotation;
+  j.mate_b = d.mate;
+  j.dof_b = DocumentIO::MateDofToString(d.dof);
+  std::vector<RelationInputRow>& inputs = j.inputs.emplace();
+  for (size_t k = 0; k < 2; k++) {
+    const RelationTerm& t = r.terms[k];
+    RelationInputRow& in = inputs.emplace_back();
+    in.mate = t.mate;
+    in.dof = DocumentIO::MateDofToString(t.dof);
+    const bool turns = t.dof == MateDof::Rotation;
+    if (r.kind == RelationKind::Sum) {
+      const double c = t.coefficient;
+      if (turns == outTurns)
+        in.ratio = c;
+      else if (turns)
+        in.ratio_mm_per_deg = c * angles::ToRadians(1.0);
+      else
+        in.ratio_deg_per_mm = c / angles::ToRadians(1.0);
+    } else {
+      const std::vector<double>& g = k == 0 ? r.table2d.x : r.table2d.y;
+      (turns ? in.grid_deg : in.grid_mm) = g;
+      in.periodic = k == 0 ? r.table2d.periodicX : r.table2d.periodicY;
+    }
+  }
+  if (r.kind == RelationKind::Sum) {
+    // driven = cx x + cy y + phase, held as sum(c dof) = -phase.
+    j.phase = -r.phase.value;
+  } else {
+    std::vector<std::vector<double>> rows;
+    const size_t ny = r.table2d.y.size();
+    for (size_t i = 0; i < r.table2d.x.size(); i++)
+      rows.emplace_back(r.table2d.values.begin() + long(i * ny),
+                        r.table2d.values.begin() + long((i + 1) * ny));
+    (outTurns ? j.values_deg : j.values_mm) = std::move(rows);
+  }
+}
+
 // A relation as list_relations lists it: the file's keys
 // (DocumentIO::RelationToJson), the ratio in the unit it was stated in, and
 // what the last solve said of it.
@@ -2923,6 +3176,8 @@ RelationRow RelationRowOf(const Relation& r) {
       j.teeth_planet_sun = r.planetTeethSun;
       j.teeth_planet_ring = r.planetTeethRing;
     }
+    if (r.TwoInputs() && r.terms.size() == 3)
+      TwoInputsRowOf(r, j);
   } else {
     j.mate_a = r.mateA;
     j.mate_b = r.mateB;
@@ -7105,6 +7360,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(out);
   }
   if (m == "add_relation") {
+    // rpc-params: values_deg, values_mm
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
@@ -7125,6 +7381,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                    "gear meshing the sun or the ring), not a " +
                                    DocumentIO::RelationKindToString(r.kind) +
                                    "'s");
+    if (r.TwoInputs()) {
+      Relation made = TwoInputsFromRequest(state, p, r.kind);
+      ui::SnapshotAssembly(state);
+      const uint64_t id = state.assembly->AddRelation(std::move(made));
+      ui::SolveActiveAssembly(state);
+      return remote::Answer(
+          RelationEditedOf(*state.assembly->FindRelationById(id)));
+    }
     if (r.HasTerms()) {
       // Over several mates (v171,
       // docs/assemblies/relations.md#relations-over-several-mates): the
@@ -8070,6 +8334,31 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(key + " is not a " + kindName +
                                " relation's: " + why);
     };
+    if (r->TwoInputs()) {
+      // A sum's phase and the name; the inputs, ratios and table are what
+      // the relation is, and a new one is made with them
+      // (docs/assemblies/relations.md#relations-with-two-inputs).
+      for (auto it = p.raw_view().begin(); it != p.raw_view().end(); ++it) {
+        const std::string& key = it.key();
+        if (key == "id" || key == "name" || key == "expect_revision" ||
+            (key == "phase" && r->kind == RelationKind::Sum))
+          continue;
+        refuse(key, r->kind == RelationKind::Sum
+                        ? "a sum takes its phase and name here; remove it "
+                          "and add_relation again for other inputs or ratios"
+                        : "a table_2d takes its name here; remove it and "
+                          "add_relation again for another table");
+      }
+      ui::SnapshotAssembly(state);
+      if (p.contains("name"))
+        r->name = p.at("name").get<std::string>();
+      if (p.contains("phase"))
+        r->phase = -p.at("phase").get<double>();
+      const uint64_t id = r->id;
+      ui::SolveActiveAssembly(state);
+      return remote::Answer(
+          RelationEditedOf(*state.assembly->FindRelationById(id)));
+    }
     if (r->HasTerms()) {
       if (p.contains("ratio"))
         refuse("ratio", r->kind == RelationKind::LinearN

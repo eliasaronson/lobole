@@ -1910,6 +1910,27 @@ double RollerPinValue(const Relation& r, double a) {
 }
 } // namespace
 
+namespace {
+// Why a table_2d does not apply where its inputs stand: input `which` (1 or
+// 2) is outside its grid, named in its own unit.
+std::string Table2DOutside(const Relation& r, int which, double x, double y) {
+  const size_t k = which == 1 ? 0 : 1;
+  const bool turn = r.terms[k].dof == MateDof::Rotation;
+  const std::vector<double>& g = k == 0 ? r.table2d.x : r.table2d.y;
+  const double v = k == 0 ? x : y;
+  char buf[256];
+  std::snprintf(buf, sizeof(buf),
+                "input %s (mate %llu) stands at %.4g %s, outside the table's "
+                "%.4g..%.4g %s: the table says nothing there",
+                k == 0 ? "x" : "y",
+                static_cast<unsigned long long>(r.terms[k].mate),
+                turn ? angles::ToDegrees(v) : v, turn ? "deg" : "mm",
+                g.empty() ? 0.0 : g.front(), g.empty() ? 0.0 : g.back(),
+                turn ? "deg" : "mm");
+  return buf;
+}
+} // namespace
+
 int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
                        const PartResolver& partById) {
   int wrote = 0;
@@ -1951,6 +1972,13 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
         r.error = std::move(why);
         continue;
       }
+      // Two inputs drive forward only: a driven DOF that reaches its own
+      // input has no order to be solved in.
+      if (r.TwoInputs())
+        if (std::string why = DriveCycle(asmDoc, r); !why.empty()) {
+          r.error = std::move(why);
+          continue;
+        }
       usable[i] = true;
       continue;
     }
@@ -2231,7 +2259,64 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
                 : "mate " + std::to_string(t.mate)) +
            ")";
   };
+  // What a directed relation still waiting on an input will set: its
+  // driven DOFs and everything the walk would carry on to from them (the
+  // directed relations forward, the rest both ways), unsettled. A root or
+  // a hold there would claim a DOF before the relation that drives it ran:
+  // the walk orders relations by their inputs, as a DAG (a loop of drives
+  // is refused, so one exists;
+  // docs/assemblies/relations.md#the-order-a-walk-takes).
+  const bool anyDirected = [&] {
+    for (size_t i = 0; i < rels.size(); i++)
+      if (usable[i] && IsDirected(rels[i]))
+        return true;
+    return false;
+  }();
+  const auto downstream = [&]() {
+    std::vector<Node> out;
+    if (!anyDirected)
+      return out;
+    const auto toNode = [](const DofNode& n) { return Node{n.mate, n.dof}; };
+    const auto add = [&](const Node& n) {
+      if (!isSettled(n) && std::find(out.begin(), out.end(), n) == out.end())
+        out.push_back(n);
+    };
+    for (size_t i = 0; i < rels.size(); i++) {
+      if (!usable[i] || !IsDirected(rels[i]))
+        continue;
+      const std::vector<DofNode> in = DirectedInputs(rels[i]);
+      if (std::all_of(in.begin(), in.end(),
+                      [&](const DofNode& n) { return isSettled(toNode(n)); }))
+        continue;
+      for (const DofNode& n : DirectedOutputs(rels[i]))
+        add(toNode(n));
+    }
+    for (size_t at = 0; at < out.size(); at++) {
+      const Node n = out[at];
+      for (size_t k = 0; k < rels.size(); k++) {
+        if (!usable[k])
+          continue;
+        if (IsDirected(rels[k])) {
+          const std::vector<DofNode> in = DirectedInputs(rels[k]);
+          if (std::any_of(in.begin(), in.end(),
+                          [&](const DofNode& d) { return toNode(d) == n; }))
+            for (const DofNode& o : DirectedOutputs(rels[k]))
+              add(toNode(o));
+          continue;
+        }
+        const std::vector<Node> members = membersOf(k);
+        if (std::find(members.begin(), members.end(), n) != members.end())
+          for (const Node& m : members)
+            add(m);
+      }
+    }
+    return out;
+  };
   const auto nextRoot = [&]() {
+    const std::vector<Node> later = downstream();
+    const auto isLater = [&](const Node& n) {
+      return std::find(later.begin(), later.end(), n) != later.end();
+    };
     // A relation over several mates that the walk REACHED but could not
     // finish — a differential with one input driven — is completed first,
     // before any new component starts: its first unsettled member, in term
@@ -2239,16 +2324,17 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
     // component started first could claim that member from the far side
     // (a gear on the carrier taking the carrier) and turn the held one.
     for (size_t i = 0; i < rels.size(); i++) {
-      if (!usable[i] || !rels[i].HasTerms())
+      if (!usable[i] || !rels[i].HasTerms() || rels[i].TwoInputs())
         continue;
       const std::vector<Node> members = membersOf(i);
       size_t open = 0, first = members.size();
       for (size_t k = 0; k < members.size(); k++)
         if (!isSettled(members[k])) {
           open++;
-          first = std::min(first, k);
+          if (!isLater(members[k]))
+            first = std::min(first, k);
         }
-      if (open >= 2 && open < members.size()) {
+      if (open >= 2 && open < members.size() && first < members.size()) {
         settle(members[first]);
         Relation& r = rels[i];
         r.held += (r.held.empty() ? "" : "; ") + memberWord(r, first) +
@@ -2258,13 +2344,35 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
       }
     }
     // A component nothing has reached: its first relation's A is the root
-    // (a relation over several mates: its first member).
+    // (a relation over several mates: its first member) -- unless a
+    // directed relation still waiting will set it. A relation with two
+    // inputs is not a root of its own: its inputs are driven from their
+    // own side, or held below.
     for (size_t i = 0; i < rels.size(); i++) {
-      if (!usable[i])
+      if (!usable[i] || rels[i].TwoInputs())
         continue;
       const std::vector<Node> members = membersOf(i);
-      if (std::none_of(members.begin(), members.end(), isSettled)) {
+      if (std::none_of(members.begin(), members.end(), isSettled) &&
+          !isLater(members.front())) {
         settle(members.front());
+        return true;
+      }
+    }
+    // An input of a relation with two inputs that nothing drives: held
+    // where it stands, and said, once every component that could drive it
+    // has been walked.
+    for (size_t i = 0; i < rels.size(); i++) {
+      if (!usable[i] || !rels[i].TwoInputs())
+        continue;
+      const std::vector<Node> members = membersOf(i);
+      for (size_t k = 0; k + 1 < members.size(); k++) {
+        if (isSettled(members[k]) || isLater(members[k]))
+          continue;
+        settle(members[k]);
+        Relation& r = rels[i];
+        r.held += (r.held.empty() ? "" : "; ") + memberWord(r, k) +
+                  " held where it stands: nothing drives it";
+        r.heldTerms.push_back(k);
         return true;
       }
     }
@@ -2272,10 +2380,23 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
     // driven backwards): it stands where it is.
     for (size_t i = 0; i < rels.size(); i++) {
       const Node a{rels[i].mateA, rels[i].dofA};
-      if (usable[i] && !rels[i].HasTerms() && !isSettled(a)) {
+      if (usable[i] && !rels[i].HasTerms() && !isSettled(a) && !isLater(a)) {
         settle(a);
         return true;
       }
+    }
+    // Only DOFs a directed relation is waiting to set are left, and its
+    // inputs stand behind one of them -- a pose no acyclic order reaches
+    // (a loop of drives is refused before this). The first stands where
+    // it is, as before there was an order.
+    for (size_t i = 0; i < rels.size(); i++) {
+      if (!usable[i])
+        continue;
+      for (const Node& n : membersOf(i))
+        if (!isSettled(n)) {
+          settle(n);
+          return true;
+        }
     }
     return false;
   };
@@ -2301,6 +2422,28 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
           }
         if (count != 1)
           continue;
+        // Two inputs drive their driven DOF forward only, once both stand.
+        if (r.TwoInputs() && open + 1 != members.size())
+          continue;
+        if (r.kind == RelationKind::Table2D) {
+          const Mate* mx = asmDoc.FindMateById(members[0].mate);
+          const Mate* my = asmDoc.FindMateById(members[1].mate);
+          int outside = 0;
+          const double v = Table2DValue(
+              r.table2d, members[0].dof == MateDof::Rotation,
+              members[1].dof == MateDof::Rotation,
+              members[2].dof == MateDof::Rotation, valueOf(*mx, members[0].dof),
+              valueOf(*my, members[1].dof), nullptr, nullptr, &outside);
+          if (outside != 0) {
+            r.error = Table2DOutside(r, outside, valueOf(*mx, members[0].dof),
+                                     valueOf(*my, members[1].dof));
+            continue;
+          }
+          SetMateDof(*asmDoc.FindMateById(members[2].mate), members[2].dof, v);
+          settle(members[2]);
+          wrote++;
+          continue;
+        }
         double sum = r.phase;
         for (size_t k = 0; k < members.size(); k++)
           if (k != open)
@@ -2698,6 +2841,16 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
             break;
           }
           lr.terms.push_back({it->second, t.dof, t.coefficient});
+        }
+        if (all && r.kind == RelationKind::Table2D) {
+          // driven - T(x, y): a value row over the two inputs.
+          const Relation::Table2D table = r.table2d;
+          const bool tx = r.terms[0].dof == MateDof::Rotation;
+          const bool ty = r.terms[1].dof == MateDof::Rotation;
+          const bool td = r.terms[2].dof == MateDof::Rotation;
+          lr.value2 = [table, tx, ty, td](double x, double y) {
+            return Table2DValue(table, tx, ty, td, x, y);
+          };
         }
         if (all)
           loop.relations.push_back(std::move(lr));
@@ -3344,6 +3497,23 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       dofB = last.dof;
       want = sum / last.coefficient + rideOn(mateB, dofB);
       got = MateDofValue(*m, dofB);
+      if (r.kind == RelationKind::Table2D) {
+        const Mate* mx = asmDoc.FindMateById(r.terms[0].mate);
+        const Mate* my = asmDoc.FindMateById(r.terms[1].mate);
+        const double x = MateDofValue(*mx, r.terms[0].dof);
+        const double y = MateDofValue(*my, r.terms[1].dof);
+        int outside = 0;
+        want = Table2DValue(r.table2d, r.terms[0].dof == MateDof::Rotation,
+                            r.terms[1].dof == MateDof::Rotation,
+                            dofB == MateDof::Rotation, x, y, nullptr, nullptr,
+                            &outside) +
+               rideOn(mateB, dofB);
+        if (outside != 0) {
+          r.error = Table2DOutside(r, outside, x, y);
+          report.erroredMates++;
+          continue;
+        }
+      }
     } else {
       const Mate* a = asmDoc.FindMateById(r.mateA);
       const Mate* b = asmDoc.FindMateById(r.mateB);

@@ -147,6 +147,11 @@ std::string RelationTail(const Relation& r) {
                   r.terms[0].teeth);
     return buf;
   }
+  if (r.kind == RelationKind::Table2D) {
+    std::snprintf(buf, sizeof(buf), "table 2-D %zux%zu", r.table2d.x.size(),
+                  r.table2d.y.size());
+    return buf;
+  }
   if (r.kind == RelationKind::Intermittent) {
     if (r.intermittent.slots > 0)
       std::snprintf(buf, sizeof(buf), "geneva %d", r.intermittent.slots);
@@ -204,9 +209,13 @@ void DrawRelationsSection(AppState& state) {
           asmDoc, t.path, t.mate, AssemblyResolverFor(state)));
       members += (k ? " – " : "") + m;
       char term[160];
-      std::snprintf(term, sizeof(term), "%s%s %s (%.5g)", k ? ", " : "",
-                    assembly::RelationTermRole(r, k).c_str(), m.c_str(),
-                    t.coefficient.value);
+      if (r.kind == RelationKind::Table2D)
+        std::snprintf(term, sizeof(term), "%s%s %s", k ? ", " : "",
+                      assembly::RelationTermRole(r, k).c_str(), m.c_str());
+      else
+        std::snprintf(term, sizeof(term), "%s%s %s (%.5g)", k ? ", " : "",
+                      assembly::RelationTermRole(r, k).c_str(), m.c_str(),
+                      t.coefficient.value);
       memberTip += term;
     }
     // Unnamed, a row reads as what it moves: a planet relation as its
@@ -226,7 +235,12 @@ void DrawRelationsSection(AppState& state) {
     row.selected = IsSelected(state, SelectionItem::Kind::Relation, r.id);
     row.tail = RelationTail(r);
     std::string tip;
-    if (r.HasTerms()) {
+    if (r.TwoInputs()) {
+      tip = memberTip + (r.kind == RelationKind::Sum
+                             ? ": the driven mate follows the sum of x and y"
+                             : ": the driven mate follows the table of x "
+                               "and y");
+    } else if (r.HasTerms()) {
       char k[64];
       std::snprintf(k, sizeof(k), ", constant %.5g", r.phase.value);
       tip = memberTip + k;
@@ -275,8 +289,9 @@ void DrawRelationsSection(AppState& state) {
     NewAssemblyRelation(state);
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("Couple mates: a gear pair, an internal gear, a linear "
-                      "slide, an epicyclic train with its planets, or a "
-                      "Geneva carry.");
+                      "slide, an epicyclic train with its planets, a "
+                      "Geneva carry, a cam contact, or a sum of two "
+                      "inputs.");
   if (remove != 0) {
     SnapshotAssembly(state);
     asmDoc.RemoveRelation(remove);
@@ -3355,6 +3370,49 @@ DraftRelations(AppState& state) {
     out.push_back(std::move(r));
     return out;
   }
+  if (d.kind == Draft::Kind::Sum) {
+    // driven = ratio_x x + ratio_y y + phase
+    // (docs/assemblies/relations.md#sum), each ratio in b's unit per its
+    // input's: degrees or mm, as the window shows them.
+    const Draft::Member* m[3] = {&d.a, &d.y, &d.b};
+    const char* what[3] = {"input x's", "input y's", "driven"};
+    for (int k = 0; k < 3; k++)
+      if (m[k]->mate == 0)
+        return std::unexpected(std::string("pick the ") + what[k] + " mate");
+    for (int k = 0; k < 2; k++)
+      if ((k == 0 ? d.ratioX : d.ratioY) == 0.0)
+        return std::unexpected(std::string("a ratio of zero: ") + what[k] +
+                               " input counts for nothing");
+    Relation r;
+    r.kind = RelationKind::Sum;
+    r.ratio = 1.0;
+    const bool outTurns = d.sumTurns[2];
+    for (int k = 0; k < 3; k++) {
+      RelationTerm t = TermOf(*m[k]);
+      t.dof = d.sumTurns[k] ? MateDof::Rotation : MateDof::Offset;
+      if (k < 2) {
+        // b's unit per the input's, the solve's radians where they turn.
+        const double v = k == 0 ? d.ratioX : d.ratioY;
+        const bool turns = d.sumTurns[k];
+        t.coefficient = turns == outTurns ? v
+                        : turns           ? v / glm::radians(1.0)
+                                          : v * glm::radians(1.0);
+      } else {
+        t.coefficient = -1.0;
+      }
+      r.terms.push_back(std::move(t));
+    }
+    r.phase = -(outTurns ? glm::radians(d.phase) : d.phase);
+    if (std::string why = assembly::RelationProblem(*state.assembly, r,
+                                                    AssemblyResolverFor(state));
+        !why.empty())
+      return std::unexpected(why);
+    if (std::string why = assembly::DriveCycle(*state.assembly, r);
+        !why.empty())
+      return std::unexpected(why);
+    out.push_back(std::move(r));
+    return out;
+  }
   if (d.kind == Draft::Kind::Geneva) {
     // A carry (docs/assemblies/relations.md#intermittent): its step and
     // window follow from the slots, and it is made where the parts stand.
@@ -3484,13 +3542,14 @@ void DrawAddRelationWindow(AppState& state) {
   Draft& d = state.relationDraft;
   BeginToolWindowFrame(state, "Add relation");
   static const char* kKinds[] = {"Gear",      "Internal gear", "Linear",
-                                 "Epicyclic", "Geneva carry",  "Cam contact"};
-  static const char* kKindIds[] = {"gear",      "internal", "linear",
-                                   "epicyclic", "geneva",   "contact"};
+                                 "Epicyclic", "Geneva carry",  "Cam contact",
+                                 "Sum of two"};
+  static const char* kKindIds[] = {"gear",   "internal", "linear", "epicyclic",
+                                   "geneva", "contact",  "sum"};
   LeftLabel("Kind");
   const int kind = static_cast<int>(d.kind);
   if (ImGui::BeginCombo("###rel_kind", kKinds[kind])) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
       const std::string item =
           std::string(kKinds[i]) + "###rel_kind_" + kKindIds[i];
       if (ImGui::Selectable(item.c_str(), i == kind)) {
@@ -3515,7 +3574,9 @@ void DrawAddRelationWindow(AppState& state) {
                       "planet's own turn. Geneva carry: the driver steps the "
                       "wheel once a turn, and it stands still between. Cam "
                       "contact: the follower stands where it touches the "
-                      "cam's shape.");
+                      "cam's shape. Sum of two: the driven mate follows "
+                      "ratio x * x + ratio y * y + phase, a differential "
+                      "or a timing offset by a rack.");
   switch (d.kind) {
   case Draft::Kind::Gear:
   case Draft::Kind::InternalGear:
@@ -3583,6 +3644,40 @@ void DrawAddRelationWindow(AppState& state) {
                           "cam: from gravity, or stated (a spring, a "
                           "horizontal slide).");
     }
+    break;
+  }
+  case Draft::Kind::Sum: {
+    // Each member turns or slides, then its mate; a ratio in b's unit per
+    // the input's (deg or mm), as it reads.
+    const char* role[3] = {"Input x", "Input y", "Driven"};
+    const char* ids[3] = {"rel_sum_x", "rel_sum_y", "rel_sum_b"};
+    Draft::Member* m[3] = {&d.a, &d.y, &d.b};
+    for (int k = 0; k < 3; k++) {
+      LeftLabel((std::string(role[k]) + " moves").c_str());
+      const char* how[] = {"Slides", "Turns"};
+      int sel = d.sumTurns[k] ? 1 : 0;
+      if (ImGui::Combo(("###" + std::string(ids[k]) + "_moves").c_str(), &sel,
+                       how, 2) &&
+          (sel == 1) != d.sumTurns[k]) {
+        d.sumTurns[k] = sel == 1;
+        *m[k] = {}; // a mate picked for a slide is not a turn
+      }
+      MemberCombo(state, role[k], ids[k],
+                  d.sumTurns[k] ? MateDof::Rotation : MateDof::Offset,
+                  m[k]->path, m[k]->mate,
+                  k < 2 ? "A mate this relation reads."
+                        : "The mate this relation moves.");
+    }
+    const auto unit = [&](int k) {
+      return std::string(d.sumTurns[2] ? "deg" : "mm") + " per " +
+             (d.sumTurns[k] ? "deg" : "mm");
+    };
+    NumberField(state, ("Ratio x (" + unit(0) + ")").c_str(), "rel_sum_ratio_x",
+                &d.ratioX, "%.5g");
+    NumberField(state, ("Ratio y (" + unit(1) + ")").c_str(), "rel_sum_ratio_y",
+                &d.ratioY, "%.5g");
+    NumberField(state, d.sumTurns[2] ? "Phase (deg)" : "Phase (mm)",
+                "rel_new_phase", &d.phase, "%.5g");
     break;
   }
   case Draft::Kind::Geneva: {
@@ -3719,6 +3814,8 @@ void DrawRelationTerms(AppState& state, Relation& r) {
     state.asmEditRefusalFor = r.id;
     state.asmEditRefusal =
         assembly::RelationProblem(asmDoc, edited, AssemblyResolverFor(state));
+    if (state.asmEditRefusal.empty())
+      state.asmEditRefusal = assembly::DriveCycle(asmDoc, edited);
     if (!state.asmEditRefusal.empty())
       continue;
     SnapshotAssembly(state);
@@ -3774,8 +3871,38 @@ void DrawRelationTerms(AppState& state, Relation& r) {
                           assembly::RelationTermRole(r, i).c_str(),
                           r.terms[i].coefficient.value,
                           DocumentIO::MateDofToString(r.terms[i].dof));
+  if (r.kind == RelationKind::Table2D) {
+    // The table is add_relation's, as a cam's lift table is: shown, not
+    // edited here.
+    ImGui::TextDisabled("a table of %zu x %zu values over x and y%s",
+                        r.table2d.x.size(), r.table2d.y.size(),
+                        r.table2d.periodicX || r.table2d.periodicY
+                            ? ", periodic over a turn"
+                            : "");
+  }
+  if (r.kind == RelationKind::Sum && r.terms.size() == 3) {
+    // driven = cx x + cy y + phase; the phase in b's unit, degrees for a
+    // turn, as a pair relation's.
+    const bool turn = r.terms[2].dof == MateDof::Rotation;
+    for (size_t i = 0; i < 2; i++)
+      ImGui::TextDisabled("ratio %s: %.5g",
+                          assembly::RelationTermRole(r, i).c_str(),
+                          r.terms[i].coefficient.value);
+    double shown = turn ? glm::degrees(-r.phase.value) : -r.phase.value;
+    if (NumberField(state, turn ? "Phase (deg)" : "Phase (mm)", "rel_phase",
+                    &shown, "%.5g")) {
+      const double v = -(turn ? glm::radians(shown) : shown);
+      if (v != r.phase) {
+        SnapshotAssembly(state);
+        r.phase = v;
+        asmDoc.BumpVersion();
+        SolveActiveAssembly(state);
+      }
+    }
+  }
   double k = r.phase;
-  if (NumberField(state, "Constant", "rel_constant", &k, "%.5g") &&
+  if (!r.TwoInputs() &&
+      NumberField(state, "Constant", "rel_constant", &k, "%.5g") &&
       k != r.phase) {
     SnapshotAssembly(state);
     r.phase = k;

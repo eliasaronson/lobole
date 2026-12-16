@@ -7,6 +7,7 @@
 #include "core/fem/FemSolver.h" // OldStudies
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 void AssemblyDocument::SettlePoses() {
@@ -321,6 +322,186 @@ double IntermittentValue(const Relation& r, double aRad) {
   const double step =
       r.dofB == MateDof::Rotation ? angles::ToRadians(i.step) : i.step;
   return step * (n + s);
+}
+
+std::string Table2DError(const Relation::Table2D& t) {
+  const auto axis = [](const std::vector<double>& g, bool periodic,
+                       const char* name) -> std::string {
+    if (g.size() < 2)
+      return std::string("input ") + name + "'s grid needs at least two points";
+    for (size_t k = 0; k < g.size(); k++) {
+      if (!std::isfinite(g[k]))
+        return std::string("input ") + name + "'s grid points are numbers";
+      if (k > 0 && !(g[k] > g[k - 1]))
+        return std::string("input ") + name +
+               "'s grid rises, each point past the last (point " +
+               std::to_string(k + 1) + " does not)";
+    }
+    if (periodic && (g.front() < 0.0 || g.back() >= 360.0))
+      return std::string("input ") + name +
+             "'s grid is periodic, so it spans one turn: 0 <= deg < 360 "
+             "(a point at 360 is the one at 0)";
+    return {};
+  };
+  if (std::string why = axis(t.x, t.periodicX, "x"); !why.empty())
+    return why;
+  if (std::string why = axis(t.y, t.periodicY, "y"); !why.empty())
+    return why;
+  if (t.values.size() != t.x.size() * t.y.size())
+    return "the table has " + std::to_string(t.values.size()) +
+           " values where its grids ask for " + std::to_string(t.x.size()) +
+           " x " + std::to_string(t.y.size());
+  for (double v : t.values)
+    if (!std::isfinite(v))
+      return "the table's values are numbers";
+  return {};
+}
+
+namespace {
+// One axis of a table_2d: a cubic Hermite through (g[k], f(k)) at u, and its
+// slope. Each tangent is the three-point difference of its neighbours (one-
+// sided at a non-periodic end, the secant with two points) LIMITED as the
+// cam's lift table's are (Fritsch-Carlson): zero where the data turns or
+// stands still, and at most three times either neighbouring secant, so the
+// curve never leaves the interval its two points span -- a valve shut on
+// its seat does not dip into it between two zeros. Exact for data that
+// rises (or falls) along the axis and is quadratic in it. Outside a
+// non-periodic axis the end cell goes on along its end tangent, and
+// `*outside` says so.
+template <class Value>
+double HermiteAxis(const std::vector<double>& g, bool periodic, Value f,
+                   double u, double* slope, bool* outside) {
+  const size_t n = g.size();
+  if (slope)
+    *slope = 0.0;
+  if (n == 0)
+    return 0.0;
+  if (n == 1)
+    return f(size_t(0));
+  const double period = 360.0;
+  // The node at index k (any integer) as (grid index, position): a
+  // periodic grid repeats a turn either side.
+  const auto node = [&](long k) -> std::pair<size_t, double> {
+    if (!periodic)
+      return {size_t(k), g[size_t(k)]};
+    const long nn = long(n);
+    const long q = k >= 0 ? k / nn : -((-k + nn - 1) / nn);
+    const long i = k - q * nn;
+    return {size_t(i), g[size_t(i)] + double(q) * period};
+  };
+  const auto secant = [&](long k) {
+    const auto [i0, x0] = node(k);
+    const auto [i1, x1] = node(k + 1);
+    return (f(i1) - f(i0)) / (x1 - x0);
+  };
+  const auto limited = [](double m, double d) {
+    if (m * d <= 0.0)
+      return 0.0;
+    return std::abs(m) > 3.0 * std::abs(d) ? 3.0 * d : m;
+  };
+  const auto tangent = [&](long k) -> double {
+    const long last = long(n) - 1;
+    if (!periodic && n == 2)
+      return secant(0);
+    if (!periodic && k == 0) {
+      const double h0 = g[1] - g[0], h1 = g[2] - g[1];
+      const double d0 = secant(0), d1 = secant(1);
+      return limited(d0 + (d0 - d1) * h0 / (h0 + h1), d0);
+    }
+    if (!periodic && k == last) {
+      const double a = g[n - 1] - g[n - 2], b = g[n - 2] - g[n - 3];
+      const double da = secant(last - 1), db = secant(last - 2);
+      return limited(da + (da - db) * a / (a + b), da);
+    }
+    const double d0 = secant(k - 1), d1 = secant(k);
+    if (d0 * d1 <= 0.0)
+      return 0.0;
+    const double h0 = node(k).second - node(k - 1).second;
+    const double h1 = node(k + 1).second - node(k).second;
+    const double m = (h1 * d0 + h0 * d1) / (h0 + h1);
+    const double lim = 3.0 * std::min(std::abs(d0), std::abs(d1));
+    return std::abs(m) > lim ? std::copysign(lim, m) : m;
+  };
+  if (periodic) {
+    // Into [g0, g0 + 360).
+    u = g[0] + std::fmod(std::fmod(u - g[0], period) + period, period);
+    if (u >= g[0] + period)
+      u = g[0];
+  } else if (u < g.front() || u > g.back()) {
+    if (outside)
+      *outside = true;
+    const long k = u < g.front() ? 0 : long(n) - 1;
+    const double m = tangent(k);
+    if (slope)
+      *slope = m;
+    return f(size_t(k)) + m * (u - g[size_t(k)]);
+  }
+  // The cell [node(c), node(c + 1)] holding u.
+  long c = long(std::upper_bound(g.begin(), g.end(), u) - g.begin()) - 1;
+  if (!periodic)
+    c = std::clamp(c, 0L, long(n) - 2);
+  const auto [i0, x0] = node(c);
+  const auto [i1, x1] = node(c + 1);
+  const double h = x1 - x0;
+  const double t = (u - x0) / h;
+  const double t2 = t * t, t3 = t2 * t;
+  const double f0 = f(i0), f1 = f(i1);
+  const double m0 = tangent(c), m1 = tangent(c + 1);
+  if (slope)
+    *slope = (6 * t2 - 6 * t) / h * f0 + (3 * t2 - 4 * t + 1) * m0 +
+             (-6 * t2 + 6 * t) / h * f1 + (3 * t2 - 2 * t) * m1;
+  return (2 * t3 - 3 * t2 + 1) * f0 + (t3 - 2 * t2 + t) * h * m0 +
+         (-2 * t3 + 3 * t2) * f1 + (t3 - t2) * h * m1;
+}
+
+// T at (ux, uy) in the table's own units: each row along x, then the rows'
+// values along y.
+double Table2DAt(const Relation::Table2D& t, double ux, double uy, double* dy,
+                 bool* outX, bool* outY) {
+  const size_t ny = t.y.size();
+  std::vector<double> rows(ny);
+  for (size_t j = 0; j < ny; j++)
+    rows[j] = HermiteAxis(
+        t.x, t.periodicX,
+        [&](size_t i) {
+          const size_t k = i * ny + j;
+          return k < t.values.size() ? t.values[k] : 0.0;
+        },
+        ux, nullptr, outX);
+  return HermiteAxis(
+      t.y, t.periodicY, [&](size_t j) { return rows[j]; }, uy, dy, outY);
+}
+} // namespace
+
+double Table2DValue(const Relation::Table2D& t, bool turnX, bool turnY,
+                    bool turnOut, double x, double y, double* dx, double* dy,
+                    int* outside) {
+  const double ux = turnX ? angles::ToDegrees(x) : x;
+  const double uy = turnY ? angles::ToDegrees(y) : y;
+  bool outX = false, outY = false;
+  double vy = 0.0;
+  const double v = Table2DAt(t, ux, uy, &vy, &outX, &outY);
+  if (outside)
+    *outside = outX ? 1 : outY ? 2 : 0;
+  // Along x the rows' limited tangents make the value a function of x that
+  // is not linear in the table, so its slope is a central difference, a
+  // millionth of the grid's span either side (smooth: the curve's slope is
+  // continuous across cells).
+  double vx = 0.0;
+  if (dx && t.x.size() >= 2) {
+    const double h = 1e-6 * std::max(1.0, t.x.back() - t.x.front());
+    vx = (Table2DAt(t, ux + h, uy, nullptr, nullptr, nullptr) -
+          Table2DAt(t, ux - h, uy, nullptr, nullptr, nullptr)) /
+         (2.0 * h);
+  }
+  // Back to the solve's units: a turning output's degrees to radians, and
+  // a slope per degree of a turning input to per radian.
+  const double out = turnOut ? angles::ToRadians(1.0) : 1.0;
+  if (dx)
+    *dx = vx * out * (turnX ? angles::ToDegrees(1.0) : 1.0);
+  if (dy)
+    *dy = vy * out * (turnY ? angles::ToDegrees(1.0) : 1.0);
+  return v * out;
 }
 
 uint64_t AssemblyDocument::AddAssertion(ClearanceAssertion a) {

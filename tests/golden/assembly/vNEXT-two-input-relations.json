@@ -1,0 +1,319 @@
+{
+  "format": "designer-document",
+  "kind": "assembly",
+  "mates": [
+    {
+      "a": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 1
+      },
+      "b": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 2
+      },
+      "flipped": false,
+      "id": 3,
+      "mate_type": "revolute",
+      "name": "Camshaft",
+      "offset": 0.0,
+      "rotation": 0.5759586531581288,
+      "type": "Mate"
+    },
+    {
+      "a": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 1
+      },
+      "b": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 4
+      },
+      "flipped": false,
+      "id": 5,
+      "mate_type": "slider",
+      "name": "Rack",
+      "offset": 3.5,
+      "rotation": 0.0,
+      "type": "Mate"
+    },
+    {
+      "a": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 1
+      },
+      "b": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 6
+      },
+      "flipped": false,
+      "id": 7,
+      "mate_type": "slider",
+      "name": "Valve",
+      "offset": 24.866999999999997,
+      "rotation": 0.0,
+      "type": "Mate"
+    },
+    {
+      "a": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 1
+      },
+      "b": {
+        "anchor": {
+          "origin": true
+        },
+        "occurrence": 9
+      },
+      "flipped": false,
+      "id": 10,
+      "mate_type": "revolute",
+      "name": "Timing",
+      "offset": 0.0,
+      "rotation": 0.7981317007977318,
+      "type": "Mate"
+    }
+  ],
+  "occurrences": [
+    {
+      "configuration_id": 0,
+      "fixed": true,
+      "id": 1,
+      "name": "Carrier",
+      "part_id": 1,
+      "part_version": null,
+      "ref_kind": "part",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    },
+    {
+      "configuration_id": 0,
+      "fixed": false,
+      "id": 2,
+      "name": "Camshaft",
+      "part_id": 2,
+      "part_version": null,
+      "ref_kind": "part",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.2840153447039226,
+          0.958819734868193
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    },
+    {
+      "configuration_id": 0,
+      "fixed": false,
+      "id": 4,
+      "name": "Rack",
+      "part_id": 2,
+      "part_version": null,
+      "ref_kind": "part",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          3.5
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    },
+    {
+      "configuration_id": 0,
+      "fixed": false,
+      "id": 6,
+      "name": "Valve",
+      "part_id": 2,
+      "part_version": null,
+      "ref_kind": "part",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          24.866999999999997
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    },
+    {
+      "configuration_id": 0,
+      "fixed": false,
+      "id": 9,
+      "name": "Timing",
+      "part_id": 2,
+      "part_version": null,
+      "ref_kind": "part",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.3885577637635017,
+          0.9214243670638992
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    }
+  ],
+  "relations": [
+    {
+      "constant": 0.0,
+      "id": 8,
+      "kind": "table_2d",
+      "name": "",
+      "table_2d": {
+        "periodic_x": true,
+        "periodic_y": false,
+        "values": [
+          [
+            3.0,
+            3.48,
+            4.5,
+            6.42
+          ],
+          [
+            8.3,
+            8.98,
+            10.3,
+            12.620000000000001
+          ],
+          [
+            17.375,
+            18.354999999999997,
+            20.125,
+            23.045
+          ],
+          [
+            27.8,
+            29.08,
+            31.3,
+            34.82
+          ],
+          [
+            43.8,
+            45.48,
+            48.3,
+            52.61999999999999
+          ],
+          [
+            72.3,
+            74.58,
+            78.3,
+            83.82000000000001
+          ]
+        ],
+        "x": [
+          0.0,
+          10.0,
+          25.0,
+          40.0,
+          60.0,
+          90.0
+        ],
+        "y": [
+          0.0,
+          2.0,
+          5.0,
+          9.0
+        ]
+      },
+      "terms": [
+        {
+          "coefficient": 1.0,
+          "dof": "rotation",
+          "mate": 3
+        },
+        {
+          "coefficient": 1.0,
+          "dof": "offset",
+          "mate": 5
+        },
+        {
+          "coefficient": 1.0,
+          "dof": "offset",
+          "mate": 7
+        }
+      ],
+      "type": "Relation"
+    },
+    {
+      "constant": -0.1,
+      "id": 11,
+      "kind": "sum",
+      "name": "",
+      "terms": [
+        {
+          "coefficient": 1.0,
+          "dof": "rotation",
+          "mate": 3
+        },
+        {
+          "coefficient": 0.03490658503988659,
+          "dof": "offset",
+          "mate": 5
+        },
+        {
+          "coefficient": -1.0,
+          "dof": "rotation",
+          "mate": 10
+        }
+      ],
+      "type": "Relation"
+    }
+  ],
+  "version": 301
+}

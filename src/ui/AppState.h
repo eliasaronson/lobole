@@ -1847,7 +1847,15 @@ struct AppState {
   // The same window in CREATE mode (docs/assemblies/relations.md#in-the-app):
   // the relation being drafted, made only on Accept.
   struct RelationDraft {
-    enum class Kind { Gear, InternalGear, Linear, Epicyclic, Geneva, Contact };
+    enum class Kind {
+      Gear,
+      InternalGear,
+      Linear,
+      Epicyclic,
+      Geneva,
+      Contact,
+      Sum
+    };
     struct Member {
       std::vector<uint64_t> path; // a mate inside a flexible placement
       uint64_t mate = 0;          // 0 = not picked yet
@@ -1874,6 +1882,12 @@ struct AppState {
     // gravity, +1 / -1 stated.
     bool followerTurns = false;
     int toward = 0;
+    // A sum of two inputs (docs/assemblies/relations.md#sum): `a` and `y`
+    // the inputs, `b` the driven mate; whether each turns (else slides),
+    // and each input's ratio in b's unit per its own (deg or mm).
+    Member y;
+    bool sumTurns[3] = {true, true, true}; // x, y, driven
+    double ratioX = 1.0, ratioY = 1.0;
   };
   bool asmNewRelation = false;
   RelationDraft relationDraft;
