@@ -2638,7 +2638,16 @@ bool OpenProjectFile(AppState& state, const std::string& path,
       *error = loaded.error();
     return false;
   }
-  AdoptPartFile(state, std::move(*loaded));
+  ReplaceDocument(state, std::move(*loaded));
+  // It is the whole project: the tabs of the one that was open go, as they do
+  // in an open (AdoptProject). Left, they became part of the recovered one.
+  ClearSections(state);
+  state.parts.clear();
+  state.tabFolders.clear();
+  state.nextPartId = 1;
+  EnsureParts(state, "Part 1");
+  if (MoveStudiesIntoSimulations(state) > 0)
+    AdoptStoredSimResults(state);
   FitCameraOnOpen(state); // --headless: the exact fit waits for a look
   return true;
 }

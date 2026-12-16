@@ -573,8 +573,8 @@ instance's unsaved slot — never another instance's. Recovery:
   before any is laid over the project, and one that does not load refuses
   the recovery with the loader's own reason, naming the sidecar
   (`the autosave of parts/Stand does not load: …`). The project stays dirty.
-  A one-document project's single sidecar is opened as the document it is;
-  one that does not load leaves the project as it was and says why.
+  A one-document project's single sidecar is opened as the document it is,
+  the whole project, so no tab of the project open before stays; one that does not load leaves the project as it was and says why.
 - After a crash: the next start's "Loböle closed unexpectedly" notice offers
   the same recovery for the project the crashed session had open, or the
   report's copy of the unsaved slot for one never saved
