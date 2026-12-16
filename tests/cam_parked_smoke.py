@@ -128,6 +128,22 @@ def job_snapshot(d, part, job):
             "job_parts": d.call("list_job_parts", job=job)}
 
 
+def saved_content(snapshot):
+    """A snapshot less what names the SESSION rather than the document:
+    the `revision` list_cam_setups and list_job_parts answer with is
+    {session, part_id, instance, version}, and a reopen in another instance
+    is another session at version 0 -- the revision guard is meant to refuse
+    a reading across it (docs/scripting/rpc.md#the-revision-guard). What
+    was saved is compared without it; within one instance the revision is
+    kept, so a cancel that moved it is caught."""
+    out = {}
+    for key, value in snapshot.items():
+        if isinstance(value, dict):
+            value = {k: v for k, v in value.items() if k != "revision"}
+        out[key] = value
+    return out
+
+
 def run_and_cancel(port, kind, method, params, timeout=180):
     """Send `method` on a connection of its own, wait for a `kind` job to be
     listed on a second one, and cancel it from there. Returns the job as
@@ -210,7 +226,8 @@ def cancel_job_warm(d, path, saved, part, job):
               for j in d.call("background_jobs")["jobs"]):
         expect(time.time() < deadline, "a cancelled job-warm never ended")
         time.sleep(0.05)
-    got = job_snapshot(d, part, job)
+    got = saved_content(job_snapshot(d, part, job))
+    saved = saved_content(saved)
     expect(got == saved, "after a cancelled job-warm the project is not "
            "what was saved:\n"
            f"{json.dumps(saved, sort_keys=True)[:2000]}\n"
