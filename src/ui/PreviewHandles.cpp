@@ -200,7 +200,8 @@ void ExtrudeHandleSpecs(AppState& state, const Document& doc,
   // Only plain scalars: an expression-driven field must not be clobbered by
   // a drag. Up-to-face and through-all have no distance to drag at all.
   const ExtrudeEnd end = ext.endMode;
-  if (end == ExtrudeEnd::UpToFace || end == ExtrudeEnd::ThroughAll)
+  if (end == ExtrudeEnd::UpToFace || end == ExtrudeEnd::ThroughAll ||
+      end == ExtrudeEnd::ThroughAllBoth)
     return;
   const SketchFeature* sk = SketchOf(doc, ext.sketchId);
   if (!sk)

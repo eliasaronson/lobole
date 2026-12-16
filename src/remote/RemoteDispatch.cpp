@@ -2318,7 +2318,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         units[kind] = unit;
       out.extrude_modes = std::vector<std::string>{"new_body", "add", "cut"};
       out.extrude_end_modes = std::vector<std::string>{
-          "blind", "symmetric", "two_sided", "up_to_face", "through_all"};
+          "blind",      "symmetric",   "two_sided",
+          "up_to_face", "through_all", "through_all_both"};
       const std::vector<const char*> dimKinds = DrawingDimKindNames();
       out.drawing_dim_kinds.emplace(dimKinds.begin(), dimKinds.end());
       out.axis_kinds = std::vector<std::string>{

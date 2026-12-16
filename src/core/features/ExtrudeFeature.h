@@ -18,10 +18,20 @@ enum class ExtrudeMode { NewBody, Add, Cut };
 // `distance2` backward; UpToFace sweeps to a referenced planar face
 // (endTarget), following it across upstream edits. ThroughAll (v52, Cut
 // only) sweeps past every body's extent, ignoring `distance`; `reversed`
-// picks the side like a blind cut. All build ONE prism of the computed total
+// picks the side like a blind cut. ThroughAllBoth (vNEXT, Cut only) does so
+// both ways from the sketch plane. All build ONE prism of the computed total
 // length translated back along the normal, so element names are identical to
 // a blind extrude's.
-enum class ExtrudeEnd { Blind, Symmetric, TwoSided, UpToFace, ThroughAll };
+enum class ExtrudeEnd {
+  Blind,
+  Symmetric,
+  TwoSided,
+  UpToFace,
+  ThroughAll,
+  ThroughAllBoth
+};
+// "blind" ... "through_all_both", as the file and the RPC spell them.
+const char* ExtrudeEndName(ExtrudeEnd e);
 
 // Extrudes a referenced SketchFeature's closed profile into a solid.
 //   NewBody: append the prism as its own body

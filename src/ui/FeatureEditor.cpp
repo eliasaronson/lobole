@@ -3330,10 +3330,11 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
   } else if (auto* fr = dynamic_cast<FrameFeature*>(&feature)) {
     DrawFrameParams(state, *fr, index, commit);
   } else if (auto* ext = dynamic_cast<ExtrudeFeature*>(&feature)) {
-    const char* ends[] = {"Blind", "Symmetric", "Two-sided", "Up to face",
-                          "Through all"};
+    const char* ends[] = {"Blind",       "Symmetric",
+                          "Two-sided",   "Up to face",
+                          "Through all", "Through all, both sides"};
     int end = std::to_underlying(ext->endMode);
-    if (LabeledCombo("End", &end, ends, 5)) {
+    if (LabeledCombo("End", &end, ends, 6)) {
       nlohmann::json before = DocumentIO::FeatureToJson(*ext);
       ext->endMode = static_cast<ExtrudeEnd>(end);
       CommitDiscrete(state, feature, before, index, commit);
@@ -3343,7 +3344,8 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
       // viewport. Far saner than the old every-named-face combo.
       PickSlotRow(state, feature, PickSlot::ExtrudeEndFace,
                   ext->endTarget.IsSet() ? ext->endTarget.name : "");
-    } else if (ext->endMode != ExtrudeEnd::ThroughAll) { // no distance there
+    } else if (ext->endMode != ExtrudeEnd::ThroughAll &&
+               ext->endMode != ExtrudeEnd::ThroughAllBoth) { // no distance
       ExprDim(state, feature, index, commit, "Distance", ext->distance);
     }
     if (ext->endMode == ExtrudeEnd::TwoSided) {

@@ -155,7 +155,8 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   (+ "distance2"/"distance2_expr" backward) | "up_to_face"
   (+ "end_target": {{"feature_id", "element"}} — a planar face from
   list_elements; follows upstream edits) | "through_all" (cut only:
-  sweeps past every body, distance ignored),
+  sweeps past every body, distance ignored) | "through_all_both" (cut
+  only: past every body both ways from the plane),
   "thin"?: {{"thickness": num, "thickness_expr"?: str,
   "side": "out"|"in"|"both"}} — walls every loop instead of filling,
   "twist_deg"?: num, "twist_expr"?: str — degrees the profile turns about

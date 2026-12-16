@@ -180,7 +180,8 @@ std::string NotDrivable(const json& fj, const std::string& path) {
   }
   if (type == "Extrude" && path == "distance") {
     const std::string end = fj.value("end_mode", std::string("blind"));
-    if (end == "through_all" || end == "up_to_face")
+    if (end == "through_all" || end == "through_all_both" ||
+        end == "up_to_face")
       return "the extrude ends " + end + ", so its distance is not used";
   }
   return {};

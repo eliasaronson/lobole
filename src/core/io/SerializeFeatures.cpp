@@ -1613,11 +1613,8 @@ json FeatureToJson(const Feature& feature) {
     j["reversed"] = ext->reversed;
     j["mode"] = ExtrudeModeToString(ext->mode);
     if (ext->endMode != ExtrudeEnd::Blind) { // v18; omit the default
-      j["end_mode"] = ext->endMode == ExtrudeEnd::Symmetric  ? "symmetric"
-                      : ext->endMode == ExtrudeEnd::TwoSided ? "two_sided"
-                      : ext->endMode == ExtrudeEnd::ThroughAll
-                          ? "through_all" // v52
-                          : "up_to_face";
+      // through_all v52, through_all_both vNEXT
+      j["end_mode"] = ExtrudeEndName(ext->endMode);
       if (ext->endMode == ExtrudeEnd::TwoSided) {
         WriteExpr(j, "distance2", ext->distance2);
       }
@@ -2580,7 +2577,9 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "next_image_id?:int, traced?:object[]"},
     {"Extrude", 1,
      "sketch_id, distance (+_expr), mode: new_body|add|cut, end_mode?: "
-     "blind|symmetric|two_sided|up_to_face|through_all, distance2? (+_expr), "
+     "blind|symmetric|two_sided|up_to_face|through_all|through_all_both "
+     "(a cut through everything, from the sketch plane or both ways from "
+     "it), distance2? (+_expr), "
      "reversed?, regions?, end_target?, thin? {thickness (+_expr), side: "
      "out|in|both} (a wall of that thickness along the profile instead of a "
      "filled face); extrudes along +plane normal. twist_deg? (+twist_expr): "
@@ -2596,7 +2595,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "naming it (docs/modeling/README.md#tapered-extrudes)",
      "sketch_id:int>=0, distance?:number, distance_expr?:string, "
      "mode?:'new_body'|'add'|'cut', "
-     "end_mode?:'blind'|'symmetric'|'two_sided'|'up_to_face'|'through_all', "
+     "end_mode?:'blind'|'symmetric'|'two_sided'|'up_to_face'|'through_all'|"
+     "'through_all_both', "
      "distance2?:number, distance2_expr?:string, reversed?:bool, "
      "regions?:any[], end_target?:object, thin?:object, "
      "twist_deg?:number, twist_expr?:string, herringbone?:bool, "
@@ -4138,16 +4138,20 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     // End condition (v18); absent = blind.
     const std::string end = j.value("end_mode", "blind");
     // An end this build does not know is refused, never read as blind.
-    if (end != "blind" && end != "symmetric" && end != "two_sided" &&
-        end != "up_to_face" && end != "through_all")
+    bool knownEnd = false;
+    for (const ExtrudeEnd e :
+         {ExtrudeEnd::Blind, ExtrudeEnd::Symmetric, ExtrudeEnd::TwoSided,
+          ExtrudeEnd::UpToFace, ExtrudeEnd::ThroughAll, // v52
+          ExtrudeEnd::ThroughAllBoth})                  // vNEXT
+      if (end == ExtrudeEndName(e)) {
+        ext->endMode = e;
+        knownEnd = true;
+      }
+    if (!knownEnd)
       throw std::runtime_error("unknown extrude end_mode '" + end +
                                "' (expected one of: blind, symmetric, "
-                               "two_sided, up_to_face, through_all)");
-    ext->endMode = end == "symmetric"     ? ExtrudeEnd::Symmetric
-                   : end == "two_sided"   ? ExtrudeEnd::TwoSided
-                   : end == "up_to_face"  ? ExtrudeEnd::UpToFace
-                   : end == "through_all" ? ExtrudeEnd::ThroughAll // v52
-                                          : ExtrudeEnd::Blind;
+                               "two_sided, up_to_face, through_all, "
+                               "through_all_both)");
     ext->distance2 = j.value("distance2", 1.0);
     ext->distance2.expr = ReadExprText(j, "distance2");
     ext->twistDeg = j.value("twist_deg", 0.0); // v168

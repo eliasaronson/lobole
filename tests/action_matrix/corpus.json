@@ -1347,6 +1347,11 @@
       "source": "tests/golden/v300-contact-body.json"
     },
     {
+      "design": "golden/vNEXT-extrude-through-all-both",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-extrude-through-all-both.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

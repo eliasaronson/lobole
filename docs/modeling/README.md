@@ -430,7 +430,11 @@ pick of its own rows. Code: the `Frame*` slots in `src/ui/FeatureEditor.cpp`
   on the plane: half of `distance` each way; the tool window's *End* combo,
   and there is no separate `symmetric` key), `two_sided` (`distance` forward, `distance2` back),
   `up_to_face` (`end_target`, a **planar** face by `ElementRef`, followed
-  across upstream edits), `through_all` (cut only; past every body's extent).
+  across upstream edits), `through_all` (cut only; past every body's extent),
+  `through_all_both` (cut only; past every body's extent both ways from the
+  plane, so a body grown on either side of it is cut through: what a
+  [pushed](../assemblies/README.md#pushing-a-cut-into-the-parts) `both_sides`
+  assembly cut becomes).
   Every variant builds one prism of the computed length, translated back along
   the normal, so element names are the same as a blind extrude's. A positive
   `distance` runs along the sketch plane's normal; for a feature on the far
@@ -497,9 +501,10 @@ right-handed helix whichever way the extrude runs.
 - **Symmetric** centres the solid on the sketch plane and turns it back by
   half the twist, so the section on the sketch plane is the sketch (for a
   herringbone, the apex is there).
-- **Refused:** a twist with `two_sided`, `up_to_face` or `through_all`, and a
-  thin twist. `WhyIncomplete` names what is accepted, so the tool window
-  shows it in red and disables Accept and `add_feature` refuses it; a file
+- **Refused:** a twist with `two_sided`, `up_to_face`, `through_all` or
+  `through_all_both`, and a thin twist. `WhyIncomplete` names what is
+  accepted, so the tool window shows it in red and disables Accept and
+  `add_feature` refuses it; a file
   that carries one fails the feature with the same words. A twist of 0 is a
   plain prism, and `herringbone` is ignored there.
 - **In the GUI:** the Extrude window's *Twist (deg)* field (Blind and
@@ -541,8 +546,9 @@ at 45°, a cam lobe printed standing, a draft for a moulded or cast pocket.
   45° and over: "the taper must be under 45 degrees". A profile with a
   feature smaller than that — a cam lobe whose nose circle is narrower than
   the taper's offset — can still fail in the kernel before it, and says so.
-- **Refused with** `two_sided`, `symmetric`, `up_to_face` or `through_all`,
-  thin, or a twist (`WhyIncomplete`, so the tool window shows it and
+- **Refused with** `two_sided`, `symmetric`, `up_to_face`, `through_all` or
+  `through_all_both`, thin, or a twist (`WhyIncomplete`, so the tool window
+  shows it and
   `add_feature` refuses it), and at ±90° and past.
 - **In the GUI:** the Extrude window's *Taper (deg)* field, on a blind solid
   extrude.

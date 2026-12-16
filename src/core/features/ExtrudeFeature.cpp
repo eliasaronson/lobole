@@ -141,6 +141,24 @@ double ExtrudeFeature::TaperCloseDistance(
   return least;
 }
 
+const char* ExtrudeEndName(ExtrudeEnd e) {
+  switch (e) {
+  case ExtrudeEnd::Blind:
+    return "blind";
+  case ExtrudeEnd::Symmetric:
+    return "symmetric";
+  case ExtrudeEnd::TwoSided:
+    return "two_sided";
+  case ExtrudeEnd::UpToFace:
+    return "up_to_face";
+  case ExtrudeEnd::ThroughAll:
+    return "through_all";
+  case ExtrudeEnd::ThroughAllBoth:
+    return "through_all_both";
+  }
+  return "blind";
+}
+
 std::string ExtrudeFeature::WhyIncomplete() const {
   if (taperDeg != 0.0 || !taperDeg.expr.empty()) {
     if (endMode != ExtrudeEnd::Blind)
@@ -160,11 +178,9 @@ std::string ExtrudeFeature::WhyIncomplete() const {
   if (twistDeg == 0.0 && twistDeg.expr.empty())
     return {};
   if (endMode != ExtrudeEnd::Blind && endMode != ExtrudeEnd::Symmetric) {
-    const char* end = endMode == ExtrudeEnd::TwoSided   ? "two_sided"
-                      : endMode == ExtrudeEnd::UpToFace ? "up_to_face"
-                                                        : "through_all";
     return std::string("a twist needs end_mode blind or symmetric, not ") +
-           end + " (set twist_deg to 0 for that end condition)";
+           ExtrudeEndName(endMode) +
+           " (set twist_deg to 0 for that end condition)";
   }
   if (thin)
     return "a twisted extrude cannot be thin: a twist sweeps a filled "
@@ -254,21 +270,24 @@ bool ExtrudeFeature::Execute(RegenContext& ctx) {
     const glm::dvec3 n = sketch->plane.GetNormal();
     total = glm::dot(target->GetOrigin() - sketch->plane.GetOrigin(), n);
     sweepReversed = false;
-  } else if (endMode == ExtrudeEnd::ThroughAll) {
+  } else if (endMode == ExtrudeEnd::ThroughAll ||
+             endMode == ExtrudeEnd::ThroughAllBoth) {
+    const char* end = ExtrudeEndName(endMode);
     if (mode != ExtrudeMode::Cut) {
-      SetError("through_all requires mode 'cut'");
+      SetError(std::string(end) + " requires mode 'cut'");
       return false;
     }
     if (ctx.bodies.empty()) {
-      SetError("through_all cut needs an existing body");
+      SetError(std::string(end) + " cut needs an existing body");
       return false;
     }
     // Sweep from the sketch plane to just past the farthest body extent
-    // along the cut direction (`reversed` picks the side, like a blind cut).
+    // along the cut direction (`reversed` picks the side, like a blind cut);
+    // both ways, from just past the farthest extent behind it as well.
     const glm::dvec3 n = sketch->plane.GetNormal();
     const glm::dvec3 dir = reversed ? -n : n;
     const glm::dvec3 origin = sketch->plane.GetOrigin();
-    double reach = 0.0;
+    double reach = 0.0, behind = 0.0;
     for (const auto& b : ctx.bodies) {
       glm::dvec3 lo, hi;
       BodyBounds(b, lo, hi);
@@ -276,9 +295,14 @@ bool ExtrudeFeature::Execute(RegenContext& ctx) {
         const glm::dvec3 corner{c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y,
                                 c & 4 ? hi.z : lo.z};
         reach = std::max(reach, glm::dot(corner - origin, dir));
+        behind = std::max(behind, -glm::dot(corner - origin, dir));
       }
     }
     total = reach + 1.0;
+    if (endMode == ExtrudeEnd::ThroughAllBoth) {
+      total += behind + 1.0;
+      backOffset = behind + 1.0;
+    }
   }
   if (std::abs(total) < 1e-9) {
     SetError(endMode == ExtrudeEnd::UpToFace

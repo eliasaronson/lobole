@@ -441,6 +441,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An Extrude's `end_mode` may be `through_all_both`: a cut through every body both ways from its sketch plane, `distance` and `reversed` unused ([extrude](../modeling/README.md#extrude)); an older build refuses the end mode by name. Golden `vNEXT-extrude-through-all-both` |
 
 ## Paths in a project
 
