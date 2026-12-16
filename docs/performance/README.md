@@ -555,6 +555,35 @@ cheap. `blend/outline` was never super-linear above 16 corners (0.26 s at
 32 and 64), and at 64 corners the row's chamfer comes out 0.7 % heavy
 against its closed form, which the bench reports as a failure.
 
+## Speed at size
+
+The roadmap's list from the FS car, each taken to a measurement (instance
+CPU seconds on a loaded machine):
+
+- **A Boolean's geometry check on a hollow wing**: the cavity check
+  classified points exactly before asking the skin's mesh (15 s to 1.5 s,
+  1ded91bba, docs/inspect/README.md).
+- **An exact clearance over 420 cells**: the accumulator's TSAC box with
+  its 420 cells against the rear impact structure costs 28 s of CPU (12 s
+  wall), the TSAC shell alone 10.6 s (2.9 s), same 25.5 mm answer. The
+  exact path already skips a body pair the meshes put past the best
+  (1d08bac47); what is left is one exact distance per candidate pair, and
+  the generator measures placement on the shell, which holds every cell.
+- **`open_project`'s variance** is baked against rebuilt geometry, not
+  noise: the 480-part car opens in 4.6 to 6.4 s (10 to 12 s CPU) when its
+  parts are baked and 23 to 42 s (172 to 188 s CPU) with every
+  `geometry/` removed; the frame 0.2 to 0.4 s baked. `rebuilt_parts` and
+  `rebuild_reason` in the answer say which an open was, and the bench's
+  `open/baked` and `open/rebuild` rows time them apart.
+- **`new_project` keeping memory**: the memos holding a closed project's
+  shapes (docs/architecture.md#a-closed-project-is-let-go), the digest
+  memo the last of them. The RSS left after a large open is glibc's freed
+  arena rather than live heap (the car: 20 MB in use, 298 MB RSS).
+- **Two hangs not reproduced**: an `export_step` that never answered, its
+  log gone, and a stage of the aero generator, which waited on its own
+  side. A parked RPC wait is logged since 76d35dbd4 ("has waited ...
+  parked on"), so the next one names what it waited for.
+
 ## Its own test
 
 `bench_harness_smoke` (headless suite, label `bench`) runs

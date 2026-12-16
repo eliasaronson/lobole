@@ -264,10 +264,9 @@ them:
   signed: [macOS](packaging/README.md#signing-and-notarisation)), Windows
   signing and Netgen, and a Flathub submission for the existing Flatpak.
 
-- **Speed at size**, each waiting on a profile: an exact clearance over
-  420 cells, a Boolean's geometry check on a hollow wing, `open_project`'s
-  variance, `new_project` keeping memory, and two hangs not yet reproduced
-  ([performance](performance/README.md)).
+- **Speed at size**: two hangs not yet reproduced, now logged when they
+  park, and an exact clearance over 420 cells that costs half a minute of
+  CPU ([performance](performance/README.md#speed-at-size)).
 
 ## 8. Code structure
 
