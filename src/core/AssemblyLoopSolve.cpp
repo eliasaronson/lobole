@@ -634,7 +634,7 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
     // the coefficients already divided by the largest.
     std::vector<std::pair<int, double>> terms;
     std::function<double(double)> value; // intermittent (v174)
-    // table_2d (vNEXT): terms are [x, y, driven], the row driven - T(x, y)
+    // table_2d (v301): terms are [x, y, driven], the row driven - T(x, y)
     std::function<double(double, double)> value2;
   };
   std::vector<RelationRow> relRows;

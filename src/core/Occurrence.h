@@ -815,7 +815,7 @@ enum class RelationKind {
   Planet,
   Intermittent,
   Contact,
-  // Two inputs, one driven DOF (vNEXT,
+  // Two inputs, one driven DOF (v301,
   // docs/assemblies/relations.md#relations-with-two-inputs): directed, so
   // they drive forward only and a loop of drives through them is refused.
   Sum,
@@ -970,7 +970,7 @@ struct Relation {
   // motion read from its CamProfile.
   std::shared_ptr<const contact::Model> contactModel;
   std::shared_ptr<const cammech::PreparedMotion> profileMotion;
-  // A relation with two inputs (vNEXT): terms are [x, y, driven]. A sum's
+  // A relation with two inputs (v301): terms are [x, y, driven]. A sum's
   // coefficients are (cx, cy, -1) and its constant -phase, so it is
   // linear_n's equation read one way; a table's coefficients are unused and
   // its value is `table2d`'s.
@@ -989,7 +989,7 @@ struct Relation {
            kind == RelationKind::Planet || kind == RelationKind::Sum ||
            kind == RelationKind::Table2D;
   }
-  // Two inputs driving terms.back() forward only (vNEXT).
+  // Two inputs driving terms.back() forward only (v301).
   bool TwoInputs() const {
     return kind == RelationKind::Sum || kind == RelationKind::Table2D;
   }

@@ -1350,7 +1350,7 @@ json RelationToJson(const Relation& r) {
       j["teeth_planet_ring"] = r.planetTeethRing;
     }
     if (r.kind == RelationKind::Table2D) {
-      // vNEXT: the grid as authored, each axis in its input's unit (degrees
+      // v301: the grid as authored, each axis in its input's unit (degrees
       // for a turn, mm for a slide), the values in the driven DOF's, one
       // row per x point.
       const Relation::Table2D& t = r.table2d;
@@ -2646,7 +2646,7 @@ Relation RelationFromJson(const json& j) {
                                RelationKindToString(r.kind) +
                                " relation has three terms: x, y and the "
                                "driven mate");
-    if (r.kind == RelationKind::Table2D) { // vNEXT
+    if (r.kind == RelationKind::Table2D) { // v301
       if (!j.contains("table_2d") || !j.at("table_2d").is_object())
         throw std::runtime_error("a table_2d relation needs its `table_2d`");
       const json& tj = j.at("table_2d");

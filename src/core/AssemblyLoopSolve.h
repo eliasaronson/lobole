@@ -127,7 +127,7 @@ struct LoopRelation {
   // An intermittent relation (v174): when set, the row is
   // dofB - value(dofA), its phase included, rather than a ratio's.
   std::function<double(double)> value;
-  // A table_2d (vNEXT): with three terms [x, y, driven], the row is
+  // A table_2d (v301): with three terms [x, y, driven], the row is
   // driven - value2(x, y) rather than the coefficients' sum.
   std::function<double(double, double)> value2;
 };

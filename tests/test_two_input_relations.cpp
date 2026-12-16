@@ -613,7 +613,7 @@ TEST_CASE("A reaction case carries a load on the valve to both inputs by the "
              WithinRel(dTdx / dTdy, 1e-6));
 }
 
-TEST_CASE("Two-input relations round-trip, and the vNEXT golden drives",
+TEST_CASE("Two-input relations round-trip, and the v301 golden drives",
           "[assembly][relations][two_inputs][golden]") {
   Valve v;
   v.r.d.FindRelationById(v.rel)->table2d.periodicX = false;

@@ -61,7 +61,7 @@ ExprSlot DofSlot(ExprValue& v, MateDof dof, const std::string& path) {
 namespace assembly {
 
 void VisitRelationExprs(Relation& r, const ExprVisitor& visit) {
-  // A sum's ratios and phase and a table's values are numbers (vNEXT).
+  // A sum's ratios and phase and a table's values are numbers (v301).
   if (r.TwoInputs())
     return;
   if (r.HasTerms()) {
