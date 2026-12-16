@@ -2016,9 +2016,15 @@ clip to the fitting (its via points are where it lies at static, not what
 holds it) at its cut length. It must reach with 2 % to spare over the
 shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
 tighter than 33 mm and keep 10 mm off the wheel. **As the followers round
-left them** (`systems.json`, the T 7.2 row): the rear return passes (375
-mm against a reach of 310 at most, its tightest bend 36.6 mm); the rear
-supply reaches (279 against 246) but bends on 26 mm at a pose; the front
+left them** (`systems.json`, the T 7.2 row): the rear return passes (its
+tail 345 mm, from a clip raised over the damper's reservoir since the rear
+rocker's change, [mate ranges](#mate-ranges); the whole run 1307 mm
+against a reach of 1266 at most, 3.3 % to spare, its tightest bend 38.6
+mm). **Not checked by any row: the hose against the suspension that moves
+past it.** The app's poses read it 5.3 mm into the upper wishbone's leg at
+full bump (4.9 before the change) and 4.2 into the rocker at full droop
+(2.6 clear before); the hose is soft and the solve knows no contact, but
+it would rub there. The rear supply reaches (279 against 246) but bends on 26 mm at a pose; the front
 tails are cut to 502 / 587 mm from the shroud's clip (the shortest run
 keeping 33 mm is 490 / 574 at most over the travel and the lock) and fold
 at static (19.8 / 10.5 mm) where the length the lock needs lies; ending
@@ -2337,8 +2343,13 @@ branch between two breakouts 122 mm apart behind the firewall can hold no
 clip (none goes within 60 mm of either); the supports either side of it
 take sites that keep the spacing across it (`near_breakouts`).
 
-**Its bends** (`bend_radius`, every branch at 6 x its bundle) pass.
-What was moved: the VCU 14 mm forward on its plate (x 936; the plate's
+**Its bends** (`bend_radius`, every branch at 6 x its bundle) do not all
+pass: five branches of the cockpit's loom (at the VCUs, the plate, dash
+and pedal junctions and the APPS: 24-35 mm against 37-51) and three of the
+TS side's (29-36 against 35-70) are taut between ends too close for it,
+and each loom keeps under its 5 mm of one body (the seat 3.5 mm, the frame
+2.2). `car.json` `build.systems.clips.routes` states them; no rule's row
+reads them. What was moved for them: the VCU 14 mm forward on its plate (x 936; the plate's
 front edge and its front spacer 4 mm forward with it), its legs turning up off the plugs to the
 plate junction over them (they faced the firewall 53 mm away: 25 mm bends
 against 41-47); the plate junction inboard and the trunk through it
@@ -2481,9 +2492,10 @@ frame against the straight line from where it leaves (`systems.json`
   the motor leads' glands are Lapp's SKINTOP BRUSH (EMC). The CFRP parts
   near TS (the TS cover, the seat, the panels, the undertray) are bonded
   by a brass bush under a tab screw: stated, not modelled. Within 100 mm
-  of a TS part the app finds 208 conductive parts (the seat, the side,
+  of a TS part the app finds 244 conductive parts (the seat, the side,
   surround and TS cover panels, the floor closeout, the undertray and the
-  sidepods among the CFRP ones); every one has a path. The stage asks
+  sidepods among the CFRP ones; the placed clips too, each under its own
+  name); every one has a path, and a pair it cannot measure fails the row. The stage asks
   the app for every conductive leaf within 100 mm of a TS leaf and reads
   its ground path (`fs_hv.GROUND_PATHS`; `systems.json`
   `hv.ground_proximity`).
