@@ -4694,8 +4694,35 @@ against the travel's 30.4); main read the eye bolt's head first at +3.41.
 The rocker search's rod model reads the pushrod over the damper arm by 14
 to 18 mm at full bump and accepts it (the rear's `envelope_violation_mm`).
 The kinematic studies pass through it, so the rear's limits would stop
-them; the fix (the rear rocker re-searched with the pushrod held off the
-damper arm, the plates as built) is open.
+them, and they are not written (the receipt states them).
+
+**Why the rear rocker cannot be re-searched clear as it is laid out.**
+The damper arm is square to the damper and the pushrod arm square to the
+pushrod, so the angle between the arms is the angle between the pushrod
+and the damper, and the damper arm lies along the pushrod, the push arm
+(50 mm) beside it. The rocker turns 24 deg into bump, and the damper arm
+(85 mm, for the motion ratio) swings toward the pushrod as it does: its
+tip must stay within 26 mm of the arm's root across the pushrod's line
+(the push arm less the two rods' radii and 3 mm), so the arm must start
+at least 6 deg away from parallel, the pushrod and the damper at least 96
+deg apart. The rear's pushrod stands steeply (up 0.93, inboard 0.36), the
+damper lies forward along the frame: the angle is 74 deg. Getting 96
+needs the damper pitched down 10-15 deg (the spring then meets the
+corner: the motor's rear end and the wheel, 13-31 mm in) or yawed out
+20-25 deg (its frame eye then stands 40-67 mm off any tube, past a tab's
+reach). Swept (2026-12-16, `fs_hardpoints._c_cost`, the rods as the
+search models them): yaw -40..35 deg, pitch -25..15 deg, the damper's
+offset beside the rocker +-25..50 mm, the ARB link's three sides, the
+pushrod point over 36 places and push arms of 50, 60 and 70 mm (the
+arm's length changes neither the angle nor the ratio of the swing to
+the gap): none holds the pushrod off the damper arm without failing
+something else worse; the search's best is the rocker as built (22.5;
+21.3 with the damper pitched 3 deg less, a 1 mm move not worth a frame).
+What would: the damper's eye carried off the rocker's plane from the
+arm's root (a clevis of two outrigger plates, the side plate's arm
+stopping short), so the pushrod passes beside the eye's arm rather than
+in its plane -- a change to the rocker's plates (`fs_suspension`) and to
+the search's rods, not a re-search.
 
 ### The right-hand corners are mirrored occurrences
 
