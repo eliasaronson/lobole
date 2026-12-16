@@ -287,6 +287,54 @@ TEST_CASE("Holed plate passes only lines through the hole", "[sight]") {
   CHECK(shieldRes->failing == expectedClear);
 }
 
+TEST_CASE("A line blocked early searches no graze beyond what blocks it",
+          "[sight]") {
+  // A leaf of the items' tree is walked in its items' order, not the line's:
+  // the rings round the bar's far end come first, and each, which the line
+  // passes through within its box, was searched for the faces it grazed,
+  // then dropped as behind the bar the line meets first.
+  World w;
+  w.parts[1] = BoxDoc("Bar", {95, -10, -10}, 810, 20, 20);
+  auto ring = std::make_unique<Document>();
+  auto box = std::make_unique<BoxFeature>("Ring", glm::dvec3(-5, -50, -50), 10,
+                                          100, 100);
+  Feature* boxPtr = box.get();
+  ring->AddFeature(std::move(box));
+  auto hole = std::make_unique<CylinderFeature>(
+      "HoleTool", glm::dvec3(-10, 0, 0), glm::dvec3(1, 0, 0), 15.0, 20.0);
+  Feature* holePtr = hole.get();
+  ring->AddFeature(std::move(hole));
+  const uint64_t boxId = boxPtr->GetId(), holeId = holePtr->GetId();
+  ring->AddFeature(std::make_unique<BooleanFeature>("Ring", boxId, holeId,
+                                                    BooleanOp::Subtract));
+  ring->Regenerate();
+  REQUIRE(ring->GetBodies().size() == 1);
+  w.parts[2] = std::move(ring);
+  AssemblyDocument top;
+  for (const double x : {200.0, 300.0, 400.0})
+    top.AddOccurrence(Place("Ring", 2, OccurrenceRef::Part, {x, 0, 0}));
+  top.AddOccurrence(Place("Bar", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto scene = sight::Scene::Build(top, w.PartById(), w.AsmById());
+  REQUIRE(scene);
+
+  sight::SightQuery q;
+  q.expect = sight::SightExpect::Clear;
+  for (int i = -2; i <= 2; i++) {
+    q.fromSamples.push_back({{-10.0, 2.0 * i, 0.0}, {}, false, 0.0, 0});
+    q.toSamples.push_back({{990.0, 0.0, 2.0 * i}, {}, false, 0.0, 0});
+  }
+  const uint64_t before = sight::GrazeSearches();
+  const auto res = scene->EvaluateLineOfSight(q);
+  REQUIRE(res);
+  CHECK(res->lines == 25);
+  for (const auto& pt : res->points) {
+    CHECK_FALSE(pt.holds);
+    REQUIRE_FALSE(pt.blockedBy.empty());
+    CHECK(pt.blockedBy[0].occurrence == "Bar");
+  }
+  CHECK(sight::GrazeSearches() - before == 0);
+}
+
 TEST_CASE("A clipped `by` body blocks only with its matter inside the clip",
           "[sight]") {
   // A rod (r 10, x 0..100) through a plate's hole (r 15, the plate x

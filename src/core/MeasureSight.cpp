@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -207,6 +208,50 @@ struct RawHit {
   glm::dvec3 point{0.0};
 };
 
+// A graze found while walking the items, its faces not yet looked for: the
+// walk keeps only the grazes whose item it entered before the solid hit it
+// ends with (`boxEntryT <= solidBest.t`), and on a car most of the items a
+// line's box enters lie beyond that hit, so the face search -- the most
+// costly part of a line -- is made only for the grazes that are kept, after
+// the walk. Each is searched on the segment it was found on, clipped at the
+// solid hit known then, so the faces are the ones the walk would have found.
+struct PendingGraze {
+  size_t itemIndex = 0;
+  double boxEntryT = 0.0;
+  glm::dvec3 p{0.0}, q{0.0}; // the item's frame
+  // the mesh hit that was a graze (kept among the faces whatever the
+  // search finds), or none: kept only when the search finds a face
+  std::optional<uint32_t> hitFace;
+};
+
+std::atomic<uint64_t> g_grazeSearches{0};
+
+// The grazes of `pending` whose item the walk entered no later than the
+// solid hit `tBest`, each with the faces near its segment, in the order
+// they were found.
+void SettleGrazes(const std::vector<Scene::Item>& items,
+                  const std::vector<PendingGraze>& pending, double tBest,
+                  std::vector<GrazeCandidate>& grazes,
+                  std::vector<uint32_t>& faceScratch) {
+  for (const PendingGraze& g : pending) {
+    if (g.boxEntryT > tBest)
+      continue;
+    const Scene::Item& item = items[g.itemIndex];
+    g_grazeSearches.fetch_add(1, std::memory_order_relaxed);
+    faceScratch.clear();
+    const bool grazed = item.collideMesh->SegmentNearFaces(
+        g.p, g.q, item.deflection, faceScratch);
+    if (g.hitFace) {
+      if (std::find(faceScratch.begin(), faceScratch.end(), *g.hitFace) ==
+          faceScratch.end())
+        faceScratch.push_back(*g.hitFace);
+    } else if (!grazed) {
+      continue;
+    }
+    grazes.push_back({g.itemIndex, g.boxEntryT, faceScratch});
+  }
+}
+
 // Keeps `SegmentNearFaces` from flagging a sample's own body at the backed-off
 // endpoint `a` or `b` where oblique incidence leaves `|b - Q| = deflection`.
 struct EndpointGrazeGuard {
@@ -282,6 +327,8 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
   grazes.clear();
   if (nodes.empty())
     return;
+  thread_local std::vector<PendingGraze> pending;
+  pending.clear();
   const glm::dvec3 dir = b - a;
   const double segLen = glm::length(dir);
   if (segLen <= 0.0)
@@ -348,13 +395,7 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
               solidBest.point = a + dir * tWorld;
             }
           } else {
-            faceScratch.clear();
-            (void)item.collideMesh->SegmentNearFaces(
-                pLoc, qLocPruned, item.deflection, faceScratch);
-            if (std::find(faceScratch.begin(), faceScratch.end(), h.face) ==
-                faceScratch.end())
-              faceScratch.push_back(h.face);
-            grazes.push_back({idx, boxT, faceScratch});
+            pending.push_back({idx, boxT, pLoc, qLocPruned, h.face});
             if (const auto later = SolidCrossingAfter(
                     *item.collideMesh, h, pLoc, qLocPruned, item.deflection)) {
               const double tLater = later->t * tScale;
@@ -370,13 +411,8 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
         } else {
           glm::dvec3 pGraze, qGraze;
           if (GrazeSegmentForItem(guard, idx, item.deflection, solidBest.t,
-                                  pLoc, qLocEnd, pGraze, qGraze)) {
-            faceScratch.clear();
-            if (item.collideMesh->SegmentNearFaces(
-                    pGraze, qGraze, item.deflection, faceScratch)) {
-              grazes.push_back({idx, boxT, faceScratch});
-            }
-          }
+                                  pLoc, qLocEnd, pGraze, qGraze))
+            pending.push_back({idx, boxT, pGraze, qGraze, std::nullopt});
         }
       }
       continue;
@@ -400,10 +436,8 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
     }
   }
 
-  // Prune any graze whose expanded box started strictly after solidBest.t.
-  std::erase_if(grazes, [&](const GrazeCandidate& g) {
-    return g.boxEntryT > solidBest.t;
-  });
+  // Only the grazes whose expanded box started no later than solidBest.t.
+  SettleGrazes(items, pending, solidBest.t, grazes, faceScratch);
 }
 
 // Where segment [a, a + dir] first runs inside `item`'s matter on the kept
@@ -488,6 +522,8 @@ void MeshEvalList(
   const glm::dvec3 dir = b - a;
   if (glm::length(dir) <= 0.0)
     return;
+  thread_local std::vector<PendingGraze> pending;
+  pending.clear();
   const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
   const double epsPad = 1e-9;
 
@@ -544,13 +580,7 @@ void MeshEvalList(
           solidBest.point = a + dir * tWorld;
         }
       } else {
-        faceScratch.clear();
-        (void)item.collideMesh->SegmentNearFaces(pLoc, qLocPruned,
-                                                 item.deflection, faceScratch);
-        if (std::find(faceScratch.begin(), faceScratch.end(), h.face) ==
-            faceScratch.end())
-          faceScratch.push_back(h.face);
-        grazes.push_back({idx, boxT, faceScratch});
+        pending.push_back({idx, boxT, pLoc, qLocPruned, h.face});
         if (const auto later = SolidCrossingAfter(
                 *item.collideMesh, h, pLoc, qLocPruned, item.deflection)) {
           const double tLater = later->t * tScale;
@@ -566,18 +596,11 @@ void MeshEvalList(
     } else {
       glm::dvec3 pGraze, qGraze;
       if (GrazeSegmentForItem(guard, idx, item.deflection, solidBest.t, pLoc,
-                              qLocEnd, pGraze, qGraze)) {
-        faceScratch.clear();
-        if (item.collideMesh->SegmentNearFaces(pGraze, qGraze, item.deflection,
-                                               faceScratch)) {
-          grazes.push_back({idx, boxT, faceScratch});
-        }
-      }
+                              qLocEnd, pGraze, qGraze))
+        pending.push_back({idx, boxT, pGraze, qGraze, std::nullopt});
     }
   }
-  std::erase_if(grazes, [&](const GrazeCandidate& g) {
-    return g.boxEntryT > solidBest.t;
-  });
+  SettleGrazes(items, pending, solidBest.t, grazes, faceScratch);
 }
 
 // Refines a list of grazed (itemIndex, faces) for segment [a, b] against
@@ -2028,5 +2051,7 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
   res.blockedBy = SortedBlockers(totalBlockers);
   return res;
 }
+
+uint64_t GrazeSearches() { return g_grazeSearches.load(); }
 
 } // namespace sight

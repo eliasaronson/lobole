@@ -273,4 +273,9 @@ private:
   double m_maxDeflection = 0.0;
 };
 
+// How many graze face searches (a segment's faces near an item it passed
+// within its deflection) EvaluateLineOfSight has made in this process: what
+// a test counts to show the walk searches only the grazes it keeps.
+[[nodiscard]] uint64_t GrazeSearches();
+
 } // namespace sight
