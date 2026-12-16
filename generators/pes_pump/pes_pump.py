@@ -135,8 +135,12 @@ def assemble(app, parts):
         fixed_to(ho, fr, parts["vseat"], f"delivery valve seat {el}", "axis")
         dv = rig.place(parts["valve"], name=f"delivery valve {el}")
         dm = rig.slider((ho, fr), (dv, "axis"), name=f"delivery valve {el}")
-        rig.cam(cam_m, dm, lift=table(lambda t: valve_lift(el, t)),
-                name=f"delivery valve {el} lift")
+        # Its timing follows the camshaft AND the rack: from port closure
+        # to where the helix spills at the rack's turn of the plunger.
+        cam_grid, lifts = valve_table(el)
+        rig.table_2d({"mate": cam_m, "grid_deg": cam_grid, "periodic": True},
+                     {"mate": rack_m, "grid_mm": VALVE_RACK_GRID}, dm,
+                     values_mm=lifts, name=f"delivery valve {el} lift")
         fixed_to(ho, fr, parts["vspring"], f"delivery valve spring {el}", "axis")
         hd = fixed_to(ho, fr, parts["holder"], f"delivery valve holder {el}",
                       "axis")
@@ -144,6 +148,7 @@ def assemble(app, parts):
         ids[f"tappet{el}"], ids[f"plunger{el}"] = tp.id, pl.id
         ids[f"sleeve{el}"], ids[f"valve{el}"] = sl.id, dv.id
         ids[f"plunger_mate{el}"], ids[f"sleeve_mate{el}"] = pm["id"], sm["id"]
+        ids[f"valve_mate{el}"] = dm["id"]
 
     ft = rig.place(parts["feed_tappet"], name="feed pump tappet")
     fm = rig.slider((ho, "feed"), (ft, "slide"), name="feed pump tappet")
@@ -287,6 +292,46 @@ def check_load(r, ids):
     return out
 
 
+def check_valve_timing(app, rig, mates, ids, cfg):
+    """The delivery valves follow the rack as well as the camshaft: at each
+    load the valve's lift, read off its mate where the camshaft stands in
+    the middle of that load's window, against the helix law; and at the
+    stop no valve lifts at all."""
+    rig.activate()
+    out, bad = {}, []
+    for name, rack in LOAD_CONFIGS:
+        app.call("set_active_configuration", id=cfg[name])
+        for el in range(1, N_EL + 1):
+            w = valve_window(el, rack)
+            cam = (w[0] + w[1]) / 2.0 if w else LOBE_START[el] + 45.0
+            app.call("set_mate", id=mates["cam"]["id"], rotation_deg=cam)
+            got = next(m["offset"] for m in app.call("list_mates")["mates"]
+                       if m["id"] == ids[f"valve_mate{el}"])
+            want = valve_lift(el, cam, rack)
+            out[f"{name} valve {el} lift at {cam:.1f} deg"] = round(got, 4)
+            if abs(got - want) > 0.02:
+                bad.append(f"{name}: valve {el} lifts {got:.4f}, the helix "
+                           f"law {want:.4f}")
+    # Idle closes the valve sooner than full load: the same cam angle,
+    # inside full load's window and past idle's, lifts one and not the other.
+    w_full, w_idle = valve_window(1, RACK_TRAVEL), valve_window(1, 4.0)
+    cam = (w_idle[1] + w_full[1]) / 2.0
+    lifts = {}
+    for name in ("Idle", "Full load"):
+        app.call("set_active_configuration", id=cfg[name])
+        app.call("set_mate", id=mates["cam"]["id"], rotation_deg=cam)
+        lifts[name] = next(m["offset"] for m in app.call("list_mates")["mates"]
+                           if m["id"] == ids["valve_mate1"])
+    out[f"valve 1 at {cam:.1f} deg, idle / full load"] = [
+        round(lifts["Idle"], 4), round(lifts["Full load"], 4)]
+    if not (lifts["Idle"] < 1e-3 < lifts["Full load"]):
+        bad.append(f"valve 1 at {cam:.1f} deg: idle {lifts['Idle']:.4f}, "
+                   f"full load {lifts['Full load']:.4f}")
+    app.call("set_mate", id=mates["cam"]["id"], rotation_deg=0.0)
+    app.call("set_active_configuration", id=0)
+    return out, bad
+
+
 def occ(app, name):
     return next(o for o in app.list_occurrences()["occurrences"]
                 if o["name"] == name)
@@ -372,6 +417,10 @@ def main():
         return
     report = {"build_s": round(t_build, 1), "part_s": times}
     failures = []
+    report["valve timing"], bad = check_valve_timing(app, rig, mates, ids, cfg)
+    for b in bad:
+        print(f"    VALVE {b}")
+    failures += bad
 
     # The standing sweep: every pair, rigid ones included, which a motion
     # study skips by design — the clamp plates, their screws and the

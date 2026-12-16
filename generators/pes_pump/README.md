@@ -121,7 +121,7 @@ camshaft; the governor positions the rack.
 | rollers — revolute on the tappet pin | gear relation at the base-circle rolling ratio (14/6) |
 | control sleeves — revolute | RACK relation from the rack slider at the sleeve's pitch radius |
 | plungers — one cylindrical mate each | CAM relation drives the slide, RACK relation the turn, so the plunger turns exactly with the sleeve whose slots its vanes ride in |
-| delivery valves — sliders | CAM relation from the camshaft |
+| delivery valves — sliders | TABLE_2D relation from the camshaft and the rack: open from port closure to where the helix spills at the rack's turn of the plunger |
 | feed-pump tappet — slider | CAM relation on the eccentric |
 | control rack — slider | driver of the load study; the diaphragm is fastened to it |
 | flyweights — revolutes | coupled to each other 1:1 and to the sprocket's advance |
@@ -152,7 +152,12 @@ their screws in the holders' shanks and the inlet banjo in the primer's
 pillar, none of which the studies could see. The
 rack and sleeve teeth are real involutes, so a wrong relation sign shows as
 tooth clash. The effective stroke at each rack setting is computed from the
-same helix law the plunger is cut to.
+same helix law the plunger is cut to, and each delivery valve's lift is
+read at the middle of its window under Stop, Idle and Full load against
+that law (a table over camshaft and rack,
+[relations.md](../../docs/assemblies/relations.md#a-table-over-two-inputs)):
+shut at the stop, and at a cam angle past idle's spill but inside full
+load's, shut at idle and open at full load.
 
 ## Where the numbers come from
 
@@ -174,8 +179,10 @@ Bosch M-size element pump, stated once in `pes_spec.py`:
 
 ## Limits
 
-- Delivery-valve timing is fixed at full load: a cam relation reads the
-  camshaft only, so the valve cannot also follow the rack.
+- Delivery-valve lift is a timing law (a sin² over the effective stroke),
+  not a pressure: the valve opens where the port closes and shuts where the
+  helix spills, at whatever the rack holds, but its lift does not follow
+  the fuel's flow.
 - Rollers roll at the base-circle ratio everywhere; on the lobe the true
   ratio changes with the contact radius.
 - Springs are rigid, drawn at their shortest and carried by one end. The

@@ -227,13 +227,17 @@ def effective_stroke(load_deg):
     return max(0.0, min(STROKE, spill) - closure)
 
 
-def valve_window(el):
+def valve_window(el, rack_mm=RACK_TRAVEL):
     """Cam angles over which element `el`'s delivery valve is off its seat
-    at FULL LOAD: from port closure (the plunger's top edge covers the port)
-    to spill (the helix edge uncovers it). A cam relation cannot also read
-    the rack, so the valve keeps this timing at every load."""
+    with the rack at `rack_mm`: from port closure (the plunger's top edge
+    covers the port) to spill (the helix edge uncovers it at the plunger's
+    turn there). None at the stop, where the helix leaves no effective
+    stroke."""
     closure = PORT_Z + PORT_D / 2.0 - PLUNGER_TOP
-    spill = closure + effective_stroke(math.degrees(RACK_TRAVEL / PITCH_R))
+    stroke = effective_stroke(math.degrees(rack_mm / PITCH_R))
+    if stroke <= 0.0:
+        return None
+    spill = closure + stroke
 
     def cam_at(lift):          # the rising flank reaches `lift`
         f = math.acos(1.0 - 2.0 * lift / STROKE) / (2.0 * math.pi)
@@ -241,12 +245,39 @@ def valve_window(el):
     return cam_at(closure), cam_at(min(spill, STROKE))
 
 
-def valve_lift(el, cam_deg):
-    a, b = valve_window(el)
+def valve_lift(el, cam_deg, rack_mm=RACK_TRAVEL):
+    w = valve_window(el, rack_mm)
+    if w is None:
+        return 0.0
+    a, b = w
     t = ((cam_deg - a) % 360.0) / (b - a)
     if t >= 1.0:
         return 0.0
     return VALVE_LIFT * math.sin(math.pi * t) ** 2
+
+
+# The delivery valve's table over the camshaft (one turn, periodic) and the
+# rack. The lift is a narrow bump that moves with the rack, so the cam grid
+# is fine (0.25 deg) over the widest window, full load's, and coarse (10 deg)
+# where the valve is shut at every load; the rack every 0.5 mm.
+VALVE_CAM_FINE = 0.25
+VALVE_RACK_GRID = [0.5 * k for k in range(int(RACK_TRAVEL / 0.5) + 1)]
+
+
+def valve_table(el):
+    """(cam grid in degrees, [[lift at each rack point] for each cam point]):
+    the valve's timing from both inputs, as a table_2d relation takes it."""
+    a, b = valve_window(el, RACK_TRAVEL)
+    fine = {round(a - 1.0 + k * VALVE_CAM_FINE, 6) % 360.0
+            for k in range(int((b - a + 2.0) / VALVE_CAM_FINE) + 2)}
+    lo, hi = (a - 1.0) % 360.0, (b + 1.0) % 360.0
+
+    def inside(c):
+        return lo <= c <= hi if lo <= hi else (c >= lo or c <= hi)
+    coarse = {float(c) for c in range(0, 360, 10) if not inside(c)}
+    cams = sorted(round(c, 6) for c in fine | coarse)
+    return cams, [[round(valve_lift(el, c, r), 6) for r in VALVE_RACK_GRID]
+                  for c in cams]
 
 
 # The eccentric's centre, in the shaft's own frame, before it turns.
