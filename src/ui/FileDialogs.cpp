@@ -32,6 +32,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <chrono>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -155,8 +156,42 @@ void OpenBrowserFallback(AppState& state, bool documents = false) {
   UpdateDirectoryContents(state);
 }
 
-// Crash-recovery prompt: OpenProjectDialog found an autosave newer than the
-// picked project file.
+// When the autosave of `project` was last written: its single file, or the
+// newest document of its directory. 0 when there is none.
+int64_t AutosaveWritten(const std::string& project) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::file_time_type newest = fs::file_time_type::min();
+  const auto take = [&](const fs::path& p) {
+    const auto t = fs::last_write_time(p, ec);
+    if (!ec && t > newest)
+      newest = t;
+  };
+  if (fs::is_regular_file(Autosaver::SidecarPath(project), ec))
+    take(Autosaver::SidecarPath(project));
+  const fs::path dir(Autosaver::SidecarDir(project));
+  if (fs::is_directory(dir, ec))
+    for (auto it = fs::recursive_directory_iterator(
+             dir, fs::directory_options::skip_permission_denied, ec);
+         it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      if (ec)
+        break;
+      if (it->is_regular_file(ec))
+        take(it->path());
+    }
+  if (newest == fs::file_time_type::min())
+    return 0;
+  return std::chrono::duration_cast<std::chrono::seconds>(
+             std::chrono::file_clock::to_sys(newest).time_since_epoch())
+      .count();
+}
+
+// The picked project has an autosave newer than its saved form: work a
+// session autosaved and never saved. What ended that session is not known
+// here -- a crash, a stop (tools/dev-watch.sh relaunching on a rebuild, a
+// logout) and closing the window with unsaved changes all leave one -- so
+// the text says what is known: when it was written, and that it was never
+// saved (docs/versioning/README.md#autosave-and-recovery).
 void DrawRecoveryModal(AppState& state) {
   if (state.recoveryOffer.empty())
     return;
@@ -166,19 +201,25 @@ void DrawRecoveryModal(AppState& state) {
                              ImGuiWindowFlags_AlwaysAutoResize)) {
     const size_t documents =
         Autosaver::RecoverableDocuments(state.recoveryOffer).size();
+    Autosaver::UnsavedSlot when;
+    when.modifiedUnix = AutosaveWritten(state.recoveryOffer);
+    const std::string written = UnsavedWorkTime(when);
     if (documents > 0) {
       // A project with several documents autosaves one file each (F10), so
       // say how much is on offer rather than implying a single file.
-      ImGui::TextWrapped("%zu document%s in\n%s\nhave unsaved changes from a "
-                         "previous session (probably a crash). Recover them?",
-                         documents, documents == 1 ? "" : "s",
-                         state.recoveryOffer.c_str());
-    } else {
       ImGui::TextWrapped(
-          "An autosave newer than\n%s\nexists (probably from a crash). "
-          "Recover the autosaved changes?",
-          state.recoveryOffer.c_str());
+          "%zu document%s of\n%s\n%s changes that were autosaved at %s and "
+          "never saved. Recover them?",
+          documents, documents == 1 ? "" : "s", state.recoveryOffer.c_str(),
+          documents == 1 ? "has" : "have", written.c_str());
+    } else {
+      ImGui::TextWrapped("%s\nhas changes that were autosaved at %s and never "
+                         "saved. Recover them?",
+                         state.recoveryOffer.c_str(), written.c_str());
     }
+    ImGui::TextDisabled("The session that made them ended without saving: a "
+                        "crash, a stop or restart, or a close with unsaved "
+                        "changes.");
     if (ImGui::Button("Recover autosave")) {
       if (documents > 0) {
         // Open the project and lay the autosaved documents over it — NOT
