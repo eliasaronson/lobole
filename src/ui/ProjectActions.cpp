@@ -69,6 +69,7 @@
 #include "core/features/FrameFeature.h"
 #include "core/fem/FemTopo.h"
 #include "core/io/Autosaver.h"
+#include "core/io/DrawingFingerprint.h"
 #include "core/io/GitVault.h"
 #include "core/io/ProjectStamp.h"
 #include "core/io/RecentProjects.h"
@@ -2099,6 +2100,27 @@ uint64_t SlotVersion(AppState& state, size_t i) {
     return sim->SaveStamp();
   return 0;
 }
+// The content of the document in slot `i` as a hash of its fingerprint --
+// what a save would write of it, with nothing a session moves (versions,
+// stamps, results) in it. 0 when the slot holds nothing.
+static uint64_t SlotContentHash(AppState& state, size_t i) {
+  std::string text;
+  if (const Document* d = SlotDoc(state, i))
+    text = DocumentIO::DocumentFingerprint(*d);
+  else if (const AssemblyDocument* a = SlotAssembly(state, i))
+    text = DocumentIO::AssemblyFingerprint(*a);
+  else if (const DrawingDocument* dr = SlotDrawing(state, i))
+    text = DocumentIO::DrawingFingerprint(*dr);
+  else if (const cam::JobDocument* j = SlotJob(state, i))
+    text = DocumentIO::JobFingerprint(*j);
+  else if (const fem::SimDocument* sim = SlotSim(state, i))
+    text = DocumentIO::SimulationFingerprint(*sim);
+  else
+    return 0;
+  const uint64_t h = std::hash<std::string>{}(text);
+  return h == 0 ? 1 : h; // 0 says "not known"
+}
+
 namespace {
 // SaveProject writes every slot, so a clean save stamps every slot — the
 // active one through state.lastSavedVersion (its slot copy is stale while
@@ -2109,6 +2131,9 @@ void StampAllSaved(AppState& state) {
     // to within a nanometre of it writes these bits (SettlePoses).
     if (AssemblyDocument* a = SlotAssembly(state, i))
       a->SettlePoses();
+    // What it holds as saved: autosave writes no copy of a document whose
+    // content is this again (AutosaveProject).
+    state.parts[i].savedContent = SlotContentHash(state, i);
     const uint64_t v = SlotVersion(state, i);
     if (static_cast<int>(i) == state.activePart)
       state.lastSavedVersion = v;
@@ -2248,6 +2273,13 @@ void MarkProjectSaved(AppState& state, const std::string& requested,
     state.savedAsNoticeUntil = -2.0;
   }
   LOG_INFO("save: {}", path);
+  // Saved under another name (Save As, or a script saving what it opened
+  // under a new path): the work an autosave beside the project it was holds
+  // is saved now, here. Left, it was offered back on the next open of the
+  // old project as unsaved work.
+  if (!state.projectPath.empty() && state.projectPath != path &&
+      state.projectPath != requested)
+    Autosaver::Clear(state.projectPath);
   state.projectPath = path;
   RecentProjects::Remember(path);
   StampAllSaved(state);
@@ -2384,8 +2416,10 @@ void MarkProjectOpened(AppState& state, const std::string& path) {
   if (!path.empty() && SamePath(TakenAtOpen().first, path))
     for (uint64_t id : TakenAtOpen().second)
       for (PartSlot& slot : state.parts)
-        if (slot.id == id)
+        if (slot.id == id) {
           slot.lastSavedVersion = 0;
+          slot.savedContent = 0; // not as saved, whatever it hashes to
+        }
   TakenAtOpen() = {};
   // ...and a gate after the stamps, for a path that opened without one.
   RefreshLinks(state);
@@ -2709,6 +2743,31 @@ bool RecoverProject(AppState& state, const std::string& path,
   return true;
 }
 
+namespace {
+// A document whose stamp moved while its content is what was opened or
+// saved -- a solve that put every placement back on its saved bits, an
+// edit undone by hand -- holds no unsaved work. It is stamped saved again,
+// so the title, `ping.dirty` and a clean exit agree, and any copy an
+// autosave wrote of it before goes: offered back, it was the saved file
+// under another name (docs/versioning/README.md#autosave-and-recovery).
+// `sidecar` is where that copy would be.
+bool SameAsSaved(AppState& state, size_t i, const std::string& sidecar) {
+  if (i >= state.parts.size() || state.parts[i].savedContent == 0 ||
+      SlotContentHash(state, i) != state.parts[i].savedContent)
+    return false;
+  const uint64_t stamp = SlotVersion(state, i);
+  if (static_cast<int>(i) == state.activePart)
+    state.lastSavedVersion = stamp;
+  else
+    state.parts[i].lastSavedVersion = stamp;
+  std::error_code ec;
+  if (std::filesystem::remove(sidecar, ec))
+    LOG_INFO("Autosave: {} is as saved again; its autosave {} is deleted",
+             state.parts[i].name, sidecar);
+  return true;
+}
+} // namespace
+
 int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
   namespace fs = std::filesystem;
   autosaver.NoteProject(state.projectPath, state.projectGeneration);
@@ -2717,6 +2776,18 @@ int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
   if (state.parts.size() <= 1) {
     if (!state.document)
       return 0;
+    // The same question MaybeSave asks first, asked of the content: a
+    // document back to what was saved is not written.
+    // Once per stamp: the interval stays due while nothing is written.
+    constexpr uint64_t kSingle = UINT64_MAX; // no slot has this id
+    const Document& doc = *state.document;
+    if (autosaver.Due(now) &&
+        autosaver.NeedsSave(kSingle, doc.InstanceId(), doc.SaveStamp(),
+                            state.lastSavedVersion)) {
+      autosaver.NoteSaved(kSingle, doc.InstanceId(), doc.SaveStamp());
+      if (SameAsSaved(state, 0, Autosaver::SidecarPath(state.projectPath)))
+        return 0;
+    }
     return autosaver.MaybeSave(*state.document, state.projectPath,
                                state.lastSavedVersion, now)
                ? 1
@@ -2739,6 +2810,8 @@ int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
 
     const fs::path target = fs::path(Autosaver::SidecarDir(state.projectPath)) /
                             (SlotDir(state, i) + ".json");
+    if (SameAsSaved(state, i, target.string()))
+      continue;
     std::string error;
     if (!WriteSidecarAtomic(state, i, target, &error)) {
       LOG_WARN("Autosave of {} failed: {}", state.parts[i].name, error);
@@ -2840,6 +2913,10 @@ bool ProjectChangedOnDisk(AppState& state) {
 
 void MarkProjectRecovered(AppState& state, const std::string& path) {
   state.projectPath = path;
+  // Recovered work is unsaved whatever it holds: no content is "as saved"
+  // for autosave to take it back to (AutosaveProject).
+  for (PartSlot& slot : state.parts)
+    slot.savedContent = 0;
   // Never equal to the live version: the recovered changes are unsaved.
   state.lastSavedVersion =
       state.document ? state.document->SaveStamp() - 1 : UINT64_MAX;

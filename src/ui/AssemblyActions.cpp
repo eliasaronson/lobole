@@ -370,17 +370,24 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   if (!state.assembly)
     return {};
   const assembly::PartResolver resolve = PartResolverFor(state);
+  // What the solve may move, before it: a solve that moves nothing (the
+  // one a tab switch or an open runs) must not leave the project unsaved.
+  // Taken BEFORE the riders are bound below: binding re-derives a rider's
+  // pose from its parent a few ULP off the saved bits, and the solve then
+  // puts it back on them (PoseToWrite) -- compared after the bind, that
+  // return read as a move, and the first look at an assembly with an
+  // unseated washer marked the project unsaved and autosaved a copy of it
+  // identical to the saved one
+  // (docs/versioning/README.md#autosave-and-recovery).
+  std::vector<std::pair<glm::dvec3, glm::dquat>> placedBefore;
+  for (const Occurrence& o : state.assembly->GetOccurrences())
+    placedBefore.emplace_back(o.position, o.orientation);
+  const uint64_t stampBefore = state.assembly->SaveStamp();
   // A rider from before v157 rides its part's frame: seat it in the hole
   // under it once, so it follows from here on
   // (docs/parts/README.md#attached-and-mated). A no-op once looked at.
   assembly::BindRidersToHoles(*state.assembly, resolve,
                               AssemblyResolverFor(state));
-  // What the solve may move, before it: a solve that moves nothing (the
-  // one a tab switch or an open runs) must not leave the project unsaved.
-  std::vector<std::pair<glm::dvec3, glm::dquat>> placedBefore;
-  for (const Occurrence& o : state.assembly->GetOccurrences())
-    placedBefore.emplace_back(o.position, o.orientation);
-  const uint64_t stampBefore = state.assembly->SaveStamp();
   const assembly::SolveReport rep = assembly::Solve(
       *state.assembly, resolve, AssemblyResolverFor(state), driven, diagnose);
   bool moved = state.assembly->SaveStamp() != stampBefore ||

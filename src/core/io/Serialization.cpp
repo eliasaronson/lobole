@@ -1816,14 +1816,29 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
 // carries its collections inline). `exploded_views` is a key some v55-v57
 // files carry, always empty, that no build ever read.
 constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
-    "format",      "version",        "kind",
-    "units",       "occurrences",    "mates",
-    "exploded",    "relations",      "motion",
-    "studies",     "assertions",     "joints",
-    "routes",      "configurations", "active_configuration",
-    "sequence",    "exploded_views", "mass_items",
-    "mass_groups", "openings",       "reaction_cases",
-    "springs",     "cuts"};
+    "format",
+    "version",
+    "kind",
+    "units",
+    "occurrences",
+    "mates",
+    "exploded",
+    "relations",
+    "motion",
+    "studies",
+    "assertions",
+    "joints",
+    "routes",
+    "configurations",
+    "active_configuration",
+    "sequence",
+    "exploded_views",
+    "mass_items",
+    "mass_groups",
+    "openings",
+    "reaction_cases",
+    "springs",
+    "cuts"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -2050,6 +2065,41 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
 
 } // namespace
 
+// The single-file form of a part: its envelope, features, configurations
+// and (with `assetBytes`) its reference images base64. Without, each image
+// is its size and a hash of its bytes: what DocumentFingerprint compares.
+static json SingleFileJson(const Document& doc, bool assetBytes) {
+  json j = DocumentEnvelope(doc);
+  j["features"] = json::array();
+  for (const auto& feature : doc.GetFeatures()) {
+    j["features"].push_back(FeatureToJson(*feature));
+  }
+  // Configurations (v31), inline (the active id is in the envelope above).
+  if (!doc.GetConfigurations().empty()) {
+    j["configurations"] = json::array();
+    for (const Configuration& c : doc.GetConfigurations())
+      j["configurations"].push_back(ConfigurationToJson(c));
+  }
+  // Reference-image bytes (v49) base64 under a document-root "assets" map so
+  // the single-file form stays self-contained. Absent when there are none.
+  json assets = json::object();
+  for (const std::string& name : ReferencedAssets(doc)) {
+    const std::vector<unsigned char>* bytes = doc.GetAsset(name);
+    if (bytes == nullptr) // an empty one is written too (see SaveDir)
+      continue;
+    if (assetBytes)
+      assets[name] = Base64Encode(*bytes);
+    else
+      assets[name] = {
+          bytes->size(),
+          std::hash<std::string_view>{}(std::string_view(
+              reinterpret_cast<const char*>(bytes->data()), bytes->size()))};
+  }
+  if (!assets.empty())
+    j["assets"] = std::move(assets);
+  return j;
+}
+
 static bool SaveImpl(const Document& doc, const std::string& path,
                      std::string* error) {
   const std::string normalized = NormalizeProjectPath(path);
@@ -2057,30 +2107,7 @@ static bool SaveImpl(const Document& doc, const std::string& path,
     return SaveDir(doc, normalized, error);
   }
   try {
-    json j = DocumentEnvelope(doc);
-    j["features"] = json::array();
-    for (const auto& feature : doc.GetFeatures()) {
-      j["features"].push_back(FeatureToJson(*feature));
-    }
-    // Configurations (v31), inline (the active id is in the envelope above).
-    if (!doc.GetConfigurations().empty()) {
-      j["configurations"] = json::array();
-      for (const Configuration& c : doc.GetConfigurations())
-        j["configurations"].push_back(ConfigurationToJson(c));
-    }
-    // Reference-image bytes (v49) base64 under a document-root "assets" map so
-    // the single-file form stays self-contained. Absent when there are none.
-    {
-      json assets = json::object();
-      for (const std::string& name : ReferencedAssets(doc)) {
-        const std::vector<unsigned char>* bytes = doc.GetAsset(name);
-        if (bytes != nullptr) // an empty one too (see SaveDir)
-          assets[name] = Base64Encode(*bytes);
-      }
-      if (!assets.empty())
-        j["assets"] = std::move(assets);
-    }
-
+    json j = SingleFileJson(doc, /*assetBytes=*/true);
     std::ofstream out(path);
     if (!out) {
       if (error)
@@ -2275,6 +2302,80 @@ static std::unique_ptr<Document> LoadImpl(const std::string& path,
   }
 }
 
+static json SingleFileAssemblyJson(const AssemblyDocument& asmDoc) {
+  json j = AssemblyEnvelope(asmDoc);
+  j["occurrences"] = json::array();
+  for (const Occurrence& o : asmDoc.GetOccurrences()) {
+    j["occurrences"].push_back(OccurrenceToJson(o));
+  }
+  j["mates"] = json::array();
+  for (const Mate& m : asmDoc.GetMates()) {
+    j["mates"].push_back(MateToJson(m));
+  }
+  if (!asmDoc.GetExplodedViews().empty()) { // absent when none (v27)
+    j["exploded"] = json::array();
+    for (const ExplodedView& v : asmDoc.GetExplodedViews())
+      j["exploded"].push_back(ExplodedViewToJson(v));
+  }
+  if (!asmDoc.GetRelations().empty()) { // absent when none (v83)
+    j["relations"] = json::array();
+    for (const Relation& r : asmDoc.GetRelations())
+      j["relations"].push_back(RelationToJson(r));
+  }
+  if (!asmDoc.GetMotionStudies().empty()) { // absent when none (v87)
+    j["motion"] = json::array();
+    for (const MotionStudy& s : asmDoc.GetMotionStudies())
+      j["motion"].push_back(MotionStudyToJson(s));
+  }
+  if (!asmDoc.GetAssertions().empty()) { // absent when none (v97)
+    j["assertions"] = json::array();
+    for (const ClearanceAssertion& a : asmDoc.GetAssertions())
+      j["assertions"].push_back(ClearanceAssertionToJson(a));
+  }
+  if (!asmDoc.GetRoutes().empty()) { // absent when none (v260)
+    j["routes"] = json::array();
+    for (const Route& rt : asmDoc.GetRoutes())
+      j["routes"].push_back(RouteToJson(rt));
+  }
+  if (!asmDoc.GetOpenings().empty()) { // absent when none (v283)
+    j["openings"] = json::array();
+    for (const Opening& o : asmDoc.GetOpenings())
+      j["openings"].push_back(OpeningToJson(o));
+  }
+  if (!asmDoc.GetCuts().empty()) { // absent when none (v296)
+    j["cuts"] = json::array();
+    for (const AssemblyCut& c : asmDoc.GetCuts())
+      j["cuts"].push_back(AssemblyCutToJson(c));
+  }
+  if (!asmDoc.GetSequence().Empty()) // v187
+    j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
+  if (!asmDoc.GetMassItems().empty()) { // v280
+    j["mass_items"] = json::array();
+    for (const MassItem& item : asmDoc.GetMassItems())
+      j["mass_items"].push_back(MassItemToJson(item));
+  }
+  if (!asmDoc.GetMassGroups().empty()) // v280
+    j["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
+  if (!asmDoc.GetReactionCases().empty()) { // v285
+    j["reaction_cases"] = json::array();
+    for (const ReactionCase& c : asmDoc.GetReactionCases())
+      j["reaction_cases"].push_back(ReactionCaseToJson(c));
+  }
+  if (!asmDoc.GetSprings().empty()) { // v294
+    j["springs"] = json::array();
+    for (const Spring& sp : asmDoc.GetSprings())
+      j["springs"].push_back(SpringToJson(sp));
+  }
+  if (asmDoc.ActiveConfiguration() != 0) // v31
+    j["active_configuration"] = asmDoc.ActiveConfiguration();
+  if (!asmDoc.GetConfigurations().empty()) {
+    j["configurations"] = json::array();
+    for (const Configuration& c : asmDoc.GetConfigurations())
+      j["configurations"].push_back(ConfigurationToJson(c));
+  }
+  return j;
+}
+
 static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
                              const std::string& path, std::string* error) {
   const std::string normalized = NormalizeProjectPath(path);
@@ -2282,76 +2383,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
     return SaveAssemblyDir(asmDoc, normalized, error);
   }
   try {
-    json j = AssemblyEnvelope(asmDoc);
-    j["occurrences"] = json::array();
-    for (const Occurrence& o : asmDoc.GetOccurrences()) {
-      j["occurrences"].push_back(OccurrenceToJson(o));
-    }
-    j["mates"] = json::array();
-    for (const Mate& m : asmDoc.GetMates()) {
-      j["mates"].push_back(MateToJson(m));
-    }
-    if (!asmDoc.GetExplodedViews().empty()) { // absent when none (v27)
-      j["exploded"] = json::array();
-      for (const ExplodedView& v : asmDoc.GetExplodedViews())
-        j["exploded"].push_back(ExplodedViewToJson(v));
-    }
-    if (!asmDoc.GetRelations().empty()) { // absent when none (v83)
-      j["relations"] = json::array();
-      for (const Relation& r : asmDoc.GetRelations())
-        j["relations"].push_back(RelationToJson(r));
-    }
-    if (!asmDoc.GetMotionStudies().empty()) { // absent when none (v87)
-      j["motion"] = json::array();
-      for (const MotionStudy& s : asmDoc.GetMotionStudies())
-        j["motion"].push_back(MotionStudyToJson(s));
-    }
-    if (!asmDoc.GetAssertions().empty()) { // absent when none (v97)
-      j["assertions"] = json::array();
-      for (const ClearanceAssertion& a : asmDoc.GetAssertions())
-        j["assertions"].push_back(ClearanceAssertionToJson(a));
-    }
-    if (!asmDoc.GetRoutes().empty()) { // absent when none (v260)
-      j["routes"] = json::array();
-      for (const Route& rt : asmDoc.GetRoutes())
-        j["routes"].push_back(RouteToJson(rt));
-    }
-    if (!asmDoc.GetOpenings().empty()) { // absent when none (v283)
-      j["openings"] = json::array();
-      for (const Opening& o : asmDoc.GetOpenings())
-        j["openings"].push_back(OpeningToJson(o));
-    }
-    if (!asmDoc.GetCuts().empty()) { // absent when none (v296)
-      j["cuts"] = json::array();
-      for (const AssemblyCut& c : asmDoc.GetCuts())
-        j["cuts"].push_back(AssemblyCutToJson(c));
-    }
-    if (!asmDoc.GetSequence().Empty()) // v187
-      j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
-    if (!asmDoc.GetMassItems().empty()) { // v280
-      j["mass_items"] = json::array();
-      for (const MassItem& item : asmDoc.GetMassItems())
-        j["mass_items"].push_back(MassItemToJson(item));
-    }
-    if (!asmDoc.GetMassGroups().empty()) // v280
-      j["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
-    if (!asmDoc.GetReactionCases().empty()) { // v285
-      j["reaction_cases"] = json::array();
-      for (const ReactionCase& c : asmDoc.GetReactionCases())
-        j["reaction_cases"].push_back(ReactionCaseToJson(c));
-    }
-    if (!asmDoc.GetSprings().empty()) { // v294
-      j["springs"] = json::array();
-      for (const Spring& sp : asmDoc.GetSprings())
-        j["springs"].push_back(SpringToJson(sp));
-    }
-    if (asmDoc.ActiveConfiguration() != 0) // v31
-      j["active_configuration"] = asmDoc.ActiveConfiguration();
-    if (!asmDoc.GetConfigurations().empty()) {
-      j["configurations"] = json::array();
-      for (const Configuration& c : asmDoc.GetConfigurations())
-        j["configurations"].push_back(ConfigurationToJson(c));
-    }
+    const json j = SingleFileAssemblyJson(asmDoc);
     std::ofstream out(path);
     if (!out) {
       if (error)
@@ -3514,6 +3546,14 @@ void RequireLists(const json& j,
 
 std::string JobFingerprint(const cam::JobDocument& job) {
   return JobBodyJson(job).dump();
+}
+
+std::string DocumentFingerprint(const Document& doc) {
+  return SingleFileJson(doc, /*assetBytes=*/false).dump();
+}
+
+std::string AssemblyFingerprint(const AssemblyDocument& asmDoc) {
+  return SingleFileAssemblyJson(asmDoc).dump();
 }
 
 std::string DrawingFingerprint(const DrawingDocument& dwg) {

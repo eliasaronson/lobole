@@ -437,6 +437,13 @@ SaveJob(const cam::JobDocument& job, const std::string& path);
 // Two jobs with the same fingerprint are the same job -- which is how the
 // undo stack knows an edit happened without every edit site saying so (R7).
 [[nodiscard]] std::string JobFingerprint(const cam::JobDocument& job);
+// A part's and an assembly's content as their single-file form carries it
+// (a reference image as its size and a hash of its bytes): two documents
+// with the same fingerprint save the same. What autosave compares a dirty
+// document against its saved content by
+// (docs/versioning/README.md#autosave-and-recovery).
+[[nodiscard]] std::string DocumentFingerprint(const Document& doc);
+[[nodiscard]] std::string AssemblyFingerprint(const AssemblyDocument& asmDoc);
 [[nodiscard]] std::expected<std::unique_ptr<cam::JobDocument>, std::string>
 LoadJob(const std::string& path);
 

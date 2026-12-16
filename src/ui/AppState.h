@@ -1352,6 +1352,13 @@ struct PartSlot {
   uint64_t drawingRendersVersion = 0;
   DrawingProjectionState drawingProjections; // stashed with the renders
   uint64_t lastSavedVersion = 0; // save stamp at the last save (dirty check)
+  // A hash of the document's content as it was opened or last saved (its
+  // DocumentIO fingerprint; 0 = not known, as for a document added since):
+  // a document whose stamp moved while its content came back to this is
+  // no unsaved work, and autosave writes no copy of it
+  // (docs/versioning/README.md#autosave-and-recovery). Kept on the slot
+  // whether or not it is the active tab.
+  uint64_t savedContent = 0;
   // Assembly tabs only (A4): referenced parts' stamps (ui::PartStamp: the
   // Version and the configurations' revision) at this assembly's last solve,
   // stashed while inactive. See AppState field.

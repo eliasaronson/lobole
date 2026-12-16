@@ -27,6 +27,7 @@
 #include "ui/StudyHost.h"
 
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <unistd.h>
@@ -299,4 +300,145 @@ TEST_CASE("Job edits are unsaved changes, and autosave sees them",
   Autosaver saver(1.0);
   saver.Prime(0.0);
   CHECK(ui::AutosaveProject(s.state, saver, 10.0) >= 1);
+}
+
+// docs/versioning/README.md#autosave-and-recovery: a project the person only
+// LOOKED at was offered back as "Recover autosave?" on its next open. A
+// rider (a washer attached to a bolt) not yet seated in a hole is re-derived
+// from its parent when its assembly is first solved, a few ULP off its saved
+// pose; the solve then puts it back on the saved bits -- and that return,
+// compared after the re-derivation, read as a move. The assembly turned
+// dirty on a tab switch, autosaved a copy identical to the saved file, and a
+// stop (dev-watch relaunching) kept it.
+TEST_CASE("Looking at an assembly whose rider re-derives off its saved pose "
+          "is not an unsaved change",
+          "[savestamp][autosave][assembly]") {
+  Saved s("rider");
+  ui::AddAssembly(s.state, "Asm");
+  uint64_t partId = 0;
+  for (const ui::PartSlot& slot : s.state.parts)
+    if (slot.kind == ui::DocKind::Part)
+      partId = slot.id;
+  REQUIRE(partId != 0);
+  AssemblyDocument& a = *s.state.assembly;
+  Occurrence parent;
+  parent.name = "Bolt";
+  parent.partId = partId;
+  parent.fixed = true;
+  parent.position = {12.3, -4.56, 7.89};
+  parent.orientation =
+      glm::angleAxis(0.7, glm::normalize(glm::dvec3(1.0, 2.0, 3.0)));
+  const uint64_t parentId = a.AddOccurrence(parent);
+  Occurrence rider;
+  rider.name = "Washer";
+  rider.partId = partId;
+  rider.attachedTo = parentId;
+  rider.attachOffset = {1.1, 2.2, 3.3};
+  rider.attachRotation = glm::angleAxis(0.3, glm::dvec3(0.0, 0.0, 1.0));
+  const uint64_t riderId = a.AddOccurrence(rider);
+  ui::SolveActiveAssembly(s.state);
+  // Saved a hair (1e-12 mm) off where its parent puts it: what a file
+  // written by another build, or rounded, holds.
+  Occurrence* w = a.FindById(riderId);
+  REQUIRE(w != nullptr);
+  w->position.x += 1e-12;
+  w->attachSearched = false; // as a fresh open has it
+  s.Save();
+  const glm::dvec3 savedPos = w->position;
+  const glm::dquat savedRot = w->orientation;
+
+  ui::SolveActiveAssembly(s.state); // what the tab switch runs
+  w = a.FindById(riderId);
+  CHECK(w->position == savedPos);
+  CHECK(w->orientation == savedRot);
+  CHECK_FALSE(ui::ProjectDirty(s.state));
+}
+
+// Whatever else makes a document's stamp move with its content as saved:
+// autosave writes no copy of it, deletes one it wrote before, and the
+// document reads saved again.
+TEST_CASE("Autosave writes no copy of a document whose content is as saved",
+          "[savestamp][autosave]") {
+  Saved s("asif");
+  ui::EnsureParts(s.state); // the app's one tab, as every project has it
+  s.Save();
+  const std::string sidecar =
+      Autosaver::SidecarPath((s.dir / "p.json").string());
+  // A copy an earlier autosave left.
+  {
+    std::ofstream(sidecar) << "{}";
+  }
+  REQUIRE(s.Doc().Regenerate()); // the stamp moves; nothing saved changes
+  REQUIRE(ui::ProjectDirty(s.state));
+  Autosaver saver(1.0);
+  saver.Prime(0.0);
+  CHECK(ui::AutosaveProject(s.state, saver, 10.0) == 0);
+  CHECK_FALSE(fs::exists(sidecar));
+  CHECK_FALSE(ui::ProjectDirty(s.state));
+
+  // A real edit is still written, dirty until saved.
+  s.Doc().SetTolerance(BoreTolerance());
+  CHECK(ui::AutosaveProject(s.state, saver, 20.0) == 1);
+  CHECK(fs::exists(sidecar));
+  CHECK(ui::ProjectDirty(s.state));
+}
+
+TEST_CASE("Autosave writes no copy of one document of several whose content "
+          "is as saved",
+          "[savestamp][autosave]") {
+  Saved s("asif_many");
+  ui::AddAssembly(s.state, "Asm");
+  s.Save();
+  const fs::path sidecar =
+      fs::path(Autosaver::SidecarDir((s.dir / "p.json").string())) /
+      "assemblies" / "Asm.json";
+  fs::create_directories(sidecar.parent_path());
+  {
+    std::ofstream(sidecar) << "{}";
+  }
+  s.state.assembly->MarkEdited();
+  REQUIRE(ui::ProjectDirty(s.state));
+  Autosaver saver(1.0);
+  saver.Prime(0.0);
+  CHECK(ui::AutosaveProject(s.state, saver, 10.0) == 0);
+  CHECK_FALSE(fs::exists(sidecar));
+  CHECK_FALSE(ui::ProjectDirty(s.state));
+
+  units::System sys;
+  sys.mass = units::Mass::Pound;
+  s.state.assembly->SetUnits(sys);
+  CHECK(ui::AutosaveProject(s.state, saver, 20.0) == 1);
+  CHECK(fs::exists(sidecar));
+}
+
+// A project saved under another name -- Save As, or a script that opened one
+// project and saved what it made as another -- leaves the first project's
+// autosave as stale as a save of it would: its work is saved, elsewhere.
+TEST_CASE("Saving under another name clears the autosave of the project it "
+          "was",
+          "[savestamp][autosave]") {
+  Saved s("saveas");
+  const std::string before = (s.dir / "p.json").string();
+  {
+    std::ofstream(Autosaver::SidecarPath(before)) << "{}";
+  }
+  fs::create_directories(Autosaver::SidecarDir(before));
+  ui::MarkProjectSaved(s.state, (s.dir / "q.json").string(), "save");
+  CHECK_FALSE(fs::exists(Autosaver::SidecarPath(before)));
+  CHECK_FALSE(fs::exists(Autosaver::SidecarDir(before)));
+}
+
+// The other side: recovered work is unsaved whatever it holds, so the
+// content check never takes it for the saved file and drops its copy.
+TEST_CASE("Recovered work is autosaved even when it holds what was saved",
+          "[savestamp][autosave]") {
+  Saved s("recovered");
+  const std::string project = (s.dir / "p.json").string();
+  ui::MarkProjectRecovered(s.state, project);
+  REQUIRE(ui::ProjectDirty(s.state));
+  Autosaver saver(1.0);
+  saver.Prime(0.0);
+  CHECK(ui::AutosaveProject(s.state, saver, 10.0) == 1);
+  CHECK(fs::exists(Autosaver::SidecarPath(project)));
+  CHECK(ui::ProjectDirty(s.state));
 }
