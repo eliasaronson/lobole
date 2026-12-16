@@ -137,11 +137,21 @@ const MethodDoc RequirementMethods[] = {
      "study_result {document, study, quantity: max_displacement|"
      "max_von_mises|factor_of_safety|buckling_factor|max_plastic_strain|"
      "max_temperature|temperature_margin|member_stress|member_fos|"
-     "torsional_stiffness|displacement_at, member?, rotation?, at?, "
-     "case?} (on a BEAM study, docs/simulation/README.md#beam-studies: the "
+     "torsional_stiffness|displacement_at|member_axial_max|"
+     "member_axial_min|member_stress_ratio|member_buckling_ratio|"
+     "member_strain_energy|stress_ratio|buckling_ratio, member?, rotation?, "
+     "at?, case?} (on a BEAM study, docs/simulation/README.md#beam-studies: "
+     "the "
      "worst over its cases unless `case` names one; max_von_mises is the "
      "largest combined stress, factor_of_safety the least member's, "
-     "member_stress MPa and member_fos with `member` (a body's name), "
+     "member_stress MPa and member_fos with `member` (a body's name), so "
+     "too member_axial_max and member_axial_min (N, signed, tension "
+     "positive: the most tensile, the most compressive), "
+     "member_strain_energy mJ, member_stress_ratio (the combined stress over "
+     "what its case allows) and member_buckling_ratio (its compression times "
+     "the case's factor over its Euler load, refused on a bent member); "
+     "stress_ratio and buckling_ratio are the worst member's, the members "
+     "nothing judged listed as not_judged, "
      "torsional_stiffness N*m/deg with `rotation` {points_mm, "
      "axis_origin_mm, axis_dir}, the least over the cases with one couple "
      "about that axis, displacement_at mm at the node nearest `at`; on a "
@@ -1986,6 +1996,26 @@ Taken MeasureBeamResult(ui::AppState& state, const json& m, const json& r,
       t.detail["case"] = at;
     return best;
   };
+  if (const fem::beam::MemberQuantity* mq = fem::beam::MemberQuantityOf(q)) {
+    std::vector<fem::beam::MemberReadings> read;
+    for (const json* c : cases) {
+      fem::beam::MemberReadings& one = read.emplace_back();
+      one.caseName = c->at("name").get<std::string>();
+      for (const json& row : c->at("members")) {
+        const json& v = row.at(mq->rowKey);
+        one.rows.push_back(
+            {row.at("name").get<std::string>(),
+             v.is_null() ? std::nullopt : std::optional(v.get<double>()),
+             row.at("axial_min_n").get<double>() < 0.0});
+      }
+    }
+    fem::beam::BeamQuantityReading best = fem::beam::WorstOverMembers(
+        *mq, m.value("member", std::string()), read);
+    t.value = best.value;
+    t.unit = best.unit;
+    t.detail = std::move(best.detail);
+    return t;
+  }
   if (q == "max_displacement") {
     t.value = worst(
         [](const json& c) -> std::optional<double> {
@@ -2097,11 +2127,9 @@ Taken MeasureBeamResult(ui::AppState& state, const json& m, const json& r,
     t.unit = "mm";
     t.detail["node_offset_mm"] = std::isfinite(off) ? json(off) : json(nullptr);
   } else {
-    throw std::runtime_error(
-        "a beam study answers max_displacement, max_von_mises, "
-        "factor_of_safety, member_stress, member_fos, torsional_stiffness and "
-        "displacement_at; " +
-        q + " is not one of them");
+    throw std::runtime_error("a beam study answers " +
+                             fem::beam::BeamQuantityList() + "; " + q +
+                             " is not one of them");
   }
   return t;
 }
@@ -2296,7 +2324,8 @@ Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
   }
   const std::string q = m.at("quantity").get<std::string>();
   const bool beamOnly = q == "member_stress" || q == "member_fos" ||
-                        q == "torsional_stiffness" || q == "displacement_at";
+                        q == "torsional_stiffness" || q == "displacement_at" ||
+                        fem::beam::MemberQuantityOf(q) != nullptr;
   if (r.value("model", std::string()) == "beam")
     return MeasureBeamResult(state, m, r, src, sid);
   if (beamOnly)
@@ -5088,12 +5117,6 @@ ResolvedVarScope ResolveSweepVariableScope(ui::AppState& state,
                            scope->dump());
 }
 
-bool IsBeamQuantitySupported(const std::string& q) {
-  return q == "max_displacement" || q == "max_von_mises" ||
-         q == "factor_of_safety" || q == "member_stress" || q == "member_fos" ||
-         q == "torsional_stiffness" || q == "displacement_at";
-}
-
 PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
                               const std::vector<PlannedVar>& vars) {
   PlannedModel plan;
@@ -5385,10 +5408,8 @@ PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
               "at each); a sweep solves in-house";
       else if (st->IsBeam() && kind != "study_result")
         why = "a beam study answers study_result";
-      else if (st->IsBeam() && !IsBeamQuantitySupported(q))
-        why = "a beam study answers max_displacement, max_von_mises, "
-              "factor_of_safety, member_stress, member_fos, "
-              "torsional_stiffness and displacement_at; " +
+      else if (st->IsBeam() && !fem::beam::IsBeamQuantity(q))
+        why = "a beam study answers " + fem::beam::BeamQuantityList() + "; " +
               q + " is not swept";
       else if (!st->IsBeam() && kind == "study_probe" &&
                (r.measure.contains("readings") || r.measure.contains("at")))
@@ -7386,6 +7407,12 @@ SnapshotReportedStates(ui::AppState& state) {
     if (r.Kind() == "reported")
       out.emplace_back(r.id, RowOf(state, r).state);
   return out;
+}
+
+std::vector<RequirementChange> RequirementChangesAfterCall(
+    ui::AppState& state,
+    const std::vector<std::pair<uint64_t, std::string>>& beforeReported) {
+  return CollectRequirementChanges(state, beforeReported);
 }
 
 nlohmann::json RefreshRequirementsAfterCall(

@@ -1,0 +1,59 @@
+{
+  "format": "designer-document",
+  "version": 303,
+  "kind": "simulation",
+  "subject": {
+    "kind": "part",
+    "document": 2,
+    "name": "Frame"
+  },
+  "mesh": {
+    "size": 0.0
+  },
+  "studies": [
+    {
+      "id": 10,
+      "allowable_mpa": 290.0,
+      "buckling_safety_factor": 1.5,
+      "buckling_safety_factor_expr": "factor",
+      "load_cases": [
+        {"name": "Corner", "weight": 1.0},
+        {
+          "name": "Rollover",
+          "weight": 1.0,
+          "allowable_mpa": 180.0,
+          "allowable_mpa_expr": "welded",
+          "buckling_safety_factor": 1.0
+        }
+      ],
+      "loads": [
+        {
+          "id": 11,
+          "magnitude": 0.0,
+          "points_mm": [[0.0, 0.0, 0.0]],
+          "type": "fixed"
+        },
+        {
+          "case": "Corner",
+          "direction": [0.0, 1.0, 0.0],
+          "id": 12,
+          "magnitude": 500.0,
+          "points_mm": [[0.0, 0.0, 600.0]],
+          "type": "force"
+        },
+        {
+          "case": "Rollover",
+          "direction": [0.0, 0.0, -1.0],
+          "id": 13,
+          "magnitude": 20000.0,
+          "points_mm": [[0.0, 0.0, 600.0]],
+          "type": "force"
+        }
+      ],
+      "mesh_size": 0.0,
+      "model": "beam",
+      "name": "Post",
+      "type": "Study"
+    }
+  ]
+}

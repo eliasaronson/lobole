@@ -2492,6 +2492,21 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             REQUIRE(l != nullptr);
             CHECK(l->hasDirection == row[2].get<bool>());
           }
+        // What a beam study, or the case named, allows its members (vNEXT).
+        if (expect.contains("beam_limits"))
+          for (const nlohmann::json& row : expect.at("beam_limits")) {
+            const fem::Study* st = sim.FindStudy(row[0].get<uint64_t>());
+            REQUIRE(st != nullptr);
+            const std::string name = row[1].get<std::string>();
+            const int c = st->FindLoadCase(name);
+            REQUIRE((name.empty() || c >= 0));
+            const fem::BeamLimits& l =
+                name.empty() ? st->limits : st->loadCases[c].limits;
+            CHECK(l.allowableMPa.value == row[2].get<double>());
+            CHECK(l.allowableMPa.expr == row[3].get<std::string>());
+            CHECK(l.bucklingSafety.value == row[4].get<double>());
+            CHECK(l.bucklingSafety.expr == row[5].get<std::string>());
+          }
         if (expect.contains("next_id_above"))
           CHECK(sim.NextId() > expect.at("next_id_above").get<uint64_t>());
       };

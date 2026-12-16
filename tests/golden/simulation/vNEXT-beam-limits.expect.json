@@ -1,0 +1,11 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Frame"},
+  "studies": [[10, "Post", true]],
+  "beam_studies": [[10, "beam", "static"]],
+  "beam_limits": [
+    [10, "", 290.0, "", 1.5, "factor"],
+    [10, "Corner", 0.0, "", 0.0, ""],
+    [10, "Rollover", 180.0, "welded", 1.0, ""]
+  ],
+  "next_id_above": 13
+}

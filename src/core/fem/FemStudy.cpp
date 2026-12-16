@@ -124,6 +124,30 @@ std::string StudyModelRefusal(StudyModel model, AnalysisType type) {
   return {};
 }
 
+std::string BeamLimitsRefusal(const Study& study) {
+  const auto judge = [&](const BeamLimits& l, const std::string& of) {
+    if (!study.IsBeam() && l.Any())
+      return of + " states an allowable stress or a buckling safety factor, "
+                  "and only a beam study (model: beam) holds its members to "
+                  "them: set both to 0 first";
+    const auto below = [](const ExprValue& v) {
+      return !v.Bound() && !(v.value >= 0.0);
+    };
+    if (below(l.allowableMPa))
+      return of + ": allowable_mpa is a stress above 0 (MPa), or 0 for the "
+                  "one it inherits";
+    if (below(l.bucklingSafety))
+      return of + ": buckling_safety_factor is above 0, or 0 for the one it "
+                  "inherits";
+    return std::string();
+  };
+  std::string why = judge(study.limits, "the study");
+  for (size_t i = 0; i < study.loadCases.size() && why.empty(); i++)
+    why = judge(study.loadCases[i].limits,
+                "load case '" + study.loadCases[i].name + "'");
+  return why;
+}
+
 std::string LoadModelRefusal(StudyModel model, const Load& load) {
   const std::string what =
       std::string("a ") + LoadTypeToString(load.type) + " load";
@@ -964,6 +988,19 @@ void Study::VisitExprs(const ExprVisitor& visit) {
   for (size_t i = 0; i < loadCases.size(); i++)
     visit({loadCases[i].weight, ExprQuantity::Other,
            "load_cases/" + std::to_string(i) + "/weight"});
+  // A beam study's limits, its own and its cases'.
+  if (IsBeam()) {
+    visit({limits.allowableMPa, ExprQuantity::Other, "allowable_mpa"});
+    visit(
+        {limits.bucklingSafety, ExprQuantity::Other, "buckling_safety_factor"});
+    for (size_t i = 0; i < loadCases.size(); i++) {
+      const std::string at = "load_cases/" + std::to_string(i);
+      visit({loadCases[i].limits.allowableMPa, ExprQuantity::Other,
+             at + "/allowable_mpa"});
+      visit({loadCases[i].limits.bucklingSafety, ExprQuantity::Other,
+             at + "/buckling_safety_factor"});
+    }
+  }
   if (type == AnalysisType::Topology) {
     visit({volumeFraction, ExprQuantity::Other, "volume_fraction"});
     visit({filterRadius, ExprQuantity::Length, "filter_radius"});
@@ -987,8 +1024,11 @@ std::string StudyFieldWords(const Study& study, const std::string& path) {
   if (head == "load_cases") {
     const size_t i = std::stoul(path.substr(slash + 1));
     return "load case '" +
-           (i < study.loadCases.size() ? study.loadCases[i].name : "") +
-           "' weight";
+           (i < study.loadCases.size() ? study.loadCases[i].name : "") + "' " +
+           (path.ends_with("/allowable_mpa") ? "allowable"
+            : path.ends_with("/buckling_safety_factor")
+                ? "buckling safety factor"
+                : "weight");
   }
   std::string words = head;
   std::replace(words.begin(), words.end(), '_', ' ');

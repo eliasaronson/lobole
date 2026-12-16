@@ -33,6 +33,7 @@
 #include "core/sketch/SketchSolver.h"
 #include "remote/AnswerReadBack.h"
 #include "remote/RemoteAssembly.h"
+#include "remote/RemoteBeamSizing.h"
 #include "remote/RemoteCam.h"
 #include "remote/RemoteConfigurations.h"
 #include "remote/RemoteContact.h"
@@ -1605,6 +1606,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
               *parked->params);
         if (!parked->wait)
           parked->wait = remote::ParkRequirementsRequest(
+              state, parked->request.method, parked->request.params);
+        if (!parked->wait)
+          parked->wait = remote::ParkBeamSizingRequest(
               state, parked->request.method, parked->request.params);
         if (!parked->wait)
           parked->wait = remote::ParkSettingsRequest(

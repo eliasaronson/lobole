@@ -60,8 +60,10 @@ struct Prepared {
   }
 };
 
-bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
-             std::string* error, std::string* code) {
+// The study's numbers and the part's members (StudyInputs), and the
+// StudyProblem code of a refusal.
+bool Gather(const Document& doc, const Study& studyIn, StudyInputs& out,
+            std::string* error, std::string* code) {
   const auto failAs = [&](const char* c, std::string why) {
     if (error)
       *error = std::move(why);
@@ -83,8 +85,11 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
   for (const Load& l : study.loads)
     if (const std::string why = LoadModelRefusal(study.model, l); !why.empty())
       return failAs("anchor", "load " + std::to_string(l.id) + ": " + why);
+  if (const std::string why = BeamLimitsRefusal(study); !why.empty())
+    return fail(why);
 
-  PartMembers part = MembersOfPart(doc);
+  PartMembers& part = out.part;
+  part = MembersOfPart(doc);
   // Each member in the material its body is solved with: the study's own,
   // else the body's library row.
   for (MemberInput& m : part.members) {
@@ -101,6 +106,55 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
     m.material.yieldMPa = row.yieldMPa;
     m.material.name = row.name;
   }
+  return true;
+}
+
+// What case `c` allows (docs/simulation/README.md#what-a-case-allows): its
+// own, else the study's, else the members' yields and a factor of 1. False
+// with the reason for an expression that gives nothing to hold to.
+bool LimitsOf(const Study& study, const LoadCase* c, CaseLimits& out,
+              std::string* error) {
+  const auto pick = [&](const ExprValue& own, const ExprValue& shared,
+                        double none, const char* what, double& into) {
+    into = none;
+    for (const ExprValue* v : {&own, &shared}) {
+      if (v->value == 0.0 && !v->Bound())
+        continue;
+      if (!(v->value > 0.0) || !std::isfinite(v->value)) {
+        if (error)
+          *error = std::string(what) + " '" + v->expr + "' is " +
+                   std::to_string(v->value) + ", and it has to be above 0";
+        return false;
+      }
+      into = v->value;
+      return true;
+    }
+    return true;
+  };
+  const BeamLimits none;
+  const BeamLimits& own = c != nullptr ? c->limits : none;
+  return pick(own.allowableMPa, study.limits.allowableMPa, 0.0, "allowable_mpa",
+              out.allowableMPa) &&
+         pick(own.bucklingSafety, study.limits.bucklingSafety, 1.0,
+              "buckling_safety_factor", out.bucklingSafety);
+}
+
+bool Prepare(const StudyInputs& in, Prepared& out, std::string* error,
+             std::string* code) {
+  const auto failAs = [&](const char* c, std::string why) {
+    if (error)
+      *error = std::move(why);
+    if (code)
+      *code = c;
+    return false;
+  };
+  const auto fail = [&](std::string why) {
+    return failAs("plan", std::move(why));
+  };
+  Study& study = out.study;
+  study = in.study;
+  const PartMembers& part = in.part;
+  std::string err;
 
   // Every point a load names, in order; the model gives each a node.
   std::vector<Anchor> anchors;
@@ -166,6 +220,14 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
     names.push_back("");
   for (const LoadCase& c : study.loadCases)
     names.push_back(c.name);
+  for (size_t c = 0; c < names.size(); c++)
+    if (!LimitsOf(study,
+                  study.loadCases.empty() ? nullptr : &study.loadCases[c],
+                  run->limits.emplace_back(), &err))
+      return failAs("expression",
+                    (names[c].empty() ? std::string()
+                                      : "load case '" + names[c] + "': ") +
+                        err);
   std::vector<CaseLoads>& cases = out.cases;
   for (const std::string& name : names) {
     CaseLoads c;
@@ -294,9 +356,10 @@ bool SolveByGroups(const Prepared& p, Solution& out, SolveFn solve,
 
 std::vector<StudyProblem> CheckBeamStudy(const Document& doc,
                                          const Study& study) {
+  StudyInputs in;
   Prepared p;
   std::string err, code;
-  if (Prepare(doc, study, p, &err, &code))
+  if (Gather(doc, study, in, &err, &code) && Prepare(in, p, &err, &code))
     return {};
   StudyProblem problem;
   problem.code = code;
@@ -304,10 +367,22 @@ std::vector<StudyProblem> CheckBeamStudy(const Document& doc,
   return {problem};
 }
 
-bool RunBeamStudy(const Document& doc, const Study& studyIn, StudyRuntime& rt,
+bool GatherStudyInputs(const Document& doc, const Study& study,
+                       StudyInputs& out, std::string* error) {
+  return Gather(doc, study, out, error, nullptr);
+}
+
+bool RunBeamStudy(const Document& doc, const Study& study, StudyRuntime& rt,
                   std::string* error, const SolveOptions& options) {
+  StudyInputs in;
+  return GatherStudyInputs(doc, study, in, error) &&
+         RunBeamStudy(in, rt, error, options);
+}
+
+bool RunBeamStudy(const StudyInputs& in, StudyRuntime& rt, std::string* error,
+                  const SolveOptions& options) {
   Prepared p;
-  if (!Prepare(doc, studyIn, p, error, nullptr))
+  if (!Prepare(in, p, error, nullptr))
     return false;
   const auto fail = [&](std::string why) {
     if (error)
@@ -417,7 +492,100 @@ glm::dvec3 EvalPointVec3(const nlohmann::json& v, const SymbolTable& symbols,
   return out;
 }
 
+constexpr MemberQuantity kMemberQuantities[] = {
+    {"member_axial_max", "axial_max_n", "N"},
+    {"member_axial_min", "axial_min_n", "N", true},
+    {"member_stress_ratio", "stress_ratio", ""},
+    {"member_buckling_ratio", "buckling_ratio", ""},
+    {"member_strain_energy", "strain_energy_mj", "mJ"},
+    {"stress_ratio", "stress_ratio", "", false, false},
+    {"buckling_ratio", "buckling_ratio", "", false, false},
+};
+constexpr const char* kFrameQuantities[] = {
+    "max_displacement", "max_von_mises", "factor_of_safety",
+    "member_stress",    "member_fos",    "torsional_stiffness",
+    "displacement_at"};
+
+std::optional<double> ReadingOf(const MemberQuantity& q, const ModelMember& m,
+                                const MemberPeak& p, const CaseLimits& limits) {
+  const std::string key = q.rowKey;
+  if (key == "axial_max_n")
+    return p.axialMax;
+  if (key == "axial_min_n")
+    return p.axialMin;
+  if (key == "strain_energy_mj")
+    return p.strainEnergyMJ;
+  const MemberRatios r = RatiosOf(m, p, limits);
+  return key == "stress_ratio" ? r.stress : r.buckling;
+}
+
 } // namespace
+
+const MemberQuantity* MemberQuantityOf(const std::string& quantity) {
+  for (const MemberQuantity& q : kMemberQuantities)
+    if (quantity == q.name)
+      return &q;
+  return nullptr;
+}
+
+std::string BeamQuantityList() {
+  std::string out;
+  for (const char* q : kFrameQuantities)
+    out += (out.empty() ? "" : ", ") + std::string(q);
+  for (const MemberQuantity& q : kMemberQuantities)
+    out += std::string(", ") + q.name;
+  return out;
+}
+
+bool IsBeamQuantity(const std::string& quantity) {
+  return MemberQuantityOf(quantity) != nullptr ||
+         std::any_of(std::begin(kFrameQuantities), std::end(kFrameQuantities),
+                     [&](const char* q) { return quantity == q; });
+}
+
+BeamQuantityReading WorstOverMembers(const MemberQuantity& q,
+                                     const std::string& member,
+                                     const std::vector<MemberReadings>& cases) {
+  BeamQuantityReading out;
+  out.unit = q.unit;
+  const bool buckling = std::string(q.rowKey) == "buckling_ratio";
+  std::optional<double> best;
+  bool found = false;
+  std::vector<std::string> missed;
+  for (const MemberReadings& c : cases)
+    for (const MemberReadings::Row& row : c.rows) {
+      if (!member.empty() && row.member != member)
+        continue;
+      found = true;
+      if (!row.value) {
+        // A bent member that is never compressed has nothing to buckle.
+        if ((!buckling || row.compressed || !member.empty()) &&
+            std::find(missed.begin(), missed.end(), row.member) == missed.end())
+          missed.push_back(row.member);
+        continue;
+      }
+      if (best && (q.least ? *row.value >= *best : *row.value <= *best))
+        continue;
+      best = row.value;
+      out.detail["case"] = c.caseName;
+      out.detail["member"] = row.member;
+    }
+  if (!found)
+    throw std::runtime_error("the beam study has no member '" + member +
+                             "' (its members are named by their bodies)");
+  if (!best)
+    throw std::runtime_error(
+        buckling ? "no buckling ratio: " +
+                       (member.empty() ? "every member is bent"
+                                       : "'" + member + "' is bent") +
+                       ", and Euler's load is a straight member's"
+                 : "no stress ratio: no allowable is stated (set_study "
+                   "allowable_mpa) and the material has no yield strength");
+  out.value = *best;
+  if (!missed.empty())
+    out.detail["not_judged"] = missed;
+  return out;
+}
 
 BeamQuantityReading ReadStudyQuantity(const Study& study,
                                       const StudyRuntime& rt,
@@ -465,6 +633,21 @@ BeamQuantityReading ReadStudyQuantity(const Study& study,
     return best;
   };
 
+  if (const MemberQuantity* mq = MemberQuantityOf(q)) {
+    std::vector<MemberReadings> cases;
+    for (const size_t k : caseIndices) {
+      const CaseResult& cr = run.solution.cases[k];
+      MemberReadings& c = cases.emplace_back();
+      c.caseName = cr.name;
+      const std::vector<MemberPeak> peaks = MemberPeaks(model, cr);
+      for (size_t i = 0; i < peaks.size(); i++)
+        c.rows.push_back(
+            {model.members[i].body,
+             ReadingOf(*mq, model.members[i], peaks[i], run.limits[k]),
+             peaks[i].axialMin < 0.0});
+    }
+    return WorstOverMembers(*mq, measure.value("member", std::string()), cases);
+  }
   if (q == "max_displacement") {
     out.value = worst(
         [](size_t, const CaseResult& c) -> std::optional<double> {
@@ -613,11 +796,8 @@ BeamQuantityReading ReadStudyQuantity(const Study& study,
     out.detail["node_offset_mm"] =
         std::isfinite(off) ? nlohmann::json(off) : nlohmann::json(nullptr);
   } else {
-    throw std::runtime_error(
-        "a beam study answers max_displacement, max_von_mises, "
-        "factor_of_safety, member_stress, member_fos, torsional_stiffness and "
-        "displacement_at; " +
-        q + " is not one of them");
+    throw std::runtime_error("a beam study answers " + BeamQuantityList() +
+                             "; " + q + " is not one of them");
   }
   return out;
 }

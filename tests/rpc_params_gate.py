@@ -52,12 +52,15 @@ DISPATCHER_KEYS = {"expect_revision": "revision"}
 # simulation it acts on (ResolveSimulationSlot in RemoteSimulation.cpp,
 # docs/scripting/rpc.md#simulations). A row of that module lists it; the
 # branch never reads it. `exit_simulation`, `list_simulations` and
-# `add_simulation` return before it is read.
+# `add_simulation` return before it is read, as do `size_members` (whose
+# `studies` name a simulation each) and its result.
 MODULE_DISPATCHER_KEYS = {
     "RemoteSimulation.cpp": ({"simulation"}, {"exit_simulation",
                                               "list_simulations",
                                               "add_simulation",
-                                              "adopt_results"}),
+                                              "adopt_results",
+                                              "size_members",
+                                              "size_members_result"}),
 }
 
 

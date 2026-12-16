@@ -71,6 +71,29 @@ fem::Participant ParticipantFromJson(const json& pj) {
   return pt;
 }
 
+// vNEXT: what a beam study, or a load case of one, holds its members to
+// (docs/simulation/README.md#what-a-case-allows); each absent when not
+// stated, so every study saved before re-saves as it was.
+void WriteBeamLimits(json& j, const fem::BeamLimits& l) {
+  const auto put = [&](const char* key, const ExprValue& v) {
+    if (v.value == 0.0 && !v.Bound())
+      return;
+    j[key] = v.value;
+    WriteExprText(j, key, v.expr);
+  };
+  put("allowable_mpa", l.allowableMPa);
+  put("buckling_safety_factor", l.bucklingSafety);
+}
+
+fem::BeamLimits ReadBeamLimits(const json& j) {
+  fem::BeamLimits l;
+  l.allowableMPa = j.value("allowable_mpa", 0.0);
+  l.allowableMPa.expr = ReadExprText(j, "allowable_mpa");
+  l.bucklingSafety = j.value("buckling_safety_factor", 0.0);
+  l.bucklingSafety.expr = ReadExprText(j, "buckling_safety_factor");
+  return l;
+}
+
 json RefinementToJson(const fem::Refinement& r) {
   json rj = {{"face", ElementRefJson(r.face)}, {"size", r.size.value}};
   if (r.occurrenceId != 0)
@@ -196,9 +219,11 @@ json StudyToJson(const fem::Study& s) {
     for (const fem::LoadCase& c : s.loadCases) {
       json cj = {{"name", c.name}, {"weight", c.weight.value}};
       WriteExprText(cj, "weight", c.weight.expr);
+      WriteBeamLimits(cj, c.limits);
       j["load_cases"].push_back(std::move(cj));
     }
   }
+  WriteBeamLimits(j, s.limits);
   // A static study of a topology result (v152).
   if (s.shapeFrom.study != 0) {
     json sj = {{"study", s.shapeFrom.study}};
@@ -478,6 +503,10 @@ fem::Study StudyFromJson(const json& j) {
                               "keep_faces",
                               "keep_outs",
                               "load_cases",
+                              "allowable_mpa",
+                              "allowable_mpa_expr",
+                              "buckling_safety_factor",
+                              "buckling_safety_factor_expr",
                               "shape_from",
                               "mesh_size",
                               "mesh_size_expr",
@@ -607,12 +636,16 @@ fem::Study StudyFromJson(const json& j) {
     s.keepOuts.push_back(std::move(k));
   }
   for (const json& cj : j.value("load_cases", json::array())) {
-    readctx::RefuseUnknownKeys(cj, {"name", "weight", "weight_expr"},
-                               "study load case");
+    readctx::RefuseUnknownKeys(
+        cj,
+        {"name", "weight", "weight_expr", "allowable_mpa", "allowable_mpa_expr",
+         "buckling_safety_factor", "buckling_safety_factor_expr"},
+        "study load case");
     fem::LoadCase c;
     c.name = cj.at("name").get<std::string>();
     c.weight = cj.value("weight", 1.0);
     c.weight.expr = ReadExprText(cj, "weight");
+    c.limits = ReadBeamLimits(cj);
     // A load names its case, so two of one name are one case listed twice
     // (set_study refuses it too), and a save would keep neither apart.
     for (const fem::LoadCase& have : s.loadCases)
@@ -621,6 +654,9 @@ fem::Study StudyFromJson(const json& j) {
                                  "' is listed twice");
     s.loadCases.push_back(std::move(c));
   }
+  s.limits = ReadBeamLimits(j);
+  if (const std::string why = fem::BeamLimitsRefusal(s); !why.empty())
+    throw std::runtime_error("study " + std::to_string(s.id) + ": " + why);
   if (j.contains("shape_from")) {
     const json& sj = j.at("shape_from");
     readctx::RefuseUnknownKeys(sj, {"study", "whole", "threshold"},

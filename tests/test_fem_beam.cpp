@@ -502,3 +502,103 @@ TEST_CASE("Beam: the result drawn on a tube is the beam's at its surface",
   CHECK(SampleSurface(model, r, 0, {0, c, 0}, MemberField::FactorOfSafety)
             .value == Approx(kSteel.yieldMPa / rootCombined).epsilon(1e-12));
 }
+
+TEST_CASE("Beam: a strut's buckling ratio is its force over Euler's load",
+          "[fem][beam]") {
+  // 1200 mm, braced by a tie at 800: Euler's length is the 800 below it.
+  const double od = 25.4, wall = 1.65, force = 5000.0;
+  const std::vector<MemberInput> members = {
+      Member("Strut", {{0, 0, 0}, {0, 0, 1200}}, od, wall),
+      Member("Tie", {{0, 0, 800}, {600, 0, 800}}, od, wall),
+      Member("Bent", {{0, 2000, 0}, {0, 2000, 500}, {300, 2000, 900}})};
+  const FrameModel m =
+      Build(members, {At({0, 0, 0}), At({0, 0, 1200}), At({600, 0, 800})});
+  CHECK(m.members[0].bucklingLengthMm == Approx(800.0));
+  CHECK(m.members[1].bucklingLengthMm == Approx(600.0));
+  CHECK(m.members[2].bent);
+  CHECK_FALSE(EulerLoadN(m.members[2]).has_value());
+  const double pi = std::numbers::pi;
+  const double i = pi / 64 * (std::pow(od, 4) - std::pow(od - 2 * wall, 4));
+  const double euler = pi * pi * 210000.0 * i / (800.0 * 800.0);
+  REQUIRE(EulerLoadN(m.members[0]).has_value());
+  CHECK(*EulerLoadN(m.members[0]) == Approx(euler));
+
+  // The strut alone, so its force is the load's.
+  const FrameModel alone =
+      Build({Member("Strut", {{0, 0, 0}, {0, 0, 800}}, od, wall)},
+            {At({0, 0, 0}), At({0, 0, 800})});
+  for (const double sign : {-1.0, 1.0}) {
+    const CaseResult r =
+        SolveOne(alone, {Fixed(alone.anchorNodes[0])},
+                 {{alone.anchorNodes[1], {0, 0, sign * force, 0, 0, 0}}});
+    const MemberPeak p = MemberPeaks(alone, r)[0];
+    const MemberRatios ratios =
+        RatiosOf(alone.members[0], p, CaseLimits{290.0, 1.5});
+    REQUIRE(ratios.buckling.has_value());
+    CHECK(*ratios.buckling ==
+          Approx(sign < 0 ? 1.5 * force / euler : 0.0).margin(1e-9));
+    REQUIRE(ratios.stress.has_value());
+    CHECK(*ratios.stress == Approx(p.combined / 290.0));
+    // No allowable stated: the material's yield.
+    CHECK(*RatiosOf(alone.members[0], p, CaseLimits{}).stress ==
+          Approx(p.combined / 435.0));
+  }
+}
+
+TEST_CASE("Beam: a two-bar truss pushes one bar and pulls the other",
+          "[fem][beam]") {
+  const FrameModel m =
+      Build({Member("Left", {{-500, 0, 0}, {0, 0, 500}}),
+             Member("Right", {{500, 0, 0}, {0, 0, 500}})},
+            {At({-500, 0, 0}), At({500, 0, 0}), At({0, 0, 500})});
+  const double force = 1000.0;
+  const CaseResult r =
+      SolveOne(m, {Fixed(m.anchorNodes[0], 1), Fixed(m.anchorNodes[1], 2)},
+               {{m.anchorNodes[2], {force, 0, 0, 0, 0, 0}}});
+  const std::vector<MemberPeak> p = MemberPeaks(m, r);
+  // Pushed towards +x: the left bar pulls and the right one pushes, each
+  // P / (2 cos 45). The joints are rigid, which takes a part in a thousand.
+  const double bar = force / std::sqrt(2.0);
+  CHECK(p[0].axialMax == Approx(bar).epsilon(0.005));
+  CHECK(p[0].axialMin == Approx(bar).epsilon(0.005));
+  CHECK(p[1].axialMax == Approx(-bar).epsilon(0.005));
+  CHECK(p[1].axialMin == Approx(-bar).epsilon(0.005));
+  CHECK(p[1].axial == Approx(bar).epsilon(0.005));
+}
+
+TEST_CASE("Beam: the members' strain energy is the work the loads do",
+          "[fem][beam]") {
+  // Bent, twisted, sheared and pulled at once, on a frame with a corner.
+  const FrameModel m =
+      Build({Member("Post", {{0, 0, 0}, {0, 0, 400}}, 25.4, 1.65),
+             Member("Arm", {{0, 0, 400}, {300, 0, 400}}, 19.05, 1.245),
+             Member("Out", {{300, 0, 400}, {300, 150, 400}}, 16.0, 1.0)},
+            {At({0, 0, 0}), At({300, 150, 400})});
+  const std::array<double, 6> f = {120.0, -80.0, -400.0, 5000.0, 0.0, 9000.0};
+  const CaseResult r =
+      SolveOne(m, {Fixed(m.anchorNodes[0])}, {{m.anchorNodes[1], f}});
+  double work = 0.0, stored = 0.0;
+  for (int k = 0; k < 6; k++)
+    work += 0.5 * f[k] * r.u[m.anchorNodes[1]][k];
+  for (const MemberPeak& p : MemberPeaks(m, r)) {
+    CHECK(p.strainEnergyMJ > 0.0);
+    stored += p.strainEnergyMJ;
+  }
+  CHECK(stored == Approx(work).epsilon(1e-6));
+
+  // A line load: half the work of w over the deflection, and the moment
+  // between the nodes is a parabola, which the end values alone miss.
+  const FrameModel beam =
+      Build({Member("Beam", {{0, 0, 0}, {1000, 0, 0}}, 25.4, 1.65, 1)},
+            {At({0, 0, 0})});
+  const CaseResult g =
+      SolveOne(beam, {Fixed(beam.anchorNodes[0])}, {}, glm::dvec3(0, 0, -9.81));
+  const Section& s = beam.members[0].section;
+  const double w = 9.81 * 7850.0 * s.area * 1e-9, L = 1000.0;
+  const double bending =
+      w * w * std::pow(L, 5) / (40.0 * kSteel.youngMPa * s.inertia);
+  const double shearing = w * w * std::pow(L, 3) /
+                          (6.0 * s.shearFactor * kSteel.ShearMPa() * s.area);
+  CHECK(MemberPeaks(beam, g)[0].strainEnergyMJ ==
+        Approx(bending + shearing).epsilon(1e-6));
+}

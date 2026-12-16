@@ -44,6 +44,9 @@ class AssemblyDocument;
 class Document;
 
 namespace fem {
+namespace beam {
+struct StudyInputs;
+}
 
 // The part an occurrence shows, as an assembly subject's placed body is made
 // from it: the part document (in the occurrence's configuration) and where
@@ -152,6 +155,11 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
                  StudyRuntime& rt, const ConvergeOptions& converge,
                  const SolveOptions& options, std::string* error,
                  int* meshesMade = nullptr);
+// What beam study `studyId` is solved from (beam::StudyInputs), as RunSimStudy
+// takes it: on the analysis part, its reaction loads read. False with what a
+// run would refuse it for.
+bool GatherSimBeamStudy(const SimContext& ctx, uint64_t studyId,
+                        beam::StudyInputs& out, std::string* error);
 // Keeps every mesh a solve of `plan` made (StudyJobInput::madeMeshes) on
 // `sim` under its key, named for its body: what a run off the frame does
 // on the main thread when it lands. Returns how many.

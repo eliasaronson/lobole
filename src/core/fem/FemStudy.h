@@ -324,6 +324,22 @@ struct Load {
   bool symmetryCut = false;
 };
 
+// What a beam study holds its members to (docs/simulation/README.md
+// #what-a-case-allows): the study's, and a load case's over it, each 0
+// where it is not stated.
+struct BeamLimits {
+  // MPa a member's combined stress may reach. 0 on a case: the study's; 0
+  // on the study: each member's own yield.
+  ExprValue allowableMPa{0.0};
+  // How many times its compression a member's Euler load must be. 0 on a
+  // case: the study's; 0 on the study: 1.
+  ExprValue bucklingSafety{0.0};
+  bool Any() const {
+    return allowableMPa.value != 0.0 || allowableMPa.Bound() ||
+           bucklingSafety.value != 0.0 || bucklingSafety.Bound();
+  }
+};
+
 // One load case of a study (docs/topopt/README.md#load-cases): the force and
 // pressure loads that name it act together, with every support. A topology
 // study minimises the weighted sum of its cases' compliances; a static study
@@ -331,6 +347,7 @@ struct Load {
 struct LoadCase {
   std::string name;
   ExprValue weight{1.0};
+  BeamLimits limits; // a beam study's
 };
 
 // A region a topology study must leave empty
@@ -557,6 +574,8 @@ struct Study {
 
   // Static and topology: the load cases (empty = every load is one case).
   std::vector<LoadCase> loadCases;
+  // A beam study's alone: what every case allows unless it states its own.
+  BeamLimits limits;
   // The index of the case named `name`, or -1.
   int FindLoadCase(const std::string& name) const {
     for (size_t i = 0; i < loadCases.size(); ++i)
@@ -622,6 +641,11 @@ bool IsNonlinear(const Study& study);
 // study (large deformation, or a contact) set to auto solves on CalculiX
 // (the in-house solver is linear).
 Solver EffectiveSolver(const Study& study);
+// Why `study`'s allowable stresses and buckling factors (its own and its
+// cases') cannot stand, or "": only a beam study takes them, and none is
+// below 0. One bound to an expression is judged once it is evaluated.
+std::string BeamLimitsRefusal(const Study& study);
+
 // Empty when a study of `type` on `solver` with `loadCases` cases can take
 // `nonlinear` (and, with `contact`, a contact) with `converge`; otherwise
 // why not, naming what can: a static study only, never in_house, a

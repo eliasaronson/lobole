@@ -337,8 +337,12 @@ LOBOLE_RESULT(StudyKeepOutRow, body, box_min, box_max)
 struct StudyLoadCaseRow {
   std::string name;
   double weight;
+  // A beam study's, where the case states its own.
+  std::optional<double> allowable_mpa;
+  std::optional<double> buckling_safety_factor;
 };
-LOBOLE_RESULT(StudyLoadCaseRow, name, weight)
+LOBOLE_RESULT(StudyLoadCaseRow, name, weight, allowable_mpa,
+              buckling_safety_factor)
 
 // A static study of a topology result's shape: `whole` for the design
 // domain, else its `threshold`.
@@ -408,12 +412,15 @@ struct StudyRow {
   std::optional<bool> free;
   std::optional<std::string> keep;
   std::optional<StudyThermalLoadRow> thermal_load;
+  // A beam study's: what its cases allow unless they state their own.
+  std::optional<double> allowable_mpa;
+  std::optional<double> buckling_safety_factor;
 };
 LOBOLE_RESULT(StudyRow, converge, filter_radius, has_results, id, keep_faces,
               keep_outs, load_cases, loads, max_iterations, mesh_size, name,
               num_modes, refinements, stale, type, volume_fraction, shape_from,
               solver, nonlinear, participants, material, free, keep,
-              thermal_load)
+              thermal_load, allowable_mpa, buckling_safety_factor)
 
 struct StudyList {
   std::vector<StudyRow> studies;
@@ -1175,11 +1182,17 @@ struct BeamMemberPeakRow {
   double fibre_stress_mpa;
   double fibre_at_mm;
   remote::Nullable<double> factor_of_safety;
+  // What it uses of what its case allows; at or under 1 it holds.
+  remote::Nullable<double> stress_ratio;
+  remote::Nullable<double> buckling_ratio;
+  double buckling_length_mm;
+  double strain_energy_mj;
 };
 LOBOLE_RESULT(BeamMemberPeakRow, name, axial_n, axial_max_n, axial_min_n,
               shear_n, torque_nmm, moment_nmm, axial_stress_mpa,
               bending_stress_mpa, combined_stress_mpa, at_mm, fibre_stress_mpa,
-              fibre_at_mm, factor_of_safety)
+              fibre_at_mm, factor_of_safety, stress_ratio, buckling_ratio,
+              buckling_length_mm, strain_energy_mj)
 
 struct BeamReactionRow {
   uint64_t load;
@@ -1216,6 +1229,9 @@ LOBOLE_RESULT(BeamRotationProbe, rotation_deg, nodes,
 
 struct BeamCaseResult {
   std::string name;
+  // What the case allows: null for each member's own yield.
+  remote::Nullable<double> allowable_mpa;
+  double buckling_safety_factor;
   std::vector<BeamMemberPeakRow> members;
   double max_combined_stress_mpa;
   std::string max_at;
@@ -1228,9 +1244,10 @@ struct BeamCaseResult {
   std::optional<std::vector<BeamNodeDisplacement>> nodes;
   std::optional<BeamRotationProbe> rotation;
 };
-LOBOLE_RESULT(BeamCaseResult, name, members, max_combined_stress_mpa, max_at,
-              max_fibre_stress_mpa, max_fibre_at, max_displacement_mm,
-              reactions, load_points, residual, nodes, rotation)
+LOBOLE_RESULT(BeamCaseResult, name, allowable_mpa, buckling_safety_factor,
+              members, max_combined_stress_mpa, max_at, max_fibre_stress_mpa,
+              max_fibre_at, max_displacement_mm, reactions, load_points,
+              residual, nodes, rotation)
 
 struct BeamStudyResult {
   std::string type;
@@ -1257,6 +1274,104 @@ LOBOLE_RESULT(BeamStudyResult, type, model, solver, solve_seconds, stale, nodes,
               elements, dof, max_von_mises, max_vm_body, max_vm_at,
               max_displacement, max_disp_at, in_house_agreement, frame, cases,
               members_asked, not_checked, receipt)
+
+// --- size_members ------------------------------------------------------------
+
+// A member over, or nearest to, what a case allows it: `ratio` at or under 1
+// holds.
+struct SizingVerdictRow {
+  std::string member;
+  // stress | buckling
+  std::string kind;
+  double ratio;
+  std::string simulation;
+  uint64_t study;
+  std::optional<std::string> case_;
+  // its ladder has nothing above its size
+  std::optional<bool> at_top;
+};
+LOBOLE_RESULT(SizingVerdictRow, member, kind, ratio, simulation, study, case_,
+              at_top)
+
+// One step up a ladder and what asked for it.
+struct SizingStepRow {
+  std::vector<std::string> members;
+  std::string from;
+  std::string to;
+  // stress | buckling | relief | stiffness
+  std::string why;
+  std::optional<SizingVerdictRow> because;
+  std::optional<uint64_t> requirement;
+};
+LOBOLE_RESULT(SizingStepRow, members, from, to, why, because, requirement)
+
+struct SizingRoundRow {
+  double max_ratio;
+  // in the targets' order
+  std::optional<std::vector<double>> stiffness;
+  std::vector<SizingStepRow> steps;
+};
+LOBOLE_RESULT(SizingRoundRow, max_ratio, stiffness, steps)
+
+struct SizingGroupRow {
+  std::vector<std::string> members;
+  std::string before;
+  std::string after;
+  double od_mm;
+  double wall_mm;
+  SizingVerdictRow worst;
+  // its last step; absent: never stepped
+  std::optional<SizingStepRow> set_by;
+};
+LOBOLE_RESULT(SizingGroupRow, members, before, after, od_mm, wall_mm, worst,
+              set_by)
+
+struct SizingTargetRow {
+  uint64_t requirement;
+  std::string name;
+  std::optional<std::string> case_;
+  double value;
+  std::string unit;
+  double bound;
+  bool met;
+};
+LOBOLE_RESULT(SizingTargetRow, requirement, name, case_, value, unit, bound,
+              met)
+
+struct SizingPartRow {
+  uint64_t part;
+  std::string name;
+  double mass_before_kg;
+  double mass_after_kg;
+};
+LOBOLE_RESULT(SizingPartRow, part, name, mass_before_kg, mass_after_kg)
+
+struct SizeMembersAnswer {
+  uint64_t job;
+  // async: the job runs
+  std::optional<bool> started;
+  std::optional<bool> running;
+  std::optional<double> fraction;
+  std::optional<std::string> label;
+  std::optional<bool> feasible;
+  std::optional<std::string> stopped_by;
+  std::optional<bool> cancelled;
+  std::optional<std::vector<SizingVerdictRow>> over;
+  std::optional<std::vector<SizingGroupRow>> groups;
+  std::optional<std::vector<SizingTargetRow>> stiffness;
+  std::optional<std::vector<SizingPartRow>> parts;
+  std::optional<std::vector<std::string>> not_judged;
+  std::optional<std::vector<SizingRoundRow>> rounds;
+  std::optional<bool> applied;
+  std::optional<std::string> not_applied;
+  std::optional<ProjectRegenSummary> regen;
+  std::optional<std::vector<RequirementChange>> requirements;
+  std::optional<double> seconds;
+};
+LOBOLE_RESULT(SizeMembersAnswer, job, started, running, fraction, label,
+              feasible, stopped_by, cancelled, over, groups, stiffness, parts,
+              not_judged, rounds, applied, not_applied, regen, requirements,
+              seconds)
 
 // --- run_study, study_results ------------------------------------------------
 

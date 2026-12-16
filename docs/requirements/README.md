@@ -46,7 +46,7 @@ and the call a person would make agree by construction.
 |---|---|---|---|---|
 | `study_probe` | part | `run_study`, `probe_study` | mm, deg, MPa, % (or as `unit` says) | `study`, `case?`, and one face (`face`, `at?`, `quantity?`: translation \| rotation \| displacement_at \| von_mises_max \| von_mises_mean \| principal_max \| across_layers_max \| principal_strain_max, `layer_normal?`) or a formula (`readings`, `expression`, `unit?`) |
 | `flexure` | part | `run_study`, `probe_study` | pass (the root strain, %, as its value) | `study`, `face`, `root` (a list of faces), `deflection_mm` \| `fold_deg`, `direction?`, `permissible_strain_pct?`, `flex_plane?`: in_layer \| across_layers, `design_factor?`, `case?` |
-| `study_result` | part | `run_study`, `study_results` | mm, MPa, a factor, a strain, °C, K or N·m/deg | `study`, `quantity`: max_displacement \| max_von_mises \| factor_of_safety \| buckling_factor \| max_plastic_strain \| max_temperature \| temperature_margin, and on a beam study member_stress \| member_fos (`member`) \| torsional_stiffness (`rotation`) \| displacement_at (`at`) ([beam studies](../simulation/README.md#beam-studies)), `case?` |
+| `study_result` | part | `run_study`, `study_results` | mm, MPa, a factor, a strain, °C, K or N·m/deg | `study`, `quantity`: max_displacement \| max_von_mises \| factor_of_safety \| buckling_factor \| max_plastic_strain \| max_temperature \| temperature_margin, and on a beam study member_stress \| member_fos \| member_stress_ratio \| member_buckling_ratio \| member_axial_max \| member_axial_min (N, signed) \| member_strain_energy (mJ) (each with `member`) \| stress_ratio \| buckling_ratio (the worst member's) \| torsional_stiffness (`rotation`) \| displacement_at (`at`) ([beam studies](../simulation/README.md#beam-studies)), `case?` |
 | `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` ([occurrences](#pairs-of-occurrences)), `mode?`: mesh \| exact, `motion_study?` or `studies?` ([over several](#over-several-studies)) |
 | `contact` | assembly | `interference` | verdict | `a`, `b`, `a_body?`, `b_body?` ([one body of a part](../inspect/README.md#one-body-of-a-part)), `expect`: clear \| touching \| not_clashing |
 | `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` or `studies?` (the worst of the samples) |
@@ -1207,7 +1207,8 @@ displacement and von Mises over the bodies, the least factor of safety
 (`fem::FitFaceMotion`, `fem::FaceStressOf`). A beam study's `study_result`
 (every quantity a beam study answers: `max_displacement`, `max_von_mises`,
 `factor_of_safety`, `member_stress`, `member_fos`, `torsional_stiffness`,
-`displacement_at`) is read off its solved frame by
+`displacement_at`, and the ratios, signed axial forces and strain energy of
+[what a case allows](../simulation/README.md#what-a-case-allows)) is read off its solved frame by
 `fem::beam::ReadStudyQuantity` (`src/core/fem/FemBeamStudy.cpp`), the worst
 over its cases as the check takes it; `beam_study_smoke.py` holds it to the
 check's reading at the model's own values. Its row carries `input_hash`,

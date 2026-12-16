@@ -198,9 +198,12 @@ them:
   ([a shell study on CalculiX](simulation/README.md#a-shell-study-on-calculix)).
 - **Beam studies, further** ([beam studies](simulation/README.md#beam-studies)):
   the result drawn on the tubes, the panel's model combo and tube picks,
-  and CalculiX `B32R` as a cross-check are built; modal and buckling on
-  beams, a bent tube's flexibility (Karman) and thinning, and the panel's
-  pinned, moment and couple tools are not.
+  CalculiX `B32R` as a cross-check, each member against its case's
+  allowable and Euler's load, and
+  [sizing the members](simulation/README.md#sizing-the-members) from stocked
+  tubes are built; the panel does not show the allowables or run the sizing;
+  modal and buckling on beams, a bent tube's flexibility (Karman) and
+  thinning, and the panel's pinned, moment and couple tools are not.
 
 - **Mate reactions, further** ([mate reactions](assemblies/README.md#mate-reactions)):
   reaction cases, the study load and requirement read from them and the

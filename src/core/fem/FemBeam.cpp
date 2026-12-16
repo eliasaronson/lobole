@@ -139,6 +139,7 @@ double SectionVonMises(const Section& s, const std::array<double, 6>& f,
 
 EndForces EndForcesOf(const Section& s, const std::array<double, 6>& sec) {
   EndForces ef;
+  ef.section = sec;
   ef.axialSigned = sec[0];
   ef.axial = std::abs(sec[0]);
   ef.shear = std::hypot(sec[1], sec[2]);
@@ -154,6 +155,53 @@ EndForces EndForcesOf(const Section& s, const std::array<double, 6>& sec) {
       std::sqrt(sigma * sigma + 3.0 * ef.torsionStress * ef.torsionStress);
   ef.combined = SectionVonMises(s, sec);
   return ef;
+}
+
+std::optional<double> EulerLoadN(const ModelMember& m) {
+  if (m.bent || !(m.bucklingLengthMm > 0.0))
+    return std::nullopt;
+  constexpr double pi = std::numbers::pi;
+  return pi * pi * m.material.youngMPa * m.section.inertia /
+         (m.bucklingLengthMm * m.bucklingLengthMm);
+}
+
+double ElementEnergyMJ(const Section& s, const Material& m, double L,
+                       const std::array<double, 6>& a,
+                       const std::array<double, 6>& b) {
+  if (!(L > 0.0))
+    return 0.0;
+  const double E = m.youngMPa, G = m.ShearMPa();
+  // dMy/ds = Vz and dMz/ds = -Vy (dM/ds = -t x F), so each moment is the
+  // quadratic with those end slopes. Three Gauss points integrate its
+  // square exactly.
+  const double bend[2] = {0.5 * L * (a[2] - b[2]), -0.5 * L * (a[1] - b[1])};
+  const double at = 0.5 * std::sqrt(0.6);
+  double u = 0.0;
+  for (const auto& [x, w] :
+       {std::pair{0.5 - at, 5.0 / 18.0}, std::pair{0.5, 8.0 / 18.0},
+        std::pair{0.5 + at, 5.0 / 18.0}}) {
+    const auto lin = [&](int k) { return a[k] + (b[k] - a[k]) * x; };
+    const double n = lin(0), vy = lin(1), vz = lin(2), t = lin(3);
+    const double my = lin(4) + bend[0] * x * (1.0 - x);
+    const double mz = lin(5) + bend[1] * x * (1.0 - x);
+    u += w * (n * n / (2.0 * E * s.area) +
+              (vy * vy + vz * vz) / (2.0 * s.shearFactor * G * s.area) +
+              t * t / (2.0 * G * s.polar) +
+              (my * my + mz * mz) / (2.0 * E * s.inertia));
+  }
+  return u * L;
+}
+
+MemberRatios RatiosOf(const ModelMember& m, const MemberPeak& p,
+                      const CaseLimits& limits) {
+  MemberRatios r;
+  const double allowable =
+      limits.allowableMPa > 0.0 ? limits.allowableMPa : m.material.yieldMPa;
+  if (allowable > 0.0)
+    r.stress = p.combined / allowable;
+  if (const std::optional<double> euler = EulerLoadN(m))
+    r.buckling = std::max(0.0, -p.axialMin) * limits.bucklingSafety / *euler;
+  return r;
 }
 
 int FrameModel::FindMember(const std::string& name) const {
@@ -241,6 +289,31 @@ bool BuildFrameModel(const std::vector<MemberInput>& members,
   for (const tube::FrameJoint& j : graph.joints) {
     stations[j.a].push_back({clampToSpan(j.a, j.sa), true});
     stations[j.b].push_back({clampToSpan(j.b, j.sb), true});
+  }
+  // What holds each member against buckling: its joints and its two ends
+  // (a load's or a support's node braces nothing by itself).
+  for (size_t k = 0; k < members.size(); k++) {
+    ModelMember& m = out.members[k];
+    std::vector<double> braced;
+    for (const Station& x : stations[k])
+      if (x.hard)
+        braced.push_back(x.s);
+    std::sort(braced.begin(), braced.end());
+    for (size_t i = 1; i < braced.size(); i++)
+      m.bucklingLengthMm =
+          std::max(m.bucklingLengthMm, braced[i] - braced[i - 1]);
+    const glm::dvec3 a = tube::PointAlong(m.path, m.span[0]);
+    const glm::dvec3 b = tube::PointAlong(m.path, m.span[1]);
+    // Straight within a hundredth of the OD, as the joints' paths are read.
+    double run = 0.0;
+    for (size_t i = 0; i < m.path.size() && glm::length(b - a) > 0.0; i++) {
+      if (i > 0)
+        run += glm::length(m.path[i] - m.path[i - 1]);
+      if (run > m.span[0] && run < m.span[1] &&
+          glm::length(glm::cross(m.path[i] - a, glm::normalize(b - a))) >
+              0.01 * m.section.od)
+        m.bent = true;
+    }
   }
   // Each point anchor: its foot on the nearest member's span.
   struct Resolved {
@@ -450,6 +523,10 @@ PartMembers MembersOfPart(const Document& doc) {
     in.frame.name = nameOf(mb);
     in.frame.outerDiameter = mb.pipe->outerDiameter;
     in.wall = mb.pipe->wallThickness;
+    in.pipe = mb.pipe->GetId();
+    in.odExpr = mb.pipe->outerDiameter.expr;
+    in.wallExpr = mb.pipe->wallThickness.expr;
+    in.stock = mb.body->material;
     // The path sampled so a chord's sag stays under a hundredth of the OD:
     // a bend is a chain of straight elements no coarser than that.
     for (const auto& [p, at] :
@@ -614,6 +691,11 @@ std::vector<MemberPeak> MemberPeaks(const FrameModel& model,
   for (size_t e = 0; e < model.elements.size() && e < r.ends.size(); e++) {
     const Element& el = model.elements[e];
     MemberPeak& p = out[el.member];
+    const ModelMember& mm = model.members[el.member];
+    p.strainEnergyMJ +=
+        ElementEnergyMJ(mm.section, mm.material,
+                        glm::length(model.nodes[el.b].p - model.nodes[el.a].p),
+                        r.ends[e][0].section, r.ends[e][1].section);
     for (int end = 0; end < 2; end++) {
       const EndForces& f = r.ends[e][end];
       p.axial = std::max(p.axial, f.axial);

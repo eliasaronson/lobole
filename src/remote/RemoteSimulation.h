@@ -39,4 +39,9 @@ std::span<const MethodDoc> SimulationMethodDocs();
 // the cost test.
 size_t SimShellResolves();
 
+// The simulation tab a call acts on (docs/scripting/rpc.md#simulations): the
+// `simulation` it names, else the one in front, else the one of the part in
+// front; refused naming them when several are. 0 when there is none.
+uint64_t SimulationSlotFor(ui::AppState& state, const RpcParams& params);
+
 } // namespace remote

@@ -57,6 +57,9 @@ A study holds:
 - `loadCases` (static and topology): forces and pressures grouped into
   cases, each solved on its own over the same supports
   ([load cases](../topopt/README.md#load-cases)).
+- `limits` (a beam study's, and each of its load cases'): the stress its
+  members may reach and the factor on their Euler load
+  ([what a case allows](#what-a-case-allows)).
 - `shapeFrom` (static only): solve a topology study's result instead of
   meshing the body
   ([a static study of the optimised shape](../topopt/README.md#a-static-study-of-the-optimised-shape)).
@@ -4458,6 +4461,101 @@ case's maxima and the receipt's least factor of safety over them, with
 `members_asked`; the top-level `max_von_mises` stays the whole frame's
 (`tests/beam_study_smoke.py`).
 
+`strain_energy_mj` is the work stored in the member: its axial, bending,
+torsion and shear energies over its elements, each element's moments the
+parabola its end moments and shears give (`fem::beam::ElementEnergyMJ`). The
+members' sum is the work the loads do, half of each load times its motion
+(`Beam: the members' strain energy is the work the loads do`).
+
+### What a case allows
+
+`set_study` gives a beam study, and each of its `load_cases` over it, what
+its members are held to: `allowable_mpa`, the combined stress a member may
+reach (default each member's own yield), and `buckling_safety_factor`, how
+many times its compression a member's Euler load must be (default 1). Both
+take an expression (`allowable_mpa_expr`), and 0 gives the inherited one
+back. A frame's rule cases can then be judged at a welded yield and its
+driving cases at the tube's over a factor in one project, and the rows, the
+requirements and [the sizing](#sizing-the-members) read one number. A solid
+study that states either is refused, and so is a study made solid while it
+does.
+
+Each case answers the two it was held to, and each member row how much of
+them it uses, at or under 1 holding:
+
+- `stress_ratio`: the combined stress over the allowable; null when none is
+  stated and the material has no yield.
+- `buckling_ratio`: the largest compression (`axial_min_n`) times the
+  factor, over Euler's load pi^2 E I / L^2 of the member's section, pinned at
+  both ends over `buckling_length_mm`, its longest stretch between two
+  joints or a joint and its end (a load's or a support's point braces
+  nothing). 0 for a member never compressed. Null for a bent member, which
+  Euler's load does not describe (`fem::beam::EulerLoadN`, `RatiosOf`).
+
+The frame's own buckling modes, and a compressed member's bending grown by
+its axial force, are in neither ratio (`not_checked`). A `study_result`
+requirement bounds each ([the kinds](../requirements/README.md)).
+
+### Sizing the members
+
+`size_members {studies, ladders?, groups?, stiffness?, max_rounds?, apply?}`
+finds the tube sizes a frame needs from stocked ones. Each round solves every
+study and steps each member whose worst ratio is over 1 one size up its
+ladder, until everything holds or nothing can step
+(`fem::beam::SizeMembers`, `src/core/fem/FemBeamSizing.cpp`). The rule is
+monotone: a member never steps down, so the search starts from the sizes the
+Pipes have, and a frame is sized from the smallest sizes its members may
+take.
+
+- **Studies** may be of several parts: a frame, and the part holding only the
+  members a rule counts. A member's name in two of them is one tube. Each is
+  an in-house beam study; a CalculiX one is refused, an external program run
+  again each round.
+- **Ladders** are stocked designations ([tube sizes](../tube/README.md)) of
+  the body's material, each larger than the one before in area and in second
+  moment. Unnamed members climb every stocked size above theirs that their
+  tightest bend takes. A ladder of the present size alone holds a member at
+  it. A Pipe sized by an expression is refused unless its ladder is that, for
+  a step up would overwrite the expression.
+- **Groups** are sized together, as a left and right pair is. A Pipe with a
+  mirrored or patterned copy is refused: the beam model puts every body of a
+  Pipe on the Pipe's own path, not where the copy is ([not done](#not-done)).
+- **Relief.** When only members at the top of their ladders are over, the
+  neighbour at one of their joints that stores the most strain energy in that
+  case steps, as a stiffer neighbour takes load from them.
+- **Stiffness** names requirements (`torsional_stiffness` at least,
+  `max_displacement` or `displacement_at` at most), so the target is stated
+  once. With every member holding and one unmet, each round steps the group
+  that stores the most strain energy, in the case that governs, per gram it
+  would weigh at its next size: to first order the work a load does falls by
+  U dA/A' when a member storing U goes from area A to A' = A + dA, for a mass
+  that grows by rho L dA.
+
+The search changes sizes in the beam model alone: the paths, joints and
+loads are the design's, so no round rebuilds a Pipe. It is a job
+(`size_members`), cancelled between rounds. Without `apply` the document is
+unchanged.
+
+`feasible: false` is an answer, not a best effort: `over` names each member,
+study and case still above 1 and whether its ladder has anything left
+(`at_top`), `stopped_by` says what ended it, and `apply` then changes
+nothing, saying why (`not_applied`). `apply: true` on a feasible one sets
+every Pipe in every part as one undo step and solves the studies again on
+the rebuilt parts; if something does not hold there, the edit is taken back.
+`groups` gives each group's size before and after and the step that set it,
+`rounds` every step, `parts` the mass node to node, and `not_judged` the bent
+members in compression that no ratio judged.
+
+Tests: `[sizing]` (a three-member frame whose section forces are statics
+against a hand walk of its ladder, a strut against Euler, a pair, a short
+ladder, relief, a stiffness target, a cancel) and
+`tests/size_members_smoke.py` (the same through the app on two parts: applied,
+solved again, undone, cancelled).
+
+On the Formula Student frame (two parts, five studies, 14 cases) a search of
+three rounds takes 0.2 s, and applying it 5 s, nearly all of it the changed
+Pipes and their copes rebuilt.
+
 ### The result drawn on the tubes
 
 A beam study's result is drawn on the members' own surfaces, through the
@@ -5584,8 +5682,10 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   ([a shell study on CalculiX](#a-shell-study-on-calculix)); torque
   loads. Adaptive refinement over the whole field (the convergence check
   refines only the faces its peaks lie on). On a beam
-  study ([beam studies](#beam-studies)): modal and buckling, a bent tube's
-  flexibility and thinning, a requirement over a member subset (a
+  study ([beam studies](#beam-studies)): modal and buckling, a mirrored or
+  patterned tube (every body of a Pipe is modelled on the Pipe's own path, so
+  a copy is solved where its seed is; give each side its own Pipe), a bent
+  tube's flexibility and thinning, a requirement over a member subset (a
   `study_result` names one `member`, or all), a design sweep, a beam study
   on an assembly; in the panel, the
   pinned, moment and couple tools (several picks for a couple) and a held

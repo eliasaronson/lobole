@@ -310,6 +310,7 @@ add_executable(designer_tests
     test_fem_loads.cpp
     test_fem_pin.cpp
     test_fem_beam.cpp
+    test_beam_sizing.cpp
     test_fem_shell.cpp
     test_fem_free_modal.cpp
     test_fem_supports.cpp
@@ -1143,6 +1144,16 @@ add_test(NAME beam_study_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/beam_study_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(beam_study_smoke PROPERTIES TIMEOUT 120 LABELS "fem;beam")
+
+# Sizing a frame's members from stocked tubes
+# (docs/simulation/README.md#sizing-the-members): the sizes applied to two
+# parts in one undo step hold when solved again; a cancelled search, a short
+# ladder and a refusal change nothing.
+add_test(NAME size_members_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/size_members_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(size_members_smoke PROPERTIES TIMEOUT 120
+                     LABELS "fem;beam;requirements")
 
 # Derived (v84): a jaw derives a servo as a ghost over the RPC — refusals,
 # stale reported and never auto-resolved, update as one undo step, the

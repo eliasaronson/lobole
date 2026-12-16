@@ -192,7 +192,7 @@ def main():
         d.call("remove_study", id=cs)
 
         # --- requirements on it --------------------------------------------
-        refused(d, "add_requirement", "with quantity member_stress",
+        refused(d, "add_requirement", "with a member_ quantity",
                 name="x", measure={"kind": "study_result", "document": doc,
                                    "study": sid, "quantity": "member_fos"},
                 bound={"kind": "at_least", "value": 1.0})

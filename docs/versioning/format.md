@@ -442,6 +442,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A beam study (`model: beam`), and each of its `load_cases`, may carry `allowable_mpa` and `buckling_safety_factor` (+ `_expr`), what its members are held to ([what a case allows](../simulation/README.md#what-a-case-allows)); absent on a case = the study's, absent on the study = each member's own yield and 1. Below 0, and either on a solid study, is refused. Golden `simulation/vNEXT-beam-limits` |
 
 ## Paths in a project
 

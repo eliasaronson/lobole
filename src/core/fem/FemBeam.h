@@ -61,6 +61,13 @@ struct MemberInput {
   std::string body;        // the body it is, as results name it
   double wall = 0.0;
   Material material;
+  // What sizing it needs (docs/simulation/README.md#sizing-the-members):
+  // the Pipe that made it, its OD's and wall's expressions ("" for a
+  // number), and the library material its body is of, which is what its
+  // stock is sold in whatever the study solves it as.
+  uint64_t pipe = 0;
+  std::string odExpr, wallExpr;
+  std::string stock;
 };
 
 // A point the study anchors a support or a load at, resolved onto the
@@ -107,7 +114,17 @@ struct ModelMember {
   double pathLength = 0.0;
   std::array<double, 2> span{0.0, 0.0}; // the modelled stretch
   std::vector<int> elements;            // in order along it
+  // The longest stretch of it between two joints (or a joint and its end),
+  // mm: what Euler's load is taken over, pinned at both ends.
+  double bucklingLengthMm = 0.0;
+  // Bent within its modelled stretch: Euler's load describes a straight
+  // member, so a bent one has none.
+  bool bent = false;
 };
+
+// The Euler load of a straight member, N: pi^2 E I / L^2 over its
+// bucklingLengthMm, pinned ends. Nullopt for a bent one.
+std::optional<double> EulerLoadN(const ModelMember& m);
 
 struct FrameModel {
   std::vector<ModelMember> members;
@@ -185,6 +202,8 @@ struct EndForces {
   // `combined` is the largest over the whole section (SectionVonMises),
   // which is the fibre's or more where the shear is large.
   double fibre = 0.0;
+  // The section forces they were read off {N, Vy, Vz, T, My, Mz}, signed.
+  std::array<double, 6> section{};
 };
 
 // The stresses read off the section forces at one element end, `sec` the
@@ -277,6 +296,8 @@ double RotationAbout(const CaseResult& r, const FrameModel& model,
 // axialMax and axialMin are the axial force SIGNED, tension positive: the
 // most tensile and the most compressive along the member (a member in
 // compression throughout has both below 0), what an Euler check reads.
+// strainEnergyMJ is the work stored in the member, millijoules (N mm): its
+// axial, bending, torsion and shear energies over its length.
 struct MemberPeak {
   double axial = 0.0, shear = 0.0, torque = 0.0, moment = 0.0;
   double axialMax = 0.0, axialMin = 0.0;
@@ -284,9 +305,36 @@ struct MemberPeak {
   double fibre = 0.0, fibreAtMm = 0.0;
   double axialStress = 0.0, bendingStress = 0.0;
   double factorOfSafety = 0.0;
+  double strainEnergyMJ = 0.0;
 };
 std::vector<MemberPeak> MemberPeaks(const FrameModel& model,
                                     const CaseResult& r);
+
+// The strain energy of one element of section `s`, length `lengthMm`, from
+// the section forces at its two ends (N and the shears linear between them,
+// the moments quadratic with the shears as their slopes), mJ.
+double ElementEnergyMJ(const Section& s, const Material& m, double lengthMm,
+                       const std::array<double, 6>& a,
+                       const std::array<double, 6>& b);
+
+// What a case allows a member (docs/simulation/README.md
+// #what-a-case-allows), evaluated: MPa, 0 for the member's own yield, and
+// how many times its compression its Euler load must be.
+struct CaseLimits {
+  double allowableMPa = 0.0;
+  double bucklingSafety = 1.0;
+};
+// How much of what its case allows a member uses; at or under 1 it holds.
+struct MemberRatios {
+  // The combined stress over the allowable. Nullopt: no allowable is stated
+  // and the material has no yield.
+  std::optional<double> stress;
+  // The largest compression, times the factor, over the Euler load: 0 for a
+  // member in tension throughout, nullopt for a bent one.
+  std::optional<double> buckling;
+};
+MemberRatios RatiosOf(const ModelMember& m, const MemberPeak& p,
+                      const CaseLimits& limits);
 
 // --- the result drawn on the tubes --------------------------------------
 // (docs/simulation/README.md#the-result-drawn-on-the-tubes)

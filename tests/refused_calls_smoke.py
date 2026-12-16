@@ -1006,6 +1006,26 @@ def main():
                       needle=needle, tab=part["name"])
             check("optimize_result of no search", "optimize_result",
                   {"job": 987654}, needle="987654", tab=part["name"])
+            # size_members: its studies read before anything starts
+            # (docs/simulation/README.md#sizing-the-members); a frame's own
+            # refusals are size_members_smoke's.
+            for label, params, needle in [
+                    ("no studies", {"studies": []}, "non-empty list"),
+                    ("a study that is not an id", {"studies": ["Twist"]},
+                     "named by its id"),
+                    ("an entry's unknown key",
+                     {"studies": [{"sim": 1, "study": 1}]},
+                     "does not take `sim`"),
+                    ("a simulation that is not there",
+                     {"studies": [{"simulation": "Nope", "study": 1}]},
+                     "no simulation"),
+                    ("no rounds", {"studies": [1], "max_rounds": 0},
+                     "at least 1")]:
+                check(f"size_members {label}", "size_members",
+                      dict(params, apply=True), needle=needle,
+                      tab=part["name"])
+            check("size_members_result of no search", "size_members_result",
+                  {"job": 987654}, needle="987654", tab=part["name"])
 
             # A table thread with another pitch is refused, never re-pitched
             # to the table's (docs/modeling/holes-and-threads.md#thread) --

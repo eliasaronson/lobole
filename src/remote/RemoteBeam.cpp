@@ -422,6 +422,10 @@ BeamStudyResult BeamResultsOf(const fem::Study& study,
         fem::beam::MemberPeaks(model, r);
     BeamCaseResult cj{};
     cj.name = r.name;
+    const fem::beam::CaseLimits& limits = run.limits[c];
+    if (limits.allowableMPa > 0.0)
+      cj.allowable_mpa = limits.allowableMPa;
+    cj.buckling_safety_factor = limits.bucklingSafety;
     double peak = 0.0, fibrePeak = 0.0;
     std::string peakAt, fibreAt;
     for (size_t k = 0; k < peaks.size(); k++) {
@@ -442,6 +446,14 @@ BeamStudyResult BeamResultsOf(const fem::Study& study,
       row.at_mm = pk.combinedAtMm;
       row.fibre_stress_mpa = pk.fibre;
       row.fibre_at_mm = pk.fibreAtMm;
+      const fem::beam::MemberRatios ratios =
+          fem::beam::RatiosOf(model.members[k], pk, limits);
+      if (ratios.stress)
+        row.stress_ratio = *ratios.stress;
+      if (ratios.buckling)
+        row.buckling_ratio = *ratios.buckling;
+      row.buckling_length_mm = model.members[k].bucklingLengthMm;
+      row.strain_energy_mj = pk.strainEnergyMJ;
       if (pk.factorOfSafety > 0.0) {
         row.factor_of_safety = pk.factorOfSafety;
         anyYield = true;
@@ -542,7 +554,10 @@ BeamStudyResult BeamResultsOf(const fem::Study& study,
       "the joints' own flexibility and the stress concentration at a weld: "
       "a joint is rigid, and a member's stress is its section's, not the "
       "peak a shell model of the joint would find",
-      "buckling of a member or of the frame (a beam study is linear static)",
+      "buckling past Euler's load on one straight member between its joints, "
+      "pinned at both ends (buckling_ratio, null on a bent member): the "
+      "frame's own buckling modes, and a compressed member's bending grown "
+      "by its axial force (a beam study is linear static)",
       "any body that is not a tube member (listed in frame.not_modelled): "
       "a tab, a gusset or a panel left out is a lower bound on stiffness"};
 

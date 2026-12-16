@@ -595,20 +595,25 @@ void ValidateValues(const std::string& kind, const json& m) {
           "each as add_load takes a face ({feature_id, element}), not " +
           root.dump());
   } else if (kind == "study_result") {
-    oneOf("quantity", {"max_displacement", "max_von_mises", "factor_of_safety",
-                       "buckling_factor", "max_plastic_strain",
-                       "max_temperature", "temperature_margin", "member_stress",
-                       "member_fos", "torsional_stiffness", "displacement_at"});
+    oneOf("quantity",
+          {"max_displacement", "max_von_mises", "factor_of_safety",
+           "buckling_factor", "max_plastic_strain", "max_temperature",
+           "temperature_margin", "member_stress", "member_fos",
+           "torsional_stiffness", "displacement_at", "member_axial_max",
+           "member_axial_min", "member_stress_ratio", "member_buckling_ratio",
+           "member_strain_energy", "stress_ratio", "buckling_ratio"});
     // A beam study's (docs/simulation/README.md#beam-studies): a member by
     // name, the twist probe, a point's motion; each key with its quantity
     // only.
     const std::string q = m.value("quantity", std::string());
-    const bool member = q == "member_stress" || q == "member_fos";
+    const bool member = q.starts_with("member_");
     if (member != m.contains("member"))
       throw std::runtime_error("study_result takes `member` (a beam study's "
-                               "member, by body or Pipe name) with quantity "
-                               "member_stress or member_fos, and only with "
-                               "them");
+                               "member, by its body's name) with a member_ "
+                               "quantity (member_stress, member_fos, "
+                               "member_axial_max, member_axial_min, "
+                               "member_stress_ratio, member_buckling_ratio, "
+                               "member_strain_energy), and only with one");
     if ((q == "torsional_stiffness") != m.contains("rotation"))
       throw std::runtime_error(
           "study_result takes `rotation` {points_mm, axis_origin_mm, "

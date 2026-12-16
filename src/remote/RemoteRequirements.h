@@ -32,6 +32,7 @@ namespace remote {
 // In results/RequirementsResults.h, which this header leaves to the files
 // that answer one.
 struct ExpectAnswer;
+struct RequirementChange;
 
 std::optional<nlohmann::json> HandleRequirementsRpc(ui::AppState& state,
                                                     const std::string& method,
@@ -133,6 +134,10 @@ nlohmann::json RefreshExpressionRequirements(ui::AppState& state);
 // unresolved).
 std::vector<std::pair<uint64_t, std::string>>
 SnapshotReportedStates(ui::AppState& state);
+// The same as its typed rows, for an answer that is a result struct.
+std::vector<RequirementChange> RequirementChangesAfterCall(
+    ui::AppState& state,
+    const std::vector<std::pair<uint64_t, std::string>>& beforeReported);
 nlohmann::json RefreshRequirementsAfterCall(
     ui::AppState& state,
     const std::vector<std::pair<uint64_t, std::string>>& beforeReported);

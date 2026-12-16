@@ -601,6 +601,29 @@ int StoreSimMadeMeshes(SimDocument& sim, const StudyPlan& plan,
   return static_cast<int>(input.madeMeshes.size());
 }
 
+namespace {
+
+// The route of a beam study, refused where one is not solved.
+bool BeamRoute(const SimContext& ctx, uint64_t studyId, Route& route,
+               std::string* error) {
+  if (!RouteOf(ctx, studyId, route, error))
+    return false;
+  if (!route.part)
+    return Refuse(error, kBeamOnAssembly);
+  if (ctx.sim->Geometry().symmetry.On())
+    return Refuse(error, kBeamSymmetry);
+  return true;
+}
+
+} // namespace
+
+bool GatherSimBeamStudy(const SimContext& ctx, uint64_t studyId,
+                        beam::StudyInputs& out, std::string* error) {
+  Route route;
+  return BeamRoute(ctx, studyId, route, error) &&
+         beam::GatherStudyInputs(*route.doc, route.study, out, error);
+}
+
 bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
                  StudyRuntime& rt, std::string* error, int* meshesMade) {
   ConvergeOptions converge;
@@ -631,12 +654,8 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
     // A beam study (docs/simulation/README.md#beam-studies): the part's
     // members as beams, no mesh, solved here in milliseconds.
     Route route;
-    if (!RouteOf(ctx, studyId, route, &err))
+    if (!BeamRoute(ctx, studyId, route, &err))
       return fail(err);
-    if (!route.part)
-      return fail(kBeamOnAssembly);
-    if (sim.Geometry().symmetry.On())
-      return fail(kBeamSymmetry);
     rt = StudyRuntime{};
     if (!beam::RunBeamStudy(*route.doc, route.study, rt, &err, options))
       return fail(err);

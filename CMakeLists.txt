@@ -675,6 +675,7 @@ set(core_sources
     src/core/fem/FemShell.cpp
     src/core/fem/FemShellStudy.cpp
     src/core/fem/FemBeamStudy.cpp
+    src/core/fem/FemBeamSizing.cpp
     src/core/fem/FemTopo.cpp
     src/core/fem/FemThermal.cpp
     # CalculiX as a study solver: a separate process fed a deck
@@ -1258,6 +1259,7 @@ set(app_sources
     src/remote/InputKeys.cpp
     src/remote/RemoteSimulation.cpp
     src/remote/RemoteBeam.cpp
+    src/remote/RemoteBeamSizing.cpp
     src/remote/RemoteShell.cpp
     src/remote/RemoteCam.cpp
     src/remote/RemoteMeasure.cpp

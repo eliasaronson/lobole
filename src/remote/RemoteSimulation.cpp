@@ -24,6 +24,7 @@
 #include "core/io/Serialization.h"
 #include "core/io/SerializeSimulation.h" // LayupFromJson
 #include "remote/RemoteBeam.h"
+#include "remote/RemoteBeamSizing.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // RequireFreshTabName
 #include "remote/RemoteShell.h"
@@ -192,7 +193,7 @@ uint64_t StudySubject(bool hasId, uint64_t id, bool hasStudy, uint64_t study) {
 bool IsStudyJobKind(const std::string& kind) {
   return kind == "motion" || kind == "topo" || kind == "study" ||
          kind == "mesh" || kind == "check" || kind == "requirements" ||
-         kind == "design_sweep" || kind == "optimize";
+         kind == "design_sweep" || kind == "optimize" || kind == "size_members";
 }
 
 // The study jobs there are to ask about: running, then recently ended.
@@ -1487,6 +1488,11 @@ StudyLoadAdded StudyLoadAddedOf(uint64_t id) {
   return out;
 }
 
+// A limit a study or a case states; nothing where it inherits one.
+std::optional<double> Stated(const ExprValue& v) {
+  return v.value != 0.0 || v.Bound() ? std::optional(v.value) : std::nullopt;
+}
+
 StudyRow StudyRowOf(Host& host, const fem::Study& s) {
   // Report evaluated sizes/magnitudes (against current parameters) without
   // mutating the stored study.
@@ -1579,9 +1585,13 @@ StudyRow StudyRowOf(Host& host, const fem::Study& s) {
   if (!eval.loadCases.empty()) {
     std::vector<StudyLoadCaseRow> cs;
     for (const fem::LoadCase& c : eval.loadCases)
-      cs.push_back(StudyLoadCaseRow{c.name, c.weight.value});
+      cs.push_back(StudyLoadCaseRow{c.name, c.weight.value,
+                                    Stated(c.limits.allowableMPa),
+                                    Stated(c.limits.bucklingSafety)});
     sj.load_cases = std::move(cs);
   }
+  sj.allowable_mpa = Stated(eval.limits.allowableMPa);
+  sj.buckling_safety_factor = Stated(eval.limits.bucklingSafety);
   if (eval.shapeFrom.study != 0) {
     StudyShapeFrom from; // ShapeFromJson's shape
     from.study = eval.shapeFrom.study;
@@ -1855,13 +1865,21 @@ static constexpr MethodDoc SimulationMethods[] = {
      "touches only a bonded member holds it just the same; one that touches "
      "nothing meshed is refused by name.\n"
      "`load_cases` is the whole list of a static or topology study's load "
-     "cases, [{name, weight?}] (weight a plain factor, default 1, or an "
+     "cases, [{name, weight?, allowable_mpa?, buckling_safety_factor?}], an "
+     "unknown key refused (weight a plain factor, default 1, or an "
      "expression): each force or pressure then names its case (add_load "
      "`case`) and the supports hold in all of them. A topology study "
      "minimises the weighted sum of its cases' compliances; a static study "
      "solves every case on one K (one factor of it below the iterative "
      "threshold, each case iteratively -- the GPU first -- above it) and "
-     "reports each (docs/topopt/README.md#load-cases). `shape_from` makes a "
+     "reports each (docs/topopt/README.md#load-cases). A BEAM study, and "
+     "each of its load cases over it, also takes what its members are held "
+     "to (docs/simulation/README.md#what-a-case-allows): `allowable_mpa` "
+     "(MPa, the combined stress a member may reach; default each member's "
+     "own yield) and `buckling_safety_factor` (unitless, how many times its "
+     "compression a member's Euler load must be; default 1), each with an "
+     "_expr, 0 to take the study's (on the study, the default) again; "
+     "refused on a solid study. `shape_from` makes a "
      "STATIC study solve a topology study's result instead of meshing the "
      "body: {study, "
      "threshold? (0..1, 0 = the volume-matched level)} or {study, whole: "
@@ -1972,6 +1990,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "the result stale. `model` solid | beam changes what the study models "
      "the part as (docs/simulation/README.md#beam-studies); a load that "
      "does not belong on the model it becomes is refused, naming it.",
+     "allowable_mpa?:number|string, allowable_mpa_expr?:string, "
+     "buckling_safety_factor?:number|string, "
+     "buckling_safety_factor_expr?:string, "
      "converge?:string, filter_radius?:number|string, "
      "filter_radius_expr?:string, free?:bool, gravity?:number[3], "
      "id?:int, keep?:string|null, load_cases?:object[], "
@@ -2557,12 +2578,17 @@ static constexpr MethodDoc SimulationMethods[] = {
      "wall_mm, material, path_length_mm, modelled_mm}], joints [{members, "
      "kind: cope | mitre | near, at_mm, eccentricity_mm, linked}], "
      "unattached, not_modelled [{body, why}], mass_kg (node to node), "
-     "path_mass_kg}, cases [{name, members [{name, axial_n (the largest "
+     "path_mass_kg}, cases [{name, allowable_mpa (null: each member's own "
+     "yield), buckling_safety_factor, members [{name, axial_n (the largest "
      "magnitude), axial_max_n and axial_min_n (signed, tension positive: "
      "the most tensile and the most compressive along the member), shear_n, "
      "torque_nmm, moment_nmm, axial_stress_mpa, bending_stress_mpa, "
      "combined_stress_mpa, at_mm (arc length along the member's path), "
-     "fibre_stress_mpa, fibre_at_mm, factor_of_safety}], "
+     "fibre_stress_mpa, fibre_at_mm, factor_of_safety, stress_ratio (the "
+     "combined stress over what the case allows), buckling_ratio (the most "
+     "compression times the case's factor over the Euler load, pinned ends; "
+     "null on a bent member), buckling_length_mm (its longest span between "
+     "joints), strain_energy_mj}], "
      "max_combined_stress_mpa, max_at, max_fibre_stress_mpa, max_fibre_at, "
      "max_displacement_mm, reactions [{load, force_n, moment_nmm}], "
      "load_points [{load, type, points [{at_mm, displacement_mm, "
@@ -2584,6 +2610,63 @@ static constexpr MethodDoc SimulationMethods[] = {
      "id?:int, layer_normal?:number[3], members?:string[], nodes?:bool, "
      "rotation?:object, study?:int, simulation?:int|string",
      remote::NoFlags, remote::Returns<StudyResultAnswer>()},
+    {"size_members",
+     "Size a tube frame's members from stocked sizes "
+     "(docs/simulation/README.md#sizing-the-members) {studies: [study ids of "
+     "the simulation in front, or {simulation: its name or id, study}], "
+     "ladders?, groups?, stiffness?, max_rounds?, apply?, async?, "
+     "outlive_client?}. Every study is a BEAM study, in-house, of one part "
+     "or of several; each round solves them all and steps every member over "
+     "what its cases allow (a member row's stress_ratio or buckling_ratio "
+     "above 1: set_study allowable_mpa, buckling_safety_factor) one size up "
+     "its ladder. When only members at the top of theirs are over, the "
+     "neighbour at their joints that stores the most strain energy there "
+     "steps (relief); with everything holding and a `stiffness` requirement "
+     "unmet, the one whose strain energy per gram at its next size is the "
+     "largest. A member never steps down, so start from the smallest size "
+     "it may have. `ladders` [{members: [names], sizes: [designations, "
+     "\"25.4x1.65\", smallest first]}]: stocked sizes of the member's "
+     "material, each larger than the one before in area and second moment; "
+     "its present size alone holds a member at it; default every stocked "
+     "size above the present one that its bends take. `groups` [[names]]: "
+     "members sized together, as one name in two studied parts is already. "
+     "A member is named by its body or its "
+     "Pipe. `stiffness` [requirement ids]: study_result requirements on these "
+     "studies, torsional_stiffness at_least, max_displacement or "
+     "displacement_at at_most. `max_rounds` (default: the steps the ladders "
+     "hold, and one). Answers {job, feasible, stopped_by: holds | ladders "
+     "(nothing left can step) | max_rounds | cancelled, over [{member, kind: "
+     "stress | buckling, ratio, simulation, study, case?, at_top}] (empty "
+     "when every member holds), groups [{members, before, after, od_mm, "
+     "wall_mm, worst, set_by? {from, to, why: stress | buckling | relief | "
+     "stiffness, because?, requirement?}}], stiffness? [{requirement, value, "
+     "unit, bound, met}], parts [{part, name, mass_before_kg, "
+     "mass_after_kg}] (node to node), not_judged (bent members in "
+     "compression, which no Euler load describes), rounds [{max_ratio, "
+     "stiffness?, steps}], seconds}. Without `apply` the document is "
+     "unchanged. `apply: true` sets the sizes of a feasible answer on the "
+     "Pipes of every part in one undo step, solves the studies again on the "
+     "rebuilt parts and takes the edit back if something does not hold "
+     "there: `applied`, `not_applied` (why), `regen`, `requirements` (the "
+     "ones it moved). Refused before anything starts: an unknown key, "
+     "member, size or requirement, a study that is not a beam study or "
+     "solves on CalculiX, a member with no allowable and no yield, a Pipe "
+     "sized by an expression with a ladder to climb, a Pipe with a mirrored "
+     "or patterned copy (the beam model puts the copy on the Pipe's own "
+     "path), members together that start at two sizes. A job (size_members): "
+     "async answers {job}; "
+     "study_status {job} follows it, cancel_study {job} stops it, the "
+     "document unchanged; otherwise the call waits. size_members_result "
+     "{job?} reads the last few answers.",
+     "apply?:bool, async?:bool, groups?:any[], ladders?:object[], "
+     "max_rounds?:int, outlive_client?:bool, stiffness?:int[], "
+     "studies:any[]",
+     remote::NotInBatch, remote::Returns<SizeMembersAnswer>()},
+    {"size_members_result",
+     "A size_members search's answer {job?: the job id, else the last one}: "
+     "what size_members answered once finished, or {job, running: true, "
+     "fraction, label} while it runs. Refused naming the jobs kept.",
+     "job?:int", remote::Deferrable, remote::Returns<SizeMembersAnswer>()},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
      "the deformation {study, field, deform_scale?, mode? (0-based, which "
@@ -4988,6 +5071,10 @@ StudyResultAnswer StudyResultsOf(ui::AppState& state, Host& host,
   return BuildStudyResultOf(state, host, id, false, false, layerNormal, &p);
 }
 
+uint64_t SimulationSlotFor(ui::AppState& state, const RpcParams& p) {
+  return ResolveSimulationSlot(state, p);
+}
+
 std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                                         const std::string& m,
                                         const RpcParams& p) {
@@ -5096,6 +5183,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     return remote::Answer(SimulationEditedOf(
         state, state.parts[*ui::SlotIndexById(state, made)]));
   }
+  if (auto sized = HandleBeamSizingRpc(state, m, p))
+    return sized;
   // Which simulation (ResolveSimulationSlot).
   const bool display = m == "enter_simulation" || m == "set_result_display" ||
                        m == "set_mesh_display";
@@ -5455,6 +5544,14 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
               "is " +
               fem::AnalysisTypeToString(s.type) +
               "; set type: topology (in this call or before it)");
+      // What a beam study holds its members to
+      // (docs/simulation/README.md#what-a-case-allows); 0 = the members'
+      // own yield, and a factor of 1.
+      const SymbolTable limitSymbols =
+          doc != nullptr ? doc->Symbols() : SymbolTable{};
+      (void)ExprParam(p, "allowable_mpa", s.limits.allowableMPa, limitSymbols);
+      (void)ExprParam(p, "buckling_safety_factor", s.limits.bucklingSafety,
+                      limitSymbols);
       (void)ExprParam(p, "volume_fraction", s.volumeFraction);
       (void)ExprParam(p, "filter_radius", s.filterRadius);
       if (p.contains("max_iterations"))
@@ -5463,12 +5560,28 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         const json& list = p.at("load_cases");
         if (!list.is_array())
           throw std::runtime_error(
-              "load_cases is a list of {name, weight?} -- the whole list");
+              "load_cases is a list of {name, weight?, allowable_mpa?, "
+              "buckling_safety_factor?} -- the whole list");
         std::vector<fem::LoadCase> cases;
         for (const json& cj : list) {
           if (!cj.is_object() || !cj.contains("name") ||
               !cj.at("name").is_string())
-            throw std::runtime_error("each load case is {name, weight?}");
+            throw std::runtime_error(
+                "each load case is {name, weight?, allowable_mpa?, "
+                "buckling_safety_factor?}");
+          for (const auto& [key, v] : cj.items()) {
+            static constexpr const char* kCaseKeys[] = {
+                "name", "weight", "allowable_mpa", "buckling_safety_factor"};
+            const std::string base =
+                key.ends_with("_expr") ? key.substr(0, key.size() - 5) : key;
+            if (key == "name_expr" ||
+                std::none_of(std::begin(kCaseKeys), std::end(kCaseKeys),
+                             [&](const char* k) { return base == k; }))
+              throw std::runtime_error(
+                  "a load case does not take `" + key +
+                  "`: it takes name, weight, allowable_mpa and "
+                  "buckling_safety_factor (each number with an _expr)");
+          }
           fem::LoadCase c;
           c.name = cj.at("name").get<std::string>();
           if (c.name.empty())
@@ -5481,6 +5594,17 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
           if (c.weight.expr.empty() && !(c.weight > 0.0))
             throw std::runtime_error("load case '" + c.name +
                                      "': weight must be positive");
+          for (const auto& [key, v] :
+               {std::pair{"allowable_mpa", &c.limits.allowableMPa},
+                std::pair{"buckling_safety_factor",
+                          &c.limits.bucklingSafety}}) {
+            std::string why;
+            if (ReadExprParam(cj, key, *v) && v->Bound() &&
+                !EvaluateSlot(ExprSlot(*v, ExprQuantity::Other, key),
+                              limitSymbols, &why))
+              throw std::runtime_error("load case '" + c.name + "': " + key +
+                                       "_expr '" + v->expr + "': " + why);
+          }
           cases.push_back(std::move(c));
         }
         if (!cases.empty() && host.IsAssembly())
@@ -5510,6 +5634,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         }
         s.loadCases = std::move(cases);
       }
+      if (const std::string why = fem::BeamLimitsRefusal(s); !why.empty())
+        throw std::runtime_error(why);
       if (p.contains("shape_from")) {
         const json& v = p.at("shape_from");
         if (v.is_null() || (v.is_number() && v.get<double>() == 0)) {
