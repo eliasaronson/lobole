@@ -3006,6 +3006,15 @@ the real part gives the same solid.
   study (`stage_systems.routes_over_motion`): `systems.json`
   `cooling_hoses`
   ([the plumbing](#cooling-two-circuits-a-radiator-in-each-sidepod)).
+  **What is saved is what was checked**: posing the suspension through
+  the studies re-solved each flexible route, and the car was saved with
+  the routes where the last pose left them (the front motor's tails into
+  the radiator); each route is set back as it stood before the studies
+  (`routes_over_motion` `restored`: the length each moved, 0 on the
+  last build), and `route_report` runs after them on the saved state. The
+  front tails keep 2.55 mm off each other there, the return 2.57 off the
+  upper wishbone (both checked to 3.5), and the supply bends on 15.4 mm
+  against 33.25: open, as on main.
 - **Every coolant hose is the car's hose route** (docs/assemblies/routing.md):
   `hose()` keeps its barbs and clamps, gives each barb a Frame (at its
   root, Z out along it, its stub the barb plus 5 mm, its bore the clamp's

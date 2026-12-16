@@ -1433,6 +1433,12 @@ def routes_over_motion(d, D):
                d.call("list_occurrences")["occurrences"]}
     out = {"runs": {}, "studies": {}}
     runs = {}        # route name -> (axle, kind, side, row info)
+    # each run as built, put back once the studies are done: the check
+    # frees a tail between its clip and its fitting and holds it off the
+    # wheel, and a tail so solved at static lies where its slack falls
+    # (into the radiator, at the front); the project is saved as built
+    # and as route_report read it
+    built = {}
     # --- the moving ends on the uprights ---------------------------------
     for sp in D["motion_hoses"]:
         ax = sp["axle"]
@@ -1493,6 +1499,7 @@ def routes_over_motion(d, D):
                           "to": new[ix[sp_["to"]]],
                           "length_mm": sp_["length_mm"]}]
             d.call("set_active_part", part="Car")
+            built[rn] = r
             args = {"route": rn, "nodes": nodes,
                     "clearance_mm": TIRE_CLEAR_MM}
             if spans:
@@ -1674,8 +1681,24 @@ def routes_over_motion(d, D):
             "tire_clear_mm": round(clear["value"], 1) if clear else None,
             "failing": fails, "error": err[:2] or None,
             "pass": bool(passed), "poses": poses}
-    # the temporary cables and their markers go; the re-anchored routes stay
+    # every run back as built (its nodes, spans, length and clearance),
+    # so the saved project is the one the static route_report reads
     d.call("set_active_part", part="Car")
+    out["restored"] = {}
+    for rn, r in built.items():
+        args = {"route": rn,
+                "nodes": [_node_spec(n) for n in r["nodes"]],
+                "spans": r.get("spans") or [],
+                "clearance_mm": r.get("clearance_mm")}
+        if r.get("fixed_length_mm"):
+            args["fixed_length_mm"] = r["fixed_length_mm"]
+        else:
+            args["slack_pct"] = r.get("slack_pct", 0.0)
+        if args["clearance_mm"] is None:
+            args.pop("clearance_mm")
+        a = d.request("set_route", args, timeout=300)
+        out["restored"][rn] = round(a["length_mm"] - r["length_mm"], 3)
+    # the temporary cables and their markers go
     for nm in temp:
         d.request("remove_route", {"route": nm})
     d.call("remove_occurrence", id=mo)
@@ -1895,8 +1918,14 @@ def main():
         data["zones"] = zone_requirements(d, g, D)
     data["ev_4_4_3"] = harness_lengths(D, g)
     data["requirements"] = data["zones"].get("rows", [])
-    # the routes' own checks as built (docs/assemblies/routing.md#checks):
-    # what the hose and line rules read
+    with st.step("runs over the travel and the lock (route_report study)"):
+        rom = routes_over_motion(d, D)
+        motion = rom["runs"]
+        data["routes_over_motion"] = {k: v for k, v in rom.items()
+                                      if k != "runs"}
+    # the routes' own checks as built (docs/assemblies/routing.md#checks),
+    # after the runs over the motion put them back as built: what the hose
+    # and line rules read, and what the saved project holds
     with st.step("route_report on the car"):
         # (by its id: after the TSAL's walk of the car's leaves the name
         # once left another document active)
@@ -1918,11 +1947,6 @@ def main():
                        | ({"clearance_mm": r["clearance_mm"]}
                           if r.get("clearance_mm") is not None else {})
                        for r in rr["routes"]]}
-    with st.step("runs over the travel and the lock (route_report study)"):
-        rom = routes_over_motion(d, D)
-        motion = rom["runs"]
-        data["routes_over_motion"] = {k: v for k, v in rom.items()
-                                      if k != "runs"}
     data["round4"] = round4_rules(D, g, rr, motion)
     data["extra_rules"] = data["round4"]["rules"]
     # the catch cans' size and their vent hoses (T 7.2.6, T 7.2.9)
