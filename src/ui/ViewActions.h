@@ -130,8 +130,23 @@ void FitCameraToDocument(AppState& state, float forAspect = 0.0f);
 // a window (48 or more visible bodies without an exact box) is framed at
 // once on the boxes that cost nothing and its exact boxes bounded by a
 // background job, which frames it again on them unless the camera has moved
-// (docs/assemblies/README.md#opening-a-big-assembly).
+// (docs/assemblies/README.md#opening-a-big-assembly), and that a --headless
+// instance frames on the cheap boxes and leaves the exact fit for the first
+// look (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
 void FitCameraOnOpen(AppState& state);
+// The exact fit a --headless open left for the first look. Pending while
+// the open's tab is in front and the camera has not moved since; any fit
+// (FitCameraToDocument, a box, a selection) supersedes it.
+[[nodiscard]] bool CameraFitPending(const AppState& state);
+// Makes the pending fit, exactly as the open would have (the same boxes, the
+// aspect the open saw), and clears the mark; nothing when none is pending.
+// Called by whatever LOOKS -- every NeedsRenderer method, before it runs --
+// and before a relative camera move, which needs the fitted camera to move
+// from.
+void SettleCameraFit(AppState& state);
+// Clears the mark without fitting: for a call that sets the whole camera,
+// which would replace the fit anyway.
+void DropCameraFit(AppState& state);
 
 // The largest rectangle inside `view` that overlaps none of `obstacles`
 // (all min.x, min.y, max.x, max.y, in one screen space). Obstacles are

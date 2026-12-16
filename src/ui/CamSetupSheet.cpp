@@ -591,6 +591,9 @@ bool SetupSheetPicture(AppState& state, const cam::Setup& setup,
   const uint64_t shown = state.camActiveSetup;
   const bool switched = shown != setup.id;
   const Camera camera = *state.camera;
+  // ...the fit an open still owes it included: the camera put back is the
+  // one it was owed for.
+  const AppState::PendingCameraFit owedFit = state.cameraFit;
   // Another setup's playback draws its own stock over this one's part.
   if (switched) {
     if (state.camPlaybackOpen)
@@ -610,6 +613,7 @@ bool SetupSheetPicture(AppState& state, const cam::Setup& setup,
   std::string error, warning;
   const bool ok = state.captureRaster(req, &frame, &error, &warning);
   *state.camera = camera;
+  state.cameraFit = owedFit;
   if (switched) {
     state.camActiveSetup = shown;
     SyncRenderersToDocument(state);

@@ -1535,6 +1535,12 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       m_parked.push_back(std::move(parked));
       continue;
     }
+    // A look: the exact fit an open left for it is made first, once nothing
+    // meshes off the frame, before the call sets anything of its own (a
+    // view, a capture's size) (docs/rendering/README.md
+    // #the-camera-fit-waits-for-a-look).
+    if (remote::MethodFlagsOf(request.method) & remote::NeedsRenderer)
+      ui::SettleCameraFit(state);
 
     // The gate (docs/modeling/derived.md#copies-that-keep-up): a call whose
     // answer reads geometry first brings every following cross-part link

@@ -149,6 +149,8 @@ glm::vec4 FitFrameRect(const AppState& state) {
 // selection fits.
 void FitCameraToBox(AppState& state, const glm::vec3& min, const glm::vec3& max,
                     float forAspect = 0.0f) {
+  // Any fit is the framing now; one an open left pending would undo it.
+  state.cameraFit.pending = false;
   const glm::vec3 center = (min + max) * 0.5f;
 
   // The vertical half-FOV is fixed; the horizontal one is tan(fovY/2)*aspect,
@@ -839,11 +841,36 @@ void FitCameraOnOpen(AppState& state) {
       FitCameraToBox(state, lo, hi);
     return;
   }
-  // Windowed only: a frame there waits on the fit, while a headless
-  // capture or a script reads the framing the open left, which must be the
-  // exact one (render_pixel_smoke, a still's framing).
+  // A --headless instance that can draw frames on the cheap boxes too, and
+  // owes the exact fit to the first look: a capture, a still, a face pick, a
+  // relative camera move (SettleCameraFit). Bounding every body exactly
+  // before the open answered was most of a big assembly's open on every
+  // agent instance, picture or none -- 0.68 s of the OM615's where 0.21 s
+  // had been (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
+  if (state.window == nullptr) {
+    glm::vec3 lo, hi;
+    if (!VisibleSceneBounds(state, lo, hi, /*tight=*/false))
+      return;
+    FitCameraToBox(state, lo, hi);
+    const Camera& cam = *state.camera;
+    AppState::PendingCameraFit& fit = state.cameraFit;
+    fit.pending = true;
+    fit.slotId =
+        state.activePart >= 0 &&
+                static_cast<size_t>(state.activePart) < state.parts.size()
+            ? state.parts[state.activePart].id
+            : 0;
+    fit.pivot = cam.GetTarget();
+    fit.forward = cam.GetForward();
+    fit.up = cam.GetUp();
+    fit.distance = cam.GetDistance();
+    fit.aspect = cam.GetAspectRatio();
+    return;
+  }
+  // A frame waits on the fit, so a big assembly's exact boxes are bounded
+  // off it.
   std::vector<CADShape> missing;
-  if (state.assembly && state.window != nullptr)
+  if (state.assembly)
     for (const CADShape* s : ShapesWithoutTightBox(state))
       missing.push_back(*s);
   if (missing.size() < kFitWarmMinBodies) {
@@ -867,6 +894,64 @@ void FitCameraOnOpen(AppState& state) {
   StartFitWarm(state, std::move(missing), state.camera->GetPosition(),
                state.camera->GetTarget(), asmId, 1, 0.0);
 }
+
+namespace {
+// Is the open's tab in front? Another tab (one with nothing to frame, so its
+// arrival fitted nothing) keeps the mark for when the open's comes back, as
+// the camera kept the open's framing when it was made at once.
+bool CameraFitTabInFront(const AppState& state) {
+  const uint64_t front =
+      state.activePart >= 0 &&
+              static_cast<size_t>(state.activePart) < state.parts.size()
+          ? state.parts[state.activePart].id
+          : 0;
+  return front == state.cameraFit.slotId;
+}
+// Has the camera moved since the open framed it (a script's set_camera, a
+// sketch aligned to its plane)? Then the framing is the mover's, as the
+// windowed finish keeps it.
+bool CameraMovedSinceOpen(const AppState& state) {
+  const AppState::PendingCameraFit& fit = state.cameraFit;
+  const Camera& cam = *state.camera;
+  const auto same = [](const glm::vec3& a, const glm::vec3& b) {
+    return glm::length(a - b) <= 1e-5f * (1.0f + glm::length(b));
+  };
+  return !(same(cam.GetTarget(), fit.pivot) &&
+           same(cam.GetForward(), fit.forward) && same(cam.GetUp(), fit.up) &&
+           std::abs(cam.GetDistance() - fit.distance) <=
+               1e-5f * (1.0f + fit.distance));
+}
+} // namespace
+
+bool CameraFitPending(const AppState& state) {
+  return state.cameraFit.pending && state.camera != nullptr &&
+         CameraFitTabInFront(state) && !CameraMovedSinceOpen(state);
+}
+
+void SettleCameraFit(AppState& state) {
+  if (!state.cameraFit.pending)
+    return;
+  if (state.camera == nullptr || CameraMovedSinceOpen(state)) {
+    state.cameraFit.pending = false;
+    return;
+  }
+  if (!CameraFitTabInFront(state))
+    return;
+  state.cameraFit.pending = false;
+  // At the aspect the open fitted for: a look that changes it (a capture at
+  // its own size) changes it AFTER the open's framing, as it did when the
+  // open framed exactly.
+  Camera& cam = *state.camera;
+  const float aspect = cam.GetAspectRatio();
+  const bool restore = aspect != state.cameraFit.aspect;
+  if (restore)
+    cam.SetAspectRatio(state.cameraFit.aspect);
+  FitCameraToDocument(state);
+  if (restore)
+    cam.SetAspectRatio(aspect);
+}
+
+void DropCameraFit(AppState& state) { state.cameraFit.pending = false; }
 
 namespace {
 void StartFitWarm(AppState& state, std::vector<CADShape> missing,

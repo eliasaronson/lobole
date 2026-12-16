@@ -116,14 +116,21 @@ LOBOLE_RESULT(StateBody, bbox_max, bbox_min, created_by, material, name,
               volume_mm3, reference, mesh, mesh_body, face_appearance,
               appearance)
 
+// Where the camera stands, and what it sees. While a --headless open still
+// owes the exact fit (it is made at the first look), `fit_pending` is true
+// and the placement -- distance, position, target -- is omitted: the cheap
+// framing standing in would be read as the one a picture gets
+// (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
 struct StateCamera {
   double aspect;
-  double distance;
+  std::optional<double> distance;
   double fov_deg;
-  std::array<double, 3> position;
-  std::array<double, 3> target;
+  std::optional<std::array<double, 3>> position;
+  std::optional<std::array<double, 3>> target;
+  std::optional<bool> fit_pending;
 };
-LOBOLE_RESULT(StateCamera, aspect, distance, fov_deg, position, target)
+LOBOLE_RESULT(StateCamera, aspect, distance, fov_deg, position, target,
+              fit_pending)
 
 // A feature's mass override (v240): one of the two forms.
 struct StateMassOverride {

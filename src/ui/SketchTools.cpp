@@ -26,6 +26,7 @@
 #include "ui/SceneOverlays.h"
 #include "ui/SketchOverlay.h" // SelectFeature
 #include "ui/SketchToolbar.h" // BeginSketchExtrude/Revolve (Shift+E/R)
+#include "ui/ViewActions.h"   // SettleCameraFit
 
 #include "imgui.h"
 #include "imgui_internal.h" // GetInputTextState (re-read after a completion)
@@ -702,6 +703,8 @@ void AlignCameraToSketch(AppState& state, const SketchPlane& plane) {
       std::abs(glm::dot(glm::normalize(n), conv::kWorldUpF)) > 0.9f
           ? glm::vec3(plane.GetVAxis())
           : conv::kWorldUpF;
+  // It keeps the zoom: the fitted one, when an open still owes it.
+  SettleCameraFit(state);
   state.camera->AlignToFace(plane.GetOrigin(), n, 0.0f, up);
 }
 

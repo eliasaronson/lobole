@@ -272,9 +272,11 @@ void StandardView(AppState& s, const conv::NamedView& v) {
   // orientation, not a place (docs/ui/README.md#viewport). The table's up
   // matters for top/bottom: before it was passed through, the GUI's top view
   // and the RPC's were rolled 180 degrees from each other.
-  if (s.camera)
+  if (s.camera) {
+    SettleCameraFit(s); // turns the fitted camera, when an open owes it
     s.camera->AlignToFace(s.camera->GetTarget(), glm::vec3(v.toCamera), 0.0f,
                           glm::vec3(v.up));
+  }
 }
 
 void ToggleMeasure(AppState& s) {

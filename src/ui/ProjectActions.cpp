@@ -2605,7 +2605,7 @@ bool OpenProjectFile(AppState& state, const std::string& path,
     return false;
   }
   AdoptPartFile(state, std::move(*loaded));
-  FitCameraToDocument(state);
+  FitCameraOnOpen(state); // --headless: the exact fit waits for a look
   return true;
 }
 

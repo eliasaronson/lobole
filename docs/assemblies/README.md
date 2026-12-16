@@ -3023,13 +3023,14 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   Measured windowed under Xvfb, three opens each, the machine otherwise
   busy (load 3-6): `open_project` 1.32-1.65 s before, 0.38-0.46 s after;
   the slowest ping in the 8 s after it 0.10-0.15 s before, 0.08-0.11 s
-  after. Headless keeps the fit on the open: a capture reads the framing
-  the open left, which must be the exact one. Where nothing can draw (a
-  `--headless` instance under `LOBOLE_RENDERER=none`, or whose renderer
-  could not be started) the open frames on the cheap boxes and bounds
-  nothing: the
-  exact fit held the FS car's open on the frame 4 s on an idle machine
-  (7.6 s loaded), for no image. A
+  after. `--headless` frames on the cheap boxes too and bounds nothing on
+  the open: the exact fit waits for the first look, which makes it before
+  it draws
+  ([rendering](../rendering/README.md#the-camera-fit-waits-for-a-look)),
+  and where nothing can draw (`LOBOLE_RENDERER=none`, a renderer that
+  could not be started) no look comes. The exact fit held the FS car's
+  open on the frame 4 s on an idle machine (7.6 s loaded), and tripled the
+  OM615's on every agent instance, for no image. A
   worker's box is `ExactBoxUnmemoized`, the same face-by-face bound
   `GetBoundingBox(tight)` makes (it was `AddOptimal`, which bounds a
   trimmed elementary face by its UV rectangle). The GUI test

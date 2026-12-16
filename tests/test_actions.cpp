@@ -431,6 +431,138 @@ TEST_CASE("assembly bounds rotate a placed part's corners",
   CHECK_THAT(hi.x - lo.x, WithinAbs(2.0f, 1e-3));
 }
 
+// A --headless open bounds nothing exactly: the camera is framed on the cheap
+// boxes and the exact fit waits for the first look, which frames it exactly
+// as the open used to (docs/rendering/README.md
+// #the-camera-fit-waits-for-a-look). Bounding every body before the open
+// answered tripled the OM615's open on every agent instance, picture or none.
+TEST_CASE("a headless open leaves the exact camera fit to the first look",
+          "[actions][camera][assembly]") {
+  namespace fs = std::filesystem;
+  const fs::path tmp = fs::temp_directory_path() /
+                       ("designer_fit_lazy_" + std::to_string(::getpid()));
+  fs::remove_all(tmp);
+  fs::create_directories(tmp);
+  // A B-spline part, whose cheap box (its control points) is wider than the
+  // exact one: framed on the cheap boxes, the camera stands further off, so
+  // a fit that never happened would show.
+  gp_Trsf turn;
+  turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), M_PI / 4.0);
+  const fs::path brep = tmp / "nurbs.brep";
+  REQUIRE(BRepTools::Write(
+      BRepBuilderAPI_NurbsConvert(
+          BRepBuilderAPI_Transform(BRepPrimAPI_MakeCylinder(10.0, 40.0).Shape(),
+                                   turn, /*copy=*/true)
+              .Shape())
+          .Shape(),
+      brep.string().c_str()));
+  const fs::path dir = tmp / "fit.lob";
+  {
+    ui::AppState state = MakeHeadlessState();
+    std::vector<uint64_t> partIds;
+    for (int i = 0; i < 6; i++) {
+      if (i > 0)
+        ui::AddPart(state, "Part " + std::to_string(i + 1));
+      if (i == 0) {
+        auto imp = std::make_unique<ImportFeature>("nurbs", brep.string());
+        imp->keepOrigin = true;
+        state.document->AddFeature(std::move(imp));
+      } else {
+        AddBox(*state.document, glm::vec3(0.0f), 5.0 + i, 8.0, 3.0 * i);
+      }
+      state.document->Regenerate();
+      REQUIRE(state.document->GetBodies().size() == 1);
+      partIds.push_back(state.parts[state.activePart].id);
+    }
+    ui::AddAssembly(state, "Asm");
+    REQUIRE(state.assembly != nullptr);
+    for (int k = 0; k < 60; k++) {
+      Occurrence o;
+      o.partId = partIds[static_cast<size_t>(k) % partIds.size()];
+      o.name = "o" + std::to_string(k);
+      o.position = glm::vec3(40.0f * static_cast<float>(k % 10),
+                             30.0f * static_cast<float>(k / 10), 0.0f);
+      state.assembly->AddOccurrence(o);
+    }
+    std::string error;
+    REQUIRE(ui::SaveProject(state, dir.string(), &error));
+  }
+  // Opened as a --headless instance that can draw: no window, a capture
+  // installed (it is never called).
+  Camera camera, eagerCamera;
+  const auto open = [&](ui::AppState& state, Camera& cam) {
+    state.camera = &cam;
+    state.viewportPos = glm::vec2(0.0f, 0.0f);
+    state.viewportSize = glm::vec2(1000.0f, 700.0f);
+    cam.SetAspectRatio(1000.0f / 700.0f);
+    state.captureRaster = [](const ui::AppState::RasterStill&, ui::RasterFrame*,
+                             std::string*, std::string*) { return false; };
+    CADShape::ForgetSharedTightBoxes(); // nothing a memo read could answer
+    const size_t before = CADShape::TightBoxesComputedOnThisThread();
+    std::string error;
+    REQUIRE(ui::OpenProject(state, dir.string(), &error));
+    REQUIRE(state.assembly != nullptr);
+    return CADShape::TightBoxesComputedOnThisThread() - before;
+  };
+  // What the open framed when it framed exactly: the same open, then the fit
+  // it used to make.
+  ui::AppState eager;
+  (void)open(eager, eagerCamera);
+  ui::FitCameraToDocument(eager);
+  REQUIRE_FALSE(ui::CameraFitPending(eager));
+
+  ui::AppState state;
+  // The cost: the open bounded nothing exactly.
+  CHECK(open(state, camera) == 0);
+  REQUIRE(ui::CameraFitPending(state));
+  // The premise: the cheap framing is not the exact one.
+  CHECK(std::abs(camera.GetDistance() - eagerCamera.GetDistance()) >
+        1e-3f * eagerCamera.GetDistance());
+
+  const auto sameCamera = [](const Camera& a, const Camera& b) {
+    for (int i = 0; i < 3; i++) {
+      CHECK_THAT(a.GetPosition()[i], WithinAbs(b.GetPosition()[i], 1e-9));
+      CHECK_THAT(a.GetTarget()[i], WithinAbs(b.GetTarget()[i], 1e-9));
+    }
+    CHECK_THAT(a.GetDistance(), WithinAbs(b.GetDistance(), 1e-9));
+  };
+  SECTION("the first look frames it exactly as the open did") {
+    const size_t before = CADShape::TightBoxesComputedOnThisThread();
+    ui::SettleCameraFit(state);
+    CHECK(CADShape::TightBoxesComputedOnThisThread() > before); // moved here
+    CHECK_FALSE(ui::CameraFitPending(state));
+    sameCamera(camera, eagerCamera);
+  }
+  SECTION("at the aspect the open saw, whatever the look changed first") {
+    camera.SetAspectRatio(0.5f);
+    ui::SettleCameraFit(state);
+    camera.SetAspectRatio(1000.0f / 700.0f);
+    sameCamera(camera, eagerCamera);
+  }
+  SECTION("a camera moved since keeps its framing") {
+    camera.SetDistance(camera.GetDistance() * 2.0f);
+    const glm::vec3 eye = camera.GetPosition();
+    CHECK_FALSE(ui::CameraFitPending(state));
+    ui::SettleCameraFit(state);
+    CHECK(camera.GetPosition() == eye);
+  }
+  SECTION("any fit supersedes it") {
+    ui::FitCameraToDocument(state, 2.0f);
+    CHECK_FALSE(ui::CameraFitPending(state));
+  }
+  SECTION("another tab's look leaves it for the open's tab") {
+    const int asmTab = state.activePart;
+    ui::AddPart(state, "Empty"); // nothing to frame: the camera stays
+    CHECK_FALSE(ui::CameraFitPending(state));
+    ui::SettleCameraFit(state);
+    ui::SetActivePart(state, static_cast<size_t>(asmTab));
+    REQUIRE(ui::CameraFitPending(state));
+    ui::SettleCameraFit(state);
+    sameCamera(camera, eagerCamera);
+  }
+  fs::remove_all(tmp);
+}
+
 #ifdef HAVE_TERMINAL
 // The terminal panel's LIFECYCLE, headlessly.
 //

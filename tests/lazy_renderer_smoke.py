@@ -14,7 +14,10 @@
   3. The projection stays lazy once it is up: edits nobody looks at project
      nothing, and a stale projection reports no render id rather than a
      wrong one.
-  4. COST, same binary (docs/ui/testing.md#tests-that-time-things): launched
+  4. An open's exact camera fit waits for the first look: get_state reports
+     it owed (`fit_pending`, no placement), and the first screenshot frames
+     as an exact fit does.
+  5. COST, same binary (docs/ui/testing.md#tests-that-time-things): launched
      with no LOBOLE_RENDERER and with LOBOLE_RENDERER=none, launch-to-ping
      CPU time and VmRSS agree within the noise of repeated pairs -- the lazy
      mode costs what a mode that cannot render costs.
@@ -171,6 +174,44 @@ def main():
         bodies = d.call("get_state")["bodies"]
         expect(all("mesh" in b for b in bodies),
                f"render ids are back once something has drawn ({bodies})")
+
+        phase("an open's exact camera fit waits for the first look")
+        # docs/rendering/README.md#the-camera-fit-waits-for-a-look: the open
+        # frames on the cheap boxes; get_state, the hot poll, reports the fit
+        # owed rather than the stand-in, and the first screenshot frames
+        # exactly as the open used to (as an asked-for fit does). Answers
+        # round to 6 significant figures: the same camera rounds alike.
+        # An assembly's project: its parts open on their baked geometry, so
+        # the open has bodies to frame.
+        part = d.call("list_parts")["parts"][0]["name"]
+        d.call("add_assembly", name="Fit")
+        d.call("add_occurrence", part=part)
+        project = os.path.join(tmp, "fit.lob")
+        d.call("save_project", path=project)
+        d.call("open_project", path=project)
+
+        def camera():
+            return d.call("get_state", part=part)["camera"]
+
+        for _ in range(2):  # a poll does not settle it
+            cam = camera()
+            expect(cam.get("fit_pending") is True and "position" not in cam
+                   and "distance" not in cam and "fov_deg" in cam,
+                   f"the owed fit is reported, its stand-in omitted ({cam})")
+        d.request("screenshot", {"path": os.path.join(tmp, "opened.png")})
+        looked = camera()
+        expect("fit_pending" not in looked and "position" in looked,
+               f"the look made the fit ({looked})")
+        d.call("fit_view")
+        fitted = camera()
+        for key in ("position", "target"):
+            expect(all(abs(a - b) <= 1e-5 * (1.0 + abs(b))
+                       for a, b in zip(looked[key], fitted[key])),
+                   f"the first look framed as an exact fit does: {key} "
+                   f"{looked[key]} against {fitted[key]}")
+        expect(abs(looked["distance"] - fitted["distance"])
+               <= 1e-5 * fitted["distance"],
+               f"distance {looked['distance']} against {fitted['distance']}")
 
     phase("COST: the lazy mode costs what a mode that cannot render costs")
     # Pairs, alternating, so a machine getting busier mid-run loads both.

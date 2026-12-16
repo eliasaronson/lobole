@@ -349,6 +349,10 @@ bool ApplyStandardView(ui::AppState& state, const std::string& name, bool fit,
   const conv::NamedView* v = conv::FindView(name);
   if (v == nullptr)
     return false;
+  // Unfitted, the view turns about the camera's pivot at its distance: the
+  // fitted ones, when an open still owes the fit.
+  if (!fit)
+    ui::SettleCameraFit(state);
   // Orient first, then fit: the fit solves for the view it is given and
   // never turns the camera, but its aim is off the model's centre whenever
   // the free part of the viewport is (docs/ui/README.md#viewport), so a snap
@@ -616,8 +620,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
     {"get_state",
      "Full snapshot: features (with errors), bodies (volume_mm3, the bbox "
      "measured off the surfaces, as mass_properties'), "
-     "selection, camera (its `distance` in mm), undo/redo, rollback, regen "
-     "summary. `part` (a slot "
+     "selection, camera (its `distance` in mm; on a --headless instance "
+     "an open's exact fit waits for the first look, and until then the "
+     "camera says `fit_pending: true` and omits distance, position and "
+     "target), undo/redo, rollback, regen summary. `part` (a slot "
      "name, stable id or index) reads ANOTHER part without switching to it — "
      "the tab-wide fields (selection, camera, undo/redo) then describe the "
      "active tab still, since that is where they live. Prefer it to "
@@ -2134,6 +2140,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     if (!remote::EnsureRenderer(state, &why))
       throw remote::ContractError(remote::NoRendererMessage(m, why),
                                   remote::NoRendererDiagnostic(m, why));
+    // A look: the exact fit an open left for it is made first, before the
+    // call sets anything of its own (docs/rendering/README.md
+    // #the-camera-fit-waits-for-a-look).
+    ui::SettleCameraFit(state);
   }
 
   if (!doc && (MethodFlags(m) & remote::NeedsPart)) {
@@ -2787,11 +2797,19 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // block said where the camera is and not what it sees, and a script
     // could not tell a fitted view from a cropped one
     // (docs/rendering/still-render.md#framing).
+    // Not settled here, as the projection is not pulled: this is the hot
+    // poll, and an open's exact fit waits for a look. Reported pending, its
+    // placement omitted, as `bodies[].mesh` is while the projection is
+    // behind (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
     out.camera = {.aspect = state.camera->GetAspectRatio(),
-                  .distance = state.camera->GetDistance(),
-                  .fov_deg = state.camera->GetFOV(),
-                  .position = remote::Xyz(state.camera->GetPosition()),
-                  .target = remote::Xyz(state.camera->GetTarget())};
+                  .fov_deg = state.camera->GetFOV()};
+    if (ui::CameraFitPending(state)) {
+      out.camera.fit_pending = true;
+    } else {
+      out.camera.distance = state.camera->GetDistance();
+      out.camera.position = remote::Xyz(state.camera->GetPosition());
+      out.camera.target = remote::Xyz(state.camera->GetTarget());
+    }
     out.can_undo = ui::CanGlobalUndo(state);
     out.can_redo = ui::CanGlobalRedo(state);
     out.rollback = stateDoc->Rollback();
@@ -3597,6 +3615,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         }
       }
     }
+    // Checked; now it moves. A call that places the whole camera replaces
+    // the fit an open owes; any other moves from the fitted camera, which
+    // is made first (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
+    if (p.contains("target") &&
+        (p.contains("eye") ||
+         (p.contains("direction") && p.contains("distance"))))
+      ui::DropCameraFit(state);
+    else
+      ui::SettleCameraFit(state);
     if (p.contains("target"))
       cam.SetTarget(vec3(p["target"], "target"));
     if (p.contains("eye")) {
@@ -3789,6 +3816,7 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
             "batch call " + std::to_string(i + 1) + ": " +
                 remote::NoRendererMessage(sub, why) + " The batch ran nothing.",
             remote::NoRendererDiagnostic(sub, why));
+      ui::SettleCameraFit(state); // a look, before the transaction opens
     }
     if (MethodFlags(sub) & remote::NotInBatch)
       throw std::runtime_error(

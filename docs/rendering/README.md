@@ -1015,6 +1015,49 @@ A new scene renderer is wired in its `kRows` row and
 `RegisterSceneRenderers()` (`app/GpuOwners.cpp`) and nowhere else, for both
 modes.
 
+### The camera fit waits for a look
+
+An open frames the camera on what it opened, and the exact framing bounds
+every visible body by its surfaces (`BRepBndLib::AddOptimal`, warmed on
+every core): about half a second on the OM615, which is most of its open.
+A windowed open does that off the frame
+([assemblies](../assemblies/README.md#opening-a-big-assembly)). A
+`--headless` open frames on the cheap boxes (a B-spline by its control
+points, a little generous) and leaves the exact fit owed
+(`ui::FitCameraOnOpen`, `AppState::cameraFit`), like the projection:
+
+- **Settled by a look.** Every `NeedsRenderer` method makes it before it
+  runs (`ui::SettleCameraFit`, at the request gate in `RemoteUiActions.cpp`
+  after any parking for jobs, and in the dispatcher's and `batch`'s), so
+  the picture is the one an exact open framed: the same boxes, at the
+  aspect the open saw, before a capture sets its own size or a still hides
+  its reference geometry. So is a move that keeps something of the
+  camera: `view` without `fit`, `set_camera` short of a whole placement,
+  a sketch aligned to its plane, a `view.*` command.
+- **Superseded, not settled,** by any fit (`fit_view`, `view` with `fit`, a
+  tab's first visit, a still's `fit`), and by a `set_camera` that places
+  the whole camera (`target` with `eye`, or with `direction` and
+  `distance`). A camera moved since the open by anything else keeps its
+  framing, as the windowed finish keeps a moved one: the mark is dropped.
+  Another tab in front, with nothing to frame, leaves the mark for the
+  open's tab to come back to.
+- **Reported, not settled, by `get_state`.** It is the hot poll, and
+  settling there would put the cost back on every open. While the fit is
+  owed its `camera` says `fit_pending: true` and omits `distance`,
+  `position` and `target`, as `bodies[].mesh` is omitted while the
+  projection is behind; `fov_deg` and `aspect` do not depend on it. Any
+  look, or `set_camera {}`, settles it.
+
+Only the open defers: a fit asked for (`fit_view`, `view`, a tab's first
+visit) is made when asked. The scene framed is the one in front at the
+look, as the windowed finish frames what is there when its boxes land.
+`test_actions.cpp` ("a headless open leaves the exact camera fit to the
+first look") counts the exact boxes the open computes
+(`CADShape::TightBoxesComputedOnThisThread`: none) and holds the settled
+camera to the eager fit's within 1e-9; `lazy_renderer_smoke.py` holds the
+`get_state` report and the first screenshot's framing on a running
+instance.
+
 ### Starting the renderer when first asked
 
 A `--headless` instance starts with no Vulkan instance at all: it starts as
