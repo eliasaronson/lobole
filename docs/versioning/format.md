@@ -430,6 +430,7 @@ here; the golden corpus and git history cover them.
 | 297 | A drawing holds `sheets`, in order, in place of its one `sheet`: each `{id, name, size, landscape, title_block?}`, `id` from the sheets' own counter and `name` unique in the drawing. A view names the sheet it is on (`sheet`, a sheet's id), and so does a free note; a note on a view is on its view's sheet and names none. A file with the old `sheet` object loads as one sheet, "Sheet 1", holding every view and note ([sheets](../drawings/README.md#sheets)). Both `sheet` and `sheets`, an empty `sheets`, two sheets with one id or one name, and a view or free note on a sheet the drawing lacks are refused. Golden `drawing/v297-sheets` |
 | 298 | A spring's `kind` may be `torsion`: no `a`/`b`, a `mate` (a revolute or cylindrical mate's id), `rate_n_mm_per_rad`, `free_angle_deg`, `preload_n_mm?`, `min_angle_deg?`, `max_angle_deg?`, and its coil (`wire_d_mm`, `coil_d_mm`, `coils`) ([torsion springs](../assemblies/README.md#torsion-springs)). Ends beside a mate, a torsion spring without one or without a rate, and a torsion field on a spring or damper are refused. Golden `assembly/v298-torsion-spring` |
 | 299 | A contact relation's roller on its own pin: `roller` (the pin mate) and `roller_phase` (radians), the pin turned by rolling without slip ([relations.md](../assemblies/relations.md#a-roller-on-its-own-pin)); and `groove` `{a, b}` (radians or mm), the pose a follower captive in a groove was made in ([relations.md](../assemblies/relations.md#grooves-barrel-and-face-cams)). Goldens `v299-contact-roller`, `v299-contact-groove` |
+| 300 | A `contact` requirement's measure may carry `a_body` and `b_body`, each a body's name or the id of the feature that created it: the side is that one body of the part its occurrence places ([one body of a part](../inspect/README.md#one-body-of-a-part)). A value that is neither is refused; an older build refuses the keys. Golden `v300-contact-body` |
 
 ## Pending changes
 
@@ -439,7 +440,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A `contact` requirement's measure may carry `a_body` and `b_body`, each a body's name or the id of the feature that created it: the side is that one body of the part its occurrence places ([one body of a part](../inspect/README.md#one-body-of-a-part)). A value that is neither is refused; an older build refuses the keys. Golden `vNEXT-contact-body` |
 
 ## Paths in a project
 
