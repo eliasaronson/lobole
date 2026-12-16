@@ -1898,6 +1898,16 @@ the shield's cut-outs round the radiator's spacers and bolts and the
 pump's bracket, through the seat and between the frame's tubes ([what the
 app found](#lines-of-sight-and-envelopes)).
 
+- **Edge trims** (`fs_systems.edge_trims`, `Coolant cover edge trims
+  (silicone)`, a body per cut-out): each of the shield wall's cut-outs
+  that closes round a part passing it is filled with silicone cast in
+  place (DOWSIL 736 RTV: 260 C continuous, `service_max_c` 200) round
+  that part's own solid, over the cut-outs of what passes alone (filled
+  corner to corner, a cut-out that had taken in a screw's hole took the
+  screw in). The lid has none: its cut-outs are round the cockpit
+  surround's and the sidepods' screws, which other stages make. Both
+  shrouds' fronts turn back to the plate at |y| 245
+  (`SHROUD_RETURN_Y`; the right's inner face notched for it).
 - **The coolant shield** (`fs_systems.coolant_shield`, one part a side):
   1 mm 5052-H32, bent and riveted. Its wall stands on the faces of tabs on
   the SIS upper and, on 6061 spacers, the SIS rear diagonal (5 a side, M5
@@ -2758,8 +2768,11 @@ points sampled off its own descriptors.
     section seals the hole. A grommet's bore is the run's size
     (`stage_systems.FW_GROMMET_BORE` 0: the lips seal on it). The TS bay
     lid is cut round the main hoop plane's low V legs, each through a
-    split silicone grommet (`fs_systems.lid_grommets`), and those legs
-    are firewall where they pass it.
+    split silicone grommet (`fs_systems.lid_grommets`) whose bore is cut
+    by the leg's own section (a Pipe of the tube's diameter along its
+    axis, subtracted: it seals on the tube; a bore drawn 0.15 mm off it
+    as a polygon round its ellipses left the sliver one line passed), and
+    those legs are firewall where they pass it.
   - **the tubes the firewall is cut round are firewall where they pass
     it** (T 4.8.5: a pass-through sealed round it; T 4.8.8: the chassis may
     protrude through it): `by` takes the frame's leaf with only those

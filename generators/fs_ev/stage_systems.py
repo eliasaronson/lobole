@@ -132,6 +132,25 @@ def build_body(d, b):
             add(d, {"type": "Extrude", "name": f"{b['name']} notch {k_ + 1}",
                     "sketch_id": sk, "distance": float(b["t"]) + 1.0,
                     "mode": "cut", "end_mode": "blind"})
+        # the bodies a seal closes round, cut out of it as solids (its
+        # inside is each body itself: fs_systems.edge_trims)
+        for k_, ob in enumerate(b.get("cut_bodies") or []):
+            ob = dict(ob, name=f"{b['name']} cut {k_ + 1} {ob.get('name', '')}")
+            tid = build_body(d, ob)
+            fid = add(d, {"type": "Boolean",
+                          "name": f"{b['name']} less {k_ + 1}",
+                          "target_id": fid, "tool_id": tid,
+                          "op": "subtract"})
+        # a tube's own section cut through it (a seal round the tube: its
+        # bore is the tube, not a polygon beside it)
+        for k_, (pts_, od_) in enumerate(b.get("cut_pipes") or []):
+            cv = add(d, {"type": "Curve3D",
+                         "name": f"{b['name']} bore {k_ + 1} path",
+                         "kind": "bent_path", "radius": 10.0,
+                         "points": [[float(v) for v in q] for q in pts_]})
+            add(d, {"type": "Pipe", "name": f"{b['name']} bore {k_ + 1}",
+                    "path_id": cv, "outer_diameter": float(od_),
+                    "wall_thickness": 0.0, "mode": "cut"})
         # tapped holes: drilled from just off the face the screw enters
         # (a Hole drills along its sketch's -normal), threaded the whole
         # depth (fs_systems.plate)
@@ -381,7 +400,8 @@ def build_part(d, p, log=print):
     import fs_sight as FS
     if FS.is_cover(p["name"]):
         SY.set_service(d, p["name"], p["material"], SY.SILICONE_SERVICE
-                       if p["name"].startswith("Firewall grommet") else None)
+                       if p["name"].startswith(("Firewall grommet",
+                                                SY.EDGE_TRIM)) else None)
     if p.get("mass_g") and n:
         split = p.get("mass_split")
         per = [b.get("mass_g") for b in p["bodies"]]

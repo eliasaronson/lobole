@@ -438,7 +438,8 @@ FIREWALLS = ("Firewall aluminium (TS side)", "Firewall insulator (FR4",
 # T 7.2.3's covers for the plain water: the firewalls, the coolant shields
 # over the radiators' hoses, the inverters' hose shrouds, the catch cans'
 # guards and the side bodywork
-WATER_COVERS = FIREWALLS + ("Coolant shield", "Inverter hose shroud",
+WATER_COVERS = FIREWALLS + ("Coolant shield", "Coolant cover edge trims",
+                            "Inverter hose shroud",
                             "Catch can guard", "Side panel front",
                             "Slant panel", "Side panel rear",
                             "Cockpit surround", "Sidepods")

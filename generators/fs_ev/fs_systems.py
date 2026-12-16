@@ -850,16 +850,16 @@ LID_GROMMET = "Firewall grommet (TS bay lid, main hoop V legs)"
 # the measuring points' sockets (EV 4.7): one part per order code
 TSMP_SOCKET = "TS measuring point socket (Staubli SLB4-F/N-X, red)"
 GND_SOCKET = "GND measuring point socket (Staubli SLB4-F/N-X, black)"
-LID_GROMMET_GAP = 0.15        # its bore off the tube, all round
 
 
 def lid_grommets(D, g, z0, z1):
     """The TS bay lid's obround holes round the main hoop plane's low V
     legs (T 4.8.5: a firewall's pass-through sealed), each filled by a
-    moulded silicone grommet: the lid's hole outside, the tube's section
-    through the lid's thickness inside (the hull of its ellipses at the
-    lid's two faces, LID_GROMMET_GAP off it). Lines from the TS bay's
-    cables passed the 2-7 mm round the tube (T 4.8.2). Records the legs as
+    moulded silicone grommet: the lid's hole outside, the tube itself
+    inside (its bore cut by the tube's own section, so it seals on it: a
+    bore 0.15 mm off the tube, a polygon round its ellipses, left a sliver
+    one line from the HV DC cables passed, T 4.8.2). Lines from the TS
+    bay's cables passed the 2-7 mm round the tube. Records the legs as
     members the firewall is cut round (fs_sight: D["firewall_members"])."""
     D.part(LID_GROMMET, "rubber", bought(
         "generic", "silicone (VMQ) grommet, cut to the lid's 30 x 48 "
@@ -869,23 +869,15 @@ def lid_grommets(D, g, z0, z1):
     for s_, mn in ((1, "MH plane low V L"), (-1, "MH plane low V R")):
         m = member(g, mn)
         a_, b_ = (np.asarray(m["points"][i], float) for i in (0, -1))
-        ax = unit(b_ - a_)
-        r = m["od"] / 2.0 + LID_GROMMET_GAP
-        # the tube's section in a plane z: an ellipse about its axis's
-        # point there, r along x, r / cos along the axis's y
-        pts = []
-        for z in (z0, z1):
-            c = a_ + (b_ - a_) * (z - a_[2]) / (b_[2] - a_[2])
-            ry = r / abs(ax[2])
-            for k in range(48):
-                t = 2 * math.pi * k / 48
-                pts.append((float(c[0] + r * math.cos(t)),
-                            float(c[1] + ry * math.sin(t))))
-        hull = _hull2(pts)
         outer = slot(1153.0, s_ * 193.5, 30.0, 48.0)[3]
-        D.body(LID_GROMMET, plate(f"grommet {mn}", (0.0, 0.0, z0),
-                                  (1, 0, 0), (0, 1, 0), outer, z1 - z0,
-                                  [(0.0, 0.0, 0.0, hull)]))
+        gb = plate(f"grommet {mn}", (0.0, 0.0, z0), (1, 0, 0), (0, 1, 0),
+                   outer, z1 - z0, [])
+        # the tube's straight through the lid, past both faces
+        ext = [a_ + (b_ - a_) * (z - a_[2]) / (b_[2] - a_[2])
+               for z in (z0 - 20.0, z1 + 20.0)]
+        gb["cut_pipes"] = [([[float(v) for v in q] for q in ext],
+                            float(m["od"]))]
+        D.body(LID_GROMMET, gb)
         D.joint("clamp", (LID_GROMMET, (1168.0, s_ * 193.5,
                                         (z0 + z1) / 2.0), "plane", None,
                           (1, 0, 0)),
@@ -2107,12 +2099,13 @@ SHIELD = {"x0": 375.0, "x_front": 186.0, "z0": 48.0, "z_top": 382.4,
 
 
 def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None,
-                   extra=()):
+                   extra=(), found=None):
     """Rectangular cut-outs (loops) in a sheet (o + a u + b v, thickness t
     along n) wherever another part's body (or, with g, a frame tube)
     passes through it: the tabs, brackets, feet and tubes the sheet closes
     round. `skip`: part names that stand off it (its own, what bolts to
-    its face)."""
+    its face). `found`, a list: each cut-out's rectangle (a0, a1, c0, c1)
+    and the body it closes round appended (edge_trims)."""
     import fs_hv as HV
     o, u, v, n = (np.asarray(x_, float) for x_ in (o, u, v, n))
     A0, A1 = min(p[0] for p in poly), max(p[0] for p in poly)
@@ -2152,7 +2145,78 @@ def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None,
             c0, c1 = c.min() - margin, c.max() + margin
             out.append((0.0, 0.0, 0.0, rect(a0, a1, c0, c1)))
             who.append(f"{p['name']} ({b.get('name', '')})")
+            if found is not None:
+                found.append(((a0, a1, c0, c1), b))
     return out, who
+
+
+# T 7.2.3: the coolant covers' cut-outs (_sheet_cutouts: each the section
+# of what passes and 3 mm round it) closed by a silicone edge trim, bonded
+# in, its inside the passing body itself (cut by the body's solid, so it
+# seals on it, no polygon beside it): lines from the radiator, the pump
+# and their hoses passed the margins to the driver
+EDGE_TRIM = "Coolant cover edge trims (silicone)"
+
+
+def _solid(b):
+    """A body of the layout as the solid it fills: its bores, holes,
+    notches and taps left out (an edge trim cut by it never enters a
+    bore a bolt runs in)."""
+    b = dict(b)
+    for k in ("holes", "loops", "cuts", "taps", "look", "mat"):
+        b.pop(k, None)
+    if b.get("k") == "cyl":
+        b.pop("ri", None)
+    if b.get("k") == "pipe":
+        b["wall"] = 0.0
+    if b.get("k") == "plate":
+        b["holes"], b["loops"] = [], []
+    return b
+
+
+def edge_trims(D, sheet, o, u, v, t, poly, keep, cuts, found):
+    """One silicone edge trim body per opening of a cover sheet (its
+    holes' loops `keep` and its notches `cuts`, _split_openings), in the
+    sheet's slab and clipped to its outline's box, cut by every body whose
+    section the opening closes round (`found`, _sheet_cutouts). An opening
+    round nothing (a hose's way) is left open."""
+    if EDGE_TRIM not in D.parts:
+        D.part(EDGE_TRIM, "rubber", made(
+            "cast", "silicone (VMQ) edge trim, the sheet's 1 mm thick, "
+            "cast in place in each cut-out round the part that passes it "
+            "(Dow DOWSIL 736 heat-resistant RTV: -65 to 260 C continuous, "
+            "315 C intermittent) and bonded to the cut-out's edge; one "
+            "part, a body per cut-out; drawing"),
+            mirror=True, drawing=True)
+    A0, A1 = min(p[0] for p in poly), max(p[0] for p in poly)
+    B0, B1 = min(p[1] for p in poly), max(p[1] for p in poly)
+    openings = [h[3] for h in keep if len(h) == 4] + list(cuts)
+    n = 0
+    for pts in openings:
+        a0 = max(A0, min(p[0] for p in pts))
+        a1 = min(A1, max(p[0] for p in pts))
+        c0 = max(B0, min(p[1] for p in pts))
+        c1 = min(B1, max(p[1] for p in pts))
+        if a1 - a0 < 0.5 or c1 - c0 < 0.5:
+            continue
+        hit = [((r0, r1, q0, q1), b) for (r0, r1, q0, q1), b in found
+               if r0 < a1 and r1 > a0 and q0 < c1 and q1 > c0]
+        if not hit:
+            continue
+        inside = [_solid(b) for _, b in hit]
+        # (over the cut-outs of what passes alone, not the whole opening:
+        # an opening that took in a bolt's hole, or a notch the bodywork's
+        # sidepod and its screws pass over, filled corner to corner, took
+        # them in too)
+        a0 = max(a0, min(r[0] for r, _ in hit))
+        a1 = min(a1, max(r[1] for r, _ in hit))
+        c0 = max(c0, min(r[2] for r, _ in hit))
+        c1 = min(c1, max(r[3] for r, _ in hit))
+        n += 1
+        D.body(EDGE_TRIM, dict(plate(f"{sheet} trim {n}", o, u, v,
+                                     rect(a0, a1, c0, c1), t),
+                               cut_bodies=inside))
+    return n
 
 
 _DENSE = {}
@@ -2457,13 +2521,20 @@ def coolant_shield(D, g):
     # down to the SIS upper's side through it, and the sidepods' top
     # screws into the surround: fs_bodywork.fasteners, fs_car_mount.
     # sidepod_screws)
+    trims = 0
+    found = []
     lid_h, _ = _sheet_cutouts(D, (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
-                              (0, 0, 1), T, lid, skip, g=g, extra=beside)
+                              (0, 0, 1), T, lid, skip, g=g, extra=beside,
+                              found=found)
     for xq in (450.0, 850.0, 1050.0):
         lid_h.append((xq, B.side_y(g, xq) + B.POD_GAP + 4.0, 18.0))
     lh, lc = _split_openings(lid, lid_h)
     D.body(SH_, dict(plate("lid", (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0), lid,
                            T, lh), cuts=lc))
+    # (no edge trims in the lid: its cut-outs are round the cockpit
+    # surround's tabs and screws and the sidepods' top screws, parts of
+    # other stages a trim made here cannot be cut round -- filled, it took
+    # the screws, their nuts and the sidepod's flange in)
     cover("shield lid", (0.0, 0.0, zt), (1, 0, 0), (0, 1, 0),
           [(x, y - 2.0) for x, y in inner] + outer)
     # --- the closing plate ahead of the sidepod's inner edge -------------
@@ -2539,10 +2610,9 @@ def coolant_shield(D, g):
         # at x x0 - T .. x0, the rear at x1 - T .. x1 (a plate in (z, y)
         # stands along -x from its origin)
         for nm, x_, yo_ in (("front", sh_x0, yo), ("rear", sh_x1, y_o1)):
-            # (the left's front reaches inboard past the TS bay front
-            # plate's edge, |y| 259, and turns back to it: SHROUD_RETURN)
-            y0 = (SHROUD_RETURN_Y if side == "L" else 255.0) \
-                if nm == "front" else y_in
+            # (the front reaches inboard past the TS bay front plate's
+            # edge, |y| 259, and turns back to it: SHROUD_RETURN)
+            y0 = SHROUD_RETURN_Y if nm == "front" else y_in
             pts = [(Y(y0), sh_zb), (Y(yo_), sh_zb), (Y(yo_), sh_z + T),
                    (Y(y0), sh_z + T)]
             fpoly = [(z, y) for y, z in pts]
@@ -2555,18 +2625,19 @@ def coolant_shield(D, g):
                                   fpoly, T, fh), cuts=fc))
             cover(f"shroud {nm} {side}", (x_, 0.0, 0.0), (0, 1, 0),
                   (0, 0, 1), pts, mirror=False)
-        if side == "L":
-            # the front's return to the TS bay front plate: a line from
-            # the hoses ran forward between the front's inner edge and the
-            # plate's outer edge, 8 mm apart in x (T 7.2.3)
-            xr1 = ENC["x"][0] - 2.5     # the front plate FR4's face
-            rpts = [(sh_x0 - T, sh_zb), (xr1, sh_zb), (xr1, sh_z + T),
-                    (sh_x0 - T, sh_z + T)]
-            D.body(P_, plate("front return", (0.0, SHROUD_RETURN_Y, 0.0),
-                             (1, 0, 0), (0, 0, 1), rpts, T))
-            cover(f"shroud front return {side}",
-                  (0.0, SHROUD_RETURN_Y, 0.0), (1, 0, 0), (0, 0, 1), rpts,
-                  mirror=False)
+        # the front's return to the TS bay front plate: a line from the
+        # hoses ran forward between the front's inner edge and the plate's
+        # outer edge, 8 mm apart in x (T 7.2.3); on each side, its sheet
+        # at |y| SHROUD_RETURN_Y - T .. SHROUD_RETURN_Y
+        xr1 = ENC["x"][0] - 2.5     # the front plate FR4's face
+        rpts = [(sh_x0 - T, sh_zb), (xr1, sh_zb), (xr1, sh_z + T),
+                (sh_x0 - T, sh_z + T)]
+        y_r = SHROUD_RETURN_Y if side == "L" else -(SHROUD_RETURN_Y - T)
+        D.body(P_, plate("front return", (0.0, y_r, 0.0),
+                         (1, 0, 0), (0, 0, 1), rpts, T))
+        cover(f"shroud front return {side}",
+              (0.0, Y(SHROUD_RETURN_Y), 0.0), (1, 0, 0), (0, 0, 1), rpts,
+              mirror=False)
         top = [(sh_x0 - T, Y(y_in)), (sh_x1, Y(y_in)), (sh_x1, Y(y_o1)),
                (sh_x0 - T, Y(yo))]
         th, who = _sheet_cutouts(D, (0.0, 0.0, sh_z), (1, 0, 0), (0, 1, 0),
@@ -2587,6 +2658,13 @@ def coolant_shield(D, g):
         xi0 = sh_x0 - (15.0 if side == "R" else 0.0)
         inn = [(xi0, sh_zb), (sh_x1 - T, sh_zb), (sh_x1 - T, zi1),
                (xi0, zi1)]
+        if side == "R":
+            # (the front face crosses it, x0 - T .. x0, up to its top: the
+            # outline notched there, its lead ahead and the rest behind
+            # meeting the front's faces)
+            inn = [(xi0, sh_zb), (sh_x0 - T, sh_zb), (sh_x0 - T, sh_z + T),
+                   (sh_x0, sh_z + T), (sh_x0, sh_zb), (sh_x1 - T, sh_zb),
+                   (sh_x1 - T, zi1), (xi0, zi1)]
         ih = []
         if side == "R":
             for r in D.routes:
@@ -2648,8 +2726,9 @@ def coolant_shield(D, g):
         top = rz if (xa >= rx0 - 1e-6 and xb <= rx1 + 1e-6) else zt
         poly = rect(0.0, Ln, zb, top)
         o = np.array([xa, ya, 0.0]) - n * T   # its outer face
+        found = []
         holes, who = _sheet_cutouts(D, o, u, v, n, T, poly, skip, g=g,
-                                    extra=beside)
+                                    extra=beside, found=found)
         cut_log += who
         if xa <= sh_x0 < xb or xa < sh_x1 <= xb or (sh_x0 <= xa and
                                                     xb <= sh_x1):
@@ -2661,6 +2740,8 @@ def coolant_shield(D, g):
         wh, wc = _split_openings(poly, holes)
         D.body(SH_, dict(plate(f"wall {i + 1}", o, u, v, poly, T, wh),
                          cuts=wc))
+        trims += edge_trims(D, f"wall {i + 1}", o, u, v, T, poly, wh, wc,
+                            found)
         cover("shield wall", np.array([xa, ya, 0.0]), u, v,
               rect(0.0, Ln, zb, top + T))
     # --- the catch cans' guards, in the hoop's plane ahead of them -------
@@ -2696,7 +2777,7 @@ def coolant_shield(D, g):
           S["guard"])
     D._coolant_covers = covers
     D._shield_cutouts = cut_log
-    return {"cutouts": cut_log, "covers": len(covers)}
+    return {"cutouts": cut_log, "covers": len(covers), "edge_trims": trims}
 
 
 def tsac_fan_guards(D):
