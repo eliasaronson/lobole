@@ -402,7 +402,7 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   // (UpdateLiveRoutes) and swept once at release: a drag never sweeps.
   // The openings follow them (docs/assemblies/routing.md#openings), and an
   // assembly with neither pays a test.
-  if (!RoutesHeldForDrag(state))
+  if (!RoutesHeldForDrag(state) && !RouteSyncIsHeld())
     (void)SyncRoutes(state, *state.assembly,
                      state.parts[static_cast<size_t>(state.activePart)].id);
   // Springs follow their ends (docs/assemblies/README.md#springs): one

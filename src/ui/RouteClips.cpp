@@ -564,7 +564,13 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       out[i].spacer = state.assembly->AddOccurrence(sp);
     }
   }
-  (void)SolveActiveAssembly(state);
+  {
+    // the routes are solved once, with the clips' stops in the run (the
+    // first InsertRouteNode below): solved here too, every one near a clip
+    // was built against a run about to change
+    const RouteSyncHeld held;
+    (void)SolveActiveAssembly(state);
+  }
   for (size_t i = 0; i < out.size(); i++) {
     RouteNode n;
     n.kind = RouteNodeKind::Stop;

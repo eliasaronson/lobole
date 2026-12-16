@@ -64,6 +64,20 @@ public:
   RouteSolvesOffFrame& operator=(const RouteSolvesOffFrame&) = delete;
 };
 
+// While one is alive, the assembly's solve (SolveActiveAssembly) leaves the
+// routes and openings as they are: for a caller that edits a route next,
+// whose SetRoute solves them all where things then stand, so they are not
+// solved twice -- once against a state the next step replaces. clip_route
+// places its clips, then gives the run their stops. Not nested.
+class RouteSyncHeld {
+public:
+  RouteSyncHeld();
+  ~RouteSyncHeld();
+  RouteSyncHeld(const RouteSyncHeld&) = delete;
+  RouteSyncHeld& operator=(const RouteSyncHeld&) = delete;
+};
+[[nodiscard]] bool RouteSyncIsHeld();
+
 // The `route` job, if one runs: waits for it and applies what it solved, so
 // what is asked next reads the routes current. Every RPC calls it first
 // (RemoteServer::HandleSemantic), and so does every SyncRoutes that builds

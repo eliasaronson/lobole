@@ -15,6 +15,7 @@
 #include "core/RouteSites.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
+#include "core/io/SerializationInternal.h"
 #include "remote/RemoteRouting.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
@@ -237,6 +238,36 @@ TEST_CASE("clip_route places the chosen clips, each a stop held by a clip "
   CHECK(r.state.assembly->GetOccurrences().size() == occs);
   CHECK(r.state.assembly->GetMates().size() == mates);
   CHECK(r.R().nodes.size() == 2);
+}
+
+TEST_CASE("clip_route solves a route keeping a clearance once with its "
+          "clips, not first round them",
+          "[route][route_sites]") {
+  // The clips are placed, then given to the run as stops: a solve between
+  // the two built every route near a clip against a run about to change.
+  Rig r;
+  r.Call("set_route", {{"route", "Hose"}, {"clearance_mm", 2.0}});
+  REQUIRE(r.R().error.empty());
+  const uint64_t before = route::BuildCount();
+  const json out = r.Call(
+      "clip_route", {{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r.Clip()}});
+  const uint64_t builds = route::BuildCount() - before;
+  REQUIRE(out.at("clips").size() == 3);
+  REQUIRE(r.R().error.empty());
+  REQUIRE(r.R().solved);
+  // two builds for each stop the run takes (the check that the run builds
+  // with it, then the solve), none ahead of them: one more with the solve
+  // that placed the clips
+  CHECK(builds == 2 * out.at("clips").size());
+  // and the run it keeps is the one a solve from nothing builds now
+  const json kept =
+      RouteSolutionToJson(*r.R().solved, r.R().solvedKey, r.R().solvedFieldKey);
+  r.state.assembly->FindRouteById(r.route)->solved = nullptr;
+  r.state.assembly->BumpVersion();
+  ui::SolveActiveAssembly(r.state);
+  REQUIRE(r.R().solved);
+  CHECK(RouteSolutionToJson(*r.R().solved, r.R().solvedKey,
+                            r.R().solvedFieldKey) == kept);
 }
 
 TEST_CASE("A site that stands off is refused with nothing placed, and "

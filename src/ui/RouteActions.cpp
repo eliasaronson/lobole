@@ -339,6 +339,7 @@ namespace {
 
 constexpr const char* kRouteJobKind = "route";
 bool g_offFrame = false;
+bool g_syncHeld = false; // RouteSyncHeld
 // The assemblies (by slot) whose route solve waits for heavy feature
 // builds to land (docs/assemblies/routing.md#solving-off-the-frame), in the
 // project that asked.
@@ -751,6 +752,10 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
 }
 
 } // namespace
+
+RouteSyncHeld::RouteSyncHeld() { g_syncHeld = true; }
+RouteSyncHeld::~RouteSyncHeld() { g_syncHeld = false; }
+bool RouteSyncIsHeld() { return g_syncHeld; }
 
 RouteSolvesOffFrame::RouteSolvesOffFrame() { g_offFrame = true; }
 RouteSolvesOffFrame::~RouteSolvesOffFrame() { g_offFrame = false; }
