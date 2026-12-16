@@ -882,7 +882,7 @@ the overlap that ends the range. On the FS car's front suspension
 
 | mate | moves | found | cost |
 |---|---|---|---|
-| `rack` (slider) | 21 parts | ±25.75 mm: the rack meets `chassis_front` | 166 solves, 19,773 pairs screened, 1,366 exact, 17 s |
+| `rack` (slider) | 21 parts | ±25.75 mm: the rack's end met its own housing, inside its 36.07 mm stop | 166 solves, 19,773 pairs screened, 1,366 exact, 17 s |
 | `lca_L` (revolute, under `heave`) | 51 parts | +0.00° (the damper's shaft into its spring's solid stand-in) .. −5.25° (the rocker meets `chassis_front`) | 55 solves, 1,798 exact, 30 s |
 | `rocker_L` | 51 parts | −0.02° .. +21.2°, the same two contacts | 86 solves, 2,796 exact, 48 s |
 
@@ -893,6 +893,18 @@ clash 0.05° or 0.05 mm past it). Every DOF of the corner finds the same
 rocker contact at the same place, as a coupled mechanism should. The
 damper's body and shaft, modelled overlapping, are left out as standing
 clashes. The rack's search took 52 s with its checks one at a time.
+
+Each contact was then fixed in the car and the search run again, one
+contact at a time, until the stated travel was clear (the car's README,
+[mate ranges](../../generators/fs_ev/README.md#mate-ranges)): the
+housing shortened, the spring made the app's `Spring` (a range search
+leaves its part out, as a clash sweep does), and behind them a pivot
+bolt's head on the rocker's outrigger, the pushrod's nut on the frame and
+the damper's packer, each hidden until the one before it was gone. The
+car's suspension stage now writes the ranges it finds into the mates as
+their limits: `rack` ±38.82 mm (its stop at ±36.07 kept), `lca_L` −5.26°
+.. +4.61° (the packer), `rocker_L` −18.87° .. +21.24°, 30-55 s each on a
+loaded machine.
 
 As an RPC it is a job like `motion_clearance`: the documents are copied and
 every collision mesh built on the frame, the search runs on a worker, and

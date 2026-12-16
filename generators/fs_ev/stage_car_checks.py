@@ -371,13 +371,19 @@ def critical(d, data, out_dir):
         "its designation (an ASME B18.3 screw by its standard: ASTM A574); "
         "the negative control (one made 5.6) fails", by=by))
     data["rules"].append(R.report(
-        "T 10.1.3", not w["type"] and ctl.get("type_iso7380", False),
+        "T 10.1.3", not w["type"] and ctl.get("type_iso7380", False)
+        and ctl.get("type_equivalent_outside", True),
         dict(base, types=w["critical_types"], failing=len(w["type"]),
              first=names(w["type"]),
-             control_found=ctl.get("type_iso7380")),
+             equivalent={k: v[1] for k, v in CR.EQUIVALENT.items()},
+             control_found=ctl.get("type_iso7380"),
+             control_equivalent_outside=ctl.get("type_equivalent_outside")),
         "every critical screw a hex bolt or a socket head cap screw "
-        "(ISO 4017/4014/4762; ASME B18.3 the inch ISO 4762); the "
-        "negative control (one made an ISO 7380 button head) fails", by=by))
+        "(ISO 4017/4014/4762; ASME B18.3 the inch ISO 4762), or in the "
+        "suspension and steering a type shown equivalent (T 10.1.6: "
+        "fs_critical.EQUIVALENT); the negative controls (one made an ISO "
+        "7380 button head, one made the equivalent type outside those "
+        "systems) fail", by=by))
     data["rules"].append(R.report(
         "T 10.2.1", not w["lock"] and ctl.get("lock_tapped_undeclared",
                                               False)

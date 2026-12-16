@@ -1477,19 +1477,17 @@ def requirements(d):
 
 
 def mount_springs(d, T):
-    """Each damper's spring held on its threaded collar (its preload
-    clamps it between the collar and the shaft's seat)."""
+    """Each damper's spring: the app's Spring between its collar and the
+    shaft's seat (fs_suspension.build_assembly), so it takes no joint of
+    ours: check_attachment holds its part by the two parts its ends are on
+    (the preload clamps it there). Here, only that each is in the car."""
     rows = []
-    d.call("set_active_part", part="Car")
     for ax, A_ in (("front", "F"), ("rear", "R")):
         for s in ("L", "R"):
             sp = T.leaves.get(f"susp_{ax}/damper_spring_{A_}{s}")
-            bd = T.leaves.get(f"susp_{ax}/damper_body_{A_}{s}")
-            if sp is None or bd is None:
+            if sp is None:
                 PROBLEMS.append(f"damper spring {A_}{s}: not in the car")
                 continue
-            soft(M.join_touching, d, "clamp", f"spring {A_}{s} on its "
-                 "collar (preloaded)", sp, bd)
             rows.append(f"{A_}{s}")
     return rows
 

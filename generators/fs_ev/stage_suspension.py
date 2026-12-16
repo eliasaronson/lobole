@@ -63,7 +63,7 @@ def lca_deg_at(g, travel):
     return math.degrees(H.lca_angle(g, f(g["LBJ"])))
 
 
-DAMPER_CLOSED = H.DAMPER_CLOSED_MM   # 156.5: on its packer (the TTX25's
+DAMPER_CLOSED = H.DAMPER_CLOSED_MM   # 154.4: on its packer (the TTX25's
 #                                     own bump is 143)
 DAMPER_END_IN = 0.2    # the travel study stops this far (wheel mm) inside
 #                        each end of the damper's stroke
@@ -449,6 +449,74 @@ def tab_bodies_on_tubes(d, axle, asm, J):
     return out
 
 
+# a range written as a mate's limits, pulled in this far from where the
+# parts first touch: inside the `travel` study's own inset from the
+# damper's packer (DAMPER_END_IN, 0.2 mm of wheel, ~0.03 deg of wishbone),
+# which ends where the packer meets the body (at 0.25 deg the limit
+# stopped the study short of it)
+RANGE_MARGIN_DEG = 0.02
+RANGE_MARGIN_MM = 0.1
+
+
+def mate_ranges(d, asm, mates, cf, front):
+    """Each moving mate's range from where its parts first touch (the
+    app's mate_range: docs/assemblies/README.md#finding-a-mates-range),
+    the wishbones, rockers and (front) the rack, the corner under `heave`
+    (both sides moving, the rack held) and the rack under the base
+    configuration; then written as the mates' limits, each end pulled in by
+    the margin. The rack keeps its stop (the lock + 1 mm, T 2.8.3) where
+    that is inside the range found: a rack that touches before its stop is
+    refused. At the rear the ranges are found and kept in the receipt but
+    not written: its pushrod meets the rocker's damper eye bolt from +19
+    mm of bump and the rocker itself before +30 (README "Mate ranges"), so
+    limits there would stop the heave the corner is checked over."""
+    d.call("set_active_part", part=asm)
+    plan = [(f"{k}_{s}", "heave") for k in ("lca", "uca", "rocker")
+            for s in FS.SIDES]
+    if front:
+        plan.append(("rack", None))
+    found = {}
+    for mn, c in plan:
+        d.call("set_active_configuration", id=cf[c] if c else 0)
+        r = d.request("mate_range", {"mate": mates[mn]}, timeout=1800)
+        turns = r["dof"] == "rotation"
+        u = "deg" if turns else "mm"
+        row = {"dof": r["dof"], "seconds": round(r["seconds"], 1)}
+        for end in ("min", "max"):
+            e = r[end]
+            row[end] = {"state": e["state"], f"limit_{u}": round(
+                e.get(f"limit_{u}"), 3) if e.get(f"limit_{u}") is not None
+                else None, "text": e.get("text")}
+        row["excluded"] = [f"{x['a_name']} / {x['b_name']}"
+                           for x in r.get("excluded", [])]
+        found[mn] = row
+    d.call("set_active_configuration", id=0)
+    lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
+    for mn, row in found.items():
+        if not front:
+            row["written"] = None       # found, not written (the docstring)
+            continue
+        turns = row["dof"] == "rotation"
+        u = "deg" if turns else "mm"
+        m = RANGE_MARGIN_DEG if turns else RANGE_MARGIN_MM
+        lo, hi = (row[e][f"limit_{u}"] for e in ("min", "max"))
+        if None in (lo, hi):
+            row["written"] = None       # a free end: nothing to write
+            continue
+        lim = [lo + m, hi - m]
+        if mn == "rack":
+            stop = lock + 1.0
+            if lim[0] > -stop or lim[1] < stop:
+                raise SystemExit(
+                    f"the rack meets the chassis at {lo:.2f} / {hi:.2f} mm, "
+                    f"inside its stop at +-{stop:.2f} mm")
+            lim = [-stop, stop]
+        d.call("set_mate", id=mates[mn], **{
+            "rotation_range_deg" if turns else "offset_range_mm": lim})
+        row["written"] = [round(v, 3) for v in lim]
+    return found
+
+
 def main():
     st = stages.current()
     ap = argparse.ArgumentParser()
@@ -559,6 +627,8 @@ def main():
                              ("steer_bump", STEER_BUMP_MM)):
                     cf[k] = cfg(k, [{"mate": mates["lca_L"],
                                      "rotation_deg": th.get(z, 0.0)}], ["roll"])
+        with step(f"{axle}: mate ranges"):
+            rec["mate_ranges"] = mate_ranges(d, name, mates, cf, front)
         studies = {}
 
         def study(sname, driver, dof, lo, hi, c):
@@ -613,6 +683,11 @@ def main():
                 if recompute_motion:
                     req_p["recompute"] = True
                 r = d.request("run_motion_study", req_p, timeout=1800)
+            if r.get("stopped_by"):
+                # (a mate's limit, written by mate_ranges, inside the
+                # stated travel: said here, not left to the analysis)
+                raise SystemExit(f"{axle} {sname}: "
+                                 f"{r['stopped_by'].get('text')}")
             unsolved = [s["index"] for s in r["samples"]
                         if not s.get("solved", True)]
             runs[sname] = r

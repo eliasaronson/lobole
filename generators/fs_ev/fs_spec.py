@@ -815,8 +815,10 @@ def weigh_part(d, part, mass_g=None, basis=None, note=None):
 # (none is critical: T 10.1.3 does not admit them). An inch screw (ASME
 # B18.3) carries no ISO class: its standard makes it alloy steel to ASTM
 # A574, 1170 MPa ultimate (fs_critical reads it so).
+# ISO 10642 countersunk socket screws 10.9, the class they are stocked in
+# (the front rocker's pushrod screw: fs_critical.EQUIVALENT).
 SCREW_CLASS = {"iso4017": "8.8", "iso4014": "8.8", "iso4762": "8.8",
-               "iso7380": "10.9"}
+               "iso7380": "10.9", "iso10642": "10.9"}
 
 
 def screw_class(std):

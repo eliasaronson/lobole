@@ -123,9 +123,30 @@ def grade_fault(f):
     return None
 
 
-def type_fault(f):
-    """Why a critical screw fails T 10.1.3, or None."""
+# T 10.1.6: in steering and suspension a screw of another type is allowed
+# where its equivalence to T 10.1.2 and T 10.1.3 is shown. The front
+# rocker's pushrod screw is an ISO 10642 countersunk socket screw, 10.9,
+# its head sunk in the rocker's inboard plate (the frame's tube passes
+# that plate at full bump closer than any listed head stands proud:
+# susp_hardware.joints). Its equivalence, in the design file: it is a
+# socket drive screw of a class above 8.8, marked on its head as ISO 4762's
+# is; the joint carries the pushrod's load in double shear across the rod
+# end, on the shank, as the ISO 4762 M8 it replaces would, and the head's
+# 90 deg seat in the 7075 plate carries only the preload; locked by its
+# ISO 7040 nut like every other suspension screw.
+EQUIVALENT = {"iso10642": (("suspension", "steering"),
+                           "countersunk socket (ISO 10642) 10.9, shown "
+                           "equivalent (T 10.1.6)")}
+
+
+def type_fault(f, systems_=None):
+    """Why a critical screw fails T 10.1.3, or None. A screw of a type
+    EQUIVALENT names passes in the systems it names alone."""
     if f["standard"] in LISTED:
+        return None
+    eq = EQUIVALENT.get(f["standard"])
+    sy = systems(f) if systems_ is None else systems_
+    if eq and sy and all(s in eq[0] for s in sy):
         return None
     return f"{f['standard']} is not a listed type ({', '.join(LISTED)})"
 
@@ -385,6 +406,12 @@ def controls(stacks, bores, frame_pts, cases):
     if f:
         f["standard"] = "iso7380"
         out["type_iso7380"] = bool(type_fault(f))
+    # (an equivalent type outside the systems T 10.1.6 opens: refused)
+    f = first(lambda f: f["standard"] in LISTED and not set(
+        systems(f)) <= {"suspension", "steering"})
+    if f:
+        f["standard"] = "iso10642"
+        out["type_equivalent_outside"] = bool(type_fault(f))
     f = first(lambda f: (f.get("nut") or "").startswith(LOCK_NUTS))
     if f:
         f["nut"] = None

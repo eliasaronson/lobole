@@ -1349,11 +1349,12 @@ RACK_STRIP_T = 4.0           # the base strip, 6061-T6, rail to rail on
 def rack_mount(L, g=None):
     """Two clamps on the rack's housing, standing on a strip laid across
     the lower rails' tops under it. The housing is the suspension's
-    (fs_suspension: RACK_HOUSING round the rack, its half-length the tie
-    rod inner point less 45)."""
+    (fs_suspension: RACK_HOUSING round the rack, its half-length
+    fs_hardpoints.rack_housing_half)."""
+    import fs_hardpoints as H
     rc = rack_centre()
     x, z = rc["x"], rc["z"]
-    half = rc["half"] - 45.0
+    half = H.rack_housing_half(rc["half"], rc["travel_lock_mm"])
     R = RACK_HOUSING_OD / 2.0
     z0 = L["lowest_inside"]                      # the rails' tops
     rail_half = None

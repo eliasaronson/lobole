@@ -50,7 +50,8 @@ SUSP_MATERIALS = [
     ("tierod_", "steel"), ("pushrod_", "steel"), ("droplink_", "steel"),
     ("arb_", "steel"), ("rocker_", "aluminum_7075_t6"),
     ("damper_body_", "aluminum_6061_t6"), ("damper_shaft_", "steel"),
-    ("damper_spring_", "steel"),
+    # (the springs are the app's Springs, steel as they are added:
+    # fs_suspension.build_assembly)
     ("upright_mach_", "aluminum_7075_t6"), ("motor_", "aluminum_6061_t6"),
     ("tab_", "steel_4130_normalized"),
 ]

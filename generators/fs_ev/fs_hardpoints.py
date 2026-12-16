@@ -98,12 +98,16 @@ DAMPER_STROKE = 57.0
 # extension and rises 46 to its bump rubber (143): T 2.5.1's 25 / 50
 # held. The kinematic sweeps stay +-30 (DROOP_MM, JOUNCE_MM).
 DAMPER_STATIC_MM = 182.0
-# ...and its stroke ended at JOUNCE_MM of wheel travel by a packer on the
-# shaft under the bump rubber (13.5 mm): at 182 the damper would let the
-# wheel rise 46 mm to its own 143, through the motor's rear end and the
-# links. Droop is what is left to the damper's full extension (~21 mm):
-# 51 mm of travel, T 2.5.1's 50 with 25 of it jounce.
-DAMPER_CLOSED_MM = DAMPER_STATIC_MM - 30.0 * 0.85
+# ...and its stroke ended past JOUNCE_MM of wheel travel by a packer on
+# the shaft under the bump rubber: at 182 the damper would let the wheel
+# rise 46 mm to its own 143, through the motor's rear end and the links.
+# The packer ends it at BUMP_STOP_MM (at 30 x 0.85 it met the body at
+# 29.6 mm, the motion ratio there 0.86: mate_range on the LCA, inside the
+# +-30 mm the corner is checked over). Droop is what is left to the
+# damper's full extension (~21 mm): 53 mm of travel, T 2.5.1's 50 with 25
+# of it jounce.
+BUMP_STOP_MM = 32.5
+DAMPER_CLOSED_MM = DAMPER_STATIC_MM - BUMP_STOP_MM * 0.85
 DROOP_REAL_MM = (DAMPER_EXT - DAMPER_STATIC_MM) / 0.85
 
 # --- targets ----------------------------------------------------------------
@@ -247,6 +251,21 @@ AXLE = {
 # 20.5 deg; at 50 % Ackermann the inner then turns ~24.5 deg. 25 deg is
 # the lock (the rack's stops, T 2.8.3).
 STEER_LOCK_DEG = 25.0
+# The rack's housing ends short of the rack's ends by the travel to its
+# stop and a margin: the rack end's clevis (its inboard face 20 mm inside
+# the tie rod's inner point, fs_suspension) must not reach the housing's
+# end before the rack's own stop at the lock + 1 mm (T 2.8.3). At the
+# tie rod point less 45 the clevis met the housing at 25.75 mm of a
+# 36.07 mm stop (mate_range on the suspension's `rack`).
+RACK_END_INBOARD_MM = 20.0
+RACK_STOP_CLEAR_MM = 2.0
+
+
+def rack_housing_half(tri_y, lock_mm):
+    """The rack housing's half-length: the tie rod's inner point (y) less
+    the rack end's clevis and the travel to the rack's stop and a margin."""
+    return float(tri_y) - RACK_END_INBOARD_MM - (float(lock_mm) + 1.0
+                                                 + RACK_STOP_CLEAR_MM)
 BJ_H = 92.0   # ball joints this far above/below the wheel centre (inside
 #               BJ_R_MAX with room for +/-25 mm of caster offset)
 ROCKER_PUSH_ARM = 50.0
@@ -2128,21 +2147,35 @@ def damper_eye_bolt(g):
     return ("damper eye bolt", a, b, 8.0)
 
 
+TAB_SWEEP_MM = 3.0          # the pivot tabs' check along the travel
+OUTRIGGER_END_R = 11.0      # fs_suspension.outrigger: its round end
+
+
 def pivot_tab_clearance(g, k):
     """mm (least, over the travel's poses) between the pivot's tab as
     built (pivot_tab_rods) and every moving part of the rocker group
     (moving_parts, with the damper eye's bolt). A slide along the pivot's
     axis changes no kinematic number but moves the tab's ears and bolt:
     the front upper wishbone's front tab, slid 5.5 mm back, took the
-    rocker's damper eye, its bolt and the outrigger through its ear."""
+    rocker's damper eye, its bolt and the outrigger through its ear.
+    Checked every TAB_SWEEP_MM of the travel, not at its ends alone: the
+    outrigger's round end (r 11 round the eye as built, the search's rod
+    9) passed the front upper pivot's bolt head 2.2 mm deep between ride
+    height and full bump, clear at both (mate_range on the built car)."""
     best = 1e9
     tab = pivot_tab_rods(g, k)
-    for tz in TRAVEL_POSES:
-        gp = g if tz == 0.0 else posed(g, tz)
+    steps = int(math.ceil((JOUNCE_MM + DROOP_REAL_MM) / TAB_SWEEP_MM))
+    for i in range(steps + 1):
+        tz = -DROOP_REAL_MM + (JOUNCE_MM + DROOP_REAL_MM) * i / steps
+        gp = g if abs(tz) < 1e-9 else posed(g, tz)
         mp = list(moving_parts(gp, gp.get("AXLE")))
         eb = damper_eye_bolt(gp)
         if eb is not None:
             mp.append(eb)
+        if abs(_outrigger_u(gp)) > 0.0:
+            eye = gp.get("RKD0", gp["RKD"]) + unit(gp["RKU"]) * \
+                _outrigger_u(gp)
+            mp.append(("outrigger end", eye, eye, OUTRIGGER_END_R))
         for _, a, b, r in tab:
             for n, ma, mb, mr in mp:
                 if n == "pushrod" and k[0] == "L":

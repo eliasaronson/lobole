@@ -1198,7 +1198,8 @@ def build_parts(B, axle, g, J):
     if front:
         c = np.array([g["TRI"][0], 0.0, g["TRI"][2]])
         B.frame("rack_slide", c, [0, 1.0, 0])
-        half = g["TRI"][1] - 45.0
+        half = H.rack_housing_half(g["TRI"][1], H.load()["ACHIEVED"][
+            "front"]["detail"]["rack_travel_lock_mm"])
         B.rod("rack housing", c - [0, half, 0], c + [0, half, 0],
               RACK_HOUSING[0], RACK_HOUSING[1])
     names["chassis"] = ch
@@ -1544,27 +1545,16 @@ def build_parts(B, axle, g, J):
                       j["c"] + dirn * (top - 10.0), 20.0, 8.0)
                 B.cyl("bump rubber", j["c"] + dirn * (top - 10.0),
                       j["c"] + dirn * top, 20.0, 8.0)
-        # the spring: a helix of 5 mm wire from the collar to the seat
-        B.part(f"damper_spring_{ax}{s}", axle, [("dmf", s), ("rkd", s)])
-        _note(B, f"damper_spring_{ax}{s}", axle, anchors=("dmf", "rkd"),
-              computed=("dmf", "rkd"),
-              why="a helix: no path on Frames; its length as computed")
+        # the spring: the app's Spring between the collar (on the body) and
+        # the seat (on the shaft), placed with the assembly (build_assembly:
+        # its coil follows its two ends, so the seat does not run into a
+        # rigid stand-in of it in bump). Where it stands: the collar's face,
+        # along the damper, its installed length
         sp_o, sp_ax, sp_len = spring_at
-        B.frame("slide", m("DMF"), mir(-ed, s))
-        spr = DY.SPRING[DY.SETUP[axle]["spring"]]
-        w_ = spr["wire_mm"]
-        rr = (spr["id_mm"] + w_) / 2.0
-        # its turns from its solid height (closed, ground ends: one dead
-        # coil each end)
-        turns = spr["solid_mm"] / w_ - 1.0
-        hx = B._add({"type": "Curve3D", "name": "spring path",
-                     "kind": "helix",
-                     "origin": L(sp_o + sp_ax * w_ / 2.0),
-                     "axis": L(sp_ax), "radius": float(rr),
-                     "pitch": float((sp_len - w_) / turns),
-                     "turns": float(turns)}, "spring path")
-        B._add({"type": "Pipe", "name": "spring", "path_id": hx["id"],
-                "outer_diameter": float(w_)}, "spring")
+        DAMPER_PLACED[f"{ax}{s}"]["spring_at"] = {
+            "collar": [float(v) for v in sp_o],
+            "seat": [float(v) for v in sp_o + sp_ax * sp_len],
+            "installed_mm": float(sp_len)}
         # --- ARB: the arm, its clevis, the bar on its journal --------------
         B.part(f"arb_{ax}{s}", axle, [("arbc", s), ("arbe", s)])
         _note(B, f"arb_{ax}{s}", axle, anchors=("arbc", "arbe"))
@@ -1644,6 +1634,8 @@ def rocker_plates(B, m, u, J, s):
     # it, and its bosses (oblique_bosses) carry it
     hb = jb["row"]["d_mm"] + 2 * ((HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
                                   * math.tan(tilt) + 1.0)
+    # the pushrod's screw countersunk in the inboard plate (susp_hardware)
+    csk = J[("rkp", s)].get("std") == "iso10642"
     R_HUB, R_EYE_ARM = 15.0, 9.0
     arms = []
     # (the damper's arm in the plates' plane: its eye may stand beside
@@ -1653,6 +1645,9 @@ def rocker_plates(B, m, u, J, s):
         x, y = float(p @ w), float(p @ v)
         pts = []
         r_end = max(R_EYE_ARM, hd / 2 + 2.5)
+        if k == "RKP" and csk:
+            # (round the pushrod screw's countersink, 2.5 mm of rim)
+            r_end = max(r_end, HW.ROCKER_CSK_D / 2 + 2.5)
         for (cx, cy, r) in ((0.0, 0.0, R_HUB), (x, y, r_end)):
             for i in range(24):
                 a = 2 * math.pi * i / 24
@@ -1675,6 +1670,26 @@ def rocker_plates(B, m, u, J, s):
         body = ids[0]
         for i in ids[1:]:
             body = B.boolean(f"plate {tag} union", body, i, "union")
+        if sg < 0 and csk:
+            # the inboard plate's countersink for the pushrod's screw
+            # (susp_hardware: its head flush, the frame's tube beside it)
+            p_ = m("RKP")
+            face = p_ - u * float((p_ - c0) @ u) - \
+                u * (HW.ROCKER_GAP / 2 + HW.ROCKER_PLATE_T)
+            r0 = HW.ROCKER_CSK_D / 2.0
+            cs = B._add({"type": "Sketch", "name": "rkp countersink sketch",
+                         "plane": {"origin": L(face), "normal": L(u),
+                                   "uAxis": L(any_perp(u))},
+                         "entities": [{"type": "circle",
+                                       "center": [0.0, 0.0],
+                                       "radius": r0}]},
+                        "rkp countersink sketch")
+            cone = B._add({"type": "Extrude", "name": "rkp countersink",
+                           "sketch_id": cs["id"],
+                           "distance": float(HW.ROCKER_PLATE_T),
+                           "taper_deg": 45.0, "mode": "new_body"},
+                          "rkp countersink")["id"]
+            B.boolean("plate - countersunk", body, cone, "subtract")
 
 
 def outrigger(B, m, u, J, s):
@@ -1700,7 +1715,7 @@ def outrigger(B, m, u, J, s):
     # the pivot, so the outrigger stays outside that circle)
     xs, ys = 0.58 * x1, 0.58 * y1
     pts = []
-    for (cx, cy, r) in ((xs, ys, 9.0), (x1, y1, 11.0)):
+    for (cx, cy, r) in ((xs, ys, 9.0), (x1, y1, H.OUTRIGGER_END_R)):
         for i in range(24):
             a = 2 * math.pi * i / 24
             pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
@@ -1805,8 +1820,7 @@ def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
         place("rack_front")
     for s in SIDES:
         for p in ("lca", "uca", "upright", "tierod", "pushrod", "rocker",
-                  "damper_body", "damper_shaft", "damper_spring",
-                  "droplink", "arb"):
+                  "damper_body", "damper_shaft", "droplink", "arb"):
             place(f"{p}_{ax}{s}")
         a = mir(g["axis"], s)
         wc = mir(g["WC"], s)
@@ -1851,8 +1865,6 @@ def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
              (o("rocker"), "axis"))
         mate(f"damper_{s}", "slider", (o("damper_body"), "slide"),
              (o("damper_shaft"), "slide"))
-        mate(f"damper_spring_{s}", "fastened", (o("damper_body"), "slide"),
-             (o("damper_spring"), "slide"))
         mate(f"arb_{s}", "revolute", (ch, f"arb_{s}"), (o("arb"), "axis"))
     r = d.request("batch", {"calls": [{"method": "add_mate", "params": p}
                                       for _, p in calls]}, timeout=600)
@@ -1860,6 +1872,28 @@ def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
         raise SystemExit(f"{name}: mates refused: {r['failed']}")
     for (key, _), res in zip(calls, r["results"]):
         mates[key] = res["id"]
+    # each damper's spring (fs_dynamics.SETUP's Hyperco), the app's Spring
+    # from the collar to the seat: its coil written at its length at every
+    # solve, so it compresses with the damper (docs/assemblies/README.md#springs)
+    for s in SIDES:
+        sp_ = DAMPER_PLACED[f"{ax}{s}"]["spring_at"]
+        spr = DY.SPRING[DY.SETUP[axle]["spring"]]
+        w_ = spr["wire_mm"]
+        r_ = d.request("add_spring", {
+            "kind": "spring", "name": f"damper_spring_{ax}{s}",
+            "a": {"occurrence": occ[f"damper_body_{ax}{s}"],
+                  "point_mm": sp_["collar"]},
+            "b": {"occurrence": occ[f"damper_shaft_{ax}{s}"],
+                  "point_mm": sp_["seat"]},
+            "free_length_mm": float(spr["free_mm"]),
+            "rate_n_per_mm": float(spr["k_n_mm"]),
+            "wire_d_mm": float(w_), "coil_d_mm": float(spr["id_mm"] + w_),
+            # solid at its catalogue's solid height
+            "coils": float(spr["solid_mm"] / w_),
+            "material": "steel"})
+        if r_.get("state") != "ok":
+            raise SystemExit(f"damper spring {ax}{s}: {r_}")
+        occ[f"damper_spring_{ax}{s}"] = r_["occurrence"]
     hw = place_hardware(d, axle, occ, J)
     rel = {}
     # The two LCAs coupled 1:1. `linear` couples only offsets, so this is a
@@ -2020,8 +2054,10 @@ def place_hardware(d, axle, occ, J):
         else:
             ear = HW.ROCKER_PLATE_T if j["a"] == "rocker" else (
                 5.0 if j["a"] == "rack" else HW.TAB_T)
-            out = axis
-            head = c + axis * (j["gap_mm"] / 2 + ear)
+            # the head on +axis, or the side the joint names (head_toward)
+            out = axis * j.get("head_toward", 1.0)
+            std = j.get("std", std)
+            head = c + out * (j["gap_mm"] / 2 + ear)
             grip = j["gap_mm"] + 2 * ear
             if grip + HW.NUT_M[size] + 2 * HW.PITCH[size] > \
                     HW.ISO4017_L[-1]:
@@ -2030,7 +2066,7 @@ def place_hardware(d, axle, occ, J):
                 std = "iso4014"
             else:
                 length, n_wash, _ = HW.bolt_stack(grip, size)
-            nut = c - axis * (j["gap_mm"] / 2 + ear)
+            nut = c - out * (j["gap_mm"] / 2 + ear)
         b = d.call("add_fastener", **S.with_class({"standard": std}),
                    size=size, length=length, position=L(head),
                    orientation=HW.quat_z(-out))

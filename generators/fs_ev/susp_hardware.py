@@ -70,6 +70,9 @@ TAB_T = 4.0            # 4130 plate, each ear of a frame tab (README "Mass
 CLEVIS_T = 4.0         # each ear of a clevis welded to a moving part
 ROCKER_PLATE_T = 5.0   # 7075 plate, each side of the rocker
 ROCKER_GAP = 16.0      # between the plates: the hub's two 6001s (2 x 8)
+# the countersink for the pushrod's screw (ISO 10642 M8: csh_diam 17.92,
+# 90 deg) in the inboard plate, 0.3 over the head's diameter
+ROCKER_CSK_D = 18.2
 MOUNT_FACE = ROCKER_GAP / 2 + ROCKER_PLATE_T + 2.0   # the pivot mount's face
 # Housings round an outer ring: 3 mm of wall, as wide as the ring (C)
 HOUSING_WALL = 3.0
@@ -238,8 +241,15 @@ def joints(axle, g):
     # the clevis on the LCA is drilled square to the pushrod (its bolt the
     # LCA's axis made square to the rod): no tilt at ride height
     j("prl", g["PRL"], perp(u_l, ep), "lca", "pushrod", ROD_M8[0], shank=ep)
+    # (at the front a countersunk screw, its head sunk flush in the
+    # rocker's inboard plate, its nut outboard: the frame's tube beside the
+    # rocker passes 1.75 mm off that plate at full bump, and mate_range on
+    # the LCA found the nut and the bolt's tail on it from +0.12 deg of
+    # bump, a hex head there from +1.28. At the rear the frame stands
+    # outboard of it, and the nut stays inboard)
     j("rkp", g["RKP"], ru, "rocker", "pushrod", ROD_M8[1], shank=-ep,
-      gap=ROCKER_GAP)
+      gap=ROCKER_GAP, **(dict(head_toward=-1.0, std="iso10642")
+                         if front else {}))
     # the rocker on two 6001s on an M12 through its tab
     # The rocker turns on a pin from ONE side: its mount reaches from
     # beside the rocker to the tube (a second ear's path to the frame
