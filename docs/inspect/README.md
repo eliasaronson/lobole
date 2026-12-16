@@ -944,6 +944,21 @@ one on the other to the one pair sunk 3 mm (its volume and depth by hand)
 and the seat beside it, which is not a clash; `contact_smoke` asks it over
 the socket.
 
+### Many named pairs
+
+`interference {pairs: [{a, b}, ...], mode?, touch_tol?, separate?}` answers
+`answers`, one per pair in the list's order, each what naming that pair
+alone answers, and `clash` when any pair does. A named pair places both its
+sides' bodies from the flattened tree, which on a car costs more than the
+mesh check it is for; here a side is placed once however many pairs name it
+and the pairs are checked on the sweep's workers, the booleans
+non-destructive. A pair with a mesh body is checked on copies, as it is
+alone. Every pair is read and resolved first: one that names no
+occurrence, the same one twice or nothing solid refuses the call as
+`pairs[k]: ...` before anything is checked, and so does a parameter of the
+sweep or of one pair beside the list. `contact_smoke` compares a list with
+its pairs asked one by one.
+
 ### One body of a part
 
 An occurrence is all of its part's bodies at once, so a named pair of a

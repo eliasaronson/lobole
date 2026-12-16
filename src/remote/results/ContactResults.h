@@ -284,12 +284,9 @@ struct InterferenceConfirm {
 };
 LOBOLE_RESULT(InterferenceConfirm, pairs, checked, states, elapsed_s, unchecked)
 
-// interference: a named pair (exact: its volume, distance, state and site;
-// mesh: the yes/no, the deflection and, apart, the distance) or, with no
-// pair named, the assembly sweep (its clashing pairs under both `pairs` and
-// `clashes`, the leaf clashes, the press fits, what it checked). `press_fits`
-// is a named pair's relieved fits, or the sweep's relieved pairs.
-struct InterferenceAnswer {
+// One named pair of interference: exact, its volume, distance, state and
+// site; mesh, the yes/no, the deflection and, apart, the distance.
+struct InterferenceNamed {
   bool clash;
   std::optional<std::string> mode;
   std::optional<std::string> state;
@@ -330,6 +327,23 @@ struct InterferenceAnswer {
   std::optional<ContactSeparation> separation;
   std::optional<std::vector<ContactSite>> sites;
   std::optional<size_t> site_count;
+};
+LOBOLE_RESULT(InterferenceNamed, clash, mode, state, a, b, a_name, b_name, a_id,
+              b_id, a_body, b_body, volume_mm3, distance, distance_mm,
+              tolerance_mm, volume_refused, deflection_mm, relieves, press_fits,
+              engaged_thread_pairs, thread_engagement_volume_mm3,
+              ring_grip_pairs, ring_grip_volume_mm3, press_fit_pairs,
+              press_fit_volume_mm3, press_fit_refused, snap_engagements,
+              snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
+              bbox_max_mm, depth_mm, depth_dir, separation, sites, site_count)
+
+// interference: a named pair, a list of them (`answers`, in `pairs`' order,
+// each what naming that pair alone answers), or, with no pair named, the
+// assembly sweep (its clashing pairs under both `pairs` and `clashes`, the
+// leaf clashes, the press fits, what it checked). `press_fits` is a named
+// pair's relieved fits, or the sweep's relieved pairs.
+struct InterferenceAnswer : InterferenceNamed {
+  std::optional<std::vector<InterferenceNamed>> answers;
   std::optional<std::vector<InterferencePair>> pairs;
   std::optional<std::vector<InterferencePair>> clashes;
   std::optional<InterferenceConfirm> confirm;
@@ -343,17 +357,10 @@ struct InterferenceAnswer {
   std::optional<std::string> truncation;
   std::optional<Receipt> receipt;
 };
-LOBOLE_RESULT(InterferenceAnswer, clash, mode, state, a, b, a_name, b_name,
-              a_id, b_id, a_body, b_body, volume_mm3, distance, distance_mm,
-              tolerance_mm, volume_refused, deflection_mm, relieves, press_fits,
-              engaged_thread_pairs, thread_engagement_volume_mm3,
-              ring_grip_pairs, ring_grip_volume_mm3, press_fit_pairs,
-              press_fit_volume_mm3, press_fit_refused, snap_engagements,
-              snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
-              bbox_max_mm, depth_mm, depth_dir, separation, sites, site_count,
-              pairs, clashes, confirm, leaf_clashes, occurrences, pairs_checked,
-              pairs_box_cleared, elapsed_s, truncated, pairs_unchecked,
-              truncation, receipt)
+LOBOLE_RESULT_EXTENDS(InterferenceAnswer, InterferenceNamed, answers, pairs,
+                      clashes, confirm, leaf_clashes, occurrences,
+                      pairs_checked, pairs_box_cleared, elapsed_s, truncated,
+                      pairs_unchecked, truncation, receipt)
 
 // --- near -------------------------------------------------------------------
 

@@ -819,10 +819,12 @@ static constexpr MethodDoc ContactMethods[] = {
      "distance, "
      "state: clash|touching|clear}. touch_tol (mm, default 0.001) splits "
      "touching from clear; the no-pair assembly sweep stays clash-only — use "
-     "contact_report for the full picture. The no-pair sweep reports its "
-     "findings under BOTH `pairs` and `clashes` — they are the same list, "
-     "because it only ever reports clashes, and contact_report spells the "
-     "same thing `clashes`. That sweep is BOUNDED: pairs whose "
+     "contact_report for the full picture. `pairs` [{a, b}] checks many "
+     "named pairs in one call (with mode, touch_tol, separate; each side "
+     "placed once, side by side): `answers`, in their order, each what "
+     "naming that pair alone answers, and `clash` when any does. The "
+     "no-pair sweep lists its clashes under both `pairs` and `clashes`. "
+     "That sweep is BOUNDED: pairs whose "
      "boxes do not overlap cannot clash and cost one box test, the rest are "
      "checked closest-first up to max_pairs (4000) or deadline_s (20 s, "
      "checked between pairs — a single boolean can overrun it) and the "
@@ -928,7 +930,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "meshes), not exactly; an open mesh that crosses is a clash with no "
      "volume, `volume_refused` saying why.",
      "a?:string|int, b?:string|int, a_body?:string|int, b_body?:string|int, "
-     "mode?:'exact'|'mesh', max_pairs?:int>=0, "
+     "pairs?:object[], mode?:'exact'|'mesh', max_pairs?:int>=0, "
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
      "confirm?:'exact', separate?:bool",
      remote::NoFlags, remote::Returns<InterferenceAnswer>()},
@@ -3819,9 +3821,9 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       // rest only meet on the surface (collide::Mesh::Classify: a face
       // seated on a face, no triangle piercing another), the answer exact mode
       // gives the same pair (docs/inspect/README.md#touching-is-not-a-clash).
-      bool meshTouching = false;
       const auto pairMesh = [&](const Target& ta, const Target& tb,
-                                bool* touching = nullptr) {
+                                bool* touching = nullptr,
+                                double* deflection = nullptr) {
         bool touch = false;
         for (const Body& a : ta.bodies) {
           if (!a.IsMesh() && !a.shape.IsValid())
@@ -3837,6 +3839,8 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                     : collide::Overlap(a.shape, glm::dmat4(1.0), b.shape,
                                        glm::dmat4(1.0));
             widenDeflection(r.deflection);
+            if (deflection)
+              *deflection = std::max(*deflection, r.deflection);
             if (r.intersects)
               return true;
             touch = touch || r.touching;
@@ -3935,6 +3939,190 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
               c.unchecked = exact.overBudget; // past deadline_s
             return c;
           };
+      const auto meshNamed = [&](const Target& ta, const Target& tb) {
+        // The same yes/no the sweep gives, for ONE named pair, the
+        // deflection it was decided to, and -- apart -- the meshes'
+        // distance, good to `tolerance_mm` (both deflections): what a
+        // mesh-mode clearance requirement reads.
+        bool touching = false;
+        double deflection = 0.0;
+        const bool hit = pairMesh(ta, tb, &touching, &deflection);
+        InterferenceAnswer out{};
+        out.clash = hit;
+        out.state = hit ? "clash" : touching ? "touching" : "clear";
+        out.mode = mode;
+        out.deflection_mm = deflection;
+        out.a = ta.label;
+        out.b = tb.label;
+        if (!hit) {
+          double least = std::numeric_limits<double>::infinity();
+          double tol = 0.0;
+          bool known = false;
+          for (const Body& a : ta.bodies)
+            for (const Body& b : tb.bodies) {
+              if ((!a.IsMesh() && !a.shape.IsValid()) ||
+                  (!b.IsMesh() && !b.shape.IsValid()))
+                continue;
+              const collide::Gap g =
+                  a.IsMesh() || b.IsMesh()
+                      ? collide::MeshBodyDistance(SideOf(a), glm::dmat4(1.0),
+                                                  SideOf(b), glm::dmat4(1.0))
+                      : collide::Distance(a.shape, glm::dmat4(1.0), b.shape,
+                                          glm::dmat4(1.0), least);
+              if (!g.known)
+                continue;
+              known = true;
+              if (g.distance < least) {
+                least = g.distance;
+                tol = g.tolerance;
+              }
+            }
+          if (known && std::isfinite(least)) {
+            out.distance_mm = least;
+            out.tolerance_mm = tol;
+          }
+        }
+        out.relieves = kMeshRelievesNothing;
+        nameSides(out, ta, tb);
+        return out;
+      };
+      if (p.contains("pairs")) {
+        // rpc-params: pairs
+        // Named pairs, many in one call
+        // (docs/inspect/README.md#many-named-pairs): each side placed once
+        // however many pairs name it, the pairs checked on the sweep's
+        // workers. Every pair is read and resolved before the first check.
+        for (const char* other : {"a", "b", "a_body", "b_body", "leaves",
+                                  "confirm", "max_pairs", "deadline_s"})
+          if (p.contains(other))
+            throw std::runtime_error(
+                std::string("interference pairs: ") + other +
+                " does not go with a list of pairs, which takes mode, "
+                "touch_tol and separate");
+        const json& list = p.at("pairs");
+        if (!list.is_array() || list.empty())
+          throw std::runtime_error("interference pairs is a non-empty list of "
+                                   "{a, b}, each an occurrence id, name or "
+                                   "path");
+        const double touchTol = p.value("touch_tol", 1e-3);
+        std::map<std::string, Target> sides;
+        std::vector<std::pair<const Target*, const Target*>> named;
+        for (size_t k = 0; k < list.size(); ++k) {
+          const std::string at =
+              "interference pairs[" + std::to_string(k) + "]: ";
+          const json& q = list[k];
+          if (!q.is_object() || q.size() != 2 || !q.contains("a") ||
+              !q.contains("b"))
+            throw std::runtime_error(at +
+                                     "is {a, b}, each an occurrence id, "
+                                     "name or path, not " +
+                                     q.dump());
+          const auto side = [&](const char* key) {
+            const json& v = q.at(key);
+            if (!v.is_number_unsigned() && !v.is_string())
+              throw std::runtime_error(at + key +
+                                       " is an occurrence id, name "
+                                       "or path, not " +
+                                       v.dump());
+            auto it = sides.find(v.dump());
+            if (it == sides.end()) {
+              try {
+                it = sides.emplace(v.dump(), targetOf(v)).first;
+              } catch (const std::exception& e) {
+                throw std::runtime_error(at + e.what());
+              }
+            }
+            if (it->second.bodies.empty())
+              throw std::runtime_error(
+                  at + "'" + it->second.label +
+                  "' resolves to no geometry (missing, hidden or empty)");
+            return &it->second;
+          };
+          const Target *ta = side("a"), *tb = side("b");
+          if (ta->occ == tb->occ)
+            throw std::runtime_error(at + "pick two different occurrences");
+          named.emplace_back(ta, tb);
+        }
+        // A pair with a mesh body is read off its shapes' own triangles, to a
+        // deflection from their boxes, which a triangulated shape's is not to
+        // the bit: on copies without one, as the pair named alone is.
+        std::map<size_t, std::pair<std::vector<Body>, std::vector<Body>>>
+            copies;
+        if (mode == "exact")
+          for (size_t k = 0; k < named.size(); ++k) {
+            const auto& [ta, tb] = named[k];
+            const auto isMesh = [](const Body& x) { return x.IsMesh(); };
+            if (std::ranges::none_of(ta->bodies, isMesh) &&
+                std::ranges::none_of(tb->bodies, isMesh))
+              continue;
+            auto& [ca, cb] = copies[k];
+            for (const Body& x : ta->bodies)
+              ca.push_back(ContactBody(x, x.shape, true));
+            for (const Body& x : tb->bodies)
+              cb.push_back(ContactBody(x, x.shape, true));
+          }
+        // Every mesh a worker reads is built here first (core/Parallel.h).
+        std::vector<const CADShape*> shapes;
+        for (const auto& [key, t] : sides)
+          for (const Body& body : t.bodies)
+            if (!body.IsMesh() && body.shape.IsValid())
+              shapes.push_back(&body.shape);
+        collide::WarmAll(shapes);
+        SweepPlan plan;
+        for (size_t k = 0; k < named.size(); ++k) {
+          plan.exact.emplace_back(k, k);
+          plan.gap.push_back(0.0);
+        }
+        struct Checked {
+          InterferenceAnswer answer{};
+          std::string error;
+        };
+        InterferenceAnswer out{};
+        out.mode = mode;
+        out.answers.emplace(named.size());
+        std::string failed;
+        RunSweep(
+            plan, 0.0,
+            [&](size_t k, size_t) {
+              const auto& [ta, tb] = named[k];
+              Checked c;
+              try {
+                if (mode == "mesh") {
+                  c.answer = meshNamed(*ta, *tb);
+                } else {
+                  c.answer.mode = mode;
+                  c.answer.a = ta->label;
+                  c.answer.b = tb->label;
+                  nameSides(c.answer, *ta, *tb);
+                  const auto own = copies.find(k);
+                  const bool copied = own != copies.end();
+                  c.answer = WithExact(
+                      std::move(c.answer),
+                      ExactPairAnswer(copied ? own->second.first : ta->bodies,
+                                      copied ? own->second.second : tb->bodies,
+                                      touchTol, copied, separate));
+                }
+              } catch (const Standard_Failure& e) {
+                c.error = std::string("interference check failed: ") +
+                          (e.GetMessageString() ? e.GetMessageString()
+                                                : "OpenCASCADE failure");
+              } catch (const std::exception& e) {
+                c.error = e.what();
+              }
+              return c;
+            },
+            [&](size_t k, size_t, const Checked& c) {
+              if (!c.error.empty() && failed.empty())
+                failed =
+                    "interference pairs[" + std::to_string(k) + "]: " + c.error;
+              out.clash = out.clash || c.answer.clash;
+              (*out.answers)[k] = c.answer;
+            },
+            nullptr, nullptr, /*booleans=*/mode != "mesh");
+        if (!failed.empty())
+          throw std::runtime_error(failed);
+        return remote::Answer(out);
+      }
       if (!p.contains("a") && !p.contains("b")) {
         // No pair named: sweep every visible, unsuppressed pair — the
         // whole-assembly clash check a design review actually wants. Only
@@ -4453,48 +4641,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
             "'" + (ta.bodies.empty() ? ta.label : tb.label) +
             "' resolves to no geometry (missing, hidden or empty)");
       if (mode == "mesh") {
-        // The same yes/no the sweep gives, for ONE named pair, the
-        // deflection it was decided to, and -- apart -- the meshes'
-        // distance, good to `tolerance_mm` (both deflections): what a
-        // mesh-mode clearance requirement reads.
-        const bool hit = pairMesh(ta, tb, &meshTouching);
-        InterferenceAnswer out{};
-        out.clash = hit;
-        out.state = hit ? "clash" : meshTouching ? "touching" : "clear";
-        out.mode = mode;
-        out.deflection_mm = meshDeflection.load();
-        out.a = ta.label;
-        out.b = tb.label;
-        if (!hit) {
-          double least = std::numeric_limits<double>::infinity();
-          double tol = 0.0;
-          bool known = false;
-          for (const Body& a : ta.bodies)
-            for (const Body& b : tb.bodies) {
-              if ((!a.IsMesh() && !a.shape.IsValid()) ||
-                  (!b.IsMesh() && !b.shape.IsValid()))
-                continue;
-              const collide::Gap g =
-                  a.IsMesh() || b.IsMesh()
-                      ? collide::MeshBodyDistance(SideOf(a), glm::dmat4(1.0),
-                                                  SideOf(b), glm::dmat4(1.0))
-                      : collide::Distance(a.shape, glm::dmat4(1.0), b.shape,
-                                          glm::dmat4(1.0), least);
-              if (!g.known)
-                continue;
-              known = true;
-              if (g.distance < least) {
-                least = g.distance;
-                tol = g.tolerance;
-              }
-            }
-          if (known && std::isfinite(least)) {
-            out.distance_mm = least;
-            out.tolerance_mm = tol;
-          }
-        }
-        out.relieves = kMeshRelievesNothing;
-        nameSides(out, ta, tb);
+        InterferenceAnswer out = meshNamed(ta, tb);
         out.a_body = bodyA;
         out.b_body = bodyB;
         return remote::Answer(out);
@@ -4510,6 +4657,10 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                       std::move(base),
                                       ta.label + " / " + tb.label, separate));
     }
+    if (p.contains("pairs"))
+      throw std::runtime_error("interference pairs names occurrences of an "
+                               "assembly; on a part tab name one pair of "
+                               "body indices, a and b");
     const auto& bodies = RequirePartDoc(doc, "interference").GetBodies();
     if (p.contains("a_body") || p.contains("b_body"))
       throw std::runtime_error(

@@ -146,6 +146,28 @@ def mesh_bodies(d, tmp):
     r = d.call("interference", a="Base2", b="Pushed", mode="mesh")
     expect(r["clash"], f"the mesh screen sees the crossing: {r}")
 
+    # Many named pairs in one call: each answer what its pair alone answers
+    ask = [{"a": "Base", "b": "Sunk"}, {"a": "Base2", "b": "Pushed"},
+           {"a": "Base", "b": "Base2"}, {"a": "Sunk", "b": "Base"}]
+    for mode in ("exact", "mesh"):
+        many = d.call("interference", pairs=ask, mode=mode)
+        alone = [d.call("interference", mode=mode, **q) for q in ask]
+        expect(many["answers"] == alone and many["clash"] is True,
+               f"{mode}: a list answers as its pairs do: {many} vs {alone}")
+    one = d.call("interference", pairs=[ask[2]])
+    expect(one["clash"] is False, f"no pair of the list clashes: {one}")
+    before = d.call("list_occurrences")
+    refused(d, "interference", "pairs[1]: occurrence 'Nobody' not found",
+            pairs=[ask[0], {"a": "Nobody", "b": "Base"}])
+    refused(d, "interference", "pairs[0]: pick two different",
+            pairs=[{"a": "Base", "b": "Base"}])
+    refused(d, "interference", "pairs[0]: is {a, b}", pairs=[{"a": "Base"}])
+    refused(d, "interference", "non-empty list", pairs=[])
+    refused(d, "interference", "does not go with a list", pairs=ask,
+            leaves=True)
+    expect(d.call("list_occurrences") == before,
+           "a refused list changes nothing")
+
     sweep = d.call("interference")
     pairs = {frozenset((c["a"], c["b"])): c for c in sweep["clashes"]}
     expect(set(pairs) == {frozenset(("Base", "Sunk")),

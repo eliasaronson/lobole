@@ -197,7 +197,7 @@
   "import_templates": ["path", "replace"],
   "input_hashes": ["documents", "motion_studies", "studies", "variables"],
   "insert_route_node": ["after", "node", "route"],
-  "interference": ["a", "a_body", "b", "b_body", "confirm", "deadline_s", "leaves", "max_pairs", "mode", "separate", "touch_tol"],
+  "interference": ["a", "a_body", "b", "b_body", "confirm", "deadline_s", "leaves", "max_pairs", "mode", "pairs", "separate", "touch_tol"],
   "item_click": ["button", "id", "ref"],
   "item_combo": ["button", "id", "ref", "value"],
   "item_double_click": ["id", "ref"],
