@@ -2216,6 +2216,14 @@ def edge_trims(D, sheet, o, u, v, t, poly, keep, cuts, found):
         D.body(EDGE_TRIM, dict(plate(f"{sheet} trim {n}", o, u, v,
                                      rect(a0, a1, c0, c1), t),
                                cut_bodies=inside))
+        # (no clip by it: the brake line's P-clip on the frame's tube
+        # where the line crosses the wall, its stand-off and screw, stood
+        # in the trim, which is cast before the clips are found)
+        mid = np.asarray(o, float) + np.asarray(u, float) * (a0 + a1) / 2 \
+            + np.asarray(v, float) * (c0 + c1) / 2
+        D._trim_sites = getattr(D, "_trim_sites", []) + [
+            {"name": f"{sheet} trim {n}", "point": [float(x) for x in mid],
+             "r": math.hypot(a1 - a0, c1 - c0) / 2 + 12.0}]
     return n
 
 
@@ -2460,9 +2468,14 @@ def coolant_shield(D, g):
                        "n": [float(c) for c in pl_s.n],
                        "poly": [tuple(p) for p in f["tab"]], "t": tt})
         sc = pl_s.at(*f["screw_st"])
+        # (its head on the panel's outer face, its tip `length` under it
+        # and 1 mm on: at the tab's thickness and 6 the cut stopped short
+        # of the tip, and the wall's edge trim took it in)
         beside.append({"k": "pipe", "name": "surround screw", "od": 11.0,
                        "pts": [list(sc + pl_s.n * B.PANEL_T),
-                               list(sc - pl_s.n * (tt + 6.0))]})
+                               list(sc - pl_s.n * max(
+                                   tt + 6.0,
+                                   f["length"] - B.PANEL_T + 1.0))]})
     # --- the elbow's recess: ledge, its wall, the ends --------------------
     ledge = [(rx0, ywl(rx0)), (rx1, ywl(rx1)), (rx1, ry + T), (rx0, ry + T)]
     D.body(SH_, plate("recess ledge", (0.0, 0.0, rz - T), (1, 0, 0),
@@ -5148,6 +5161,7 @@ def design(g=None):
     out["motion_hoses"] = motion_hoses(out)
     # the tubes no clip's stand-off is welded to (fs_clips: the app's
     # sites on them are passed over)
+    out["no_clip_points"] = getattr(D, "_trim_sites", [])
     out["no_clip_members"] = [
         {"name": m["name"], "points": [[float(v) for v in q]
                                        for q in m["points"]],

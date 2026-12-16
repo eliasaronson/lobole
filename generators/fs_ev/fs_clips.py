@@ -829,7 +829,7 @@ def place_routes(d, D, log=print):
     receipt: each clip, each support no made part holds, each route's
     checks after."""
     out = {"clips": [], "unsupported": [], "errors": [], "routes": {}}
-    ex = D.get("no_clip_members") or []
+    ex = (D.get("no_clip_members") or []) + (D.get("no_clip_points") or [])
     PLACED.clear()
     _TREE.clear()
 

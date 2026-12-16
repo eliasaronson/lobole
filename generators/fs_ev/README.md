@@ -1912,7 +1912,11 @@ app found](#lines-of-sight-and-envelopes)).
   that part's own solid, over the cut-outs of what passes alone (filled
   corner to corner, a cut-out that had taken in a screw's hole took the
   screw in). The lid has none: its cut-outs are round the cockpit
-  surround's and the sidepods' screws, which other stages make. Both
+  surround's and the sidepods' screws, which other stages make. No clip
+  stands in a trim (`no_clip_points`, the trim's half-diagonal and 12 mm:
+  the brake line's P-clip, its stand-off and screw, were placed on the
+  frame's tube where the line crosses the wall, inside the trim cast before
+  the clips are found; `fs_clips` passes those sites over). Both
   shrouds' fronts turn back to the plate at |y| 245
   (`SHROUD_RETURN_Y`; the right's inner face notched for it).
 - **The coolant shield** (`fs_systems.coolant_shield`, one part a side):
