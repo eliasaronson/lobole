@@ -18,6 +18,11 @@
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepPrimAPI_MakeHalfSpace.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -25,6 +30,7 @@
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 
 #include <algorithm>
@@ -501,6 +507,97 @@ TEST_CASE("Fillet radius can be driven by a document parameter", "[fillet]") {
   REQUIRE(doc.Regenerate());
   const double removed2 = (1.0 - M_PI / 4.0) * 1.0 * 1.0 * 4.0;
   CHECK_THAT(BodyVolume(doc), WithinRel(4.0 * 4.0 * 3.0 - removed2, 1e-3));
+}
+
+// docs/modeling/README.md#a-chamfer-across-a-shallow-corner: a chamfer
+// along the top of a regular n-gon prism (corners on a circle of radius r)
+// is the prism with every edge's bevel plane cut off: a prism of height
+// h - d under a frustum whose apothem shrinks from a to a - d, n * tan(pi/n)
+// * (a^3 - (a - d)^3) / 3. The same solid is built here a second way, the
+// prism intersected with each bevel's half-space. From 63 sides the corners
+// turn by less than the 0.1 rad OpenCASCADE's blend builder reads as
+// tangent, and it put every corner d * tan(pi / n) along the edge from
+// where the planes meet: at 64 sides the body was 0.49 % heavy, heavier
+// than the prism it was cut from, with 0.1 mm tolerances to cover it.
+TEST_CASE("A chamfer round a many-cornered outline meets at its corners",
+          "[fillet][chamfer]") {
+  const double r = 30.0, h = 10.0, d = 1.0;
+  for (const int n : {16, 32, 64, 128}) {
+    INFO(n << " corners");
+    std::vector<glm::dvec2> pts;
+    for (int i = 0; i < n; i++) {
+      const double t = 2.0 * std::numbers::pi * i / n;
+      pts.push_back({r * std::cos(t), r * std::sin(t)});
+    }
+    Document doc;
+    auto sk = std::make_unique<SketchFeature>("Polygon", kXY);
+    for (int i = 0; i < n; i++)
+      sk->AddEntity(sketch::Line{pts[i], pts[(i + 1) % n]});
+    doc.AddFeature(std::move(sk));
+    doc.AddFeature(std::make_unique<ExtrudeFeature>(
+        "Prism", doc.GetFeature(0)->GetId(), h, ExtrudeMode::NewBody));
+    REQUIRE(doc.Regenerate());
+    const double prism = BodyVolume(doc);
+    std::vector<ElementRef> top;
+    {
+      const Body& body = doc.GetBodies().at(0);
+      const auto polylines = body.shape.GenerateEdgePolylines();
+      for (size_t e = 0; e < polylines.size(); e++) {
+        bool all = polylines[e].size() >= 2;
+        for (const auto& p : polylines[e])
+          all = all && std::abs(p.z - h) < 1e-3;
+        if (all)
+          top.push_back({body.createdBy,
+                         *body.elementMap.EdgeNameOf(static_cast<int>(e))});
+      }
+    }
+    REQUIRE(top.size() == static_cast<size_t>(n));
+    doc.AddFeature(
+        std::make_unique<FilletFeature>("Bevel", top, d, EdgeBlendOp::Chamfer));
+    REQUIRE(doc.Regenerate());
+    INFO(doc.GetFeature(2)->GetError());
+    REQUIRE(doc.GetFeature(2)->GetError().empty());
+    const CADShape& built = doc.GetBodies().at(0).shape;
+
+    // The closed form.
+    const double a = r * std::cos(std::numbers::pi / n);
+    const double t = std::tan(std::numbers::pi / n);
+    const double closed =
+        n * a * a * t * (h - d) + n * t * (a * a * a - std::pow(a - d, 3)) / 3;
+    // The prism cut by every bevel's half-space.
+    BRepBuilderAPI_MakePolygon outline;
+    for (const glm::dvec2& p : pts)
+      outline.Add(gp_Pnt(p.x, p.y, 0));
+    outline.Close();
+    TopoDS_Shape cut =
+        BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(outline.Wire()).Face(),
+                              gp_Vec(0, 0, h))
+            .Shape();
+    for (int i = 0; i < n; i++) {
+      const double th = 2.0 * std::numbers::pi * (i + 0.5) / n;
+      const gp_Dir out(std::cos(th), std::sin(th), 1.0);
+      const gp_Pnt on((a - d) * std::cos(th), (a - d) * std::sin(th), h);
+      const TopoDS_Face plane =
+          BRepBuilderAPI_MakeFace(gp_Pln(on, out), -2 * r, 2 * r, -2 * r, 2 * r)
+              .Face();
+      const gp_Pnt inside(on.X() - out.X(), on.Y() - out.Y(), on.Z() - out.Z());
+      cut = BRepAlgoAPI_Common(cut,
+                               BRepPrimAPI_MakeHalfSpace(plane, inside).Solid())
+                .Shape();
+    }
+    const double byPlanes = CADShape(cut).Volume();
+    REQUIRE_THAT(byPlanes, WithinRel(closed, 1e-12));
+
+    // Per corner, as the known-bug entry asked it measured.
+    CHECK_THAT((prism - built.Volume()) / n,
+               WithinRel((prism - closed) / n, 1e-9));
+    CHECK_THAT(built.Volume(), WithinRel(closed, 1e-12));
+    CHECK(Measure::InvalidReasons(built).empty());
+    CHECK(Measure::MaxToleranceMm(built) < 1e-3);
+    // n sides, n bevels, top and bottom: a bevel a corner, no corner patch.
+    CHECK(doc.GetBodies().at(0).elementMap.names.size() ==
+          static_cast<size_t>(2 * n + 2));
+  }
 }
 
 TEST_CASE("Fillet and chamfer round-trip through JSON (v17)", "[fillet]") {

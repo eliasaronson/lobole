@@ -5,6 +5,7 @@
 #include "cad/OccSignals.h"
 
 #include "core/ElementOrigin.h"
+#include "core/PlanarCorners.h"
 
 #include "cad/KernelThreads.h" // LockBlendBuilder
 #include "cad/NonDestructiveBoolean.h"
@@ -1424,7 +1425,11 @@ CADShape EdgeBlendUnnamed(const CADShape& body,
     if (op == EdgeBlendOp::Chamfer) {
       const auto blendLock = cad::LockBlendBuilder();
       BRepFilletAPI_MakeChamfer mk(shape);
-      return build(mk);
+      const CADShape built = build(mk);
+      // Its corners where its planes meet (TruePlanarCorners), as
+      // EdgeBlendNamed builds it.
+      return built.IsValid() ? CADShape(TruePlanarCorners(built.GetShape()))
+                             : built;
     }
     const auto blendLock = cad::LockBlendBuilder();
     BRepFilletAPI_MakeFillet mk(shape);
@@ -1489,6 +1494,12 @@ CADShape EdgeBlendNamed(const CADShape& body, const ElementMap& bodyMap,
                                      featureTag, out, error);
       if (!result.IsValid() && failure)
         failure->atBuild = true;
+      // A contour walked across a corner the builder reads as tangent
+      // leaves that corner off the point its planes meet in: put there,
+      // every face and edge where it was, so the names hold
+      // (docs/modeling/README.md#a-chamfer-across-a-shallow-corner).
+      if (result.IsValid())
+        result = CADShape(TruePlanarCorners(result.GetShape()));
       return result;
     }
     const auto blendLock = cad::LockBlendBuilder();

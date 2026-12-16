@@ -2397,6 +2397,36 @@ counts a blend that warns only this as a pass. A round that should end at
 such a crease cannot be built
 ([known bug](../known-bugs.md#a-round-runs-on-across-a-crease-of-a-few-degrees-and-says-so)).
 
+### A chamfer across a shallow corner
+
+The same 0.1 rad that runs a blend on past a crease makes the builder
+walk the top edges of a polygon of 63 or more sides (each corner turning
+by less than 5.7 degrees) as one smooth contour, and it puts each corner
+of the chamfer where a tangent join would have it: d * tan(turn / 2) along
+the edge from where the bevel planes meet, 0.049 mm at 64 corners and a
+1 mm chamfer, with tolerances of 0.1 mm grown to cover the gap. The planes
+are right; the corners are not, and the body came out 0.49 % heavy at 64
+corners (heavier than the prism it was cut from: each corner added
+0.69 mm3 where it should have taken 1.46) and was refused for the gap.
+At 62 corners and below the builder meets the corners itself.
+
+So every chamfer the builder makes is put on its planes
+(`topo::TruePlanarCorners`, src/core/PlanarCorners.cpp, called on every
+chamfer `EdgeBlendNamed` and `EdgeBlendUnnamed` build): a vertex whose faces
+are all planes and that is further than the kernel's tolerance from the
+point they meet in is moved onto it, every edge at it onto the line its two
+planes meet in, and the far ends of those edges given their exact point too.
+Surfaces and topology are untouched, so every face and edge keeps its
+index and its name. A vertex at a curved face, or whose planes fix no
+point, is left as the builder made it, and a result that would not be
+valid is not used: the checks after it (the gap, the volume a blend
+reaches) judge what is left. A chamfer whose corners the builder already
+meets is returned as it was. Removed per corner, against the frustum's
+closed form and the prism cut by each bevel's half-space, at r 30, h 10,
+d 1: 5.786406 mm3 at 16 corners, 2.907684 at 32, 1.455655 at 64, 0.728054
+at 128, to 1e-9 (`tests/test_fillet.cpp`, "A chamfer round a
+many-cornered outline meets at its corners").
+
 ### A blend moves the volume it can
 
 `Measure::InvalidReasons` passes solids the builder makes that are not
@@ -3140,6 +3170,7 @@ hold it to this, and `refused_calls_smoke` to its refusals.
 | `src/core/DirectEdit.{h,cpp}` | what the direct edits share: resolving and fingerprinting faces, the checks, naming, Add the feature |
 | `src/core/BodyMode.{h,cpp}` | new-body/add/cut, pattern instance fusing |
 | `src/core/ElementMap.h`, `src/core/ElementHistory.{h,cpp}` | toponaming |
+| `src/core/PlanarCorners.{h,cpp}` | a chamfer's corners put where its planes meet |
 | `src/core/sketch/SketchProfile.{h,cpp}` | loops, profile faces, named prism/revolve builders |
 | `src/core/AxisRef.h` | the shared axis reference |
 | `src/core/features/CradleFeature.{h,cpp}`, `src/core/mesh/Field.{h,cpp}`, `src/core/MeshOperand.{h,cpp}` | the Cradle, its pocket, a body as triangles for a mesh operation |

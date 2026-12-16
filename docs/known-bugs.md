@@ -226,22 +226,6 @@ strip cannot give to a sphere of R262.
   picked (or refuse the one that runs out of the floor).
 - **Cases:** `tests/fuzz/open/order-7.jsonl`.
 
-### A chamfer round a 64-cornered outline is 0.7 % heavy
-
-- **Symptom:** the bench's `blend/outline` row (a chamfer along every
-  edge of a regular polygon's prism) matches its closed-form volume up to
-  32 corners; at 64 the chamfered body is 0.7 % heavier than the closed
-  form, and the bench reports the row as a failure.
-- **Cause:** not traced: whether the builder leaves material at the
-  corners as they get shallower, or the closed form assumes a corner
-  geometry the builder does not make there.
-- **Where:** `ChamferFeature` and `BRepFilletAPI_MakeChamfer`; the row's
-  closed form in `tools/bench.py`'s workloads
-  ([booleans on a growing body](performance/README.md#booleans-on-a-growing-body)).
-- **Likely fix:** measure the removed volume per corner at 16, 32 and 64
-  corners against the closed form to see where it diverges, then fix the
-  side that is wrong.
-
 ### A self-boolean nudged by 1e-6 mm fails, bloats, or turns invalid
 
 - **Symptom:** under `--metamorphic`, the union of a body with its copy

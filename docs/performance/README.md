@@ -552,8 +552,8 @@ new copy, so no face's integral is reused). Doubling `n` there still about
 quadruples the time; the cure would be fewer booleans (a tool pattern's
 copies fused into one tool) or a volume reused per face, and neither is
 cheap. `blend/outline` was never super-linear above 16 corners (0.26 s at
-32 and 64), and at 64 corners the row's chamfer comes out 0.7 % heavy
-against its closed form, which the bench reports as a failure.
+32 and 64), and holds its closed form at 64 corners as at 32
+([a chamfer across a shallow corner](../modeling/README.md#a-chamfer-across-a-shallow-corner)).
 
 ## Speed at size
 
