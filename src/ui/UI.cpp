@@ -1002,6 +1002,7 @@ void DrawUI(AppState& state) {
   state.viewportObstaclesNext.clear();
 
   ClaimUnsavedPromptKeys(state);
+  ClaimSaveErrorKeys(state);
   DrawMainMenuBar(state);
   BeginDockspace(state);
   DrawPartTabs(state);

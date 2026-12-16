@@ -41,6 +41,9 @@ void SaveProjectDialog(AppState& state);
 // Plain save (Ctrl+S): re-saves in place when the project has a home; the
 // first save falls through to the Save As dialog.
 void SaveProjectAction(AppState& state);
+// Keeps Escape from reaching the tools behind the "Not saved" message. Once a
+// frame, before any panel draws.
+void ClaimSaveErrorKeys(const AppState& state);
 // Export the whole document; format chosen by the chosen file's extension
 // (.step/.stp, .stl, .brep, .glb/.gltf/.obj/.ply). No-op without NFD.
 void ExportDialog(AppState& state);

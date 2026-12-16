@@ -31,6 +31,7 @@
 #include "ui/ViewActions.h"
 
 #include "imgui.h"
+#include "imgui_internal.h" // SetKeyOwner, GetTopMostPopupModal
 
 #include <algorithm>
 #include <chrono>
@@ -60,6 +61,8 @@ template <class F> auto InDialog(F&& call) {
 namespace ui {
 
 namespace {
+
+constexpr const char* kSaveErrorTitle = "Not saved###SaveError";
 
 // ---------------------------------------------------------------------------
 // Shared pieces, compiled in every build: the recovery modal and the ImGui
@@ -116,6 +119,17 @@ void SaveTo(AppState& state, const std::string& path, bool overwrite = false,
                         ? SaveOutcome::Asking
                         : SaveOutcome::Failed,
                     error};
+}
+
+// Called where a save a person started returns: one that failed says why on
+// screen ("Not saved", DrawSaveErrorModal), unless the unsaved-changes prompt
+// is waiting on it and says so itself.
+void ReportSave(AppState& state) {
+  state.saveError.clear();
+  if (state.lastSave.outcome != SaveOutcome::Failed || state.unsaved.saving)
+    return;
+  state.saveError = state.lastSave.error.empty() ? "the save gave no reason"
+                                                 : state.lastSave.error;
 }
 
 // What the fallback browser is for: File > Import's CAD files, or File >
@@ -639,6 +653,7 @@ void DrawDiskChangeModal(AppState& state) {
   if (ImGui::Button("Save anyway###disk_overwrite")) {
     state.diskChangeBlockedSave = false;
     SaveTo(state, state.projectPath, /*overwrite=*/true);
+    ReportSave(state);
     ImGui::CloseCurrentPopup();
   }
   if (ImGui::IsItemHovered())
@@ -700,6 +715,7 @@ void DrawLossySaveModal(AppState& state) {
     state.lossySaveBlocked = false;
     SaveTo(state, state.projectPath, /*overwrite=*/false,
            /*overwriteLossy=*/true);
+    ReportSave(state);
     ImGui::CloseCurrentPopup();
   }
   if (ImGui::IsItemHovered())
@@ -711,6 +727,39 @@ void DrawLossySaveModal(AppState& state) {
     state.lastSave = {SaveOutcome::Cancelled, ""};
     ImGui::CloseCurrentPopup();
   }
+  ImGui::EndPopup();
+}
+
+// A save that failed, and why. Waits for any other modal to be gone: two
+// opened in one frame replace each other.
+void DrawSaveErrorModal(AppState& state) {
+  if (!ImGui::IsPopupOpen(kSaveErrorTitle)) {
+    if (state.saveError.empty() || ImGui::GetTopMostPopupModal() != nullptr)
+      return;
+    ImGui::OpenPopup(kSaveErrorTitle);
+  }
+  ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 26.0f, 0),
+                           ImGuiCond_Appearing);
+  if (!ImGui::BeginPopupModal(kSaveErrorTitle, nullptr,
+                              ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+  const std::string name =
+      state.projectPath.empty()
+          ? std::string("The project")
+          : std::filesystem::path(state.projectPath).filename().string();
+  ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+  ImGui::Text("%s was not saved: %s", name.c_str(), state.saveError.c_str());
+  ImGui::Spacing();
+  ImGui::TextUnformatted("Your changes are still here, unsaved.");
+  ImGui::PopTextWrapPos();
+  ImGui::Spacing();
+  ImGui::SetItemDefaultFocus();
+  if (ImGui::Button("Close###save_error_close") ||
+      ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None,
+                          ImHashStr(kSaveErrorTitle)))
+    state.saveError.clear();
+  if (state.saveError.empty()) // closed here, or saved from elsewhere
+    ImGui::CloseCurrentPopup();
   ImGui::EndPopup();
 }
 
@@ -830,6 +879,7 @@ void DrawFileBrowser(AppState& state) {
     DrawStartupNotices(state);
     DrawDiskChangeModal(state);
     DrawLossySaveModal(state);
+    DrawSaveErrorModal(state);
   }
   DrawSafeModeBanner(state);
   DrawBrowserWindow(state);
@@ -1174,7 +1224,8 @@ void ExportMotionDialog(AppState&, uint64_t) {
 
 #endif
 
-void SaveProjectDialog(AppState& state) {
+// Save As, leaving how it ended in `state.lastSave`.
+static void SaveAs(AppState& state) {
   if (NothingToSave(state)) {
     LOG_WARN("Save As: there is no document to save");
     state.lastSave = {SaveOutcome::Failed, "there is no document to save"};
@@ -1228,6 +1279,11 @@ void SaveProjectDialog(AppState& state) {
   // SaveProject, not DocumentIO::Save: a multi-document project writes the
   // container form; a lone part still lands in the flat form.
   SaveTo(state, DocumentIO::ProjectSaveTarget(path));
+}
+
+void SaveProjectDialog(AppState& state) {
+  SaveAs(state);
+  ReportSave(state);
 }
 
 void ExportMotionVideoDialog(AppState& state, uint64_t studyId) {
@@ -1451,14 +1507,15 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
          fail("could not write " + path);
 }
 
-void SaveProjectAction(AppState& state) {
+// The plain save, leaving how it ended in `state.lastSave`.
+static void SaveInPlace(AppState& state) {
   if (NothingToSave(state)) {
     LOG_WARN("Save: there is no document to save");
     state.lastSave = {SaveOutcome::Failed, "there is no document to save"};
     return;
   }
   if (state.projectPath.empty()) {
-    SaveProjectDialog(state); // first save: pick a home
+    SaveAs(state); // first save: pick a home
     return;
   }
   SaveTo(state, state.projectPath);
@@ -1466,7 +1523,19 @@ void SaveProjectAction(AppState& state) {
   // so ask for one rather than leave the save a line in the log.
   if (state.lastSave.outcome == SaveOutcome::Failed &&
       ProjectWriteTarget(state.projectPath) != state.projectPath)
-    SaveProjectDialog(state);
+    SaveAs(state);
+}
+
+void SaveProjectAction(AppState& state) {
+  SaveInPlace(state);
+  ReportSave(state);
+}
+
+void ClaimSaveErrorKeys(const AppState& state) {
+  // As ClaimUnsavedPromptKeys: Escape closes the message and nothing else.
+  if (!state.saveError.empty() && !UnsavedPromptUp(state))
+    ImGui::SetKeyOwner(ImGuiKey_Escape, ImHashStr(kSaveErrorTitle),
+                       ImGuiInputFlags_LockUntilRelease);
 }
 
 } // namespace ui

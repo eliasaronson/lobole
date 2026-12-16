@@ -2305,6 +2305,7 @@ void MarkProjectSaved(AppState& state, const std::string& requested,
   }
   LOG_INFO("save: {}", path);
   state.discardedWork.reset(); // saved after all
+  state.saveError.clear();
   // Saved under another name (Save As, or a script saving what it opened
   // under a new path): the work an autosave beside the project it was holds
   // is saved now, here. Left, it was offered back on the next open of the

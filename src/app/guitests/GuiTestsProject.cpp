@@ -4064,6 +4064,72 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!fs::exists(slot));
   };
 
+  // A save a person asks for and that fails says why on screen, whichever way
+  // it was asked for; it used to be a line in the log and nothing else.
+  t = IM_REGISTER_TEST(engine, "unsaved", "a_failed_save_says_why");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    namespace fs = std::filesystem;
+    const UnsavedFixture f(ctx, "lobole_unsaved_failed");
+    f.StartDirty(ctx);
+    // Nothing can be written below a plain file, whoever runs this.
+    const fs::path file = f.dir.string() + "-a-file";
+    std::ofstream(file) << "not a folder\n";
+    const std::string unwritable = (file / "x.lob").string();
+    const auto shown = [] {
+      const ImGuiWindow* w = ImGui::FindWindowByName("###SaveError");
+      return w != nullptr && w->Active;
+    };
+    const auto refused = [&] {
+      ctx->Yield(3);
+      IM_CHECK(shown());
+      IM_CHECK(s_App->saveError.find(file.string()) != std::string::npos);
+      IM_CHECK(ui::ProjectDirty(*s_App));
+    };
+
+    s_App->projectPath = unwritable; // its folder went away
+    ctx->SetRef("//##MainMenuBar");
+    IM_CHECK(ui::RunCommand(*s_App, "file.save"));
+    refused();
+    GuiShot(ctx, "save_failed");
+    ctx->ItemClick("//###SaveError/###save_error_close");
+    ctx->Yield(2);
+    IM_CHECK(!shown());
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_S);
+    refused();
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(2);
+    IM_CHECK(!shown());
+
+    // Save As leaves the project where it was.
+    s_App->projectPath = f.project;
+    s_App->saveDialogAnswer = unwritable;
+    IM_CHECK(ui::RunCommand(*s_App, "file.save_as"));
+    refused();
+    IM_CHECK_EQ(s_App->projectPath, f.project);
+    ctx->ItemClick("//###SaveError/###save_error_close");
+
+    // Once, not twice: the prompt that asked for the save says why itself.
+    s_App->projectPath = unwritable;
+    f.PressClose();
+    ctx->Yield(3);
+    AnswerUnsaved(ctx, "save");
+    IM_CHECK(UnsavedPromptShown());
+    IM_CHECK(!s_App->unsaved.error.empty());
+    IM_CHECK(!shown());
+    AnswerUnsaved(ctx, "cancel");
+    IM_CHECK(!shown());
+    IM_CHECK_EQ(f.quits, 0);
+    fs::remove(file);
+
+    // And a save that works says nothing.
+    s_App->projectPath = f.project;
+    IM_CHECK(ui::RunCommand(*s_App, "file.save"));
+    ctx->Yield(3);
+    IM_CHECK(!shown());
+    IM_CHECK(!ui::ProjectDirty(*s_App));
+  };
+
   // A save refused because the project moved on disk asks its own question,
   // as File > Save does, and the held action waits for that answer.
   t = IM_REGISTER_TEST(engine, "unsaved", "a_blocked_save_holds_the_close");

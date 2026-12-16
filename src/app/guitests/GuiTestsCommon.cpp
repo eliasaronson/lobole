@@ -174,6 +174,7 @@ void ResetAppForTest() {
   // whatever the last one left.
   s_App->unsaved = {};
   s_App->lastSave = {};
+  s_App->saveError.clear();
   s_App->discardedWork.reset();
   s_App->saveDialogAnswer.reset();
   s_App->diskChangeBlockedSave = false;

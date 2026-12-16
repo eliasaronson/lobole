@@ -485,6 +485,8 @@ disabled while there are unsaved changes, so they have nothing to ask.
   [open lost content](#a-lossy-load), gets its own question; the held action
   goes on if that ends in a save and is dropped otherwise. A save that fails
   leaves the prompt up with the reason.
+  Without the prompt (File > Save, Ctrl+S, Save As, the History panel's Save)
+  a failed save says why in a **Not saved** message (`AppState::saveError`).
 - **Discard** deletes the project's autosaves, or this instance's unsaved
   slot (`ui::DiscardWork`), so discarded work is not offered back. They are
   deleted again when the replacement is marked opened, since an open runs off
@@ -1132,7 +1134,7 @@ hidden `[.reader_corpus]` case over generator output under `scratch/`
 | GUI `disk/a_lossy_open_asks_before_saving_over` | Save raises the choice; Cancel keeps the file, Overwrite anyway saves over it (Save a copy… is not clicked: it opens the system dialog) |
 | GUI `autosave/recovers_every_document` | a multi-document project autosaves each dirty document and recovers all of them |
 | GUI `autosave/recovering_one_document_is_alone` | a one-document autosave recovered over an open project of several replaces all of it |
-| GUI `unsaved/*` | [the prompt](#the-unsaved-changes-prompt): close, New and Open Recent each answered Save, Discard and Cancel, with the autosave gone or kept; never saved with the dialog cancelled and with a save that fails; a save the disk guard blocks; Discard then reopening the same project, and then an open that fails; Escape with a preview behind it; the History panel's Reload; nothing asked of a clean or a reloaded project |
+| GUI `unsaved/*` | [the prompt](#the-unsaved-changes-prompt): close, New and Open Recent each answered Save, Discard and Cancel, with the autosave gone or kept; never saved with the dialog cancelled and with a save that fails; a save the disk guard blocks; Discard then reopening the same project, and then an open that fails; Escape with a preview behind it; the History panel's Reload; a failed Save, Ctrl+S and Save As each saying why; nothing asked of a clean or a reloaded project |
 | `tests/unsaved_work_smoke.py` | a visible window asks before File > New, a SIGTERM with the prompt up ends it at once and the next start offers the work; a hidden window does not ask |
 | GUI `disk/*` | the moved-project modal and the History banner (the menu-bar notice itself is not asserted: a disabled main-menu `MenuItem` does not resolve through the test engine; the flag behind it is); `disk/the_poll_does_not_hold_the_frame` holds the walk 500 ms (`LOBOLE_TEST_STAMP_MS`) and asserts frames are drawn while it is held, then that an outside write still raises the banner |
 | `tests/test_disk_poller.cpp` `[disk]` | a held poll answer is applied while it still describes the project, and discarded after another project opened, after a save, or (its log part) after the panel refreshed; a held conflicts scan lands, and is discarded after an invalidation, a synchronous scan or another project |

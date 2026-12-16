@@ -2046,6 +2046,10 @@ struct AppState {
   // last save a person started ended (ui/UnsavedPrompt.h).
   UnsavedPrompt unsaved;
   LastSave lastSave;
+  // Why the last save a person started failed, for the "Not saved" message
+  // (ui/FileDialogs.cpp) until it is closed or a save succeeds. Empty while
+  // the prompt above is the one waiting on the save: it says why itself.
+  std::string saveError;
   // Discard was chosen for the project at this path ("" = never saved): its
   // autosaves are deleted, and once more when the project taking its place
   // lands, since autosave may have written between (ui::DiscardWork).
