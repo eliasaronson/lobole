@@ -22,14 +22,30 @@ seconds, radians (`<compiler angle="radian" autolimits="true"/>`) -- Z up,
 gravity `0 0 -9.81`, as the app's world is.
 
 **The body tree.** The nodes are `assembly::Flatten`'s visible,
-non-suppressed leaves, the set `export_step` writes. Leaves that cannot
+non-suppressed leaves, the set `export_step` writes, each with the
+geometry it has IN the assembly: a leaf an assembly cut reaches (a pushed
+cut's `pastPlaneMm`, `through_all_both`) is Flatten's cut copy, keyed by
+`cutKey` as export_step keys its products, so a mesh is never the part as
+designed where the assembly cut it. Flexible placements are read through
+`assembly::ExpandFlexible`, the copy the solver itself runs on: a moving
+inner occurrence is a node of its own and its mates, relations and
+configuration holds are edges like the top's, named back by path in the
+answer; what does not move folds into the placement. Leaves that cannot
 move against each other merge into one body: those joined by a fastened
-or a joint mate, the leaves of a rigid sub-assembly placement, and a
-spring's or route's own part (into the body at its end a). A flexible
-placement's inner mates are edges like the top's own (by path, as
-`Relation::mateAPath` reads them). Grounded occurrences (`fixed`) merge
-into the world body; with none grounded the call is refused unless
-`floating: true` gives the root a free joint (a vehicle, a walking robot).
+mate (a fastener mate included) or a joint mate (weld, braze, bond,
+press, clamp, clip), a rider (`attachedTo`) and what it rides, the
+leaves of a rigid sub-assembly placement, and a spring's or route's own
+part (into the body at its end a; visual only, since that geometry bends
+with the motion). Grounded occurrences (`fixed`) merge into the world
+body. A body reached by no chain of mates from a grounded one is refused,
+naming it, unless `floating: true` gives each such component's root a
+free joint (a vehicle, a walking robot); with nothing grounded at all the
+refusal says the same.
+
+The export reads the assembly as last solved, so a solve that left an
+error -- a mate, a relation, or one inside a flexible placement
+(`assembly::SolveErrorsOf`, `errors[]`) -- is refused, naming it: the
+pose the model starts from would not satisfy its own constraints.
 
 A spanning tree grows from the world body over the remaining mates,
 taking first the mates that cannot close a loop (sliders, cylindricals,
@@ -60,7 +76,15 @@ Ranges (`RangedValuesFor`) become `range` (URDF `<limit>`). A ball's cone
 becomes the ball's `range`, which MuJoCo applies to the whole rotation,
 not the tilt: the answer says so. An unranged mate is written unlimited,
 and the answer names it with the hint that `mate_range` finds its stop.
-Fastened and joint mates merge; no mate type is left without a mapping.
+The six mate types are all of `MateType`; fastened and joint mates merge,
+so no mate type is left without a mapping. A planar mate's joints in MJCF
+follow `MateAdjustFor`'s order (translate in a's plane, then turn), and
+on the side where a is the child, turn first and translate in the turned
+frame. URDF writes a planar mate always as the chain of two prismatics
+and a revolute through massless links, since MuJoCo's URDF reader does
+not take `planar`. A configuration's hold on a mate
+(`MateOverrideFor`) and a motion study's holds become equalities pinning
+the joint.
 
 **Inertia.** A merged body takes `assembly::MassProperties`'
 `OccurrenceMass` rows of its leaves and its mass items (`on` rides the
@@ -77,13 +101,20 @@ between sites at its resolved ends (`endLocalA/B`): `stiffness` its rate,
 with `damping` (and a `range` from `maxLengthMm`); a torsion spring is
 `stiffness` and `springref` on its mate's hinge. A force-table spring is
 not linear, so it is left out and named. Gear, rack, screw, chain, worm
-and linear relations become `<equality joint polycoef="phase ratio 0 0
-0">`; linear_n, epicyclic and planet a fixed tendon over their terms held
-by a tendon equality. Cam, contact, intermittent (Geneva), freewheel,
-click and the coming two-input relation have no equivalent: each is left
-out and named, and under `collision: "decompose"` the row adds that the
-pair still collides as real geometry. URDF holds the ratio relations as
-`<mimic>` and lists every spring and tendon.
+and linear relations become `<equality joint polycoef="0 ratio 0 0 0">`
+-- MuJoCo reads the polynomial about qpos0, which is the export pose, so
+the phase is already held by where the joints start; linear_n,
+epicyclic, planet and sum (a sum is linear_n's equation read one way) a
+fixed tendon over their terms held by a tendon equality. A sum drives
+forward only in the app; MuJoCo holds the same equation both ways, which
+is what the mechanism (a differential) does. Every unit is converted:
+mm per radian to m per radian, an offset term's coefficient by 1000.
+Cam, contact, intermittent (Geneva), freewheel, click and table_2d (a
+function of two inputs read from a grid) have no equivalent: each is
+left out and named, saying the pair still collides as its hulls do. A
+relation whose mate has no joint (it closes a loop) is left out and
+named. URDF holds the ratio relations as `<mimic>` and lists every
+spring, tendon and relation over several mates.
 
 **Geometry.** Visual meshes are each part body's tessellation, once per
 product, binary STL in metres in `<stem>_meshes/` beside the file, the
@@ -91,11 +122,12 @@ deflection defaulting as export_3mf's; a mesh body is its own triangles;
 `rgba` from the part's appearance. `collision`:
 - `hull` (default): one geom per part body, which MuJoCo collides as its
   convex hull -- approximate, and the answer names the bodies whose hull
-  departs most from them by volume.
-- `decompose`: convex pieces from CoACD (`coacd` on PATH), else V-HACD
-  (`TestVHACD`), run as external programs as ffmpeg is, never vendored;
-  refused naming both when neither is found. `ping`'s features say which.
+  departs most from them by volume (`hull::Compute3D` against the mesh).
 - `none`: visuals only.
+
+Any other word is refused naming these two -- `decompose` included: a
+convex decomposition would need a program the app does not ship, and the
+app takes no new dependency for this.
 
 Mated neighbours are excluded from colliding (`<contact><exclude>`;
 MuJoCo already filters parent and child): a pin in its bore touches by
@@ -118,10 +150,11 @@ collision?, floating?, deflection_mm?}`, in RemoteProject's io group,
 NotInBatch; both need an assembly tab and refuse a part. The answer: the
 files written; counts of bodies, joints, equalities, tendons, actuators;
 `merged` (each body's occurrences); the timestep and its source; and
-`not_mapped`: [{kind, id, name, why}], a row for everything left out or
-approximated. Every refusal comes before the first file: an unknown
+`not_mapped`: [{kind, id, path, name, why}], a row for everything left
+out or approximated. Every refusal comes before the first file: an unknown
 `collision` or `drivers` word, a loop only a slider closes, an unknown
-mass, nothing grounded, no decomposer, an unwritable path. File > Export
+mass, nothing grounded, a solve error, an unwritable path. Both RPCs are
+reached through `rpc()`; the MCP tool list does not grow. File > Export
 gains "MuJoCo (*.xml, *.mjcf)" and "URDF (*.urdf)" on an assembly; the
 status line says how many items were not mapped.
 
@@ -138,12 +171,16 @@ writers so that RPC can build the MuJoCo model from it directly.
 
 - New: src/core/io/SimModel.{h,cpp} (the mapping; pure, no OCC),
   MjcfWriter.{h,cpp}, UrdfWriter.{h,cpp}; src/ui/SimExport.{h,cpp}
-  (placements, Flatten, MassProperties, tessellation, the decomposer run:
-  the one helper the RPC and the dialog call, as ThreeMfExport is).
+  (ExpandFlexible, Flatten, MassProperties, tessellation, hulls: the one
+  helper the RPC and the dialog call, as ThreeMfExport is).
 - Changed: src/remote/RemoteProject.cpp, src/remote/results/ProjectResults.h,
-  src/ui/FileDialogs.cpp, `ping`'s features, rpc.py and rpc-surface.json,
-  the CMake source lists.
-- shell.nix: `ps.mujoco` in its python, `urdfdom` (check_urdf).
+  src/ui/FileDialogs.cpp, src/ui/StepExport.h (its body list shared),
+  rpc.py and rpc-surface.json, the CMake source lists.
+- No new dependency. The app writes XML and links no MuJoCo. The python
+  `mujoco` package checks the files: tools/nightly-suites.sh builds it
+  from the shell's nixpkgs (`python3.withPackages (ps: [ps.mujoco])`) and
+  hands its site-packages to the suite as `LOBOLE_MUJOCO_SITE`; shell.nix,
+  merges, other worktrees and CI never pay for it.
 - Tests: tests/test_sim_export.cpp, tests/mjcf_export_smoke.py, a row in
   refused_calls_smoke, tests/CMakeLists.txt.
 - Docs: docs/interchange/README.md (an "Exporting MJCF and URDF" section,
@@ -159,9 +196,11 @@ refused; a merged body's inertia equals mass_properties' for its leaves,
 in SI; every relation kind lands in an equality or in `not_mapped`.
 
 `tests/mjcf_export_smoke.py` drives a headless instance and loads each
-export with the python `mujoco` package (nixpkgs, through shell.nix; the
-Ubuntu CI job pip-installs it); where `import mujoco` fails it exits 77
-(SKIP_RETURN_CODE) saying so.
+export with the python `mujoco` package (from `LOBOLE_MUJOCO_SITE`, or
+already importable); where `import mujoco` fails it exits 77
+(SKIP_RETURN_CODE) saying so. The cheap physics cases below are that
+test; the woodcutter case builds a generator and is its own test,
+labelled `slow`, so only the nightly run pays for it.
 - **Pendulum:** a bar on a grounded revolute released at 2°; the period
   from its zero crossings within 0.5 % of 2π√(I_pivot / (m g d)), I and d
   from mass_properties.
@@ -173,14 +212,13 @@ Ubuntu CI job pip-installs it); where `import mujoco` fails it exits 77
   settles at `spring_equilibrium`'s value within 0.05 mm or 0.05°.
 - **Gear:** qvel's ratio across a gear relation is its ratio, and an
   epicyclic's three speeds satisfy Willis, within 1e-4.
-- **URDF:** the pendulum's and the four-bar's exports pass `check_urdf`
-  and load in MuJoCo (the four-bar's listing its loop-closing mate); the
-  pendulum's period matches the MJCF one.
+- **URDF:** the pendulum's and the four-bar's exports load in MuJoCo
+  (the four-bar's listing its loop-closing mate); the pendulum's period
+  matches the MJCF one.
 - **A real assembly:** the woodcutter (generators/woodcutter) exported
   with `hull` and stepped 2 s at its study's drive: no NaN, no MuJoCo
   instability warning, bounded energy; `not_mapped` names its cam and
-  contact relations. With a decomposer installed the axe's fall time is
-  printed beside `check_followers`' 108 ms -- a reading, not a gate.
+  contact relations.
 
 Each refusal leaves no file. The `[docs]` test and `rpc_units_gate`
 (`deflection_mm`, `timestep_s`) pass.
