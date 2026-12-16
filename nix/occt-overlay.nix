@@ -55,6 +55,15 @@
 #   degenerate (a fillet along a spline with a spiked pole) that was minutes
 #   of probes. It now gives up after a thousand, a failed blend
 #   (nix/patches/upstream/fillet-orientation-probe.md).
+# - occt-pcurve-bounded-newton.patch: a STEP's read-time repair projects each
+#   edge onto its face point by point, each from the last
+#   (ShapeAnalysis_Surface::NextValueOfUV), and that Newton gave up as soon
+#   as an iterate left the surface's parameter range, which is where the
+#   nearest point of a point a little past the face's boundary lies: every
+#   point of such an edge went to the global search instead, minutes on a
+#   B-spline face of 607 knots (Öhlins' damper). It now runs the same
+#   Newton held inside the range first
+#   (nix/patches/upstream/pcurve-bounded-newton.md).
 #
 # And no IPA-CP clones: GCC 16 at -O3 miscompiles BRepClass3d_SClassifier.cxx,
 # so every point-in-solid test could call through a garbage vtable and every
@@ -77,6 +86,7 @@ let
     ./patches/occt-error-handler-thread-local.patch
     ./patches/occt-inttools-fclass2d-leak.patch
     ./patches/occt-fillet-orientation-probe.patch
+    ./patches/occt-pcurve-bounded-newton.patch
   ];
 in
 {

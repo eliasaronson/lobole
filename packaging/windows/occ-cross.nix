@@ -17,6 +17,7 @@ cross.opencascade-occt.overrideAttrs (old: {
     ../../nix/patches/occt-error-handler-thread-local.patch
     ../../nix/patches/occt-inttools-fclass2d-leak.patch
     ../../nix/patches/occt-fillet-orientation-probe.patch
+    ../../nix/patches/occt-pcurve-bounded-newton.patch
   ];
   # The patches it carries, as the Linux overlay lists them.
   postInstall = (old.postInstall or "") + ''
@@ -28,6 +29,7 @@ cross.opencascade-occt.overrideAttrs (old: {
       occt-error-handler-thread-local.patch \
       occt-inttools-fclass2d-leak.patch \
       occt-fillet-orientation-probe.patch \
+      occt-pcurve-bounded-newton.patch \
       > $out/share/lobole/occt-patches
   '';
   buildInputs = [ ];                       # drop tcl tk libglvnd glu libx* rapidjson

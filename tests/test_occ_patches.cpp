@@ -15,6 +15,7 @@
 
 #include "CostCheck.h"
 #include "TestPaths.h"
+#include "cad/CADKernel.h"
 #include "cad/OccPatches.h"
 #include "cad/OccSignals.h"
 #include "core/DirectEdit.h"
@@ -26,28 +27,45 @@
 #include "core/features/ShellFeature.h"
 
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepLib_CheckCurveOnSurface.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <Geom2d_Curve.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <Geom_Curve.hxx>
 #include <Message_ProgressIndicator.hxx>
+#include <STEPControl_Writer.hxx>
 #include <Standard_ErrorHandler.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Type.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TColgp_Array2OfPnt.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -458,4 +476,148 @@ TEST_CASE("Signal scopes on every thread cost what one thread's do", "[occ]") {
   INFO(threads << " threads: " << 1e9 * all << " ns of CPU a scope, against "
                << 1e9 * one << " ns on one");
   CHECK_COST(all < 8.0 * one);
+}
+
+namespace {
+
+// A thread's flank as a vendor's surfaces export writes it: a ruled
+// B-spline between two helices (degree 1 x 2, `spans` knot spans along),
+// each long side split into `perSide` edges whose 3D curves bow `bowMm` past
+// the boundary iso they follow, the p-curves left out. Written to a STEP.
+std::string WriteFlankStep(int spans, int perSide, double bowMm) {
+  const auto helix = [](double r, double t) { // 5 turns, pitch 1.5
+    const double a = t * 5.0 * 2.0 * M_PI;
+    return gp_Pnt(r * std::cos(a), r * std::sin(a), t * 7.5 + (r - 10.0) * 0.4);
+  };
+  const int nv = spans + 2;
+  TColgp_Array2OfPnt poles(1, 2, 1, nv);
+  for (int j = 1; j <= nv; j++) {
+    const double t = j == 1 ? 0.0 : (j == nv ? 1.0 : (j - 1.5) / spans);
+    poles(1, j) = helix(10.0, t);
+    poles(2, j) = helix(12.0, t);
+  }
+  TColStd_Array1OfReal uKnots(1, 2), vKnots(1, spans + 1);
+  TColStd_Array1OfInteger uMults(1, 2), vMults(1, spans + 1);
+  uKnots(1) = 0.0;
+  uKnots(2) = 1.0;
+  uMults(1) = uMults(2) = 2;
+  for (int i = 1; i <= spans + 1; i++) {
+    vKnots(i) = double(i - 1) / spans;
+    vMults(i) = (i == 1 || i == spans + 1) ? 3 : 1;
+  }
+  const Handle(Geom_BSplineSurface) flank =
+      new Geom_BSplineSurface(poles, uKnots, vKnots, uMults, vMults, 1, 2);
+  // the side U = u from v0 to v1, bowed outward (-dS/du at U = 0)
+  const auto side = [&](double u, double outward, double v0, double v1) {
+    constexpr int kPoints = 41;
+    TColgp_Array1OfPnt pts(1, kPoints);
+    for (int i = 1; i <= kPoints; i++) {
+      const double s = double(i - 1) / (kPoints - 1);
+      gp_Pnt p;
+      gp_Vec du, dv;
+      flank->D1(u, v0 + (v1 - v0) * s, p, du, dv);
+      pts(i) = p.Translated(du.Normalized() *
+                            (outward * bowMm * std::sin(M_PI * s)));
+    }
+    return GeomAPI_PointsToBSpline(pts, 3, 8, GeomAbs_C2, 1e-7).Curve();
+  };
+  BRep_Builder b;
+  TopoDS_Wire wire;
+  b.MakeWire(wire);
+  std::vector<TopoDS_Vertex> at0, at1;
+  for (int k = 0; k <= perSide; k++) {
+    at0.push_back(
+        BRepBuilderAPI_MakeVertex(flank->Value(0, double(k) / perSide)));
+    at1.push_back(
+        BRepBuilderAPI_MakeVertex(flank->Value(1, double(k) / perSide)));
+  }
+  for (int k = 0; k < perSide; k++)
+    b.Add(wire, BRepBuilderAPI_MakeEdge(
+                    side(0, -1, double(k) / perSide, double(k + 1) / perSide),
+                    at0[k], at0[k + 1]));
+  b.Add(wire, BRepBuilderAPI_MakeEdge(at0[perSide], at1[perSide]));
+  for (int k = perSide; k > 0; k--)
+    b.Add(wire, BRepBuilderAPI_MakeEdge(
+                    side(1, 1, double(k) / perSide, double(k - 1) / perSide),
+                    at1[k], at1[k - 1]));
+  b.Add(wire, BRepBuilderAPI_MakeEdge(at1[0], at0[0]));
+  TopoDS_Face face;
+  b.MakeFace(face, flank, 1e-7);
+  b.Add(face, wire);
+  const std::string path =
+      (fs::temp_directory_path() / "lobole-thread-flank.step").string();
+  STEPControl_Writer writer; // the edges carry no p-curve to write
+  writer.Transfer(face, STEPControl_AsIs);
+  REQUIRE(writer.Write(path.c_str()) == IFSelect_RetDone);
+  return path;
+}
+
+} // namespace
+
+// occt-pcurve-bounded-newton.patch: a STEP's read-time repair computes the
+// p-curves a writer left out by projecting each edge onto its face point by
+// point, each point from the last (ShapeAnalysis_Surface::NextValueOfUV).
+// That Newton gave up as soon as an iterate left the surface's parameter
+// range, which is where the nearest point of a point a little past the
+// boundary lies, so every point of an edge drawn just outside its face went
+// to the global search, a grid over every knot span: 399 CPU-s for one
+// face of Öhlins' damper, 2 x 607 knots. The flank here is that face in
+// small: 300 spans, 20 edges bowing 2e-4 mm out. Unpatched its read costs
+// about 10 s of CPU (a P-core), patched 0.2 s.
+//
+// COST (CPU time; docs/ui/testing.md#tests-that-time-things): the read
+// against 3 s, which an E-core's 3.3 times the patched cost stays far
+// under. The answer is the global search's: each long side's p-curve on
+// its boundary iso, and no farther from its 3D curve than the unpatched
+// kernel's (1.6e-3 mm here, where the bow and the interpolation of a
+// p-curve through 23 points over 30 spans meet).
+TEST_CASE("A STEP's p-curves past a B-spline face's boundary are found "
+          "locally",
+          "[occ][import]") {
+  REQUIRE_PATCH("occt-pcurve-bounded-newton");
+  const std::string path = WriteFlankStep(300, 10, 2e-4);
+  CADKernel::ImportedModel model;
+  const std::clock_t t0 = std::clock();
+  REQUIRE(CADKernel::Instance().LoadSTEPStructured(path, model));
+  const double cpu = double(std::clock() - t0) / CLOCKS_PER_SEC;
+  fs::remove(path);
+  INFO("the read took " << cpu << " s of CPU");
+  CHECK_COST(cpu < 3.0);
+
+  REQUIRE(model.products.size() == 1);
+  const TopoDS_Shape shape = model.products[0].shape.GetShape();
+  CHECK(BRepCheck_Analyzer(shape).IsValid());
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  REQUIRE(faces.Extent() == 1);
+  const TopoDS_Face face = TopoDS::Face(faces(1));
+  int edges = 0, onBoundary = 0;
+  double worst = 0.0;
+  for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+    double first = 0.0, last = 0.0;
+    const Handle(Geom2d_Curve) pcurve =
+        BRep_Tool::CurveOnSurface(edge, face, first, last);
+    REQUIRE(!pcurve.IsNull());
+    edges++;
+    BRepLib_CheckCurveOnSurface check(edge, face);
+    check.Perform();
+    REQUIRE(check.IsDone());
+    worst = std::max(worst, check.MaxDistance());
+    // a long side: its p-curve on U = 0 or U = 1 all along
+    double offIso = 1.0;
+    for (const double iso : {0.0, 1.0}) {
+      double off = 0.0;
+      for (int i = 0; i <= 20; i++)
+        off = std::max(
+            off, std::abs(pcurve->Value(first + (last - first) * i / 20.0).X() -
+                          iso));
+      offIso = std::min(offIso, off);
+    }
+    if (offIso < 1e-6)
+      onBoundary++;
+  }
+  CHECK(edges == 22);
+  CHECK(onBoundary == 20);
+  CHECK(worst < 2e-3);
 }

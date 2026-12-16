@@ -1,0 +1,102 @@
+--- a/src/ShapeAnalysis/ShapeAnalysis_Surface.cxx
++++ b/src/ShapeAnalysis/ShapeAnalysis_Surface.cxx
+@@ -90,6 +90,76 @@
+   RestrictBounds(theUf, theUl);
+   RestrictBounds(theVf, theVl);
+ }
++
++// Newton's method for the point of the surface nearest to thePnt, from
++// thePrev, held inside [theUf, theUl] x [theVf, theVl]: a coordinate that
++// would leave its range stays on the bound while the descent points
++// outward, and the other goes on alone. For a point a little past the
++// boundary, where the unbounded iteration leaves the range and gives up.
++// Returns false where it does not converge or the Hessian of the squared
++// distance is not positive.
++Standard_Boolean BoundedSurfaceNewton(const GeomAdaptor_Surface& theSurf,
++                                      const gp_Pnt2d&            thePrev,
++                                      const gp_Pnt&              thePnt,
++                                      const Standard_Real        theUf,
++                                      const Standard_Real        theUl,
++                                      const Standard_Real        theVf,
++                                      const Standard_Real        theVl,
++                                      gp_Pnt2d&                  theSol)
++{
++  Standard_Real U = Min(Max(thePrev.X(), theUf), theUl);
++  Standard_Real V = Min(Max(thePrev.Y(), theVf), theVl);
++  for (Standard_Integer i = 0; i < 25; i++)
++  {
++    gp_Pnt pnt;
++    gp_Vec ru, rv, ruu, rvv, ruv;
++    theSurf.D2(U, V, pnt, ru, rv, ruu, rvv, ruv);
++    const gp_Vec rs(pnt, thePnt);
++    // half the descent direction of the squared distance, and its Hessian
++    const Standard_Real    gu = rs * ru, gv = rs * rv;
++    const Standard_Real    huu = ru * ru - rs * ruu, hvv = rv * rv - rs * rvv;
++    const Standard_Real    huv      = ru * rv - rs * ruv;
++    const Standard_Boolean isHoldU  = (U <= theUf && gu < 0.) || (U >= theUl && gu > 0.);
++    const Standard_Boolean isHoldV  = (V <= theVf && gv < 0.) || (V >= theVl && gv > 0.);
++    Standard_Real          du = 0., dv = 0.;
++    if (isHoldU && isHoldV)
++    {
++      theSol.SetCoord(U, V);
++      return Standard_True;
++    }
++    else if (isHoldU)
++    {
++      if (hvv <= 1e-10)
++        return Standard_False;
++      dv = gv / hvv;
++    }
++    else if (isHoldV)
++    {
++      if (huu <= 1e-10)
++        return Standard_False;
++      du = gu / huu;
++    }
++    else
++    {
++      const Standard_Real det = huu * hvv - huv * huv;
++      if (huu <= 1e-10 || det <= 1e-10 * huu * hvv)
++        return Standard_False;
++      du = (hvv * gu - huv * gv) / det;
++      dv = (huu * gv - huv * gu) / det;
++    }
++    const Standard_Real U1   = Min(Max(U + du, theUf), theUl);
++    const Standard_Real V1   = Min(Max(V + dv, theVf), theVl);
++    const Standard_Real step = Abs(U1 - U) + Abs(V1 - V);
++    U                        = U1;
++    V                        = V1;
++    if (step <= Max(1e-12, (Abs(U) + Abs(V)) * 1e-15))
++    {
++      theSol.SetCoord(U, V);
++      return Standard_True;
++    }
++  }
++  return Standard_False;
++}
+ } // namespace
+ 
+ // S4135
+@@ -1160,6 +1230,22 @@
+         myGap = gap;
+         return sol;
+       }
++      // The free iteration left the parameter range: a point a little past
++      // the boundary. The same search held inside the range answers it
++      // under the same rule, before the global search of ValueOfUV.
++      Standard_Real uf, ul, vf, vl;
++      Bounds(uf, ul, vf, vl);
++      if (maxpreci > 0. && !Precision::IsInfinite(uf) && !Precision::IsInfinite(ul)
++          && !Precision::IsInfinite(vf) && !Precision::IsInfinite(vl)
++          && BoundedSurfaceNewton(SurfAdapt, p2dPrev, P3D, uf, ul, vf, vl, sol))
++      {
++        const Standard_Real gap = P3D.Distance(Value(sol));
++        if (gap - maxpreci <= Precision::Confusion() && gap <= P3D.Distance(Value(p2dPrev)))
++        {
++          myGap = gap;
++          return sol;
++        }
++      }
+     }
+     break;
+     default:
