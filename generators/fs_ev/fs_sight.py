@@ -493,8 +493,8 @@ def is_water(part):
 TSAC_SOURCES = ("TSAC wall U", "TSAC lid")
 SIGHT_SPACING_MM = 25.0
 # T 7.2.3's sources at twice that: every row's verdict the same at 25 and
-# 50 (2026-12-16, on the car as built: the 28 rows' lines checked in 219 s
-# at 25, 67 s at 50; each failing row still failing). T 4.8.2's stay at 25:
+# 50 (2026-12-16, on the car as built: both rules' rows together checked in
+# 219 s at 25, 67 s at 50; each failing row still failing). T 4.8.2's stay at 25:
 # they pass, and a coarser sample is what could pass a gap a finer one
 # sees (the LV battery's case read 33 failing lines at 25, 12 at 50)
 WATER_SPACING_MM = 50.0

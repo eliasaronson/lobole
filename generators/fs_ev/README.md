@@ -240,7 +240,7 @@ What failed late in a build is checked where it costs least:
 - **The suspension refuses an assembly that does not solve at rest** (its
   parts and mates built, ~30 s in), a lower wishbone whose range found by
   `mate_range` ends inside the travel the motion studies drive (as soon as
-  that range is found, not after the other mates' ranges, ~40 s each), and
+  that range is found, not after the other mates' ranges, ~8-12 s each), and
   a motion study that solved no pose, by name, where an empty analysis used
   to fail after the mate ranges.
 
@@ -3003,8 +3003,9 @@ points sampled off its own descriptors.
   thins a fine tessellation to it,
   [line of sight](../../docs/inspect/README.md#line-of-sight)), T 7.2.3's
   at 50 (`WATER_SPACING_MM`): on the car as built every row of either
-  rule had the same verdict at 25 and 50, and the 28 water rows' lines
-  took 67 s at 50 against 219 at 25 (one at a time, 2026-12-16). T
+  rule had the same verdict at 25 and 50, and the lines of both rules'
+  rows together took 67 s at 50 against 219 at 25 (one at a time,
+  2026-12-16). T
   4.8.2's stay at 25 because they pass: a coarser sample is what could
   pass a gap a finer one sees (the LV battery's case read 33 failing
   lines at 25, 12 at 50).
@@ -4629,6 +4630,11 @@ study's own 0.2 mm inset from the packer, which a 0.25 deg margin
 stopped short of it); the rack keeps its stop at the lock + 1 mm (T
 2.8.3) and a rack that touches before it is refused. The heave (+-30 mm,
 lca +-4.31 deg) and travel studies then run inside those limits.
+
+Each range is one `mate_range` call: 7.6-12.5 s (the car's 13 ranges
+145.6 s of wall time and 946 s of app CPU over both axles, 2026-12-16,
+the stage at load 8-10; ~40 s each before `mate_range` asked a seat
+once).
 
 | mate (front) | range | ends at | written |
 |---|---|---|---|

@@ -487,7 +487,7 @@ def mate_ranges(d, asm, mates, cf, front, need=None):
     `need` {mate: (least, most)}: what the studies drive the mate over.
     Where the limits are written, a range found inside it is refused as
     soon as that mate's range is found (the studies would stop on the
-    limit), not after the other mates' ranges (~40 s each) and the
+    limit), not after the other mates' ranges (~8-12 s each) and the
     studies."""
     d.call("set_active_part", part=asm)
     plan = [(f"{k}_{s}", "heave") for k in ("lca", "uca", "rocker")
