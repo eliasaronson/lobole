@@ -2335,8 +2335,18 @@ static void ReleaseClosedProject() {
   // The memos hold each other's shapes (a mesh's source is a volume's key),
   // so each counts the other's handles; and a solid let go releases the
   // faces it held, which may be keys too: round until nothing more goes.
-  while (collide::ForgetUnheld(CADShape::MemoHeldShapes()) +
-             CADShape::ForgetUnheldShapes(collide::HeldShapes()) >
+  // The digest memo holds them too (inputhash::ForgetUnheldShapeDigests).
+  const auto plus = [](CADShape::HeldCounts a, const CADShape::HeldCounts& b) {
+    for (const auto& [t, n] : b)
+      a[t] += n;
+    return a;
+  };
+  while (collide::ForgetUnheld(
+             plus(CADShape::MemoHeldShapes(), inputhash::HeldShapeDigests())) +
+             CADShape::ForgetUnheldShapes(
+                 plus(collide::HeldShapes(), inputhash::HeldShapeDigests())) +
+             inputhash::ForgetUnheldShapeDigests(
+                 plus(CADShape::MemoHeldShapes(), collide::HeldShapes())) >
          0)
     ;
   g_trimPending.store(true);

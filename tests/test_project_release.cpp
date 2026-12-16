@@ -11,6 +11,7 @@
 #include "CostCheck.h"
 #include "core/Document.h"
 #include "core/Feature.h" // BoxFeature
+#include "core/InputHash.h"
 #include "core/MeshCollide.h"
 #include "ui/AppState.h"
 #include "ui/DocumentSlots.h"
@@ -32,9 +33,10 @@ void NewProject(ui::AppState& state) {
   ui::MarkProjectOpened(state, "");
 }
 
-// A part of `n` boxes, each weighed, meshed for collision and measured
-// against its neighbour: the shared memos (the volume cache, the collision
-// meshes) each take every body.
+// A part of `n` boxes, each weighed, meshed for collision, hashed (as an
+// assembly's input hash does) and measured against its neighbour: the
+// shared memos (the volume cache, the collision meshes, the digest memo)
+// each take every body.
 void Build(ui::AppState& state, int n) {
   Document& doc = *state.document;
   for (int i = 0; i < n; i++)
@@ -46,6 +48,7 @@ void Build(ui::AppState& state, int n) {
   for (size_t i = 0; i < bodies.size(); i++) {
     CHECK(bodies[i].shape.Volume() > 999.0);
     collide::Warm(bodies[i].shape);
+    CHECK(inputhash::DigestOf(bodies[i].shape) != 0);
     if (i > 0)
       CHECK(collide::Nearest(bodies[i - 1].shape, glm::dmat4(1.0),
                              bodies[i].shape, glm::dmat4(1.0), 2.0)
@@ -74,8 +77,9 @@ TEST_CASE("A new project lets go of the one before", "[io][project]") {
   Build(state, kBoxes);
   REQUIRE(collide::CacheSize() >= static_cast<size_t>(kBoxes));
   NewProject(state);
-  // No collision mesh of the old project's is kept.
+  // No collision mesh of the old project's is kept, and no digest.
   CHECK(collide::CacheSize() == 0);
+  CHECK(inputhash::HeldShapeDigests().empty());
 
 #if defined(__GLIBC__)
   // A second and a third build of the same project: the heap after each

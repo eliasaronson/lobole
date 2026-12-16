@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <mutex>
 #include <sstream>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -177,6 +178,40 @@ bool KnowsShapeDigest(const CADShape& shape) {
 void RememberShapeDigest(const CADShape& shape, uint64_t digest) {
   if (shape.IsValid())
     Remember({shape.GeometryId(), shape.PlacementId()}, shape, digest);
+}
+
+std::unordered_map<const void*, size_t> HeldShapeDigests() {
+  ShapeMemo& memo = Memo();
+  std::lock_guard lock(memo.mutex);
+  std::unordered_map<const void*, size_t> n;
+  for (const auto& [key, e] : memo.entries)
+    n[e.shape.GeometryId()]++;
+  return n;
+}
+
+size_t ForgetUnheldShapeDigests(
+    const std::unordered_map<const void*, size_t>& alsoHeld) {
+  ShapeMemo& memo = Memo();
+  std::lock_guard lock(memo.mutex);
+  std::unordered_map<const void*, size_t> ours;
+  for (const auto& [key, e] : memo.entries)
+    ours[e.shape.GeometryId()]++;
+  std::unordered_set<const void*> gone;
+  for (const auto& [id, n] : ours) {
+    const auto* t = static_cast<const TopoDS_TShape*>(id);
+    const auto other = alsoHeld.find(id);
+    const size_t theirs = other == alsoHeld.end() ? 0 : other->second;
+    if (t->GetRefCount() <= static_cast<int>(n + theirs))
+      gone.insert(id);
+  }
+  if (gone.empty())
+    return 0;
+  std::erase_if(memo.entries, [&](const auto& e) {
+    return gone.contains(e.second.shape.GeometryId());
+  });
+  std::erase_if(memo.order,
+                [&](const auto& k) { return !memo.entries.contains(k); });
+  return gone.size();
 }
 
 size_t ShapeDigestsComputedOnThisThread() { return t_digestsComputed; }

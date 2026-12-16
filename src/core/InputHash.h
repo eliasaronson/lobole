@@ -26,6 +26,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 class CADShape;
@@ -88,6 +89,15 @@ inline constexpr int kShapeDigestScheme = 1;
 // How many shapes' digests Hasher::Shape remembers (oldest out first): a
 // caller warming the memo for a walk over more would push out its own.
 inline constexpr size_t kShapeMemoCapacity = 4096;
+
+// The digest memo holds each shape it remembers, as the volume and box memos
+// do (CADShape::ForgetUnheldShapes): a closed project's shapes went on living
+// in it. What it holds, counted per TShape, and the entries nobody else
+// holds let go -- `alsoHeld` counts the other memos' handles
+// (docs/architecture.md#a-closed-project-is-let-go).
+[[nodiscard]] std::unordered_map<const void*, size_t> HeldShapeDigests();
+size_t ForgetUnheldShapeDigests(
+    const std::unordered_map<const void*, size_t>& alsoHeld);
 
 // "0x" + 16 hex digits: how a hash goes on the wire and to disk (a JSON
 // number past 2^53 is not safe in every reader).

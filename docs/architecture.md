@@ -655,6 +655,17 @@ and they go round until nothing more goes, since a solid let go releases
 faces that may be keys of their own. Nothing the new project uses is
 touched.
 
+The input hash's digest memo (`inputhash::Hasher::Shape`, 4096 shapes in
+`core/InputHash.cpp`) holds its shapes the same way and was left out of
+that round: an assembly's hash visits every part's body, so a project whose
+parts were REBUILT on open (no saved geometry, or an older build's) left
+every rebuilt body behind in it. Four opens of the FS frame rebuilding its
+40 parts went 19, 34, 49, 64 MB in use after each `new_project` (RSS 157 to
+339 MB); the 480-part car, 72 MB in use and 519 MB RSS after one. It takes
+its turn in the same round now (`inputhash::ForgetUnheldShapeDigests`,
+counting the other two memos' handles and counted by them): 4 MB in use
+and 107 MB RSS after each frame open, 20 MB and 298 MB after the car.
+
 Then, on the next frame, `malloc_trim(0)` (`ui::TrimHeapAfterClose`, from
 `PollBackgroundJobs`, after the reap has let go of what the old project's
 jobs held): glibc keeps freed heap in its arenas, and a cgroup's
