@@ -788,6 +788,9 @@ void PushProjectVarUndo(AppState& state, std::vector<Parameter> preEdit,
   s.docRefTo = std::move(undoRefTo);
   state.projectVarHistory.undo.push_back(std::move(s));
   state.projectVarHistory.redo.clear();
+  // The project's own content, saved in no document: a variable nothing
+  // reads regenerates no part, so no stamp said it was unsaved.
+  state.projectMetaDirty = true;
 }
 
 bool ApplyProjectVarUpdates(AppState& state,
@@ -1026,6 +1029,7 @@ bool UndoProjectVars(AppState& state) {
   state.projectVarHistory.undo.pop_back();
   state.projectVarHistory.redo.push_back(InvertProjectSnapshot(state, entry));
   ApplyProjectVarSnapshot(state, entry);
+  state.projectMetaDirty = true;
   return true;
 }
 
@@ -1036,6 +1040,7 @@ bool RedoProjectVars(AppState& state) {
   state.projectVarHistory.redo.pop_back();
   state.projectVarHistory.undo.push_back(InvertProjectSnapshot(state, entry));
   ApplyProjectVarSnapshot(state, entry);
+  state.projectMetaDirty = true;
   return true;
 }
 

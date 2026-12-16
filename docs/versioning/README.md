@@ -446,8 +446,8 @@ Each slot remembers the stamp it was saved at (`AppState::lastSavedVersion`
 for the active tab, `PartSlot::lastSavedVersion` for the rest), and
 `ProjectDirty` is true when any slot's stamp differs or `projectMetaDirty`
 is set — which is now only for what belongs to no document: adding,
-deleting or renaming a document, folders, catalogs, requirements and their
-evidence. `MarkProjectSaved` /
+deleting or renaming a document, folders, project variables and tables,
+catalogs, requirements and their evidence. `MarkProjectSaved` /
 `MarkProjectOpened` re-stamp every slot. Opening a sketch moves the view
 rollback and regenerates without being an edit, so it re-stamps a clean
 document (`SetViewRollbackKeepingDirt`).

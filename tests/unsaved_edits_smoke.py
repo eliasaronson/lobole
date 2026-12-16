@@ -103,6 +103,27 @@ def main():
                face={"feature_id": fid, "element": face})
         unsaved("add_load")
 
+        # The project's own: a variable nothing reads regenerates no part.
+        saved()
+        d.call("set_variable", name="spare", expression="12")
+        unsaved("set_variable on a variable nothing reads")
+        saved()
+        d.call("undo")
+        unsaved("undo of a project variable")
+        # A batch that fails puts the variable back, and is no edit.
+        saved()
+        try:
+            d.call("batch", calls=[
+                {"method": "set_variable",
+                 "params": {"name": "spare", "expression": "13"}},
+                {"method": "delete_feature", "params": {"id": 999999}}])
+            failed = False
+        except Exception:  # noqa: BLE001 -- the refusal is the point
+            failed = True
+        expect(failed, "a batch deleting a missing feature went through")
+        expect(d.call("ping")["dirty"] is False,
+               "a rolled-back batch left the project unsaved")
+
         # An undo is an edit too: back past the save, the file differs.
         saved()
         d.call("undo")

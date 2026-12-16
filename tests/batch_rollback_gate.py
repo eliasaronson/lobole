@@ -101,6 +101,10 @@ PARAM_SWITCHERS = {
 CUTS = {
     "ApplyProjectVarSnapshot": "applies an entry of the project history, "
                                "which the rollback unwinds",
+    "PushProjectVarUndo": "adds an entry to the project history, which the "
+                          "rollback unwinds, putting projectMetaDirty back",
+    "UndoProjectVars": "moves along that same history",
+    "RedoProjectVars": "moves along that same history",
     "RefreshExpressions": "measures expression requirements only, and an "
                           "expression visits no tab (MeasureOn)",
     "RollBackEdits": "is the rollback",
