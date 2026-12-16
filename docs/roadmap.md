@@ -224,11 +224,13 @@ them:
 - **PMI in STEP** (AP242 GD&T and tolerances); tolerances stay in the app.
 - **IGES export**, and **3MF import** (3MF is written:
   [exporting 3MF](interchange/README.md#exporting-3mf)).
-- **Healing a STEP only when it needs it.** OpenCASCADE's read-time
-  repair (`ShapeProcess`) runs on every import and is most of a large file's
-  read time (about 0.6 s of 1.5 s on a 4.3 MB module). Running it only when a
-  validity check of the raw shapes fails could cut that, if the check is much
-  cheaper than the repair; that needs measuring first.
+- **A faster read-time repair of a STEP.** OpenCASCADE's repair is most
+  of a STEP read and nearly every file needs it, so it cannot be skipped
+  ([what a STEP read costs](interchange/README.md#what-a-step-read-costs)).
+  Its time is computing the p-curves a writer left out: about 460 CPU-s
+  for Öhlins' damper. A cheaper projection, or fixing a file's products on
+  several threads (the motor has 14), could cut it; the second means
+  repairing after the transfer and keeping each product's face colours.
 
 ## 6. The agent interface
 

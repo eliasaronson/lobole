@@ -193,6 +193,55 @@ edges" (`ImportAsFeature`), beside the warning glyph on the import's row
 (`import/an_open_solid_says_so`, through the import job with
 `box-open.step`).
 
+### What a STEP read costs
+
+A STEP read is three steps: parsing the file, transferring its entities
+into shapes, and OpenCASCADE's read-time repair (`ShapeProcess`, which for
+STEP is `ShapeFix_Shape` on every shape the transfer makes). The repair is
+most of it, and it runs on every file. Running it only on files whose raw
+shapes fail a validity check was measured, and it does not pay: the raw
+shapes of nearly every real file fail the check, so the check would be
+added to the repair rather than replace it.
+
+CPU seconds (a loaded machine), each file read through `STEPCAFControl_Reader`
+as `LoadSTEPStructured` reads it, and again with the repair switched off
+(`SetShapeProcessFlags` with no operations); the check is
+`BRepCheck_Analyzer` on each raw product:
+
+| file | size | products (raw invalid) | parse | transfer, no repair | repair | check of the raw shapes |
+|---|---|---|---|---|---|---|
+| an ESP32 module (KiCad's library) | 4.3 MB | 1 (1) | 0.41 | 0.19 | 2.31 | 0.86 |
+| a stacked USB 3 connector | 4.6 MB | 12 (12) | 0.53 | 0.18 | 1.95 | 0.83 |
+| the FS car's AMK motor | 3.8 MB | 14 (13) | 0.31 | 0.32 | 1.03 | 0.38 |
+| Öhlins' damper (surfaces only) | 9.2 MB | 1 (1) | 0.71 | 0.22 | 464 | 0.29 |
+| a Keizer rim half | 117 KB | 1 (1) | 0.009 | 0.004 | 0.049 | 0.008 |
+| `plate_100_holes.step` | 160 KB | 1 (1) | 0.02 | 0.01 | 0.11 | 0.15 |
+| the bike, our own export | 10.7 MB | 26 (22) | 0.70 | 0.57 | 1.87 | 1.28 |
+| the quadcopter, our own export | 2.7 MB | 34 (6) | 0.30 | 0.21 | 0.52 | 0.24 |
+
+Of 40 files (these, the import fixtures, the kernel cases' STEPs, other
+vendor and dogfood files), 82 of 133 products fail on their raw shapes, and
+every file that passes whole is under 35 KB, where the repair costs a few
+milliseconds. On the module the gate would make the read 3.8 s instead of
+2.9. Nor is there a cheaper check to swap in: without its geometric
+controls it costs three quarters or more as much and fails the same
+products, and checking solid by solid costs what the whole does.
+
+The failures are not damage. They are what the transfer leaves for the
+repair on any file: the p-curves a writer left out (`NoCurveOnSurface`,
+2,627 of them on the damper), wires not yet ordered or oriented
+(`SelfIntersectingWire`, `UnorientableShape`: a raw plate with holes
+measures 1.77e6 mm³ against its 71,588), shells not closed, the seam edges
+of periodic faces (a rim half's 80 edges become 159). A pass does not mean
+the repair would change nothing either: one of the motor's products, two
+faces, passes with no edges at all and is repaired to four.
+
+Where the repair's time goes on the damper (`tools/profile.sh`) is computing
+those missing p-curves: `ShapeFix_Edge::FixAddPCurve` projecting each edge
+onto its B-spline surface point by point (`Extrema_GenExtPS`). Making that
+faster, or fixing a file's products side by side, is what could cut a read
+([roadmap](../roadmap.md#5-interchange)).
+
 ## Editing a downloaded part
 
 What the imported-edits round (a Voron grill from STL, the SO-101 wrist
