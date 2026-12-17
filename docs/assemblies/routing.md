@@ -1122,7 +1122,9 @@ route's part keeps its last run.
 
 A part passing through is measured where it overlaps the panel's body
 (a non-destructive common): at each overlapping piece the wall is the
-thinnest span of the body's planar faces through it, and what of the part
+thinnest span of the body's planar faces through it that it reaches a face
+of (where a floor steps from one thickness to another there is none, and the
+part is refused as at a wall that is not flat), and what of the part
 lies between the wall's two faces is meshed and projected onto the face
 (`opening::Build`, `Shadow`); each island of that shadow is a crossing, its
 outer boundary grown by the clearance (and by the mesh's chord deflection
@@ -1168,7 +1170,7 @@ opens, exports and draws without the assembly.
   as solved, as a route's part is.
 - On open, a feature whose `key` matches what the solve would read is
   taken as current without solving; its report is made when
-  `list_openings` asks.
+  `list_openings` asks, with those of every other opening of that body.
 - Its content is the assembly's: an RPC that changes it is rolled back and
   refused naming the opening and the assembly (`ui::OpeningEditRefusal`,
   after every call and every call of a batch, beside the route part's

@@ -25,7 +25,8 @@ namespace opening {
 // The solver's revision, hashed into every key: raise it with any change to
 // what Build or Merge returns for the same inputs, so an outline a build
 // with other code wrote is solved again.
-inline constexpr int kRevision = 1;
+// 2: a wall is one the part passing through reaches a face of.
+inline constexpr int kRevision = 2;
 
 [[nodiscard]] const char* ShapeName(OpeningShape s);
 [[nodiscard]] std::optional<OpeningShape> ShapeFromName(const std::string& s);

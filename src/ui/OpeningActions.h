@@ -71,7 +71,8 @@ std::string PreviewOpening(AppState& state, const Opening& o,
                            std::vector<std::vector<glm::dvec3>>& loops);
 
 // Makes `o`'s report when its last solve was skipped (an open whose panel
-// already held what it would write) and the caller needs it (list_openings).
+// already held what it would write) and the caller needs it (list_openings),
+// and from the same solve that of every other opening of its body without one.
 void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
                          uint64_t asmSlotId, Opening& o);
 

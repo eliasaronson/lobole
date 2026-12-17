@@ -633,6 +633,56 @@ TEST_CASE("A part through a plate leaves its section grown by the "
   CHECK_THAT(Area(f->cuts[0].loops[0].points), WithinRel(32.0 * 32.0, 0.005));
 }
 
+TEST_CASE("A part through a wall with no face to either side is refused, not "
+          "cut to the panel's ends",
+          "[opening]") {
+  // A bar across a 400 mm round rod: the only flat pair on its line is the
+  // rod's two ends, which it reaches neither of.
+  Rig r;
+  const size_t active = static_cast<size_t>(r.state.activePart);
+  ui::AddPart(r.state, "Rod");
+  r.state.document->AddFeature(std::make_unique<CylinderFeature>(
+      "Rod", glm::dvec3(0.0), glm::dvec3(0, 0, 1), 20.0, 400.0));
+  Occurrence o;
+  o.name = "Rod";
+  o.partId = r.state.parts.at(static_cast<size_t>(r.state.activePart)).id;
+  o.fixed = true;
+  o.position = {150, 0, 100};
+  ui::SetActivePart(r.state, active);
+  const uint64_t rod = r.state.assembly->AddOccurrence(o);
+  const uint64_t bar = PlaceBox(r, "Bar", {100, -5, 250}, {100, 10, 10});
+  Opening through = PartThrough(r, {bar}, 1.0);
+  through.panelOccurrence = rod;
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, through, &why);
+  CHECK(id == 0);
+  CHECK_THAT(why, ContainsSubstring("not a flat wall"));
+}
+
+TEST_CASE("An open's reports are made for a whole panel at once", "[opening]") {
+  Rig r;
+  const uint64_t a = PlaceBox(r, "A", {140, -60, 0}, {30, 10, 10});
+  const uint64_t b = PlaceBox(r, "B", {140, 60, 0}, {30, 10, 10});
+  std::string why;
+  const uint64_t ia = ui::AddOpening(r.state, PartThrough(r, {a}, 1.0), &why);
+  const uint64_t ib = ui::AddOpening(r.state, PartThrough(r, {b}, 1.0), &why);
+  INFO(why);
+  REQUIRE((ia != 0 && ib != 0));
+  // as an open leaves them: current, and their reports not made
+  Opening* oa = r.state.assembly->FindOpeningById(ia);
+  Opening* ob = r.state.assembly->FindOpeningById(ib);
+  oa->report.reset();
+  ob->report.reset();
+  ui::EnsureOpeningReport(r.state, *r.state.assembly, r.asmSlot, *oa);
+  REQUIRE(oa->report != nullptr);
+  REQUIRE(ob->report != nullptr);
+  for (const Opening* o : {oa, ob}) {
+    REQUIRE(o->report->crossings.size() == 1);
+    REQUIRE(o->report->gapMm[0].has_value());
+    CHECK_THAT(*o->report->gapMm[0], WithinAbs(1.0, 0.1));
+  }
+}
+
 TEST_CASE("Two openings nearer than the web are made one; far apart they "
           "stay two",
           "[opening]") {

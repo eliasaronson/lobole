@@ -60,6 +60,10 @@ constexpr int kEllipsePoints = 360;
 // its radius, where a circle is merged with another outline.
 constexpr double kChordShare = 2e-4;
 
+// How near a part's overlap with the panel is to a wall's face that it
+// reaches.
+constexpr double kReachMm = 1e-4;
+
 std::string Fmt(double v) {
   char buf[32];
   std::snprintf(buf, sizeof buf, "%.4g", v);
@@ -450,9 +454,13 @@ std::string RunCrossings(const Ask& ask, const Passing& p,
   return {};
 }
 
-// The panel's thickness through `c`, a point inside it: along each normal
-// its flat faces have, the span to its boundary on either side; the thinnest
-// is the wall's. The face met on the + side is the one drawn on.
+// The panel's thickness through `c`, a point of `piece`, the part's overlap
+// with it: along each normal its flat faces have, the span to its boundary on
+// either side; the thinnest the piece reaches a face of is the wall's. A
+// span the piece is buried in is not what the part passes through: where a
+// floor steps from one thickness to another no pair of faces bounds it there
+// but the panel's own two ends. The face met on the + side is the one drawn
+// on.
 struct Slab {
   bool found = false;
   glm::dvec3 n{0.0}; // out of the face drawn on
@@ -460,7 +468,8 @@ struct Slab {
   glm::dvec3 on{0.0}; // c carried to that face
   TopoDS_Face face;
 };
-Slab SlabThrough(const TopoDS_Shape& panel, const glm::dvec3& c) {
+Slab SlabThrough(const TopoDS_Shape& panel, const TopoDS_Shape& piece,
+                 const glm::dvec3& c) {
   std::vector<glm::dvec3> normals;
   for (TopExp_Explorer ex(panel, TopAbs_FACE); ex.More(); ex.Next())
     if (const auto pl = PlaneOf(TopoDS::Face(ex.Current()))) {
@@ -497,9 +506,12 @@ Slab SlabThrough(const TopoDS_Shape& panel, const glm::dvec3& c) {
         std::abs(glm::dot(V(a->Axis().Direction()), n)) < 1.0 - 1e-9 ||
         std::abs(glm::dot(V(b->Axis().Direction()), n)) < 1.0 - 1e-9)
       continue;
-    if (!best.found || up + down < best.thicknessMm) {
-      best = {true, n, up + down, c + n * up, upFace};
-    }
+    if (best.found && up + down >= best.thicknessMm)
+      continue;
+    if (Distance(piece, upFace) > kReachMm &&
+        Distance(piece, downFace) > kReachMm)
+      continue;
+    best = {true, n, up + down, c + n * up, upFace};
   }
   return best;
 }
@@ -562,7 +574,7 @@ std::string PartCrossings(const Ask& ask, const Passing& p,
     }
     for (const TopoDS_Shape& piece : pieces) {
       const glm::dvec3 centre = cad::Integrate(piece).centerOfMass;
-      const Slab slab = SlabThrough(panel, centre);
+      const Slab slab = SlabThrough(panel, piece, centre);
       if (const Bend* b = !slab.found ? BendAt(ask, centre) : nullptr)
         return AtBend(ask, p.what, *b);
       if (!slab.found)

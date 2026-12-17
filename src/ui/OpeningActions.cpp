@@ -1285,13 +1285,16 @@ void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
     for (const Body& b : live->GetBodies())
       if (b.createdBy == mine.body)
         built = &b;
+  // Every one of them that has no report takes its own from this solve, so
+  // a panel of several openings is solved once, not once each.
   for (size_t k = 0; k < members.size(); k++) {
-    if (members[k]->o != &o)
+    Opening& other = *members[k]->o;
+    if (other.report || !other.error.empty())
       continue;
     opening::Report& rep = *g.reports[k];
     if (built != nullptr && g.errors[k].empty())
       MeasureGaps(*members[k], g.sources[k], built->shape, rep);
-    o.report = std::move(g.reports[k]);
+    other.report = std::move(g.reports[k]);
   }
 }
 
