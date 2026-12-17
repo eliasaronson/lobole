@@ -516,8 +516,11 @@ LOBOLE_RESULT(StepExportAnswer, path, products, instances, bodies, shapes)
 struct BrepExportAnswer {
   std::string path;
   size_t bodies;
+  // Every B-Rep body written is a valid solid.
+  bool valid;
+  std::optional<std::string> warning;
 };
-LOBOLE_RESULT(BrepExportAnswer, path, bodies)
+LOBOLE_RESULT(BrepExportAnswer, path, bodies, valid, warning)
 
 // export_visual: the items written and the tab they came from.
 struct VisualExportAnswer {

@@ -641,8 +641,9 @@ both call, picks the chord deviation:
 - `CADKernel::SaveSTL` takes the angular deflection explicitly (0.5 rad,
   OCC's own): a chord meets both bounds, which is why the linear one is an
   upper bound on what it takes.
-- **Several bodies are one shape** through `CADShape::UnionOf`, as the
-  BREP export's are: bodies whose boxes are apart are gathered as a
+- **Several bodies are one shape** through `CADShape::UnionOf`, and a fuse
+  the kernel got wrong is replaced by the bodies as they are
+  ([STL](../interchange/README.md#exporting-stl-and-brep)): bodies whose boxes are apart are gathered as a
   compound, which is what a fuse leaves them, and each group whose boxes
   meet is fused in one boolean. A print plate is a hundred pieces that
   touch nothing, and fused one `Union` at a time it re-processed the

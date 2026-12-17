@@ -1094,7 +1094,7 @@ void ExportDialog(AppState& state) {
   if (!haveAssembly && !havePart)
     return;
   // STEP first on both: it is the format another CAD system opens. An
-  // assembly writes STL as its placed bodies, but no BREP (one fused part).
+  // assembly writes STL as its placed bodies, but no BREP (a part's bodies).
   // MuJoCo and URDF write the assembly as a mechanism for a physics engine
   // (docs/interchange/README.md#exporting-mjcf-and-urdf).
   const nfdu8filteritem_t asmFilters[] = {{"STEP", "step,stp"},
@@ -1117,15 +1117,15 @@ void ExportDialog(AppState& state) {
   if (std::filesystem::path(path).extension().empty())
     path += ".step";
   std::string error;
-  state.exportNoteUntil = 0.0; // an STL or 3MF export words its own below
+  state.exportNoteUntil = 0.0; // an STL, 3MF or BREP export words its own
   const bool ok = ExportActiveDocument(state, path, &error);
   if (ok)
     LOG_INFO("Exported to {}", path);
   else
     LOG_ERROR("Export failed: {}", error);
-  // Said in the viewport, not only the log. An STL or 3MF export has set its
-  // own note (with the chords it took); every other format says that it
-  // landed.
+  // Said in the viewport, not only the log. An STL, 3MF or BREP export has
+  // set its own note (the chords it took, the bodies); every other format
+  // says that it landed.
   if (state.exportNoteUntil <= 0.0) {
     state.exportNote =
         ok ? "Exported " + std::filesystem::path(path).filename().string()
@@ -1466,7 +1466,7 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
     return fail("unknown export format \"" + ext +
                 "\" — use .step/.stp, .3mf, .stl, .brep, .glb, .gltf, .obj, "
                 ".ply, or on an assembly .xml/.mjcf (MuJoCo) or .urdf");
-  // BREP is one fused part: the part tab only. STL is also every placed body
+  // BREP is one part's bodies: the part tab only. STL is also every placed body
   // of an assembly (docs/interchange/README.md#an-assembly-as-stl).
   if (!state.document && !(ext == ".stl" && state.assembly))
     return fail("BREP export needs a part tab; use STEP, STL or glTF/OBJ/PLY "
@@ -1492,19 +1492,21 @@ bool ExportActiveDocument(AppState& state, const std::string& path,
     state.exportNoteFailed = false;
     return true;
   }
-  // Derived reference bodies are other parts' geometry: never exported.
-  std::vector<Body> bodies;
-  for (const Body& b : state.document->GetBodies())
-    if (!b.reference)
-      bodies.push_back(b);
-  if (bodies.empty())
-    return fail("the part has only reference bodies, nothing to export");
-  std::vector<CADShape> shapes;
-  for (const Body& b : bodies)
-    shapes.push_back(b.shape);
-  const CADShape shape = CADShape::UnionOf(shapes);
-  return CADKernel::Instance().SaveBREP(path, shape) ||
-         fail("could not write " + path);
+  // BREP through the one helper export_brep uses: the bodies as they are.
+  const auto r = ExportPartBrep(*state.document, path, -1);
+  state.exportNoteUntil =
+      (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0) + 6.0;
+  state.exportNoteFailed = !r || !r->valid;
+  if (!r) {
+    state.exportNote = "Export failed: " + r.error();
+    return fail(r.error());
+  }
+  state.exportNote =
+      "Exported " + std::filesystem::path(path).filename().string() + " — " +
+      (r->valid ? std::to_string(r->bodies) +
+                      (r->bodies == 1 ? " body" : " bodies, as they are")
+                : r->warning);
+  return true;
 }
 
 // The plain save, leaving how it ended in `state.lastSave`.

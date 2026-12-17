@@ -347,8 +347,11 @@ static constexpr MethodDoc ProjectMethods[] = {
      "collision?:string, deflection_mm?:number, floating?:bool, path:string",
      remote::NotInBatch, remote::Returns<ExportUrdfAnswer>(), 1, "io"},
     {"export_brep",
-     "Export to BREP {path}: the exact solid, so no `deflection` (that is "
-     "export_stl's tessellation tolerance).",
+     "Export to BREP {path}: every body as it is, several as a compound and "
+     "never fused (Boolean them first for one solid), or `body` alone. A BREP "
+     "holds no names and imports as ONE body of those solids: export_step "
+     "keeps them apart. Exact, so no `deflection`. `valid` false: `warning` "
+     "names each body that is not a valid solid, written as the part has it.",
      "body?:int>=0, path:string", remote::NeedsPart | remote::NotInBatch,
      remote::Returns<remote::BrepExportAnswer>(), 1, "io"},
     {"export_visual",
@@ -2380,50 +2383,18 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // BREP: the remaining verb, in a scope of its own so that its answer is
     // no other verb's.
     if (m == "export_brep") {
-      // Derived reference bodies are other parts' geometry: never exported.
-      // `body` indexes the document's body list as get_state reports it.
-      std::vector<Body> bodies;
-      for (const Body& b : doc->GetBodies())
-        if (!b.reference)
-          bodies.push_back(b);
-      if (bodies.empty())
-        throw std::runtime_error(
-            doc->GetBodies().empty()
-                ? "no bodies to export"
-                : "only reference bodies (derived ghosts); nothing to export");
-      const int only = bodyIndex;
-      if (only >= static_cast<int>(bodies.size()))
-        throw std::runtime_error("body index out of range");
-      // BREP is single-shape; a whole-document export of several bodies fuses
-      // them (the usual CAD behavior) so one file holds the whole part.
-      // A mesh body is written as its triangulation, which BREP keeps whole
-      // (docs/interchange/README.md#mesh-bodies), beside the fused B-Rep.
-      CADShape shape;
-      std::vector<CADShape> shapes, meshes;
-      for (int i = 0; i < static_cast<int>(bodies.size()); i++) {
-        if (only >= 0 && i != only)
-          continue;
-        if (bodies[i].IsMesh())
-          meshes.push_back(cad::TriangulationShape(*bodies[i].mesh));
-        else
-          shapes.push_back(bodies[i].shape);
-      }
-      if (shapes.size() == 1)
-        shape = shapes.front();
-      else if (!shapes.empty())
-        shape = CADShape::UnionOf(shapes);
-      if (!meshes.empty()) {
-        if (shape.IsValid())
-          meshes.insert(meshes.begin(), shape);
-        shape = CADShape::CompoundOf(meshes);
-      }
-      if (!CADKernel::Instance().SaveBREP(path, shape))
-        throw std::runtime_error(
-            "export_brep: OpenCASCADE could not write " + path +
-            " (BRepTools::Write failed: the disk full or the file not "
-            "writable, or a shape it cannot write -- run check_geometry)");
-      return remote::Answer(
-          BrepExportAnswer{path, only < 0 ? bodies.size() : size_t{1}});
+      // The one helper File > Export calls too
+      // (docs/interchange/README.md#exporting-stl-and-brep).
+      const auto r = ui::ExportPartBrep(*doc, path, bodyIndex);
+      if (!r)
+        throw std::runtime_error("export_brep: " + r.error());
+      BrepExportAnswer out;
+      out.path = path;
+      out.bodies = r->bodies;
+      out.valid = r->valid;
+      if (!r->warning.empty())
+        out.warning = r->warning;
+      return remote::Answer(out);
     }
   }
   if (m == "export_mjcf") {

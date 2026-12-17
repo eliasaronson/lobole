@@ -1604,7 +1604,11 @@ def main():
         expect(stl_rep["watertight"] is True and stl_rep["shells"] == 1 and
                stl_rep["free_edges"] == 0,
                f"exported solid reports watertight: {stl_rep}")
-        d.call("export_brep", path=brep)
+        answer = d.call("export_brep", path=brep)
+        expect(answer["valid"] and answer["bodies"] == 1 and
+               "warning" not in answer, f"a sound body, said to be: {answer}")
+        expect(d.call("get_state")["bodies"][0]["solids"] == 1,
+               "a box is one solid")
         for f in (step, stl, brep):
             expect(os.path.getsize(f) > 100, f"{f} written")
         # STL binary header is 80 bytes + 4-byte count; not ASCII "solid".

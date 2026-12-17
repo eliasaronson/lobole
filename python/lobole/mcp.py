@@ -2473,7 +2473,7 @@ def export_step(path: str, body: int | None = None,
 
 
 @_tool("Export to binary STL (re-meshed at "
-          "`stl_deflection_mm`, the chord deviation, smaller = finer). Whole document fuses to one solid, or one body "
+          "`stl_deflection_mm`, the chord deviation, smaller = finer). Bodies that meet are fused, or one body "
           "by index. STL is how a part gets 3D-printed. The reply reports "
           "the source shape's watertightness ({watertight, shells, "
           "free_edges}); a non-watertight source still exports, but flag it "
@@ -2484,8 +2484,8 @@ def export_stl(path: str, body: int | None = None,
                  **_given(body=body, stl_deflection_mm=stl_deflection_mm))
 
 
-_reference("export_brep", "Export to native OCC BREP text (exact, no "
-          "tessellation) — useful for kernel bug reports.")
+_reference("export_brep", "Export to native OCC BREP text (exact, "
+          "every body as it is) — useful for kernel bug reports.")
 
 
 

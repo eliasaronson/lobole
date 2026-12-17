@@ -1862,7 +1862,7 @@ TEST_CASE("an Import saved before up_axis existed reloads unmoved",
   std::filesystem::remove(fresh);
 }
 
-// CADShape::UnionOf: the one-shape union an STL or BREP export takes of a
+// CADShape::UnionOf: the one-shape union an STL export takes of a
 // part's bodies. A print plate is a hundred pieces that touch nothing, and
 // fused one Union at a time it re-processed the growing whole for every
 // piece: 42 s of plate 4's export, now 0.7 s

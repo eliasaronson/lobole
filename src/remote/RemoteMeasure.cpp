@@ -2122,9 +2122,14 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         CADShape s;
         if (!CADKernel::Instance().LoadBREP(path, s))
           throw std::runtime_error("cannot read BREP " + path);
-        Body b;
-        b.shape = s;
-        out.push_back(std::move(b));
+        // export_brep writes a part's bodies as a compound: one body each
+        // here, as STEP's products are, or where two overlap is counted
+        // twice. A file with a face outside any solid stays one shape.
+        const bool solidsOnly =
+            !TopExp_Explorer(s.GetShape(), TopAbs_FACE, TopAbs_SOLID).More();
+        for (CADShape& one :
+             solidsOnly ? s.SplitSolids() : std::vector<CADShape>{s})
+          out.emplace_back().shape = std::move(one);
       } else {
         std::vector<CADShape> shapes;
         if (!CADKernel::Instance().LoadSTEP(path, shapes) || shapes.empty())

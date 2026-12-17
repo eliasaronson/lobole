@@ -271,7 +271,7 @@ public:
   static CADShape CompoundOf(const std::vector<CADShape>& parts);
 
   // All of `parts` as one shape, fused where they may touch: the union a
-  // single-shape export (STL, BREP) wants of a part's bodies. Parts whose
+  // single-shape export (STL) wants of a part's bodies. Parts whose
   // boxes are apart cannot share a point, so they are gathered as a
   // compound, as a fuse would leave them; each group whose boxes meet is
   // fused in ONE boolean, never a chain. A print plate of 123 pieces fused
@@ -279,7 +279,11 @@ public:
   // a result that was the compound. Groups keep the order of their first
   // part, so the same bodies give the same shape. Invalid when a group's
   // fuse fails, as the chain was. Writes nothing onto `parts`.
-  static CADShape UnionOf(const std::vector<CADShape>& parts);
+  //
+  // Unchecked, as any kernel boolean: `fused` receives the groups that went
+  // through one (indices into `parts`), for the caller to check.
+  static CADShape UnionOf(const std::vector<CADShape>& parts,
+                          std::vector<std::vector<size_t>>* fused = nullptr);
 
   // Splits into its connected solids (one entry when the shape is a single
   // solid, several when it is a compound of disjoint solids). Empty if

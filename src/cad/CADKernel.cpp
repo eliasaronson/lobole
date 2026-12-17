@@ -1395,7 +1395,10 @@ CADShape CADShape::CompoundOf(const std::vector<CADShape>& parts) {
   return CADShape(compound);
 }
 
-CADShape CADShape::UnionOf(const std::vector<CADShape>& parts) {
+CADShape CADShape::UnionOf(const std::vector<CADShape>& parts,
+                           std::vector<std::vector<size_t>>* fused) {
+  if (fused)
+    fused->clear();
   std::vector<const CADShape*> valid;
   for (const CADShape& p : parts)
     if (p.IsValid())
@@ -1438,6 +1441,8 @@ CADShape CADShape::UnionOf(const std::vector<CADShape>& parts) {
       pieces.push_back(*valid[g[0]]);
       continue;
     }
+    if (fused)
+      fused->push_back(g);
     try {
       TopTools_ListOfShape args, tools;
       args.Append(valid[g[0]]->GetShape());

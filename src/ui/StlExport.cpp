@@ -5,10 +5,12 @@
 
 #include "cad/CADKernel.h"
 #include "cad/MeshShape.h"
+#include "core/BodyMode.h" // SolidsOverlapAt
 #include "core/Document.h"
 #include "core/PrintAllowance.h"
 #include "ui/AssemblyActions.h" // FlattenActiveAssembly
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -71,14 +73,11 @@ PartChordDeviation(const Document& part, std::optional<double> asked,
   return r;
 }
 
-std::expected<StlExportResult, std::string>
-ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
-              std::optional<double> deflectionMm) {
-  const auto chords =
-      PartChordDeviation(part, deflectionMm, "stl_deflection_mm");
-  if (!chords)
-    return std::unexpected(chords.error());
-  // Derived reference bodies are other parts' geometry: never exported.
+namespace {
+// The non-reference bodies an export writes (derived reference bodies are
+// other parts' geometry, never exported), only `bodyIndex`'s when >= 0.
+std::expected<std::vector<const Body*>, std::string>
+ExportedBodies(const Document& part, int bodyIndex) {
   std::vector<const Body*> bodies;
   for (const Body& b : part.GetBodies())
     if (!b.reference)
@@ -93,6 +92,67 @@ ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
                      "export"));
   if (bodyIndex >= static_cast<int>(bodies.size()))
     return std::unexpected("body index out of range");
+  if (bodyIndex >= 0)
+    return std::vector<const Body*>{bodies[static_cast<size_t>(bodyIndex)]};
+  return bodies;
+}
+
+// The solid the bodies make together: `shapes` with those that meet fused,
+// checked, or the shapes as they are when the kernel got a fuse wrong, `why`
+// then naming the bodies and what was wrong with it.
+CADShape FusedOrApart(const std::vector<CADShape>& shapes,
+                      const std::vector<std::string>& names, std::string& why) {
+  std::vector<std::vector<size_t>> groups;
+  CADShape fused = CADShape::UnionOf(shapes, &groups);
+  if (groups.empty() && fused.IsValid())
+    return fused; // no boolean ran
+  if (!fused.IsValid()) {
+    why = "OpenCASCADE could not fuse them";
+  } else {
+    // A union holds each of its operands and no more than all of them.
+    double sum = 0.0, largest = 0.0;
+    for (const CADShape& s : shapes) {
+      sum += s.Volume();
+      largest = std::max(largest, s.Volume());
+    }
+    const double v = fused.Volume(), tol = 1e-6 * sum;
+    const Measure::GeometryReport report = Measure::CheckGeometry(fused);
+    if (v < largest - tol || v > sum + tol)
+      why = "fused, they hold " + Mm(v) + " mm3, and apart " + Mm(sum) + " mm3";
+    else if (!report.valid)
+      why = "fused, they are not a valid solid (" +
+            (report.reasons.empty() ? std::string("BRepCheck rejects it")
+                                    : report.reasons.front()) +
+            ")";
+    else if (const auto at = SolidsOverlapAt(fused))
+      why = "fused, two solids still overlap at (" + Mm(at->x) + ", " +
+            Mm(at->y) + ", " + Mm(at->z) + ")";
+    else
+      return fused;
+  }
+  std::string which;
+  for (const std::vector<size_t>& g : groups)
+    for (const size_t i : g)
+      which += (which.empty() ? "'" : ", '") + names[i] + "'";
+  why = "bodies " + which +
+        " touch or overlap and were written as they are, "
+        "each its own shell: " +
+        why + ". A Boolean union of them in the part says where they go wrong";
+  return CADShape::CompoundOf(shapes);
+}
+} // namespace
+
+std::expected<StlExportResult, std::string>
+ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
+              std::optional<double> deflectionMm) {
+  const auto chords =
+      PartChordDeviation(part, deflectionMm, "stl_deflection_mm");
+  if (!chords)
+    return std::unexpected(chords.error());
+  const auto exported = ExportedBodies(part, bodyIndex);
+  if (!exported)
+    return std::unexpected(exported.error());
+  const std::vector<const Body*>& bodies = *exported;
 
   StlExportResult r;
   r.deflectionMm = chords->mm;
@@ -101,29 +161,33 @@ ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
   r.chordShare = chords->chordShare;
   r.warning = chords->warning;
 
-  if (bodyIndex >= 0) {
-    const Body* only = bodies[static_cast<size_t>(bodyIndex)];
-    bodies = {only};
-  }
   r.bodies = bodies.size();
   // A mesh body's triangles go out as they are (its triangulation-only
   // shape, which the mesher leaves alone); the B-Rep bodies are fused and
   // meshed at the deflection.
   CADShape shape;
   std::vector<CADShape> shapes, meshes;
+  std::vector<std::string> names;
   for (const Body* b : bodies) {
-    if (b->IsMesh())
+    if (b->IsMesh()) {
       meshes.push_back(cad::TriangulationShape(*b->mesh));
-    else
+    } else {
       shapes.push_back(b->shape);
+      names.push_back(b->name);
+    }
   }
   r.meshBodies = meshes.size();
   if (shapes.size() == 1)
     shape = shapes.front();
-  else if (!shapes.empty())
-    // STL is single-shape: several bodies are fused, as every CAD does --
-    // those that may touch, in one boolean (CADShape::UnionOf).
-    shape = CADShape::UnionOf(shapes);
+  else if (!shapes.empty()) {
+    // STL is one soup of triangles, and a slicer fills what it encloses:
+    // bodies that meet are fused, so no wall runs through the solid they
+    // make together -- in one boolean (CADShape::UnionOf), checked.
+    std::string apart;
+    shape = FusedOrApart(shapes, names, apart);
+    if (!apart.empty())
+      r.warning += (r.warning.empty() ? "" : "; ") + apart;
+  }
   if (!shapes.empty())
     // Watertightness of the SOURCE B-Rep (not the mesh): a non-watertight
     // input still exports -- the report says whether to trust the STL.
@@ -174,6 +238,40 @@ ExportAssemblyStl(AppState& state, const std::string& path,
   if (!CADKernel::Instance().SaveSTL(path, CADShape::CompoundOf(shapes),
                                      r.deflectionMm, kStlAngularDeflectionRad))
     return std::unexpected("could not write " + path);
+  return r;
+}
+
+std::expected<BrepExportResult, std::string>
+ExportPartBrep(const Document& part, const std::string& path, int bodyIndex) {
+  const auto bodies = ExportedBodies(part, bodyIndex);
+  if (!bodies)
+    return std::unexpected(bodies.error());
+  BrepExportResult r;
+  r.bodies = bodies->size();
+  std::vector<CADShape> shapes;
+  for (const Body* b : *bodies) {
+    if (b->IsMesh()) {
+      // Its triangulation, which BREP keeps whole.
+      shapes.push_back(cad::TriangulationShape(*b->mesh));
+      continue;
+    }
+    shapes.push_back(b->shape);
+    if (const std::string why = Measure::InvalidReasons(b->shape);
+        !why.empty()) {
+      r.valid = false;
+      r.warning += (r.warning.empty() ? "body '" : "; body '") + b->name +
+                   "' is not a valid solid (" + why + ")";
+    }
+  }
+  if (!r.valid)
+    r.warning += ": written as the part has it";
+  if (!CADKernel::Instance().SaveBREP(path, shapes.size() == 1
+                                                ? shapes.front()
+                                                : CADShape::CompoundOf(shapes)))
+    return std::unexpected(
+        "OpenCASCADE could not write " + path +
+        " (BRepTools::Write failed: the disk full or the file not writable, "
+        "or a shape it cannot write -- run check_geometry)");
   return r;
 }
 

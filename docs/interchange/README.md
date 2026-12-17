@@ -16,7 +16,7 @@ like an import (`import_stl`, `import_mesh`) is refused naming both
 |---|---|---|
 | STEP (`.step`, `.stp`) | names, colours, product structure; a part or a whole assembly; stood up by its [header](#up-axis) | named, coloured products placed per occurrence, nested sub-assemblies, millimetres, `Loböle` as the originating system |
 | IGES (`.igs`, `.iges`) | as STEP, and trimmed surfaces [sewn into solids](#iges) | — |
-| BREP (`.brep`) | exact | exact; one shape (a part's bodies fused, or one body) |
+| BREP (`.brep`) | exact | exact; a part's bodies as they are (a compound of several), or one body |
 | STL (`.stl`) | [recognised](#recognising-a-faceted-mesh): its planes, cylinders, cones, spheres and tori rebuilt as true faces; or, with `representation: facets`, sewn triangles (a solid when closed, a shell when open) | binary, re-meshed at a chord tolerance; one shape |
 | OBJ (`.obj`) | [each object a named, coloured body](#obj), sewn as an STL | visual meshes (below) |
 | PLY (`.ply`) | [ASCII or binary](#ply-and-gltf), polygons fanned, a uniform vertex colour kept; any `representation` | visual meshes (below) |
@@ -1422,12 +1422,29 @@ structured multi-body file still yields one shape per body.
 ## Exporting STL and BREP
 
 `export_stl {path, body?, stl_deflection_mm?}` and `export_brep {path, body?}`
-write the active part. Without `body` the non-reference bodies are fused
-into one shape, those whose boxes meet in one boolean and the rest gathered
-as the compound a fuse would leave (`CADShape::UnionOf`,
-[tolerances](../tolerances/README.md#exporting-a-printed-part)); STL and
-BREP hold one shape each. STL is binary and
-re-meshed at `stl_deflection_mm` (chord tolerance, the name `check_print`
+write the active part.
+
+**BREP writes the bodies as they are** (`ui::ExportPartBrep`, File › Export's
+too): one body alone, several as a compound in the part's order, whether or
+not they touch. It used to fuse them, which nobody asked for and nothing
+checked: one file came out invalid and one with an 84 mm vertex tolerance.
+For one solid, unite the bodies in the part first, where the boolean is
+checked. A BREP names nothing, so read back it is one body of that many
+solids, and bodies that overlap are counted twice in it: STEP keeps them
+apart, each under its name. Each body is checked (`Measure::CheckGeometry`): the reply's `valid`
+is false and its `warning` names the body and what is wrong, and the file is
+written as the part has it, since an imported surface or a body to report a
+kernel bug on is what the format is often for.
+
+**STL is fused where bodies meet**, since a slicer fills what the triangles
+enclose and a wall through the middle of two joined bodies is printed or read
+as a gap: those whose boxes meet in one boolean, the rest gathered as the
+compound a fuse would leave (`CADShape::UnionOf`,
+[tolerances](../tolerances/README.md#exporting-a-printed-part)). The fuse is
+checked (its volume against the bodies', `CheckGeometry`, no two of its
+solids overlapping), and one the kernel got wrong is not written: the bodies
+go out each as its own closed shell, with a `warning` that names them.
+STL is binary and re-meshed at `stl_deflection_mm` (chord tolerance, the name `check_print`
 takes for the same deviation; `deflection` is refused, naming it), never the viewport's
 tessellation; the reply reports the deflection used, where it came from, and
 whether the source B-Rep was watertight. Left out, it is 0.1 mm on an
@@ -1709,7 +1726,7 @@ of the same part labelled as millimetres, and is not pinned.
 | `import_step {path, as_assembly?, keep_origin?, units?, up_axis?, turn_deg?, allow_large_mesh?, representation?, min_sides?, placement?, scale?}` | RemoteProject | every 3D format, whatever the name says: STEP / IGES / STL / OBJ / PLY / glTF / BREP into the part, or a STEP or IGES as parts + an assembly, as the `import` job; a mesh as facets, recognised, a [mesh body](#mesh-bodies) or `auto` (`representation`); replies `up_axis`, `mesh` for a mesh, `representation` {chosen, why} and `recognition` for a recognised one |
 | `import_sketch {path, sketch_id? \| plane?, units?, layers?, construction_layers?, keep_origin?}` | RemoteModeling | a DXF or SVG into a sketch ([sketching](../sketching/README.md#importing-dxf-and-svg)) |
 | `export_step {path, part?, body?}` | RemoteProject | structured STEP of a part or the assembly |
-| `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | one shape of the active part; STL also every placed body of the assembly |
+| `export_stl {path, body?, stl_deflection_mm?}`, `export_brep {path, body?}` | RemoteProject | the active part: STL as one skin, bodies that meet fused, BREP as its bodies are; STL also every placed body of the assembly |
 | `export_3mf {path, body?, deflection_mm?}` | RemoteProject | [3MF](#exporting-3mf) of the part or the assembly as placed |
 | `export_visual {path, deflection_mm?}` | RemoteProject | glTF / OBJ / PLY of the part or assembly |
 | `export_mjcf {path, collision?, floating?, drivers?, deflection_mm?, timestep_s?}`, `export_urdf {path, collision?, floating?, deflection_mm?}` | RemoteProject | the assembly as a mechanism for MuJoCo or URDF readers ([MJCF and URDF](#exporting-mjcf-and-urdf)); reached through `rpc()`, not an MCP tool of its own |
@@ -1723,7 +1740,7 @@ of the same part labelled as millimetres, and is not pinned.
 
 | where | covers |
 |---|---|
-| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name |
+| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, and an STL of a fuse the kernel got wrong holds the bodies |
 | `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |

@@ -11,19 +11,24 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/Measure.h"
 #include "core/Occurrence.h"
+#include "core/features/BooleanFeature.h"
+#include "core/features/ImportFeature.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // BuildVisualExportItems
 #include "ui/BodyAppearance.h"
 #include "ui/DocumentSlots.h"
 #include "ui/FileDialogs.h" // ExportActiveDocument
 #include "ui/StepExport.h"
+#include "ui/StlExport.h" // ExportPartBrep, ExportPartStl
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <BRepGProp.hxx>
+#include <BRep_Builder.hxx>
 #include <GProp_GProps.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Reader.hxx>
@@ -34,6 +39,8 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
@@ -533,4 +540,152 @@ TEST_CASE("a face painted apart exports as a colour on that face",
     std::filesystem::remove(path);
     std::filesystem::remove(TempPath("designer_face_colour.bin"));
   }
+}
+
+// --- BREP and STL of several bodies -----------------------------------------
+
+namespace {
+
+// The volume a binary STL's triangles enclose, each walled solid counted on
+// its own: overlapping closed shells add up.
+double StlVolume(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  in.seekg(80);
+  uint32_t n = 0;
+  in.read(reinterpret_cast<char*>(&n), 4);
+  double six = 0.0;
+  for (uint32_t i = 0; i < n; i++) {
+    float f[12];
+    in.read(reinterpret_cast<char*>(f), sizeof f);
+    in.ignore(2);
+    const glm::dvec3 a(f[3], f[4], f[5]), b(f[6], f[7], f[8]),
+        c(f[9], f[10], f[11]);
+    six += glm::dot(a, glm::cross(b, c));
+  }
+  REQUIRE(in.good());
+  return six / 6.0;
+}
+
+// A ball of radius 5 standing on a 20 x 20 x 10 block at one point, as one
+// body of two solids: OpenCASCADE fuses two of these to 5047 mm3, the ball
+// counted twice.
+void AddBallOnBlock(Document& doc, const std::string& name) {
+  const auto add = [&](std::unique_ptr<Feature> f) {
+    doc.AddFeature(std::move(f));
+    return doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  };
+  const uint64_t ball = add(
+      std::make_unique<SphereFeature>("Ball of " + name, glm::dvec3(0.0), 5.0));
+  const uint64_t block = add(std::make_unique<BoxFeature>(
+      "Block of " + name, glm::dvec3(-10, -10, -15), 20, 20, 10));
+  add(std::make_unique<BooleanFeature>(name, ball, block, BooleanOp::Union));
+}
+
+} // namespace
+
+// export_brep of a whole part fused its bodies, unchecked: one file came out
+// invalid and one with an 84 mm vertex tolerance, without a word. The file
+// holds what the part does, body for body.
+TEST_CASE("A BREP export holds every body as it is", "[export][brep]") {
+  ui::AppState state = MakeHeadlessState();
+  AddBoxPart(state, "Boxes",
+             {{"A", {0, 0, 0}, {10, 10, 10}},
+              {"Overlaps A", {5, 0, 0}, {10, 10, 12}},
+              {"Touches A", {-10, 0, 0}, {10, 10, 14}},
+              {"Apart", {100, 0, 0}, {10, 10, 16}}});
+  const auto path =
+      std::filesystem::temp_directory_path() / "brep-export-bodies.brep";
+  const auto r = ui::ExportPartBrep(*state.document, path.string(), -1);
+  REQUIRE(r);
+  CHECK(r->bodies == 4);
+  CHECK(r->valid);
+  CHECK(r->warning.empty());
+  CADShape back;
+  REQUIRE(CADKernel::Instance().LoadBREP(path.string(), back));
+  CHECK(Measure::CheckGeometry(back).valid);
+  const std::vector<CADShape> solids = back.SplitSolids();
+  REQUIRE(solids.size() == 4);
+  const double want[] = {1000.0, 1200.0, 1400.0, 1600.0};
+  for (size_t i = 0; i < 4; i++)
+    CHECK_THAT(solids[i].Volume(), WithinAbs(want[i], 1e-6));
+  // File > Export writes the same file.
+  std::string error;
+  REQUIRE(ui::ExportActiveDocument(state, path.string(), &error));
+  REQUIRE(CADKernel::Instance().LoadBREP(path.string(), back));
+  CHECK(back.SplitSolids().size() == 4);
+  // One body alone is itself.
+  REQUIRE(ui::ExportPartBrep(*state.document, path.string(), 1));
+  REQUIRE(CADKernel::Instance().LoadBREP(path.string(), back));
+  CHECK_THAT(back.Volume(), WithinAbs(1200.0, 1e-6));
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("A BREP export names a body that is not valid", "[export][brep]") {
+  // A box with one face left out, as an import can bring one in.
+  ui::AppState state = MakeHeadlessState();
+  AddBoxPart(
+      state, "Boxes",
+      {{"Whole", {0, 0, 0}, {10, 10, 10}}, {"Open", {20, 0, 0}, {10, 10, 10}}});
+  const CADShape whole = state.document->GetBodies()[1].shape;
+  TopoDS_Shell shell;
+  BRep_Builder builder;
+  builder.MakeShell(shell);
+  int skip = 0;
+  for (TopExp_Explorer f(whole.GetShape(), TopAbs_FACE); f.More(); f.Next())
+    if (skip++ > 0)
+      builder.Add(shell, f.Current());
+  TopoDS_Solid open;
+  builder.MakeSolid(open);
+  builder.Add(open, shell);
+  Document doc;
+  const auto in =
+      std::filesystem::temp_directory_path() / "brep-export-open.brep";
+  REQUIRE(CADKernel::Instance().SaveBREP(in.string(), CADShape(open)));
+  doc.AddFeature(std::make_unique<ImportFeature>("Open", in.string()));
+  REQUIRE(doc.GetBodies().size() == 1);
+  const auto path =
+      std::filesystem::temp_directory_path() / "brep-export-open-out.brep";
+  const auto r = ui::ExportPartBrep(doc, path.string(), -1);
+  REQUIRE(r);
+  CHECK_FALSE(r->valid);
+  CHECK_THAT(r->warning,
+             ContainsSubstring("body '" + doc.GetBodies()[0].name + "'"));
+  CHECK_THAT(r->warning, ContainsSubstring("free edge"));
+  std::filesystem::remove(in);
+  std::filesystem::remove(path);
+}
+
+// An STL is one solid's skin, so bodies that meet are fused -- and a fuse
+// the kernel got wrong was written as if it were right.
+TEST_CASE("An STL export writes no fuse the kernel got wrong",
+          "[export][stl]") {
+  const auto path =
+      std::filesystem::temp_directory_path() / "stl-export-fuse.stl";
+  {
+    ui::AppState state = MakeHeadlessState();
+    AddBoxPart(
+        state, "Boxes",
+        {{"A", {0, 0, 0}, {10, 10, 10}}, {"B", {5, 0, 0}, {10, 10, 10}}});
+    const auto r = ui::ExportPartStl(*state.document, path.string(), -1, {});
+    REQUIRE(r);
+    CHECK(r->warning.empty());
+    CHECK(r->shells.watertight);
+    CHECK_THAT(StlVolume(path), WithinAbs(1500.0, 1e-3)); // one skin
+  }
+  {
+    Document doc;
+    AddBallOnBlock(doc, "Pair");
+    AddBallOnBlock(doc, "Copy");
+    REQUIRE(doc.GetBodies().size() == 2);
+    const double ball = 4.0 / 3.0 * M_PI * 125.0;
+    for (const Body& b : doc.GetBodies())
+      CHECK_THAT(b.shape.Volume(), WithinAbs(4000.0 + ball, 1e-6));
+    const auto r = ui::ExportPartStl(doc, path.string(), -1, 0.01);
+    REQUIRE(r);
+    // Each body whole, and the reply says which were not fused and why.
+    CHECK_THAT(r->warning, ContainsSubstring("bodies 'Pair', 'Copy'"));
+    CHECK(r->shells.watertight);
+    CHECK_THAT(StlVolume(path), WithinAbs(2.0 * (4000.0 + ball), 8.0));
+  }
+  std::filesystem::remove(path);
 }

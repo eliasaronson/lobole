@@ -38,7 +38,8 @@ struct StlExportResult {
   double smallestGapSideMm = 0.0;
   double chordShare = 0.0;
   // Non-empty when an explicit deflection is coarser than the part's print
-  // asks: how much of the smallest gap the chords can take.
+  // asks: how much of the smallest gap the chords can take; or when bodies
+  // that meet could not be fused, and were written as they are.
   std::string warning;
   Measure::ShellReport shells; // of the SOURCE B-Rep, not the mesh
   // Mesh bodies written as their own triangles, not re-meshed: the
@@ -62,10 +63,12 @@ std::expected<ChordChoice, std::string>
 PartChordDeviation(const Document& part, std::optional<double> asked,
                    const std::string& param);
 
-// The non-reference bodies of `part` (only `bodyIndex`'s when >= 0), fused,
-// as binary STL. With no `deflectionMm`, a printed part meshes at its
-// print's printfit::StlDeflectionMm and an unprinted one at 0.1 mm; an
-// explicit one is exported as asked, and warned about when coarser.
+// The non-reference bodies of `part` (only `bodyIndex`'s when >= 0), those
+// that meet fused, as binary STL. A fuse the kernel got wrong is not written:
+// the bodies go out as they are, and `warning` names them. With no
+// `deflectionMm`, a printed part meshes at its print's
+// printfit::StlDeflectionMm and an unprinted one at 0.1 mm; an explicit one is
+// exported as asked, and warned about when coarser.
 std::expected<StlExportResult, std::string>
 ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
               std::optional<double> deflectionMm);
@@ -82,5 +85,20 @@ ExportAssemblyStl(AppState& state, const std::string& path,
 // "chords 0.01 mm", plus the share of the smallest gap on a printed part:
 // the status line's words for a result.
 std::string StlExportSummary(const StlExportResult& r);
+
+struct BrepExportResult {
+  size_t bodies = 0;
+  // Every B-Rep body written is a valid one (Measure::CheckGeometry).
+  bool valid = true;
+  std::string warning; // names each body that is not, and why
+};
+
+// The non-reference bodies of `part` (only `bodyIndex`'s when >= 0) as they
+// are, in one BREP file: a body alone, several as a compound in the part's
+// order, never fused (docs/interchange/README.md#exporting-stl-and-brep).
+// Each is checked; one that is not valid is written as the document has it
+// and said to be.
+std::expected<BrepExportResult, std::string>
+ExportPartBrep(const Document& part, const std::string& path, int bodyIndex);
 
 } // namespace ui
