@@ -920,6 +920,9 @@ struct ChainIn {
   // A steering try's warm start: where the last kept run passed each soft
   // via (by id). The vias given here start there, settled (RelaxSoftVias).
   std::vector<std::pair<uint64_t, glm::dvec3>> warm;
+  // The direction a via is passed along (by id), where the one it would take
+  // folds the run (SolveOpening).
+  std::vector<std::pair<uint64_t, glm::dvec3>> viaT;
 };
 struct ChainOut {
   Solved::Branch branch;
@@ -939,6 +942,7 @@ struct ChainOut {
   bool placed = false; // a span was given more than its taut length
   // the segment a run that does not build folds at, when it folds
   std::optional<size_t> foldAt;
+  std::vector<glm::dvec3> tangents; // the direction it passes each node along
 };
 
 void AddSampleTo(Solved::Branch& b, const glm::dvec3& p) {
@@ -1447,6 +1451,15 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     else // a via point: Catmull-Rom; at an end, toward its neighbour
       T[i] = chord;
   }
+  const auto viaT = [&](size_t i) -> const glm::dvec3* {
+    for (const auto& [id, d] : in.viaT)
+      if (id == nodes[i].id)
+        return &d;
+    return nullptr;
+  };
+  for (size_t i = 1; i + 1 < n; i++)
+    if (const glm::dvec3* d = viaT(i))
+      T[i] = *d;
   for (size_t i = 0; i + 1 < n; i++)
     if (glm::length(P[i + 1] - P[i]) < 1e-6) {
       if (why)
@@ -1534,7 +1547,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         if (idx[pos] + 1 != idx[pos + 1])
           continue;
         const size_t v = idx[pos + 1];
-        if (nodes[v].stop)
+        if (nodes[v].stop || viaT(v))
           continue;
         const glm::dvec3 cr = T[v];
         const glm::dvec3 e1 = glm::normalize(
@@ -1879,6 +1892,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     }
     place(unstated, uTarget, uTaut, uReach);
   }
+  out.tangents = T;
   // Each span's shape at its length.
   std::vector<hermite::Pieces> shape(n - 1);
   for (size_t i = 0; i + 1 < n; i++) {
@@ -2105,6 +2119,66 @@ std::optional<DirectionAdvice> AdviseStop(const Route& r, const ChainIn& in,
   a.angleDeg = angle;
   a.radiusMm = got.radius;
   return a;
+}
+
+// SolveChain, blind; and where the run folds beside a via point, the via
+// passed along another direction. A via holds the run's position: the
+// direction it is passed along is the chord of its two neighbours
+// (Catmull-Rom), which beside a clip a few millimetres off -- one put on the
+// run as it was laid -- points well off the way the run went there, and the
+// short span between them folds. Each via of the span that folds which has a
+// neighbour nearer than the minimum bend radius turns, in turn, to the
+// direction the whole run bends least tightly with. `in` keeps what they
+// turned to, so a run steered from there passes them so too.
+bool SolveOpening(const Route& r, ChainIn& in, ChainOut& out,
+                  std::string* why) {
+  if (SolveChain(r, in, out, why))
+    return true;
+  if (!out.foldAt || out.tangents.size() != in.nodes.size())
+    return false;
+  for (const ResolvedNode& nd : in.nodes)
+    if (nd.stop && nd.swivelDeg > 0.0)
+      return false; // its stops turn
+  // A neighbour nearer than the run can bend says nothing of the way it
+  // passes; vias all farther apart are laid as their order says, folded or not.
+  const double beside = std::max(in.rMin, in.odMm);
+  const auto apart = [&](size_t a, size_t b) {
+    return glm::length(in.nodes[a].at - in.nodes[b].at);
+  };
+  ChainIn held = in;
+  std::vector<size_t> vias;
+  for (const size_t v : {*out.foldAt, *out.foldAt + 1})
+    if (v > 0 && v + 1 < in.nodes.size() && !in.nodes[v].stop &&
+        std::min(apart(v - 1, v), apart(v, v + 1)) < beside) {
+      vias.push_back(v);
+      held.viaT.push_back({in.nodes[v].id, out.tangents[v]});
+    }
+  if (vias.empty())
+    return false;
+  const size_t first = held.viaT.size() - vias.size();
+  for (int sweep = 0; sweep < (vias.size() > 1 ? 2 : 1); sweep++)
+    for (size_t k = 0; k < vias.size(); k++) {
+      glm::dvec3& d = held.viaT[first + k].second;
+      const Turn t = SearchCone(
+          out.tangents[vias[k]], 90.0, nullptr, d, [&](const glm::dvec3& c) {
+            ChainIn trial = held;
+            trial.viaT[first + k].second = c;
+            ChainOut o;
+            if (!SolveChain(r, trial, o, nullptr, nullptr, /*allowFold=*/true))
+              return 1e12;
+            return -std::min(o.minR, 1e9);
+          });
+      if (t.improved)
+        d = t.dir;
+    }
+  ChainOut open;
+  if (!SolveChain(r, held, open, nullptr))
+    return false; // as it folds
+  in = std::move(held);
+  out = std::move(open);
+  if (why)
+    why->clear();
+  return true;
 }
 
 // The words a fold's error adds: the turn of a stop ending the span that
@@ -2732,7 +2806,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
   const auto solveAll = [&](std::vector<ChainOut>& outs) {
     outs.assign(dec->brs.size(), ChainOut{});
     for (size_t k = 0; k < dec->brs.size(); k++)
-      if (!SolveChain(r, dec->ins[k], outs[k], why)) {
+      if (!SolveOpening(r, dec->ins[k], outs[k], why)) {
         if (why)
           *why += FoldAdvice(r, dec->ins[k], outs[k]);
         return false;
@@ -3542,8 +3616,11 @@ std::vector<DirectionAdvice> AdviseDirections(const Route& r,
   for (size_t k = 0; k < dec->brs.size(); k++) {
     ChainIn in = dec->ins[k];
     ChainOut base;
-    if (!SolveChain(r, in, base, &why, nullptr, /*allowFold=*/true))
-      continue;
+    if (!SolveOpening(r, in, base, &why)) {
+      base = ChainOut{};
+      if (!SolveChain(r, in, base, &why, nullptr, /*allowFold=*/true))
+        continue;
+    }
     // A stop free to turn is advised from where the solve turned it.
     std::map<uint64_t, ChainOut::Turned> turned;
     for (const ChainOut::Turned& tn : base.turned)

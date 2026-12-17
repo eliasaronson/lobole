@@ -378,6 +378,68 @@ TEST_CASE("A run bent tighter than its own radius does not build", "[route]") {
   CHECK(why.find("fold through itself") != std::string::npos);
 }
 
+// A via's direction is the chord of its neighbours, however near: beside a
+// clip on the laid run it pointed away from the way the run went there, and
+// the few millimetres between them folded.
+TEST_CASE("A clip on the laid run beside a via does not fold it", "[route]") {
+  const std::vector<route::ResolvedNode> nodes = {
+      Port(1, {0, 0, 0}, {0.8, 0.5, 0.3}), Point(2, {110, 62, -15}),
+      Point(3, {220, 37, 38}), Port(4, {320, 0, 0}, {-0.9, 0.1, 0.2})};
+  int turned = 0;
+  for (const double slack : {0.0, 5.0}) {
+    Route r = Hose();
+    if (slack > 0.0)
+      r.slackPct = slack;
+    const auto laid = Solve(r, HoseSection(30.0), nodes);
+    REQUIRE(laid);
+    for (const size_t via : {size_t{1}, size_t{2}})
+      for (const double off : {-12.0, -4.0, -2.0, 2.0, 4.0, 12.0}) {
+        // where the run passes `off` beyond the via, and which way
+        const double at = laid->nodeS[via] + off;
+        size_t k = 0;
+        while (k + 2 < laid->samples.size() && laid->sampleS[k + 1] < at)
+          k++;
+        const glm::dvec3 a = laid->samples[k], b = laid->samples[k + 1];
+        const double f =
+            (at - laid->sampleS[k]) / (laid->sampleS[k + 1] - laid->sampleS[k]);
+        std::vector<route::ResolvedNode> clipped = nodes;
+        clipped.insert(clipped.begin() + static_cast<std::ptrdiff_t>(via) +
+                           (off > 0.0 ? 1 : 0),
+                       Port(9, a + f * (b - a), b - a, 0.0));
+        INFO("slack " << slack << ", " << off << " mm past via " << via + 1);
+        std::string why;
+        const auto s = Solve(r, HoseSection(30.0), clipped, &why);
+        INFO(why);
+        CHECK(s);
+        if (!s)
+          continue;
+        CHECK(why.empty());
+        // the same run, near enough: no loop thrown to take a short span
+        CHECK_THAT(s->lengthMm, WithinRel(laid->lengthMm, 0.03));
+        turned += s->minRadiusMm >= 8.0 ? 1 : 0;
+      }
+  }
+  CHECK(turned > 0);
+}
+
+TEST_CASE("Nodes listed out of order are refused as a fold, not laid in loops",
+          "[route]") {
+  // The GUI's case (routes/panel_removes_and_moves_nodes): a hose's first via
+  // dragged below its last stop. No node stands beside another, so no via's
+  // direction is in doubt; laid another way the run would build, looping.
+  const std::vector<route::ResolvedNode> nodes = {
+      Port(1, {40, 20, 20}, {1, 0, 0}), Point(3, {150, 100, 20}),
+      Port(4, {300, 140, 20}, {-1, 0, 0}), Point(2, {150, -40, 20})};
+  route::Section hose = HoseSection(50.0);
+  hose.odMm = 17.5;
+  Route r = Hose();
+  r.slackPct = 5.0;
+  std::string why;
+  CHECK_FALSE(Solve(r, hose, nodes, &why));
+  INFO(why);
+  CHECK(why.find("fold") != std::string::npos);
+}
+
 TEST_CASE("Slack goes where it bends the run least, not into a fold",
           "[route]") {
   // Two nearly coaxial ports and a via off their line: shared in proportion

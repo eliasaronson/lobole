@@ -240,6 +240,17 @@ that family that bends least:
   slack goes to a span that can bend; when none can, the run does not
   build, naming where it folds and stating how turning a stop raises its
   bend radius.
+- **A via beside a clip.** A via's Catmull-Rom direction is the chord of its
+  two neighbours whatever their distance, so a clip put on the laid run a
+  few millimetres from a via turned the run there away from the way it was
+  laid, and the short span between them folded (on the car, clips on runs
+  whose vias hold a clearance). Where the run would fold, a via of the span
+  that folds with a neighbour nearer than the minimum bend radius is passed
+  along the direction that bends the whole run least instead
+  (`SolveOpening`; a steered run is steered from there). A run that builds
+  without is not touched, nor one whose own stops turn (`swivel_deg`), and
+  one that folds with its nodes farther apart (listed out of order, say) is
+  refused as before.
 
 ### Reach
 
