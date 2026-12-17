@@ -3,6 +3,7 @@
 
 #include "core/features/ReplaceFaceFeature.h"
 
+#include "cad/NonDestructiveBoolean.h"
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
 #include "core/Measure.h"
@@ -115,10 +116,8 @@ TopoDS_Face TargetFace(const Target& t, const glm::dvec3& centre, double half) {
 }
 
 bool Touches(const TopoDS_Shape& a, const TopoDS_Shape& b) {
-  BRepAlgoAPI_Section sec(a, b, Standard_False);
-  sec.Approximation(Standard_False);
-  sec.Build();
-  if (!sec.IsDone())
+  BRepAlgoAPI_Section sec;
+  if (!cad::BuildSection(sec, a, b))
     return false;
   TopExp_Explorer ex(sec.Shape(), TopAbs_EDGE);
   return ex.More();

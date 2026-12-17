@@ -59,7 +59,7 @@ struct BandOptions {
   // section's edges, discretized.
   double deflectionMm = 2.0e-4;
   // The same for a slice, which is cut from a triangulation of the solid
-  // (a twisted flank's boolean section is seconds a slice).
+  // (a long thread flank's boolean section is up to 40 s a slice).
   double meshDeflectionMm = 5.0e-4;
   // Where the slice grid is anchored along the axis: grid points at
   // gridOriginMm + k * sliceMm. Two solids sliced on one grid line up.

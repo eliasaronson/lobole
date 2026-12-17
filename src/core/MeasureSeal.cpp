@@ -158,7 +158,7 @@ std::vector<Trace> TracesAt(const Frame& fr, double th, double rMax, double t0,
   const TopoDS_Face hp = HalfPlane(fr, th, rMax, t0, t1);
   if (!touch.IsNull()) {
     BRepAlgoAPI_Section sec;
-    if (cad::BuildNonDestructive(sec, touch, hp)) {
+    if (cad::BuildSection(sec, touch, hp)) {
       const TopoDS_Shape& r = sec.Shape();
       TopTools_IndexedMapOfShape edges;
       TopExp::MapShapes(r, TopAbs_EDGE, edges);

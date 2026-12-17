@@ -492,10 +492,8 @@ std::optional<CADShape> StripFor(const BendFrame& f, const CADShape& slab,
             "through-cut can be carried across a bend into the blank";
       return std::nullopt;
     }
-    BRepAlgoAPI_Section section(plug.GetShape(), neutralFace, Standard_False);
-    section.ComputePCurveOn2(Standard_True);
-    section.Build();
-    if (!section.IsDone()) {
+    BRepAlgoAPI_Section section;
+    if (!cad::BuildSection(section, plug.GetShape(), neutralFace)) {
       why = "a cut across bend " + std::to_string(index) +
             " could not be found on the bend's neutral surface";
       return std::nullopt;

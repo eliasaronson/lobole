@@ -1855,6 +1855,39 @@ TEST_CASE("no boolean asks to be non-destructive after it has built",
   CHECK(offenders.empty());
 }
 
+// Every section is built by cad::BuildSection. A BRepAlgoAPI_Section leaves
+// the p-curves and the approximation out unless asked, and one plane through
+// a thread flank then cost 609 s of CPU instead of 39
+// (docs/performance/README.md#sections): a new call that builds one its own
+// way brings that back, with the right answer, on parts no test reads.
+TEST_CASE("every section is built through cad::BuildSection", "[convention]") {
+  const std::regex decl(
+      R"(\bBRepAlgoAPI_Section\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;({]))");
+  std::vector<std::string> offenders;
+  size_t sections = 0;
+  for (const char* ext : {".cpp", ".h"})
+    for (const SourceFile& f : SourcesUnder("src", ext))
+      for (std::sregex_iterator it(f.text.begin(), f.text.end(), decl), end;
+           it != end; ++it) {
+        sections++;
+        const std::string name = (*it)[1].str();
+        const std::string rest =
+            f.text.substr(static_cast<size_t>(it->position()), 400);
+        if ((*it)[2].str() != ";" ||
+            rest.find("cad::BuildSection(" + name + ",") == std::string::npos)
+          offenders.push_back(Relative(f.path) + ": " + it->str());
+      }
+  INFO([&] {
+    std::string s = "Default-construct it and build through "
+                    "cad::BuildSection (cad/NonDestructiveBoolean.h):\n";
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
+  CHECK(sections > 0); // the pattern still finds the sections
+  CHECK(offenders.empty());
+}
+
 // Every blend maker is declared under cad::LockBlendBuilder, on the line
 // before it. OpenCASCADE's blend builder keeps scratch state in statics
 // every thread shares, so two rounds building at once -- two parts of a

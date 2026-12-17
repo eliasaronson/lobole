@@ -250,6 +250,7 @@ add_executable(designer_tests
     test_mesh_scan_import.cpp
     test_sketch_section.cpp
     test_section_pieces.cpp
+    test_section_build.cpp
     test_section_trace.cpp
     test_sketch_candidates.cpp
     test_read_round.cpp

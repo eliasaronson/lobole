@@ -203,10 +203,7 @@ Paths64 SectionAt(const TopoDS_Shape& solid, double z, double half,
                               -half, half, -half, half)
           .Face();
   BRepAlgoAPI_Section sec;
-  sec.Approximation(Standard_False);
-  sec.ComputePCurveOn1(Standard_False);
-  sec.ComputePCurveOn2(Standard_False);
-  if (!cad::BuildNonDestructive(sec, solid, plane) || sec.Shape().IsNull())
+  if (!cad::BuildSection(sec, solid, plane) || sec.Shape().IsNull())
     throw std::runtime_error("sectioning a solid across the axis failed");
   return Loops(sec.Shape(), deflection);
 }

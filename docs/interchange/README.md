@@ -290,12 +290,11 @@ is as slow as it was, and gives the same shapes. A test holds it
 (`test_occ_patches.cpp`, a thread flank of 300 spans written in the test
 whose edges bow 2e-4 mm past it: 10 s unpatched, 0.1 s patched).
 
-A section of the repaired damper by one plane still costs 900 to 1,600
-CPU-s, in the same global search: the pave filler's face/face tolerance
-(`IntTools_FaceFace::ComputeTolReached3d`, through
-`GeomAPI_ProjectPointOnSurf`), the grid rebuilding the cache as above.
-That search, and fixing a file's products side by side for a read of many
-products, are what is left ([roadmap](../roadmap.md#5-interchange)).
+A section of the repaired damper by one plane through its thread, once 609
+CPU-s in that same global search and in polylines of 10,001 points, is 34
+to 40 ([sections](../performance/README.md#sections)). Fixing a file's
+products side by side for a read of many products is what is left
+([roadmap](../roadmap.md#5-interchange)).
 
 ## Editing a downloaded part
 

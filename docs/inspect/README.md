@@ -1232,7 +1232,8 @@ forces something through on the way.
   whole overlap of their spans. Where the faces are free-form (a twisted
   flank, a modelled thread) the slices are cut from one triangulation of
   the solid, 0.5 µm or coarser as the free-form area grows -- a boolean
-  section of a twisted flank is seconds a slice -- else from the B-rep's
+  section of a long thread flank is up to 40 s a slice
+  ([sections](../performance/README.md#sections)) -- else from the B-rep's
   own exact sections. Two bands
   interfere or not whatever the slide: one 2D polygon question (Clipper2)
   -- an overlap thicker than 1 µm, or, with `allowance_mm`, outlines
@@ -2369,7 +2370,8 @@ rule with it. `AssemblyStudy`'s fuse copies its shapes and runs
 built with `cad::BuildNonDestructive` (`src/cad/NonDestructiveBoolean.h`),
 which sets the flag before the build; a second convention test fails on the
 two-shape constructor followed by `SetNonDestructive`, where the flag comes
-too late to do anything.
+too late to do anything. A section goes through `cad::BuildSection`, the same
+call with [what keeps a section cheap](../performance/README.md#sections).
 
 `tests/sweep_parallel_smoke.py` diffs a one-thread report
 (`LOBOLE_SWEEP_THREADS=1`) against an all-thread one byte for byte; it cannot

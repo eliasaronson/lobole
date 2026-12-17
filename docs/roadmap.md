@@ -229,12 +229,6 @@ them:
   are found locally now. Fixing a file's products on several threads (the
   motor has 14) could cut a read of many; it means repairing after the
   transfer and keeping each product's face colours.
-- **A cheaper global point-on-surface search.** `Extrema_GenExtPS`
-  rebuilds a B-spline's evaluation cache in nearly every grid cell; on the
-  damper's thread flank (607 knots) one search costs about 10 ms, and a
-  section of the repaired damper by one plane about 900 CPU-s, in the pave
-  filler's face/face tolerance
-  ([a p-curve past a face's boundary](interchange/README.md#a-p-curve-past-a-faces-boundary)).
 
 ## 6. The agent interface
 

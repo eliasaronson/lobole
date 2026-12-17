@@ -475,6 +475,60 @@ Two halves to the fix:
   thread count moves: every item is done once, and every result is what a
   one-thread run gives.
 
+## Sections
+
+Every section in `src/` is built by `cad::BuildSection`
+(`src/cad/NonDestructiveBoolean.h`; a convention test holds it), which asks
+OpenCASCADE for the curves' p-curves and for a smooth approximation of each
+walked curve. A Cut or a Common always has both; a `BRepAlgoAPI_Section`
+has neither unless asked, and the section of Öhlins' damper by a plane
+through its thread (a B-spline flank of 2 x 607 knots, 326 walked curves) cost minutes for the lack of them, twice over:
+
+- **No p-curves.** The curve's tolerance is found by projecting points of
+  it onto each face (`IntTools_FaceFace::ComputeTolReached3d`), about 240
+  searches of the whole surface a curve, 9 to 11 ms each on the flank:
+  365 s.
+- **No approximation.** The curve is a polyline of every step of the walk,
+  10,001 points on each of the 326, and each later stage walks it again:
+  205 s, most of it every vertex of the face pair projected onto every
+  curve (`BOPAlgo_PaveFiller::PutPavesOnCurve`).
+
+CPU seconds of `BRepAlgoAPI_Section::Build` on the repaired damper
+(200 mm, extended), at mid length, stock kernel, a loaded machine:
+
+| p-curves | approximation | CPU | edges, vertices | length, mm |
+|---|---|---|---|---|
+| no | no | 609 | 643, 664 | 1226.10679608 |
+| yes | no | 244 | 643, 664 | 1226.10679608 |
+| yes | yes | 39 | 643, 664 | 1226.10679612 |
+
+What is left is the walk itself (`IntPatch_TheIWalking`, 10,000 steps a
+curve, each tested against every start point of the face), which a Cut of
+the damper by a box pays too: 51 s, the same before and after.
+
+**The answer is the same curve, usually nearer the faces.** Built both ways
+on 456 planes through 76 files (chassis members, a drone, robot arms, a
+motor, a loudspeaker, the import fixtures, the kernel cases), 60 s of CPU
+became 20. 347 planes gave the same curves. On the other 109 the median
+distance off the cut faces went from 1.6e-6 to 3.2e-8 mm: the walked points
+are kept, and a smooth curve between them replaces a chord. It went up on
+six, most on a robot arm's trigger, 2.3e-4 to 4.9e-4 mm. Lengths agree to
+8e-6 of themselves. Four planes have one or two edges more, the same
+outline in more pieces. On the damper's plane above the two agree to
+6e-10 mm, sampled along its edges.
+
+**A lost approximation is not taken.** On a surface with a spiked pole the
+walk's parameters jump, and the approximation was 111 m of edge for 69 mm.
+The kernel reports it in the edge's tolerance (68 mm), so a section with an
+edge looser than 1e-4 mm and than anything in what was cut is built again
+the plain way, for the cost of both. `tests/test_section_build.cpp` holds both, counting
+the searches and knots rather than timing them.
+
+A kernel patch was measured and is not carried: the search's grid in plain
+arrays, and a polyline's points kept between projections, gave the same
+bits, but only 1.0 to 1.6 times faster a search, and 289 s for the plain
+section.
+
 ## Contact sections
 
 A motion study over cams and followers in mesh clash mode judges each
@@ -486,7 +540,8 @@ checks each section curve's tolerance by projecting points of it onto the
 faces (`IntTools_FaceFace::ComputeTolReached3d` -> `Extrema_GenExtPS`, a
 grid search a point): on a cam's swept flank about 0.2 s a cut, over half
 the woodcutter's study. With the p-curves it checks against them
-(`contact::SectionOutline`, `UnrolledOutline`). The outlines move by the
+(`contact::SectionOutline`, `UnrolledOutline`, built as every
+[section](#sections) is). The outlines move by the
 approximation's own tolerance (contact points by under 3e-5 mm, a 66 mm
 concave radius by 0.008 mm).
 

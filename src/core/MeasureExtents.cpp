@@ -222,10 +222,7 @@ SectionExtentsOf(const std::vector<Body>& bodies, const glm::dvec3& origin,
         if (b.IsMesh() || b.shape.GetShape().IsNull())
           continue;
         BRepAlgoAPI_Section sec;
-        sec.Approximation(Standard_False);
-        sec.ComputePCurveOn1(Standard_False);
-        sec.ComputePCurveOn2(Standard_False);
-        if (!cad::BuildNonDestructive(sec, b.shape.GetShape(), face) ||
+        if (!cad::BuildSection(sec, b.shape.GetShape(), face) ||
             sec.Shape().IsNull())
           continue;
         for (TopExp_Explorer e(sec.Shape(), TopAbs_EDGE); e.More(); e.Next()) {

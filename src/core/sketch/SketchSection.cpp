@@ -650,7 +650,7 @@ void CutBrep(const Body& body, const SketchPlane& plane, double deflection,
                                   Standard_True);
   const TopoDS_Face cutter = BRepBuilderAPI_MakeFace(poly.Wire()).Face();
   BRepAlgoAPI_Section section;
-  if (!cad::BuildNonDestructive(section, body.shape.GetShape(), cutter)) {
+  if (!cad::BuildSection(section, body.shape.GetShape(), cutter)) {
     out.error = "the section of '" + body.name + "' failed in OpenCASCADE";
     return;
   }
