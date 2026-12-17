@@ -44,34 +44,15 @@ GENERATOR = 1
 SEEDS = list(range(40))
 
 # Seeds that fail a metamorphic check, by the first class each fails, for a
-# bug in docs/known-bugs.md with its case in tests/fuzz/open/ (self: the
-# nudged self-union). They still run the
-# base checks and boolean identities here, and skip the seven metamorphic
-# end checks until that bug is fixed. Each fails
-# the same way on every run (DETERMINISM_SEED below holds one to that): a
+# bug in docs/known-bugs.md (self: a body united with, cut by or intersected
+# with itself). They still run the base checks and boolean identities here,
+# and skip the seven metamorphic end checks until that bug is fixed. A seed
+# answers the same way on every run (DETERMINISM_SEED below holds one to it): a
 # seed that seems to pass in one run and fail in the next is a run that did
 # not reach it (tools/fuzz.py's report names those as not run).
 OPEN_METAMORPHIC = {
-    0: "self",
-    2: "self",
-    3: "self",
-    5: "self",
-    6: "self",
-    9: "self",
-    14: "self",
-    15: "self",
-    17: "self",
-    18: "self",
-    19: "self",
+    3: "self",  # passes after a minute in the exact boolean, near the timeout
     25: "self",
-    27: "self",
-    30: "self",
-    32: "self",
-    34: "self",
-    35: "self",
-    36: "self",
-    38: "self",
-    39: "self",
 }
 
 # OpenCASCADE version prefix -> {seed: the class that kernel fails it as}.
@@ -94,8 +75,8 @@ KERNEL = {
 # every answer the app gave must be the same, bit for bit, less what names
 # the instance (its session, its scratch paths, the temp files the checks
 # export to, a document's instance number). A seed builds what its seed
-# says and nothing else; 39 runs to the self check (and fails it, see
-# OPEN_METAMORPHIC) in about two seconds.
+# says and nothing else; 39 united with itself moved 1e-6 mm takes the
+# boolean's fuzzy retry (src/core/BodyMode.cpp).
 DETERMINISM_SEED = 39
 _INSTANCE_KEYS = {"session", "instance", "autosave_path"}
 _INSTANCE_TEXT = [(re.compile(r"lobole-fuzz-[A-Za-z0-9_-]+"), "<temp>"),
@@ -230,7 +211,7 @@ def main():
         return 1
     open_meta = len(OPEN_METAMORPHIC)
     print(f"fuzz_seeds_smoke: {len(SEEDS)} seeds of generator {GENERATOR} "
-          f"clean ({meta_ran} with metamorphic, {open_meta} in tests/fuzz/open/, "
+          f"clean ({meta_ran} with metamorphic, {open_meta} with a known bug, "
           f"{limits} limits undone; seed {DETERMINISM_SEED} answered alike "
           f"in two instances) in {time.time() - t0:.1f} s"
           + (f"; {known} failed as OpenCASCADE {occ} is known to"

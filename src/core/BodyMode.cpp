@@ -5,13 +5,17 @@
 
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
+#include "core/Measure.h" // LooseGapAt, ToleranceGrowth
 #include "core/Parallel.h"
 
 #include <BOPTools_AlgoTools3D.hxx>
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
@@ -30,6 +34,7 @@
 #include <cstdio>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <unordered_set>
 
 namespace {
@@ -236,6 +241,69 @@ std::string ShellDefect(const TopoDS_Shape& shape, double total, double tol) {
   return {};
 }
 
+// Whether `p` is within `tol` of a face of `shape`.
+bool OnBoundary(const gp_Pnt& p, const TopoDS_Shape& shape, double tol) {
+  const TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(p).Vertex();
+  Bnd_Box at;
+  at.Add(p);
+  for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+    Bnd_Box box;
+    BRepBndLib::Add(f.Current(), box);
+    if (box.Distance(at) > tol)
+      continue;
+    const BRepExtrema_DistShapeShape d(v, f.Current(), Extrema_ExtFlag_MIN);
+    if (d.IsDone() && d.Value() <= tol)
+      return true;
+  }
+  return false;
+}
+
+// Whether `face`, which the classifier put on the wrong side of `tool` at
+// `p`, lies on its boundary all the same: there, at its vertices and at the
+// middle of its edges, no point is both on that side and further than `tol`
+// from the tool's faces. BRepClass3d_SolidClassifier answers IN, not ON, for
+// points well inside the tolerance it is given: 7e-7 mm under a cylinder at
+// 5.8e-5 (docs/modeling/README.md#a-face-on-the-tools-boundary).
+bool LiesOnTool(const TopoDS_Face& face, const gp_Pnt& p,
+                const TopoDS_Shape& tool, TopAbs_State wrong, double tol) {
+  Where inTool(tool, tol);
+  const auto off = [&](const gp_Pnt& q) {
+    return inTool.Of(q) == wrong && !OnBoundary(q, tool, tol);
+  };
+  if (off(p))
+    return false;
+  for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next())
+    if (off(BRep_Tool::Pnt(TopoDS::Vertex(v.Current()))))
+      return false;
+  for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+    if (BRep_Tool::Degenerated(e))
+      continue;
+    const BRepAdaptor_Curve c(e);
+    if (off(c.Value(0.5 * (c.FirstParameter() + c.LastParameter()))))
+      return false;
+  }
+  return true;
+}
+
+// Whether a boolean left a tolerance its operands did not have, reaching a
+// face or an edge it does not bound (check_geometry's `loose`, which makes
+// the body invalid there) or closing a wide gap (Measure::ToleranceGrowth).
+// A result no looser than its operands, the usual one, costs a read of its
+// tolerances; `strict` looks there too, for a result already in doubt.
+bool LeftLoose(const CADShape& target, const CADShape& tool,
+               const CADShape& result, bool strict) {
+  const double left = Measure::MaxToleranceMm(result);
+  if (left <= Measure::kLooseWatchFloorMm)
+    return false;
+  if (!strict && left <= std::max(Measure::MaxToleranceMm(target),
+                                  Measure::MaxToleranceMm(tool)))
+    return false;
+  return (Measure::LooseGapAt(result) && !Measure::LooseGapAt(target) &&
+          !Measure::LooseGapAt(tool)) ||
+         !Measure::ToleranceGrowth({target, tool}, {result}).empty();
+}
+
 bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
   for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next())
     if (!box.IsOut(BRep_Tool::Pnt(TopoDS::Vertex(v.Current()))))
@@ -382,7 +450,9 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
       }
     });
 
-    for (const Judged& j : judged) {
+    std::optional<bool> loose;
+    for (size_t k = 0; k < judged.size(); k++) {
+      const Judged& j = judged[k];
       if (j.threw)
         throw Standard_Failure("a face of the result could not be judged");
       if (j.verdict == Verdict::Fine)
@@ -394,6 +464,17 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
                ". A tool that grazes a thin wall, or meets a face along a "
                "seam, is the usual cause: move it clear of the wall's "
                "other side, or through it";
+      // On the tool's boundary after all: not wrong for that. Only where the
+      // boolean left no tolerance wide enough to hide a fault, which the
+      // classifier's answer was then the one sign of.
+      if (!loose)
+        loose = LeftLoose(target, tool, result, /*strict=*/true);
+      if (!*loose &&
+          LiesOnTool(TopoDS::Face(faces(static_cast<int>(k) + 1)), j.p,
+                     tool.GetShape(),
+                     j.verdict == Verdict::Outside ? TopAbs_OUT : TopAbs_IN,
+                     ptol))
+        continue;
       const std::string why =
           j.verdict == Verdict::Outside
               ? "a face at " + At(j.p) +
@@ -437,6 +518,78 @@ std::string Mm(double v) {
   return buf;
 }
 } // namespace
+
+// What a retried result's volume must lie between, which BooleanRefusal asks
+// only one side of: a union holds each operand and no more than both, a cut
+// takes no more than the tool. Why not, or empty.
+static std::string OutOfBounds(BooleanOp op, const CADShape& target,
+                               const CADShape& tool, const CADShape& result) {
+  const double a = target.Volume(), b = tool.Volume(), v = result.Volume();
+  const double tol = kVolumeRel * std::max({a, b, v});
+  if (op == BooleanOp::Union && (v < b - tol || v > a + b + tol))
+    return "its volume, " + Mm3(v) + ", is not between the larger operand's " +
+           "and the sum of both (" + Mm3(a) + " and " + Mm3(b) + ")";
+  if (op == BooleanOp::Subtract && v < a - b - tol)
+    return "it took more than the tool's volume (" + Mm3(a - v) + " of " +
+           Mm3(b) + ")";
+  return {};
+}
+
+// The solids of a union's operands that a fuzzy fuse joined though they stand
+// apart: a fuzzy value wider than a gap the model was given closes it, and
+// two parts 0.1 um apart come back as one. Asked of a retry only. Operands of
+// one solid each whose union weighs less than both overlap, and nothing more
+// is asked; otherwise the solids that touch, measured, say how many the
+// result may be.
+static std::string ClosedGap(const CADShape& target, const CADShape& tool,
+                             const CADShape& result, double fuzzy) {
+  const int had = target.SolidCount() + tool.SolidCount();
+  const int left = result.SolidCount();
+  if (left >= had)
+    return {};
+  const double both = target.Volume() + tool.Volume();
+  if (had == 2 && result.Volume() < both - kVolumeRel * both)
+    return {};
+  std::vector<TopoDS_Shape> solids;
+  std::vector<Bnd_Box> boxes;
+  for (const CADShape* s : {&target, &tool})
+    for (TopExp_Explorer ex(s->GetShape(), TopAbs_SOLID); ex.More();
+         ex.Next()) {
+      solids.push_back(ex.Current());
+      BRepBndLib::Add(ex.Current(), boxes.emplace_back());
+    }
+  // What stands closer than the operands are known to is one to the exact
+  // boolean too.
+  const double touch =
+      std::max(Measure::MaxToleranceMm(target) + Measure::MaxToleranceMm(tool),
+               10.0 * Precision::Confusion());
+  std::vector<size_t> group(solids.size());
+  for (size_t i = 0; i < group.size(); i++)
+    group[i] = i;
+  const auto root = [&](size_t i) {
+    while (group[i] != i)
+      i = group[i];
+    return i;
+  };
+  double gap = 0.0;
+  for (size_t i = 0; i < solids.size(); i++)
+    for (size_t j = i + 1; j < solids.size(); j++) {
+      if (root(i) == root(j) || boxes[i].Distance(boxes[j]) > fuzzy)
+        continue;
+      const BRepExtrema_DistShapeShape d(solids[i], solids[j],
+                                         Extrema_ExtFlag_MIN);
+      if (!d.IsDone() || d.Value() <= touch)
+        group[root(j)] = root(i);
+      else if (d.Value() <= fuzzy && (gap == 0.0 || d.Value() < gap))
+        gap = d.Value();
+    }
+  int apart = 0;
+  for (size_t i = 0; i < group.size(); i++)
+    apart += group[i] == i ? 1 : 0;
+  if (left >= apart || gap == 0.0)
+    return {};
+  return "it closed a gap of " + Mm(gap) + " between solids that stand apart";
+}
 
 double FuzzyTolerance(const CADShape& target, const CADShape& tool) {
   // The TIGHT box: the conservative one bounds a B-spline face by every pole
@@ -499,37 +652,72 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   out.shape =
       topo::BooleanNamed(op, target, targetMap, tool, toolMap, featureTag,
                          out.map, &out.error, fuzzyFirst, refine, {}, &ranOn);
-  if (!out.shape.IsValid())
-    return out; // the kernel failed outright; the caller reports that
-  const std::string exact = check(out.shape);
-  if (exact.empty())
+  // The kernel failed outright, its result is refused, or it passes and is
+  // loose where its operands were not, which check_geometry calls invalid.
+  if (!target.IsValid() || !tool.IsValid())
     return out;
+  const bool failed = !out.shape.IsValid();
+  std::string exact =
+      failed ? "the kernel could not build it" +
+                   (out.error.empty() ? std::string() : " (" + out.error + ")")
+             : check(out.shape);
+  const bool looseOnly = exact.empty();
+  if (looseOnly) {
+    if (!LeftLoose(target, tool, out.shape, /*strict=*/false))
+      return out;
+    exact = "it left a tolerance that reaches past what it bounds";
+  }
 
-  // Refused: once more, fuzzy, without touching the operands.
+  // Once more, fuzzy, without touching the operands.
   const double fuzzy = std::max(FuzzyTolerance(target, tool), fuzzyFirst);
   ElementMap map;
   std::string err;
   CADShape retry =
       topo::BooleanNamed(op, target, targetMap, tool, toolMap, featureTag, map,
                          &err, fuzzy, refine, {}, &ranOn);
-  const std::string again =
-      retry.IsValid() ? check(retry)
-                      : "the kernel could not build it" +
-                            (err.empty() ? std::string() : " (" + err + ")");
+  std::string again;
+  if (!retry.IsValid())
+    again = "the kernel could not build it" +
+            (err.empty() ? std::string() : " (" + err + ")");
+  else if (again = check(retry); again.empty())
+    again = OutOfBounds(op, target, tool, retry);
+  if (again.empty() && op == BooleanOp::Union)
+    again = ClosedGap(target, tool, retry, fuzzy);
+  // With no exact result to have passed anything, not a loose one either.
+  if (again.empty() && failed && LeftLoose(target, tool, retry, true))
+    again = "it left a tolerance that reaches past what it bounds";
+  // A result that passed is only given up for one that passes, is not loose,
+  // and has joined or dropped no solid: a fuzzy value wider than a gap the
+  // model was given would close it.
+  if (looseOnly &&
+      (!again.empty() || retry.SolidCount() != out.shape.SolidCount() ||
+       LeftLoose(target, tool, retry, /*strict=*/true))) {
+    LOG_INFO("{} '{}': left a loose tolerance, and the fuzzy retry at {} mm no "
+             "better; kept as built",
+             OpNoun(op), feature, fuzzy);
+    return out;
+  }
   if (again.empty()) {
     LOG_INFO("{} '{}': kept through the fuzzy retry at {} mm", OpNoun(op),
              feature, fuzzy);
     out.shape = std::move(retry);
     out.map = std::move(map);
     out.fuzzy = fuzzy;
+    out.error.clear();
     out.warning = std::string(OpNoun(op)) + " on body '" + body +
                   "' needed OpenCASCADE's fuzzy option at " + Mm(fuzzy) +
                   " (geometry that close counts as coincident): the exact " +
-                  OpNoun(op) + " was refused. It usually means two surfaces " +
+                  OpNoun(op) +
+                  (failed      ? " failed. It"
+                   : looseOnly ? " was not sound. It"
+                               : " was refused. It") +
+                  " usually means two surfaces " +
                   "coincide or nearly do; the result is kept, and passed " +
                   "the check. What the exact one got wrong: " + exact;
     return out;
   }
+  if (failed)
+    return out; // the kernel's own failure is the caller's to report
   out.shape = CADShape();
   out.map = {};
   // The retry's own refusal repeats the advice; its first sentence is what

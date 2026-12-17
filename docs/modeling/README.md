@@ -2977,6 +2977,23 @@ The check is not a proof. It samples one point per face, and a target face the
 kernel should have split but did not is judged only if a vertex of it lies in
 the tool's box.
 
+### A face on the tool's boundary
+
+`BRepClass3d_SolidClassifier` takes a tolerance and does not keep to it: a
+point 7e-7 mm under a cylinder, asked at 5.8e-5 mm, is IN, not ON. Two
+bodies that nearly coincide therefore had sound results refused for a face
+"INSIDE the tool": of 200 random designs each united with itself moved 1e-6
+mm, the fuzzy retry built the right solid in 43 that were refused for it.
+
+So a face the classifier puts on the wrong side is measured before it is
+refused (`LiesOnTool`): at the same interior point, at its vertices and at
+the middle of its edges, every point on the wrong side must be within the
+check's tolerance (1e-6 of the operands' diagonal) of a face of the tool. It
+is excused only where the boolean left no loose tolerance (`LeftLoose`,
+below): an exact union of that kind had every face and its volume right and a
+vertex with a tolerance of 6.2 mm, and the classifier's answer was the one
+sign of it. Only a result about to be refused pays for this.
+
 ### A refused boolean gets one fuzzy retry
 
 Most refusals are coincident geometry, which OpenCASCADE's exact booleans
@@ -3037,8 +3054,30 @@ tried once more turned a quarter (`RevolveFeature::Execute`), which takes
 the seam out of the plane; its names are the solid's. If that is refused
 too, the first refusal is what the feature reports.
 
-A retry runs only after a refusal, so a document that builds cleanly pays
-nothing for it.
+**Also retried**, because the exact result is already known to be wrong:
+
+- a boolean the kernel does not complete (`BOPAlgo_AlertBuilderFailed`): the
+  retry must also leave no loose tolerance, and if it fails the kernel's own
+  failure is what is reported;
+- a result that passes and is loose where its operands were not
+  (`LeftLoose`): a tolerance that reaches a face it does not bound, which
+  `check_geometry` calls invalid, or that closes a wide gap
+  (`Measure::ToleranceGrowth`). The retry is kept only if it passes, is not
+  loose and has as many solids; otherwise the exact result stays, as before.
+  A union of two near-coincident bodies came out 5.9 mm3 heavy this way.
+
+**What a retry may not do.** Its fuzzy value can be wider than a gap the
+model was given, and a designed gap of 0.0002 mm between two parts is then
+closed without a word. So a retried union that has fewer solids than its
+operands is refused when solids that stand apart, measured, were joined
+(`ClosedGap`: "it closed a gap of 0.0002 mm between solids that stand
+apart"). Its volume must lie between the larger operand's and the sum of
+both, and a retried cut takes no more than the tool (`OutOfBounds`). A slit
+that narrow inside ONE solid is not seen by either; the warning says the
+tolerance it was closed at.
+
+A retry runs only after a result is found wrong, so a document that builds
+cleanly pays a read of the result's tolerances for it.
 
 ## Bounding boxes are memoized on the shape
 

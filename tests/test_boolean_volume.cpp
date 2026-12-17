@@ -3,6 +3,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "CostCheck.h"
 #include "cad/CADKernel.h"
@@ -37,6 +39,7 @@
 #include <ctime>
 #include <string>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinRel;
 
 // docs/modeling/README.md#a-boolean-is-checked-before-it-is-kept
@@ -572,6 +575,109 @@ TEST_CASE("The fuzzy tolerance reads an operand's tight size",
   const CADShape block(BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, 10)).Shape());
   const double diag = std::sqrt(300.0); // 10 x 10 x 10
   CHECK_THAT(FuzzyTolerance(block, block), WithinRel(1e-5 * diag, 1e-6));
+}
+
+// tools/fuzz.py --metamorphic: a body united with itself moved 1e-6 mm. The
+// exact boolean breaks down on faces that nearly coincide; the fuzzy retry
+// builds the solid, and was refused for a face "INSIDE" the tool that lies
+// 3e-7 mm under it, on its boundary at the check's own tolerance
+// (docs/modeling/README.md#a-face-on-the-tools-boundary).
+TEST_CASE("A body united with itself moved a nanometre keeps its volume",
+          "[boolean][fuzzy]") {
+  // Three quarters of a ring, r 2.5 to 27.5, 15 high.
+  const gp_Ax2 up(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+  const double turn = 1.5 * M_PI;
+  const CADShape ring(
+      BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(up, 27.5, 15.0, turn).Shape(),
+                      BRepPrimAPI_MakeCylinder(up, 2.5, 15.0).Shape())
+          .Shape());
+  const double section = 0.75 * M_PI * (27.5 * 27.5 - 2.5 * 2.5);
+  const double volume = section * 15.0;
+  const double area =
+      2 * section + 0.75 * 2 * M_PI * (27.5 + 2.5) * 15.0 + 2 * 25.0 * 15.0;
+  REQUIRE_THAT(ring.Volume(), WithinRel(volume, 1e-9));
+  int retried = 0;
+  for (const glm::dvec3& way :
+       {glm::dvec3(1, 0, 0), glm::dvec3(0, 0, 1), glm::dvec3(1, 1, 1),
+        glm::dvec3(-0.6, 0.5, 0.62), glm::dvec3(0.3, -0.9, 0.2),
+        glm::dvec3(-0.26, -0.85, 0.45)}) {
+    const glm::dvec3 nudge = glm::normalize(way) * 1e-6;
+    INFO("nudge " << nudge.x << " " << nudge.y << " " << nudge.z);
+    const CADShape moved =
+        ring.Transformed(glm::translate(glm::dmat4(1.0), nudge));
+    // The check alone: the ring itself is their union, to the nudge.
+    CHECK(BooleanRefusal("Self", BooleanOp::Union, "Ring", ring, moved, ring)
+              .empty());
+    const CheckedBoolean both =
+        CheckedBooleanNamed("Self", BooleanOp::Union, "Ring", ring,
+                            ElementMap{}, moved, ElementMap{}, 9);
+    INFO(both.refusal << both.error);
+    REQUIRE(both.shape.IsValid());
+    retried += both.fuzzy > 0.0;
+    CHECK(both.shape.SolidCount() == 1);
+    CHECK(both.shape.Volume() > volume * (1 - 1e-9));
+    CHECK(both.shape.Volume() < volume * (1 + 1e-9) + area * 1e-6);
+    Measure::GeometryChecks checks;
+    checks.tolerances = true; // what check_geometry asks
+    CHECK(Measure::CheckGeometry(both.shape, checks).valid);
+  }
+  CHECK(retried > 0); // the case is still one the exact boolean fails
+}
+
+// The face that lies on the tool is told from one that is inside it: the
+// same ring, a tool 0.01 mm larger all round.
+TEST_CASE("A face a hundredth inside the tool is still refused",
+          "[boolean][fuzzy]") {
+  const auto disc = [](double grow) {
+    return CADShape(
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -grow), gp_Dir(0, 0, 1)),
+                                 10.0 + grow, 15.0 + 2 * grow)
+            .Shape());
+  };
+  CHECK_FALSE(BooleanRefusal("Self", BooleanOp::Union, "Disc", disc(0.0),
+                             disc(0.01), disc(0.0))
+                  .empty());
+}
+
+// A retry's fuzzy value is wider than a gap a model may have: 0.0002 mm
+// between two blocks is closed by a retry at 0.0008. A tool of two solids, one
+// the target a nanometre off (which the exact boolean fails on) and one
+// standing that far clear of it, must not come back as one solid.
+TEST_CASE("A retried union does not close a gap between two solids",
+          "[boolean][fuzzy]") {
+  const gp_Ax2 up(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+  const CADShape ring(
+      BRepAlgoAPI_Cut(
+          BRepPrimAPI_MakeCylinder(up, 27.5, 15.0, 1.5 * M_PI).Shape(),
+          BRepPrimAPI_MakeCylinder(up, 2.5, 15.0).Shape())
+          .Shape());
+  const double gap = 2e-4;
+  int refused = 0;
+  const CADShape lid(
+      BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 15.0 + gap), 10, 10, 3).Shape());
+  for (const glm::dvec3& way :
+       {glm::dvec3(1, 1, 1), glm::dvec3(-0.6, 0.5, 0.62),
+        glm::dvec3(0.3, -0.9, 0.2), glm::dvec3(-0.26, -0.85, 0.45)}) {
+    const CADShape moved = ring.Transformed(
+        glm::translate(glm::dmat4(1.0), glm::normalize(way) * 1e-6));
+    TopoDS_Compound two;
+    BRep_Builder builder;
+    builder.MakeCompound(two);
+    builder.Add(two, moved.GetShape());
+    builder.Add(two, lid.GetShape());
+    const CheckedBoolean out =
+        CheckedBooleanNamed("Lid", BooleanOp::Union, "Ring", ring, ElementMap{},
+                            CADShape(two), ElementMap{}, 9);
+    INFO("fuzzy " << out.fuzzy << " " << out.refusal << out.error);
+    // Refused, or both solids whole.
+    if (out.shape.IsValid()) {
+      CHECK(out.shape.SolidCount() == 2);
+      continue;
+    }
+    refused++;
+    CHECK_THAT(out.refusal, ContainsSubstring("closed a gap of 0.0002 mm"));
+  }
+  CHECK(refused > 0); // a retry still runs into the gap
 }
 
 // A cut asks only the bodies its box reaches: one far from the tool keeps

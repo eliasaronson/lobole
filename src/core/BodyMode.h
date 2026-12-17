@@ -61,7 +61,9 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
 //     an intersection outside it — judged for every face the boolean made
 //     and every face of the target it kept whole that reaches into the
 //     tool's box, at one point inside each, against the tool (a sound solid,
-//     and usually a small one).
+//     and usually a small one). A face that lies on the tool's boundary,
+//     measured, is not inside it, whatever the classifier says
+//     (docs/modeling/README.md#a-face-on-the-tools-boundary).
 // The volumes are the ones the callers need anyway; the rest cost the
 // OM615's build about 2%. Tolerances are relative to the sizes compared.
 // Returns the refusal in user-grade prose naming `feature`, the operation,
@@ -85,12 +87,15 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
     bool wholeChecked = false, const topo::BooleanOperands* ranOn = nullptr);
 
 // A body boolean run through BooleanRefusal, with ONE retry when it is
-// refused (docs/modeling/README.md#a-refused-boolean-gets-one-fuzzy-retry).
+// refused, when the kernel does not complete it, or when it is loose where
+// its operands were not
+// (docs/modeling/README.md#a-refused-boolean-gets-one-fuzzy-retry).
 // Coincident geometry — a slot exactly as wide as the seat it opens, two equal
 // spokes whose axes cross microns apart — is what OpenCASCADE's exact booleans
 // get wrong, and its fuzzy option is what they have for it: the retry runs the
 // same boolean with SetFuzzyValue at FuzzyTolerance(target, tool),
-// non-destructively, and keeps its result only if it passes the same check.
+// non-destructively, and keeps its result only if it passes the same check,
+// its volume is one the operands allow, and it closed no gap between solids.
 struct CheckedBoolean {
   CADShape shape;      // the kept result; invalid on a failure or a refusal
   ElementMap map;      // its names (toponaming T5)

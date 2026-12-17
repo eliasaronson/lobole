@@ -210,33 +210,47 @@ strip cannot give to a sphere of R262.
   `moved-38`), then build the sphere about axes from the face it stands on.
 - **Cases:** `tests/fuzz/open/moved-38.jsonl`, `moved-3.jsonl`.
 
-### A self-boolean nudged by 1e-6 mm fails, bloats, or turns invalid
+### A union with a copy 1e-6 mm away can take a minute
 
-- **Symptom:** under `--metamorphic`, the union of a body with its copy
-  moved `1e-6 mm` along a seeded direction (`A u A''`) fails on 18 of the
-  40 seeds `fuzz_seeds_smoke` runs: the fuse is refused for leaving a face
-  inside the tool, comes out `INVALID` (`self-intersecting wire`,
-  `intersecting wires`, `bad wire nesting`, `unorientable shape`), loses
-  the body (`18508.0 mm3 to 0.0 mm3`) or grows it (`+4.92 mm³` on
-  `self-16.jsonl`, `+5.9 mm³` on seed 14) past the `area * 1e-6` the nudge
-  can add; `self-139.jsonl` fails the exact overlap `A n A'` as
-  `bad shell nesting`. Each seed fails the same way on every run. Seed 3's
-  fuse spends 50-75 s in `BOPAlgo_PaveFiller::MakeBlocks` before failing,
-  so on a loaded machine the seed runs past `tools/fuzz.py`'s 90 s
-  `--timeout` and is reported as a `hang` instead.
-- **Cause:** a displacement ten times OpenCASCADE's Confusion (1e-7 mm)
-  leaves every face of the copy nearly coincident with its original, and
-  the boolean's face-face intersection breaks down there, on curved and
-  revolved faces and slivers most of all.
-- **Where:** `ApplyBodyMode` (`src/core/BodyMode.cpp`) and the boolean it
-  runs.
-- **Likely fix:** a fuzzy value on the union above the nudge, tried when
-  the plain one leaves a face inside the tool, as the add already retries
-  an invalid result.
-- **Cases:** `tests/fuzz/open/self-0.jsonl`, `self-6.jsonl`, `self-9.jsonl`,
-  `self-15.jsonl`, `self-16.jsonl`, `self-19.jsonl`, `self-27.jsonl`,
-  `self-30.jsonl`, `self-32.jsonl`, `self-34.jsonl`, `self-36.jsonl`,
-  `self-139.jsonl`.
+- **Symptom:** random design 3 united with itself moved 1e-6 mm (`A u A''`
+  of `--metamorphic`) spends 50-95 s in the exact boolean, which then fails;
+  the fuzzy retry builds the right solid in 0.3 s. On a loaded machine the
+  seed runs past `tools/fuzz.py`'s 90 s `--timeout` and is reported as a
+  `hang`, as seed 93 is; seeds 43, 52 and 110 take 25-70 s.
+- **Cause:** two cones of a drilled hole's tip, 1e-6 mm apart, meet in a
+  hyperbola of a huge parameter range. `BRepLib::FindValidRange`, asked by
+  `BOPAlgo_PaveFiller::MakeBlocks` and by every shrunk range after it, walks
+  it in tiny steps (`Geom_Hyperbola::D0`, `sinh`). Traced on seed 3 only.
+- **Where:** `BRepLib::FindValidRange` in OpenCASCADE, reached from
+  `topo::BooleanNamed`.
+- **Not done here:** a limit on the exact boolean's time would make the
+  result depend on the machine's load, and running the fuzzy one first
+  wherever two faces nearly coincide would use it on results nothing has
+  shown wrong, where it can close a real gap.
+- **Likely fix:** a kernel patch that steps `FindValidRange` by arc length on
+  a hyperbola, or that trims the section curve to the faces' boxes before
+  it.
+
+### A self-boolean of some bodies is still wrong
+
+- **Symptom:** `--metamorphic`'s `self` check on seeds 0-199 fails on 11
+  seeds, in four ways:
+  - `A n A'`, two exact copies, is refused as `bad shell nesting`, exact and
+    fuzzy alike (139);
+  - `A u A'` of a body of two solids comes back as one (43, 50, 96, 134,
+    156, 157);
+  - `A - A'` is not empty: a whole solid of the target stays, 490.9 mm3 on
+    seed 25, and the check passes it (25, 98, 104);
+  - `A u A''`, the copy 1e-6 mm away, is kept 0.0026 mm3 under `V(A)` (86).
+- **Cause:** not traced. The check passes the third because a solid the cut
+  should have removed lies with all its faces ON the tool, where
+  `BooleanRefusal` lets a face lie: nothing there asks whether the solid
+  itself is inside.
+- **Where:** `BooleanRefusal` (`src/core/BodyMode.cpp`) and the boolean
+  before it.
+- **Likely fix:** for the cut, classify a point inside each solid of the
+  result against the tool; that costs a classification a solid on every cut.
+- **Cases:** `tests/fuzz/open/self-139.jsonl`.
 
 ## Interchange
 
