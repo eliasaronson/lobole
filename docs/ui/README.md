@@ -283,6 +283,8 @@ drivable remotely, like a human would:
   survive between RPCs) act on a widget by `ref` or numeric `id`;
   `popup_items` / `popup_click` reach popups and context menus;
   `menu_items` / `menu_click` the menu bar; `key_press` a chord;
+  `key_chars` types into the focused text field
+  ([below](#typing-from-a-script));
   `viewport_click` / `viewport_drag` take fractions of the **3D viewport**
   rect; `scroll_panel`, `focus_panel`.
 - Item actions **fail** on a disabled widget ("item is disabled: <ref>")
@@ -315,6 +317,40 @@ drivable remotely, like a human would:
 
 The empty-state hints and Help > Keyboard Shortcuts name only affordances
 that exist.
+
+### Typing from a script
+
+`item_input` replaces a field's text and commits it in one call. To stop in
+between, and look at what exists only while a field is focused (the
+expression completion, a half-typed value), it takes a call each:
+`item_click` the field (`item_double_click` a number field, which is a drag
+field until then), `key_press` `Ctrl+A` to replace what it holds, `key_chars`
+`{text}`, `screenshot`, then `key_press` `Tab` or an `item_click` on
+`//##expr_complete/<name>##<row>` to take a completion, and `Enter` to commit
+or `Escape` to revert. `key_chars` answers the field's whole `text`, and
+refuses before typing anything when no text field has the focus, the field is
+read-only or too short for the text, a character is one no field takes, or
+the pointer is over the terminal, which would read it too.
+
+The field stays focused until a script or the person leaves it, for as long
+as that takes: an agent may think for a minute between two calls.
+`ScriptedFocus` (`src/remote/ScriptedFocus.{h,cpp}`) keeps a focus a script
+left from getting in the person's way. It sees the backend's events before
+ImGui does, and knows whose the focus is by whose input came last:
+
+- a **key** of theirs first reverts the script's uncommitted edit, as
+  `Escape` would, and then does what it does without the script, a shortcut
+  included. Their own `Escape` only reverts the edit;
+- a **click** of theirs is ImGui's as ever (in the field, it becomes theirs;
+  elsewhere, it commits the edit and lands), and is put where the real
+  pointer is, which ImGui last saw where the script clicked;
+- a field the person is in stays theirs while scripts call;
+- it does not count as a blinking caret
+  ([the idle throttle](../rendering/frame-pacing.md#idle-throttle)), nor as
+  a widget being dragged (`AppState::anyWidgetActive`).
+
+`tests/test_scripted_focus.cpp` is the person's side, `ui_typing_smoke` the
+script's.
 
 ## Undo of tabs and folders
 

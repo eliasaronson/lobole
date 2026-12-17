@@ -47,6 +47,7 @@
 #include "remote/RemoteSimulation.h"
 #include "remote/RpcErrors.h"
 #include "remote/RpcParams.h"
+#include "remote/ScriptedFocus.h"
 
 #include "render/Camera.h"
 #include "render/FrameTimer.h"
@@ -70,6 +71,7 @@
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
 #include "ui/SpringActions.h"
+#include "ui/TerminalPanel.h"
 #include "ui/Toolbar.h" // RevealToolbarButton
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
@@ -194,6 +196,8 @@ ImGuiKeyChord ParseChord(const std::string& text, std::string* error) {
       chord |= ImGuiKey_Escape;
     else if (token == "Delete")
       chord |= ImGuiKey_Delete;
+    else if (token == "Backspace")
+      chord |= ImGuiKey_Backspace;
     else if (token == "Tab")
       chord |= ImGuiKey_Tab;
     else if (token == "Space")
@@ -382,6 +386,95 @@ ImGuiWindow* OpenPopupOf(ImGuiTestContext* ctx, const ItemTarget& target,
   if (popup == nullptr)
     IM_ERRORF_NOHDR("%s", "that widget opened no popup");
   return popup;
+}
+
+// Refuses what no text field here takes: ImGui drops such a character without
+// a word, and the rest would read as typed.
+void CheckTypeable(const std::string& text) {
+  const char* end = text.c_str() + text.size();
+  for (const char* p = text.c_str(); p < end;) {
+    unsigned int c = 0;
+    const int n = ImTextCharFromUtf8(&c, p, end);
+    if (c < 0x20 || c == 0x7F) {
+      char name[16];
+      std::snprintf(name, sizeof name, "U+%04X", c);
+      throw std::runtime_error(
+          std::string("key_chars cannot type the control character ") + name +
+          ": press keys with key_press (Enter, Tab, Backspace, Delete)");
+    }
+    if (c > IM_UNICODE_CODEPOINT_MAX || c == IM_UNICODE_CODEPOINT_INVALID ||
+        (c >= 0xE000 && c <= 0xF8FF))
+      throw std::runtime_error(
+          "key_chars cannot type '" + std::string(p, static_cast<size_t>(n)) +
+          "': text fields take characters up to U+FFFF, without the private "
+          "use area");
+    p += n;
+  }
+}
+
+// The terminal reads the keyboard while the pointer is over it, whatever has
+// the focus, and nothing here types into a shell
+// (docs/ui/terminal.md#security).
+bool RefuseOverTerminal(const ui::AppState* state) {
+  if (state == nullptr || !ui::TerminalCapturesKeys(*state))
+    return false;
+  IM_ERRORF_NOHDR("%s", "the pointer is over the terminal, which takes the "
+                        "keyboard: move it off with item_hover or item_click");
+  return true;
+}
+
+// Types into the field with the focus. Everything the field would not take is
+// refused before the first character.
+void TypeIntoFocusedField(ImGuiTestContext* ctx, const ui::AppState* state,
+                          const std::string& text, nlohmann::json& answer) {
+  const ImGuiInputTextState* field = remote::FocusedTextField();
+  if (field == nullptr) {
+    IM_ERRORF_NOHDR("%s", "no text field has the focus: item_click one first "
+                          "(item_double_click a number field)");
+    return;
+  }
+  if (RefuseOverTerminal(state))
+    return;
+  if ((field->Flags & ImGuiInputTextFlags_ReadOnly) != 0) {
+    IM_ERRORF_NOHDR("%s", "the focused text field is read-only");
+    return;
+  }
+  const ImGuiID id = field->ID;
+  const std::string before(field->TextA.Data,
+                           static_cast<size_t>(field->TextLen));
+  const int a = field->HasSelection() ? field->GetSelectionStart()
+                                      : field->GetCursorPos();
+  const int b = field->HasSelection() ? field->GetSelectionEnd() : a;
+  const size_t from =
+      std::min(static_cast<size_t>(std::min(a, b)), before.size());
+  const size_t to =
+      std::min(static_cast<size_t>(std::max(a, b)), before.size());
+  const std::string want = before.substr(0, from) + text + before.substr(to);
+  if ((field->Flags & ImGuiInputTextFlags_CallbackResize) == 0 &&
+      want.size() + 1 > static_cast<size_t>(field->BufCapacity)) {
+    IM_ERRORF_NOHDR("the focused text field holds at most %d bytes, and this "
+                    "would make %d",
+                    field->BufCapacity - 1, static_cast<int>(want.size()));
+    return;
+  }
+  ctx->KeyChars(text.c_str());
+  ctx->Yield();
+  field = remote::FocusedTextField();
+  if (field == nullptr || field->ID != id) {
+    IM_ERRORF_NOHDR("%s", "the text field lost the focus while it was typed "
+                          "into");
+    return;
+  }
+  const std::string now(field->TextA.Data, static_cast<size_t>(field->TextLen));
+  // A field with a filter of its own: none drops characters today,
+  // and one that uppercases changes their case only.
+  if (now.size() != want.size()) {
+    IM_ERRORF_NOHDR("the field took only part of the text and now holds '%s': "
+                    "key_press \"Escape\" reverts it",
+                    now.c_str());
+    return;
+  }
+  answer = remote::Answer(remote::KeyCharsAnswer{now});
 }
 
 // Why the last UI action failed, from the test engine's own log ("Unable to
@@ -755,7 +848,19 @@ bool RemoteServer::QueueUiAction(const Request& request) {
       throw std::runtime_error(error.empty() ? "could not parse the key chord"
                                              : error);
     }
-    m_uiAction = [chord](ImGuiTestContext* ctx) { ctx->KeyPress(chord); };
+    m_uiAction = [this, chord](ImGuiTestContext* ctx) {
+      if (!RefuseOverTerminal(m_state))
+        ctx->KeyPress(chord);
+    };
+  } else if (m == "key_chars") {
+    const std::string text = need(p, "text", "value").get<std::string>();
+    if (text.empty())
+      throw std::runtime_error("key_chars needs a non-empty text (key_press "
+                               "\"Ctrl+A\" then \"Delete\" empties a field)");
+    CheckTypeable(text);
+    m_uiAction = [this, text](ImGuiTestContext* ctx) {
+      TypeIntoFocusedField(ctx, m_state, text, m_uiActionResult);
+    };
   } else if (m == "scroll") {
     // rpc-params: x, y, ctrl, shift
     m_uiAction = [p](ImGuiTestContext* ctx) {

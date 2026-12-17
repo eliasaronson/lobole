@@ -203,6 +203,7 @@
   "item_double_click": ["id", "ref"],
   "item_hover": ["id", "ref"],
   "item_input": ["id", "ref", "value"],
+  "key_chars": ["text"],
   "key_press": ["chord"],
   "layout_balloons": ["views"],
   "layout_weld_notes": ["views"],

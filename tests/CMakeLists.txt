@@ -25,6 +25,7 @@ add_executable(designer_tests
     MemoryRefusal.cpp
     test_actions.cpp
     test_conventions.cpp
+    test_scripted_focus.cpp
     test_frame_pacer.cpp
     test_frame_reuse.cpp
     test_present_gate.cpp
@@ -1846,6 +1847,16 @@ add_test(NAME hidden_window_smoke
 set_tests_properties(hidden_window_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
+
+# A text field clicked over RPC keeps the focus for the next call: type, see
+# the completion, take it, commit (docs/ui/README.md#typing-from-a-script),
+# in a hidden and in a visible window.
+add_test(NAME ui_typing_smoke
+         COMMAND ${XVFB_EXEC} python3
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ui_typing_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(ui_typing_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # A reference Frame picked in the assembly viewport is reported by
 # get_state as a `ref_frame` item carrying the Frame's feature id, and that id

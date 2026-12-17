@@ -396,22 +396,6 @@ strip cannot give to a sphere of R262.
   virtual device alone is at fault, report `supported: false` when a
   frame's timestamps do not advance.
 
-## Scripting
-
-### A remote `item_click` does not leave a text field focused
-
-- **Symptom:** a script cannot click a text field and then send keys: the
-  keys go nowhere. A transient popup that exists only while a field is
-  focused (expression completion, an in-progress tool prompt) cannot be
-  screenshotted.
-- **Cause:** every `ui_action` is queued, run and unwound before the RPC
-  returns, so focus does not survive to the next call. `key_press` sends one
-  chord; `item_input` (click, type, Enter in one action) is the only way to
-  type.
-- **Where:** `src/remote/RemoteUiActions.cpp`.
-- **Likely fix:** a `key_chars` action (the test engine's
-  `KeyCharsAppend`), or an `item_click` variant that keeps the field active.
-
 ## Reader fuzz
 
 ### Which cases the full sweep runs depends on the machine's speed

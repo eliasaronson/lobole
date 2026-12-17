@@ -227,6 +227,7 @@ COLUMNS: dict[str, str] = {
     'item_double_click': 'ref^target:string, id^target:int',
     'item_hover': 'ref^target:string, id^target:int',
     'item_input': 'ref^target:string, id^target:int, value:number|string',
+    'key_chars': 'text:string',
     'key_press': 'chord:string',
     'layout_balloons': 'views?:int[]',
     'layout_weld_notes': 'views?:int[]',
@@ -1877,6 +1878,9 @@ class ItemInputParams(TypedDict):
     ref: NotRequired[str]
     id: NotRequired[int]
     value: float | str
+
+class KeyCharsParams(TypedDict):
+    text: str
 
 class KeyPressParams(TypedDict):
     chord: str
@@ -4710,6 +4714,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'item_double_click': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False},
     'item_hover': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False},
     'item_input': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False},
+    'key_chars': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['text'], 'additionalProperties': False},
     'key_press': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False},
     'layout_balloons': {'type': 'object', 'properties': {'crossings': {'type': 'integer'}, 'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'item': {'type': 'integer'}, 'note': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'view': {'type': 'integer'}}, 'required': ['item', 'note', 'occurrence', 'part', 'position', 'view'], 'additionalProperties': False}}, 'unplaced': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['crossings', 'placed', 'unplaced'], 'additionalProperties': False},
     'layout_weld_notes': {'type': 'object', 'properties': {'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'joint': {'type': 'array', 'items': {'type': 'integer'}}, 'note': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'text': {'type': 'string'}, 'view': {'type': 'integer'}}, 'required': ['joint', 'note', 'position', 'text', 'view'], 'additionalProperties': False}}, 'unplaced': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}}, 'required': ['placed', 'unplaced'], 'additionalProperties': False},
@@ -12195,6 +12200,10 @@ JointSetWork = TypedDict('JointSetWork', {
     'reused': int,
 })
 
+KeyCharsAnswer = TypedDict('KeyCharsAnswer', {
+    'text': str,
+})
+
 KeybindingAnswer = TypedDict('KeybindingAnswer', {
     'command': str,
     'chord': str,
@@ -18161,6 +18170,7 @@ ItemComboResult = Done
 ItemDoubleClickResult = Done
 ItemHoverResult = Done
 ItemInputResult = Done
+KeyCharsResult = KeyCharsAnswer
 KeyPressResult = Done
 LayoutBalloonsResult = DrawingBalloonsAnswer
 LayoutWeldNotesResult = DrawingWeldLayoutAnswer
@@ -19012,6 +19022,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def item_input(self, _timeout: float | None = None, **params: Unpack[ItemInputParams]) -> Done:
+        raise NotImplementedError
+
+    def key_chars(self, _timeout: float | None = None, **params: Unpack[KeyCharsParams]) -> KeyCharsAnswer:
         raise NotImplementedError
 
     def key_press(self, _timeout: float | None = None, **params: Unpack[KeyPressParams]) -> Done:

@@ -1247,6 +1247,7 @@ set(app_sources
     src/remote/RemoteDispatch.cpp
     src/remote/ReturnsCheck.cpp
     src/remote/RemoteUiActions.cpp
+    src/remote/ScriptedFocus.cpp
     src/remote/RemoteConfigurations.cpp
     src/remote/RemoteSheetMetal.cpp
     src/remote/RemoteTube.cpp

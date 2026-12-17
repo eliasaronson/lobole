@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "remote/ScriptedFocus.h"
 #include "ui/AppState.h"
 
 #include <nlohmann/json.hpp>
@@ -85,6 +86,16 @@ public:
   // the idle pacer treats nonzero as "stay at full rate"
   // (docs/rendering/frame-pacing.md#idle-throttle).
   size_t ProcessPending(ui::AppState& state);
+
+  // Between the ImGui backends' NewFrame and ImGui::NewFrame: the person's
+  // input comes before a focus a ui_action left behind. `pointer` is where
+  // the real one is, in ImGui's coordinates.
+  void BeforeNewFrame(ImVec2 pointer) {
+    m_focus.BeforeNewFrame(m_uiActionInFlight, pointer);
+  }
+  // The text field with the focus is a script's: nobody is watching its
+  // caret, so it is no reason to leave the idle throttle.
+  bool HoldsTextFocus() const { return m_focus.Holds(); }
 
   // Called from the socket reader threads whenever a request lands in the
   // queue, so a throttled frame loop wakes immediately instead of eating the
@@ -254,6 +265,7 @@ private:
   // rather than opening a second transaction inside the first.
   bool m_inBatch = false;
   bool m_uiActionInFlight = false;
+  remote::ScriptedFocus m_focus; // the focus an action leaves behind
   std::function<void(ImGuiTestContext*)> m_uiAction;
   // The live AppState, refreshed every ProcessPending tick: UI actions run
   // on the main thread inside the engine's coroutine, so they can read it

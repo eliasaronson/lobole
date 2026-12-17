@@ -854,13 +854,25 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "true = walk deeper). The menu closes again.",
      "path?:string", remote::UiAction,
      remote::Returns<remote::MenuItemsAnswer>()},
-    {"key_press", "Send a key chord, e.g. \"Ctrl+Z\".", "chord:string",
-     remote::UiAction, remote::Returns<remote::Done>()},
+    {"key_press",
+     "Send a key chord, e.g. \"Ctrl+Z\". It goes to the focused text field "
+     "when there is one: Enter commits it, Escape reverts it, Tab takes a "
+     "completion.",
+     "chord:string", remote::UiAction, remote::Returns<remote::Done>()},
+    {"key_chars",
+     "UI test tier: type {text} at the caret of the text field with the "
+     "focus, and leave it focused: item_click a field first "
+     "(item_double_click a number field), key_press \"Ctrl+A\" to replace "
+     "what it holds, then \"Enter\" to commit. Returns the field's whole "
+     "text. Refused when no text field has the focus.",
+     "text:string", remote::UiAction,
+     remote::Returns<remote::KeyCharsAnswer>()},
     {"item_click",
      "UI test tier: click a widget by {ref} or by the {id} ui_items reports "
      "(the only handle on hidden-label widgets like a combo). Ref example: "
      "\"//##DockHost/**/###tb_box\" (//window, ** = any depth, ### = the "
-     "widget's stable id); {button: 1} right-clicks.",
+     "widget's stable id); {button: 1} right-clicks. A text field clicked "
+     "keeps the focus for key_chars and key_press.",
      "button?:int, ref^target:string, id^target:int", remote::UiAction,
      remote::Returns<remote::Done>()},
     {"item_double_click",
@@ -868,7 +880,9 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "grammar as item_click).",
      "ref^target:string, id^target:int", remote::UiAction,
      remote::Returns<remote::Done>()},
-    {"item_input", "UI test tier: type into a widget {ref, value}.",
+    {"item_input",
+     "UI test tier: replace a field's text and commit it with Enter, "
+     "{ref|id, value}. To type without committing: item_click, key_chars.",
      "ref^target:string, id^target:int, value:number|string", remote::UiAction,
      remote::Returns<remote::Done>()},
     {"item_hover",

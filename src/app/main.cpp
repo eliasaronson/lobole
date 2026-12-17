@@ -3218,7 +3218,9 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     // Mirror document changes (edits, undo, redo) into the renderers
     // Sampled here, immediately before the sync that consumes it, so the
     // value is exactly what SyncDocumentRenderers used to read inline.
-    g_App.anyWidgetActive = ImGui::IsAnyItemActive();
+    // A field a script left focused is nobody interacting.
+    g_App.anyWidgetActive =
+        ImGui::IsAnyItemActive() && !remoteServer.HoldsTextFocus();
     // Before the sync: it can regenerate, and the projection must see the
     // bodies it settled on rather than last frame's.
     ui::SyncSketchViewRollback(g_App);
@@ -3288,6 +3290,12 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     gpuowners::KeepImGuiBackends();
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+    {
+      double px = 0.0, py = 0.0;
+      glfwGetCursorPos(window, &px, &py);
+      remoteServer.BeforeNewFrame(
+          ImVec2(static_cast<float>(px), static_cast<float>(py)));
+    }
     ImGui::NewFrame();
 
     ui::DrawUI(g_App);
@@ -3436,7 +3444,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       pin.inputActivity = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f ||
                           io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
                           ImGui::IsAnyMouseDown() || keyHeld;
-      pin.wantTextInput = io.WantTextInput;
+      pin.wantTextInput = io.WantTextInput && !remoteServer.HoldsTextFocus();
       pin.cameraAnimating = g_Camera && g_Camera->IsAnimating();
       pin.simPlaying = g_App.camPlaying || g_App.motionPlaying;
       pin.jobRunning = !g_App.backgroundJobs.empty() || g_App.renderJob.active;

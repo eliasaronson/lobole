@@ -154,7 +154,8 @@ the user's clipboard back over its stdin.
 
 A terminal runs arbitrary commands as the user, as their own terminal does;
 it adds convenience, not privilege. It is not a remote-controllable surface:
-no RPC runs a command, and nothing in `ui_action` types into it.
+no RPC runs a command, and nothing in `ui_action` types into it: `key_chars`
+and `key_press` refuse while the pointer is over it.
 
 ## Tests
 

@@ -307,7 +307,8 @@ active, plus a **1.0 s cooldown** after the last one (longer than ImGui's
 tooltip delay, so a still hover still gets its tooltip):
 
 - mouse moved, any button down, wheel, any key or char input;
-- `io.WantTextInput` (the text cursor blinks);
+- `io.WantTextInput` (the text cursor blinks), unless a script left the
+  field focused ([typing from a script](../ui/README.md#typing-from-a-script));
 - the camera animating;
 - the document version changed (edits from clicks and RPCs alike);
 - a background job or render job in flight;

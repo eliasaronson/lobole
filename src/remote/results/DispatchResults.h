@@ -748,6 +748,12 @@ struct FocusPanelAnswer {
 };
 LOBOLE_RESULT(FocusPanelAnswer, name)
 
+struct KeyCharsAnswer {
+  // The whole field, after the typing.
+  std::string text;
+};
+LOBOLE_RESULT(KeyCharsAnswer, text)
+
 struct UiItemsAnswer {
   std::vector<UiItem> items;
 };

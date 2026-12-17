@@ -3302,16 +3302,16 @@ _reference("list_drawing_dims", "List the active drawing's dimensions with each 
 
 _UI_ACTIONS = ("menu_click", "item_click", "item_double_click", "item_input",
                "item_hover", "item_combo", "ui_items", "viewport_click",
-               "viewport_drag", "key_press", "scroll")
+               "viewport_drag", "key_press", "key_chars", "scroll")
 
 
-_UI_ACTION_DOC = ("Raw GUI event, for driving or testing the Loböle "
-          "GUI itself — for modeling, use the semantic tools instead. "
+_UI_ACTION_DOC = ("Raw GUI event, for driving or testing the GUI itself; "
+          "to model, use the semantic tools. "
           "A `ref` is a test-engine path: '//WindowName/**/###stable_id' "
           "(** = any depth; ### ids are stable across labels/icons); "
           "ui_items lists what is actually there. "
-          "Widgets with hidden labels (combos) have no path — "
-          "address them by the {id} ui_items reports. "
+          "Widgets with hidden labels (combos) have no path: "
+          "use the {id} ui_items reports. "
           "action + params: menu_click {path: 'Edit/Undo'}; item_click "
           "{ref|id, button?: 1 = right-click}; item_double_click {ref|id} "
           "(e.g. a tree sketch → edit mode); item_input {ref|id, value}; "
@@ -3320,7 +3320,8 @@ _UI_ACTION_DOC = ("Raw GUI event, for driving or testing the Loböle "
           "disabled, x, y}]}; viewport_click {x, y (0-1 fractions OF THE 3D "
           "VIEWPORT), button?: 0/1/2, ctrl?}; viewport_drag {x0, y0, x1, "
           "y1, button?: 2=MMB orbit, ctrl?: pan, shift?: zoom}; key_press "
-          "{chord: 'Ctrl+Z'}; scroll {x, y, amount}.")
+          "{chord: 'Ctrl+Z'}; key_chars {text} types into the text "
+          "field item_click left focused; scroll {x, y, amount}.")
 
 
 def ui_action(action: str, params: dict | None = None) -> dict:
