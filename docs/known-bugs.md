@@ -295,8 +295,11 @@ strip cannot give to a sphere of R262.
 - **Where:** `CheckedBooleanNamed` and `BooleanRefusal`
   (`src/core/BodyMode.cpp`); the vertex is OpenCASCADE's.
 - **Likely fix:** give the union's loose tolerance as a warning on the
-  feature, and let the check reach by the tolerance of the vertices near the
-  point it asks about, not by the largest of the whole body.
+  feature. Reaching by the tolerance of the vertices and edges near each
+  point asked, rather than by the largest of the whole body, was tried and
+  does not catch this one: what is missing lies within 6.6 mm of the loose
+  vertex itself. It wants a check that does not lean on that tolerance, or
+  B refused when it is made.
 
 ## Interchange
 
