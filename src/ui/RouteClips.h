@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace ui {
@@ -27,5 +28,24 @@ using ClipSitesDone = std::function<void(AppState&, const ClipSitesOutcome&)>;
 uint64_t StartClipSiteSearch(AppState& state, const ClipSiteAsk& ask,
                              ClipSitesDone done, std::string* why,
                              uint64_t owner = 0);
+
+// clip_route off the frame, as a `clip_route` job: its sites are worked out
+// there (`done` is called on the main thread when it ends), and PlaceClips
+// then places them on the main thread -- or, `dry_run`, says where they
+// would go -- refused, changing nothing, when the assembly in front or any
+// document was edited since the plan was asked for. ClipRoute is both in
+// place.
+struct ClipPlan;
+struct ClipPlanOutcome {
+  uint64_t job = 0;
+  std::shared_ptr<const ClipPlan> plan;
+  std::string error;
+  bool cancelled = false;
+};
+using ClipPlanDone = std::function<void(AppState&, const ClipPlanOutcome&)>;
+uint64_t StartClipPlan(AppState& state, const ClipRouteAsk& ask,
+                       ClipPlanDone done, std::string* why, uint64_t owner = 0);
+bool PlaceClips(AppState& state, const ClipPlan& plan,
+                std::vector<ClipPlaced>& out, std::string* why);
 
 } // namespace ui

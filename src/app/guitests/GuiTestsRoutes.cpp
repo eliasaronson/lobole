@@ -1844,6 +1844,9 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(ChosenSites(), 2);
 
     ctx->ItemClick(("//###Model/###route_place_clips_" + id).c_str());
+    // judged off the frame, then placed
+    IM_CHECK(WaitFor(ctx, "the clips placed",
+                     [] { return s_App->routeSession->clipSearch == 0; }));
     ctx->Yield(3);
     const Route* h = s_App->assembly->FindRouteById(r.route);
     IM_CHECK_EQ(h->nodes.size(), size_t{4});
@@ -2164,6 +2167,8 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->routeSession->clipSites.clipFrame, c.bore);
     IM_CHECK_EQ(ChosenSites(), 2);
     ctx->ItemClick(("//###Model/###route_place_clips_" + id).c_str());
+    IM_CHECK(WaitFor(ctx, "the clips placed",
+                     [] { return s_App->routeSession->clipSearch == 0; }));
     ctx->Yield(3);
     h = s_App->assembly->FindRouteById(r.route);
     IM_CHECK_EQ(h->nodes.size(), size_t{4});

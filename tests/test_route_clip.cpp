@@ -253,6 +253,74 @@ TEST_CASE("route_report and route_clip_sites off the frame answer what they "
   }
 }
 
+TEST_CASE("clip_route finds its sites off the frame and places them as its "
+          "handler does",
+          "[route][route_sites]") {
+  const auto ask = [](const Rig& r) {
+    return json{{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r.Clip()}};
+  };
+  Rig inPlace;
+  const json here = inPlace.Call("clip_route", ask(inPlace));
+
+  Rig r;
+  const json params = ask(r);
+  const remote::RpcParams p(params);
+  const size_t occs = r.state.assembly->GetOccurrences().size();
+  const size_t undo = r.state.assemblyHistory.undo.size();
+  const uint64_t version = r.state.assembly->Version();
+  const auto untouched = [&] {
+    return r.state.assembly->GetOccurrences().size() == occs &&
+           r.state.assemblyHistory.undo.size() == undo &&
+           r.R().nodes.size() == 2;
+  };
+  json got;
+  // cancelled: refused, nothing placed
+  auto wait = remote::ParkRoutingRequest(r.state, "clip_route", p);
+  REQUIRE(wait);
+  CHECK(ui::CancelBackgroundJobs(r.state, "clip_route") == 1);
+  ui::JoinBackgroundJobs(r.state, "clip_route");
+  CHECK_THROWS_WITH(wait->Poll(r.state, p, got),
+                    ContainsSubstring("was cancelled"));
+  CHECK(untouched());
+  CHECK(r.state.assembly->Version() == version);
+
+  // the assembly, or a part, edited before the sites landed: refused
+  for (const bool part : {false, true}) {
+    wait = remote::ParkRoutingRequest(r.state, "clip_route", p);
+    REQUIRE(wait);
+    REQUIRE(ui::BackgroundJobRunning(r.state, "clip_route"));
+    if (part)
+      AddFrame(*ui::PartDocById(r.state, r.platePart), "Mark", {0, 0, 0},
+               {0, 0, 1}, 0.0);
+    else
+      r.state.assembly->BumpVersion();
+    ui::JoinBackgroundJobs(r.state, "clip_route");
+    REQUIRE(wait->Poll(r.state, p, got) == remote::Parking::Next::Dispatch);
+    CHECK_THROWS_WITH(r.Call("clip_route", params),
+                      ContainsSubstring("the document changed while"));
+    CHECK(untouched());
+  }
+
+  // a call that is refused starts no job: the handler refuses it
+  for (const auto& [key, value] :
+       {std::pair<const char*, json>{"route", "No such run"}, {"rout", 1}}) {
+    json bad = params;
+    bad[key] = value;
+    CHECK(remote::ParkRoutingRequest(r.state, "clip_route",
+                                     remote::RpcParams(bad)) == nullptr);
+  }
+  CHECK_FALSE(ui::BackgroundJobRunning(r.state, "clip_route"));
+
+  // left alone: the clips its handler places by itself, as one undo step
+  wait = remote::ParkRoutingRequest(r.state, "clip_route", p);
+  REQUIRE(wait);
+  CHECK(untouched()); // nothing before the sites are found
+  ui::JoinBackgroundJobs(r.state, "clip_route");
+  REQUIRE(wait->Poll(r.state, p, got) == remote::Parking::Next::Dispatch);
+  CHECK(r.Call("clip_route", params) == here);
+  CHECK(r.state.assemblyHistory.undo.size() == undo + 1);
+}
+
 TEST_CASE("set_route's nodes keep the ids of those still in their place",
           "[route]") {
   Rig r;
@@ -348,10 +416,10 @@ TEST_CASE("clip_route solves a route keeping a clearance once with its "
   REQUIRE(out.at("clips").size() == 3);
   REQUIRE(r.R().error.empty());
   REQUIRE(r.R().solved);
-  // two builds for each stop the run takes (the check that the run builds
-  // with it, then the solve), none ahead of them: one more with the solve
-  // that placed the clips
-  CHECK(builds == 2 * out.at("clips").size());
+  // two builds however many stops the run takes (the check that the run
+  // builds with them, then the solve), none ahead of them: one more with the
+  // solve that placed the clips
+  CHECK(builds == 2);
   // and the run it keeps is the one a solve from nothing builds now
   const json kept =
       RouteSolutionToJson(*r.R().solved, r.R().solvedKey, r.R().solvedFieldKey);

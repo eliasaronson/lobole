@@ -610,8 +610,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "(mate_range, or the Edit Mate window's Find range; cancelled, "
      "nothing is found or written), `route_report` and `route_clip_sites` "
      "(what the waiting call, or Find clip sites, is waiting for; "
-     "cancelled, nothing is answered). Empty when nothing is running. Not the "
-     "CAM "
+     "cancelled, nothing is answered), `clip_route` (its sites, before the "
+     "clips are placed; cancelled, none is). Empty when nothing is running. "
+     "Not the CAM "
      "job document -- that is list_job_parts.",
      "", remote::NoFlags, remote::Returns<remote::BackgroundJobsAnswer>()},
     {"cancel_background_job",

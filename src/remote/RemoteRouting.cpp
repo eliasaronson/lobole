@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -313,8 +314,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "is. `dry_run` answers where each clip would go and places nothing. "
      "Returns `clips` [{at_mm, s_mm, on, stand_off_mm, position_mm, "
      "occurrence, spacer?, node, mates, fasteners?}] and the route as "
-     "list_routes gives it, with its checks. Not in a batch: its rollback "
-     "is its own undo step.",
+     "list_routes gives it, with its checks. The sites are found off the "
+     "frame; an edit meanwhile refuses the call. Not in a batch: its "
+     "rollback is its own undo step.",
      "route:int|string, clip:object, sites?:object[], on?:any[], "
      "spacing_mm?:number>0, from?:int|string, to?:int|string, "
      "max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, "
@@ -1641,6 +1643,8 @@ ui::ClipSiteAsk ClipSiteAskArg(ui::AppState& state, const RpcParams& p) {
     ask.maxStandOffMm = p.at("max_stand_off_mm").get<double>();
   if (p.contains("keep_clear"))
     ask.keepClear = PathsArg(state, a, p.at("keep_clear"), "keep_clear");
+  if (p.contains("spacer"))
+    ask.spacer = ClipPartArg(state, p.at("spacer"), "spacer", true);
   if (p.contains("study"))
     ask.study = p.at("study").get<uint64_t>();
   return ask;
@@ -1661,6 +1665,73 @@ std::pair<ui::ClipSiteAsk, bool> ClipSearchArg(ui::AppState& state,
   if (p.contains("bore_mm"))
     ask.boreMm = p.at("bore_mm").get<double>();
   return {std::move(ask), p.value("rejected", false)};
+}
+
+// clip_route's params.
+ui::ClipRouteAsk ClipRouteArg(ui::AppState& state, const RpcParams& p) {
+  ui::ClipRouteAsk ask;
+  ask.search = ClipSiteAskArg(state, p);
+  AssemblyDocument& a = ActiveAssembly(state);
+  ask.search.clip = ClipPartArg(state, p.at("clip"), "clip", false);
+  if (p.contains("on"))
+    ask.search.on = PathsArg(state, a, p.at("on"), "on");
+  if (p.contains("sites")) {
+    const json& v = p.at("sites");
+    if (!v.is_array() || v.empty())
+      throw std::runtime_error("clip_route: `sites` is a list of {at_mm, "
+                               "on}, as route_clip_sites answers them");
+    if (p.contains("spacing_mm"))
+      throw std::runtime_error("clip_route: give `sites`, or `spacing_mm` "
+                               "(and `on`) for the search to choose them, "
+                               "not both");
+    for (size_t i = 0; i < v.size(); i++) {
+      const json& sj = v[i];
+      const std::string what = "sites[" + std::to_string(i) + "]";
+      if (!sj.is_object() || !sj.contains("at_mm") || !sj.contains("on"))
+        throw std::runtime_error(what + " is {at_mm, on}");
+      for (auto it = sj.begin(); it != sj.end(); ++it)
+        if (it.key() != "at_mm" && it.key() != "on")
+          throw std::runtime_error(what + ": unknown key '" + it.key() +
+                                   "' (it takes at_mm and on)");
+      const json& at = sj.at("at_mm");
+      if (!at.is_array() || at.size() != 3 ||
+          !std::all_of(at.begin(), at.end(),
+                       [](const json& x) { return x.is_number(); }))
+        throw std::runtime_error(what + ".at_mm is [x, y, z]");
+      ui::ClipRouteAsk::Site site;
+      site.atMm = {at[0].get<double>(), at[1].get<double>(),
+                   at[2].get<double>()};
+      site.on = PathArg(state, a, sj.at("on"), what + ".on");
+      ask.sites.push_back(std::move(site));
+    }
+  } else if (ask.search.on.empty()) {
+    throw std::runtime_error("clip_route: give `sites`, or `on` (and "
+                             "`spacing_mm` unless the route states "
+                             "max_unsupported_mm) for the search to "
+                             "choose them");
+  }
+  if (p.contains("fasten")) {
+    const json& f = p.at("fasten");
+    if (!f.is_object() || !f.contains("size") || !f.at("size").is_string())
+      throw std::runtime_error("fasten is {size, standard?}");
+    for (auto it = f.begin(); it != f.end(); ++it)
+      if (it.key() == "holes")
+        throw std::runtime_error(
+            "fasten: the bolt goes through holes already there (a clip's "
+            "and its surface's); drilling them is fit_fastener {through, "
+            "holes: drill}'s, whose holes are edits of their own parts and "
+            "not of this one undo step");
+      else if (it.key() != "size" && it.key() != "standard")
+        throw std::runtime_error("fasten: unknown key '" + it.key() +
+                                 "' (it takes size and standard)");
+    ui::ClipRouteAsk::Fasten fa;
+    fa.size = f.at("size").get<std::string>();
+    if (f.contains("standard"))
+      fa.standard = f.at("standard").get<std::string>();
+    ask.fasten = fa;
+  }
+  ask.dryRun = p.value("dry_run", false);
+  return ask;
 }
 
 RouteClipSite ClipSiteOf(const route::SiteCandidate& c) {
@@ -2376,6 +2447,51 @@ private:
   std::shared_ptr<Run> m_run;
 };
 
+// The plans of the clip_route calls being resumed, by their params: filed by
+// ClipWait as it hands a call back to its handler, and taken there. One
+// whose caller is gone is never taken: the oldest goes.
+std::deque<std::pair<json, std::shared_ptr<const ui::ClipPlan>>> g_clipPlans;
+
+std::shared_ptr<const ui::ClipPlan> TakeClipPlan(const json& params) {
+  for (auto it = g_clipPlans.begin(); it != g_clipPlans.end(); ++it)
+    if (it->first == params) {
+      std::shared_ptr<const ui::ClipPlan> plan = std::move(it->second);
+      g_clipPlans.erase(it);
+      return plan;
+    }
+  return nullptr;
+}
+
+// A clip_route on its job: its sites worked out off the frame, then its
+// handler run, which places them as any edit is made.
+class ClipWait : public Parking {
+public:
+  struct Run {
+    bool done = false;
+    ui::ClipPlanOutcome out;
+  };
+  explicit ClipWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams& p, json&) override {
+    if (!m_run->done)
+      return Next::Wait;
+    if (m_run->out.cancelled)
+      throw std::runtime_error("clip_route was cancelled "
+                               "(cancel_background_job): nothing was placed");
+    if (!m_run->out.error.empty())
+      throw std::runtime_error("clip_route: " + m_run->out.error);
+    g_clipPlans.emplace_back(p.raw_view(), m_run->out.plan);
+    if (g_clipPlans.size() > 8)
+      g_clipPlans.pop_front();
+    return Next::Dispatch;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "its clip_route job";
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
+
 // What route_report reads of its params.
 void ReadReportKeys(const RpcParams& p) {
   for (const char* k : {"route", "study", "studies", "centreline",
@@ -2428,14 +2544,37 @@ void StartRouteReport(ui::AppState& state, std::shared_ptr<ReportWork> work,
   ui::StartBackgroundJob(state, std::move(bg));
 }
 
+// clip_route's sites found on a job; nullptr leaves the call to its
+// handler, which refuses it in its own words.
+std::unique_ptr<Parking> ParkClipRoute(ui::AppState& state,
+                                       const RpcParams& p) {
+  const ui::ClipRouteAsk ask = ClipRouteArg(state, p);
+  if (!p.UnknownKeys().empty())
+    return nullptr; // refused by the server, against what was read
+  auto run = std::make_shared<ClipWait::Run>();
+  std::string why;
+  if (ui::StartClipPlan(
+          state, ask,
+          [run](ui::AppState&, const ui::ClipPlanOutcome& o) {
+            run->out = o;
+            run->done = true;
+          },
+          &why, state.rpcConnection) == 0)
+    return nullptr;
+  return std::make_unique<ClipWait>(std::move(run));
+}
+
 } // namespace
 
 std::unique_ptr<Parking> ParkRoutingRequest(ui::AppState& state,
                                             const std::string& m,
                                             const RpcParams& p) {
-  if ((m != "route_report" && m != "route_clip_sites") || !state.assembly)
+  if ((m != "route_report" && m != "route_clip_sites" && m != "clip_route") ||
+      !state.assembly)
     return nullptr;
   try {
+    if (m == "clip_route")
+      return ParkClipRoute(state, p);
     // Read and checked on the frame, so a refused call starts no job.
     auto run = std::make_shared<RouteWait::Run>();
     run->method = m;
@@ -2808,73 +2947,14 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(ClipSitesOf(ask, sites, clip, rejected));
   }
   if (m == "clip_route") {
-    ui::ClipRouteAsk ask;
-    ask.search = ClipSiteAskArg(state, p);
-    AssemblyDocument& a = ActiveAssembly(state);
-    ask.search.clip = ClipPartArg(state, p.at("clip"), "clip", false);
-    if (p.contains("on"))
-      ask.search.on = PathsArg(state, a, p.at("on"), "on");
-    if (p.contains("sites")) {
-      const json& v = p.at("sites");
-      if (!v.is_array() || v.empty())
-        throw std::runtime_error("clip_route: `sites` is a list of {at_mm, "
-                                 "on}, as route_clip_sites answers them");
-      if (p.contains("spacing_mm"))
-        throw std::runtime_error("clip_route: give `sites`, or `spacing_mm` "
-                                 "(and `on`) for the search to choose them, "
-                                 "not both");
-      for (size_t i = 0; i < v.size(); i++) {
-        const json& sj = v[i];
-        const std::string what = "sites[" + std::to_string(i) + "]";
-        if (!sj.is_object() || !sj.contains("at_mm") || !sj.contains("on"))
-          throw std::runtime_error(what + " is {at_mm, on}");
-        for (auto it = sj.begin(); it != sj.end(); ++it)
-          if (it.key() != "at_mm" && it.key() != "on")
-            throw std::runtime_error(what + ": unknown key '" + it.key() +
-                                     "' (it takes at_mm and on)");
-        const json& at = sj.at("at_mm");
-        if (!at.is_array() || at.size() != 3 ||
-            !std::all_of(at.begin(), at.end(),
-                         [](const json& x) { return x.is_number(); }))
-          throw std::runtime_error(what + ".at_mm is [x, y, z]");
-        ui::ClipRouteAsk::Site site;
-        site.atMm = {at[0].get<double>(), at[1].get<double>(),
-                     at[2].get<double>()};
-        site.on = PathArg(state, a, sj.at("on"), what + ".on");
-        ask.sites.push_back(std::move(site));
-      }
-    } else if (ask.search.on.empty()) {
-      throw std::runtime_error("clip_route: give `sites`, or `on` (and "
-                               "`spacing_mm` unless the route states "
-                               "max_unsupported_mm) for the search to "
-                               "choose them");
-    }
-    if (p.contains("spacer"))
-      ask.spacer = ClipPartArg(state, p.at("spacer"), "spacer", true);
-    if (p.contains("fasten")) {
-      const json& f = p.at("fasten");
-      if (!f.is_object() || !f.contains("size") || !f.at("size").is_string())
-        throw std::runtime_error("fasten is {size, standard?}");
-      for (auto it = f.begin(); it != f.end(); ++it)
-        if (it.key() == "holes")
-          throw std::runtime_error(
-              "fasten: the bolt goes through holes already there (a clip's "
-              "and its surface's); drilling them is fit_fastener {through, "
-              "holes: drill}'s, whose holes are edits of their own parts and "
-              "not of this one undo step");
-        else if (it.key() != "size" && it.key() != "standard")
-          throw std::runtime_error("fasten: unknown key '" + it.key() +
-                                   "' (it takes size and standard)");
-      ui::ClipRouteAsk::Fasten fa;
-      fa.size = f.at("size").get<std::string>();
-      if (f.contains("standard"))
-        fa.standard = f.at("standard").get<std::string>();
-      ask.fasten = fa;
-    }
-    ask.dryRun = p.value("dry_run", false);
+    const ui::ClipRouteAsk ask = ClipRouteArg(state, p);
     std::vector<ui::ClipPlaced> placed;
     std::string why;
-    if (!ui::ClipRoute(state, ask, placed, &why))
+    // Back from its job (ClipWait): the sites are found, what is left is
+    // the edit.
+    const std::shared_ptr<const ui::ClipPlan> plan = TakeClipPlan(p.raw_view());
+    if (!(plan ? ui::PlaceClips(state, *plan, placed, &why)
+               : ui::ClipRoute(state, ask, placed, &why)))
       throw std::runtime_error("clip_route: " + why);
     RouteClipped out;
     static_cast<RouteAnswer&>(out) = RouteAnswerOf(state, ask.search.route);

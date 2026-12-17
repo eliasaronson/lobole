@@ -457,8 +457,8 @@ operations](ui/long-operations.md#the-attachment-check)); a
 `motion_clearance`, on its job, which runs a study that is not current
 first ([long
 operations](ui/long-operations.md#nearest-approach-over-a-motion)); a
-`route_report` or `route_clip_sites`, on its job
-([routing](assemblies/routing.md#answers-off-the-frame)); a synchronous
+`route_report` or `route_clip_sites`, on its job, and a `clip_route`, on the
+job that finds its sites, whose handler then places them ([routing](assemblies/routing.md#answers-off-the-frame)); a synchronous
 `check_requirements` with something to measure, on the check's job
 ([requirements](requirements/README.md#checking-is-a-job)), and a
 synchronous `design_sweep`, on its job

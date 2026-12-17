@@ -78,6 +78,12 @@ public:
 };
 [[nodiscard]] bool RouteSyncIsHeld();
 
+// What a job's answers about the assembly's routes are computed against:
+// the assembly in front and every document's version. One that lands on
+// another is dropped (a `route` job) or refused (a `clip_route` one).
+[[nodiscard]] uint64_t RouteWorldStamp(AppState& state,
+                                       const AssemblyDocument& asmDoc);
+
 // The `route` job, if one runs: waits for it and applies what it solved, so
 // what is asked next reads the routes current. Every RPC calls it first
 // (RemoteServer::HandleSemantic), and so does every SyncRoutes that builds
@@ -161,6 +167,13 @@ bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error);
 // with `error`.
 uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
                          std::optional<uint64_t> after, std::string* error);
+// The same for several at once, in one step and one solve: each where it
+// falls along the run as it is (after `after`, one behind the other). All of
+// them or none; the new nodes' ids in the order given.
+std::vector<uint64_t> InsertRouteNodes(AppState& state, uint64_t id,
+                                       std::vector<RouteNode> nodes,
+                                       std::optional<uint64_t> after,
+                                       std::string* error);
 // Removes node `node` from route `id`. A chain closes over it; in a tree a
 // node in a run's middle (it has two segments) has them joined into one.
 // Refused, changing nothing: a run of two nodes (it needs its ends), a
@@ -198,7 +211,9 @@ std::string ReadClipShape(AppState& state, const ClipPart& clip,
 // max_unsupported_mm), the clip -- a part, or reach and width stated -- the
 // bodies its clip keeps clear of (unset: every body but the one it sits
 // on), the stand-off allowed (unset: the clip's reach), and a motion study
-// to score the sites over.
+// to score the sites over. With a `spacer` (its part and the Frame on its
+// face against the surface, Z toward the clip) a place that stands off is
+// one only where the spacer fills it, clear of the same bodies.
 struct ClipSiteAsk {
   uint64_t route = 0;
   std::vector<std::vector<uint64_t>> on;
@@ -207,6 +222,7 @@ struct ClipSiteAsk {
   std::optional<ClipPart> clip;
   std::optional<double> reachMm, widthMm, boreMm, maxStandOffMm;
   std::optional<std::vector<std::vector<uint64_t>>> keepClear;
+  std::optional<ClipPart> spacer;
   std::optional<uint64_t> study;
 };
 // The sites, read only: false with `why` when refused (no spacing, no
@@ -216,9 +232,10 @@ bool FindRouteClipSites(AppState& state, const ClipSiteAsk& ask,
 
 // What clip_route asks: the sites -- each a point near the run and the
 // occurrence path of the body it is fixed to, as route_clip_sites answers
-// them -- or, with none, the sites `search` chooses; the clip part (with
-// `seat`); a spacer for a site that stands off; a bolt to fasten each clip
-// through its `bolt` frame (fit_fastener {through}) instead of a clip joint.
+// them -- or, with none, the sites `search` chooses; in `search` the clip
+// part (with `seat`) and a spacer for a site that stands off; a bolt to
+// fasten each clip through its `bolt` frame (fit_fastener {through}) instead
+// of a clip joint.
 struct ClipRouteAsk {
   ClipSiteAsk search;
   struct Site {
@@ -226,7 +243,6 @@ struct ClipRouteAsk {
     std::vector<uint64_t> on;
   };
   std::vector<Site> sites;
-  std::optional<ClipPart> spacer;
   struct Fasten {
     std::string size;
     std::string standard = "iso4762";
@@ -250,7 +266,8 @@ struct ClipPlaced {
 // the route's stop inserted there (insert_route_node), and a `clip` joint
 // mate where they touch -- or, with `fasten`, a bolt through its `bolt`
 // frame. One undo step; refused whole, changing nothing, when any site is.
-// `out` holds what was (or, dry, would be) placed.
+// `out` holds what was (or, dry, would be) placed. In place; off the frame
+// it is StartClipPlan's (ui/RouteClips.h).
 bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
                std::vector<ClipPlaced>& out, std::string* why);
 

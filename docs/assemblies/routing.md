@@ -1356,8 +1356,18 @@ and answer from a `route_report` or `route_clip_sites` job
 `remote::ParkRoutingRequest`): the call waits parked
 ([requests that wait](../architecture.md#requests-that-wait)) while the app
 goes on drawing, and answers for the assembly as it was asked, whatever is
-edited meanwhile. Inside a `batch`, and for a `route` requirement's
-measure, both answer in place as before. On the Formula Student car a
+edited meanwhile. `clip_route` finds its sites on a `clip_route` job the
+same way; its handler then runs and places them on the main thread as one
+undo step, and is refused, changing nothing, when the assembly or any
+document was edited since it was asked. Placing them solves the run with
+its new stops there on the main thread, as `set_route` does: with a clip and
+a spacer on the car's LV harness that still holds the frame 9 s (21 s when
+the sites were found there too). Place clips in the panel does the
+same under the progress bar. `clip_route` is refused in a `batch`. Inside a
+`batch` the other two answer in place as before. A `route` requirement's
+measure reads the report on the main thread and solves and measures it on
+the check's worker
+([checking is a job](../requirements/README.md#checking-is-a-job)). On the Formula Student car a
 report over one study held the frame 10 s and a loom's search up to 3 s.
 
 ### What a solve asked

@@ -407,21 +407,6 @@ struct RouteJob {
   size_t meshedCount = 0;
 };
 
-// What the job's answers were computed against: the assembly in front and
-// every document's version. A job that lands on another is dropped.
-uint64_t WorldStamp(AppState& state, const AssemblyDocument& asmDoc) {
-  inputhash::Hasher h;
-  h.U64(asmDoc.Version());
-  for (size_t i = 0; i < state.parts.size(); i++) {
-    h.U64(state.parts[i].id);
-    if (const Document* d = SlotDoc(state, i)) {
-      h.U64(d->InstanceId());
-      h.U64(d->Version());
-    }
-  }
-  return h.Digest();
-}
-
 double MsSince(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(
              std::chrono::steady_clock::now() - t0)
@@ -636,7 +621,7 @@ void StartRouteJob(AppState& state, AssemblyDocument& asmDoc,
   auto job = std::make_shared<RouteJob>();
   job->asmSlot = asmSlotId;
   job->asmDoc = &asmDoc;
-  job->stamp = WorldStamp(state, asmDoc);
+  job->stamp = RouteWorldStamp(state, asmDoc);
   const bool flat = leaves != nullptr && leaves->Error().empty();
   for (RouteJobInput& in : inputs)
     if (in.clearance && !flat)
@@ -705,7 +690,7 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
     return;
   }
   AssemblyDocument& asmDoc = *state.assembly;
-  if (cancelled || WorldStamp(state, asmDoc) != job.stamp) {
+  if (cancelled || RouteWorldStamp(state, asmDoc) != job.stamp) {
     // Something moved while it ran (or it was cancelled): its runs answer
     // a question nobody asks now. The routes keep the runs they had; the
     // next solve builds what still needs it.
@@ -754,6 +739,19 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
 }
 
 } // namespace
+
+uint64_t RouteWorldStamp(AppState& state, const AssemblyDocument& asmDoc) {
+  inputhash::Hasher h;
+  h.U64(asmDoc.Version());
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    h.U64(state.parts[i].id);
+    if (const Document* d = SlotDoc(state, i)) {
+      h.U64(d->InstanceId());
+      h.U64(d->Version());
+    }
+  }
+  return h.Digest();
+}
 
 RouteSyncHeld::RouteSyncHeld() { g_syncHeld = true; }
 RouteSyncHeld::~RouteSyncHeld() { g_syncHeld = false; }
@@ -1021,7 +1019,7 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     LandRouteSolves(state);
   if (RouteInputsBuilding(state, asmDoc)) {
     // A part the routes read (RouteInputParts) still lacks its finished
-    // bodies and landing its feature moves WorldStamp anyway: this
+    // bodies and landing its feature moves RouteWorldStamp anyway: this
     // assembly's routes are solved when it lands (PollDeferredRouteSolves),
     // never against unbuilt bodies. A part building that no route reads
     // holds nothing up. Meanwhile a request that reads or edits routes waits
@@ -1330,45 +1328,45 @@ std::string SpanSplitBy(const Route& r, const RouteNode& node) {
   return {};
 }
 
-} // namespace
-
-uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
-                         std::optional<uint64_t> after, std::string* error) {
-  const auto fail = [&](const std::string& why) {
-    if (error)
-      *error = why;
-    return uint64_t{0};
+// A route's run as nodes go into it: where along each branch every node of
+// it lies, the ones put in so far among them (a chain is one branch).
+struct RunNodes {
+  struct Branch {
+    const route::Solved::Branch* run = nullptr; // a tree's
+    std::vector<uint64_t> nodes;
+    std::vector<double> nodeS;
   };
-  const Route* old =
-      state.assembly ? state.assembly->FindRouteById(id) : nullptr;
-  if (old == nullptr)
-    return fail("no route " + std::to_string(id) + " here (list_routes)");
-  if (old->mirrorOf)
-    return fail(MirroredRouteRefusal(*state.assembly, *old));
-  Route r = *old;
-  uint64_t next = 1;
-  for (const RouteNode& n : r.nodes)
-    next = std::max(next, n.id + 1);
-  node.id = next;
-  size_t at = 0; // insert before this index
-  if (!r.segments.empty()) {
-    // A tree: the node goes where it falls, on the nearest branch, between
-    // the two nodes of that branch it lies between; its segment is split.
-    if (after)
-      return fail("route '" + r.name +
-                  "' is a tree (it has `segments`): a node goes where it "
-                  "falls along it, so give no `after` (or set_route its "
-                  "nodes and segments)");
-    if (!old->solved)
-      return fail("route '" + r.name +
-                  "' has no solved run to place the "
-                  "node along" +
-                  (old->error.empty() ? std::string() : ": " + old->error));
+  std::vector<Branch> branches;
+};
+
+RunNodes NodesAlong(const Route& r) {
+  RunNodes out;
+  if (!r.solved)
+    return out;
+  if (r.segments.empty()) {
+    RunNodes::Branch b;
+    b.nodeS = r.solved->nodeS;
+    for (const RouteNode& n : r.nodes)
+      b.nodes.push_back(n.id);
+    out.branches.push_back(std::move(b));
+    return out;
+  }
+  for (const route::Solved::Branch& b : r.solved->branches)
+    out.branches.push_back({&b, b.nodes, b.nodeS});
+  return out;
+}
+
+// Puts `node` into `r` -- after node `after`, or where it falls along the run
+// `old` has, `run` saying which nodes lie where along it. "" or why not.
+std::string PutNode(AppState& state, const Route& old, Route& r, RunNodes& run,
+                    const RouteNode& node, std::optional<uint64_t> after) {
+  // where the node is
+  const auto place = [&](glm::dvec3& p) -> std::string {
     std::string why;
     const auto section =
         route::ResolveSection(r, state.projectRouteTypes, &why);
     if (!section)
-      return fail(why);
+      return why;
     Route probe = r;
     probe.nodes = {node};
     probe.segments.clear();
@@ -1377,22 +1375,42 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
         route::Resolve(*state.assembly, probe, *section, PartResolverFor(state),
                        AssemblyResolverFor(state));
     if (!res.error.empty())
-      return fail(res.error);
-    const glm::dvec3 p = res.nodes[0].at;
-    double best = 1e300;
-    uint64_t a = 0, b = 0;
-    for (const route::Solved::Branch& br : old->solved->branches) {
+      return res.error;
+    p = res.nodes[0].at;
+    return {};
+  };
+  if (!r.segments.empty()) {
+    // A tree: the node goes where it falls, on the nearest branch, between
+    // the two nodes of that branch it lies between; its segment is split.
+    if (after)
+      return "route '" + r.name +
+             "' is a tree (it has `segments`): a node goes where it "
+             "falls along it, so give no `after` (or set_route its "
+             "nodes and segments)";
+    if (!old.solved)
+      return "route '" + r.name +
+             "' has no solved run to place the "
+             "node along" +
+             (old.error.empty() ? std::string() : ": " + old.error);
+    glm::dvec3 p(0.0);
+    if (std::string why = place(p); !why.empty())
+      return why;
+    double best = 1e300, bestS = 0.0;
+    RunNodes::Branch* on = nullptr;
+    size_t i = 0;
+    for (RunNodes::Branch& br : run.branches) {
       double d = 0.0;
-      const double sAt = route::NearestArcLength(br, p, &d);
+      const double sAt = route::NearestArcLength(*br.run, p, &d);
       if (d >= best || br.nodes.size() < 2)
         continue;
       best = d;
-      size_t i = 0;
+      bestS = sAt;
+      on = &br;
+      i = 0;
       while (i + 2 < br.nodes.size() && br.nodeS[i + 1] <= sAt)
         i++;
-      a = br.nodes[i];
-      b = br.nodes[i + 1];
     }
+    const uint64_t a = on ? on->nodes[i] : 0, b = on ? on->nodes[i + 1] : 0;
     bool split = false;
     for (size_t k = 0; k < r.segments.size() && !split; k++) {
       auto& [x, y] = r.segments[k];
@@ -1406,58 +1424,89 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
       }
     }
     if (!split)
-      return fail("route '" + r.name + "': no segment between nodes " +
-                  std::to_string(a) + " and " + std::to_string(b));
+      return "route '" + r.name + "': no segment between nodes " +
+             std::to_string(a) + " and " + std::to_string(b);
+    const auto at = static_cast<std::ptrdiff_t>(i) + 1;
+    on->nodes.insert(on->nodes.begin() + at, node.id);
+    on->nodeS.insert(on->nodeS.begin() + at, bestS);
     r.nodes.push_back(node);
-    if (const std::string why = SpanSplitBy(r, node); !why.empty())
-      return fail(why);
-    if (!SetRoute(state, id, std::move(r), error))
-      return 0;
-    return next;
+    return SpanSplitBy(r, node);
   }
+  size_t at = 1; // insert before this index
   if (after) {
     const auto it =
         std::find_if(r.nodes.begin(), r.nodes.end(),
                      [&](const RouteNode& n) { return n.id == *after; });
     if (it == r.nodes.end())
-      return fail("route '" + r.name + "' has no node " +
-                  std::to_string(*after));
+      return "route '" + r.name + "' has no node " + std::to_string(*after);
     if (it + 1 == r.nodes.end())
-      return fail("node " + std::to_string(*after) +
-                  " is the route's last: a node goes between its ends "
-                  "(set_route `nodes` to extend it)");
+      return "node " + std::to_string(*after) +
+             " is the route's last: a node goes between its ends "
+             "(set_route `nodes` to extend it)";
     at = static_cast<size_t>(it - r.nodes.begin()) + 1;
   } else {
-    if (!old->solved)
-      return fail("route '" + r.name +
-                  "' has no solved run to place the node along" +
-                  (old->error.empty() ? std::string() : ": " + old->error) +
-                  "; name the node it follows (`after`)");
-    std::string why;
-    const auto section =
-        route::ResolveSection(r, state.projectRouteTypes, &why);
-    if (!section)
-      return fail(why);
-    Route probe = r;
-    probe.nodes = {node};
-    const route::Resolution res =
-        route::Resolve(*state.assembly, probe, *section, PartResolverFor(state),
-                       AssemblyResolverFor(state));
-    if (!res.error.empty())
-      return fail(res.error);
-    const double s = route::NearestArcLength(*old->solved, res.nodes[0].at);
-    at = 1;
-    const auto& ns = old->solved->nodeS;
+    if (!old.solved)
+      return "route '" + r.name +
+             "' has no solved run to place the node along" +
+             (old.error.empty() ? std::string() : ": " + old.error) +
+             "; name the node it follows (`after`)";
+    glm::dvec3 p(0.0);
+    if (std::string why = place(p); !why.empty())
+      return why;
+    const double s = route::NearestArcLength(*old.solved, p);
+    std::vector<double>& ns = run.branches.front().nodeS;
     for (size_t i = 1; i + 1 < ns.size() && i + 1 < r.nodes.size(); i++)
       if (ns[i] <= s)
         at = i + 1;
+    if (at <= ns.size())
+      ns.insert(ns.begin() + static_cast<std::ptrdiff_t>(at), s);
   }
   r.nodes.insert(r.nodes.begin() + static_cast<std::ptrdiff_t>(at), node);
-  if (const std::string why = SpanSplitBy(r, node); !why.empty())
-    return fail(why);
+  return SpanSplitBy(r, node);
+}
+
+} // namespace
+
+std::vector<uint64_t> InsertRouteNodes(AppState& state, uint64_t id,
+                                       std::vector<RouteNode> nodes,
+                                       std::optional<uint64_t> after,
+                                       std::string* error) {
+  const auto fail = [&](const std::string& why) {
+    if (error)
+      *error = why;
+    return std::vector<uint64_t>{};
+  };
+  const Route* old =
+      state.assembly ? state.assembly->FindRouteById(id) : nullptr;
+  if (old == nullptr)
+    return fail("no route " + std::to_string(id) + " here (list_routes)");
+  if (old->mirrorOf)
+    return fail(MirroredRouteRefusal(*state.assembly, *old));
+  Route r = *old;
+  uint64_t next = 1;
+  for (const RouteNode& n : r.nodes)
+    next = std::max(next, n.id + 1);
+  RunNodes run = NodesAlong(*old);
+  std::vector<uint64_t> ids;
+  for (RouteNode& node : nodes) {
+    node.id = next++;
+    if (std::string why = PutNode(state, *old, r, run, node, after);
+        !why.empty())
+      return fail(why);
+    ids.push_back(node.id);
+    if (after)
+      after = node.id; // the next one after it
+  }
   if (!SetRoute(state, id, std::move(r), error))
-    return 0;
-  return next;
+    return {};
+  return ids;
+}
+
+uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
+                         std::optional<uint64_t> after, std::string* error) {
+  const std::vector<uint64_t> ids =
+      InsertRouteNodes(state, id, {std::move(node)}, after, error);
+  return ids.empty() ? 0 : ids.front();
 }
 
 bool RemoveRouteNode(AppState& state, uint64_t id, uint64_t node,

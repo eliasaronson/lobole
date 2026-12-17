@@ -1667,7 +1667,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     // (remote/RemoteParking.h): a CAM one on its passes, a drawing one on its
     // projection, an exact interference of two named sides on its boolean, a
     // check_attachment on its job, a motion_clearance on its job, a
-    // route_report or a route_clip_sites on its own,
+    // route_report or a route_clip_sites on its own, a clip_route on its
+    // sites,
     // a synchronous requirements check on its job, an import_step on the
     // import job, an align_import best_fit on its align job. A
     // `batch` never parks -- its calls run inside HandleSemantic, one

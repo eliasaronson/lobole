@@ -15,6 +15,7 @@
 #include "core/Document.h"
 #include "core/MeshCollide.h"
 #include "core/RouteField.h"
+#include "core/RouteHermite.h"
 #include "core/RouteMotion.h"
 #include "core/RouteSites.h"
 #include "core/RouteSolve.h"
@@ -186,6 +187,34 @@ std::string ReadClipShape(AppState& state, const ClipPart& clip,
 
 namespace {
 
+// The spacer a clip stands on, off its part. "" or why it is none.
+std::string ReadSpacerShape(AppState& state, const ClipPart& spacer,
+                            route::SpacerShape& out) {
+  // the live part: a spacer's shape is the part's own, placed new at a site
+  Document* part = PartDocById(state, spacer.partId);
+  if (part == nullptr)
+    return "no spacer part " + std::to_string(spacer.partId);
+  const std::string name = PartName(state, spacer.partId);
+  const FrameFeature* f = FrameOf(*part, spacer.frameId);
+  if (f == nullptr)
+    return "the spacer's `frame` is no Frame of '" + name +
+           "': name the Frame on its face against the surface, its Z toward "
+           "the clip";
+  const std::optional<CADShape> shape = PartShape(*part);
+  if (!shape)
+    return "the spacer '" + name + "' has no body";
+  out.mesh = collide::Cached(*shape);
+  if (!out.mesh || out.mesh->Empty())
+    out.mesh = collide::Mesh::Build(*shape);
+  if (!out.mesh || out.mesh->Empty())
+    return "the spacer '" + name + "' does not mesh";
+  out.meshToFoot = glm::inverse(f->Matrix());
+  out.heightMm = BoxIn(*out.mesh, out.meshToFoot).hi.z;
+  if (!(out.heightMm > 0.0))
+    return "the spacer stands nothing out along its frame's Z";
+  return {};
+}
+
 // The search set up: the route, its run, the bodies, the clip -- copies, so
 // that what Prepare leaves to Ready any thread may do. `in` points into it.
 struct Search {
@@ -272,6 +301,14 @@ bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
     clip.reachMm = *ask.reachMm;
     clip.widthMm = *ask.widthMm;
     clip.boreMm = ask.boreMm.value_or(0.0);
+  }
+  if (ask.spacer) {
+    if (!ask.clip)
+      return fail("a `spacer` stands under a clip part: give `clip`");
+    route::SpacerShape under;
+    if (std::string e = ReadSpacerShape(state, *ask.spacer, under); !e.empty())
+      return fail(e);
+    s.in.spacer = std::move(under);
   }
   // (a loom's branches are thinner than its section: a bore passing the
   // thinnest may clip that one, each site judged on its own branch)
@@ -401,64 +438,63 @@ uint64_t StartClipSiteSearch(AppState& state, const ClipSiteAsk& ask,
   return StartBackgroundJob(state, std::move(bg)).id;
 }
 
-bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
-               std::vector<ClipPlaced>& out, std::string* why) {
-  out.clear();
+// A clip_route worked out (RouteClips.h): the search, set up on the main
+// thread, and the sites any thread found.
+struct ClipPlan {
+  ClipRouteAsk ask;
+  Search s;
+  std::vector<route::SiteCandidate> sites;
+  uint64_t slot = 0, stamp = 0; // what it was read from
+};
+
+namespace {
+
+std::shared_ptr<ClipPlan> PreparePlan(AppState& state, const ClipRouteAsk& ask,
+                                      std::string* why) {
   const auto fail = [&](const std::string& w) {
     if (why)
       *why = w;
-    return false;
+    return nullptr;
   };
   if (!ask.search.clip)
     return fail("clip_route places a part: give `clip` {part, frame, seat}");
   if (!state.assembly)
     return fail("the active document is not an assembly");
-  Search s;
-  ClipSiteAsk search = ask.search;
+  auto plan = std::make_shared<ClipPlan>();
+  plan->ask = ask;
+  ClipSiteAsk& search = plan->ask.search;
   if (!ask.sites.empty() && search.on.empty())
     for (const ClipRouteAsk::Site& site : ask.sites)
       if (std::find(search.on.begin(), search.on.end(), site.on) ==
           search.on.end())
         search.on.push_back(site.on);
-  if (!Prepare(state, search, s, why, ask.sites.empty()))
-    return false;
-  if (std::string w = Ready(s); !w.empty())
-    return fail(w);
-  const Route& r = s.route;
-  // The spacer, read before the sites: a site it cannot stand at is refused.
-  glm::dmat4 spacerFrame{1.0};
-  if (ask.spacer) {
-    Document* sp = PartDocById(state, ask.spacer->partId);
-    if (sp == nullptr)
-      return fail("no spacer part " + std::to_string(ask.spacer->partId));
-    const FrameFeature* f = FrameOf(*sp, ask.spacer->frameId);
-    if (f == nullptr)
-      return fail("the spacer's `frame` is no Frame of '" +
-                  PartName(state, ask.spacer->partId) +
-                  "': name the Frame on its face against the surface, its Z "
-                  "toward the clip");
-    spacerFrame = f->Matrix();
-    const std::optional<CADShape> shape = PartShape(*sp);
-    if (!shape)
-      return fail("the spacer '" + PartName(state, ask.spacer->partId) +
-                  "' has no body");
-    auto mesh = collide::Cached(*shape);
-    if (!mesh || mesh->Empty())
-      mesh = collide::Mesh::Build(*shape);
-    route::SpacerShape under;
-    under.meshToFoot = glm::inverse(spacerFrame);
-    under.heightMm = BoxIn(*mesh, under.meshToFoot).hi.z;
-    under.mesh = mesh;
-    if (!(under.heightMm > 0.0))
-      return fail("the spacer stands nothing out along its frame's Z");
-    s.in.spacer = std::move(under);
+  if (!Prepare(state, search, plan->s, why, ask.sites.empty()))
+    return nullptr;
+  if (ask.fasten) {
+    Document* clip = PartDocById(state, search.clip->partId);
+    if (FrameOf(*clip, search.clip->boltId) == nullptr)
+      return fail("to bolt it, the clip names `bolt`: a Frame of '" +
+                  PartName(state, search.clip->partId) +
+                  "' where the bolt's head bears, its Z along the bolt");
   }
-  // The sites: given, each judged again where it is, or the search's.
-  std::vector<route::SiteCandidate> sites;
+  plan->slot = ActiveSlot(state);
+  plan->stamp = RouteWorldStamp(state, *state.assembly);
+  return plan;
+}
+
+// The plan's sites: given, each judged again where it is, or the search's.
+// Reads no document, so any thread may. "" or why one is refused.
+std::string FindSites(ClipPlan& plan, const route::Progress& progress = {}) {
+  Search& s = plan.s;
+  const ClipRouteAsk& ask = plan.ask;
+  if (std::string w = Ready(s, progress); !w.empty() || progress.Stop())
+    return w;
+  const Route& r = s.route;
+  std::vector<route::SiteCandidate>& sites = plan.sites;
   if (ask.sites.empty()) {
     const route::Sites found = route::FindClipSites(s.in);
     if (!found.error.empty())
-      return fail(found.error);
+      return found.error;
     std::string missing;
     for (size_t i = 0; i < found.supports.size(); i++) {
       const route::SiteWindow& w = found.supports[i];
@@ -473,17 +509,17 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       sites.push_back(w.candidates[static_cast<size_t>(w.chosen)]);
     }
     if (!missing.empty())
-      return fail("route '" + r.name +
-                  "' has supports with no site, so no "
-                  "clip was placed: " +
-                  missing +
-                  " -- give `sites` for the rest (route_clip_sites lists "
-                  "them), or another `on`");
+      return ("route '" + r.name +
+              "' has supports with no site, so no "
+              "clip was placed: " +
+              missing +
+              " -- give `sites` for the rest (route_clip_sites lists "
+              "them), or another `on`");
     if (sites.empty())
-      return fail("route '" + r.name + "' needs no clip at a spacing of " +
-                  Mm(s.in.spacingMm));
+      return ("route '" + r.name + "' needs no clip at a spacing of " +
+              Mm(s.in.spacingMm));
   } else {
-    for (size_t i = 0; i < ask.sites.size(); i++) {
+    for (size_t i = 0; i < ask.sites.size() && !progress.Stop(); i++) {
       const ClipRouteAsk::Site& site = ask.sites[i];
       size_t leaf = SIZE_MAX;
       double bestOffset = std::numeric_limits<double>::infinity();
@@ -511,30 +547,58 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       if (leaf != SIZE_MAX)
         sites.push_back(best);
       if (leaf == SIZE_MAX)
-        return fail(std::format("sites[{}]: no surface of its `on` within the "
-                                "clip's reach of the run there",
-                                i));
+        return (std::format("sites[{}]: no surface of its `on` within the "
+                            "clip's reach of the run there",
+                            i));
       if (!sites.back().rule.empty())
-        return fail(std::format("sites[{}]: ", i) + sites.back().rejected);
+        return (std::format("sites[{}]: ", i) + sites.back().rejected);
       if (s.in.overMotion) {
         int sample = -1;
         if (const std::string w = s.in.overMotion(sites.back(), &sample);
             !w.empty())
-          return fail(std::format("sites[{}]: ", i) + w);
+          return (std::format("sites[{}]: ", i) + w);
       }
     }
   }
+  for (const route::SiteCandidate& c : sites)
+    if (c.standOffMm > 0.0 && !ask.search.spacer)
+      return std::format("the site at {:.0f} mm along the run stands {} off "
+                         "'{}': name a `spacer` that fills it (or another "
+                         "site)",
+                         c.sMm, Mm(c.standOffMm), c.on);
+  return {};
+}
+
+} // namespace
+
+bool PlaceClips(AppState& state, const ClipPlan& plan,
+                std::vector<ClipPlaced>& out, std::string* why) {
+  out.clear();
+  const auto fail = [&](const std::string& w) {
+    if (why)
+      *why = w;
+    return false;
+  };
+  if (!state.assembly || ActiveSlot(state) != plan.slot ||
+      RouteWorldStamp(state, *state.assembly) != plan.stamp)
+    return fail("the document changed while the clips' sites were worked out, "
+                "so nothing was placed: ask again");
+  const ClipRouteAsk& ask = plan.ask;
+  const Search& s = plan.s;
+  const Route& r = s.route;
+  const std::vector<route::SiteCandidate>& sites = plan.sites;
+  const route::hermite::Remember remember; // every solve below asks alike
+  glm::dmat4 spacerFrame{1.0};
+  if (s.in.spacer)
+    spacerFrame = FrameOf(*PartDocById(state, ask.search.spacer->partId),
+                          ask.search.spacer->frameId)
+                      ->Matrix();
   // Where each clip (and spacer) goes, checked before anything is placed.
   Document* clipDoc = PartDocById(state, ask.search.clip->partId);
   const FrameFeature* boreF = FrameOf(*clipDoc, ask.search.clip->frameId);
   const FrameFeature* boltF =
       ask.fasten ? FrameOf(*clipDoc, ask.search.clip->boltId) : nullptr;
-  if (ask.fasten && boltF == nullptr)
-    return fail("to bolt it, the clip names `bolt`: a Frame of '" +
-                PartName(state, ask.search.clip->partId) +
-                "' where the bolt's head bears, its Z along the bolt");
   const route::ClipShape& clip = s.in.clip;
-  const double od = s.section.odMm;
   for (size_t i = 0; i < sites.size(); i++) {
     const route::SiteCandidate& c = sites[i];
     ClipPlaced p;
@@ -554,18 +618,6 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       p.standOffMm = std::max(0.0, glm::length(c.at - f) - clip.reachMm);
     double lift = clip.reachMm;
     if (c.standOffMm > 0.0) {
-      if (!ask.spacer)
-        return fail(std::format("the site at {:.0f} mm along the run stands "
-                                "{} off '{}': name a `spacer` that fills it "
-                                "(or another site)",
-                                c.sMm, Mm(c.standOffMm), c.on));
-      if (std::abs(c.standOffMm - s.in.spacer->heightMm) > 0.5 * od)
-        return fail(std::format(
-            "the site at {:.0f} mm along the run stands {} off '{}', and the "
-            "spacer is {} thick: the clip on it would hold the run {} off "
-            "where it passes",
-            c.sMm, Mm(c.standOffMm), c.on, Mm(s.in.spacer->heightMm),
-            Mm(std::abs(c.standOffMm - s.in.spacer->heightMm))));
       lift += s.in.spacer->heightMm;
       const glm::dmat4 w =
           route::SpacerFootFrame(r, clip, *s.in.spacer, f, c.direction, n);
@@ -625,8 +677,8 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
     out[i].clip = state.assembly->AddOccurrence(o);
     if (sites[i].standOffMm > 0.0) {
       Occurrence sp;
-      sp.name = numbered(ask.spacer->partId);
-      sp.partId = ask.spacer->partId;
+      sp.name = numbered(ask.search.spacer->partId);
+      sp.partId = ask.search.spacer->partId;
       SetPlacement(sp, out[i].spacerAt);
       out[i].spacer = state.assembly->AddOccurrence(sp);
     }
@@ -638,18 +690,34 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
     const RouteSyncHeld held;
     (void)SolveActiveAssembly(state);
   }
-  for (size_t i = 0; i < out.size(); i++) {
-    RouteNode n;
-    n.kind = RouteNodeKind::Stop;
-    n.name = state.assembly->FindById(out[i].clip)->name;
-    n.at.occurrenceId = out[i].clip;
-    n.at.anchor.frameId = ask.search.clip->frameId;
+  {
+    std::vector<RouteNode> stops;
+    for (const ClipPlaced& c : out) {
+      RouteNode& n = stops.emplace_back();
+      n.kind = RouteNodeKind::Stop;
+      n.name = state.assembly->FindById(c.clip)->name;
+      n.at.occurrenceId = c.clip;
+      n.at.anchor.frameId = ask.search.clip->frameId;
+    }
     std::string w;
-    out[i].node = InsertRouteNode(state, r.id, n, std::nullopt, &w);
+    const std::vector<uint64_t> ids =
+        InsertRouteNodes(state, r.id, stops, std::nullopt, &w);
     fold();
-    if (out[i].node == 0)
-      return rollBack(std::format("clip {} could not join the run: ", i + 1) +
-                      w);
+    if (ids.size() != stops.size()) {
+      // which of them: one at a time, as far as they go
+      for (size_t i = 0; stops.size() > 1 && i < stops.size(); i++) {
+        std::string one;
+        const uint64_t id =
+            InsertRouteNode(state, r.id, stops[i], std::nullopt, &one);
+        fold();
+        if (id == 0)
+          return rollBack(
+              std::format("clip {} could not join the run: ", i + 1) + one);
+      }
+      return rollBack("the clips could not join the run: " + w);
+    }
+    for (size_t i = 0; i < out.size(); i++)
+      out[i].node = ids[i];
   }
   for (size_t i = 0; i < out.size(); i++) {
     // `down`: the way a's seat faces, into b
@@ -733,6 +801,59 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
   fold();
   (void)SolveActiveAssembly(state);
   return true;
+}
+
+bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
+               std::vector<ClipPlaced>& out, std::string* why) {
+  out.clear();
+  const std::shared_ptr<ClipPlan> plan = PreparePlan(state, ask, why);
+  if (!plan)
+    return false;
+  if (const std::string w = FindSites(*plan); !w.empty()) {
+    if (why)
+      *why = w;
+    return false;
+  }
+  return PlaceClips(state, *plan, out, why);
+}
+
+uint64_t StartClipPlan(AppState& state, const ClipRouteAsk& ask,
+                       ClipPlanDone done, std::string* why, uint64_t owner) {
+  auto out = std::make_shared<ClipPlanOutcome>();
+  const std::shared_ptr<ClipPlan> plan = PreparePlan(state, ask, why);
+  if (!plan)
+    return 0;
+  out->plan = plan;
+  const auto copies = std::make_shared<collide::ShapeCopies>();
+  plan->s.onLeaves->MeshOnCopies(copies);
+  if (plan->s.keepLeaves)
+    plan->s.keepLeaves->MeshOnCopies(copies);
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = "clip_route";
+  bg->label = "Clipping '" + plan->s.route.name + "'";
+  bg->cancellable = true;
+  bg->owner = owner;
+  BackgroundJob* raw = bg.get();
+  bg->thread = std::thread([plan, out, raw]() {
+    ArmOccSignalHandlers();
+    try {
+      out->error = FindSites(*plan, {&raw->cancel, {}});
+    } catch (const std::exception& e) {
+      out->error = e.what();
+    } catch (const Standard_Failure& e) {
+      out->error = e.GetMessageString();
+    }
+    raw->error = out->error;
+    raw->done.store(true); // last
+  });
+  bg->finish = [out, done, raw](AppState& st) {
+    out->job = raw->id;
+    out->cancelled = raw->cancel.load();
+    if (done)
+      done(st, *out);
+    return true;
+  };
+  return StartBackgroundJob(state, std::move(bg)).id;
 }
 
 // The GUI's Find clip sites (docs/assemblies/routing.md#in-the-gui).
@@ -918,10 +1039,27 @@ bool PlaceChosenClips(AppState& state, std::string* why) {
       ask.sites.push_back({site.at, site.on});
   if (ask.sites.empty())
     return fail("no site chosen: click a ghost clip to choose it");
-  std::vector<ClipPlaced> placed;
-  if (!ClipRoute(state, ask, placed, why))
+  const uint64_t job = StartClipPlan(
+      state, ask,
+      [](AppState& st, const ClipPlanOutcome& o) {
+        RouteSession& now = RouteSessionOf(st);
+        if (now.clipSearch != o.job)
+          return; // another was asked, or the tab was left
+        now.clipSearch = 0;
+        std::vector<ClipPlaced> placed;
+        std::string w = o.error;
+        if (o.cancelled)
+          now.panelMessage = "The clips were not placed: cancelled";
+        else if (!w.empty() || !PlaceClips(st, *o.plan, placed, &w))
+          now.panelMessage = "The clips were not placed: " + w;
+        else
+          now.clipSites = RouteSession::ClipSites{};
+      },
+      why);
+  if (job == 0)
     return false;
-  cs = RouteSession::ClipSites{};
+  s.clipSearch = job;
+  s.clipSearchRoute = cs.route;
   return true;
 }
 
