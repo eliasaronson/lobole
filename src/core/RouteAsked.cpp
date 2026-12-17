@@ -139,6 +139,8 @@ void AskedLog::Add(const std::vector<Probe>& pts, double reachMm, Measure m) {
     uint64_t last = 0;
     Cell* at = nullptr;
     for (const Probe& p : pts) {
+      if (!p.measured)
+        continue;
       const uint64_t k = CellOf(p.p);
       const double reach = std::max(0.0, reachMm + p.radius);
       if (at == nullptr || k != last) {

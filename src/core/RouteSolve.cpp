@@ -866,9 +866,9 @@ struct ChainField {
 };
 
 // The points of a span built as `shape` that the clearance measures: the
-// span sampled as its branch is (Solved::Branch::samples), at 2 mm at most,
-// outside the first `skip0` and the last `skip1` of it (a stop's stub and a
-// diameter: BranchProbes).
+// span sampled as its branch is (Solved::Branch::samples), at 2 mm at most;
+// not measured within the first `skip0` and the last `skip1` of it (a stop's
+// stub and a diameter: BranchProbes).
 std::vector<Probe> SpanProbes(const hermite::Pieces& shape, double radius,
                               double skip0, double skip1) {
   std::vector<glm::dvec3> line;
@@ -894,13 +894,15 @@ std::vector<Probe> SpanProbes(const hermite::Pieces& shape, double radius,
     const int k = std::max(1, static_cast<int>(std::ceil(l / 2.0)));
     for (int j = 0; j < k; j++) {
       const double f = static_cast<double>(j) / k;
-      if (keep(s + f * l))
-        pts.push_back({a + f * (z - a), radius});
+      pts.push_back({.p = a + f * (z - a),
+                     .radius = radius,
+                     .measured = keep(s + f * l)});
     }
     s += l;
   }
-  if (!line.empty() && keep(total))
-    pts.push_back({line.back(), radius});
+  if (!line.empty())
+    pts.push_back(
+        {.p = line.back(), .radius = radius, .measured = keep(total)});
   return pts;
 }
 

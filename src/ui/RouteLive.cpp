@@ -58,9 +58,20 @@ TooNear(const Route& r, const route::Solved& s,
   const double clearance = *r.clearanceMm;
   for (const route::Solved::Branch& b : s.branches) {
     bool open = false;
-    for (const route::Probe& pt : route::BranchProbes(b, nodes)) {
+    const std::vector<route::Probe> pts = route::BranchProbes(b, nodes);
+    // where the run passes its openings, read off the whole branch
+    const std::vector<std::vector<char>> passed =
+        field.Passed(pts, clearance, own);
+    std::vector<char> here = own;
+    for (size_t i = 0; i < pts.size(); i++) {
+      const route::Probe& pt = pts[i];
+      if (!pt.measured)
+        continue;
+      for (size_t li = 0; li < passed.size(); li++)
+        if (!passed[li].empty())
+          here[li] = passed[li][i] ? 1 : 0;
       const route::FieldGap g =
-          field.Least({pt}, clearance, own, nullptr, clearance - 1e-9);
+          field.Least({pt}, clearance, here, nullptr, clearance - 1e-9);
       const bool tooNear = g.any && g.gapMm < clearance - 1e-9;
       if (tooNear && !open)
         out.emplace_back();
@@ -81,7 +92,7 @@ TooNear(const Route& r, const route::Solved& s,
 struct RouteLiveSolver::State {
   mutable std::mutex mutex;
   std::condition_variable_any wake;
-  std::map<uint64_t, Job> waiting;      // by route: the newest asked
+  std::map<uint64_t, Job> waiting; // by route: the newest asked
   std::map<uint64_t, std::pair<uint64_t, uint64_t>> running; // keys
   std::vector<Result> done;
   // Raised by Clear: a solve started under an older one is dropped.

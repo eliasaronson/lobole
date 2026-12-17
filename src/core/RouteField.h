@@ -126,6 +126,11 @@ struct FieldGap {
 struct Probe {
   glm::dvec3 p{0.0};
   double radius = 0.0;
+  bool first = false; // of its branch: the run does not come from the one
+                      // before it in the list
+  // False within a stop's stub and a diameter: no gap is taken there. It is
+  // still where the run goes, which says where it passes an opening.
+  bool measured = true;
 };
 
 class Field {
@@ -162,6 +167,14 @@ public:
   FieldGap Gap(const glm::dvec3& point, double radius, double horizonMm,
                const std::vector<char>& own) const;
 
+  // Per leaf marked 2 in `own` (the rest empty), which of `pts` -- a run's
+  // probes in order -- Least leaves out against it: where the run passes
+  // through its opening there. For a caller that asks the probes one by
+  // one, which alone cannot tell.
+  std::vector<std::vector<char>> Passed(const std::vector<Probe>& pts,
+                                        double horizonMm,
+                                        const std::vector<char>& own) const;
+
   // The unit direction out of leaf `leaf` at `point` (assembly frame): from
   // its nearest surface point to `point`, or -- inside it -- toward that
   // surface. Zero when the mesh has nothing to say.
@@ -181,8 +194,8 @@ private:
   std::vector<FieldLeaf> m_leaves;
 };
 
-// The points Worst measures on one branch: its centreline at 2 mm at most,
-// outside each stop's stub and a diameter along it.
+// One branch's centreline at 2 mm at most, as Worst reads it; not `measured`
+// within each stop's stub and a diameter along it.
 // `arc`, when given, gets each probe's arc length along the branch.
 std::vector<Probe> BranchProbes(const Solved::Branch& b,
                                 const std::vector<ResolvedNode>& nodes,

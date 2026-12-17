@@ -97,54 +97,77 @@ namespace {
 // face) -- the reach within which the tube's surface comes nearer the
 // face's plane than the clearance only because it is passing through the
 // hole there. Beyond it, the panel is measured as any body is.
+//
+// A stretch is found by the probes inside the panel -- those not measured,
+// next to a stop, among them -- and, where none is, by the run from one probe
+// to the next meeting its surface: a 1.5 mm sheet stands between two probes
+// 2 mm apart. A panel crossed unseen was measured uncut, as if the hose ran
+// through the metal.
 std::vector<char> Crossed(const FieldLeaf& l, const std::vector<Probe>& pts,
                           double horizonMm) {
   std::vector<char> skip(pts.size(), 0);
   std::vector<char> inside(pts.size(), 0);
   std::vector<double> arc(pts.size(), 0.0);
-  bool any = false;
+  std::vector<glm::dvec3> local(pts.size());
   for (size_t i = 0; i < pts.size(); i++) {
     if (i > 0)
       arc[i] = arc[i - 1] + glm::length(pts[i].p - pts[i - 1].p);
+    local[i] = glm::dvec3(l.inverse * glm::dvec4(pts[i].p, 1.0));
     const glm::dvec3& q = pts[i].p;
     if (q.x < l.box.lo.x || q.x > l.box.hi.x || q.y < l.box.lo.y ||
         q.y > l.box.hi.y || q.z < l.box.lo.z || q.z > l.box.hi.z)
       continue;
-    const glm::dvec3 local = glm::dvec3(l.inverse * glm::dvec4(pts[i].p, 1.0));
-    inside[i] = l.mesh->Contains(local) ? 1 : 0;
-    any = any || inside[i];
+    inside[i] = l.mesh->Contains(local[i]) ? 1 : 0;
   }
-  if (!any)
-    return skip;
+  // The probes not measured for a stretch [from, to] of the run (arc
+  // lengths) inside the panel, `at` the middle of it (the panel's frame) and
+  // `dir` the run's direction across it.
+  const auto pass = [&](double from, double to, const glm::dvec3& at,
+                        const glm::dvec3& dir, double radius) {
+    // the face's normal there: the nearest surface from inside the wall
+    const collide::Mesh::PointHit c = l.mesh->ClosestTo(at);
+    double sinA = 1.0;
+    if (c.found && glm::length(dir) > 1e-9) {
+      const glm::dvec3 n = glm::dmat3(l.world) * (at - c.point);
+      if (glm::length(n) > 1e-9)
+        sinA = std::abs(glm::dot(glm::normalize(dir), glm::normalize(n)));
+    }
+    const double reach = (radius + horizonMm) / std::max(sinA, 0.1);
+    const double lo = from - reach, hi = to + reach;
+    for (size_t k = 0; k < pts.size(); k++)
+      if (arc[k] >= lo && arc[k] <= hi)
+        skip[k] = 1;
+  };
   for (size_t i = 0; i < pts.size();) {
     if (!inside[i]) {
+      if (i + 1 < pts.size() && !inside[i + 1] && !pts[i + 1].first) {
+        const glm::dvec3 d = pts[i + 1].p - pts[i].p;
+        Box seg;
+        seg.Add(pts[i].p);
+        seg.Add(pts[i + 1].p);
+        if (seg.Meets(l.box))
+          if (const std::vector<collide::Mesh::RayHit> hits =
+                  l.mesh->SegmentAll(local[i], local[i + 1]);
+              !hits.empty()) {
+            const double len = glm::length(d);
+            pass(arc[i] + hits.front().t * len, arc[i] + hits.back().t * len,
+                 0.5 * (hits.front().point + hits.back().point), d,
+                 pts[i].radius);
+          }
+      }
       i++;
       continue;
     }
     size_t j = i;
     while (j + 1 < pts.size() && inside[j + 1])
       j++;
-    // The run's direction across the stretch, and the face's normal at its
-    // middle: the nearest surface from inside the wall.
     const size_t a = i > 0 ? i - 1 : i, b = j + 1 < pts.size() ? j + 1 : j;
-    glm::dvec3 dir = pts[b].p - pts[a].p;
     const size_t m = (i + j) / 2;
-    const glm::dvec3 local = glm::dvec3(l.inverse * glm::dvec4(pts[m].p, 1.0));
-    const collide::Mesh::PointHit c = l.mesh->ClosestTo(local);
-    double sinA = 1.0;
-    if (c.found && glm::length(dir) > 1e-9) {
-      glm::dvec3 n = glm::dmat3(l.world) * (local - c.point);
-      if (glm::length(n) > 1e-9)
-        sinA = std::abs(glm::dot(glm::normalize(dir), glm::normalize(n)));
-    }
-    const double reach = (pts[m].radius + horizonMm) / std::max(sinA, 0.1);
     // Probes are at most a couple of millimetres apart: a step either side.
     const double step =
         std::max(a < i ? arc[i] - arc[a] : 0.0, b > j ? arc[b] - arc[j] : 0.0);
-    const double lo = arc[i] - reach - step, hi = arc[j] + reach + step;
-    for (size_t k = 0; k < pts.size(); k++)
-      if (arc[k] >= lo && arc[k] <= hi)
-        skip[k] = 1;
+    pass(arc[i] - step, arc[j] + step, local[m], pts[b].p - pts[a].p,
+         pts[m].radius);
     i = j + 1;
   }
   return skip;
@@ -163,10 +186,16 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
     return best;
   Box run;
   double rMax = 0.0;
+  bool any = false;
   for (const Probe& pt : pts) {
+    if (!pt.measured)
+      continue;
+    any = true;
     run.Add(pt.p);
     rMax = std::max(rMax, pt.radius);
   }
+  if (!any)
+    return best;
   const double reachOut = horizonMm + rMax;
   const Box within = run.Grown(reachOut);
   for (size_t li = 0; li < m_leaves.size(); li++) {
@@ -183,6 +212,8 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
       FieldGap g;
       double bestHere = std::numeric_limits<double>::infinity();
       for (const Probe& pt : pts) {
+        if (!pt.measured)
+          continue;
         if (pt.p.x < lb.lo.x || pt.p.x > lb.hi.x || pt.p.y < lb.lo.y ||
             pt.p.y > lb.hi.y || pt.p.z < lb.lo.z || pt.p.z > lb.hi.z)
           continue;
@@ -242,6 +273,8 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
     double chainBelow = 0.0;
     for (size_t pi = 0; pi < pts.size(); pi++) {
       const Probe& pt = pts[pi];
+      if (!pt.measured)
+        continue;
       if (!crossed.empty() && crossed[pi]) {
         chain = false;
         continue;
@@ -305,6 +338,17 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
       best = g;
   }
   return best;
+}
+
+std::vector<std::vector<char>>
+Field::Passed(const std::vector<Probe>& pts, double horizonMm,
+              const std::vector<char>& own) const {
+  std::vector<std::vector<char>> out(m_leaves.size());
+  for (size_t li = 0; li < m_leaves.size(); li++)
+    if (li < own.size() && own[li] == 2 && m_leaves[li].mesh &&
+        !m_leaves[li].mesh->Empty())
+      out[li] = Crossed(m_leaves[li], pts, horizonMm);
+  return out;
 }
 
 FieldGap Field::Gap(const glm::dvec3& point, double radius, double horizonMm,
@@ -379,18 +423,22 @@ std::vector<Probe> BranchProbes(const Solved::Branch& b,
     const int k = std::max(1, static_cast<int>(std::ceil(l / 2.0)));
     for (int j = 0; j < k; j++) {
       const double f = static_cast<double>(j) / k;
-      if (skipped(b.sampleS[i] + f * l))
-        continue;
-      pts.push_back({a + f * (z - a), rad});
+      pts.push_back({.p = a + f * (z - a),
+                     .radius = rad,
+                     .measured = !skipped(b.sampleS[i] + f * l)});
       if (arc)
         arc->push_back(b.sampleS[i] + f * l);
     }
   }
-  if (!b.samples.empty() && !skipped(b.sampleS.back())) {
-    pts.push_back({b.samples.back(), rad});
+  if (!b.samples.empty()) {
+    pts.push_back({.p = b.samples.back(),
+                   .radius = rad,
+                   .measured = !skipped(b.sampleS.back())});
     if (arc)
       arc->push_back(b.sampleS.back());
   }
+  if (!pts.empty())
+    pts.front().first = true;
   return pts;
 }
 
@@ -399,7 +447,7 @@ FieldGap Field::Worst(const Route& r, const Solved& s,
                       std::vector<FieldGap>* nearest, Measure m) const {
   std::vector<Probe> pts;
   for (const Solved::Branch& b : s.branches) {
-    std::vector<Probe> more = BranchProbes(b, nodes);
+    const std::vector<Probe> more = BranchProbes(b, nodes);
     pts.insert(pts.end(), more.begin(), more.end());
   }
   std::vector<FieldGap> perLeaf;
@@ -572,6 +620,10 @@ void Leaves::Place(L& l) {
   }
   h.U64(l.mirrored ? 1 : 0);
   h.U64(l.leaf.body);
+  // how a run through its opening is told from one in the metal (Crossed):
+  // a run saved under another rule was steered off a panel it passes
+  if (!l.leaf.passedBy.empty())
+    h.U64(2);
   for (const uint64_t r : l.leaf.passedBy)
     h.U64(r);
   h.U64(l.leaf.fitFor.size());

@@ -1154,11 +1154,14 @@ the route through apart (`Field::Own` marks it 2):
   and keyed by its tip, and every route near a panel missed its [saved
   key](#a-saved-solution) and was solved again at each open.
 - Along the run, the stretch whose centreline is inside the panel, widened
-  either way by (r + clearance) / sin(angle to the face), is not measured
-  against it: within that reach the tube comes near the face's plane only
-  because it passes through the hole there. Beyond it the panel is measured
-  as any body is, so a run that then lies along the panel still fails its
-  clearance naming it.
+  either way by (r + the distance looked to) / sin(angle to the face), is
+  not measured against it: within that reach the tube comes near the face's
+  plane only because it passes through the hole there. Beyond it the panel
+  is measured as any body is, so a run that then lies along the panel still
+  fails its clearance naming it.
+- The stretch is found on the whole centreline (`Crossed`): also where the
+  wall is thinner than the 2 mm between two probes, and next to a stop,
+  where the run is not measured but still passes (`Probe::measured`).
 - Which routes an opening lets through is part of the field's key: adding
   or removing one solves the route again.
 

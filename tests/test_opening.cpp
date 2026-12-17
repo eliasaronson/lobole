@@ -38,6 +38,7 @@
 #include <TopoDS.hxx>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
@@ -982,6 +983,98 @@ TEST_CASE("A route through its own opening is not measured against the "
   REQUIRE(plate->GetFeature(1)->GetError().empty());
   const route::Leaves cutLeaves(a, parts, nullptr);
   CHECK(cutLeaves.Key(all) == keyWith);
+}
+
+TEST_CASE("A route through its own opening is not measured against a sheet "
+          "thinner than the probes' step, nor one it crosses beside a stop",
+          "[opening][route][route_field]") {
+  // Sheets 0.5 and 1.5 mm thick stand between two probes 2 mm apart: none
+  // is inside the metal, and the hose was measured as running through it.
+  const double thick = GENERATE(0.5, 1.5);
+  CAPTURE(thick);
+  auto plate = std::make_unique<Document>();
+  plate->AddFeature(std::make_unique<BoxFeature>("Sheet", glm::dvec3(0.0),
+                                                 thick, 200.0, 200.0));
+  AssemblyDocument a;
+  Occurrence po;
+  po.name = "Skirt";
+  po.partId = 1;
+  po.fixed = true;
+  po.position = {150.2, -100, -100};
+  Opening o;
+  o.id = 20;
+  o.panelOccurrence = a.AddOccurrence(po);
+  OpeningThrough t;
+  t.route = 9;
+  o.through = {t};
+  a.GetOpenings().push_back(o);
+  const assembly::PartResolver parts = [&](uint64_t id,
+                                           uint64_t) -> const Document* {
+    return id == 1 ? plate.get() : nullptr;
+  };
+  route::Box everywhere;
+  everywhere.Add(glm::dvec3(-1e4));
+  everywhere.Add(glm::dvec3(1e4));
+  route::Reach all;
+  all.boxes = {everywhere};
+  const auto field = route::Leaves(a, parts, nullptr).Take(all);
+  Route line;
+  line.id = 9;
+  const auto own = field->Own(line);
+  REQUIRE(own == std::vector<char>{2});
+
+  // Straight through, a probe each 2 mm, none in the metal.
+  std::vector<route::Probe> through;
+  for (int k = 0; k <= 150; k++)
+    through.push_back({.p = {2.0 * k, 0, 0}, .radius = 5.0});
+  through.front().first = true;
+  CHECK_FALSE(field->Least(through, 5.0, own).any);
+  // One probe at a time, as the live preview asks: the stretch is told by
+  // the whole run.
+  const auto passed = field->Passed(through, 5.0, own);
+  REQUIRE(passed.size() == 1);
+  REQUIRE(passed[0].size() == through.size());
+  CHECK(passed[0][75] != 0);
+  CHECK(passed[0][0] == 0);
+
+  // It ends at a stop 6 mm behind the sheet: nothing is measured near the
+  // stop, the crossing among it, and the run before it is not in the metal.
+  std::vector<route::Probe> ends;
+  for (int k = 0; k <= 78; k++)
+    ends.push_back({.p = {2.0 * k, 0, 0}, .radius = 5.0, .measured = k <= 73});
+  ends.front().first = true;
+  CHECK_FALSE(field->Least(ends, 5.0, own).any);
+
+  // The same as a built run is read: the stop 6 mm behind the sheet keeps
+  // the crossing out of what is measured.
+  route::Solved run;
+  route::Solved::Branch b;
+  b.diameterMm = 10.0;
+  b.nodes = {1, 2};
+  b.nodeS = {0.0, 156.0};
+  for (int k = 0; k <= 78; k++) {
+    b.samples.push_back({2.0 * k, 0, 0});
+    b.sampleS.push_back(2.0 * k);
+  }
+  run.branches = {b};
+  route::ResolvedNode stop;
+  stop.id = 2;
+  stop.stop = true;
+  stop.at = {156, 0, 0};
+  stop.stubMm = 2.0;
+  CHECK_FALSE(field->Worst(line, run, {stop}, 5.0).any);
+
+  // Two branches, one ending before the sheet and the next starting behind
+  // it, pass no opening between them: the first lies against the sheet.
+  std::vector<route::Probe> two;
+  for (int k = 0; k <= 74; k++)
+    two.push_back({.p = {2.0 * k, 0, 0}, .radius = 5.0});
+  for (int k = 0; k <= 10; k++)
+    two.push_back({.p = {180.0, 2.0 * k, 0}, .radius = 5.0});
+  two.front().first = two[75].first = true;
+  const route::FieldGap g = field->Least(two, 5.0, own);
+  REQUIRE(g.any);
+  CHECK_THAT(g.gapMm, WithinAbs(2.2 - 5.0, 0.05));
 }
 
 // --- over a motion study
