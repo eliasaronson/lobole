@@ -225,6 +225,14 @@ that family that bends least:
   runs bit for bit). New `nodes` keep the stated spans, by node id: a span
   they no longer fit is refused, named, not dropped; a stop inserted
   inside a span, or the removal of a span's end, is refused naming it.
+- **`nodes` keep the ids of those still in their place.** `set_route
+  {nodes}` replaces the list; a node still at the stop or the point an old
+  one stood at keeps that one's id, whatever its position in the list, and
+  the rest take ids the route has not used (above its highest). What the
+  route keeps of its own -- its spans, segments and wires -- therefore
+  still names the nodes it named. `segments`, `spans` and `wires` given in
+  the same call number the nodes 1, 2, ... in the order `nodes` lists
+  them, as `add_route`'s do.
 - **A stop free to turn (`swivel_deg`).** Its direction is searched within
   its cone (or about its `about` axis) by two angles in turn, each
   candidate built as the solve builds the whole branch, and the one whose

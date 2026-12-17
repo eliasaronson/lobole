@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <set>
 
 using nlohmann::json;
@@ -126,8 +127,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "build. `slack_pct` or `fixed_length_mm` replaces the length mode "
      "(slack_pct 0: taut). `nodes` without `segments` makes it a chain "
      "again; `segments` replaces the tree; `spans` replaces per-span "
-     "lengths (`spans: []` clears); new `nodes` keep the stated spans, "
-     "by node id, and are refused naming a span they no longer fit; "
+     "lengths (`spans: []` clears); a node of `nodes` still at its place "
+     "keeps its id (in this call number them 1, 2, ... as listed) and with "
+     "it the stated spans, one that no longer fits refused; "
      "`wires`, `sleeve`, `fill` as "
      "set_route_wires. `clearance_mm` is kept by the solve, as add_route "
      "says. Returns the route, as add_route does.",
@@ -592,6 +594,39 @@ std::vector<RouteNode> NodesArg(ui::AppState& state, const AssemblyDocument& a,
   uint64_t id = 1;
   for (const json& nj : v)
     out.push_back(ParseNode(state, a, nj, id++));
+  return out;
+}
+
+// The id each of `now` (numbered 1, 2, ... as given) has on a route whose
+// nodes were `was`: a node still at its place -- the same frame, or the same
+// point of the same occurrence -- keeps the id it had, whatever else of it
+// changed; the others take ids the route has not used, so nothing that
+// names an old node by id (a span, a wire, a caller) finds another there.
+std::map<uint64_t, uint64_t> KeptNodeIds(const std::vector<RouteNode>& was,
+                                         const std::vector<RouteNode>& now) {
+  const auto samePlace = [](const RouteNode& a, const RouteNode& b) {
+    return a.kind == b.kind && a.at.occurrenceId == b.at.occurrenceId &&
+           a.at.innerPath == b.at.innerPath &&
+           a.at.anchor.frameId == b.at.anchor.frameId &&
+           (a.kind == RouteNodeKind::Stop || a.pointMm == b.pointMm);
+  };
+  std::map<uint64_t, uint64_t> out;
+  std::set<uint64_t> taken;
+  uint64_t next = 1;
+  for (const RouteNode& n : was)
+    next = std::max(next, n.id + 1);
+  // the one of its name first, where two stand at one place
+  for (const bool named : {true, false})
+    for (const RouteNode& n : now)
+      for (const RouteNode& o : was)
+        if (!out.contains(n.id) && !taken.contains(o.id) && samePlace(n, o) &&
+            (!named || n.name == o.name)) {
+          out[n.id] = o.id;
+          taken.insert(o.id);
+        }
+  for (const RouteNode& n : now)
+    if (!out.contains(n.id))
+      out[n.id] = next++;
   return out;
 }
 
@@ -2356,6 +2391,27 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     }
     ReadRouteFields(p, r, false);
     ReadBundles(p, a, r);
+    if (p.contains("nodes")) {
+      // `segments`, `spans` and `wires` beside `nodes` number them 1, 2, ...
+      // in its order; what the route keeps names them by the ids they had.
+      const auto ids = KeptNodeIds(RouteArg(a, p.at("route")).nodes, r.nodes);
+      for (RouteNode& n : r.nodes)
+        n.id = ids.at(n.id);
+      for (auto& [from, to] : r.segments) {
+        from = ids.at(from);
+        to = ids.at(to);
+      }
+      if (p.contains("spans"))
+        for (RouteSpan& x : r.spans) {
+          x.from = ids.at(x.from);
+          x.to = ids.at(x.to);
+        }
+      if (p.contains("wires"))
+        for (RouteWire& x : r.wires) {
+          x.from = ids.at(x.from);
+          x.to = ids.at(x.to);
+        }
+    }
     // New nodes keep the route's stated spans (by node id); one they no
     // longer fit is refused, not dropped.
     if (p.contains("nodes") && !p.contains("spans") && !r.spans.empty())

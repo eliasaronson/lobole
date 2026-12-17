@@ -198,6 +198,44 @@ TEST_CASE("route_clip_sites finds where clips hold a hose and changes "
                     ContainsSubstring("spacing_mm"));
 }
 
+TEST_CASE("set_route's nodes keep the ids of those still in their place",
+          "[route]") {
+  Rig r;
+  const auto stop = [](const char* occ, const char* frame) {
+    return json{{"stop", {{"occurrence", occ}, {"frame", frame}}}};
+  };
+  const auto via = [](double x) {
+    return json{{"via", {{"occurrence", "Plate"}, {"point_mm", {x, 5, 0}}}}};
+  };
+  const json a = stop("Fitting", "Outlet"), z = stop("Block", "Inlet");
+  const auto ids = [&] {
+    std::vector<uint64_t> out;
+    for (const RouteNode& n : r.R().nodes)
+      out.push_back(n.id);
+    return out;
+  };
+  r.Call("set_route", {{"route", "Hose"}, {"nodes", {a, via(300), z}}});
+  CHECK(ids() == std::vector<uint64_t>{1, 3, 2});
+  // a span stated beside `nodes` numbers them as listed...
+  r.Call("set_route",
+         {{"route", "Hose"},
+          {"nodes", {a, via(300), via(700), z}},
+          {"spans", {{{"from", 1u}, {"to", 4u}, {"slack_pct", 4}}}}});
+  CHECK(ids() == std::vector<uint64_t>{1, 3, 4, 2});
+  REQUIRE(r.R().spans.size() == 1);
+  CHECK(r.R().spans[0].from == 1);
+  CHECK(r.R().spans[0].to == 2);
+  // ...and, kept by the route, is still between the stops it was stated
+  // between when a via point before its end goes
+  r.Call("set_route", {{"route", "Hose"}, {"nodes", {a, via(700), z}}});
+  CHECK(ids() == std::vector<uint64_t>{1, 4, 2});
+  REQUIRE(r.R().spans.size() == 1);
+  CHECK(r.R().spans[0].to == 2);
+  // an id is not handed to another node while its own is replaced
+  r.Call("set_route", {{"route", "Hose"}, {"nodes", {a, via(500), z}}});
+  CHECK(ids() == std::vector<uint64_t>{1, 5, 2});
+}
+
 TEST_CASE("clip_route places the chosen clips, each a stop held by a clip "
           "joint, as one undo step",
           "[route][route_sites]") {
