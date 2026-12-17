@@ -19,6 +19,8 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <Geom_Curve.hxx>
+#include <Geom_Surface.hxx>
 #include <IntTools_Context.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
@@ -27,7 +29,9 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <gp_Dir.hxx>
 #include <gp_Pnt2d.hxx>
+#include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -304,6 +308,173 @@ bool LeftLoose(const CADShape& target, const CADShape& tool,
          !Measure::ToleranceGrowth({target, tool}, {result}).empty();
 }
 
+// Whether `p` is on side `side` (IN or OUT) of `shape` by more than `tol`,
+// measured against its faces, not only classified (LiesOnTool's reason).
+bool ClearlyOn(TopAbs_State side, const gp_Pnt& p, Where& where,
+               const TopoDS_Shape& shape, double tol) {
+  return where.Of(p) == side && !OnBoundary(p, shape, tol);
+}
+
+// A point inside `solid` that is on side `side` of `other` by more than
+// `tol`, found by stepping off `solid`'s faces along their normals; none when
+// no sample is. For what no face can say: which side of `other` a solid is
+// whose faces all lie on its boundary.
+std::optional<gp_Pnt> InsideAndOn(TopAbs_State side, const TopoDS_Shape& solid,
+                                  const TopoDS_Shape& other, double tol) {
+  Bnd_Box box;
+  BRepBndLib::Add(solid, box);
+  if (box.IsVoid())
+    return {};
+  const double size = std::sqrt(box.SquareExtent());
+  Where inSolid(solid, tol), inOther(other, tol);
+  Handle(IntTools_Context) ctx = new IntTools_Context();
+  int sampled = 0;
+  for (TopExp_Explorer f(solid, TopAbs_FACE); f.More() && sampled < 4;
+       f.Next()) {
+    const TopoDS_Face& face = TopoDS::Face(f.Current());
+    gp_Pnt p;
+    gp_Pnt2d uv;
+    gp_Dir n;
+    if (BOPTools_AlgoTools3D::PointInFace(face, p, uv, ctx) != 0 ||
+        !BOPTools_AlgoTools3D::GetNormalToSurface(BRep_Tool::Surface(face),
+                                                  uv.X(), uv.Y(), n))
+      continue;
+    // Deep ones first, where nothing is near a boundary; the short steps
+    // are for a thin solid.
+    bool inside = false;
+    for (const double step : {0.5, 0.25, 0.1, 0.03, 0.01, 1e-3, 1e-4}) {
+      for (const double way : {step * size, -step * size}) {
+        const gp_Pnt q = p.Translated(gp_Vec(n) * way);
+        if (inSolid.Of(q) != TopAbs_IN)
+          continue;
+        inside = true;
+        if (ClearlyOn(side, q, inOther, other, tol) &&
+            !OnBoundary(q, solid, tol))
+          return q;
+      }
+    }
+    sampled += inside ? 1 : 0;
+  }
+  return {};
+}
+
+// `shape`'s solids whose boxes meet `nearBox`, with their boxes.
+std::vector<std::pair<TopoDS_Shape, Bnd_Box>>
+SolidsNear(const CADShape& shape, const Bnd_Box& nearBox) {
+  std::vector<std::pair<TopoDS_Shape, Bnd_Box>> out;
+  for (TopExp_Explorer ex(shape.GetShape(), TopAbs_SOLID); ex.More();
+       ex.Next()) {
+    Bnd_Box box;
+    BRepBndLib::Add(ex.Current(), box);
+    if (!box.IsOut(nearBox))
+      out.emplace_back(ex.Current(), box);
+  }
+  return out;
+}
+
+// A point inside both solids that `wrong` says is wrong, of a grid over the
+// box they share; none found is no proof that there is none. Solids whose
+// boxes only touch, a boss on its plate, are not asked.
+std::optional<gp_Pnt>
+Overlap(const std::pair<TopoDS_Shape, Bnd_Box>& a,
+        const std::pair<TopoDS_Shape, Bnd_Box>& b, double tol,
+        const std::function<bool(const gp_Pnt&)>& wrong = {}) {
+  if (a.second.IsVoid() || b.second.IsVoid())
+    return {};
+  const gp_Pnt a0 = a.second.CornerMin(), a1 = a.second.CornerMax();
+  const gp_Pnt b0 = b.second.CornerMin(), b1 = b.second.CornerMax();
+  double from[3], size[3];
+  for (int i = 0; i < 3; i++) {
+    from[i] = std::max(a0.Coord(i + 1), b0.Coord(i + 1));
+    size[i] = std::min(a1.Coord(i + 1), b1.Coord(i + 1)) - from[i];
+    if (size[i] <= 4.0 * tol)
+      return {};
+  }
+  Where inA(a.first, tol), inB(b.first, tol);
+  // Off the middle and off the quarters, where a part has its symmetry
+  // planes and a point would lie on a face.
+  constexpr double kAt[] = {0.07, 0.29, 0.53, 0.71, 0.93};
+  for (const double x : kAt)
+    for (const double y : kAt)
+      for (const double z : kAt) {
+        const gp_Pnt q(from[0] + x * size[0], from[1] + y * size[1],
+                       from[2] + z * size[2]);
+        if (inB.Of(q) == TopAbs_IN && inA.Of(q) == TopAbs_IN &&
+            (!wrong || wrong(q)) && !OnBoundary(q, a.first, tol) &&
+            !OnBoundary(q, b.first, tol))
+          return q;
+      }
+  return {};
+}
+
+// A point inside two of `shape`'s solids, of those whose boxes meet `nearBox`.
+std::optional<gp_Pnt> OverlapAmong(const CADShape& shape,
+                                   const Bnd_Box& nearBox, double tol) {
+  const auto solids = SolidsNear(shape, nearBox);
+  for (size_t a = 0; a < solids.size(); a++)
+    for (size_t b = a + 1; b < solids.size(); b++)
+      if (auto at = Overlap(solids[a], solids[b], tol))
+        return at;
+  return {};
+}
+
+// A point of a face of `target` that the boolean should have kept and did
+// not: on side `keeps` of `tool` by more than `tol`, and on no face of
+// `result`. A face the result still has, whole or in pieces, shares its
+// surface with one there, so only the faces whose surface is gone are asked:
+// those the boolean deleted, which lie on the other side or on the tool.
+std::optional<gp_Pnt> LostFace(const TopoDS_Shape& target,
+                               const TopoDS_Shape& tool,
+                               const TopoDS_Shape& result, TopAbs_State keeps,
+                               double tol) {
+  std::unordered_set<const Geom_Surface*> left;
+  TopLoc_Location at;
+  for (TopExp_Explorer f(result, TopAbs_FACE); f.More(); f.Next())
+    left.insert(BRep_Tool::Surface(TopoDS::Face(f.Current()), at).get());
+  Where inTool(tool, tol);
+  Bnd_Box toolBox;
+  BRepBndLib::Add(tool, toolBox);
+  Handle(IntTools_Context) ctx = new IntTools_Context();
+  for (TopExp_Explorer f(target, TopAbs_FACE); f.More(); f.Next()) {
+    const TopoDS_Face& face = TopoDS::Face(f.Current());
+    if (left.contains(BRep_Tool::Surface(face, at).get()))
+      continue;
+    if (keeps == TopAbs_IN) {
+      // An intersection drops most of a part's faces for lying elsewhere.
+      Bnd_Box box;
+      BRepBndLib::Add(face, box);
+      if (box.IsOut(toolBox))
+        continue;
+    }
+    gp_Pnt p;
+    gp_Pnt2d uv;
+    // Only a point the same measure finds on the face it was taken from: the
+    // kernel's distance put the middle of an ellipse's arc 1.4 mm off its own
+    // face, and so off every copy of it.
+    const auto isLost = [&] {
+      return ClearlyOn(keeps, p, inTool, tool, tol) &&
+             !OnBoundary(p, result, tol) && OnBoundary(p, face, tol);
+    };
+    if (BOPTools_AlgoTools3D::PointInFace(face, p, uv, ctx) == 0 && isLost())
+      return p;
+    // And halfway along its edges: one point of a ball's face says nothing
+    // of its other half.
+    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+      const TopoDS_Edge& edge = TopoDS::Edge(e.Current());
+      if (BRep_Tool::Degenerated(edge))
+        continue;
+      double from = 0.0, to = 0.0;
+      const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, from, to);
+      if (curve.IsNull())
+        continue;
+      p = curve->Value(0.5 * (from + to));
+      if (isLost())
+        return p;
+    }
+  }
+  return {};
+}
+
 bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
   for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next())
     if (!box.IsOut(BRep_Tool::Pnt(TopoDS::Vertex(v.Current()))))
@@ -312,11 +483,23 @@ bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
 }
 } // namespace
 
+std::optional<glm::dvec3> SolidsOverlapAt(const CADShape& shape) {
+  const Bnd_Box box = BoxOf(shape);
+  if (box.IsVoid())
+    return {};
+  const double tol = std::max(1e-6 * std::sqrt(box.SquareExtent()),
+                              10.0 * Precision::Confusion());
+  const auto at = OverlapAmong(shape, box, tol);
+  if (!at)
+    return {};
+  return glm::dvec3(at->X(), at->Y(), at->Z());
+}
+
 std::string BooleanRefusal(const std::string& feature, BooleanOp op,
                            const std::string& body, const CADShape& target,
                            const CADShape& tool, const CADShape& result,
                            bool wholeChecked,
-                           const topo::BooleanOperands* ranOn) {
+                           const topo::BooleanOperands* ranOn, double fuzzy) {
   if (!result.IsValid())
     return {}; // a failed boolean is the caller's to report
   const double before = target.Volume();
@@ -345,8 +528,10 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
            "': a union cannot shrink what it joins, so the kernel could "
            "not do this fuse; move the tool so it meets the body across a "
            "face rather than ending inside it";
+  double most = 0.0; // what an intersection can hold
   if (op == BooleanOp::Intersect) {
     const double toolVol = tool.Volume();
+    most = std::min(before, toolVol);
     if (after > std::min(before, toolVol) +
                     kVolumeRel * std::max(scale, std::abs(toolVol)))
       return head + "came out LARGER than " +
@@ -395,6 +580,8 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
       bool at = false; // `p` is known (an invalid face's interior point)
       bool kept = false;
       bool threw = false; // the kernel failed on it
+      // Which side of the tool it is on; unset where nothing was asked.
+      std::optional<TopAbs_State> side;
       gp_Pnt p;
     };
     std::vector<Judged> judged(static_cast<size_t>(faces.Extent()));
@@ -416,15 +603,22 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
         j.verdict = Verdict::Invalid;
         return;
       }
-      if (fromTool.Contains(face))
+      if (fromTool.Contains(face)) {
+        j.side = TopAbs_ON;
         return; // the tool's own face, on the tool by definition
+      }
       j.kept = fromTarget.Contains(face);
-      if (j.kept && (op == BooleanOp::Intersect || !AnyVertexIn(face, reach)))
+      if (j.kept && op == BooleanOp::Intersect)
         return;
+      if (j.kept && !AnyVertexIn(face, reach)) {
+        j.side = TopAbs_OUT;
+        return;
+      }
       gp_Pnt2d uv;
       if (BOPTools_AlgoTools3D::PointInFace(face, j.p, uv, ctx) != 0)
         return; // no interior point to judge it by
       const TopAbs_State where = inTool.Of(j.p);
+      j.side = where;
       if (op == BooleanOp::Intersect && where == TopAbs_OUT)
         j.verdict = Verdict::Outside;
       else if (op != BooleanOp::Intersect && where == TopAbs_IN)
@@ -490,6 +684,143 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
              "stop the tool at the face where the surfaces meet, or make "
              "it clearly larger or smaller than what it coincides with";
     }
+
+    // An intersection that holds the whole smaller operand is as large as one
+    // can be: nothing is missing from it and nothing is too much, whatever a
+    // sample says. The classifier is wrong now and then at a seam.
+    if (op == BooleanOp::Intersect && std::abs(after - most) <= tol)
+      return {};
+
+    // A kernel joins what lies within its operands' tolerances and its fuzzy
+    // value, so what the rest measures must be wrong by more than those.
+    double reachTol = ptol;
+    for (const TopoDS_Shape* s : {&target.GetShape(), &tool.GetShape()})
+      reachTol = std::max(reachTol, BRep_Tool::MaxTolerance(*s, TopAbs_VERTEX));
+    reachTol = 2.0 * (reachTol + fuzzy);
+
+    // 3. Where the solids are. A solid of a cut with a face outside the
+    // tool is where it should be, and the faces above have said so for
+    // nearly every solid there is; one whose faces all lie ON the tool's
+    // boundary is either a plug in the tool's own cavity or matter the cut
+    // should have taken, and only a point inside it can say. An
+    // intersection's is the same question the other way out.
+    if (op != BooleanOp::Union) {
+      const TopAbs_State right =
+          op == BooleanOp::Subtract ? TopAbs_OUT : TopAbs_IN;
+      const TopAbs_State wrong =
+          op == BooleanOp::Subtract ? TopAbs_IN : TopAbs_OUT;
+      for (TopExp_Explorer so(result.GetShape(), TopAbs_SOLID); so.More();
+           so.Next()) {
+        bool placed = false;
+        for (TopExp_Explorer f(so.Current(), TopAbs_FACE); f.More() && !placed;
+             f.Next()) {
+          const Judged& j =
+              judged[static_cast<size_t>(faces.FindIndex(f.Current()) - 1)];
+          placed = j.side == right;
+        }
+        if (placed)
+          continue;
+        if (const auto at =
+                InsideAndOn(wrong, so.Current(), tool.GetShape(), reachTol))
+          return head + "made body '" + body +
+                 "' WRONG though it passes BRepCheck: it left a solid of " +
+                 Mm3(CADShape(so.Current()).Volume()) +
+                 (op == BooleanOp::Subtract ? " INSIDE" : " OUTSIDE") +
+                 " the tool, at " + At(*at) + volumes +
+                 ". A tool whose faces all coincide with the body's is the "
+                 "usual cause: make it clearly larger than what it removes";
+      }
+    }
+    // And an intersection's lie inside the body as well.
+    if (op == BooleanOp::Intersect) {
+      for (TopExp_Explorer so(result.GetShape(), TopAbs_SOLID); so.More();
+           so.Next()) {
+        const auto at =
+            InsideAndOn(TopAbs_OUT, so.Current(), target.GetShape(), reachTol);
+        if (at)
+          return head + "made body '" + body +
+                 "' WRONG though it passes BRepCheck: it left a solid of " +
+                 Mm3(CADShape(so.Current()).Volume()) +
+                 " OUTSIDE the body, at " + At(*at) + volumes +
+                 ". Surfaces that coincide are the usual cause: make the tool "
+                 "clearly larger or smaller than what it coincides with";
+      }
+    }
+
+    // 4. Whether it saw the overlap. Solids whose faces coincide can come out
+    // of the kernel as if they were apart: a sphere less that sphere with a
+    // hole in it was the sphere, their union both of them, weighed twice, and
+    // their intersection nothing. So a union's solids near the tool must not
+    // overlap each other, and a cut that took nothing is asked whether the
+    // operands overlap all the same (what one too small for the volume to
+    // show took is gone at the point itself). An intersection is asked
+    // whatever it says, since one of its solids can be missing: a ball
+    // standing on a block, intersected with a copy of the pair, came back as
+    // the block.
+    std::optional<gp_Pnt> overlap;
+    if (op == BooleanOp::Union) {
+      // Nor can a union be smaller than the tool: one came back as the body
+      // alone. A tool of several solids (a pattern's copies) may overlap
+      // itself, and then it weighs more than it fills.
+      const double toolVol = tool.Volume();
+      if (after < toolVol - kVolumeRel * std::max(scale, std::abs(toolVol)) &&
+          !OverlapAmong(tool, reach, reachTol))
+        return "add LOST material of the tool (" + Mm3(toolVol) + ") in '" +
+               feature + "'" + volumes +
+               ": a union cannot be smaller than what it joins, so the kernel "
+               "could not do this fuse; move the tool so it meets the body "
+               "across a face rather than along an edge or a seam";
+      overlap = OverlapAmong(result, reach, reachTol);
+    } else if (op == BooleanOp::Intersect || std::abs(before - after) <= tol) {
+      Where inResult(result.GetShape(), reachTol);
+      const auto wrong = [&](const gp_Pnt& q) {
+        return (inResult.Of(q) == TopAbs_IN) == (op == BooleanOp::Subtract);
+      };
+      for (const auto& a : SolidsNear(target, reach))
+        for (const auto& b : SolidsNear(tool, a.second))
+          if (!overlap)
+            overlap = Overlap(a, b, reachTol, wrong);
+    }
+    if (overlap)
+      return head + "made body '" + body +
+             "' WRONG though it passes BRepCheck: the body and the tool "
+             "overlap at " +
+             At(*overlap) + ", and the result " +
+             (op == BooleanOp::Subtract    ? "still holds all of the body"
+              : op == BooleanOp::Intersect ? "holds nothing there"
+                                           : "counts that twice") +
+             volumes +
+             ". Surfaces that coincide are the usual cause: make the tool "
+             "clearly larger or smaller than what it coincides with";
+
+    // 5. What went missing. Every face of the target the tool does not take
+    // must still be there: a cut or an intersection the kernel could not do
+    // can come back short, or empty, and an empty cut deletes its body. A
+    // union or an intersection must hold the tool's as well; a cut is not
+    // asked, since its tool's ends lie outside the body, every one to be
+    // classified against what may be a whole part.
+    const auto lost = [&](const TopoDS_Shape& of, const TopoDS_Shape& other,
+                          const char* whose, const char* from) -> std::string {
+      const auto at = LostFace(
+          of, other, result.GetShape(),
+          op == BooleanOp::Intersect ? TopAbs_IN : TopAbs_OUT, reachTol);
+      if (!at)
+        return {};
+      return head + "made body '" + body +
+             "' WRONG though it passes BRepCheck: " + whose + " face at " +
+             At(*at) + " lies " +
+             (op == BooleanOp::Intersect ? "inside " : "outside ") + from +
+             " and is gone" + volumes +
+             ". Surfaces that coincide or only touch are the usual cause: "
+             "move the tool clear of them, or through them";
+    };
+    std::string why = lost(ranOn ? ranOn->target : target.GetShape(),
+                           tool.GetShape(), "the body's", "the tool");
+    if (why.empty() && op != BooleanOp::Subtract)
+      why = lost(ranOn ? ranOn->tool : tool.GetShape(), target.GetShape(),
+                 "the tool's", "the body");
+    if (!why.empty())
+      return why;
   } catch (const Standard_Failure& e) {
     LOG_WARN("BooleanRefusal '{}': could not check the result: {}", feature,
              e.GetMessageString());
@@ -626,17 +957,18 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   // thread (LOBOLE_SWEEP_THREADS=1, or a share of one) For runs them in turn.
   // The copies the kernel ran on, for the kept faces' identity.
   topo::BooleanOperands ranOn;
-  const auto check = [&](const CADShape& result) {
+  const auto check = [&](const CADShape& result, double ranFuzzy) {
     if (!extra)
       return BooleanRefusal(feature, op, body, target, tool, result, false,
-                            &ranOn);
+                            &ranOn, ranFuzzy);
     std::string why[2];
     std::exception_ptr thrown[2];
     parallel::For(2, [&](size_t k) {
       try {
-        why[k] = k == 0 ? extra(result)
-                        : BooleanRefusal(feature, op, body, target, tool,
-                                         result, extraChecksWhole, &ranOn);
+        why[k] = k == 0
+                     ? extra(result)
+                     : BooleanRefusal(feature, op, body, target, tool, result,
+                                      extraChecksWhole, &ranOn, ranFuzzy);
       } catch (...) {
         thrown[k] = std::current_exception(); // a worker must not throw
       }
@@ -660,7 +992,7 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   std::string exact =
       failed ? "the kernel could not build it" +
                    (out.error.empty() ? std::string() : " (" + out.error + ")")
-             : check(out.shape);
+             : check(out.shape, fuzzyFirst);
   const bool looseOnly = exact.empty();
   if (looseOnly) {
     if (!LeftLoose(target, tool, out.shape, /*strict=*/false))
@@ -679,7 +1011,7 @@ CheckedBooleanNamed(const std::string& feature, BooleanOp op,
   if (!retry.IsValid())
     again = "the kernel could not build it" +
             (err.empty() ? std::string() : " (" + err + ")");
-  else if (again = check(retry); again.empty())
+  else if (again = check(retry, fuzzy); again.empty())
     again = OutOfBounds(op, target, tool, retry);
   if (again.empty() && op == BooleanOp::Union)
     again = ClosedGap(target, tool, retry, fuzzy);

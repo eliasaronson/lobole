@@ -2951,6 +2951,36 @@ loses the coil"):
   cut through a thin wall that left a self-intersecting wire passed every
   other test ("left body 'Base' with an INVALID face at …").
 
+- **Solids.** A solid whose faces all lie ON the tool's boundary says nothing
+  by its faces: it is the plug in a hollow tool's cavity, which a cut keeps,
+  or matter the cut should have taken. So it is asked at points inside it
+  (`InsideAndOn`). The faces above already place nearly every solid, one face
+  outside the tool being enough, so an ordinary cut asks nothing more.
+- **Overlap.** Solids whose surfaces coincide can come out of OpenCASCADE as
+  if they were apart: a ball less the same ball with a hole beside its middle
+  was the whole ball, their union weighed both, and their intersection was
+  empty. So the solids of a union that lie near the tool must not overlap
+  each other, a cut that took nothing is asked whether the operands share
+  matter all the same, and an intersection smaller than its smaller operand
+  whether it holds what they share: a ball standing on a block, intersected
+  with a copy of the pair, was the block. Asked on a grid over the box the two
+  solids share (`Overlap`), so solids that only touch cost nothing.
+- **What is gone.** A union cannot be smaller than its tool either (unless the
+  tool is of solids that overlap). And a face of the target whose surface no
+  face of the result has must lie in the tool or on it (for an intersection,
+  outside it or on it), or on the result's boundary all the same; of a union
+  and an intersection the tool's faces are asked the same against the target
+  (`LostFace`). A cut the kernel could not do can come back empty, and an
+  empty cut deletes its body.
+
+These three sample, so they can miss, and what they measure must be wrong by
+more than the operands' tolerances and the fuzzy value. Of 18000 booleans on
+6000 random pairs (one to five primitives each on a 5 mm grid, most pairs
+sharing surfaces, every result weighed against a Monte Carlo volume) 49 used
+to be kept wrong, by up to the whole body, and 2 still are, both on an operand
+whose own fuzzy retry lost 83 mm3 of 1996
+([known bugs](../known-bugs.md)).
+
 The faces are judged on every core, each worker with its own classifier and
 context; the first wrong face in the result's face order is the one
 reported, and a face the kernel fails on ends the check where the serial
@@ -3007,6 +3037,11 @@ it, and on a refusal runs it ONCE more with OCC's fuzzy option
 the check runs on: `ApplyBodyMode` add and cut, and the `Boolean` feature
 (union, subtract and intersect), where the retry must also pass the feature's
 BRepCheck, and a result that fails BRepCheck is retried too.
+
+There is no other answer to fall back on. A cut's solid that lies inside the
+tool at the points asked is not dropped from the result: in the ball's case
+above that solid is the whole ball, and the part of it the cut should keep
+would go with it.
 
 - **Kept:** the feature carries a warning, so it reaches the `regen` block of
   the call that made it: the operation "needed OpenCASCADE's fuzzy option at

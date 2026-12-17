@@ -265,6 +265,19 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** a kernel patch, or a sphere built with its seam through the
   point of contact, as a revolve's cut turns its seam out of the way.
 
+### A union kept through the fuzzy retry can be short
+
+- **Symptom:** two cylinders on one axis (r2.5 from x 5 to 15, r5 from x 0 to
+  10, both through y 5, z 5) united with a third along Z (r5 at the origin,
+  z 5 to 20) hold 1913 mm3 where 1996 is right, with the retry's warning and
+  no refusal.
+- **Cause:** the exact union is refused. The retry's is valid and of a
+  volume the operands allow, and the check's samples (`BooleanRefusal`) miss
+  the 83 mm3.
+- **Where:** `CheckedBooleanNamed` (`src/core/BodyMode.cpp`).
+- **Likely fix:** hold a retried union to `V(A) + V(B) - V(A n B)`; that is
+  one more boolean, on a retry only, and the intersection can be wrong too.
+
 ## Interchange
 
 ### An IGES box whose faces miss by more than 1/10000 of its size comes in open

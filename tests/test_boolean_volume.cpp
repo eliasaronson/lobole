@@ -20,8 +20,10 @@
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_TEdge.hxx>
 #include <GeomConvert.hxx>
@@ -40,6 +42,7 @@
 #include <string>
 
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
 // docs/modeling/README.md#a-boolean-is-checked-before-it-is-kept
@@ -678,6 +681,135 @@ TEST_CASE("A retried union does not close a gap between two solids",
     CHECK_THAT(out.refusal, ContainsSubstring("closed a gap of 0.0002 mm"));
   }
   CHECK(refused > 0); // a retry still runs into the gap
+}
+
+namespace {
+CADShape Ball(double x, double y, double z, double r) {
+  return CADShape(BRepPrimAPI_MakeSphere(gp_Pnt(x, y, z), r).Shape());
+}
+
+// What `op` kept on `a` and `b`, judged by volume alone: nothing (it was
+// refused), or a result of `want` mm3. Either is right, and which one it is
+// follows the kernel's version. Returns whether it was refused.
+bool RefusedOrRight(BooleanOp op, const CADShape& a, const CADShape& b,
+                    double want) {
+  const CheckedBoolean out = CheckedBooleanNamed(
+      "Op", op, "Body", a, ElementMap{}, b, ElementMap{}, 9);
+  INFO("op " << static_cast<int>(op) << ": " << out.refusal << out.error);
+  CHECK(out.error.empty());
+  if (!out.refusal.empty())
+    return true;
+  CHECK_THAT(out.shape.Volume(), WithinAbs(want, 1e-3));
+  return false;
+}
+} // namespace
+
+// OpenCASCADE 7.9.3 does not see that a ball and the same ball with a hole
+// beside its middle share their surface: the cut takes nothing, the union is
+// both of them, the intersection is empty. All three are valid solids whose
+// faces lie ON the tool, and all three were kept.
+TEST_CASE("Two balls that share their surface are not kept as if apart",
+          "[boolean]") {
+  const CADShape ball = Ball(10, 0, 15, 10);
+  const CADShape bored(
+      BRepAlgoAPI_Cut(Ball(10, 0, 15, 10).GetShape(),
+                      BRepPrimAPI_MakeCylinder(
+                          gp_Ax2(gp_Pnt(10, 5, 0), gp_Dir(0, 0, 1)), 5.0, 10.0)
+                          .Shape())
+          .Shape());
+  const double whole = 4.0 / 3.0 * M_PI * 1000.0;
+  CHECK_THAT(ball.Volume(), WithinRel(whole, 1e-9));
+  REQUIRE(bored.Volume() < whole - 100.0);
+  REQUIRE(Measure::CheckGeometry(bored).valid);
+  RefusedOrRight(BooleanOp::Subtract, ball, bored, whole - bored.Volume());
+  RefusedOrRight(BooleanOp::Union, ball, bored, whole);
+  RefusedOrRight(BooleanOp::Intersect, ball, bored, bored.Volume());
+  // The same question of one shape: solids that overlap, touch, lie apart.
+  CHECK(SolidsOverlapAt(CADShape::CompoundOf({ball, bored})).has_value());
+  const CADShape a = Box(0, 0, 0, 10, 10, 10);
+  CHECK_FALSE(SolidsOverlapAt(CADShape::CompoundOf(
+      {a, Box(10, 0, 0, 5, 5, 5), Box(50, 0, 0, 5, 5, 5)})));
+  CHECK(SolidsOverlapAt(CADShape::CompoundOf({a, Box(9, 0, 0, 5, 5, 5)})));
+}
+
+// Two balls that cross, fused: the smaller was swallowed whole, half of it
+// outside the larger. And a ball centred on a cylinder's rim, cut by it: the
+// cut took nothing, and the ball came back whole.
+TEST_CASE("A boolean of a ball loses nothing and leaves nothing", "[boolean]") {
+  const CADShape small = Ball(0, 0, 10, 5), large = Ball(0, 10, 5, 10);
+  const double d = std::sqrt(125.0), sum = 15.0, diff = 5.0;
+  const double lens = M_PI * (sum - d) * (sum - d) *
+                      (d * d + 2.0 * d * sum - 3.0 * diff * diff) / (12.0 * d);
+  const double fused = 4.0 / 3.0 * M_PI * (1000.0 + 125.0) - lens;
+  RefusedOrRight(BooleanOp::Union, small, large, fused);
+  RefusedOrRight(BooleanOp::Union, large, small, fused);
+  RefusedOrRight(BooleanOp::Intersect, small, large, lens);
+
+  const CADShape ball = Ball(15, 0, 0, 2.5);
+  const CADShape cylinder(
+      BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(15, 5, 0), gp_Dir(0, 0, 1)), 5, 5)
+          .Shape());
+  const CheckedBoolean cut =
+      CheckedBooleanNamed("Op", BooleanOp::Subtract, "Body", ball, ElementMap{},
+                          cylinder, ElementMap{}, 9);
+  INFO(cut.refusal << cut.error);
+  // A quarter of the ball, less what the rim curves away from it.
+  if (cut.refusal.empty()) {
+    CHECK(cut.shape.Volume() < 0.85 * ball.Volume());
+    CHECK(cut.shape.Volume() > 0.75 * ball.Volume());
+  }
+}
+
+// A ball standing on a block at one point, and an exact copy of the pair:
+// the intersection came back as the block alone.
+TEST_CASE("An intersection does not lose one of its solids", "[boolean]") {
+  const auto pair = [] {
+    return CADShape(BRepAlgoAPI_Fuse(Ball(0, 0, 0, 5).GetShape(),
+                                     Box(-10, -10, -15, 20, 20, 10).GetShape())
+                        .Shape());
+  };
+  const double want = 4000.0 + 4.0 / 3.0 * M_PI * 125.0;
+  const CADShape a = pair(), b = pair();
+  REQUIRE(a.SolidCount() == 2);
+  CHECK_THAT(a.Volume(), WithinRel(want, 1e-9));
+  RefusedOrRight(BooleanOp::Intersect, a, b, want);
+  RefusedOrRight(BooleanOp::Union, a, b, want);
+  RefusedOrRight(BooleanOp::Subtract, a, b, 0.0);
+}
+
+// A cone, two blocks and a bar that share edges and faces, less an exact
+// copy: 2668 of its 4364 mm3 stayed, one valid solid with every face ON the
+// tool, so no face of it lay inside.
+TEST_CASE("A cut leaves no solid that lies inside its tool", "[boolean]") {
+  const auto build = [] {
+    const auto add = [](const TopoDS_Shape& a, const CADShape& b) {
+      return BRepAlgoAPI_Fuse(a, b.GetShape()).Shape();
+    };
+    TopoDS_Shape s = BRepPrimAPI_MakeCone(
+                         gp_Ax2(gp_Pnt(15, 0, 10), gp_Dir(0, 1, 0)), 10, 5, 15)
+                         .Shape();
+    s = add(s, Box(10, 15, 0, 15, 10, 5));
+    s = add(s, Box(5, 10, 15, 10, 5, 2.5));
+    return CADShape(add(s, Box(0, 5, 0, 5, 10, 15)));
+  };
+  const CADShape a = build(), b = build();
+  REQUIRE(Measure::CheckGeometry(a).valid);
+  RefusedOrRight(BooleanOp::Subtract, a, b, 0.0);
+  RefusedOrRight(BooleanOp::Union, a, b, a.Volume());
+  RefusedOrRight(BooleanOp::Intersect, a, b, a.Volume());
+
+  // Any copy left whole is refused, and the plug a hollow tool leaves -- all
+  // its faces on the tool too, and outside it -- is kept.
+  const CADShape block = Box(0, 0, 0, 20, 20, 20), core = Box(5, 5, 5, 9, 9, 9);
+  const std::string why =
+      BooleanRefusal("Cut", BooleanOp::Subtract, "Block", block, block, block);
+  CHECK(why.find("INSIDE the tool") != std::string::npos);
+  const CADShape hollow(
+      BRepAlgoAPI_Cut(block.GetShape(), core.GetShape()).Shape());
+  CHECK_FALSE(
+      RefusedOrRight(BooleanOp::Subtract, block, hollow, 9.0 * 9.0 * 9.0));
+  CHECK_FALSE(RefusedOrRight(BooleanOp::Intersect, block, hollow,
+                             8000.0 - 9.0 * 9.0 * 9.0));
 }
 
 // A cut asks only the bodies its box reaches: one far from the tool keeps

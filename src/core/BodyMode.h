@@ -10,6 +10,7 @@
 #include "core/features/ExtrudeFeature.h" // ExtrudeMode
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,14 +57,20 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
 //   - the result's volume is not negative, and no closed shell of it is the
 //     wrong way round (a solid's outer shell inward, a void outward);
 //   - a Subtract is no larger than `target`, an Intersect no larger than
-//     either operand, a Union no smaller than `target`;
+//     either operand, a Union no smaller than either;
 //   - no face of a cut or a union lies strictly INSIDE the tool, and none of
 //     an intersection outside it — judged for every face the boolean made
 //     and every face of the target it kept whole that reaches into the
 //     tool's box, at one point inside each, against the tool (a sound solid,
 //     and usually a small one). A face that lies on the tool's boundary,
 //     measured, is not inside it, whatever the classifier says
-//     (docs/modeling/README.md#a-face-on-the-tools-boundary).
+//     (docs/modeling/README.md#a-face-on-the-tools-boundary);
+//   - no solid of a cut lies inside the tool, and none of an intersection
+//     outside it, asked of a solid whose faces all lie ON the tool;
+//   - the operands' overlap was seen: no two solids of a union overlap, a
+//     cut that took nothing has nothing to take, and an intersection holds
+//     what was sampled inside both;
+//   - no face the operands should leave is gone.
 // The volumes are the ones the callers need anyway; the rest cost the
 // OM615's build about 2%. Tolerances are relative to the sizes compared.
 // Returns the refusal in user-grade prose naming `feature`, the operation,
@@ -81,10 +88,20 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
 // shapes none is, and every face of the result was checked: O(faces) a
 // boolean, O(n^2) over a pattern of n
 // (docs/performance/README.md#booleans-on-a-growing-body).
+//
+// `fuzzy`: the kernel's fuzzy value, when it ran with one: how far it may
+// have moved a face to meet another.
+//
+// The last three sample, so they can miss a fault and do not invent one.
 [[nodiscard]] std::string BooleanRefusal(
     const std::string& feature, BooleanOp op, const std::string& body,
     const CADShape& target, const CADShape& tool, const CADShape& result,
-    bool wholeChecked = false, const topo::BooleanOperands* ranOn = nullptr);
+    bool wholeChecked = false, const topo::BooleanOperands* ranOn = nullptr,
+    double fuzzy = 0.0);
+
+// A point inside two solids of `shape` at once, sampled from their faces:
+// matter it counts twice. None for solids that touch or lie apart.
+std::optional<glm::dvec3> SolidsOverlapAt(const CADShape& shape);
 
 // A body boolean run through BooleanRefusal, with ONE retry when it is
 // refused, when the kernel does not complete it, or when it is loose where
