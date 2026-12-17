@@ -433,6 +433,7 @@ here; the golden corpus and git history cover them.
 | 300 | A `contact` requirement's measure may carry `a_body` and `b_body`, each a body's name or the id of the feature that created it: the side is that one body of the part its occurrence places ([one body of a part](../inspect/README.md#one-body-of-a-part)). A value that is neither is refused; an older build refuses the keys. Golden `v300-contact-body` |
 | 301 | Relations with two inputs: kinds `sum` and `table_2d`, each written as three `terms` [x, y, driven] and a `constant` (a sum's: ratio_x, ratio_y, −1 and −phase; a table's coefficients unused), a table's grid and values in `table_2d` `{x, y, values, periodic_x, periodic_y}`, each axis in its input's unit (degrees for a turn, mm for a slide) and the values in the driven DOF's, one row per x point. An older build refuses the new kinds by name ([relations with two inputs](../assemblies/relations.md#relations-with-two-inputs)). Golden `assembly/v301-two-input-relations` |
 | 302 | An Extrude's `end_mode` may be `through_all_both`: a cut through every body both ways from its sketch plane, `distance` and `reversed` unused ([extrude](../modeling/README.md#extrude)); an older build refuses the end mode by name. Golden `v302-extrude-through-all-both` |
+| 303 | A beam study (`model: beam`), and each of its `load_cases`, may carry `allowable_mpa` and `buckling_safety_factor` (+ `_expr`), what its members are held to ([what a case allows](../simulation/README.md#what-a-case-allows)); absent on a case = the study's, absent on the study = each member's own yield and 1. Below 0, and either on a solid study, is refused. Golden `simulation/v303-beam-limits` |
 
 ## Pending changes
 
@@ -442,7 +443,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A beam study (`model: beam`), and each of its `load_cases`, may carry `allowable_mpa` and `buckling_safety_factor` (+ `_expr`), what its members are held to ([what a case allows](../simulation/README.md#what-a-case-allows)); absent on a case = the study's, absent on the study = each member's own yield and 1. Below 0, and either on a solid study, is refused. Golden `simulation/vNEXT-beam-limits` |
 
 ## Paths in a project
 

@@ -71,7 +71,7 @@ fem::Participant ParticipantFromJson(const json& pj) {
   return pt;
 }
 
-// vNEXT: what a beam study, or a load case of one, holds its members to
+// v303: what a beam study, or a load case of one, holds its members to
 // (docs/simulation/README.md#what-a-case-allows); each absent when not
 // stated, so every study saved before re-saves as it was.
 void WriteBeamLimits(json& j, const fem::BeamLimits& l) {

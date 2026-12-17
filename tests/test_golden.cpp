@@ -2492,7 +2492,7 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             REQUIRE(l != nullptr);
             CHECK(l->hasDirection == row[2].get<bool>());
           }
-        // What a beam study, or the case named, allows its members (vNEXT).
+        // What a beam study, or the case named, allows its members (v303).
         if (expect.contains("beam_limits"))
           for (const nlohmann::json& row : expect.at("beam_limits")) {
             const fem::Study* st = sim.FindStudy(row[0].get<uint64_t>());
