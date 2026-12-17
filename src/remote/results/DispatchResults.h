@@ -105,6 +105,8 @@ struct StateBody {
   uint64_t created_by;
   std::string material;
   std::string name;
+  // 0 for a mesh body.
+  int solids;
   double volume_mm3;
   std::optional<bool> reference;
   std::optional<uint64_t> mesh;
@@ -112,7 +114,7 @@ struct StateBody {
   std::optional<std::vector<StateBodyFaceLook>> face_appearance;
   std::optional<StateLook> appearance;
 };
-LOBOLE_RESULT(StateBody, bbox_max, bbox_min, created_by, material, name,
+LOBOLE_RESULT(StateBody, bbox_max, bbox_min, created_by, material, name, solids,
               volume_mm3, reference, mesh, mesh_body, face_appearance,
               appearance)
 

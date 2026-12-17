@@ -3362,9 +3362,12 @@ of the seven `--metamorphic` classes:
 - `order`: each `Fillet` or `Chamfer` of two or more edges rebuilt with its
   edges reversed must match outcome, volume within the slack, bbox, and
   element names.
-- `self`: `A - A'` empty, `A u A'` and `A n A'` single valid solids of `V(A)`
-  within A's slack, and `A u A''` (`A''` translated `1e-6` mm along a
-  seeded unit direction) valid in `[V(A), V(A) + area * 1e-6]`.
+- `self`: `A - A'` empty, `A u A'` and `A n A'` valid, of `V(A)` within A's
+  slack and of A's solid count, and `A u A''` (`A''` translated `1e-6` mm
+  along a seeded unit direction) valid within `area * 1e-6` of `V(A)`: each
+  face of that union is one copy's or the other's. `A'` is the design run
+  again in the same part, and in a part of its own when the second run did
+  not give A (an add of it can land in the first body).
 - `split`: a `Split` at the mid-plane of the largest extent produces valid
   pieces whose volumes sum to `V(A)` within the slack.
 - `step`: `export_step` + `import_step(keep_origin: true)` preserves validity,

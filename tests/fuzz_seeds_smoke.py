@@ -53,7 +53,6 @@ SEEDS = list(range(40))
 # not reach it (tools/fuzz.py's report names those as not run).
 OPEN_METAMORPHIC = {
     3: "self",  # passes after a minute in the exact boolean, near the timeout
-    25: "self",
 }
 
 # OpenCASCADE version prefix -> {seed: the class that kernel fails it as}.

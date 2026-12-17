@@ -621,8 +621,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "kind:string", remote::NoFlags,
      remote::Returns<remote::CancelJobAnswer>()},
     {"get_state",
-     "Full snapshot: features (with errors), bodies (volume_mm3, the bbox "
-     "measured off the surfaces, as mass_properties'), "
+     "Full snapshot: features (with errors), bodies (volume_mm3, solids, the "
+     "bbox measured off the surfaces, as mass_properties'), "
      "selection, camera (its `distance` in mm; on a --headless instance "
      "an open's exact fit waits for the first look, and until then the "
      "camera says `fit_pending: true` and omits distance, position and "
@@ -2718,6 +2718,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       remote::StateBody& entry = out.bodies.emplace_back();
       entry.name = body.name;
       entry.volume_mm3 = body.shape.Volume();
+      entry.solids = body.IsMesh() ? 0 : body.shape.SolidCount();
       entry.material = body.material;
       entry.created_by = body.createdBy;
       entry.bbox_min = remote::Xyz(min);

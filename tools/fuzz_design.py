@@ -836,8 +836,13 @@ def _deep_internal(diag):
 
 
 def _solids(b):
+    """A body's solid count. A body without one is the harness's own fault
+    and raises: read as 1, it once failed every self-union of a body of two
+    solids, and agreed with any one-solid body."""
     s = b.get("solids")
-    return 1 if s is None else s
+    if s is None:
+        raise RuntimeError(f"body {b.get('name')!r} carries no solid count")
+    return s
 
 
 # How far two volumes of the SAME solid, built two ways, may honestly
@@ -1388,8 +1393,7 @@ def check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
             raise Failure("self", f"{label} invalid: {geom.get('bodies')}")
         if len(bodies) != 1:
             raise Failure("self", f"{label} left {len(bodies)} bodies")
-        if bodies[0].get("solids") != a_solids and _solids(bodies[0]) != (
-                1 if a_solids is None else a_solids):
+        if _solids(bodies[0]) != a_solids:
             raise Failure("self", f"{label} solids {_solids(bodies[0])} "
                           f"vs {a_solids}")
         if abs(bodies[0]["volume_mm3"] - va) > tol:
@@ -1399,19 +1403,22 @@ def check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
         raise Failure("self", f"A u A'' invalid: {nudged_geom.get('bodies')}")
     if len(nudged_bodies) != 1:
         raise Failure("self", f"A u A'' left {len(nudged_bodies)} bodies")
-    if _solids(nudged_bodies[0]) != (1 if a_solids is None else a_solids):
+    if _solids(nudged_bodies[0]) != a_solids:
         raise Failure("self", f"A u A'' solids {_solids(nudged_bodies[0])} "
                       f"vs {a_solids}")
+    # A'' lies within 1e-6 mm of A, and a boolean's fuzzy retry takes faces
+    # that close for one face and keeps either copy's, so the union is up to
+    # that far inside A too.
     vn = nudged_bodies[0]["volume_mm3"]
-    hi = va + area_a * 1e-6
-    if vn < va - tol or vn > hi + tol:
+    lo, hi = va - area_a * 1e-6, va + area_a * 1e-6
+    if vn < lo - tol or vn > hi + tol:
         raise Failure("self", f"A u A'' volume {vn!r} outside "
-                      f"[{va!r}, {hi!r}]")
+                      f"[{lo!r}, {hi!r}]")
 
 
 def check_self(run, d, mrng, sent_all, final, area_map, slack_map=None):
     """Self-boolean checks: A - A' empty, A u A' and A n A' equal A,
-    and A u A'' (moved 1e-6 mm) in [V(A), V(A) + area * 1e-6]."""
+    and A u A'' (moved 1e-6 mm) in V(A) -+ area * 1e-6."""
     if not final or not sent_all:
         return
     counts = {}
@@ -1445,10 +1452,14 @@ def check_self(run, d, mrng, sent_all, final, area_map, slack_map=None):
         b2_err = True
     now_a = [b for b in run.bodies() if b["created_by"] == a_id]
     now_ap = [b for b in run.bodies() if b["created_by"] == a_prime_id]
+    # Both must be A: an add or a pattern of the second run lands in the last
+    # body its box meets, which may be the first A, and the A' it then misses
+    # is a solid short. A - A' is that solid, rightly.
     use_derived_ap = (
         b2_err
         or len(now_a) != 1 or len(now_ap) != 1 or bool(others)
-        or abs(now_a[0]["volume_mm3"] - va) > 1e-9 * max(va, 1.0))
+        or any(abs(b["volume_mm3"] - va) > 1e-9 * max(va, 1.0)
+               or _solids(b) != a_solids for b in (now_a[0], now_ap[0])))
     if use_derived_ap:
         d.request("new_project", {})
         run.call("batch", {"calls": sent_all})
@@ -1670,9 +1681,8 @@ def check_step_metamorphic(run, d, design, final, orig_els, step_records):
         imported = run.call("import_step", {"path": step_path,
                                             "keep_origin": True})
         geom = run.call("check_geometry", {})
-        # The import's own digest, not get_state's bodies: get_state carries
-        # no `solids`, so every re-imported body read as one solid and a
-        # body of two disjoint solids failed against its own digest.
+        # The import's own digest: the bodies as the call that made them
+        # answered, as the built ones' are.
         reimp_info = _sorted_step_info(
             imported.get("digest", {}).get("bodies") or run.bodies(),
             run.elements(), _volume_slack(run))
@@ -2328,6 +2338,21 @@ def self_test():
     expect_class("self", lambda: check_self_results(
         1000.0, 600.0, 1, empty_sub, [box], valid_g,
         [box], valid_g, [dict(box, volume_mm3=1000.01)], valid_g))
+    expect_class("self", lambda: check_self_results(
+        1000.0, 600.0, 1, empty_sub, [box], valid_g,
+        [box], valid_g, [dict(box, volume_mm3=999.99)], valid_g))
+    # A body of two solids: its union with itself has two, and one is wrong.
+    two = dict(box, solids=2)
+    check_self_results(1000.0, 600.0, 2, empty_sub, [two], valid_g,
+                       [two], valid_g, [dict(two)], valid_g)
+    expect_class("self", lambda: check_self_results(
+        1000.0, 600.0, 2, empty_sub, [box], valid_g,
+        [two], valid_g, [two], valid_g))
+    try:
+        _solids({"name": "Base", "volume_mm3": 1000.0})
+        problems.append("a body without a solid count read as one solid")
+    except RuntimeError:
+        pass
     # 5. split
     p1 = dict(box, volume_mm3=500.0)
     p2 = dict(box, volume_mm3=500.0)
