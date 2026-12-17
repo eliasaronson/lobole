@@ -683,6 +683,36 @@ TEST_CASE("A spacer that would run through another body is refused, and the "
   REQUIRE(out.at("clips").size() == 3);
   for (const json& c : out.at("clips"))
     CHECK(std::abs(c.at("at_mm")[0].get<double>() - 500.0) > 20.0);
+  // route_clip_sites, told the spacer, lists only sites clip_route takes
+  json look = ask;
+  look.erase("dry_run");
+  look["rejected"] = true;
+  const json sites = r.Call("route_clip_sites", look);
+  size_t listed = 0, turnedDown = 0;
+  for (const json& s : sites.at("supports"))
+    for (const json& c : s.at("candidates")) {
+      listed++;
+      json one = ask;
+      one.erase("on");
+      one.erase("spacing_mm");
+      one["sites"] = {{{"at_mm", c.at("at_mm")}, {"on", "Plate"}}};
+      CHECK_NOTHROW(r.Call("clip_route", one));
+    }
+  for (const json& c : sites.at("rejected"))
+    turnedDown += c.at("rule") == "spacer" ? 1 : 0;
+  CHECK(listed > 0);
+  CHECK(turnedDown > 0);
+  // and a spacer that does not fill the stand-off stands nowhere
+  Document& spacer = *ui::PartDocById(r.state, r.spacerPart);
+  auto* box = dynamic_cast<BoxFeature*>(spacer.GetFeatures().back().get());
+  REQUIRE(box != nullptr);
+  box->depth = 30.0;
+  spacer.Regenerate();
+  ui::SolveActiveAssembly(r.state);
+  look["max_stand_off_mm"] = 40.0;
+  const json none = r.Call("route_clip_sites", look);
+  CHECK(none.at("chosen").empty());
+  CHECK(none.at("unsupported").size() == 3);
 }
 
 TEST_CASE("A spacer leaning with a hard line stands on a tube its foot runs "

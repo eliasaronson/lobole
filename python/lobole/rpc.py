@@ -358,7 +358,7 @@ COLUMNS: dict[str, str] = {
     'renderer_start': '',
     'report_evidence': 'rows:object[]',
     'reset_layout': '',
-    'route_clip_sites': 'route:int|string, on:any[], spacing_mm?:number>0, from?:int|string, to?:int|string, clip?:object, reach_mm?:number>0, width_mm?:number>0, bore_mm?:number>0, max_stand_off_mm?:number>=0, keep_clear?:any[], study?:int, rejected?:bool',
+    'route_clip_sites': 'route:int|string, on:any[], spacing_mm?:number>0, from?:int|string, to?:int|string, clip?:object, reach_mm?:number>0, width_mm?:number>0, bore_mm?:number>0, max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, study?:int, rejected?:bool',
     'route_report': 'route?:int|string, study?:int, studies?:int[], centreline?:bool, clearance_to?:any[], directions?:bool',
     'rt_build': '',
     'run_motion_study': 'study:int>=0, async?:bool, include_poses?:bool, leave_at?:string|int, leave_at_deg?:number, leave_at_mm?:number, outlive_client?:bool, recompute?:bool, trace?:object[]',
@@ -2427,6 +2427,7 @@ class RouteClipSitesParams(TypedDict):
     bore_mm: NotRequired[float]
     max_stand_off_mm: NotRequired[float]
     keep_clear: NotRequired[Sequence[Any]]
+    spacer: NotRequired[Mapping[str, Any]]
     study: NotRequired[int]
     rejected: NotRequired[bool]
 

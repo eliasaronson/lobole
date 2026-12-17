@@ -4785,13 +4785,14 @@ class Route(dict):
 
     def sites(self, on, clip=None, spacing_mm=None, keep_clear=None,
               max_stand_off_mm=None, study=None, reach_mm=None,
-              width_mm=None, rejected=False) -> dict[str, Any]:
+              width_mm=None, rejected=False, spacer=None) -> dict[str, Any]:
         """Where clips can hold it (route_clip_sites,
         docs/assemblies/routing.md#clip-sites): `on` the occurrences a clip
         may be fixed to (occurrences, paths or ids), `clip` {part, frame,
         seat, bolt?} -- or `reach_mm` and `width_mm` -- at `spacing_mm`
-        (unset: its max_unsupported_mm). Reads only: `supports`, `chosen`,
-        `unsupported`, `longest_mm`."""
+        (unset: its max_unsupported_mm); `spacer` {part, frame}: a place
+        standing off is one only where it fills that. Reads only:
+        `supports`, `chosen`, `unsupported`, `longest_mm`."""
         self._asm.activate()
         kw = self._clip_args({"route": self["id"]}, on, clip, spacing_mm,
                              keep_clear, max_stand_off_mm, study)
@@ -4801,6 +4802,8 @@ class Route(dict):
             kw["width_mm"] = float(width_mm)
         if rejected:
             kw["rejected"] = True
+        if spacer is not None:
+            kw["spacer"] = dict(spacer)
         return self._asm.app.route_clip_sites(**kw)
 
     def clip(self, clip, on=None, sites=None, spacing_mm=None,

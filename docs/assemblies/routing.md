@@ -855,7 +855,7 @@ fields; `src/ui/RouteClips.cpp` in the app).
 route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
                   clip?: {part, frame, seat, bolt?} | reach_mm + width_mm
                   (+ bore_mm?), max_stand_off_mm?, keep_clear?: [paths],
-                  study?, rejected?}
+                  spacer?: {part, frame}, study?, rejected?}
 ```
 
 - **How many supports, and where along the run.** The supports wanted are
@@ -990,14 +990,17 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   unless `spacer` names what fills it: a part whose `frame` is on its face
   against the surface, Z toward the clip, as thick along that Z as the
   stand-off to within half the run's diameter; the spacer is placed on
-  the surface and the clip on the spacer. A spacer that would run into a
-  body under `keep_clear` (the one it stands on aside) turns its site down
-  (`spacer`), in the search as at a site given.
+  the surface and the clip on the spacer. A spacer that does not fill the
+  stand-off, or would run into a body under `keep_clear` (the one it stands
+  on aside), turns the place down (`spacer`): the same judgement
+  (`route::SiteAt`) in `route_clip_sites {spacer}`, in this search and at a
+  site given, so a site listed for a spacer is one it stands at.
 - **Names.** A clip or spacer is named after its part and numbered on from
   the highest of that part's name in the assembly ("P-clip 4"), so clips
   of several calls never share one.
-- **The stop.** The clip's bore frame is inserted into the route where it
-  falls (`insert_route_node`): a hose then runs through the clip; a stop
+- **The stop.** The clips' bore frames are inserted into the route where they
+  fall, all at once (`ui::InsertRouteNodes`, as `insert_route_node` puts in
+  one): a hose then runs through the clip; a stop
   inside a stated span is refused, as insert_route_node refuses it. The
   routes are solved with the stops in the run, once: the assembly solve
   that places the clips leaves them (`ui::RouteSyncHeld`), since every
@@ -1817,10 +1820,8 @@ panel `src/ui/RoutePanel.cpp`).
 - **A tree's breakout is held at half the spacing**, which is safe but
   asks a clip near each breakout that a careful placement on the branches
   might not need; `from`/`to` bound only a chain's search.
-- **A spacer is judged by `clip_route` alone.** `route_clip_sites` is given
-  no spacer, so a site it lists may be one whose spacer runs into a body
-  on its way there; `clip_route`, which is, refuses it. The bolt's way is
-  judged only where the bolt is fitted ("cannot be passed through to
+- **The bolt's way is not judged by the search**, only where the bolt is
+  fitted ("cannot be passed through to
   layers beyond"). The car's generator checks each
   clip, spacer and bolt it places with `interference` against the bodies
   about it, takes the step back on an overlap, and tries the window's

@@ -112,7 +112,7 @@ struct SiteCandidate {
   // "" when it is a candidate; else the rule it breaks, in words
   std::string rule;     // "stub", "bend", "turn", "square", "edge",
                         // "too_near", "too_far", "clearance", "inside",
-                        // "motion"
+                        // "spacer", "motion"
   std::string rejected; // the sentence
   int sample = -1;      // the motion sample a "motion" rejection is at
   bool checkedOverMotion = false;
@@ -155,7 +155,9 @@ struct SitesIn {
   const Field* on = nullptr;        // the bodies a clip may be fixed to
   const Field* keepClear = nullptr; // the bodies its clip keeps clear of
   SiteMotionCheck overMotion;
-  // Under a clip that stands off by what it fills: kept clear as the clip is.
+  // Under a clip that stands off: such a place is a site only where it fills
+  // the stand-off (its thickness within half the run's diameter of it) clear
+  // of `keepClear`.
   std::optional<SpacerShape> spacer;
 };
 

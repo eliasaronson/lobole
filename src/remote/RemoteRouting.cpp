@@ -261,7 +261,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "within that play (at least 1 degree), no nearer than the clip's "
      "reach and no further than reach plus `max_stand_off_mm` (unset: the "
      "reach), and the clip there keeps clear of `keep_clear` [paths] "
-     "(unset: every body but the one it sits on). The clip is `clip` "
+     "(unset: every body but the one it sits on). With `spacer` {part, "
+     "frame}, a place that stands off is one only where the spacer fills "
+     "it, as clip_route judges it. The clip is `clip` "
      "{part, frame (its bore, a Frame with a route bore), seat (a Frame on "
      "the face it is fixed by, Z out of it), bolt?}: its reach (bore axis "
      "to seat plane), width (its box along the bore) and bore read off the "
@@ -277,7 +279,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "that take no clip, held by those round them) and `longest_mm`; "
      "`rejected: true` lists "
      "every place turned down with its `rule` (stub, turn, bend, square, "
-     "edge, inside, too_near, too_far, clearance, motion) and `reason`. "
+     "edge, inside, too_near, too_far, clearance, spacer, motion) and "
+     "`reason`. "
      "`study` (a motion study, its run stored and current) scores a "
      "candidate on a body moving relative to the run's stops over its "
      "samples: clipped there, the run held as cut and built at each sample "
@@ -287,8 +290,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "route:int|string, on:any[], spacing_mm?:number>0, from?:int|string, "
      "to?:int|string, clip?:object, reach_mm?:number>0, "
      "width_mm?:number>0, bore_mm?:number>0, "
-     "max_stand_off_mm?:number>=0, keep_clear?:any[], study?:int, "
-     "rejected?:bool",
+     "max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, "
+     "study?:int, rejected?:bool",
      Deferrable, Returns<RouteClipSites>()},
     {"clip_route",
      "Places clips along a route. Route `route` (id or name) of the active "

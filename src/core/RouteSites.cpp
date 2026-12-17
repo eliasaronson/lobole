@@ -310,6 +310,16 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
                    ", more than the " + Mm(in.maxStandOffMm) + " allowed";
       return c;
     }
+    if (in.spacer && std::abs(c.standOffMm - in.spacer->heightMm) >
+                         0.5 * in.solved->section.odMm) {
+      c.rule = "spacer";
+      c.rejected = "the run stands " + Mm(c.standOffMm) + " off '" + leaf.path +
+                   "', and the spacer is " + Mm(in.spacer->heightMm) +
+                   " thick: the clip on it would hold the run " +
+                   Mm(std::abs(c.standOffMm - in.spacer->heightMm)) +
+                   " off where it passes";
+      return c;
+    }
   } else {
     // seated: the bore stands the clip's reach off the surface, on it
     c.boreFrame = ClipBoreFrame(in.clip, c.foot + c.normal * in.clip.reachMm,
@@ -389,9 +399,7 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
       }
     }
   }
-  if (in.spacer && in.spacer->mesh && in.keepClear && c.standOffMm > 0.0 &&
-      std::abs(c.standOffMm - in.spacer->heightMm) <=
-          0.5 * in.solved->section.odMm) {
+  if (in.spacer && in.spacer->mesh && in.keepClear && c.standOffMm > 0.0) {
     const glm::dmat4 xf =
         SpacerFootFrame(*in.route, in.clip, *in.spacer, c.foot, a.t, c.normal) *
         in.spacer->meshToFoot;
