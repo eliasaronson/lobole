@@ -50,11 +50,31 @@ struct ClipShape {
       1.0}; // the mesh's (the part's) frame into the bore frame
 };
 
+// A spacer under a clip that stands off its surface: how much of the
+// stand-off it fills, and its body in the frame on its face against the
+// surface (Z toward the clip).
+struct SpacerShape {
+  double heightMm = 0.0;
+  std::shared_ptr<const collide::Mesh> mesh;
+  glm::dmat4 meshToFoot{1.0};
+};
+
 // How far a run may turn under a clip of `clip`'s width before it no longer
 // passes through its bore: the play the bore leaves over the width
 // (atan((bore - od) / width)), at least kSquareDeg.
 inline constexpr double kSquareDeg = 1.0; // clip_off_straight's axis tolerance
 double ClipPlayDeg(const ClipShape& clip, double odMm);
+
+// Where a spacer's foot frame stands under a clip at `foot` on a surface
+// facing the run along `n`: its Z the clip seat's normal, its X along the
+// run. A hard line's clip lies along its straight, leaning off the surface
+// by as much as the run does, and the spacer leans with it (welded or bonded
+// at that angle) so the bolt through the clip's ear stays on the spacer's
+// hole; a hose's or cable's clip is turned square (ClipAxis), and the spacer
+// stands square off the surface.
+glm::dmat4 SpacerFootFrame(const Route& r, const ClipShape& clip,
+                           const SpacerShape& spacer, const glm::dvec3& foot,
+                           const glm::dvec3& t, const glm::dvec3& n);
 
 // The clip's bore frame in the assembly at a site: its origin at `origin`,
 // its Z along the run's direction `t`, its seat toward -`n` (the surface's
@@ -135,6 +155,8 @@ struct SitesIn {
   const Field* on = nullptr;        // the bodies a clip may be fixed to
   const Field* keepClear = nullptr; // the bodies its clip keeps clear of
   SiteMotionCheck overMotion;
+  // Under a clip that stands off by what it fills: kept clear as the clip is.
+  std::optional<SpacerShape> spacer;
 };
 
 struct Sites {

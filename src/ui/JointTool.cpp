@@ -454,11 +454,24 @@ TouchingPlan PlanJointWhereTouching(AppState& state, const Mate& asked,
   });
   plan.pairs = t.pairs.size();
   if (t.pairs.empty()) {
+    if (before == 0)
+      plan.crossings = std::move(t.crossings);
     if (before > 0)
       plan.why = "'" + A.path + "' and '" + B.path +
                  "' touch, but not on the face named; they touch on " +
                  std::to_string(before) +
                  " face pair(s) -- leave the face out to see them";
+    else if (!plan.crossings.empty())
+      plan.why = "'" + A.path + "' and '" + B.path +
+                 "' run into each other: their faces cross and none lies on "
+                 "another, so there is no pair to join. Place the part on the "
+                 "other, or name the face on each side to join them as they "
+                 "stand";
+    else if (t.gapMm && *t.gapMm <= attach::kJointTouchMm)
+      plan.why = "'" + A.path + "' and '" + B.path + "' touch, but " +
+                 (t.unnamed ? "on a face without a name, which cannot carry a "
+                              "joint"
+                            : "no two of their faces face each other there");
     else if (t.gapMm)
       plan.why = "'" + A.path + "' and '" + B.path + "' are " +
                  std::format("{:.3f}", *t.gapMm) +

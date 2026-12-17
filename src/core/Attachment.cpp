@@ -2151,7 +2151,8 @@ double ContactArea(const TopoDS_Face& face, const TopoDS_Face& other) {
 void TouchingBetweenBodyRecs(const BodyRec& x, const glm::dmat4& wa,
                              const BodyRec& y, const glm::dmat4& wb,
                              double& nearest, std::vector<Touching::Pair>& out,
-                             size_t* exactCount, bool alreadyWithin) {
+                             size_t* exactCount, bool alreadyWithin,
+                             Touching* why = nullptr) {
   if (!x.mesh || !y.mesh || x.mesh->Empty() || y.mesh->Empty())
     return;
   const TopLoc_Location la = LocOf(wa), lb = LocOf(wb);
@@ -2196,8 +2197,11 @@ void TouchingBetweenBodyRecs(const BodyRec& x, const glm::dmat4& wa,
     const auto na = x.body.elementMap.names.find(static_cast<int>(p.a));
     const auto nb = y.body.elementMap.names.find(static_cast<int>(p.b));
     if (na == x.body.elementMap.names.end() ||
-        nb == y.body.elementMap.names.end())
+        nb == y.body.elementMap.names.end()) {
+      if (why != nullptr)
+        why->unnamed = true;
       continue; // a face nothing can name cannot carry a joint
+    }
     // Facing each other where they meet: not a side standing on a
     // plate along its bottom edge.
     BRepExtrema_DistShapeShape where(fa, fb, Extrema_ExtFlag_MIN);
@@ -2205,12 +2209,17 @@ void TouchingBetweenBodyRecs(const BodyRec& x, const glm::dmat4& wa,
       continue;
     const auto nA = NormalAt(fa, where.PointOnShape1(1));
     const auto nB = NormalAt(fb, where.PointOnShape2(1));
-    if (!nA || !nB || glm::dot(*nA, *nB) > -0.9)
+    if (!nA || !nB)
       continue;
     Touching::Pair tp;
     tp.a = ElementRef{x.body.createdBy, na->second};
     tp.b = ElementRef{y.body.createdBy, nb->second};
     tp.gapMm = *d;
+    if (glm::dot(*nA, *nB) > -0.9) {
+      if (why != nullptr)
+        why->crossings.push_back({std::move(tp), *nA, *nB});
+      continue;
+    }
     tp.contactMm2 =
         Area(fa) <= Area(fb) ? ContactArea(fa, fb) : ContactArea(fb, fa);
     out.push_back(std::move(tp));
@@ -2297,7 +2306,7 @@ Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b) {
   for (const auto& x : ra)
     for (const auto& y : rb)
       TouchingBetweenBodyRecs(*x, a.world, *y, b.world, nearest, out.pairs,
-                              nullptr, /*alreadyWithin=*/false);
+                              nullptr, /*alreadyWithin=*/false, &out);
   SortTouchingPairs(out.pairs);
   if (out.pairs.empty() && std::isfinite(nearest))
     out.gapMm = nearest;

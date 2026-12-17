@@ -117,6 +117,27 @@ glm::dvec3 ClipAxis(const Route& r, const glm::dvec3& t, const glm::dvec3& n) {
   return glm::length(s) > 1e-9 ? glm::normalize(s) : t;
 }
 
+glm::dmat4 SpacerFootFrame(const Route& r, const ClipShape& clip,
+                           const SpacerShape& spacer, const glm::dvec3& foot,
+                           const glm::dvec3& t, const glm::dvec3& n) {
+  const glm::dvec3 ax = ClipAxis(r, t, n);
+  glm::dvec3 ns = n - glm::dot(n, ax) * ax;
+  ns = glm::length(ns) > 1e-9 ? glm::normalize(ns) : n;
+  glm::dvec3 x = ax - glm::dot(ax, ns) * ns;
+  x = glm::length(x) > 1e-9
+          ? glm::normalize(x)
+          : glm::normalize(glm::cross(n, std::abs(n.z) < 0.9
+                                             ? glm::dvec3(0, 0, 1)
+                                             : glm::dvec3(1, 0, 0)));
+  const double lift = clip.reachMm + spacer.heightMm;
+  glm::dmat4 w(1.0);
+  w[0] = glm::dvec4(x, 0.0);
+  w[1] = glm::dvec4(glm::cross(ns, x), 0.0);
+  w[2] = glm::dvec4(ns, 0.0);
+  w[3] = glm::dvec4(foot + n * lift - ns * lift, 1.0);
+  return w;
+}
+
 double ClipPlayDeg(const ClipShape& clip, double odMm) {
   const double bore = clip.boreMm > 0.0 ? clip.boreMm : odMm;
   const double play =
@@ -364,6 +385,24 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
       if (least < 0.0) {
         c.rule = "clearance";
         c.rejected = "the clip would run into '" + c.clearOf + "'";
+        return c;
+      }
+    }
+  }
+  if (in.spacer && in.spacer->mesh && in.keepClear && c.standOffMm > 0.0 &&
+      std::abs(c.standOffMm - in.spacer->heightMm) <=
+          0.5 * in.solved->section.odMm) {
+    const glm::dmat4 xf =
+        SpacerFootFrame(*in.route, in.clip, *in.spacer, c.foot, a.t, c.normal) *
+        in.spacer->meshToFoot;
+    for (const FieldLeaf& k : in.keepClear->Leaves()) {
+      if (!k.mesh ||
+          (k.root == leaf.root && k.inner == leaf.inner && k.body == leaf.body))
+        continue; // the surface its foot stands on
+      if (in.spacer->mesh->Overlaps(xf, *k.mesh, k.world)) {
+        c.rule = "spacer";
+        c.rejected = "the spacer under the clip would run into '" + k.path +
+                     "' on its way from '" + leaf.path + "'";
         return c;
       }
     }

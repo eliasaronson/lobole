@@ -83,6 +83,8 @@ struct TouchingPlan {
   bool alike = false; // refused for several pairs alike (`all` would join)
   size_t pairs = 0;   // the touching pairs found (on the faces given)
   std::string aPath, bPath;
+  // no pair faces each other, but these meet (attach::Touching::Crossing)
+  std::vector<attach::Touching::Crossing> crossings;
 };
 TouchingPlan PlanJointWhereTouching(AppState& state, const Mate& asked,
                                     bool all);

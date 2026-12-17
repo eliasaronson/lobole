@@ -260,8 +260,18 @@ struct Touching {
     double gapMm = 0.0;
     double contactMm2 = 0.0;
   };
+  // Two named faces that meet without facing each other there: one part's
+  // face runs through the other's (a foot that leans into the surface it
+  // stands on), with each one's outward normal where they meet.
+  struct Crossing {
+    Pair pair;
+    glm::dvec3 normalA{0.0}, normalB{0.0};
+  };
   std::vector<Pair> pairs;
   std::optional<double> gapMm; // set when `pairs` is empty
+  // told when `pairs` is empty, for what a joint refused on `gapMm` 0 says
+  std::vector<Crossing> crossings;
+  bool unnamed = false; // they meet on a face nothing can name
 };
 Touching TouchingFaces(const assembly::FlatInstance& a,
                        const assembly::FlatInstance& b);

@@ -61,7 +61,8 @@ struct Rig {
   uint64_t route = 0;
 
   explicit Rig(double seatMm = 20.0, bool block = false,
-               RouteKind kind = RouteKind::Hose, bool tube = false) {
+               RouteKind kind = RouteKind::Hose, bool tube = false,
+               double tubeRadiusMm = 18.5) {
     state.document = std::make_unique<Document>();
     state.commands = std::make_unique<CommandStack>();
     ui::EnsureParts(state);
@@ -72,10 +73,10 @@ struct Rig {
     AddFrame(*state.document, "Inlet", {0, 0, 0}, {-1, 0, 0}, 12.0);
     const uint64_t partB = state.parts.back().id;
     ui::AddPart(state, "Plate");
-    if (tube) // a 37 mm tube along the run, its top 21.5 mm under it
-      state.document->AddFeature(
-          std::make_unique<CylinderFeature>("Plate", glm::dvec3(-100, -40, 0.3),
-                                            glm::dvec3(1, 0, 0), 18.5, 1200.0));
+    if (tube) // a tube along the run, its top 21.5 mm under it
+      state.document->AddFeature(std::make_unique<CylinderFeature>(
+          "Plate", glm::dvec3(-100, -21.5 - tubeRadiusMm, 0.3),
+          glm::dvec3(1, 0, 0), tubeRadiusMm, 1200.0));
     else
       state.document->AddFeature(std::make_unique<BoxFeature>(
           "Plate", glm::dvec3(-100, -30, -50), 1200.0, 10.0, 100.0));
@@ -541,4 +542,107 @@ TEST_CASE("A site that stands off a curved surface reports its stand-off to "
   REQUIRE(dry.at("clips").size() == 1);
   CHECK_THAT(dry.at("clips")[0].at("stand_off_mm").get<double>(),
              WithinAbs(exact - 15.0, 1e-6));
+}
+
+TEST_CASE("Clips placed by two calls never share a name",
+          "[route][route_sites]") {
+  Rig r(15.0);
+  const auto place = [&](double x) {
+    const json out =
+        r.Call("clip_route",
+               {{"route", "Hose"},
+                {"clip", r.Clip()},
+                {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}},
+                {"sites", {{{"at_mm", {x, 0.0, 0.0}}, {"on", "Plate"}}}}});
+    REQUIRE(out.at("clips").size() == 1);
+    const json& c = out.at("clips")[0];
+    const auto name = [&](const char* k) {
+      return r.state.assembly->FindById(c.at(k).get<uint64_t>())->name;
+    };
+    return std::pair{name("occurrence"), name("spacer")};
+  };
+  CHECK(place(200.0) ==
+        std::pair<std::string, std::string>{"P-clip 1", "Spacer 1"});
+  CHECK(place(500.0) ==
+        std::pair<std::string, std::string>{"P-clip 2", "Spacer 2"});
+  // numbered on from the highest, not into a gap another call may name
+  Occurrence renamed;
+  renamed.name = "P-clip 7";
+  renamed.partId = r.clipPart;
+  renamed.position = {0, 300, 0};
+  r.state.assembly->AddOccurrence(renamed);
+  CHECK(place(800.0).first == "P-clip 8");
+}
+
+TEST_CASE("A spacer that would run through another body is refused, and the "
+          "search passes its site over",
+          "[route][route_sites]") {
+  // the seat 15 mm under the bore, the plate 20: a strip 3 mm thick stands
+  // in the 5 mm between them round x 500, clear of the clip
+  Rig r(15.0);
+  ui::AddPart(r.state, "Strip");
+  r.state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Strip", glm::dvec3(480, -19, -30), 40.0, 3.0, 60.0));
+  r.state.document->Regenerate();
+  const uint64_t part = r.state.parts.back().id;
+  ui::SetActivePart(r.state, r.asmSlot);
+  Occurrence strip;
+  strip.name = "Strip";
+  strip.partId = part;
+  strip.fixed = true;
+  r.state.assembly->AddOccurrence(strip);
+  ui::SolveActiveAssembly(r.state);
+  const size_t occs = r.state.assembly->GetOccurrences().size();
+  json ask = {{"route", "Hose"},
+              {"clip", r.Clip()},
+              {"keep_clear", {"Strip"}},
+              {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}},
+              {"sites", {{{"at_mm", {500.0, 0.0, 0.0}}, {"on", "Plate"}}}}};
+  for (const bool dry : {true, false}) {
+    ask["dry_run"] = dry;
+    CHECK_THROWS_WITH(r.Call("clip_route", ask),
+                      ContainsSubstring("the spacer under the clip would run "
+                                        "into 'Strip"));
+  }
+  CHECK(r.state.assembly->GetOccurrences().size() == occs);
+  // chosen by the search: the support whose middle the strip stands at is
+  // held beside it
+  ask.erase("sites");
+  ask["on"] = {"Plate"};
+  ask["spacing_mm"] = 300.0;
+  ask["dry_run"] = true;
+  const json out = r.Call("clip_route", ask);
+  REQUIRE(out.at("clips").size() == 3);
+  for (const json& c : out.at("clips"))
+    CHECK(std::abs(c.at("at_mm")[0].get<double>() - 500.0) > 20.0);
+}
+
+TEST_CASE("A spacer leaning with a hard line stands on a tube its foot runs "
+          "into",
+          "[route][route_sites]") {
+  // the foot's edge dips into the round surface: the two cross there, and
+  // no face of one lies on one of the other (refused as 0.000 mm apart)
+  for (const double yaw : {0.0, 30.0, 45.0, 60.0})
+    for (const double deg : {-15.0, -11.0, -9.0, -6.0, 6.0, 9.0, 11.0, 15.0}) {
+      if (std::abs(deg) * std::cos(yaw * M_PI / 180.0) > 10.0)
+        continue; // more than the clip's bore has play for
+      INFO("turned " << yaw << " degrees, leaning " << deg);
+      Rig r(15.0, false, RouteKind::Rigid, true, 8.0);
+      const glm::dquat q =
+          glm::angleAxis(deg * M_PI / 180.0, glm::dvec3(0, 0, 1)) *
+          glm::angleAxis(yaw * M_PI / 180.0, glm::dvec3(0, 1, 0));
+      const glm::dvec3 c(500.0, -20.0, 0.0);
+      Occurrence* tube = r.state.assembly->FindById(r.plateOcc);
+      tube->orientation = q;
+      tube->position = c - q * c;
+      ui::SolveActiveAssembly(r.state);
+      const json out = r.Call(
+          "clip_route",
+          {{"route", "Hose"},
+           {"clip", r.Clip()},
+           {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}},
+           {"sites", {{{"at_mm", {500.0, 0.0, 0.0}}, {"on", "Plate"}}}}});
+      REQUIRE(out.at("clips").size() == 1);
+      CHECK(out.at("clips")[0].at("mates").size() == 2);
+    }
 }

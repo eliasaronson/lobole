@@ -36,6 +36,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -424,6 +425,34 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
   if (std::string w = Ready(s); !w.empty())
     return fail(w);
   const Route& r = s.route;
+  // The spacer, read before the sites: a site it cannot stand at is refused.
+  glm::dmat4 spacerFrame{1.0};
+  if (ask.spacer) {
+    Document* sp = PartDocById(state, ask.spacer->partId);
+    if (sp == nullptr)
+      return fail("no spacer part " + std::to_string(ask.spacer->partId));
+    const FrameFeature* f = FrameOf(*sp, ask.spacer->frameId);
+    if (f == nullptr)
+      return fail("the spacer's `frame` is no Frame of '" +
+                  PartName(state, ask.spacer->partId) +
+                  "': name the Frame on its face against the surface, its Z "
+                  "toward the clip");
+    spacerFrame = f->Matrix();
+    const std::optional<CADShape> shape = PartShape(*sp);
+    if (!shape)
+      return fail("the spacer '" + PartName(state, ask.spacer->partId) +
+                  "' has no body");
+    auto mesh = collide::Cached(*shape);
+    if (!mesh || mesh->Empty())
+      mesh = collide::Mesh::Build(*shape);
+    route::SpacerShape under;
+    under.meshToFoot = glm::inverse(spacerFrame);
+    under.heightMm = BoxIn(*mesh, under.meshToFoot).hi.z;
+    under.mesh = mesh;
+    if (!(under.heightMm > 0.0))
+      return fail("the spacer stands nothing out along its frame's Z");
+    s.in.spacer = std::move(under);
+  }
   // The sites: given, each judged again where it is, or the search's.
   std::vector<route::SiteCandidate> sites;
   if (ask.sites.empty()) {
@@ -504,30 +533,6 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
     return fail("to bolt it, the clip names `bolt`: a Frame of '" +
                 PartName(state, ask.search.clip->partId) +
                 "' where the bolt's head bears, its Z along the bolt");
-  double spacerT = 0.0;
-  glm::dmat4 spacerFrame{1.0};
-  if (ask.spacer) {
-    Document* sp = PartDocById(state, ask.spacer->partId);
-    if (sp == nullptr)
-      return fail("no spacer part " + std::to_string(ask.spacer->partId));
-    const FrameFeature* f = FrameOf(*sp, ask.spacer->frameId);
-    if (f == nullptr)
-      return fail("the spacer's `frame` is no Frame of '" +
-                  PartName(state, ask.spacer->partId) +
-                  "': name the Frame on its face against the surface, its Z "
-                  "toward the clip");
-    spacerFrame = f->Matrix();
-    const std::optional<CADShape> shape = PartShape(*sp);
-    if (!shape)
-      return fail("the spacer '" + PartName(state, ask.spacer->partId) +
-                  "' has no body");
-    auto mesh = collide::Cached(*shape);
-    if (!mesh || mesh->Empty())
-      mesh = collide::Mesh::Build(*shape);
-    spacerT = BoxIn(*mesh, glm::inverse(spacerFrame)).hi.z;
-    if (!(spacerT > 0.0))
-      return fail("the spacer stands nothing out along its frame's Z");
-  }
   const route::ClipShape& clip = s.in.clip;
   const double od = s.section.odMm;
   for (size_t i = 0; i < sites.size(); i++) {
@@ -554,35 +559,16 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
                                 "{} off '{}': name a `spacer` that fills it "
                                 "(or another site)",
                                 c.sMm, Mm(c.standOffMm), c.on));
-      if (std::abs(c.standOffMm - spacerT) > 0.5 * od)
+      if (std::abs(c.standOffMm - s.in.spacer->heightMm) > 0.5 * od)
         return fail(std::format(
             "the site at {:.0f} mm along the run stands {} off '{}', and the "
             "spacer is {} thick: the clip on it would hold the run {} off "
             "where it passes",
-            c.sMm, Mm(c.standOffMm), c.on, Mm(spacerT),
-            Mm(std::abs(c.standOffMm - spacerT))));
-      lift += spacerT;
-      // the spacer's face on the surface, its Z toward the clip, its X
-      // along the run. Its Z is the clip seat's normal: a hard line's clip
-      // lies along its straight, leaning off the surface by as much as the
-      // run does, and the spacer leans with it (welded or bonded at that
-      // angle) so the bolt through the clip's ear stays on the spacer's
-      // hole; a hose's or cable's clip is turned square (ClipAxis), and the
-      // spacer stands square off the surface.
-      const glm::dvec3 ax = route::ClipAxis(r, c.direction, n);
-      glm::dvec3 ns = n - glm::dot(n, ax) * ax;
-      ns = glm::length(ns) > 1e-9 ? glm::normalize(ns) : n;
-      glm::dvec3 x = ax - glm::dot(ax, ns) * ns;
-      x = glm::length(x) > 1e-9
-              ? glm::normalize(x)
-              : glm::normalize(glm::cross(n, std::abs(n.z) < 0.9
-                                                 ? glm::dvec3(0, 0, 1)
-                                                 : glm::dvec3(1, 0, 0)));
-      glm::dmat4 w(1.0);
-      w[0] = glm::dvec4(x, 0.0);
-      w[1] = glm::dvec4(glm::cross(ns, x), 0.0);
-      w[2] = glm::dvec4(ns, 0.0);
-      w[3] = glm::dvec4(f + n * lift - ns * lift, 1.0);
+            c.sMm, Mm(c.standOffMm), c.on, Mm(s.in.spacer->heightMm),
+            Mm(std::abs(c.standOffMm - s.in.spacer->heightMm))));
+      lift += s.in.spacer->heightMm;
+      const glm::dmat4 w =
+          route::SpacerFootFrame(r, clip, *s.in.spacer, f, c.direction, n);
       p.spacerAt = w * glm::inverse(spacerFrame);
     }
     const glm::dmat4 bore = route::ClipBoreFrame(
@@ -614,17 +600,32 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
     out.clear();
     return fail(w + " (nothing was placed)");
   };
-  const std::string clipName = PartName(state, ask.search.clip->partId);
+  // numbered on from the highest of the part's already there, so that two
+  // calls never give two clips one name
+  const auto numbered = [&](uint64_t partId) {
+    const std::string name = PartName(state, partId);
+    uint64_t last = 0;
+    for (const Occurrence& o : state.assembly->GetOccurrences()) {
+      if (!o.name.starts_with(name + " "))
+        continue;
+      const char* from = o.name.data() + name.size() + 1;
+      const char* end = o.name.data() + o.name.size();
+      uint64_t k = 0;
+      if (const auto [p, ec] = std::from_chars(from, end, k);
+          ec == std::errc() && p == end)
+        last = std::max(last, k);
+    }
+    return std::format("{} {}", name, last + 1);
+  };
   for (size_t i = 0; i < out.size(); i++) {
     Occurrence o;
-    o.name = std::format("{} {}", clipName, i + 1);
+    o.name = numbered(ask.search.clip->partId);
     o.partId = ask.search.clip->partId;
     SetPlacement(o, out[i].clipAt);
     out[i].clip = state.assembly->AddOccurrence(o);
     if (sites[i].standOffMm > 0.0) {
       Occurrence sp;
-      sp.name =
-          std::format("{} {}", PartName(state, ask.spacer->partId), i + 1);
+      sp.name = numbered(ask.spacer->partId);
       sp.partId = ask.spacer->partId;
       SetPlacement(sp, out[i].spacerAt);
       out[i].spacer = state.assembly->AddOccurrence(sp);
@@ -651,7 +652,8 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
                       w);
   }
   for (size_t i = 0; i < out.size(); i++) {
-    const auto join = [&](const Connector& a,
+    // `down`: the way a's seat faces, into b
+    const auto join = [&](const Connector& a, const glm::dvec3& down,
                           const Connector& b) -> std::string {
       Mate asked;
       asked.joint = MateJoint{JointKind::Clip, std::nullopt};
@@ -659,9 +661,22 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       asked.name = "Clip";
       asked.a = a;
       asked.b = b;
-      const TouchingPlan plan = PlanJointWhereTouching(state, asked, false);
-      if (plan.chosen.empty())
-        return plan.why;
+      TouchingPlan plan = PlanJointWhereTouching(state, asked, false);
+      if (plan.chosen.empty()) {
+        // A seat that leans with a hard line runs into a round or leaning
+        // surface along its edge, and crosses it rather than lying on it:
+        // held by the face that is the seat and the one it faces most.
+        const attach::Touching::Crossing* on = nullptr;
+        for (const attach::Touching::Crossing& c : plan.crossings)
+          if (glm::dot(c.normalA, down) > 0.99 &&
+              glm::dot(c.normalA, c.normalB) < 0.0 &&
+              (on == nullptr || glm::dot(c.normalA, c.normalB) <
+                                    glm::dot(on->normalA, on->normalB)))
+            on = &c;
+        if (on == nullptr)
+          return plan.why;
+        plan.chosen = {on->pair};
+      }
       std::string w;
       const std::vector<uint64_t> ids =
           AddJointsWhereTouching(state, asked, plan, &w);
@@ -678,7 +693,8 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       Connector surf;
       surf.occurrenceId = sites[i].onRoot;
       surf.innerPath = sites[i].onInner;
-      if (std::string w = join(under, surf); !w.empty())
+      const glm::dvec3 foot(-(out[i].spacerAt * spacerFrame[2]));
+      if (std::string w = join(under, foot, surf); !w.empty())
         return rollBack(
             std::format("clip {}'s spacer on '{}': ", i + 1, sites[i].on) + w);
     } else {
@@ -706,7 +722,9 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
                           fit.mates.end());
       continue;
     }
-    if (std::string w = join(clipC, under); !w.empty())
+    const glm::dvec3 seat(out[i].clipAt * boreF->Matrix() *
+                          glm::dvec4(clip.seatDir, 0.0));
+    if (std::string w = join(clipC, seat, under); !w.empty())
       return rollBack(
           std::format("clip {} on '{}': ", i + 1,
                       out[i].spacer ? std::string("its spacer") : sites[i].on) +

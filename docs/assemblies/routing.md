@@ -990,7 +990,12 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   unless `spacer` names what fills it: a part whose `frame` is on its face
   against the surface, Z toward the clip, as thick along that Z as the
   stand-off to within half the run's diameter; the spacer is placed on
-  the surface and the clip on the spacer.
+  the surface and the clip on the spacer. A spacer that would run into a
+  body under `keep_clear` (the one it stands on aside) turns its site down
+  (`spacer`), in the search as at a site given.
+- **Names.** A clip or spacer is named after its part and numbered on from
+  the highest of that part's name in the assembly ("P-clip 4"), so clips
+  of several calls never share one.
 - **The stop.** The clip's bore frame is inserted into the route where it
   falls (`insert_route_node`): a hose then runs through the clip; a stop
   inside a stated span is refused, as insert_route_node refuses it. The
@@ -999,7 +1004,9 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   route near a clip would be built against a run about to change.
 - **What holds it.** A `clip` joint mate where the clip touches the
   surface ([joints and attachment](README.md#joints-and-attachment), its
-  faces found where they touch), and the spacer's own to the surface; or,
+  faces found where they touch), and the spacer's own to the surface (a
+  seat leaning with a hard line dips an edge into a round surface and
+  crosses it there: held by the seat's face and the one it faces); or,
   with `fasten`, a bolt through the clip's `bolt` frame and the holes
   already in the clip and the surface (`fit_fastener {through}`, its size
   and standard), whose fastened mates hold it. Drilling them is refused
@@ -1785,10 +1792,11 @@ panel `src/ui/RoutePanel.cpp`).
 - **A tree's breakout is held at half the spacing**, which is safe but
   asks a clip near each breakout that a careful placement on the branches
   might not need; `from`/`to` bound only a chain's search.
-- **A spacer is not judged for clearance.** The search keeps the clip
-  clear of `keep_clear`, not the spacer under it; a spacer that meets
-  something shows as its bolt refused ("cannot be passed through to
-  layers beyond") or in the clash sweep. The car's generator checks each
+- **A spacer is judged by `clip_route` alone.** `route_clip_sites` is given
+  no spacer, so a site it lists may be one whose spacer runs into a body
+  on its way there; `clip_route`, which is, refuses it. The bolt's way is
+  judged only where the bolt is fitted ("cannot be passed through to
+  layers beyond"). The car's generator checks each
   clip, spacer and bolt it places with `interference` against the bodies
   about it, takes the step back on an overlap, and tries the window's
   other sites, the other bodies there and the clip's other hand
