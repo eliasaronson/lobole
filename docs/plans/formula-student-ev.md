@@ -17,16 +17,15 @@ reviews asked for that is not built yet.
   cockpit is a firewalled duct now: README "The tractive system outside
   the TSAC".) Where they leave the frame the motor leads are the car's
   cable routes, checked over the motion (README "The harness").
-- **The TSAL is not seen from everywhere (EV 4.10.8)**: one lamp (EV
-  4.10.1), read per direction (the whole lens from at least one eye 1.6
-  m up within 3 m, the main hoop alone excused within 10 deg of its
-  plane: README "The TSAL and EV 4.10.8's reading"). Ahead of the main
-  hoop on an arm off its right leg it is seen from 299 of 360 directions;
-  the rear diagonals are hidden by the hoop's bend and the plane V and
-  braces, wherever EV 4.10.7 lets it hang. A wide top with the braces at
-  its corners overloads the top in the SES main hoop case (575 MPa
-  against 180).
-- **The car is 254.5 kg (255.2 with the allowance) against the spec's 205**, which this layout cannot
+- **The TSAL is not seen from everywhere (EV 4.10.8)**: the one lamp (EV
+  4.10.1), just behind the main hoop's top bar, is hidden in 74 of 360
+  directions, by the hoop, the plane V and the braces and by nothing else
+  on the car. No place EV 4.10.7 allows passes on this frame; the one
+  that passes (an open portal top, the braces' heads down its legs, no
+  plane V) overloads the main hoop 4.2 times in its SES case, 2.9 with
+  an X under the lamp
+  (README "The TSAL and EV 4.10.8's reading" has the search).
+- **The car is 257.5 kg (258.2 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
   147 kg of it. Of the levers the first round left, the rear wing's
@@ -57,11 +56,12 @@ fixed by its owner.
    asked yet). Left: the rear motor leads made the car's routes like the
    front ones (they are still checked as temporary routes on the
    generator's bodies' ends); and the interlock wires along them.
-10. **The TSAL**: the frame's part of it (the lamp's place is searched,
-    `fs_systems.TSAL_*`): first where the SES puts the main hoop's load
-    (the top's centre or where the braces land); then the plane V's apex
-    off the top's centre, or a wide top with the braces at its corners if
-    it holds that load, re-checked by the rays (`stage_systems.tsal_visibility`).
+10. **The TSAL**: two answers from outside the model decide it. Where the
+    SES puts the main hoop's load: spread to the top's corners, an open
+    portal top may hold, and a lamp centred in it hides nothing. And
+    whether the officials excuse a member in the hoop's plane (the plane
+    V) as they do the hoop. Either way the lamp moves only after the
+    frame's beam cases pass and the row (`fs_sight.tsal_groups`) reads 0.
 11. **A cooling test** of one circuit (radiator, pump, cold plate) before
     the sidepods are laid up, against `fs_systems_calc`'s assumptions.
 12. **Mass, what is left**: the frame tabs checked and lightened (an
