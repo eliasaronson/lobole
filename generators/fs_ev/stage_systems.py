@@ -126,26 +126,16 @@ def build_body(d, b):
                       "sketch_id": sk, "distance": b["t"],
                       "mode": "new_body", "end_mode": "blind"})
         # notches: openings that cross the outline, cut through it (a
-        # sketch's loop may not cross its outline)
-        for k_, cp in enumerate(b.get("cuts") or []):
-            o_ = np.asarray(b["o"], float) - n * 0.5
-            sk = add(d, {"type": "Sketch",
-                         "name": f"{b['name']} notch {k_ + 1}",
-                         "plane": {"origin": [float(c) for c in o_],
-                                   "normal": b["n"], "uAxis": b["u"]},
-                         "entities": T._poly(cp)})
-            add(d, {"type": "Extrude", "name": f"{b['name']} notch {k_ + 1}",
-                    "sketch_id": sk, "distance": float(b["t"]) + 1.0,
-                    "mode": "cut", "end_mode": "blind"})
-        # the bodies a seal closes round, cut out of it as solids (its
-        # inside is each body itself: fs_systems.edge_trims)
-        for k_, ob in enumerate(b.get("cut_bodies") or []):
-            ob = dict(ob, name=f"{b['name']} cut {k_ + 1} {ob.get('name', '')}")
-            tid = build_body(d, ob)
-            fid = add(d, {"type": "Boolean",
-                          "name": f"{b['name']} less {k_ + 1}",
-                          "target_id": fid, "tool_id": tid,
-                          "op": "subtract"})
+        # sketch's loop may not cross its outline), each as a body taken
+        # from this one: an extrusion that cuts goes through every body
+        # made before it, and one sheet's notch slotted its neighbours
+        cuts = [{"k": "plate", "name": f"notch {k_ + 1}",
+                 "o": [float(c) for c in np.asarray(b["o"], float) - n * 0.5],
+                 "u": b["u"], "n": b["n"], "poly": cp, "holes": [],
+                 "t": float(b["t"]) + 1.0}
+                for k_, cp in enumerate(b.get("cuts") or [])]
+        fid = less_bodies(d, dict(b, cut_bodies=cuts + list(
+            b.get("cut_bodies") or [])), fid)
         # a tube's own section cut through it (a seal round the tube: its
         # bore is the tube, not a polygon beside it)
         for k_, (pts_, od_) in enumerate(b.get("cut_pipes") or []):
@@ -343,8 +333,21 @@ def build_body(d, b):
             add(d, {"type": "Extrude", "name": f"{b['name']} hole {k_ + 1}",
                     "sketch_id": sk, "distance": float(dist),
                     "mode": "cut", "end_mode": "blind"})
-        return fid
+        return less_bodies(d, b, fid)
     raise SystemExit(f"unknown body kind {k}")
+
+
+def less_bodies(d, b, fid):
+    """The bodies a seal closes round (`cut_bodies`) cut out of it as
+    solids: its inside is each body itself (fs_systems.edge_trims)."""
+    for k_, ob in enumerate(b.get("cut_bodies") or []):
+        ob = dict(ob, name=f"{b['name']} cut {k_ + 1} {ob.get('name', '')}")
+        tid = build_body(d, ob)
+        fid = add(d, {"type": "Boolean",
+                      "name": f"{b['name']} less {k_ + 1}",
+                      "target_id": fid, "tool_id": tid,
+                      "op": "subtract"})
+    return fid
 
 
 BUILD_ERRORS = []

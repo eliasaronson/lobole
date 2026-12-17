@@ -1631,6 +1631,40 @@
    ],
    "r": 14.0,
    "mirror": true
+  },
+  {
+   "name": "front coolant hose clip post (supply)",
+   "points": [
+    [
+     160.6,
+     247.1,
+     407.7
+    ],
+    [
+     196.1,
+     309.7,
+     405.3
+    ]
+   ],
+   "r": 5.0,
+   "mirror": true
+  },
+  {
+   "name": "front coolant hose clip post (return)",
+   "points": [
+    [
+     160.6,
+     248.4,
+     441.0
+    ],
+    [
+     211.5,
+     345.5,
+     437.3
+    ]
+   ],
+   "r": 5.0,
+   "mirror": true
   }
  ],
  "tray_holes": [],

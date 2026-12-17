@@ -2068,22 +2068,35 @@ tallest driver's body under that plane, against the TS firewalls and the
 covers below (`fs_sight.WATER_COVERS`), each counted only with its
 rating recorded on its part (`service_max_c`: the aluminium 100 C, the FR-4
 130 C, the silicone 200 C, the cover panels', sidepods' and cockpit
-surround's layup 100 C). On the built car it fails (810 038 of 24.6
-million lines, 2026-12-15): the covers below, as parts, leave lines past
-their edges that the polygons the generator cast against closed, through
-the shield's cut-outs round the radiator's spacers and bolts and the
-pump's bracket, through the seat and between the frame's tubes ([what the
-app found](#lines-of-sight-and-envelopes)).
+surround's layup 100 C). On the built car **it passes**: no line from
+any of the 28 sources reaches the driver (5 262 025 lines; before the
+trims 114 467 of the same lines did, from 26 of them). What closed it, in the order
+of the lines each took: the cut-outs' trims, the closing plate's wing
+ahead of the sidepod, the tubes' sleeves and seals at the shrouds, and
+the openings one sheet's notch had cut in its neighbours.
 
 - **Edge trims** (`fs_systems.edge_trims`, `Coolant cover edge trims
   (silicone)`, a body per cut-out): each of the shield wall's cut-outs
   that closes round a part passing it is filled with silicone cast in
   place (DOWSIL 736 RTV: 260 C continuous, `service_max_c` 200) round
   that part's own solid and bonded to the cut-out's edges (a `bond`
-  joint to the wall: unjoined, the attachment check read them floating), over the cut-outs of what passes alone (filled
-  corner to corner, a cut-out that had taken in a screw's hole took the
-  screw in). The lid has none: its cut-outs are round the cockpit
-  surround's and the sidepods' screws, which other stages make. No clip
+  joint to the wall: unjoined, the attachment check read them floating),
+  over the cut-outs of what passes alone (filled corner to corner, a
+  cut-out that had taken in a screw's hole took the screw in). A bolt that
+  runs in a spacer or a foot leaves the trim cast on that: cut for the
+  bolt's washer too, it stood 1 mm off the spacer all round. A wall's own
+  cut-out is not widened for the trim of the wall beside it.
+  The inverter hoses' shrouds have them too, where their front, rear and
+  top close round the frame's lower rail and the SIS rear diagonal (the
+  ground stud's tab stands clear of the rear face: it is on the left
+  only, and its notch left the right's mirrored trim in the right's
+  sheet). A frame tube is no cover, and the diagonal crosses
+  the shroud's corner: a silicone sleeve on it between the front and the
+  top (`SLEEVE_T`) closes what came in through its section. The catch
+  cans' guards have one, the closing plate a strip along its edge by the
+  side panel, the header tanks' bolts a seal in their holes. The lid has
+  none: its cut-outs are round the cockpit surround's and the sidepods'
+  screws, which other stages make. No clip
   stands in a trim (`no_clip_points`, the trim's half-diagonal and 12 mm:
   the brake line's P-clip, its stand-off and screw, were placed on the
   frame's tube where the line crosses the wall, inside the trim cast before
@@ -2101,21 +2114,39 @@ app found](#lines-of-sight-and-envelopes)).
   stops at z 335 and a recess (a ledge out to y 305, a wall there up to
   the lid, its two ends) keeps the arm outside it; ahead of the wall a
   strip over the side panel's top and a closing plate at x 186 from the
-  side panel to the sidepod inlet's inner edge (y 305: it blocks none of
-  the inlet). The pump, the radiator and the header tank stand outboard of
+  side panel out to y 350 (z 90 to 370, `SHIELD["wing"]`; y 305 above and
+  below), a silicone bead on its outer edge: the radiators saw the
+  driver's feet past its edge and through the side panel's openings for
+  the suspension. It shades the sidepod's inlet by 45 mm of its inner
+  side, which the cooling numbers do not know (they take the inlet's
+  area); the suspension stays 45 mm off it. The pump, the radiator and the header tank stand outboard of
   it: the pump's foot 18 mm (was 6), the header tank's plate on the
   shield's outer face, both through cut-outs that close round them; every
   tab, foot and tube that crosses it passes through such a cut-out
-  (`fs_systems._sheet_cutouts`).
+  (`fs_systems._sheet_cutouts`). The right shield is the left's mirror,
+  and the left duct's two harness clips pass the wall on the left only: on
+  the right the two openings have blanking plates bonded over them
+  (`Coolant shield blanking plates (right)`). The lid reaches the wall all
+  along (`by_outline`): one cut-out merged round everything near its inner
+  edge had taken 27 mm off it.
 - **The inverter hoses' shrouds**: the hoses leave the sidepod through an
   opening in the shield into a 1 mm channel (front, rear and top faces,
   its flanges on the shield) to the TS bay; on the left the bay's skirt
   closes it, on the right (no skirt) its own inner face up past the TS
-  bay lid, the hoses through grommeted holes.
+  bay lid, the hoses through grommeted holes. Its edges stand 0.1 mm off
+  the shield's wall and the wall's opening starts 6 mm behind its front:
+  at 0.5 and 1 mm lines ran round the edge. The right inner face starts
+  at the top's level, fitted to the SIS diagonal.
+- **A sheet's notch is cut from that sheet alone** (`stage_systems`'s
+  plate, `cuts`): it was an extrusion that cut every body its part had by
+  then, so the right inner face's slotted the shroud's front 2 mm wide
+  over its whole height (half of what T 7.2.3 had left), the top's
+  slotted it too, and the wall's at a duct clip the ledge over it.
 - **The catch cans' guards**: a 1 mm plate on a tab on each main hoop leg's
   rear face, in the hoop's plane ahead of the catch can (moved 10 mm
   aft for it, and 3 more so its inlet barb is behind the firewall's rear
-  face, T 7.2.8), the overflow hose through a grommeted hole.
+  face, T 7.2.8), trimmed round the can's tab and the rear bay's tubes,
+  the overflow hose through a grommet of 16 mm bore.
 - **The footwell's side and slant panels and the side panel behind the
   front hoop** (`fs_bodywork.COOLANT_COVER_PANELS`) are the cover ahead
   of the shield: the radiators see the driver's feet through the sidepod
@@ -2744,9 +2775,7 @@ frame against the straight line from where it leaves (`systems.json`
   tops).
 - **T 7.2.3 passed the generator's lines**: the coolant shield, the
   inverter hoses' shrouds and the catch cans' guards
-  ([the plain water's cover](#the-plain-waters-cover-t-723); the app's
-  lines on the built car fail,
-  [lines of sight and envelopes](#lines-of-sight-and-envelopes)).
+  ([the plain water's cover](#the-plain-waters-cover-t-723)).
 - **Mass** (`car.json`): 246.7 -> 247.7 kg without the driver (the
   guards, the covers, the padding, the BOTS, the springs, the junction
   box's connector and branch; the lock nuts' metal); the CoG with the
@@ -3107,22 +3136,25 @@ the driver as rods (a trunk of radius 100) and each source as at most
   grommet and the hoop's leg (2026-12-15) no longer fails. The
   firewall's outline was not extended: no line of these crossed its
   plane past its edges.
-- **T 7.2.3 fails** (before: 1 148 736 rays, 0 missed): 26 of 28 sources,
-  611 866 failing lines of 22.6 million (2026-12-15, evening; 810 038 of
-  24.6 million that morning, 1 672 058 on main's build the day before).
-  The readings cut it: the covers' own fasteners, the firewall as a cover,
-  the sidepods and cockpit surround rated by their stated resin, the
-  wheel motors' hose clamps excepted with their hoses (the clamps' set
-  from 109 941 to 17 848 lines), and the left inverter hose shroud turned
-  back to the TS bay's front plate (its hoses from 22 928 to 17 526). Traced on the radiator
-  (68 435 of 1 399 697), the pump (36 287) and the hose from the pump to
-  the inverter (87 343): low, through the shield's cut-outs round the
-  radiator's spacer stacks and bolts and the pump's bracket and tabs
-  (each cut-out is its part's section and a 3 mm margin, and those parts
-  are not covers); through the seat, which counts for neither rule; and
-  between the frame's tubes, which are not counted as a cover (the frame
-  alone closed 17 412 of the radiator's 50 206 failing lines in an
-  experiment on an earlier build, a reading not taken).
+- **T 7.2.3 passes**: 28 sources, 5 262 025 lines, none to the driver.
+  It had failed on the app's lines since they replaced the generator's
+  own (114 467 of the same lines on the build before).
+  Traced on the radiator, the pump and the inverter's hoses, they came
+  through the shield's cut-outs round what passes it, round the sidepod's
+  front and through the shrouds ([the plain water's
+  cover](#the-plain-waters-cover-t-723)). **Readings** for what closes a
+  cut-out (`fs_sight.trim_seals`):
+  - the silicone cast in it is cover (rated, `service_max_c` 200), and so
+    is what it is cast round, a tab, an ear or a foot of steel or
+    aluminium, inside the sheet's 1 mm only; nothing of it outside the
+    sheet counts;
+  - a spacer and the bolt, washers and nut on it count whole: a line can
+    miss them in the sheet only by the bolt's clearance in its hole, and
+    meets the stack beside it;
+  - a body that stands in two sheets counts in both and between them;
+  - a frame tube is never cover (the owner's reading), in a cut-out or
+    out of it: the diagonal in the shroud has its own silicone sleeve.
+  The seat counts for neither rule.
 - **T 2.3.1 passes** (before: 74 400 rays, 13 leaks, 0.018 %; on the
   build of 2026-12-13, 621 of 71 040, 0.87 %): 24 of 71 040 rays leak
   (0.034 %, under `B.LEAK_MAX` 0.1 %). The coolant shields close the

@@ -1143,8 +1143,10 @@ def grounding(D, g, info):
                  "the bolted V (welded)", "conductor_a": STRAP_A})
     # 2. the inverter enclosure: its left wall to a stud on the left lower
     #    rail ahead of the LV battery
-    st = SY.tab(D, g, STUD_PART, "Lower rail L", (815.0, 270.0, 80.0),
-                (0, 0, 1), [-28.0], t=4.0, size="M6",
+    #    (17 wide, between the enclosure's first tab and the rear face of
+    #    the inverter hoses' shroud)
+    st = SY.tab(D, g, STUD_PART, "Lower rail L", (813.85, 270.0, 80.0),
+                (0, 0, 1), [-28.0], t=4.0, w=17.0, size="M6",
                 name="ground stud inverter enclosure", drilled=False)
     hp = np.array(st["holes"][0], float)
     lead(D, "ground strap inverter enclosure", STRAP_PART, STRAP_SRC, 6.0,

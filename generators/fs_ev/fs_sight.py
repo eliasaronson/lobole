@@ -616,6 +616,15 @@ def systems_sight(d, g, D):
     # is cut round, the hoop it is sealed to, the runs in its holes)
     wc = wc + wc_own + ([{"occurrence": frame, "bodies": through}]
                         if through else []) + seals
+    ts_ = trim_seals(d, TW, D, WITH_DRIVER, wc_own)
+    out["trim_seals"] = sorted(ts_)
+    wc += list(ts_.values())
+    # (a source's own body that stands in a cover's cut-out is a bracket's:
+    # solid metal, it holds no water)
+    dry = {}
+    for nm_, x in ts_.items():
+        for b in (x.get("bodies") or []) if "bracket" in nm_ else []:
+            dry.setdefault(x["occurrence"], set()).add(b)
     wa = {k: lf for k, lf in sorted(TW.leaves.items())
           if is_water(lf["part"])}
     # (the clamps on the wheel motors' hoses are those hoses' own, which
@@ -627,6 +636,9 @@ def systems_sight(d, g, D):
         if lf["part"].startswith(CLAMP_SET) and motor_clamps:
             r["bodies"] = sorted(
                 b for b in body_names(d, lf["part"]) if b not in motor_clamps)
+        elif dry.get(r["occurrence"]):
+            r["bodies"] = sorted(b for b in body_names(d, lf["part"])
+                                 if b not in dry[r["occurrence"]])
         return r
     out["water_sources_less_motor_clamps"] = len(motor_clamps)
     rows += blocked_rows(
@@ -691,6 +703,111 @@ def firewall_seals(TW, D):
                                or lf["part"].startswith(fittings))):
             runs[k] = {"occurrence": _chain(lf), "clip": slab}
     return edge, runs
+
+
+def trim_seals(d, TW, D, asm, named):
+    """What the coolant covers' edge trims are cast round, clipped to its
+    cover's thickness ({name: target}): a tab, a spacer or a bolt of solid
+    metal closes the cut-out it stands in as the trim round it does (T
+    7.2.3's cover is rated 100 C: aluminium and steel are), as the runs in
+    the firewall's holes do. Nothing of it outside the sheet's 1 mm
+    counts, but for a spacer and the bolt, washers and nut on it, which
+    count whole: a line through the cut-out can miss them in the sheet only
+    by the bolt's clearance in its hole, and meets the stack beside it. A
+    frame tube does not count (the README's reading: frame tubes are no
+    cover). `named`: leaves that are covers
+    already. A body in two covers is one target, which takes one convex
+    clip: it counts in both sheets and, where they meet, between them."""
+    import fs_systems as SY
+    import fs_tree as TR
+    out, seen = {}, set(named)
+    held = {}               # key -> (its name in out, its sheet's corners)
+    bolts = [lf for lf in TR.leaves(d, asm, TW.by_id, TW.kinds)
+             if lf["part"].startswith(("ISO ", "DIN ", "ASME "))]
+    for sl in D.get("trim_seals") or []:
+        for side in (1.0, -1.0):
+            M = np.diag([1.0, side, 1.0])
+            o, u, v = (M @ np.asarray(sl[k], float) for k in "ouv")
+            # (the sheet from o to o + n t: n = u x v on the left, its
+            # mirror on the right)
+            n = side * np.cross(u, v)
+            e = o + n * sl["t"]
+            slab = [{"origin_mm": [float(x) for x in o],
+                     "normal": [float(x) for x in n]},
+                    {"origin_mm": [float(x) for x in e],
+                     "normal": [float(-x) for x in n]}]
+            tag = sl["name"] + (" (R)" if side < 0 else "")
+            a0, a1, c0, c1 = sl["rect"]
+            corners = [p_ + u * a + v * c for p_ in (o, e)
+                       for a in (a0, a1) for c in (c0, c1)]
+            here = []
+            for part, body in sl["bodies"]:
+                if part in ("Frame", "beside it") or is_cover(part):
+                    continue        # a tube; the bolts, below; another cover
+                lf = next((x for x in TW.leaves.values()
+                           if x["part"] == part and
+                           (np.linalg.det(x["R"]) * side) > 0), None)
+                if lf is not None:
+                    here.append((part, body, lf))
+                    continue
+                # (a part not mirrored holds the right's bodies beside the
+                # left's: those that stand in the sheet there)
+                lf = next((x for x in TW.leaves.values()
+                           if x["part"] == part), None)
+                for b in (D["parts"].get(part) or {}).get("bodies") or []:
+                    P = SY._dense_samples(b) if lf is not None else []
+                    if len(P) and np.any(
+                            (np.abs((P - o) @ n - sl["t"] / 2) < 2.0)
+                            & ((P - o) @ u > a0) & ((P - o) @ u < a1)
+                            & ((P - o) @ v > c0) & ((P - o) @ v < c1)):
+                        here.append((part, b["name"], lf))
+            for part, body, lf in here:
+                key = (_chain(lf), body)
+                if key in held:
+                    # in a second sheet: the half-spaces of either that
+                    # hold the other's
+                    nm_, cs0 = held[key]
+                    t_ = out[nm_]
+                    if "clip" in t_:
+                        t_["clip"] = [
+                            h for h, q_ in [(h, corners) for h in t_["clip"]]
+                            + [(h, cs0) for h in slab]
+                            if all((np.asarray(p_) - h["origin_mm"])
+                                   @ np.asarray(h["normal"]) > -1e-6
+                                   for p_ in q_)]
+                        if not t_["clip"]:
+                            t_["clip"] = slab
+                    held[key] = (nm_, cs0 + corners)
+                    continue
+                if key in seen or key[0] in seen:
+                    continue
+                seen.add(key)
+                tgt = {"occurrence": key[0], "bodies": [body]}
+                nm_ = f"{tag}: {part} ({body})"
+                out[nm_] = tgt if part.startswith("Spacer") \
+                    else dict(tgt, clip=list(slab))
+                held[key] = (nm_, corners)
+            for lf in bolts:
+                ax = lf["R"][:, 2]
+                if _chain(lf) in seen:
+                    continue
+                if abs(float(ax @ n)) < 0.3:
+                    # (one that lies in the sheet, the trim cast on it)
+                    q = lf["p"] - o
+                    if abs(float(q @ n)) < 5.0 and a0 <= float(q @ u) <= a1 \
+                            and c0 <= float(q @ v) <= c1:
+                        seen.add(_chain(lf))
+                        out[f"{tag}: {lf['part']} {_chain(lf)}"] = {
+                            "occurrence": _chain(lf)}
+                    continue
+                q = lf["p"] + ax * float((o - lf["p"]) @ n / (ax @ n))
+                a, c = float((q - o) @ u), float((q - o) @ v)
+                if a0 <= a <= a1 and c0 <= c <= c1 and \
+                        np.linalg.norm(q - lf["p"]) < 60.0:
+                    seen.add(_chain(lf))
+                    out[f"{tag}: {lf['part']} {_chain(lf)}"] = {
+                        "occurrence": _chain(lf)}
+    return out
 
 
 def skirt_seals(TW, D):
