@@ -2964,7 +2964,14 @@ loses the coil"):
   matter all the same, and an intersection smaller than its smaller operand
   whether it holds what they share: a ball standing on a block, intersected
   with a copy of the pair, was the block. Asked on a grid over the box the two
-  solids share (`Overlap`), so solids that only touch cost nothing.
+  solids share (`Overlap`), so solids that only touch cost nothing. The
+  kernel's classifier takes a millisecond or more a point on a gear or a
+  thread, so it is asked only where both solids' triangles do not prove the
+  point outside (clear of them by twice their deflection, the winding number
+  near 0): parts that stand side by side on a plate are settled without it,
+  and nothing is called an overlap on triangles alone. Two solids the target
+  already had, and the union left as they were, are not asked about each
+  other.
 - **What is gone.** A union cannot be smaller than its tool either (unless the
   tool is of solids that overlap). And a face of the target whose surface no
   face of the result has must lie in the tool or on it (for an intersection,

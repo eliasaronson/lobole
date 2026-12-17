@@ -103,6 +103,16 @@ bool ApplyBodyMode(std::vector<Body>& bodies, CADShape shape,
 // matter it counts twice. None for solids that touch or lie apart.
 std::optional<glm::dvec3> SolidsOverlapAt(const CADShape& shape);
 
+// What looking for overlapping solids has cost this thread, here and in
+// BooleanRefusal: the pairs whose shared box was sampled, and the points put
+// to the kernel's classifier, which is the cost (the rest are settled on
+// triangles). For tests, which count it: a clock on a busy machine cannot.
+struct OverlapWork {
+  size_t pairs = 0;
+  size_t classified = 0;
+};
+[[nodiscard]] OverlapWork OverlapWorkOnThisThread();
+
 // A body boolean run through BooleanRefusal, with ONE retry when it is
 // refused, when the kernel does not complete it, or when it is loose where
 // its operands were not

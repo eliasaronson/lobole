@@ -732,6 +732,58 @@ TEST_CASE("Two balls that share their surface are not kept as if apart",
   CHECK(SolidsOverlapAt(CADShape::CompoundOf({a, Box(9, 0, 0, 5, 5, 5)})));
 }
 
+// Parts that stand side by side: a plate's pieces, each inside the box of the
+// next, all apart. What asking them costs is the kernel's classifier, a
+// millisecond a point on a gear or a thread, and an export of nine pieces
+// spent five minutes there hearing OUT. Triangles say OUT for them, so the
+// classifier is asked of none, and a union asks only the solids it made.
+TEST_CASE("Solids that stand apart cost the overlap check no classification",
+          "[boolean][export]") {
+  // Rings round one axis, 0.5 mm of air between one and the next.
+  const auto ring = [](int k) {
+    const gp_Ax2 up(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1));
+    return CADShape(
+        BRepAlgoAPI_Cut(
+            BRepPrimAPI_MakeCylinder(up, 5.0 + k, 4.0 + 0.1 * k).Shape(),
+            BRepPrimAPI_MakeCylinder(up, 4.5 + k, 4.0 + 0.1 * k).Shape())
+            .Shape());
+  };
+  constexpr size_t kRings = 12;
+  std::vector<CADShape> rings;
+  double sum = 0.0;
+  for (size_t k = 0; k < kRings; k++) {
+    rings.push_back(ring(static_cast<int>(k)));
+    sum += rings.back().Volume();
+  }
+  OverlapWork was = OverlapWorkOnThisThread();
+  const auto spent = [&was] {
+    const OverlapWork now = OverlapWorkOnThisThread();
+    const OverlapWork cost{now.pairs - was.pairs,
+                           now.classified - was.classified};
+    was = now;
+    return cost;
+  };
+  const CADShape plate = CADShape::CompoundOf(rings);
+  CHECK_FALSE(SolidsOverlapAt(plate));
+  OverlapWork cost = spent();
+  CHECK(cost.pairs == kRings * (kRings - 1) / 2);
+  CHECK(cost.classified == 0);
+
+  // One more, added to the body of them all: asked against each of them, and
+  // they not against each other.
+  const CADShape next = ring(static_cast<int>(kRings));
+  CHECK_FALSE(
+      RefusedOrRight(BooleanOp::Union, plate, next, sum + next.Volume()));
+  cost = spent();
+  CHECK(cost.pairs == kRings);
+  CHECK(cost.classified == 0);
+
+  // And it still sees one laid across them.
+  rings.push_back(Box(4, -0.2, 1, 13, 0.4, 1));
+  CHECK(SolidsOverlapAt(CADShape::CompoundOf(rings)));
+  CHECK(spent().classified > 0);
+}
+
 // Two balls that cross, fused: the smaller was swallowed whole, half of it
 // outside the larger. And a ball centred on a cylinder's rim, cut by it: the
 // cut took nothing, and the ball came back whole.

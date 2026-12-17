@@ -6,7 +6,9 @@
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
 #include "core/Measure.h" // LooseGapAt, ToleranceGrowth
+#include "core/MeshCollide.h"
 #include "core/Parallel.h"
+#include "core/mesh/MeshBvh.h"
 
 #include <BOPTools_AlgoTools3D.hxx>
 #include <BRepAdaptor_Curve.hxx>
@@ -148,12 +150,15 @@ Bnd_Box BoxOf(const CADShape& shape) {
   return box;
 }
 
+thread_local OverlapWork tlOverlapWork;
+
 // Where a point is relative to a body that may be several solids: IN any of
 // them wins, then ON any, else OUT. The classifiers are built on first use.
 class Where {
 public:
   Where(const TopoDS_Shape& shape, double tol) : m_shape(shape), m_tol(tol) {}
-  TopAbs_State Of(const gp_Pnt& p) {
+  TopAbs_State Of(const gp_Pnt& p) { return Of(p, m_tol); }
+  TopAbs_State Of(const gp_Pnt& p, double tol) {
     if (!m_built) {
       for (TopExp_Explorer ex(m_shape, TopAbs_SOLID); ex.More(); ex.Next())
         m_solids.push_back(
@@ -162,7 +167,7 @@ public:
     }
     TopAbs_State best = TopAbs_OUT;
     for (auto& c : m_solids) {
-      c->Perform(p, m_tol);
+      c->Perform(p, tol);
       if (c->State() == TopAbs_IN)
         return TopAbs_IN;
       if (c->State() == TopAbs_ON)
@@ -358,16 +363,66 @@ std::optional<gp_Pnt> InsideAndOn(TopAbs_State side, const TopoDS_Shape& solid,
   return {};
 }
 
-// `shape`'s solids whose boxes meet `nearBox`, with their boxes.
-std::vector<std::pair<TopoDS_Shape, Bnd_Box>>
-SolidsNear(const CADShape& shape, const Bnd_Box& nearBox) {
-  std::vector<std::pair<TopoDS_Shape, Bnd_Box>> out;
+// One solid asked whether points lie inside it, by its triangles before its
+// faces. The classifier shoots a line through every face: a millisecond a
+// point on a gear's flanks or a thread, and a grid over two parts that only
+// stand side by side asks a hundred of them to hear OUT each time (a clock's
+// plate of nine: 327 s of a 330 s export). Both are built on first use and
+// kept for every pair the solid is in.
+class Piece {
+public:
+  Piece(const TopoDS_Shape& solid, const Bnd_Box& box, bool old)
+      : m_solid(solid), m_box(box), m_old(old), m_where(solid, 0.0) {}
+  [[nodiscard]] const TopoDS_Shape& Solid() const { return m_solid; }
+  [[nodiscard]] const Bnd_Box& Box() const { return m_box; }
+  // A solid the boolean's target already had, as it was.
+  [[nodiscard]] bool Old() const { return m_old; }
+
+  // False only where the triangles prove `p` outside: well off them, and
+  // their winding number near 0. Near them, inside them, or beside a hole
+  // the mesher left (a fraction), it is the faces' to say.
+  bool MayHold(const gp_Pnt& p) {
+    if (!m_meshed) {
+      m_meshed = true;
+      m_deflection = 2e-4 * std::sqrt(m_box.SquareExtent());
+      m_mesh = collide::Mesh::Build(CADShape(m_solid), m_deflection);
+    }
+    if (m_mesh->Empty())
+      return true;
+    const glm::dvec3 q(p.X(), p.Y(), p.Z());
+    const std::shared_ptr<const mesh::Bvh> tree = m_mesh->Tree();
+    return std::abs(tree->Winding(q)) > 0.25 ||
+           tree->ClosestPoint(q, 2.0 * m_deflection).found;
+  }
+  bool Holds(const gp_Pnt& p, double tol) {
+    tlOverlapWork.classified++;
+    return m_where.Of(p, tol) == TopAbs_IN;
+  }
+
+private:
+  TopoDS_Shape m_solid;
+  Bnd_Box m_box;
+  bool m_old;
+  Where m_where;
+  bool m_meshed = false;
+  double m_deflection = 0.0;
+  std::shared_ptr<const collide::Mesh> m_mesh;
+};
+
+// `shape`'s solids whose boxes meet `nearBox`; those `before` has too, the
+// same solids, are old.
+std::vector<Piece> SolidsNear(const CADShape& shape, const Bnd_Box& nearBox,
+                              const TopoDS_Shape& before = {}) {
+  TopTools_IndexedMapOfShape had;
+  if (!before.IsNull())
+    TopExp::MapShapes(before, TopAbs_SOLID, had);
+  std::vector<Piece> out;
   for (TopExp_Explorer ex(shape.GetShape(), TopAbs_SOLID); ex.More();
        ex.Next()) {
     Bnd_Box box;
     BRepBndLib::Add(ex.Current(), box);
     if (!box.IsOut(nearBox))
-      out.emplace_back(ex.Current(), box);
+      out.emplace_back(ex.Current(), box, had.Contains(ex.Current()));
   }
   return out;
 }
@@ -376,13 +431,12 @@ SolidsNear(const CADShape& shape, const Bnd_Box& nearBox) {
 // box they share; none found is no proof that there is none. Solids whose
 // boxes only touch, a boss on its plate, are not asked.
 std::optional<gp_Pnt>
-Overlap(const std::pair<TopoDS_Shape, Bnd_Box>& a,
-        const std::pair<TopoDS_Shape, Bnd_Box>& b, double tol,
+Overlap(Piece& a, Piece& b, double tol,
         const std::function<bool(const gp_Pnt&)>& wrong = {}) {
-  if (a.second.IsVoid() || b.second.IsVoid())
+  if (a.Box().IsVoid() || b.Box().IsVoid())
     return {};
-  const gp_Pnt a0 = a.second.CornerMin(), a1 = a.second.CornerMax();
-  const gp_Pnt b0 = b.second.CornerMin(), b1 = b.second.CornerMax();
+  const gp_Pnt a0 = a.Box().CornerMin(), a1 = a.Box().CornerMax();
+  const gp_Pnt b0 = b.Box().CornerMin(), b1 = b.Box().CornerMax();
   double from[3], size[3];
   for (int i = 0; i < 3; i++) {
     from[i] = std::max(a0.Coord(i + 1), b0.Coord(i + 1));
@@ -390,7 +444,11 @@ Overlap(const std::pair<TopoDS_Shape, Bnd_Box>& a,
     if (size[i] <= 4.0 * tol)
       return {};
   }
-  Where inA(a.first, tol), inB(b.first, tol);
+  tlOverlapWork.pairs++;
+  // The new one first: an old one is then meshed only where that may hold a
+  // point, and a body of many solids grown by one meshes few of them.
+  Piece& one = b.Old() ? a : b;
+  Piece& two = b.Old() ? b : a;
   // Off the middle and off the quarters, where a part has its symmetry
   // planes and a point would lie on a face.
   constexpr double kAt[] = {0.07, 0.29, 0.53, 0.71, 0.93};
@@ -399,22 +457,26 @@ Overlap(const std::pair<TopoDS_Shape, Bnd_Box>& a,
       for (const double z : kAt) {
         const gp_Pnt q(from[0] + x * size[0], from[1] + y * size[1],
                        from[2] + z * size[2]);
-        if (inB.Of(q) == TopAbs_IN && inA.Of(q) == TopAbs_IN &&
-            (!wrong || wrong(q)) && !OnBoundary(q, a.first, tol) &&
-            !OnBoundary(q, b.first, tol))
+        if (one.MayHold(q) && two.MayHold(q) && one.Holds(q, tol) &&
+            two.Holds(q, tol) && (!wrong || wrong(q)) &&
+            !OnBoundary(q, a.Solid(), tol) && !OnBoundary(q, b.Solid(), tol))
           return q;
       }
   return {};
 }
 
 // A point inside two of `shape`'s solids, of those whose boxes meet `nearBox`.
+// Two that `before` had are not asked: a boolean that left both as they were
+// did not put one in the other.
 std::optional<gp_Pnt> OverlapAmong(const CADShape& shape,
-                                   const Bnd_Box& nearBox, double tol) {
-  const auto solids = SolidsNear(shape, nearBox);
+                                   const Bnd_Box& nearBox, double tol,
+                                   const TopoDS_Shape& before = {}) {
+  std::vector<Piece> solids = SolidsNear(shape, nearBox, before);
   for (size_t a = 0; a < solids.size(); a++)
     for (size_t b = a + 1; b < solids.size(); b++)
-      if (auto at = Overlap(solids[a], solids[b], tol))
-        return at;
+      if (!(solids[a].Old() && solids[b].Old()))
+        if (auto at = Overlap(solids[a], solids[b], tol))
+          return at;
   return {};
 }
 
@@ -482,6 +544,8 @@ bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
   return false;
 }
 } // namespace
+
+OverlapWork OverlapWorkOnThisThread() { return tlOverlapWork; }
 
 std::optional<glm::dvec3> SolidsOverlapAt(const CADShape& shape) {
   const Bnd_Box box = BoxOf(shape);
@@ -770,15 +834,17 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
                ": a union cannot be smaller than what it joins, so the kernel "
                "could not do this fuse; move the tool so it meets the body "
                "across a face rather than along an edge or a seam";
-      overlap = OverlapAmong(result, reach, reachTol);
+      overlap = OverlapAmong(result, reach, reachTol,
+                             ranOn ? ranOn->target : target.GetShape());
     } else if (op == BooleanOp::Intersect || std::abs(before - after) <= tol) {
       Where inResult(result.GetShape(), reachTol);
       const auto wrong = [&](const gp_Pnt& q) {
         return (inResult.Of(q) == TopAbs_IN) == (op == BooleanOp::Subtract);
       };
-      for (const auto& a : SolidsNear(target, reach))
-        for (const auto& b : SolidsNear(tool, a.second))
-          if (!overlap)
+      std::vector<Piece> tools = SolidsNear(tool, BoxOf(target));
+      for (Piece& a : SolidsNear(target, reach))
+        for (Piece& b : tools)
+          if (!overlap && !a.Box().IsOut(b.Box()))
             overlap = Overlap(a, b, reachTol, wrong);
     }
     if (overlap)
