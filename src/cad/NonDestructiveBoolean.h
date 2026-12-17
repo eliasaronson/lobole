@@ -55,9 +55,11 @@ bool BuildNonDestructive(Op& op, const TopoDS_Shape& a, const TopoDS_Shape& b,
 // 39 s this way (docs/performance/README.md#sections).
 //
 // Where the walk itself is erratic (a spiked surface) the approximation can
-// leave the curve, and the kernel says so in the edge's tolerance: an edge
-// looser than anything in `a` and `b` is not taken, and the section is
-// built again the plain way.
+// leave the curve, and the kernel says so in the edge's tolerance. A curve
+// on two surfaces is as loose as they are and the approximation besides, so
+// an edge looser than `a`, `b` and 1e-4 mm together is not taken, and the
+// section is built again the plain way. That way is no better on a sound
+// curve: a polyline has no curvature, which a cam's follower is placed by.
 inline bool BuildSection(BRepAlgoAPI_Section& op, const TopoDS_Shape& a,
                          const TopoDS_Shape& b) {
   const auto build = [&](bool smooth) {
@@ -72,8 +74,7 @@ inline bool BuildSection(BRepAlgoAPI_Section& op, const TopoDS_Shape& a,
   };
   if (build(true) && !op.Shape().IsNull()) {
     const double tol = BRep_Tool::MaxTolerance(op.Shape(), TopAbs_EDGE);
-    if (tol <= 1000.0 * Precision::Confusion() ||
-        tol <= std::max(loosest(a), loosest(b)))
+    if (tol <= 1000.0 * Precision::Confusion() + loosest(a) + loosest(b))
       return true;
   }
   return build(false);

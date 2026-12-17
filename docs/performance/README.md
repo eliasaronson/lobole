@@ -520,9 +520,14 @@ outline in more pieces. On the damper's plane above the two agree to
 **A lost approximation is not taken.** On a surface with a spiked pole the
 walk's parameters jump, and the approximation was 111 m of edge for 69 mm.
 The kernel reports it in the edge's tolerance (68 mm), so a section with an
-edge looser than 1e-4 mm and than anything in what was cut is built again
-the plain way, for the cost of both. `tests/test_section_build.cpp` holds both, counting
-the searches and knots rather than timing them.
+edge looser than what was cut and 1e-4 mm together is built again the plain
+way, for the cost of both. The two add up because a curve on two surfaces is
+as loose as they are and the approximation besides: held to the looser of them
+alone, a face cam's groove (1.44e-4 mm, its section 1.76e-4) got the polyline,
+which has no curvature, and its follower stood 3.7e-4 mm off where 0.7e-4 was
+right. `tests/test_section_build.cpp` holds the cost and the lost case,
+counting the searches and knots rather than timing them, and the slow cam test
+in `tests/test_contact_relation.cpp` the groove.
 
 A kernel patch was measured and is not carried: the search's grid in plain
 arrays, and a polyline's points kept between projections, gave the same
