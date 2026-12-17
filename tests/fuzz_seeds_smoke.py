@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
@@ -78,6 +79,7 @@ KERNEL = {
 # says and nothing else; 39 united with itself moved 1e-6 mm takes the
 # boolean's fuzzy retry (src/core/BodyMode.cpp).
 DETERMINISM_SEED = 39
+JOBS = 4  # seeds at once, each in an instance of its own; PROCESSORS in ctest
 _INSTANCE_KEYS = {"session", "instance", "autosave_path"}
 _INSTANCE_TEXT = [(re.compile(r"lobole-fuzz-[A-Za-z0-9_-]+"), "<temp>"),
                   (re.compile(r"import-[0-9a-f]{16}"), "<stored>")]
@@ -159,6 +161,22 @@ def kernel_expects(occ):
     return {}
 
 
+def run_seed(binary, seed):
+    """(outcome, design, the class expected, whether the metamorphic checks
+    ran, the kernel's version) of one seed. An instance of its own per seed:
+    what a seed builds is meant to depend on the seed alone, and a known bug
+    (docs/known-bugs.md, a blend face's edge names) lets one seed's run move
+    the next one's names."""
+    with launch(binary) as app:
+        d = app.client
+        occ = d.request("ping", {}).get("occ", "")
+        d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
+        expected = kernel_expects(occ).get(seed, "clean")
+        run_meta = (seed not in OPEN_METAMORPHIC) and (expected == "clean")
+        outcome, design = fd.generate_and_run(d, seed, metamorphic=run_meta)
+    return outcome, design, expected, run_meta, occ
+
+
 def main():
     if fd.GENERATOR_VERSION != GENERATOR:
         print(f"fuzz_seeds_smoke: the seed list was chosen for generator "
@@ -172,20 +190,13 @@ def main():
     bad = []
     limits = 0
     meta_ran = 0
-    # An instance of its own per seed: what a seed builds is meant to depend
-    # on the seed alone, and a known bug (docs/known-bugs.md, a blend face's
-    # edge names) lets one seed's run move the next one's names.
     occ = ""
-    for seed in SEEDS:
-        with launch(os.path.abspath(sys.argv[1])) as app:
-            d = app.client
-            occ = d.request("ping", {}).get("occ", "")
-            d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
-            expected = kernel_expects(occ).get(seed, "clean")
-            run_meta = (seed not in OPEN_METAMORPHIC) and (expected == "clean")
-            if run_meta:
-                meta_ran += 1
-            outcome, design = fd.generate_and_run(d, seed, metamorphic=run_meta)
+    binary = os.path.abspath(sys.argv[1])
+    # Processes: smoke_app launches only from a main thread.
+    with ProcessPoolExecutor(JOBS) as pool:
+        runs = list(pool.map(run_seed, [binary] * len(SEEDS), SEEDS))
+    for seed, (outcome, design, expected, run_meta, occ) in zip(SEEDS, runs):
+        meta_ran += run_meta
         limits += len(outcome["limits"])
         if outcome["class"] != expected:
             said = (f"{outcome['class']} at step {outcome['step']}: "

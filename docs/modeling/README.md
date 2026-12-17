@@ -3440,10 +3440,11 @@ fixed goes to [known-bugs.md](../known-bugs.md) with its case in
 RUN/<seed>.json` writes a case cut at its failing step, for a failure fixed
 before it was minimised.
 `fuzz_seeds_smoke` (headless suite) runs a fixed list of seeds (`0..39`,
-kept fixed so [the action matrix](#action-matrix) stays aligned), each in an
-instance of its own, running `--metamorphic` on every seed outside
+kept fixed so [the action matrix](#action-matrix) stays aligned), four at a
+time and each in an instance of its own, running `--metamorphic` on every seed outside
 `OPEN_METAMORPHIC` and baseline checks + boolean identities on all 40; seeds
-that fail `--metamorphic` sit in `tests/fuzz/open/` until fixed. It then
+that fail `--metamorphic` are in [known-bugs.md](../known-bugs.md) until
+fixed. It then
 runs one seed (`DETERMINISM_SEED`) with every check in two fresh instances
 and fails on any answer that differs between them, less what names the
 instance (its session, scratch paths, temp files, a document's instance

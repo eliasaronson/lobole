@@ -1,0 +1,65 @@
+{"fuzz": {"seed": 25, "class": "self", "gist": "self: A - A' was not refused as empty: {'digest': {'bodies': [{'bb", "generator": 1, "design": [{"op": "base profile", "expect": "new_body", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Sketch", "name": "Base sketch", "id": 101, "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1], "uAxis": [1, 0, 0]}, "entities": [{"type": "line", "a": [-23.75, -26.25], "b": [23.75, -26.25]}, {"type": "line", "a": [23.75, -26.25], "b": [23.75, 0]}, {"type": "arc", "center": [0, 0], "radius": 23.75, "start_angle_deg": 0, "end_angle_deg": 180}, {"type": "line", "a": [-23.75, 0], "b": [-23.75, -26.25]}]}}}, {"method": "add_feature", "params": {"feature": {"type": "Extrude", "name": "Base", "id": 100, "sketch_id": 101, "distance": 5.0, "mode": "new_body"}}}], "k": 0}, {"op": "extrude add", "expect": "add", "deps": [], "patternable": true, "calls": [{"method": "add_feature", "params": {"feature": {"type": "Sketch", "name": "S1", "id": 111, "plane": {"origin": [0.0, -26.25, 2.5], "normal": [0.0, -1.0, -0.0], "uAxis": [1.0, 0.0, 0.0]}, "entities": [{"type": "circle", "center": [0.0, -2.5], "radius": 2.5}]}}}, {"method": "add_feature", "params": {"feature": {"type": "Extrude", "name": "E1", "id": 110, "sketch_id": 111, "distance": 25.0, "mode": "add"}}}], "k": 1}, {"op": "pattern mirror", "expect": "any", "deps": [1], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Pattern", "name": "Pat2", "id": 120, "kind": "mirror", "source_id": {"$step": 1}, "base_plane": "xz"}}}], "k": 2}, {"op": "draft", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Draft", "name": "D3", "id": 130, "angle_deg": 8.0, "neutral_plane": "xy", "body_id": {"$body": {"near": [0.0, 0.0, 1.25], "volume": 11646.259219660542}}, "faces": [{"$face": {"near": [23.75, -13.125, 2.5], "normal": [1.0, -0.0, -0.0]}}]}}}], "k": 3}, {"op": "shell", "expect": "cut", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Shell", "name": "Sh4", "id": 140, "body_id": {"$body": {"near": [1.7763568394002505e-15, 0.0, 1.2500000000000004], "volume": 11203.847075113265}}, "thickness": 0.97, "open_faces": [{"$face": {"near": [4.440892098500626e-16, -51.25, -1.3655743202889425e-16], "normal": [0.0, -1.0, -0.0]}}]}}}], "k": 4, "limit": "add_feature refused: Shell refused: shell failed (wall too thick for the geometry?); no wall builds, down to 0.0248 mm. The document is unchanged"}, {"op": "draft", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Draft", "name": "D5", "id": 150, "angle_deg": 8.0, "neutral_plane": "xy", "body_id": {"$body": {"near": [1.7763568394002505e-15, 0.0, 1.2500000000000004], "volume": 11203.847075113265}}, "faces": [{"$face": {"near": [8.165596006781215e-16, -26.25, 2.5507537443814896], "normal": [0.0, -1.0, -0.0]}}]}}}], "k": 5, "limit": "add_feature refused: Draft refused: draft produced an invalid solid (not a valid solid); a smaller angle, or the faces one at a time, usually builds. The document is unchanged"}, {"op": "chamfer", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Chamfer", "name": "C6", "id": 160, "edges": [{"$edge": {"near": [23.047295812433962, -26.25, 2.5]}}, {"$edge": {"near": [22.695943725677985, -13.125, 5.0]}}], "radius": 1.35}}}], "k": 6}, {"op": "extrude cut", "expect": "cut", "deps": [], "patternable": true, "calls": [{"method": "add_feature", "params": {"feature": {"type": "Sketch", "name": "S7", "id": 171, "plane": {"origin": [0.0, -5.0, 5.0], "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]}, "entities": [{"type": "line", "a": [3.5, 7.5], "b": [-4.0, 18.0]}, {"type": "line", "a": [-4.0, 18.0], "b": [-16.5, 14.0]}, {"type": "line", "a": [-16.5, 14.0], "b": [-16.5, 1.0]}, {"type": "line", "a": [-16.5, 1.0], "b": [-4.0, -3.0]}, {"type": "line", "a": [-4.0, -3.0], "b": [3.5, 7.5]}]}}}, {"method": "add_feature", "params": {"feature": {"type": "Extrude", "name": "E7", "id": 170, "sketch_id": 171, "distance": 52.5, "mode": "cut", "reversed": true}}}], "k": 7}, {"op": "chamfer", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Chamfer", "name": "C8", "id": 180, "edges": [{"$edge": {"near": [-16.5, -4.0, 2.5]}}, {"$edge": {"near": [2.5, 38.75, 0.0]}}], "radius": 1.01}}}], "k": 8, "limit": "add_feature refused: Chamfer refused: edge '110/g1#m;U2' starts no blend (its two faces meet tangentially, or it has a face on one side only): leave it out. The document is unchanged"}]}}
+{"method":"new_project","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"a":[-23.75,-26.25],"b":[23.75,-26.25],"type":"line"},{"a":[23.75,-26.25],"b":[23.75,0],"type":"line"},{"center":[0,0],"end_angle_deg":180,"radius":23.75,"start_angle_deg":0,"type":"arc"},{"a":[-23.75,0],"b":[-23.75,-26.25],"type":"line"}],"id":101,"name":"Base sketch","plane":{"normal":[0,0,1],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"distance":5.0,"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Extrude"}}}
+{"method":"check_geometry","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"center":[0.0,-2.5],"radius":2.5,"type":"circle"}],"id":111,"name":"S1","plane":{"normal":[0.0,-1.0,-0.0],"origin":[0.0,-26.25,2.5],"uAxis":[1.0,0.0,0.0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"distance":25.0,"id":110,"mode":"add","name":"E1","sketch_id":111,"type":"Extrude"}}}
+{"method":"check_geometry","params":{}}
+{"method":"add_feature","params":{"feature":{"base_plane":"xz","id":120,"kind":"mirror","name":"Pat2","source_id":110,"type":"Pattern"}}}
+{"method":"check_geometry","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/g2","feature_id":100}],"id":130,"name":"D3","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/g2;U1","feature_id":100},{"element":"100/cap1;U3","feature_id":100}],"id":160,"name":"C6","radius":1.35,"type":"Chamfer"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"a":[3.5,7.5],"b":[-4.0,18.0],"type":"line"},{"a":[-4.0,18.0],"b":[-16.5,14.0],"type":"line"},{"a":[-16.5,14.0],"b":[-16.5,1.0],"type":"line"},{"a":[-16.5,1.0],"b":[-4.0,-3.0],"type":"line"},{"a":[-4.0,-3.0],"b":[3.5,7.5],"type":"line"}],"id":171,"name":"S7","plane":{"normal":[0.0,0.0,1.0],"origin":[0.0,-5.0,5.0],"uAxis":[1.0,0.0,0.0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"distance":52.5,"id":170,"mode":"cut","name":"E7","reversed":true,"sketch_id":171,"type":"Extrude"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"check_geometry","params":{"deep":true}}
+{"method":"get_state","params":{}}
+{"method":"list_parts","params":{}}
+{"method":"add_part","params":{"name":"Rebuild"}}
+{"method":"set_active_part","params":{"part":"Rebuild"}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"a":[-23.75,-26.25],"b":[23.75,-26.25],"type":"line"},{"a":[23.75,-26.25],"b":[23.75,0],"type":"line"},{"center":[0,0],"end_angle_deg":180,"radius":23.75,"start_angle_deg":0,"type":"arc"},{"a":[-23.75,0],"b":[-23.75,-26.25],"type":"line"}],"id":101,"name":"Base sketch","plane":{"normal":[0,0,1],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"distance":5.0,"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Extrude"}}},{"method":"add_feature","params":{"feature":{"entities":[{"center":[0.0,-2.5],"radius":2.5,"type":"circle"}],"id":111,"name":"S1","plane":{"normal":[0.0,-1.0,-0.0],"origin":[0.0,-26.25,2.5],"uAxis":[1.0,0.0,0.0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"distance":25.0,"id":110,"mode":"add","name":"E1","sketch_id":111,"type":"Extrude"}}},{"method":"add_feature","params":{"feature":{"base_plane":"xz","id":120,"kind":"mirror","name":"Pat2","source_id":110,"type":"Pattern"}}},{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/g2","feature_id":100}],"id":130,"name":"D3","neutral_plane":"xy","type":"Draft"}}},{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/g2;U1","feature_id":100},{"element":"100/cap1;U3","feature_id":100}],"id":160,"name":"C6","radius":1.35,"type":"Chamfer"}}},{"method":"add_feature","params":{"feature":{"entities":[{"a":[3.5,7.5],"b":[-4.0,18.0],"type":"line"},{"a":[-4.0,18.0],"b":[-16.5,14.0],"type":"line"},{"a":[-16.5,14.0],"b":[-16.5,1.0],"type":"line"},{"a":[-16.5,1.0],"b":[-4.0,-3.0],"type":"line"},{"a":[-4.0,-3.0],"b":[3.5,7.5],"type":"line"}],"id":171,"name":"S7","plane":{"normal":[0.0,0.0,1.0],"origin":[0.0,-5.0,5.0],"uAxis":[1.0,0.0,0.0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"distance":52.5,"id":170,"mode":"cut","name":"E7","reversed":true,"sketch_id":171,"type":"Extrude"}}}]}}
+{"method":"get_state","params":{}}
+{"method":"set_active_part","params":{"part":"Part 1"}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"get_state","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"get_state","params":{}}
+{"method":"save_project","params":{"path":"/tmp/designer_smoke_v0bq76jw/fuzz.lob"}}
+{"method":"open_project","params":{"path":"/tmp/designer_smoke_v0bq76jw/fuzz.lob"}}
+{"method":"set_active_part","params":{"part":"Part 1"}}
+{"method":"get_state","params":{}}

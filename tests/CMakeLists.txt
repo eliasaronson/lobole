@@ -2714,7 +2714,8 @@ set_tests_properties(action_matrix_selftest PROPERTIES TIMEOUT 60)
 add_test(NAME fuzz_seeds_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_seeds_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(fuzz_seeds_smoke PROPERTIES LABELS slow TIMEOUT 180)
+set_tests_properties(fuzz_seeds_smoke PROPERTIES
+                    LABELS slow PROCESSORS 4 TIMEOUT 180)
 add_test(NAME fuzz_corpus_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus_smoke.py
                  $<TARGET_FILE:designer>)

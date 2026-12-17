@@ -250,7 +250,7 @@ strip cannot give to a sphere of R262.
   before it.
 - **Likely fix:** for the cut, classify a point inside each solid of the
   result against the tool; that costs a classification a solid on every cut.
-- **Cases:** `tests/fuzz/open/self-139.jsonl`.
+- **Cases:** `tests/fuzz/open/self-25.jsonl`, `self-139.jsonl`.
 
 ## Interchange
 
