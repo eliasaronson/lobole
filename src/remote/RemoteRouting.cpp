@@ -239,9 +239,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "taut_mm, reach_mm, clearance_mm?, nearest?, route_gap_mm?, "
      "nearest_route?, steered?, error?}, "
      "`moves` and `held_length_mm`. `studies` [ids] instead of `study`: "
-     "each check is its worst over all of them, naming the `study` and "
-     "sample, `poses` per study's sample with its `study`, `studies` "
-     "listed.",
+     "each check is its worst over all of them. With either, every row "
+     "with a `sample` names its `study`.",
      "route?:int|string, study?:int, studies?:int[], centreline?:bool, "
      "clearance_to?:any[], directions?:bool",
      Deferrable, Returns<RouteReport>()},
@@ -1844,7 +1843,6 @@ void AdviseInto(const ReportWork& work, const MotionAdvice& advice,
   const ReportWork::One& one = work.which[k];
   const Route& r = *one.route;
   const std::vector<OverStudy>& over = work.over;
-  const bool several = over.size() > 1;
   std::vector<RouteDirectionAdvice> rows;
   const auto add = [&](const route::DirectionAdvice& adv, int sample,
                        uint64_t study) {
@@ -1891,7 +1889,7 @@ void AdviseInto(const ReportWork& work, const MotionAdvice& advice,
     failing = failing || !samples.empty();
     for (size_t i = 0; i < samples.size(); i++)
       for (const route::DirectionAdvice& adv : advice[k][o][i])
-        add(adv, samples[i], several ? over[o].id : 0);
+        add(adv, samples[i], over[o].id);
   }
   if (!failing)
     row.directions_note = "no span fails its bend radius or folds: no turn "
@@ -2225,8 +2223,7 @@ RouteReport RouteReportFrom(ReportWork& work,
               cj.t = os.samples[static_cast<size_t>(c.sample)].t;
               driverKey(cj, os,
                         os.samples[static_cast<size_t>(c.sample)].value);
-              if (several)
-                cj.study = os.id;
+              cj.study = os.id;
             }
             bool placed = false;
             for (auto& [wc, wj] : worst)
@@ -2246,8 +2243,7 @@ RouteReport RouteReportFrom(ReportWork& work,
             pj.sample = pr.index;
             pj.t = pr.t;
             pj.built = pr.built;
-            if (several)
-              pj.study = os.id;
+            pj.study = os.id;
             driverKey(pj, os, pr.driver);
             if (!pr.error.empty())
               pj.error = pr.error;

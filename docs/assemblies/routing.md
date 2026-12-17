@@ -825,6 +825,9 @@ of one heave ([holding a second
 mate](README.md#holding-a-second-mate)). The `route` requirement takes
 `studies` the same way.
 
+**One study too.** With `study` alone, every row with a `sample`, and
+every row of `poses` and `directions`, names its `study` the same way.
+
 **Off the frame, side by side.** The check is in two steps: the documents
 are read on the main thread (`route::PrepareOverMotion`: every sample's
 placements, and copies of what the routes and the bodies near them are),

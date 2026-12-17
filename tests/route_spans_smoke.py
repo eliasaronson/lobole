@@ -115,6 +115,11 @@ def over_a_motion(binary):
         rep = d.call("route_report", route="Hose", study=sid,
                      directions=True)["routes"][0]
         poses = rep["poses"]
+        expect(all(p.get("study") == sid for p in poses) and
+               all(c.get("study") == sid for c in rep["checks"]
+                   if "sample" in c) and
+               all(r.get("study") == sid for r in rep["directions"]),
+               "over one study too, each row with a sample names it")
         expect(len(poses) == 7, f"a pose per sample: {len(poses)}")
         held = [p["nodes"][0] for p in poses if p.get("built")]
         expect(held and all(len(p.get("nodes", [])) == 1 for p in poses
