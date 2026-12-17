@@ -1610,6 +1610,13 @@ add_test(NAME stages_keys
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/stages_keys_test.py)
 set_tests_properties(stages_keys PROPERTIES TIMEOUT 180)
 
+# A script stage dies with its pipeline (docs/scripting/sdk.md#staged-pipelines):
+# its build.py killed by its pid, the stage and the stage's own child are
+# gone within seconds. No app.
+add_test(NAME stages_parent
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/stages_parent_test.py)
+set_tests_properties(stages_parent PROPERTIES TIMEOUT 120)
+
 # An uncertain volume says so in the reply that reports it: with the
 # integrator's halvings capped at zero (LOBOLE_TEST_INTEGRATE_HALVINGS), a
 # body trimmed by intersection curves carries its uncertainty and a warning

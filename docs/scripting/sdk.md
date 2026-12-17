@@ -557,6 +557,11 @@ if __name__ == "__main__":
 Stages can be Python functions (`@p.stage(...)`) or standalone scripts
 (`p.stage("name", script="build_x.py", ...)` running in a child process and
 reading `stages.current()`), both bounded optionally by `cap_s` seconds.
+A script stage runs in a session of its own, so that `cap_s` stops all of
+it, and dies with the pipeline that started it: killing a build.py takes
+its stage and the stage's own children with it (the kernel's parent-death
+signal on Linux, a watch of the parent's pid everywhere;
+`tests/stages_parent_test.py`).
 
 - **Freshness and skipping.** Each stage hashes its `after` dependencies, its
   canonical JSON `params`, every Python module it imported and file it read

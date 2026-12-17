@@ -3101,6 +3101,7 @@ class Pipeline:
             "receipt_path": str(receipt_p),
             "prev_receipt": prev_receipt,
             "app": stage.app,
+            "parent_pid": os.getpid(),
         }
         with os.fdopen(spec_fd, "w", encoding="utf-8") as f:
             json.dump(spec_data, f)
@@ -3798,8 +3799,47 @@ def _exec_code_memo(spec_json: str) -> int:
     return 0
 
 
+def _die_with_parent(parent: int | None) -> None:
+    """A script stage runs in a session of its own, so that a cap_s stops
+    all of it -- which a kill of its pipeline does not reach: the stage went
+    on driving the app. It goes with its parent instead, and its own
+    children with it: the kernel's parent-death signal where there is one
+    (Linux), whose handler takes the stage's process group, and a watch of
+    the parent's pid everywhere (macOS, and a parent gone before the signal
+    was asked for)."""
+    if not parent:
+        return
+
+    def take_all(*_: object) -> None:
+        try:
+            os.killpg(os.getpgrp(), signal.SIGKILL)
+        finally:
+            os._exit(1)
+
+    if sys.platform.startswith("linux"):
+        try:
+            import ctypes
+            libc = ctypes.CDLL(None, use_errno=True)
+            signal.signal(signal.SIGTERM, take_all)
+            libc.prctl(1, int(signal.SIGTERM))  # PR_SET_PDEATHSIG
+        except (OSError, AttributeError, ValueError):
+            pass
+    if os.getppid() != parent:
+        take_all()
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(0.2)
+        take_all()
+
+    import threading
+    threading.Thread(target=watch, name="stage-parent-watch",
+                     daemon=True).start()
+
+
 def _exec_stage_subprocess(spec_path: str) -> int:
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    _die_with_parent(spec.get("parent_pid"))
     out_dir = Path(spec["out"])
     pipeline_dir = Path(spec["pipeline_dir"])
     pipeline_file = (Path(spec["pipeline_file"])
