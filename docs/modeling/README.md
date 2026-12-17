@@ -165,7 +165,7 @@ holds a spec to ([typed feature specs](../scripting/rpc.md#typed-feature-specs))
 | `Boolean` | `union`, `subtract` or `intersect` of two bodies by `createdBy`; both operands consumed into one result whose `createdBy` is the Boolean's own id, so booleans chain: the next names this one as its target. The result must pass BRepCheck and [the boolean check](#a-boolean-is-checked-before-it-is-kept) |
 | `ConvexHull` | 3D convex hull solid (or `reference: true` envelope) over `sources` (bodies incl. `Derived`/reference, `Sketch` points, `Frame` origins); `deflection_mm` (defaulting from sources' box) tessellates curved B-Rep faces inside the true hull ([how, worked through per class of shape](#hull-recipes)); a point within 1e-8 of the points' diagonal of the hull is taken as on it, and 1e-7, then 1e-6, where the faces fold or the solid fails its check at the one before (nodes a hair off a ruling, as a thread's crest makes); faces named `<id>/h<k>` (`src/core/mesh/Hull.{h,cpp}`, `src/core/features/ConvexHullFeature.{h,cpp}`, `sketch_hull` for 2D closed loops in a sketch, whose hull of entities holds their whole curves: a circle's or ellipse's tangent polygon, an arc's tangent chain, a spline's knot-refined control polygon) |
 | `Pattern` | `mirror` (about a base or datum plane), `linear`, `circular` of a source; see [Patterns](#patterns) |
-| `Fillet`, `Chamfer` | edges by `ElementRef`; blend faces named from the spine edge. Chamfers that meet three or more at a corner are built in stages (two at a vertex, then one more at a time), so the corner is mitred where the bevels' planes meet; OpenCASCADE's single build cuts it off flat with a triangle of its own |
+| `Fillet`, `Chamfer` | edges by `ElementRef`; blend faces named from the spine edge. Chamfers that meet three or more at a corner are built in stages (two at a vertex, then one more at a time), so the corner is mitred where the bevels' planes meet; OpenCASCADE's single build cuts it off flat with a triangle of its own. [A convex and a concave edge that meet](#a-chamfer-where-a-convex-and-a-concave-edge-meet) are built in stages too |
 | `Shell` | hollows a body, `open_faces` by `ElementRef` |
 | `Draft` | tapers `faces` about a neutral plane |
 | `Split` | a body by a face, a datum or an offset base plane |
@@ -2432,6 +2432,44 @@ closed form and the prism cut by each bevel's half-space, at r 30, h 10,
 d 1: 5.786406 mm3 at 16 corners, 2.907684 at 32, 1.455655 at 64, 0.728054
 at 128, to 1e-9 (`tests/test_fillet.cpp`, "A chamfer round a
 many-cornered outline meets at its corners").
+
+### A chamfer where a convex and a concave edge meet
+
+A pocket's wall edge (concave) meets two rim edges (convex) at the rim, and
+a boss's wall edge (convex) meets two foot edges (concave) at the foot: of
+three edges one is the odd one. Given the odd edge and one or both of the
+others in one build, `BRepFilletAPI_MakeChamfer` closes the corner with a
+freeform patch that follows no bevel's plane, with a tolerance of 0.05 to
+1.6 mm, and whose shape changes with the order the edges are added. On a
+shell's open rim one order left the patch 0.296 mm below the floor
+(`tests/fuzz/cases/order-7.jsonl`), and on other corners of this kind an
+order builds an invalid solid.
+
+The bevels' planes alone leave two solids, because a cut and a fill do not
+commute: the bevel that is built first keeps its full length, and the other
+ends on its plane. `ChamferStages` (`src/core/features/FilletFeature.cpp`)
+builds the two edges alike first and the odd one after them. With all three
+picked that mitres the two alike over the corner and ends the odd bevel on
+both, so no length of a picked edge stays sharp; the other order leaves a
+sharp piece of rim across the corner. With two picked it is the same rule,
+so adding the third edge to the pick does not move the first bevel. Which
+edge is odd is read from the solid (`Measure::BlendProbe::Dihedral`), so
+neither the order of the picks nor the part's placement changes the result.
+Where every corner waits on another round a ring, the convex edges go first.
+
+To get the other solid, use two Chamfers, the odd edge's first.
+
+For an odd edge of length c and a distance d the volumes are closed forms
+(`tests/test_fillet.cpp`, "Chamfers of a convex and a concave edge keep to
+their planes"). The odd bevel ends between d and 2 d up its edge where one
+other is picked, so an odd edge shorter than 2 d is refused, with the
+distance that fits. The size search builds in the same stages
+(`BlendUnnamed`).
+
+Not covered: a corner of four or more edges, and one where an edge is
+tangent, are built as they were. A Fillet does not need this: the builder's
+corner patch for it is the same in every order of the same corners, to 1e-6
+mm3.
 
 ### A blend moves the volume it can
 

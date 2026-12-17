@@ -3,6 +3,7 @@
 
 #include "core/features/FilletFeature.h"
 #include "core/Measure.h" // InvalidReasons
+#include "core/MeasureBlend.h"
 
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
@@ -20,6 +21,7 @@
 #include <GProp_GProps.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
@@ -33,6 +35,7 @@
 #include <array>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <optional>
 
 FilletFeature::FilletFeature(const std::string& name,
@@ -256,16 +259,87 @@ std::string EdgeObjection(const Body& body, const std::vector<int>& indices,
 
 namespace {
 
+// A vertex's edges by index, the ones with an extent.
+using EdgesAt = std::vector<int>;
+
+// A picked edge chamfered after another it meets.
+struct BuiltAfter {
+  int later = -1, earlier = -1;
+  bool laterConcave = false;
+};
+
+// The order of picked edges at the corners where edges of both kinds meet. At a
+// corner of three edges one of which is concave and two convex (a pocket's wall
+// edge at its rim), or one convex and two concave (a boss's wall edge at its
+// foot), the odd one comes after the two alike. BRepFilletAPI_MakeChamfer
+// closes such a corner, the odd edge and another added to one build, with a
+// freeform patch that follows no bevel's plane and changes with the order the
+// edges are added: it reached 0.296 mm past the open face of a shell
+// (tools/fuzz.py, seed 7). Which edge is odd is the solid's own, so the order
+// is the same however the edges were picked and the part is placed
+// (docs/modeling/README.md#a-chamfer-where-a-convex-and-a-concave-edge-meet).
+std::vector<BuiltAfter>
+OddAfterAlike(const Body& body, const std::vector<int>& indices,
+              const std::vector<EdgesAt>& pickedAt,
+              const TopTools_IndexedMapOfShape& edges,
+              const TopTools_IndexedMapOfShape& vertices) {
+  std::vector<BuiltAfter> after;
+  if (std::none_of(pickedAt.begin(), pickedAt.end(),
+                   [](const EdgesAt& at) { return at.size() >= 2; }))
+    return after;
+  std::vector<EdgesAt> allAt(pickedAt.size());
+  for (int i = 1; i <= edges.Extent(); i++) {
+    const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+    if (BRep_Tool::Degenerated(e))
+      continue;
+    for (TopExp_Explorer v(e, TopAbs_VERTEX); v.More(); v.Next()) {
+      EdgesAt& at = allAt[vertices.FindIndex(v.Current())];
+      if (std::find(at.begin(), at.end(), i - 1) == at.end())
+        at.push_back(i - 1);
+    }
+  }
+  Measure::BlendProbe probe(body);
+  // +1 convex, -1 concave, 0 neither (tangent faces, or one face only).
+  const auto kind = [&](int idx) {
+    const std::optional<double> angle = probe.Dihedral(idx);
+    if (!angle || std::abs(*angle - std::numbers::pi) < 1e-2)
+      return 0;
+    return *angle < std::numbers::pi ? 1 : -1;
+  };
+  for (size_t v = 0; v < pickedAt.size(); v++) {
+    if (pickedAt[v].size() < 2 || allAt[v].size() != 3)
+      continue;
+    int sum = 0;
+    bool known = true;
+    for (int idx : allAt[v]) {
+      const int k = kind(idx);
+      known = known && k != 0;
+      sum += k;
+    }
+    if (!known || std::abs(sum) == 3)
+      continue;
+    for (int odd : pickedAt[v])
+      if (kind(odd) != sum)
+        for (int other : pickedAt[v])
+          if (other != odd)
+            after.push_back({odd, other, sum > 0});
+  }
+  return after;
+}
+
 // The chamfered edges in the order they are built. A corner where three or
 // more of them meet is closed by BRepFilletAPI_MakeChamfer with a plane
 // through their ends (a triangle cut off flat), where the bevels' own planes
 // meet in a point further out: three distance-3 chamfers at a box corner
 // came out 2.25 mm3 short with a face more. Built in stages, every bevel is
 // its own plane cut and the corner is mitred, whatever the order: the first
-// takes two edges at a vertex, each later one one more. One stage, the
+// takes two edges at a vertex, each later one one more. Where a convex and a
+// concave edge meet the order is the corner's (OddAfterAlike). One stage, the
 // usual case, when no such corner is picked.
 std::vector<std::vector<int>> ChamferStages(const Body& body,
                                             const std::vector<int>& indices) {
+  if (indices.size() < 2)
+    return {indices};
   TopTools_IndexedMapOfShape edges;
   TopExp::MapShapes(body.shape.GetShape(), TopAbs_EDGE, edges);
   TopTools_IndexedMapOfShape vertices;
@@ -276,9 +350,29 @@ std::vector<std::vector<int>> ChamferStages(const Body& body,
     return std::pair{a.IsNull() ? 0 : vertices.FindIndex(a),
                      b.IsNull() ? 0 : vertices.FindIndex(b)};
   };
+  std::vector<EdgesAt> pickedAt(static_cast<size_t>(vertices.Extent()) + 1);
+  for (int idx : indices) {
+    const auto [a, b] = endsOf(idx);
+    if (a != 0)
+      pickedAt[a].push_back(idx);
+    if (b != 0 && b != a)
+      pickedAt[b].push_back(idx);
+  }
+  const std::vector<BuiltAfter> after =
+      OddAfterAlike(body, indices, pickedAt, edges, vertices);
   std::vector<std::vector<int>> stages;
   std::vector<int> left = indices;
   while (!left.empty()) {
+    // An edge waits while one it is built after is still to come. Where all
+    // that is left waits, round a ring of them, the convex edges go first.
+    const auto waits = [&](int idx, bool ring) {
+      return std::any_of(after.begin(), after.end(), [&](const BuiltAfter& o) {
+        return o.later == idx && (!ring || o.laterConcave) &&
+               std::find(left.begin(), left.end(), o.earlier) != left.end();
+      });
+    };
+    const bool ring = std::all_of(left.begin(), left.end(),
+                                  [&](int idx) { return waits(idx, false); });
     // Two at a vertex in the first stage, which the builder mitres; after
     // it one, since a corner already bevelled takes only one more at a time.
     const int most = stages.empty() ? 2 : 1;
@@ -286,7 +380,7 @@ std::vector<std::vector<int>> ChamferStages(const Body& body,
     std::vector<int> stage, later;
     for (int idx : left) {
       const auto [a, b] = endsOf(idx);
-      if ((a != 0 && used[a] >= most) ||
+      if (waits(idx, ring) || (a != 0 && used[a] >= most) ||
           (b != 0 && b != a && used[b] >= most)) {
         later.push_back(idx);
         continue;
@@ -334,6 +428,35 @@ std::vector<int> PiecesOf(const TopoDS_Edge& original,
     if (onOriginal(c.Value(a)) && onOriginal(c.Value(0.5 * (a + b))) &&
         onOriginal(c.Value(b)))
       out.push_back(i - 1);
+  }
+  return out;
+}
+
+// The blend without names, for the size search, built as the feature builds
+// it: a chamfer in its stages (ChamferStages), each later one on what the
+// ones before left of its edges.
+CADShape BlendUnnamed(const Body& body, const std::vector<int>& indices,
+                      EdgeBlendOp op, double size) {
+  if (op != EdgeBlendOp::Chamfer)
+    return topo::EdgeBlendUnnamed(body.shape, indices, op, size,
+                                  /*merge=*/false);
+  const std::vector<std::vector<int>> stages = ChamferStages(body, indices);
+  CADShape out = topo::EdgeBlendUnnamed(body.shape, stages[0], op, size,
+                                        /*merge=*/false);
+  if (stages.size() == 1)
+    return out;
+  TopTools_IndexedMapOfShape picked;
+  TopExp::MapShapes(body.shape.GetShape(), TopAbs_EDGE, picked);
+  for (size_t k = 1; k < stages.size() && out.IsValid(); k++) {
+    std::vector<int> at;
+    for (int idx : stages[k]) {
+      const std::vector<int> left =
+          PiecesOf(TopoDS::Edge(picked(idx + 1)), out.GetShape());
+      if (left.empty())
+        return CADShape();
+      at.insert(at.end(), left.begin(), left.end());
+    }
+    out = topo::EdgeBlendUnnamed(out, at, op, size, /*merge=*/false);
   }
   return out;
 }
@@ -574,7 +697,7 @@ bool FilletFeature::Execute(RegenContext& ctx) {
             const std::string* name = body->elementMap.EdgeNameOf(idx);
             err = "chamfer edge '" + (name != nullptr ? *name : "?") +
                   "' was consumed by the chamfers built before it at a "
-                  "corner of three";
+                  "corner they share";
             return CADShape();
           }
           at.insert(at.end(), left.begin(), left.end());
@@ -648,14 +771,12 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     const auto builds = [&](double size) {
       // A size builds as the feature builds it: on the body as it is,
       // or else on the merged copy; the copy first, which builds more.
-      const CADShape built =
-          topo::EdgeBlendUnnamed(base.shape, onBase, op, size, /*merge=*/false);
+      const CADShape built = BlendUnnamed(base, onBase, op, size);
       if (built.IsValid() && unkept(built, size).empty())
         return true;
       if (!merges)
         return false;
-      const CADShape asIs = topo::EdgeBlendUnnamed(body->shape, indices, op,
-                                                   size, /*merge=*/false);
+      const CADShape asIs = BlendUnnamed(*body, indices, op, size);
       return asIs.IsValid() && unkept(asIs, size).empty();
     };
     const auto stop = [] { return heavy::Cancelled(); };
@@ -686,15 +807,13 @@ bool FilletFeature::Execute(RegenContext& ctx) {
       asIs.push_back(indices[k]);
     }
     if (onB.size() == ks.size()) {
-      const CADShape built =
-          topo::EdgeBlendUnnamed(base.shape, onB, op, size, /*merge=*/false);
+      const CADShape built = BlendUnnamed(base, onB, op, size);
       if (built.IsValid() && unkept(built, size).empty())
         return true;
     }
     if (!merges && onB.size() == ks.size())
       return false;
-    const CADShape built =
-        topo::EdgeBlendUnnamed(body->shape, asIs, op, size, /*merge=*/false);
+    const CADShape built = BlendUnnamed(*body, asIs, op, size);
     return built.IsValid() && unkept(built, size).empty();
   };
   std::string culprits;

@@ -45,7 +45,7 @@ SEEDS = list(range(40))
 
 # Seeds that fail a metamorphic check, by the first class each fails, for a
 # bug in docs/known-bugs.md with its case in tests/fuzz/open/ (self: the
-# nudged self-union; order: a chamfer's edge order). They still run the
+# nudged self-union). They still run the
 # base checks and boolean identities here, and skip the seven metamorphic
 # end checks until that bug is fixed. Each fails
 # the same way on every run (DETERMINISM_SEED below holds one to that): a
@@ -57,7 +57,6 @@ OPEN_METAMORPHIC = {
     3: "self",
     5: "self",
     6: "self",
-    7: "order",
     9: "self",
     14: "self",
     15: "self",

@@ -210,22 +210,6 @@ strip cannot give to a sphere of R262.
   `moved-38`), then build the sphere about axes from the face it stands on.
 - **Cases:** `tests/fuzz/open/moved-38.jsonl`, `moved-3.jsonl`.
 
-### A chamfer's result depends on the order of its edges
-
-- **Symptom:** a 1 mm chamfer on three inner edges of a box shelled open at
-  its floor (1.4 mm walls), one of them the wall's rim on the open floor,
-  builds in both orders, but with the edges listed one way the result
-  reaches 0.296 mm BELOW the floor (`bbox_min` z -0.296), the other way it
-  stops at the floor (-1e-7): one chamfer, two solids (`--metamorphic`'s
-  `order` check).
-- **Cause:** not traced. The rim edge's chamfer runs out of the open face;
-  which edge the blend builder starts from decides how that end is closed.
-- **Where:** `ChamferFeature` and `BRepFilletAPI_MakeChamfer`.
-- **Likely fix:** find which order builds the chamfer the geometry asks
-  for, and add the edges in an order that does not depend on how they were
-  picked (or refuse the one that runs out of the floor).
-- **Cases:** `tests/fuzz/open/order-7.jsonl`.
-
 ### A self-boolean nudged by 1e-6 mm fails, bloats, or turns invalid
 
 - **Symptom:** under `--metamorphic`, the union of a body with its copy

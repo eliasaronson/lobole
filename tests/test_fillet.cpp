@@ -18,9 +18,15 @@
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
@@ -28,10 +34,12 @@
 #include <BRep_Tool.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Trsf.hxx>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +49,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <string>
 
 using Catch::Matchers::ContainsSubstring;
@@ -396,6 +405,205 @@ TEST_CASE("Three chamfers meeting at a corner are mitred", "[fillet]") {
     REQUIRE(doc.GetFeature(1)->GetError().empty());
     CHECK_THAT(BodyVolume(doc), WithinRel(14062.5, 1e-9));
     CHECK(faces(doc) == 18);
+  }
+}
+
+namespace {
+// A block blended by FilletFeature on its own, each edge named by a point at
+// its middle, built in the order given.
+struct Blended {
+  CADShape shape;
+  std::string error;
+};
+Blended BlendAt(const TopoDS_Shape& solid, const std::vector<gp_Pnt>& middles,
+                double size, EdgeBlendOp op) {
+  Body body;
+  body.name = "Body";
+  body.shape = CADShape(solid);
+  body.createdBy = 1;
+  topo::NamePrimitiveElements(body.shape, "1", body.elementMap);
+  TopTools_IndexedMapOfShape all;
+  TopExp::MapShapes(solid, TopAbs_EDGE, all);
+  std::vector<ElementRef> edges;
+  for (const gp_Pnt& p : middles)
+    for (int i = 1; i <= all.Extent(); i++) {
+      const BRepAdaptor_Curve c(TopoDS::Edge(all(i)));
+      if (c.Value(0.5 * (c.FirstParameter() + c.LastParameter())).Distance(p) <
+          1e-6)
+        edges.push_back({1, *body.elementMap.EdgeNameOf(i - 1)});
+    }
+  REQUIRE(edges.size() == middles.size());
+  FilletFeature blend("Blend", edges, size, op);
+  std::vector<Body> bodies{body};
+  const std::vector<std::unique_ptr<Feature>> none;
+  RegenContext ctx{bodies, none, 0};
+  blend.Execute(ctx);
+  return {bodies[0].shape, blend.GetError()};
+}
+
+int CurvedFaces(const CADShape& shape) {
+  int n = 0;
+  for (TopExp_Explorer f(shape.GetShape(), TopAbs_FACE); f.More(); f.Next())
+    n += BRepAdaptor_Surface(TopoDS::Face(f.Current())).GetType() !=
+         GeomAbs_Plane;
+  return n;
+}
+
+// Turned and moved as no axis of the part is kept.
+gp_Trsf Elsewhere() {
+  gp_Trsf turn, move;
+  turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 2, 3)), 0.65);
+  move.SetTranslation(gp_Vec(1000, -700, 300));
+  return move * turn;
+}
+} // namespace
+
+// docs/modeling/README.md#a-chamfer-where-a-convex-and-a-concave-edge-meet.
+// OpenCASCADE closed such a corner with a freeform patch that changed with
+// the order of the picks (tests/fuzz/cases/order-7.jsonl). Each bevel is its
+// own plane: the two edges alike are cut first, at their full length, and the
+// odd one's bevel ends on theirs. With the odd edge c long and s = +1 where
+// it is concave, -1 where convex:
+//   an edge a long and the odd one: s (-d^2 a/2 + d^2 (c - d)/2 - d^3/6)
+//   both alike, a and b, and the odd one:
+//     s (-d^2 (a + b)/2 - d^3/3 + d^2 (c - d)/2 - d^3/12)
+// the odd bevel's prism over its triangle, cut by the plane z = d + v (and by
+// z = d + u where that is lower).
+TEST_CASE("Chamfers of a convex and a concave edge keep to their planes",
+          "[fillet]") {
+  struct Corner {
+    const char* what;
+    TopoDS_Shape solid;
+    std::vector<gp_Pnt> middles; // alike a, alike b, the odd one c
+    double a, b, c, sign;
+  };
+  const TopoDS_Shape block =
+      BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(30, 20, 10)).Shape();
+  const TopoDS_Shape pocket =
+      BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 5), gp_Pnt(25, 15, 20)).Shape();
+  const TopoDS_Shape plate =
+      BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(30, 20, 5)).Shape();
+  const TopoDS_Shape boss =
+      BRepPrimAPI_MakeBox(gp_Pnt(8, 4, 5), gp_Pnt(20, 12, 10)).Shape();
+  const std::vector<Corner> corners = {
+      {"a pocket's rim",
+       BRepAlgoAPI_Cut(block, pocket).Shape(),
+       {gp_Pnt(15, 5, 10), gp_Pnt(5, 10, 10), gp_Pnt(5, 5, 7.5)},
+       20,
+       10,
+       5,
+       1.0},
+      {"a boss's foot",
+       BRepAlgoAPI_Fuse(plate, boss).Shape(),
+       {gp_Pnt(14, 12, 5), gp_Pnt(20, 8, 5), gp_Pnt(20, 12, 7.5)},
+       12,
+       8,
+       5,
+       -1.0},
+  };
+  const auto volume = [](const TopoDS_Shape& s) {
+    return CADShape(s).Volume();
+  };
+  for (const Corner& k : corners)
+    for (const bool moved : {false, true})
+      for (const double d : {0.5, 1.0, 2.0}) {
+        TopoDS_Shape solid = k.solid;
+        std::vector<gp_Pnt> at = k.middles;
+        if (moved) {
+          solid = BRepBuilderAPI_Transform(solid, Elsewhere(), true).Shape();
+          for (gp_Pnt& p : at)
+            p.Transform(Elsewhere());
+        }
+        const double before = volume(solid);
+        const double odd = d * d * (k.c - d) / 2;
+        const double d3 = d * d * d;
+        const double pairA = k.sign * (-d * d * k.a / 2 + odd - d3 / 6);
+        const double pairB = k.sign * (-d * d * k.b / 2 + odd - d3 / 6);
+        const double three =
+            k.sign * (-d * d * (k.a + k.b) / 2 - d3 / 3 + odd - d3 / 12);
+        const std::vector<std::pair<std::vector<int>, double>> picks = {
+            {{0, 2}, pairA},    {{2, 0}, pairA},    {{1, 2}, pairB},
+            {{2, 1}, pairB},    {{0, 1, 2}, three}, {{0, 2, 1}, three},
+            {{1, 0, 2}, three}, {{1, 2, 0}, three}, {{2, 0, 1}, three},
+            {{2, 1, 0}, three},
+        };
+        for (const auto& [order, change] : picks) {
+          std::vector<gp_Pnt> picked;
+          std::string named;
+          for (int i : order) {
+            picked.push_back(at[i]);
+            named += std::to_string(i);
+          }
+          INFO(k.what << (moved ? ", moved" : "") << ", d " << d << ", edges "
+                      << named);
+          const Blended out = BlendAt(solid, picked, d, EdgeBlendOp::Chamfer);
+          INFO(out.error);
+          REQUIRE(out.error.empty());
+          CHECK_THAT(out.shape.Volume() - before, WithinAbs(change, 1e-6));
+          CHECK(CurvedFaces(out.shape) == 0);
+          CHECK(Measure::LooseGap(out.shape).empty());
+        }
+      }
+}
+
+// tests/fuzz/cases/order-7.jsonl: the rim on a shell's open floor, the wall
+// edge at its end and an edge of its ceiling, 1 mm. Listed one way the result
+// reached 0.296 mm below the floor; both ways it was 0.70 mm3 from the planes'.
+TEST_CASE("A chamfer on an open shell's rim stays inside the shell",
+          "[fillet]") {
+  const TopoDS_Shape shell =
+      BRepAlgoAPI_Cut(
+          BRepPrimAPI_MakeBox(gp_Pnt(-28.75, -15, 0), gp_Pnt(28.75, 15, 7.5))
+              .Shape(),
+          BRepPrimAPI_MakeBox(gp_Pnt(-27.35, -13.6, -1),
+                              gp_Pnt(27.35, 13.6, 6.1))
+              .Shape())
+          .Shape();
+  const double before = 57.5 * 30 * 7.5 - 54.7 * 27.2 * 6.1;
+  std::vector<gp_Pnt> at = {gp_Pnt(0, -13.6, 0), gp_Pnt(27.35, -13.6, 3.05),
+                            gp_Pnt(0, 13.6, 6.1)};
+  // The rim takes 54.7/2, the ceiling gives as much, and the wall edge's
+  // bevel ends on the rim's: (6.1 - 1)/2 - 1/6.
+  const double change = 5.1 / 2 - 1.0 / 6;
+  for (int turn = 0; turn < 2; turn++) {
+    const Blended out = BlendAt(shell, at, 1.0, EdgeBlendOp::Chamfer);
+    INFO(out.error);
+    REQUIRE(out.error.empty());
+    CHECK_THAT(out.shape.Volume(), WithinAbs(before + change, 1e-6));
+    glm::dvec3 lo, hi;
+    out.shape.GetBoundingBox(lo, hi, /*tight=*/true);
+    CHECK_THAT(lo.z, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(hi.z, WithinAbs(7.5, 1e-6));
+    std::reverse(at.begin(), at.end());
+  }
+}
+
+// The same corners rounded: the rolling ball's patch is the builder's own and
+// does not follow the order the edges are added in.
+TEST_CASE("Fillets of a convex and a concave edge ignore the order of picks",
+          "[fillet]") {
+  const TopoDS_Shape solid =
+      BRepAlgoAPI_Cut(
+          BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(30, 20, 10)).Shape(),
+          BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 5), gp_Pnt(25, 15, 20)).Shape())
+          .Shape();
+  const std::vector<gp_Pnt> at = {gp_Pnt(15, 5, 10), gp_Pnt(5, 10, 10),
+                                  gp_Pnt(5, 5, 7.5)};
+  for (const std::vector<int>& picks :
+       {std::vector<int>{0, 2}, {1, 2}, {0, 1, 2}}) {
+    std::vector<int> order = picks;
+    std::optional<double> first;
+    do {
+      std::vector<gp_Pnt> picked;
+      for (int i : order)
+        picked.push_back(at[i]);
+      const Blended out = BlendAt(solid, picked, 1.0, EdgeBlendOp::Fillet);
+      INFO(out.error);
+      REQUIRE(out.error.empty());
+      if (!first)
+        first = out.shape.Volume();
+      CHECK_THAT(out.shape.Volume(), WithinAbs(*first, 1e-6));
+    } while (std::next_permutation(order.begin(), order.end()));
   }
 }
 
