@@ -2544,6 +2544,10 @@ def main():
                         "keep_out": koz, "sections": sec}
         seen_rows = SEEN.report(vis, abeam, koz, sec) + \
             MK.rows(d, D["info"]["markings"])
+    import fs_probe as PB
+    with st.step("the probe at the TS enclosures"):
+        data["probe"] = PB.probe(d, TWD, SIGHT.WITH_DRIVER)
+        seen_rows += PB.rows(data["probe"])
     # the envelopes and what they hold, EV 4.10.8's eyes, T 4.8.2's and
     # T 7.2.3's lines to the driver: requirements the app answers
     # (fs_sight). After the runs over the motion: their study and

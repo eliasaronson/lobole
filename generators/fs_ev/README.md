@@ -2503,6 +2503,16 @@ frame against the straight line from where it leaves (`systems.json`
   straight over the lid (T 11.6.6, outside the TSAC: T 11.6.9); the
   **AMS's** is an Isabellenhuette IVT-S-300 in the
   TSAC's front bay (EV 5.8.3).
+- **The probe** (EV 4.5.1, `fs_probe.py`): on the built car, a 6 mm x 100
+  mm cylinder pushed along the six sides' normals, an axis every 3 mm, its
+  100 mm counted from the box's own faces, at the inverter enclosure, the
+  TS junction box and the TS measuring points behind their cover. A row
+  each: nothing live met first. Its control is the same rays with the
+  cover off, which must meet something live. It found the measuring
+  points' backs open behind the master switch panel: each has a silicone
+  boot now, from the panel over its nut to round the lead
+  (`fs_hv.TSMP_BOOT`). The contacts inside bought connectors and the
+  motors' terminals are not modelled, so not probed.
 - **The TSMPs** (EV 4.7): the master switch panel now hangs inboard of the
   rear upper rail on two tabs (outboard of the hoop's leg and the rail
   its sockets' collars stood 15-25 mm outside the RPE; a tab on the
@@ -3276,8 +3286,8 @@ and an outline scooped 2 mm (read 0.32 mm hollow; the arc itself 0.0).
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
   the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
   the interlocks along the TS wiring and a suspension member (EV 4.4.3b),
-  the 200 N pull on each HV cable's mount (EV 4.5.8), the probe test at
-  every TS enclosure (EV 4.5.1), the rain (EV 4.5.4, IN 9):
+  the 200 N pull on each HV cable's mount (EV 4.5.8), the rain (EV 4.5.4,
+  IN 9):
   [fs-ts-wiring](../../docs/plans/fs-ts-wiring.md).
 
 ### Mass: what the allowance became

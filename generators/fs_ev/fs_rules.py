@@ -351,7 +351,7 @@ RULES = [
     Rule("T 7.3.5", "finger guards on what spins with the car standing: no "
          "12 mm object through", {"max_mm": 12.0}, "geo", "fs_cov2"),
     Rule("EV 4.5.1", "live TS parts out of reach of a 6 mm x 100 mm probe "
-         "(the TSAC's fan openings)", {"probe_mm": 6.0}, "geo", "fs_cov2"),
+         "with the enclosures in place", {"probe_mm": 6.0}, "geo", "fs_cov2"),
     Rule("EV 4.12.2", "ready-to-drive sound 80-90 dB(A) at 2 m",
          {"db": (80.0, 90.0)}, "calc", "fs_systems"),
     Rule("T 2.8.7", "steering wheel's perimeter near round or oval, no "

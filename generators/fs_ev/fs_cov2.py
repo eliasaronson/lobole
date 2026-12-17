@@ -94,8 +94,8 @@ def report(D, g, info, loom_wires, sight=None):
     rows.append(R.report("EV 4.5.1", G["tsac_hole"] < 6.0, {
         "tsac_fan_opening_mm": G["tsac_hole"], "probe_mm": 6.0},
         "the TSAC's only openings to what is live, its fans', behind 5 mm "
-        "holes: the 6 mm probe does not pass (the enclosures' other "
-        "openings are glands and connectors)"))
+        "holes: the 6 mm probe does not pass (the other enclosures: "
+        "fs_probe, on the built car)"))
     rt = SY.rtds_level()
     rec["rtds"] = rt
     rows.append(R.report("EV 4.12.2", rt["pass"], {

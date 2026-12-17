@@ -822,6 +822,7 @@ def dc_runs(D, hx0, hy, hz, ends, x_inv_term, e_x1):
 # junction box to the measuring points beside the master switches)
 # ---------------------------------------------------------------------------
 TSMP_PART = "TSMP leads (LAPP OLFLEX HV EV T6 1x2.5, orange)"
+TSMP_BOOT = "TSMP lead boots (silicone)"
 
 
 def tsmp_leads(D, ends, sockets):
@@ -853,6 +854,29 @@ def tsmp_leads(D, ends, sockets):
                  "plane", None, None),
                 f"TSMP lead {nm[-1]} on its socket's terminal (soldered "
                 "and sleeved, EV 4.7.7)")
+        # the insulating boot over the socket's back and its terminal (EV
+        # 4.5.1: the cover closes only the front), from the panel's nut to
+        # round the lead behind it
+        if TSMP_BOOT not in D.parts:
+            D.part(TSMP_BOOT, "rubber", made(
+                "cast", "a terminal boot in silicone (VMQ), 1.5 mm, bore 12 "
+                "over the socket's back and 5.8 round the lead; a catalogue "
+                "boot of these bores does as well"))
+        # over the nut (14 across its flats, 3 thick) to the panel, and in
+        # to the socket's back (fs_systems tsmp_backs: 22 behind the panel)
+        y0, y1, rn = 3.2, 22.0, 7.0 / math.cos(math.pi / 6.0) + 0.2
+        b0 = (s[0], s[1] - y1, s[2])
+        D.body(TSMP_BOOT, SH.rev(
+            f"boot TS{nm[-1]}", b0, (0, 1, 0),
+            [(rn, 0.0), (rn + 1.5, 0.0), (rn + 1.5, y0 + 1.5),
+             (7.5, y0 + 1.5), (7.5, y1 + 4.0), (2.9, y1 + 4.0),
+             (2.9, y1 + 2.5), (6.0, y1 + 2.5), (6.0, y0), (rn, y0)],
+            look=SH.ORANGE))
+        D.joint("clamp", (TSMP_BOOT, (s[0], s[1] - 8.0, s[2]), "cylinder",
+                          6.0, None),
+                (SY.TSMP_SOCKET + ("" if k == 0 else " (2)"),
+                 (s[0], s[1] - 8.0, s[2]), "cylinder", 6.0, None),
+                f"the boot pushed over the TSMP {nm[-1]} socket's back")
         out[f"TSMP lead {nm[-1]}"] = pts
     return out
 
