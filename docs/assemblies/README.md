@@ -3388,8 +3388,9 @@ lofted lever and its mirror copy to the part's measured box. The leaves are boun
 every leaf of every sub-assembly on every call and read the boxes only when
 asked: a generator lists an assembly for its ids and names many times over,
 and the Formula Student car's stage spent 17 s of its 428 listings bounding
-1500 leaves each time. `open_big_assembly_smoke` holds a plain listing of
-600 placements to a fraction of a bounded one's CPU.
+1500 leaves each time. `tests/test_actions.cpp` counts the boxes a plain
+listing computes: none. A box is kept once it is computed, so only the first
+bounded listing costs more, and a clock cannot tell the later ones apart.
 
 ## RPCs
 

@@ -35,6 +35,7 @@
 #include "core/cam/CamToolpath.h"
 #include "core/features/ImportFeature.h"
 #include "core/fem/SimDocument.h"
+#include "remote/RemoteAssembly.h"
 #include "render/Camera.h"
 #include "study_fixtures.h"
 #include "ui/CreateActions.h"
@@ -561,6 +562,59 @@ TEST_CASE("a headless open leaves the exact camera fit to the first look",
     sameCamera(camera, eagerCamera);
   }
   fs::remove_all(tmp);
+}
+
+// What a listing without `bounds` must not do, counted: a box is kept once
+// it is computed, so after the first bounded listing both take the same time
+// and no clock tells them apart.
+TEST_CASE("list_occurrences bounds a placement only when bounds is asked",
+          "[actions][assembly][rpc]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  AddBox(*state.document, glm::vec3(0.0f), 5.0, 8.0, 3.0);
+  state.document->Regenerate();
+  REQUIRE(state.document->GetBodies().size() == 1);
+  const uint64_t part = state.parts[state.activePart].id;
+  const auto place = [&](uint64_t id, OccurrenceRef kind, double x) {
+    Occurrence o;
+    o.partId = id;
+    o.refKind = kind;
+    o.name = "o" + std::to_string(static_cast<int>(x));
+    o.position = glm::dvec3(x, 0.0, 0.0);
+    state.assembly->AddOccurrence(o);
+  };
+  ui::SetActivePart(state, ui::AddAssembly(state, "Sub"));
+  REQUIRE(state.assembly != nullptr);
+  const uint64_t sub = state.parts[state.activePart].id;
+  place(part, OccurrenceRef::Part, 0.0);
+  place(part, OccurrenceRef::Part, 40.0);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Top"));
+  place(sub, OccurrenceRef::Assembly, 0.0);
+  place(part, OccurrenceRef::Part, 100.0);
+
+  CADShape::ForgetSharedTightBoxes(); // nothing a memo read could answer
+  const auto list = [&](const nlohmann::json& params, size_t& computed) {
+    const remote::RpcParams p{params};
+    const size_t before = CADShape::TightBoxesComputedOnThisThread();
+    const auto r = remote::HandleAssemblyRpc(state, "list_occurrences", p);
+    computed = CADShape::TightBoxesComputedOnThisThread() - before;
+    REQUIRE(r.has_value());
+    return r->at("occurrences");
+  };
+  size_t plain = 0, bounded = 0;
+  const nlohmann::json rows = list(nlohmann::json::object(), plain);
+  CHECK(plain == 0);
+  REQUIRE(rows.size() == 2);
+  CHECK(rows[0].at("leaf_count") == 2);
+  CHECK_FALSE(rows[0].contains("bbox_min"));
+  // The count sees a bounded listing: the two leaves share one box.
+  const nlohmann::json boxed = list({{"bounds", true}}, bounded);
+  CHECK(bounded > 0);
+  const double width = boxed[0].at("bbox_max")[0].get<double>() -
+                       boxed[0].at("bbox_min")[0].get<double>();
+  CHECK(width > 40.0);
 }
 
 #ifdef HAVE_TERMINAL

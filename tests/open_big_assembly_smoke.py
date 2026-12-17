@@ -166,19 +166,12 @@ def main():
         check_cost(binary, capture_cpu < 2.0,
                    f"the first capture took {capture_cpu:.2f} s of "
                    f"main-thread CPU (budget 2.0)", expect)
-        # Cost: a plain listing does not bound the leaves
-        # (docs/assemblies/README.md#listing-occurrences). The same answer
-        # less the boxes, for a fraction of the bounded listing's CPU.
-        def listing_cpu(**kw):
-            r = d.call("list_occurrences", **kw)
-            before = thread_cpu_s(app.pid)
-            for _ in range(20):
-                d.call("list_occurrences", **kw)
-            return r, thread_cpu_s(app.pid) - before
-        plain, plain_cpu = listing_cpu()
-        bounded, bounded_cpu = listing_cpu(bounds=True)
-        print(f"list_occurrences x20: {plain_cpu:.2f} s of main-thread CPU, "
-              f"{bounded_cpu:.2f} s with bounds")
+        # A plain listing is the bounded one less the boxes. That it bounds
+        # nothing is counted, not timed (test_actions.cpp): the boxes are
+        # kept once computed, so here both listings take about 1 ms
+        # (docs/assemblies/README.md#listing-occurrences).
+        plain = d.call("list_occurrences")
+        bounded = d.call("list_occurrences", bounds=True)
         expect(len(plain["occurrences"]) == SUBS * TOP_COPIES,
                f"the top level's occurrences: {len(plain['occurrences'])}")
         for o, b in zip(plain["occurrences"], bounded["occurrences"]):
@@ -189,10 +182,6 @@ def main():
             expect({k: v for k, v in b.items()
                     if k not in ("bbox_min", "bbox_max")} == o,
                    "the two listings agree on everything but the boxes")
-        check_cost(binary, plain_cpu < 0.5 * bounded_cpu or plain_cpu < 0.05,
-                   f"20 plain listings took {plain_cpu:.2f} s of CPU against "
-                   f"{bounded_cpu:.2f} s bounded: the plain one bounds "
-                   f"nothing", expect)
 
         # Cost: the still's scene. One BLAS per placement, their storage and
         # the bodies' data in a few blocks, built a batch to a submit.
