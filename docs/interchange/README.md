@@ -127,7 +127,9 @@ session's read of it rather than reading it again (both below).
   product a body of its own, named after the product (or the feature) and
   numbered, and the warning says how many. Default off: one body a product.
   An open body has no volume, so `mass_properties` refuses it, naming it
-  ([mass properties](../inspect/README.md#mass-properties)).
+  ([mass properties](../inspect/README.md#mass-properties)), and a section
+  through it has extents but no area
+  ([a section of open surfaces](../inspect/README.md#a-section-of-open-surfaces)).
 
 ### A regeneration does not read the file again
 

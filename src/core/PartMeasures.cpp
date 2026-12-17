@@ -5,6 +5,7 @@
 
 #include "core/Measure.h"
 #include "core/MeasureRadius.h"
+#include "core/MeshMeasure.h"
 
 #include <algorithm>
 #include <cmath>
@@ -109,8 +110,31 @@ Section SectionOf(const std::vector<Body>& bodies, const glm::dvec3& origin,
         "section failed — the plane may cut no body at all; check the "
         "bodies' bbox_min/bbox_max in get_state against the plane");
   Section s;
-  s.area = *area;
-  if (enclosed) {
+  s.openBodies = Measure::OpenAtSection(bodies, origin, normal);
+  s.openMeshes = meshmeasure::Section(bodies, origin, normal, false).openBodies;
+  const bool open = !s.openBodies.empty() || !s.openMeshes.empty();
+  if (!open || *area > 0.0)
+    s.area = *area;
+  if (open) {
+    std::string names;
+    for (const auto* list : {&s.openBodies, &s.openMeshes})
+      for (const std::string& n : *list)
+        names += (names.empty() ? "'" : ", '") + n + "'";
+    const bool one = s.openBodies.size() + s.openMeshes.size() == 1;
+    s.openNote =
+        names + (one ? " is" : " are") +
+        " open: the surfaces the plane cuts (an open shell or mesh, or closed "
+        "shells one inside another) do not say where the material is, so " +
+        (s.area ? "the area is the other bodies' alone"
+                : "this cut has no area") +
+        ". Close " +
+        (s.openBodies.empty() ? "the mesh's holes"
+                              : "the part in the source CAD") +
+        ", or section a solid modelled in its place";
+  }
+  if (enclosed && open) {
+    s.enclosedNote = "not measured: " + s.openNote;
+  } else if (enclosed) {
     const auto inside = Measure::SectionEnclosedArea(bodies, origin, normal);
     if (!inside)
       throw std::runtime_error("enclosed area failed -- see the log");
@@ -153,10 +177,12 @@ SectionReading SectionAreaMeasure(const Document& doc,
   }
   const bool enclosed = m.at("of").get<std::string>() == "enclosed";
   const Section s = SectionOf(*bodies, origin, normal, enclosed);
+  if (!s.openNote.empty())
+    throw std::runtime_error("section area cannot be measured: " + s.openNote);
   SectionReading r;
-  r.value = enclosed ? *s.enclosed : s.area;
+  r.value = enclosed ? *s.enclosed : *s.area;
   if (enclosed)
-    r.detail["material_area"] = s.area;
+    r.detail["material_area"] = *s.area;
   if (!s.enclosedNote.empty())
     r.detail["note"] = s.enclosedNote;
   return r;

@@ -94,6 +94,7 @@ add_executable(designer_tests
     test_mesh_contact.cpp
     test_mate_reactions.cpp
     test_measure_extents.cpp
+    test_section_open.cpp
     test_measure_insertion.cpp
     test_print_job.cpp
     test_three_mf.cpp

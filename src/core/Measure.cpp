@@ -23,6 +23,7 @@
 
 #include <Standard_Failure.hxx>
 
+#include "cad/NonDestructiveBoolean.h"
 #include "common/Logger.h"
 
 #include <BOPAlgo_ArgumentAnalyzer.hxx>
@@ -33,10 +34,12 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Section.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepCheck_Result.hxx>
@@ -46,6 +49,7 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
+#include <BRepLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepTools.hxx>
@@ -3620,6 +3624,140 @@ TopoDS_Face BuildSectionCutter(const std::vector<Body>& bodies,
                                   Standard_True);
   return BRepBuilderAPI_MakeFace(poly.Wire()).Face();
 }
+
+// A body as the solids a plane cuts, and the surfaces left over that bound
+// none. A body of solids is itself. Outside a solid, a watertight shell is
+// the solid it bounds; one inside another's material, or inside a solid's,
+// may be a cavity or a part of its own, which nothing in the file says, so
+// then no loose shell of the body is read as one.
+struct SectionBody {
+  TopoDS_Shape solids;
+  TopoDS_Shape open; // null: none
+};
+SectionBody ForSection(const CADShape& shape) {
+  SectionBody out;
+  out.solids = shape.GetShape();
+  if (out.solids.IsNull() || shape.OpenPieces() == 0)
+    return out;
+  std::vector<TopoDS_Shape> whole, made;
+  TopoDS_Compound solids, open;
+  BRep_Builder builder;
+  builder.MakeCompound(solids);
+  builder.MakeCompound(open);
+  bool anyOpen = false;
+  for (TopExp_Explorer ex(out.solids, TopAbs_SOLID); ex.More(); ex.Next())
+    whole.push_back(ex.Current());
+  std::vector<TopoDS_Shape> shells;
+  for (TopExp_Explorer ex(out.solids, TopAbs_SHELL, TopAbs_SOLID); ex.More();
+       ex.Next()) {
+    const TopoDS_Shell& shell = TopoDS::Shell(ex.Current());
+    TopoDS_Solid solid;
+    if (BRep_Tool::IsClosed(shell)) {
+      BRepBuilderAPI_MakeSolid make(shell);
+      if (make.IsDone())
+        solid = make.Solid();
+      if (!solid.IsNull() && !BRepLib::OrientClosedSolid(solid))
+        solid.Nullify();
+    }
+    if (solid.IsNull()) {
+      builder.Add(open, shell);
+      anyOpen = true;
+    } else {
+      shells.push_back(shell);
+      made.push_back(solid);
+    }
+  }
+  for (TopExp_Explorer ex(out.solids, TopAbs_FACE, TopAbs_SHELL); ex.More();
+       ex.Next()) {
+    builder.Add(open, ex.Current());
+    anyOpen = true;
+  }
+  const auto inside = [](const TopoDS_Shape& a, const TopoDS_Shape& of) {
+    const TopExp_Explorer v(a, TopAbs_VERTEX);
+    if (!v.More())
+      return false;
+    BRepClass3d_SolidClassifier c(
+        of, BRep_Tool::Pnt(TopoDS::Vertex(v.Current())), 1e-6);
+    return c.State() == TopAbs_IN;
+  };
+  bool nested = false;
+  for (size_t i = 0; i < made.size(); i++) {
+    for (size_t j = 0; j < made.size(); j++)
+      nested = nested || (i != j && inside(made[i], made[j]));
+    for (const TopoDS_Shape& s : whole)
+      nested = nested || inside(made[i], s) || inside(s, made[i]);
+  }
+  for (const TopoDS_Shape& s : whole)
+    builder.Add(solids, s);
+  for (size_t i = 0; i < made.size(); i++) {
+    builder.Add(nested ? open : solids, nested ? shells[i] : made[i]);
+    anyOpen = anyOpen || nested;
+  }
+  out.solids = solids;
+  if (anyOpen)
+    out.open = open;
+  return out;
+}
+
+// Whether the plane crosses a face of `surfaces`. A face is connected, so
+// one with corners on both sides of the plane is crossed; only a face whose
+// box reaches over the plane with its corners on one side is intersected,
+// which on a vendor's free-form surfaces can take a minute.
+bool PlaneCuts(const TopoDS_Shape& surfaces, const glm::dvec3& origin,
+               const glm::dvec3& n) {
+  const double tol = Precision::Confusion();
+  TopoDS_Compound unsure;
+  BRep_Builder builder;
+  builder.MakeCompound(unsure);
+  bool any = false;
+  for (TopExp_Explorer ex(surfaces, TopAbs_FACE); ex.More(); ex.Next()) {
+    bool above = false, below = false;
+    for (TopExp_Explorer v(ex.Current(), TopAbs_VERTEX); v.More(); v.Next()) {
+      const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(v.Current()));
+      const double h = glm::dot(glm::dvec3(p.X(), p.Y(), p.Z()) - origin, n);
+      above = above || h > tol;
+      below = below || h < -tol;
+    }
+    if (above && below)
+      return true;
+    Bnd_Box box;
+    BRepBndLib::Add(ex.Current(), box);
+    if (box.IsVoid())
+      continue;
+    double lo[3], hi[3];
+    box.Get(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+    double mid = 0.0, half = 0.0;
+    for (int k = 0; k < 3; k++) {
+      mid += (0.5 * (lo[k] + hi[k]) - origin[k]) * n[k];
+      half += 0.5 * (hi[k] - lo[k]) * std::abs(n[k]);
+    }
+    if (std::abs(mid) > half)
+      continue;
+    builder.Add(unsure, ex.Current());
+    any = true;
+  }
+  if (!any)
+    return false;
+  Body b;
+  b.shape = CADShape(unsure);
+  BRepAlgoAPI_Section cut;
+  // A body the kernel cannot cut is not called clear of the plane.
+  return !cad::BuildSection(cut, unsure, BuildSectionCutter({b}, origin, n)) ||
+         TopExp_Explorer(cut.Shape(), TopAbs_EDGE).More();
+}
+
+// What of `shape` the plane crosses as material; null when it has no solid,
+// and when the plane cuts surfaces of it that bound none: the rest of such a
+// body is not its area.
+TopoDS_Shape SolidsOf(const CADShape& shape, const glm::dvec3& origin,
+                      const glm::dvec3& n) {
+  const SectionBody s = ForSection(shape);
+  if (s.solids.IsNull() || !TopExp_Explorer(s.solids, TopAbs_SOLID).More() ||
+      (!s.open.IsNull() && PlaneCuts(s.open, origin, n)))
+    return {};
+  return s.solids;
+}
+
 // A cut face's boundary, loop by loop. The outer wire is flagged so a caller
 // can tell the outline from the holes in it without re-deriving containment.
 std::vector<SectionLoop> SectionLoopsOf(const TopoDS_Face& face) {
@@ -3674,6 +3812,28 @@ std::vector<SectionLoop> SectionLoopsOf(const TopoDS_Face& face) {
 
 } // namespace
 
+std::vector<std::string> OpenAtSection(const std::vector<Body>& bodies,
+                                       const glm::dvec3& origin,
+                                       const glm::dvec3& normal) {
+  std::vector<std::string> out;
+  const glm::dvec3 n = glm::normalize(normal);
+  for (const Body& b : bodies) {
+    if (b.IsMesh() || !b.shape.IsValid() || b.shape.OpenPieces() == 0)
+      continue;
+    try {
+      const TopoDS_Shape open = ForSection(b.shape).open;
+      if (!open.IsNull() && PlaneCuts(open, origin, n))
+        out.push_back(b.name);
+    } catch (const Standard_Failure& e) {
+      LOG_ERROR("Section of the open body {} failed: {}", b.name,
+                e.GetMessageString() ? e.GetMessageString()
+                                     : "OpenCASCADE failure");
+      out.push_back(b.name);
+    }
+  }
+  return out;
+}
+
 std::optional<std::vector<SectionRegion>>
 CrossSectionRegions(const std::vector<Body>& bodies, const glm::dvec3& origin,
                     const glm::dvec3& normal, bool withLoops) {
@@ -3689,10 +3849,12 @@ CrossSectionRegions(const std::vector<Body>& bodies, const glm::dvec3& origin,
     const TopoDS_Face cutter =
         BuildSectionCutter(bodies, origin, glm::normalize(normal));
     for (const auto& b : bodies) {
-      if (b.shape.GetShape().IsNull())
+      const TopoDS_Shape solids =
+          SolidsOf(b.shape, origin, glm::normalize(normal));
+      if (solids.IsNull())
         continue;
       BRepAlgoAPI_Common common;
-      BuildQuery(common, b.shape.GetShape(), cutter);
+      BuildQuery(common, solids, cutter);
       if (!common.IsDone())
         continue;
       // One FACE per connected island. A face with inner wires is still one
@@ -3739,10 +3901,12 @@ std::optional<double> SectionEnclosedArea(const std::vector<Body>& bodies,
     // Each body's cut face, the material the plane crosses.
     TopTools_ListOfShape material;
     for (const auto& b : bodies) {
-      if (b.shape.GetShape().IsNull())
+      const TopoDS_Shape solids =
+          SolidsOf(b.shape, origin, glm::normalize(normal));
+      if (solids.IsNull())
         continue;
       BRepAlgoAPI_Common common;
-      BuildQuery(common, b.shape.GetShape(), cutter);
+      BuildQuery(common, solids, cutter);
       if (!common.IsDone() || common.Shape().IsNull())
         continue;
       GProp_GProps props;
@@ -3813,10 +3977,12 @@ std::optional<double> CrossSectionArea(const std::vector<Body>& bodies,
         BuildSectionCutter(bodies, origin, glm::normalize(normal));
     double area = meshArea;
     for (const auto& b : bodies) {
-      if (b.shape.GetShape().IsNull())
+      const TopoDS_Shape solids =
+          SolidsOf(b.shape, origin, glm::normalize(normal));
+      if (solids.IsNull())
         continue;
       BRepAlgoAPI_Common common;
-      BuildQuery(common, b.shape.GetShape(), cutter);
+      BuildQuery(common, solids, cutter);
       if (!common.IsDone())
         continue;
       GProp_GProps props;

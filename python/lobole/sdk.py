@@ -3128,11 +3128,18 @@ class Part(_Tab):
         somewhere else — which is how four bolt bosses came to hang off a deck
         flange with every other check green
         (generators/README.md#single-cylinder-and-air-cooled-engines).
+
+        Raises SdkError where the plane cuts a body of open surfaces, which
+        has no islands to count
+        (docs/inspect/README.md#a-section-of-open-surfaces).
         """
         if origin is None:
             origin = (0.0, 0.0, float(z or 0.0))
         r = self.app.section(origin=list(V(origin)), normal=list(V(normal)),
                              regions=True, part=self.id)
+        note = r.get("open_bodies_note") or r.get("open_meshes_note")
+        if note:
+            raise SdkError(f"the islands cannot be counted: {note}")
         return [x["area_mm2"] for x in r["regions"]]
 
     def bored_through(self, normal=(0, 1, 0), origin=(0, 0, 0)) -> bool:

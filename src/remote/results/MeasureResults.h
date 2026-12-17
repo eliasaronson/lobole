@@ -739,7 +739,10 @@ LOBOLE_RESULT(SectionRegionRow, area_mm2, centroid, loops)
 // section: the cut's area, its extents (null when it cuts nothing), what it
 // rings, and its islands when asked.
 struct SectionAnswer {
-  double area_mm2;
+  // Null: nothing the plane cuts closes there, so there is no area.
+  remote::Nullable<double> area_mm2;
+  std::optional<std::vector<std::string>> open_bodies;
+  std::optional<std::string> open_bodies_note;
   std::optional<std::vector<std::string>> open_meshes;
   std::optional<std::string> open_meshes_note;
   std::optional<double> offset;
@@ -749,8 +752,9 @@ struct SectionAnswer {
   std::optional<std::vector<SectionRegionRow>> regions;
   std::optional<size_t> region_count;
 };
-LOBOLE_RESULT(SectionAnswer, area_mm2, open_meshes, open_meshes_note, offset,
-              extents, enclosed_area_mm2, enclosed_note, regions, region_count)
+LOBOLE_RESULT(SectionAnswer, area_mm2, open_bodies, open_bodies_note,
+              open_meshes, open_meshes_note, offset, extents, enclosed_area_mm2,
+              enclosed_note, regions, region_count)
 
 // --- frames and snapshots ----------------------------------------------------
 

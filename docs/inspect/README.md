@@ -690,14 +690,38 @@ them; part tabs only) cuts just those bodies, and an unknown one is refused
 naming the bodies there are. An unknown `base_plane` is refused.
 
 A [mesh body](#mesh-bodies) is cut by its slice, so a scan's cross-section
-area and outline are numbers too; an open one's cut does not close, adds no
-area, and is named in `open_meshes`.
+area and outline are numbers too.
 
 The plane is `{base_plane, offset?}` or `{normal, origin | offset}`: with a
 `normal`, `origin` is a point on the plane and `offset` the mm along the
 normal from the world origin, as it is for a base plane. A `normal` with
 neither, or with both, a zero normal, and a `base_plane` given with
 `normal` or `origin` are refused naming the two forms.
+
+### A section of open surfaces
+
+A plane through surfaces that bound no material gives curves, not an area,
+and an area of 0 would read as a plane that misses. So a body whose surfaces
+do not close where the plane cuts is named: in `open_bodies` with
+`open_bodies_note` (a surfaces-only STEP's open shells, a loose face;
+`Measure::OpenAtSection`), in `open_meshes` with `open_meshes_note` (a mesh
+whose slice runs out at a hole). `area_mm2`, `regions` and the enclosed area
+never count it, nor a solid or a watertight shell in the same body, for what is
+left is not that body's area:
+
+- with no other body cut, `area_mm2` is `null` and `regions` empty;
+- with others cut, `area_mm2` is theirs alone, and the note says so;
+- `enclosed_area_mm2` is left out, `enclosed_note` saying why;
+- a `section_area` requirement or a design sweep's point is refused naming
+  the body, since what is left is not the part's area, and `at_most` would
+  pass on it. `bodies` without the open one measures the rest.
+
+`extents` needs no closed cut and answers as for any body. A watertight shell
+that the file did not make a solid of (`Closed`, outside any solid) is
+measured as the material it bounds. One inside another, or inside a solid of
+the same body, may be a cavity or a part of its own, which surfaces do not
+say: then none of the body's loose shells is measured and it is named as open
+is. [Mass properties](#mass-properties) refuses any loose shell.
 
 ### Extents
 
@@ -2485,6 +2509,8 @@ placed twice and reversed from one cache entry, the volume's bits the same
 whether the area was integrated with it or after, a body with no face in
 doubt no dearer than the three passes, 197 unchanged bodies a lookup, and a
 tube trimmed by 40 intersection curves within its budget),
+`test_section_open.cpp` (open surfaces from a STEP have extents and no
+area, a requirement on them is refused, a watertight shell is measured),
 `test_measure_extents.cpp` (a box and a mesh of it turned 30 degrees read
 their own length, width and angle from the section's extents and their own
 sizes from the oriented box, placed by an occurrence's transform too; the

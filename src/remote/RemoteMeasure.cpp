@@ -1014,8 +1014,11 @@ static constexpr MethodDoc MeasureMethods[] = {
      "of a "
      "part (the outer walls, not the slab under them); an unknown one is "
      "refused naming the bodies there are. A mesh body is cut by its own "
-     "triangles' slice; an open one's cut closes nothing, adds no area and "
-     "is named in `open_meshes` (docs/inspect/README.md#mesh-bodies). "
+     "triangles' slice. A body whose surfaces do not close where the plane "
+     "cuts (a surfaces-only STEP, an open mesh) has no area there: it is "
+     "named in `open_bodies` or `open_meshes` with why in `<key>_note`, the "
+     "area is the other bodies' alone, and `area_mm2` is null when no other "
+     "body is cut (docs/inspect/README.md#a-section-of-open-surfaces). "
      "The plane is {base_plane, offset?} or {normal, origin | offset}: with "
      "a `normal`, `origin` is a point on the plane (mm) or `offset` the mm "
      "along the normal from the world origin; anything else is refused. "
@@ -1901,19 +1904,16 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         *bodies, origin, normal, p.value("enclosed", false));
     SectionAnswer out;
     out.area_mm2 = cut.area;
-    // An open mesh body's cut runs out at its holes and encloses nothing:
-    // named, and not in the area (docs/inspect/README.md#mesh-bodies).
-    if (std::any_of(bodies->begin(), bodies->end(),
-                    [](const Body& b) { return b.IsMesh(); })) {
-      const meshmeasure::Cut mc =
-          meshmeasure::Section(*bodies, origin, normal, false);
-      if (!mc.openBodies.empty()) {
-        out.open_meshes = mc.openBodies;
-        out.open_meshes_note =
-            "an open mesh's cut does not close, so it encloses no area and "
-            "is not counted; close its holes in MeshLab, Blender or the "
-            "scanning app to measure it";
-      }
+    // A body whose surfaces do not close where the plane cuts bounds nothing
+    // there: named, and not in the area, which is null when nothing else is
+    // cut (docs/inspect/README.md#a-section-of-open-surfaces).
+    if (!cut.openBodies.empty()) {
+      out.open_bodies = cut.openBodies;
+      out.open_bodies_note = cut.openNote;
+    }
+    if (!cut.openMeshes.empty()) {
+      out.open_meshes = cut.openMeshes;
+      out.open_meshes_note = cut.openNote;
     }
     if (derived)
       out.offset = usedOffset; // say where it chose to cut

@@ -908,6 +908,16 @@ struct Bounds {
 std::optional<Bounds> ElementBounds(const std::vector<Body>& bodies,
                                     const ElementRef& ref);
 
+// The B-Rep bodies a plane cuts whose surfaces do not close: a surfaces-only
+// STEP, a shell outside any solid. A plane through one gives curves and
+// bounds no material, so it has no area, and none of the areas below count
+// it (docs/inspect/README.md#a-section-of-open-surfaces). A watertight shell
+// that no solid was made of closes, and is counted. The mesh bodies' own are
+// meshmeasure::Section's `openBodies`.
+std::vector<std::string> OpenAtSection(const std::vector<Body>& bodies,
+                                       const glm::dvec3& origin,
+                                       const glm::dvec3& normal);
+
 // Total cross-section area where the plane (through `origin`, unit `normal`)
 // cuts through all bodies (inspection I3): the sum over bodies of the area of
 // their intersection with the plane. 0 when the plane misses everything;

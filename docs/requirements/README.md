@@ -86,7 +86,10 @@ A part's `mass`, `volume`, `section_area`, `body_count`, `bbox` and
 `partmeasure::BodyCount`, `partmeasure::BoxSize`, `partmeasure::MinRadius`
 in `src/core/PartMeasures.{h,cpp}`), which a [design
 sweep](#design-sweep)'s point reads too, so they agree by construction. "Fits
-a 256 mm bed" is a `bbox` requirement per axis, `at_most` 256. A batch's
+a 256 mm bed" is a `bbox` requirement per axis, `at_most` 256. A
+`section_area` whose plane cuts a body of open surfaces is refused naming it
+([a section of open surfaces](../inspect/README.md#a-section-of-open-surfaces)).
+A batch's
 [`expect`](../scripting/rpc.md#expect) is judged by the same kinds, as
 transient requirements nothing stores.
 

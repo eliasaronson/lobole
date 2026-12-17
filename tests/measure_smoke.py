@@ -13,6 +13,7 @@ box and section's extents, and section refuses a plane it cannot read.
 
 Usage: measure_smoke.py <path-to-designer-binary>
 """
+import json
 import math
 import os
 import subprocess
@@ -149,6 +150,63 @@ def own_axes(d, tmp):
             base_plane="xy", offset=at[2], direction=[1, 0])
     miss = d.call("section", base_plane="xy", offset=500)
     expect(miss["extents"] is None, f"a plane past it cuts nothing: {miss}")
+
+
+def open_surfaces(d, tmp):
+    """A section through a surfaces-only STEP has a size and no area: `null`
+    and the body's name, where a 0 read as a plane that misses it and passed
+    an at_most requirement (docs/inspect/README.md)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "fixtures", "import", "box-open.step")) as f:
+        text = f.read()
+    # The fixture's five faces as a surface model, not as a solid.
+    for old, new in (
+            ("ADVANCED_BREP_SHAPE_REPRESENTATION",
+             "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"),
+            ("MANIFOLD_SOLID_BREP('',#16)",
+             "SHELL_BASED_SURFACE_MODEL('',(#16))"),
+            ("CLOSED_SHELL", "OPEN_SHELL")):
+        expect(text.count(old) == 1, f"the fixture has one {old}")
+        text = text.replace(old, new)
+    path = os.path.join(tmp, "surfaces.step")
+    with open(path, "w") as f:
+        f.write(text)
+    d.call("new_project")
+    d.call("import_step", path=path, keep_origin=True)
+    row, = d.call("get_state")["bodies"]
+    refused(d, "mass_properties", "is open")
+    mid = 0.5 * (row["bbox_min"][2] + row["bbox_max"][2])
+    at = {"base_plane": "xy", "offset": mid}
+    cut = d.call("section", regions=True, enclosed=True, **at)
+    expect(cut["area_mm2"] is None and cut["open_bodies"] == [row["name"]] and
+           "has no area" in cut["open_bodies_note"],
+           f"open surfaces have no area, not 0: {cut}")
+    expect(cut["extents"]["length_mm"] > 1 and cut["regions"] == [],
+           f"a size, and no island: {cut}")
+    expect("enclosed_area_mm2" not in cut and
+           "not measured" in cut["enclosed_note"],
+           f"nor an enclosed area of 0: {cut}")
+    part = d.call("list_parts")["parts"][0]["id"]
+    d.call("add_requirement", name="thin",
+           measure={"kind": "section_area", "document": part,
+                    "of": "material", **at},
+           bound={"kind": "at_most", "value": 10})
+    d.call("check_requirements")
+    thin, = d.call("list_requirements")["requirements"]
+    expect(thin["state"] == "unresolved" and row["name"] in json.dumps(thin),
+           f"no area holds no bound, and says which body: {thin}")
+    # Beside a solid, the solid's own area, saying what is left out.
+    box(d, (500, 0, 0), (10, 10, 2 * mid), "Block")
+    both = d.call("section", **at)
+    expect(abs(both["area_mm2"] - 100.0) < 1e-6 and
+           both["open_bodies"] == [row["name"]] and
+           "alone" in both["open_bodies_note"], f"the block's alone: {both}")
+    alone = d.call("section", bodies=["Block"], **at)
+    expect(abs(alone["area_mm2"] - 100.0) < 1e-6 and
+           "open_bodies" not in alone, f"nothing to say of it: {alone}")
+    miss = d.call("section", base_plane="xy", offset=10 * mid + 100)
+    expect(miss["area_mm2"] == 0 and "open_bodies" not in miss,
+           f"a plane past them all does cut 0: {miss}")
 
 
 def main():
@@ -463,6 +521,7 @@ def main():
                    expect)
 
         own_axes(d, tmp)
+        open_surfaces(d, tmp)
         print("measure_smoke: OK")
     finally:
         app.terminate()

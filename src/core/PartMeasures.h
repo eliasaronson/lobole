@@ -51,8 +51,15 @@ Measure::DocumentMass MassOf(const Document& part,
 // cut material RINGS (docs/inspect/README.md#enclosed-area), with a note
 // when material is cut but rings nothing. Throws when the plane cuts no
 // body.
+//
+// `open` names the bodies the plane cuts whose surfaces or triangles do not
+// close there, B-Rep and mesh: they bound no material, so no area counts
+// them, and `openNote` says so. Without another body cut there is no area at
+// all, which is not an area of 0.
 struct Section {
-  double area = 0.0;
+  std::optional<double> area;
+  std::vector<std::string> openBodies, openMeshes;
+  std::string openNote;
   std::optional<double> enclosed;
   std::string enclosedNote;
 };
@@ -62,7 +69,8 @@ Section SectionOf(const std::vector<Body>& bodies, const glm::dvec3& origin,
 // A section_area requirement's measure ({of, base_plane + offset, or origin
 // + normal, bodies?}) on a part: what MeasureSectionArea and a sweep's point
 // read. `value` is the area the measure asks for (material or enclosed);
-// `detail` what a reader needs beside it.
+// `detail` what a reader needs beside it. Throws where the plane cuts a body
+// that does not close, naming it: what is left over is not the part's area.
 struct SectionReading {
   double value = 0.0;
   nlohmann::json detail = nlohmann::json::object();
