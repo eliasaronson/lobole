@@ -1967,40 +1967,37 @@ low outlet reaches it in one gentle S (53 mm). The return Y stands level
 with the radiator's inlet tail and in line with it: the 1/2 in return is
 straight.
 
-**The motors' hoses** are straight Samco 3/8 in (33 mm). The front pair
-run outboard of the radiator through two P-clips each on the shroud's
-outboard wall (holding them straight along it: one clip let the run
-swing into the radiator; the run passes the two sites through a via
-either side and one between, so it is straight over both clips' width),
-out through the sidepod's inlet and between
-the tie rod and the upper wishbone's rear leg to the cap; the supply
-low into the cap's rear port, the return high out of its front port over
-it (the ports at 20 / 160 deg), so they do not cross. The rear pair are
-clipped along the rear bay's rails, each clip's hose along the tube (a
-P-clip's ear stands square to its hose: a hose across the tube put the
-ear's screw in it): the supply on the lower rail behind the first post,
-out of the sidepod's rear port low, under the brake hose and up over the
-lower wishbone's front leg; the return beside the upper rail behind the
-second post, aft over the damper and its reservoir, down outboard of the
-rocker and behind the upper wishbone's rear leg, and forward outboard of
-the catch can and under its guard into the sidepod. Every motor fitting
-is a 90 deg elbow (the front ones turned aft, the rear supply's forward
-and a little down, over the brake union in the cap's ear, the rear
-return's up and a little aft, off the upper wishbone's rear leg over
-it): a straight fitting pointing inboard turned each hose back on
-itself.
+**The motors' hoses** are straight Samco 3/8 in (33 mm). Each ends on an
+elbow in the motor's cap and has its last clip where the tail from there
+to the elbow stays off the suspension over the travel and the lock
+([the check](#the-hoses-over-the-suspensions-travel)). The front pair run
+outboard of the radiator through two P-clips each on the shroud's outboard
+wall, ahead out of the sidepod's inlet, and up to a clip each on a post
+welded to the front hoop's leg, through an opening in the footwell's side
+panel: the return's the higher (z 437), the supply's 31 mm under it. From
+there the tails hang over the upper wishbone to the cap, the supply's
+elbow up and aft in the rear port, the return's up in the front one. The
+rear supply is clipped on the lower rail behind the bay's first post, its
+elbow forward and down; the rear return's elbow points aft, its tail
+climbs behind the rocker to a clip over the upper rail aft of it, and the
+hose runs forward over the damper's reservoir (a second clip, 10 mm higher
+than it was, off the damper body), outboard of the catch can and under its
+guard into the sidepod.
 
 **The clips are the app's** (`fs_clips.place_routes`, in `car_joints`):
-`plumbing()` names each hose's clip sites (the shroud's wall at the front,
-beside the rear bay's rails at the rear, the run laid through a via 40 mm
-either side of a lone site), one `route_clip_sites` along the built hose
+`plumbing()` names each hose's clip sites (on the shroud's wall and beside
+the front hoop's leg, beside the rear bay's rails), one `route_clip_sites`
+along the built hose
 at a 20 mm spacing gives every place a clip holds it, and `clip_route`
 places a 16.5 mm P-clip at each site (the named point when the app holds
 it there, else its nearest place within 40 mm, the tail cut that much
-longer or shorter: the rear return's clip lands 10 mm further from the
-motor and its tail is 10 mm longer, the rail's surface 5.8 deg off square
-to the run at the site itself) -- seated on the shroud,
-on a welded stand-off by the rails. **Each motor hose is one route**:
+longer or shorter) -- seated on the shroud, or on a welded stand-off by
+the rails and the hoop. A site beside a tube says which way its clip's ear
+goes (`EAR_TO`: the front return's post met the supply's hose with it the
+other way). The run is laid for the clips: stops on the smooth curve
+through the sites at 30, 75 and 140 mm, so that it passes each site
+straight and square to its post (a P-clip's bore takes 5 degrees), dropped
+once the clips hold it. **Each motor hose is one route**:
 from the tee (or to the Y) through its clips to the cap's fitting, taut
 through the points it is laid along (`TAIL_VIAS`), its tail from the clip
 nearest the motor to the fitting a span stating its cut length
@@ -2015,30 +2012,33 @@ tail ending on its fitting, which the motor carries
 clip to the fitting (its via points are where it lies at static, not what
 holds it) at its cut length. It must reach with 2 % to spare over the
 shortest run keeping its 33 mm radius (the app's `reach_mm`), bend no
-tighter than 33 mm and keep 10 mm off the wheel. **As the followers round
-left them** (`systems.json`, the T 7.2 row): the rear return passes (its
-tail 345 mm, from a clip raised over the damper's reservoir since the rear
-rocker's change, [mate ranges](#mate-ranges); the whole run 1307 mm
-against a reach of 1266 at most, 3.3 % to spare, its tightest bend 38.6
-mm). **Not checked by any row: the hose against the suspension that moves
-past it.** The app's poses read it 5.3 mm into the upper wishbone's leg at
-full bump (4.9 before the change) and 4.2 into the rocker at full droop
-(2.6 clear before); the hose is soft and the solve knows no contact, but
-it would rub there. The rear supply reaches (279 against 246) but bends on 26 mm at a pose; the front
-tails are cut to 502 / 587 mm from the shroud's clip (the shortest run
-keeping 33 mm is 490 / 574 at most over the travel and the lock) and fold
-at static (19.8 / 10.5 mm) where the length the lock needs lies; ending
-on its own fitting rather than a frame rebuilt on the upright, the
-return's solve also folds at one lock (rack -35 mm, the left tail;
-+35, the right) low in the travel, 6.4 mm into the left tire there and
-7.0 mm off the right (the same reach at every pose: the end moves as
-before, the hose settles another way). At static
-the route reports also read the rear supply's tightest bend 18 mm and the
-front return 1.6 mm off the sidepod (a 5 mm row), so T 7.2 fails; the
-front tails' slack still lies in the sidepod's nose beside the radiator
-(`fs_systems.TAIL_CLEAR_MM` holds them off it), their vias by the shroud
-stay (without them the runs fold into the radiator, -16 mm). What is left
-is the plan's (docs/plans/fs-dynamics.md). The harness round's tries,
+tighter than 33 mm, keep 10 mm off the wheel, and 5 off everything else
+of the suspension.
+
+#### The hoses over the suspension's travel
+
+`coolant hoses off the suspension (design)` (`stage_systems.susp_clear`)
+asks the app's `route_report` for each motor hose's clearance to the whole
+of its suspension assembly at every pose of the motion above, and keeps
+the car's default 5 mm. A pose the report does not measure fails the row.
+It was added against the hoses as round 16 left them and failed all eight:
+the front returns 8.7 mm into the suspension at the worst pose, the rear
+returns 5.3 (the upper wishbone at full bump and the rocker at full
+droop), the front supplies 2.7, the rear supplies 2.4 mm clear. The tails'
+elbows, last clips and lengths were then searched together, off the
+suspension's bodies at every pose, off each other and off the posts.
+
+| hose (both sides alike) | before, mm | now, mm | nearest, where |
+|---|---|---|---|
+| to the front motor (supply) | -2.7 | 5.5 | the upper wishbone, an end of the travel, straight ahead |
+| from the front motor (return) | -8.7 | 10.4 | the upper wishbone, the travel's other end, straight ahead |
+| to the rear motor (supply) | 2.4 | 10.0 | the upper wishbone, an end of the travel |
+| from the rear motor (return) | -5.3 | 9.5 | the damper's body, the same end |
+
+Not measured by it: the brake hoses and the motors' phase leads against
+the suspension (their rows read the wheel), and the hoses' sag.
+
+The harness round's tries for the front tails,
 before the sidepod moved (`scratch/fs_ev/friction-harness.md`):
 
 - **clipped along the upper wishbone** (a clip on its rear or front leg

@@ -4696,16 +4696,19 @@ def plumbing(D, g):
     ELBOW = {"stem": 10.0, "r": 7.0, "od": 12.0}
     # (the supply's turned forward and a little down: forward and down at
     # 45 deg it ran onto the brake union's hose end in the cap's ear)
-    # (the rear return's turned up and a little aft, away from the upper
-    # wishbone's rear leg over it; the front motor's turned aft, the
+    # (the supply's turned down further, out from under the upper wishbone's
+    # front leg, which comes down on the hose at full bump; the rear
+    # return's turned aft, so its hose loops behind the upper wishbone's
+    # rear leg and the tie rod and over the rocker, where turned up it ran
+    # into both over the travel; the front motor's turned aft, the
     # supply's in the rear port low and the return's out of the front
     # port high over it and under the upper wishbone's front leg: straight
     # fittings pointing inboard made each hose turn back on itself, and
     # their slack lay in the damper)
-    ELBOW_TO = {("rear", "front"): (-1.0, 0.0, -0.3),
-                ("rear", "rear"): (0.3, 0.0, 1.0),
-                ("front", "front"): (1.0, 0.0, 0.35),
-                ("front", "rear"): (1.0, 0.0, -0.5)}
+    ELBOW_TO = {("rear", "front"): (-1.0, 0.0, -0.51),
+                ("rear", "rear"): (0.956, 0.0, -0.292),
+                ("front", "front"): (0.067, 0.0, 0.998),
+                ("front", "rear"): (0.598, 0.0, 0.802)}
     mp = {ax: motor_ports(ax) for ax in ("front", "rear")}
     mfit = {}
     tails = {}
@@ -4796,45 +4799,92 @@ def plumbing(D, g):
     x_p1 = p1["points"][0][0] + p1["od"] / 2.0
     rl = member(g, "Rear lower rail L")
     ru = member(g, "Rear upper rail L")
-    RAIL_LO = tuple(float(v) for v in unit(np.subtract(rl["points"][-1],
-                                                       rl["points"][0])))
     RAIL_UP = tuple(float(v) for v in unit(np.subtract(ru["points"][0],
                                                        ru["points"][-1])))
-    q_lo, _ = closest_on(rl, (x_p1 + 72.0, 300.0, 55.0))
-    # (the return's clip behind the bay's second post; its run passes
-    # outboard of the catch can, x 1198-1288, |y| 306-396)
+
+    def beside(tube, near, out, off, aim):
+        """A clip's site beside a tube: its post from the tube's axis at the
+        point nearest `near`, square to it toward `out`, `off` mm to the
+        hose's centre; the hose along `aim` as far as it lies square to the
+        post. Returns the place and the hose's direction."""
+        q, ax_ = closest_on(tube, near)
+        n_, ax_ = np.asarray(out, float), unit(ax_)
+        n_ = unit(n_ - (n_ @ ax_) * ax_)
+        z_ = np.asarray(aim, float)
+        z_ = unit(z_ - (z_ @ n_) * n_)
+        return (tuple(float(v) for v in np.asarray(q, float) + off * n_),
+                tuple(float(v) for v in z_))
+    # (the supply's hose turned outboard at its clip, toward the cap and
+    # below the brake hose: found with the app's route_report over the
+    # travel, 13 mm off the upper wishbone at the nearest)
+    P_TO, D_TO = beside(rl, (x_p1 + 59.0, 300.0, 55.0), (0.0, 0.73, 0.68),
+                        68.7, (0.962, 0.177, -0.209))
+    # the return's two on the upper rail: one behind the bay's second post,
+    # beside the rail, outboard and up, over the damper's reservoir (its
+    # top stands at z 369 there; the TS cover lies on the rail inboard of
+    # it), and one aft over the rocker, from which the tail loops behind
+    # the wishbone to the cap
     q_up, _ = closest_on(ru, (x_p1 + 165.0, 300.0, 360.0))
-    P_TO = (float(q_lo[0]), float(q_lo[1]) + 27.0, float(q_lo[2]) + 36.0)
-    # (the return beside the rail, outboard and up: it passes over the
-    # damper's reservoir, whose top stands at z 369 there, and the TS cover
-    # lies on the rail inboard of it)
-    P_FROM = (float(q_up[0]), float(q_up[1]) + 42.0, float(q_up[2]) + 26.0)
+    P_FROM = (float(q_up[0]), float(q_up[1]) + 42.0, float(q_up[2]) + 36.0)
+    # (straight over the rail, inboard of the zone beside the tire, T 2.1.3:
+    # 33 mm outboard of it the hose stood 2 mm in the zone)
+    P_FROM2, D_FROM2 = beside(ru, (x_p1 + 411.0, 300.0, 336.0),
+                              (0.0, 0.0, 1.0), 86.0,
+                              (0.937, 0.342, -0.07))
+    # the front return's on the front hoop's leg, high: with its elbow up,
+    # the tail hangs from there over the upper wishbone to the cap, and the
+    # steering swings the fitting under it rather than along it (clipped to
+    # the shroud 400 mm behind, the fitting moved 60 mm along the tail, whose
+    # slack folded on 11 mm and lay in the wishbone at one lock). Its post
+    # stands on the leg's straight, under the hoop's bend
+    P_FH, D_FH = beside(member(g, "Front hoop"), (161.0, 248.0, 441.0),
+                        (0.464, 0.886, 0.0), 109.7, (-0.464, 0.276, 0.842))
+    # and the front supply's on the same leg under it, outboard and behind:
+    # its elbow up and aft, the tail over the upper wishbone's rear leg,
+    # and clear of the return's post
+    # (low round the pushrod's foot, at one lock it lay 2.7 mm in it)
+    P_FS, D_FS = beside(member(g, "Front hoop"), (161.0, 247.5, 407.7),
+                        (0.492, 0.870, 0.0), 72.0, (-0.704, 0.421, 0.573))
+    # (each clip's ear aft and up, off the other's hose)
+    EAR_TO = {P_FH: (0.8, -0.4, 0.5), P_FS: (0.5, -0.3, 0.8)}
+    # both posts leave the hoop behind the footwell's side panel: an
+    # opening round each (write_bodywork_snapshot)
+    D._clip_post_passes = [
+        {"name": f"front coolant hose clip post ({w_})",
+         "points": [list(closest_on(member(g, "Front hoop"), P_)[0]), P_],
+         "r": CLIP_POST_R, "mirror": True}
+        for w_, P_ in (("supply", P_FS), ("return", P_FH))]
     # Each motor's hoses: few points, each a place the hose must pass
-    # (a point on a straight between two of them is no bend), and two
-    # P-clips on the fan shroud's outboard wall at the front, one on the
-    # rear bay's first diagonal at the rear: the last fixed points, from
-    # which the hose follows the upright (stage_systems' check over the
-    # travel and the lock). Ahead of the sidepod the front hoses keep
-    # between the tie rod and the upper wishbone's rear leg; the supply
-    # low, the return high, so they do not cross at the motor's ports.
+    # (a point on a straight between two of them is no bend), and its
+    # P-clips: two on the fan shroud's outboard wall and one on the front
+    # hoop's leg at the front (the supply low, the return high), on the
+    # rear bay's rails at the rear. The one nearest the motor is the last
+    # fixed point, from which the hose follows the upright (stage_systems'
+    # checks over the travel and the lock); its direction is the way the
+    # hose leaves it toward the motor.
     # (the second clip 15 mm clear of the shroud's rear plate: at 505 its
     # screw's nut sat in the plate)
     SC = {"hose to the front motor": [(1, (495.0, ys, 190.0), (-1, 0, 0)),
-                                      (1, (470.0, ys, 190.0), (-1, 0, 0))],
-          "hose from the front motor": [(1, (470.0, ys, 245.0), (1, 0, 0)),
+                                      (1, (472.0, ys, 190.0), (-1, 0, 0)),
+                                      (2, P_FS, D_FS)],
+          "hose from the front motor": [(0, P_FH, D_FH),
+                                        (1, (472.0, ys, 245.0), (1, 0, 0)),
                                         (1, (495.0, ys, 245.0), (1, 0, 0))],
           # (the rear ones along the diagonal they are clipped to: a
           # clip's ear stands out square to its hose, so a hose across the
           # tube put the ear's screw in it)
-          "hose to the rear motor": [(1, P_TO, RAIL_LO)],
-          "hose from the rear motor": [(0, P_FROM, RAIL_UP)]}
+          "hose to the rear motor": [(1, P_TO, D_TO)],
+          "hose from the rear motor": [
+              (0, P_FROM2, D_FROM2),
+              (0, P_FROM, RAIL_UP)]}
     D._hose_clips = SC
 
     def ca(rn):
         return [(k, P) for k, P, _ in SC[rn]]
     hose(D, "hose to the front motor", H38, t_f, (0, 1, 0), pf_s,
          dm[("front", FS_PORT["supply"])],
-         [(800.0, 435.0, 125.0), (230.0, 395.0, 205.0)],
+         # (and straight on past the shroud's front edge, under the return)
+         [(800.0, 435.0, 125.0), (376.0, 457.0, 213.0)],
          joint_a=(TE, t_f[0]), joint_b=(MFX["front"], pf_s[0]),
          clips_at=ca("hose to the front motor"))
     # (out through the sidepod's rear port, low: its port is y 328-380)
@@ -4845,7 +4895,7 @@ def plumbing(D, g):
     # each motor -> the return Y
     hose(D, "hose from the front motor", H38, pf_r,
          dm[("front", FS_PORT["return"])],
-         y_f, (0, 0, -1), [(220.0, 395.0, 262.0)],
+         y_f, (0, 0, -1), [(376.0, 452.0, 280.0)],
          joint_a=(MFX["front"], pf_r[0]), joint_b=(YR, y_f[0]),
          clips_at=ca("hose from the front motor"))
     hose(D, "hose from the rear motor", H38, pr_r, dm[("rear", "rear")],
@@ -4885,9 +4935,11 @@ def plumbing(D, g):
                          0.0 if "front" in rn else 1600.0)))
         D._hose_anchor[rn] = (Pc, cd)
         r = [x for x in D.routes if x["name"] == rn][0]
+        # (on the shroud's wall, or beside a tube of the frame)
         r["clip_sites"] = [{"at": [float(v) for v in P],
                             "dir": [float(v) for v in unit(c_)],
-                            "on": "front" if "front" in rn else "rear"}
+                            "on": "shroud" if P[1] == ys else "tube",
+                            **({"ear": EAR_TO[P]} if P in EAR_TO else {})}
                            for _, P, c_ in cl]
     D.body("Radiator fan shroud", plate(
         "side out", (so["x"][0], so["y"], so["z"][0]), (1, 0, 0), (0, 0, 1),
@@ -4926,53 +4978,23 @@ def plumbing(D, g):
 # with 2 % to spare and keeps its 33 mm radius (stage_systems.
 # routes_over_motion checks it, with the app's route_report over a motion
 # study; the points found by a search with the app's solve)
-TAIL_VIAS = {"hose to the front motor": [(400.0, 454.05, 192.0),
-                                         (230.0, 395.0, 205.0)],
-             "hose from the front motor": [(400.0, 454.05, 247.0),
-                                           (220.0, 395.0, 262.0)],
-             # (from its clip on the lower rail low under the brake hose
-             # (56 mm under it there) to the elbow, at its cut length
-             # (TAIL_LEN): taut through two points under the brake hose and
-             # over the lower wishbone's front leg it was 279 mm against a
-             # reach of 246 at most, and its slack bent it on 26 mm at
-             # full droop; free, it crossed the brake hose)
-             # (and one more in its last span, outboard of the brake hose,
-             # which it crossed rising to the port: 7.8 mm off it at static;
-             # under it, at (1420, 345, 95), it ran into the lower wishbone)
-             "hose to the rear motor": [(1360.0, 338.0, 100.0),
-                                        (1410.0, 380.0, 130.0)],
-             # (from its clip beside the upper rail free to the rear
-             # port's elbow at its cut length: taut through three points
-             # outboard of the rocker and behind the upper wishbone's rear
-             # leg it bent on 27.9 mm against 33; free it keeps its
-             # radius and 3 mm off the upper wishbone at static)
+# (none now: each lies free from its clip to its fitting at its cut length)
+TAIL_VIAS = {"hose to the front motor": [],
+             "hose from the front motor": [],
+             "hose to the rear motor": [],
              "hose from the rear motor": []}
 
 
-# a motor tail cut to a length (fixed_length_mm) instead of taut through
-# its points. The front ones: the shortest run keeping their 33 mm radius
-# is 617 and 589 mm at the worst pose of the travel and the lock, against
-# 560 and 525 taut through their points; cut to 660 / 620 they pass over
-# the motion. At static the 100-130 mm more lies in the sidepod's nose
-# beside the radiator, held off it and off the sidepod's wall by the app's
-# clearance (TAIL_CLEAR_MM): the sidepod's front is out to |y| 480 for it
-# (it was 465, 21 mm between radiator and wall: README "Cooling").
-TAIL_LEN = {"hose to the front motor": 502.0,
-            "hose from the front motor": 587.0,
-            # the rear supply: 5 % over its longest reach over the
-            # travel (245.8 mm); it keeps 35 mm there, 8.5 mm off the
-            # frame at static
-            "hose to the rear motor": 258.0,
-            # the rear return: over the damper's reservoir from its raised
-            # clip, as short as its reach over the travel lets it be (longer,
-            # its slack lay into the damper's frame bolt; shorter, on the
-            # rocker's)
-            "hose from the rear motor": 345.0}
-# what each keeps off its neighbours at static: its P-clip on the shroud's
-# outboard wall holds it 1.8 mm off the radiator's side plate, and from
-# there the app's solve takes it 2.6 / 4.0 mm clear at the most (a sweep of
-# set_route, 1.5-6 mm: at 1.5-2.5 the "from" tail's blind run is clear but
-# bends on 15 mm, friction-aero2.md)
+# each motor tail cut to a length (fixed_length_mm): over its longest reach
+# from the clip to the fitting over the travel and the lock by 3-6 %, the
+# slack that keeps its 33 mm radius at the poses where the two are nearest
+TAIL_LEN = {"hose to the front motor": 338.5,
+            "hose from the front motor": 514.0,
+            "hose to the rear motor": 245.0,
+            "hose from the rear motor": 455.0}
+# what the app's solve keeps each off its neighbours at static (the P-clips
+# on the shroud's outboard wall hold the front ones 1.8 mm off the
+# radiator's side plate)
 TAIL_CLEAR_MM = {"hose to the front motor": 2.5,
                  "hose from the front motor": 3.5,
                  "hose to the rear motor": 3.0,
@@ -4980,8 +5002,24 @@ TAIL_CLEAR_MM = {"hose to the front motor": 2.5,
 
 
 CLIP_SITE = "clip site"
+CLIP_POST_R = 5.0       # fs_clips.POST_R: a stand-off's post
 SITE_VIA_MM = 15.0
-SITE_VIA_ONE_MM = 40.0
+SHROUD_GRADED = (45.0, 95.0)
+SITE_GRADED = (30.0, 75.0, 140.0)
+
+
+def hermite_stops(p0, d0, p1, d1, offs, upto=0.7):
+    """Points on the smooth curve from p0 along d0 to p1 along d1 (a
+    cubic, its tangents the chord's length), each of `offs` mm along it
+    from p0; none past `upto` of it."""
+    c = float(np.linalg.norm(p1 - p0))
+    out = []
+    for t in (o_ / c for o_ in offs if o_ < upto * c):
+        out.append((2 * t ** 3 - 3 * t ** 2 + 1) * p0
+                   + (t ** 3 - 2 * t ** 2 + t) * c * d0
+                   + (3 * t ** 2 - 2 * t ** 3) * p1
+                   + (t ** 3 - t ** 2) * c * d1)
+    return out
 
 
 def motor_hose_tails(D):
@@ -5011,33 +5049,83 @@ def motor_hose_tails(D):
             return bb[1]
         k_a = along(A)
         vias = [n for n in r["nodes"] if "via" in n]
-        # the run passes each clip's site straight along it: a via
-        # SITE_VIA_MM either side (between two sites, one midway), named so
-        # (fs_clips.place_routes drops them once the clips hold the run)
+        # the run passes each clip's site straight along it: by vias on the
+        # smooth curve through the sites, named so (fs_clips.place_routes
+        # drops them once the clips hold the run)
         cs = sorted(r["clip_sites"], key=lambda c_: along(c_["at"]))
+        ats = [np.asarray(c_["at"], float) for c_ in cs]
+        dirs = []
+        for c_, P_ in zip(cs, ats):
+            e_ = unit(c_["dir"])
+            if np.linalg.norm(P_ - A) < 1.0:
+                # (the tail's: its direction is stated, toward the motor)
+                dirs.append(e_ if to_motor else -e_)
+                continue
+            dirs.append(-e_ if along(P_ + e_) < along(P_) else e_)
+
+        # the run's own ends, with the way it goes there
+        ends = ((pts[0], unit(pts[1] - pts[0])),
+                (pts[-1], unit(pts[-1] - pts[-2])))
+        laid = sorted((along(n["via"]), np.asarray(n["via"], float))
+                      for n in vias)
+
+        def beside_it(k_, way):
+            """What the run meets next to site k_ going `way` (-1, +1): a
+            point it is laid through, else the next site, else its end;
+            with its direction there."""
+            at_, to = along(ats[k_]), k_ + way
+            lim = along(ats[to]) if 0 <= to < len(cs) else \
+                (float(len(pts)) if way > 0 else -1.0)
+            mid = [v for t_, v in laid if (t_ - at_) * way > 0 and
+                   (lim - t_) * way > 0]
+            if mid:
+                v = mid[0] if way > 0 else mid[-1]
+                return v, unit(v - ats[k_]) * way
+            if 0 <= to < len(cs):
+                return ats[to], dirs[to]
+            return ends[way > 0]
+
+        def beside_site(k_, way, offs):
+            """Stops on the smooth curve from site k_ to what it meets
+            going `way`, graded: further each time, or the nearest would
+            take the long span's direction."""
+            v, w = beside_it(k_, way)
+            return hermite_stops(ats[k_], way * dirs[k_], v, way * w, offs,
+                                 0.45 if 0 <= k_ + way < len(cs) or
+                                 cs[k_]["on"] == "shroud" else 0.7)
         sv = []
-        # (one site alone: a via SITE_VIA_ONE_MM either side along its
-        # tube, so the run is straight over the clip's width; nearer, the
-        # turn into the next via bent it there)
-        for k_, c_ in enumerate(cs):
-            P_, e_ = np.asarray(c_["at"], float), unit(c_["dir"])
-            if k_ + 1 < len(cs):
-                e_ = unit(np.asarray(cs[k_ + 1]["at"], float) - P_)
-            elif k_ > 0:
-                e_ = unit(P_ - np.asarray(cs[k_ - 1]["at"], float))
-            elif along(P_ + e_) < along(P_):
-                e_ = -e_
-            off = SITE_VIA_MM if len(cs) > 1 else SITE_VIA_ONE_MM
-            if k_ == 0:
-                sv.append(P_ - e_ * off)
-            if k_ + 1 < len(cs):
-                sv.append((P_ + np.asarray(cs[k_ + 1]["at"], float)) / 2.0)
-            else:
-                sv.append(P_ + e_ * off)
-        vias += [{"via": tuple(map(float, q)),
-                  "name": f"{CLIP_SITE} {k_ + 1}"}
-                 for k_, q in enumerate(sv)]
-        vias.sort(key=lambda n: along(n["via"]))
+        for k_ in range(len(cs)):
+            P_, d_ = ats[k_], dirs[k_]
+            if cs[k_]["on"] == "shroud":
+                # (straight along the wall by the clip)
+                if k_ and cs[k_ - 1]["on"] == "shroud":
+                    sv.append((ats[k_ - 1] + P_) / 2.0)
+                else:
+                    sv += beside_site(k_, -1, SHROUD_GRADED)[::-1]
+                    sv.append(P_ - d_ * SITE_VIA_MM)
+                if k_ + 1 == len(cs) or cs[k_ + 1]["on"] != "shroud":
+                    sv.append(P_ + d_ * SITE_VIA_MM)
+                    sv += beside_site(k_, 1, SHROUD_GRADED)
+                continue
+            # beside a tube: the nearest either side moved off the site's
+            # straight by the same, so the run, which takes at a via the
+            # direction of the two beside it, lies straight along the site
+            # (square to its post); none at it, the clip joins it there
+            before = beside_site(k_, -1, SITE_GRADED)
+            after = beside_site(k_, 1, SITE_GRADED)
+            e_ = sum((q - P_) - ((q - P_) @ d_) * d_
+                     for q in (before[0], after[0])) / 2.0
+            before[0] = P_ - SITE_GRADED[0] * d_ + e_
+            after[0] = P_ + SITE_GRADED[0] * d_ + e_
+            sv += before[::-1] + after
+        # (in their own order: the ones either side of a site can fall on
+        # the same place of the polyline through it)
+        order, last = [(along(n["via"]), n) for n in vias], -1.0
+        for k_, q in enumerate(sv):
+            last = max(last + 1e-6, along(q))
+            order.append((last, {"via": tuple(map(float, q)),
+                                 "name": f"{CLIP_SITE} {k_ + 1}"}))
+        vias = [n for _, n in sorted(order, key=lambda o: o[0])]
         run_vias = [n for n in vias if str(n.get("name", "")).startswith(
             CLIP_SITE) or
                     (along(n["via"]) < k_a) == to_motor]
@@ -5055,16 +5143,15 @@ def motor_hose_tails(D):
                 [list(map(float, v)) for v in tv[::-1]] + \
                 [list(map(float, A))] + \
                 [list(map(float, q)) for q in pts[i0 + 1:]]
-        r["length"] = {"slack_pct": 0.0, "clearance_mm": TAIL_CLEAR_MM[rn]}
+        # (laid taut first, its clearance asked once its clips hold it: the
+        # solve turned the run at a site's vias to clear what the clips
+        # hold it off, and no clip stood square to it there)
+        r["length"] = {"slack_pct": 0.0}
         r["tail"] = {"length_mm": TAIL_LEN[rn], "to_motor": to_motor,
+                     "clearance_mm": TAIL_CLEAR_MM[rn],
                      "anchor": [float(v) for v in A]}
         D._motor_tail_routes = getattr(D, "_motor_tail_routes", {})
-        # (the way the hose leaves its anchor toward the motor)
-        nxt = np.asarray(tv[0] if tv else (pts[-1] if to_motor
-                                           else pts[0]), float)
-        d_m = unit(adir) if float(unit(adir) @ (nxt - A)) > 0 \
-            else -unit(adir)
-        D._motor_tail_routes[rn] = (rn, TAIL_LEN[rn], A, d_m)
+        D._motor_tail_routes[rn] = (rn, TAIL_LEN[rn], A, unit(adir))
 
 
 def motion_hoses(D):
@@ -5199,6 +5286,7 @@ def design(g=None):
             "joints_driver": getattr(D, "joints_driver", []),
             "brake_passes": getattr(D, "_brake_passes", []),
             "brake_tab_passes": getattr(D, "_brake_tab_passes", []),
+            "clip_post_passes": getattr(D, "_clip_post_passes", []),
             "accel_pivot": getattr(D, "_accel_pivot", None),
             "motor_ports": D._motor_ports,
             "motor_tails": D._motor_tails,
@@ -5319,6 +5407,10 @@ def write_bodywork_snapshot(D):
         passes.append({"name": f"brake union tab front L ({k + 1})",
                        "points": [[round(v, 1) for v in q] for q in pts],
                        "r": TAB_W / 2.0 + 2.0, "mirror": True})
+    # and round the front coolant hoses' clip posts on the front hoop
+    for p_ in D.get("clip_post_passes", []):
+        passes.append(dict(p_, points=[[round(float(v), 1) for v in q]
+                                       for q in p_["points"]]))
     tray = []
     out = {"what": "fs_systems.write_bodywork_snapshot: read by "
            "fs_bodywork (sidepod inlet, panel openings)",

@@ -1046,6 +1046,9 @@ DESIGN = [
          "bends, clips, ends on their ports", {}, "geo", "stage_systems"),
     Rule("T 7.2 (hoses, design)", "the coolant hoses as routes, and each "
          "motor's over the travel and the lock", {}, "geo", "stage_systems"),
+    Rule("coolant hoses off the suspension (design)", "each motor's coolant "
+         "hoses 5 mm off every part of the suspension over the travel and "
+         "the lock", {}, "geo", "stage_systems"),
     Rule("HV DC cables' bends (design)", "the HV DC runs bent no tighter "
          "than the cable maker's minimum", {}, "geo", "stage_systems"),
     Rule("phase cables over the motion (design)", "each motor's phase "

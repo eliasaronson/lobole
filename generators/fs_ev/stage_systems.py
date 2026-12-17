@@ -1283,7 +1283,10 @@ def make_routes(d, D, built, top, systems_path):
                 args["bundled_with"] = [
                     n + (" (R)" if right else "")
                     for n in ROUTE_BUNDLED[r["name"]]]
-            if r["kind"] in ("hose", "cable") and "clearance_mm" not in args:
+            # (a motor hose's is asked with its tail, once its clips hold it:
+            # fs_systems.motor_hose_tails)
+            if r["kind"] in ("hose", "cable") and \
+                    "clearance_mm" not in args and not r.get("tail"):
                 # the app keeps it clear of its neighbours
                 # (docs/assemblies/routing.md#clearance): a hose or cable states what it
                 # keeps, ROUTE_CLEAR_MM's own or the default
@@ -1754,6 +1757,10 @@ ROUTE_CLEAR_MM = {
     # front TS duct: README "Route clearance")
 }
 TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
+# a coolant hose off everything of the suspension it passes (the arms, the
+# pushrod, the rocker, the damper, the tie rod) over the travel and the lock:
+# the car's own clearance between a run and a body (ROUTE_CLEAR_DEFAULT_MM)
+SUSP_CLEAR_MM = ROUTE_CLEAR_DEFAULT_MM
 MOTION_SAMPLES = 9       # each study's samples over the travel
 MARKERS = "Motion check markers"
 # A motor lead flexing with the suspension: the trefoil of LAPP's 1x4
@@ -1798,6 +1805,35 @@ def _frame_on(d, top, path, name, o, z, bore, stub):
             "route": {"bore_mm": float(bore), "stub_mm": float(stub)}},
         f"{pn} frame {name}")
     return ids
+
+
+def susp_clear(rep, racks, samples):
+    """A hose's least gap to the suspension over its studies, and where, from
+    a route_report against the whole sub-assembly: a pose the report did not
+    measure, a study short of its samples or an error fails it."""
+    if not rep:
+        return {"pass": False, "error": "not reported"}
+    poses = rep.get("poses", [])
+    got = [p for p in poses if p.get("clearance_mm") is not None]
+    want = samples * len({p.get("study") for p in poses} - {None}
+                         or {None})
+    out = {"poses": len(got), "limit_mm": SUSP_CLEAR_MM}
+    if rep.get("error") or len(got) < max(want, samples):
+        return out | {"pass": False, "error": rep.get("error") or
+                      f"{len(got)} of {max(want, samples)} poses measured"}
+    worst = {}       # rack -> its nearest pose
+    for p in got:
+        k = round(racks[p["study"]], 1) if p.get("study") in racks else 0.0
+        if k not in worst or p["clearance_mm"] < worst[k]["clearance_mm"]:
+            worst[k] = p
+    least = min(p["clearance_mm"] for p in worst.values())
+    return out | {
+        "least_mm": round(least, 2),
+        "by_rack": {str(k): {"mm": round(p["clearance_mm"], 2),
+                             "to": (p.get("nearest") or "-").split("/")[-1],
+                             "sample": p.get("sample")}
+                    for k, p in sorted(worst.items())},
+        "pass": least >= SUSP_CLEAR_MM}
 
 
 def routes_over_motion(d, D, restore=True):
@@ -1984,6 +2020,7 @@ def routes_over_motion(d, D, restore=True):
                 out["runs"][rn] = {"pass": False, "error": str(e)[:400]}
     # --- the studies: the suspension flexible, the rack held -------------
     reps = {}        # route name -> its report over its axle's studies
+    susp = {}        # a coolant hose's, its clearance to the suspension
     racks = {}       # study id -> the rack it holds
     for ax in ("front", "rear"):
         sub = f"susp_{ax}"
@@ -2044,6 +2081,15 @@ def routes_over_motion(d, D, restore=True):
                           reps[rn].get("poses", [])):
                     x.setdefault("study", sids[0])
             out.setdefault("report_s", {})[rn] = round(time.time() - t, 2)
+            if runs[rn]["kind"] == "coolant":
+                # the same poses against the whole suspension, so no part of
+                # it is left out by not being named
+                t = time.time()
+                susp[rn] = d.request("route_report", {
+                    "route": rn, "studies": sids, "clearance_to": [sub]},
+                    timeout=1800)["routes"][0]
+                out.setdefault("susp_report_s", {})[rn] = round(
+                    time.time() - t, 2)
         # back to static, rigid as built
         d.request("set_occurrence_configuration",
                   {"id": occ[sub], "configuration": 0})
@@ -2091,6 +2137,9 @@ def routes_over_motion(d, D, restore=True):
                 "bend_radius", "does_not_reach", "clearance")},
             "failing": fails, "error": err[:2] or None,
             "pass": bool(passed), "poses": poses}
+        if info["kind"] == "coolant":
+            out["runs"][rn]["suspension"] = susp_clear(
+                susp.get(rn), racks, MOTION_SAMPLES)
     out["s"] = round(time.time() - t0, 1)
     if not restore:
         # (the caller drops this model: it saved the car before, and opens
@@ -2392,6 +2441,24 @@ def main():
             "margin", "tire_clear_mm", "failing", "pass")}
          for k, v in ch.items()},
         bool(ch) and all(v.get("pass") for v in ch.values())))
+    # and off the suspension that moves past them, every hose of every
+    # corner: one missing from the motion check fails it
+    want = {sp["route"] + m for sp in D["motion_hoses"]
+            if sp["kind"] == "coolant" for m in ("", " (R)")}
+    sc = {k: (ch.get(k) or {}).get("suspension") or {
+        "pass": False, "error": (ch.get(k) or {}).get("error") or
+        "not measured"} for k in sorted(want)}
+    data["extra_rules"].append({
+        "id": "coolant hoses off the suspension (design)",
+        "summary": f"each motor's two coolant hoses >= {SUSP_CLEAR_MM:g} mm "
+        "from every part of its axle's suspension, both sides, over +-30 mm "
+        "of travel and the rack to either lock",
+        "result": "pass" if sc and all(v["pass"] for v in sc.values())
+        else "FAIL", "value": sc,
+        "how": "route_report over the motion studies with its clearance to "
+        "the whole suspension sub-assembly (stage_systems."
+        "routes_over_motion); the fitting a hose ends on, and a diameter of "
+        "hose beside it, are not measured"})
     # the phase cables over the same motion (the systems in motion:
     # docs/plans/formula-student-ev.md item 9)
     pc = {k: v for k, v in (motion or {}).items()

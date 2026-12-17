@@ -542,7 +542,9 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
     d.call("set_active_part", part="Car")
     pred = None
     if how in ("weld", "block", "stud"):
-        way = spacer_way(d, c, S, hand, kind.rigid)
+        way = spacer_way(d, c, S, hand, kind.rigid,
+                         CAP_T if row.get("post") and how == "weld" and
+                         L > CAP_T + 1.0 else None)
         if way:
             # (named as _meets names it: the next site is tried)
             raise RuntimeError(f"clip_route: its spacer's way to the "
@@ -758,14 +760,17 @@ def predicted_bolt(c, S, hand, rigid):
     return head, -n
 
 
-def spacer_way(d, c, S, hand, rigid):
+def spacer_way(d, c, S, hand, rigid, cap=None):
     """What a spacer under candidate c would pass through on its way to the
     clip, the body it stands on aside: rays from where its top would be
     back toward the surface, on its axis and near its edges (its post or
     block in the clip's frame, predicted_bolt's). clip_route judges the
     clip at the site and not the spacer, and a spacer through a duct beside
     a tube is a committed placement taken back; a ray finds most of them
-    first. The exact check (_meets) still judges each placed one. Returns
+    first. The exact check (_meets) still judges each placed one. With
+    `cap`, a post under a cap that thick: only the post goes the whole way
+    (through an opening made for it), the cap's overhang its thickness.
+    Returns
     the first body crossed ("occurrence (body)"), else None."""
     st = float(c.get("stand_off_mm") or 0.0)
     if st <= 1.0 or c.get("foot_mm") is None:
@@ -781,7 +786,8 @@ def spacer_way(d, c, S, hand, rigid):
     # (the six in one call: ray_cast takes a list)
     rays = [{"origin_mm": [float(v) for v in top + du * t + dv * y],
              "direction": [float(v) for v in -n], "all": True,
-             "max_mm": st - 0.3}
+             "max_mm": st - 0.3 if cap is None or
+             max(abs(du), abs(dv)) < POST_R else cap}
             for du, dv in ((0.0, 0.0), (0.4 * WIDTH, 0.0),
                            (-0.4 * WIDTH, 0.0), (0.0, -0.8 * POST_R),
                            (0.0, hb), (0.0, hb + 0.8 * EAR))]
@@ -1225,55 +1231,71 @@ def place_routes(d, D, log=print):
             rid, ods = _branch_ods(d, rn)
             S = COOLANT.size(ods[0])
             cn = ensure_clip(d, COOLANT, S, log)
-            # one search along the hose at a close spacing: every place a
-            # clip could hold it, of which the one at each named site
+            # one search along the hose at a close spacing, on the shroud
+            # for the sites there and on the frame for the rest: every
+            # place a clip could hold it, of which the one at each named
+            # site
             d.call("set_active_part", part="Car")
-            fronts = [cs for cs in r["clip_sites"] if cs["on"] == "front"]
-            on_ = [SHROUD] if fronts else [FRAME]
-            try:
-                a = d.request("route_clip_sites", {
-                    "route": rid, "on": on_, "clip": {
-                        "part": cn, "frame": "bore", "seat": "seat",
-                        "bolt": "bolt"}, "max_stand_off_mm": MAX_STAND_OFF,
-                    "spacing_mm": 20.0}, timeout=1800)
-            except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt
-                out["errors"].append({"route": rn, "error": str(e)[:400]})
-                log(f"   clip sites {rn}: {str(e)[:300]}")
-                continue
-            cands = [c for w in a["supports"]
-                     for c in w.get("candidates") or []]
+            cands = {}
+            for where in {cs["on"] for cs in r["clip_sites"]}:
+                try:
+                    a = d.request("route_clip_sites", {
+                        "route": rid,
+                        "on": [SHROUD if where == "shroud" else FRAME],
+                        "clip": {"part": cn, "frame": "bore",
+                                 "seat": "seat", "bolt": "bolt"},
+                        "max_stand_off_mm": MAX_STAND_OFF,
+                        "spacing_mm": 20.0}, timeout=1800)
+                except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt
+                    out["errors"].append({"route": rn, "error": str(e)[:400]})
+                    log(f"   clip sites {rn}: {str(e)[:300]}")
+                    continue
+                cands[where] = [c for w in a["supports"]
+                                for c in w.get("candidates") or []]
             for cs in r["clip_sites"]:
+                if cs["on"] not in cands:
+                    continue
                 at = np.asarray(cs["at"], float)
                 if right:
                     at = M @ at
                 try:
                     best = min(((float(np.linalg.norm(
                         np.asarray(c["at_mm"]) - at)), k)
-                        for k, c in enumerate(cands)), default=None)
+                        for k, c in enumerate(cands[cs["on"]])),
+                        default=None)
                     if best is None or best[0] > NEAR_SITE:
                         raise RuntimeError(
                             f"no site within {NEAR_SITE:g} mm of "
                             f"{at.round(1)} (nearest "
                             f"{best and round(best[0], 1)})")
-                    c = cands[best[1]]
+                    c = cands[cs["on"]][best[1]]
                     # within a clip's width: at the named site itself;
                     # further, where the app holds it, the tail cut that
                     # much shorter or longer from there
                     sh = _toward_motor(d, rid, at,
                                        np.asarray(c["at_mm"], float),
                                        r["tail"]["to_motor"])
-                    f = _fits(c, ods[0], cs["on"] == "front")
+                    f = _fits(c, ods[0], cs["on"] == "shroud")
                     if f is None:
                         raise RuntimeError(f"its stand-off "
                                          f"{c['stand_off_mm']:.1f} mm is "
                                          "not one a made part fills")
                     row = {"support": 0, "S": S, "branch": 0, "od": ods[0],
                            "site": c, "hold": f}
+                    if cs.get("ear"):
+                        # the side of the hose its ear and cap go to, said
+                        # with the site (the other way on the car's right)
+                        ear = np.asarray(cs["ear"], float)
+                        side = float(np.cross(c["normal"], c["direction"])
+                                     @ (M @ ear if right else ear))
+                        row.update(hand=1 if side > 0 else -1, post=True)
                     # within a clip's width: at the named site itself, if
                     # the app holds it there; else where it found it, the
                     # tail cut that much shorter or longer from there
                     o = None
-                    if best[0] <= WIDTH:
+                    # (on the shroud's flat wall every place is alike: the
+                    # app judges the named one)
+                    if best[0] <= WIDTH or cs["on"] == "shroud":
                         try:
                             with _trying(d):
                                 o = place(d, COOLANT, rid, dict(
@@ -1283,7 +1305,9 @@ def place_routes(d, D, log=print):
                             log(f"   clip {rn} at the site: {str(e)[:200]}")
                     if o is None:
                         o = place(d, COOLANT, rid, row, log=log)
-                        shift[rn] = shift.get(rn, 0.0) + sh
+                        if np.linalg.norm(np.asarray(cs["at"], float) -
+                                          r["tail"]["anchor"]) < 1.0:
+                            shift[rn] = sh
                     out["clips"].append(dict(o, route=rn))
                 except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt
                     out["errors"].append({"route": rn, "at": at.tolist(),
@@ -1323,8 +1347,9 @@ def place_routes(d, D, log=print):
             if not r["tail"]["to_motor"]:
                 span["from"], span["to"] = end["id"], anchor["id"]
             try:
-                d.request("set_route", {"route": rid, "spans": [span]},
-                          timeout=600)
+                d.request("set_route", {
+                    "route": rid, "spans": [span],
+                    "clearance_mm": r["tail"]["clearance_mm"]}, timeout=600)
             except (Exception, SystemExit) as e:      # noqa: BLE001
                 out["errors"].append({"route": rn, "tail": span,
                                       "error": str(e)[:400]})
