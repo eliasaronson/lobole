@@ -916,20 +916,20 @@ total the app shows for `Car` is the receipt's.
   the frame's EV 5.5.8 case carries, and with the driver the CoG's z <=
   270 mm and its x in 51-55 % of the wheelbase (45-49 % on the front
   axle). `car_mass` reports their states; the car and the frame miss
-  (the car by 50.6 kg, the frame by 13.9: [Mass round](#mass-round)
+  (the car by 53.2 kg, the frame by 13.9: [Mass round](#mass-round)
   says why), the others pass.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 249.2 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled (since the mass budget, a mass item in the total) | 249.9 kg | <= 205 | miss |
-| mass with driver | 324.2 kg | | |
-| CoG with driver (x from the front axle, z up) | 812.6, 2.1, 261.7 mm | z <= 270 | pass |
-| CoG without driver | 895.1, 2.7, 230.5 mm | | |
-| front / rear, with driver | 47.2 / 52.8 % | 45-49 % front | pass |
+| mass without driver, modelled parts | 257.5 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled (since the mass budget, a mass item in the total) | 258.2 kg | <= 205 | miss |
+| mass with driver | 333.2 kg | | |
+| CoG with driver (x from the front axle, z up) | 820.3, 1.7, 261.0 mm | z <= 270 | pass |
+| CoG without driver | 902.1, 2.2, 231.2 mm | | |
+| front / rear, with driver | 46.7 / 53.3 % | 45-49 % front | pass |
 | tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.2 deg (the rigid car 65.5) | 60 deg | pass |
-| lowest non-tire point, static with driver | 35.5 mm (the front wing; the undertray 36.0) | >= 30 (T 2.2.1), 35 target | pass |
-| yaw / pitch / roll inertia about the CoG, without driver (app) | 155 / 131 / 38 kg m^2 | | |
+| lowest non-tire point, static with driver | 35.5 mm (the catch cans' vent hoses; the undertray 36.0, the front wing 42.8) | >= 30 (T 2.2.1), 35 target | pass |
+| yaw / pitch / roll inertia about the CoG, without driver (app) | 158 / 134 / 40 kg m^2 | | |
 
 The frame round against the raised bulkhead round: +0.20 kg (the
 frame's tubes -0.14 as sized again on the corrected design cases, the
@@ -944,7 +944,7 @@ more; the bodywork +0.07), the CoG with the driver 4.0 mm higher (the
 pedals, the driver's feet and legs 60 mm up with the footwell's floor;
 the bulkhead, the IA and the nose 70 mm up), 47.3 % on the front axle
 (47.2).
-| with driver (app) | 168 / 146 / 41 kg m^2 | | |
+| with driver (app) | 175 / 153 / 43 kg m^2 | | |
 | torsional stiffness (frame, app beam study) | 3191 Nm/deg | >= 2500 | pass |
 | frame mass with tabs | 39.13 kg | <= 30 | miss |
 
@@ -1166,32 +1166,33 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (a build without studies, 2026-12-14, the lines of
-sight and envelopes the app's): `fs_rules.py` carries 352 rules (184
-geo, 20 koz, 8 fem, 1 mass, 31 calc, 65 doc, 12 test, 31 n/a). Of the
-244 checks 162 pass, 74 are not checked (each names the plan that will
-check it, or says none holds it), 5 are unchecked (their studies not
-run: EV 5.5.8, T 4.5.3/4, T 5.5.2, T 5.7.3) and 3 fail: EV 4.10.8 (the
-TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)),
-T 4.8.2 and T 7.2.3 (the app's lines on the built car: [lines of sight
-and envelopes](#lines-of-sight-and-envelopes)); T 2.3.1 passes. Of the
+`rules_report.md` (a build without studies, 2026-12-17, the lines of
+sight and envelopes the app's): `fs_rules.py` carries 361 rules (190
+geo, 20 koz, 8 fem, 1 mass, 33 calc, 66 doc, 12 test, 31 n/a). Of the
+252 checks 194 pass, 49 are not checked (each names the plan that will
+check it, or says none holds it), 7 are unchecked (their studies not
+run: EV 5.5.8, T 4.5.3/4, T 5.5.2, T 5.7.3, and T 8.3.1/2, whose rear
+wing moved since its study) and 2 fail: EV 4.10.8 (the TSAL, read per
+direction: [the TSAL](#the-tsal-and-ev-4108s-reading)) and S 3.4.1 (the
+cost BOM: 17 parts are more than one purchase each, and four order codes
+are combined). Of the
 12 tests 2 are predicted to pass (IN 11.1 by the lock forces, [the brake
 test](#the-brake-test-in-111); IN 7 by T 2.9.3's tilt) and 10 are not
 predicted (IN 9 and EV 4.5.4 wait for fs-ts-wiring's rain prediction;
 egress, free play, the screwdriver and the rest no model can).
-Of the 29 design checks 21 pass, 4 are unchecked (the frame's three
-beam cases and the SES main hoop case) and 4 fail:
+Of the 31 design checks 22 pass, 5 are unchecked (the frame's three
+beam cases, the SES main hoop case, the rear wing's lateral case) and 4
+fail:
 two of the dynamics' targets (the front bar's span,
-the roll damping), and two from the real motor's rear end (the motor's
-packaging is the other plan's item 13, with the roll centres, which moves
-the links anyway):
+the roll damping), and:
 - the phase cables over the motion: the front motor's lead out of the
-  motor's own gland (in the rear cover's face) folds on 25.5 mm (43.2
-  allowed) even cut to 275 (its worst reach 267);
-- T 7.2 hoses: the front motors' tails (the ports on the cap's lobes at r
-  54): the supply's 0.05 mm into the pushrod (as before the round), the
-  return's 3.2 mm against its 3.5 and, over the motion, a pose where it
-  passes the radiator on the other side.
+  motor's own gland (in the rear cover's face) folds on 30.8 mm (43.2
+  allowed) at 265 mm (its worst reach 259), and the rear left one changes
+  side of the TSAC's segment 4 between two poses;
+- T 7.2 hoses: the left inverter's two hoses through the TS bay's skirt.
+  The route's check reads the skirt's plane as if it had no hole there
+  (-11.1 and -9.8 mm); the solids stand 1.4 and 1.5 mm apart, still under
+  the 5 and 2.5 asked.
 
 **Mass**: the first build on main read 280 kg because the mass model
 gave every body of `motor_*` the datasheet's 3.55 kg: the real motor has
@@ -3166,8 +3167,8 @@ the driver as rods (a trunk of radius 100) and each source as at most
     out of it: the diagonal in the shroud has its own silicone sleeve.
   The seat counts for neither rule.
 - **T 2.3.1 passes** (before: 74 400 rays, 13 leaks, 0.018 %; on the
-  build of 2026-12-13, 621 of 71 040, 0.87 %): 24 of 71 040 rays leak
-  (0.034 %, under `B.LEAK_MAX` 0.1 %). The coolant shields close the
+  build of 2026-12-13, 621 of 71 040, 0.87 %): 27 of 71 040 rays leak
+  (0.038 %, under `B.LEAK_MAX` 0.1 %). The coolant shields close the
   cockpit's sides between the seat and the radiators
   (`fs_sight.COCKPIT_WALLS`), as the firewall's grommets close its holes.
 - **EV 4.10.7 passes** for the lamp, the arm and the tab (on the build of
@@ -3177,10 +3178,8 @@ the driver as rods (a trunk of radius 100) and each source as at most
 - The other envelope rows pass as before (EV 4.4.1, EV 4.7.1, EV 4.8.1,
   T 11.7.2, T 2.8.9, T 6.1.9, T 11.12.3).
 
-The sight step adds and checks its rows in 284 s (each `line_of_sight`
-row builds its scene; the riding fasteners' search included); the
-cockpit's cast takes 28 s, the systems stage 712 s (2026-12-14, on a
-machine loaded past its cores). The step runs after the runs over the
+The sight step adds and checks its rows in 72 s (896 s of the app's CPU),
+the cockpit's cast in 10, the systems stage in 230 (2026-12-17). The step runs after the runs over the
 motion: their study and temporary routes change the car, and a row
 checked before them is recorded stale.
 
@@ -3266,7 +3265,7 @@ and an outline scooped 2 mm (read 0.32 mm hollow; the arc itself 0.0).
   requirement's `source`): all 11 pass.
 - **Lines of sight and envelopes** (EV 4.10.8, T 4.8.2, T 7.2.3, T 2.3.1
   and the RPE's and surface envelope's rows), the app's on the built car:
-  EV 4.10.8 and T 7.2.3 fail, T 4.8.2 passes
+  EV 4.10.8 fails, the others pass
   ([lines of sight and envelopes](#lines-of-sight-and-envelopes)).
 - **EV 4.4.3**: no motor lead can reach the driver or the cockpit
   opening wherever it breaks ([the tractive system outside the
@@ -3284,7 +3283,6 @@ and an outline scooped 2 mm (read 0.32 mm hollow; the arc itself 0.0).
   against the RPE and its lines to the driver are the app's
   ([lines of sight and envelopes](#lines-of-sight-and-envelopes)).
 - Not checked by geometry: the BSPD's and the APPS' logic (T 11.6, T 11.8),
-  the IMD's and AMS's lights' visibility from outside (EV 5.8.12, 6.3.8),
   the interlocks along the TS wiring and a suspension member (EV 4.4.3b),
   the 200 N pull on each HV cable's mount (EV 4.5.8), the rain (EV 4.5.4,
   IN 9):
