@@ -502,7 +502,9 @@ thread with a slot set, the handler resolves the two sides and deep-copies
 their bodies (`ContactBody`, as a contact report does), and the boolean and
 the distance run on an `interference` job; the call answers when it lands.
 One boolean has nothing to stop between, so it is not cancellable. Not
-parked: the sweep (no pair; bounded by `deadline_s`), mesh mode, a call
+parked: the sweep (no pair; bounded by `deadline_s`), a list of `pairs`
+(answered on the frame, its pairs on the sweep's workers: ask many exact
+ones only after mesh mode), mesh mode, a call
 inside `batch` or carrying `expect_revision`, and a call whose keys the
 handler did not all read, which the server refuses before any job starts
 ([inspect](../inspect/README.md#threads)).

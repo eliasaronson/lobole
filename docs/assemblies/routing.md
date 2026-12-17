@@ -611,7 +611,9 @@ content can change the answer. The route's **field key**
 path order, of each one's part instance, version, hand, body and
 placement -- no mesh touched. `SyncRoutes` skips a route whose key, field
 key and part stamp are unchanged; a body moved elsewhere in the assembly
-solves nothing. The leaves are flattened once per pass, only when a route
+solves nothing, and one moved in the region but out of reach of all the
+solve asked gives back the run there was ([what a solve
+asked](#what-a-solve-asked)). The leaves are flattened once per pass, only when a route
 with a clearance is in it, and the meshes are fetched (`collide::WarmAll`,
 main thread) only for the leaves in the region of a route about to solve.
 
@@ -1271,8 +1273,9 @@ What a solve costs:
   branch.
 - **A route with `clearance_mm`** pays, unchanged, the field key over the
   bodies in its box -- the assembly flattened once a pass for every such
-  route -- and, changed, one measurement of its blind run against the
-  meshes there; steering only when that run comes too near
+  route -- and, changed where its solve asked
+  ([below](#what-a-solve-asked)), one measurement of its blind run against
+  the meshes there; steering only when that run comes too near
   ([clearance](#clearance)).
 
 ### What a solve asked
@@ -1301,7 +1304,8 @@ routes are reported. A run read from a file has no note of what it asked
 and is solved again the first time its field key differs. The job off the
 frame solves without the store. Held by
 `test_route_field.cpp` against `route::BuildCount`, with each run compared
-to one built afresh.
+to one built afresh. On the Formula Student car the 33 reports of its
+suspension studies went from 272 s of CPU to 110.
 
 ### A saved solution
 
@@ -1956,8 +1960,8 @@ out, on a frame of thin tubes, a sphere and a box.
 needs a project): the live solves of a dragged assembly timed and
 dumped ([In the GUI](#in-the-gui)).
 `tests/test_route.cpp` also: a route keeping a clearance re-solves when a
-body in its box moves, not when one elsewhere does, and a route without
-one never flattens the assembly.
+body moves beside its run, not when one moves elsewhere in its box or out
+of it, and a route without one never flattens the assembly.
 `tests/test_route_motion.cpp` (`[route]`): a hose on a slider-crank cut as
 built does not reach at the ends of the stroke, one cut long enough
 reaches at every sample keeping its radius, one 10 mm shorter fails at an

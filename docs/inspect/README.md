@@ -953,7 +953,7 @@ sides' bodies from the flattened tree, which on a car costs more than the
 mesh check it is for; here a side is placed once however many pairs name it
 and the pairs are checked on the sweep's workers, the booleans
 non-destructive. A pair with a mesh body is checked on copies, as it is
-alone. Every pair is read and resolved first: one that names no
+alone. The list is answered on the frame and has no deadline. Every pair is read and resolved first: one that names no
 occurrence, the same one twice or nothing solid refuses the call as
 `pairs[k]: ...` before anything is checked, and so does a parameter of the
 sweep or of one pair beside the list. `contact_smoke` compares a list with
@@ -2384,7 +2384,9 @@ line intersected in closed form by the same `IntCurveSurface_HInter`. A
 crossing on the border only at the looser tolerance -- the intersector then
 looks for the loose edge it is by -- and any other surface go to the
 intersector itself. The crossings are its own to the bit (`test_sight.cpp`
-"A line crosses a face where OpenCASCADE says").
+"A line crosses a face where OpenCASCADE says"). With the [faces near a
+line](#the-faces-near-a-line) bounded, the Formula Student car's check of
+136 rows, 54 of them lines of sight, went from 1900 s of CPU to 870.
 
 ### The faces near a line
 
