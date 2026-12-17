@@ -196,9 +196,10 @@ schedule, the CSVs, the member STEPs and `check_tube` all read, so they cannot
 disagree about what a member is:
 
 - It walks the BODIES and finds each one's path by provenance (a Cope leaves
-  the member's Pipe in place; a Pattern names its source). A body that exists
-  is a member, including one a mirror or pattern made; a curve whose tube was
-  consumed is not.
+  the member's Pipe in place; a Pattern names its source), and where that
+  path is for a copy ([where a copy runs](#where-a-copy-runs)). A body that
+  exists is a member, including one a mirror or pattern made; a curve whose
+  tube was consumed is not.
 - The cut length is MEASURED, not derived: every vertex of the body, with its
   edges sampled by deflection, is projected onto the path and the span of arc
   length it occupies is the metal (`MetalAlongPath`). A coped end is 8–9 mm
@@ -214,6 +215,38 @@ bodies, cut and path lengths, `coped_off_mm`, stock, and per bend the angle,
 former, straight before and roll. A bend is `tight` against the declared
 material and wall; with no rules it falls back to R < 1.5 × D and says so in
 `tight_rule`.
+
+### Where a copy runs
+
+`tube::MemberBodies` (`src/core/tube/MemberBodies.{h,cpp}`) is the one walk
+from a body to the path its metal is on; the cut list and a
+[beam study](../simulation/README.md#beam-studies) both read it. The history
+says which placements of a Pipe a body can hold. Where more than one fits in
+the body's box, the metal says which: the tube's wall has to be there at
+stations along the middle of the placed path (half a second on a coped tube,
+so the answers are kept per shape).
+
+| the body | its path |
+| --- | --- |
+| a Pipe's own, coped or mitred | the Pipe's |
+| a mirror's copy | the Pipe's reflected, its bends turning the other way |
+| a linear or circular pattern's instance | the Pipe's moved |
+| a pattern of a pattern, a mirror of one | each placement after the last |
+| a half tube fused in line with its reflection | both halves as ONE tube |
+| a tube lying across the mirror plane | the Pipe's, once |
+| copies fused where their ends meet at an angle | one length each |
+
+A ghost (a Derived reference) is not a member. These are refused by a beam
+study, naming the body and the feature, because the part does not say where
+the tube runs or the members would not join at their ends:
+
+- a piece a Split cut off,
+- two Pipes in one solid (a Boolean union, a Pipe that adds to a body),
+- copies fused where they cross or lie side by side,
+- a body whose metal is along none of its Pipe's placements,
+- a tube a Derived copied from another part, or one inside a Template.
+
+`check_frame` reads the Pipes, not the bodies, and says nothing of copies.
 
 ## Checks
 
@@ -293,7 +326,8 @@ study is built on the same graph.
 
 `src/core/tube/` — `Rules.{h,cpp}` (stock, rules, bend arithmetic), `Check`
 (check_tube), `CutList` (members, measured cut length, stick packing),
-`Frame` (the joint graph and check_frame). `src/core/features/CopeFeature.{h,cpp}`,
+`MemberBodies` (where each body's tube runs), `Frame` (the joint graph and
+check_frame). `src/core/features/CopeFeature.{h,cpp}`,
 `PipeFeature`, `CurveFeature`. RPCs in `src/remote/RemoteTube.cpp`
 (`set_tube_rules`, `get_tube_rules`, `check_tube`, `check_frame`,
 `export_cut_list`, `export_bend_schedule`, `export_members`) and
@@ -310,7 +344,8 @@ survives, hollow neighbour cuts as solid, a cope that meets nothing, a gap on
 a non-tube, a gap that makes the cutter cross itself, a cope onto a bend, mitres and their angles, a cope whose overlap
 an earlier cut took), `tests/test_frame.cpp`
 (every `check_frame` kind, a capped corner reported clean, a shallow coped
-diagonal triangulating its bay), `tests/test_curve3d.cpp` (bent path), and the
+diagonal triangulating its bay), `tests/test_beam_copies.cpp` (mirrored and
+patterned frames against the same frames drawn whole, and every refusal), `tests/test_curve3d.cpp` (bent path), and the
 tube section of `tests/headless_smoke.py` (schedule, cope, CSVs, member
 STEPs, `curve_points`).
 

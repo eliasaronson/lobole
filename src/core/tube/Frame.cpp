@@ -168,7 +168,48 @@ Approach Closest(const Line& a, double a0, double a1, const Line& b, double b0,
   return best;
 }
 
+// The stretch of a member's path its end can meet something along: past a
+// mitred end's overrun (one OD) and a neighbour's radius, never past the
+// member's middle.
+std::array<double, 2> EndStretch(const FrameMember& m, const Line& line,
+                                 int end, double otherOd) {
+  const double reach =
+      std::min(2.0 * m.outerDiameter + otherOd, 0.5 * line.length);
+  return end == 0 ? std::array<double, 2>{0.0, reach}
+                  : std::array<double, 2>{line.length - reach, line.length};
+}
+
 } // namespace
+
+std::vector<size_t>
+AtItsEnds(const FrameMember& member, const std::vector<size_t>& named,
+          const std::function<const FrameMember*(size_t)>& at) {
+  if (named.size() < 2)
+    return named;
+  const Line line = LineOf(member);
+  std::vector<size_t> touching;
+  size_t nearest = named.front();
+  double least = std::numeric_limits<double>::infinity();
+  for (const size_t n : named) {
+    const FrameMember& other = *at(n);
+    const Line theirs = LineOf(other);
+    double d = std::numeric_limits<double>::infinity();
+    for (int end = 0; end < 2; end++) {
+      const auto w = EndStretch(member, line, end, other.outerDiameter);
+      const Approach h = Closest(line, w[0], w[1], theirs, 0.0, theirs.length,
+                                 end == 0 ? 0.0 : line.length);
+      if (h.valid)
+        d = std::min(d, h.d);
+    }
+    if (d <= 0.5 * (member.outerDiameter + other.outerDiameter))
+      touching.push_back(n);
+    if (d < least) {
+      least = d;
+      nearest = n;
+    }
+  }
+  return touching.empty() ? std::vector<size_t>{nearest} : touching;
+}
 
 const char* FrameJointKindName(FrameJoint::Kind kind) {
   switch (kind) {
@@ -211,15 +252,8 @@ FrameJoints FindJoints(const std::vector<FrameMember>& members) {
         return static_cast<int>(k);
     return -1;
   };
-  // The stretch of a member's path its end can meet something along: past
-  // a mitred end's overrun (one OD) and a neighbour's radius, never past
-  // the member's middle.
   const auto window = [&](size_t k, int end, double otherOd) {
-    const double reach = std::min(2.0 * members[k].outerDiameter + otherOd,
-                                  0.5 * lines[k].length);
-    return end == 0 ? std::array<double, 2>{0.0, reach}
-                    : std::array<double, 2>{lines[k].length - reach,
-                                            lines[k].length};
+    return EndStretch(members[k], lines[k], end, otherOd);
   };
   const auto endAt = [&](size_t k, int end) {
     return end == 0 ? 0.0 : lines[k].length;

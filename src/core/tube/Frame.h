@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -94,6 +95,14 @@ struct FrameJoints {
 
 // The joint graph of `members` (each one's `path`, or its `centreline`).
 [[nodiscard]] FrameJoints FindJoints(const std::vector<FrameMember>& members);
+
+// Which of `named` -- the copies of one neighbour a Cope names, by index --
+// are at `member`'s own ends: those whose axis comes within the two radii of
+// an end's, or where none does, the nearest (an eccentric joint). A lone
+// neighbour is the one it names, wherever it is.
+[[nodiscard]] std::vector<size_t>
+AtItsEnds(const FrameMember& member, const std::vector<size_t>& named,
+          const std::function<const FrameMember*(size_t)>& at);
 
 // The point at arc length `s` along `line` (clamped to its ends).
 [[nodiscard]] glm::dvec3 PointAlong(const std::vector<glm::dvec3>& line,

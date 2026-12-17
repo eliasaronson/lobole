@@ -816,7 +816,7 @@ void SyncFieldRenderer(AppState& state) {
       for (const fem::beam::ModelMember& m : rt->beam->model.members) {
         const auto& bodies = host.GeometryPart()->GetBodies();
         for (size_t i = 0; i < bodies.size(); i++)
-          if (bodies[i].name == m.body)
+          if (bodies[i].name == m.solid)
             out.push_back(static_cast<int>(i));
       }
     return out;

@@ -171,16 +171,6 @@ void ReadStudies(ui::AppState& state, const RpcParams& p, SizingPlan& plan) {
     if (!fem::GatherSimBeamStudy(ui::SimContextFor(state, *sim), s.study, in,
                                  &why))
       throw std::runtime_error(named + ": " + why);
-    // MembersOfPart puts every body of a Pipe on the Pipe's own path, so a
-    // mirrored or patterned copy would be sized where it is not.
-    std::map<uint64_t, const beam::MemberInput*> seed;
-    for (const beam::MemberInput& m : in.part.members)
-      if (const auto [it, first] = seed.try_emplace(m.pipe, &m); !first)
-        throw std::runtime_error(
-            named + ": '" + it->second->body + "' and '" + m.body +
-            "' are one Pipe's bodies (a mirror or a pattern), and the beam "
-            "model puts both on that Pipe's own path: give each its own Pipe "
-            "and name them together in `groups`");
     plan.problem.studies.push_back(std::move(in));
     plan.studies.push_back(std::move(s));
   }
@@ -230,7 +220,7 @@ void ReadGroups(const RpcParams& p, SizingPlan& plan) {
         order.push_back(m.body);
       members[m.body].push_back({s, &m});
       byPipe[{plan.studies[s].part, m.pipe}].push_back(m.body);
-      byPipeName[m.frame.name].insert(m.body);
+      byPipeName[m.pipeName].insert(m.body);
     }
   // A name in the request: a body, else every body of the Pipes so called.
   const auto resolve = [&](const std::string& name, const std::string& where) {
@@ -244,7 +234,8 @@ void ReadGroups(const RpcParams& p, SizingPlan& plan) {
     return std::vector<std::string>(it->second.begin(), it->second.end());
   };
 
-  // One Pipe's bodies are one tube size, and so are the groups asked for.
+  // One Pipe's bodies, its mirrored and patterned copies, are one tube size,
+  // and so are the groups asked for.
   Joined joined;
   for (const auto& [pipe, bodies] : byPipe)
     for (const std::string& b : bodies)

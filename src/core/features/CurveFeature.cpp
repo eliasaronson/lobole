@@ -308,6 +308,12 @@ TopoDS_Wire HermiteWire(const std::vector<glm::dvec3>& pts,
 
 } // namespace
 
+CADShape BentPathShape(const std::vector<glm::dvec3>& points, double radius,
+                       std::vector<bentpath::Bend>& bends, double& length) {
+  const TopoDS_Wire wire = BendPathWire(points, radius, bends, length, nullptr);
+  return wire.IsNull() ? CADShape() : CADShape(wire);
+}
+
 CurveFeature::CurveFeature(const std::string& name, Curve3DKind kind)
     : kind(kind) {
   m_name = name;

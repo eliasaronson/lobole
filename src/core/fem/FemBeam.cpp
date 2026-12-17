@@ -250,6 +250,7 @@ bool BuildFrameModel(const std::vector<MemberInput>& members,
     ModelMember mm;
     mm.name = members[k].frame.name;
     mm.body = members[k].body;
+    mm.solid = members[k].solid;
     mm.material = members[k].material;
     mm.section = Section::Tube(members[k].frame.outerDiameter, members[k].wall,
                                mm.material.poisson);
@@ -508,63 +509,94 @@ bool BuildFrameModel(const std::vector<MemberInput>& members,
 PartMembers MembersOfPart(const Document& doc) {
   PartMembers out;
   const std::vector<tube::MemberBody> bodies = tube::MemberBodies(doc);
-  std::set<std::string> isMember;
-  // How many bodies each Pipe made: one is named by its Pipe (what a Cope
-  // names), several (a mirror, a pattern) by their bodies.
-  std::map<uint64_t, int> perPipe;
-  for (const tube::MemberBody& mb : bodies)
-    perPipe[mb.pipe->GetId()]++;
-  const auto nameOf = [&](const tube::MemberBody& mb) {
-    return perPipe[mb.pipe->GetId()] > 1 ? mb.body->name : mb.pipe->GetName();
+  std::set<const Body*> isMember;
+  // Every length of tube, and how many each Pipe made: one is named by its
+  // Pipe (what a Cope names), several (a mirror, a pattern) by their bodies.
+  struct One {
+    const tube::MemberBody* of = nullptr;
+    const tube::TubeLength* tube = nullptr;
+    std::string body;
   };
+  std::vector<One> all;
+  std::map<uint64_t, int> perPipe;
   for (const tube::MemberBody& mb : bodies) {
+    isMember.insert(mb.body);
+    if (out.refused.empty())
+      out.refused = mb.problem;
+    for (size_t i = 0; i < mb.lengths.size(); i++) {
+      all.push_back({&mb, &mb.lengths[i],
+                     i == 0 ? mb.body->name
+                            : mb.body->name + " #" + std::to_string(i + 1)});
+      perPipe[mb.pipe->GetId()]++;
+    }
+  }
+  const auto passed = [](const One& m, uint64_t id) {
+    const std::vector<uint64_t>& by = m.tube->through;
+    return std::find(by.begin(), by.end(), id) != by.end();
+  };
+  for (const One& one : all) {
+    const tube::MemberBody& mb = *one.of;
     MemberInput in;
-    in.body = mb.body->name;
-    in.frame.name = nameOf(mb);
+    in.body = one.body;
+    in.solid = mb.body->name;
+    in.pipe = mb.pipe->GetId();
+    in.pipeName = mb.pipe->GetName();
+    in.frame.name = perPipe[in.pipe] > 1 ? one.body : in.pipeName;
     in.frame.outerDiameter = mb.pipe->outerDiameter;
     in.wall = mb.pipe->wallThickness;
-    in.pipe = mb.pipe->GetId();
     in.odExpr = mb.pipe->outerDiameter.expr;
     in.wallExpr = mb.pipe->wallThickness.expr;
     in.stock = mb.body->material;
     // The path sampled so a chord's sag stays under a hundredth of the OD:
     // a bend is a chain of straight elements no coarser than that.
-    for (const auto& [p, at] :
-         tube::SampleCurve(mb.curve->EdgeShape(),
-                           std::max(0.01 * in.frame.outerDiameter, 1e-3)))
+    for (const auto& [p, at] : tube::SampleCurve(
+             one.tube->path, std::max(0.01 * in.frame.outerDiameter, 1e-3)))
       in.frame.path.push_back(p);
     in.frame.centreline = in.frame.path;
-    for (const CurveFeature::Bend& b : mb.curve->Bends()) {
+    for (const bentpath::Bend& b : one.tube->bends) {
       in.frame.bends.push_back(
           {b.angleDeg, b.radius, b.straightBefore, b.rollDeg});
       in.frame.corners.push_back(b.corner);
     }
-    // The joints this member's Copes cut, by the neighbours' member names
-    // (every body of a Pipe that made several).
+    out.members.push_back(std::move(in));
+  }
+  // The joints each member's Copes cut, by the neighbours' member names. A
+  // copy has its original's, against whichever copy of the neighbour is at
+  // its own ends.
+  for (size_t k = 0; k < all.size(); k++) {
+    tube::FrameMember& frame = out.members[k].frame;
     for (size_t c = 0; c < doc.FeatureCount(); c++) {
       const auto* cope = dynamic_cast<const CopeFeature*>(doc.GetFeature(c));
       if (cope == nullptr || cope->IsSuppressed() ||
-          cope->memberId != mb.pipe->GetId())
+          !passed(all[k], cope->memberId))
         continue;
       for (const auto& [ids, into] :
-           {std::pair{&cope->against, &in.frame.copedTo},
-            std::pair{&cope->mitre, &in.frame.mitredTo}}) {
-        for (const uint64_t id : *ids)
-          for (const tube::MemberBody& other : bodies)
-            if (other.pipe->GetId() == id)
-              into->push_back(nameOf(other));
+           {std::pair{&cope->against, &frame.copedTo},
+            std::pair{&cope->mitre, &frame.mitredTo}}) {
+        for (const uint64_t id : *ids) {
+          std::vector<size_t> named;
+          for (size_t n = 0; n < all.size(); n++)
+            if (n != k && passed(all[n], id))
+              named.push_back(n);
+          for (const size_t n : tube::AtItsEnds(frame, named, [&](size_t n) {
+                 return &out.members[n].frame;
+               }))
+            into->push_back(out.members[n].frame.name);
+        }
       }
     }
-    isMember.insert(mb.body->name);
-    out.members.push_back(std::move(in));
   }
-  for (const Body& b : doc.GetBodies())
-    if (!isMember.count(b.name))
-      out.notModelled.push_back(
-          {b.name, "not a tube member (no Pipe on a bent path made it): "
-                   "left out of the beam model, so whatever it stiffens is "
-                   "not counted and the answer is a lower bound on "
-                   "stiffness"});
+  for (const Body& b : doc.GetBodies()) {
+    if (b.reference || isMember.count(&b))
+      continue;
+    if (out.refused.empty())
+      out.refused = tube::TubeWithoutAPath(doc, b);
+    out.notModelled.push_back(
+        {b.name, "not a tube member (no Pipe on a bent path made it): "
+                 "left out of the beam model, so whatever it stiffens is "
+                 "not counted and the answer is a lower bound on "
+                 "stiffness"});
+  }
   return out;
 }
 

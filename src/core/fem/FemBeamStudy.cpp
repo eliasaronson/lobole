@@ -90,12 +90,14 @@ bool Gather(const Document& doc, const Study& studyIn, StudyInputs& out,
 
   PartMembers& part = out.part;
   part = MembersOfPart(doc);
+  if (!part.refused.empty())
+    return fail(part.refused);
   // Each member in the material its body is solved with: the study's own,
   // else the body's library row.
   for (MemberInput& m : part.members) {
     const Body* body = nullptr;
     for (const Body& b : doc.GetBodies())
-      if (b.name == m.body)
+      if (b.name == m.solid)
         body = &b;
     const CADMaterials::MaterialProperties row =
         body ? StudyMaterialRow(study, *body)

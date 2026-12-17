@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <map>
 #include <unordered_map>
 
@@ -765,9 +766,15 @@ bool BuildBeamOverlay(AppState& state, const StudyHost& host,
     const fem::beam::ModelMember& m = run.model.members[k];
     const Body* body = nullptr;
     for (const Body& b : doc->GetBodies())
-      if (b.name == m.body)
+      if (b.name == m.solid)
         body = &b;
-    if (body == nullptr)
+    // The other lengths of the same solid (copies fused at an angle): its
+    // surface is drawn once, each point of it by the length it is on.
+    std::vector<int> lengths;
+    for (size_t j = 0; j < run.model.members.size(); j++)
+      if (run.model.members[j].solid == m.solid)
+        lengths.push_back(static_cast<int>(j));
+    if (body == nullptr || lengths.front() != static_cast<int>(k))
       continue;
     const auto tess = TessellationFor(state, *body);
     if (!tess || tess->vertices.empty())
@@ -822,8 +829,18 @@ bool BuildBeamOverlay(AppState& state, const StudyHost& host,
     }
     for (const glm::dvec3& p : pts) {
       const glm::vec3 vp(p);
+      int on = lengths.front();
+      double nearest = std::numeric_limits<double>::infinity();
+      for (size_t j = 0; lengths.size() > 1 && j < lengths.size(); j++) {
+        glm::dvec3 foot(0.0);
+        fem::beam::ArcLengthOn(run.model, lengths[j], p, &foot);
+        if (glm::length(p - foot) < nearest) {
+          nearest = glm::length(p - foot);
+          on = lengths[j];
+        }
+      }
       const fem::beam::SurfaceSample at =
-          fem::beam::SampleSurface(run.model, cr, static_cast<int>(k), p, mf);
+          fem::beam::SampleSurface(run.model, cr, on, p, mf);
       smp.position.push_back(vp);
       smp.value.push_back(at.value);
       smp.disp.push_back(at.displacement);

@@ -69,6 +69,15 @@ enum class Curve3DKind {
   return "fit_spline";
 }
 
+// The wire a bent path is built as through `points` on a former of `radius`,
+// with its bends and its length: what CurveFeature's own path is made by, for
+// a path that is a copy of one (tube::MemberBodies). Invalid when it cannot
+// be bent.
+[[nodiscard]] CADShape BentPathShape(const std::vector<glm::dvec3>& points,
+                                     double radius,
+                                     std::vector<bentpath::Bend>& bends,
+                                     double& length);
+
 class CurveFeature : public Feature {
 public:
   CurveFeature(const std::string& name,

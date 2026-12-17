@@ -8,7 +8,8 @@
 A frame in one part and the same post in another, sized together: the search
 changes nothing until it is asked to, the sizes it applies are one undo step
 over both parts, and the studies solved again on the rebuilt Pipes hold every
-member at or under 1. A mirrored pair moves together, a ladder too short and
+member at or under 1. A pair of Pipes asked to be one moves together, and so
+does a Pipe with its mirrored copy, sized by the side that works harder, a ladder too short and
 a search that is cancelled leave the document as it was, a stiffness
 requirement is reached and passes its own check, and the refusals change
 nothing.
@@ -339,17 +340,64 @@ def main():
         refused(d, "takes its size from an expression", **ask)
         d.call("undo"), d.call("undo"), d.call("undo")
 
-        # --- a mirrored copy, which the beam model would put on its Pipe ----
+        # --- a Pipe and its mirrored copy: one size, each judged -------------
         d.call("new_project")
+        d.call("rename_part", part=0, new_name="Pair")
         post = tube(d, "Post", (0, 100, 0), (0, 100, POST))
         d.call("add_feature", feature={
             "type": "Pattern", "name": "Other side", "kind": "mirror",
             "source_id": post, "base_plane": "xz", "count": 2})
         st = d.call("add_study", name="Down", model="beam")["id"]
-        d.call("add_load", study=st, type="fixed", point_mm=[0, 100, 0])
-        d.call("add_load", study=st, type="force", point_mm=[0, 100, POST],
-               link=True, force_n=[0, 0, -LOAD])
-        refused(d, "a mirror or a pattern", studies=[st])
+        d.call("set_study", id=st, allowable_mpa=ALLOWABLE)
+        for y, push in ((100, 10.0), (-100, 100.0)):
+            d.call("add_load", study=st, type="fixed", point_mm=[0, y, 0])
+            d.call("add_load", study=st, type="force", point_mm=[0, y, POST],
+                   force_n=[push, 0, 0])
+        bodies = [b["name"] for b in d.call("get_state")["bodies"]]
+        expect(len(bodies) == 2, f"the post and its copy: {bodies}")
+
+        def by_hand(size, push):
+            return stress(size, 0, push * POST, 0, push) / ALLOWABLE
+
+        # A cantilever each, ten times the push on the copy.
+        solved = {m["name"]: m["stress_ratio"] for m in d.call(
+            "run_study", id=st, recompute=True)["cases"][0]["members"]}
+        for body, push in zip(bodies, (10.0, 100.0)):
+            expect(abs(solved[body] / by_hand("16x1", push) - 1) < 0.02,
+                   f"{body} bends under its own push: {solved}")
+        a = d.call("size_members", studies=[st], apply=True,
+                   ladders=[{"members": ["Post"], "sizes": LADDER}])
+        expect(a["feasible"] and a["applied"], f"sized: {a['stopped_by']}")
+        need = next(s for s in LADDER if by_hand(s, 100.0) <= 1.0)
+        expect(by_hand("16x1", 10.0) < 1.0 and need != "16x1",
+               "only the copy needs a larger tube")
+        (post_size,) = pipes(d, ["Pair"]).values()
+        expect(post_size == tuple(float(x) for x in need.split("x")),
+               f"the copy's load sizes the Pipe: {post_size}, not {need}")
+        group, = a["groups"]
+        expect(set(group["members"]) == set(bodies) and
+               group["set_by"]["because"]["member"] == bodies[1],
+               f"one group, set by the copy: {group}")
+        # Solved again on the rebuilt pair, each body holds.
+        again = {n: r for (_, n), (r, _) in ratios(d.call(
+            "run_study", id=st, recompute=True)).items()}
+        for body, push in zip(bodies, (10.0, 100.0)):
+            expect(again[body] <= 1.0 and
+                   abs(again[body] / by_hand(need, push) - 1) < 0.02,
+                   f"{body} on {need}: {again}")
+
+        # A piece a Split cut off has no Pipe of its own to size or solve.
+        d.call("undo")
+        d.call("add_feature", feature={
+            "type": "Split", "name": "Saw", "body_id": post,
+            "base_plane": "xy", "offset": POST / 2})
+        refused(d, "Split 'Saw'", studies=[st])
+        try:
+            d.call("run_study", id=st, recompute=True)
+        except RuntimeError as e:
+            expect("Split 'Saw'" in str(e), f"run_study names it: {e}")
+        else:
+            raise AssertionError("a split tube was solved")
 
     # A round held 300 ms, so a cancel lands while it runs.
     with launch(binary, env=dict(os.environ,

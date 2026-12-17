@@ -256,6 +256,8 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
 
   // --- the anchor resolves onto the frame, now ------------------------
   fem::beam::PartMembers members = fem::beam::MembersOfPart(part);
+  if (!members.refused.empty())
+    throw std::runtime_error(members.refused);
   if (members.members.empty())
     throw std::runtime_error("this part has no tube members to anchor on: a "
                              "member is a Pipe swept along a bent path");

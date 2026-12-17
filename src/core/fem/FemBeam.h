@@ -58,7 +58,10 @@ struct Material {
 // OD and the Copes that name its neighbours) and what the model adds.
 struct MemberInput {
   tube::FrameMember frame; // name = the member's (its Pipe's) name
-  std::string body;        // the body it is, as results name it
+  // The body it is, as results name it: one name a member, so the second
+  // length of a body that is two copies fused at an angle is "<body> #2".
+  std::string body;
+  std::string solid; // the Body's own name
   double wall = 0.0;
   Material material;
   // What sizing it needs (docs/simulation/README.md#sizing-the-members):
@@ -66,6 +69,7 @@ struct MemberInput {
   // number), and the library material its body is of, which is what its
   // stock is sold in whatever the study solves it as.
   uint64_t pipe = 0;
+  std::string pipeName;
   std::string odExpr, wallExpr;
   std::string stock;
 };
@@ -107,7 +111,7 @@ struct ModelJoint {
 };
 
 struct ModelMember {
-  std::string name, body;
+  std::string name, body, solid; // as MemberInput's
   Section section;
   Material material;
   std::vector<glm::dvec3> path;
@@ -155,11 +159,16 @@ bool BuildFrameModel(const std::vector<MemberInput>& members,
                      std::string* error);
 
 // The members of part `doc` (every body whose provenance is a Pipe on a
-// bent path, with that Pipe's OD and wall and its Copes), each solved in
-// `materialOf(body)`; every other body goes to `notModelled`.
+// bent path, with that Pipe's OD and wall and its Copes), each along the
+// path its metal is on (tube::MemberBodies: a mirror's or a pattern's copy
+// where the copy is); every other body goes to `notModelled`.
 struct PartMembers {
   std::vector<MemberInput> members;
   std::vector<std::pair<std::string, std::string>> notModelled;
+  // Why the frame cannot be modelled, naming the body and the feature: a
+  // tube whose place no path gives. Whoever builds a model of these members
+  // refuses with it. "" when every tube has its place.
+  std::string refused;
 };
 PartMembers MembersOfPart(const Document& doc);
 

@@ -4905,6 +4905,10 @@ bool SimulationApplyToBeam(AppState& state, const ElementRef& face,
   // the nearest member's path, or the joint when it lands within one OD of
   // one.
   const fem::beam::PartMembers part = fem::beam::MembersOfPart(*doc);
+  if (!part.refused.empty()) {
+    sim.placeRefusal = part.refused;
+    return true;
+  }
   fem::beam::FrameModel model;
   std::string err;
   if (!fem::beam::BuildFrameModel(part.members, {}, model, &err)) {

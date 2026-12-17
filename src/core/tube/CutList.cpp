@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
-#include <set>
 #include <vector>
 
 namespace tube {
@@ -177,60 +176,23 @@ MetalAlongPath(const Body& body, const CADShape& pathEdge) {
   }
 }
 
-std::vector<MemberBody> MemberBodies(const Document& doc) {
-  std::vector<MemberBody> out;
-  for (const Body& body : doc.GetBodies()) {
-    // Breadth-first back through the features that made this body until a
-    // Pipe turns up.
-    const PipeFeature* pipe = nullptr;
-    std::vector<uint64_t> frontier = {body.createdBy};
-    std::set<uint64_t> seen;
-    while (!frontier.empty() && pipe == nullptr) {
-      const uint64_t id = frontier.back();
-      frontier.pop_back();
-      if (id == 0 || !seen.insert(id).second)
-        continue;
-      const Feature* f = doc.FindFeatureById(id);
-      if (f == nullptr)
-        continue;
-      if (const auto* asPipe = dynamic_cast<const PipeFeature*>(f)) {
-        pipe = asPipe;
-        break;
-      }
-      f->VisitFeatureRefs([&](uint64_t ref) { frontier.push_back(ref); });
-    }
-    if (pipe == nullptr)
-      continue; // not a length of tube; nothing to cut or bend
-    const auto* curve =
-        dynamic_cast<const CurveFeature*>(doc.FindFeatureById(pipe->pathId));
-    if (curve == nullptr || curve->kind != Curve3DKind::BentPath)
-      continue; // a tube on a sketch or a spline has no former to quote
-    out.push_back({&body, pipe, curve});
-  }
-  return out;
-}
-
 std::vector<MemberRow> Members(const Document& doc, uint64_t onlyCurve) {
   std::vector<MemberRow> rows;
-  for (const MemberBody& mb : MemberBodies(doc)) {
-    const Body& body = *mb.body;
-    const PipeFeature* pipe = mb.pipe;
-    const CurveFeature* curve = mb.curve;
-    if (onlyCurve != 0 && curve->GetId() != onlyCurve)
-      continue;
-
+  const auto rowOf = [](const MemberBody& mb, const TubeLength& tube) {
     MemberRow row;
     // The MEMBER's name, not its centreline's. A shop reading "Lower rail L
     // CL" on a cut list has to work out that the tube is called something
     // else.
-    row.name = pipe->GetName();
-    row.curveId = curve->GetId();
-    row.bodies = {body.name};
-    row.outerDiameter = pipe->outerDiameter;
-    row.wallThickness = pipe->wallThickness;
-    row.pathLength = curve->Length();
+    row.name = mb.pipe->GetName();
+    row.curveId = mb.curve->GetId();
+    row.bodies = {mb.body->name};
+    row.outerDiameter = mb.pipe->outerDiameter;
+    row.wallThickness = mb.pipe->wallThickness;
+    // Measured on the path where the body is: a mirrored copy's metal laid
+    // against its Pipe's own path measures neither.
+    row.pathLength = tube.length;
     row.cutLength = row.pathLength;
-    if (const auto span = MetalAlongPath(body, curve->EdgeShape())) {
+    if (const auto span = MetalAlongPath(*mb.body, tube.path)) {
       row.cutLength = span->second - span->first;
       // The measurement has a noise floor — an arc length integrated along a
       // wire against the curve's own length differ in the last digits — and
@@ -240,9 +202,11 @@ std::vector<MemberRow> Members(const Document& doc, uint64_t onlyCurve) {
       if (row.pathLength - row.cutLength < 1e-3)
         row.cutLength = row.pathLength;
     }
-    for (const CurveFeature::Bend& b : curve->Bends())
+    for (const bentpath::Bend& b : tube.bends)
       row.bends.push_back({b.angleDeg, b.radius, b.straightBefore, b.rollDeg});
-
+    return row;
+  };
+  const auto take = [&rows](MemberRow row) {
     // Identical members are one row with a quantity: four braces authored
     // four ways are still four of the same tube to the shop.
     const auto same = [&](const MemberRow& a) {
@@ -269,13 +233,18 @@ std::vector<MemberRow> Members(const Document& doc, uint64_t onlyCurve) {
     auto it = std::find_if(rows.begin(), rows.end(), same);
     if (it != rows.end()) {
       it->quantity++;
-      it->bodies.push_back(body.name);
+      if (it->bodies.back() != row.bodies.front())
+        it->bodies.push_back(row.bodies.front());
       // The LONGEST of the group: cut to it and a member can only be long.
       it->cutLength = std::max(it->cutLength, row.cutLength);
     } else {
       rows.push_back(std::move(row));
     }
-  }
+  };
+  for (const MemberBody& mb : MemberBodies(doc))
+    if (onlyCurve == 0 || mb.curve->GetId() == onlyCurve)
+      for (const TubeLength& tube : mb.lengths)
+        take(rowOf(mb, tube));
   return rows;
 }
 

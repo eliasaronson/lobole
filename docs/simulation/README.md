@@ -4331,8 +4331,12 @@ answers the frame's stiffness and each member's forces.
 - **Members**: every body whose provenance is a Pipe on a bent path
   (`tube::MemberBodies`, the walk the cut list makes), with that Pipe's OD
   and wall, along its DESIGN path, sampled so a bend's chords sag under a
-  hundredth of the OD. A Pipe that made several bodies (a mirror) names each
-  by its body. Any other body (a tab, a gusset, a panel) is not modelled and
+  hundredth of the OD. A mirrored or patterned copy runs on that path moved
+  as the copy was, and is a member of its own named by its body
+  ([where a copy runs](../tube/README.md#where-a-copy-runs)). A body whose
+  path the part cannot say (a Split's piece, two Pipes in one solid, a tube
+  a Derived brought in) refuses the study, the load and the sizing by name,
+  as a member left out or solved elsewhere is a wrong frame. Any other body (a tab, a gusset, a panel) is not modelled and
   is listed in `frame.not_modelled`: leaving it out is a lower bound on
   stiffness.
 - **Joints** are the frame's joint graph
@@ -4517,9 +4521,10 @@ take.
   tightest bend takes. A ladder of the present size alone holds a member at
   it. A Pipe sized by an expression is refused unless its ladder is that, for
   a step up would overwrite the expression.
-- **Groups** are sized together, as a left and right pair is. A Pipe with a
-  mirrored or patterned copy is refused: the beam model puts every body of a
-  Pipe on the Pipe's own path, not where the copy is ([not done](#not-done)).
+- **Groups** are sized together, as a left and right pair is. A Pipe and its
+  mirrored and patterned copies are one group by nature, one size on one
+  Pipe; each copy is judged where it stands, and the worst of them steps the
+  group.
 - **Relief.** When only members at the top of their ladders are over, the
   neighbour at one of their joints that stores the most strain energy in that
   case steps, as a stiffer neighbour takes load from them.
@@ -5682,9 +5687,8 @@ coarse-wall measure: `[meshreport]` (the tube and a flat plate).
   ([a shell study on CalculiX](#a-shell-study-on-calculix)); torque
   loads. Adaptive refinement over the whole field (the convergence check
   refines only the faces its peaks lie on). On a beam
-  study ([beam studies](#beam-studies)): modal and buckling, a mirrored or
-  patterned tube (every body of a Pipe is modelled on the Pipe's own path, so
-  a copy is solved where its seed is; give each side its own Pipe), a bent
+  study ([beam studies](#beam-studies)): modal and buckling, a tube cut by a
+  Split or brought in by a Derived (refused by name), a bent
   tube's flexibility and thinning, a requirement over a member subset (a
   `study_result` names one `member`, or all), a design sweep, a beam study
   on an assembly; in the panel, the

@@ -4,8 +4,9 @@
 #pragma once
 
 #include "cad/CADKernel.h"
-#include "core/Feature.h" // Body
+#include "core/Feature.h"    // Body
 #include "core/tube/Check.h" // Bend
+#include "core/tube/MemberBodies.h"
 
 #include <glm/glm.hpp>
 
@@ -14,9 +15,7 @@
 #include <utility>
 #include <vector>
 
-class CurveFeature;
 class Document;
-class PipeFeature;
 
 // How much of a member's path still has metal on it
 // (docs/tube/README.md#the-cut-list-and-the-bend-schedule).
@@ -56,28 +55,13 @@ struct MemberRow {
   uint64_t curveId = 0;
 };
 
-// One body of `doc` that is a length of tube: the body, the Pipe its
-// provenance leads back to (through a Cope, which leaves the member's own
-// Pipe in place, or a Pattern, which names its source), and the bent path
-// that Pipe was swept along. A body that leads to no Pipe, or to one on a
-// sketch or a spline, is not a member. The one walk the cut list and a beam
-// model share (fem::beam::MembersOfPart), so the two cannot disagree on
-// what a member is.
-struct MemberBody {
-  const Body* body = nullptr;
-  const PipeFeature* pipe = nullptr;
-  const CurveFeature* curve = nullptr;
-};
-[[nodiscard]] std::vector<MemberBody> MemberBodies(const Document& doc);
-
 // Every tube member of `doc`, as the cut list and the bend schedule both read
 // it — ONE derivation, so the schedule an agent queries and the CSV a shop is
 // sent cannot disagree.
 //
 // A member is a length of tube that EXISTS: this walks the bodies and finds
-// each one's path by provenance (back through whatever made it — a Cope
-// leaves the member's own Pipe in place, a Pattern names its source), so a
-// curve whose tube was consumed is not a member and one a mirror made is.
+// each one's path (MemberBodies), so a curve whose tube was consumed is not
+// a member and one a mirror made is, measured where the mirror put it.
 // Members that are the same PIECE collapse into a single row carrying the
 // quantity — same stock, same bends, and a cut length within kSameLength.
 // Not exact equality: two mirrored members of a symmetric frame come off a
