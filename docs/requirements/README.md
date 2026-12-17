@@ -533,7 +533,8 @@ made is not a pass. `route_clearance` is its gap to the nearest other
 route ([routes keep clear of each other](../assemblies/routing.md#routes-keep-clear-of-each-other)). Its detail holds
 the checks and each failing one's note. `clearance_to` narrows the bodies
 a clearance is measured against, as route_report's does. A study (or
-several) makes it a motion measure: a sweep does not take it.
+several) makes it a motion measure: a sweep does not take it. It is read on
+the main thread and solved and measured on a worker, beside the others.
 
 ### Mass budgets
 
@@ -860,7 +861,7 @@ Nothing to measure answers at once either way.
   as the `line_of_sight` RPC is.
 - **Several workers measure at once.** A worker that holds only its own
   copies (a clearance, a seal, an insertion, a containment, a contact, a
-  line of sight)
+  line of sight, a route)
   does not wait for the one before it: the main thread starts the next
   requirement's worker on the next frame, and goes on meanwhile to the
   requirements that read the model on the main thread and no other

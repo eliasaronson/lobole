@@ -2407,6 +2407,16 @@ RouteReport RouteReportFrom(ReportWork& work,
   }
 }
 
+// What the report meshes, left to the thread that answers it: on copies of
+// the bodies, which a worker may mesh beside the document's.
+void MeshOnCopies(ReportWork& work) {
+  const auto copies = std::make_shared<collide::ShapeCopies>();
+  for (OverStudy& os : work.over)
+    route::MeshOnCopies(*os.work, copies);
+  if (work.around)
+    work.around->MeshOnCopies(copies);
+}
+
 RouteReport RouteReportOf(ui::AppState& state, const json& params) {
   return RouteReportFrom(*ReadRouteReport(state, RpcParams(params)));
 }
@@ -2415,6 +2425,17 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
 
 json RouteReportJson(ui::AppState& state, const json& params) {
   return Answer(RouteReportOf(state, params));
+}
+
+std::function<json(const std::atomic<bool>*, std::atomic<double>*)>
+RouteReportTask(ui::AppState& state, const json& params) {
+  const std::shared_ptr<ReportWork> work =
+      ReadRouteReport(state, RpcParams(params));
+  MeshOnCopies(*work);
+  return
+      [work](const std::atomic<bool>* cancel, std::atomic<double>* fraction) {
+        return Answer(RouteReportFrom(*work, cancel, fraction));
+      };
 }
 
 namespace {
@@ -2504,11 +2525,7 @@ void ReadReportKeys(const RpcParams& p) {
 
 void StartRouteReport(ui::AppState& state, std::shared_ptr<ReportWork> work,
                       std::shared_ptr<RouteWait::Run> run) {
-  const auto copies = std::make_shared<collide::ShapeCopies>();
-  for (OverStudy& os : work->over)
-    route::MeshOnCopies(*os.work, copies);
-  if (work->around)
-    work->around->MeshOnCopies(copies);
+  MeshOnCopies(*work);
   auto bg = std::make_unique<ui::BackgroundJob>();
   bg->kind = "route_report";
   bg->label =

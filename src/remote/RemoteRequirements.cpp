@@ -3813,30 +3813,8 @@ Taken MeasureLineOfSight(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
-// A route's checks, where its parts stand or over a motion study
-// (docs/requirements/README.md#route): route_report's answer for it, every
-// check (or the listed ones) passing or unchecked.
-Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
-  Taken t;
-  json params{{"route", m.at("route")}};
-  if (m.contains("study")) {
-    const uint64_t sid = m.at("study").get<uint64_t>();
-    if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
-      return t;
-    params["study"] = sid;
-  }
-  if (m.contains("studies")) {
-    // over several (docs/requirements/README.md#over-several-studies):
-    // each run current first, then route_report's worst over them all
-    const std::vector<uint64_t> sids = StudiesOf(m, "study");
-    for (uint64_t sid : sids)
-      if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
-        return t;
-    params["studies"] = sids;
-  }
-  if (m.contains("clearance_to"))
-    params["clearance_to"] = m.at("clearance_to");
-  const json rep = RouteReportJson(state, params);
+// The `route` measure `m`'s reading of route_report's answer `rep`.
+void JudgeRoute(Taken& t, const json& m, const json& rep) {
   const json& row = rep.at("routes").at(0);
   std::vector<std::string> want;
   if (m.contains("checks"))
@@ -3884,6 +3862,49 @@ Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
     t.detail["study"] = m.at("study");
   if (m.contains("studies"))
     t.detail["studies"] = m.at("studies");
+}
+
+// A route's checks, where its parts stand or over a motion study
+// (docs/requirements/README.md#route): route_report's answer for it, every
+// check (or the listed ones) passing or unchecked.
+Taken MeasureRoute(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  json params{{"route", m.at("route")}};
+  if (m.contains("study")) {
+    const uint64_t sid = m.at("study").get<uint64_t>();
+    if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
+      return t;
+    params["study"] = sid;
+  }
+  if (m.contains("studies")) {
+    // over several (docs/requirements/README.md#over-several-studies):
+    // each run current first, then route_report's worst over them all
+    const std::vector<uint64_t> sids = StudiesOf(m, "study");
+    for (uint64_t sid : sids)
+      if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
+        return t;
+    params["studies"] = sids;
+  }
+  if (m.contains("clearance_to"))
+    params["clearance_to"] = m.at("clearance_to");
+  // the test hold, where the measure runs
+  const auto hold = [ms = TestHoldMs()](const std::atomic<bool>* cancel) {
+    for (int waited = 0; waited < ms && !(cancel && cancel->load());
+         waited += 10)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  };
+  if (ctx.async) {
+    // read here, solved and measured on the check's worker
+    t.work = [report = RouteReportTask(state, params), m,
+              hold](Taken& out, const std::atomic<bool>& cancel,
+                    std::atomic<double>& fraction) {
+      hold(&cancel);
+      JudgeRoute(out, m, report(&cancel, &fraction));
+    };
+    return t;
+  }
+  hold(nullptr);
+  JudgeRoute(t, m, RouteReportJson(state, params));
   return t;
 }
 
@@ -4496,7 +4517,8 @@ bool AnyStudyJobRunning(ui::AppState& state, uint64_t except) {
 bool CopiesItsInputs(const std::string& kind) {
   return kind == "clearance" || kind == "seal" || kind == "insertion" ||
          kind == "contained_in" || kind == "contact" ||
-         kind == "line_of_sight" || kind == "motion_clearance";
+         kind == "line_of_sight" || kind == "motion_clearance" ||
+         kind == "route";
 }
 
 // The requirements a check may start while workers of the kinds above are

@@ -732,11 +732,9 @@ def clash_clearance(d):
            f"a bound allowing overlap cannot be judged: {got['may overlap']}")
 
 
-def route_requirement(d):
-    """A `route` requirement is route_report's verdict for one route
-    (docs/requirements/README.md#route): its checks pass, a listed check it
-    does not make fails naming what it needs, and a clearance it declares
-    fails when a body stands in its way."""
+def route_ports(d):
+    """Two ports 300 mm apart, a wall beside the run between them and an
+    assembly holding both: the assembly's id and its hose's."""
     d.call("new_project")
     d.call("add_part", name="Ports")
     d.call("set_active_part", name="Ports")
@@ -758,7 +756,57 @@ def route_requirement(d):
                       {"stop": {"occurrence": po, "frame": "b"}}])
     asm = [p for p in d.call("list_parts")["parts"]
            if p["type"] == "assembly"][0]["id"]
-    m = {"kind": "route", "document": asm, "route": r["id"]}
+    return asm, r["id"]
+
+
+def route_off_frame(binary):
+    """A `route` requirement is solved and measured on the check's worker
+    (docs/requirements/README.md#checking-is-a-job): its measure holds 2 s,
+    and another client is answered meanwhile."""
+    hold = 2.0
+    env = dict(os.environ, LOBOLE_TEST_REQUIREMENT_MS=str(int(hold * 1000)))
+    with launch(binary, env=env, memory_ceiling=MEMORY_CEILING) as app:
+        d = Client(app.port, timeout=300)
+        other = Client(app.port, timeout=30)
+        asm, rid = route_ports(d)
+        d.call("set_route", route=rid, clearance_mm=3.0)
+        add(d, "hose clear", {"kind": "route", "document": asm,
+                              "route": rid, "checks": ["clearance"]},
+            {"kind": "pass"})
+        answer = {}
+
+        def check():
+            t0 = time.time()
+            answer["r"] = d.call("check_requirements")
+            answer["s"] = time.time() - t0
+
+        th = threading.Thread(target=check)
+        th.start()
+        slowest, pings = 0.0, 0
+        with host_load.Window(app.pid) as busy:
+            while th.is_alive():
+                t0 = time.time()
+                other.call("ping")
+                slowest = max(slowest, time.time() - t0)
+                pings += 1
+                time.sleep(0.05)
+        th.join()
+        expect(answer["s"] >= hold * 0.9, f"the hold was measured: {answer}")
+        host_load.judge(busy, pings >= 5 and slowest < 1.0,
+                        f"another client waited on the route check: "
+                        f"{pings} pings, the slowest {slowest:.2f} s", expect,
+                        "requirements_smoke")
+        row = answer["r"]["requirements"][0]
+        expect(row["state"] == "pass", f"measured off the frame: {row}")
+
+
+def route_requirement(d):
+    """A `route` requirement is route_report's verdict for one route
+    (docs/requirements/README.md#route): its checks pass, a listed check it
+    does not make fails naming what it needs, and a clearance it declares
+    fails when a body stands in its way."""
+    asm, rid = route_ports(d)
+    m = {"kind": "route", "document": asm, "route": rid}
     add(d, "hose checks", m, {"kind": "pass"})
     add(d, "hose clearance", m | {"checks": ["clearance"]}, {"kind": "pass"})
     refused(d, "add_requirement", "not one of", name="bad",
@@ -769,12 +817,12 @@ def route_requirement(d):
     expect(c["state"] == "fail" and "clearance_mm" in json.dumps(c),
            f"a clearance the route does not declare is not a pass: {c}")
     # declared: the wall's face 9 off the axis is 4 from the hose's surface
-    d.call("set_route", route=r["id"], clearance_mm=5.0)
+    d.call("set_route", route=rid, clearance_mm=5.0)
     got = {x["name"]: x for x in d.call("check_requirements")["requirements"]}
     c = got["hose clearance"]
     expect(c["state"] == "fail" and "Wall" in json.dumps(c),
            f"the wall 4 mm off fails a 5 mm clearance, named: {c}")
-    d.call("set_route", route=r["id"], clearance_mm=3.0)
+    d.call("set_route", route=rid, clearance_mm=3.0)
     got = {x["name"]: x for x in d.call("check_requirements")["requirements"]}
     expect(got["hose clearance"]["state"] == "pass", got["hose clearance"])
 
@@ -853,6 +901,7 @@ def several_at_once(binary):
 def main():
     binary = sys.argv[1]
     off_frame(binary)
+    route_off_frame(binary)
     several_at_once(binary)
     with launch(binary, memory_ceiling=MEMORY_CEILING) as app:
         d = Client(app.port, timeout=300)

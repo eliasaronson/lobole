@@ -8,6 +8,8 @@
 #include "remote/RpcParams.h"
 #include <nlohmann/json.hpp>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -53,6 +55,12 @@ nlohmann::json FailingRoutesJson(const ui::AppState& state);
 // kind reads.
 nlohmann::json RouteReportJson(ui::AppState& state,
                                const nlohmann::json& params);
+// The same, what it reads copied here and the rest -- the route solved and
+// held over the samples, every check measured -- left to any thread: the
+// requirement's worker.
+std::function<nlohmann::json(const std::atomic<bool>* cancel,
+                             std::atomic<double>* fraction)>
+RouteReportTask(ui::AppState& state, const nlohmann::json& params);
 
 // The refusal of an edit that changed a route's part, or "" when `doc` is
 // not one or was not changed (`stampBefore` its save stamp before the call):
