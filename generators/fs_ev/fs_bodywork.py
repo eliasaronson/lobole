@@ -145,7 +145,9 @@ POD_OUT = (480.0, 480.0)  # outer face |y|, front and rear: straight, on
 #                           lie (T 7.2, README "Cooling")
 POD_TOP_UNDER = 0.5       # the top this far under the cockpit surround,
 #                           which laps over its inner edge
-POD_R = 70.0              # the outer-top corner's radius (the outer
+POD_R = 30.0              # the outer-top corner's radius: the flat
+#                           under it holds the university's name within
+#                           T 12.3.2's 50 mm of the top (the outer
 #                           face meets the floor square: it sits on it)
 POD_FRONT_R = 20.0        # the front's perimeter fillet (T 2.4.1 >= 3)
 POD_REAR_R = 10.0

@@ -230,17 +230,19 @@ class Design:
 
     def part(self, name, material, source, mirror=False, mass_g=None,
              sheet=None, drawing=False, print_process=None, group=None,
-             occurrences=None, on_motor=None):
+             occurrences=None, on_motor=None, on_hand=None):
         """on_motor: the axle ('front', 'rear') whose motors carry the
         part: it is placed in that suspension's assembly, fastened to the
         motor's end cap (the right one mirrored), not in `Systems (car)`,
-        so it moves with its corner (stage_systems.place_on_motors)."""
+        so it moves with its corner (stage_systems.place_on_motors).
+        on_hand: "L" or "R", the one motor of the axle that carries a part
+        that is not mirrored (a sticker reads one way)."""
         p = self.parts.setdefault(name, {
             "name": name, "material": material, "source": source,
             "mirror": mirror, "mass_g": mass_g, "sheet": sheet,
             "drawing": drawing, "print": print_process, "bodies": [],
             "group": group or self.group, "occurrences": occurrences,
-            "on_motor": on_motor})
+            "on_motor": on_motor, "on_hand": on_hand})
         return p
 
     def body(self, part, b):
@@ -1909,7 +1911,10 @@ def catch_can_vent(D, g, can, breather):
     # (flush under the undertray's underside, the car's lowest point:
     # T 2.2.1's clearance less half a millimetre)
     z_end = B.RIDE_Z - VENT_PROUD
-    pts = [(bx, by, root), (bx, by, VENT_TOP), (VENT_X, yv, VENT_TOP),
+    # (inboard first, then back: aft of x 1259 T 2.1.3c's zone starts at
+    # |y| 339)
+    pts = [(bx, by, root), (bx, by, VENT_TOP), (bx, yv, VENT_TOP),
+           (VENT_X, yv, VENT_TOP),
            (VENT_X, yv, VENT_JOG_Z), (VENT_X2, yv, VENT_JOG_Z),
            (VENT_X2, yv, z_end)]
     D.route("catch can vent", "hose", pts, h["od"],
@@ -3042,9 +3047,37 @@ def rtds_level():
             "measurement, fast weighting, at 2 m"}
 
 
+# HELLA 6EK 002 843-052's outline (vendor/hella_6ek002843052): the given
+# dimensions 57, 22, 66, 40, 24, 38, 8.5, M10; the rest scaled off it at
+# 2.386 px/mm: the flange and the body behind the panel, the barrel and the
+# key's neck and head before it, the studs' pitch
+# (its panel holes are 8.5, for M8: bolted M6, whose washer clears the
+# barrel's cut-out; the housing's own holes it does not give: M6's here)
+ISOLATOR = {"flange_d": 57.0, "flange": 5.4, "body_d": 52.0, "body": 12.0,
+            "behind": 40.0, "barrel_d": 22.0, "barrel": 33.5, "neck": 11.5,
+            "proud": 66.0, "key_w": 53.0, "cutout": 24.0, "pitch": 38.0,
+            "hole": 6.6, "stud_pitch": 32.0}
+# EV 6.2.2: Master Lock's S2151 round the TSMS's barrel. Its sell sheet
+# (7000-0265, p. 1-2): for buttons up to 50 mm (2 in) across and 45 mm
+# tall, a clear base (the retrofit one on double-faced tape) and a clear
+# cover a padlock closes on it
+KEY_OFF_ZONE = 2.0           # the key's face inboard of T 2.1.3c's zone
+LOCKOUT = {"part": "TSMS lockout base (Master Lock S2151)",
+           "fits_d": 50.8, "fits_tall": 45.0, "base": (53.3, 61.2),
+           "base_t": 8.0, "opening": 50.8, "film": 0.1,
+           "url": "https://cdn.masterlock.com/masterlock/resources/documents"
+           "/pdf/sell-sheets/7000-0265_S2151_AND_S2153_SELL_SHEET.pdf",
+           "note": "sell sheet 7000-0265: polycarbonate, buttons up to 50 mm "
+           "(2 in) across and 45 mm tall; 53.3 x 61.2 over all (Zoro's "
+           "listing G4936687); the base's height 8 and its mass ESTIMATED; taped on the "
+           "TSMS's field; the cover and its padlock go on with the key out "
+           "and are kept by the ESO"}
+
+
 def safety(D, g):
     """The master switches, the side shutdown buttons, the TSAL and the
     brake light, each on its weld-on tabs."""
+    import fs_templates as TT
     out = {}
     # --- master switches (T 11.2): right side, next to the main hoop ------
     MS = "Master switch panel"
@@ -3070,9 +3103,15 @@ def safety(D, g):
     t2 = tab(D, g, TB, "Rear upper rail R", (1310.0, -285.0, 368.0), n,
              [38.0], hole_a=(-12.0, 12.0), name="tab rear upper rail 2",
              b_hint=(0, 0, 1))
-    yo = float(max(t1["o"][1], t2["o"][1]))      # the panel's outer face
+    # the panel's outer face: on the tabs' faces, or further in where the
+    # LVMS's key (over T 2.1.3c's zone in x) would stand in it, on spacers
+    zone_y = min(abs(b["y"][1]) for b in TT.tire_koz()
+                 if b["rule"] == "T 2.1.3c" and b["y"][1] < 0)
+    yo = max(float(t1["o"][1]), float(t2["o"][1]),
+             ISOLATOR["proud"] + KEY_OFF_ZONE - zone_y)
     yp = yo + 3.0                                # and its inner face
-    x0, x1, z0, z1 = 1182.0, 1340.0, 390.0, 522.0
+    # (over the switches' fields a strip for what marks them: fs_markings)
+    x0, x1, z0, z1 = 1182.0, 1340.0, 390.0, 560.0
     for k_, t_ in enumerate((t1, t2)):
         c_ = np.mean(t_["holes"], axis=0)
         D._hv_passes.append({"name": f"master switch panel tab {k_ + 1}",
@@ -3087,9 +3126,10 @@ def safety(D, g):
     holes = [(float(h[2]) - z0, float(h[0]) - x0, HOLE["M5"])
              for h in t1["holes"] + t2["holes"]]
     for nm, x, z in sw:
-        holes.append((z - z0, x - x0, 24.0))
-        holes += [(z - z0, x - 30.0 - x0, HOLE["M4"]),
-                  (z - z0, x + 30.0 - x0, HOLE["M4"])]
+        holes.append((z - z0, x - x0, ISOLATOR["cutout"]))
+        holes += [(z - z0, x + dx - x0, HOLE["M6"])
+                  for dx in (-ISOLATOR["pitch"] / 2.0,
+                             ISOLATOR["pitch"] / 2.0)]
     for nm, x, z in jacks:
         holes.append((z - z0, x - x0, 12.0))
     # plane y = yp, extruded -y (outboard): u = x, v = z, n = x cross z
@@ -3117,40 +3157,70 @@ def safety(D, g):
         "HELLA", "6EK 002 843-052 (battery master switch, removable red "
         "key)", None, "https://www.hella.co.nz/ (outline drawing, vendor/"
         "hella_6ek002843052/)", "12/24 V, 150 A continuous; HELLA's "
-        "outline: a ROUND front dia 57, the key 66 proud, 40 deep behind "
-        "the panel, M10 studs, cut-out dia 24 with two holes on 38. DRAWN "
-        "STILL as the estimated 64 x 50 plate and dia 50 x 55 body",
-        verified=False), mass_g=160.0)
+        "outline: a housing dia 57 behind the panel, its dia 22 barrel "
+        "through a dia 24 cut-out, two holes on 38, the key 66 proud, M10 "
+        "studs to 40 behind (the lengths between scaled off that outline)",
+        verified=True), mass_g=160.0)
     D.parts[SWP]["occurrences"] = [(0.0, 0.0, 0.0),
                                    (sw[1][1] - sw[0][1], 0.0, 0.0)]
+    I_ = ISOLATOR
+    hp = I_["pitch"] / 2.0
     for nm, x, z in sw[:1]:
         pn = SWP
-        # HELLA's isolator: the black front flange on the panel's outer
-        # face, the red removable key in its barrel, the body behind the
-        # panel with its two M8 terminal studs
-        D.body(pn, SH.rplate(f"{nm} front plate", (x - 34.0, yo, z - 25.0),
-                             (1, 0, 0), (0, 0, 1), rect(0, 68.0, 0, 50.0),
-                             4.0, 8.0, holes=[(4.0, 25.0, HOLE["M4"]),
-                                              (64.0, 25.0, HOLE["M4"])],
-                             look=SH.BLACK))
-        D.body(pn, SH.rev(f"{nm} key barrel", (x, yo - 4.0, z), (0, -1, 0),
-                          [(0.0, 0.0), (16.0, 0.0), (16.0, 8.0, 2.0),
-                           (0.0, 8.0)], look=SH.BLACK))
-        D.body(pn, SH.rplate(f"{nm} key", (x - 25.0, yo - 12.0, z - 6.0),
-                             (1, 0, 0), (0, 0, 1), rect(0, 50.0, 0, 12.0),
-                             22.0, 5.0, look=SH.RED))
-        D.body(pn, SH.rev(f"{nm} body", (x, yp, z), (0, 1, 0),
-                          [(0.0, 0.0), (25.0, 0.0), (25.0, 50.0, 4.0),
-                           (0.0, 50.0)], look=SH.BLACK))
-        for dz in (-12.0, 12.0):
-            D.body(pn, SH.rev(f"{nm} terminal {dz:+.0f}", (x, yp + 50.0,
-                                                           z + dz),
-                              (0, 1, 0), [(0.0, 0.0), (4.0, 0.0), (4.0, 14.0),
-                                          (0.0, 14.0)], look=SH.ZINC))
+        # HELLA's isolator: its housing's flange and body behind the panel,
+        # bolted through, the barrel out through the cut-out, the red
+        # removable key in the barrel, two terminal studs behind
+        y_ = yp
+        for nm_, r_, t_ in (("flange", I_["flange_d"] / 2.0, I_["flange"]),
+                            ("body", I_["body_d"] / 2.0, I_["body"])):
+            # (u = z, v = x: u x v = +y, inboard)
+            D.body(pn, SH.rplate(
+                f"{nm} {nm_}", (x - r_, y_, z - r_), (0, 0, 1), (1, 0, 0),
+                rect(0, 2 * r_, 0, 2 * r_), t_, r_ - 0.1,
+                holes=[(r_, r_ - hp, I_["hole"]), (r_, r_ + hp, I_["hole"])],
+                look=SH.BLACK))
+            y_ += t_
+        D.body(pn, SH.rev(f"{nm} barrel", (x, yp, z), (0, -1, 0),
+                          [(0.0, 0.0), (I_["barrel_d"] / 2.0, 0.0),
+                           (I_["barrel_d"] / 2.0, 3.0 + I_["barrel"], 1.0),
+                           (0.0, 3.0 + I_["barrel"])], look=SH.BLACK))
+        D.body(pn, SH.rev(f"{nm} key neck", (x, yo - I_["barrel"], z),
+                          (0, -1, 0), [(0.0, 0.0), (5.5, 0.0),
+                                       (5.5, I_["neck"]),
+                                       (0.0, I_["neck"])], look=SH.RED))
+        kw = I_["key_w"]
+        D.body(pn, SH.rplate(
+            f"{nm} key", (x - kw / 2.0, yo - I_["barrel"] - I_["neck"],
+                          z - 5.0), (1, 0, 0), (0, 0, 1),
+            rect(0, kw, 0, 10.0), I_["proud"] - I_["barrel"] - I_["neck"],
+            4.0, look=SH.RED))
+        for dz in (-I_["stud_pitch"] / 2.0, I_["stud_pitch"] / 2.0):
+            D.body(pn, SH.rev(f"{nm} terminal {dz:+.0f}", (x, y_, z + dz),
+                              (0, 1, 0), [(0.0, 0.0), (5.0, 0.0),
+                                          (5.0, yp + I_["behind"] - y_),
+                                          (0.0, yp + I_["behind"] - y_)],
+                              look=SH.ZINC))
     for nm, x, z in sw:
-        for dx in (-30.0, 30.0):
-            D.bolt((x + dx, yo - 4.0, z), (0, 1, 0), 4.0 + 3.0, size="M4",
-                   why=f"{nm} to the panel")
+        for dx in (-hp, hp):
+            D.bolt((x + dx, yo, z), (0, 1, 0), 3.0 + I_["flange"]
+                   + I_["body"], size="M6", why=f"{nm} to the panel")
+    # EV 6.2.2: the TSMS's lockout, a push-button cover's base round its
+    # barrel; with the key out the cover and a padlock close over it
+    D.part(LOCKOUT["part"], "polycarbonate",
+           bought("Master Lock", "S2151 (removable push button and rotary "
+                  "switch cover, polycarbonate)", None, LOCKOUT["url"],
+                  LOCKOUT["note"], verified=True), mass_g=15.0)
+    lw, lh = LOCKOUT["base"]
+    D.body(LOCKOUT["part"], SH.rplate(
+        "base", (sw[0][1] - lh / 2.0, yo - 2.0 * LOCKOUT["film"],
+                 sw[0][2] - lw / 2.0), (1, 0, 0), (0, 0, 1),
+        rect(0, lh, 0, lw), LOCKOUT["base_t"], 4.0,
+        holes=[(lh / 2.0, lw / 2.0, LOCKOUT["opening"])],
+        look=SH.LENS_CLEAR))
+    out["lockout"] = {
+        "part": LOCKOUT["part"], "switch": "TSMS",
+        "barrel_d": I_["barrel_d"], "barrel_proud": I_["barrel"],
+        "heads_over": I_["pitch"] + 10.0, "key_proud": I_["proud"]}
     # Stäubli's SLB4-F/N-X in two colours, two order codes (the colour is
     # the code's suffix: -22 red, -21 black): the two TSMPs one part placed
     # twice, the GND socket its own (one purchase a BOM row, S 3.4.1)
@@ -3204,6 +3274,7 @@ def safety(D, g):
                           None),
                 (MS, (x, yp - 1.5, z), "cylinder", 6.0, None),
                 f"{nm} socket held in the panel by its nut")
+    out["switch_panel"] = {"x": [x0, x1], "z": [z0, z1]}
     out["master_switches"] = {nm: [x, float(yo), z] for nm, x, z in sw}
     # the sockets' backs, where the TSMP leads end (fs_hv.tsmp_leads)
     out["tsmp_backs"] = {nm: [x, float(yp + 22.0), z] for nm, x, z in
@@ -3231,8 +3302,9 @@ def safety(D, g):
         D.body(CV, plate(nm_, (xx, yo - depth + 2.0, cz0 + 2.0), (0, 1, 0),
                          (0, 0, 1), rect(0, depth - 2.0, 0,
                                          cz1 - cz0 - 4.0), 2.0))
-    D.body(CV, cyl("hinge knuckle", (cx0 + 10.0, yo - 3.0, cz1 + 3.0),
-                   (cx1 - 10.0, yo - 3.0, cz1 + 3.0), 3.0))
+    # (0.3 off the panel: the switches' film lies behind it)
+    D.body(CV, cyl("hinge knuckle", (cx0 + 10.0, yo - 3.3, cz1 + 3.0),
+                   (cx1 - 10.0, yo - 3.3, cz1 + 3.0), 3.0))
     D.joint("clip", (CV, ((cx0 + cx1) / 2.0, yo, cz0 + 1.0), "plane", None,
                      (0, 1, 0)),
             (MS, ((cx0 + cx1) / 2.0, yo, cz0 + 1.0), "plane", None,
@@ -3635,6 +3707,7 @@ def dash(D, g, st):
                           "(green); EV 4.10.10", SH.GREEN)}
     nt = np.array([-ut[2], 0.0, ut[0]])        # the top's outward normal
     out["lamps"] = {}
+    D._lamps = []
     for lp in Lk["lamps"]:
         nm, pn, look = lamp_pn[lp["name"]]
         D.part(nm, "plastic_black", bought(
@@ -3650,6 +3723,7 @@ def dash(D, g, st):
                           None),
                 (CW, tuple(pt - nt * t / 2), "cylinder", 11.15, None),
                 "held in the cowl by its fixing adapter")
+        D._lamps.append((lp["name"], pt, nt))
         out["lamps"][nm.split(" (")[0]] = [round(float(c), 1) for c in pt]
     # --- the sounder in the cowl's left cheek ----------------------------
     # (EV 4.12.2: 80-90 dB(A) at 2 m round the car. Mallory's PK-20A35EW
@@ -5269,6 +5343,9 @@ def design(g=None):
     # every other part's tabs and brackets
     D.group = "Cooling"
     info["coolant_shield"] = coolant_shield(D, g)
+    # the markings (fs_markings), on faces that all stand by now
+    import fs_markings
+    info["markings"] = fs_markings.design(D, g, info)
     D.group = None
     D._firewall = firewall_crossings(D)
     # the bulkhead fittings through it: the rear brake tee's leg
@@ -5315,7 +5392,8 @@ def design(g=None):
 # group each is weighed in (`FOLDER_GROUP`; fs_car.mass_groups)
 GROUPS = ["TS bay and inverters", "LV system", "Cooling",
           "Shutdown circuit and lights", "Dash and driver controls",
-          "Harness", "Driver safety, IA and jacking", "Brake lines"]
+          "Harness", "Driver safety, IA and jacking", "Brake lines",
+          "Markings"]
 FOLDER_GROUP = {
     "TS bay and inverters": "inverters",
     "LV system": "LV and shutdown",
@@ -5325,6 +5403,7 @@ FOLDER_GROUP = {
     "Harness": "harness",
     "Driver safety, IA and jacking": "safety (IA, AIP, harness, jacking)",
     "Brake lines": "brake lines",
+    "Markings": "LV and shutdown",
 }
 
 # the systems' parts by name, for those placed outside their folder (a
@@ -5341,7 +5420,10 @@ PART_GROUPS = [
                          "Inertia switch", "Spacer 10 x 5", "Master switch",
                          "Spacer 10 (master switch",
                          "Battery isolator", "TS measuring", "Side shutdown",
-                         "Shutdown button", "TSAL", "Brake light")),
+                         "Shutdown button", "TSAL", "Brake light",
+                         "TSMS lockout", "Car number", "University name",
+                         "Label (TSAC lid)", "Warning sticker",
+                         "Lamp lettering")),
     ("dash and controls", ("Dash", "Display", "Cockpit shutdown", "TS on",
                            "Ready-to-drive", "AMS indicator",
                            "IMD indicator", "TS off", "Steering quick",

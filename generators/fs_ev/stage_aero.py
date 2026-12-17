@@ -911,6 +911,38 @@ def main():
                   {"kind": "contained_in", "document": doc, "a": occ[w],
                    "b": occ["aero_volume"]}, {"kind": "at_most", "value": 0.0},
                   "T 8.2.1/8.2.2/8.2.3", rule="T 8.2")
+        # T 8.2.4: the four devices at every setup, with and without the
+        # driver (fs_aero.setup_poses), against the same volume; the
+        # negative control: the rear axle 25 mm down under the front's
+        # most takes the rear wing's endplates under 700 mm
+        S82 = "Aero at every setup (T 8.2.4)"
+        d.call("add_assembly", name=S82)
+        d.call("set_active_part", part=S82)
+        vol = ok(d.call("add_occurrence", part=refs["aero_volume"],
+                        name=refs["aero_volume"], fixed=True), S82)["id"]
+        sdoc = {p["name"]: p["id"] for p in
+                d.call("list_parts")["parts"]}[S82]
+        poses = A.setup_poses() + [("rear 25 mm down (negative control)",
+                                    A.SETUP_MM[1], -25.0)]
+        for tag, fr, rr in poses:
+            pos, q = A.setup_transform(fr, rr)
+            ctl = "negative" in tag
+            for pn, W in (("Front wing", "front wing"),
+                          ("Rear wing", "rear wing"),
+                          ("Undertray", "undertray"),
+                          ("Sidepods", "sidepods")):
+                if ctl and pn != "Rear wing":
+                    continue
+                oid = ok(d.call("add_occurrence", part=pn,
+                                name=f"{pn}, {tag}", fixed=True, transform={
+                                    "position": pos, "orientation": q}),
+                         tag)["id"]
+                req_m(f"T 8.2.4 {W} inside the aero allowed volume, {tag}",
+                      {"kind": "contained_in", "document": sdoc, "a": oid,
+                       "b": vol}, {"kind": "at_most", "value": 0.0},
+                      "T 8.2.4", "fail" if ctl else "pass",
+                      rule="" if ctl else "T 8.2.4")
+        d.call("set_active_part", part="Aero in the car")
         req_m("T 2.2.1 undertray lowered 10 mm inside the envelope (negative "
               "control)", {"kind": "contained_in", "document": doc,
                            "a": occ["lowered"], "b": occ["envelope"]},
@@ -995,6 +1027,7 @@ def main():
     for rid, keys in (("T 8.2.1", ("inside the aero",)),
                       ("T 8.2.2", ("inside the aero",)),
                       ("T 8.2.3", ("inside the aero",)),
+                      ("T 8.2.4", ("T 8.2.4 ",)),
                       ("T 2.1.3b", ("tire keep-out", "bodywork envelope")),
                       ("T 2.1.3c", ("tire keep-out", "bodywork envelope")),
                       ("T 2.2.1", (">= 30 mm", "bodywork envelope"))):
@@ -1152,7 +1185,8 @@ def main():
         # the wings' and the bodywork's clearances carry their rules
         # (T 8.2, T 2.1.3, T 2.2.1): the lines here only summarise them
         R.publish(app, R.lines(data, "stage_aero", restated=(
-            "T 8.2.1", "T 8.2.2", "T 8.2.3", "T 2.1.3b", "T 2.1.3c",
+            "T 8.2.1", "T 8.2.2", "T 8.2.3", "T 8.2.4", "T 2.1.3b",
+            "T 2.1.3c",
             "T 2.2.1")), {"documents": ["Aero in the car"]}, "aero")
         R.publish_numbers(app, data.pop("reported_numbers"), "aero")
         data["rule_requirements"] = R.record(app)

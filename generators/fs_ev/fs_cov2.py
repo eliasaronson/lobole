@@ -198,5 +198,6 @@ def report(D, g, info, loom_wires, sight=None):
         import fs_sight as V
         rows += [r for r in V.summary_rows(sight) if r["id"] in (
             "EV 4.10.8", "T 11.7.2", "T 2.8.9", "T 6.1.9", "T 11.12.3",
-            "T 7.2.3")]
+            "T 7.2.3", "T 6.3.2", "EV 5.8.12", "EV 6.3.8",
+            "EV 4.10.10")]
     return rec, rows

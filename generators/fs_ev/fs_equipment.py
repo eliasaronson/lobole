@@ -57,8 +57,7 @@ REF_GROUP = "Car references (not equipment)"
 
 # T 13.1.3, T 13.2.5, EV 5.3.5: the university's name. A placeholder: the
 # team writes its own (the letters are a decal, not geometry)
-UNIVERSITY = "EXAMPLE UNIVERSITY OF TECHNOLOGY"
-CAR_NUMBER = "E00"
+from fs_markings import CAR_NUMBER, UNIVERSITY  # noqa: E402
 
 RED = SH.RED          # T 13.1.2: the push bar red (powder coat RAL 3020)
 
@@ -551,7 +550,9 @@ def jack_geometry(C):
     under_r = rbar["z"] - rbar["r"]                  # 87.3
     S0r = (rbar["x"], under_r - UNDER)
     slope = math.tan(math.radians(12.0))
-    xp = 1975.0
+    # (its socket inside the rear wing's trailing edge, the plan's end: the
+    # wing moved 8.4 mm forward for T 8.2.4, and the jack with it)
+    xp = 1966.6
     arm_h = 14.0
     zp = S0r[1] + (xp - S0r[0]) * slope - (arm_h / 2.0) / math.cos(
         math.radians(12.0)) - (saddle_e(arm_h) - arm_h / 2.0)

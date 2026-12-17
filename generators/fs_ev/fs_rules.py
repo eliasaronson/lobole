@@ -541,14 +541,13 @@ RULES = [
          "in a line", {}, "geo", "fs_spec",
          note="not checked: met by the layout (fs_spec), no row reads it"),
     Rule("T 2.1.3a", "each wheel unobstructed in side view", {}, "koz",
-         "fs_templates", note="not checked: fs-bodywork-sight-markings "
-         "(T 2.1.3 on the whole car)"),
+         "fs_seen"),
     Rule("T 2.2.2", "no sliding skirts, no aero touching the track", {},
          "geo", "fs_bodywork", note="not checked: the undertray has no "
          "skirt; T 2.2.1's 30 mm is what would catch one touching"),
     Rule("T 2.3.2", "no external concave radii in side sections ahead of "
          "the opening, outside T 8.2's box; gaps minimal", {}, "geo",
-         "fs_bodywork", note="not checked: fs-bodywork-sight-markings"),
+         "fs_seen"),
     Rule("T 2.5.2", "every suspension mounting point visible at "
          "inspection", {}, "geo", "fs_suspension", note="not checked: no "
          "plan holds it"),
@@ -582,9 +581,7 @@ RULES = [
          "fs_suspension", note="no rear steering: the rear toe links are "
          "fixed"),
     Rule("T 8.2.4", "the aero box with the wheels straight, any setup, with "
-         "or without a driver", {}, "koz", "fs_templates",
-         note="not checked: fs-bodywork-sight-markings (the box is checked "
-         "at the static ride height only)"),
+         "or without a driver", {}, "koz", "fs_aero"),
     # --- T 3: the rest of the chassis ---------------------------------------
     Rule("T 3.1.1", "two braced roll hoops, a bulkhead with its support "
          "and IA, side impact structures", {}, "geo", "fs_frame",
@@ -700,8 +697,9 @@ RULES = [
          "structure's outer planes", {}, "geo", "fs_controls",
          note="not checked: no plan holds it"),
     Rule("T 4.10.1", "field of vision >= 100 deg to either side", {
-        "deg": 100.0}, "geo", "fs_sight", note="not checked: "
-         "fs-bodywork-sight-markings"),
+        "deg": 100.0}, "geo", "fs_seen"),
+    Rule("T 6.3.2", "the brake light red and clearly visible from the rear",
+         {}, "geo", "fs_seen"),
     Rule("T 5.1.1", "6-point harness: lap >= 50 mm, shoulder >= 75 mm (50 "
          "with an FHR), anti-sub >= 50 mm", {}, "geo", "fs_safety",
          note="not checked: met by the bought Schroth Profi II-6 FHR "
@@ -780,11 +778,17 @@ RULES = [
     Rule("T 10.2.6", "adjustable tie-rod ends jam-nutted", {}, "geo",
          "susp_hardware", note="not checked: no plan holds it"),
     Rule("T 11.3.2", "the LVMS on a red >= 50 mm disc", {"d_mm": 50.0},
-         "geo", "fs_systems", covers=("T 11.3",),
-         note="not checked: fs-bodywork-sight-markings"),
+         "geo", "fs_markings", covers=("T 11.3",)),
+    Rule("T 11.3.3", "the LVMS marked 'LV' and a red spark in a white-edged "
+         "blue triangle", {}, "geo", "fs_markings"),
+    Rule("T 11.2.3", "the master switches' ON (horizontal) and OFF marked",
+         {}, "geo", "fs_markings"),
+    Rule("EV 6.2.2", "the TSMS takes a lockout/tagout", {}, "geo",
+         "fs_markings"),
     Rule("EV 6.2.3", "the TSMS on an orange >= 50 mm disc", {"d_mm": 50.0},
-         "geo", "fs_systems", note="not checked: "
-         "fs-bodywork-sight-markings"),
+         "geo", "fs_markings"),
+    Rule("EV 6.2.4", "the TSMS marked 'TS' and ISO 7010-W012", {}, "geo",
+         "fs_markings"),
     Rule("T 11.5", "the inertia switch (8-11 g) in the SDC", {}, "doc",
          "fs_systems", note="the ESF (the Sensata switch is placed, "
          "fs_systems)"),
@@ -803,11 +807,9 @@ RULES = [
          note="an exemption: the car carries no antenna outside the "
          "envelope (T 11.12.3's rows)"),
     Rule("T 12.1.2", "car numbers front and both sides, >= 150 mm", {
-        "h_mm": 150.0}, "geo", "fs_bodywork", note="not checked: "
-         "fs-bodywork-sight-markings"),
+        "h_mm": 150.0}, "geo", "fs_markings"),
     Rule("T 12.3.2", "the university's name both sides ahead of the main "
-         "hoop, >= 50 mm", {"h_mm": 50.0}, "geo", "fs_bodywork",
-         note="not checked: fs-bodywork-sight-markings"),
+         "hoop, >= 50 mm", {"h_mm": 50.0}, "geo", "fs_markings"),
     # --- EV 2-EV 9: the rest of the tractive system --------------------------
     Rule("EV 2.1.1", "only electric motors", {}, "geo", "fs_corner",
          note="not checked: met by the design (four hub motors), no row "
@@ -853,14 +855,11 @@ RULES = [
     Rule("EV 4.5.13", "high-current fasteners positively locked", {}, "doc",
          "fs_hv", note="the ESF"),
     Rule("EV 4.10.10", "a green 'TS off' light in the cockpit", {}, "geo",
-         "fs_cockpit", note="not checked: placed on the cowl (fs_cockpit), "
-         "no row reads its visibility"),
+         "fs_seen"),
     Rule("EV 5.8.12", "a red 'AMS' light seen inside and outside the "
-         "cockpit", {}, "geo", "fs_cockpit",
-         note="not checked: fs-bodywork-sight-markings"),
+         "cockpit", {}, "geo", "fs_seen"),
     Rule("EV 6.3.8", "a red 'IMD' light seen inside and outside the "
-         "cockpit", {}, "geo", "fs_cockpit",
-         note="not checked: fs-bodywork-sight-markings"),
+         "cockpit", {}, "geo", "fs_seen"),
     Rule("EV 4.11.2", "the driver switches the TS on and off from the "
          "cockpit", {}, "doc", "fs_systems", note="the ESF"),
     Rule("EV 4.11", "activating the TS (R2D)", {}, "doc", "fs_systems",
@@ -872,7 +871,7 @@ RULES = [
     Rule("EV 4.1.3", "every component rated for its temperature", {},
          "doc", "fs_hv", note="the ESF"),
     Rule("EV 4.2.1", "TS enclosures labelled ISO 7010-W012", {}, "geo",
-         "fs_hv", note="not checked: fs-bodywork-sight-markings"),
+         "fs_markings"),
     Rule("EV 4.3.1", "TS and LVS galvanically isolated", {}, "doc", "fs_hv",
          note="the ESF"),
     Rule("EV 4.3.2", "TS links to external devices isolated", {}, "doc",
@@ -940,8 +939,7 @@ RULES = [
          "fs_accumulator", note="not checked: its lid is bolted "
          "(fs_accumulator), no row reads it"),
     Rule("EV 5.3.5", "the car's number, university and ESO phone on the "
-         "lid, >= 20 mm", {"h_mm": 20.0}, "geo", "fs_accumulator",
-         note="not checked: fs-bodywork-sight-markings"),
+         "lid, >= 20 mm", {"h_mm": 20.0}, "geo", "fs_markings"),
     Rule("EV 5.4.1", "every TSAC: a fuse and two AIRs", {}, "geo",
          "fs_accumulator", note="not checked: met by the AIR box "
          "(fs_accumulator), no row reads it"),
@@ -978,8 +976,7 @@ RULES = [
          "n/a", "fs_accumulator", note="the TSAC is not sealed: fans and "
          "slots (EV 5.5.18's row)"),
     Rule("EV 5.5.22", "an ISO 7010-W012 'Always Energized' sticker >= 100 "
-         "mm on every TSAC", {"mm": 100.0}, "geo", "fs_accumulator",
-         note="not checked: fs-bodywork-sight-markings"),
+         "mm on every TSAC", {"mm": 100.0}, "geo", "fs_markings"),
     Rule("EV 5.6", "the AIRs", {}, "doc", "fs_accumulator", note="the ESF"),
     Rule("EV 5.7", "the pre-charge circuit (>= 95 %)", {}, "doc",
          "fs_accumulator", note="the ESF"),

@@ -290,11 +290,58 @@ N_POLES = 30        # the section spline (fit_open: 0.3-0.7 mm from the
 #                     coordinate file at these chords, and a smooth LE)
 MARGIN = 5.0        # every T 8.2 limit is met with this to spare (build
 #                     tolerance, T 8.2.4's setups)
+# T 8.2.4, "any suspension setup with or without a driver": [reading] each
+# axle's ride height set within SETUP_TRIM_MM of the drawn one (the spring
+# perches' trim: 25 of the 30 mm of jounce T 2.6.1 asks stay), and without
+# the driver the car stands up by his weight over the ride rates (75 kg
+# on about 4 x 32 N/mm: 5.8 mm): each axle between the two, apart from the
+# other. The box stands on the road and the tires, so the car's devices
+# move in it (stage_aero's rows "T 8.2.4").
+SETUP_TRIM_MM = 5.0
+DRIVER_RISE_MM = 6.0
+SETUP_MM = (-SETUP_TRIM_MM, SETUP_TRIM_MM + DRIVER_RISE_MM)
+
+
+def setup_poses():
+    """[(name, the front axle's rise, the rear's)]: the four extremes."""
+    return [(f"front {f:+g}, rear {r:+g} mm", f, r)
+            for f in SETUP_MM for r in SETUP_MM]
+
+
+def setup_transform(front, rear):
+    """The car's placement with its axles raised by front and rear mm, on
+    wheels that stay where they stand (the pitch about the wheels' height):
+    (position, orientation xyzw)."""
+    a = math.atan2(front - rear, S.WHEELBASE_MM)  # + lifts the nose
+    c, s = math.cos(a), math.sin(a)
+    z0 = S.TIRE_LOADED_R_MM
+    # R = about +y by a: (x, z) -> (c x + s z, -s x + c z); the front wheel's
+    # centre to (0, z0 + front)
+    return ([-s * z0, 0.0, z0 + front - c * z0],
+            [0.0, math.sin(a / 2.0), 0.0, math.cos(a / 2.0)])
+
+
+def setup_shift(x, z):
+    """The most a point of the car falls and goes back over the poses, each
+    rounded up to 0.1 mm (at the sums' own digits the kernel refused the
+    rear wing's pylon: the union lost it)."""
+    fall, back = 0.0, 0.0
+    for _, f, r in setup_poses():
+        (px, _, pz), q = setup_transform(f, r)
+        a = 2.0 * math.atan2(q[1], q[3])
+        fall = max(fall, z - (pz - math.sin(a) * x + math.cos(a) * z))
+        back = max(back, px + math.cos(a) * x + math.sin(a) * z - x)
+    return math.ceil(fall * 10.0) / 10.0, math.ceil(back * 10.0) / 10.0
+
+
 FW_PYLON_X = -500.0     # the front pylons' bolts: on a tab beside each
 #                     lower front rail, behind the AIP (T 3.20.2); the
 #                     pylon's foot ends 25 mm behind it, ahead of where
 #                     the front brake hose leaves the footwell (x -430)
-GROUND_MIN = 52.0   # the front wing's main element at static ride height
+# the front wing's main element at static ride height (52.0 left 9.87 mm
+# under it braking from top speed once the coolant covers were closed, 1.4
+# kg more on the car; fs_dynamics asks 10)
+GROUND_MIN = 52.3
 #                     (its endplates' bottoms 3 mm lower). 45 left the
 #                     wing's lowest point 3.5 mm over the road in
 #                     fs_dynamics' 1.5 g braking case at top speed (the
@@ -389,10 +436,14 @@ def rear_wing(elements=None):
     The main element's LE is set where the main hoop braces have dropped
     well below it (they run from the hoop top down to the rear plane)."""
     half = REAR_OUTER_Y - MARGIN                            # 685.25
+    # T 8.2.4: up and forward by what a setup takes of the two limits
+    x_lim = REAR_TIRE_TE_X + 250.0 - MARGIN
+    up, _ = setup_shift(x_lim, 700.0)
+    _, fwd = setup_shift(x_lim, 1010.0)
     if elements is None:
         elements = [
             {"name": "RW main", "chord": 240.0, "alpha": 5.0,
-             "le": (1475.0, None),
+             "le": (1475.0 - fwd, None),
              "span": [(-half + PLATE - 1.0, half - PLATE + 1.0)],
              "open_ends": []},
             # the flaps at 25 / 45 deg (README "Aero (CFD)", round 3: the
@@ -413,11 +464,11 @@ def rear_wing(elements=None):
     return {
         "name": "Rear wing",
         "elements": elements,
-        "ground_min": 700.0 + MARGIN + 15.0,   # the main's lowest point
+        "ground_min": 700.0 + MARGIN + 15.0 + up,   # the main's lowest
         "endplate_y": half,
         "endplate_margin": 15.0,
-        "endplate_z_min": 700.0 + MARGIN,
-        "endplate_x": (-1e9, REAR_TIRE_TE_X + 250.0 - MARGIN),
+        "endplate_z_min": 700.0 + MARGIN + up,
+        "endplate_x": (-1e9, x_lim - fwd),
         # pylons: CFRP plates standing on the bolted rear top cross (x
         # 1587, its top z 352.3) and tabbed to the rear top (x 1715.8)
         # 13 mm behind the foot; inside T 8.2.2b's band (|y| <= 339.5).

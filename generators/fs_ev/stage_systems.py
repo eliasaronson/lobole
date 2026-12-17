@@ -91,6 +91,11 @@ def build_body(d, b):
                            "kind": "custom", "origin": b["a"],
                            "direction": b["w"]},
                        "angle_deg": 360.0, "mode": "new_body"})
+    if k == "film":
+        # a cut film (fs_markings): its entities as they are, letters too
+        calls, _ = body_calls(b)
+        sk = add(d, calls[0]["params"]["feature"])
+        return add(d, dict(calls[1]["params"]["feature"], sketch_id=sk))
     if k == "hull_plate":
         # a plate whose outline is the app's hull of circles (sketch_hull
         # over construction circles: their tangent hull, no sampling)
@@ -379,6 +384,13 @@ def body_calls(b):
                         "kind": "custom", "origin": b["a"],
                         "direction": b["w"]},
                     "angle_deg": 360.0, "mode": "new_body"})], 2
+    if k == "film":
+        return [af({"type": "Sketch", "name": b["name"] + " sketch",
+                    "plane": {"origin": b["o"], "normal": b["n"],
+                              "uAxis": b["u"]}, "entities": b["entities"]}),
+                af({"type": "Extrude", "name": b["name"],
+                    "sketch_id": {"$ref": 1}, "distance": b["t"],
+                    "mode": "new_body", "end_mode": "blind"})], 2
     if k == "plate" and not (b.get("cuts") or b.get("cut_bodies")
                              or b.get("cut_pipes")):
         n = np.array(b["n"])
@@ -708,8 +720,10 @@ def build_systems(d, D, log=print):
 
 def on_motor_parts(D):
     """The systems' parts each axle's motors carry (Design.part on_motor):
-    [(part, axle, mirrored)]."""
-    return [(p["name"], p["on_motor"], bool(p["mirror"]))
+    [(part, axle, the hands it stands on: "LR", the right one mirrored,
+    or one hand's own, as drawn)]."""
+    return [(p["name"], p["on_motor"], "LR" if p["mirror"] else
+             p.get("on_hand") or "L")
             for p in D["parts"].values() if p.get("on_motor")]
 
 
@@ -723,14 +737,13 @@ def place_on_motors(d, D, built, car_ids):
     cap are the suspension's own. Records each one's id chain from `Car`
     in built['car'] (car_ids: the car's occurrence ids by name)."""
     rows = []
-    for pn, ax, mirr in on_motor_parts(D):
+    for pn, ax, hands in on_motor_parts(D):
         asm = f"susp_{ax}"
         d.call("set_active_part", part=asm)
         occs = {o["name"]: o for o in
                 d.call("list_occurrences")["occurrences"]}
-        for hand, right in (("L", False), ("R", True)):
-            if right and not mirr:
-                continue
+        for hand in hands:
+            right = hand == "R" and len(hands) == 2
             name = pn + (" (R)" if right else "")
             tr = {"position": [0.0, 0.0, 0.0],
                   "orientation": [0, 0, 0, 1]}
@@ -2367,8 +2380,8 @@ def main():
     with st.step("check_attachment (ground: the frame; the systems)"):
         d.call("set_active_part", part="Car")
         # (and the systems' parts the motors carry, in the suspensions)
-        motors = [f"susp_{ax}/{pn}{tag}" for pn, ax, mirr in
-                  on_motor_parts(D) for tag in ("", " (R)")[:1 + mirr]]
+        motors = [f"susp_{ax}/{pn}{tag}" for pn, ax, hands in
+                  on_motor_parts(D) for tag in ("", " (R)")[:len(hands)]]
         r = d.request("check_attachment", {
             "ground": ["Frame (car)/Frame"],
             "occurrences": [ASM] + motors}, timeout=1200)
@@ -2511,6 +2524,23 @@ def main():
                   "track_seen_from_mm_ahead":
                   ck["over_the_hoop"]["ahead_of_the_front_axle_mm"]},
         "how": "fs_cockpit.check: side-view lines from the eye (generator)"})
+    # what the rules ask of the car's outside (fs_seen, fs_markings): the
+    # field of vision, the keep-outs round the wheels, the bodywork's side
+    # sections and the markings as built
+    import fs_markings as MK
+    import fs_seen as SEEN
+    import fs_sight as SIGHT
+    import fs_mount as FMT
+    with st.step("the outside: vision, keep-outs, sections, markings"):
+        TWD = FMT.Tree(d, SIGHT.WITH_DRIVER)
+        vis = SEEN.vision(d, g, TWD, SIGHT.WITH_DRIVER)
+        abeam = SEEN.wheels_abeam(d, TWD, SIGHT.WITH_DRIVER)
+        koz = SEEN.keep_out(d)
+        sec = SEEN.side_sections(d, g)
+        data["seen"] = {"vision": vis, "abeam": abeam,
+                        "keep_out": koz, "sections": sec}
+        seen_rows = SEEN.report(vis, abeam, koz, sec) + \
+            MK.rows(d, D["info"]["markings"])
     # the envelopes and what they hold, EV 4.10.8's eyes, T 4.8.2's and
     # T 7.2.3's lines to the driver: requirements the app answers
     # (fs_sight). After the runs over the motion: their study and
@@ -2542,7 +2572,7 @@ def main():
                   for w in r_.get("wires") or []]
         cv, cv_rows = CV.report(D, g, D["info"], loom_w, data["sight"])
     data["cov2"] = cv
-    data["rules"] += cv_rows
+    data["rules"] += cv_rows + seen_rows
     data["rules"].append(V.cockpit_row(data["cockpit_rays"]))
     # EV 4.4.3: where a broken motor lead can reach (ray_cast from its
     # holds), and the HV DC runs' bends against the cable maker's minimum
@@ -2655,7 +2685,8 @@ def ground_proximity(d):
             continue
         if is_ts(k, lf["part"]):
             ts.append((k, lo, hi))
-        elif any(c in m for m in mats for c in CONDUCTIVE) and \
+        elif any(c in m.replace("polycarbonate", "") for m in mats
+                 for c in CONDUCTIVE) and \
                 not fastener(lf["part"]):
             cand.append((k, lf["part"], lo, hi, mats))
     near, pairs, unread = {}, 0, []

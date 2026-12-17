@@ -409,6 +409,9 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_critical.py` | T 10 from the screws as placed (no app): which are critical (T 10.1.1, by the parts they join), their grade and type, their locking (lock nuts, or the declared safety wire where tapped: `LOCKS`), the thread past every lock nut, the rod ends and spherical bearings, what touches the ground first; each check with its negative control ([critical fasteners](#the-systems)) |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the hoops' plates; stage_systems reports them (the TSAL's visibility, the envelopes' contents and the plain water's lines are `fs_sight`'s) |
 | `fs_sight.py` | the rules the app answers on the built car by lines of sight and convex hulls: the RPE (T 1.1.16) and the surface envelope (T 1.1.18) as `ConvexHull`s of a Derived copy of the frame's primary tubes in reference parts, a `contained_in` row per part a rule keeps inside one, EV 4.10.8's eyes, T 4.8.2's and T 7.2.3's lines to the driver (`line_of_sight` requirements; a firewall's and a cover's own fasteners picked by the occurrence each rides, `riding`; the tubes the firewall is cut round, `firewall_members`; a cover's rating read from its part, `rated_covers`), T 2.3.1's rays from inside the cockpit (`ray_cast`); stage_systems adds and checks them ([lines of sight and envelopes](#lines-of-sight-and-envelopes)) |
+| `fs_seen.py` | what is seen of the car and from it, and where its outside may stand: the lamps' and the numbers' lines of sight, the driver's field of vision (T 4.10.1), the wheels in side view and the zones round them on the whole car (T 2.1.3), the bodywork's side sections (T 2.3.2) ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
+| `fs_markings.py` | the cut films on the car -- numbers, the university's name, the switches' discs, the warning stickers -- and their rows, measured on the built films |
+| `fs_probe.py` | EV 4.5.1 on the built car: the 6 x 100 mm probe pushed along the sides' normals into the inverter enclosure, the TS junction box and the covered measuring points, a row each with its cover off as the control |
 | `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); the `car_dynamics` stage reports it ([Dynamics](#dynamics)) |
 | `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); the `car_mass` stage reports it |
 | `corner_motion.py` | each corner held off what moves relative to its upright over the lock and the travel (T 2.6.4, T 2.8.3), in the corner stage, and in the car against the wings, the bodywork and the frame |
@@ -2164,10 +2167,10 @@ the accumulator put them.
 | side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
 | cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel on the front hoop's right leg, beside the wheel's right grip, facing the driver | T 11.4.4: zone requirement; `fs_cockpit.check` (unobstructed at any wheel angle, in reach) |
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
-| AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: listed |
+| AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: lines of sight ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
 | TSAL | printed PETG cap and foot, a 20 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, just behind the top bar (its axis 27 mm aft of the hoop's plane) at y -90, z 1056-1076 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
-| brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
+| brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement; T 6.3.2: lines of sight |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
 A rain light is not an FS rule (it is FSAE's); none is fitted.
@@ -3138,6 +3141,69 @@ cockpit's cast takes 28 s, the systems stage 712 s (2026-12-14, on a
 machine loaded past its cores). The step runs after the runs over the
 motion: their study and temporary routes change the car, and a row
 checked before them is recorded stale.
+
+### The outside: what is seen, marked and shaped
+
+What the rules ask to be seen of the car, drawn on it or shaped on its
+outside (`fs_seen.py`, `fs_markings.py`; `systems.json` `seen` and
+`markings`). Each reading is in its row's note or its requirement's
+source.
+
+- **Seen** (`line_of_sight` requirements of the car with its driver,
+  [line of sight](../../docs/inspect/README.md#line-of-sight)): the brake
+  light's whole lens from 3 and 10 m behind, straight and 15 deg to either
+  side, from a standing eye and a following driver's (T 6.3.2); the AMS
+  and IMD lamps' crowns from the driver's eye and from a marshal's, 1.6 m
+  up and 700 mm off either side of the car (EV 5.8.12, EV 6.3.8), the "TS
+  off" lamp's from the driver's (EV 4.10.10); the three car numbers from 3
+  m, square and 30 deg to either side (T 12.1.2). The head and the helmet
+  round the driver's eye are left out, nothing else. By `ray_cast`: 100
+  deg to either side from both of the driver's eyes, level and to the
+  track 9 m away (T 4.10.1; it needs no mirror), and each wheel in side
+  view, where the first thing met must be the wheel (T 2.1.3, its first
+  point).
+- **The keep-outs on the whole car** (T 2.1.3 b and c): every leaf of
+  `Car` but the two suspension assemblies (the wheels, what steers and
+  carries them, the links into the rims) against the zones round the
+  tires, by the exact `interference`, in boxes added for the check and
+  removed after it. It found the catch cans' vent hoses 1.7 cm3 inside the
+  zone inboard of the rear tires (c) -- they ran diagonally back over the
+  can, and now go inboard first -- and the LVMS's key, whose panel now
+  stands on spacers further in.
+- **The markings are films on the panels** (`fs_markings.design`: 0.1 mm
+  bodies of the letters' own outlines, bonded; the plan's "sketch regions"
+  would have shown a place, not a drawing): the car number front and both
+  sides (152 mm, strokes of 24, 26 clear of its white ground's edge, T
+  12.1.2), the university's name both sides ahead of the main hoop (53 mm,
+  37 under the bodywork's top, T 12.3.2), the switch panel's discs, names,
+  positions and the W012 triangle (T 11.2.3, T 11.3.2, T 11.3.3, EV
+  6.2.3, EV 6.2.4), the TSAC lid's label (EV 5.3.5) and triangle (EV
+  5.5.22), the W012 stickers on every other TS enclosure, the front
+  cables' ducts and the four motors (EV 4.2.1), and the lamps' letters.
+  The ducts' are small (17 mm triangles on a 28 mm face), and the rear
+  brake line runs 10 mm over the left one, across its triangle.
+  `fs_markings.rows` measures each height on the built film. The number
+  (`CAR_NUMBER`), the name (`UNIVERSITY`) and the ESO's telephone are
+  placeholders for the team's.
+- **The TSMS's lockout** (EV 6.2.2): Master Lock's S2151, a cover's base
+  bonded round the switch's barrel; with the key out its cover and a
+  padlock close over it. Its outline and what it fits are the maker's and
+  a dealer's; its height and mass are estimated.
+- **T 2.3.2**: the outline of each piece of bodywork ahead of the front
+  hoop, seen from over, under and the front in seven side sections, lies
+  on its own convex hull within 0.25 mm. Zero is not asked: the kernel's
+  surface where the nose's 40 mm tip round runs through its 45 mm corners
+  waves 0.22 mm. Panels that stand along the sections are named, not read.
+- **T 8.2.4**: the wings against T 8.2's boxes at every setup, in the aero
+  stage: the ride height trimmed 5 mm either way and the driver's 6 mm of
+  rise, at either end or both (`fs_aero.setup_poses`). The rear wing moved
+  up 9.8 mm and forward 8.4 for it.
+
+Tried once, to see the checks fail (2026-12-17): an endplate 60 mm behind
+the brake light (T 6.3.2 fails, 248 lines, naming it), a mirror beside the
+cockpit (8 degrees go blind), a fairing beside a front wheel (207 of its
+rays meet it first), car numbers built 140 mm high (refused on all three),
+and an outline scooped 2 mm (read 0.32 mm hollow; the arc itself 0.0).
 
 ### What is checked, and where
 

@@ -638,6 +638,10 @@ def systems_sight(d, g, D):
         "every straight line from the plain-water part to the tallest "
         "driver below 100 mm over the helmet's bottom crosses a firewall "
         "or a cover")
+    # the lamps, the numbers and the wheels seen from outside and from the
+    # driver's seat (fs_seen), checked with the rest
+    import fs_seen
+    rows += fs_seen.add(d, g, D, TW, wd[WITH_DRIVER], WITH_DRIVER)
     out["added_s"] = round(time.time() - t0, 1)
     res, s = check(d, [x["id"] for x in rows])
     out["check_s"] = s
@@ -715,7 +719,8 @@ def skirt_seals(TW, D):
 # the clauses whose every check is a row above: their data["rules"] line
 # summarises the app's rows for the receipt and is not published again
 RESTATED = ("EV 4.4.1", "T 11.7.2", "T 2.8.9", "T 6.1.9", "T 11.12.3",
-            "T 4.8.2", "T 7.2.3", "EV 4.10.8")
+            "T 4.8.2", "T 7.2.3", "EV 4.10.8", "T 6.3.2",
+            "EV 5.8.12", "EV 6.3.8", "EV 4.10.10")
 
 
 def summary_rows(sight):

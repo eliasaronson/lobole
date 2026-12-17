@@ -56,7 +56,9 @@ RULES = [
     ("Shutdown and lights", r"^Master switch|^Battery isolator|"
      r"^TS measuring|^TSMP cover|^Side shutdown|^Shutdown button|^TSAL|"
      r"^Brake light|"
-     r"\(master switch panel\)"),
+     r"\(master switch panel\)|^TSMS lockout"),
+    ("Markings", r"^Car number|^University name|^Label \(TSAC lid\)|"
+     r"^Warning sticker|^Lamp lettering"),
     ("Dash and driver controls", r"^Dash|^Display|indicator \(|"
      r"^Ready-to-drive|^TS on button|^Cockpit shutdown|^Wheel |^Paddle|"
      r"^Accelerator|^APPS|^BSE"),
