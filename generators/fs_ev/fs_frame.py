@@ -57,8 +57,8 @@ TAB_REACH = 40.0              # a pickup on a tab: its bolt no further than
 #                               clevis tab of 4 mm plate; FS tabs run 25-45)
 
 # The members' tubes where the beam study's sizing stepped them up from
-# their role's T 3.2.1 minimum (fs_frame_beam.size; stage_frame.py --size
-# writes it): {member name: [od, wall]}.
+# their role's T 3.2.1 minimum (the app's size_members; stage_frame.py
+# --size writes it): {member name: [od, wall]}.
 SIZES_JSON = os.path.join(HERE, "fs_frame_sizes.json")
 
 
@@ -460,6 +460,12 @@ def design(pickups=None):
 
 def designed():
     """The node graph from the stored pickups (design()'s memo)."""
+    return _design(None)
+
+
+def redesign():
+    """The node graph at the sizes SIZES holds now, past design()'s memo:
+    the sizing's, which changes them."""
     return _design(None)
 
 

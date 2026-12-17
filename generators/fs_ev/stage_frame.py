@@ -21,10 +21,13 @@ the mass, the studies, a timing line per step, and the negative controls
 T 3.2.1). The generator's own beam model (fs_frame_fem.py) is kept for one
 line: the torsion, as a cross-check.
 
-`--size` re-sizes every member on the beam studies first (from its role's
-T 3.2.1 minimum, fs_spec.TUBE) and writes fs_frame_sizes.json; without it
-the stage builds the sizes that file holds, and the requirements say
-whether they still hold.
+`--size` sizes every member on the beam studies (from its role's T 3.2.1
+minimum, fs_spec.TUBE; the app's size_members), writes
+fs_frame_sizes.json and stops: the next build builds them. That file
+carries a digest of the frame and the loads it was found on
+(fs_frame_beam.sizing_key); the stage holds it to the frame it builds and
+reports `Frame sizes (design)`, so sizes found on another frame show in
+the rules report with the studies off as well.
 """
 import argparse
 import copy
@@ -342,38 +345,133 @@ def check_reqs(d, data, reqs, key="requirements", st=None,
 
 
 # ---------------------------------------------------------------------------
-def size_members(d):
+def size_members(d, max_passes=4):
     """Every member from its role's T 3.2.1 minimum (fs_spec.TUBE), stepped
-    up on the beam study until every case holds it (fs_frame_beam.size):
-    the frame and its structural members built in a scratch project, the
-    studies run, the Pipes resized in place, round after round. Writes
-    fs_frame_sizes.json (the members above their minimum) and makes
-    fs_frame.design() use it from here on."""
+    up on the beam studies until every case holds every member and the
+    torsion is reached: the frame and its structural members built at their
+    minimums in a scratch project, and the app's size_members over their
+    studies, without `apply` (the sizes are Python's, and the next build
+    builds them). A size moves what hangs on the frame a little (the
+    nearest tube to a pickup's tab, the tubes' own weight), so the frame
+    is designed again at the sizes found and, if a centreline or a load
+    moved, sized once more from there, until nothing steps. Writes
+    fs_frame_sizes.json."""
     F.SIZES.clear()
-    g = F.design()
-    F.place_templates(g)
-    d.call("new_project")
-    parts = {"full": "Frame (sizing)", "rules": "Frame (sizing, structural)"}
-    ids = {"full": B.build_analysis_part(d, g, g.members, parts["full"])}
-    st = [m for m in g.members if m["role"] not in ("free", "floor")]
-    ids["rules"] = B.build_analysis_part(d, g, st, parts["rules"])
-    sids, _ = B.add_studies(d, g, parts["full"], parts["rules"])
-    log = B.size(d, g, parts, ids, sids)
-    sizes = {m["name"]: [m["od"], m["wall"]] for m in g.members
-             if (m["od"], m["wall"]) != tuple(S.TUBE[m["role"]])}
+    passes = []
+    for _ in range(max_passes):
+        g = F.redesign()
+        F.place_templates(g)
+        key = B.sizing_key(g)
+        if passes and key == passes[-1]["key_as_sized"]:
+            break                 # as found: nothing else moved with them
+        d.call("new_project")
+        t = time.time()
+        B.build_analysis_part(d, g, g.members, "Frame")
+        B.build_analysis_part(d, g, _structural(g), STRUCTURAL_PART)
+        sids, _ = B.add_studies(d, g, "Frame", STRUCTURAL_PART)
+        sids["torsion_requirement"] = _torsion_requirement(d, sids)
+        sims = {"full": _sim_id_for_part(d, "Frame"),
+                "rules": _sim_id_for_part(d, STRUCTURAL_PART)}
+        built = time.time() - t
+        t = time.time()
+        r = d.request("size_members", B.size_request(g, sids, sims),
+                      timeout=600.0)
+        found = {nm: (grp["od_mm"], grp["wall_mm"])
+                 for grp in r["groups"] for nm in grp["members"]}
+        for m in g.members:
+            m["od"], m["wall"] = found[m["name"]]
+        F.SIZES.clear()
+        F.SIZES.update({m["name"]: (m["od"], m["wall"]) for m in g.members
+                        if (m["od"], m["wall"]) != tuple(S.TUBE[m["role"]])})
+        passes.append({
+            "key_as_sized": B.sizing_key(g), "feasible": r["feasible"],
+            "stopped_by": r["stopped_by"], "over": r["over"],
+            "stiffness": r.get("stiffness"),
+            "not_judged": r.get("not_judged"),
+            "steps": [[{k: st[k] for k in ("members", "from", "to", "why")}
+                       for st in rd["steps"]] for rd in r["rounds"]],
+            "worst": sorted(({"members": grp["members"],
+                              "size": grp["after"], "ratio":
+                              round(grp["worst"]["ratio"], 3),
+                              "case": grp["worst"].get("case")}
+                             for grp in r["groups"]),
+                            key=lambda w: -w["ratio"])[:8],
+            "mass_kg": [round(p["mass_after_kg"], 2) for p in r["parts"]
+                        if p["name"] == "Frame"][0],
+            "build_wall_s": round(built, 2),
+            "search_wall_s": round(time.time() - t, 2)})
+        print(f"   sized: {r['stopped_by']}, {len(F.SIZES)} members above "
+              f"their minimum, {passes[-1]['mass_kg']} kg, the search "
+              f"{passes[-1]['search_wall_s']} s")
+        if not r["feasible"]:
+            raise SystemExit(f"the sizing does not hold: {r['over']}; "
+                             "fs_frame_sizes.json is unchanged")
+    else:
+        raise SystemExit(f"the sizes still move the loads after {max_passes} "
+                         "passes; fs_frame_sizes.json is unchanged")
+    last = passes[-1]
+    sizes = {k: list(v) for k, v in F.SIZES.items()}
     with open(F.SIZES_JSON, "w") as fh:
         json.dump({"what": "the FS EV frame's members above their role's "
-                   "T 3.2.1 minimum (fs_spec.TUBE), from the app's beam "
-                   "study: stage_frame.py --size writes it",
-                   "rounds": len(log["rounds"]),
-                   "torsion_nm_per_deg": log["final"]["torsion_nm_per_deg"],
-                   "mass_kg_centrelines": log["final"]["mass_kg"],
-                   "left_over": log["final"]["over"],
+                   "T 3.2.1 minimum (fs_spec.TUBE), by the app's "
+                   "size_members on the frame's beam studies: "
+                   "stage_frame.py --size writes it",
+                   "sized_on": key,
+                   "passes": len(passes),
+                   "torsion_nm_per_deg": round(
+                       last["stiffness"][0]["value"]),
+                   "mass_kg_centrelines": last["mass_kg"],
                    "sizes": sizes}, fh, indent=1, sort_keys=True)
         fh.write("\n")
-    F.SIZES.clear()
-    F.SIZES.update({k: tuple(v) for k, v in sizes.items()})
-    return {"rounds": log["rounds"], "sizes": sizes}
+    return {"passes": passes, "sizes": sizes, "sized_on": key}
+
+
+def _structural(g):
+    """The members a rule case counts (T 3.2.5)."""
+    return [m for m in g.members if m["role"] not in ("free", "floor")]
+
+
+def _torsion_requirement(d, sids):
+    r = d.call("add_requirement",
+               name="frame torsional stiffness (beam study)",
+               measure={"kind": "study_result",
+                        "document": slot_id(d, "Frame"),
+                        "study": sids["torsion"],
+                        "quantity": "torsional_stiffness",
+                        "rotation": sids["rotation"]},
+               bound={"kind": "at_least", "value": B.TORSION_TARGET},
+               source="fs_spec TARGET: the front axle twisted against the "
+               "rear")
+    return r["id"]
+
+
+SIZES_RULE = "Frame sizes (design)"
+
+
+def sizes_row(g, data, rules, beam):
+    """Whether fs_frame_sizes.json is this frame's: its digest against the
+    frame as built (fs_frame_beam.sizing_key), or, for another frame's
+    sizes, this build's beam studies holding every member. One that is
+    neither fails, studies on or off."""
+    want = B.sizing_key(g)
+    have = S.load_json(F.SIZES_JSON).get("sized_on")
+    same = want == have
+    held = beam is not None and beam["need_ok"]
+    data["sizes"].update(sized_on=have, this_frame=want, current=same)
+    rules.append(R.report(SIZES_RULE, same or held, {
+        "sized_on": have, "this_frame": want,
+        "studies": "not run" if beam is None else
+        "every member holds" if held else "members over"},
+        "the sizes were found on this frame and its loads" if same else
+        "the sizes were found on ANOTHER frame, but this build's beam "
+        "studies hold every member at them" if held else
+        "fs_frame_sizes.json was sized on ANOTHER frame: a pickup, a post, "
+        "a mass or a load moved since. Run stage_frame.py --size, then "
+        "build", by="stage_frame"))
+    if not same:
+        print("   !! fs_frame_sizes.json was sized on another frame: run "
+              "stage_frame.py --size"
+              + (" (the studies hold it as it is)" if held else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -391,13 +489,13 @@ def _sim_id_for_part(d, part_name):
 def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
                           st=None, wall=0.0):
     """Build receipt['beam'], receipt['torsion'], and beam rule rows."""
-    k = B.torsion_of(results)
-    need = B.need_ratios(results, g.members)
+    k = B.torsion_of(results["torsion"])
+    need = B.need_ratios(results)
+    by_member = {key: B.member_rows(res) for key, res in results.items()}
     out = {"source": "app beam study (Timoshenko, in-house)",
            "solve_wall_s": round(wall, 2), "studies": {},
            "structural_part": {
-               "members": len([m for m in g.members
-                               if m["role"] not in ("free", "floor")]),
+               "members": len(_structural(g)),
                "left_out": [m["name"] for m in g.members
                             if m["role"] in ("free", "floor")],
                "why": "T 3.2.5: the free members are under 1.2 mm or "
@@ -412,12 +510,11 @@ def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
                f"over a factor of {B.DESIGN_FOS:g}",
                "buckling": "Euler, pinned-pinned over the longest run "
                "between joints, >= 1 (rule cases) and >= 1.5 (design)"}}
-    for key, (res, kind) in results.items():
-        rows = B.member_rows(res, kind, g.members)
+    for key, res in results.items():
+        kind = "rule" if key == "rules" else "design"
         cs = []
         for c in res["cases"]:
-            allow = (B.rule_allowable(c["name"]) if kind == "rule"
-                     else B.YIELD_4130 / B.DESIGN_FOS)
+            allow = c["allowable_mpa"]
             row = {"case": c["name"] or key,
                    "max_combined_stress_mpa":
                        round(c["max_combined_stress_mpa"], 1),
@@ -433,9 +530,9 @@ def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
                 row["torsional_stiffness_nm_per_deg"] = round(
                     c["rotation"]["torsional_stiffness_nm_per_deg"], 1)
             cs.append(row)
-        worst_b = min(((r["buckling_ratio"], nm, r["buck_case"])
-                       for nm, r in rows.items() if r["buckling_ratio"]),
-                      default=None)
+        worst_b = max(((r["buckling"], nm, r["buck_case"])
+                       for nm, r in by_member[key].items()
+                       if r["buckling"]), default=None)
         out["studies"][key] = {
             "id": sids[key], "kind": kind, "nodes": res["nodes"],
             "elements": res["elements"], "solver": res["solver"],
@@ -445,8 +542,13 @@ def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
                                  if j["linked"]),
             "cases": cs,
             "least_buckling_ratio": None if worst_b is None else
-            {"ratio": round(worst_b[0], 2), "member": worst_b[1],
-             "case": worst_b[2]}}
+            {"ratio": round(B.BUCKLING_MIN[kind] / worst_b[0], 2),
+             "member": worst_b[1], "case": worst_b[2]},
+            # the bent members: Euler's load describes none of them, and
+            # neither the app nor the generator judges their buckling
+            "buckling_not_judged": sorted(
+                nm for nm, r in by_member[key].items()
+                if r["buckling"] is None)}
     out["torsion_nm_per_deg"] = round(k, 1)
     out["over"] = {nm: [round(v[0], 3)] + list(v[1])
                    for nm, v in need.items() if v[0] > 1.0 + 1e-9}
@@ -455,7 +557,7 @@ def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
         key=lambda r: -r[1])[:12]
     # T 3.16.1: every bolted primary-structure joint 30 kN in any direction:
     # the largest axial force a bolted member carries in a rule case
-    rule_rows = B.member_rows(results["rules"][0], "rule", g.members)
+    rule_rows = by_member["rules"]
     bolted = [(rule_rows[m["name"]]["axial_n"], m["name"])
               for m in g.members if F.is_bolted(m) and m["name"] in rule_rows]
     worst = max(bolted)
@@ -463,15 +565,20 @@ def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
                             "member": worst[1]}
     rows = check_reqs(d, data, reqs, key="beam_requirements", st=st)
     out["requirements"] = rows
+    # (a requirement on `buckling_ratio` reads `unresolved` where a bent
+    # member is compressed, so the lines below judge the app's ratios)
+    def buckles(key, case=None):
+        return [row["name"] for c in results[key]["cases"]
+                if case in (None, c["name"]) for row in c["members"]
+                if (row.get("buckling_ratio") or 0.0) > 1.0]
     for c_name in cases["rules"]:
         rid = sids["rule_ids"][c_name]
         r_ = [x for x in rows if x["requirement"].startswith(c_name)]
         c = [x for x in out["studies"]["rules"]["cases"]
              if x["case"] == c_name][0]
-        b_ok = all(r["buckling_ratio"] is None or r["buckling_ratio"] >= 1.0
-                   for nm, r in rule_rows.items() if r["buck_case"] == c_name)
         rules.append(R.report(
-            rid, bool(r_) and all(x["state"] == "pass" for x in r_) and b_ok,
+            rid, bool(r_) and all(x["state"] == "pass" for x in r_) and
+            not buckles("rules", c_name),
             {"case": c_name, "max_mpa": c["max_combined_stress_mpa"],
              "at": c["at"], "allowable_mpa": c["allowable_mpa"],
              "factor": c["factor"],
@@ -480,24 +587,18 @@ def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
             by="stage_frame (app)"))
     # the design cases as rows of the rules report (no rule asks them: a
     # frame that stops holding its suspension's loads must show there)
-    design_rows = {}
-    for key, (res, kind) in results.items():
-        if kind == "design":
-            design_rows[key] = B.member_rows(res, "design", g.members)
     for key in [k for k in sids if str(k).startswith("car ")]:
         c = out["studies"][key]["cases"][0]
         r_ = [x for x in rows if x["requirement"].startswith(key + ":")]
-        buck = min((r["buckling_ratio"] for r in design_rows[key].values()
-                    if r["buckling_ratio"]), default=None)
+        buck = out["studies"][key]["least_buckling_ratio"]
         fos = B.YIELD_4130 / c["max_combined_stress_mpa"]
         rules.append(R.report(
             design_rule_id(key),
             bool(r_) and all(x["state"] == "pass" for x in r_) and
-            (buck is None or buck >= B.DESIGN_FOS),
+            not buckles(key),
             {"fos_on_yield": round(fos, 2), "max_mpa": c[
                 "max_combined_stress_mpa"], "at": c["at"],
-             "least_buckling_ratio": None if buck is None else round(buck,
-                                                                     2)},
+             "least_buckling_ratio": buck},
             "app beam study (the frame as built, 4130)",
             by="stage_frame (app)"))
     out["need_ok"] = not out["over"]
@@ -513,8 +614,7 @@ def beam_studies(d, g, data, rules, st):
     """The frame's analysis, the app's beam study (fs_frame_beam): always
     build the analysis part, studies, and requirements, then run/reuse/skip
     each study via st.study according to the pipeline mode."""
-    struct = [m for m in g.members if m["role"] not in ("free", "floor")]
-    B.build_analysis_part(d, g, struct, STRUCTURAL_PART)
+    B.build_analysis_part(d, g, _structural(g), STRUCTURAL_PART)
     sids, cases = B.add_studies(d, g, "Frame", STRUCTURAL_PART)
     doc = slot_id(d, "Frame")
     sdoc = slot_id(d, STRUCTURAL_PART)
@@ -533,11 +633,8 @@ def beam_studies(d, g, data, rules, st):
                    source=source, **kw)
         reqs.append((r.get("id"), name, "pass"))
 
-    req("frame torsional stiffness (beam study)", doc, sids["torsion"],
-        "torsional_stiffness", {"kind": "at_least",
-                                "value": B.TORSION_TARGET},
-        "fs_spec TARGET: the front axle twisted against the rear",
-        rotation=sids["rotation"])
+    reqs.append((_torsion_requirement(d, sids),
+                 "frame torsional stiffness (beam study)", "pass"))
     for key in [k for k in sids if str(k).startswith("car ")]:
         req(f"{key}: least member factor (4130, beam study)", doc, sids[key],
             "factor_of_safety", {"kind": "at_least", "value": B.DESIGN_FOS},
@@ -578,9 +675,8 @@ def beam_studies(d, g, data, rules, st):
             unchecked = True
             continue
         kw = {"rotation": sids["rotation"]} if key == "torsion" else {}
-        res = d.call("study_results", id=sid, simulation=sim_id,
-                     nodes=True, **kw)
-        results[key] = (res, "rule" if key == "rules" else "design")
+        res = d.call("study_results", id=sid, simulation=sim_id, **kw)
+        results[key] = res
     wall = time.time() - t
 
     if unchecked:
@@ -662,7 +758,7 @@ def check_frame(st):
         st.data.update(copy.deepcopy(prev))
     g = F.design()
     F.place_templates(g)
-    ids = {"T 3.16.1"} | {r for _, r, _ in B.rule_cases(g)} | \
+    ids = {"T 3.16.1", SIZES_RULE} | {r for _, r, _ in B.rule_cases(g)} | \
         set(DESIGN_RULE_IDS)
     rules = [r for r in st.data.get("rules", []) if r["id"] not in ids]
 
@@ -681,28 +777,27 @@ def check_frame(st):
         if nm == "Torsion (beam, 4130)":
             sids["torsion"] = sr["id"]
             res = d.call("study_results", id=sr["id"], simulation=sim_full,
-                         nodes=True, rotation=rot)
-            results["torsion"] = (res, "design")
+                         rotation=rot)
+            results["torsion"] = res
         elif nm in car_by_title:
             key = car_by_title[nm]
             sids[key] = sr["id"]
-            res = d.call("study_results", id=sr["id"], simulation=sim_full,
-                         nodes=True)
-            results[key] = (res, "design")
+            results[key] = d.call("study_results", id=sr["id"],
+                                  simulation=sim_full)
     for sr in d.call("list_studies", simulation=sim_rules)["studies"]:
         if sr["name"].startswith("Rule cases ("):
             sids["rules"] = sr["id"]
-            res = d.call("study_results", id=sr["id"], simulation=sim_rules,
-                         nodes=True)
-            results["rules"] = (res, "rule")
+            results["rules"] = d.call("study_results", id=sr["id"],
+                                      simulation=sim_rules)
 
     reqs = [
         (r["id"], r["name"], "pass")
         for r in d.call("list_requirements")["requirements"]
         if (r.get("measure") or {}).get("kind") == "study_result"
     ]
-    _collect_beam_outputs(d, g, results, sids, cases, st.data, rules, reqs,
-                          st=st, wall=0.0)
+    beam = _collect_beam_outputs(d, g, results, sids, cases, st.data, rules,
+                                 reqs, st=st, wall=0.0)
+    sizes_row(g, st.data, rules, beam)
     joint_rows(g, st.data, rules)
     st.data["rules"] = rules
     st.data["checked_only"] = True
@@ -876,10 +971,15 @@ def main():
         ap.add_argument("--studies", action="store_true")
         ap.add_argument("--recompute", action="store_true")
     ap.add_argument("--size", action="store_true",
-                    help="re-size the members on the beam study (every "
-                    "member from its role's T 3.2.1 minimum) and write "
-                    "fs_frame_sizes.json before building")
+                    help="size the members on the beam studies (every "
+                    "member from its role's T 3.2.1 minimum), write "
+                    "fs_frame_sizes.json and stop; the next build builds "
+                    "them")
     args = ap.parse_args()
+    if args.size:
+        r = size_members(Client(port=args.port, timeout=600.0))
+        print(json.dumps(r, indent=1, default=_jsonable))
+        return
 
     out_dir = str(st.out) if st is not None else S.out_dir()
     os.makedirs(out_dir, exist_ok=True)
@@ -909,9 +1009,6 @@ def main():
         except (KeyError, ValueError):
             pass
 
-    if args.size:
-        with st.step("sizing on the beam study (fs_frame_sizes.json)"):
-            data["sizing"] = size_members(d)
     with st.step("design (node graph, sizes, rules)"):
         g = F.design()
         data["sizes"] = {"source": os.path.relpath(F.SIZES_JSON, ROOT),
@@ -1026,6 +1123,7 @@ def main():
     with st.step("beam study: torsion, the car's design cases, the rule "
                  "cases"):
         beam = beam_studies(d, g, data, rules, st)
+        sizes_row(g, data, rules, beam)
         joint_rows(g, data, rules)
         if beam:
             print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; "

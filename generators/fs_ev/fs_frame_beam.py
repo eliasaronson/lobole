@@ -436,31 +436,6 @@ def build_analysis_part(d, g, members, name):
     return out
 
 
-def resize(d, part, ids, members):
-    """Set each member's Pipe to its (od, wall): one batch."""
-    d.call("set_active_part", part=part)
-    calls = []
-    for m in members:
-        if m["name"] not in ids:
-            continue
-        calls.append({"method": "modify_feature", "params": {
-            "feature_id": ids[m["name"]]["pipe"], "feature": {
-                "type": "Pipe", "name": m["name"],
-                "path_id": ids[m["name"]]["path"],
-                "outer_diameter": m["od"], "wall_thickness": m["wall"]}}})
-    if not calls:
-        return
-    d.request("batch", {"calls": calls}, timeout=1800.0)
-    # a Pipe rebuilt by modify_feature comes back on the Default material
-    names = {m["name"] for m in members}
-    bodies = d.call("get_state")["bodies"]
-    d.request("batch", {"calls": [
-        {"method": "set_material",
-         "params": {"body": i, "material": F.MATERIAL}}
-        for i, b in enumerate(bodies) if b["name"] in names]},
-        timeout=600.0)
-
-
 def _v(p):
     return [float(c) for c in p]
 
@@ -616,65 +591,94 @@ def tsac_cog():
                      box["z"][0] + TSAC_COG_OVER_FLOOR])
 
 
-def add_studies(d, g, part, rule_part=None):
-    """The design studies on `part` (the whole frame, its own 4130) and the
-    rule study on `rule_part` (the structural members, T 3.2.4's welded
-    values). Returns ({key: study id, "rotation": the torsion probe},
-    {key: [case names]})."""
+def study_specs(g):
+    """The frame's studies as data: the torsion and the car's design cases
+    on the whole frame (its own 4130), and the rule cases on the structural
+    members (T 3.2.4's welded values). Each: {key, name, on: "full" |
+    "rules", supports [(point, None for pinned | the held axes)], gravity?,
+    couple? (the twisted points), cases [{name, allowable_mpa, loads
+    [(point, force, moment)]}], buckling (the factor on Euler's load),
+    material?}. add_studies writes them into the app and sizing_key
+    digests them: one source for both."""
     import fs_hardpoints as H
-    out, cases = {}, {}
-    d.call("set_active_part", part=part)
-    front = pickups_both(g, "front")
-    rear = pickups_both(g, "rear")
-    rot = {"points_mm": front, "axis_origin_mm": [0.0, 0.0, 0.0],
-           "axis_dir": [1.0, 0.0, 0.0]}
-    sid = d.call("add_study", name="Torsion (beam, 4130)", model="beam")["id"]
-    for q in rear:
-        d.call("add_load", study=sid, type="pinned", point_mm=q, link=True)
-    d.call("add_load", study=sid, type="couple", points_mm=front, link=True,
-           torque_nmm=TORQUE_NM * 1000.0, axis_origin_mm=[0.0, 0.0, 0.0],
-           axis_dir=[1.0, 0.0, 0.0], direction=[0.0, 0.0, 1.0])
-    out["torsion"], cases["torsion"] = sid, ["torsion 1000 N.m"]
-    out["rotation"] = rot
+    design = YIELD_4130 / DESIGN_FOS
+    out = [{"key": "torsion", "name": "Torsion (beam, 4130)", "on": "full",
+            "supports": [(q, None) for q in pickups_both(g, "rear")],
+            "couple": pickups_both(g, "front"),
+            "cases": [{"name": "torsion 1000 N.m", "allowable_mpa": design,
+                       "loads": []}],
+            "buckling": BUCKLING_MIN["design"]}]
     sprung = H.CAR_KG - UNSPRUNG_KG
     for name, loads in car_cases():
         tot = sum(np.asarray(f) for _, f, _ in loads)
-        mom = sum(np.cross(np.asarray(p), np.asarray(f)) +
-                  (np.asarray(m) if m is not None else 0.0)
-                  for p, f, m in loads)
         # the sprung masses' effective gravity (their weight and their
         # inertia, m/s^2): the tire forces carry both, so they balance it
         a = -tot / sprung
-        if name.startswith("bump"):
-            cog_x = -mom[1] / tot[2]
-            out["sprung_cog_x_mm"] = cog_x
-        sid = d.call("add_study", name=f"Car {name} (beam, 4130)",
-                     model="beam")["id"]
-        d.call("set_study", id=sid, gravity=_v(a))   # the tubes' own mass
-        for q, dofs in three_two_one(g):
-            d.call("add_load", study=sid, type="held", point_mm=q,
-                   link=True, hold=dofs)
         rest = [(p, tuple(k * a), None) for p, k in rest_masses(
             g, sprung_cog())]
-        _add_loads(d, sid, on_tabs(g, loads) + driver_loads(g, a) +
-                   tsac_tab_loads(g, a) + rest)
-        key = "car " + name
-        out[key], cases[key] = sid, [name]
-    if rule_part:
-        d.call("set_active_part", part=rule_part)
-        rc = rule_cases(g)
-        sid = d.call("add_study", name="Rule cases (beam, T 3.2.4 welded, "
-                     "T 3.2.5 structural members)", model="beam",
-                     material=WELDED)["id"]
-        d.call("set_study", id=sid, load_cases=[{"name": n} for n, _, _ in rc])
-        for q in _hold_points(g):
-            d.call("add_load", study=sid, type="pinned", point_mm=_v(q),
-                   link=True)
-        for name, _, loads in rc:
-            _add_loads(d, sid, loads, case=name)
-        out["rules"] = sid
-        cases["rules"] = [n for n, _, _ in rc]
-        out["rule_ids"] = {n: rid for n, rid, _ in rc}
+        out.append({
+            "key": "car " + name, "name": f"Car {name} (beam, 4130)",
+            "on": "full", "supports": three_two_one(g),
+            "gravity": _v(a),                        # the tubes' own mass
+            "cases": [{"name": name, "allowable_mpa": design,
+                       "loads": on_tabs(g, loads) + driver_loads(g, a) +
+                       tsac_tab_loads(g, a) + rest}],
+            "buckling": BUCKLING_MIN["design"]})
+    out.append({
+        "key": "rules", "name": "Rule cases (beam, T 3.2.4 welded, "
+        "T 3.2.5 structural members)", "on": "rules", "material": WELDED,
+        "supports": [(_v(q), None) for q in _hold_points(g)],
+        "cases": [{"name": n, "allowable_mpa": rule_allowable(n),
+                   "loads": loads} for n, _, loads in rule_cases(g)],
+        "buckling": BUCKLING_MIN["rule"]})
+    return out
+
+
+def add_studies(d, g, part, rule_part):
+    """study_specs in the app: the design studies on `part`, the rule study
+    on `rule_part`, each case stating what its members are held to (the
+    rows' stress_ratio and buckling_ratio, the requirements and
+    size_members read it). Returns ({key: study id, "rotation": the torsion
+    probe, "rule_ids": {case: rule}}, {key: [case names]})."""
+    out, cases = {}, {}
+    for spec in study_specs(g):
+        key = spec["key"]
+        d.call("set_active_part", part=part if spec["on"] == "full"
+               else rule_part)
+        kw = {"material": spec["material"]} if "material" in spec else {}
+        sid = d.call("add_study", name=spec["name"], model="beam",
+                     **kw)["id"]
+        limits = {"buckling_safety_factor": spec["buckling"]}
+        if spec.get("gravity") is not None:
+            limits["gravity"] = spec["gravity"]
+        if len(spec["cases"]) > 1:
+            limits["load_cases"] = [
+                {"name": c["name"], "allowable_mpa": c["allowable_mpa"]}
+                for c in spec["cases"]]
+        else:
+            limits["allowable_mpa"] = spec["cases"][0]["allowable_mpa"]
+        d.call("set_study", id=sid, **limits)
+        for q, hold in spec["supports"]:
+            if hold is None:
+                d.call("add_load", study=sid, type="pinned", point_mm=_v(q),
+                       link=True)
+            else:
+                d.call("add_load", study=sid, type="held", point_mm=_v(q),
+                       link=True, hold=hold)
+        if spec.get("couple"):
+            axis = {"axis_origin_mm": [0.0, 0.0, 0.0],
+                    "axis_dir": [1.0, 0.0, 0.0]}
+            d.call("add_load", study=sid, type="couple",
+                   points_mm=spec["couple"], link=True,
+                   torque_nmm=TORQUE_NM * 1000.0, direction=[0.0, 0.0, 1.0],
+                   **axis)
+            out["rotation"] = {"points_mm": spec["couple"], **axis}
+        for c in spec["cases"]:
+            _add_loads(d, sid, c["loads"],
+                       case=c["name"] if len(spec["cases"]) > 1 else None)
+        out[key] = sid
+        cases[key] = [c["name"] for c in spec["cases"]]
+    out["rule_ids"] = {n: rid for n, rid, _ in rule_cases(g)}
     return out, cases
 
 
@@ -692,33 +696,6 @@ def _merge(loads):
             for k, v in acc.items()]
 
 
-def run(d, part, sid, rotation=None):
-    d.call("set_active_part", part=part)
-    d.call("run_study", id=sid, recompute=True)
-    kw = {"rotation": rotation} if rotation else {}
-    return d.call("study_results", id=sid, nodes=True, **kw)
-
-
-def _end_nodes(res, members):
-    """Each straight member's two end nodes (where its modelled span ends),
-    as indices into a case's `nodes`."""
-    xyz = np.array([n["at_mm"] for n in res["cases"][0]["nodes"]])
-    span = {m["name"]: m["modelled_mm"] for m in res["frame"]["members"]}
-    out = {}
-    for m in members:
-        if len(m["points"]) != 2 or m["name"] not in span:
-            continue
-        a, b = np.asarray(m["points"][0]), np.asarray(m["points"][1])
-        L = np.linalg.norm(b - a)
-        e = (b - a) / L
-        ends = []
-        for s in span[m["name"]]:
-            q = a + e * s
-            ends.append(int(np.argmin(np.linalg.norm(xyz - q, axis=1))))
-        out[m["name"]] = (ends, e)
-    return out
-
-
 # Each rule case's allowable, T 3.2.4's welded values: T 4.5.3 and T 4.5.4
 # ask the anchorages to SUPPORT their loads (no failure), so the welded
 # ULTIMATE, 300 MPa, as fs_frame_fem judged them; T 5.5.2 checks the same
@@ -734,78 +711,27 @@ def rule_allowable(case_name):
         WELDED["yield_mpa"]
 
 
-def _buckling_lengths(res, members):
-    """Each straight member's longest run between the joints along it (a
-    joint braces it there), pinned-pinned: Euler's length."""
-    span = {m["name"]: m["modelled_mm"] for m in res["frame"]["members"]}
-    at = {}
-    for j in res["frame"]["joints"]:
-        for nm in j["members"]:
-            at.setdefault(nm, []).append(np.asarray(j["at_mm"], float))
-    out = {}
-    for m in members:
-        if len(m["points"]) != 2 or m["name"] not in span:
-            continue
-        a, b = (np.asarray(q, float) for q in m["points"])
-        e = (b - a) / np.linalg.norm(b - a)
-        s0, s1 = span[m["name"]]
-        ts = sorted({s0, s1} | {float((p - a) @ e) for p in
-                                at.get(m["name"], [])
-                                if s0 - 1.0 <= (p - a) @ e <= s1 + 1.0})
-        out[m["name"]] = max(t1 - t0 for t0, t1 in zip(ts, ts[1:]))
-    return out
-
-
-def member_rows(res, kind, members):
-    """Per member: the worst ratio of its combined stress to its allowable
-    over the result's cases, the case, and the Euler ratio of its worst
-    compression. kind: 'rule' (180 MPa welded, E 200) or 'design' (4130:
-    435 / 1.5 = 290 MPa, E 205).
-
-    The result's `axial_n` is a magnitude, so a straight member's sign is
-    read from its end nodes' motion: shortening is compression (its axial
-    force is constant along it, no load lands between its ends)."""
-    from fs_rules import section_props
-    allow = WELDED["yield_mpa"] / RULE_FOS if kind == "rule" else \
-        YIELD_4130 / DESIGN_FOS
-    E = (WELDED["young_gpa"] if kind == "rule" else E_4130) * 1000.0
-    span = {m["name"]: m["modelled_mm"][1] - m["modelled_mm"][0]
-            for m in res["frame"]["members"]}
-    by = {m["name"]: m for m in members}
-    ends = _end_nodes(res, members)
-    bay = _buckling_lengths(res, members)
+def member_rows(res):
+    """Per member, its worst use over the result's cases of what each case
+    allows (add_studies states it: `allowable_mpa` and
+    `buckling_safety_factor`), the app's own ratios: {name: {util, case,
+    stress_mpa, buckling, buck_case, axial_n}}. `buckling` is the demand
+    over Euler's load with the case's factor in it (at or under 1 holds),
+    None for a bent member, which no Euler load describes: the hoops."""
     out = {}
     for c in res["cases"]:
-        U = np.array([n["displacement_mm"] for n in c["nodes"]])
         for row in c["members"]:
-            nm = row["name"]
-            m = by.get(nm)
-            if m is None:
-                continue
-            al = rule_allowable(c["name"]) if kind == "rule" else allow
-            util = row["combined_stress_mpa"] / al
-            n = row["axial_n"]
-            buck = None
-            if nm in ends:
-                (i0, i1), e = ends[nm]
-                stretch = float(np.dot(U[i1] - U[i0], e))
-                if stretch < 0.0 and n > 1.0:
-                    _, i = section_props(m["od"], m["wall"])
-                    pcr = math.pi ** 2 * E * i / bay.get(nm, span[nm]) ** 2
-                    buck = pcr / n
-            r = out.setdefault(nm, {"util": 0.0, "case": None,
-                                    "buckling_ratio": None, "buck_case": None,
-                                    "axial_n": 0.0})
-            if util > r["util"]:
-                r.update(util=util, case=c["name"],
+            r = out.setdefault(row["name"], {
+                "util": 0.0, "case": None, "buckling": None,
+                "buck_case": None, "axial_n": 0.0})
+            if row["stress_ratio"] > r["util"]:
+                r.update(util=row["stress_ratio"], case=c["name"],
                          stress_mpa=row["combined_stress_mpa"])
-            r["axial_n"] = max(r["axial_n"], n)
-            if buck is not None and (r["buckling_ratio"] is None or
-                                     buck < r["buckling_ratio"]):
-                r.update(buckling_ratio=buck, buck_case=c["name"])
-    for r in out.values():
-        r["kind"] = kind
-        r["allowable_mpa"] = allow
+            r["axial_n"] = max(r["axial_n"], row["axial_n"])
+            b = row.get("buckling_ratio")
+            if b is not None and (r["buckling"] is None or
+                                  b > r["buckling"]):
+                r.update(buckling=b, buck_case=c["name"])
     return out
 
 
@@ -832,164 +758,91 @@ LADDERS = {
 TORSION_TARGET = S.TARGET["torsional_stiffness_nm_per_deg"]
 
 
-def _pair_names(name):
-    base = name[:-2] if name[-2:] in (" L", " R") else name
-    return {name, base + " L", base + " R"}
 
 
-def need_ratios(results, members):
-    """Per member the largest demand over every study: utilisation
-    (stress / allowable) and the buckling minimum over Euler's ratio."""
+def need_ratios(results):
+    """Per member its worst ratio over every study, stress or buckling:
+    {name: (ratio, (study, case, "stress" | "buckling"))}."""
     out = {}
-    for key, (res, kind) in results.items():
-        for nm, r in member_rows(res, kind, members).items():
-            need = r["util"]
-            why = (key, r["case"], "stress")
-            if r["buckling_ratio"]:
-                b = BUCKLING_MIN[kind] / r["buckling_ratio"]
-                if b > need:
-                    need, why = b, (key, r["buck_case"], "buckling")
-            if need > out.get(nm, (0.0,))[0]:
-                out[nm] = (need, why)
+    for key, res in results.items():
+        for nm, r in member_rows(res).items():
+            for v, case, why in ((r["util"], r["case"], "stress"),
+                                 (r["buckling"], r["buck_case"],
+                                  "buckling")):
+                if v is not None and v > out.get(nm, (0.0,))[0]:
+                    out[nm] = (v, (key, case, why))
     return out
 
 
-def run_all(d, sids, parts):
-    out = {}
-    for key, sid in sids.items():
-        if not isinstance(sid, int):
-            continue
-        part = parts["rules"] if key == "rules" else parts["full"]
-        res = run(d, part, sid, sids["rotation"] if key == "torsion"
-                  else None)
-        out[key] = (res, "rule" if key == "rules" else "design")
-    return out
-
-
-def torsion_of(results):
-    c = results["torsion"][0]["cases"][0]
+def torsion_of(res):
+    c = res["cases"][0]
     return c["rotation"]["torsional_stiffness_nm_per_deg"]
 
 
-def size(d, g, parts, ids, sids, log=print, max_iter=30):
-    """Step members up their LADDERS until every case holds every member
-    (need <= 1) and the torsion reaches TORSION_TARGET. A left/right pair
-    moves together. Each round resizes the analysis parts' Pipes in place
-    (one batch a part) and re-runs every study. Returns the log."""
-    by = {m["name"]: m for m in g.members}
-    steps = []
-    for it in range(max_iter):
-        results = run_all(d, sids, parts)
-        need = need_ratios(results, g.members)
-        k = torsion_of(results)
-        over = {nm: v for nm, v in need.items() if v[0] > 1.0 + 1e-9}
-        moved = []
-        stuck = []
-        for nm in sorted(over):
-            for n2 in _pair_names(nm):
-                m = by.get(n2)
-                if m is None or n2 in moved:
-                    continue
-                lad = LADDERS[m["role"]]
-                cur = (m["od"], m["wall"])
-                i = lad.index(cur) if cur in lad else -1
-                if i + 1 < len(lad):
-                    m["od"], m["wall"] = lad[i + 1]
-                    m["size"] = F.size_name(*lad[i + 1])
-                    moved.append(n2)
-                else:
-                    stuck.append(n2)
-        if stuck and not moved:
-            # a member at the top of its ladder still over: the members
-            # sharing that case's load path, the hardest-working first,
-            # take more of it (a stiffer neighbour unloads it)
-            moved = _relieve(results, over, stuck, by)
-        if not moved and k < TORSION_TARGET:
-            # torsion: the members working hardest in the torsion case
-            # (strain energy in bending, axial and torsion, per kg more)
-            moved = _stiffen(results, g, by)
-        row = {"round": it + 1, "torsion_nm_per_deg": round(k),
-               "mass_kg": round(frame_kg(g), 2),
-               "over": {nm: [round(v[0], 2)] + list(v[1])
-                        for nm, v in over.items()},
-               "upsized": sorted(moved), "at_top_of_ladder": sorted(stuck)}
-        steps.append(row)
-        log(f"   round {it + 1}: {len(over)} over, torsion {k:.0f}, "
-            f"{frame_kg(g):.2f} kg; up {len(moved)}: {sorted(moved)[:6]}"
-            f"{' stuck ' + str(stuck) if stuck else ''}")
-        if not moved:
-            break
-        for key in ("full", "rules"):
-            resize(d, parts[key], ids[key], [by[n] for n in moved])
-    return {"rounds": steps, "final": steps[-1]}
+def pairs(members):
+    """Each member's name with its mirror image's: one size for both."""
+    names = [m["name"] for m in members]
+    out = []
+    for n in names:
+        if n.endswith(" L") and n[:-2] + " R" in names:
+            out.append([n, n[:-2] + " R"])
+        elif not (n.endswith(" R") and n[:-2] + " L" in names):
+            out.append([n])
+    return out
 
 
-def _relieve(results, over, stuck, by, floor=0.7):
-    moved = []
-    for nm in stuck:
-        key, case = over[nm][1][0], over[nm][1][1]
-        res, kind = results[key]
-        c = [c for c in res["cases"] if c["name"] == case][0]
-        allow = rule_allowable(case) if kind == "rule" else \
-            YIELD_4130 / DESIGN_FOS
-        rows = sorted(c["members"], key=lambda r: -r["combined_stress_mpa"])
-        for r in rows:
-            if r["combined_stress_mpa"] / allow < floor:
-                break
-            for n2 in _pair_names(r["name"]):
-                m = by.get(n2)
-                if m is None or n2 in moved or n2 in stuck:
-                    continue
-                lad = LADDERS[m["role"]]
-                cur = (m["od"], m["wall"])
-                i = lad.index(cur) if cur in lad else -1
-                if i + 1 < len(lad):
-                    m["od"], m["wall"] = lad[i + 1]
-                    m["size"] = F.size_name(*lad[i + 1])
-                    moved.append(n2)
-            if moved:
-                break
-    return moved
+def size_request(g, sids, sims):
+    """`size_members`' request on the frame's studies: every member may
+    climb its role's ladder, a left and right pair together, and the
+    torsion is a stiffness to reach (a requirement on the torsion study,
+    `sids["torsion_requirement"]`)."""
+    by_role = {}
+    for m in g.members:
+        by_role.setdefault(m["role"], []).append(m["name"])
+    return {
+        "studies": [{"simulation": sims["rules" if key == "rules" else
+                                        "full"], "study": sid}
+                    for key, sid in sids.items()
+                    if key == "rules" or key == "torsion" or
+                    key.startswith("car ")],
+        "ladders": [{"members": names,
+                     "sizes": [F.size_name(*z) for z in LADDERS[role]]}
+                    for role, names in sorted(by_role.items())],
+        "groups": [p for p in pairs(g.members) if len(p) > 1],
+        "stiffness": [sids["torsion_requirement"]]}
 
 
-def _stiffen(results, g, by, n=2):
-    """The torsion case's hardest-working members, by strain energy over
-    each one's mass per metre: the next pair (or two) up the ladder."""
-    from fs_rules import section_props
-    res = results["torsion"][0]
-    E = E_4130 * 1000.0
-    Gm = E / (2.0 * 1.29)
-    span = {m["name"]: m["modelled_mm"][1] - m["modelled_mm"][0]
-            for m in res["frame"]["members"]}
-    score = []
-    for row in res["cases"][0]["members"]:
-        m = by.get(row["name"])
-        if m is None:
-            continue
-        lad = LADDERS[m["role"]]
-        cur = (m["od"], m["wall"])
-        i = lad.index(cur) if cur in lad else -1
-        if i + 1 >= len(lad):
-            continue
-        a, i_ = section_props(m["od"], m["wall"])
-        L = span.get(row["name"], 0.0)
-        u = L * (row["axial_n"] ** 2 / (2 * E * a) +
-                 row["moment_nmm"] ** 2 / (2 * E * i_) +
-                 row["torque_nmm"] ** 2 / (2 * Gm * 2 * i_))
-        a2, _ = section_props(*lad[i + 1])
-        score.append((u / max(L * (a2 - a), 1e-9), row["name"]))
-    score.sort(reverse=True)
-    moved = []
-    for _, nm in score:
-        if len(moved) >= 2 * n:
-            break
-        for n2 in _pair_names(nm):
-            m = by.get(n2)
-            if m is None or n2 in moved:
-                continue
-            lad = LADDERS[m["role"]]
-            i = lad.index((m["od"], m["wall"]))
-            m["od"], m["wall"] = lad[i + 1]
-            m["size"] = F.size_name(*lad[i + 1])
-            moved.append(n2)
-    return moved
+# ---------------------------------------------------------------------------
+# whose frame a set of sizes is
+def sizing_key(g):
+    """A digest of everything the sizes were found on: the members (their
+    centrelines, bends, roles and sizes), every study's supports and loads,
+    what each case allows, the ladders. fs_frame_sizes.json carries its
+    frame's, and the frame stage holds it to the frame it builds: a pickup,
+    a post, a mass or a load case that moved since makes the file another
+    frame's, with or without studies run."""
+    import hashlib
+    import json
+
+    def r(v, n):
+        return [round(float(c), n) + 0.0 for c in v]
+    loads = {}
+    for spec in study_specs(g):
+        loads[spec["key"]] = {
+            "gravity": None if spec.get("gravity") is None
+            else r(spec["gravity"], 2),
+            "supports": [[r(p, 1), hold] for p, hold in spec["supports"]],
+            "cases": [[c["name"], c["allowable_mpa"], [
+                [r(p, 1), r(f, 0), None if m is None else
+                 [round(x / 1000.0) + 0.0 for x in m]]
+                for p, f, m in _merge(c["loads"])]] for c in spec["cases"]],
+            "couple": None if spec.get("couple") is None else
+            [r(p, 1) for p in spec["couple"]],
+            "buckling": spec["buckling"], "material": spec.get("material")}
+    body = {"members": [[m["name"], m["role"], m["od"], m["wall"],
+                         m["former"], [r(p, 1) for p in m["points"]]]
+                        for m in g.members],
+            "loads": loads, "torsion": TORSION_TARGET,
+            "ladders": {k: [list(z) for z in v] for k, v in LADDERS.items()}}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()) \
+        .hexdigest()[:16]

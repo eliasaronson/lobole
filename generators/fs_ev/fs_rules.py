@@ -1021,6 +1021,9 @@ DESIGN = [
     Rule("Frame design bump 3 g", "the frame under a 3 g bump on all four "
          "wheels: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
          {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+    Rule("Frame sizes (design)", "fs_frame_sizes.json was found on the frame "
+         "and the loads as built, or this build's beam studies hold every "
+         "member at them", {}, "calc", "stage_frame"),
     Rule("SES MH", "the SES main hoop case (6 kN lateral, 5 kN fore-aft, 9 kN "
          "down at the top) on the whole frame: no yield at the welds, top "
          "deflection <= 25 mm (a design requirement here; the load is the "

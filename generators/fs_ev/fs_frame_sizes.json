@@ -1,7 +1,7 @@
 {
- "left_over": {},
- "mass_kg_centrelines": 43.45,
- "rounds": 3,
+ "mass_kg_centrelines": 43.46,
+ "passes": 1,
+ "sized_on": "07d7adeb411581f8",
  "sizes": {
   "Bulkhead support upper L": [
    25.4,
@@ -23,6 +23,14 @@
    25.4,
    2.4
   ],
+  "Rear bay post 2 L": [
+   19.05,
+   1.245
+  ],
+  "Rear bay post 2 R": [
+   19.05,
+   1.245
+  ],
   "Rear lower rail L": [
    25.4,
    2.4
@@ -32,6 +40,6 @@
    2.4
   ]
  },
- "torsion_nm_per_deg": 3282,
- "what": "the FS EV frame's members above their role's T 3.2.1 minimum (fs_spec.TUBE), from the app's beam study: stage_frame.py --size writes it"
+ "torsion_nm_per_deg": 3265,
+ "what": "the FS EV frame's members above their role's T 3.2.1 minimum (fs_spec.TUBE), by the app's size_members on the frame's beam studies: stage_frame.py --size writes it"
 }

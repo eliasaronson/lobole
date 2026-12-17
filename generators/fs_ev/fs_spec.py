@@ -218,7 +218,7 @@ HELMET_LINE_DESIGN_MM = 55.0
 # Tube per member ROLE: the T 3.2.1 Table 2 row it is judged on, and the
 # lightest round in the app's stock table (src/core/tube/Rules.cpp
 # StructuralRounds) that meets that row. Every member STARTS here; the beam
-# study's sizing (fs_frame_beam.size, stage_frame.py --size) steps a member
+# study's sizing (the app's size_members, stage_frame.py --size) steps a member
 # up only where a load needs it, and its answer is fs_frame_sizes.json.
 #   hoops + shoulder harness bar (wall 2.0, A 173, I 11 320): 25.4 x 2.4
 #     (A 173.4, I 11 592) or 30 x 2 (A 175.9, I 17 329), the same mass a
