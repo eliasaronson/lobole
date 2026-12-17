@@ -1818,6 +1818,39 @@ double FreewheelNotch(const Relation& r) {
 }
 } // namespace
 
+std::optional<double>
+ThreadRatio(const Relation& r, const PartResolver& partById, std::string* why) {
+  const Document* doc = partById ? partById(r.threadPart, 0) : nullptr;
+  const ThreadFeature* thread = nullptr;
+  if (doc)
+    for (size_t i = 0; i < doc->GetFeatures().size(); ++i) {
+      if (doc->EffectiveRollback() >= 0 &&
+          i >= static_cast<size_t>(doc->EffectiveRollback()))
+        break;
+      const auto& f = doc->GetFeatures()[i];
+      if (f->GetId() == r.threadFeature && !doc->EffectiveSuppressed(i))
+        thread = dynamic_cast<const ThreadFeature*>(f.get());
+    }
+  if (!thread || thread->IsSuppressed() || r.kind != RelationKind::Screw ||
+      !thread->GetError().empty()) {
+    if (why)
+      *why = "screw thread reference is missing, invalid or unsupported";
+    return std::nullopt;
+  }
+  // The table's pitch for a known designation, else the custom thread's
+  // own -- what every printed thread is (PrintedThreadFor models one so).
+  // A left-hand thread advances the other way for the same turn.
+  const auto spec = threads::Lookup(thread->designation);
+  const double pitch = spec ? spec->pitch : thread->pitch;
+  if (!(pitch > 0.0)) {
+    if (why)
+      *why = "the screw's thread has no pitch";
+    return std::nullopt;
+  }
+  return (thread->rightHanded ? 1.0 : -1.0) * pitch /
+         (2.0 * 3.14159265358979323846);
+}
+
 std::shared_ptr<const cammech::PreparedMotion>
 CamProfileMotion(const Relation& r, const PartResolver& partById,
                  std::string* why) {
@@ -2007,33 +2040,10 @@ int PropagateRelations(AssemblyDocument& asmDoc, uint64_t drivenMateId,
         r.error = "thread-backed relation needs a part resolver";
         continue;
       }
-      const Document* doc = partById(r.threadPart, 0);
-      const ThreadFeature* thread = nullptr;
-      if (doc)
-        for (size_t i = 0; i < doc->GetFeatures().size(); ++i) {
-          if (doc->EffectiveRollback() >= 0 &&
-              i >= static_cast<size_t>(doc->EffectiveRollback()))
-            break;
-          const auto& f = doc->GetFeatures()[i];
-          if (f->GetId() == r.threadFeature && !doc->EffectiveSuppressed(i))
-            thread = dynamic_cast<const ThreadFeature*>(f.get());
-        }
-      if (!thread || thread->IsSuppressed() || r.kind != RelationKind::Screw ||
-          !thread->GetError().empty()) {
-        r.error = "screw thread reference is missing, invalid or unsupported";
+      const auto ratio = ThreadRatio(r, partById, &r.error);
+      if (!ratio)
         continue;
-      }
-      // The table's pitch for a known designation, else the custom thread's
-      // own -- what every printed thread is (PrintedThreadFor models one so).
-      // A left-hand thread advances the other way for the same turn.
-      const auto spec = threads::Lookup(thread->designation);
-      const double pitch = spec ? spec->pitch : thread->pitch;
-      if (!(pitch > 0.0)) {
-        r.error = "the screw's thread has no pitch";
-        continue;
-      }
-      r.ratio = (thread->rightHanded ? 1.0 : -1.0) * pitch /
-                (2.0 * 3.14159265358979323846);
+      r.ratio = *ratio;
     }
     const Mate* a = asmDoc.FindMateById(r.mateA);
     const Mate* b = asmDoc.FindMateById(r.mateB);

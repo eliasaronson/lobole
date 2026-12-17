@@ -1312,6 +1312,16 @@ add_test(NAME assembly_cut_smoke
 set_tests_properties(assembly_cut_smoke PROPERTIES LABELS "assembly;assembly_cut"
                      TIMEOUT 120)
 
+# An answer kept for its inputs after one of them changed: motion runs and
+# requirement evidence under assembly cuts and moved Frames
+# (docs/simulation/README.md#studies-as-jobs). Headless.
+add_test(NAME stale_answers_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/stale_answers_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(stale_answers_smoke PROPERTIES
+                     LABELS "assembly;assembly_cut;motion;requirements"
+                     TIMEOUT 120)
+
 # Pushing an assembly cut into its parts over the RPC: refusals that change
 # nothing, the lid then every placement of the base weighed before and after,
 # one undo (docs/assemblies/README.md#pushing-a-cut-into-the-parts).

@@ -731,8 +731,8 @@ exactly what the measure reads:
 | `study_probe`, `study_result` | the study's (`fem::StudyInputKey`: the study with its expressions evaluated, the part's B-Rep, names and materials, and its simulation's geometry step: [the geometry step](../simulation/README.md#the-geometry-step)) |
 | `motion_clean`, `follower`, a clearance or a seal over a study | the motion study's (`motion::InputKey`) |
 | `route` | the assembly's content (any part may be its neighbour), and with `study` the motion study's too |
-| `clearance`, `contact`, `seal` | the two occurrences as saved and what each places |
-| the other assembly measures | the assembly's content through every sub-assembly and every placed part's bodies (`motion::AssemblyInputKey`), with each placed part's tolerances and print process |
+| `clearance`, `contact`, `seal` | the two occurrences as saved, what each places, and the assembly's cuts that may reach either |
+| the other assembly measures | the assembly's content, its cuts among it, through every sub-assembly, what its mates and relations read of the parts, and every placed part's bodies (`motion::AssemblyInputKey`), with each placed part's tolerances and print process |
 | `mass`, `volume`, `centre_of_mass`, `moment_of_inertia` of a part | its bodies, tolerances and print process, and its part mass |
 | `mass`, `centre_of_mass`, `moment_of_inertia` of an assembly | as the other assembly measures, with the mass items and mass groups of it and of every sub-assembly it places |
 | `check_literals` | the part's features, bodies and variables, and the project's variables |

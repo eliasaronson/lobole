@@ -53,6 +53,84 @@ void HashAssembly(inputhash::Hasher& h, const AssemblyDocument& d) {
   for (const Configuration& c : d.GetConfigurations())
     h.Json(DocumentIO::ConfigurationToJson(c));
   h.U64(d.ActiveConfiguration());
+  // Only when there are any, so an assembly without cuts keeps its hash.
+  if (!d.GetCuts().empty()) {
+    h.Str("cuts");
+    h.U64(d.GetCuts().size());
+    for (const AssemblyCut& c : d.GetCuts())
+      h.Json(DocumentIO::AssemblyCutToJson(c));
+  }
+}
+
+// What an assembly's mates and relations read of the parts beside their
+// bodies: where the Frames, datums and hole patterns its mates stand on are,
+// the motion of a cam's profile, a screw relation's thread. A hinge whose two
+// frames move alike moves no body and no placement, and turns about another
+// axis. Only when it reads any, so the others keep their hash.
+void HashRead(inputhash::Hasher& h, const AssemblyDocument& d,
+              const assembly::PartResolver& parts,
+              const assembly::AssemblyResolver& assemblies) {
+  inputhash::Hasher read;
+  bool any = false;
+  // To the nanometre, axes to 1e-9: one read through a sub-assembly's inner
+  // poses lands a few ULP off after a solve, and is the same frame.
+  const auto round = [&read](double v, double per) {
+    read.U64(static_cast<uint64_t>(std::llround(v * per)));
+  };
+  for (const Mate& m : d.GetMates())
+    for (const Connector* c : {&m.a, &m.b}) {
+      if (c->anchor.frameId == 0 && c->anchor.patternId == 0)
+        continue;
+      any = true;
+      const auto frame =
+          parts
+              ? assembly::ConnectorLocalFrame(*c, d, parts, nullptr, assemblies)
+              : std::nullopt;
+      read.U64(frame ? 1 : 0);
+      if (frame)
+        for (int col = 0; col < 4; col++)
+          for (int row = 0; row < 3; row++)
+            round((*frame)[col][row], col == 3 ? 1e6 : 1e9);
+    }
+  for (const Relation& r : d.GetRelations()) {
+    if (r.profilePart != 0 || r.profileFeature != 0) {
+      any = true;
+      std::string why;
+      const auto motion = assembly::CamProfileMotion(r, parts, &why);
+      read.U64(motion ? 1 : 0);
+      if (motion)
+        for (int k = 0; k < 720; k++)
+          round(motion->At(0.5 * k).s, 1e9);
+    }
+    if (r.threadPart != 0 || r.threadFeature != 0) {
+      any = true;
+      const auto ratio = assembly::ThreadRatio(r, parts);
+      read.U64(ratio ? 1 : 0);
+      round(ratio.value_or(0.0), 1e9);
+    }
+  }
+  if (any) {
+    h.Str("read");
+    h.U64(read.Digest());
+  }
+}
+
+// The assembly and every sub-assembly under it, with what their mates and
+// relations read of the parts.
+void HashAssemblies(inputhash::Hasher& h, const AssemblyDocument& top,
+                    const assembly::PartResolver& parts,
+                    const assembly::AssemblyResolver& assemblies) {
+  HashAssembly(h, top);
+  HashRead(h, top, parts, assemblies);
+  for (const auto& [id, version] :
+       assembly::SubtreeVersions(top, parts, assemblies)) {
+    (void)version; // session-local: the content is what is hashed
+    if (const AssemblyDocument* sub = assemblies ? assemblies(id) : nullptr) {
+      h.U64(id);
+      HashAssembly(h, *sub);
+      HashRead(h, *sub, parts, assemblies);
+    }
+  }
 }
 
 } // namespace
@@ -70,8 +148,6 @@ uint64_t AssemblyDigest(const AssemblyDocument& asmDoc) {
   }
   inputhash::Hasher h;
   HashAssembly(h, asmDoc);
-  for (const AssemblyCut& c : asmDoc.GetCuts())
-    h.Json(DocumentIO::AssemblyCutToJson(c));
   const uint64_t digest = h.Digest();
   std::lock_guard lock(mutex);
   if (memo.size() > 4096)
@@ -96,15 +172,7 @@ uint64_t InputKey(const AssemblyDocument& asmDoc,
   definition.erase("name"); // a label: two studies alike share an answer
   definition.erase("id");
   h.Json(definition);
-  HashAssembly(h, asmDoc);
-  for (const auto& [id, version] :
-       assembly::SubtreeVersions(asmDoc, parts, assemblies)) {
-    (void)version; // session-local: the content is what is hashed
-    if (const AssemblyDocument* sub = assemblies ? assemblies(id) : nullptr) {
-      h.U64(id);
-      HashAssembly(h, *sub);
-    }
-  }
+  HashAssemblies(h, asmDoc, parts, assemblies);
   for (const auto& [part, configuration] :
        assembly::SubtreePartConfigurations(asmDoc, assemblies)) {
     h.U64(part);
@@ -157,15 +225,7 @@ uint64_t AssemblyInputKey(const AssemblyDocument& asmDoc,
   }
   inputhash::Hasher h;
   h.Str("assembly/1");
-  HashAssembly(h, asmDoc);
-  for (const auto& [id, version] :
-       assembly::SubtreeVersions(asmDoc, parts, assemblies)) {
-    (void)version;
-    if (const AssemblyDocument* sub = assemblies ? assemblies(id) : nullptr) {
-      h.U64(id);
-      HashAssembly(h, *sub);
-    }
-  }
+  HashAssemblies(h, asmDoc, parts, assemblies);
   for (const auto& [part, configuration] :
        assembly::SubtreePartConfigurations(asmDoc, assemblies)) {
     h.U64(part);

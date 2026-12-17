@@ -371,6 +371,12 @@ double RelationValue(const Relation& r, double drivingValue);
 std::shared_ptr<const cammech::PreparedMotion>
 CamProfileMotion(const Relation& r, const PartResolver& partById,
                  std::string* why);
+// A thread-backed screw relation's mm per radian, its thread's pitch read
+// from the Thread feature it names (`threadPart`, `threadFeature`), negative
+// for a left hand; nothing, with `*why`, when that thread is not to be had.
+std::optional<double> ThreadRatio(const Relation& r,
+                                  const PartResolver& partById,
+                                  std::string* why = nullptr);
 [[nodiscard]] double MateDofValue(const Mate& m, MateDof dof);
 void SetMateDof(Mate& m, MateDof dof, double value);
 

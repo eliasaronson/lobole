@@ -716,8 +716,11 @@ numbers for them, thread regions and face names, and:
   its placement, every mate with its current value -- a run walks from the
   pose the document is in to its first sample, and where that walk begins
   picks a linkage's branch, so a scrub or a drag moves the next run's
-  inputs --, relations, configurations and the active one, through every
-  sub-assembly, and every placed (part, configuration). A `leave_at` is
+  inputs --, relations, configurations and the active one, and the
+  assembly's cuts, through every sub-assembly; what the mates and relations
+  read of the parts beside their bodies (where the Frames, datums and hole
+  patterns a mate stands on are, a cam's profile, a screw's thread); and
+  every placed (part, configuration). A `leave_at` is
   the exception: the pose it writes in comes from the result's own samples,
   on the path the result describes, so `ApplyMotionSample` re-keys that
   study's result to the posed assembly's hash (`RekeyAfterLeave`,

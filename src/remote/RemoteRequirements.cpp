@@ -1319,6 +1319,17 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
                        o->partId, o->configurationId)) {
           h.U64(PartKey(*d));
         }
+        // The assembly's cuts that may reach this side, and the part each is
+        // drawn on, which carries it: the sides are measured as cut.
+        for (const AssemblyCut& c : a->GetCuts()) {
+          if (!c.targets.empty() &&
+              std::find(c.targets.begin(), c.targets.end(), o->id) ==
+                  c.targets.end())
+            continue;
+          h.Json(DocumentIO::AssemblyCutToJson(c));
+          if (const Occurrence* on = a->FindById(c.on))
+            h.Json(DocumentIO::OccurrenceToJson(*on));
+        }
       }
     } else if (kind == "assembly_sequence") {
       // The key the check's own answer is kept under.

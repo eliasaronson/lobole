@@ -256,15 +256,17 @@ Result Run(const AssemblyDocument& asmDoc, const assembly::PartResolver& parts,
 // #studies-as-jobs): the study's definition (its name aside), every
 // occurrence with its placement, every mate with its current value (the run
 // starts from the pose the document is in), relation and configuration and
-// the active one, through every sub-assembly, and every (part,
-// configuration) placed, by its bodies' exact B-Rep, names and materials.
+// the active one and every assembly cut, through every sub-assembly, what
+// the mates and relations read of the parts (frames, datums, hole patterns, a
+// cam's profile, a screw's thread), and every (part, configuration) placed,
+// by its bodies' exact B-Rep, names and materials.
 uint64_t InputKey(const AssemblyDocument& asmDoc,
                   const assembly::PartResolver& parts,
                   const assembly::AssemblyResolver& assemblies,
                   const MotionStudy& study);
 
 // What a run reads of the assembly document itself (not of its parts):
-// everything InputKey hashes of it, and its cuts. A study, a route or a
+// everything InputKey hashes of it. A study, a route or a
 // label added is not among it, so neither makes a stored run stale.
 // Memoized per document and version.
 uint64_t AssemblyDigest(const AssemblyDocument& asmDoc);
