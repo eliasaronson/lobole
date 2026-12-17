@@ -143,6 +143,9 @@ struct Sites {
   double stepMm = 0.0; // how finely the run was walked
   double playDeg = 0.0;
   std::vector<SiteWindow> supports;
+  // branches between two breakouts that take no clip: what holds the run
+  // round them is near enough to keep the spacing through them
+  std::vector<size_t> bridged;
   // every place a rule turned down, nearest the windows' middles first
   std::vector<SiteCandidate> rejected;
   // the longest stretch between holds once the chosen sites hold it

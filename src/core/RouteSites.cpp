@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <map>
 #include <set>
 #include <tuple>
@@ -451,10 +452,21 @@ Sites FindClipSites(const SitesIn& in) {
     return out;
   }
 
-  for (size_t bi = 0; bi < in.solved->branches.size(); bi++) {
+  // One branch's supports. `reach`: how far from a breakout the nearest hold
+  // on each branch of it may be -- half the spacing, unless a branch beyond
+  // it is bridged.
+  struct Searched {
+    std::vector<SiteWindow> supports;
+    std::vector<SiteCandidate> rejected;
+    double longestMm = 0.0;
+    size_t broken = 0; // stretches no choice of sites keeps
+  };
+  using Reach = std::map<uint64_t, double>;
+  const auto search = [&](size_t bi, const Reach& reach) {
+    Searched got;
     const Solved::Branch& b = in.solved->branches[bi];
     if (b.nodes.size() < 2 || b.samples.size() < 2)
-      continue;
+      return got;
     // the play the bore leaves this branch's bundle
     const double playDeg = ClipPlayDeg(in.clip, BranchOd(in, bi));
     std::vector<Hold> holds;
@@ -485,16 +497,20 @@ Sites FindClipSites(const SitesIn& in) {
       if (B.s <= lo + 1e-9 || A.s >= hi - 1e-9)
         continue;
       const double L = B.s - A.s;
-      const double la = A.stop ? S : 0.5 * S, lb = B.stop ? S : 0.5 * S;
+      const auto within = [&](const Hold& at) {
+        const auto r = reach.find(at.node);
+        return at.stop ? S : r != reach.end() ? r->second : 0.5 * S;
+      };
+      const double la = within(A), lb = within(B);
       int k = 0;
       if (L > la + lb - S + 1e-9)
         k = std::max(1,
                      static_cast<int>(std::ceil((L - la - lb) / S - 1e-9)) + 1);
       if (k == 0) {
-        out.longestMm = std::max(out.longestMm, L);
+        got.longestMm = std::max(got.longestMm, L);
         continue;
       }
-      const size_t first = out.supports.size();
+      const size_t first = got.supports.size();
       for (int i = 1; i <= k; i++) {
         SiteWindow w;
         w.branch = bi;
@@ -530,10 +546,10 @@ Sites FindClipSites(const SitesIn& in) {
           std::string runWhy;
           const std::string runRule = RunRule(in, bi, s, playDeg, &runWhy);
           for (size_t li = 0; li < nLeaves; li++) {
-            Judged& got = judged[static_cast<size_t>(j) * nLeaves + li];
-            if (!got.found)
+            Judged& here = judged[static_cast<size_t>(j) * nLeaves + li];
+            if (!here.found)
               continue;
-            SiteCandidate c = std::move(got.c);
+            SiteCandidate c = std::move(here.c);
             anyBody = true;
             if (c.offsetMm < nearest) {
               nearest = c.offsetMm;
@@ -544,7 +560,7 @@ Sites FindClipSites(const SitesIn& in) {
             if (c.rule.empty())
               w.candidates.push_back(std::move(c));
             else
-              out.rejected.push_back(std::move(c));
+              got.rejected.push_back(std::move(c));
           }
           if (!anyBody && !runRule.empty()) {
             SiteCandidate c;
@@ -555,7 +571,7 @@ Sites FindClipSites(const SitesIn& in) {
             c.direction = a.t;
             c.rule = runRule;
             c.rejected = runWhy;
-            out.rejected.push_back(std::move(c));
+            got.rejected.push_back(std::move(c));
           }
         }
         if (in.overMotion)
@@ -575,7 +591,7 @@ Sites FindClipSites(const SitesIn& in) {
         for (SiteCandidate& c : w.candidates) {
           if (c.rule == "motion" && motionWhy.empty())
             motionWhy = "on '" + c.on + "', " + c.rejected;
-          (c.rule.empty() ? keep : out.rejected).push_back(std::move(c));
+          (c.rule.empty() ? keep : got.rejected).push_back(std::move(c));
         }
         if (keep.empty() && !motionWhy.empty())
           nearestWhy = motionWhy;
@@ -595,19 +611,19 @@ Sites FindClipSites(const SitesIn& in) {
                     " of the run (the clip's reach and the stand-off "
                     "allowed)";
         }
-        out.supports.push_back(std::move(w));
+        got.supports.push_back(std::move(w));
       }
       // One candidate per window such that every gap keeps its limit: a
       // search best first, back when a window has nothing within reach of
       // the one before.
-      const size_t count = out.supports.size() - first;
+      const size_t count = got.supports.size() - first;
       std::vector<int> pick(count, -1);
       const auto limitAfter = [&](size_t i) { return i == 0 ? la : S; };
       std::function<bool(size_t, double)> place = [&](size_t i,
                                                       double prev) -> bool {
         if (i == count)
           return B.s - prev <= lb + 1e-9;
-        const SiteWindow& w = out.supports[first + i];
+        const SiteWindow& w = got.supports[first + i];
         for (size_t c = 0; c < w.candidates.size(); c++) {
           const double s = w.candidates[c].sMm;
           if (s - prev > limitAfter(i) + 1e-9 || s < prev)
@@ -620,11 +636,12 @@ Sites FindClipSites(const SitesIn& in) {
         return false;
       };
       if (!place(0, A.s)) {
+        got.broken++;
         // No placement keeps the spacing: the best of each window that has
         // one, in order, so the run is held as well as it can be.
         double prev = A.s;
         for (size_t i = 0; i < count; i++) {
-          const SiteWindow& w = out.supports[first + i];
+          const SiteWindow& w = got.supports[first + i];
           pick[i] = -1;
           for (size_t c = 0; c < w.candidates.size(); c++)
             if (w.candidates[c].sMm >= prev) {
@@ -639,21 +656,21 @@ Sites FindClipSites(const SitesIn& in) {
       // stretch an unsupported window leaves.
       std::vector<double> held{A.s};
       for (size_t i = 0; i < count; i++) {
-        SiteWindow& w = out.supports[first + i];
+        SiteWindow& w = got.supports[first + i];
         w.chosen = pick[i];
         if (pick[i] >= 0)
           held.push_back(w.candidates[static_cast<size_t>(pick[i])].sMm);
       }
       held.push_back(B.s);
       for (size_t i = 0; i + 1 < held.size(); i++)
-        out.longestMm = std::max(out.longestMm, held[i + 1] - held[i]);
+        got.longestMm = std::max(got.longestMm, held[i + 1] - held[i]);
       for (size_t i = 0; i < count; i++) {
-        SiteWindow& w = out.supports[first + i];
+        SiteWindow& w = got.supports[first + i];
         double before = A.s, after = B.s;
         for (size_t j = 0; j < count; j++) {
           if (j == i || pick[j] < 0)
             continue;
-          const double s = out.supports[first + j]
+          const double s = got.supports[first + j]
                                .candidates[static_cast<size_t>(pick[j])]
                                .sMm;
           if (j < i)
@@ -669,6 +686,130 @@ Sites FindClipSites(const SitesIn& in) {
           w.stretchMm = after - before;
       }
     }
+    return got;
+  };
+  std::vector<Searched> found;
+  for (size_t bi = 0; bi < in.solved->branches.size(); bi++)
+    found.push_back(search(bi, {}));
+
+  // A branch between two breakouts, shorter than the spacing, that no clip
+  // can hold is BRIDGED: the holds round it are placed near enough that the
+  // run through it keeps the spacing too. Taken only where that leaves fewer
+  // stretches broken (docs/assemblies/routing.md#clip-sites).
+  struct Link {
+    uint64_t to = 0;
+    double mm = 0.0;
+  };
+  std::map<uint64_t, std::vector<Link>> links;
+  std::vector<char> bridged(found.size(), 0);
+  for (size_t bi = 0; bi < found.size(); bi++) {
+    const Solved::Branch& b = in.solved->branches[bi];
+    if (found[bi].supports.size() != 1 || found[bi].broken == 0 ||
+        !found[bi].supports.front().candidates.empty())
+      continue;
+    const uint64_t u = b.nodes.front(), v = b.nodes.back();
+    const SiteWindow& w = found[bi].supports.front();
+    const ResolvedNode *nu = NodeById(*in.nodes, u),
+                       *nv = NodeById(*in.nodes, v);
+    if (w.fromNode != u || w.toNode != v || ends[u] < 2 || ends[v] < 2 ||
+        (nu && nu->stop) || (nv && nv->stop))
+      continue; // a stop, at an end of it or along it, holds it there
+    const double mm = b.nodeS.back() - b.nodeS.front();
+    links[u].push_back({v, mm});
+    links[v].push_back({u, mm});
+    bridged[bi] = 1;
+  }
+  // how far each breakout is from the others it is bridged to
+  std::map<uint64_t, std::map<uint64_t, double>> apart;
+  for (const auto& [from, unused] : links) {
+    std::vector<uint64_t> open{from};
+    apart[from][from] = 0.0;
+    while (!open.empty()) {
+      const uint64_t u = open.back();
+      open.pop_back();
+      for (const Link& l : links[u])
+        if (apart[from].emplace(l.to, apart[from][u] + l.mm).second)
+          open.push_back(l.to);
+    }
+  }
+  Reach reach;
+  for (const auto& [from, to] : apart) {
+    double across = 0.0; // the longest way between two of them
+    for (const auto& [u, unused] : to)
+      for (const auto& [v, mm] : apart[u])
+        across = std::max(across, mm);
+    if (across < S)
+      reach[from] = 0.5 * (S - across);
+  }
+  if (!reach.empty()) {
+    std::vector<Searched> again = found;
+    size_t was = 0, is = 0;
+    for (size_t bi = 0; bi < found.size(); bi++) {
+      const Solved::Branch& b = in.solved->branches[bi];
+      if (b.nodes.empty())
+        continue;
+      const uint64_t u = b.nodes.front(), v = b.nodes.back();
+      bridged[bi] = bridged[bi] && reach.contains(u);
+      if (bridged[bi]) {
+        again[bi].supports.clear(); // it wants none
+        again[bi].broken = 0;
+        again[bi].longestMm = 0.0;
+      } else if (reach.contains(u) || reach.contains(v)) {
+        again[bi] = search(bi, reach);
+      }
+      was += found[bi].broken;
+      is += again[bi].broken;
+    }
+    if (is < was) {
+      found = std::move(again);
+      // the stretches through them: from the nearest hold on each branch
+      // leaving a breakout, across, to the nearest on another
+      struct Exit {
+        uint64_t at = 0;
+        double mm = 0.0;
+      };
+      std::vector<Exit> exits;
+      for (size_t bi = 0; bi < found.size(); bi++) {
+        const Solved::Branch& b = in.solved->branches[bi];
+        if (bridged[bi]) {
+          out.bridged.push_back(bi);
+          continue;
+        }
+        if (b.nodes.empty())
+          continue;
+        for (const bool front : {true, false}) {
+          const uint64_t at = front ? b.nodes.front() : b.nodes.back();
+          if (!reach.contains(at))
+            continue;
+          const double s0 = front ? b.nodeS.front() : b.nodeS.back();
+          double least = b.nodeS.back() - b.nodeS.front();
+          for (size_t i = 0; i < b.nodes.size(); i++)
+            if (const ResolvedNode* n = NodeById(*in.nodes, b.nodes[i]);
+                n != nullptr && n->stop)
+              least = std::min(least, std::abs(b.nodeS[i] - s0));
+          for (const SiteWindow& w : found[bi].supports)
+            if (w.chosen >= 0)
+              least = std::min(
+                  least,
+                  std::abs(w.candidates[static_cast<size_t>(w.chosen)].sMm -
+                           s0));
+          exits.push_back({at, least});
+        }
+      }
+      for (size_t i = 0; i < exits.size(); i++)
+        for (size_t k = i + 1; k < exits.size(); k++)
+          if (const auto& to = apart[exits[i].at];
+              exits[i].at != exits[k].at && to.contains(exits[k].at))
+            out.longestMm = std::max(
+                out.longestMm, exits[i].mm + to.at(exits[k].at) + exits[k].mm);
+    }
+  }
+  for (Searched& f : found) {
+    out.longestMm = std::max(out.longestMm, f.longestMm);
+    std::move(f.supports.begin(), f.supports.end(),
+              std::back_inserter(out.supports));
+    std::move(f.rejected.begin(), f.rejected.end(),
+              std::back_inserter(out.rejected));
   }
   std::sort(out.rejected.begin(), out.rejected.end(),
             [](const SiteCandidate& x, const SiteCandidate& y) {

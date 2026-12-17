@@ -272,7 +272,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "seats), clearance_mm?, clear_of?, spans_mm [before, after]}, "
      "chosen?}], `chosen` (one per support, keeping the spacing where any "
      "choice can), `unsupported` [{support, window_mm, why, nearest?, "
-     "nearest_mm?, stretch_mm}] and `longest_mm`; `rejected: true` lists "
+     "nearest_mm?, stretch_mm}], `bridged?` (branches between breakouts "
+     "that take no clip, held by those round them) and `longest_mm`; "
+     "`rejected: true` lists "
      "every place turned down with its `rule` (stub, turn, bend, square, "
      "edge, inside, too_near, too_far, clearance, motion) and `reason`. "
      "`study` (a motion study, its run stored and current) scores a "
@@ -1726,6 +1728,8 @@ RouteClipSites ClipSitesOf(const ui::ClipSiteAsk& ask, const route::Sites& s,
       u.stretch_mm = w.stretchMm;
     }
   }
+  if (!s.bridged.empty())
+    out.bridged = s.bridged;
   if (ask.study)
     out.study = *ask.study;
   if (rejected) {

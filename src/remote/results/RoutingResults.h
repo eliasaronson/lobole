@@ -463,13 +463,16 @@ struct RouteClipSites {
   std::vector<RouteClipSupport> supports;
   std::vector<RouteClipSite> chosen;
   std::vector<RouteClipUnsupported> unsupported;
+  // branches between two breakouts no clip can hold, held across by the
+  // clips round them
+  std::optional<std::vector<size_t>> bridged;
   double longest_mm;
   std::optional<uint64_t> study;
   std::optional<std::vector<RouteClipSite>> rejected;
 };
 LOBOLE_RESULT(RouteClipSites, route, spacing_mm, reach_mm, width_mm, step_mm,
-              play_deg, supports, chosen, unsupported, longest_mm, study,
-              rejected)
+              play_deg, supports, chosen, unsupported, bridged, longest_mm,
+              study, rejected)
 
 // A clip clip_route placed (or, dry, would place).
 struct RouteClipPlaced {

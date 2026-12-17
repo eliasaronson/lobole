@@ -865,7 +865,14 @@ route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
   end of a chain holds nothing and asks nothing. On a tree a breakout is
   held at half the spacing either side of it: the path between two stops
   through it then keeps the spacing however its other branches are clipped
-  (conservative, see [known limits](#known-limits)). Between two holds `L`
+  (conservative, see [known limits](#known-limits)). A branch between two
+  breakouts too short or too bent to take the clip that asks for is
+  **bridged** when the clips on the branches round it can stand near
+  enough: their halves either side shrink by the branch's length, so a
+  stretch from a clip through both breakouts to the next keeps the
+  spacing. `bridged` lists such branches, and `longest_mm` counts the
+  stretches through them. One the neighbours cannot hold stays
+  `unsupported`. Between two holds `L`
   apart with `k` supports, support `i` has a **window** -- the places it
   may stand and still leave a spacing a placement of the others can keep:
   no earlier than the far hold less `k - i` spacings, no later than the

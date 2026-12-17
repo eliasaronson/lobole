@@ -537,6 +537,94 @@ TEST_CASE("A loom's sites are judged on the bundle of the branch they are on",
   CHECK(onBranch == 2);
 }
 
+TEST_CASE("A short branch between two breakouts that no clip holds is bridged "
+          "by the clips round it",
+          "[route][route_sites]") {
+  // A trunk along X with breakouts at 400 and 520, a 130 mm tail up from the
+  // first and down from the second, and nothing to clip the 120 mm between
+  // them to. Plates under the trunk far from each breakout and near it: half
+  // the spacing from each, the far ones serve their own branches, and leave
+  // 440 mm of run through the two breakouts unheld.
+  const auto loom = [](Bench& b, bool near, bool between) {
+    b.Port({0, 0, 0}, {1, 0, 0});
+    b.Port({920, 0, 0}, {-1, 0, 0});
+    b.Port({400, 130, 0}, {0, -1, 0});
+    b.Port({520, -130, 0}, {0, 1, 0});
+    b.r.id = 1;
+    b.r.name = "Loom";
+    b.r.kind = RouteKind::Cable;
+    b.r.section.odMm = 5.0;
+    b.r.section.minBendRadiusMm = 15.0;
+    b.r.nodes = {b.Stop(1, 0), b.Stop(2, 1),          b.Stop(3, 2),
+                 b.Stop(4, 3), b.Via(5, {400, 0, 0}), b.Via(6, {520, 0, 0})};
+    b.r.segments = {{1, 5}, {5, 6}, {6, 2}, {5, 3}, {6, 4}};
+    // (along Z beside the run, so the tails' own bends meet nothing)
+    const auto under = [&](const std::string& name, double x0, double x1) {
+      b.Plate(name, {x0, -40, -30}, {x1 - x0, 80, 10});
+    };
+    under("Far left", 205, 240);
+    under("Far right", 680, 715);
+    if (near) {
+      under("Near left", 345, 370);
+      under("Near right", 550, 575);
+    }
+    if (between)
+      under("Between", 440, 480);
+    b.Solve();
+  };
+  // how far from breakout `node` the chosen site of the trunk there is
+  const auto off = [](const Bench& b, const route::Sites& s, uint64_t node,
+                      uint64_t end) {
+    for (const route::SiteWindow& w : s.supports) {
+      const route::Solved::Branch& br = b.solved->branches[w.branch];
+      const bool front = br.nodes.front() == node && br.nodes.back() == end;
+      if (!front && !(br.nodes.back() == node && br.nodes.front() == end))
+        continue;
+      const double at = Chosen(w).sMm;
+      return front ? at : br.lengthMm - at;
+    }
+    return std::numeric_limits<double>::infinity();
+  };
+  {
+    Bench b;
+    loom(b, true, false);
+    const route::Sites s = b.Sites(400.0);
+    REQUIRE(s.error.empty());
+    REQUIRE(s.bridged.size() == 1);
+    CHECK(b.solved->branches[s.bridged[0]].nodes ==
+          std::vector<uint64_t>{5, 6});
+    CHECK(s.supports.size() == 2);
+    const double through = off(b, s, 5, 1) + 120.0 + off(b, s, 6, 2);
+    CHECK(through <= 400.0);
+    CHECK(s.longestMm <= 400.0);
+    CHECK(s.longestMm >= through - 1.0);
+  }
+  {
+    // the clips round it have nowhere nearer to go: it wants one, and says
+    // that none can be had
+    Bench b;
+    loom(b, false, false);
+    const route::Sites s = b.Sites(400.0);
+    CHECK(s.bridged.empty());
+    REQUIRE(s.supports.size() == 3);
+    CHECK(off(b, s, 5, 1) + 120.0 + off(b, s, 6, 2) > 400.0);
+    size_t none = 0;
+    for (const route::SiteWindow& w : s.supports)
+      none += w.chosen < 0 ? 1 : 0;
+    CHECK(none == 1);
+  }
+  {
+    // a clip can hold it: it does, and the others keep their windows
+    Bench b;
+    loom(b, true, true);
+    const route::Sites s = b.Sites(400.0);
+    CHECK(s.bridged.empty());
+    REQUIRE(s.supports.size() == 3);
+    for (const route::SiteWindow& w : s.supports)
+      CHECK(w.chosen >= 0);
+  }
+}
+
 TEST_CASE("A clip's clearance is to the nearest body, and only bodies that "
           "could be nearest are measured",
           "[route][route_sites]") {
