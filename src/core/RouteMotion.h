@@ -18,10 +18,16 @@
 
 #include <glm/glm.hpp>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace collide {
+struct ShapeCopies;
+}
 
 namespace route {
 
@@ -42,6 +48,7 @@ public:
              const assembly::PartResolver& parts,
              const assembly::AssemblyResolver& assemblies,
              const std::vector<std::vector<uint64_t>>& to = {});
+  explicit Neighbours(Leaves leaves) : m_leaves(std::move(leaves)) {}
   const std::string& Error() const { return m_leaves.Error(); }
 
   using Gap = FieldGap;
@@ -120,6 +127,31 @@ struct RouteMotion {
   std::vector<std::pair<uint64_t, glm::dvec3>> heldZ;
 };
 std::vector<RouteMotion> OverMotion(const MotionIn& in);
+
+// OverMotion in two steps, for a caller that runs the second off the main
+// thread (docs/assemblies/routing.md#over-a-motion): PrepareOverMotion reads
+// the documents -- every route resolved at every sample, where every body
+// stands there -- and OverMotion works on that alone, the samples side by
+// side. A row is the one a single thread gives, to the bit.
+struct MotionWork;
+std::shared_ptr<MotionWork> PrepareOverMotion(const MotionIn& in);
+// Who runs it: whether to stop (the answer is then no answer), and what to
+// call as each route is done with at each sample (MotionSteps of them in
+// all), from any of its threads.
+struct Progress {
+  const std::atomic<bool>* cancel = nullptr;
+  std::function<void()> step;
+  bool Stop() const { return cancel != nullptr && cancel->load(); }
+};
+size_t MotionSteps(const MotionWork& work);
+std::vector<RouteMotion> OverMotion(MotionWork& work,
+                                    const Progress& progress = {});
+// The bodies not yet meshed are meshed on copies (Leaves::MeshOnCopies).
+void MeshOnCopies(MotionWork& work,
+                  const std::shared_ptr<collide::ShapeCopies>& copies);
+// Route `k` of `work` as held at sample `si` (ResolveHeld), `m` its answer.
+Resolution HeldAt(const MotionWork& work, size_t k, size_t si,
+                  const RouteMotion& m);
 
 // Whether `a` is the worse of two rows of one check over a motion: a fail
 // before anything else, then the smaller bend radius or clearance, the

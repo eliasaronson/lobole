@@ -12,6 +12,9 @@
 #include "core/Document.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/Parallel.h"
+#include "core/RouteAsked.h"
+#include "core/RouteField.h"
 #include "core/RouteMotion.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
@@ -21,9 +24,11 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <mutex>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -690,7 +695,58 @@ TEST_CASE("Over a motion each route keeps clear of the runs built before it "
     in.run = &run;
     // listed later first: the order is the solve's, not the list's
     in.routes = {&second, &first};
-    return route::OverMotion(in);
+    const uint64_t flat = route::Leaves::MadeCount();
+    auto m = route::OverMotion(in);
+    // the assembly is flattened for its leaves once, not at every sample
+    CHECK(route::Leaves::MadeCount() - flat == (clearance ? 1 : 0));
+
+    // Read once, then worked on alone: the parts moved and the routes gone
+    // between the two, on one thread, the rows are the same to the bit.
+    const std::shared_ptr<route::MotionWork> work =
+        route::PrepareOverMotion(in);
+    Occurrence* moved = sc->asmDoc.FindById(sc->gOcc);
+    const glm::dvec3 stood = moved->position;
+    moved->position += glm::dvec3(40, 0, 0);
+    second.nodes.clear();
+    std::vector<route::RouteMotion> alone;
+    route::RunStore::Shared().Clear(); // built again, not handed back
+    parallel::For(
+        2,
+        [&](size_t i) {
+          // (inside a loop its share of one thread)
+          if (i == 0)
+            alone = route::OverMotion(*work);
+        },
+        1);
+    moved->position = stood;
+    REQUIRE(alone.size() == m.size());
+    for (size_t k = 0; k < m.size(); k++) {
+      REQUIRE(alone[k].poses.size() == m[k].poses.size());
+      for (size_t i = 0; i < m[k].poses.size(); i++) {
+        CHECK(alone[k].poses[i].lengthMm == m[k].poses[i].lengthMm);
+        CHECK(alone[k].poses[i].clearanceMm == m[k].poses[i].clearanceMm);
+        CHECK(alone[k].poses[i].routeGapMm == m[k].poses[i].routeGapMm);
+        CHECK(alone[k].poses[i].steered == m[k].poses[i].steered);
+      }
+      REQUIRE(alone[k].checks.size() == m[k].checks.size());
+      for (size_t i = 0; i < m[k].checks.size(); i++) {
+        CHECK(alone[k].checks[i].name == m[k].checks[i].name);
+        CHECK(alone[k].checks[i].value == m[k].checks[i].value);
+        CHECK(alone[k].checks[i].sample == m[k].checks[i].sample);
+        CHECK(alone[k].checks[i].note == m[k].checks[i].note);
+      }
+    }
+    // stopped, it ends without waiting on a sample that never comes
+    const std::atomic<bool> cancel{true};
+    size_t steps = 0;
+    std::mutex counting;
+    (void)route::OverMotion(*route::PrepareOverMotion(in),
+                            {&cancel, [&] {
+                               std::lock_guard lock(counting);
+                               steps++;
+                             }});
+    CHECK(steps == route::MotionSteps(*work));
+    return m;
   };
   // Neither keeps a clearance: measured, not checked, and not moved.
   const auto blind = over(std::nullopt);

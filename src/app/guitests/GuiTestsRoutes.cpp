@@ -1815,6 +1815,9 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     const uint64_t version = s_App->assembly->Version();
     const size_t undo0 = UndoDepth();
     ctx->ItemClick(("//###Model/###route_find_clips_" + id).c_str());
+    // searched off the frame
+    IM_CHECK(WaitFor(ctx, "the clip sites",
+                     [] { return s_App->routeSession->clipSearch == 0; }));
     ctx->Yield(3);
     const ui::RouteSession::ClipSites& cs = s_App->routeSession->clipSites;
     IM_CHECK_EQ(cs.route, r.route);
@@ -2153,6 +2156,9 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->routeSession->clipPartFor[r.route], c.part);
     const size_t undo0 = UndoDepth();
     ctx->ItemClick(("//###Model/###route_find_clips_" + id).c_str());
+    // searched off the frame
+    IM_CHECK(WaitFor(ctx, "the clip sites",
+                     [] { return s_App->routeSession->clipSearch == 0; }));
     ctx->Yield(3);
     IM_CHECK_EQ(s_App->routeSession->clipSites.route, r.route);
     IM_CHECK_EQ(s_App->routeSession->clipSites.clipFrame, c.bore);

@@ -825,6 +825,19 @@ of one heave ([holding a second
 mate](README.md#holding-a-second-mate)). The `route` requirement takes
 `studies` the same way.
 
+**Off the frame, side by side.** The check is in two steps: the documents
+are read on the main thread (`route::PrepareOverMotion`: every sample's
+placements, and copies of what the routes and the bodies near them are),
+and the rest -- each sample's routes resolved, steered and measured -- is
+any thread's (`route::OverMotion` over that work). Samples run side by
+side; the rows are folded in sample order afterwards, so the answer does
+not depend on the threads. A steered route's sample starts from the sample
+before's points, so one route's samples follow each other while another
+route's run beside them. Bodies not meshed yet are copied on the main
+thread, the triangulation they carry with them, and meshed there
+(`collide::CopyUnmeshed`, `collide::WarmOnCopies`): never the shapes the
+frame draws, and the mesh a check in place takes.
+
 The route parts are left out of a motion study's own clash sweep: there
 they are fixed solids while their clips move, and their clearance over the
 motion is this check's.
@@ -910,7 +923,8 @@ route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
   the chosen sites leave. `rejected: true` lists every place turned down
   with its `rule` and `reason`.
 - The search reads the model and changes nothing (`describe` row
-  Deferrable; the document's version and undo stack are as they were).
+  Deferrable; the document's version and undo stack are as they were), and
+  runs [off the frame](#answers-off-the-frame).
 
 ### Clip sites over a motion
 
@@ -1301,6 +1315,18 @@ What a solve costs:
   ([below](#what-a-solve-asked)), one measurement of its blind run against
   the meshes there; steering only when that run comes too near
   ([clearance](#clearance)).
+
+### Answers off the frame
+
+`route_report` and `route_clip_sites` read the documents on the main thread
+and answer from a `route_report` or `route_clip_sites` job
+([long operations](../ui/long-operations.md#the-registry),
+`remote::ParkRoutingRequest`): the call waits parked
+([requests that wait](../architecture.md#requests-that-wait)) while the app
+goes on drawing, and answers for the assembly as it was asked, whatever is
+edited meanwhile. Inside a `batch`, and for a `route` requirement's
+measure, both answer in place as before. On the Formula Student car a
+report over one study held the frame 10 s and a loom's search up to 3 s.
 
 ### What a solve asked
 
@@ -1695,7 +1721,9 @@ panel `src/ui/RoutePanel.cpp`).
   its support's other; a click on a chosen one lets it go. **Place**
   (`###route_place_clips_<id>`) runs `clip_route` over the chosen sites
   (`ui::PlaceChosenClips`: one undo step, refused under the route naming
-  why); **Clear** drops them. Sites found for the assembly as it was --
+  why); **Clear** drops them. The search runs off the frame under the
+  progress bar, whose Cancel (`###route_clips_cancel_<id>`) stops it and
+  shows nothing. Sites found for the assembly as it was --
   any edit since, an undo -- are dropped rather than drawn or placed.
 - **Span rows.** A hose or cable with more than one span lists them under
   **Spans**, each with its length and taut length, and **Shared** (its

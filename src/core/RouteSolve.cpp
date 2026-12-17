@@ -3602,10 +3602,9 @@ std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to) {
   return out;
 }
 
-std::vector<DirectionAdvice> AdviseDirections(const Route& r,
-                                              const Section& section,
-                                              const Resolution& res,
-                                              const Solved* solved) {
+std::vector<DirectionAdvice>
+AdviseDirections(const Route& r, const Section& section, const Resolution& res,
+                 const Solved* solved, const std::atomic<bool>* cancel) {
   std::vector<DirectionAdvice> out;
   if (r.kind == RouteKind::Rigid || res.nodes.size() < 2)
     return out;
@@ -3645,17 +3644,23 @@ std::vector<DirectionAdvice> AdviseDirections(const Route& r,
         if (sk != SIZE_MAX)
           advise[sk] = 1;
     }
-    for (size_t sk = 0; sk < in.nodes.size(); sk++) {
-      if (!advise[sk])
-        continue;
-      bool seen = false;
-      for (const DirectionAdvice& a : out)
-        seen = seen || a.node == in.nodes[sk].id;
-      if (seen)
-        continue;
-      if (const auto a = AdviseStop(r, in, sk, base))
+    // each stop's turn is searched with the others where they are: side by
+    // side, taken in the branch's order
+    std::vector<size_t> ask;
+    for (size_t sk = 0; sk < in.nodes.size(); sk++)
+      if (advise[sk] &&
+          std::none_of(out.begin(), out.end(), [&](const auto& a) {
+            return a.node == in.nodes[sk].id;
+          }))
+        ask.push_back(sk);
+    std::vector<std::optional<DirectionAdvice>> got(ask.size());
+    parallel::For(ask.size(), [&](size_t i) {
+      if (cancel == nullptr || !cancel->load())
+        got[i] = AdviseStop(r, in, ask[i], base);
+    });
+    for (const std::optional<DirectionAdvice>& a : got)
+      if (a)
         out.push_back(*a);
-    }
   }
   return out;
 }

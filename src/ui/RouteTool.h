@@ -179,6 +179,8 @@ struct RouteSession {
     double widthMm = 0.0, boreMm = 0.0;
     std::string summary;
   } clipSites;
+  // The panel's search running, by its job's id (0: none), and its route.
+  uint64_t clipSearch = 0, clipSearchRoute = 0;
   // The clip part the panel's Find clip sites uses, per route; 0: the
   // default (ClipPartsFor's first).
   std::map<uint64_t, uint64_t> clipPartFor;
@@ -281,8 +283,9 @@ struct ClipChoice {
 };
 std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r);
 // Finds the clip sites of route `id` with `clip` on every top-level
-// occurrence but the route parts and the clip's own placements, into the
-// session (`clipSites`). False with `why`.
+// occurrence but the route parts and the clip's own placements, off the
+// frame (StartClipSiteSearch), into the session (`clipSites`) when it ends.
+// False with `why` when none started.
 bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
                           std::string* why);
 // clip_route over the session's chosen sites: one undo step. False with

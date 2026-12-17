@@ -545,7 +545,8 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
       l.leaf.inner = inst.innerIds;
       l.leaf.body = bi;
       l.leaf.world = inst.world;
-      l.shape = &b.shape;
+      l.shape = std::make_shared<const CADShape>(b.shape);
+      l.part = inst.part;
       glm::dvec3 lo, hi;
       b.shape.GetBoundingBox(lo, hi);
       l.local.Add(lo);
@@ -670,6 +671,42 @@ bool Leaves::Repose(const AssemblyDocument& asmDoc) {
   return moved;
 }
 
+std::optional<std::vector<glm::dmat4>>
+Leaves::WorldsIn(const std::vector<assembly::FlatInstance>& flat) const {
+  std::map<std::pair<uint64_t, std::vector<uint64_t>>,
+           const assembly::FlatInstance*>
+      at;
+  for (const assembly::FlatInstance& inst : flat)
+    at[{inst.rootOccurrenceId, inst.innerIds}] = &inst;
+  std::vector<glm::dmat4> out;
+  out.reserve(m_leaves.size());
+  for (const L& l : m_leaves) {
+    const auto it = at.find({l.leaf.root, l.leaf.inner});
+    if (it == at.end() || it->second->part != l.part || !it->second->visible)
+      return std::nullopt;
+    out.push_back(it->second->world);
+  }
+  return out;
+}
+
+void Leaves::MeshOnCopies(const std::shared_ptr<collide::ShapeCopies>& copies) {
+  std::vector<const CADShape*> shapes;
+  for (const L& l : m_leaves)
+    shapes.push_back(l.shape.get());
+  collide::CopyUnmeshed(shapes, *copies);
+  m_copies = copies;
+}
+
+Leaves Leaves::PlacedAt(const std::vector<glm::dmat4>& worlds) const {
+  Leaves out(*this);
+  for (size_t i = 0; i < out.m_leaves.size() && i < worlds.size(); i++)
+    if (worlds[i] != out.m_leaves[i].leaf.world) {
+      out.m_leaves[i].leaf.world = worlds[i];
+      Place(out.m_leaves[i]);
+    }
+  return out;
+}
+
 namespace {
 
 // Whether `b` meets `reads`, its boxes' bound asked first: most leaves of a
@@ -738,8 +775,11 @@ std::shared_ptr<const Field> Leaves::Take(const Reach& reads) const {
   std::vector<const CADShape*> shapes;
   for (const L& l : m_leaves)
     if (test.Meets(l.leaf.box))
-      shapes.push_back(l.shape);
-  collide::WarmAll(shapes);
+      shapes.push_back(l.shape.get());
+  if (m_copies)
+    collide::WarmOnCopies(shapes, *m_copies);
+  else
+    collide::WarmAll(shapes);
   std::vector<FieldLeaf> leaves;
   for (const L& l : m_leaves)
     if (test.Meets(l.leaf.box)) {

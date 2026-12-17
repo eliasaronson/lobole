@@ -608,8 +608,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "or the Motion window's Nearest approach: runs a study not current "
      "first, then measures; cancelled, nothing is answered), `mate_range` "
      "(mate_range, or the Edit Mate window's Find range; cancelled, "
-     "nothing is found or written). Empty when "
-     "nothing is running. Not the "
+     "nothing is found or written), `route_report` and `route_clip_sites` "
+     "(what the waiting call, or Find clip sites, is waiting for; "
+     "cancelled, nothing is answered). Empty when nothing is running. Not the "
      "CAM "
      "job document -- that is list_job_parts.",
      "", remote::NoFlags, remote::Returns<remote::BackgroundJobsAnswer>()},

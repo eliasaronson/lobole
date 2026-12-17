@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"`, `"motion_clearance"`, `"mate_range"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -58,8 +58,8 @@ domain's own struct and is consumed by that domain's `finish`).
 
 **Progress UI.** One widget, `DrawJobProgress` (`src/ui/Widgets.h`), used by
 the open and import modals, the render-still progress, the Generate window,
-the Study panel, the motion window, the requirements panel and the drawing
-panel's view list. `test_conventions.cpp` ("every long operation draws the
+the Study panel, the motion window, the requirements panel, the Routes
+section (a solve, a search for clip sites) and the drawing panel's view list. `test_conventions.cpp` ("every long operation draws the
 one progress bar") fails on an `ImGui::ProgressBar` anywhere but
 `Widgets.cpp`, so a new long operation cannot grow a bar of its own. A modal is used only where nothing else is safe while
 the job runs (an import or an open is building the document); elsewhere the
@@ -126,6 +126,8 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `join` | nothing: no mates are added and the waiting `add_mate {joint}` is refused saying so; answers already measured stay in the attachment cache | `attachment_smoke.py::main` |
 | `motion_clearance` | nothing: a nearest approach over some of the pairs would read as the nearest over all of them; the waiting `motion_clearance` is refused saying so, and a study run it started is cancelled (keeping what a cancelled run keeps) | `motion_clearance_flexible_smoke.py::main` |
 | `mate_range` | nothing: an end found one way says nothing of the other, and a range is not written from half a search; the waiting `mate_range` is refused saying so, and its `apply` writes nothing | `mate_range_smoke.py::cancel_mate_range` |
+| `route_report` | nothing: a report on some of the samples would read as the report on all of them; the waiting `route_report` is refused saying so | `route_report and route_clip_sites off the frame answer what they answer in place, and a cancelled one answers nothing` |
+| `route_clip_sites` | nothing: the supports found would read as all the run wants; the waiting `route_clip_sites` is refused saying so, and Find clip sites shows none | `route_report and route_clip_sites off the frame answer what they answer in place, and a cancelled one answers nothing` |
 
 ## Cancel, quit and close
 

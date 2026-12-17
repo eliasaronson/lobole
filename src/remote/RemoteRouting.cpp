@@ -4,12 +4,15 @@
 #include "remote/RemoteRouting.h"
 #include "remote/results/RoutingResults.h"
 
+#include "cad/CADKernel.h"
 #include "cad/CADMaterials.h"
 #include "core/Angles.h"
 #include "core/DatumFrame.h"
 #include "core/Document.h"
+#include "core/MeshCollide.h"
 #include "core/MotionStudy.h"
 #include "core/Opening.h"
+#include "core/Parallel.h"
 #include "core/Route.h"
 #include "core/RouteMotion.h"
 #include "core/RouteSites.h"
@@ -19,16 +22,20 @@
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h" // PartIdByName
 #include "ui/HoseClampActions.h"
 #include "ui/MotionActions.h"
 #include "ui/OpeningActions.h"
 #include "ui/RouteActions.h"
+#include "ui/RouteClips.h"
 #include "ui/VariableActions.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -1638,6 +1645,23 @@ ui::ClipSiteAsk ClipSiteAskArg(ui::AppState& state, const RpcParams& p) {
   return ask;
 }
 
+// route_clip_sites' params: the search, and whether what it turned down is
+// listed.
+std::pair<ui::ClipSiteAsk, bool> ClipSearchArg(ui::AppState& state,
+                                               const RpcParams& p) {
+  ui::ClipSiteAsk ask = ClipSiteAskArg(state, p);
+  ask.on = PathsArg(state, ActiveAssembly(state), p.at("on"), "on");
+  if (p.contains("clip"))
+    ask.clip = ClipPartArg(state, p.at("clip"), "clip", false);
+  if (p.contains("reach_mm"))
+    ask.reachMm = p.at("reach_mm").get<double>();
+  if (p.contains("width_mm"))
+    ask.widthMm = p.at("width_mm").get<double>();
+  if (p.contains("bore_mm"))
+    ask.boreMm = p.at("bore_mm").get<double>();
+  return {std::move(ask), p.value("rejected", false)};
+}
+
 RouteClipSite ClipSiteOf(const route::SiteCandidate& c) {
   RouteClipSite o;
   o.at_mm = Xyz(c.at);
@@ -1714,25 +1738,114 @@ RouteClipSites ClipSitesOf(const ui::ClipSiteAsk& ask, const route::Sites& s,
   return out;
 }
 
+// One study a report reads over: its run's samples, what its check works on
+// and each route's rows over it (route::OverMotion, in the order of the
+// routes).
+struct OverStudy {
+  uint64_t id = 0;
+  std::string name;
+  bool rotation = false; // what drives it: an angle, or a distance
+  struct At {
+    double t = 0.0, value = 0.0;
+  };
+  std::vector<At> samples; // every one solved
+  std::shared_ptr<route::MotionWork> work;
+  std::vector<route::RouteMotion> motions;
+};
+
+// A report read off the documents on the main thread and answered on any
+// (docs/assemblies/routing.md#where-the-solve-runs): copies throughout.
+struct ReportWork {
+  ReportWork() = default;
+  ReportWork(const ReportWork&) = delete;
+  ReportWork& operator=(const ReportWork&) = delete;
+  struct One {
+    const Route* route = nullptr; // of `routes`
+    RouteRow full;
+    std::vector<route::Check> fits; // the opening's and the clamps' rows
+    std::optional<route::Section> section;
+    std::string why;       // no section
+    route::Resolution res; // where the parts stand; with no study
+  };
+  std::vector<Route> routes; // the assembly's
+  std::vector<One> which;    // those reported
+  std::vector<OverStudy> over;
+  std::vector<route::PairRoute> pairs; // of `routes`; with no study
+  std::shared_ptr<route::Leaves> around;
+  std::vector<ErroredRoute> errored;
+  bool centreline = false, directions = false;
+  size_t steps = 0; // routes' samples to hold (route::MotionSteps)
+};
+
+// The samples of `motion` whose bend_radius or builds row fails.
+std::vector<int> FailingSamples(const route::RouteMotion& motion) {
+  std::vector<int> samples;
+  if (!motion.error.empty())
+    return samples;
+  for (const route::Check& ck : motion.checks)
+    if ((ck.name == "bend_radius" || ck.name == "builds") &&
+        ck.status == "fail" && ck.sample >= 0 &&
+        std::find(samples.begin(), samples.end(), ck.sample) == samples.end())
+      samples.push_back(ck.sample);
+  return samples;
+}
+
+// The advice for each reported route at each failing sample of each study,
+// [route][study][failing sample]: each on a thread of its own.
+using MotionAdvice =
+    std::vector<std::vector<std::vector<std::vector<route::DirectionAdvice>>>>;
+MotionAdvice AdviseOverMotion(const ReportWork& work,
+                              const std::atomic<bool>* cancel,
+                              const std::function<void(double)>& at) {
+  struct Ask {
+    size_t k, study, row;
+    int sample;
+  };
+  MotionAdvice out(work.which.size());
+  std::vector<Ask> asks;
+  for (size_t k = 0; k < work.which.size(); k++) {
+    out[k].resize(work.over.size());
+    const ReportWork::One& one = work.which[k];
+    if (one.route->kind == RouteKind::Rigid || !one.section)
+      continue;
+    for (size_t o = 0; o < work.over.size(); o++) {
+      const std::vector<int> at = FailingSamples(work.over[o].motions[k]);
+      out[k][o].resize(at.size());
+      for (size_t i = 0; i < at.size(); i++)
+        if (static_cast<size_t>(at[i]) < work.over[o].samples.size())
+          asks.push_back({k, o, i, at[i]});
+    }
+  }
+  std::atomic<size_t> advised{0};
+  parallel::For(asks.size(), [&](size_t i) {
+    const Ask& a = asks[i];
+    if (cancel && cancel->load())
+      return;
+    const OverStudy& os = work.over[a.study];
+    const route::RouteMotion& motion = os.motions[a.k];
+    const route::Resolution res =
+        route::HeldAt(*os.work, a.k, static_cast<size_t>(a.sample), motion);
+    if (res.error.empty())
+      out[a.k][a.study][a.row] = route::AdviseDirections(
+          motion.heldRoute, *work.which[a.k].section, res, nullptr, cancel);
+    at(static_cast<double>(++advised) / static_cast<double>(asks.size()));
+  });
+  return out;
+}
+
 // route_report's `directions` (docs/assemblies/routing.md#checks): per stop
 // ending a failing span, the turn that raises its tightest radius most --
 // where its parts stand now, or with `motion` at each sample whose
 // `bend_radius` or `builds` row fails, built as the motion builds it there
-// (ResolveHeld). `directions_note` says why there is no row.
-// One study a report reads over: the study, its stored run, and each
-// route's rows over it (route::OverMotion, in the order of the routes).
-struct OverStudy {
-  const MotionStudy* study = nullptr;
-  const motion::Result* run = nullptr;
-  std::vector<route::RouteMotion> motions;
-};
-
-void AdviseInto(ui::AppState& state, const AssemblyDocument& a, const Route& r,
-                const std::vector<RouteCheck>& checks,
-                const std::vector<OverStudy>& over, size_t k,
+// (HeldAt). `directions_note` says why there is no row.
+void AdviseInto(const ReportWork& work, const MotionAdvice& advice,
+                const std::vector<RouteCheck>& checks, size_t k,
                 RouteReportRow& row) {
-  std::vector<RouteDirectionAdvice> rows;
+  const ReportWork::One& one = work.which[k];
+  const Route& r = *one.route;
+  const std::vector<OverStudy>& over = work.over;
   const bool several = over.size() > 1;
+  std::vector<RouteDirectionAdvice> rows;
   const auto add = [&](const route::DirectionAdvice& adv, int sample,
                        uint64_t study) {
     for (const RouteDirectionAdvice& ex : rows)
@@ -1758,54 +1871,27 @@ void AdviseInto(ui::AppState& state, const AssemblyDocument& a, const Route& r,
                           "so no turn is advised";
     return;
   }
-  std::string why;
-  const auto sec = route::ResolveSection(r, state.projectRouteTypes, &why);
   bool failing = false;
-  if (!sec) {
+  if (!one.section) {
     row.directions = std::move(rows);
-    row.directions_note = why;
+    row.directions_note = one.why;
     return;
   }
   if (over.empty()) {
     failing = !r.error.empty() || !r.solved;
     for (const RouteCheck& ck : checks)
       failing = failing || (ck.name == "bend_radius" && ck.status == "fail");
-    if (failing) {
-      const route::Resolution res =
-          route::Resolve(a, r, *sec, ui::PartResolverFor(state),
-                         ui::AssemblyResolverFor(state));
-      if (res.error.empty())
-        for (const route::DirectionAdvice& adv : route::AdviseDirections(
-                 r, *sec, res, r.solved ? r.solved.get() : nullptr))
-          add(adv, -1, 0);
-    }
-  }
-  for (const OverStudy& os : over) {
-    const route::RouteMotion* motion = &os.motions[k];
-    const motion::Result* run = os.run;
-    if (!motion->error.empty())
-      continue;
-    std::vector<int> samples;
-    for (const route::Check& ck : motion->checks)
-      if ((ck.name == "bend_radius" || ck.name == "builds") &&
-          ck.status == "fail" && ck.sample >= 0 &&
-          std::find(samples.begin(), samples.end(), ck.sample) == samples.end())
-        samples.push_back(ck.sample);
-    failing = failing || !samples.empty();
-    for (const int si : samples) {
-      if (static_cast<size_t>(si) >= run->samples.size() ||
-          !run->samples[si].solved)
-        continue;
-      const AssemblyDocument posed = route::PosedAt(a, run->samples[si]);
-      const route::Resolution res =
-          route::ResolveHeld(*motion, posed, *sec, ui::PartResolverFor(state),
-                             ui::AssemblyResolverFor(state));
-      if (!res.error.empty())
-        continue;
+    if (failing && one.res.error.empty())
       for (const route::DirectionAdvice& adv :
-           route::AdviseDirections(motion->heldRoute, *sec, res, nullptr))
-        add(adv, si, several ? os.study->id : 0);
-    }
+           route::AdviseDirections(r, *one.section, one.res, r.solved.get()))
+        add(adv, -1, 0);
+  }
+  for (size_t o = 0; o < over.size(); o++) {
+    const std::vector<int> samples = FailingSamples(over[o].motions[k]);
+    failing = failing || !samples.empty();
+    for (size_t i = 0; i < samples.size(); i++)
+      for (const route::DirectionAdvice& adv : advice[k][o][i])
+        add(adv, samples[i], several ? over[o].id : 0);
   }
   if (!failing)
     row.directions_note = "no span fails its bend radius or folds: no turn "
@@ -1818,8 +1904,11 @@ void AdviseInto(ui::AppState& state, const AssemblyDocument& a, const Route& r,
   row.directions = std::move(rows);
 }
 
-RouteReport RouteReportOf(ui::AppState& state, const json& params) {
-  const RpcParams p(params);
+// The documents' part of it, on the main thread; what is refused is refused
+// here.
+std::shared_ptr<ReportWork> ReadRouteReport(ui::AppState& state,
+                                            const RpcParams& p) {
+  auto work = std::make_shared<ReportWork>();
   {
     AssemblyDocument& a = ActiveAssembly(state);
     std::vector<const Route*> which;
@@ -1828,8 +1917,8 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
     else
       for (const Route& r : a.GetRoutes())
         which.push_back(&r);
-    const bool centreline = p.value("centreline", false);
-    const bool directions = p.value("directions", false);
+    work->centreline = p.value("centreline", false);
+    work->directions = p.value("directions", false);
     // the bodies a clearance is measured against: all, or under these
     std::vector<std::vector<uint64_t>> to;
     if (p.contains("clearance_to"))
@@ -1881,40 +1970,39 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
         sids.push_back(id);
       }
     }
-    std::vector<OverStudy> over;
+    std::vector<OverStudy>& over = work->over;
+    std::vector<const motion::Result*> runs;
     for (const uint64_t sid : sids) {
       OverStudy& os = over.emplace_back();
-      os.study = a.FindMotionStudyById(sid);
-      if (os.study == nullptr)
+      const MotionStudy* study = a.FindMotionStudyById(sid);
+      if (study == nullptr)
         throw std::runtime_error("route_report: no motion study " +
                                  std::to_string(sid) +
                                  " in this assembly (list_motion_studies)");
-      os.run = ui::MotionResultFor(state, sid);
-      if (os.run == nullptr || ui::MotionResultStale(state, sid))
+      const motion::Result* run = ui::MotionResultFor(state, sid);
+      if (run == nullptr || ui::MotionResultStale(state, sid))
         throw std::runtime_error(
             "route_report answers from a stored run, and study '" +
-            os.study->name + "' has " +
-            (os.run ? "a stale one (" + ui::MotionStaleWhy(state, sid) + ")"
-                    : std::string("none")) +
+            study->name + "' has " +
+            (run ? "a stale one (" + ui::MotionStaleWhy(state, sid) + ")"
+                 : std::string("none")) +
             ": run_motion_study first");
       size_t unsolved = 0;
-      for (const motion::Sample& smp : os.run->samples)
+      for (const motion::Sample& smp : run->samples)
         unsolved += smp.solved ? 0 : 1;
       if (unsolved > 0)
         throw std::runtime_error("route_report: " + std::to_string(unsolved) +
-                                 " of " +
-                                 std::to_string(os.run->samples.size()) +
-                                 " samples of study '" + os.study->name +
+                                 " of " + std::to_string(run->samples.size()) +
+                                 " samples of study '" + study->name +
                                  "' did not solve, so the routes there are "
                                  "unknown");
+      os.id = sid;
+      os.name = study->name;
+      os.rotation = study->driverDof == MateDof::Rotation;
+      for (const motion::Sample& smp : run->samples)
+        os.samples.push_back({smp.t, smp.value});
+      runs.push_back(run);
     }
-    const bool several = over.size() > 1;
-    const auto driverKey = [&](auto& j, const OverStudy& os, double v) {
-      if (os.study->driverDof == MateDof::Rotation)
-        j.driver_deg = angles::ToDegrees(v);
-      else
-        j.driver_mm = v;
-    };
     // Over a motion, the routes those reported yield to are built with
     // them at every sample (docs/assemblies/routing.md
     // #routes-keep-clear-of-each-other): each earlier in solve order whose
@@ -1945,24 +2033,45 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
         }
       }
     }
-    for (OverStudy& os : over) {
+    for (size_t o = 0; o < over.size(); o++) {
       route::MotionIn in;
       in.asmDoc = &a;
       in.parts = ui::PartResolverFor(state);
       in.assemblies = ui::AssemblyResolverFor(state);
-      in.run = os.run;
+      in.run = runs[o];
       in.projectTypes = state.projectRouteTypes;
       in.routes = built;
       in.clearanceTo = to;
-      os.motions = route::OverMotion(in);
+      over[o].work = route::PrepareOverMotion(in);
+      work->steps += route::MotionSteps(*over[o].work);
+    }
+    work->routes.assign(a.GetRoutes().begin(), a.GetRoutes().end());
+    bool clearance = false;
+    for (const Route* r : which) {
+      ReportWork::One& one = work->which.emplace_back();
+      one.route = &work->routes[static_cast<size_t>(r - a.GetRoutes().data())];
+      one.full = RouteRowOf(state, a, *r);
+      one.section =
+          route::ResolveSection(*r, state.projectRouteTypes, &one.why);
+      if (!over.empty())
+        continue;
+      one.fits = ui::OpeningFitChecks(a, *r);
+      // a hose's clamps, on its end stops (docs/parts/README.md#hose-clamps)
+      if (r->error.empty())
+        for (route::Check& c : ui::HoseClampChecks(state, a, *r))
+          one.fits.push_back(std::move(c));
+      if (one.section)
+        one.res =
+            route::Resolve(a, *r, *one.section, ui::PartResolverFor(state),
+                           ui::AssemblyResolverFor(state));
+      clearance = clearance || (r->solved && r->clearanceMm && one.section);
     }
     // Where the parts stand: every pair of the assembly's routes, measured
-    // from the later one's side as its solve measures it.
-    std::vector<route::PairGap> pairs;
-    if (over.empty()) {
-      std::vector<route::PairRoute> pr;
-      for (const Route& r : a.GetRoutes()) {
-        route::PairRoute& x = pr.emplace_back();
+    // from the later one's side as its solve measures it, and the bodies a
+    // declared clearance is measured against.
+    if (over.empty())
+      for (const Route& r : work->routes) {
+        route::PairRoute& x = work->pairs.emplace_back();
         x.route = &r;
         x.run = r.solved;
         std::string why;
@@ -1974,14 +2083,65 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
           x.nodes = std::move(res.nodes);
         }
       }
-      pairs = route::PairGaps(pr, which.size() == 1 ? which.front()->id : 0);
-    }
-    std::optional<route::Neighbours> around;
-    RouteReport out;
+    if (clearance)
+      work->around = std::make_shared<route::Leaves>(
+          a, ui::PartResolverFor(state), ui::AssemblyResolverFor(state), to);
+    work->errored = ErroredRoutesOf(state);
+  }
+  return work;
+}
+
+// The rest of it, from what was read alone: any thread. Stopped, its answer
+// is none.
+RouteReport RouteReportFrom(ReportWork& work,
+                            const std::atomic<bool>* cancel = nullptr,
+                            std::atomic<double>* fraction = nullptr) {
+  // held over the samples first, then, when asked, advised at the failing
+  const double held = work.directions ? 0.5 : 1.0;
+  const auto tell = [&](double f) {
+    if (fraction)
+      fraction->store(f);
+  };
+  std::atomic<size_t> steps{0};
+  const route::Progress progress{cancel, [&] {
+                                   tell(held * static_cast<double>(++steps) /
+                                        static_cast<double>(work.steps));
+                                 }};
+  std::vector<OverStudy>& over = work.over;
+  RouteReport out;
+  for (OverStudy& os : over) {
+    os.motions = route::OverMotion(*os.work, progress);
+    if (progress.Stop())
+      return out;
+  }
+  MotionAdvice advice;
+  if (work.directions && !over.empty())
+    advice =
+        AdviseOverMotion(work, cancel, [&](double f) { tell(held + 0.5 * f); });
+  if (progress.Stop())
+    return out;
+  std::vector<route::PairGap> pairs;
+  if (over.empty())
+    pairs = route::PairGaps(
+        work.pairs, work.which.size() == 1 ? work.which.front().route->id : 0);
+  const std::optional<route::Neighbours> around =
+      work.around ? std::optional<route::Neighbours>(*work.around)
+                  : std::nullopt;
+  const bool several = over.size() > 1;
+  const auto driverKey = [&](auto& j, const OverStudy& os, double v) {
+    if (os.rotation)
+      j.driver_deg = angles::ToDegrees(v);
+    else
+      j.driver_mm = v;
+  };
+  {
     bool all = true;
-    for (size_t k = 0; k < which.size(); k++) {
-      const Route* r = which[k];
-      RouteRow full = RouteRowOf(state, a, *r);
+    for (size_t k = 0; k < work.which.size(); k++) {
+      if (progress.Stop())
+        return out;
+      const ReportWork::One& one = work.which[k];
+      const Route* r = one.route;
+      RouteRow full = one.full;
       RouteReportRow& row = out.routes.emplace_back();
       row.id = r->id;
       row.name = r->name;
@@ -2008,43 +2168,26 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
             pass = pass && c.status != "fail";
             checks.push_back(CheckOf(c));
           }
-        for (const route::Check& c : ui::OpeningFitChecks(a, *r)) {
+        for (const route::Check& c : one.fits) {
           pass = pass && c.status != "fail";
           checks.push_back(CheckOf(c));
         }
-        // a hose's clamps, on its end stops (docs/parts/README.md#hose-clamps)
-        if (r->error.empty())
-          for (const route::Check& c : ui::HoseClampChecks(state, a, *r)) {
-            pass = pass && c.status != "fail";
-            checks.push_back(CheckOf(c));
-          }
         // the clearance it declares, where its parts stand now: the solve's
         // own measure (route::Field::Worst), narrowed to `clearance_to`'s
         // bodies when it names some
-        if (r->solved && r->clearanceMm) {
-          if (!around)
-            around.emplace(a, ui::PartResolverFor(state),
-                           ui::AssemblyResolverFor(state), to);
-          std::string why;
-          const auto sec =
-              route::ResolveSection(*r, state.projectRouteTypes, &why);
-          if (sec) {
-            const route::Resolution res =
-                route::Resolve(a, *r, *sec, ui::PartResolverFor(state),
-                               ui::AssemblyResolverFor(state));
-            std::vector<route::Neighbours::Gap> nearest;
-            const double horizon = *r->clearanceMm + route::kClearanceHorizonMm;
-            const route::Neighbours::Gap g =
-                around->Clearance(*r, *r->solved, res, horizon, &nearest);
-            const route::Check c =
-                route::ClearanceCheck(*r, g, *r->clearanceMm, horizon);
-            pass = pass && c.status != "fail";
-            checks.push_back(CheckOf(c));
-            std::vector<RouteNearest> nj;
-            for (const route::Neighbours::Gap& x : nearest)
-              nj.push_back({x.body, x.gapMm, Xyz(x.at), x.inside});
-            row.nearest = std::move(nj);
-          }
+        if (r->solved && r->clearanceMm && one.section) {
+          std::vector<route::Neighbours::Gap> nearest;
+          const double horizon = *r->clearanceMm + route::kClearanceHorizonMm;
+          const route::Neighbours::Gap g =
+              around->Clearance(*r, *r->solved, one.res, horizon, &nearest);
+          const route::Check c =
+              route::ClearanceCheck(*r, g, *r->clearanceMm, horizon);
+          pass = pass && c.status != "fail";
+          checks.push_back(CheckOf(c));
+          std::vector<RouteNearest> nj;
+          for (const route::Neighbours::Gap& x : nearest)
+            nj.push_back({x.body, x.gapMm, Xyz(x.at), x.inside});
+          row.nearest = std::move(nj);
         }
         // its tightest pair with another route, either side of it
         if (r->solved)
@@ -2055,7 +2198,7 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
           }
       } else {
         if (!several)
-          row.study = over.front().study->id;
+          row.study = over.front().id;
         // Each study's rows, then per check the worst of them, naming the
         // study it is in (route::WorseOverMotion, the rule a study's own
         // samples are judged by).
@@ -2065,12 +2208,11 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
         bool unchecked = false; // a study could not check it at all
         for (const OverStudy& os : over) {
           const route::RouteMotion& mo = os.motions[k];
-          const motion::Result* run = os.run;
           if (!mo.error.empty()) {
             pass = false;
             unchecked = true;
-            row.error = several ? "study '" + os.study->name + "': " + mo.error
-                                : mo.error;
+            row.error =
+                several ? "study '" + os.name + "': " + mo.error : mo.error;
             break;
           }
           row.held = mo.held;
@@ -2079,11 +2221,12 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
           for (const route::Check& c : mo.checks) {
             RouteCheck cj = CheckOf(c);
             if (c.sample >= 0 &&
-                static_cast<size_t>(c.sample) < run->samples.size()) {
-              cj.t = run->samples[c.sample].t;
-              driverKey(cj, os, run->samples[c.sample].value);
+                static_cast<size_t>(c.sample) < os.samples.size()) {
+              cj.t = os.samples[static_cast<size_t>(c.sample)].t;
+              driverKey(cj, os,
+                        os.samples[static_cast<size_t>(c.sample)].value);
               if (several)
-                cj.study = os.study->id;
+                cj.study = os.id;
             }
             bool placed = false;
             for (auto& [wc, wj] : worst)
@@ -2104,7 +2247,7 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
             pj.t = pr.t;
             pj.built = pr.built;
             if (several)
-              pj.study = os.study->id;
+              pj.study = os.id;
             driverKey(pj, os, pr.driver);
             if (!pr.error.empty())
               pj.error = pr.error;
@@ -2144,7 +2287,7 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
           row.poses = std::move(poses);
         }
       }
-      if (centreline && r->solved) {
+      if (work.centreline && r->solved) {
         std::vector<RouteCentreline> cl;
         for (const route::Solved::Branch& b : r->solved->branches) {
           RouteCentreline& c = cl.emplace_back();
@@ -2154,8 +2297,8 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
         }
         row.centreline = std::move(cl);
       }
-      if (directions)
-        AdviseInto(state, a, *r, checks, over, k, row);
+      if (work.directions)
+        AdviseInto(work, advice, checks, k, row);
       row.pass = pass;
       all = all && pass;
     }
@@ -2178,23 +2321,153 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
       out.least_route_gap = std::move(g);
     }
     if (over.size() == 1)
-      out.study =
-          RouteReportStudy{over.front().study->id, over.front().study->name,
-                           over.front().run->samples.size()};
+      out.study = RouteReportStudy{over.front().id, over.front().name,
+                                   over.front().samples.size()};
     if (several) {
       std::vector<RouteReportStudy>& all = out.studies.emplace();
       for (const OverStudy& os : over)
-        all.push_back({os.study->id, os.study->name, os.run->samples.size()});
+        all.push_back({os.id, os.name, os.samples.size()});
     }
-    out.errored_routes = ErroredRoutesOf(state);
+    out.errored_routes = work.errored;
     return out;
   }
+}
+
+RouteReport RouteReportOf(ui::AppState& state, const json& params) {
+  return RouteReportFrom(*ReadRouteReport(state, RpcParams(params)));
 }
 
 } // namespace
 
 json RouteReportJson(ui::AppState& state, const json& params) {
   return Answer(RouteReportOf(state, params));
+}
+
+namespace {
+
+// A route_report or route_clip_sites parked on its job: answered when it
+// lands (docs/architecture.md#requests-that-wait).
+class RouteWait : public Parking {
+public:
+  struct Run {
+    std::string method;
+    bool done = false, cancelled = false;
+    std::string error;
+    json answer;
+  };
+  explicit RouteWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams&, json& answer) override {
+    if (!m_run->done)
+      return Next::Wait;
+    if (m_run->cancelled)
+      throw std::runtime_error(m_run->method +
+                               " was cancelled (cancel_background_job): "
+                               "nothing was answered");
+    if (!m_run->error.empty())
+      throw std::runtime_error(m_run->method + ": " + m_run->error);
+    answer = std::move(m_run->answer);
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "its " + m_run->method + " job";
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
+
+// What route_report reads of its params.
+void ReadReportKeys(const RpcParams& p) {
+  for (const char* k : {"route", "study", "studies", "centreline",
+                        "clearance_to", "directions"})
+    (void)p.contains(k); // read by ReadRouteReport, from the same params
+}
+
+void StartRouteReport(ui::AppState& state, std::shared_ptr<ReportWork> work,
+                      std::shared_ptr<RouteWait::Run> run) {
+  const auto copies = std::make_shared<collide::ShapeCopies>();
+  for (OverStudy& os : work->over)
+    route::MeshOnCopies(*os.work, copies);
+  if (work->around)
+    work->around->MeshOnCopies(copies);
+  auto bg = std::make_unique<ui::BackgroundJob>();
+  bg->kind = "route_report";
+  bg->label =
+      work->which.size() == 1
+          ? "Checking route '" + work->which.front().route->name + "'"
+          : "Checking " + std::to_string(work->which.size()) + " routes";
+  if (work->over.size() == 1)
+    bg->label += " over '" + work->over.front().name + "'";
+  else if (!work->over.empty())
+    bg->label +=
+        " over " + std::to_string(work->over.size()) + " motion studies";
+  bg->cancellable = true;
+  bg->owner = state.rpcConnection;
+  ui::BackgroundJob* raw = bg.get();
+  auto out = std::make_shared<RouteReport>();
+  // (the bar follows the samples held, which its workers count)
+  bg->thread = std::thread([work, out, raw]() {
+    ArmOccSignalHandlers();
+    try {
+      *out = RouteReportFrom(*work, &raw->cancel, &raw->fraction);
+    } catch (const std::exception& e) {
+      raw->error = e.what();
+    } catch (const Standard_Failure& e) {
+      raw->error = e.GetMessageString();
+    }
+    raw->done.store(true); // last
+  });
+  bg->finish = [out, run, raw](ui::AppState&) {
+    run->cancelled = raw->cancel.load();
+    run->error = raw->error;
+    if (!run->cancelled && run->error.empty())
+      run->answer = Answer(*out);
+    run->done = true;
+    return true;
+  };
+  ui::StartBackgroundJob(state, std::move(bg));
+}
+
+} // namespace
+
+std::unique_ptr<Parking> ParkRoutingRequest(ui::AppState& state,
+                                            const std::string& m,
+                                            const RpcParams& p) {
+  if ((m != "route_report" && m != "route_clip_sites") || !state.assembly)
+    return nullptr;
+  try {
+    // Read and checked on the frame, so a refused call starts no job.
+    auto run = std::make_shared<RouteWait::Run>();
+    run->method = m;
+    if (m != "route_clip_sites") {
+      ReadReportKeys(p);
+      if (!p.UnknownKeys().empty())
+        return nullptr; // refused by the server, against what was read
+      const std::shared_ptr<ReportWork> work =
+          ReadRouteReport(state, RpcParams(p.raw_view()));
+      StartRouteReport(state, work, run);
+      return std::make_unique<RouteWait>(std::move(run));
+    }
+    const auto [ask, rejected] = ClipSearchArg(state, p);
+    if (!p.UnknownKeys().empty())
+      return nullptr;
+    std::string why;
+    if (ui::StartClipSiteSearch(
+            state, ask,
+            [run, ask, rejected](ui::AppState&, const ui::ClipSitesOutcome& o) {
+              run->cancelled = o.cancelled;
+              run->error = o.error;
+              if (!o.cancelled && o.error.empty())
+                run->answer =
+                    Answer(ClipSitesOf(ask, o.sites, o.clip, rejected));
+              run->done = true;
+            },
+            &why, state.rpcConnection) == 0)
+      return nullptr; // the handler refuses it, in its own words
+    return std::make_unique<RouteWait>(std::move(run));
+  } catch (...) {
+    return nullptr; // the handler refuses it, in its own words
+  }
 }
 
 std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
@@ -2516,23 +2789,11 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "route_report") {
     // rpc-params: route, study, studies, centreline, clearance_to, directions
-    for (const char* k : {"route", "study", "studies", "centreline",
-                          "clearance_to", "directions"})
-      (void)p.contains(k); // read by RouteReportJson, from the same params
+    ReadReportKeys(p);
     return remote::Answer(RouteReportOf(state, p.raw_view()));
   }
   if (m == "route_clip_sites") {
-    ui::ClipSiteAsk ask = ClipSiteAskArg(state, p);
-    ask.on = PathsArg(state, ActiveAssembly(state), p.at("on"), "on");
-    if (p.contains("clip"))
-      ask.clip = ClipPartArg(state, p.at("clip"), "clip", false);
-    if (p.contains("reach_mm"))
-      ask.reachMm = p.at("reach_mm").get<double>();
-    if (p.contains("width_mm"))
-      ask.widthMm = p.at("width_mm").get<double>();
-    if (p.contains("bore_mm"))
-      ask.boreMm = p.at("bore_mm").get<double>();
-    const bool rejected = p.value("rejected", false);
+    const auto [ask, rejected] = ClipSearchArg(state, p);
     route::Sites sites;
     std::string why;
     if (!ui::FindRouteClipSites(state, ask, sites, &why))

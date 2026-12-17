@@ -33,7 +33,8 @@ struct Route;
 
 namespace collide {
 class Mesh;
-}
+struct ShapeCopies;
+} // namespace collide
 
 namespace route {
 
@@ -241,7 +242,7 @@ public:
   // identity Key hashes: what a caller copies to answer Key and Take on
   // another thread (KeyOver, Meeting), meshing the shapes itself.
   const FieldLeaf& LeafAt(size_t i) const { return m_leaves[i].leaf; }
-  const CADShape* ShapeAt(size_t i) const { return m_leaves[i].shape; }
+  const CADShape* ShapeAt(size_t i) const { return m_leaves[i].shape.get(); }
   uint64_t IdentityAt(size_t i) const { return m_leaves[i].identity; }
 
   // The leaves placed again from `asmDoc`'s top-level placements, as a
@@ -250,10 +251,27 @@ public:
   // placement's inner poses are not read again).
   bool Repose(const AssemblyDocument& asmDoc);
 
+  // Where each leaf stands in the assembly flattened at another pose, in the
+  // leaves' order, for PlacedAt; nullopt when `flat` is not the same leaves
+  // posed (an assembly cut that moved makes another shape of one).
+  std::optional<std::vector<glm::dmat4>>
+  WorldsIn(const std::vector<assembly::FlatInstance>& flat) const;
+  // These leaves standing at `worlds`: what Leaves of the posed assembly
+  // are, without reading a document, on any thread.
+  Leaves PlacedAt(const std::vector<glm::dmat4>& worlds) const;
+  // For a Take on a worker, called on the main thread: the bodies not yet
+  // meshed are copied into `copies` (shared by every Leaves of one job), and
+  // Take meshes the copy (collide::WarmOnCopies): the same mesh, filed where
+  // Take would file it.
+  void MeshOnCopies(const std::shared_ptr<collide::ShapeCopies>& copies);
+
 private:
   struct L {
     FieldLeaf leaf;
-    const CADShape* shape = nullptr;
+    // the body's shape: the leaf's own handle on it, so that leaves handed
+    // to a worker outlive an edit of the part
+    std::shared_ptr<const CADShape> shape;
+    const Document* part = nullptr; // compared, never read
     uint64_t identity = 0;
     // what Repose reads: the top-level placement the leaf was made at, its
     // box in its own frame, and what its identity hashes besides its place
@@ -274,6 +292,7 @@ private:
   // (BodiesBefore): kept alive as long as they are
   std::vector<std::shared_ptr<const std::vector<Body>>> m_held;
   std::string m_error;
+  std::shared_ptr<const collide::ShapeCopies> m_copies;
 };
 
 // Hands a solve the field of the box it reads (core/RouteSolve.h).

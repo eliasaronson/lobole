@@ -14,6 +14,7 @@
 #include "core/Route.h"
 #include "core/RouteField.h"
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -131,10 +132,10 @@ struct DirectionAdvice {
   double radiusMm = 0.0;
   int sample = -1;
 };
-std::vector<DirectionAdvice> AdviseDirections(const Route& r,
-                                              const Section& section,
-                                              const Resolution& res,
-                                              const Solved* solved = nullptr);
+std::vector<DirectionAdvice>
+AdviseDirections(const Route& r, const Section& section, const Resolution& res,
+                 const Solved* solved = nullptr,
+                 const std::atomic<bool>* cancel = nullptr);
 
 // Why `r` cannot be added or set as it stands, before anything resolves:
 // too few nodes, a section neither typed nor stated, a length mode a rigid

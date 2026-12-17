@@ -559,7 +559,8 @@ Sites FindClipSites(const SitesIn& in) {
           }
         }
         if (in.overMotion)
-          for (SiteCandidate& c : w.candidates) {
+          parallel::For(w.candidates.size(), [&](size_t ci) {
+            SiteCandidate& c = w.candidates[ci];
             int sample = -1;
             const std::string why = in.overMotion(c, &sample);
             c.checkedOverMotion = true;
@@ -568,7 +569,7 @@ Sites FindClipSites(const SitesIn& in) {
               c.rejected = why;
               c.sample = sample;
             }
-          }
+          });
         std::vector<SiteCandidate> keep;
         std::string motionWhy;
         for (SiteCandidate& c : w.candidates) {
@@ -715,61 +716,92 @@ void WithClip(Route& r, Resolution& res, const Solved& solved, size_t branch,
   res.nodes.push_back(clip);
 }
 
-SiteMotionCheck ClipSitesOverMotion(const SitesMotionIn& in, std::string* why) {
+struct SitesMotionWork {
+  SitesMotionIn in;
+  std::shared_ptr<MotionWork> motion;
+  Resolution res0;
+  // per sample: where each body a clip may be fixed to stands; unset where
+  // the sample did not solve
+  using Worlds =
+      std::map<std::tuple<uint64_t, std::vector<uint64_t>, size_t>, glm::dmat4>;
+  std::vector<std::optional<Worlds>> worlds;
+};
+
+std::shared_ptr<SitesMotionWork>
+PrepareClipSitesOverMotion(const SitesMotionIn& in) {
+  auto work = std::make_shared<SitesMotionWork>();
+  work->in = in;
+  MotionIn mi = in.motion;
+  mi.routes = {in.route};
+  mi.clearance = false;
+  work->motion = PrepareOverMotion(mi);
+  work->res0 =
+      Resolve(*mi.asmDoc, *in.route, in.section, mi.parts, mi.assemblies);
+  for (const motion::Sample& smp : mi.run->samples) {
+    std::optional<SitesMotionWork::Worlds>& w = work->worlds.emplace_back();
+    if (!smp.solved)
+      continue;
+    const Leaves leaves(PosedAt(*mi.asmDoc, smp), mi.parts, mi.assemblies,
+                        in.onPaths);
+    w.emplace();
+    for (size_t i = 0; i < leaves.Size(); i++) {
+      const FieldLeaf& l = leaves.LeafAt(i);
+      (*w)[{l.root, l.inner, l.body}] = l.world;
+    }
+  }
+  work->in.motion = {}; // the documents: read
+  return work;
+}
+
+SiteMotionCheck ClipSitesOverMotion(SitesMotionWork& work, const Field& on,
+                                    std::string* why,
+                                    const Progress& progress) {
   struct State {
     SitesMotionIn in;
+    const Field* on = nullptr;
     RouteMotion m;
     Resolution res0;
     struct Pose {
       Resolution res;
-      std::map<std::tuple<uint64_t, std::vector<uint64_t>, size_t>, glm::dmat4>
-          world;
+      SitesMotionWork::Worlds world;
     };
     std::vector<Pose> poses;
     std::vector<size_t> index; // sample index of each pose
   };
   auto st = std::make_shared<State>();
-  st->in = in;
-  MotionIn mi = in.motion;
-  mi.routes = {in.route};
-  mi.clearance = false;
-  std::vector<RouteMotion> ms = OverMotion(mi);
+  st->in = work.in;
+  st->on = &on;
+  std::vector<RouteMotion> ms = OverMotion(*work.motion, progress);
+  if (progress.Stop())
+    return {};
   if (ms.empty() || !ms[0].error.empty()) {
     if (why)
       *why = ms.empty() ? "the route was not held over the study" : ms[0].error;
     return {};
   }
   st->m = std::move(ms[0]);
-  st->res0 =
-      Resolve(*mi.asmDoc, *in.route, in.section, mi.parts, mi.assemblies);
+  st->res0 = work.res0;
   if (!st->res0.error.empty()) {
     if (why)
       *why = st->res0.error;
     return {};
   }
-  for (size_t k = 0; k < mi.run->samples.size(); k++) {
-    const motion::Sample& smp = mi.run->samples[k];
-    if (!smp.solved)
+  for (size_t k = 0; k < work.worlds.size(); k++) {
+    if (!work.worlds[k])
       continue;
-    const AssemblyDocument posed = PosedAt(*mi.asmDoc, smp);
     State::Pose p;
-    p.res = ResolveHeld(st->m, posed, in.section, mi.parts, mi.assemblies);
+    p.res = HeldAt(*work.motion, 0, k, st->m);
     if (!p.res.error.empty())
       continue;
-    const Leaves leaves(posed, mi.parts, mi.assemblies, in.onPaths);
-    for (size_t i = 0; i < leaves.Size(); i++) {
-      const FieldLeaf& l = leaves.LeafAt(i);
-      p.world[{l.root, l.inner, l.body}] = l.world;
-    }
+    p.world = *work.worlds[k];
     st->poses.push_back(std::move(p));
     st->index.push_back(k);
   }
   return [st](SiteCandidate& c, int* sample) -> std::string {
     const SitesMotionIn& in = st->in;
-    if (in.on == nullptr || c.leaf >= in.on->Leaves().size() ||
-        !in.route->solved)
+    if (c.leaf >= st->on->Leaves().size() || !in.route->solved)
       return {};
-    const FieldLeaf& L = in.on->Leaves()[c.leaf];
+    const FieldLeaf& L = st->on->Leaves()[c.leaf];
     const auto key = std::make_tuple(L.root, L.inner, L.body);
     const glm::dmat4 local = L.inverse * c.boreFrame;
     // Does its body move relative to the run's stops?

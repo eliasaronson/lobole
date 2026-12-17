@@ -1666,7 +1666,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     // A request that would compute on the frame waits instead
     // (remote/RemoteParking.h): a CAM one on its passes, a drawing one on its
     // projection, an exact interference of two named sides on its boolean, a
-    // check_attachment on its job, a motion_clearance on its job,
+    // check_attachment on its job, a motion_clearance on its job, a
+    // route_report or a route_clip_sites on its own,
     // a synchronous requirements check on its job, an import_step on the
     // import job, an align_import best_fit on its align job. A
     // `batch` never parks -- its calls run inside HandleSemantic, one
@@ -1704,6 +1705,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
               state, parked->request.method, *parked->params);
         if (!parked->wait)
           parked->wait = remote::ParkMotionRequest(
+              state, parked->request.method, *parked->params);
+        if (!parked->wait)
+          parked->wait = remote::ParkRoutingRequest(
               state, parked->request.method, *parked->params);
         if (!parked->wait)
           parked->wait = remote::ParkInspectionRequest(

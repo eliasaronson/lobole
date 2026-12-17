@@ -756,11 +756,12 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   return gone.size();
 }
 
-CADShape CADShape::DetachedUnlocated() const {
+CADShape CADShape::DetachedUnlocated(bool withMesh) const {
   if (m_shape.IsNull())
     return CADShape();
   try {
-    BRepBuilderAPI_Copy copier(m_shape.Located(TopLoc_Location()));
+    BRepBuilderAPI_Copy copier(m_shape.Located(TopLoc_Location()),
+                               /*copyGeom=*/Standard_True, withMesh);
     if (copier.IsDone())
       return CADShape(copier.Shape());
   } catch (const Standard_Failure&) {

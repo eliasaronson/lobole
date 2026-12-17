@@ -11,6 +11,12 @@
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
 
+#include <BRep_Tool.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <chrono>
@@ -574,6 +580,47 @@ TEST_CASE("Meshes warmed side by side are the ones warmed one by one",
     ptrs.push_back(&s);
   collide::WarmAll(ptrs, [] { return true; });
   CHECK(collide::CacheSize() == 0);
+  collide::ClearCache();
+}
+
+TEST_CASE("A body meshed on a copy has the mesh it has in place, and is not "
+          "touched",
+          "[collide][route]") {
+  // docs/assemblies/routing.md#over-a-motion: a job's worker meshes copies
+  // taken on the main thread. A body often carries a triangulation already
+  // (the frame's, or its neighbour's along a shared edge), which a mesher
+  // keeps where it is fine enough: a copy without it is another mesh, and a
+  // route's clearance on the car moved 0.006 mm with who meshed first.
+  auto& k = CADKernel::Instance();
+  const auto build = [&](bool carried) {
+    const CADShape s =
+        k.CreateCylinder(glm::dvec3(0.0), glm::dvec3(0, 0, 1), 6.0, 120.0);
+    if (carried)
+      (void)s.GenerateMesh(0.005);
+    return s;
+  };
+  for (const bool carried : {false, true}) {
+    INFO((carried ? "carrying a finer triangulation" : "never meshed"));
+    collide::ClearCache();
+    const CADShape inPlace = build(carried);
+    const size_t expected = collide::Cached(inPlace)->TriangleCount();
+    const CADShape body = build(carried);
+    collide::ShapeCopies copies;
+    collide::CopyUnmeshed({&body, &body, &inPlace}, copies);
+    CHECK(copies.of.size() == 1); // one has its mesh, one is named twice
+    CHECK(collide::Find(body) == nullptr);
+    collide::WarmOnCopies({&body}, copies);
+    const auto got = collide::Find(body);
+    REQUIRE(got);
+    CHECK(got->TriangleCount() == expected);
+    // the body itself was not meshed
+    if (!carried)
+      for (TopExp_Explorer f(body.GetShape(), TopAbs_FACE); f.More();
+           f.Next()) {
+        TopLoc_Location at;
+        CHECK(BRep_Tool::Triangulation(TopoDS::Face(f.Current()), at).IsNull());
+      }
+  }
   collide::ClearCache();
 }
 

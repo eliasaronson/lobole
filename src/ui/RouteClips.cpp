@@ -7,6 +7,8 @@
 // stop on the run, and the joint or the bolt that holds it -- as one undo
 // step.
 
+#include "ui/RouteClips.h"
+
 #include "cad/CADKernel.h"
 #include "core/Angles.h"
 #include "core/DatumFrame.h"
@@ -20,6 +22,7 @@
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
@@ -182,15 +185,40 @@ std::string ReadClipShape(AppState& state, const ClipPart& clip,
 
 namespace {
 
-// The search set up: the route, its run, the fields, the clip.
+// The search set up: the route, its run, the bodies, the clip -- copies, so
+// that what Prepare leaves to Ready any thread may do. `in` points into it.
 struct Search {
-  const Route* route = nullptr;
+  Search() = default;
+  Search(const Search&) = delete;
+  Search& operator=(const Search&) = delete;
+  Route route;
   route::Section section;
   route::Resolution res;
+  std::shared_ptr<route::Leaves> onLeaves, keepLeaves;
+  route::Reach reach; // the region both are read in
   std::shared_ptr<const route::Field> on, keep;
-  std::vector<std::vector<uint64_t>> onPaths;
+  std::shared_ptr<route::SitesMotionWork> motion;
+  std::string study;
   route::SitesIn in;
 };
+
+// What of a search needs no document: the bodies near the run meshed, and
+// the route held over the study. "" or why not.
+std::string Ready(Search& s, const route::Progress& progress = {}) {
+  s.on = s.onLeaves->Take(s.reach);
+  if (s.keepLeaves)
+    s.keep = s.keepLeaves->Take(s.reach);
+  s.in.on = s.on.get();
+  s.in.keepClear = s.keep.get();
+  if (s.motion && !progress.Stop()) {
+    std::string mw;
+    s.in.overMotion =
+        route::ClipSitesOverMotion(*s.motion, *s.on, &mw, progress);
+    if (!s.in.overMotion && !progress.Stop())
+      return "route '" + s.route.name + "' over study '" + s.study + "': " + mw;
+  }
+  return {};
+}
 
 bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
              std::string* why, bool needSpacing = true) {
@@ -202,11 +230,12 @@ bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
   if (!state.assembly)
     return fail("the active document is not an assembly");
   AssemblyDocument& a = *state.assembly;
-  s.route = a.FindRouteById(ask.route);
-  if (s.route == nullptr)
+  const Route* route = a.FindRouteById(ask.route);
+  if (route == nullptr)
     return fail("no route " + std::to_string(ask.route) +
                 " here (list_routes)");
-  const Route& r = *s.route;
+  s.route = *route;
+  const Route& r = s.route;
   if (!r.solved || !r.error.empty())
     return fail("route '" + r.name + "' has no solved run to search along" +
                 (r.error.empty() ? std::string() : ": " + r.error));
@@ -254,25 +283,21 @@ bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
                 Mm(thinnest) + " run");
   // the bodies near the run: its samples grown by what a site reaches
   const double stand = ask.maxStandOffMm.value_or(clip.reachMm);
-  route::Reach reach;
   for (const route::Solved::Branch& b : r.solved->branches)
-    reach.AddLine(b.samples, 100.0,
-                  clip.reachMm + stand + clip.widthMm + s.section.odMm);
-  s.onPaths = ask.on;
-  const route::Leaves onLeaves(a, PartResolverFor(state),
-                               AssemblyResolverFor(state), ask.on);
-  if (!onLeaves.Error().empty())
-    return fail(onLeaves.Error());
-  s.on = onLeaves.Take(reach);
+    s.reach.AddLine(b.samples, 100.0,
+                    clip.reachMm + stand + clip.widthMm + s.section.odMm);
+  s.onLeaves = std::make_shared<route::Leaves>(
+      a, PartResolverFor(state), AssemblyResolverFor(state), ask.on);
+  if (!s.onLeaves->Error().empty())
+    return fail(s.onLeaves->Error());
   if (clip.mesh) {
-    const route::Leaves keep(
+    s.keepLeaves = std::make_shared<route::Leaves>(
         a, PartResolverFor(state), AssemblyResolverFor(state),
         ask.keepClear.value_or(std::vector<std::vector<uint64_t>>{}));
-    if (!keep.Error().empty())
-      return fail(keep.Error());
-    s.keep = keep.Take(reach);
+    if (!s.keepLeaves->Error().empty())
+      return fail(s.keepLeaves->Error());
   }
-  s.in.route = s.route;
+  s.in.route = &s.route;
   s.in.solved = r.solved.get();
   s.in.nodes = &s.res.nodes;
   s.in.spacingMm = spacing;
@@ -280,8 +305,6 @@ bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
   s.in.to = ask.to;
   s.in.clip = clip;
   s.in.maxStandOffMm = stand;
-  s.in.on = s.on.get();
-  s.in.keepClear = s.keep.get();
   if (ask.study) {
     const MotionStudy* study = a.FindMotionStudyById(*ask.study);
     if (study == nullptr)
@@ -305,17 +328,13 @@ bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
     mi.motion.assemblies = AssemblyResolverFor(state);
     mi.motion.run = run;
     mi.motion.projectTypes = state.projectRouteTypes;
-    mi.route = s.route;
+    mi.route = &s.route;
     mi.section = s.section;
-    mi.on = s.on.get();
-    mi.onPaths = s.onPaths;
+    mi.onPaths = ask.on;
     mi.clipBoreMm = clip.boreMm;
     mi.clipStubMm = clip.stubMm;
-    std::string mw;
-    s.in.overMotion = route::ClipSitesOverMotion(mi, &mw);
-    if (!s.in.overMotion)
-      return fail("route '" + r.name + "' over study '" + study->name +
-                  "': " + mw);
+    s.motion = route::PrepareClipSitesOverMotion(mi);
+    s.study = study->name;
   }
   return true;
 }
@@ -327,13 +346,58 @@ bool FindRouteClipSites(AppState& state, const ClipSiteAsk& ask,
   Search s;
   if (!Prepare(state, ask, s, why))
     return false;
-  out = route::FindClipSites(s.in);
-  if (!out.error.empty()) {
-    if (why)
-      *why = out.error;
-    return false;
+  std::string w = Ready(s);
+  if (w.empty()) {
+    out = route::FindClipSites(s.in);
+    w = out.error;
   }
-  return true;
+  if (!w.empty() && why)
+    *why = w;
+  return w.empty();
+}
+
+uint64_t StartClipSiteSearch(AppState& state, const ClipSiteAsk& ask,
+                             ClipSitesDone done, std::string* why,
+                             uint64_t owner) {
+  auto s = std::make_shared<Search>();
+  if (!Prepare(state, ask, *s, why))
+    return 0;
+  const auto copies = std::make_shared<collide::ShapeCopies>();
+  s->onLeaves->MeshOnCopies(copies);
+  if (s->keepLeaves)
+    s->keepLeaves->MeshOnCopies(copies);
+  auto out = std::make_shared<ClipSitesOutcome>();
+  out->clip = s->in.clip;
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = "route_clip_sites";
+  bg->label = "Finding clip sites on '" + s->route.name + "'";
+  bg->cancellable = true;
+  bg->owner = owner;
+  BackgroundJob* raw = bg.get();
+  bg->thread = std::thread([s, out, raw]() {
+    ArmOccSignalHandlers();
+    try {
+      out->error = Ready(*s, {&raw->cancel, {}});
+      if (out->error.empty() && !raw->cancel.load()) {
+        out->sites = route::FindClipSites(s->in);
+        out->error = out->sites.error;
+      }
+    } catch (const std::exception& e) {
+      out->error = e.what();
+    } catch (const Standard_Failure& e) {
+      out->error = e.GetMessageString();
+    }
+    raw->error = out->error;
+    raw->done.store(true); // last
+  });
+  bg->finish = [out, done, raw](AppState& st) {
+    out->job = raw->id;
+    out->cancelled = raw->cancel.load();
+    if (done)
+      done(st, *out);
+    return true;
+  };
+  return StartBackgroundJob(state, std::move(bg)).id;
 }
 
 bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
@@ -357,7 +421,9 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
         search.on.push_back(site.on);
   if (!Prepare(state, search, s, why, ask.sites.empty()))
     return false;
-  const Route& r = *s.route;
+  if (std::string w = Ready(s); !w.empty())
+    return fail(w);
+  const Route& r = s.route;
   // The sites: given, each judged again where it is, or the search's.
   std::vector<route::SiteCandidate> sites;
   if (ask.sites.empty()) {
@@ -702,6 +768,13 @@ std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r) {
   return out;
 }
 
+namespace {
+
+// What a search found, into the session as the panel and the run show it.
+void ShowClipSites(RouteSession::ClipSites& cs, const route::Sites& found);
+
+} // namespace
+
 bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
                           std::string* why) {
   RouteSession& s = RouteSessionOf(state);
@@ -716,19 +789,47 @@ bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
     if (o.refKind != OccurrenceRef::Part ||
         (o.partId != clip.part && !IsRoutePart(state, o.partId)))
       ask.on.push_back({o.id});
-  route::Sites found;
-  if (!FindRouteClipSites(state, ask, found, why))
-    return false;
-  RouteSession::ClipSites& cs = s.clipSites;
+  RouteSession::ClipSites cs;
   cs.route = id;
   cs.asmVersion = state.assembly->Version();
   cs.clipPart = clip.part;
   cs.clipFrame = clip.frame;
   cs.clipSeat = clip.seat;
   cs.on = ask.on;
+  cs.boreMm = clip.boreMm;
+  if (s.clipSearch != 0) // the newest asked wins
+    CancelBackgroundJobById(state, s.clipSearch, "another search was asked");
+  s.clipSearch = 0;
+  const uint64_t job = StartClipSiteSearch(
+      state, ask,
+      [cs](AppState& st, const ClipSitesOutcome& o) mutable {
+        RouteSession& now = RouteSessionOf(st);
+        if (now.clipSearch != o.job)
+          return; // another was asked, or the tab was left
+        now.clipSearch = 0;
+        if (o.cancelled)
+          now.panelMessage = "No clip sites: the search was cancelled";
+        else if (!o.error.empty())
+          now.panelMessage = "No clip sites: " + o.error;
+        else if (!st.assembly || st.assembly->Version() != cs.asmVersion)
+          now.panelMessage = "No clip sites: the assembly changed while "
+                             "they were looked for; find them again";
+        else {
+          ShowClipSites(cs, o.sites);
+          now.clipSites = std::move(cs);
+        }
+      },
+      why);
+  s.clipSearch = job;
+  s.clipSearchRoute = id;
+  return job != 0;
+}
+
+namespace {
+
+void ShowClipSites(RouteSession::ClipSites& cs, const route::Sites& found) {
   cs.supports = found.supports.size();
   cs.widthMm = found.stepMm * 2.0;
-  cs.boreMm = clip.boreMm;
   for (size_t i = 0; i < found.supports.size(); i++) {
     const route::SiteWindow& w = found.supports[i];
     if (w.candidates.empty())
@@ -773,8 +874,9 @@ bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
                   cs.sites.size() == 1 ? "" : "s", chosen);
   if (cs.unsupported > 0)
     cs.summary += std::format("; {} with no surface in reach", cs.unsupported);
-  return true;
 }
+
+} // namespace
 
 bool PlaceChosenClips(AppState& state, std::string* why) {
   RouteSession& s = RouteSessionOf(state);

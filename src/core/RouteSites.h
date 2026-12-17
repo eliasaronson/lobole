@@ -180,12 +180,20 @@ struct SitesMotionIn {
   MotionIn motion; // the assembly, resolvers, the study's run, project types
   const Route* route = nullptr;
   Section section;
-  const Field* on = nullptr;
-  std::vector<std::vector<uint64_t>> onPaths; // what `on` was narrowed to
+  std::vector<std::vector<uint64_t>> onPaths; // what the search's `on` is of
   double clipBoreMm = 0.0;
   std::optional<double> clipStubMm;
 };
-SiteMotionCheck ClipSitesOverMotion(const SitesMotionIn& in, std::string* why);
+// In two steps, as a motion's check is (PrepareOverMotion): the documents
+// read, then the rest, which any thread may do. `on` is the search's
+// (SitesIn::on); it and `in.route` outlive the check, which two threads may
+// ask at once.
+struct SitesMotionWork;
+std::shared_ptr<SitesMotionWork>
+PrepareClipSitesOverMotion(const SitesMotionIn& in);
+SiteMotionCheck ClipSitesOverMotion(SitesMotionWork& work, const Field& on,
+                                    std::string* why,
+                                    const Progress& progress = {});
 
 // `r` and its resolution with a clip stop `clip` inserted at arc length `s`
 // of branch `branch` of `solved` (a chain: between the nodes it falls

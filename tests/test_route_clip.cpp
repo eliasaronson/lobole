@@ -20,6 +20,7 @@
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/RouteActions.h"
 
@@ -196,6 +197,59 @@ TEST_CASE("route_clip_sites finds where clips hold a hose and changes "
   r.state.assembly->FindRouteById(r.route)->maxUnsupportedMm.reset();
   CHECK_THROWS_WITH(r.Call("route_clip_sites", p),
                     ContainsSubstring("spacing_mm"));
+}
+
+TEST_CASE("route_report and route_clip_sites off the frame answer what they "
+          "answer in place, and a cancelled one answers nothing",
+          "[route][route_sites]") {
+  Rig r;
+  r.Call("set_route", {{"route", "Hose"}, {"clearance_mm", 2.0}});
+  struct Ask {
+    const char* method;
+    json params;
+  };
+  const std::vector<Ask> asks = {
+      {"route_report", {{"route", "Hose"}, {"directions", true}}},
+      {"route_clip_sites",
+       {{"route", "Hose"},
+        {"on", {"Plate"}},
+        {"clip", r.Clip()},
+        {"rejected", true}}}};
+  for (const Ask& ask : asks) {
+    INFO(ask.method);
+    const json here = r.Call(ask.method, ask.params);
+    const remote::RpcParams p(ask.params);
+    const auto wait = remote::ParkRoutingRequest(r.state, ask.method, p);
+    REQUIRE(wait);
+    REQUIRE(ui::BackgroundJobRunning(r.state, ask.method));
+    // it answers for the assembly it was asked of, whatever comes after
+    Occurrence* plate = r.state.assembly->FindById(r.plateOcc);
+    const glm::dvec3 stood = plate->position;
+    plate->position.y -= 5.0;
+    ui::JoinBackgroundJobs(r.state, ask.method);
+    plate->position = stood;
+    json got;
+    REQUIRE(wait->Poll(r.state, p, got) == remote::Parking::Next::Answer);
+    CHECK(got == here);
+
+    const auto stopped = remote::ParkRoutingRequest(r.state, ask.method, p);
+    REQUIRE(stopped);
+    CHECK(ui::CancelBackgroundJobs(r.state, ask.method) == 1);
+    ui::JoinBackgroundJobs(r.state, ask.method);
+    CHECK_THROWS_WITH(stopped->Poll(r.state, p, got),
+                      ContainsSubstring("was cancelled"));
+
+    // a call that is refused starts no job: the handler refuses it
+    json bad = ask.params;
+    bad["route"] = "No such run";
+    CHECK(remote::ParkRoutingRequest(r.state, ask.method,
+                                     remote::RpcParams(bad)) == nullptr);
+    bad = ask.params;
+    bad["rout"] = 1;
+    CHECK(remote::ParkRoutingRequest(r.state, ask.method,
+                                     remote::RpcParams(bad)) == nullptr);
+    CHECK_FALSE(ui::BackgroundJobRunning(r.state, ask.method));
+  }
 }
 
 TEST_CASE("set_route's nodes keep the ids of those still in their place",

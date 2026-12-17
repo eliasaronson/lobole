@@ -4,13 +4,18 @@
 #include "core/RouteMotion.h"
 
 #include "core/Document.h"
+#include "core/Parallel.h"
 #include "core/RouteAsked.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
+#include <exception>
 #include <limits>
 #include <map>
+#include <mutex>
 
 namespace route {
 
@@ -189,11 +194,9 @@ Held HoldOverMotion(const Route& r) {
   return h;
 }
 
-Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,
-                       const Section& section,
-                       const assembly::PartResolver& parts,
-                       const assembly::AssemblyResolver& assemblies) {
-  Resolution res = Resolve(posed, m.heldRoute, section, parts, assemblies);
+namespace {
+// `res`, its turned stops pointing as the motion holds them.
+Resolution Turned(Resolution res, const RouteMotion& m) {
   if (!res.error.empty())
     return res;
   for (ResolvedNode& nd : res.nodes)
@@ -203,6 +206,14 @@ Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,
         nd.swivelDeg = 0.0;
       }
   return res;
+}
+} // namespace
+
+Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,
+                       const Section& section,
+                       const assembly::PartResolver& parts,
+                       const assembly::AssemblyResolver& assemblies) {
+  return Turned(Resolve(posed, m.heldRoute, section, parts, assemblies), m);
 }
 
 bool WorseOverMotion(const Check& a, const Check& b) {
@@ -226,9 +237,10 @@ bool WorseOverMotion(const Check& a, const Check& b) {
   return a.value > b.value;   // clip_spacing: the longer
 }
 
-std::vector<RouteMotion> OverMotion(const MotionIn& in) {
-  std::vector<RouteMotion> out(in.routes.size());
-  const AssemblyDocument& asmDoc = *in.asmDoc;
+namespace {
+
+// What a motion's check keeps of one route.
+struct Per {
   struct SpanStat {
     uint64_t from = 0, to = 0;
     double heldMm = 0.0;
@@ -240,36 +252,83 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     double tautMax = -1.0;
     size_t reachAt = 0;
   };
-  struct Per {
-    std::optional<Section> section;
-    Route held; // as built at every pose
-    Resolution res0;
-    double moveMax = 0.0;
-    size_t moveAt = 0;
-    bool chain = true;
-    bool hasSwivel = false;
-    std::map<uint64_t, double> heldTurnedDeg; // by node id
-    std::vector<SpanStat> spanStats;
-    bool hasUnstated = false;
-    double unstatedHeldMm = 0.0;
-    double unstatedReachMin = std::numeric_limits<double>::infinity();
-    double unstatedReachMax = -1.0;
-    double unstatedTautMin = std::numeric_limits<double>::infinity();
-    double unstatedTautMax = -1.0;
-    size_t unstatedReachAt = 0;
-    std::vector<std::optional<Check>> worst; // by check name order below
-    // the run built at the sample before, what its steering starts from,
-    // and the last run that was steered, and at which sample
-    std::shared_ptr<const Solved> last, lastSteered;
-    size_t lastSteeredAt = 0;
-    // where it first passed a body on the other side than the last sample
-    // steered round it, which sample that was, and how often
-    size_t sideChanges = 0, sideAt = 0, sideFrom = 0;
-    std::string sideBody;
+  std::optional<Section> section;
+  Route held; // as built at every pose
+  Resolution res0;
+  double moveMax = 0.0;
+  size_t moveAt = 0;
+  bool chain = true;
+  bool hasSwivel = false;
+  std::map<uint64_t, double> heldTurnedDeg; // by node id
+  std::vector<SpanStat> spanStats;
+  bool hasUnstated = false;
+  double unstatedHeldMm = 0.0;
+  double unstatedReachMin = std::numeric_limits<double>::infinity();
+  double unstatedReachMax = -1.0;
+  double unstatedTautMin = std::numeric_limits<double>::infinity();
+  double unstatedTautMax = -1.0;
+  size_t unstatedReachAt = 0;
+  std::vector<std::optional<Check>> worst; // by check name order below
+  // the run built at the sample before, what its steering starts from,
+  // and the last run that was steered, and at which sample
+  std::shared_ptr<const Solved> last, lastSteered;
+  size_t lastSteeredAt = 0;
+  // where it first passed a body on the other side than the last sample
+  // steered round it, which sample that was, and how often
+  size_t sideChanges = 0, sideAt = 0, sideFrom = 0;
+  std::string sideBody;
+};
+
+// The rows one route gives at one sample: its own, and the one against the
+// other routes there. Kept apart until every sample is done, then read in
+// order.
+struct SampleRows {
+  std::vector<Check> own;
+  std::optional<Check> pair;
+};
+
+} // namespace
+
+struct MotionWork {
+  std::vector<Route> routes; // as the document has them
+  std::vector<RouteMotion> out;
+  std::vector<Per> per;
+  bool clearance = true;
+  bool narrowed = false; // `clearanceTo` names the bodies a row measures
+  struct At {
+    bool solved = false;
+    double t = 0.0, value = 0.0;
+    std::vector<Resolution> res; // by route, as held but for its turned stops
+    // where the bodies stand: the standing leaves' places, or, when the
+    // pose is not those leaves moved, leaves of its own
+    std::vector<glm::dmat4> steer, around;
+    std::shared_ptr<const Leaves> steerOwn, aroundOwn;
   };
-  std::vector<Per> per(in.routes.size());
-  bool anyClearance = false;
-  bool anySwivel = false;
+  std::vector<At> samples;
+  std::shared_ptr<Leaves> steer, around; // where the parts stand
+
+  Leaves SteerAt(size_t si) const {
+    const At& a = samples[si];
+    return a.steerOwn ? *a.steerOwn : steer->PlacedAt(a.steer);
+  }
+  Leaves AroundAt(size_t si) const {
+    const At& a = samples[si];
+    return a.aroundOwn ? *a.aroundOwn : around->PlacedAt(a.around);
+  }
+};
+
+std::shared_ptr<MotionWork> PrepareOverMotion(const MotionIn& in) {
+  auto work = std::make_shared<MotionWork>();
+  work->clearance = in.clearance;
+  work->narrowed = !in.clearanceTo.empty();
+  work->out.resize(in.routes.size());
+  work->per.resize(in.routes.size());
+  for (const Route* r : in.routes)
+    work->routes.push_back(*r);
+  std::vector<RouteMotion>& out = work->out;
+  std::vector<Per>& per = work->per;
+  const AssemblyDocument& asmDoc = *in.asmDoc;
+  bool keeps = false;
   for (size_t k = 0; k < in.routes.size(); k++) {
     const Route& r = *in.routes[k];
     RouteMotion& o = out[k];
@@ -297,14 +356,13 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     for (const RouteNode& n : r.nodes)
       if (n.kind == RouteNodeKind::Stop && n.swivelDeg > 0.0)
         per[k].hasSwivel = true;
-    anySwivel = anySwivel || per[k].hasSwivel;
     Held held = HoldOverMotion(r);
     o.held = held.mode;
     o.heldLengthMm = held.lengthMm;
     if (!r.spans.empty() && r.kind != RouteKind::Rigid) {
       double statedHeldSum = 0.0;
       for (const RouteSpan& sp : held.route.spans) {
-        SpanStat st;
+        Per::SpanStat st;
         st.from = sp.from;
         st.to = sp.to;
         st.fixed = sp.lengthMm.has_value();
@@ -330,8 +388,90 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     }
     o.heldRoute = held.route;
     per[k].held = std::move(held.route);
-    anyClearance = anyClearance || (in.clearance && r.clearanceMm);
+    keeps = keeps || (in.clearance && r.clearanceMm);
   }
+  // Everything the samples read of the documents, here: what follows works on
+  // it alone.
+  if (keeps) {
+    work->steer = std::make_shared<Leaves>(asmDoc, in.parts, in.assemblies);
+    if (work->narrowed)
+      work->around = std::make_shared<Leaves>(asmDoc, in.parts, in.assemblies,
+                                              in.clearanceTo);
+  }
+  for (const motion::Sample& smp : in.run->samples) {
+    MotionWork::At& at = work->samples.emplace_back();
+    at.solved = smp.solved;
+    at.t = smp.t;
+    at.value = smp.value;
+    at.res.resize(in.routes.size());
+    if (!smp.solved)
+      continue;
+    const AssemblyDocument posed = PosedAt(asmDoc, smp);
+    for (size_t k = 0; k < in.routes.size(); k++)
+      if (out[k].error.empty())
+        at.res[k] = Resolve(posed, per[k].held, *per[k].section, in.parts,
+                            in.assemblies);
+    if (!keeps)
+      continue;
+    const auto flat = assembly::Flatten(posed, in.parts, in.assemblies);
+    const auto place = [&](const Leaves& here, std::vector<glm::dmat4>& worlds,
+                           std::shared_ptr<const Leaves>& own,
+                           const std::vector<std::vector<uint64_t>>& to) {
+      std::optional<std::vector<glm::dmat4>> w;
+      if (flat && here.Error().empty())
+        w = here.WorldsIn(*flat);
+      if (w)
+        worlds = std::move(*w);
+      else
+        own =
+            std::make_shared<const Leaves>(posed, in.parts, in.assemblies, to);
+    };
+    place(*work->steer, at.steer, at.steerOwn, {});
+    if (work->around)
+      place(*work->around, at.around, at.aroundOwn, in.clearanceTo);
+  }
+  return work;
+}
+
+void MeshOnCopies(MotionWork& work,
+                  const std::shared_ptr<collide::ShapeCopies>& copies) {
+  const auto set = [&copies](std::shared_ptr<Leaves>& l) {
+    if (l)
+      l->MeshOnCopies(copies);
+  };
+  set(work.steer);
+  set(work.around);
+  for (MotionWork::At& at : work.samples)
+    for (std::shared_ptr<const Leaves>* own : {&at.steerOwn, &at.aroundOwn})
+      if (*own) {
+        auto copy = std::make_shared<Leaves>(**own);
+        copy->MeshOnCopies(copies);
+        *own = std::move(copy);
+      }
+}
+
+size_t MotionSteps(const MotionWork& work) {
+  return work.samples.size() * work.routes.size();
+}
+
+Resolution HeldAt(const MotionWork& work, size_t k, size_t si,
+                  const RouteMotion& m) {
+  return Turned(work.samples[si].res[k], m);
+}
+
+std::vector<RouteMotion> OverMotion(const MotionIn& in) {
+  return OverMotion(*PrepareOverMotion(in));
+}
+
+std::vector<RouteMotion> OverMotion(MotionWork& work,
+                                    const Progress& progress) {
+  std::vector<RouteMotion>& out = work.out;
+  std::vector<Per>& per = work.per;
+  const size_t nRoutes = work.routes.size(), nSamples = work.samples.size();
+  using SpanStat = Per::SpanStat;
+  bool anySwivel = false;
+  for (size_t k = 0; k < nRoutes; k++)
+    anySwivel = anySwivel || (out[k].error.empty() && per[k].hasSwivel);
   // Swivel direction is chosen once, for the worst sample, and held across
   // all samples: a fitting is tightened once.
   const std::vector<Tube> noTubes;
@@ -351,33 +491,28 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
         return reachMm > o.reachMm;
       }
     };
-    std::vector<SwivelWorst> worstScore(in.routes.size());
-    std::vector<size_t> worstSample(in.routes.size(), 0);
-    std::vector<bool> haveWorst(in.routes.size(), false);
-    for (size_t si = 0; si < in.run->samples.size(); si++) {
-      const motion::Sample& smp = in.run->samples[si];
-      if (!smp.solved)
-        continue;
-      std::optional<AssemblyDocument> posed;
+    // each sample's on a thread of its own, then compared in sample order
+    std::vector<std::vector<std::optional<SwivelWorst>>> scores(
+        nSamples, std::vector<std::optional<SwivelWorst>>(nRoutes));
+    parallel::For(nSamples, [&](size_t si) {
+      if (!work.samples[si].solved || progress.Stop())
+        return;
       std::optional<Leaves> steerAgainst;
-      for (size_t k = 0; k < in.routes.size(); k++) {
+      for (size_t k = 0; k < nRoutes; k++) {
         if (!out[k].error.empty() || !per[k].hasSwivel)
           continue;
-        Per& p = per[k];
-        const Route& r = *in.routes[k];
-        if (!posed)
-          posed = PosedAt(asmDoc, smp);
-        const Resolution res =
-            Resolve(*posed, p.held, *p.section, in.parts, in.assemblies);
+        const Per& p = per[k];
+        const Route& r = work.routes[k];
+        const Resolution& res = work.samples[si].res[k];
         if (!res.error.empty())
           continue;
         std::string why;
-        const bool keeps = in.clearance && r.clearanceMm.has_value();
+        const bool keeps = work.clearance && r.clearanceMm.has_value();
         std::shared_ptr<const Field> field;
         std::shared_ptr<const Solved> built;
         if (keeps) {
           if (!steerAgainst)
-            steerAgainst.emplace(*posed, in.parts, in.assemblies);
+            steerAgainst.emplace(work.SteerAt(si));
           const Surroundings against{&*steerAgainst, &noTubes};
           const StoredBuild b = BuildStored(p.held, *p.section, res, &why,
                                             &against, nullptr, true);
@@ -402,27 +537,25 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
               built->minRadiusMm > 0.0 ? 1.0 / built->minRadiusMm : 0.0;
           sc.reachMm = built->reachMm;
         }
-        if (!haveWorst[k] || sc.BetterThan(worstScore[k])) {
-          haveWorst[k] = true;
-          worstScore[k] = sc;
-          worstSample[k] = si;
-        }
+        scores[si][k] = sc;
       }
-    }
-    for (size_t k = 0; k < in.routes.size(); k++) {
-      if (!haveWorst[k])
-        continue;
+    });
+    parallel::For(nRoutes, [&](size_t k) {
+      std::optional<size_t> worst; // the sample
+      for (size_t si = 0; si < nSamples; si++)
+        if (scores[si][k] &&
+            (!worst || scores[si][k]->BetterThan(*scores[*worst][k])))
+          worst = si;
+      if (!worst || progress.Stop())
+        return;
       Per& p = per[k];
-      const Route& r = *in.routes[k];
-      const AssemblyDocument posed =
-          PosedAt(asmDoc, in.run->samples[worstSample[k]]);
-      const Resolution res =
-          Resolve(posed, p.held, *p.section, in.parts, in.assemblies);
+      const Route& r = work.routes[k];
+      const Resolution& res = work.samples[*worst].res[k];
       std::string why;
-      const bool keeps = in.clearance && r.clearanceMm.has_value();
+      const bool keeps = work.clearance && r.clearanceMm.has_value();
       std::shared_ptr<const Solved> built;
       if (keeps) {
-        const Leaves steerAgainst(posed, in.parts, in.assemblies);
+        const Leaves steerAgainst = work.SteerAt(*worst);
         const Surroundings against{&steerAgainst, &noTubes};
         built = BuildStored(p.held, *p.section, res, &why, &against).run;
       } else {
@@ -445,7 +578,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
                                 *built->nodes[i].z)});
             p.heldTurnedDeg[res.nodes[i].id] = built->nodes[i].turnedDeg;
           }
-    }
+    });
   }
   const auto worse = WorseOverMotion;
   // the worst of each row so far, by name and node
@@ -464,38 +597,50 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   // In solve order at every sample, each route keeping a clearance steered
   // against the runs built before it there as well as the bodies
   // (docs/assemblies/routing.md#routes-keep-clear-of-each-other).
-  const std::vector<size_t> order = SolveOrder(in.routes);
-  for (size_t si = 0; si < in.run->samples.size(); si++) {
-    const motion::Sample& smp = in.run->samples[si];
-    std::optional<AssemblyDocument> posed;
+  //
+  // A run starts from the steering its route took at the sample before, and
+  // yields to the routes before it at its own sample: nothing else ties two
+  // of them. So the samples go side by side, each taking the routes in order
+  // and each route only once the sample before is done with it
+  // (docs/assemblies/routing.md#over-a-motion).
+  std::vector<const Route*> routes;
+  for (const Route& r : work.routes)
+    routes.push_back(&r);
+  const std::vector<size_t> order = SolveOrder(routes);
+  std::vector<std::vector<SampleRows>> rowsAt(nSamples,
+                                              std::vector<SampleRows>(nRoutes));
+  for (RouteMotion& o : out)
+    if (o.error.empty())
+      o.poses.resize(nSamples);
+  std::mutex turnMutex;
+  std::condition_variable turn;
+  std::vector<size_t> taken(nSamples, 0); // of `order`, done with
+  std::exception_ptr thrown;
+  const auto oneSample = [&](size_t si) {
+    const MotionWork::At& smp = work.samples[si];
     std::optional<Neighbours> around;   // what the rows measure against
     std::optional<Leaves> steerAgainst; // what a run is steered against
     std::vector<Tube> tubes;            // the runs built here so far
     std::vector<PairRoute> builtHere;
     std::vector<size_t> builtK;
-    for (const size_t k : order) {
+    const auto oneRoute = [&](size_t k) {
       RouteMotion& o = out[k];
       if (!o.error.empty())
-        continue;
+        return;
       Per& p = per[k];
-      const Route& r = *in.routes[k];
-      PoseRow row;
+      const Route& r = work.routes[k];
+      PoseRow& row = o.poses[si];
       row.index = si;
       row.t = smp.t;
       row.driver = smp.value;
       if (!smp.solved) {
         row.error = "the study's sample did not solve: no pose to check";
-        o.poses.push_back(row);
-        continue;
+        return;
       }
-      if (!posed)
-        posed = PosedAt(asmDoc, smp);
-      const Resolution res =
-          ResolveHeld(o, *posed, *p.section, in.parts, in.assemblies);
+      const Resolution res = Turned(smp.res[k], o);
       if (!res.error.empty()) {
         row.error = res.error;
-        o.poses.push_back(row);
-        continue;
+        return;
       }
       const double mv = RelativeMove(p.res0, res);
       if (mv > p.moveMax) {
@@ -567,7 +712,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       // A route keeping a clearance is built as its solve would build it
       // here: steered against this pose's bodies, starting from the
       // points the sample before kept.
-      const bool keeps = in.clearance && r.clearanceMm.has_value();
+      const bool keeps = work.clearance && r.clearanceMm.has_value();
       std::shared_ptr<const Field> field;
       std::vector<SteerSeed> seeds;
       // (the first sample's: the document's run, where its parts stand)
@@ -576,7 +721,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       std::shared_ptr<const Solved> built;
       if (keeps) {
         if (!steerAgainst)
-          steerAgainst.emplace(*posed, in.parts, in.assemblies);
+          steerAgainst.emplace(work.SteerAt(si));
         // A run already solved here -- by the report of another route that
         // yields to the same ones -- is that run
         // (docs/assemblies/routing.md#what-a-solve-asked).
@@ -590,8 +735,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       }
       if (!built) {
         row.error = why;
-        o.poses.push_back(row);
-        continue;
+        return;
       }
       row.built = true;
       row.lengthMm = built->lengthMm;
@@ -604,7 +748,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
           t.turnedDeg = it->second;
           row.turned.push_back(t);
         }
-      std::vector<Check> rows;
+      std::vector<Check>& rows = rowsAt[si][k].own;
       for (const Check& c : built->checks)
         if (c.name == "bend_radius" || c.name == "clip_spacing" ||
             c.name == "clip_off_straight")
@@ -612,7 +756,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       if (keeps) {
         const double horizon = *r.clearanceMm + kClearanceHorizonMm;
         Neighbours::Gap g;
-        if (in.clearanceTo.empty() && field) {
+        if (!work.narrowed && field) {
           // the solve's own row, against what it was steered against
           g = field->Worst(r, *built, res.nodes, horizon, nullptr,
                            Measure::Bodies);
@@ -621,7 +765,8 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
               rows.push_back(c);
         } else {
           if (!around)
-            around.emplace(*posed, in.parts, in.assemblies, in.clearanceTo);
+            around.emplace(work.narrowed ? work.AroundAt(si)
+                                         : work.SteerAt(si));
           g = around->Clearance(r, *built, res, horizon);
           rows.push_back(ClearanceCheck(r, g, *r.clearanceMm, horizon));
         }
@@ -660,23 +805,43 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
           p.lastSteeredAt = si;
         }
       }
-      for (const Check& c : rows)
-        keepWorst(p, c, si);
-      o.poses.push_back(row);
       tubes.push_back(MakeTube(p.held, built));
-      builtHere.push_back({in.routes[k], built, res.nodes});
+      builtHere.push_back({&r, built, res.nodes});
       builtK.push_back(k);
+    };
+    for (size_t q = 0; q < order.size(); q++) {
+      if (si > 0) {
+        std::unique_lock lock(turnMutex);
+        turn.wait(lock, [&] { return taken[si - 1] > q; });
+      }
+      // (the turn is passed on whatever happens: a sample waits for it)
+      try {
+        if (!progress.Stop())
+          oneRoute(order[q]);
+      } catch (...) {
+        std::lock_guard lock(turnMutex);
+        if (!thrown)
+          thrown = std::current_exception();
+      }
+      {
+        std::lock_guard lock(turnMutex);
+        taken[si] = q + 1;
+      }
+      turn.notify_all();
+      if (progress.step)
+        progress.step();
     }
+    if (progress.Stop())
+      return;
     // The routes' gaps to each other here, each pair measured from the
     // later one's side as its solve measures it.
     if (builtHere.size() > 1) {
       const std::vector<PairGap> pairs = PairGaps(builtHere);
       for (size_t b = 0; b < builtK.size(); b++) {
         const size_t k = builtK[b];
-        const Route& r = *in.routes[k];
-        if (const std::optional<Check> c = RouteClearanceCheck(r, pairs))
-          keepWorst(per[k], *c, si);
-        PoseRow& row = out[k].poses.back();
+        const Route& r = work.routes[k];
+        rowsAt[si][k].pair = RouteClearanceCheck(r, pairs);
+        PoseRow& row = out[k].poses[si];
         for (const PairGap& pg : pairs)
           if ((pg.earlier == r.id || pg.later == r.id) &&
               (!row.routeGapMm || pg.gap.gapMm < *row.routeGapMm)) {
@@ -687,18 +852,30 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       }
     } else if (builtK.size() == 1) {
       const size_t k = builtK.front();
-      if (const std::optional<Check> c = RouteClearanceCheck(*in.routes[k], {}))
-        keepWorst(per[k], *c, si);
+      rowsAt[si][k].pair = RouteClearanceCheck(work.routes[k], {});
     }
-  }
-  (void)anyClearance;
+  };
+  // (the samples are taken in order, so the one a sample waits for is always
+  // on a thread or done)
+  parallel::For(nSamples, oneSample);
+  if (thrown)
+    std::rethrow_exception(thrown);
+  if (progress.Stop())
+    return out;
+  for (size_t si = 0; si < nSamples; si++)
+    for (size_t k = 0; k < nRoutes; k++) {
+      for (const Check& c : rowsAt[si][k].own)
+        keepWorst(per[k], c, si);
+      if (rowsAt[si][k].pair)
+        keepWorst(per[k], *rowsAt[si][k].pair, si);
+    }
   // Each route's rows over the study.
-  for (size_t k = 0; k < in.routes.size(); k++) {
+  for (size_t k = 0; k < nRoutes; k++) {
     RouteMotion& o = out[k];
     if (!o.error.empty())
       continue;
     Per& p = per[k];
-    const Route& r = *in.routes[k];
+    const Route& r = work.routes[k];
     o.moves = p.moveMax > 1e-6;
     for (const std::optional<Check>& w : p.worst)
       if (w)

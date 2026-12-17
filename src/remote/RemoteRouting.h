@@ -4,9 +4,11 @@
 #pragma once
 
 #include "remote/RemoteHelpers.h"
+#include "remote/RemoteParking.h"
 #include "remote/RpcParams.h"
 #include <nlohmann/json.hpp>
 
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +26,15 @@ namespace remote {
 std::optional<nlohmann::json> HandleRoutingRpc(ui::AppState& state,
                                                const std::string& method,
                                                const RpcParams& params);
+
+// route_report and route_clip_sites wait on a `route_report` and a
+// `route_clip_sites` job instead of measuring on the frame
+// (docs/architecture.md#requests-that-wait): read and checked here, answered
+// for the assembly as it was then. Null when the call is refused (the
+// handler then refuses it in its own words) or is neither.
+std::unique_ptr<Parking> ParkRoutingRequest(ui::AppState& state,
+                                            const std::string& method,
+                                            const RpcParams& params);
 
 std::span<const MethodDoc> RoutingMethodDocs();
 

@@ -197,7 +197,9 @@ public:
   // original. `LocatedLike` puts a shape at another's location without
   // copying geometry -- together they give a worker its own copy of a framed
   // shape (docs/ui/long-operations.md).
-  [[nodiscard]] CADShape DetachedUnlocated() const;
+  // `withMesh` copies the triangulation it carries too, which a mesher asked
+  // for the same deflection keeps: the copy's mesh is the original's.
+  [[nodiscard]] CADShape DetachedUnlocated(bool withMesh = false) const;
   [[nodiscard]] CADShape LocatedLike(const CADShape& like) const;
   // Disjoint-lump count (V2 digest): a body that silently split into two
   // solids is invisible in a volume total but not in this.
@@ -734,7 +736,7 @@ public:
   static HeldCounts MemoHeldShapes() { return {}; }
   static size_t FaceFramesComputedOnThisThread() { return 0; }
   static size_t SharedFaceFrameCount() { return 0; }
-  CADShape DetachedUnlocated() const { return CADShape(); }
+  CADShape DetachedUnlocated(bool = false) const { return CADShape(); }
   CADShape LocatedLike(const CADShape&) const { return CADShape(); }
   double Volume() const { return 0.0; }
   int SolidCount() const { return 0; }

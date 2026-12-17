@@ -416,9 +416,9 @@ TEST_CASE("Over a motion, a site on a part that moves away from the run is "
   mi.route = &held;
   std::string why;
   mi.section = *route::ResolveSection(held, {}, &why);
-  mi.on = b.field.get();
   mi.clipBoreMm = 10.0;
-  in.overMotion = route::ClipSitesOverMotion(mi, &why);
+  in.overMotion = route::ClipSitesOverMotion(
+      *route::PrepareClipSitesOverMotion(mi), *b.field, &why);
   INFO(why);
   REQUIRE(in.overMotion);
   const route::Sites moved = route::FindClipSites(in);

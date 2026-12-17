@@ -458,6 +458,19 @@ void Warm(const CADShape& shape);
 // whoever asks for them, as before (a sweep past its deadline asks no more).
 void WarmAll(const std::vector<const CADShape*>& shapes,
              const std::function<bool()>& stop = {});
+// WarmAll for a worker, while the frame may draw, mesh or edit the parts.
+// ShapeCopies: a deep copy, its triangulation with it, of each shape the
+// cache has no mesh of, by PlacementId. MAIN THREAD: the copy reads what a
+// frame's mesher writes. WarmOnCopies meshes the copy of each shape still
+// without a mesh and files it under the shape, the cache locked only to look
+// and to file; a shape the cache let go since is copied there. Two workers
+// asking at once mesh a shape once.
+struct ShapeCopies {
+  std::unordered_map<uint64_t, CADShape> of;
+};
+void CopyUnmeshed(const std::vector<const CADShape*>& shapes, ShapeCopies& out);
+void WarmOnCopies(const std::vector<const CADShape*>& shapes,
+                  const ShapeCopies& copies);
 // The shared cache's mesh of `shape` (built now when it has none), for a
 // caller that asks it about points (DistanceTo, Contains): a route's
 // clearance (core/RouteMotion.h). Single-threaded, as Warm.

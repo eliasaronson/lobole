@@ -2390,6 +2390,40 @@ void WarmAll(const std::vector<const CADShape*>& shapes,
   }
 }
 
+void CopyUnmeshed(const std::vector<const CADShape*>& shapes,
+                  ShapeCopies& out) {
+  std::vector<std::pair<const CADShape*, CADShape*>> todo;
+  for (const CADShape* s : shapes)
+    if (s != nullptr && s->IsValid() && s->PlacementId() != 0 &&
+        Find(*s) == nullptr)
+      if (const auto [it, added] = out.of.try_emplace(s->PlacementId()); added)
+        todo.push_back({s, &it->second}); // a map's nodes stay where they are
+  parallel::For(todo.size(), [&](size_t i) {
+    *todo[i].second = todo[i]
+                          .first->DetachedUnlocated(/*withMesh=*/true)
+                          .LocatedLike(*todo[i].first);
+  });
+}
+
+void WarmOnCopies(const std::vector<const CADShape*>& shapes,
+                  const ShapeCopies& copies) {
+  static std::mutex& one = *new std::mutex;
+  std::lock_guard<std::mutex> lock(one);
+  std::vector<const CADShape*> cold;
+  std::unordered_map<uint64_t, bool> seen;
+  for (const CADShape* s : shapes)
+    if (s != nullptr && s->IsValid() && s->PlacementId() != 0 &&
+        seen.emplace(s->PlacementId(), true).second && Find(*s) == nullptr)
+      cold.push_back(s);
+  parallel::For(cold.size(), [&](size_t i) {
+    const CADShape& s = *cold[i];
+    const auto it = copies.of.find(s.PlacementId());
+    Adopt(s, Mesh::Build(it != copies.of.end() && it->second.IsValid()
+                             ? it->second
+                             : s.DetachedUnlocated(true).LocatedLike(s)));
+  });
+}
+
 void Forget(const CADShape& shape) {
   const uint64_t key = shape.PlacementId();
   if (key == 0)

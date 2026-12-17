@@ -426,6 +426,18 @@ void DrawClipSites(AppState& state, const Route& r) {
   if (ImGui::IsItemHovered())
     ImGui::SetTooltip("The clip to place: %s (%.1f mm bore)",
                       clips[pick].name.c_str(), clips[pick].boreMm);
+  if (BackgroundJob* job = s.clipSearchRoute == r.id
+                               ? FindBackgroundJobById(state, s.clipSearch)
+                               : nullptr) {
+    JobProgress bar;
+    bar.status = job->label;
+    bar.cancelAsked = job->cancel.load();
+    bar.cancelId = "###route_clips_cancel_" + id;
+    bar.cancelTip = "Stop looking: nothing has been placed";
+    if (DrawJobProgress(bar))
+      CancelBackgroundJobById(state, s.clipSearch, "cancelled in the panel");
+    return;
+  }
   if (ImGui::Button(("Find clip sites###route_find_clips_" + id).c_str())) {
     std::string why;
     if (FindClipSitesInPanel(state, r.id, clips[pick], &why))
