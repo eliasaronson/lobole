@@ -51,7 +51,7 @@ struct ResolvedNode {
 // build with other solving code saved
 // (docs/assemblies/routing.md#a-saved-solution) is not read as this build's
 // answer. Raise it with any change to what a build returns for the same inputs.
-inline constexpr int kSolverRevision = 3;
+inline constexpr int kSolverRevision = 4;
 
 struct Resolution {
   std::vector<ResolvedNode> nodes;

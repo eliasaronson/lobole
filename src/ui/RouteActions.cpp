@@ -13,6 +13,7 @@
 #include "core/Parallel.h"
 #include "core/RouteAsked.h"
 #include "core/RouteField.h"
+#include "core/RouteHermite.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/DerivedFeature.h"
@@ -1232,7 +1233,8 @@ std::string RouteBuildRefusal(AppState& state, const Route& r) {
                      AssemblyResolverFor(state));
   if (!res.error.empty())
     return res.error;
-  if (!route::Build(r, *section, res, &why))
+  // (kept in the store, so the solve after it does not build it again)
+  if (!route::BuildStored(r, *section, res, &why, nullptr).run)
     return why;
   return {};
 }
@@ -1249,6 +1251,8 @@ static std::string MirroredRouteRefusal(const AssemblyDocument& asmDoc,
 }
 
 uint64_t AddRoute(AppState& state, Route r, std::string* error) {
+  // the spans of the check's blind run are those the solve starts from
+  const route::hermite::Remember remember;
   if (std::string why = RouteBuildRefusal(state, r); !why.empty()) {
     if (error)
       *error = why;
@@ -1273,6 +1277,7 @@ uint64_t AddRoute(AppState& state, Route r, std::string* error) {
 }
 
 bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error) {
+  const route::hermite::Remember remember; // as AddRoute's
   const Route* old =
       state.assembly ? state.assembly->FindRouteById(id) : nullptr;
   if (old == nullptr) {

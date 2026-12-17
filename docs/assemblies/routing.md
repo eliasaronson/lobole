@@ -1328,6 +1328,19 @@ What a solve costs:
 - **A route whose key changed** pays its build (microseconds a span, no
   kernel) and its part's regeneration of a Curve3D and a Pipe per
   branch.
+- **A stop that turns, or a soft via,** multiplies that: every direction
+  tried builds its branch and settles the branch's soft vias, a taut search
+  of some 600 members of the family a span. Most spans of a try are those
+  of the try before, so a build remembers the taut spans and least radii it
+  worked out, by their ends to the bit (`hermite::Remember`), and the
+  members are measured several points at a time with the same rounding.
+  With a soft via to settle, a stop's directions are tried several at once
+  (the next ones its search may ask, `hermite::RememberLanes`), and a
+  steering try holds the stops where the run it starts from turned them,
+  turning them again once at the end. The first two leave the run as it
+  would be without them, to the bit; the third is another search, which
+  gave the runs of before on every hose of a sample of fourteen. A hose with both ends turning, five vias
+  and a clearance takes 5-45 s (it took 35-270 s).
 - **A route with `clearance_mm`** pays, unchanged, the field key over the
   bodies in its box -- the assembly flattened once a pass for every such
   route -- and, changed where its solve asked

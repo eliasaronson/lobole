@@ -5,9 +5,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
+#include <unordered_map>
 
 namespace route::hermite {
 
@@ -62,24 +66,125 @@ template <int N> struct Rule {
   }
 };
 
+// Every fourth point of the 32: what they say of a span (Above) is a share
+// of what all of them do.
+struct Quarter : Rule<32> {
+  Quarter() {
+    const Rule<32> all;
+    for (auto m : {&Rule::w, &Rule::a1, &Rule::b1, &Rule::c1, &Rule::e1,
+                   &Rule::a2, &Rule::b2, &Rule::c2, &Rule::e2})
+      for (size_t k = 0; k < 8; k++)
+        (this->*m)[k] = (all.*m)[4 * k + 1];
+  }
+};
+
 template <int N> const Rule<N>& GaussRule() {
   static const Rule<N> rule;
   return rule;
 }
 
-// Length and integral(kappa^2 ds) in one pass. Each point's terms are
-// worked out first, as glm works out s.D1(t), s.D2(t), their lengths and
-// cross product, component by component in the same order (so the same
-// bits), in a loop of independent points the compiler can pair; then summed
-// in order.
-template <int N = 32> void LengthEnergy(const Span& s, double& L, double& E) {
-  const Rule<N>& g = GaussRule<N>();
-  alignas(16) double lw[N], ew[N];
+#if defined(__x86_64__) && defined(__GNUC__)
+#define LOBOLE_AVX2 1
+#define LOBOLE_INLINE inline __attribute__((always_inline))
+#else
+#define LOBOLE_INLINE inline
+#endif
+
+// Each point's share of the length, and of integral(kappa^2 ds): the points
+// `from` .. `to` - 1 of the rule. Worked out as glm works out s.D1(t),
+// s.D2(t), their lengths and cross product, component by component in the
+// same order (so the same bits), in a loop of independent points the
+// compiler can do several of at once.
+template <bool Energy, int N>
+LOBOLE_INLINE void PointTerms(const Rule<N>& g, const Span& s, int from, int to,
+                              double* lw, double* ew) {
   const double p0x = s.p0.x, p0y = s.p0.y, p0z = s.p0.z;
   const double m0x = s.m0.x, m0y = s.m0.y, m0z = s.m0.z;
   const double p1x = s.p1.x, p1y = s.p1.y, p1z = s.p1.z;
   const double m1x = s.m1.x, m1y = s.m1.y, m1z = s.m1.z;
-  for (int i = 0; i < N; i++) {
+  for (int i = from; i < to; i++) {
+    const double a1 = g.a1[i], b1 = g.b1[i], c1 = g.c1[i], e1 = g.e1[i];
+    const double d1x = a1 * p0x + b1 * m0x + c1 * p1x + e1 * m1x;
+    const double d1y = a1 * p0y + b1 * m0y + c1 * p1y + e1 * m1y;
+    const double d1z = a1 * p0z + b1 * m0z + c1 * p1z + e1 * m1z;
+    // glm::length(d1): sqrt(dot), dot summed x + y + z
+    const double sp = std::sqrt(d1x * d1x + d1y * d1y + d1z * d1z);
+    lw[i] = g.w[i] * sp;
+    if constexpr (Energy) {
+      const double a2 = g.a2[i], b2 = g.b2[i], c2 = g.c2[i], e2 = g.e2[i];
+      const double d2x = a2 * p0x + b2 * m0x + c2 * p1x + e2 * m1x;
+      const double d2y = a2 * p0y + b2 * m0y + c2 * p1y + e2 * m1y;
+      const double d2z = a2 * p0z + b2 * m0z + c2 * p1z + e2 * m1z;
+      // glm::cross(d1, d2)
+      const double cx = d1y * d2z - d2y * d1z;
+      const double cy = d1z * d2x - d2z * d1x;
+      const double cz = d1x * d2y - d2x * d1y;
+      const double c = std::sqrt(cx * cx + cy * cy + cz * cz);
+      // kappa^2 ds = |d1 x d2|^2 / |d1|^5 dt; a cusp's speed floored so a
+      // degenerate member reads as very bent, not as NaN.
+      const double spf = sp < 1e-9 ? 1e-9 : sp; // std::max(sp, 1e-9)
+      ew[i] = g.w[i] * c * c / (spf * spf * spf * spf * spf);
+    }
+  }
+}
+
+using TermsFn = void (*)(const Rule<32>&, const Span&, int, int, double*,
+                         double*);
+template <bool Energy>
+void Terms(const Rule<32>& g, const Span& s, int from, int to, double* lw,
+           double* ew) {
+  PointTerms<Energy>(g, s, from, to, lw, ew);
+}
+#ifdef LOBOLE_AVX2
+// Four points at a time. The same multiplies, adds, divides and roots, each
+// rounded as one alone is, and no fused multiply-add (a target of its own,
+// not asked for): the same bits.
+template <bool Energy>
+__attribute__((target("avx2"))) void TermsAvx2(const Rule<32>& g, const Span& s,
+                                               int from, int to, double* lw,
+                                               double* ew) {
+  PointTerms<Energy>(g, s, from, to, lw, ew);
+}
+#endif
+template <bool Energy> TermsFn PickTerms() {
+#ifdef LOBOLE_AVX2
+  if (__builtin_cpu_supports("avx2"))
+    return TermsAvx2<Energy>;
+#endif
+  return Terms<Energy>;
+}
+
+// A span's direction and curvature at 129 even parameters, what its tightest
+// place is looked for among: as Span::D1 and D2 and glm give them, bit for
+// bit, as above.
+constexpr int kEven = 128;
+struct EvenRule {
+  std::array<double, kEven + 1> a1{}, b1{}, c1{}, e1{}, a2{}, b2{}, c2{}, e2{};
+  EvenRule() {
+    for (int i = 0; i <= kEven; i++) {
+      const double t = static_cast<double>(i) / kEven, t2 = t * t;
+      a1[i] = 6 * t2 - 6 * t;
+      b1[i] = 3 * t2 - 4 * t + 1;
+      c1[i] = -6 * t2 + 6 * t;
+      e1[i] = 3 * t2 - 2 * t;
+      a2[i] = 12 * t - 6;
+      b2[i] = 6 * t - 4;
+      c2[i] = -12 * t + 6;
+      e2[i] = 6 * t - 2;
+    }
+  }
+};
+struct EvenSamples {
+  alignas(32) double x[kEven + 1], y[kEven + 1], z[kEven + 1]; // D1
+  alignas(32) double speed[kEven + 1], kappa[kEven + 1];
+};
+LOBOLE_INLINE void EvenTerms(const EvenRule& g, const Span& s,
+                             EvenSamples& out) {
+  const double p0x = s.p0.x, p0y = s.p0.y, p0z = s.p0.z;
+  const double m0x = s.m0.x, m0y = s.m0.y, m0z = s.m0.z;
+  const double p1x = s.p1.x, p1y = s.p1.y, p1z = s.p1.z;
+  const double m1x = s.m1.x, m1y = s.m1.y, m1z = s.m1.z;
+  for (int i = 0; i <= kEven; i++) {
     const double a1 = g.a1[i], b1 = g.b1[i], c1 = g.c1[i], e1 = g.e1[i];
     const double a2 = g.a2[i], b2 = g.b2[i], c2 = g.c2[i], e2 = g.e2[i];
     const double d1x = a1 * p0x + b1 * m0x + c1 * p1x + e1 * m1x;
@@ -88,25 +193,64 @@ template <int N = 32> void LengthEnergy(const Span& s, double& L, double& E) {
     const double d2x = a2 * p0x + b2 * m0x + c2 * p1x + e2 * m1x;
     const double d2y = a2 * p0y + b2 * m0y + c2 * p1y + e2 * m1y;
     const double d2z = a2 * p0z + b2 * m0z + c2 * p1z + e2 * m1z;
-    // glm::length(d1): sqrt(dot), dot summed x + y + z
     const double sp = std::sqrt(d1x * d1x + d1y * d1y + d1z * d1z);
-    // glm::cross(d1, d2)
     const double cx = d1y * d2z - d2y * d1z;
     const double cy = d1z * d2x - d2z * d1x;
     const double cz = d1x * d2y - d2x * d1y;
-    const double c = std::sqrt(cx * cx + cy * cy + cz * cz);
-    lw[i] = g.w[i] * sp;
-    // kappa^2 ds = |d1 x d2|^2 / |d1|^5 dt; a cusp's speed floored so a
-    // degenerate member reads as very bent, not as NaN.
-    const double spf = sp < 1e-9 ? 1e-9 : sp; // std::max(sp, 1e-9)
-    ew[i] = g.w[i] * c * c / (spf * spf * spf * spf * spf);
+    out.x[i] = d1x;
+    out.y[i] = d1y;
+    out.z[i] = d1z;
+    out.speed[i] = sp;
+    out.kappa[i] = std::sqrt(cx * cx + cy * cy + cz * cz) / (sp * sp * sp);
   }
+}
+void Even(const EvenRule& g, const Span& s, EvenSamples& out) {
+  EvenTerms(g, s, out);
+}
+#ifdef LOBOLE_AVX2
+__attribute__((target("avx2"))) void EvenAvx2(const EvenRule& g, const Span& s,
+                                              EvenSamples& out) {
+  EvenTerms(g, s, out);
+}
+#endif
+void SampleEvenly(const Span& s, EvenSamples& out) {
+  static const EvenRule rule;
+#ifdef LOBOLE_AVX2
+  static const bool avx2 = __builtin_cpu_supports("avx2");
+  if (avx2)
+    return EvenAvx2(rule, s, out);
+#endif
+  Even(rule, s, out);
+}
+
+// Length and integral(kappa^2 ds) in one pass, the points' terms summed in
+// the rule's order.
+void LengthEnergy(const Span& s, double& L, double& E) {
+  static const TermsFn terms = PickTerms<true>();
+  const Rule<32>& g = GaussRule<32>();
+  alignas(32) double lw[32], ew[32];
+  terms(g, s, 0, 32, lw, ew);
   L = 0.0;
   E = 0.0;
-  for (int i = 0; i < N; i++) {
+  for (int i = 0; i < 32; i++) {
     L += lw[i];
     E += ew[i];
   }
+}
+
+// Whether the length times the energy is certainly above `bound`, by a
+// quarter of the points: the length is no less than the chord (the rule is
+// exact for a cubic's D1, and |sum| <= sum ||), the energy no less than
+// those points' share. Never says so of one that is not.
+bool Above(const Span& s, double chord, double bound) {
+  static const TermsFn terms = PickTerms<true>();
+  alignas(32) double lw[32], ew[32];
+  static const Quarter quarter;
+  terms(quarter, s, 0, 8, lw, ew);
+  double E = 0.0;
+  for (int k = 0; k < 8; k++)
+    E += ew[k];
+  return chord * E * (1.0 - 1e-9) > bound;
 }
 
 // The minimum of f on [lo, hi]: the best of n + 1 samples, then golden
@@ -160,10 +304,148 @@ Span Member(const Ends& e, double scale, double s, double u) {
 
 double Scale(const Ends& e) { return std::max(glm::length(e.p1 - e.p0), 1e-3); }
 
+// What Remember keeps: each question to the bit, so that a hit is what the
+// search would answer.
+template <size_t N> struct KeyHash {
+  size_t operator()(const std::array<uint64_t, N>& k) const {
+    uint64_t h = 1469598103934665603ull;
+    for (const uint64_t v : k) {
+      h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+      h ^= h >> 32;
+    }
+    return static_cast<size_t>(h);
+  }
+};
+template <size_t N, class V>
+using BitMap = std::unordered_map<std::array<uint64_t, N>, V, KeyHash<N>>;
+struct Remembered {
+  BitMap<12, Span> taut;
+  BitMap<15, Span> tautNear;
+  BitMap<12, double> radius;
+};
+// Beyond this many of one kind they are dropped and kept anew: some 30 MB.
+constexpr size_t kRemembered = 100000;
+thread_local Remembered* t_remembered = nullptr;
+// what a lane's maker remembers, read beside its own
+thread_local const Remembered* t_behind = nullptr;
+std::atomic<uint64_t> g_tautSearches{0};
+std::atomic<uint64_t> g_radiusSearches{0};
+
+template <size_t N>
+void Bits(std::array<uint64_t, N>& k, size_t& at, const glm::dvec3& v) {
+  for (int i = 0; i < 3; i++)
+    k[at++] = std::bit_cast<uint64_t>(v[i]);
+}
+
+// What this thread remembers in `kept` of `key`, or `work`'s answer, kept.
+template <class Map, class Work>
+auto Recall(Map Remembered::* kept, const typename Map::key_type& key,
+            const Work& work) {
+  Map& map = t_remembered->*kept;
+  if (const auto it = map.find(key); it != map.end())
+    return it->second;
+  if (t_behind != nullptr)
+    if (const auto it = (t_behind->*kept).find(key);
+        it != (t_behind->*kept).end())
+      return it->second;
+  auto v = work();
+  if (map.size() >= kRemembered)
+    map.clear();
+  map.emplace(key, v);
+  return v;
+}
+
 constexpr double kSMax = 4.0;             // ratio of the two magnitudes, e^4
 constexpr double kULo = -6.0, kUHi = 2.5; // the magnitudes over the chord
 
+Span SearchTaut(const Ends& e);
+Span SearchTautNear(const Ends& e, double a, double b, double cn);
+double SearchMinRadius(const Span& s, glm::dvec3* where);
+
 } // namespace
+
+Remember::Remember() : m_mine(t_remembered == nullptr) {
+  if (m_mine)
+    t_remembered = new Remembered;
+}
+Remember::~Remember() {
+  if (m_mine) {
+    delete t_remembered;
+    t_remembered = nullptr;
+  }
+}
+
+struct RememberLanes::Impl {
+  Remembered* maker = nullptr;
+  std::vector<Remembered> lanes;
+};
+RememberLanes::RememberLanes(size_t lanes) : m(std::make_unique<Impl>()) {
+  m->maker = t_remembered;
+  m->lanes.resize(lanes);
+}
+RememberLanes::~RememberLanes() {
+  if (m->maker == nullptr)
+    return;
+  const auto give = [](auto& to, auto& from) {
+    if (to.size() + from.size() > kRemembered)
+      to.clear();
+    to.merge(from);
+  };
+  for (Remembered& l : m->lanes) {
+    give(m->maker->taut, l.taut);
+    give(m->maker->tautNear, l.tautNear);
+    give(m->maker->radius, l.radius);
+  }
+}
+RememberLanes::Lane::Lane(RememberLanes& of, size_t i)
+    : m_was(t_remembered), m_wasBehind(const_cast<Remembered*>(t_behind)) {
+  t_remembered = &of.m->lanes[i];
+  t_behind = of.m->maker;
+}
+RememberLanes::Lane::~Lane() {
+  t_remembered = static_cast<Remembered*>(m_was);
+  t_behind = static_cast<const Remembered*>(m_wasBehind);
+}
+
+uint64_t TautSearches() { return g_tautSearches.load(); }
+uint64_t RadiusSearches() { return g_radiusSearches.load(); }
+
+Span Taut(const Ends& e) {
+  if (t_remembered == nullptr)
+    return SearchTaut(e);
+  std::array<uint64_t, 12> k;
+  size_t at = 0;
+  for (const glm::dvec3* v : {&e.p0, &e.t0, &e.p1, &e.t1})
+    Bits(k, at, *v);
+  return Recall(&Remembered::taut, k, [&] { return SearchTaut(e); });
+}
+
+Span TautNear(const Ends& e, const Span& from) {
+  const double a = glm::length(from.m0), b = glm::length(from.m1);
+  const double cn = std::max(glm::length(from.p1 - from.p0), 1e-3);
+  if (!(a > 1e-12) || !(b > 1e-12))
+    return Taut(e);
+  if (t_remembered == nullptr)
+    return SearchTautNear(e, a, b, cn);
+  std::array<uint64_t, 15> k;
+  size_t at = 0;
+  for (const glm::dvec3* v : {&e.p0, &e.t0, &e.p1, &e.t1})
+    Bits(k, at, *v);
+  Bits(k, at, glm::dvec3(a, b, cn));
+  return Recall(&Remembered::tautNear, k,
+                [&] { return SearchTautNear(e, a, b, cn); });
+}
+
+double MinRadius(const Span& s, glm::dvec3* where) {
+  if (t_remembered == nullptr || where != nullptr)
+    return SearchMinRadius(s, where);
+  std::array<uint64_t, 12> k;
+  size_t at = 0;
+  for (const glm::dvec3* v : {&s.p0, &s.p1, &s.m0, &s.m1})
+    Bits(k, at, *v);
+  return Recall(&Remembered::radius, k,
+                [&] { return SearchMinRadius(s, nullptr); });
+}
 
 glm::dvec3 Span::At(double t) const {
   const double t2 = t * t, t3 = t2 * t;
@@ -183,8 +465,13 @@ glm::dvec3 Span::D2(double t) const {
 }
 
 double Length(const Span& s) {
-  double L = 0.0, E = 0.0;
-  LengthEnergy(s, L, E);
+  static const TermsFn terms = PickTerms<false>();
+  const Rule<32>& g = GaussRule<32>();
+  alignas(32) double lw[32];
+  terms(g, s, 0, 32, lw, nullptr);
+  double L = 0.0;
+  for (int i = 0; i < 32; i++)
+    L += lw[i];
   return L;
 }
 
@@ -194,7 +481,10 @@ double Energy(const Span& s) {
   return E;
 }
 
-double MinRadius(const Span& s, glm::dvec3* where) {
+namespace {
+
+double SearchMinRadius(const Span& s, glm::dvec3* where) {
+  g_radiusSearches++;
   const auto kappa = [&](double t) {
     const glm::dvec3 d1 = s.D1(t), d2 = s.D2(t);
     const double sp = glm::length(d1);
@@ -202,19 +492,21 @@ double MinRadius(const Span& s, glm::dvec3* where) {
       return std::numeric_limits<double>::infinity();
     return glm::length(glm::cross(d1, d2)) / (sp * sp * sp);
   };
-  constexpr int n = 128;
+  constexpr int n = kEven;
+  EvenSamples at;
+  SampleEvenly(s, at);
   int best = 0;
   double kb = -1.0;
-  glm::dvec3 prev = s.D1(0.0);
   for (int i = 0; i <= n; i++) {
     const double t = static_cast<double>(i) / n;
     // A direction that turns back between two samples is a fold: the span
     // runs past a point and back along its own line (no sample sees a
     // curvature there), or round a radius under a 128th of its parameter.
-    const glm::dvec3 d1 = s.D1(t);
-    if (i > 0 && glm::dot(prev, d1) < 0.0) {
+    if (i > 0 &&
+        at.x[i - 1] * at.x[i] + at.y[i - 1] * at.y[i] + at.z[i - 1] * at.z[i] <
+            0.0) {
       // where the speed is least between the two samples: the cusp
-      double tc = t, sp = glm::length(d1);
+      double tc = t, sp = at.speed[i];
       for (int k = 1; k < 8; k++) {
         const double u = (i - 1 + k / 8.0) / n;
         if (glm::length(s.D1(u)) < sp) {
@@ -226,8 +518,9 @@ double MinRadius(const Span& s, glm::dvec3* where) {
         *where = s.At(tc);
       return 0.0;
     }
-    prev = d1;
-    const double k = kappa(t);
+    const double k = at.speed[i] < 1e-12
+                         ? std::numeric_limits<double>::infinity()
+                         : at.kappa[i];
     if (k > kb) {
       kb = k;
       best = i;
@@ -248,11 +541,12 @@ double MinRadius(const Span& s, glm::dvec3* where) {
   return 1.0 / k;
 }
 
-Span Taut(const Ends& e) {
+Span SearchTaut(const Ends& e) {
+  g_tautSearches++;
   const double c = Scale(e);
   const auto f = [&](double s, double u) {
     double L = 0.0, E = 0.0;
-    LengthEnergy<32>(Member(e, c, s, u), L, E);
+    LengthEnergy(Member(e, c, s, u), L, E);
     // A tie (a straight bends nowhere, whatever its magnitudes) goes to the
     // magnitudes nearest the chord, evenly shared.
     return L * E + 1e-6 * (s * s + u * u);
@@ -266,9 +560,18 @@ Span Taut(const Ends& e) {
   const double hs = 2.0 * kSMax / ns, hu = (uHi - uLo) / nu;
   int bi = 0, bj = 0;
   double fb = std::numeric_limits<double>::infinity();
+  // Most cells bend many times as much as the even one the chord's length:
+  // one certainly above that, or above the best so far, is not the best,
+  // and is not worked out (a hair kept, so a tie is decided as ever).
+  const double chord = glm::length(e.p1 - e.p0);
+  const double even = f(0.0, uLo + hu * 10);
   for (int i = 0; i <= ns; i++)
     for (int j = 0; j <= nu; j++) {
-      const double v = f(-kSMax + hs * i, uLo + hu * j);
+      const double si = -kSMax + hs * i, uj = uLo + hu * j;
+      const double bound = std::min(fb, even);
+      if (Above(Member(e, c, si, uj), chord, bound + 1e-9 * (1.0 + bound)))
+        continue;
+      const double v = f(si, uj);
       if (v < fb - 1e-15) {
         fb = v;
         bi = i;
@@ -284,18 +587,16 @@ Span Taut(const Ends& e) {
   return Member(e, c, s, bestU(s));
 }
 
-Span TautNear(const Ends& e, const Span& from) {
+// `a`, `b`: the magnitudes of the span it starts from, `cn` its chord.
+Span SearchTautNear(const Ends& e, double a, double b, double cn) {
+  g_tautSearches++;
   const double c = Scale(e);
-  const double a = glm::length(from.m0), b = glm::length(from.m1);
-  const double cn = std::max(glm::length(from.p1 - from.p0), 1e-3);
-  if (!(a > 1e-12) || !(b > 1e-12))
-    return Taut(e);
   const double s0 =
       std::clamp(std::log(a / cn) - std::log(b / cn), -kSMax, kSMax);
   const double u0 = 0.5 * (std::log(a / cn) + std::log(b / cn));
   const auto f = [&](double s, double u) {
     double L = 0.0, E = 0.0;
-    LengthEnergy<32>(Member(e, c, s, u), L, E);
+    LengthEnergy(Member(e, c, s, u), L, E);
     return L * E + 1e-6 * (s * s + u * u);
   };
   // the cells Taut's grid has, round the hint
@@ -309,6 +610,8 @@ Span TautNear(const Ends& e, const Span& from) {
                             s0 + hs, 2, 16);
   return Member(e, c, s, bestU(s));
 }
+
+} // namespace
 
 AtLengthResult AtLength(const Ends& e, double lengthMm, double minRadiusMm,
                         const Span* taut) {

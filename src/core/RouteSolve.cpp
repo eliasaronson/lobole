@@ -21,6 +21,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 
 namespace route {
 
@@ -784,11 +785,22 @@ void Spacing(const Route& r, const std::vector<ResolvedNode>& nodes,
 // that f(x) is no less than: each value the search asks is asked against
 // the one it is to be compared with, and only one that can win is needed
 // exactly -- the same comparisons, so the same minimum, as with f exact.
-double MinimiseScalar(const std::function<double(double, double)>& f, double lo,
-                      double hi, int n = 8) {
+// `ahead`, when given, is told the points asked next: those that will be, and
+// with them both of the two that may follow, so that it can work them out
+// side by side for `f` to find.
+double MinimiseScalar(
+    const std::function<double(double, double)>& f, double lo, double hi,
+    int n = 8,
+    const std::function<void(const std::vector<double>&)>& ahead = {}) {
   constexpr double kInf = std::numeric_limits<double>::infinity();
   int best = 0;
   double fb = kInf;
+  if (ahead) {
+    std::vector<double> xs;
+    for (int i = 0; i <= n; i++)
+      xs.push_back(lo + (hi - lo) * i / n);
+    ahead(xs);
+  }
   for (int i = 0; i <= n; i++) {
     const double v = f(lo + (hi - lo) * i / n, fb - 1e-15);
     if (v < fb - 1e-15) {
@@ -800,10 +812,30 @@ double MinimiseScalar(const std::function<double(double, double)>& f, double lo,
   double a = lo + h * std::max(best - 1, 0), b = lo + h * std::min(best + 1, n);
   constexpr double kR = 0.6180339887498949;
   double c = b - kR * (b - a), d = a + kR * (b - a);
+  // the point the next step asks when it keeps the left part of `a` .. `b`,
+  // and when it keeps the right
+  const auto left = [&](double from, double to) {
+    return to - kR * (to - from);
+  };
+  const auto right = [&](double from, double to) {
+    return from + kR * (to - from);
+  };
+  if (ahead)
+    ahead({c, d, left(a, d), right(c, b)});
   // the one kept from each comparison is the lesser: exact
+  constexpr int kSteps = 14;
   double fc = f(c, kInf);
   double fd = f(d, fc);
-  for (int i = 0; i < 14; i++) {
+  for (int i = 0; i < kSteps; i++) {
+    if (ahead && i % 2 == 1) {
+      const bool l = fc < fd;
+      const double na = l ? a : c, nb = l ? d : b;
+      const double nc = l ? left(na, nb) : d, nd = l ? c : right(na, nb);
+      if (i + 1 < kSteps)
+        ahead({l ? nc : nd, left(na, nd), right(nc, nb)});
+      else
+        ahead({l ? nc : nd, 0.5 * (na + nb)});
+    }
     if (fc < fd) {
       b = d;
       d = c;
@@ -1240,9 +1272,15 @@ struct Turn {
   glm::dvec3 dir{0.0};
   bool improved = false;
 };
-Turn SearchCone(const glm::dvec3& base, double maxDeg, const glm::dvec3* axis,
-                const glm::dvec3& current,
-                const std::function<double(const glm::dvec3&)>& score) {
+// `score(d, log)` notes what it asks of the bodies in `log`: `asked`, or
+// with `sideBySide` -- several directions scored at once -- one of each
+// direction's own, put into `asked` only when the search reads that
+// direction, so that it holds what a search one at a time asks.
+Turn SearchCone(
+    const glm::dvec3& base, double maxDeg, const glm::dvec3* axis,
+    const glm::dvec3& current,
+    const std::function<double(const glm::dvec3&, AskedLog*)>& score,
+    bool sideBySide = false, AskedLog* asked = nullptr) {
   const double maxRad = angles::ToRadians(maxDeg);
   const int samples = maxRad > 0.55 * M_PI ? 16 : 8;
   const glm::dvec3 e1 = glm::normalize(
@@ -1265,31 +1303,84 @@ Turn SearchCone(const glm::dvec3& base, double maxDeg, const glm::dvec3* axis,
   const auto turnOf = [&](const glm::dvec3& d) {
     return std::acos(std::clamp(glm::dot(base, d), -1.0, 1.0));
   };
-  std::map<std::pair<double, double>, double> memo;
+  struct Scored {
+    double v = 0.0;
+    std::unique_ptr<AskedLog> log; // what it asked, not yet in `asked`
+  };
+  std::map<std::pair<double, double>, Scored> memo;
   const auto at = [&](double a, double b) {
     const auto [it, fresh] = memo.try_emplace({a, b});
     if (fresh)
-      it->second = score(dirAt(a, b)) + 1e-6 * (a * a + b * b);
-    return it->second;
+      it->second.v = score(dirAt(a, b), asked) + 1e-6 * (a * a + b * b);
+    if (it->second.log) {
+      asked->Merge(*it->second.log);
+      it->second.log.reset();
+    }
+    return it->second.v;
+  };
+  // The directions asked next, several at once into the memo.
+  using Points = std::vector<std::pair<double, double>>;
+  const auto scoreAll = [&](const Points& next) {
+    Points fresh;
+    for (const auto& q : next)
+      if (!memo.contains(q) &&
+          std::find(fresh.begin(), fresh.end(), q) == fresh.end())
+        fresh.push_back(q);
+    std::vector<Scored> got(fresh.size());
+    {
+      hermite::RememberLanes lanes(fresh.size());
+      parallel::For(fresh.size(), [&](size_t i) {
+        const hermite::RememberLanes::Lane lane(lanes, i);
+        const auto [a, b] = fresh[i];
+        if (asked)
+          got[i].log = std::make_unique<AskedLog>();
+        got[i].v =
+            score(dirAt(a, b), got[i].log.get()) + 1e-6 * (a * a + b * b);
+      });
+    }
+    for (size_t i = 0; i < fresh.size(); i++)
+      memo[fresh[i]] = std::move(got[i]);
+  };
+  using Ahead = std::function<void(const std::vector<double>&)>;
+  const bool several = sideBySide && parallel::Workers() > 2;
+  const auto alongA = [&](double b) -> Ahead {
+    if (!several)
+      return {};
+    return [&, b](const std::vector<double>& xs) {
+      Points q;
+      for (const double a : xs)
+        q.push_back({a, b});
+      scoreAll(q);
+    };
+  };
+  const auto alongB = [&](double a) -> Ahead {
+    if (!several)
+      return {};
+    return [&, a](const std::vector<double>& xs) {
+      Points q;
+      for (const double b : xs)
+        q.push_back({a, b});
+      scoreAll(q);
+    };
   };
   double ga = 0.0, gb = 0.0;
   if (axis) {
     ga = MinimiseScalar([&](double a, double) { return at(a, 0.0); }, -maxRad,
-                        maxRad, samples);
+                        maxRad, samples, alongA(0.0));
   } else {
     ga = MinimiseScalar([&](double a, double) { return at(a, gb); }, -maxRad,
-                        maxRad, samples);
+                        maxRad, samples, alongA(gb));
     const double bLim = std::sqrt(std::max(0.0, maxRad * maxRad - ga * ga));
     if (bLim > 1e-9)
       gb = MinimiseScalar([&](double b, double) { return at(ga, b); }, -bLim,
-                          bLim, samples);
+                          bLim, samples, alongB(ga));
     const double aLim = std::sqrt(std::max(0.0, maxRad * maxRad - gb * gb));
     if (aLim > 1e-9)
       ga = MinimiseScalar([&](double a, double) { return at(a, gb); }, -aLim,
-                          aLim, samples);
+                          aLim, samples, alongA(gb));
   }
   const double t = turnOf(current);
-  const double still = score(current) + 1e-6 * t * t;
+  const double still = score(current, asked) + 1e-6 * t * t;
   Turn out;
   out.dir = current;
   if (at(ga, gb) < still - 1e-9) {
@@ -2065,6 +2156,12 @@ bool SolveSwivelled(const Route& r, const ChainIn& in, ChainOut& out,
       free.push_back(i);
       held.nodes[i].swivelDeg = 0.0;
     }
+  // With soft vias to settle at every direction (tens of ms each): several
+  // at once.
+  const bool sideBySide =
+      std::any_of(in.nodes.begin(), in.nodes.end(), [](const ResolvedNode& nd) {
+        return !nd.stop && nd.radiusMm > 0.0;
+      });
   const int sweeps = free.size() > 1 ? 2 : 1;
   for (int sw = 0; sw < sweeps; sw++) {
     bool moved = false;
@@ -2075,9 +2172,15 @@ bool SolveSwivelled(const Route& r, const ChainIn& in, ChainOut& out,
       const ResolvedNode& nd = in.nodes[k];
       const Turn t = SearchCone(
           nd.z, nd.swivelDeg, nd.hasSwivelAxis ? &nd.swivelAxis : nullptr,
-          held.nodes[k].z, [&](const glm::dvec3& d) {
-            return ScoreTurn(r, held, k, d, base, cf).score;
-          });
+          held.nodes[k].z,
+          [&](const glm::dvec3& d, AskedLog* log) {
+            if (cf == nullptr)
+              return ScoreTurn(r, held, k, d, base, nullptr).score;
+            ChainField mine = *cf;
+            mine.log = log;
+            return ScoreTurn(r, held, k, d, base, &mine).score;
+          },
+          sideBySide, cf ? cf->log : nullptr);
       if (t.improved && glm::length(t.dir - held.nodes[k].z) > 1e-12) {
         held.nodes[k].z = t.dir;
         moved = true;
@@ -2102,9 +2205,10 @@ std::optional<DirectionAdvice> AdviseStop(const Route& r, const ChainIn& in,
                                           size_t k, const ChainOut& base) {
   const glm::dvec3 z = in.nodes[k].z;
   const TurnScore now = ScoreTurn(r, in, k, z, base, nullptr);
-  const Turn t = SearchCone(z, 90.0, nullptr, z, [&](const glm::dvec3& d) {
-    return ScoreTurn(r, in, k, d, base, nullptr).score;
-  });
+  const Turn t =
+      SearchCone(z, 90.0, nullptr, z, [&](const glm::dvec3& d, AskedLog*) {
+        return ScoreTurn(r, in, k, d, base, nullptr).score;
+      });
   if (!t.improved)
     return std::nullopt;
   const TurnScore got = ScoreTurn(r, in, k, t.dir, base, nullptr);
@@ -2160,7 +2264,8 @@ bool SolveOpening(const Route& r, ChainIn& in, ChainOut& out,
     for (size_t k = 0; k < vias.size(); k++) {
       glm::dvec3& d = held.viaT[first + k].second;
       const Turn t = SearchCone(
-          out.tangents[vias[k]], 90.0, nullptr, d, [&](const glm::dvec3& c) {
+          out.tangents[vias[k]], 90.0, nullptr, d,
+          [&](const glm::dvec3& c, AskedLog*) {
             ChainIn trial = held;
             trial.viaT[first + k].second = c;
             ChainOut o;
@@ -2326,6 +2431,21 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
       }
     return b.samples.empty() ? at : b.samples.back();
   };
+  // A try's branch: its stops held where the run kept last turned them, as
+  // its vias are where that run passed them. Turning them is a search of some
+  // 300 whole branches for two stops, and each try made it again.
+  const auto solveHeld = [&](ChainIn tin, ChainOut& o) {
+    for (const ChainOut::Turned& tn : best.turned)
+      for (ResolvedNode& nd : tin.nodes)
+        if (nd.id == tn.id) {
+          nd.z = tn.z;
+          nd.swivelDeg = 0.0;
+        }
+    std::string w;
+    const bool ok = SolveChain(r, tin, o, &w, &cf);
+    o.turned = best.turned;
+    return ok;
+  };
   // The points an earlier run kept (a motion's previous sample, the run
   // before a drag), all at once, each free to settle within the clearance
   // and a tenth of the diameter of where it was carried: kept when that
@@ -2362,9 +2482,8 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
     ChainIn tin = in;
     tin.nodes = trial;
     ChainOut o;
-    std::string w;
     budget.tried += static_cast<int>(order.size());
-    if (SolveChain(r, tin, o, &w, &cf) && roundEnough(o)) {
+    if (solveHeld(tin, o) && roundEnough(o)) {
       const double v = violation(o);
       if (v <= bestV + 1e-6) {
         best = std::move(o);
@@ -2457,10 +2576,9 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
     // new point is searched
     tin.warm = best.moved;
     ChainOut o;
-    std::string w;
     budget.tried++;
     double v = std::numeric_limits<double>::infinity();
-    if (SolveChain(r, tin, o, &w, &cf) && roundEnough(o))
+    if (solveHeld(tin, o) && roundEnough(o))
       v = violation(o);
     if (v < bestV - 1e-3) {
       best = std::move(o);
@@ -2498,9 +2616,8 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
     tin.nodes = trial;
     tin.warm = best.moved;
     ChainOut o;
-    std::string w;
     budget.tried++;
-    if (!SolveChain(r, tin, o, &w, &cf) || violation(o) > 1e-6 ||
+    if (!solveHeld(tin, o) || violation(o) > 1e-6 ||
         !(o.minR > best.minR * (1.0 + 1e-3)))
       break;
     best = std::move(o);
@@ -2508,6 +2625,22 @@ void SteerChain(const Route& r, const ChainIn& in, ChainOut& out,
     budget.left--;
     budget.kept++;
     pts.push_back({sn.id, at, std::string()});
+  }
+  // 5. The stops turned once more, for the run as it was steered.
+  if (!pts.empty() && !best.turned.empty()) {
+    ChainIn tin = in;
+    tin.nodes = bestNodes;
+    tin.warm = best.moved;
+    ChainOut o;
+    std::string w;
+    if (SolveChain(r, tin, o, &w, &cf) && roundEnough(o)) {
+      const double v = violation(o);
+      if (v < bestV - 1e-6 ||
+          (v <= bestV + 1e-6 && o.minR > best.minR * (1.0 + 1e-9))) {
+        best = std::move(o);
+        bestV = v;
+      }
+    }
   }
   // the steering points out of the nodes and the segments
   if (!pts.empty()) {
@@ -2920,6 +3053,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
         }
       std::vector<Spec> spec(brs.size());
       parallel::For(brs.size(), [&](size_t k) {
+        const hermite::Remember remember; // this worker's
         spec[k].out = outs[k];
         spec[k].budget.left = budget.left;
         spec[k].budget.reachMm = budget.reachMm;
@@ -3255,6 +3389,7 @@ std::shared_ptr<const Solved> BuildWith(const Route& r, const Section& section,
                                         AskedLog* log) {
   g_builds++;
   t_builds++;
+  const hermite::Remember remember;
   auto solved = std::make_shared<Solved>();
   solved->section = section;
   const auto& nodes = res.nodes;
@@ -3608,6 +3743,7 @@ AdviseDirections(const Route& r, const Section& section, const Resolution& res,
   std::vector<DirectionAdvice> out;
   if (r.kind == RouteKind::Rigid || res.nodes.size() < 2)
     return out;
+  const hermite::Remember remember;
   std::string why;
   const auto dec = Decompose(r, section, res.nodes, &why);
   if (!dec)
@@ -3655,6 +3791,7 @@ AdviseDirections(const Route& r, const Section& section, const Resolution& res,
         ask.push_back(sk);
     std::vector<std::optional<DirectionAdvice>> got(ask.size());
     parallel::For(ask.size(), [&](size_t i) {
+      const hermite::Remember mine; // this worker's
       if (cancel == nullptr || !cancel->load())
         got[i] = AdviseStop(r, in, ask[i], base);
     });

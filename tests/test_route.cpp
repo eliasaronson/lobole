@@ -11,7 +11,9 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Occurrence.h"
+#include "core/RouteAsked.h"
 #include "core/RouteField.h"
+#include "core/RouteHermite.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/FrameFeature.h"
@@ -1225,6 +1227,102 @@ TEST_CASE("directions advice raises tightest bend radius and explains folds",
   CHECK_THAT(why, ContainsSubstring("fold"));
   CHECK_THAT(why, ContainsSubstring("turned"));
   CHECK_THAT(why, ContainsSubstring("degrees toward"));
+}
+
+TEST_CASE("Directions tried side by side give the run tried one at a time",
+          "[route]") {
+  // Each direction a stop is tried at builds the whole branch and settles
+  // its soft via again (43 s for one add_route of this hose, from a sample
+  // of them): kept clear, several are tried at once, each beside the spans
+  // the search has already found (hermite::RememberLanes). The run is the
+  // one trying them one at a time gives, to the bit.
+  const auto solve = [](const char* threads) {
+    setenv("LOBOLE_SWEEP_THREADS", threads, 1);
+    route::RunStore::Shared().Clear(); // built again, not handed back
+    Rig r;
+    r.state.document = std::make_unique<Document>();
+    r.state.commands = std::make_unique<CommandStack>();
+    ui::EnsureParts(r.state);
+    AddPort(*r.state.document, "Outlet", {0, 0, 200},
+            {0.8222, -0.4728, -0.3171}, 12.0);
+    r.partA = r.state.parts.at(0).id;
+    ui::AddPart(r.state, "Block");
+    AddPort(*r.state.document, "Inlet", {0, 0, 0}, {-0.9089, -0.3856, 0.1591},
+            12.0);
+    r.partB = r.state.parts.at(1).id;
+    ui::AddPart(r.state, "Post");
+    r.state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Post", glm::dvec3(0, 0, 0), 30.0, 30.0, 30.0));
+    r.state.document->Regenerate();
+    const uint64_t partPost = r.state.parts.at(2).id;
+    r.asmSlot = ui::AddAssembly(r.state, "Car");
+    AssemblyDocument& a = *r.state.assembly;
+    const auto place = [&](uint64_t part, glm::dvec3 at) {
+      Occurrence o;
+      o.name = "Occurrence";
+      o.partId = part;
+      o.fixed = true;
+      o.position = at;
+      return a.AddOccurrence(o);
+    };
+    r.occA = place(r.partA, {0, 0, 0});
+    r.occB = place(r.partB, {626.8, 0, 200});
+    place(partPost, {324.5, 74.9, 195}); // beside the soft via
+    ui::SolveActiveAssembly(r.state);
+    Route h = HoseRoute(r);
+    h.section.odMm = 14.0;
+    h.section.wallMm = 2.0;
+    h.section.minBendRadiusMm = 60.0;
+    h.clearanceMm = 5.0;
+    h.nodes = {
+        Stop(1, r.occA, 1, "Outlet"), Via(2, r.occA, {154.5, 0.9, 194.1}),
+        Via(3, r.occA, {326.7, 66.8, 210.5}),
+        Via(4, r.occA, {477.9, -6.9, 201.9}), Stop(5, r.occB, 1, "Inlet")};
+    h.nodes[0].swivelDeg = 45.0;
+    h.nodes[4].swivelDeg = 45.0;
+    h.nodes[2].radiusMm = 10.0;
+    std::string why;
+    const uint64_t id = ui::AddRoute(r.state, h, &why);
+    unsetenv("LOBOLE_SWEEP_THREADS");
+    INFO(why);
+    REQUIRE(id != 0);
+    const Route& hose = *r.state.assembly->FindRouteById(id);
+    REQUIRE(hose.solved);
+    return *hose.solved;
+  };
+  const route::Solved one = solve("1"), several = solve("8");
+  REQUIRE(one.branches.size() == several.branches.size());
+  for (size_t b = 0; b < one.branches.size(); b++)
+    CHECK(one.branches[b].samples == several.branches[b].samples);
+  REQUIRE(one.nodes.size() == several.nodes.size());
+  for (size_t k = 0; k < one.nodes.size(); k++) {
+    CHECK(one.nodes[k].at == several.nodes[k].at);
+    CHECK(one.nodes[k].z == several.nodes[k].z);
+  }
+  CHECK(one.nodes.front().turnedDeg > 0.0); // a stop was turned
+}
+
+TEST_CASE("A span asked again in one solve is searched once", "[route]") {
+  // A solve asks the same spans again and again: a stop's next direction
+  // and a steering try change one span or two of the run's. Remembered for
+  // the solve, they are searched once, and answer the same bits.
+  const route::hermite::Ends e{{0, 0, 0},
+                               glm::normalize(glm::dvec3(1, 0.2, 0)),
+                               {80, 60, 10},
+                               {1, 0, 0}};
+  const route::hermite::Span alone = route::hermite::Taut(e);
+  const double radius = route::hermite::MinRadius(alone);
+  const route::hermite::Remember remember;
+  const uint64_t spans = route::hermite::TautSearches(),
+                 radii = route::hermite::RadiusSearches();
+  for (int i = 0; i < 3; i++) {
+    const route::hermite::Span kept = route::hermite::Taut(e);
+    CHECK(kept.m0 == alone.m0);
+    CHECK(kept.m1 == alone.m1);
+    CHECK(route::hermite::MinRadius(kept) == radius);
+  }
+  CHECK(route::hermite::TautSearches() - spans == 1);
+  CHECK(route::hermite::RadiusSearches() - radii == 1);
 }
 
 TEST_CASE("Stop swivel_deg and about turn within cone and round-trip",

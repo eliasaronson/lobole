@@ -23,6 +23,8 @@
 
 #include <glm/glm.hpp>
 
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace route::hermite {
@@ -64,6 +66,51 @@ Span Taut(const Ends& e);
 // scale, refined round them as Taut refines round its grid's best cell,
 // without the grid. A different place's taut span, it is close to Taut's.
 Span TautNear(const Ends& e, const Span& from);
+
+// While one is alive on a thread, Taut, TautNear and MinRadius answer ends
+// they were asked before from memory -- the same bits, worked out once. A
+// search that turns one stop or one via builds the whole branch at every
+// direction it tries, and all but the spans beside it are the spans of the
+// try before (docs/assemblies/routing.md#flexible-routes). Nested ones share
+// the outermost's.
+class Remember {
+public:
+  Remember();
+  ~Remember();
+  Remember(const Remember&) = delete;
+  Remember& operator=(const Remember&) = delete;
+
+private:
+  bool m_mine = false;
+};
+// The same for a loop over threads. Each item that opens a Lane reads what the
+// thread that made this remembers, which must be kept still meanwhile, and
+// keeps what it adds to itself; that goes to the maker's when this goes.
+class RememberLanes {
+public:
+  explicit RememberLanes(size_t lanes);
+  ~RememberLanes();
+  RememberLanes(const RememberLanes&) = delete;
+  RememberLanes& operator=(const RememberLanes&) = delete;
+  class Lane {
+  public:
+    Lane(RememberLanes& of, size_t i);
+    ~Lane();
+    Lane(const Lane&) = delete;
+    Lane& operator=(const Lane&) = delete;
+
+  private:
+    void *m_was = nullptr, *m_wasBehind = nullptr;
+  };
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> m;
+};
+// Taut spans searched for so far, by this process: what a test counts.
+uint64_t TautSearches();
+// Minimum radii searched for so far (MinRadius), on every thread.
+uint64_t RadiusSearches();
 
 struct AtLengthResult {
   Span span;
