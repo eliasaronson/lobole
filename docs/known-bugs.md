@@ -278,6 +278,26 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** hold a retried union to `V(A) + V(B) - V(A n B)`; that is
   one more boolean, on a retry only, and the intersection can be wrong too.
 
+### A loose vertex hides a wrong boolean from the check
+
+- **Symptom:** A is a cone along +Z (base centre (5, 0, 0), r5 at the base,
+  r2.5 at the top, 15 high) united with a box (corner (0, 5, 0), 2.5 x 10 x
+  2.5). B is the same union, united with a ball of r10 at (5, 5, 0). A lies
+  inside B, so their intersection is A, 749.7 mm3; it is kept at 684.9 mm3
+  with no warning and no refusal, and `BRepCheck` passes it.
+- **Cause:** the cone's base rim touches the ball from inside at (5, -5, 0).
+  The exact union leaves a vertex there with a tolerance of 3.3 mm, the fuzzy
+  retry does no better, and the union is kept as built with a line in the log
+  only. B already lacks about 30 mm3 of the cone beside that point, and the
+  intersection takes the same gap over (sampled; the volume it reports is
+  further out). The checks of `BooleanRefusal` reach twice the operands'
+  largest vertex tolerance, here 6.6 mm, and so pass over the place.
+- **Where:** `CheckedBooleanNamed` and `BooleanRefusal`
+  (`src/core/BodyMode.cpp`); the vertex is OpenCASCADE's.
+- **Likely fix:** give the union's loose tolerance as a warning on the
+  feature, and let the check reach by the tolerance of the vertices near the
+  point it asks about, not by the largest of the whole body.
+
 ## Interchange
 
 ### An IGES box whose faces miss by more than 1/10000 of its size comes in open
