@@ -263,6 +263,12 @@ uint64_t InputKey(const AssemblyDocument& asmDoc,
                   const assembly::AssemblyResolver& assemblies,
                   const MotionStudy& study);
 
+// What a run reads of the assembly document itself (not of its parts):
+// everything InputKey hashes of it, and its cuts. A study, a route or a
+// label added is not among it, so neither makes a stored run stale.
+// Memoized per document and version.
+uint64_t AssemblyDigest(const AssemblyDocument& asmDoc);
+
 // The same inputs without a study: the assembly's own content through every
 // sub-assembly, and every placed (part, configuration) by its bodies. What
 // a requirement on the assembly (a clearance, check_seat, check_fasteners)

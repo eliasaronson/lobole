@@ -144,7 +144,8 @@ def over_a_motion(binary):
         far = d.call("add_motion_study", driver=axle, **{"from": 0}, to=170,
                      samples=9, name="swing far")["id"]
         d.call("run_motion_study", study=far)
-        d.call("run_motion_study", study=sid)  # adding `far` edited the rig
+        # (`sid`'s run is still current: another study added, or run, is
+        # nothing it reads)
         one = {s: d.call("route_report", route="Hose",
                          study=s)["routes"][0] for s in (sid, far)}
         both = d.call("route_report", route="Hose", studies=[sid, far],

@@ -56,12 +56,14 @@ std::string RevisionOf(AppState& state, const AssemblyDocument& asmDoc,
   if (!study)
     return {};
   nlohmann::json revision{{"assembly", reinterpret_cast<uintptr_t>(&asmDoc)},
-                          {"version", asmDoc.Version()},
+                          {"content", motion::AssemblyDigest(asmDoc)},
                           {"study", DocumentIO::MotionStudyToJson(*study)}};
   auto children = nlohmann::json::array();
   for (const auto& [id, version] : assembly::SubtreeVersions(
            asmDoc, PartResolverFor(state), AssemblyResolverFor(state))) {
     auto row = nlohmann::json{{"id", id}, {"version", version}};
+    if (const AssemblyDocument* sub = AssemblyDocById(state, id))
+      row["version"] = motion::AssemblyDigest(*sub);
     if (auto* part = PartDocById(state, id))
       row["instance"] = part->InstanceId();
     children.push_back(std::move(row));
@@ -419,8 +421,8 @@ std::string MotionStaleWhy(AppState& state, uint64_t studyId) {
   std::vector<std::string> why;
   if (was.value("assembly", uintptr_t{0}) != is.value("assembly", uintptr_t{0}))
     why.push_back("the assembly was reopened");
-  else if (was.value("version", uint64_t{0}) !=
-           is.value("version", uint64_t{0}))
+  else if (was.value("content", uint64_t{0}) !=
+           is.value("content", uint64_t{0}))
     why.push_back("the assembly changed since (an occurrence, a mate, or a "
                   "flexible placement's configuration: put it back as it "
                   "was when the study ran, or run the study again)");

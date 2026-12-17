@@ -1209,7 +1209,12 @@ together in order.
   v153/v154) and read back when the assembly
   is opened or its tab comes up: current when its inputs hash as they did,
   stale otherwise, so a reopened project's exact run is not paid for again
-  ([studies as jobs](../simulation/README.md#studies-as-jobs)). `async: true` runs it as a job with an id
+  ([studies as jobs](../simulation/README.md#studies-as-jobs)). Within a
+  session what makes it stale is likewise the content it reads
+  (`motion::AssemblyDigest` of the assembly and each sub-assembly, the parts'
+  versions, the study itself): another study, a route's setting or a label
+  added to the assembly is not an input, and the runs stored stay current.
+  `async: true` runs it as a job with an id
   (`job`), reported by `study_status {job}` and `motion_status`
   (`job`, `fraction`) and stopped by `cancel_study {job}`; it is cancelled
   when the connection that started it closes, unless `outlive_client: true`

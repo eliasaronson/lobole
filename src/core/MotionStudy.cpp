@@ -57,6 +57,29 @@ void HashAssembly(inputhash::Hasher& h, const AssemblyDocument& d) {
 
 } // namespace
 
+uint64_t AssemblyDigest(const AssemblyDocument& asmDoc) {
+  // (an instance's version names its content: it only grows, a restore
+  // stepping past it)
+  static std::mutex& mutex = *new std::mutex;
+  static auto& memo = *new std::map<uint64_t, std::pair<uint64_t, uint64_t>>;
+  {
+    std::lock_guard lock(mutex);
+    const auto it = memo.find(asmDoc.InstanceId());
+    if (it != memo.end() && it->second.first == asmDoc.Version())
+      return it->second.second;
+  }
+  inputhash::Hasher h;
+  HashAssembly(h, asmDoc);
+  for (const AssemblyCut& c : asmDoc.GetCuts())
+    h.Json(DocumentIO::AssemblyCutToJson(c));
+  const uint64_t digest = h.Digest();
+  std::lock_guard lock(mutex);
+  if (memo.size() > 4096)
+    memo.clear();
+  memo[asmDoc.InstanceId()] = {asmDoc.Version(), digest};
+  return digest;
+}
+
 uint64_t InputKey(const AssemblyDocument& asmDoc,
                   const assembly::PartResolver& parts,
                   const assembly::AssemblyResolver& assemblies,
