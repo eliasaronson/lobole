@@ -637,3 +637,73 @@ TEST_CASE("A clip's clearance is to the nearest body, and only bodies that "
   // distance is 0; more than that says nothing crosses.
   CHECK(overlapWalks == ranInto);
 }
+
+TEST_CASE("A clip among long round tubes is measured near its nearest points, "
+          "not down their slivers",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Plate", -100, 1100);
+  // A frame's tubes across and along the run: each one's triangles are
+  // slivers its whole length, whose boxes are the tube's.
+  auto frame = std::make_unique<Document>();
+  for (int i = 0; i < 16; i++)
+    frame->AddFeature(std::make_unique<CylinderFeature>(
+        "Tube " + std::to_string(i),
+        glm::dvec3(60.0 * i - 300.0, 45.0 + (i * 7) % 11, -400.0),
+        glm::normalize(glm::dvec3(0.7 - 0.05 * i, 0.04 * (i % 3), 1.0)), 12.7,
+        900.0));
+  frame->Regenerate();
+  b.parts.push_back(std::move(frame));
+  Occurrence o;
+  o.name = "Frame";
+  o.partId = b.parts.size();
+  o.fixed = true;
+  b.asmDoc.AddOccurrence(o);
+  b.Solve();
+  route::SitesIn in;
+  in.route = &b.r;
+  in.solved = b.solved.get();
+  in.nodes = &b.res.nodes;
+  in.spacingMm = 150.0;
+  in.clip.reachMm = 20.0;
+  in.clip.widthMm = 30.0;
+  in.clip.boreMm = 10.0;
+  in.maxStandOffMm = 20.0;
+  // round, as a clip's band is
+  in.clip.mesh = collide::Cached(CADKernel::Instance().CreateCylinder(
+      glm::dvec3(0, 0, -15), glm::dvec3(0, 0, 1), 9.0, 30.0));
+  std::vector<route::FieldLeaf> plate, others;
+  for (const route::FieldLeaf& l : b.field->Leaves())
+    (l.path == "Plate" ? plate : others).push_back(l);
+  const route::Field on(plate);
+  in.on = &on;
+  in.keepClear = b.field.get();
+  const uint64_t t0 = collide::testing::TriangleTests();
+  const route::Sites s = route::FindClipSites(in);
+  const uint64_t tests = collide::testing::TriangleTests() - t0;
+  REQUIRE(s.error.empty());
+  // Each as far as the two meshes are, found without a bound.
+  size_t measured = 0;
+  uint64_t whole = 0;
+  for (const route::SiteWindow& w : s.supports)
+    for (const route::SiteCandidate& c : w.candidates) {
+      INFO("at " << c.sMm);
+      if (!c.clearanceMm)
+        continue;
+      const glm::dmat4 xf = route::ClipBoreFrame(
+          in.clip, c.at, route::ClipAxis(b.r, c.direction, c.normal), c.normal);
+      const uint64_t w0 = collide::testing::TriangleTests();
+      double least = std::numeric_limits<double>::infinity();
+      for (const route::FieldLeaf& l : others)
+        least = std::min(least,
+                         in.clip.mesh->Closest(xf, *l.mesh, l.world).distance);
+      whole += collide::testing::TriangleTests() - w0;
+      CHECK_THAT(*c.clearanceMm, WithinAbs(least, 1e-9));
+      measured++;
+    }
+  REQUIRE(measured > 10);
+  INFO(tests << " triangle pairs for the search, " << whole
+             << " for its sites' bodies without a bound");
+  CHECK(tests * 15 < whole);
+}

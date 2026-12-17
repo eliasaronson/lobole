@@ -174,6 +174,40 @@ std::string RunRule(const SitesIn& in, size_t bi, double s, double playDeg,
   return "";
 }
 
+// Whether the clip's mesh, placed by `xf`, may come nearer body `k` than
+// `below`, which is lowered to a distance they do come to (a hair over it),
+// so that Mesh::Closest looks for little more than the answer. The walk
+// over two trees of boxes tells little of a frame of long slivers: asked
+// first at the clip's middle, most bodies are out of reach of all of it, and
+// the rest are brought near by going from the nearest point of the one to
+// the nearest of the other a few times.
+bool NearerThan(const collide::Mesh& clip, const glm::dmat4& xf,
+                const FieldLeaf& k, double& below) {
+  const glm::dvec3 mid = 0.5 * (clip.Min() + clip.Max());
+  const double half = 0.5 * glm::length(clip.Max() - clip.Min());
+  const glm::dmat4 toBody = k.inverse * xf;
+  const glm::dmat4 toClip = glm::inverse(toBody);
+  const auto map = [](const glm::dmat4& m, const glm::dvec3& p) {
+    return glm::dvec3(m * glm::dvec4(p, 1.0));
+  };
+  collide::Mesh::PointHit at =
+      k.mesh->ClosestTo(map(toBody, mid), half + below + 1e-3);
+  if (!at.found)
+    return false;
+  for (int i = 0; i < 4; i++) {
+    // (each a distance the two attain, less than the last)
+    const collide::Mesh::PointHit on = clip.ClosestTo(map(toClip, at.point));
+    if (!on.found)
+      break;
+    below = std::min(below, on.distance * (1.0 + 1e-9) + 1e-6);
+    at = k.mesh->ClosestTo(map(toBody, on.point), on.distance + 1e-6);
+    if (!at.found || at.distance > on.distance - 1e-3)
+      break;
+    below = std::min(below, at.distance * (1.0 + 1e-9) + 1e-6);
+  }
+  return true;
+}
+
 // The candidate on leaf `li` at arc length `s`, judged. `rule` empty when it
 // is one; `found` false when the leaf has no surface within the search.
 SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
@@ -297,9 +331,11 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
     double least = std::numeric_limits<double>::infinity();
     size_t of = SIZE_MAX;
     for (const auto& [gap, i] : byGap) {
-      const double below = std::min(horizon, least * (1.0 + 1e-9) + 1e-9);
+      double below = std::min(horizon, least * (1.0 + 1e-9) + 1e-9);
       if (gap > below + 1e-3) // a mesh is a float's rounding off its box
         break;
+      if (!NearerThan(*in.clip.mesh, xf, leaves[i], below))
+        continue;
       g_clearanceTests.fetch_add(1, std::memory_order_relaxed);
       const double d =
           in.clip.mesh->Closest(xf, *leaves[i].mesh, leaves[i].world, below)
