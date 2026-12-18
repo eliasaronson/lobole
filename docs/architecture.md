@@ -198,7 +198,10 @@ The numbers were measured on this 22-core, 30 GB machine.
   `~/.config/lobole-dev/memory-reserve-mb`). Below two jobs' worth it waits,
   saying for how much and who holds it, rather than starting at `-j1` and
   crawling beside the others; `tools/ctest` does the same and runs no more
-  tests than the budget holds. A claim lasts as long as its pid (a zombie's
+  tests than the budget holds. The wait lets `.claim.lock` go while it
+  sleeps and takes it again to look, so one claim short of memory does not
+  hold every other build and suite behind it (`tests/memory_claims_smoke.py`).
+  A claim lasts as long as its pid (a zombie's
   is gone), and a wait gives up after `LOBOLE_MEM_WAIT_S` (1800 s), so a
   leaked claim cannot stop every build; `LOBOLE_MEM_WAIT=0` skips it.
   Long-lived app instances claim nothing: they idle, and what they use is

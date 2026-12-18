@@ -131,10 +131,15 @@ mem_budget_mb() { # MB a new build or suite may take now (may be negative)
 # claim, by what it is) when it starts and once a minute. Never forever:
 # after $LOBOLE_MEM_WAIT_S (1800) it goes ahead and says so, so a claim
 # that leaks past its pid's check cannot stop every build on the machine.
-# LOBOLE_MEM_WAIT=0 does not wait at all.
+# LOBOLE_MEM_WAIT=0 does not wait at all. Called under .claim.lock
+# (claim_jobs, tools/ctest), it lets the lock go while it sleeps and takes
+# it again to look: held across the wait, one build short of memory stopped
+# every other build and suite on the machine for up to half an hour, each
+# waiting on the lock and saying nothing -- even one that needed no wait.
 mem_wait() { # need_mb [who]
   local need="$1" who="${2:-$(basename "$0")}" budget waited=0 told=-60
   local limit="${LOBOLE_MEM_WAIT_S:-1800}" step="${LOBOLE_MEM_WAIT_STEP_S:-5}"
+  local relock=0
   [ "${LOBOLE_MEM_WAIT:-1}" = 0 ] && return 0
   while :; do
     budget="$(mem_budget_mb)"
@@ -151,7 +156,10 @@ mem_wait() { # need_mb [who]
         echo "  $what (pid $pid): ${mem:-0} MB, -j${n}" >&2
       done
     fi
+    relock=$_claim_locked
+    [ "$relock" = 1 ] && _claim_unlock
     sleep "$step"
+    [ "$relock" = 1 ] && _claim_lock
     waited=$((waited + step))
   done
 }

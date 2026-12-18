@@ -150,9 +150,43 @@ def main():
         finally:
             holder.kill()
             holder.wait()
+
+        # A claim waiting for memory does not hold .claim.lock while it
+        # waits: it did, for up to LOBOLE_MEM_WAIT_S (1800 s), and every
+        # other build and suite on the machine queued behind it in silence
+        # -- even one that would not have waited at all.
+        holder = subprocess.Popen(["sleep", "60"])
+        waiter = None
+        try:
+            claim(claims, holder.pid, total_mb(), "build of a test")
+            e = dict(os.environ, LOBOLE_CLAIMS_DIR=str(claims),
+                     LOBOLE_MEMINFO=str(claims / ".meminfo"),
+                     LOBOLE_MEM_RESERVE_MB="0", LOBOLE_MEM_WAIT_STEP_S="1",
+                     LOBOLE_MIN_JOBS="1", LOBOLE_MEM_WAIT_S="30")
+            e.pop("LOBOLE_MEM_WAIT", None)
+            waiter = subprocess.Popen(
+                ["bash", "-c", f". '{ROOT}/tools/cpu-claims.sh' && "
+                 f"claim_jobs 1600 waiter"], env=e, text=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            time.sleep(2)  # into its wait
+            t0 = time.monotonic()
+            r = subprocess.run(
+                ["bash", "-c", f". '{ROOT}/tools/cpu-claims.sh' && "
+                 f"claim_jobs 1600 passer"], env=dict(e, LOBOLE_MEM_WAIT="0"),
+                text=True, capture_output=True, timeout=60)
+            took = time.monotonic() - t0
+            if r.returncode != 0 or took > 10:
+                fail(f"a claim that waits for nothing queued behind one "
+                     f"waiting for memory ({took:.1f} s): {r.stderr!r}")
+        finally:
+            holder.kill()
+            holder.wait()
+            if waiter is not None:
+                waiter.kill()
+                waiter.wait()
     print("memory_claims_smoke: ok (a claimed machine waits, an ended "
           "build releases it, a dead claim counts for nothing, concurrent "
-          "claims serialize)")
+          "claims serialize, a wait holds no lock)")
 
 
 if __name__ == "__main__":
