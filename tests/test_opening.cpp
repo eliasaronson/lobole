@@ -1489,6 +1489,33 @@ TEST_CASE("A bad allowance is refused by the loader and the rule both, "
   }
 }
 
+TEST_CASE("An opening in error since its project opened keeps its panel's "
+          "cut through the next syncs",
+          "[opening][route]") {
+  // As an open leaves it: the feature holds the saved cut, the opening no
+  // report. The second sync took the cut out (an errored solve's report has
+  // no crossings), and on the FS car rebuilt the undertray on the frame.
+  Rig r;
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, r.Through(2.0), &why);
+  REQUIRE(id != 0);
+  REQUIRE(r.Feature() != nullptr);
+  const std::vector<opening::Cut> cuts = r.Feature()->cuts;
+  r.state.assembly->FindById(r.occPlate)->position.z = 50.0 + 1.0;
+  Opening& o = *r.state.assembly->FindOpeningById(id);
+  o.report = nullptr;
+  o.solvedKey = 0;
+  for (int sync = 0; sync < 3; sync++) {
+    INFO("sync " << sync);
+    r.state.assembly->BumpVersion();
+    ui::SolveActiveAssembly(r.state);
+    CHECK_THAT(r.state.assembly->FindOpeningById(id)->error,
+               ContainsSubstring("does not cross"));
+    REQUIRE(r.Feature() != nullptr);
+    CHECK(opening::SameCuts(r.Feature()->cuts, cuts));
+  }
+}
+
 TEST_CASE("The bodies before an Opening feature are rebuilt from the "
           "history before it alone",
           "[opening]") {

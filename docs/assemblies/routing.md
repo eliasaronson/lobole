@@ -1121,7 +1121,9 @@ clearance for a square crossing, else the smallest circle round that hull;
 the regions are polygons in the face's plane (Clipper2). Something in
 `through` that does not cross the panel is the opening's error, naming it
 and its distance from the panel; the feature keeps its last cut, as a
-route's part keeps its last run.
+route's part keeps its last run. One in error since its project opened has
+no last outline to keep: the feature stays as saved, and the other
+openings through that body are not written until it solves or goes.
 
 A part passing through is measured where it overlaps the panel's body
 (a non-destructive common): at each overlapping piece the wall is the

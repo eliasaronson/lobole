@@ -861,8 +861,12 @@ GroupSolve SolveGroup(AppState& state, const AssemblyDocument& asmDoc,
       g.errors[k] = all.error;
       all.crossings.clear();
       sources.clear();
-      // Its last outline stays: the crossings its last solve found.
-      if (m.o->report)
+      // Its last outline stays: the crossings its last solve found. One
+      // that has none (in error since the project opened, its report made
+      // by an errored solve) leaves the feature as it is: its cut was
+      // taken out at the first edit of anything else, and on the FS car
+      // the undertray rebuilt its whole history on the frame.
+      if (m.o->report && !m.o->report->crossings.empty())
         for (const opening::Crossing& c : m.o->report->crossings)
           all.crossings.push_back(c);
       else
