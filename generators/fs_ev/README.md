@@ -2049,10 +2049,29 @@ hose runs forward over the damper's reservoir (a second clip, 10 mm higher
 than it was, off the damper body), outboard of the catch can and under its
 guard into the sidepod. Its run comes into the strut's clip from
 (1320, 393, 340) (`fs_systems.RETURN_DOWN`): at y 394 it touches T
-2.1.3c's zone over the rear tyre. The tail lies free from the clip, and
-its lay flips with the run: from y 390 down, or the point lowered to z
-325-334, it lay 10 mm into the rear ARB's drop link at full bump (7 mm
-off it at 393). Thin both ways; a second clip on the tail would hold it.
+2.1.3c's zone over the rear tyre. The tail lay free from the strut's
+clip, and its lay flipped with the run: from y 390 down, or the point
+lowered to z 325-334, it lay 10 mm into the rear ARB's drop link at full
+bump (7 mm off it at 393).
+
+**Round 20 gave the tail its own clip and it is still not right.** With
+the bar behind the rear plane the drop link runs aft at y 333, z 368 from
+the rocker to x 1744, and the old tail's loop behind the rocker stood in
+it. The tail's clip is now on the main hoop brace's foot
+(`fs_systems.RETURN_TAIL_CLIP`, 66 mm out, at y 320, z 440): the run ahead
+no longer moves it (`RETURN_DOWN` from y 360 to 393 leaves the tail where
+it is, the app's `set_route` on the built car), but the tail's own lay
+flips with its cut: clear of the link cut 320-336 mm, in it (66-71 mm3)
+at 340-358 and from 363, against a shortest run of 322 at static and
+335.6 at full droop. It is cut to 336 (`TAIL_LEN`): the car's clash sweep
+is clean, but over the travel it comes 4.7 mm into the link near full
+droop (`coolant hoses off the suspension (design)` fails), the clip stands
+45 mm outside the RPE on a main hoop brace (**T 3.8.7 fails**) and the
+tail 216 mm3 into T 2.1.3c's zone (**fails**). A clip 110 mm out (y 359,
+outboard of the link) held the tail clear at every cut from 320 to 400
+mm, but 87 mm outside the RPE and deeper in the zone. What is left is a
+site inside the RPE that keeps the whole tail on one side of the link:
+not on the main hoop's braces, and not over the rear tyre.
 
 **The clips are the app's** (`fs_clips.place_routes`, in `car_joints`):
 `plumbing()` names each hose's clip sites (on the shroud's wall and beside
@@ -2103,7 +2122,7 @@ suspension's bodies at every pose, off each other and off the posts.
 | to the front motor (supply) | -2.7 | 5.5 | the upper wishbone, an end of the travel, straight ahead |
 | from the front motor (return) | -8.7 | 10.4 | the upper wishbone, the travel's other end, straight ahead |
 | to the rear motor (supply) | 2.4 | 10.0 | the upper wishbone, an end of the travel |
-| from the rear motor (return) | -5.3 | 7.0 | the rear ARB's drop link, full droop |
+| from the rear motor (return) | -5.3 | 7.0 (round 20: -4.7, the drop link moved aft) | the rear ARB's drop link, full droop |
 
 Not measured by it: the brake hoses and the motors' phase leads against
 the suspension (their rows read the wheel), and the hoses' sag.
