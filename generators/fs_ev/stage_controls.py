@@ -1256,6 +1256,12 @@ def box_probes(pd):
 WELDED_6061_YIELD = 110.0   # MPa, 6061-T6 as welded, in the HAZ (the
 #                             Aluminum Design Manual's welded yield, 4043
 #                             filler): the braces' welds are judged on it
+HAZ_MM = 25.0               # the heat-affected zone's reach from a weld's
+#                             toe (the Aluminum Design Manual's 1 in for
+#                             welded 6xxx; EN 1999-1-1 6.1.6.3 gives 20-30
+#                             mm for a MIG weld on plate up to 12 mm): the
+#                             plate within it is judged on the welded
+#                             yield, past it on the T6's
 
 
 def tray_scan(d, sid, pd, g, step=4.0):
@@ -1278,6 +1284,18 @@ def tray_scan(d, sid, pd, g, step=4.0):
     for xf, yf in pd["tray_front_bolts"]:
         rects.append((tr["x"][0], tr["x"][0] + px, yf - py / 2, yf + py / 2))
     holes = tray_bolts(g, pd) + pd["tray_front_bolts"]
+    # the welds' footprints (every rect but the brace pads' bolt patches:
+    # the brace's foot is welded round its pad, so those count too)
+    welds = list(rects)
+
+    def weld_dist(x, y):
+        """mm from (x, y) to the nearest weld toe (a footprint's edge)."""
+        best_ = 1e9
+        for x0, x1, y0, y1 in welds:
+            dx_ = max(x0 - x, 0.0, x - x1)
+            dy_ = max(y0 - y, 0.0, y - y1)
+            best_ = min(best_, math.hypot(dx_, dy_))
+        return best_
 
     def near(x, y):
         for x0, x1, y0, y1 in rects:
@@ -1285,7 +1303,8 @@ def tray_scan(d, sid, pd, g, step=4.0):
                 return True
         return any(math.hypot(x - hx, y - hy) <= 9.0 + t for hx, hy in holes)
     best = (0.0, None)
-    n = 0
+    haz = (0.0, None)
+    n = n_haz = 0
     for z in (tr["z"][1] - 0.3, tr["z"][0] + 0.3):
         for x in np.arange(tr["x"][0] + 2.0, tr["x"][1] - 1.0, step):
             for y in np.arange(-188.0, 189.0, step):
@@ -1296,11 +1315,19 @@ def tray_scan(d, sid, pd, g, step=4.0):
                 if v["distance_mm"] > 0.4:
                     continue
                 n += 1
-                if v["von_mises_mpa"] > best[0]:
-                    best = (v["von_mises_mpa"], [round(float(x), 1),
-                                                 round(float(y), 1), z])
+                at = [round(float(x), 1), round(float(y), 1), z]
+                if weld_dist(x, y) <= HAZ_MM:
+                    n_haz += 1
+                    if v["von_mises_mpa"] > haz[0]:
+                        haz = (v["von_mises_mpa"], at)
+                elif v["von_mises_mpa"] > best[0]:
+                    best = (v["von_mises_mpa"], at)
+    fos = min(C.AL6061["yield_mpa"] / max(best[0], 1e-9),
+              WELDED_6061_YIELD / max(haz[0], 1e-9))
     return {"max_mpa": round(best[0], 1), "at_mm": best[1], "points": n,
-            "step_mm": step, "clear_of_welds_mm": t}
+            "haz_max_mpa": round(haz[0], 1), "haz_at_mm": haz[1],
+            "haz_points": n_haz, "haz_mm": HAZ_MM,
+            "fos": round(fos, 2), "step_mm": step, "clear_of_welds_mm": t}
 
 
 def brace_hand_check(pd, res):
@@ -1378,7 +1405,10 @@ def tray_bolts(g, pd):
 def pedal_box_study(d, pd, g, st):
     """T 6.1.10's 2 kN through the pedal box: the tray (4 mm), the MC
     bracket with its gussets and the brake pedal's pivot clevises as ONE
-    body (welded, 6061-T6 re-aged), the cylinders' 8.4 kN on the bracket's
+    body (welded 6061-T6, as welded: within HAZ_MM of a weld the plate is
+    judged on WELDED_6061_YIELD, past it on the T6's; an age after welding
+    without a solution treatment does not give the HAZ its T6 back), the
+    cylinders' reaction (pedal_loads: 8.2 kN) on the bracket's
     rear face round each flange, the pivot's reaction on the clevises'
     bores, the tray held at its four bolts (each tab's face under it)."""
     name = "Pedal box (study model)"
@@ -1470,14 +1500,20 @@ def pedal_box_study(d, pd, g, st):
             # their plain readings
             braces = brace_hand_check(pd, res)
             scan = tray_scan(d, sid, pd, g)
-            s_gov = max(list(sr["probes"].values()) + [scan["max_mpa"]])
+            # every probe stands within HAZ_MM of a weld (the bracket's
+            # plates 15 mm over their foot, the tray's 25 mm off the
+            # bracket and the clevises): on the welded yield
+            s_probe = max(sr["probes"].values())
+            fos = min(WELDED_6061_YIELD / max(s_probe, 1e-9), scan["fos"])
+            # the governing stress as a T6 stress of the same factor
             return {
                 "structural": sr,
                 "braces": braces,
                 "tray_scan": scan,
-                "structural_stress_mpa": round(s_gov, 1),
-                "factor_of_safety_structural": round(
-                    C.AL6061["yield_mpa"] / s_gov, 2),
+                "probes_on_welded_yield_mpa": WELDED_6061_YIELD,
+                "structural_stress_mpa": round(max(
+                    s_probe, scan["max_mpa"], scan["haz_max_mpa"]), 1),
+                "factor_of_safety_structural": round(fos, 2),
             }
 
         extra_p = (st.memo("pedal_box_probes",
@@ -1896,8 +1932,8 @@ def main():
     sb = data["studies"][2]
     extra.append({"id": "T 6.1.10", "summary": "the tray, "
                   "the MC bracket and the pivot's clevises carry the "
-                  "2 kN case's 8.4 kN at FoS >= %.1f (the pedal box)"
-                  % PEDAL_BOX_FOS,
+                  "2 kN case's %.2f kN at FoS >= %.1f (the pedal box)"
+                  % ((sb.get("mc_force_n") or 0.0) / 1000.0, PEDAL_BOX_FOS),
                   "result": UNCHECKED if sb.get("state") == UNCHECKED
                   else "pass" if sb.get("factor_of_safety_structural")
                   and sb["factor_of_safety_structural"] >= PEDAL_BOX_FOS
@@ -1914,7 +1950,9 @@ def main():
                       "pivot_force_n", "solver")},
                   "how": "app static study (6061-T6) of the welded "
                   "box as one body, judged on its plates' plain "
-                  "readings: the tray on a 4 mm grid 1 t clear of the "
+                  "readings, within 25 mm of a weld on the welded yield "
+                  "(110 MPa), past it on the T6's (276): the tray on a 4 "
+                  "mm grid 1 t clear of the "
                   "welds and the bolts (tray_scan), the bracket on the "
                   "load path (box_probes; the peak is "
                   "a brace foot's weld wedge, singular: reported, with "

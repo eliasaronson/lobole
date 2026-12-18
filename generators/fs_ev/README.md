@@ -1650,7 +1650,23 @@ builds and checks them (`controls.json`), the car builds the same.
   2.0**; the braces by hand (1.3 / 1.9 kN, FoS 4.0 on welded 6061's 110,
   their fillet welds 3.7, Euler 29 x); 1.548 -> 1.206 kg. As built
   (the harness round) it reads 146.6 MPa, **FoS 1.88**: "T 6.1.10 (pedal
-  box)" passes. Each front bolt stands 16 mm outboard of its brace's foot
+  box)" passed, but on the wrong yield beside the welds: the grid
+  excluded only 1 t from a weld's toe and judged the rest on 6061-T6's
+  276 MPa, while the plate within ~25 mm of a weld is annealed to the
+  HAZ's 110 (ADM's 1 in; EN 1999's 20-30 mm). **Round 20 judges the plate
+  within 25 mm of a weld's footprint on 110** (`stage_controls.HAZ_MM`,
+  `tray_scan`'s `haz_max_mpa`; the bracket's probes are all within it, so
+  110 too). On that reading the 4 mm tray read 180 MPa by the right
+  brace's pad, FoS 0.61; 4.5 mm 116, 0.95. **The tray is 6 mm again**
+  (`fs_controls.TRAY_T`) and the whole box 1.5 mm higher
+  (`fs_controls.TRAY_RISE`, in `PEDAL_DZ`: under the tray's front the
+  rails rise to 1.3 mm over a 6 mm plate's underside at the old height;
+  the tray alone raised put the cylinders' flange nuts in the BOTS
+  hinge's lock nuts under the shelf): in the HAZ 72.6 MPa, **FoS
+  1.51**; outside 104.0 (2.65); the bracket's probes 13-48 MPa; the
+  cylinders' force 8.14 kN (was 8.24: the pivot higher). The summary
+  prints the computed force, no longer a written 8.4 kN.
+  Each front bolt stands 16 mm outboard of its brace's foot
   (`fs_controls.FRONT_BOLT_DY`; under the foot its head stood in the
   brace's plugged end, which the car's clash sweep found), the pad 56 mm
   wide round both; the BSE manifold's front foot is 14 mm (at 18 it

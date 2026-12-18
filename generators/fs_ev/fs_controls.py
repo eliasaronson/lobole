@@ -229,13 +229,20 @@ PEDAL_BOX_BRACED = True
 # floor: the lower front rails rise to the raised bulkhead (fs_frame), and
 # the tray sits on their tops where it is wide (pedals() checks it); every
 # absolute height of the box below is a level floor's plus this
-PEDAL_DZ = S.PEDAL_FLOOR_RISE_MM
+# (and 1.5 mm more: the 6 mm tray's underside clears the rails where they
+# rise under its front, fs_frame.lower_rail_z; the whole box with it, so
+# the shelf, the BOTS and the cylinders keep their places to each other)
+TRAY_RISE = 1.5
+PEDAL_DZ = S.PEDAL_FLOOR_RISE_MM + TRAY_RISE
 # ...and this much further back than the level floor's (fs_spec keeps
 # Percy's hip where it was): the points the systems lay by hand round the
 # box (the loom's vias, fs_loom) follow it by both
 PEDAL_DX = S.PEDAL_FACE_X + 394.3
-TRAY_T = 4.0 if PEDAL_BOX_BRACED else 6.0   # pedal tray, 6061-T6 plate on
-#                              its tabs inboard of the lower rails
+TRAY_T = 6.0                 # pedal tray, 6061-T6 plate on its tabs
+#                              inboard of the lower rails (4 mm read 180
+#                              MPa by the right brace's pad, in its weld's
+#                              HAZ, 4.5 mm 116: FoS 0.95 on the welded
+#                              yield, stage_controls.tray_scan)
 TRAY_TOP = 6.0               # its top this far over the rails' tops (the
 #                              6 mm plate's): the pivot, the pedals and
 #                              what the systems bolt to it stay put
