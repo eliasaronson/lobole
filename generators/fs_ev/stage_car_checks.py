@@ -156,6 +156,12 @@ def clash(d, data, st):
         "to_resolve": len(open_),
         "designed": sum(1 for x in exact if x.get("class") == "designed"),
         "touching": sum(1 for x in exact if x.get("class") == "touching")}
+    # a pair left to resolve fails the stage: the car is not done while two
+    # of its parts want the same space
+    if open_:
+        st.fail("clash sweep", f"{len(open_)} pairs to resolve: " + "; ".join(
+            f"{x['a']} / {x['b']} ({x.get('volume_mm3', x.get('error'))})"
+            for x in open_[:6]))
 
 
 def bom(d, data, out_dir):
