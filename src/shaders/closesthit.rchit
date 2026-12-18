@@ -364,12 +364,11 @@ void main() {
     }
     float roughness = clamp(mat.roughness, 0.03, 1.0);
 
-    // Procedural surface pattern. RT geometry carries identity instance
-    // transforms because RendererSync bakes each occurrence's placement into
-    // the vertices CPU-side — so `pos`/`nrm` are in the same frame the raster
-    // path feeds as fragLocalPos, and the pattern axis is derived from an
-    // extent measured in that same (pre-bake) frame. Modifies mat.baseColor +
-    // roughness in place so both the direct and IBL terms below pick it up.
+    // Procedural surface pattern. A mesh is in its body's own frame and the
+    // instance transform places it, so `pos`/`nrm` are in the frame the
+    // raster path feeds as fragLocalPos, and the pattern axis is derived from
+    // an extent measured in that frame. Modifies mat.baseColor + roughness in
+    // place so both the direct and IBL terms below pick it up.
     vec3 dNormalObj;
     grain_apply(mat.baseColor, roughness, dNormalObj, mat.procParams, pos,
                 abs(dot(nrm, grain_axisUnit(int(mat.procParams.w + 0.5)))));

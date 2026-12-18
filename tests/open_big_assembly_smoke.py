@@ -183,8 +183,10 @@ def main():
                     if k not in ("bbox_min", "bbox_max")} == o,
                    "the two listings agree on everything but the boxes")
 
-        # Cost: the still's scene. One BLAS per placement, their storage and
-        # the bodies' data in a few blocks, built a batch to a submit.
+        # Cost: the still's scene. A BLAS per distinct mesh, not per
+        # placement (docs/rendering/still-render.md#building-the-scene),
+        # their storage and the bodies' data in a few blocks, built a batch
+        # to a submit.
         still = d.request("render_still", {
             "path": os.path.join(tmp, "still.png"), "width": 320,
             "height": 200, "samples": 2, "fit": True})
@@ -196,13 +198,16 @@ def main():
             expect(built and scene, "the still logged its scene build")
             blas, submits = map(int, built[-1])
             geometries, scene_allocs = map(int, scene[-1])
-            print(f"still: {blas} BLAS in {submits} submit(s), "
-                  f"{scene_allocs} device allocations")
-            expect(blas >= SUBS * PER_SUB * TOP_COPIES and geometries == blas,
-                   f"a BLAS per placement (and the ground): {blas}")
+            print(f"still: {geometries} placed, {blas} BLAS in {submits} "
+                  f"submit(s), {scene_allocs} device allocations")
+            expect(geometries >= SUBS * PER_SUB * TOP_COPIES,
+                   f"every placement is in the scene: {geometries}")
+            expect(blas <= PARTS + 1 and blas < geometries,
+                   f"a BLAS per distinct part (and the ground), not per "
+                   f"placement: {blas} for {geometries}")
             # How many builds a batch holds is the driver's: a batch ends at
             # 64 MB of scratch, and the scratch a build asks for is the
-            # device's (these 601 are 1 submit on an RTX 4060, 10 on an
+            # device's (601 BLAS were 1 submit on an RTX 4060, 10 on an
             # Intel Arc). One per body is what the check is against.
             expect(submits * 20 <= blas,
                    f"{blas} BLAS took {submits} submits; batched it is a "

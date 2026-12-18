@@ -755,7 +755,10 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     pushCapSource(state.document->GetBodies(), glm::mat4(1.0f));
   }
 
-  state.rayTracer->ClearGeometry();
+  // The meshes a scene keyed by their tessellation stay in the ray tracer
+  // with their BLAS, so a still of a scene that only moved builds none
+  // (docs/rendering/still-render.md#building-the-scene).
+  state.rayTracer->BeginScene();
   state.rayTracer->ClearMaterials();
 
   // The raster sync already tessellated every one of these parts and the
@@ -764,7 +767,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
   // duplicate OCC work into a copy — and it is a copy of exactly the geometry
   // on screen, so the still cannot disagree with the viewport.
   const auto cachedBodyFor =
-      [&state](const RTItem& it) -> const BodyTessellation* {
+      [&state](const RTItem& it) -> std::shared_ptr<const BodyTessellation> {
     if (it.partId == 0 || !state.partRenderCache)
       return nullptr;
     const auto entry = state.partRenderCache->parts.find(PartRenderKey{
@@ -777,7 +780,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
         it.bodyIndex >= entry->second.bodies.size())
       return nullptr;
     const SharedBody& sb = entry->second.bodies[it.bodyIndex];
-    return sb.tess && !sb.tess->vertices.empty() ? sb.tess.get() : nullptr;
+    return sb.tess && !sb.tess->vertices.empty() ? sb.tess : nullptr;
   };
 
   glm::vec3 bbMin(FLT_MAX), bbMax(-FLT_MAX);
@@ -787,26 +790,30 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
   size_t rtPalette = 0;
   for (const RTItem& it : rtItems) {
     const Body& body = *it.body;
-    const BodyTessellation* cached = cachedBodyFor(it);
+    // A tessellation is never changed once made (TessellationCache.cpp), so
+    // its address names its triangles for as long as the mesh holds it.
+    std::shared_ptr<const BodyTessellation> cached = cachedBodyFor(it);
     // A mesh body traces its own triangles, the ones the viewport draws.
-    std::shared_ptr<BodyTessellation> meshTess;
     if (cached == nullptr && body.IsMesh()) {
-      meshTess = TessellationFor(state, body);
-      if (!meshTess)
+      cached = TessellationFor(state, body);
+      if (!cached)
         continue;
-      cached = meshTess.get();
     }
     CADShape::Mesh cadMesh;
+    std::vector<Vertex3D> ownVertices;
     if (cached == nullptr) {
       cadMesh = body.shape.GenerateMesh();
       if (cadMesh.vertices.empty())
         continue;
+      ownVertices = CADMeshConverter::ConvertCADMeshToVertices(cadMesh);
       meshed++;
     } else {
       reused++;
     }
     const std::vector<uint32_t>& indices =
         cached != nullptr ? cached->indices : cadMesh.indices;
+    const std::vector<Vertex3D>& vertices =
+        cached != nullptr ? cached->vertices : ownVertices;
 
     // The look every raster path and export resolves (ui/BodyAppearance.h),
     // the placement's material wearing over the part's. A body with neither
@@ -820,42 +827,36 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     const std::vector<uint32_t>& triangleFaces =
         cached != nullptr ? cached->triangleFaces : cadMesh.triangleFaces;
 
-    std::vector<Vertex3D> vertices =
-        cached != nullptr ? cached->vertices
-                          : CADMeshConverter::ConvertCADMeshToVertices(cadMesh);
-
-    // The PART-LOCAL extent, measured BEFORE the occurrence transform is baked
-    // in below — that is the frame PatternAxis wants, and the frame the raster
-    // path measures in (an asset bbox, with the model matrix still in a push
-    // constant). Measuring it after the bake gave a rotated occurrence a
-    // different axis in a still than in the viewport.
-    glm::vec3 localLo(FLT_MAX), localHi(-FLT_MAX);
-    for (const Vertex3D& v : vertices) {
-      localLo = glm::min(localLo, v.position);
-      localHi = glm::max(localHi, v.position);
-    }
-
-    if (it.xf != glm::mat4(1.0f)) {
-      // Occurrence placement is rigid: positions by the matrix, normals by
-      // its rotation. RT geometry carries no per-instance transform, so the
-      // bake happens CPU-side (a still render, not a per-frame path).
-      const glm::mat3 rot(it.xf);
-      for (Vertex3D& v : vertices) {
-        v.position = glm::vec3(it.xf * glm::vec4(v.position, 1.0f));
-        v.normal = glm::normalize(rot * v.normal);
-      }
-    }
-
-    // Per-body WORLD bbox: feeds the scene bbox (the ground plane), so it is
-    // taken after the bake above. The pattern axis uses localLo/localHi
-    // instead — see there.
+    // Per-body WORLD bbox: feeds the scene bbox (the ground plane). Every
+    // vertex placed, not the placed corners of its own box, which stand
+    // off a tilted body and would hang the ground below it.
     glm::vec3 lo(FLT_MAX), hi(-FLT_MAX);
-    for (const Vertex3D& v : vertices) {
-      lo = glm::min(lo, v.position);
-      hi = glm::max(hi, v.position);
+    if (it.xf == glm::mat4(1.0f)) {
+      for (const Vertex3D& v : vertices) {
+        lo = glm::min(lo, v.position);
+        hi = glm::max(hi, v.position);
+      }
+    } else {
+      for (const Vertex3D& v : vertices) {
+        const glm::vec3 p(it.xf * glm::vec4(v.position, 1.0f));
+        lo = glm::min(lo, p);
+        hi = glm::max(hi, p);
+      }
     }
     bbMin = glm::min(bbMin, lo);
     bbMax = glm::max(bbMax, hi);
+
+    // The mesh is in the body's own frame and the instance places it: the
+    // frame PatternAxis wants, and the one the raster path measures in (an
+    // asset bbox, with the model matrix in a push constant).
+    const auto localExtent = [&vertices] {
+      glm::vec3 localLo(FLT_MAX), localHi(-FLT_MAX);
+      for (const Vertex3D& v : vertices) {
+        localLo = glm::min(localLo, v.position);
+        localHi = glm::max(localHi, v.position);
+      }
+      return localHi - localLo;
+    };
 
     const auto rtMaterialOf = [&](const CADMaterials::MaterialProperties& m) {
       RTMaterial rtm{};
@@ -874,12 +875,17 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
         rtm.procParams =
             glm::vec4(static_cast<float>(static_cast<int>(m.pattern)),
                       m.patternScale, m.patternContrast,
-                      static_cast<float>(CADMaterials::PatternAxis(
-                          m.pattern, localHi - localLo)));
+                      static_cast<float>(
+                          CADMaterials::PatternAxis(m.pattern, localExtent())));
       }
       return rtm;
     };
     uint32_t matId = state.rayTracer->AddMaterial(rtMaterialOf(mat));
+    int64_t meshId = cached != nullptr ? state.rayTracer->FindMesh(cached.get())
+                                       : int64_t{-1};
+    if (meshId < 0)
+      meshId = state.rayTracer->AddMesh(vertices, indices, cached);
+    const uint32_t mesh = static_cast<uint32_t>(meshId);
 
     // Faces with looks of their own (v164): a material per look and an index
     // per triangle, so the body stays ONE geometry. Split into one geometry
@@ -887,7 +893,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     // every colour change, smooth or not.
     const std::vector<FaceLookRun> runs = FaceLookRuns(body, triangleFaces);
     if (runs.empty() || triangleFaces.size() * 3 != indices.size()) {
-      state.rayTracer->AddGeometry(vertices, indices, matId);
+      state.rayTracer->AddInstance(mesh, it.xf, matId);
     } else {
       std::map<const FaceAppearance*, uint32_t> faceMats;
       std::vector<uint32_t> triMats(triangleFaces.size(), matId);
@@ -903,7 +909,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
         std::fill_n(triMats.begin() + r.firstTriangle, r.triangleCount,
                     slot->second);
       }
-      state.rayTracer->AddGeometry(vertices, indices, matId, 0, &triMats);
+      state.rayTracer->AddInstance(mesh, it.xf, matId, 0, &triMats);
     }
   }
 
@@ -1235,8 +1241,14 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
   };
   if (const std::string why = PathTracerRefusal(state); !why.empty())
     return fail(why);
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+  };
+  const Clock::time_point t0 = Clock::now();
   if (!SyncRayTracingScene(state, groundPlane))
     return fail(NoSceneReason(state));
+  const Clock::time_point tScene = Clock::now();
   if (samples == 0)
     samples = 1;
 
@@ -1265,12 +1277,21 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
       return fail("RenderBatch failed");
     }
   }
+  const Clock::time_point tTrace = Clock::now();
 
   std::string rbError;
   bool ok = state.rayTracer->ReadbackStill(samples, path, &rbError);
   state.rayTracer->EndStill();
   if (!ok)
     return fail(rbError.empty() ? "readback failed" : rbError);
+  // Where a still's time goes, for a script rendering hundreds of them.
+  const Clock::time_point tEnd = Clock::now();
+  LOG_INFO("Render: still {}x{}, {} spp, in {:.0f} ms: scene {:.0f} ({} BLAS "
+           "built, {} kept), trace {:.0f}, outlines and file {:.0f}",
+           width, height, samples, ms(t0, tEnd), ms(t0, tScene),
+           state.rayTracer->LastBuiltBlasCount(),
+           state.rayTracer->KeptMeshCount(), ms(tScene, tTrace),
+           ms(tTrace, tEnd));
   return true;
 }
 

@@ -108,10 +108,11 @@ traced" disabled, its tooltip saying why, and quick forced.
 
 ## The path tracer
 
-`RayTracingRenderer` builds one BLAS per body occurrence (pre-transformed to
-world space; also one for each section cap and the ground plane) and a TLAS
-with `instanceCustomIndex` = geometry index. `rt_build` builds them on its
-own; `render_still` builds them from the raster tessellation cache.
+`RayTracingRenderer` holds a BLAS per mesh (a body's tessellation, in its
+own frame; also one for each section cap and the ground plane) and a TLAS
+with an instance per placed body, its transform the placement and its
+`instanceCustomIndex` the index of its `GeometryInfo`. `rt_build` builds them
+on its own; `render_still` builds them from the raster tessellation cache.
 
 **Still API**: `BeginStill` (output image, UBO, SSBOs, descriptor set) →
 `RenderBatch` (N traces per one-shot submit, accumulating into an `rgba32f`
@@ -122,14 +123,34 @@ uses.
 
 ### Building the scene
 
-A scene is built whole for each still. The bodies' vertices, indices and
-per-triangle materials are copied into a host-visible arena (`RTArena`: 64 MB
-blocks, each one buffer on one allocation, a body's ranges addressed as the
-block's device address plus an offset), every BLAS's storage is a range of a
-second, device-local arena, and the BLAS builds go a batch to a submit, each
-on its own range of one scratch buffer (a batch ends at 64 MB of scratch or
-1024 builds). The count of device allocations and of submits therefore does
-not grow with the bodies.
+A still places its scene again (`BeginScene`, an instance per body,
+`BuildAccelerationStructures`), but **keeps the meshes**: a body read from
+the tessellation cache is keyed by that tessellation (`FindMesh`), which is
+never changed once made, so a mesh and its BLAS are built the first time a
+still places them and placed by the TLAS alone after. A still of a scene
+that only moved builds no BLAS; an edited part builds its new mesh; the
+TLAS is built every still. A section cap, the ground plane and a body
+meshed for the still alone (a part tab's) last one scene.
+
+A mesh's vertices and indices are copied into a host-visible arena
+(`RTArena`: 64 MB blocks, each one buffer on one allocation, a mesh's ranges
+addressed as the block's device address plus an offset), its BLAS's storage
+is a range of a second, device-local arena, and the BLAS builds go a batch
+to a submit, each on its own range of one scratch buffer (a batch ends at
+64 MB of scratch or 1024 builds). The kept meshes and a scene's own have a
+pair of arenas each: the scene's are rewound for the next one, and a kept
+mesh no still placed is dropped, its ranges garbage until there is more of
+it than of live meshes, when the kept ones are freed whole and built again
+as they are placed. The count of device allocations and of submits does not
+grow with the bodies.
+
+On the Formula Student car (4245 placed bodies, 2408 meshes) in a video
+that moves the car each frame, a 1280x720 64-sample still went from 1.0 s
+to about 0.55 s: its scene from about 0.7 s to 40 ms. The still logs where
+its time went (`Render: still ... scene, trace, outlines and file`).
+`tests/render_kept_scene_smoke.py` counts the BLAS each still builds (none
+again, none for a move, some for an edit) and holds each still to a fresh
+instance's, byte for byte.
 
 It did: each body had a vertex, an index, a BLAS and a scratch buffer on an
 allocation of its own, and one submit and queue drain for its build. The
@@ -311,6 +332,9 @@ so lines are anti-aliased at any resolution:
   1 px at any scale.
 - The G-buffer is written from the first hit only, so glass does not add
   edges behind it.
+- The edge test reads each strip where it was read back, a band of rows to
+  a core, and so does the tone curve after it: unpacked into arrays of
+  their own and run on one core, the two were 0.45 s of a 1280x720 still.
 
 The still's radiance and G-buffer readbacks use host-cached memory
 (`vkutil::CreateReadbackBuffer`), as screenshots do.

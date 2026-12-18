@@ -1786,6 +1786,16 @@ set_tests_properties(render_sky_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 
+# A traced still keeps its scene's meshes and BLAS, building again only a
+# changed mesh, and is byte for byte a fresh instance's still
+# (docs/rendering/still-render.md#building-the-scene).
+add_test(NAME render_kept_scene_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_kept_scene_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(render_kept_scene_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # A show-always underlay is in a quick still with no sketch in edit, and not
 # without the flag (docs/sketching/README.md#reference-images-underlays). A
 # renderer, not ray tracing.

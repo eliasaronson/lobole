@@ -8,11 +8,13 @@
 #include "common/Logger.h"
 #include "common/RuntimePaths.h"
 #include "core/Conventions.h"
+#include "core/Parallel.h"
 
 #include "render/MeshRenderer.h"
 #include "render/VulkanCommon.h"
 #include "thirdparty/stb_image_write.h" // declarations only; impl lives in Screenshot.cpp
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -153,8 +155,8 @@ void RayTracingRenderer::Shutdown() {
   DestroyStillResources();
   m_stillActive = false;
 
-  // The scene: the top-level AS, and every geometry's BLAS + vertex/index
-  // buffers. This was an empty loop with a note saying MeshRenderer owned
+  // The scene: the top-level AS, and every mesh's BLAS + vertex/index
+  // ranges. This was an empty loop with a note saying MeshRenderer owned
   // these — it does not. AddGeometry allocates the vertex/index buffers here
   // and CreateBottomLevelAS allocates the BLAS here, so both leaked on every
   // exit; ASan put the number on it (~108 KB of host allocations still live,
@@ -166,8 +168,8 @@ void RayTracingRenderer::Shutdown() {
   // adding this call after it would have freed each one twice.
   ClearGeometry();
 
-  // The legacy single-BLAS member, which predates the per-geometry ones and
-  // is not part of m_geometries.
+  // The legacy single-BLAS member, which predates the per-mesh ones and is
+  // not one of m_meshes.
   DestroyAccelerationStructure(m_bottomLevelAS);
 
   if (m_shaderBindingTableBuffer != VK_NULL_HANDLE) {
@@ -580,7 +582,7 @@ void RayTracingRenderer::DestroyArena(RTArena& arena) {
   arena.blocks.clear();
 }
 
-VkDeviceAddress RayTracingRenderer::Upload(const void* data,
+VkDeviceAddress RayTracingRenderer::Upload(RTArena& arena, const void* data,
                                            VkDeviceSize size) {
   // Usable both as acceleration-structure build input and as storage the
   // closest-hit shader reads by address. Host-visible is fine for an
@@ -588,47 +590,139 @@ VkDeviceAddress RayTracingRenderer::Upload(const void* data,
   // build asks of its inputs (the component size, 4) and what the shaders'
   // buffer references declare (buffer_reference_align = 4).
   const RTArena::Range at = Carve(
-      m_dataArena, std::max<VkDeviceSize>(size, 4), 16,
+      arena, std::max<VkDeviceSize>(size, 4), 16,
       VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
           VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  const RTArena::Block& block = m_dataArena.blocks[at.block];
+  const RTArena::Block& block = arena.blocks[at.block];
   memcpy(static_cast<char*>(block.mapped) + at.offset, data,
          static_cast<size_t>(size));
   return block.address + at.offset;
+}
+
+void RayTracingRenderer::DropMesh(RTMesh& mesh) {
+  // The BLAS's storage is a range of an arena, freed with it.
+  mesh.blas.buffer = VK_NULL_HANDLE;
+  DestroyAccelerationStructure(mesh.blas);
+}
+
+namespace {
+// A scene's arena is used again by the next scene: one block is kept and
+// rewound, more than one (a scene that outgrew it) are freed.
+void Rewind(RTArena& arena) {
+  for (RTArena::Block& block : arena.blocks)
+    block.used = 0;
+}
+} // namespace
+
+void RayTracingRenderer::BeginScene() {
+  if (!m_isInitialized)
+    return;
+  // The last still's trace must be done with what is dropped here.
+  vkDeviceWaitIdle(m_device);
+  DestroyAccelerationStructure(m_topLevelAS);
+  m_instances.clear();
+  // The kept arenas are never carved back: a dropped mesh's ranges are
+  // garbage until there is more of it than of live meshes, and then the
+  // kept meshes go whole and the next scene uploads what it places again.
+  if (m_keptGarbage > std::max(m_keptLive, kArenaBlock)) {
+    LOG_INFO("Ray Tracing: {} MB of {} MB kept for meshes no longer placed; "
+             "freed the kept meshes",
+             m_keptGarbage >> 20, (m_keptGarbage + m_keptLive) >> 20);
+    ClearGeometry();
+  }
+  for (std::unique_ptr<RTMesh>& m : m_meshes) {
+    if (!m)
+      continue;
+    if (!m->key) {
+      DropMesh(*m);
+      m.reset();
+    } else {
+      m->used = false;
+    }
+  }
+  // Trailing free slots go; a free slot between kept meshes is filled by
+  // the next AddMesh, since a kept mesh's index must not move.
+  while (!m_meshes.empty() && !m_meshes.back())
+    m_meshes.pop_back();
+  if (m_sceneData.blocks.size() > 1)
+    DestroyArena(m_sceneData);
+  if (m_sceneBlas.blocks.size() > 1)
+    DestroyArena(m_sceneBlas);
+  Rewind(m_sceneData);
+  Rewind(m_sceneBlas);
+  m_allocationsAtClear = vkutil::TotalDeviceAllocations();
+}
+
+int64_t RayTracingRenderer::FindMesh(const void* key) {
+  const auto it = m_meshByKey.find(key);
+  if (it == m_meshByKey.end())
+    return -1;
+  m_meshes[it->second]->used = true;
+  return it->second;
+}
+
+uint32_t RayTracingRenderer::AddMesh(const std::vector<Vertex3D>& vertices,
+                                     const std::vector<uint32_t>& indices,
+                                     std::shared_ptr<const void> key) {
+  auto mesh = std::make_unique<RTMesh>();
+  RTArena& arena = key ? m_keptData : m_sceneData;
+  mesh->vertexCount = static_cast<uint32_t>(vertices.size());
+  mesh->indexCount = static_cast<uint32_t>(indices.size());
+  mesh->vertexAddress =
+      Upload(arena, vertices.data(), vertices.size() * sizeof(Vertex3D));
+  mesh->indexAddress =
+      Upload(arena, indices.data(), indices.size() * sizeof(uint32_t));
+  mesh->bytes =
+      vertices.size() * sizeof(Vertex3D) + indices.size() * sizeof(uint32_t);
+  mesh->used = true;
+  // A free slot, so the vector does not grow with every scene's meshes.
+  uint32_t id = 0;
+  while (id < m_meshes.size() && m_meshes[id])
+    id++;
+  if (key) {
+    m_meshByKey[key.get()] = id;
+    m_keptLive += mesh->bytes;
+  }
+  mesh->key = std::move(key);
+  if (id == m_meshes.size())
+    m_meshes.push_back(std::move(mesh));
+  else
+    m_meshes[id] = std::move(mesh);
+  return id;
+}
+
+uint32_t RayTracingRenderer::AddInstance(
+    uint32_t mesh, const glm::mat4& transform, uint32_t materialIndex,
+    uint32_t flags, const std::vector<uint32_t>* triangleMaterials) {
+  RTInstance inst;
+  inst.mesh = mesh;
+  inst.transform = transform;
+  inst.materialIndex = materialIndex;
+  inst.flags = flags;
+  // A material per triangle (faces with looks of their own, v164): one uint
+  // each, read by closest-hit and section any-hit in place of materialIndex.
+  // Only when it covers every triangle; anything else would read past it.
+  // The scene's: the indices are this scene's materials.
+  if (triangleMaterials != nullptr && !triangleMaterials->empty() &&
+      triangleMaterials->size() * 3 == m_meshes[mesh]->indexCount) {
+    inst.triMaterialAddress =
+        Upload(m_sceneData, triangleMaterials->data(),
+               triangleMaterials->size() * sizeof(uint32_t));
+    inst.flags |= RT_GEOM_PER_TRIANGLE_MATERIAL;
+  }
+  m_instances.push_back(inst);
+  return static_cast<uint32_t>(m_instances.size() - 1);
 }
 
 uint32_t RayTracingRenderer::AddGeometry(
     const std::vector<Vertex3D>& vertices, const std::vector<uint32_t>& indices,
     uint32_t materialIndex, uint32_t flags,
     const std::vector<uint32_t>* triangleMaterials) {
-  auto geometry = std::make_unique<RTGeometry>();
-  geometry->vertexCount = static_cast<uint32_t>(vertices.size());
-  geometry->indexCount = static_cast<uint32_t>(indices.size());
-  geometry->materialIndex = materialIndex;
-  geometry->flags = flags;
-
-  geometry->vertexAddress =
-      Upload(vertices.data(), vertices.size() * sizeof(Vertex3D));
-  geometry->indexAddress =
-      Upload(indices.data(), indices.size() * sizeof(uint32_t));
-
-  // A material per triangle (faces with looks of their own, v164): one uint
-  // each, read by closest-hit and section any-hit in place of materialIndex.
-  // Only when it covers every triangle; anything else would read past it.
-  if (triangleMaterials != nullptr && !triangleMaterials->empty() &&
-      triangleMaterials->size() * 3 == indices.size()) {
-    geometry->triMaterialAddress =
-        Upload(triangleMaterials->data(),
-               triangleMaterials->size() * sizeof(uint32_t));
-    geometry->flags |= RT_GEOM_PER_TRIANGLE_MATERIAL;
-  }
-
-  uint32_t geometryId = m_nextGeometryId++;
-  m_geometries.push_back(std::move(geometry));
-  return geometryId;
+  return AddInstance(AddMesh(vertices, indices), glm::mat4(1.0f), materialIndex,
+                     flags, triangleMaterials);
 }
 
 void RayTracingRenderer::DestroyAccelerationStructure(
@@ -648,15 +742,18 @@ void RayTracingRenderer::ClearGeometry() {
     return;
   vkDeviceWaitIdle(m_device);
   DestroyAccelerationStructure(m_topLevelAS);
-  for (auto& g : m_geometries) {
-    // The BLAS's storage is a range of the arena, freed with it below.
-    g->blas.buffer = VK_NULL_HANDLE;
-    DestroyAccelerationStructure(g->blas);
-  }
-  DestroyArena(m_blasArena);
-  DestroyArena(m_dataArena);
-  m_geometries.clear();
-  m_nextGeometryId = 1;
+  for (std::unique_ptr<RTMesh>& m : m_meshes)
+    if (m)
+      DropMesh(*m);
+  DestroyArena(m_keptBlas);
+  DestroyArena(m_keptData);
+  DestroyArena(m_sceneBlas);
+  DestroyArena(m_sceneData);
+  m_meshes.clear();
+  m_meshByKey.clear();
+  m_instances.clear();
+  m_keptGarbage = 0;
+  m_keptLive = 0;
   m_allocationsAtClear = vkutil::TotalDeviceAllocations();
 }
 
@@ -670,23 +767,32 @@ bool RayTracingRenderer::BuildAccelerationStructures() {
     return true; // Not an error if RT isn't initialized
   }
 
-  if (m_geometries.empty()) {
+  // Kept meshes this scene did not place: dropped, their ranges garbage.
+  for (std::unique_ptr<RTMesh>& m : m_meshes) {
+    if (!m || m->used)
+      continue;
+    m_meshByKey.erase(m->key.get());
+    m_keptGarbage += m->bytes;
+    m_keptLive -= std::min(m_keptLive, m->bytes);
+    DropMesh(*m);
+    m.reset();
+  }
+
+  if (m_instances.empty()) {
     LOG_INFO("Ray Tracing: No geometries to build acceleration structures for");
     return true;
   }
 
-  LOG_INFO("Ray Tracing: Building acceleration structures for {} geometries",
-           m_geometries.size());
-
-  // Build bottom level acceleration structure
+  // A failed build leaves no half-built mesh to be kept: the next still
+  // starts from nothing.
   if (!CreateBottomLevelAS()) {
     LOG_ERROR("Ray Tracing: Failed to create bottom level AS");
+    ClearGeometry();
     return false;
   }
-
-  // Build top level acceleration structure
   if (!CreateTopLevelAS()) {
     LOG_ERROR("Ray Tracing: Failed to create top level AS");
+    ClearGeometry();
     return false;
   }
 
@@ -694,7 +800,7 @@ bool RayTracingRenderer::BuildAccelerationStructures() {
   // open_big_assembly_smoke holds: it grew with the bodies once.
   LOG_INFO("Ray Tracing: scene of {} geometries built with {} device "
            "allocations",
-           m_geometries.size(),
+           m_instances.size(),
            vkutil::TotalDeviceAllocations() - m_allocationsAtClear);
   return true;
 }
@@ -787,7 +893,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
     LOG_ERROR("Ray Tracing: BeginStill with no RT support");
     return false;
   }
-  if (m_topLevelAS.handle == VK_NULL_HANDLE || m_geometries.empty()) {
+  if (m_topLevelAS.handle == VK_NULL_HANDLE || m_instances.empty()) {
     LOG_ERROR("Ray Tracing: BeginStill with no acceleration structures");
     return false;
   }
@@ -934,14 +1040,15 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
 
   // --- GeometryInfo[] SSBO (per-body buffer addresses + material index) ---
   std::vector<GeometryInfoGPU> geomInfos;
-  geomInfos.reserve(m_geometries.size());
-  for (const auto& g : m_geometries) {
+  geomInfos.reserve(m_instances.size());
+  for (const RTInstance& g : m_instances) {
+    const RTMesh& mesh = *m_meshes[g.mesh];
     GeometryInfoGPU gi{};
-    gi.vertexAddress = g->vertexAddress;
-    gi.indexAddress = g->indexAddress;
-    gi.materialIndex = g->materialIndex;
-    gi.flags = g->flags;
-    gi.triMaterialAddress = g->triMaterialAddress;
+    gi.vertexAddress = mesh.vertexAddress;
+    gi.indexAddress = mesh.indexAddress;
+    gi.materialIndex = g.materialIndex;
+    gi.flags = g.flags;
+    gi.triMaterialAddress = g.triMaterialAddress;
     geomInfos.push_back(gi);
   }
   VkDeviceSize geomSize = geomInfos.size() * sizeof(GeometryInfoGPU);
@@ -1092,7 +1199,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
 
   m_stillActive = true;
   LOG_INFO("Ray Tracing: BeginStill {}x{} over {} bodies", desc.width,
-           desc.height, m_geometries.size());
+           desc.height, m_instances.size());
   return true;
 }
 
@@ -1235,7 +1342,10 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
 
   // Traced before the accumulation readback: both use one-shot submits, and
   // the G-buffer launch must not land between them.
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point t0 = Clock::now();
   const std::vector<float> outline = TraceOutlineCoverage();
+  const Clock::time_point tOutline = Clock::now();
 
   const VkDeviceSize pixelBytes = 16; // rgba32f
   VkDeviceSize bufSize =
@@ -1264,23 +1374,27 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
   std::vector<uint8_t> rgb(static_cast<size_t>(m_stillWidth) * m_stillHeight *
                            3);
   const float invN = 1.0f / static_cast<float>(totalSamples);
-  for (size_t i = 0; i < static_cast<size_t>(m_stillWidth) * m_stillHeight;
-       ++i) {
-    glm::vec3 c(src[i * 4 + 0], src[i * 4 + 1], src[i * 4 + 2]);
-    c *= invN;                               // average the accumulated samples
-    c = tone::ToDisplay(c); // the viewport's curve (render/ToneCurve.h)
-    // Edges go on after tonemapping, so the line keeps the colour it was
-    // asked for instead of being filmically rolled toward it.
-    if (!outline.empty() && outline[i] > 0.0f)
-      c = glm::mix(c, m_stillOutlineColor, outline[i]);
-    rgb[i * 3 + 0] = tone::ToByte(c.r);
-    rgb[i * 3 + 1] = tone::ToByte(c.g);
-    rgb[i * 3 + 2] = tone::ToByte(c.b);
-  }
+  // Pixel by pixel, so rows of them go to the cores.
+  const size_t width = m_stillWidth;
+  parallel::For(m_stillHeight, [&](size_t row) {
+    for (size_t i = row * width; i < (row + 1) * width; ++i) {
+      glm::vec3 c(src[i * 4 + 0], src[i * 4 + 1], src[i * 4 + 2]);
+      c *= invN;              // average the accumulated samples
+      c = tone::ToDisplay(c); // the viewport's curve (render/ToneCurve.h)
+      // Edges go on after tonemapping, so the line keeps the colour it was
+      // asked for instead of being filmically rolled toward it.
+      if (!outline.empty() && outline[i] > 0.0f)
+        c = glm::mix(c, m_stillOutlineColor, outline[i]);
+      rgb[i * 3 + 0] = tone::ToByte(c.r);
+      rgb[i * 3 + 1] = tone::ToByte(c.g);
+      rgb[i * 3 + 2] = tone::ToByte(c.b);
+    }
+  });
   vkUnmapMemory(m_device, readMem);
   vkDestroyBuffer(m_device, readBuf, nullptr);
   vkFreeMemory(m_device, readMem, nullptr);
 
+  const Clock::time_point tPixels = Clock::now();
   int ok = stbi_write_png(pngPath.c_str(), static_cast<int>(m_stillWidth),
                           static_cast<int>(m_stillHeight), 3, rgb.data(),
                           static_cast<int>(m_stillWidth) * 3);
@@ -1289,7 +1403,13 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
       *error = "stbi_write_png failed for " + pngPath;
     return false;
   }
-  LOG_INFO("Ray Tracing: wrote still {} ({} spp)", pngPath, totalSamples);
+  const auto ms = [](Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+  };
+  LOG_INFO("Ray Tracing: wrote still {} ({} spp; outlines {:.0f} ms, pixels "
+           "{:.0f}, PNG {:.0f})",
+           pngPath, totalSamples, ms(t0, tOutline), ms(tOutline, tPixels),
+           ms(tPixels, Clock::now()));
   return true;
 }
 
@@ -1362,17 +1482,23 @@ VkBuffer RayTracingRenderer::CreateBuffer(VkDeviceSize size,
 }
 
 bool RayTracingRenderer::CreateBottomLevelAS() {
-  // One BLAS per geometry (body), built device-side from the vertex/index
-  // ranges uploaded in AddGeometry. Their storage is carved from the BLAS
-  // arena, and they are built many to a submit, each on its own range of one
-  // scratch buffer: a build per submit drained the queue once a body.
-  const size_t count = m_geometries.size();
+  // One BLAS per mesh not built yet, from the vertex/index ranges uploaded
+  // in AddMesh: a kept mesh is built once, for every still that places it.
+  // Their storage is carved from a BLAS arena, and they are built many to a
+  // submit, each on its own range of one scratch buffer: a build per submit
+  // drained the queue once a body.
+  std::vector<RTMesh*> todo;
+  for (std::unique_ptr<RTMesh>& m : m_meshes)
+    if (m && !m->built)
+      todo.push_back(m.get());
+  m_lastBuiltBlas = todo.size();
+  const size_t count = todo.size();
   std::vector<VkAccelerationStructureGeometryKHR> asGeoms(count);
   std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds(count);
   std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(count);
   std::vector<VkDeviceSize> scratchSizes(count);
   for (size_t i = 0; i < count; i++) {
-    RTGeometry& geom = *m_geometries[i];
+    RTMesh& geom = *todo[i];
     VkAccelerationStructureGeometryKHR& asGeom = asGeoms[i];
     asGeom = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     asGeom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -1419,14 +1545,15 @@ bool RayTracingRenderer::CreateBottomLevelAS() {
     scratchSizes[i] = sizeInfo.buildScratchSize;
 
     // (An acceleration structure's offset in its buffer is a multiple of 256.)
+    RTArena& blasArena = geom.key ? m_keptBlas : m_sceneBlas;
     const RTArena::Range at =
-        Carve(m_blasArena, sizeInfo.accelerationStructureSize, 256,
+        Carve(blasArena, sizeInfo.accelerationStructureSize, 256,
               VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
                   VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VkAccelerationStructureCreateInfoKHR createInfo{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
-    createInfo.buffer = m_blasArena.blocks[at.block].buffer;
+    createInfo.buffer = blasArena.blocks[at.block].buffer;
     createInfo.offset = at.offset;
     createInfo.size = sizeInfo.accelerationStructureSize;
     createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
@@ -1434,6 +1561,9 @@ bool RayTracingRenderer::CreateBottomLevelAS() {
             m_device, &createInfo, nullptr, &geom.blas.handle) != VK_SUCCESS)
       return false;
     buildInfo.dstAccelerationStructure = geom.blas.handle;
+    geom.bytes += sizeInfo.accelerationStructureSize;
+    if (geom.key)
+      m_keptLive += sizeInfo.accelerationStructureSize;
   }
 
   // The builds, a batch to a submit. A batch ends at kBatchScratch of
@@ -1483,35 +1613,39 @@ bool RayTracingRenderer::CreateBottomLevelAS() {
     from = to;
   }
 
-  for (auto& geom : m_geometries) {
+  for (RTMesh* geom : todo) {
     VkAccelerationStructureDeviceAddressInfoKHR addrInfo{
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     addrInfo.accelerationStructure = geom->blas.handle;
     geom->blas.deviceAddress =
         m_rtFunctions.vkGetAccelerationStructureDeviceAddressKHR(m_device,
                                                                  &addrInfo);
+    geom->built = true;
   }
-  LOG_INFO("Ray Tracing: built {} BLAS in {} submit(s), {} + {} arena "
-           "block(s)",
-           m_geometries.size(), submits, m_dataArena.blocks.size(),
-           m_blasArena.blocks.size());
+  LOG_INFO("Ray Tracing: built {} BLAS in {} submit(s), {} kept ({} + {} "
+           "arena block(s), {} MB of them garbage)",
+           count, submits, m_meshByKey.size(), m_keptData.blocks.size(),
+           m_keptBlas.blocks.size(), m_keptGarbage >> 20);
   return true;
 }
 
 bool RayTracingRenderer::CreateTopLevelAS() {
-  // One instance per body, referencing its BLAS. Geometry is already in world
-  // space, so the instance transform is identity.
+  // One instance per placed body, referencing its mesh's BLAS, placed by
+  // its transform (VkTransformMatrixKHR is the top three rows, row-major).
   std::vector<VkAccelerationStructureInstanceKHR> instances;
-  for (size_t i = 0; i < m_geometries.size(); ++i) {
+  instances.reserve(m_instances.size());
+  for (size_t i = 0; i < m_instances.size(); ++i) {
+    const RTInstance& placed = m_instances[i];
     VkAccelerationStructureInstanceKHR inst{};
-    inst.transform.matrix[0][0] = 1.0f;
-    inst.transform.matrix[1][1] = 1.0f;
-    inst.transform.matrix[2][2] = 1.0f;
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 4; c++)
+        inst.transform.matrix[r][c] = placed.transform[c][r];
     inst.instanceCustomIndex = static_cast<uint32_t>(i);
     inst.mask = 0xFF;
     inst.instanceShaderBindingTableRecordOffset = 0;
     inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-    inst.accelerationStructureReference = m_geometries[i]->blas.deviceAddress;
+    inst.accelerationStructureReference =
+        m_meshes[placed.mesh]->blas.deviceAddress;
     instances.push_back(inst);
   }
 

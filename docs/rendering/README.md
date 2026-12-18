@@ -1247,8 +1247,6 @@ renderer, and by looking at the pictures.
 - **The frame of a 2M-triangle mesh body**, about 26 ms of main-thread time
   with the cursor on it or off it ([mesh bodies](#mesh-bodies)), is not
   profiled.
-- The path tracer builds one BLAS per body occurrence from pre-transformed
-  geometry rather than sharing one per asset.
 - **A software device on Windows.** Nothing is bundled there (only the GUI
   AppImage carries lavapipe); the software rung is the host's own Mesa, so a Windows machine without a Vulkan driver ends at
   the message box ([the device ladder](#the-device-ladder)).

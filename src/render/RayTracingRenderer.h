@@ -8,6 +8,7 @@
 
 #include <glm/glm.hpp>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include <vulkan/vulkan.h>
 
@@ -33,21 +34,38 @@ enum RTGeometryFlags : uint32_t {
   RT_GEOM_PER_TRIANGLE_MATERIAL = 1u << 1,
 };
 
-// A geometry's data lives in the renderer's arenas (RTArena below): its
-// vertex, index and per-triangle-material ranges in a host-visible block, its
-// BLAS in a device-local one. It holds addresses, never a buffer of its own.
-struct RTGeometry {
+// A mesh: one tessellation's triangles and its BLAS, in object space. A mesh
+// handed in with a key (the tessellation it was copied from) is KEPT across
+// stills, so a still of a scene that only moved builds no BLAS at all; one
+// without a key (a section cap, the ground, a body meshed for this still
+// alone) lasts one scene (docs/rendering/still-render.md#building-the-scene).
+// Its vertex, index and BLAS storage are ranges of the renderer's arenas
+// (RTArena below), never buffers of its own.
+struct RTMesh {
+  // Keeps the key's address from being reused by another tessellation while
+  // the mesh is cached under it. Null for a mesh of one scene.
+  std::shared_ptr<const void> key;
   VkDeviceAddress vertexAddress = 0;
   VkDeviceAddress indexAddress = 0;
   uint32_t vertexCount = 0;
   uint32_t indexCount = 0;
+  VkDeviceSize bytes = 0; // its data and BLAS ranges, for the garbage count
+  // Its BLAS. Its `buffer` is an arena block's and its `memory` null: only
+  // the handle is its own.
+  RTAccelerationStructure blas;
+  bool built = false;
+  bool used = false; // placed in the scene being built
+};
+
+// A placement of a mesh in the scene: one TLAS instance and one
+// GeometryInfo, with its own material and transform.
+struct RTInstance {
+  uint32_t mesh = 0;
+  glm::mat4 transform{1.0f}; // object -> world
   uint32_t materialIndex = 0;
   uint32_t flags = 0; // RTGeometryFlags, forwarded to the closest-hit shader
   // One material index per triangle (RT_GEOM_PER_TRIANGLE_MATERIAL only).
   VkDeviceAddress triMaterialAddress = 0;
-  // Per-geometry bottom-level AS (built in R4.2). Its `buffer` is an arena
-  // block's and its `memory` null: ClearGeometry destroys the handle alone.
-  RTAccelerationStructure blas;
 };
 
 // Bump-allocated blocks, each ONE VkBuffer on ONE allocation, carved into
@@ -55,7 +73,8 @@ struct RTGeometry {
 // 3095 bodies made four allocations and one queue drain per body -- its
 // vertex, index, BLAS and scratch buffers, and a submit to build each BLAS:
 // 13 s of a 14 s still (docs/rendering/still-render.md#building-the-scene).
-// Freed whole by ClearGeometry; nothing is released singly.
+// Nothing is released singly: a scene's arenas are reset for the next one,
+// the kept meshes' are freed whole once more of them is garbage than live.
 struct RTArena {
   struct Block {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -165,24 +184,39 @@ public:
   static bool IsRayTracingSupported(VkPhysicalDevice physicalDevice);
   bool IsInitialized() const { return m_isInitialized; }
 
-  // Geometry management
+  // The scene. A still builds one as BeginScene, then a mesh and an
+  // instance per body (FindMesh first: a kept mesh needs no data), then
+  // BuildAccelerationStructures. Kept meshes the scene did not place are
+  // dropped there.
+  void BeginScene();
+  // The kept mesh with this key, marked as used by the scene; -1 if none.
+  int64_t FindMesh(const void* key);
+  // A mesh of `vertices` (object space). Kept under `key` when there is one,
+  // for this scene only when not.
+  uint32_t AddMesh(const std::vector<Vertex3D>& vertices,
+                   const std::vector<uint32_t>& indices,
+                   std::shared_ptr<const void> key = nullptr);
+  uint32_t
+  AddInstance(uint32_t mesh, const glm::mat4& transform, uint32_t materialIndex,
+              uint32_t flags = 0,
+              const std::vector<uint32_t>* triangleMaterials = nullptr);
+  // A mesh of this scene alone placed where its vertices are.
   uint32_t
   AddGeometry(const std::vector<Vertex3D>& vertices,
               const std::vector<uint32_t>& indices, uint32_t materialIndex = 0,
               uint32_t flags = 0,
               const std::vector<uint32_t>* triangleMaterials = nullptr);
-  void UpdateGeometry(uint32_t geometryId,
-                      const std::vector<Vertex3D>& vertices,
-                      const std::vector<uint32_t>& indices);
-  void RemoveGeometry(uint32_t geometryId);
-  // Drops all geometry + acceleration structures (offline render rebuilds the
-  // scene from scratch each time).
+  // Drops every mesh, kept or not, and the TLAS (a device rebuild, exit).
   void ClearGeometry();
   void ClearMaterials() {
     m_materials.clear();
     m_nextMaterialId = 0;
   }
-  size_t GeometryCount() const { return m_geometries.size(); }
+  size_t GeometryCount() const { return m_instances.size(); }
+  // How many meshes are kept across stills, and how many BLAS the last
+  // BuildAccelerationStructures built (the still's log line says both).
+  size_t KeptMeshCount() const { return m_meshByKey.size(); }
+  size_t LastBuiltBlasCount() const { return m_lastBuiltBlas; }
   bool HasTLAS() const { return m_topLevelAS.handle != VK_NULL_HANDLE; }
 
   // Material management
@@ -266,11 +300,13 @@ private:
                        VkDeviceSize alignment, VkBufferUsageFlags usage,
                        VkMemoryPropertyFlags properties);
   void DestroyArena(RTArena& arena);
-  // A geometry's data copied into the data arena; its device address.
-  VkDeviceAddress Upload(const void* data, VkDeviceSize size);
+  // Data copied into a data arena; its device address.
+  VkDeviceAddress Upload(RTArena& arena, const void* data, VkDeviceSize size);
+  // Destroys a mesh's BLAS handle (its storage is an arena's).
+  void DropMesh(RTMesh& mesh);
 
   // Acceleration structure helpers
-  bool CreateBottomLevelAS();
+  bool CreateBottomLevelAS(); // the meshes not built yet
   bool CreateTopLevelAS();
 
   // Utility functions
@@ -307,18 +343,28 @@ private:
   RTAccelerationStructure m_bottomLevelAS;
   RTAccelerationStructure m_topLevelAS;
 
-  // Geometry and materials
-  RTArena m_dataArena; // host-visible: vertices, indices, triangle materials
-  RTArena m_blasArena; // device-local: every BLAS's storage
+  // Geometry and materials. The kept meshes' data and BLAS live in the
+  // first pair of arenas, a scene's own in the second, reset per scene.
+  RTArena m_keptData;  // host-visible: vertices, indices
+  RTArena m_keptBlas;  // device-local: BLAS storage
+  RTArena m_sceneData; // host-visible: this scene's meshes, triangle materials
+  RTArena m_sceneBlas; // device-local: this scene's meshes' BLAS
+  // Bytes of the kept arenas whose mesh has been dropped. Past the live
+  // bytes (and a block), BeginScene frees the kept arenas whole.
+  VkDeviceSize m_keptGarbage = 0;
+  VkDeviceSize m_keptLive = 0;
+  size_t m_lastBuiltBlas = 0;
   // minAccelerationStructureScratchOffsetAlignment, for the BLAS builds that
   // share one scratch buffer.
   VkDeviceSize m_scratchAlignment = 256;
   // vkutil::TotalDeviceAllocations() when the scene was last cleared: what
   // building it cost is logged against this.
   uint64_t m_allocationsAtClear = 0;
-  std::vector<std::unique_ptr<RTGeometry>> m_geometries;
+  // Every mesh, kept or of this scene, by index; a dropped one is a null.
+  std::vector<std::unique_ptr<RTMesh>> m_meshes;
+  std::unordered_map<const void*, uint32_t> m_meshByKey;
+  std::vector<RTInstance> m_instances;
   std::vector<RTMaterial> m_materials;
-  uint32_t m_nextGeometryId = 1;
   uint32_t m_nextMaterialId = 0;
 
   // RT properties
