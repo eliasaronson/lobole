@@ -352,6 +352,30 @@ def nearest_tube(p):
     return m, best[1], best[2], best[3]
 
 
+FORK_REACH = 100.0      # mm: a bolted joint's node this near a tab's point
+
+
+def fork_cut(B, key, j, bodies):
+    """The tab cut round the forks of the frame's bolted joints near it
+    (fs_lugs): welded on the frame beside them, as it is cut round the
+    tubes. (The rear rocker's pivot tab stood 86 mm3 in the rear top
+    cross's fork at the node they share.)"""
+    import fs_lugs as LG
+    near = [(jj, s_b) for jj, s_b in LG.laid()
+            if np.linalg.norm(np.asarray(jj["p"]) - j["c"]) < FORK_REACH]
+    if not near:
+        return bodies
+    out = []
+    for i, body in enumerate(bodies):
+        for jj, s_b in near:
+            for t in LG.fork_tools(B.extrude, jj, s_b,
+                                   f"{key} fork {jj['name']} {i}"):
+                body = B.boolean(f"{key} fork cut {i}", body, t,
+                                 "subtract")
+        out.append(body)
+    return out
+
+
 def frame_members_near(points, reach=160.0, bolted=False):
     """Every welded member (and with `bolted` the bolted ones too) with a
     straight segment within `reach` of any of `points`: (name, a, b, od,
@@ -623,6 +647,9 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
         o = c + ax * sg * (face - 1.0) if sg > 0 else c - ax * (face + 9.0)
         t_ = B.extrude(f"{name} drop link room", o, ax, u, ents, 10.0)
         e = B.boolean(f"{name} room", e, t_, "subtract")
+    # (round the bolted joints' forks before the pin's thread is tapped:
+    # cut after it, the block lost its thread)
+    e = fork_cut(B, name, jt, [e])[0]
     B.tap(f"{name} pin hole", c, ax * sg, ring - 0.5, s_tap, size)
     return e
 
@@ -1267,6 +1294,8 @@ def build_parts(B, axle, g, J):
                                 avoid=([J[(LEG_OF[key], s)]["c"] - j["c"]]
                                        if key in LEG_OF else None))
                 j["tab_shape"] = "two ears"
+            if not j.get("single"):           # (rocker_mount's own)
+                bodies = fork_cut(B, key, j, bodies)
             if key in LEG_OF:
                 leg_notches(B, key, j, J[(LEG_OF[key], s)], bodies)
             if key == "uca_f" and g.get("DOFF"):
