@@ -1490,10 +1490,11 @@ evaluations in that cache, the remembered runs and the current one, not
 the 256 a part keeps, since each holds a tube and its tessellation. Held
 by `test_route_saved.cpp`.
 
-On the FS car the steering rack set back to a value it had takes every
-route's run back in about 0.17 s, where a new value builds the 10 routes
-it moves again in about 0.6-0.9 s: the same inputs give the loop solve the same
-pose to 1e-11 mm
+On the FS car the steering rack set back to the value it just left takes
+every route's run back in about 0.17 s, where a new value builds the 10
+routes it moves again in about 0.5-0.9 s: the loop solve puts it back to
+1e-11 mm. Set back over another value in between (5, -5, 3, 5) its tie
+rods keep a spin 5e-5 apart and the routes are built again
 ([solver](solver.md#the-same-inputs-give-the-same-pose)).
 
 ### A saved solution

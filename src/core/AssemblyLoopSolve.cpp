@@ -640,15 +640,22 @@ bool LeavesRange(const Bounds& b, const std::vector<LoopMate>& mates,
 }
 
 // A part held only by two balls -- a tie rod, a pushrod, a damper's body and
-// shaft between their two eyes -- turns freely about the line through the
-// balls' centres: nothing any mate, relation or pin says changes when it
-// does. The loop solve left it wherever its steps happened to take it, so the
-// same inputs reached from two poses gave two spins. This turns each such
-// segment to ONE place, fixed by the geometry alone: where its two balls are
-// least tilted (the sum of the cosines of their tilts, the angle a cone
-// limits, is largest), or, when the spin tilts neither, least turned. Both
-// are a + b cos(t) + c sin(t) in the spin t, so the turn is exact, not
-// searched for. A segment whose spin changes neither is left where it is.
+// shaft between their two eyes, an upright before its third ball joint is
+// mated -- turns freely about the line through the balls' centres: nothing
+// any mate, relation or pin says changes when it does. Only where it was
+// placed says where it stands about that line, and that is the solve's to
+// keep: an upright turned to some other spin is placed somewhere its builder
+// never put it, and a part fastened to it as it then lies holds it there
+// (docs/assemblies/solver.md#the-same-inputs-give-the-same-pose).
+//
+// The loop solve's steps leave the spin wherever they happen to take it, so
+// the same inputs reached from two poses gave two spins. This turns each such
+// segment back to the spin its SEED had, carried to the line it ends on by
+// the least turn that takes the seed's line there (a swing, with no part
+// about either line). That is a function of the seed and the solved line
+// alone, not of the path the steps took: a segment whose line did not move
+// stands as seeded, and one swung from A to B and back from B to A stands
+// where it did, because the swing back is the swing there undone.
 //
 // A segment is the occurrences joined by every mate that is not a ball
 // (fastened, revolute, slider...), and it qualifies when exactly two balls
@@ -657,6 +664,7 @@ bool LeavesRange(const Bounds& b, const std::vector<LoopMate>& mates,
 // the two balls' columns are written.
 void SettleSpins(const LoopProblem& problem, const Packing& pack,
                  const Bounds& bounds,
+                 const std::unordered_map<uint64_t, glm::dmat4>& seedWorld,
                  const std::unordered_map<uint64_t, glm::dmat4>& world,
                  std::vector<double>& q) {
   std::vector<size_t> edges;
@@ -720,27 +728,56 @@ void SettleSpins(const LoopProblem& problem, const Packing& pack,
     const std::vector<End>& e = ends[root];
     if (e.size() != 2 || anchored.count(root) != 0 || e[0].mate == e[1].mate)
       continue;
-    // The centres: each ball's B connector origin, where its turn is about.
-    glm::dvec3 centre[2];
+    // The centres: each ball's connector origin on the segment's side, at
+    // the seed and as solved; and the segment's orientation, read off its
+    // first ball's inside connector, at both.
+    glm::dvec3 centre[2], seedCentre[2];
     glm::dmat3 frame[2]; // the inside connector's world orientation
+    glm::dmat3 seedFrame0(1.0);
     bool placed = true;
     for (int k = 0; k < 2; k++) {
       const LoopMate& m = problem.mates[e[k].mate];
-      const auto wa = world.find(m.aOcc), wb = world.find(m.bOcc);
-      if (wa == world.end() || wb == world.end()) {
+      const uint64_t inside = e[k].insideB ? m.bOcc : m.aOcc;
+      const glm::dmat4& f = e[k].insideB ? m.fb : m.fa;
+      const auto wi = world.find(inside), si = seedWorld.find(inside);
+      if (wi == world.end() || si == seedWorld.end()) {
         placed = false;
         break;
       }
-      const glm::dmat4 fbw = wb->second * m.fb;
-      centre[k] = glm::dvec3(fbw[3]);
-      frame[k] = e[k].insideB ? glm::dmat3(fbw) : glm::dmat3(wa->second * m.fa);
+      const glm::dmat4 now = wi->second * f, then = si->second * f;
+      centre[k] = glm::dvec3(now[3]);
+      seedCentre[k] = glm::dvec3(then[3]);
+      frame[k] = glm::dmat3(now);
+      if (k == 0)
+        seedFrame0 = glm::dmat3(then);
     }
     if (!placed)
       continue;
     const glm::dvec3 span = centre[1] - centre[0];
-    if (glm::length(span) < 1e-6)
+    const glm::dvec3 seedSpan = seedCentre[1] - seedCentre[0];
+    if (glm::length(span) < 1e-6 || glm::length(seedSpan) < 1e-6)
       continue;
     const glm::dvec3 u = glm::normalize(span);
+    // Where the seed's orientation lands when swung, by the least turn, from
+    // the seed's line onto the solved one; the turn about u that takes the
+    // solved segment there is the spin the steps added.
+    const glm::dvec3 u0 = glm::normalize(seedSpan);
+    const double c = glm::dot(u0, u);
+    if (c < -0.5)
+      continue; // a segment turned end for end is no small swing
+    const glm::dvec3 sxv = glm::cross(u0, u);
+    const glm::dquat swing =
+        glm::normalize(glm::dquat(1.0 + c, sxv.x, sxv.y, sxv.z));
+    const glm::dquat want = swing * glm::quat_cast(seedFrame0);
+    const glm::dquat back =
+        glm::normalize(want * glm::conjugate(glm::quat_cast(frame[0])));
+    double best =
+        2.0 *
+        std::atan2(glm::dot(glm::dvec3(back.x, back.y, back.z), u), back.w);
+    if (best > glm::pi<double>())
+      best -= glm::two_pi<double>();
+    else if (best < -glm::pi<double>())
+      best += glm::two_pi<double>();
     // Each ball's rotation with the segment turned by t about u: on the B
     // side the turn composes after the ball, on the A side before it (past
     // the mate's own twist). In the connector's frame, so exact.
@@ -764,29 +801,7 @@ void SettleSpins(const LoopProblem& problem, const Packing& pack,
       return e[k].insideB ? glm::normalize(seedRot[k] * by)
                           : glm::normalize(glm::conjugate(by) * seedRot[k]);
     };
-    // cos(tilt) = R_zz = 1 - 2(x^2 + y^2); tr R = 4w^2 - 1.
-    const auto tiltOf = [](const glm::dquat& b) {
-      return 1.0 - 2.0 * (b.x * b.x + b.y * b.y);
-    };
-    const auto turnOf = [](const glm::dquat& b) { return b.w * b.w; };
-    double best = 0.0;
-    bool found = false;
-    for (int measure = 0; measure < 2 && !found; measure++) {
-      const auto of = [&](const glm::dquat& b) {
-        return measure == 0 ? tiltOf(b) : turnOf(b);
-      };
-      double g[3];
-      const double at[3] = {0.0, glm::half_pi<double>(), glm::pi<double>()};
-      for (int s = 0; s < 3; s++)
-        g[s] = of(turned(0, at[s])) + of(turned(1, at[s]));
-      const double mid = 0.5 * (g[0] + g[2]);
-      const double cc = 0.5 * (g[0] - g[2]), ss = g[1] - mid;
-      if (std::hypot(cc, ss) < 1e-9)
-        continue; // the spin does not change this measure
-      best = std::atan2(ss, cc);
-      found = true;
-    }
-    if (!found || std::abs(best) < 1e-12)
+    if (!std::isfinite(best) || std::abs(best) < 1e-12)
       continue;
     std::vector<double> qn = q;
     for (int k = 0; k < 2; k++) {
@@ -974,6 +989,8 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
 
   Eigen::VectorXd r;
   residualAt(q, r, true);
+  // Where the seed stands: what a free spin is kept to (SettleSpins).
+  const std::unordered_map<uint64_t, glm::dmat4> seedWorld = world;
 
   // Levenberg-Marquardt. LM rather than Gauss-Newton for the damping term,
   // which is also what will keep drag stable through a singular configuration
@@ -1088,7 +1105,8 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
   // on where it started: the last pose. A closed loop is taken on to the
   // rounding floor by Newton steps on the Jacobian the rank below needs
   // anyway (each one a single walk), and the spins nothing holds are turned
-  // to one place. A loop already there takes no step and keeps its bits.
+  // back to the seed's, carried by a swing to the line they end on. A loop
+  // already there takes no step and keeps its bits.
   bool haveJacobian = false;
   if (!tilting && cols > 0 && r.lpNorm<Eigen::Infinity>() < kCloseTolMm) {
     buildJacobian(q, r);
@@ -1128,7 +1146,7 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
     }
     residualAt(q, r, true);
     const std::vector<double> before = q;
-    SettleSpins(problem, pack, bounds, world, q);
+    SettleSpins(problem, pack, bounds, seedWorld, world, q);
     if (q != before) {
       Eigen::VectorXd rs;
       residualAt(q, rs, false);

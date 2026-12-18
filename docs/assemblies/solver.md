@@ -405,40 +405,66 @@ Two steps after LM, only on a loop that closed (`SolveComponent`):
   A step that would take a value out of its range is not taken.
 - **Spins.** A segment -- the occurrences joined by every mate that is not
   a ball -- held by exactly two balls, with no anchor in it, is turned
-  about the line through their centres to where the two balls are least
-  tilted (the sum of the cosines of their tilts, what a cone limits, is
-  largest), or least turned where the spin tilts neither. Both measures
-  are `a + b cos t + c sin t` in the spin, so the turn is exact
-  (`SettleSpins`). It is kept only if no cone is left and the loop stays
-  closed; a segment something else also holds is not one.
+  about the line through their centres back to the spin its SEED had: the
+  seed's orientation carried onto the solved line by the least turn that
+  takes the seed's line there (a swing, with no part about either line).
+  The turn is exact, read off one quaternion (`SettleSpins`). It is kept
+  only if no cone is left and the loop stays closed; a segment something
+  else also holds is not one.
+
+The spin is the seed's because nothing else says where it is. Only where a
+part was placed fixes it, and a solve that chose one by the geometry (an
+earlier version turned each segment to where its balls were least tilted)
+placed parts where no one put them. On the FS car an upright hangs on two
+balls -- the lower ball joint and the tie rod's rod end -- until its upper
+ball joint is mated, and the rod end's ball carries the 3 degrees its body
+and bolt are apart; turned to untilt it, the upright stood 4.9 mm off at
+the upper ball joint, the hardware fastened there as it then lay held it
+so, and the car read -2.52 degrees of static camber for -1.00, Ackermann
+16 % for 50 %, and camber 1.5 (front) and 2.4 (rear) degrees from the
+generator's own kinematics (`test_assembly_loops.cpp`, "An upright on two
+balls stands where it was built").
 
 A pose already settled takes no step and keeps its bits, so a file reopens
-where it was, and the pose a set of inputs gives is the same, to 1e-11 mm on
-the car, whatever pose it is reached from. Route keys round placements to the
-nanometre ([a pose seen before](routing.md#a-pose-seen-before)), and they
-now match. What still depends on the seed is what the seed is FOR: a
-mechanism's own free DOF that nothing drives (an undriven four-bar keeps its
-angle), the branch, and any free direction that is not a two-ball spin (a
-part on a cylindrical turning about its axis with nothing else on it). Tests:
-`test_assembly_loops.cpp` ("A rack set back to a value...", "A tie rod's
-spin is the same whatever spin it was seeded at", "A settled linkage solved
-again keeps its bits"), `test_flexible_subassembly.cpp` ("A flexible
+where it was. A segment whose line does not move stands as seeded, and one
+swung from A to B and back stands where it did, the swing back being the
+swing there undone: the rack set to 5, -5 and 5 mm puts the linkage back to
+1e-11 mm, and route keys, rounded to the nanometre
+([a pose seen before](routing.md#a-pose-seen-before)), match. A pose
+reached over three or more different lines can keep a spin slightly apart
+(three swings do not compose to one). What depends on the seed is what the seed
+is FOR: a mechanism's own free DOF that nothing drives (an undriven
+four-bar keeps its angle), the branch, a two-ball spin, and any free
+direction that is not one (a part on a cylindrical turning about its axis
+with nothing else on it). Tests: `test_assembly_loops.cpp` ("A rack set
+back to a value...", "A tie rod keeps the spin it was seeded at", "A
+settled linkage solved again keeps its bits", "An upright on two balls
+stands where it was built"), `test_flexible_subassembly.cpp` ("A flexible
 steering set back to a rack value...").
 
 On the car (front suspension placed flexible in `Car`):
 
 | | before | after |
 |---|---|---|
-| rack to a value it had (5, -5, 5, ...) | 3.2-4.5 s, 0-7 of 14 routes given a run they had | 0.15-0.18 s, 14 of 14 |
-| rack to a new value (12 values) | 3.4-4.4 s | 3.1-3.9 s |
+| rack back to the value it just left (5, -5, 5, -5) | 3.2-4.5 s, 0-7 of 14 routes given a run they had | 0.17 s, every route its run; 2e-12 to 8e-12 apart |
+| rack back to a value over another (5, -5, 3, 5) | 3.2-4.5 s | 0.5-0.6 s, the routes it moves built again; 5e-5 apart |
+| rack to a new value | 3.4-4.4 s | 3.1-3.9 s (0.5-0.6 s since tubes are built from faces) |
 | `solve_assembly`, flexible (median of 8) | 67 ms | 66 ms |
 | a suspension's motion study (25 samples, 12 studies) | 1.4-1.7 s | 1.3-1.7 s |
 
+The first column is LM alone. The last two rows were measured when the
+spins were turned to where their balls were least tilted; the swing costs
+one quaternion per segment where that cost three, so they stand. The
+second row is the price of keeping the seed's spin: three swings round a
+triangle of lines leave the tie rods 5e-5 (mm, and rad in an orientation)
+from where the first visit put them, enough to miss a route's key.
+
 Errors, DOF (9 front, 8 rear), redundant mates and every sample's verdict
-are the same; the worst residual went from about 1e-5 mm to 1e-11. The
-first solve of a file solved before this turns its two-ball links once, by
-up to 2 degrees about their own lines on the car (their rod ends' tilt is
-what moves); nothing else moves past 1e-5 mm.
+are the same as LM alone; the worst residual went from about 1e-5 mm to
+1e-11. A file solved before this moves by no more than that on its first
+solve: no two-ball link is turned. The suspension stage agrees with the
+generator's kinematics to 1e-13 degrees of camber and toe (1e-8 with LM
+alone).
 
 ### Branches
 

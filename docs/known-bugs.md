@@ -431,12 +431,14 @@ the frame 0.5-0.95 s; the 10 routes the rack moves are solved again
 (0.3-0.5 s of it, `routes: 10 of 39 solved`) and their parts regenerated,
 on the main thread. It held it 3.3-4.4 s while each hollow `Pipe` cut its
 bore by a boolean; a tube is now built from its two sweeps' faces
-(docs/modeling/README.md#3d-curves-sweep-loft-and-pipe). A value the rack
-had before takes about 0.17 s: the pose is the same one
+(docs/modeling/README.md#3d-curves-sweep-loft-and-pipe). The value the rack
+just left takes about 0.17 s: the pose is the same one
 ([solver](assemblies/solver.md#the-same-inputs-give-the-same-pose)), so
 every route takes the run it had
 (docs/assemblies/routing.md#a-pose-seen-before), but only the last four a
-route keeps.
+route keeps. A value it had before another in between is built again: the
+tie rods' free spin is carried from the pose before, and three swings
+round leave it 5e-5 apart.
 
 What would help: the solve after a mate off the frame, which needs an
 answer that can say `routes_pending`

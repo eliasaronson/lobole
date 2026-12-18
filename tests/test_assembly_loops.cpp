@@ -1762,13 +1762,14 @@ TEST_CASE("A rack set back to a value puts its linkage back where that value "
   CHECK(Apart(at[1], at[3]) < 1e-9);
 }
 
-TEST_CASE("A tie rod's spin is the same whatever spin it was seeded at",
+TEST_CASE("A tie rod keeps the spin it was seeded at",
           "[assembly][solve][loops]") {
   // Nothing holds a part between two balls from turning about the line
-  // through them, so the spin is where the solve puts it: where its balls
-  // are least tilted. Seeded already turned 0.4 rad about that line -- the
-  // loop still closed, every mate satisfied -- it comes back to the same
-  // place as one seeded straight.
+  // through them, so only where it was placed says where it stands about
+  // that line, and the solve keeps that. Seeded turned 0.4 rad about the
+  // line -- the loop still closed, every mate satisfied -- and the rack then
+  // moved, it stands 0.4 rad about the line it ends on from one seeded
+  // straight, and every other part where that one's does.
   const assembly::LoopProblem straight = Steering(3.0);
   assembly::LoopProblem turned = straight;
   // Turn the tie rod (occ 30) about its own line, which runs from its
@@ -1783,8 +1784,27 @@ TEST_CASE("A tie rod's spin is the same whatever spin it was seeded at",
   const assembly::LoopSolution b = assembly::SolveLoops(turned);
   REQUIRE(a.converged);
   REQUIRE(b.converged);
-  INFO("apart by " << Apart(a, b) << " mm");
-  CHECK(Apart(a, b) < 1e-9);
+  for (uint64_t occ : {20, 40}) {
+    const glm::dmat4 &ma = a.world.at(occ), &mb = b.world.at(occ);
+    double apart = 0.0;
+    for (int c = 0; c < 4; c++)
+      for (int r = 0; r < 3; r++)
+        apart = std::max(apart, std::abs(ma[c][r] - mb[c][r]));
+    INFO("occurrence " << occ << " apart by " << apart << " mm");
+    CHECK(apart < 1e-9);
+  }
+  // The tie rod: the one turned from the other about the solved line.
+  const glm::dmat4 &ta = a.world.at(30), &tb = b.world.at(30);
+  const glm::dvec3 line = glm::normalize(
+      glm::dvec3(ta * glm::dvec4(glm::dvec3(straight.mates[2].fa[3]), 1.0)) -
+      glm::dvec3(ta[3]));
+  const glm::dquat rel = glm::normalize(
+      glm::quat_cast(glm::dmat3(tb) * glm::transpose(glm::dmat3(ta))));
+  const glm::dquat expect = glm::angleAxis(0.4, line);
+  INFO("relative turn " << rel.w << " " << rel.x << " " << rel.y << " "
+                        << rel.z);
+  CHECK(std::abs(std::abs(glm::dot(rel, expect)) - 1.0) < 1e-12);
+  CHECK(glm::length(glm::dvec3(tb[3]) - glm::dvec3(ta[3])) < 1e-9);
 }
 
 TEST_CASE("A settled linkage solved again keeps its bits",
@@ -1806,4 +1826,102 @@ TEST_CASE("A settled linkage solved again keeps its bits",
     CHECK(again.solved[i].ballRotation.y == first.solved[i].ballRotation.y);
     CHECK(again.solved[i].ballRotation.z == first.solved[i].ballRotation.z);
   }
+}
+
+namespace {
+
+// A frame at `at` whose Z runs along `dir`.
+glm::dmat4 AlongZ(const glm::dvec3& at, const glm::dvec3& dir) {
+  const glm::dvec3 z = glm::normalize(dir);
+  const glm::dvec3 helper =
+      std::abs(z.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  const glm::dvec3 x = glm::normalize(glm::cross(helper, z));
+  const glm::dvec3 y = glm::cross(z, x);
+  glm::dmat4 m(1.0);
+  m[0] = glm::dvec4(x, 0.0);
+  m[1] = glm::dvec4(y, 0.0);
+  m[2] = glm::dvec4(z, 0.0);
+  m[3] = glm::dvec4(at, 1.0);
+  return m;
+}
+
+// One front corner of a double-wishbone car as a generator builds it, at the
+// moment its upright hangs on two balls: the lower ball joint and the tie
+// rod's outer rod end. The upper ball joint is not mated yet; its hardware
+// is fastened to the upright where the upright then stands. The points are
+// the FS car's (mm): every part is drawn in place, so every occurrence
+// stands at the identity and every ball closes as built. The outer rod
+// end's two connectors are 3 degrees apart (the rod end's body along the
+// tie rod, its ball on the upright's bolt), so its ball carries that tilt.
+//
+//   occ 10 chassis (fixed)   20 lower wishbone   30 upright
+//       40 tie rod           50 rack
+const glm::dvec3 kLif(-84.32, 185.0, 81.01), kLir(145.93, 185.0, 117.59);
+const glm::dvec3 kLbj(-8.96, 571.92, 105.17), kUbj(7.36, 548.66, 289.17);
+const glm::dvec3 kTro(85.18, 538.39, 154.44), kTri(85.18, 164.3, 127.68);
+const glm::dvec3 kSpin(0.0, 1.0, 0.0174524); // the wheel's spin axis
+
+assembly::LoopProblem CornerOnTwoBalls() {
+  assembly::LoopProblem p;
+  p.mates.push_back(Revolute(1, 10, AlongZ(kLif, kLir - kLif), 20,
+                             AlongZ(kLif, kLir - kLif), 0.0));
+  p.mates.push_back(
+      BallMate(2, 20, AlongZ(kLbj, {0, 0, 1}), 30, AlongZ(kLbj, {0, 0, 1})));
+  assembly::LoopMate rack;
+  rack.id = 3;
+  rack.type = MateType::Slider;
+  rack.aOcc = 10;
+  rack.bOcc = 50;
+  rack.fa = AlongZ({0, 0, 0}, {0, 1, 0});
+  rack.fb = rack.fa;
+  rack.flipped = false;
+  p.mates.push_back(rack);
+  p.mates.push_back(BallMate(4, 50, AlongZ(kTri, kTro - kTri), 40,
+                             AlongZ(kTri, kTro - kTri)));
+  const glm::dmat4 body = AlongZ(kTro, kTro - kTri);
+  const glm::dmat4 bolt =
+      body * glm::rotate(glm::dmat4(1.0), glm::radians(3.0), {1, 0, 0});
+  assembly::LoopMate outer = BallMate(5, 40, body, 30, bolt);
+  // Closed as built: B = A * fa * ball * fb^-1 with A = B = identity.
+  outer.ballRotation = glm::normalize(
+      glm::quat_cast(glm::transpose(glm::dmat3(body)) * glm::dmat3(bolt)));
+  p.mates.push_back(outer);
+  p.tree.push_back({0, 10, 20, false});
+  p.tree.push_back({1, 20, 30, false});
+  p.tree.push_back({2, 10, 50, false});
+  p.tree.push_back({3, 50, 40, false});
+  p.cut.push_back(4);
+  p.anchor.emplace_back(10, glm::dmat4(1.0));
+  p.pinned.push_back({0, MateDof::Rotation, 0.0}); // the wheel at ride height
+  p.pinned.push_back({2, MateDof::Offset, 0.0});   // the rack centred
+  return p;
+}
+
+// Camber of a spin axis, degrees (negative: the top leans inboard).
+double CamberDeg(const glm::dvec3& a) {
+  return glm::degrees(std::atan2(-a.z, a.y));
+}
+
+} // namespace
+
+TEST_CASE("An upright on two balls stands where it was built",
+          "[assembly][solve][loops]") {
+  // The upright is free to turn about the line through its two balls until
+  // the upper ball joint is mated, and nothing but where it was built says
+  // where it stands about that line. Turned to where its balls were least
+  // tilted, it stood 4.9 mm off at the upper ball joint; the hardware
+  // fastened there as it lay then held it so, and the car's camber read
+  // -2.52 deg for -1.00.
+  const assembly::LoopProblem p = CornerOnTwoBalls();
+  const assembly::LoopSolution s = assembly::SolveLoops(p);
+  REQUIRE(s.converged);
+  const glm::dmat4 up = s.world.at(30);
+  const glm::dvec3 ubj = glm::dvec3(up * glm::dvec4(kUbj, 1.0));
+  INFO("the upper ball joint moved " << glm::length(ubj - kUbj) << " mm");
+  CHECK(glm::length(ubj - kUbj) < 1e-9);
+  const glm::dvec3 axis = glm::dmat3(up) * kSpin;
+  CHECK_THAT(CamberDeg(axis),
+             Catch::Matchers::WithinAbs(CamberDeg(kSpin), 1e-9));
+  CHECK(glm::length(glm::dvec3(up * glm::dvec4(kLbj, 1.0)) - kLbj) < 1e-9);
+  CHECK(glm::length(glm::dvec3(up * glm::dvec4(kTro, 1.0)) - kTro) < 1e-9);
 }
