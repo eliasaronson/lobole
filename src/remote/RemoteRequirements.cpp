@@ -337,8 +337,12 @@ const MethodDoc RequirementMethods[] = {
      "(never checked, or edited since). Reported requirements carry "
      "`current_input_hash` when resolved and `reported` {by, version?} once "
      "reported. Also answers `rules` [{rule, state, requirements}] rolled up "
-     "to each clause's worst state. Cheap: hashes, no solves.",
-     "", NoFlags, Returns<RequirementList>()},
+     "to each clause's worst state. Cheap: hashes, no solves. A row's "
+     "`detail` as check_requirements': `pressure_angle` in degrees, "
+     "`gravity` speeds in rpm, `holds_at_speed` and `expected_gap` yes or "
+     "no, `distance` in mm, `material_area` in mm2; a line_of_sight's "
+     "`points` (one per sampled point) only with detail: true.",
+     "detail?:bool", NoFlags, Returns<RequirementList>()},
     {"check_requirements",
      "Check the requirements {ids?: some of them, async?, recompute?, "
      "outlive_client?}: measure each through the RPC that computes it and "
@@ -371,8 +375,10 @@ const MethodDoc RequirementMethods[] = {
      "check_followers' relation row (`pressure_angle` in degrees, `gravity`'s "
      "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
      "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
-     "`material_area` in mm2.",
-     "async?:bool, ids?:int[], outlive_client?:bool, recompute?:bool",
+     "`material_area` in mm2; a line_of_sight's `points` only with detail: "
+     "true.",
+     "async?:bool, detail?:bool, ids?:int[], outlive_client?:bool, "
+     "recompute?:bool",
      NotInBatch, Returns<RequirementsCheck>()},
     {"report_evidence",
      "Record evidence computed outside the app for `reported` requirements "
@@ -382,14 +388,16 @@ const MethodDoc RequirementMethods[] = {
      "`stale_revision`); numeric requirements take `value` (judged by the "
      "app's bound), verdict requirements take `pass`. A row whose "
      "requirement declares no `inputs` is refused unless `error` is set. "
-     "Answers the requirements list, `rules` roll-up, summary and a receipt."
+     "Answers the requirements list (`detail` as list_requirements), "
+     "`rules` roll-up, summary and a receipt."
      " A row's `detail` is its measure kind's struct "
      "(docs/scripting/rpc.md#a-requirements-detail): a follower's is "
      "check_followers' relation row (`pressure_angle` in degrees, `gravity`'s "
      "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
      "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
      "`material_area` in mm2.",
-     "rows:object[]", NotInBatch, Returns<ReportedEvidenceAnswer>()},
+     "rows:object[], detail?:bool", NotInBatch,
+     Returns<ReportedEvidenceAnswer>()},
     {"design_sweep",
      "Regenerate the model over ranges of its variables, on copies, and say "
      "where it stops building or meeting its requirements "
@@ -1591,14 +1599,36 @@ NeedsScriptOf(const std::vector<RequirementRow>& rows) {
   return out;
 }
 
-RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only) {
+// A detail as an answer gives it unless the caller asks for all of it
+// (`detail: true`): a line of sight's row per sampled point, `points`, is
+// left out. Thousands of points made a row megabytes; its counts, blockers
+// and worst lines stay.
+void LeaveOutSamples(RequirementRow& row) {
+  if (!row.detail)
+    return;
+  std::visit(
+      [](auto& d) {
+        using T = std::decay_t<decltype(d)>;
+        if constexpr (std::is_base_of_v<LineOfSightCore, T>)
+          d.points.reset();
+      },
+      *row.detail);
+}
+
+// `whole`: every row's detail as the measure kept it; otherwise as
+// LeaveOutSamples leaves it.
+RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only,
+                       bool whole) {
   // An expression requirement is measured wherever its values moved: a row
   // read here is never stale for want of a Check.
   RefreshExpressions(state);
   RequirementList out;
   for (const req::Requirement& r : state.requirements)
-    if (!only || std::find(only->begin(), only->end(), r.id) != only->end())
+    if (!only || std::find(only->begin(), only->end(), r.id) != only->end()) {
       out.requirements.push_back(RowOf(state, r));
+      if (!whole)
+        LeaveOutSamples(out.requirements.back());
+    }
   out.rules = RulesOf(out.requirements);
   out.summary = SummaryOf(out.requirements);
   // Requirements judged on a study peak that has not settled, under their
@@ -1623,7 +1653,7 @@ RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only) {
 }
 
 json RowsJson(ui::AppState& state, const std::vector<uint64_t>* only) {
-  return Answer(RowsOf(state, only));
+  return Answer(RowsOf(state, only, true));
 }
 
 // check_requirements' answer from the rows.
@@ -4395,17 +4425,25 @@ RequirementChange ChangeOfRow(const RequirementRow& row) {
   out.id = row.id;
   out.name = row.name;
   out.state = row.state;
-  out.bound = row.bound;
-  out.value = row.value;
-  out.unit = row.unit;
-  out.limit = row.limit;
-  out.limit_min = row.limit_min;
-  out.limit_max = row.limit_max;
-  out.note = row.note;
+  // A mutating call answers this row beside its own: what changed and how
+  // it stands, the rest in list_requirements
+  // (docs/scripting/rpc.md#what-a-response-carries).
+  if (row.value) {
+    out.bound = row.bound;
+    out.value = row.value;
+    out.unit = row.unit;
+    out.limit = row.limit;
+    out.limit_min = row.limit_min;
+    out.limit_max = row.limit_max;
+  }
+  const bool awaitsScript = IsReportedKind(row.measure.value) &&
+                            (row.state == "stale" || row.state == "unchecked");
+  if (!awaitsScript)
+    out.note = row.note;
   std::string finding;
   for (const std::string& line : req::FindingLines(Answer(row)))
     finding += (finding.empty() ? "" : "; ") + line;
-  if (!finding.empty())
+  if (!finding.empty() && finding != row.note.value_or(""))
     out.finding = finding;
   return out;
 }
@@ -4768,6 +4806,7 @@ public:
     (void)p.value("recompute", false);
     (void)p.value("async", false);
     (void)p.value("outlive_client", false);
+    (void)p.value("detail", false);
     const ui::FinishedJob* f = ui::FinishedJobById(state, m_job);
     if (f && f->outcome != "done")
       throw std::runtime_error(
@@ -4777,7 +4816,8 @@ public:
                                    : " (" + f->cancelReason + ")") +
           (f->error.empty() ? std::string() : ": " + f->error) +
           "; what it measured before is kept (list_requirements)");
-    RequirementsCheck out = CheckOf(RowsOf(state, &m_ids));
+    RequirementsCheck out =
+        CheckOf(RowsOf(state, &m_ids, p.value("detail", false)));
     out.checked = m_run->checked;
     const size_t waitScript = out.needs_script ? out.needs_script->size() : 0;
     out.reused =
@@ -7761,7 +7801,7 @@ ReportedEvidenceAnswer ReportEvidence(ui::AppState& state, const RpcParams& p) {
   if (!pending.empty())
     MarkRequirementsEdited(state);
 
-  RequirementList list = RowsOf(state, nullptr);
+  RequirementList list = RowsOf(state, nullptr, p.value("detail", false));
   ReportedEvidenceAnswer out;
   out.receipt = ReceiptOf(ReceiptFor(list.requirements));
   out.all_pass = list.all_pass;
@@ -7856,10 +7896,12 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     return remote::Answer(answer);
   }
   if (m == "list_requirements") {
-    const RequirementList answer = RowsOf(state, nullptr);
+    const RequirementList answer =
+        RowsOf(state, nullptr, p.value("detail", false));
     return remote::Answer(answer);
   }
   if (m == "report_evidence") {
+    // rpc-params: detail, rows
     const ReportedEvidenceAnswer answer = ReportEvidence(state, p);
     return remote::Answer(answer);
   }
@@ -7878,6 +7920,7 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     const bool recompute = p.value("recompute", false);
     const bool async = p.value("async", false);
     const bool outlive = p.value("outlive_client", false);
+    const bool detail = p.value("detail", false);
     if (ui::FindBackgroundJob(state, kJobKind))
       throw std::runtime_error(
           "a requirements check is already running (job " +
@@ -7893,7 +7936,7 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
       uint64_t job = 0;
       StartCheck(state, todo, ids, recompute, outlive ? 0 : state.rpcConnection,
                  &job);
-      RequirementsCheck out = CheckOf(RowsOf(state, &ids));
+      RequirementsCheck out = CheckOf(RowsOf(state, &ids, detail));
       out.job = job;
       out.kind = kJobKind;
       out.started = true;
@@ -7910,7 +7953,7 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     }
     Restore(state, returnTo);
     LogFindings(state, ids);
-    RequirementsCheck out = CheckOf(RowsOf(state, &ids));
+    RequirementsCheck out = CheckOf(RowsOf(state, &ids, detail));
     out.checked = checked;
     const size_t waitScript = out.needs_script ? out.needs_script->size() : 0;
     out.reused = ids.size() - std::min(ids.size(), checked + waitScript);

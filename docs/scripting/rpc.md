@@ -531,8 +531,10 @@ back unchanged, changed, and to `add_feature`.
 - **`requirements`** on any response whose call changed the state of an
   [expression requirement](../requirements/README.md#expression) (a
   `set_variable` that thins a wall below its stated minimum answers the row
-  `fail`): `[{id, name, state, value?, unit?, bound, limit?, note?,
-  finding?}]`, one per requirement whose state moved. The server attaches it
+  `fail`): `[{id, name, state, value?, unit?, bound?, limit?, note?,
+  finding?}]`, one per requirement whose state moved: the bound beside a
+  value, a finding where it says more than the note, no note on a
+  `reported` row gone stale (`list_requirements` has it). The server attaches it
   after the handler (`remote::RefreshExpressionRequirements`, in
   `ProcessPending`), to every call whose answer is untyped or whose
   `returns` row names it; the requirement verbs answer their own rows.

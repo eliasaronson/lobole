@@ -183,6 +183,19 @@ def main():
                    if x["id"] == chain["id"])
         expect("not flexible" in rel.get("error", ""),
                "a relation into a rigid placement reports it")
+
+        # Flexible again: the answer is the occurrence and its solve, the
+        # pose of each inner part left to list_occurrences and the mates
+        # that are satisfied counted, not listed.
+        again = app.set_occurrence_flexible(occurrence=unit.id, flexible=True)
+        row = again.get("solve", {}).get("flexible", {})
+        expect("inner_poses" not in again and "inner_mate_dofs" in again and
+               row.get("satisfied_mates", 0) > 0 and
+               all(m["status"] != "satisfied" for m in row.get("mates", [])),
+               f"an occurrence edit answers no inner poses: {again}")
+        occ = next(o for o in app.list_occurrences()["occurrences"]
+                   if o["id"] == unit.id)
+        expect(occ["inner_poses"], "list_occurrences still has them")
         print("flexible sub-assembly smoke: passed")
     finally:
         proc.terminate()

@@ -639,8 +639,10 @@ main thread) only for the leaves in the region of a route about to solve.
 A failing row is in the answer of the call that caused it: `add_route` and
 `set_route` return the route with its checks, and every answer that
 carries `errored_mates` (a move's in its `solve`) carries `failing_routes`
-[{id, name, checks}] beside `errored_routes` when a route's solve has a
-failing row (`tests/regen_honesty_smoke.py`).
+[{id, name, failing}] beside `errored_routes` when a route's solve has a
+failing row: `failing` names each failing check, one per row, and
+`route_report` or `list_routes` answer the rows themselves
+(`tests/regen_honesty_smoke.py`).
 
 ### Routes keep clear of each other
 
@@ -1603,9 +1605,10 @@ part keeps the last good run.
 
 - Every answer that carries `errored_mates` (a move's, in its `solve`)
   carries `errored_routes` [{id, name, error}] beside it when the
-  assembly has routes, and `failing_routes` [{id, name, checks}] when a
+  assembly has routes, and `failing_routes` [{id, name, failing}] when a
   route's solve fails a check (a `clearance` a moved body broke, a
-  `bend_radius`); the route RPCs answer them themselves.
+  `bend_radius`): the failing checks' names, the rows in `route_report`;
+  the route RPCs answer them themselves.
 - A part edit that removes or breaks a Frame a route stops on says so in
   its own answer: a `regen.assemblies[]` row {assembly, failed: [{owner:
   "route 'Line'", id, error}]}, `regen.ok` false

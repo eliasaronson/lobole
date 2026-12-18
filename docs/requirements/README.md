@@ -685,9 +685,11 @@ is measured in place, once a loop iteration (`PollBackgroundJobs` calls
 are read (`list_requirements`, the panel), and as it is stated. The edit is
 not refused: the call that moved it -- `set_variable`, `set_table`,
 `set_active_configuration`, `set_configuration`, an `undo`, anything --
-answers `requirements [{id, name, state, value?, unit?, bound, limit?,
+answers `requirements [{id, name, state, value?, unit?, bound?, limit?,
 note?, finding?}]` for each whose state changed, in its own response, as
-`regen` reports a broken feature. The server attaches it after the handler
+`regen` reports a broken feature: the bound and limits beside a value, a
+finding where it says more than the note, and no note on a `reported` row
+gone stale (`list_requirements` names the script to run again). The server attaches it after the handler
 (`remote::RefreshExpressionRequirements`), to every call whose answer is
 untyped or whose `returns` row names it, and not to the requirement verbs,
 which answer their rows themselves. So the call that thins the wall
@@ -1369,9 +1371,9 @@ reference for every parameter and key.
 | `add_requirement {name, measure, bound?, rule?, source?}` | states one; refused as above |
 | `set_requirement {id, name?, rule?, source?, measure?, bound?}` | edits one: revision + 1, evidence dropped |
 | `remove_requirement {id}` | |
-| `list_requirements` | every row with its state, `rules` roll-up, counts, `all_pass` |
+| `list_requirements {detail?}` | every row with its state, `rules` roll-up, counts, `all_pass`; a `line_of_sight` row's `detail.points` (one per sampled point, megabytes on a car) only with `detail: true`, as in `check_requirements` and `report_evidence` |
 | `report_evidence {rows}` | records externally computed outcomes for `reported` rows (all-or-nothing, `stale_revision` on stale `input_hash`) |
-| `check_requirements {ids?, async?, recompute?, outlive_client?}` | measures app-owned kinds (above); leaves non-current `reported` rows in `needs_script` |
+| `check_requirements {ids?, async?, recompute?, outlive_client?, detail?}` | measures app-owned kinds (above); leaves non-current `reported` rows in `needs_script` |
 | `add_assertion`, `list_assertions`, `remove_assertion`, `verify_assertions` | clearance requirements in the old words |
 | `design_sweep {variables?, from_requirements?, samples?, corners?, refine?, documents?, max_points?, study_budget_s?, motion_budget_s?, async?, outlive_client?}` | the model over ranges of its variables, on copies, its study and assembly motion/clearance requirements solved at every point ([design sweep](#design-sweep)) |
 | `design_sweep_result {job?}` | a sweep's answer, kept in memory |

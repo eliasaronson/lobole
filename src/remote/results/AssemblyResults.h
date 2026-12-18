@@ -456,9 +456,13 @@ struct FlexibleRow {
   // Its occurrences a parent mate lifted out to place (neither fixed nor
   // placed by its own mates), by their ids in the sub-assembly.
   std::optional<std::vector<uint64_t>> lifted;
+  // In an occurrence edit's `solve`: how many mates were satisfied, left
+  // out of `mates` (solve_assembly and list_mates {path} list them all).
+  std::optional<size_t> satisfied_mates;
 };
 LOBOLE_RESULT(FlexibleRow, configuration_id, mates, name, occurrence,
-              placed_by_mates, placed_by_transform, error, lifted)
+              placed_by_mates, placed_by_transform, error, lifted,
+              satisfied_mates)
 
 // A rider whose seat no longer resolves.
 struct AttachmentErrorRow {
@@ -479,13 +483,14 @@ struct LoopSuspect {
 };
 LOBOLE_RESULT(LoopSuspect, closes, connector, mate, name, sole, tilt_deg)
 
-// A route whose solve fails a check, with its failing rows.
+// A route whose solve fails a check: the name of each failing check, one
+// per row (route_report and list_routes answer the rows).
 struct AssemblyFailingRoute {
   uint64_t id;
   std::string name;
-  std::vector<RouteCheck> checks;
+  std::vector<std::string> failing;
 };
-LOBOLE_RESULT(AssemblyFailingRoute, id, name, checks)
+LOBOLE_RESULT(AssemblyFailingRoute, id, name, failing)
 
 // errored_routes and failing_routes are put beside errored_mates by the
 // dispatcher (RemoteUiActions.cpp), from RemoteRouting.cpp's builders.

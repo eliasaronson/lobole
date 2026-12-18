@@ -44,9 +44,10 @@ std::span<const MethodDoc> RoutingMethodDocs();
 // it has no routes: what every answer carrying `errored_mates` carries
 // beside it (docs/assemblies/routing.md#errors).
 nlohmann::json ErroredRoutesJson(const ui::AppState& state);
-// `failing_routes` [{id, name, checks}]: the active assembly's routes whose
+// `failing_routes` [{id, name, failing}]: the active assembly's routes whose
 // solve fails a check (a clearance a moved body broke, a bend too tight),
-// each with those rows; empty when none does
+// each with the names of those checks, one per row (route_report and
+// list_routes answer the rows); empty when none does
 // (docs/assemblies/routing.md#errors).
 nlohmann::json FailingRoutesJson(const ui::AppState& state);
 

@@ -202,13 +202,16 @@ LOBOLE_RESULT(RequirementBound, kind, value, min, max)
 // An expression requirement whose state a call changed: what the dispatcher
 // attaches as `requirements` after the handler
 // (remote::RefreshExpressionRequirements), and set_table lists.
+// The bound only beside a value; no note on a `reported` row gone stale
+// (list_requirements names the script to run again), and a finding only
+// where it says more than the note.
 struct RequirementChange {
   uint64_t id;
   std::string name;
   std::string state;
   std::optional<double> value;
   std::optional<std::string> unit;
-  RequirementBound bound;
+  std::optional<RequirementBound> bound;
   std::optional<double> limit;
   std::optional<double> limit_min;
   std::optional<double> limit_max;

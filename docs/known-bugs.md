@@ -442,25 +442,6 @@ What would fix it: a hollow tube swept as an annulus instead of a boolean,
 and the route parts' bodies kept by their run's key so a pose seen before
 regenerates nothing.
 
-### Answers on a large assembly repeat what nothing asked for
-
-- **Symptom:** on the FS car (`Car`, 39 routes, 242 requirements),
-  `list_requirements` answers 22 MB: five `line_of_sight` rows carry 1.5
-  to 2.3 MB of `detail` each. Every answer carrying a solve repeats
-  `failing_routes` whole (6.5 KB: 7 routes, 15 failing checks with their
-  notes), and a mutating call lists every stale requirement with its note
-  twice (`note` and `finding`): hiding one occurrence answered 16 KB, all
-  but 241 bytes of it that list; `set_occurrence_flexible` answered 94 KB (42 KB
-  `inner_poses`, 26 KB `solve.flexible`, 16 KB `requirements`).
-- **Cause:** the rows are written whole wherever they are attached
-  (`RemoteUiActions.cpp`'s `failing_routes` beside every `errored_mates`;
-  a requirement row's detail as its measure kept it).
-- **Where:** `remote::FailingRoutesJson`, the stale-requirements list of a
-  mutating answer, `list_requirements`.
-- **Likely fix:** name what changed since the caller's last answer, or
-  count and point at the listing call; a costly detail opt-in
-  (`list_requirements {detail: true}`).
-
 ## Rendering
 
 ### GPU pass times read zero on a virtualised Mac

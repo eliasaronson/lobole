@@ -295,10 +295,13 @@ TEST_CASE("A clash no run within reach clears fails its row, naming the "
   CHECK_THAT(rc->note, ContainsSubstring("route 'Hose 1'"));
   CHECK_THAT(rc->note, ContainsSubstring("bundled_with"));
   // in the solve's own answer: failing_routes carries it
-  bool failing = false;
+  // by the name of its failing check, the row itself route_report's
+  json failing;
   for (const json& f : remote::FailingRoutesJson(g.state))
-    failing = failing || f.at("id") == id;
-  CHECK(failing);
+    if (f.at("id") == id)
+      failing = f;
+  CHECK(failing.value("failing", json()) == json::array({"route_clearance"}));
+  CHECK_FALSE(failing.contains("checks"));
 }
 
 namespace {

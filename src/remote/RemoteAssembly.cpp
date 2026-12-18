@@ -164,7 +164,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(docs/assemblies/README.md#a-placement-keeps-its-free-dofs), and "
      "`solve.held_apart` the joint mates the move pulled apart "
      "(docs/assemblies/solver.md#holding-mates)."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -175,7 +176,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
      "neighbours here spell that argument `occurrence`, and one method "
      "spelling it differently is a refusal in the middle of a loop."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -196,8 +198,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "freewheel or a click, one that places something flexible itself, or "
      "when this assembly is itself placed flexibly — only one level moves. "
      "Rigid again drops the poses it kept. Answers the occurrence and "
-     "`solve` {errored_mates, flexible: the solve_assembly row}."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "`solve` {errored_mates, flexible: the solve_assembly row, its "
+     "satisfied mates counted}."
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -214,7 +218,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "everything inside out. The BOM's total is then the product's mass, "
      "less than the assembly's (docs/assemblies/README.md#not-in-the-bom). "
      "Takes `occurrence` as well as `id`."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -224,7 +229,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
     {"set_occurrence_fixed",
      "Fix/free an occurrence for the solver. Takes `occurrence` as well as "
      "`id`."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -237,7 +243,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "{feature_id, element} of `to`'s part, inner_path?} or \"hole\" seats "
      "it so it follows those faces. One undo step; refused for a fixed "
      "rider, a chain (one level) or a seat that does not resolve."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -246,7 +253,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      remote::NoFlags, remote::Returns<OccurrenceEdited>()},
     {"rename_occurrence",
      "Rename an occurrence. Takes `occurrence` as well as `id`."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -259,7 +267,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "draws. One piece part placed in maple and in walnut is one part. A "
      "sub-assembly placement is refused (set its parts'); an unknown slug is "
      "refused, naming the known ones."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -275,7 +284,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "build in is refused, saying which feature fails. A part placement, "
      "or a FLEXIBLE one (which runs its mechanism under the configuration), "
      "is re-solved."
-     " Answers the occurrence as list_occurrences lists it (transform.position "
+     " Answers the occurrence as list_occurrences lists it, less inner_poses "
+     "(transform.position "
      "and attach_offset in mm, orientation, attach_rotation and an inner "
      "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
      "and offset in mm).",
@@ -797,8 +807,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "answer that carries it: an inner one by `path` and its "
      "sub-assembly id. `errored_routes` [{id, name, error}] when the "
      "assembly has routes: those this solve left errored; `failing_routes` "
-     "[{id, name, checks}] those whose solve fails a check, each with its "
-     "failing rows (docs/assemblies/routing.md#errors).",
+     "[{id, name, failing: check names}] those whose solve fails a check "
+     "(route_report has the rows; docs/assemblies/routing.md#errors).",
      "", remote::NoFlags, remote::Returns<SolveAssemblyAnswer>()},
     {"add_fastener",
      "Place a standard fastener in the active assembly (docs/parts/README.md). "
@@ -1692,10 +1702,13 @@ OccurrenceRow OccurrenceRowOf(const Occurrence& o) {
   return j;
 }
 
-// An occurrence edit's answer: the occurrence as the file writes it.
+// An occurrence edit's answer: the occurrence as the file writes it, but a
+// flexible one's pose of every inner occurrence, which list_occurrences
+// answers.
 OccurrenceEdited OccurrenceEditedOf(const Occurrence& o) {
   OccurrenceEdited out;
   static_cast<OccurrenceRow&>(out) = OccurrenceRowOf(o);
+  out.inner_poses.reset();
   return out;
 }
 
@@ -2840,7 +2853,8 @@ std::vector<FlexibleRow> FlexibleRowsOf(ui::AppState& state,
 }
 
 // The row of one flexible placement, for the occurrence edits that answer
-// it in their `solve`.
+// it in their `solve`: its mates that are not satisfied, and a count of
+// those that are.
 std::optional<FlexibleRow> FlexibleRowOf(ui::AppState& state,
                                          const assembly::SolveReport& rep,
                                          uint64_t occurrence) {
@@ -2848,6 +2862,13 @@ std::optional<FlexibleRow> FlexibleRowOf(ui::AppState& state,
   for (FlexibleRow& row : FlexibleRowsOf(state, rep))
     if (row.occurrence == occurrence)
       found = std::move(row);
+  if (found && found->mates) {
+    const size_t all = found->mates->size();
+    std::erase_if(*found->mates, [](const FlexibleMateRow& m) {
+      return m.status == "satisfied";
+    });
+    found->satisfied_mates = all - found->mates->size();
+  }
   return found;
 }
 

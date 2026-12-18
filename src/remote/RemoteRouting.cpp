@@ -1475,15 +1475,15 @@ json FailingRoutesJson(const ui::AppState& state) {
   for (const Route& r : state.assembly->GetRoutes()) {
     if (!r.solved || !r.error.empty())
       continue;
-    json rows = json::array();
+    json names = json::array();
     for (const route::Check& c : r.solved->checks)
       if (c.status == "fail")
-        rows.push_back(Answer(CheckOf(c)));
+        names.push_back(c.name);
     for (const route::Check& c : ui::OpeningFitChecks(*state.assembly, r))
       if (c.status == "fail")
-        rows.push_back(Answer(CheckOf(c)));
-    if (!rows.empty())
-      out.push_back({{"id", r.id}, {"name", r.name}, {"checks", rows}});
+        names.push_back(c.name);
+    if (!names.empty())
+      out.push_back({{"id", r.id}, {"name", r.name}, {"failing", names}});
   }
   return out;
 }

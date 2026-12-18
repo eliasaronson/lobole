@@ -1366,3 +1366,95 @@ TEST_CASE("reported rows hash each input set once per change",
   CHECK(remote::testing::ReportedInputHashesTaken() - once == 2);
   CHECK(remote::testing::RequirementInputHash(state, other) != before);
 }
+
+// A mutating call answers the requirements it moved beside its own answer
+// (docs/scripting/rpc.md#what-a-response-carries). Hundreds of reported
+// rows go stale on one assembly edit: each is named with its state, and
+// list_requirements says which script reports it again.
+TEST_CASE("a call names the reported rows it turned stale, without their "
+          "notes",
+          "[requirements]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  REQUIRE(ui::SetProjectVariable(state, "load_n", "500", ""));
+  const uint64_t id = app.Add("stiff",
+                              {{"kind", "reported"},
+                               {"by", "calc"},
+                               {"inputs", {{"variables", {"load_n"}}}}},
+                              {{"kind", "pass"}});
+  const std::string hash =
+      app.Row(id).at("current_input_hash").get<std::string>();
+  app.Call("report_evidence",
+           {{"rows", {{{"id", id}, {"input_hash", hash}, {"pass", true}}}}});
+  REQUIRE(app.Row(id).at("state") == "pass");
+  auto before = remote::SnapshotReportedStates(state);
+  REQUIRE(ui::SetProjectVariable(state, "load_n", "750", ""));
+  const json moved = remote::RefreshRequirementsAfterCall(state, before);
+  CHECK(moved ==
+        json::array({{{"id", id}, {"name", "stiff"}, {"state", "stale"}}}));
+  CHECK(app.Row(id).at("note") == "computed by calc: run it and report again");
+
+  // A row with a value keeps its bound, and its finding once.
+  REQUIRE(ui::SetProjectVariable(state, "od", "18", ""));
+  REQUIRE(ui::SetProjectVariable(state, "bore", "13", ""));
+  const uint64_t wall =
+      app.Add("wall", {{"kind", "expression"}, {"expression", "od - bore"}},
+              {{"kind", "at_least"}, {"value", 4}});
+  before = remote::SnapshotReportedStates(state);
+  REQUIRE(ui::SetProjectVariable(state, "bore", "15", ""));
+  const json failed = remote::RefreshRequirementsAfterCall(state, before);
+  REQUIRE(failed.size() == 1);
+  CHECK(failed[0].at("id") == wall);
+  CHECK(failed[0].at("state") == "fail");
+  CHECK(failed[0].at("bound").at("kind") == "at_least");
+  CHECK_THAT(failed[0].at("finding").get<std::string>(),
+             ContainsSubstring("od - bore = 3 mm"));
+  CHECK(failed[0].value("note", std::string()) !=
+        failed[0].at("finding").get<std::string>());
+}
+
+// A line of sight's evidence holds a row per sampled point: thousands on a
+// car, megabytes a requirement. The rows answer without them unless asked.
+TEST_CASE("requirement rows leave a line of sight's points out unless asked "
+          "for its whole detail",
+          "[requirements]") {
+  ReqApp app;
+  req::Requirement r;
+  r.id = 9;
+  r.name = "seen";
+  r.measure = {{"kind", "line_of_sight"},
+               {"document", 999},
+               {"from", {{"points_mm", {{0, 0, 0}}}}},
+               {"to", {{"points_mm", {{0, 0, 100}}}}},
+               {"expect", "clear"}};
+  r.bound = req::BoundFromJson({{"kind", "pass"}});
+  r.evidence.taken = true;
+  r.evidence.pass = true;
+  const json point = {{"point_mm", {0.0, 0.0, 0.0}},
+                      {"holds", true},
+                      {"fraction", 1.0},
+                      {"blocked_by", json::array()}};
+  r.evidence.detail = {{"pass", true},
+                       {"lines", 2},
+                       {"failing", 0},
+                       {"refined", 0},
+                       {"spacing_mm", 5.0},
+                       {"deflection_mm", 0.1},
+                       {"sampled", true},
+                       {"points", {point, point}},
+                       {"blocked_by", json::array()},
+                       {"worst", json::array()},
+                       {"samples", {{"from", 2}, {"to", 1}}}};
+  app.state.requirements.push_back(r);
+  const json lean = app.Call("list_requirements", json::object());
+  const json whole = app.Call("list_requirements", {{"detail", true}});
+  const json& leanDetail = lean.at("requirements")[0].at("detail");
+  CHECK_FALSE(leanDetail.contains("points"));
+  CHECK(leanDetail.at("lines") == 2);
+  CHECK(whole.at("requirements")[0].at("detail").at("points").size() == 2);
+  // the panel reads them whole
+  CHECK(remote::RequirementRows(app.state)
+            .at("requirements")[0]
+            .at("detail")
+            .contains("points"));
+}

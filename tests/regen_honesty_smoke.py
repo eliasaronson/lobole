@@ -557,11 +557,16 @@ def main():
         moved = d.call("set_occurrence_transform", id=wall,
                        transform={"position": [140, -190, -190]})
         failing = moved.get("solve", {}).get("failing_routes", [])
-        rows = [c for f in failing if f["id"] == hose["id"]
-                for c in f["checks"] if c["name"] == "clearance"]
+        expect([f["failing"] for f in failing if f["id"] == hose["id"]] ==
+               [["clearance"]],
+               f"the move names the hose its wall blocks: {moved}")
+        # the row itself, with what blocks it, is the route's own listing
+        rows = [c for r in d.call("list_routes")["routes"]
+                if r["id"] == hose["id"]
+                for c in r["checks"] if c["name"] == "clearance"]
         expect(rows and rows[0]["status"] == "fail" and
                "'Wall'" in rows[0]["note"],
-               f"the move names the hose its wall blocks: {moved}")
+               f"list_routes says the wall blocks it: {rows}")
         # And solve_assembly, whose answer is closed-typed, carries the
         # same `failing_routes` inside its contract: a strict client took
         # the key as a broken contract (docs/scripting/rpc.md#typed-results).

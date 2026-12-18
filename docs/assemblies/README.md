@@ -363,7 +363,10 @@ mate, and the pump is one occurrence rather than seventy.
 shared by every placement of it, so nothing is written into it. The
 occurrence keeps `inner_poses` (where each MOVING occurrence of the
 sub-assembly stands, in the placement's frame) and `inner_mate_dofs` (every
-inner mate's values as this placement has them). Two placements pose
+inner mate's values as this placement has them); `list_occurrences` answers
+both, an occurrence edit only `inner_mate_dofs`, and its `solve.flexible`
+the inner mates not satisfied with a count of the rest
+(`satisfied_mates`). Two placements pose
 independently, the parent's undo covers both, and the file re-solves the same
 way. `Flatten`, `ResolvePath` and `ConnectorLocalFrame` place what is inside a
 flexible placement at those poses, so render, contact, export, measurement
