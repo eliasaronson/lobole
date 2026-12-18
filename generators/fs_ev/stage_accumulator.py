@@ -378,10 +378,11 @@ def load_faces(d):
     return out
 
 
-def seat_of(d, part):
+def seat_of(d, m):
     """The bracket plate's underside, where it is clamped to the frame's
     tab (the support of the EV 5.5.8 studies)."""
-    return face_of(d, part, lambda f: _plane_at(f, 2, A.Z_BR, -1),
+    part, z = A.bracket_part(m["shape"]), m["bolt_car_mm"][2]
+    return face_of(d, part, lambda f: _plane_at(f, 2, z, -1),
                    part + " seat")
 
 
@@ -475,7 +476,7 @@ def run_fem(d, data, ms, masses, st):
     asm = "TSAC structure (FEM)"
     d.call("set_active_part", part=asm)
     faces = load_faces(d)
-    bores = {m["shape"]: seat_of(d, A.bracket_part(m["shape"])) for m in ms}
+    bores = {m["shape"]: seat_of(d, m) for m in ms}
     m_secs = section_masses(masses)
     m_bay = (masses["envelopes"]["mass_g"] + masses["plugs"]["mass_g"]
              + masses["airbox"]["mass_g"]) / 1000.0

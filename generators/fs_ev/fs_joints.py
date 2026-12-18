@@ -2,24 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """The frame's bolted joints, the harness's anchors and the head
-restraint's plate by hand (docs/plans/fs-coverage.md D2, D3): each one's
-CAPACITY against the rule's load, where the beam study (fs_frame_beam)
-gives the demand the frame's members see.
+restraint's plate by hand: each one's CAPACITY against the rule's load,
+where the beam study (fs_frame_beam) gives the demand the frame's members
+see.
 
 - T 3.16.1: "each attachment point between the two parts must be able to
   carry a load of 30 kN in any direction". Every bolted member end of the
-  frame (fs_frame.is_bolted: the main hoop braces, the rear bay's bolted
-  top, the harness plane's V, the harness struts) is a spigot joint: the
-  member's end slides into a 4130 sleeve welded to the node and a bolt
-  crosses both on the tube's centreline, in double shear. Along the tube
-  the bolt's two shear planes, the bearing and the tear-out of both
-  tubes' walls at the holes and the sleeve's weld carry the load; across
-  it (any direction square to the tube) the member bears in the sleeve
-  and the sleeve's weld carries it. T 3.16.4: one M10 8.8 on the
-  centreline for hoop bracing and its supports; every other bolted
+  frame (fs_frame.joint_ends) is a lug joint, its bodies and its capacity
+  in fs_lugs: a tongue in the member's end between two cheeks welded to
+  the node, the bolts in double shear. T 3.16.4: one M10 8.8 on the
+  centreline for the main hoop's bracing; every other bolted
   primary-structure attachment two M8 8.8 (T 3.16.3) with ISO 7093-1
-  washers (the rule's 2 mm steel backing plates are the sleeve's wall
-  and the washers: no laminate).
+  washers (the rule's 2 mm steel backing: no laminate).
 - T 4.5.3: 13 kN at each shoulder and lap attachment (19.5 kN at the lap
   eye, where the anti-submarine strap is sewn to the lap belt: T 4.5.4);
   T 4.5.2: a harness fastened to the primary structure with brackets
@@ -53,14 +47,6 @@ RULE_N = 30000.0
 # distances over 3 d0)
 SU, SU_W = 365.0, 300.0
 
-# the spigot joints: the member's end carries a 4130 insert (a solid bar
-# turned to its bore, welded round the tube's end), the sleeve (a short
-# 4130 tube over the member, welded round its foot to the node) takes it,
-# and the bolts cross both on the centreline, MOUTH from the sleeve's
-# mouth and clear of its foot's weld
-SLEEVE = {"od_over": 6.4, "wall": 2.4, "length": 60.0, "mouth": 25.0,
-          "weld_leg": 3.0}
-
 
 def bolt_shear(size, planes, grade="8.8"):
     """A bolt's shear capacity over `planes` (the stress area: the thread
@@ -68,82 +54,46 @@ def bolt_shear(size, planes, grade="8.8"):
     return planes * 0.6 * BOLT_FU[grade] * AS[size]
 
 
-def spigot(member, size, n_bolts):
-    """The capacity of one spigot joint, along and across the member, by
-    each mode; returns the rows and the least."""
-    od, t = member["od"], member["wall"]
-    so, st = od + SLEEVE["od_over"], SLEEVE["wall"]
-    d, d0 = D[size], D0[size]
-    em = SLEEVE["mouth"]
-    weld = math.pi * so * 0.7 * SLEEVE["weld_leg"] * SU_W / math.sqrt(3.0)
-    a_m = math.pi / 4.0 * (od ** 2 - (od - 2 * t) ** 2)
-    along = {
-        "bolts in double shear": n_bolts * bolt_shear(size, 2),
-        "bolts bearing in the insert": n_bolts * 2.5 * SU * d * (od - 2 * t),
-        "sleeve wall bearing (both walls)": n_bolts * 2 * 2.5 * SU * d * st,
-        "sleeve tear-out to its mouth": n_bolts * 2 * 2 * (em - d0 / 2.0)
-        * st * SU / math.sqrt(3.0),
-        "member in tension at its insert's weld": a_m * SU_W,
-        "sleeve's foot weld in shear": weld}
-    # across: the member bears in the sleeve over its length (the
-    # projected area), the sleeve's foot weld. (The member's own section
-    # past the sleeve is the member's: the beam study's, not the
-    # attachment's)
-    across = {
-        "member bearing in the sleeve": 2.5 * SU * od * SLEEVE["length"]
-        / 4.0,
-        "sleeve's foot weld in shear": weld}
-    return {"along": {k: round(v) for k, v in along.items()},
-            "across": {k: round(v) for k, v in across.items()},
-            "least_n": round(min(list(along.values()) +
-                                 list(across.values()))),
-            "limited_by": min(list(along.items()) + list(across.items()),
-                              key=lambda kv: kv[1])[0]}
-
-
-def joint_kind(m):
-    """T 3.16.4 for the main hoop's bracing (one M10 on the centreline),
-    T 3.16.3 for every other bolted primary-structure attachment (two M8
-    8.8)."""
-    if m["name"].startswith("MH brace"):
-        return "M10", 1, "T 3.16.4: main hoop bracing, one M10 8.8 on the " \
-            "tube's centreline"
-    return "M8", 2, "T 3.16.3: two M8 8.8, ISO 7093-1 washers (" \
-        f"{m.get('desc') or m['role']})"
-
-
-def bolted_joints(g, is_bolted):
-    """Every bolted member's two ends: their kind and capacity."""
+def bolted_joints(g, laid):
+    """Every bolted joint (fs_lugs.layout): its bolts and capacity."""
+    import fs_lugs as LUG
     rows = []
-    for m in g.members:
-        if not is_bolted(m):
-            continue
-        size, n, why = joint_kind(m)
-        c = spigot(m, size, n)
-        rows.append({"member": m["name"], "tube": f"{m['od']}x{m['wall']}",
-                     "ends": 2, "bolts": f"{n} x {size} 8.8", "rule": why,
-                     **c, "pass": c["least_n"] >= RULE_N})
+    for j, s_b in laid:
+        m, k = j["member"], LUG.KINDS[j["kind"]]
+        n = len(k["bolts"])
+        why = "T 3.16.4: main hoop bracing, one M10 8.8 on the tube's " \
+            "centreline" if n == 1 else "T 3.16.3: two M8 8.8, ISO 7093-1 " \
+            f"washers ({m.get('desc') or m['role']})"
+        c = LUG.capacity(j, s_b, g)
+        rows.append({"joint": j["name"], "member": m["name"],
+                     "tube": f"{m['od']}x{m['wall']}",
+                     "bolts": f"{n} x {k['size']} 8.8", "rule": why,
+                     "bolts_from_node_mm": s_b, **c,
+                     "pass": c["least_n"] >= RULE_N})
     worst = min(rows, key=lambda r: r["least_n"])
+    arm = min(rows, key=lambda r: r["weld_with_arm_n"])
     # the negative control: the same member end as a single lug, its M10
-    # in single shear (what the plan's D2 found the old row did not ask)
+    # in single shear
     ctrl = bolt_shear("M10", 1)
-    return {"joints": rows, "count_ends": 2 * len(rows),
-            "least_n": worst["least_n"], "least_at": worst["member"],
+    return {"joints": rows, "count_ends": len(rows),
+            "least_n": worst["least_n"], "least_at": worst["joint"],
             "limited_by": worst["limited_by"],
+            "weld_with_arm": {"least_n": arm["weld_with_arm_n"],
+                              "at": arm["joint"], "arm_mm": arm["arm_mm"]},
             "pass": all(r["pass"] for r in rows),
             "negative_control": {"what": "one M10 8.8 in single shear (a "
                                  "lug and a tang)", "n": round(ctrl),
                                  "pass": ctrl >= RULE_N},
-            "sleeve": SLEEVE,
-            "how": "spigot joints: the member's end on a welded 4130 "
-            "insert in a 4130 sleeve welded to the node, the bolts across "
-            "both on the centreline in double shear; along the tube the "
-            "bolts' shear, the bearing in the insert and the sleeve, the "
-            "sleeve's tear-out to its mouth, the member in tension at its "
-            "insert's weld and the sleeve's foot weld; across it the "
-            "member's bearing in the sleeve and the weld; T 3.2.4's "
-            "ultimates (365, 300 at a weld), bearing 2.5 Su d t, bolts 0.6 "
-            "x 800 MPa on the stress area"}
+            "how": "lug joints: a 4130 tongue slotted and welded into the "
+            "member's end between two 4130 cheeks welded to the node, the "
+            "bolts in double shear; along the member, along its way out and "
+            "along the bolts: the bolts' shear, bearing (2.5 Su d t), "
+            "tear-out, net sections, the plates' bending over their free "
+            "lengths and the welds, T 3.2.4's ultimates (365, 300 at a "
+            "weld), bolts 0.6 x 800 MPa on the stress area. Read: the 30 kN "
+            "acts at the attachment and reaches the node's weld as a force; "
+            "`weld_with_arm` is what that weld carries were the bolts' "
+            "distance from the node a free cantilever"}
 
 
 # --- the harness's anchors (fs_safety) ---------------------------------------

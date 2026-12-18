@@ -61,7 +61,7 @@ def tire_edges():
     return out
 
 
-def build_envelopes(d, g, T, car="Car"):
+def build_envelopes(d, g, T, car="Car", which=None):
     """The RPE and the surface envelope as reference parts placed in `car`
     where the frame stands: a Derived copy of the frame part's primary
     tubes and a ConvexHull over it (the surface's also over the tires'
@@ -76,7 +76,7 @@ def build_envelopes(d, g, T, car="Car"):
     frame_id = ids[lf["part"]]
     prim = primary_members(g)
     out = {}
-    for name in (RPE_PART, SURFACE_PART):
+    for name in which or (RPE_PART, SURFACE_PART):
         t0 = time.time()
         d.call("add_part", name=name)
         d.call("set_active_part", part=name)
@@ -175,6 +175,157 @@ def containment(d, T, env, car="Car"):
             rows.append({"name": name, "rule": rule, "leaf": key,
                          "envelope": which, "id": r.get("id")})
     return rows
+
+
+# --- T 3.8.7 --------------------------------------------------------------
+HOOP_MEMBERS = ("Main hoop", "MH brace L", "MH brace R")
+
+
+def _joints(d, asm, kinds, T0=None, path=(), idpath=()):
+    """Every mate under `asm`, its two sides as (id chain, the feature that
+    made the face it is on, or None); and every leaf there, {id chain:
+    (path, part, its box's corners in the car)}."""
+    import fs_tree as TR
+    R0, p0 = T0 if T0 else (np.eye(3), np.zeros(3))
+    d.call("set_active_part", part=asm)
+    mates = [tuple(
+        (idpath + (s["occurrence"],) + tuple(s.get("inner_path") or []),
+         ((s.get("anchor") or {}).get("face") or {}).get("feature_id"))
+        for s in (m["a"], m["b"]))
+        for m in d.call("list_mates")["mates"]]
+    leaves = {}
+    for o in d.call("list_occurrences", bounds=True)["occurrences"]:
+        ids, nm = idpath + (o["id"],), kinds["by_id"][o["part_id"]]
+        if kinds["type"].get(nm) == "assembly":
+            tr = o["transform"]
+            ms, ls = _joints(d, nm, kinds, (
+                R0 @ TR.quat_R(tr["orientation"]),
+                R0 @ np.array(tr["position"], float) + p0),
+                path + (o["name"],), ids)
+            mates += ms
+            leaves.update(ls)
+        elif o.get("visible", True) and o.get("bbox_min"):
+            lo, hi = o["bbox_min"], o["bbox_max"]
+            box = np.array([[(lo, hi)[k >> a & 1][a] for a in range(3)]
+                            for k in range(8)], float)
+            leaves[ids] = ("/".join(path + (o["name"],)), nm,
+                           box @ R0.T + p0)
+    return mates, leaves
+
+
+def _on_centrelines(g):
+    """Points on the primary members' centrelines: their ends and, at a
+    bend, where the arc starts and ends (its corner is off the tube)."""
+    import fs_frame as F
+    prim, out = set(primary_members(g)), set()
+    for m in g.members:
+        if m["name"] not in prim:
+            continue
+        P = [np.asarray(q, float) for q in m["points"]]
+        out |= {tuple(P[0]), tuple(P[-1])}
+        for a, c, b in zip(P, P[1:], P[2:]):
+            t, _ = F.bend_tangent(a, c, b, m.get("former") or 0.0)
+            for q in (a, b):
+                out.add(tuple(c + (q - c) * t / np.linalg.norm(q - c)))
+    return sorted(out)
+
+
+def _hull_planes(pts):
+    """The half-spaces (n, h) of the convex hull of a few points, outward:
+    every plane through three of them with the rest on one side."""
+    import itertools
+    P = np.asarray(pts, float)
+    k = np.array(list(itertools.combinations(range(len(P)), 3)))
+    n = np.cross(P[k[:, 1]] - P[k[:, 0]], P[k[:, 2]] - P[k[:, 0]])
+    L = np.linalg.norm(n, axis=1)
+    n, k = n[L > 1.0] / L[L > 1.0][:, None], k[L > 1.0]
+    h = np.einsum("ij,ij->i", n, P[k[:, 0]])
+    side = n @ P.T - h[:, None]
+    out = (side <= 1e-6).all(axis=1)
+    back = (side >= -1e-6).all(axis=1)
+    return np.concatenate([n[out], -n[back]]), \
+        np.concatenate([h[out], -h[back]])
+
+
+def hoop_items(d, g, car="Car"):
+    """T 3.8.7: what is attached to the main hoop or its braces, read from
+    the car's joints, and for each that nothing else braces, where it
+    stands against the RPE.
+
+    An item is a part with a joint on one of those tubes. One that is
+    joined to another member of the frame as well is braced by it: it
+    cannot bend the hoop alone. (A weld-on part is one item: its tabs are
+    tied together by what is bolted over all of them.) One that is not,
+    and everything that hangs from it, joint by joint to the first part
+    with a joint on the frame of its own, must lie inside the RPE: the
+    app's check_containment against its hull. The frame's own bolted joints
+    (fs_lugs) are primary structure, not items. The brake light, behind the rear plane, is the
+    control: it stands outside, and must be seen to."""
+    import fs_lugs
+    import fs_mount as FM
+    T = FM.Tree(d, car)
+    env = build_envelopes(d, g, T, car=car, which=(RPE_PART,))
+    rpe = env[RPE_PART]["occurrence"]
+    parts = d.call("list_parts")["parts"]
+    kinds = {"by_id": {p["id"]: p["name"] for p in parts},
+             "type": {p["name"]: p["type"] for p in parts}}
+    d.call("set_active_part", part="Frame")
+    body = {b["created_by"]: b["name"]
+            for b in d.call("get_state")["bodies"]}
+    mates, leaf = _joints(d, car, kinds)
+    frame = tuple(T[FRAME_LEAF]["ids"])
+    own = {c for c, (_, p, _) in leaf.items() if p in fs_lugs.PARTS.values()}
+    on, beside, unread = {}, {}, 0
+    for a, b in mates:
+        for (c, _), (q, fid) in ((a, b), (b, a)):
+            if c in own or c == frame or c not in leaf:
+                continue
+            if q == frame:
+                if fid not in body:
+                    unread += 1
+                on.setdefault(c, set()).add(body.get(fid, "?"))
+            elif q not in own and q in leaf:
+                beside.setdefault(c, set()).add(q)
+    d.call("set_active_part", part=car)
+
+    def name(c):
+        return leaf[c][0]
+    hoop = set(HOOP_MEMBERS)
+    first = sorted((c for c, ms in on.items() if ms & hoop), key=name)
+    braced = [{"item": name(c), "on": sorted(on[c] & hoop),
+               "braced_by": sorted(on[c] - hoop)}
+              for c in first if on[c] - hoop]
+    root = {c: c for c in first if not on[c] - hoop}
+    todo = list(root)
+    while todo:
+        c = todo.pop()
+        for q in beside.get(c, ()):
+            if q not in root and q not in on:
+                root[q] = root[c]
+                todo.append(q)
+
+    # inside the hull of the members' centrelines is inside the RPE: only
+    # what reaches past it is measured
+    n, h = _hull_planes(_on_centrelines(g))
+
+    def past(c):
+        if (leaf[c][2] @ n.T <= h).all():
+            return 0.0
+        r = d.request("check_containment", {
+            "a": "/".join(map(str, c)) if len(c) > 1 else c[0],
+            "b": rpe}, timeout=600)
+        return 0.0 if r["inside"] else round(float(r["protrusion_mm"]), 2)
+    alone = [{"item": name(c), "hangs_from": name(r),
+              "on": sorted(on[r] & hoop), "outside_mm": past(c)}
+             for c, r in sorted(root.items(), key=lambda kv: name(kv[0]))]
+    lamp = min((c for c, (_, p, _) in leaf.items()
+                if p.startswith("Brake light (")), key=name)
+    control = {"item": name(lamp), "outside_mm": past(lamp)}
+    outside = [r for r in alone if r["outside_mm"] > 0.0]
+    return {"braced": braced, "alone": alone, "outside": outside,
+            "control": control, "joints_unread": unread,
+            "pass": bool(first) and not outside and not unread and
+            control["outside_mm"] > 0.0}
 
 
 # --- EV 4.10.8 -----------------------------------------------------------
@@ -380,6 +531,50 @@ def firewall_members(d):
     return sorted(out)
 
 
+def firewall_joints(d, TW):
+    """The frame's bolted joints the firewall's layers are cut round (its
+    Extrudes '<member> joint hole', stage_controls.build_firewall): each
+    joint part's bodies of those joints, by id chain, and the fasteners
+    seated on the forks (every lug joint's: the ones far from the
+    firewall stand out of every line it is asked about); and the tubes a
+    joint's hole takes in (a rail's beside the fork), by name."""
+    import fs_lugs
+    members, tubes = set(), set()
+    for nm in FIREWALL_LAYERS:
+        d.call("set_active_part", part=nm)
+        for f in d.call("get_state")["features"]:
+            n_ = f.get("name") or ""
+            if f.get("type") == "Extrude" and not f.get("suppressed") \
+                    and " joint hole" in n_:
+                mn, _, rest = n_.partition(" joint hole")
+                members.add(mn)
+                tubes.update(t for t in rest.split(" + ") if t)
+    if not members:
+        return [], []
+    joints = tuple(f"{j['name']}," for j, _ in fs_lugs.laid()
+                   if j["member"]["name"] in members)
+    out = []
+    for part in fs_lugs.PARTS.values():
+        lf = TW.leaves.get(f"Car/Frame (car)/{part}")
+        if lf is None:
+            continue
+        bodies = sorted(b for b in body_names(d, part)
+                        if b.startswith(joints))
+        if bodies:
+            out.append({"occurrence": _chain(lf), "bodies": bodies})
+    # the joints' own bolts, nuts and washers (fs_lugs.bolts: named for
+    # their joint; seated in a fork's hole and the tongue's, they ride
+    # neither alone)
+    out += [{"occurrence": _chain(lf)} for p_, lf in sorted(TW.leaves.items())
+            if ("/" + p_).endswith("/Frame (car)/" + p_.rsplit("/", 1)[-1])
+            and p_.rsplit("/", 1)[-1].startswith(joints)]
+    forks = TW.leaves.get(f"Car/Frame (car)/{fs_lugs.PARTS['forks']}")
+    if forks is not None:
+        out += [{"occurrence": c} for c in riding(d, WITH_DRIVER,
+                                                  [_chain(forks)])]
+    return out, sorted(tubes)
+
+
 def blocked_rows(d, doc, sources, driver, z_cut, by, rule, what,
                  spacing_mm, why):
     """A `line_of_sight` requirement per source (name -> region): every
@@ -572,12 +767,18 @@ def systems_sight(d, g, D):
     # tube counts only because the firewall is cut for it
     # (and the TS bay lid's: the main hoop plane's low V legs through its
     # grommets, fs_systems.lid_grommets)
-    through = sorted(set(firewall_members(d))
+    joints, in_joints = firewall_joints(d, TW)
+    through = sorted(set(firewall_members(d)) | set(in_joints)
                      | set(D.get("firewall_members") or []))
     out["firewall_members"] = through
     frame = _chain(TW[f"Car/{FRAME_LEAF}"])
     if through:
         fw = fw + [{"occurrence": frame, "bodies": through}]
+    # and the frame's bolted joints the firewall is cut round, each in its
+    # grommet (a joint, its bolts and its tongue, where a member bolted at
+    # the main hoop passes)
+    out["firewall_joints"] = len(joints)
+    fw = fw + joints
     # the firewall's edge is sealed against the main hoop's legs up to its
     # top (fs_controls.firewall_outline: on the hoop's centreline): the
     # hoop below that, and the runs through the firewall inside its
@@ -615,7 +816,7 @@ def systems_sight(d, g, D):
     # the firewall is a cover: what is the firewall above (the tubes it
     # is cut round, the hoop it is sealed to, the runs in its holes)
     wc = wc + wc_own + ([{"occurrence": frame, "bodies": through}]
-                        if through else []) + seals
+                        if through else []) + seals + joints
     ts_ = trim_seals(d, TW, D, WITH_DRIVER, wc_own)
     out["trim_seals"] = sorted(ts_)
     wc += list(ts_.values())

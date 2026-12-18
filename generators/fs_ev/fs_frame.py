@@ -282,11 +282,20 @@ REAR_POST_FRAC = 1 / 3  # the N's posts this fraction of the half-width
 #                        hold it too, 0.45 does not; the M: 1.25 m)
 REAR_RUNG_BELOW = 25.0  # the outer bays' rung this far under the rear lower
 #                        wishbone's rear pivot (its tab's tube: rear_plane)
+MH_BASE_OD = 30.0      # the MH base's tube (fs_frame_beam.LADDERS_OF: the
+#                        accumulator's 40 g), its underside flush with the
+#                        lower rails': the floor closeout and the undertray
+#                        pass under both
 MH_V_HALF = 45.0       # the firewall V's feet on the MH base, off the centre
 MH_BRACE_HALF = 0.0    # the main hoop braces' heads: one node at the top's
 #                        centre, where the SES load is put (the braces are
 #                        one bolted A-frame there, two M10 8.8 on their
 #                        centrelines through one lug, T 3.16.4)
+REAR_MOUNT_Y = 236.0   # the accumulator's rear bolts off the centreline
+#                        (tsac_mount_nodes)
+REAR_V_Y = 150.0       # the rear top's rear V on its cross (see there)
+HARNESS_V_IN = 75.0    # the harness plane's V lands on the rear top cross this
+#                        far inboard of its end: clear of the end's joint
 HARNESS_DX = 300.0     # the harness struts land this far behind the main hoop
 BELT_DEG = 15.0        # the belt's slope from the shoulder to the bar's top
 #                        (T 5.5.5: -20 at most; the centreline reads -17.6)
@@ -606,6 +615,11 @@ def _design(pickups=None):
     # torsion: the beam model gives +250 and +190 N.m/deg). Each lands 40 mm
     # clear of the crowded corner nodes, on one member's side, so it is a
     # cope against one tube and not a mitre among five.
+    zb_mh = zf + (MH_BASE_OD - S.TUBE["impact"][0]) / 2.0
+    # (the V's feet at the floor's level, under the raised base's axis: the
+    # floor diagonal that leaves them stays as low as the floor's tubes,
+    # under the accumulator; the beam model joins an end to the path
+    # within one OD of it)
     for side, tag in ((1.0, "L"), (-1.0, "R")):
         g.add(f"MH plane low V {tag}",
               [(xm, side * MH_V_HALF, zf),
@@ -619,7 +633,8 @@ def _design(pickups=None):
     # --- floors: the hoops' bases and the seat cross member at the lap
     # node (the harness's floor member)
     g.add("FH base", [mirror(F0), F0], "free", "floor")
-    g.add("MH base", [mirror(M0), M0], "structural",
+    base_end = at_z(M0, MS, zb_mh)
+    g.add("MH base", [mirror(base_end), base_end], "structural",
           "floor: the accumulator's front mounts (EV 5.5.8)")
     g.add("Seat cross", [mirror(LP), LP], "impact", "harness attachment")
     g.lap = LP
@@ -1063,6 +1078,24 @@ def is_bolted(m):
         or m["name"].startswith("MH brace")
 
 
+def joint_ends(g):
+    """The ends that unbolt: [(member, 0 | -1)]. The rear bay's top is ONE
+    weldment (its cross and the two V's in its plane): the V's ends on the
+    cross are welded, the rest of what comes off is bolted at both."""
+    cross = [m for m in g.members
+             if m["name"].startswith("Rear top cross")]
+    out = []
+    for m in g.members:
+        if not is_bolted(m):
+            continue
+        for idx in (0, -1):
+            if not (m["name"].startswith("Rear top V") and any(
+                    poly_dist(m["points"][idx], c["points"])[0] < 1.0
+                    for c in cross)):
+                out.append((m, idx))
+    return out
+
+
 def _reach(g, q):
     """The nearest WELDED member to q, as (distance from its SURFACE,
     member): a pickup does not hang on a member that comes off for the
@@ -1111,18 +1144,21 @@ def harness_rear(g):
     # Two V's, not one diagonal a bay: one diagonal sends the harness
     # struts' pull to one side (the beam model: 340 MPa in the right rail,
     # 270 in the left); the front V's legs land 30 mm apart on the cross
-    # member, the rear V's 150 (clear of the front V's by 43 mm).
+    # member, the rear V's REAR_V_Y off the centreline: steep enough that
+    # their rear joints' forks, which stay on the car, stand outside the
+    # accumulator's lid (y 214) as it lifts out.
     g.pair("Rear top V front (bolted)", [(HR[0], 15.0, HR[2]), MS],
            "impact", "TSAC impact top, removable")
-    g.pair("Rear top V rear (bolted)", [(HR[0], 75.0, HR[2]), RU],
+    g.pair("Rear top V rear (bolted)", [(HR[0], REAR_V_Y, HR[2]), RU],
            "impact", "TSAC impact top, removable")
     # The harness struts' plane (the bar, the two struts and the rear top
     # cross) is a flat four-bar bay: a V across it, from the bar's middle
-    # (legs 30 mm apart) to the cross 30 mm inboard of each strut's node
-    # (gap joints: copes, no mitres), bolted at the cross like the rest of
-    # the rear top. A V, not one diagonal: one diagonal loads one side.
+    # (legs 30 mm apart) to the cross HARNESS_V_IN inboard of each strut's
+    # node (gap joints: copes, no mitres), bolted at both: it slopes, so it
+    # cannot lift straight up with the rear top. A V, not one diagonal: one
+    # diagonal loads one side.
     g.pair("Harness plane V (bolted)",
-           [(xm, 15.0, HS[2]), (HR[0], HR[1] - 30.0, HR[2])], "harness",
+           [(xm, 15.0, HS[2]), (HR[0], HR[1] - HARNESS_V_IN, HR[2])], "harness",
            "harness attachment triangulation, removable")
 
 
@@ -1138,16 +1174,18 @@ def tsac_mount_post(g):
 
 def tsac_mount_nodes(g):
     """Where the accumulator is bolted to the frame (EV 5.5.8 / 5.5.9):
-    the firewall V's feet on the MH base, and the rear mount post's lower
-    nodes, where the floor cross lands. The frame's floor is triangulated
-    for these four (rear_floor): a mount elsewhere is a load in the middle
-    of a tube."""
+    the firewall V's feet on the MH base, and on the rear mount post's floor
+    cross REAR_MOUNT_Y off the centreline: 56 mm inboard of the post, where
+    the brackets lift out past the forks over them (fs_lugs). The frame's
+    floor is triangulated for these four (rear_floor): a mount elsewhere is
+    a load in the middle of a tube."""
     v = g.find("MH plane low V L")
     foot = min(v["points"], key=lambda q: q[2])
     out = [tuple(foot), mirror(tuple(foot))]
     k = tsac_mount_post(g)
     if k is not None:
         q = g.nodes[f"rear post {k + 1} low L"]
+        q = (q[0], REAR_MOUNT_Y, q[2])
         out += [q, mirror(q)]
     return out
 
@@ -1159,8 +1197,9 @@ def rear_floor(g, fl, mount):
     a diagonal runs from each back to the first floor cross's node (the
     base and the diagonal make the node a truss node in the floor's
     plane); its rear mounts sit on the rear mount post's floor cross, and
-    one diagonal carries that cross's lateral load back to the rear
-    corner (the floor is a truss there too). The beam study's EV 5.5.8
+    from each a knee runs back to its rear corner and, from the left one, a
+    diagonal to the right corner (the fore-aft and the lateral load: the
+    floor is a truss there too). The beam study's EV 5.5.8
     cases are what asked for them."""
     v = g.find("MH plane low V L")
     foot = min(v["points"], key=lambda q: q[2])
@@ -1171,9 +1210,11 @@ def rear_floor(g, fl, mount):
         return
     xm = g.posts["rear"][mount]
     k = [i for i, q in enumerate(fl) if abs(q[0] - xm) < 1.0][0]
-    a, b = fl[k], fl[k + 1]
+    a, b = (fl[k][0], REAR_MOUNT_Y, fl[k][2]), fl[k + 1]
     g.add("Rear floor diagonal rear", [a, mirror(b)], "structural",
           "floor: the accumulator's rear mounts (EV 5.5.8)")
+    g.pair("Rear floor knee", [a, b], "structural",
+           "floor: the accumulator's rear mounts (EV 5.5.8)")
 
 
 def finish_panels(g):

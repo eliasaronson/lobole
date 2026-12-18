@@ -144,10 +144,12 @@ def import_from(d, stage, parts, out):
 
 
 def build_frame(d, g, out):
-    """stage_frame's `Frame`, imported from frame.lob; the document's first
-    (empty) part goes, as the build renamed it to the frame."""
+    """stage_frame's `Frame` and its bolted joints' parts, imported from
+    frame.lob; the document's first (empty) part goes, as the build renamed
+    it to the frame."""
+    import fs_lugs
     first = d.call("list_parts")["parts"][0]
-    import_from(d, "frame", ["Frame"], out)
+    import_from(d, "frame", ["Frame", *fs_lugs.PARTS.values()], out)
     if first["name"] != "Frame" and first.get("type", "part") == "part":
         d.call("set_active_part", part=first["name"])
         if not d.call("get_state")["features"]:
@@ -345,15 +347,19 @@ def mass_budget(d, groups, with_driver):
 
 
 def frame_assembly(d, g_frame, out):
-    """The frame and the accumulator's weld-on tabs (frame parts; built by
+    """The frame, its bolted joints (fs_lugs, at the frame's own
+    coordinates) and the accumulator's weld-on tabs (frame parts; built by
     fs_accumulator.build_tab inside build_accumulator, placed from the
     frame's graph as stage_frame does)."""
     import fs_accumulator as A
+    import fs_lugs
     ms, _, _ = A.mounts(g_frame)
     d.call("add_assembly", name="Frame (car)")
     d.call("set_active_part", part="Frame (car)")
     ok(d.call("add_occurrence", part="Frame", name="Frame", fixed=True),
        "frame")
+    for part in fs_lugs.PARTS.values():
+        ok(d.call("add_occurrence", part=part, name=part, fixed=True), part)
     for m in ms:
         ok(d.call("add_occurrence", part=A.tab_part(m["tab"]),
                   name="Tab " + m["name"], fixed=True, transform={

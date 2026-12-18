@@ -567,7 +567,7 @@ BOLT = 8.0             # M8 8.8 (T 10 critical fastener)
 HOLE = 9.0             # ISO 273 medium clearance for M8
 EDGE = 13.5            # hole centre to every free edge: e/D = 1.5 (T 10.1.4)
 WASHER_HEAD_R = 8.0    # ISO 7089 M8 under the head, on the bracket
-WASHER_NUT_R = 12.0    # ISO 7093 M8 (24 OD) under the tab, beside the tube
+WASHER_NUT_R = 8.0     # ISO 7089 M8 under the tab (12 mm steel), beside the tube
 BRACKET_W = 50.0       # the bracket's width along its wall
 DOUBLER_W = BRACKET_W + 4.0   # the two front ones 2 mm apart at the centre
 GUSSET = 60.0          # gusset height up the wall (two per bracket)
@@ -583,10 +583,9 @@ FIREWALL_DX = 5.0 + 2.0   # fs_controls.firewall: FW_STANDOFF behind the
 CLEAR = 1.0            # bracket to firewall, and the hard limits below
 
 Z_NODE = S.FRAME_FLOOR_Z      # 55: the floor tubes' centreline
-Z_BR = Z_NODE + S.TUBE["impact"][0] / 2.0 + TAB_GAP + TAB_T   # 77.8: the
-#                               brackets' underside, on the tabs (above the
-#                               container's floor underside, 72.7: outside
-#                               the walls, so they never meet)
+# (the brackets' underside is on the tabs, on top of each mount's own tube:
+# bracket_geometry's z_br, 79.8 on a 25.4 mm tube; above the container's
+# floor underside, 72.7, outside the walls, so they never meet)
 
 
 def _q_z(deg):
@@ -618,9 +617,10 @@ def mounts(g):
       the container lifts out past it); the bolt EDGE in from the leg's end;
       the tab from over the MH base to EDGE past the bolt, kept off the
       firewall V's foot over the tube.
-    - rear: the bolt in front of the floor cross (behind it on the right,
-      clear of the rear floor diagonal), its nut's washer clear of the
-      cross; the leg's end CLEAR + 0.5 inboard of the mount post.
+    - rear: the bolt in front of the floor cross, its nut's washer clear of
+      the cross, at fs_frame.REAR_MOUNT_Y: the leg's end inboard of the
+      forks of the harness strut's and the rear top cross's joints
+      (fs_lugs), which stand over it and stay on the car as it lifts out.
     T 3.15.3: the rear impact structure carries none."""
     import fs_frame as F
     nodes = F.tsac_mount_nodes(g)
@@ -636,10 +636,13 @@ def mounts(g):
     foot = va
     for side, sgn in (("L", 1.0), ("R", -1.0)):
         node = nodes[0] if sgn > 0 else nodes[1]
+        # (on the base's axis: the V's foot is under it, the base raised
+        # to keep its underside flush with the rails')
+        node = (node[0], node[1], float(base["points"][0][2]))
         y_end = XW0 - (fw_back + CLEAR)          # local, from the wall
         y_b = y_end - EDGE
         # the leg's inboard edge at the tab's top, by bisection on y
-        z_low = Z_NODE + r_base + TAB_GAP        # the tab's underside: the
+        z_low = node[2] + r_base + TAB_GAP       # the tab's underside: the
         #                                          leg leans outboard, so
         #                                          its bottom edge is nearest
         lo, hi = 0.0, foot[1]
@@ -670,10 +673,10 @@ def mounts(g):
     post = [m for m in g.members if m["name"].startswith("Rear bay post")
             and abs(m["points"][0][0] - nodes[2][0]) < 1.0
             and m["points"][0][1] > 0][0]
-    y_post = nodes[2][1] - post["od"] / 2.0       # the post's inboard face
+    y_post = post["points"][0][1] - post["od"] / 2.0       # the post's inboard face
     for side, sgn in (("L", 1.0), ("R", -1.0)):
         node = nodes[2] if sgn > 0 else nodes[3]
-        y_end = y_post - CLEAR - 0.5
+        y_end = min(y_post - CLEAR - 0.5, F.REAR_MOUNT_Y + EDGE)
         y_b = y_end - EDGE
         dx = r_x + WASHER_NUT_R + CLEAR           # bolt off the cross's axis
         # ahead of the cross on both sides: behind it the rear floor
@@ -696,7 +699,8 @@ def mounts(g):
         m["key"] = (m["kind"], m["side"], round(m["y_end"], 3),
                     round(m["tube_x_local"], 3), round(m["tube_r"], 3),
                     round(m.get("v_limit_abs_y") or 0.0, 3),
-                    round(abs(m["position"][1]), 3))
+                    round(abs(m["position"][1]), 3),
+                    round(m["node"][2], 3))
         b = bolt_car(m)
         m["bolt_car_mm"] = [round(v, 2) for v in b]
         m["bolt_offset_from_node_mm"] = [round(b[i] - m["node"][i], 2)
@@ -711,7 +715,7 @@ def mounts(g):
 
 
 def bracket_geometry(kind, side, y_end, tube_x_local, tube_r, v_abs_y=0.0,
-                     yc=0.0):
+                     yc=0.0, tube_z=Z_NODE):
     """A mount in its local frame (wall face at local y = YO, outward +y,
     the bolt at local x = 0): the bracket's leg from the wall to y_end, the
     bolt EDGE inboard of it, and the tab's outline in plan (local x, y)."""
@@ -720,7 +724,7 @@ def bracket_geometry(kind, side, y_end, tube_x_local, tube_r, v_abs_y=0.0,
         raise SystemExit(f"{kind} bracket: the bolt's washer ({yb:.2f}) "
                          "meets the plate's weld to the wall")
     h = BRACKET_W / 2.0
-    z_tab = (Z_NODE + tube_r + TAB_GAP, Z_NODE + tube_r + TAB_GAP + TAB_T)
+    z_tab = (tube_z + tube_r + TAB_GAP, tube_z + tube_r + TAB_GAP + TAB_T)
     z_br = z_tab[1]
     if kind == "front":
         # local y of the MH base's axis is tube_x_local; the tab from 9 mm
@@ -752,7 +756,7 @@ def bracket_geometry(kind, side, y_end, tube_x_local, tube_r, v_abs_y=0.0,
 
 def tab_outline(key):
     """The tab's plan outline in the mount's local frame, CCW."""
-    kind, side, y_end, tube_x_local, tube_r, v_abs_y, yc = key
+    kind, side, y_end, tube_x_local, tube_r, v_abs_y, yc, _ = key
     gm = bracket_geometry(*key)
     t = gm["tab"]
     if kind == "rear":

@@ -769,15 +769,52 @@ def firewall_crossings(fw, g):
                     and min(zs) - r <= z <= max(zs) + r:
                 out.append({"member": m["name"], "segment": [a, b],
                             "at_yz": [round(y, 1), round(z, 1)]})
+    # a member bolted at the main hoop passes as its joint (fork, tongue,
+    # bolts: fs_lugs.joint_section): the hole is round the joint, the
+    # grommet's gap all round
+    import fs_bodywork as BW
+    import fs_lugs
+    forks = {}
+    for j, s_b in fs_lugs.laid():
+        sec = fs_lugs.joint_section(j, s_b, g, after=FW_GROMMET_LIP)
+        if sec:
+            # (each piece's outline 0.3 mm out: sampled, its hull lay a
+            # trace inside the piece at the slab's faces)
+            forks[j["member"]["name"]] = {
+                b: BW._hull2([q for v in p for q in BW._circle_pts(v, 0.3)])
+                for b, p in sec.items()}
+    for h in out:
+        f = forks.pop(h["member"], None)
+        if f:
+            h["fork"] = f
+            h["poly"] = BW._hull2([q for p in f.values() for v in p
+                                   for q in BW._circle_pts(v, C.FW_GROMMET)])
+    if forks:
+        raise ValueError(f"joints in the firewall on members that do not "
+                         f"cross it: {sorted(forks)}")
+    # a tube's hole that runs into a fork's is one hole and one grommet
+    od = {m["name"]: m["od"] for m in g.members}
+    for h in [h for h in out if h.get("fork")]:
+        for q in out:
+            if q.get("fork") or q.get("in_fork"):
+                continue
+            rq = od[q["member"]] / 2.0 + C.FW_GROMMET
+            if min(math.hypot(v[0] - q["at_yz"][0], v[1] - q["at_yz"][1])
+                   for v in h["poly"]) < rq + 2.0:
+                h["poly"] = BW._hull2(h["poly"] + BW._circle_pts(
+                    q["at_yz"], rq, 24))
+                h.setdefault("with", []).append(q)
+                q["in_fork"] = h["member"]
     return out
 
 
 def firewall_notches(fw, g):
-    """The accumulator's front mounts (fs_accumulator.mounts): their
+    """The weld-on tabs that cross the firewall's plane, a notch (or a
+    slot) round each. The accumulator's front mounts (fs_accumulator.mounts): their
     brackets stop behind the firewall, but each tab, welded on the MH base
     and reaching back to the bolt, crosses its plane. A notch at the
     firewall's foot round each tab: |y| the bolt's +- EDGE (the tab's
-    width), up to the tab's top (the bracket's underside, Z_BR), the
+    width), up to the tab's top (the bracket's underside), the
     grommet's gap all round (it was sized to the old bracket and gussets:
     149 mm tall for a 10 mm tab)."""
     import fs_accumulator as A
@@ -790,7 +827,21 @@ def firewall_notches(fw, g):
         h = A.EDGE + C.FW_GROMMET
         out.append({"mount": m["name"], "y": (yc - h, yc + h),
                     "z": (g.lay["z_floor"] - A.S.TUBE["impact"][0],
-                          A.Z_BR + C.FW_GROMMET)})
+                          m["bolt_car_mm"][2] + C.FW_GROMMET)})
+    # the side shutdown buttons' tabs: welded on the V in the main hoop's
+    # plane, their panels behind the firewall (fs_systems.side_button_tab);
+    # over the firewall's top, as they stand now, they need none
+    import fs_systems as SY
+    P = np.array(SY.side_button_tab_place(g))
+    gp = C.FW_GROMMET
+    if float(P[:, 2].min()) < fw["z_top"]:
+        for sgn, side in ((1.0, "L"), (-1.0, "R")):
+            ys = sorted((sgn * float(P[:, 1].min()),
+                         sgn * float(P[:, 1].max())))
+            out.append({"mount": f"Side shutdown button tab {side}",
+                        "y": (ys[0] - gp, ys[1] + gp),
+                        "z": (float(P[:, 2].min()) - gp,
+                              float(P[:, 2].max()) + gp)})
     return out
 
 
@@ -818,6 +869,20 @@ def build_firewall(d, fw, g):
         od = {m["name"]: m["od"] for m in g.members}
         for h in holes:
             mn = h["member"]
+            if h.get("fork"):
+                # (named for the tubes it takes in too: fs_sight counts
+                # what the firewall is cut round)
+                hn = mn + " joint hole" + "".join(
+                    f" + {q['member']}" for q in h.get("with", []))
+                sk = add(d, {"type": "Sketch", "name": hn,
+                             "plane": T._plane_yz(xa - 1.0),
+                             "entities": T._poly(h["poly"])})
+                add(d, {"type": "Extrude", "name": hn,
+                        "sketch_id": sk, "distance": float(t) + 2.0,
+                        "mode": "cut", "end_mode": "blind"})
+                continue
+            if h.get("in_fork"):
+                continue
             a, b = h["segment"]
             cv = add(d, {"type": "Curve3D", "name": mn + " hole axis",
                          "kind": "bent_path", "radius": 10.0,
@@ -896,6 +961,40 @@ def build_tube_grommets(d, fw, g, holes):
                        "path_id": cv, "outer_diameter": float(dia),
                        "wall_thickness": 0.0, "mode": "new_body"})
 
+    # round a joint: the hole's outline less each of the joint's pieces
+    # (plates, tongue, bolts), across the stack and a lip on its TS side
+    # (on the driver's the catch can's guard stands 1 mm off the
+    # insulator, round the same tubes)
+    for h in [h for h in holes if h.get("fork")]:
+        mn = h["member"]
+        body = None
+        for tag, poly in [("grommet", h["poly"])] + sorted(
+                h["fork"].items()):
+            sk = add(d, {"type": "Sketch", "name": f"{mn} joint {tag}",
+                         "plane": T._plane_yz(fw["x"]),
+                         "entities": T._poly(poly)})
+            e = add(d, {"type": "Extrude", "name": f"{mn} joint {tag}",
+                        "sketch_id": sk,
+                        "distance": float(span - FW_GROMMET_LIP),
+                        "mode": "new_body", "end_mode": "blind"})
+            body = e if body is None else add(d, {
+                "type": "Boolean", "name": f"{mn} joint grommet",
+                "op": "subtract", "target_id": body, "tool_id": e})
+        for q in h.get("with", []):
+            body = add(d, {"type": "Boolean", "name": f"{mn} joint grommet",
+                           "op": "subtract", "target_id": body,
+                           "tool_id": pipe(q, od[q["member"]], "bore")})
+        sk = add(d, {"type": "Sketch", "name": f"{mn} joint grommet span",
+                     "plane": T._plane_yz(xa),
+                     "entities": T._poly(fw["outline"])})
+        slab = add(d, {"type": "Extrude", "name": f"{mn} joint grommet slab",
+                       "sketch_id": sk, "distance": float(span),
+                       "mode": "new_body", "end_mode": "blind"})
+        add(d, {"type": "Boolean", "name": f"{mn} joint grommet span cut",
+                "op": "intersect", "target_id": body, "tool_id": slab})
+    holes = [h for h in holes if not h.get("fork") and not h.get("in_fork")]
+    if not holes:
+        return
     # the holes that run into one another (the sleeves' ellipses in the
     # plane, each within its long semi-axis of its crossing point)
     ro = {h["member"]: od[h["member"]] / 2.0 + C.FW_GROMMET for h in holes}

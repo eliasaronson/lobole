@@ -287,17 +287,22 @@ def tsac_tab_loads(g, accel_ms2):
     mounts (fs_frame.tsac_mount_nodes: the floor is triangulated for them),
     shared as a rigid bolt group among the bolts where fs_accumulator.mounts
     puts them (behind the MH base, ahead of the rear floor cross, on the
-    tabs' tops): each bolt's force at its node, with the moment of the
-    bolt's offset from the node. Returns [(point, force, moment)]."""
+    tabs' tops): each bolt's force where its tab stands on its tube, with
+    the moment of the bolt's offset from there, so the tube bends between
+    its node and the tab. Returns [(point, force, moment)]."""
     import fs_accumulator as A
     cog = tsac_cog()
     ms, _, _ = A.mounts(g)
-    nodes = [np.asarray(m["node"], float) for m in ms]
     bolts = [np.asarray(m["bolt_car_mm"], float) for m in ms]
+    feet = []
+    for m, bp in zip(ms, bolts):
+        a, b = (np.asarray(q, float) for q in g.find(m["member"])["points"])
+        t = float(np.clip((bp - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1))
+        feet.append(a + t * (b - a))
     f = TSAC_KG * np.asarray(accel_ms2, float)
     shares = bolt_group(bolts, f, cog)
     return [(tuple(q), tuple(fs), tuple(np.cross(bp - q, fs)))
-            for q, bp, fs in zip(nodes, bolts,
+            for q, bp, fs in zip(feet, bolts,
                                  (np.asarray(x) for x in shares))]
 
 
@@ -755,6 +760,13 @@ LADDERS = {
              (25.4, 2.4), (25.4, 2.6)],
     "floor": [(16.0, 1.0), (19.05, 1.245), (25.4, 1.2), (25.4, 1.65)],
 }
+# a member's own ladder, in its role's place: the main hoop's base lands on
+# the hoop's 30 mm feet, so it may be 30 mm itself (30 x 2 bends 1.2 times
+# what 25.4 x 2.6 does at less mass); a floor cross on the 25.4 mm rails may
+# not
+LADDERS_OF = {
+    "MH base": [(25.4, 1.2), (25.4, 1.65), (30.0, 2.0)],
+}
 TORSION_TARGET = S.TARGET["torsional_stiffness_nm_per_deg"]
 
 
@@ -798,7 +810,11 @@ def size_request(g, sids, sims):
     `sids["torsion_requirement"]`)."""
     by_role = {}
     for m in g.members:
-        by_role.setdefault(m["role"], []).append(m["name"])
+        if m["name"] not in LADDERS_OF:
+            by_role.setdefault(m["role"], []).append(m["name"])
+    ladders = [(names, LADDERS[role]) for role, names in
+               sorted(by_role.items())] + \
+        [([nm], sizes) for nm, sizes in LADDERS_OF.items()]
     return {
         "studies": [{"simulation": sims["rules" if key == "rules" else
                                         "full"], "study": sid}
@@ -806,8 +822,8 @@ def size_request(g, sids, sims):
                     if key == "rules" or key == "torsion" or
                     key.startswith("car ")],
         "ladders": [{"members": names,
-                     "sizes": [F.size_name(*z) for z in LADDERS[role]]}
-                    for role, names in sorted(by_role.items())],
+                     "sizes": [F.size_name(*z) for z in sizes]}
+                    for names, sizes in ladders],
         "groups": [p for p in pairs(g.members) if len(p) > 1],
         "stiffness": [sids["torsion_requirement"]]}
 
@@ -843,6 +859,6 @@ def sizing_key(g):
                          m["former"], [r(p, 1) for p in m["points"]]]
                         for m in g.members],
             "loads": loads, "torsion": TORSION_TARGET,
-            "ladders": {k: [list(z) for z in v] for k, v in LADDERS.items()}}
+            "ladders": {k: [list(z) for z in v] for k, v in (LADDERS | LADDERS_OF).items()}}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()) \
         .hexdigest()[:16]

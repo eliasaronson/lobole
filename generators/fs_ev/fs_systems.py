@@ -494,7 +494,52 @@ def tab(D, g, part, mname, near, n, holes_b, hole_a=(0.0,), t=TAB_T,
     # the plate's v is n x u = b
     return {"o": top, "u": u, "b": b, "n": n, "member": mname, "t": t,
             "holes": [top + ha * u + hbb * b for ha, hbb, _ in holes],
-            "base": base}
+            "base": base, "rect": (a0, a1, b0, b1)}
+
+
+class _NoDoc:
+    """A stand-in for the document a tab is drawn into, where only its
+    place is wanted (stage_controls' firewall)."""
+
+    def body(self, *a, **k):
+        pass
+
+
+SIDE_BUTTON_EDGE = 9.0      # a panel hole's centre to the panel's edge
+SIDE_BUTTON_GAP = 2.0       # the panel's front edge behind the firewall
+
+
+def side_button_panel_x0(g):
+    """The side shutdown button panel's front edge: behind the firewall's
+    two layers (they reach the hoop's centreline beside the V)."""
+    import fs_bodywork as BW
+    import fs_controls as C
+    return BW.fw_x(g) + C.FW_INSULATOR + C.FW_AL + SIDE_BUTTON_GAP
+
+
+def side_button_tab(D, g, part="Side shutdown button tabs (frame weld-on)"):
+    """The left side shutdown button's tab, welded on the V in the main
+    hoop's plane: its face square to y, its two M5 holes behind the
+    firewall, so it crosses the firewall's plane (a notch round it there:
+    stage_controls.firewall_notches)."""
+    nm, near = "MH plane V L", (1153.0, 196.0, 700.0)
+    Q, _ = closest_on(member(g, nm), near)
+    x_hole = side_button_panel_x0(g) + SIDE_BUTTON_EDGE
+    tb = tab(D, g, part, nm, near, (0, 1, 0), [-(x_hole - float(Q[0]))],
+             hole_a=(-12.0, 12.0), name="side button tab")
+    if abs(float(tb["holes"][0][0]) - x_hole) > 0.5:
+        raise SystemExit(f"side button tab: its holes at x "
+                         f"{tb['holes'][0][0]:.1f}, not {x_hole:.1f} (the "
+                         "tab reaches the other way)")
+    return tb
+
+
+def side_button_tab_place(g):
+    """The tab's corners (its place, nothing drawn)."""
+    tb = side_button_tab(_NoDoc(), g)
+    a0, a1, b0, b1 = tb["rect"]
+    return [tb["base"] + a * tb["u"] + bb * tb["b"] + k * tb["n"]
+            for a in (a0, a1) for bb in (b0, b1) for k in (0.0, tb["t"])]
 
 
 # ============================================================================
@@ -2138,6 +2183,27 @@ def _by_outline(poly, a, c, margin):
     return ins | near
 
 
+def joint_bodies():
+    """The frame's bolted joints (fs_lugs) as layout bodies: each plate a
+    plate, each bolt with its washers and nut a cylinder of the washer's
+    radius."""
+    import fs_lugs as LG
+    out = []
+    for j, s_b in LG.laid():
+        for nm, (lo, hi) in LG.boxes(j, s_b).items():
+            o = LG._world(j, np.array([lo], float))[0]
+            out.append(plate(f"{j['name']}, {nm}", o, j["u"], j["o"],
+                             rect(0.0, hi[0] - lo[0], 0.0, hi[1] - lo[1]),
+                             hi[2] - lo[2]))
+        k = LG.KINDS[j["kind"]]
+        half = LG.grip(j["kind"]) / 2.0 + k["nut_h"]
+        for i, oo in enumerate(k["bolts"]):
+            out.append(cyl(f"{j['name']}, bolt {i + 1}",
+                           LG._axis(j, oo, s_b, -half),
+                           LG._axis(j, oo, s_b, half), k["washer"][0] / 2.0))
+    return out
+
+
 def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None,
                    extra=(), found=None, by_outline=False):
     """Rectangular cut-outs (loops) in a sheet (o + a u + b v, thickness t
@@ -2160,7 +2226,8 @@ def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None,
         parts.append({"name": "Frame", "bodies": [
             {"k": "pipe", "name": m["name"], "od": m["od"],
              "pts": m["points"][i:i + 2]}
-            for m in g.members for i in range(len(m["points"]) - 1)]})
+            for m in g.members for i in range(len(m["points"]) - 1)]
+            + joint_bodies()})
     for p in parts:
         for b in p["bodies"]:
             try:
@@ -3352,10 +3419,25 @@ def safety(D, g):
     for nm, x, z in jacks:
         holes.append((z - z0, x - x0, 12.0))
     # plane y = yp, extruded -y (outboard): u = x, v = z, n = x cross z
-    # = -y
+    # = -y. Its front lower corner notched round the rear top's front
+    # joint on the rear upper rail (fs_lugs), 3 mm clear
+    P = np.concatenate([_dense_samples(b) for b in joint_bodies()])
+    P = P[(P[:, 1] > yp - 3.0 - 3.0) & (P[:, 1] < yp + 3.0) &
+          (P[:, 0] > x0 - 3.0) & (P[:, 0] < x1 + 3.0) &
+          (P[:, 2] > z0 - 3.0) & (P[:, 2] < z1 + 3.0)]
+    outline = rect(0, x1 - x0, 0, z1 - z0)
+    if len(P):
+        nx, nz = float(P[:, 0].max()) + 3.0 - x0, \
+            float(P[:, 2].max()) + 3.0 - z0
+        if P[:, 0].min() - 3.0 > x0 or P[:, 2].min() - 3.0 > z0 or \
+                any(nx >= a - HOLE["M5"] and nz >= c - HOLE["M5"]
+                    for c, a, _ in holes):
+            raise SystemExit("master switch panel: a frame joint stands "
+                             "in it away from its front lower corner")
+        outline = [(nx, 0.0), (x1 - x0, 0.0), (x1 - x0, z1 - z0),
+                   (0.0, z1 - z0), (0.0, nz), (nx, nz)]
     D.body(MS, plate("panel", (x0, yp, z0), (1, 0, 0), (0, 0, 1),
-                     rect(0, x1 - x0, 0, z1 - z0), 3.0,
-                     [(b, a, d) for a, b, d in holes]))
+                     outline, 3.0, [(b, a, d) for a, b, d in holes]))
     SP = "Spacer 10 (master switch panel)"
     for i, t_ in enumerate((t1, t2)):
         gap = yo - float(t_["o"][1])
@@ -3550,20 +3632,22 @@ def safety(D, g):
                       (gx, yp + 22.0, gz), "plane", None, None),
             (GJ, (gx, yp + 22.0, gz), "plane", None, None),
             "the GND lead on its socket's terminal")
-    # --- side shutdown buttons (T 11.4.3): on the main hoop's legs behind
-    # the driver, at about head height; left built, right mirrored --------
+    # --- side shutdown buttons (T 11.4.3): behind the main hoop's legs, at
+    # about head height; left built, right mirrored. On the V in the hoop's
+    # plane, not on the leg: there the button stood 40 mm outside the RPE
+    # with the hoop alone to carry it (T 3.8.7), 50 mm further in it is
+    # inside and the leg ahead of it guards it ---------------------------
     SB = "Side shutdown button panel"
     D.part(SB, "aluminum_6061_t6", made("sheet", "3 mm 6061"), mirror=True,
            sheet={"material": "aluminum_6061_t6", "gauge": "3mm"})
     TS_ = "Side shutdown button tabs (frame weld-on)"
     D.part(TS_, "steel", made("sheet", "3 mm steel"), mirror=True,
            sheet={"material": "steel", "gauge": "3mm"})
-    tb = tab(D, g, TS_, "Main hoop", (1153.0, 245.0, 700.0), (0, 1, 0),
-             [-24.0], hole_a=(-12.0, 12.0), name="side button tab")
+    tb = side_button_tab(D, g, TS_)
     yp = float(tb["o"][1])
     bx, bz = 1212.0, 700.0
     hs = [(float(h[0]), float(h[2])) for h in tb["holes"]]
-    px0, px1, pz0, pz1 = 1168.0, 1245.0, 660.0, 740.0
+    px0, px1, pz0, pz1 = side_button_panel_x0(g), 1245.0, 660.0, 740.0
     D.body(SB, plate("panel", (px0, yp + 3.0, pz0), (1, 0, 0), (0, 0, 1),
                      rect(0, px1 - px0, 0, pz1 - pz0), 3.0,
                      [(x - px0, z - pz0, HOLE["M5"]) for x, z in hs]
@@ -5091,9 +5175,6 @@ def plumbing(D, g):
     p1 = member(g, "Rear bay post @1213 L")
     x_p1 = p1["points"][0][0] + p1["od"] / 2.0
     rl = member(g, "Rear lower rail L")
-    ru = member(g, "Rear upper rail L")
-    RAIL_UP = tuple(float(v) for v in unit(np.subtract(ru["points"][0],
-                                                       ru["points"][-1])))
 
     def beside(tube, near, out, off, aim):
         """A clip's site beside a tube: its post from the tube's axis at the
@@ -5112,18 +5193,13 @@ def plumbing(D, g):
     # travel, 13 mm off the upper wishbone at the nearest)
     P_TO, D_TO = beside(rl, (x_p1 + 59.0, 300.0, 55.0), (0.0, 0.73, 0.68),
                         68.7, (0.962, 0.177, -0.209))
-    # the return's two on the upper rail: one behind the bay's second post,
-    # beside the rail, outboard and up, over the damper's reservoir (its
-    # top stands at z 369 there; the TS cover lies on the rail inboard of
-    # it), and one aft over the rocker, from which the tail loops behind
-    # the wishbone to the cap
-    q_up, _ = closest_on(ru, (x_p1 + 165.0, 300.0, 360.0))
-    P_FROM = (float(q_up[0]), float(q_up[1]) + 42.0, float(q_up[2]) + 36.0)
-    # (straight over the rail, inboard of the zone beside the tire, T 2.1.3:
-    # 33 mm outboard of it the hose stood 2 mm in the zone)
-    P_FROM2, D_FROM2 = beside(ru, (x_p1 + 411.0, 300.0, 336.0),
-                              (0.0, 0.0, 1.0), 86.0,
-                              (0.937, 0.342, -0.07))
+    # the return's one, on the harness strut ahead of its rear joint
+    # (fs_lugs), up and outboard of it: from there the tail goes over the
+    # rocker, outboard of the main hoop brace's foot, and loops behind the
+    # wishbone to the cap. (Not on the brace: there the clip stood 16 mm
+    # outside the RPE, T 3.8.7; nor on the rail further aft, where the
+    # joints and the brace leave no way up)
+    P_FROM2, D_FROM2 = beside(member(g, RETURN_CLIP[0]), *RETURN_CLIP[1:])
     # the front return's on the front hoop's leg, high: with its elbow up,
     # the tail hangs from there over the upper wishbone to the cap, and the
     # steering swings the fitting under it rather than along it (clipped to
@@ -5139,7 +5215,8 @@ def plumbing(D, g):
     P_FS, D_FS = beside(member(g, "Front hoop"), (161.0, 247.5, 407.7),
                         (0.492, 0.870, 0.0), 72.0, (-0.704, 0.421, 0.573))
     # (each clip's ear aft and up, off the other's hose)
-    EAR_TO = {P_FH: (0.8, -0.4, 0.5), P_FS: (0.5, -0.3, 0.8)}
+    EAR_TO = {P_FH: (0.8, -0.4, 0.5), P_FS: (0.5, -0.3, 0.8),
+              P_FROM2: (0.0, -0.8, 0.6)}
     # both posts leave the hoop behind the footwell's side panel: an
     # opening round each (write_bodywork_snapshot)
     D._clip_post_passes = [
@@ -5168,8 +5245,7 @@ def plumbing(D, g):
           # tube put the ear's screw in it)
           "hose to the rear motor": [(1, P_TO, D_TO)],
           "hose from the rear motor": [
-              (0, P_FROM2, D_FROM2),
-              (0, P_FROM, RAIL_UP)]}
+              (0, P_FROM2, D_FROM2)]}
     D._hose_clips = SC
 
     def ca(rn):
@@ -5192,7 +5268,7 @@ def plumbing(D, g):
          joint_a=(MFX["front"], pf_r[0]), joint_b=(YR, y_f[0]),
          clips_at=ca("hose from the front motor"))
     hose(D, "hose from the rear motor", H38, pr_r, dm[("rear", "rear")],
-         y_r, (1, 0, 0), [(1300.0, 415.0, 360.0), (1210.0, 412.0, 265.0),
+         y_r, (1, 0, 0), RETURN_DOWN + [(1210.0, 412.0, 265.0),
                           (1137.0, 362.0, 240.0), (1060.0, 330.0, 200.0),
                           (900.0, 328.0, 190.0)],
          joint_a=(MFX["rear"], pr_r[0]), joint_b=(YR, y_r[0]),
@@ -5264,18 +5340,32 @@ def plumbing(D, g):
                             "r": 12.0}
 
 
+# the rear return's clip: the tube, the point on it it is nearest, which way
+# its post stands, how far off the axis, the hose's way there
+# the rear return's first point ahead of its clip, low enough that the run
+# from the clip, over the rear upper rail and outboard, keeps under
+# T 2.1.3c's zone over the rear tyre (y 339.5 at z 411.5): at (1300, 415,
+# 360) 2.5 cm3 of it was in the zone
+RETURN_DOWN = [(1320.0, 398.0, 340.0)]
+RETURN_CLIP = ("Harness strut L", (1466.0, 237.0, 390.0), (0.0, 0.6, 0.8),
+               72.0, (0.96, 0.09, -0.08))
 # each motor hose's tail, from its last clip on the car to its fitting
 # on the end cap: the points it is laid through at static (from the clip
 # toward the fitting), taut through them, so that its cut length (its run
 # as built) reaches the fitting at every pose of the travel and the lock
 # with 2 % to spare and keeps its 33 mm radius (stage_systems.
 # routes_over_motion checks it, with the app's route_report over a motion
-# study; the points found by a search with the app's solve)
-# (none now: each lies free from its clip to its fitting at its cut length)
+# study; the points found by a search with the app's solve). They go once
+# the clip holds the run: each tail lies free from its clip to its fitting
+# at its cut length
 TAIL_VIAS = {"hose to the front motor": [],
              "hose from the front motor": [],
              "hose to the rear motor": [],
-             "hose from the rear motor": []}
+             # (outboard of the rear ARB's drop link: 12.7 mm off it over
+             # the travel; at y 310-325 it came within 2 mm at full bump)
+             "hose from the rear motor": [(1665.0, 328.0, 430.0),
+                                          (1755.0, 338.0, 380.0),
+                                          (1705.0, 360.0, 290.0)]}
 
 
 # each motor tail cut to a length (fixed_length_mm): over its longest reach
@@ -5284,7 +5374,7 @@ TAIL_VIAS = {"hose to the front motor": [],
 TAIL_LEN = {"hose to the front motor": 338.5,
             "hose from the front motor": 514.0,
             "hose to the rear motor": 245.0,
-            "hose from the rear motor": 455.0}
+            "hose from the rear motor": 570.0}
 # what the app's solve keeps each off its neighbours at static (the P-clips
 # on the shroud's outboard wall hold the front ones 1.8 mm off the
 # radiator's side plate)
@@ -5341,6 +5431,12 @@ def motor_hose_tails(D):
                     bb = (dd, i + t)
             return bb[1]
         k_a = along(A)
+        if tv:
+            # (laid through them from the clip on)
+            i_ = 1 + (int(round(k_a)) if to_motor else 0)
+            pts[i_:i_] = [np.asarray(v, float)
+                          for v in (tv if to_motor else tv[::-1])]
+            k_a = along(A)
         vias = [n for n in r["nodes"] if "via" in n]
         # the run passes each clip's site straight along it: by vias on the
         # smooth curve through the sites, named so (fs_clips.place_routes
@@ -5359,8 +5455,8 @@ def motor_hose_tails(D):
         # the run's own ends, with the way it goes there
         ends = ((pts[0], unit(pts[1] - pts[0])),
                 (pts[-1], unit(pts[-1] - pts[-2])))
-        laid = sorted((along(n["via"]), np.asarray(n["via"], float))
-                      for n in vias)
+        laid = sorted((along(q), np.asarray(q, float))
+                      for q in [n["via"] for n in vias] + list(tv))
 
         def beside_it(k_, way):
             """What the run meets next to site k_ going `way` (-1, +1): a
@@ -5422,7 +5518,10 @@ def motor_hose_tails(D):
         run_vias = [n for n in vias if str(n.get("name", "")).startswith(
             CLIP_SITE) or
                     (along(n["via"]) < k_a) == to_motor]
-        tvn = [{"via": tuple(map(float, v))} for v in tv]
+        # (dropped with the sites' once the clip holds the run: the tail
+        # lies free)
+        tvn = [{"via": tuple(map(float, v)), "name": f"{CLIP_SITE} tail"}
+               for v in tv]
         i0 = int(k_a)
         if to_motor:
             r["nodes"] = [r["nodes"][0]] + run_vias + tvn + [r["nodes"][-1]]

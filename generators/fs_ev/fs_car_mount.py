@@ -32,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import fs_spec as S              # noqa: E402
+import fs_lugs as LUG           # noqa: E402
 import fs_mount as M            # noqa: E402
 import fs_dynamics as _DY       # noqa: E402
 
@@ -196,6 +197,24 @@ def rivnuts(d, part, pts, size, sheet_t, dims, name):
              name)
     M.tap(d, part, [(c, ax, -0.5, dims["thread"]) for c, ax in pts], size,
           f"{name} thread")
+
+
+def mount_frame_joints(d, T, fr):
+    """The frame's bolted joints (fs_lugs): every fork welded to its node,
+    every tongue to its member, the washers clamped, and T 3.16.3's and
+    T 3.16.4's bolts (two M8 8.8, one M10 8.8 a joint) with lock nuts."""
+    rows = []
+    laid = LUG.laid()
+    d.call("set_active_part", part="Frame (car)")
+    for b in LUG.bolts(laid):
+        M.bolt(d, b["head"], b["out"], b["size"], b["grip"],
+               name=b["name"])
+    rows.append({"part": "Frame joint bolts", "kind": "bolt",
+                 "on": [j["name"] for j, _ in laid]})
+    top = "Frame (car)/"
+    for k in ("forks", "tongues"):
+        weld_part_bodies(d, T, fr, top + LUG.PARTS[k], rows)
+    return rows
 
 
 def mount_accumulator(d, T, fr):
@@ -428,9 +447,8 @@ def mount_accumulator(d, T, fr):
     # brackets on the frame's tabs cross Frame (car) <-> Accumulator: fit in Car
     d.call("set_active_part", part="Car")
     for m in ms:
-        x, y = m["bolt_car_mm"][:2]
-        top = A.Z_BR + A.BRACKET_T
-        M.bolt(d, (x, y, top), (0, 0, 1.0), "M8", A.BRACKET_T + A.TAB_T)
+        x, y, z = m["bolt_car_mm"]
+        M.bolt(d, (x, y, z + A.BRACKET_T), (0, 0, 1.0), "M8", A.BRACKET_T + A.TAB_T)
     rows.append({"what": "brackets on the frame's tabs", "bolts": len(ms),
                  "size": "ISO 4017 M8 8.8 + ISO 7042"})
     return rows
@@ -800,7 +818,10 @@ def build_mount_parts(d, rows):
     pc = member(g, "MH plane cross")
     blocks = []
     xh_in = hoop["points"][0][0]
-    xb = base["points"][0][0] + base["od"] / 2.0 + M.WELD_GAP
+    # the base's blocks stand on its crown: beside it they were under the
+    # 5 mm an M5 needs of thread
+    xc = base["points"][0][0]
+    zb_base = base["points"][0][2] + base["od"] / 2.0 + M.WELD_GAP
     import fs_systems as SY
     # the block on each leg under the catch can's guard, which lies on the
     # leg's rear face from its outline's lowest z up
@@ -813,8 +834,9 @@ def build_mount_parts(d, rows):
         # of it
         blocks.append(((xh_in, xf), (s * (yi_out - FW_BLOCK_W), s * yi_out),
                        (zb_top - FW_BLOCK_H, zb_top)))
-        blocks.append(((xb, xf), (s * 140.0, s * 160.0),
-                       (base["points"][0][2], base["points"][0][2] + 20.0)))
+        blocks.append(((xc - 5.0, xf), (s * 140.0, s * 160.0),
+                       (zb_base, zb_base + 20.0)))
+    xb = pc["points"][0][0] + pc["od"] / 2.0 + M.WELD_GAP
     blocks.append(((xb, xf), (-10.0, 10.0),
                    (pc["points"][0][2] - 10.0, pc["points"][0][2] + 10.0)))
     fw_screws = []
@@ -1202,6 +1224,12 @@ SOURCES = [
                      "ears)")),
     (FW_BLOCKS, _m("machined", "steel blocks, drilled and tapped M5")),
     (NOSE_BRACKETS, _m("machined", "steel wedge blocks, tapped M5")),
+    (LUG.PARTS["forks"], _m("weldment", "4130 plate, laser-cut cheeks and "
+                            "bars, welded to the node in the frame's jig")),
+    (LUG.PARTS["tongues"], _m("weldment", "4130 plate 12 and 14 mm, laser-cut, "
+                              "slotted into the tube's end and welded")),
+    (LUG.PARTS["washers"], _b("any (ISO 7093-1 washers)", "ISO 7093-1 M8 / "
+                              "M10, 200 HV", why="T 3.16.3's washers")),
     ("Frame", _m("tube", "4130 tubes, the frame stage's cut list and bend "
                  "schedule")),
     ("tab_", _m("weldment", "4130 ears and spacer bosses welded (the "
@@ -1518,6 +1546,7 @@ def mount_car(d):
     step("accumulator", mount_accumulator, d, T, fr)
     step("cockpit", mount_cockpit, d, T, fr)
     step("bodywork and wings", mount_body_aero, d, T, fr, P)
+    step("frame joints", mount_frame_joints, d, M.Tree(d, "Car"), fr)
     step("frame tabs", mount_frame_tabs, d, M.Tree(d, "Car"), fr)
     step("sources", source_parts, d)
     step("requirements", requirements, d)

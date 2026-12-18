@@ -61,7 +61,8 @@ def system_of(path):
         return "suspension"
     if path.startswith("Accumulator/"):
         return "TSAC (EV 5.5.16)"
-    if path == "Frame (car)/Frame":
+    if path == "Frame (car)/Frame" or \
+            path.startswith("Frame (car)/Frame joint "):
         return "primary structure"
     if _STEERING.search(leaf):
         return "steering"
@@ -437,7 +438,9 @@ def controls(stacks, bores, frame_pts, cases):
         out["bearing_single_shear"] = bool(bearing_fault(f, bores))
     f = first(on_chassis)
     if f:
-        f["box_min"][2] -= 200.0
+        # (under the chassis' lowest point: 200 mm down left a screw high
+        # on the main hoop still over the rails beneath it)
+        f["box_min"][2] = float(np.min(frame_pts[:, 2])) - 10.0
         f["path"] += " (control)"
         out["ground_lowered"] = bool(ground_faults([f], frame_pts,
                                                    cases[:1]))

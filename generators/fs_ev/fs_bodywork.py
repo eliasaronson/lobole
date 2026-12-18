@@ -472,7 +472,9 @@ UT_TAB_T = 4.0
 UT_TAB_Z = S.FRAME_FLOOR_Z - S.TUBE["impact"][0] / 2.0   # 42.3
 UT_TAB_BOLT = 11.0        # the screw this far out from the tab's weld
 #                           edge: its middle (the tab 22 out, 30 along)
-UT_RAIL_X = (330.0, 620.0, 900.0, 1110.0, 1250.0, 1520.0, 1680.0)
+UT_RAIL_X = (330.0, 620.0, 900.0, 1110.0, 1250.0, 1520.0, 1660.0)
+UT_KNEE_X = 1600.0        # behind this the rear floor's knee runs inboard of
+#                           the rail (fs_frame.rear_floor): the tab is on it
 UT_CROSSES = ("Seat cross", "MH base", "Rear bay floor cross 1",
               "Rear bay floor cross 2", "Rear bottom")
 
@@ -500,7 +502,8 @@ def mount_specs(g):
     rr = _member(g, "Rear lower rail L")
     out = []
     for x in UT_RAIL_X:
-        nm = "Lower rail" if x <= rr["points"][0][0] else "Rear lower rail"
+        nm = "Lower rail" if x <= rr["points"][0][0] else \
+            "Rear lower rail" if x < UT_KNEE_X else "Rear floor knee"
         out += [(f"{nm} L", (0.0, -1.0, 0.0)), (f"{nm} R", (0.0, 1.0, 0.0))]
     for nm in UT_CROSSES:
         out.append((nm, (-1.0, 0.0, 0.0)))
@@ -514,7 +517,7 @@ def mount_points(g):
     for nm, lat in mount_specs(g):
         m = _member(g, nm)
         a, b = m["points"][0], m["points"][-1]
-        if "rail" in nm:
+        if len(pts) < 2 * len(UT_RAIL_X):
             x = UT_RAIL_X[len(pts) // 2]
             at = (x, _y_on(m, x), a[2])
         else:
@@ -2075,8 +2078,10 @@ def panel_openings(g, P):
     front = suspension_obstacles("front") + hw
     wm = wing_mount_obstacles(g)
     front = front + wm
+    import fs_lugs
     rear = suspension_obstacles("rear") + hw + member_obstacles(
-        g, TS_COVER_MEMBERS) + rear_wing_obstacles() + wm
+        g, TS_COVER_MEMBERS) + rear_wing_obstacles() + wm + \
+        fs_lugs.obstacles(fs_lugs.laid())
     for nm, p in P.items():
         obs = rear if nm == "TS cover" else front
         p["openings"] = openings(p["plane"], p["outline"], obs)
@@ -2198,6 +2203,15 @@ def fasteners(g, P, floor=None):
                                   m.get("former") or 0.0)
             bends.append((m["name"], np.asarray(q[i], float),
                           t + TAB_W / 2.0 + 2.0))
+    # nor on a bolted member's end: the tube stops at its joint, and the
+    # joint is in the way of a tab on the tubes beside it
+    import fs_lugs as J
+    lugs, stops = [], []
+    for j, s_b in J.laid():
+        st = J.stations(j, s_b)
+        lugs.append((j["name"], j["p"], j["p"] + j["u"] * st["tail"], 25.0))
+        stops.append((j["member"]["name"], j["p"],
+                      st["tail"] + TAB_W / 2.0 + 2.0))
     allp = [(k, q) for k, q in items]
     for k, q in list(P.items()):
         if not q.get("symmetric"):
@@ -2220,7 +2234,7 @@ def fasteners(g, P, floor=None):
                         NODE_CLEAR:
                     continue
                 if any(bn == mn and np.linalg.norm(q - bv) < reach
-                       for bn, bv, reach in bends):
+                       for bn, bv, reach in bends + stops):
                     continue
                 du = (b - a) / L * (TAB_W / 2.0)
                 top = max(pl.h(q + du), pl.h(q - du), pl.h(q)) + r
@@ -2256,7 +2270,7 @@ def fasteners(g, P, floor=None):
                     continue
                 # the tab's plate (and its web) clear of every tube: each
                 # stands WELD_GAP off its own
-                if _tab_hits(pl, c, d2, lat, l0, gap, segs, others, r):
+                if _tab_hits(pl, c, d2, lat, l0, gap, segs + lugs, others, r):
                     continue
                 cand.append({"member": mn, "at": q, "gap": gap, "r": r,
                              "c": c, "dir": d2, "lat": lat, "l0": l0,

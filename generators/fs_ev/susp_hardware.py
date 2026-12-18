@@ -123,7 +123,7 @@ def lock_nut(size, at=None):
     if size in NUT_7042:
         return "iso7042", NUT_7042[size]
     return "iso7040", NUT_7040[size]
-PITCH = {"M6": 1.0, "M8": 1.25, "M12": 1.75}
+PITCH = {"M6": 1.0, "M8": 1.25, "M10": 1.5, "M12": 1.75}
 
 
 def unit(v):
@@ -142,7 +142,7 @@ def mir(p, side):
     return p if side == "L" else p * np.array([1, -1, 1.0])
 
 
-WASHER_T = {"M6": 1.6, "M8": 1.6, "M12": 2.5}   # ISO 7089 h
+WASHER_T = {"M6": 1.6, "M8": 1.6, "M10": 2.0, "M12": 2.5}   # ISO 7089 h
 
 
 def bolt_stack(grip, size):

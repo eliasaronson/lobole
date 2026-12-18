@@ -506,6 +506,22 @@ def main():
         critical(d, data, str(st.out))
     with st.step("attached and sourced (requirements)"):
         held(d, data, st)
+    # (last: it puts the RPE's hull in the open car, which is not saved)
+    with st.step("what hangs on the main hoop and its braces (T 3.8.7)"):
+        import fs_car as K
+        import fs_sight
+        hi = fs_sight.hoop_items(d, K.stage_graph())
+        data["hoop_items"] = hi
+        data["rules"].append(R.report("T 3.8.7", hi["pass"], {
+            "braced": len(hi["braced"]), "alone": len(hi["alone"]),
+            "outside": {r["item"]: {k: r[k] for k in (
+                "outside_mm", "on", "hangs_from")} for r in hi["outside"]},
+            "control": hi["control"]},
+            "every part with a joint on the main hoop or its braces. "
+            "Read: one that is joined to another member of the frame too "
+            "is braced by it; one that is not, and what hangs from it, "
+            "stays inside the RPE's hull (check_containment); the brake "
+            "light is the control seen outside", by="fs_sight (app)"))
     CS.finish(st, data)
 
 

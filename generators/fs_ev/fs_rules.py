@@ -637,8 +637,9 @@ RULES = [
          "180 deg round there", {"d_mm": 4.5}, "geo", "fs_frame",
          note="fs_frame.inspection_holes: a Hole on each hoop's left leg"),
     Rule("T 3.8.7", "items outside the RPE on the main hoop or its braces "
-         "braced against rollover bending", {}, "geo", "fs_frame",
-         note="not checked: fs-frame-rules"),
+         "braced against rollover bending", {}, "geo", "fs_sight",
+         note="fs_sight.hoop_items: the car's joints on those tubes, each "
+         "item against the RPE"),
     Rule("T 3.9.3", "side-view bends of the main hoop above its upper "
          "attachment braced to the bracing support", {}, "n/a", "fs_frame",
          note="the main hoop is plane and vertical (T 3.9.2's row, 0 deg): "

@@ -24,7 +24,7 @@ KEEP = ("Standard parts",)      # the app's folders: never re-filed
 # (folder, pattern on the tab's name), first match wins
 RULES = [
     ("Skeleton", r"^Skeleton"),
-    ("Frame", r"^chassis_|^Frame tabs"),
+    ("Frame", r"^chassis_|^Frame tabs|^Frame joint"),
     ("Suspension tabs", r"^tab_"),
     ("Wishbones and links", r"^(lca|uca|tierod|pushrod|droplink)_"),
     ("Rockers, dampers, ARB", r"^(rocker|damper_body|damper_shaft|"

@@ -1259,10 +1259,20 @@ def place_routes(d, D, log=print):
                 if right:
                     at = M @ at
                 try:
-                    best = min(((float(np.linalg.norm(
+                    near = sorted((float(np.linalg.norm(
                         np.asarray(c["at_mm"]) - at)), k)
-                        for k, c in enumerate(cands[cs["on"]])),
-                        default=None)
+                        for k, c in enumerate(cands[cs["on"]]))
+                    best = near[0] if near else None
+                    if cs["on"] != "shroud":
+                        # the nearest whose spacer has a way to the tube
+                        # (one over the rail may have the TS cover or a
+                        # joint's fork under it)
+                        best = next((b for b in near if b[0] <= NEAR_SITE and
+                                     any(spacer_way(
+                                         d, cands[cs["on"]][b[1]], S, h,
+                                         COOLANT.rigid,
+                                         CAP_T if cs.get("ear") else None)
+                                         is None for h in (1, -1))), best)
                     if best is None or best[0] > NEAR_SITE:
                         raise RuntimeError(
                             f"no site within {NEAR_SITE:g} mm of "

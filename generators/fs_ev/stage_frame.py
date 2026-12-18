@@ -50,6 +50,7 @@ import fs_templates as T       # noqa: E402
 import fs_frame as F           # noqa: E402
 import fs_frame_beam as B      # noqa: E402
 import fs_frame_fem as M       # noqa: E402
+import fs_lugs as J            # noqa: E402
 from lobole import stages      # noqa: E402
 from lobole.client import Client  # noqa: E402
 
@@ -697,21 +698,22 @@ def design_rule_id(key):
 DESIGN_RULE_IDS = [design_rule_id("car " + n) for n, _ in B.car_cases()]
 
 
-def joint_rows(g, data, rules):
+def joint_rows(g, data, rules, laid=None):
     """T 3.16.1 / 3.16.3 / 3.16.4 and the harness's anchors (T 4.5.2,
     4.5.3) by hand (fs_joints): the attachments' CAPACITY, which the beam
     study's member forces (the demand, kept beside it) do not give. Drops
     a demand-only T 3.16.1 row a cached beam study carried."""
-    import fs_joints as J
+    import fs_joints as FJ
     rules[:] = [r for r in rules if r["id"] != "T 3.16.1"]
     dem = (data.get("beam") or {}).get("bolted_demand") or {}
-    bj = J.bolted_joints(g, F.is_bolted)
+    bj = FJ.bolted_joints(g, laid or J.layout(g))
     data["bolted_joints"] = bj
     rules.append(R.report("T 3.16.1", bj["pass"], {
         "least_capacity_n": bj["least_n"], "at": bj["least_at"],
         "limited_by": bj["limited_by"], "ends": bj["count_ends"],
         "largest_demand_n": dem.get("largest_axial_n"),
         "demand_member": dem.get("member"),
+        "node_weld_with_the_bolts_as_a_free_arm": bj["weld_with_arm"],
         "negative_control_single_shear_m10_n":
         bj["negative_control"]["n"]}, bj["how"], by="fs_joints (hand)"))
     rules.append(R.report("T 3.16.3", all(
@@ -728,7 +730,7 @@ def joint_rows(g, data, rules):
         "one M10 8.8 on the tube's centreline only at the main hoop's "
         "bracing (the rear top and the harness struts are not its "
         "supports: T 1.1.15)", by="fs_joints"))
-    ha = J.harness_anchors(g)
+    ha = FJ.harness_anchors(g)
     data["harness_anchors"] = ha
     for k, nm in (("shoulder_tab", "shoulder tab"), ("lap_eye", "lap eye")):
         rules.append(R.report("T 4.5.3", ha[k]["pass"], {
@@ -740,7 +742,7 @@ def joint_rows(g, data, rules):
         ha["t_4_5_2"]["reading"], by="fs_joints"))
     import fs_controls as C
     hr = C.cockpit(g)[4]
-    hc = J.head_restraint_corner(hr)
+    hc = FJ.head_restraint_corner(hr)
     data["head_restraint_corner"] = hc
     rules.append(R.report("T 5.7.3", hc["pass"], {
         "case": "890 N at the plate's corners (hand)",
@@ -865,13 +867,63 @@ def accumulator_tabs(d, g, data, asm):
     return kg
 
 
-def lift_check(d, g, data):
-    """EV 5.3.1: the accumulator comes out of the car STRAIGHT UP once the
-    bolted members are off. fs_accumulator's container shell (floor, walls,
+def build_joints(d, g, data):
+    """The bolted joints as bodies (fs_lugs): the members cut to them in
+    `Frame`, the forks, the tongues and the washers as parts of their own."""
+    laid = J.layout(g)
+    d.call("set_active_part", part="Frame")
+    J.trim_members(d, laid)
+    J.build_forks(d, g, laid)
+    J.build_tongues(d, g, laid)
+    J.build_washers(d, laid)
+    d.call("set_active_part", part="Frame")
+    return laid
+
+
+def joint_masses(d, data):
+    """The joints' parts weighed, added to the frame's mass; their bolts and
+    nuts are the car's hardware."""
+    kg = {}
+    for part in J.PARTS.values():
+        d.call("set_active_part", part=part)
+        kg[part] = round(d.call("mass_properties")["total"]["mass_g"]
+                         / 1000.0, 3)
+    d.call("set_active_part", part="Frame")
+    m = data["mass"]
+    m["tubes_kg"] = m["frame_kg"]
+    m["joints_kg"] = kg
+    m["frame_kg"] = round(m["tubes_kg"] + sum(kg.values()), 2)
+
+
+def joint_clashes(d, data, occ):
+    """The joints against the frame, each other and the templates."""
+    mine = [occ[p] for p in J.PARTS.values()]
+    # (not the aero box, which holds the car, nor the helmet's lines, which
+    # are drawn between the frame's nodes)
+    others = [o for p, o in occ.items() if p not in J.PARTS.values() and
+              not p.startswith(("Helmet line", "Aero box"))]
+    pairs = [{"a": a, "b": b} for i, a in enumerate(mine)
+             for b in mine[i + 1:] + others]
+    r = d.request("interference", {"pairs": pairs}, timeout=600.0)
+    rows = [{"a": c["a_name"], "b": c["b_name"],
+             "volume_mm3": c.get("volume_mm3")}
+            for c in r["answers"] if c["clash"]]
+    data["checks"]["joint_clashes"] = {"pairs": len(pairs), "clashes": rows}
+    return rows
+
+
+LIFT_TILT_DEG = 4.0      # a hoist's line (see lift_check)
+
+
+def lift_check(d, g, data, laid):
+    """EV 5.3.1: the accumulator comes out of the car along one straight
+    line, LIFT_TILT_DEG rearward of plumb (its front brackets pass the
+    forks on the harness bar and the hoop's top, 15 mm behind them at the
+    bar's height), once the bolted members are off. fs_accumulator's container shell (floor, walls,
     lid and what is fixed outside them) and its brackets, built by its own
     functions, against the WELDED members near it (each built un-coped
     against what is not in the set, so the check is conservative), by
-    check_insertion along +z. The negative control keeps the harness struts
+    check_insertion. The shell's negative control keeps the harness struts
     welded and must fail."""
     import fs_accumulator as A
     import stage_accumulator as SA
@@ -905,16 +957,25 @@ def lift_check(d, g, data):
                former_radii_mm=F.FORMERS)
         F.build(d, sub)
         parts[tag] = (name, [m["name"] for m in sub.members])
+    # the forks that stay on the car
+    stay = [(j, s) for j, s in laid if j["host"] is None]
+    name = "Frame joint forks that stay"
+    J.build_forks(d, g, stay, part=name)
+    parts["forks"] = (name, [j["name"] for j, _ in stay])
     d.call("add_assembly", name="Accumulator lift-out")
     d.call("set_active_part", part="Accumulator lift-out")
     o = {"shell": SA.occ(d, "TSAC shell", "TSAC shell"),
          "mounts": SA.occ(d, "TSAC mounts", "TSAC mounts")}
     for tag, (name, _) in parts.items():
         o[tag] = SA.occ(d, name, name)
-    ax = {"origin_mm": [0, 0, 0], "direction": [0, 0, 1]}
+    tilt = math.radians(LIFT_TILT_DEG)
+    ax = {"origin_mm": [0, 0, 0],
+          "direction": [math.sin(tilt), 0.0, math.cos(tilt)]}
     rows = []
     for what in ("shell", "mounts"):
-        for tag in ("welded", "control"):
+        for tag in ("welded", "forks", "control"):
+            if tag == "control" and what == "mounts":
+                continue      # (the brackets stop short of the struts)
             t = time.time()
             r = d.call("check_insertion", a=o[what], b=o[tag],
                        entry="positive", axis=ax, rotations=1)
@@ -923,15 +984,14 @@ def lift_check(d, g, data):
                          "interfering_mm": r.get("interfering_mm"),
                          "travel_mm": r.get("travel_mm"),
                          "error": r.get("error"),
-                         "expected": tag == "welded",
+                         "expected": tag != "control",
                          "wall_s": round(time.time() - t, 1)})
             print(f"   {what} past {tag}: pass={r.get('pass')} "
                   f"({time.time() - t:.1f} s)")
-    data["lift_check"] = {"rows": rows, "members": {k: v[1] for k, v in
+    data["lift_check"] = {"tilt_deg": LIFT_TILT_DEG, "rows": rows, "members": {k: v[1] for k, v in
                                                     parts.items()},
                           "ok": all(bool(x["pass"]) == x["expected"]
-                                    for x in rows if x["lifted"] ==
-                                    "TSAC shell")}
+                                    for x in rows)}
     return data["lift_check"]["ok"]
 
 
@@ -1027,10 +1087,11 @@ def main():
             {"choice": "accumulator lift-out path: the main hoop braces are "
              "BOLTED at both ends, one M10 8.8 on the tube centreline (T "
              "3.16.4), as are the rear top cross, its V's and the harness "
-             "plane V, and the harness struts (two M8 8.8 + 2 mm backing "
-             "plates an end, T 3.16.3: they crossed over the container); "
-             "each bolted joint is checked at 30 kN (T 3.16.1) "
-             "against the beam model's largest axial force. Routing the "
+             "plane V, and the harness struts (two M8 8.8 and ISO 7093-1 "
+             "washers an end, T 3.16.3: they crossed over the container); "
+             "each is a tongue in the member's end between two cheeks "
+             "welded to the node, open along the member's way out, and "
+             "checked at 30 kN (T 3.16.1). Routing the "
              "braces outboard of the box is not possible from the hoop's "
              "top, so bolting is the compliant and lighter choice",
              "rule": "T 3.16.4, T 3.16.3, T 3.16.1, EV 5.3.1"},
@@ -1094,8 +1155,11 @@ def main():
 
     with st.step("build the frame in the app"):
         build_frame(d, g, data)
+    with st.step("the bolted joints"):
+        laid = build_joints(d, g, data)
     with st.step("shop checks (geometry, tube, frame, mass, cut list)"):
         shop_checks(d, g, data)
+        joint_masses(d, data)
     with st.step("templates"):
         made = T.build(d, L)
         # the negative control's line, a main hoop 10 mm lower
@@ -1105,7 +1169,12 @@ def main():
               (L["fh_top"][0], 0.0, L["fh_top"][1]), T.ROD_R)
         made["Helmet line front (MH -10)"] = "negative control"
     with st.step("assembly and requirements"):
-        occ, asm, reqs = assembly_and_requirements(d, g, data, made)
+        occ, asm, reqs = assembly_and_requirements(
+            d, g, data, list(made) + list(J.PARTS.values()))
+    with st.step("the joints against the frame and the templates"):
+        hit = joint_clashes(d, data, occ)
+        if hit:
+            raise SystemExit(f"a bolted joint stands in something: {hit}")
     with st.step("accumulator tabs (fs_accumulator.mounts)"):
         tabs_kg = accumulator_tabs(d, g, data, "Frame and templates")
         data["mass"]["tabs_kg"] = round(tabs_kg, 3)
@@ -1124,7 +1193,7 @@ def main():
                  "cases"):
         beam = beam_studies(d, g, data, rules, st)
         sizes_row(g, data, rules, beam)
-        joint_rows(g, data, rules)
+        joint_rows(g, data, rules, laid)
         if beam:
             print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; "
                   f"over: {beam['over'] or 'none'}")
@@ -1140,12 +1209,13 @@ def main():
             "and models tabs as 1000x-stiff beams; the app by a least-"
             "squares rotation and exact rigid links"}
     with st.step("accumulator lift-out (check_insertion, shell)"):
-        ok = lift_check(d, g, data)
+        ok = lift_check(d, g, data, laid)
         rules.append(R.report("EV 5.3.1", ok, {
             "rows": [(x["lifted"], x["past"], x["pass"])
                      for x in data["lift_check"]["rows"]]},
-            "the TSAC shell lifts straight up past every welded member "
-            "once the bolted ones are off; with the harness struts welded "
+            "the TSAC's shell and mounts lift out along a straight line "
+            f"{LIFT_TILT_DEG:g} deg rearward of plumb past every welded "
+            "member and every joint's fork once the bolted ones are off; with the harness struts welded "
             "it does not (the control)", by="stage_frame (app)"))
     data["rules"] = rules
     fails = [r for r in rules if r["result"] == "FAIL"]
