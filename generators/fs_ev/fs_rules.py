@@ -1111,6 +1111,9 @@ DESIGN = [
     Rule("dyn setup_is_the_solve",
          "fs_dynamics target setup_is_the_solve", {}, "calc",
          "fs_dynamics"),
+    Rule("dyn brake_front_leads_pct",
+         "the balance bar as set: the fronts lock first at every speed "
+         "(fs_brakes.set_balance)", {}, "calc", "fs_brakes"),
 ]
 
 # the digest's ids a carried row answers besides its own (Rule.covers),

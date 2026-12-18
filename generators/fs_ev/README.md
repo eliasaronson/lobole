@@ -5461,7 +5461,7 @@ app's):
 |---|---|---|---|
 | ride frequency | 3.64 Hz front, 3.09 rear | 3.5 / 3.25 +- 0.2 | pass |
 | front jounce, 1.5 g braking at top speed with its downforce | 14.1 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.2 mm (static 44.0; the CFD's ClA 1.55 at 52.7 % front) | >= 10 | pass |
+| front wing's clearance in that case | 10.3 mm (static 44.0; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
 | roll gradient at the suspension | 0.45 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.2 % | 50.2 +- 1.5 | pass |
 | its span over the arms' holes | **49.3 - 53.7 %** | reaches 46 and 54 | **fail** |
@@ -5470,12 +5470,30 @@ app's):
 | wheel hop's damping (15 Hz) | 0.29 / 0.34 | >= 0.25 | pass |
 | roll damping at the low-speed setting | 0.89 | 0.6-0.9 | pass |
 | understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.009 / +0.015 / +0.023 deg/g | 0 to +1 | pass |
-| the limit: front first by | 2.1 / 2.4 / 2.96 % at 10 / 20 / 30 m/s | 0-3 % | pass |
+| the limit: front first by | 2.1 / 2.4 / 2.88 % at 10 / 20 / 30 m/s (2.96 at 30 on round 19's CFD) | 0-3 % | pass |
 | the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 25.7 / 22.9 mm; 1.7 / 6.8 mm; 169 / 141 MPa | | pass |
 
 Roll stiffness at the suspension 781 N m/deg front (springs 585, bar
 196) and 634 rear (469, 166). The limit's 2.96 % at 30 m/s is 0.04 under
 its band's end: a kilogram on the rear could tip it.
+
+**The hairpin: not met** (round 20, `stage_car_dynamics.turning_circle`,
+the design row `dyn turning_circle_mm`). D 6.1.3's hairpins are 9 m
+outside diameter, read here at the car's outermost point: the car turning
+at walking pace about a point on the rear axle's line, the front axle at
+the mean of its wheels' angles at the rack's stop (23.3 deg: 24.99 inner,
+21.60 outer), the centre 3577 mm off the centreline. The outer front
+tire sweeps **9.16 m**, the front wing's outer endplate **9.75 m**, the
+rear tire 8.56 and the rear wing 8.59. 9 m at the wing needs a mean lock
+of ~26.5-27 deg, or the wing ~350 mm narrower a side; neither is in the
+corner. The lock is what the corner clears: at the outer lock in droop
+the tie rod passes the motor's rear cover by ~3 mm, at the inner in bump
+the lower wishbone's rear leg the rim by 4.8, and stage B searched again
+for 26 / 27 / 28 deg (`fs_hardpoints.py --stage-b-front`) leaves those
+2.0 / 1.2 / 0.4 mm and 3.5 / 2.1 / 0.7 mm. The rack's travel is not the
+limit (its housing meets the chassis at +-38.8 mm). So the row fails and
+says by how much; what would move it is a corner with more room inside
+the rim (the motor's cover), not a steering number.
 
 **The front wing's clearance under braking** is held by the wing's
 height, not the springs: it wanted the front's wheel rate ~62 N/mm (a

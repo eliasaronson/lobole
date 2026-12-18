@@ -30,6 +30,11 @@ import fs_brakes as FB            # noqa: E402
 import fs_dynamics as DY          # noqa: E402
 
 
+# the fronts lead the rears to the lock by at least this much of the
+# braking force at every speed (fs_brakes.set_balance)
+BRAKE_LEAD_MIN_PCT = 0.5
+
+
 def bound_of(k, r, tgt):
     """The requirement's bound for row r of target k (tgt: its TARGETS
     row, None for the rows that hold the committed SETUP)."""
@@ -101,13 +106,41 @@ def main():
         out = DY.check(car=car)
     rows = requirements(out)
     with st.step("the brake test: the pedal force that locks each axle"):
-        lock = FB.lock_forces(car, CS.data_of("controls")["pedals"],
-                              CS.data_of("corner")["brake"])
+        pedals = CS.data_of("controls")["pedals"]
+        brake = CS.data_of("corner")["brake"]
+        # the bar set so the fronts lock first at every speed (the
+        # downforce moves the ideal forward: fs_brakes.set_balance)
+        bal = FB.set_balance(out["inputs"], pedals, brake)
+        lock = FB.lock_forces(car, pedals, brake, bar_set=bal["bar"])
+        lock["set_balance"] = bal
+        lock["set_front_share"] = bal["front_share"]
+        lock["bar_set"] = bal["bar"]
+    # the bar's balance: the fronts lock first at every speed
+    for r in bal["by_speed"]:
+        at = f"{r['v_m_s']:g} m/s"
+        var = "dyn_" + re.sub(r"[^a-z0-9]+", "_",
+                              f"brake_front_leads_pct_{at}").strip("_")
+        b = {"kind": "at_least", "value": BRAKE_LEAD_MIN_PCT}
+        value = float(f"{r['front_leads_pct']:.6g}")
+        rows.append({"name": f"dynamics: brake_front_leads_pct ({at})",
+                     "variable": var, "value": value, "bound": b,
+                     "unit": "%", "rule": "dyn brake_front_leads_pct",
+                     "summary": "the balance bar as set: the front's share "
+                     "of the braking over the ideal at this speed (the "
+                     "fronts lock first; fs_brakes.set_balance)",
+                     "state": "pass" if holds(b, value) else "fail"})
     states = {}
     for r in rows:
         states[r["state"]] = states.get(r["state"], 0) + 1
     CS.finish(st, {
-        "extra_rules": DY.rule_rows(out),
+        "extra_rules": DY.rule_rows(out) + [
+            {"id": "dyn brake_front_leads_pct",
+             "summary": "the balance bar as set: the fronts lock first at "
+             "every speed", "result": "pass" if bal["pass"] else "FAIL",
+             "value": {"front_share": bal["front_share"], "bar": bal["bar"],
+                       "least_lead_pct": bal["least_front_leads_pct"],
+                       "by_mu_sens": bal["least_lead_by_mu_sens_pct"]},
+             "how": bal["how"]}],
         # the car these numbers are of: car_mass' read of car_joints'
         # project (car_rules holds it to the project it reports into)
         "read_project": car.get("read_project"),

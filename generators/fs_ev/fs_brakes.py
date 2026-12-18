@@ -748,7 +748,7 @@ def _arc_radius(chord, length):
 LOCK_PEDAL_MAX_N = 2000.0             # T 6.1.10
 
 
-def lock_forces(car, pedals, brake, mu=None, shares=None):
+def lock_forces(car, pedals, brake, mu=None, shares=None, bar_set=None):
     """The pedal force (N) at which each axle locks, regeneration off.
 
     `car`: car_mass' data (the mass, CoG and front share with the driver);
@@ -794,7 +794,9 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
     in_range = 0.5 - b <= s_ideal <= 0.5 + b
     if shares is None:
         shares = sorted({0.5 - b, 0.5, 0.5 + b}
-                        | ({round(s_ideal, 3)} if in_range else set()))
+                        | ({round(s_ideal, 3)} if in_range else set())
+                        | ({round(bar_set, 3)} if bar_set is not None
+                           else set()))
     rows = []
     for sf in shares:
         cf, cr = kf * sf, kr * (1.0 - sf)
@@ -825,9 +827,11 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
     neg = min(rows, key=lambda r: r["front_share"])
     neg_ok = (neg["first_to_lock"] == "rear" and neg["all_four_n"]
               == neg["front_lock_n"] > neg["rear_lock_n"])
-    # the pedal force for 1.5 g on the tires with the bar at the ideal
-    # balance (at its nearer end when it does not reach it)
-    s_set = min(max(s_ideal, 0.5 - b), 0.5 + b)
+    # the pedal force for 1.5 g on the tires with the bar where it is set
+    # (set_balance), else at the ideal balance (at its nearer end when it
+    # does not reach it)
+    s_set = min(max(s_ideal if bar_set is None else bar_set, 0.5 - b),
+                0.5 + b)
     pedal_1_5g = 1.5 * W / (kf * s_set + kr * (1.0 - s_set))
     return {
         "pass": least["all_four_n"] <= LOCK_PEDAL_MAX_N and neg_ok,
@@ -860,6 +864,108 @@ def lock_forces(car, pedals, brake, mu=None, shares=None):
         "first axle locks where its brake force meets mu of its load under "
         "the deceleration both brake; the second at mu of its load at mu g "
         "(fs_brakes.lock_forces)"}
+
+
+# --- the balance the bar is SET to: the fronts lock first at every speed ---
+# The ideal balance (both axles at mu together) moves with speed: the
+# downforce adds load at the CFD's front share (more front than the
+# weight's), and the deceleration it allows moves more weight forward. A
+# bar set at the static ideal leaves the rear locking first from speed:
+# the car turns round under hard braking. So the bar is set at the most
+# front-heavy ideal over the speed range and the tires' load sensitivity
+# (none to fs_dynamics.MU_SENS_SWEEP's most), BALANCE_MARGIN over it:
+# with the nominal sensitivity the fronts lock first by more.
+BALANCE_MARGIN = 0.015          # of the braking force, over the worst ideal
+BALANCE_SPEEDS_M_S = (0.0, 10.0, 15.0, 20.0, 25.0, 30.0, 33.3)
+
+
+def ideal_share_at(dyn_in, v, mu=None, sens=None):
+    """The front's share of the braking force at which both axles reach
+    their grip together at speed `v` (m/s), with the downforce (the CFD's
+    ClA and front share, fs_dynamics' inputs) and each tire's friction
+    falling with its load (fs_dynamics.MU_SENS). Quasi-static, rigid.
+    Returns (share, deceleration in g, front load N, rear load N)."""
+    import fs_dynamics as DY
+    import fs_spec as S
+    mu = dyn_in["mu"] if mu is None else mu
+    sens = DY.MU_SENS if sens is None else sens
+    m, h = dyn_in["m"], dyn_in["cg"][2]
+    L = S.WHEELBASE_MM
+    W = m * S.G
+    df = 0.5 * DY.RHO * dyn_in["cla"] * v * v
+    af = dyn_in["aero_front"]
+    fz0 = {"front": W * dyn_in["front"] / 2.0,
+           "rear": W * (1.0 - dyn_in["front"]) / 2.0}
+    a_g = mu
+    for _ in range(60):
+        dW = m * a_g * S.G * h / L
+        Nf = W * dyn_in["front"] + df * af + dW
+        Nr = W * (1.0 - dyn_in["front"]) + df * (1.0 - af) - dW
+        muf = mu * (1.0 - sens * (Nf / 2 - fz0["front"]) / fz0["front"])
+        mur = mu * (1.0 - sens * (Nr / 2 - fz0["rear"]) / fz0["rear"])
+        Ff, Fr = muf * Nf, mur * Nr
+        a_new = (Ff + Fr) / W
+        if abs(a_new - a_g) < 1e-9:
+            break
+        a_g = a_new
+    return Ff / (Ff + Fr), a_g, Nf, Nr
+
+
+def set_balance(dyn_in, pedals, brake):
+    """The bar's setting and the front's share of the braking it gives:
+    BALANCE_MARGIN over the most front-heavy ideal over the speeds, and at
+    each speed by how much the front leads (its share less the ideal:
+    positive, the fronts lock first) and the line pressures for that
+    deceleration."""
+    import fs_controls as CT
+    import fs_dynamics as DY
+    gains, _ = CT.circuit_gains(brake)
+    areas = pedals["bore_areas_mm2"]
+    vs = sorted(set(BALANCE_SPEEDS_M_S) | {round(dyn_in["v_top"], 1)})
+    rows = []
+    for v in vs:
+        s, a_g, nf, nr = ideal_share_at(dyn_in, v)
+        rows.append({"v_m_s": v, "ideal_front_share": round(s, 4),
+                     "decel_g": round(a_g, 3), "front_load_n": round(nf),
+                     "rear_load_n": round(nr)})
+    # the most front-heavy ideal of any tire the dynamics sweep (and a
+    # rigid one: no load sensitivity, where the downforce's front share
+    # moves the ideal forward with speed)
+    sens_all = (0.0,) + tuple(DY.MU_SENS_SWEEP)
+    worst = max(ideal_share_at(dyn_in, v, sens=sv)[0]
+                for v in vs for sv in sens_all)
+    share = worst + BALANCE_MARGIN
+    bar = CT.bar_for_share(share, gains, areas)
+    b = CT.BIAS_RANGE
+    in_range = 0.5 - b <= bar <= 0.5 + b
+    for r in rows:
+        r["front_leads_pct"] = round(100.0 * (share
+                                              - r["ideal_front_share"]), 2)
+        # at the lock: the braking force mu (Nf + Nr) split by the bar
+        f_tot = r["decel_g"] * dyn_in["m"] * DY.G
+        r["line_bar"] = {"front": round(share * f_tot / gains["front"]
+                                        * 10.0, 1),
+                         "rear": round((1 - share) * f_tot / gains["rear"]
+                                       * 10.0, 1)}
+    # the sensitivity: the fronts still first with the tire's load
+    # sensitivity at the dynamics' sweep's ends
+    sweep = {f"{sv:g}": round(100.0 * (share - max(
+        ideal_share_at(dyn_in, v, sens=sv)[0] for v in vs)), 2)
+        for sv in sens_all}
+    return {"front_share": round(share, 4), "bar": round(bar, 3),
+            "bar_in_range": in_range, "margin": BALANCE_MARGIN,
+            "worst_ideal": round(worst, 4),
+            "least_front_leads_pct": min(r["front_leads_pct"] for r in rows),
+            "by_speed": rows, "least_lead_by_mu_sens_pct": sweep,
+            "pass": in_range and min(r["front_leads_pct"]
+                                     for r in rows) > 0.0
+            and min(sweep.values()) > 0.0,
+            "how": "the bar set BALANCE_MARGIN over the most front-heavy "
+            "ideal balance from standstill to top speed, the downforce at "
+            "the CFD's ClA and front share, the tires' friction falling "
+            "with load (fs_dynamics.MU_SENS), quasi-static and rigid; "
+            "the downforce's shift with pitch is not modelled (the CFD is "
+            "at the static ride height; fs_brakes.set_balance)"}
 
 
 def lock_line(lk):
