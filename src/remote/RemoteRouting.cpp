@@ -271,7 +271,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "`to` (node ids or names) bound a chain's search. Answers `supports` "
      "[{window_mm, from, to, candidates best first (seated before stood "
      "off, then nearest the window's middle) {at_mm, s_mm, branch, "
-     "direction, on, foot_mm, normal, offset_mm, stand_off_mm (0 when it "
+     "direction, on, body (its index), foot_mm, normal, offset_mm, "
+     "stand_off_mm (0 when it "
      "seats), clearance_mm?, clear_of?, spans_mm [before, after]}, "
      "chosen?}], `chosen` (one per support, keeping the spacing where any "
      "choice can), `unsupported` [{support, window_mm, why, nearest?, "
@@ -304,8 +305,10 @@ static constexpr MethodDoc RoutingMethods[] = {
      "`fasten` {size, standard? (iso4762)}, bolted through its `bolt` "
      "frame and the holes already there (fit_fastener {through}). The sites "
      "are "
-     "`sites` [{at_mm, on}] (route_clip_sites' candidates: each judged "
-     "again where it is, refused naming the rule it breaks), or, without, "
+     "`sites` [{at_mm, on, body?}] (route_clip_sites' candidates: each "
+     "judged again where it is, refused naming the rule it breaks, or the "
+     "bodies when two under `on` hold it and `body` names neither), or, "
+     "without, "
      "the ones route_clip_sites chooses for `on` and `spacing_mm` (a "
      "support with no site refuses the call, naming it). A site that "
      "stands off its surface is refused unless `spacer` {part, frame (on "
@@ -1713,11 +1716,11 @@ ui::ClipRouteAsk ClipRouteArg(ui::AppState& state, const RpcParams& p) {
       const json& sj = v[i];
       const std::string what = "sites[" + std::to_string(i) + "]";
       if (!sj.is_object() || !sj.contains("at_mm") || !sj.contains("on"))
-        throw std::runtime_error(what + " is {at_mm, on}");
+        throw std::runtime_error(what + " is {at_mm, on, body?}");
       for (auto it = sj.begin(); it != sj.end(); ++it)
-        if (it.key() != "at_mm" && it.key() != "on")
+        if (it.key() != "at_mm" && it.key() != "on" && it.key() != "body")
           throw std::runtime_error(what + ": unknown key '" + it.key() +
-                                   "' (it takes at_mm and on)");
+                                   "' (it takes at_mm, on and body)");
       const json& at = sj.at("at_mm");
       if (!at.is_array() || at.size() != 3 ||
           !std::all_of(at.begin(), at.end(),
@@ -1727,6 +1730,14 @@ ui::ClipRouteAsk ClipRouteArg(ui::AppState& state, const RpcParams& p) {
       site.atMm = {at[0].get<double>(), at[1].get<double>(),
                    at[2].get<double>()};
       site.on = PathArg(state, a, sj.at("on"), what + ".on");
+      if (sj.contains("body")) {
+        const json& bj = sj.at("body");
+        if (!bj.is_number_unsigned() &&
+            !(bj.is_number_integer() && bj.get<int64_t>() >= 0))
+          throw std::runtime_error(what + ".body is a body's index in `on`'s "
+                                          "part, as get_state lists them");
+        site.body = sj.at("body").get<size_t>();
+      }
       ask.sites.push_back(std::move(site));
     }
   } else if (ask.search.on.empty()) {
@@ -1767,6 +1778,7 @@ RouteClipSite ClipSiteOf(const route::SiteCandidate& c) {
   o.direction = Xyz(c.direction);
   if (!c.on.empty()) {
     o.on = c.on;
+    o.body = c.onBody;
     o.foot_mm = Xyz(c.foot);
     o.normal = Xyz(c.normal);
     o.offset_mm = c.offsetMm;

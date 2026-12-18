@@ -526,6 +526,14 @@ std::string FindSites(ClipPlan& plan, const route::Progress& progress = {}) {
       size_t leaf = SIZE_MAX;
       double bestOffset = std::numeric_limits<double>::infinity();
       route::SiteCandidate best;
+      // a body as a refusal names it: its occurrence's path and its index
+      const auto label = [](const route::FieldLeaf& l) {
+        return std::format("'{}' body {}", l.path, l.body) +
+               (l.bodyName.empty() ? "" : " ('" + l.bodyName + "')");
+      };
+      std::string under; // the bodies `on` has, for a `body` it has not
+      bool named = false;
+      std::vector<std::string> holding; // the bodies that hold it here
       for (size_t k = 0; k < s.on->Leaves().size(); k++) {
         const route::FieldLeaf& l = s.on->Leaves()[k];
         std::vector<uint64_t> path{l.root};
@@ -533,18 +541,42 @@ std::string FindSites(ClipPlan& plan, const route::Progress& progress = {}) {
         if (path.size() < site.on.size() ||
             !std::equal(site.on.begin(), site.on.end(), path.begin()))
           continue;
+        if (site.body) {
+          under += (under.empty() ? "" : ", ") + label(l);
+          if (path.size() != site.on.size() || l.body != *site.body)
+            continue;
+          named = true;
+        }
         // the body under it nearest the run there that holds it, as the
         // search chose (a nearer body it may not stand on does not refuse
         // the site); the nearest of all when none does, to say why
         bool found = false;
         route::SiteCandidate c = route::SiteAt(s.in, site.atMm, k, &found);
         const bool holds = found && c.rule.empty();
+        if (holds)
+          holding.push_back(label(l));
         const bool held = leaf != SIZE_MAX && best.rule.empty();
         if (found && (holds != held ? holds : c.offsetMm < bestOffset)) {
           bestOffset = c.offsetMm;
           leaf = k;
           best = std::move(c);
         }
+      }
+      if (site.body && !named)
+        return std::format("sites[{}]: `on` has no body {} it can sit on "
+                           "(its bodies: {}): `body` is the index of a body "
+                           "of the part `on` places",
+                           i, *site.body, under.empty() ? "none" : under);
+      // two bodies that both hold a clip here: which one it is fixed to
+      // is the caller's to say, not the nearest's
+      if (holding.size() > 1) {
+        std::string names;
+        for (const std::string& h : holding)
+          names += (names.empty() ? "" : ", ") + h;
+        return std::format("sites[{}]: {} bodies under its `on` hold a clip "
+                           "there ({}): name one, `on` its occurrence and "
+                           "`body` its index",
+                           i, holding.size(), names);
       }
       if (leaf != SIZE_MAX)
         sites.push_back(best);
@@ -1010,6 +1042,7 @@ void ShowClipSites(RouteSession::ClipSites& cs, const route::Sites& found) {
       site.on = {c.onRoot};
       site.on.insert(site.on.end(), c.onInner.begin(), c.onInner.end());
       site.onName = c.on;
+      site.body = c.onBody;
       site.standOffMm = c.standOffMm;
       site.support = i;
       site.chosen = static_cast<int>(k) == w.chosen;
@@ -1048,7 +1081,7 @@ bool PlaceChosenClips(AppState& state, std::string* why) {
   ask.search.on = cs.on;
   for (const auto& site : cs.sites)
     if (site.chosen)
-      ask.sites.push_back({site.at, site.on});
+      ask.sites.push_back({site.at, site.on, site.body});
   if (ask.sites.empty())
     return fail("no site chosen: click a ghost clip to choose it");
   const uint64_t job = StartClipPlan(

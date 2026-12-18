@@ -75,7 +75,8 @@ struct FieldLeaf {
   std::string path; // "Systems (car)/Cooling/Radiator", what a row names
   uint64_t root = 0;
   std::vector<uint64_t> inner;
-  size_t body = 0; // its index among the part's bodies
+  size_t body = 0;      // its index among the part's bodies
+  std::string bodyName; // that body's name, for a refusal to say
   glm::dmat4 world{1.0}, inverse{1.0};
   Box box; // the body's box, placed
   std::shared_ptr<const collide::Mesh> mesh;

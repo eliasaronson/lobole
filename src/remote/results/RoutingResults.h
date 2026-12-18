@@ -412,6 +412,8 @@ struct RouteClipSite {
   size_t branch;
   std::array<double, 3> direction;
   std::optional<std::string> on;
+  // the body of `on`'s part, its index as get_state lists them
+  std::optional<size_t> body;
   std::optional<std::array<double, 3>> foot_mm;
   std::optional<std::array<double, 3>> normal;
   std::optional<double> offset_mm;
@@ -424,7 +426,7 @@ struct RouteClipSite {
   std::optional<std::string> reason;
   std::optional<int> sample;
 };
-LOBOLE_RESULT(RouteClipSite, at_mm, s_mm, branch, direction, on, foot_mm,
+LOBOLE_RESULT(RouteClipSite, at_mm, s_mm, branch, direction, on, body, foot_mm,
               normal, offset_mm, stand_off_mm, clearance_mm, clear_of, spans_mm,
               over_motion, rule, reason, sample)
 

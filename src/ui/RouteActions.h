@@ -304,6 +304,9 @@ struct ClipRouteAsk {
   struct Site {
     glm::dvec3 atMm{0.0};
     std::vector<uint64_t> on;
+    // the body of `on`'s part it sits on (its index); unset, the one body
+    // under `on` that holds the clip there
+    std::optional<size_t> body;
   };
   std::vector<Site> sites;
   struct Fasten {

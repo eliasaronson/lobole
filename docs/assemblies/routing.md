@@ -925,7 +925,8 @@ route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
   a search best first that backs up a window when the next has nothing
   within the spacing of it; when no choice keeps it, the best of each
   window in order. Each candidate answers `{at_mm, s_mm (along its
-  branch), branch, direction, on, foot_mm, normal, offset_mm,
+  branch), branch, direction, on, body (its index in on's part), foot_mm,
+  normal, offset_mm,
   stand_off_mm, clearance_mm?, clear_of?, spans_mm: [before, after]}`, the
   spans to the holds either side as chosen. A window with no candidate is
   listed under `unsupported` with the nearest surface, why it was not
@@ -957,16 +958,21 @@ clearance, which `route_report {study}` measures once the clips are in.
 
 ```
 clip_route {route, clip: {part, frame, seat, bolt?},
-            sites?: [{at_mm, on}] | on + spacing_mm?, from?, to?,
+            sites?: [{at_mm, on, body?}] | on + spacing_mm?, from?, to?,
             max_stand_off_mm?, keep_clear?, spacer?: {part, frame},
             fasten?: {size, standard?}, study?, dry_run?}
 ```
 
 - **The sites** are `sites`, each judged again where it is (the run's
-  nearest point to `at_mm`; of the bodies under `on`, the nearest there
-  that holds it, as the search chose -- a nearer one it cannot stand on,
-  an edge or a tube turned off square, does not refuse it) and refused
-  naming the rule it breaks when none does; or, without, the ones
+  nearest point to `at_mm`; of the bodies under `on`, the one there
+  that holds it -- a nearer one it cannot stand on, an edge or a tube
+  turned off square, does not refuse it) and refused naming the rule it
+  breaks when none does. `body` names which body of the part `on` places
+  it sits on, by its index (get_state's order; each candidate of
+  `route_clip_sites` says its `body`); unsaid, a site that two bodies
+  under `on` hold is refused naming them (`'Plate' body 0, 'Plate' body
+  1`): which one the clip is fixed to is the caller's to say, not the
+  nearest's. Or, without `sites`, the ones
   `route_clip_sites` chooses for `on` -- a support with no site refuses the
   call, naming it.
 - **The clip's Frames** (`frame`, `seat`, `bolt`, a spacer's `frame`) may

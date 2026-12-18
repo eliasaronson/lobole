@@ -173,6 +173,7 @@ struct RouteSession {
       glm::dvec3 at{0.0}, foot{0.0}, direction{0.0};
       std::vector<uint64_t> on;
       std::string onName;
+      size_t body = 0; // of on's part
       double standOffMm = 0.0;
       size_t support = 0;
       bool chosen = false;

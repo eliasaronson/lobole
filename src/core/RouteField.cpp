@@ -544,6 +544,7 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
       l.leaf.root = inst.rootOccurrenceId;
       l.leaf.inner = inst.innerIds;
       l.leaf.body = bi;
+      l.leaf.bodyName = b.name;
       l.leaf.world = inst.world;
       l.shape = std::make_shared<const CADShape>(b.shape);
       l.part = inst.part;

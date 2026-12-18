@@ -31,7 +31,10 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <memory>
+#include <set>
 #include <string>
+#include <utility>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -63,7 +66,7 @@ struct Rig {
 
   explicit Rig(double seatMm = 20.0, bool block = false,
                RouteKind kind = RouteKind::Hose, bool tube = false,
-               double tubeRadiusMm = 18.5) {
+               double tubeRadiusMm = 18.5, bool roof = false) {
     state.document = std::make_unique<Document>();
     state.commands = std::make_unique<CommandStack>();
     ui::EnsureParts(state);
@@ -84,6 +87,9 @@ struct Rig {
     if (block) // a second body of the plate's, 18 mm from the run at x 500
       state.document->AddFeature(std::make_unique<BoxFeature>(
           "Slab", glm::dvec3(470, -18, 10), 60.0, 3.0, 20.0));
+    if (roof) // a second body of the plate's 20 mm over the run: it holds
+      state.document->AddFeature(std::make_unique<BoxFeature>(
+          "Roof", glm::dvec3(-100, 20, -50), 1200.0, 10.0, 100.0));
     state.document->Regenerate();
     platePart = state.parts.back().id;
     ui::AddPart(state, "P-clip");
@@ -899,4 +905,59 @@ TEST_CASE("A spacer leaning with a hard line stands on a tube its foot runs "
       REQUIRE(out.at("clips").size() == 1);
       CHECK(out.at("clips")[0].at("mates").size() == 2);
     }
+}
+
+// A part of two bodies that both hold a clip at a site, one under the run
+// and one over it: which one the clip is fixed to is the caller's to say,
+// `body` (its index, as route_clip_sites lists each candidate's). Unsaid,
+// it is refused naming both -- not the nearest taken, which left a
+// generator that wanted the other no way to ask for it.
+TEST_CASE("A site names the body of its part it sits on, and two that hold "
+          "it are refused naming both",
+          "[route][route_sites]") {
+  const auto rig = [] {
+    return std::make_unique<Rig>(20.0, false, RouteKind::Hose, false, 18.5,
+                                 true);
+  };
+  const auto ask = [](Rig& r, const json& site) {
+    return r.Call("clip_route",
+                  {{"route", "Hose"}, {"clip", r.Clip()}, {"sites", {site}}});
+  };
+  const json site = {{"at_mm", {500.0, 0.0, 0.0}}, {"on", "Plate"}};
+  {
+    auto r = rig();
+    // the search lists each candidate's body
+    const json found =
+        r->Call("route_clip_sites",
+                {{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r->Clip()}});
+    std::set<size_t> bodies;
+    for (const json& s : found.at("supports"))
+      for (const json& c : s.at("candidates"))
+        bodies.insert(c.at("body").get<size_t>());
+    CHECK(bodies == std::set<size_t>{0, 1});
+    const size_t occs = r->state.assembly->GetOccurrences().size();
+    CHECK_THROWS_WITH(ask(*r, site), ContainsSubstring("2 bodies") &&
+                                         ContainsSubstring("'Plate' body 0") &&
+                                         ContainsSubstring("'Plate' body 1") &&
+                                         ContainsSubstring("`body`"));
+    CHECK(r->state.assembly->GetOccurrences().size() == occs);
+    json none = site;
+    none["body"] = 5;
+    CHECK_THROWS_WITH(ask(*r, none), ContainsSubstring("no body 5"));
+    CHECK(r->state.assembly->GetOccurrences().size() == occs);
+  }
+  // each body named takes the clip, its seat toward that body
+  for (const auto& [body, toward] : {std::pair{0, glm::dvec3(0, -1, 0)},
+                                     std::pair{1, glm::dvec3(0, 1, 0)}}) {
+    auto r = rig();
+    json one = site;
+    one["body"] = body;
+    const json out = ask(*r, one);
+    REQUIRE(out.at("clips").size() == 1);
+    const Occurrence* clip = r->state.assembly->FindById(
+        out.at("clips")[0].at("occurrence").get<uint64_t>());
+    REQUIRE(clip != nullptr);
+    CHECK_THAT(glm::dot(clip->orientation * glm::dvec3(0, -1, 0), toward),
+               WithinAbs(1.0, 1e-9));
+  }
 }
