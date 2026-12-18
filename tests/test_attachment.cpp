@@ -752,6 +752,57 @@ TEST_CASE("A tab on one body of many is joined without walking the far ones",
   CHECK(manyTests <= 2 * oneTests + 64);
 }
 
+// The same frame, asked with a cache as a clip's spacer asks it: only the
+// tube whose box comes within the touch of the tab's is meshed, with the
+// tab, and the same pair is found. Every tube was meshed, and each walked
+// to its nearest faces and measured exactly there: a spacer against the
+// FS car's 99 frame tubes took 2.3 s of a clip placement, each time. Asked
+// where nothing touches, the gap is still the nearest of all.
+TEST_CASE("A tab on one body of many meshes only the bodies near it",
+          "[assembly][attachment]") {
+  World w;
+  const uint64_t tab = w.Box({10, 10, 10});
+  auto doc = std::make_unique<Document>();
+  for (int k = 0; k < 24; k++)
+    doc->AddFeature(std::make_unique<BoxFeature>("Tube " + std::to_string(k),
+                                                 glm::dvec3(60.0 * k, 0, 0),
+                                                 20.0, 20.0, 20.0));
+  doc->Regenerate();
+  w.parts[3] = std::move(doc);
+  AssemblyDocument a;
+  Place(a, "Many", 3, {0, 0, 0}, true);
+  Place(a, "Tab", tab, {5, 5, 20});
+  Place(a, "Above", tab, {65, 5, 21.5}); // 1.5 mm over the second tube
+  const std::vector<assembly::FlatInstance> flat = w.Flat(a);
+  const auto leaf = [&](const std::string& path) {
+    for (const assembly::FlatInstance& f : flat)
+      if (f.path == path)
+        return f;
+    FAIL("no leaf " << path);
+    return assembly::FlatInstance{};
+  };
+  const attach::Touching alone =
+      attach::TouchingFaces(leaf("Many"), leaf("Tab"));
+  const std::shared_ptr<attach::Cache> cache = attach::NewCache();
+  const size_t before = attach::BodiesDerivedOnThisThread();
+  const attach::Touching t =
+      attach::TouchingFaces(leaf("Many"), leaf("Tab"), cache.get());
+  CHECK(attach::BodiesDerivedOnThisThread() - before == 2);
+  REQUIRE(t.pairs.size() == 1);
+  REQUIRE(alone.pairs.size() == 1);
+  CHECK(Same(t.pairs[0].a, Facing(*w.parts[3], {0, 0, 1})));
+  CHECK(Same(t.pairs[0].a, alone.pairs[0].a));
+  CHECK(Same(t.pairs[0].b, alone.pairs[0].b));
+  CHECK(t.pairs[0].gapMm == alone.pairs[0].gapMm);
+  CHECK(t.pairs[0].contactMm2 == alone.pairs[0].contactMm2);
+
+  const attach::Touching off =
+      attach::TouchingFaces(leaf("Many"), leaf("Above"), cache.get());
+  CHECK(off.pairs.empty());
+  REQUIRE(off.gapMm);
+  CHECK_THAT(*off.gapMm, WithinAbs(1.5, 1e-6));
+}
+
 namespace {
 
 // `n` brackets bolted to one plate, each with its own screw, in a row; and

@@ -2298,29 +2298,63 @@ Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b,
   if (a.part == nullptr || b.part == nullptr)
     return out;
   uint64_t id = 1;
-  const auto recs = [&](const Document& part) {
-    std::vector<std::shared_ptr<const BodyRec>> v;
-    for (const Body& body : part.GetBodies())
+  // Each body with its box in the assembly, the document's own (memoized
+  // on its shape; nothing meshed to read it).
+  struct Side {
+    std::shared_ptr<const BodyRec> rec;
+    glm::dvec3 lo{0.0}, hi{0.0};
+  };
+  const auto recs = [&](const FlatInstance& leaf) {
+    std::vector<Side> v;
+    for (const Body& body : leaf.part->GetBodies())
       if (!body.reference && body.shape.IsValid()) {
         // the cache's (derived once, by whoever asked first), else made
         // for this call: the document's shape, derived here on this thread
-        v.push_back(cache ? RecFor(*cache, body, false)
-                          : MakeRec(body, false, id++));
-        v.back()->Derive();
+        Side& side = v.emplace_back();
+        side.rec =
+            cache ? RecFor(*cache, body, false) : MakeRec(body, false, id++);
+        glm::dvec3 lo, hi;
+        body.shape.GetBoundingBox(lo, hi);
+        WorldBox(lo, hi, leaf.world, side.lo, side.hi);
       }
     return v;
   };
-  const auto ra = recs(*a.part), rb = recs(*b.part);
+  const std::vector<Side> ra = recs(a), rb = recs(b);
   if (cache != nullptr)
     Evict(*cache);
+  // The pairs that touch first, of the bodies whose boxes come within the
+  // touch (and a millimetre): only those are meshed, and of their face
+  // pairs only those whose meshes are within the touch and both
+  // deflections are measured exactly. Only when none touches is the gap
+  // wanted, and the nearest pair of all found as before. Every body was
+  // meshed and each body pair walked to its nearest faces, measured there
+  // however far they were: a spacer against the frame's 99 tubes measured
+  // 34 face pairs on curved tubes, 1.6 s of a clip placement's 2 s, to
+  // place one joint (docs/assemblies/routing.md#route-edits-off-the-frame).
   double nearest = std::numeric_limits<double>::infinity();
-  for (const auto& x : ra)
-    for (const auto& y : rb)
-      TouchingBetweenBodyRecs(*x, a.world, *y, b.world, nearest, out.pairs,
-                              nullptr, /*alreadyWithin=*/false, &out);
+  for (const Side& x : ra)
+    for (const Side& y : rb) {
+      if (BoxGap(x.lo, x.hi, y.lo, y.hi) > kJointTouchMm + 1.0)
+        continue; // no face of one within the touch of the other
+      x.rec->Derive();
+      y.rec->Derive();
+      TouchingBetweenBodyRecs(*x.rec, a.world, *y.rec, b.world, nearest,
+                              out.pairs, nullptr, /*alreadyWithin=*/true, &out);
+    }
+  if (out.pairs.empty()) {
+    nearest = std::numeric_limits<double>::infinity();
+    std::vector<Touching::Pair> none; // measured above, with their reasons
+    for (const Side& x : ra)
+      for (const Side& y : rb) {
+        x.rec->Derive();
+        y.rec->Derive();
+        TouchingBetweenBodyRecs(*x.rec, a.world, *y.rec, b.world, nearest, none,
+                                nullptr, /*alreadyWithin=*/false, nullptr);
+      }
+    if (std::isfinite(nearest))
+      out.gapMm = nearest;
+  }
   SortTouchingPairs(out.pairs);
-  if (out.pairs.empty() && std::isfinite(nearest))
-    out.gapMm = nearest;
   return out;
 }
 

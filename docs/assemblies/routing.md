@@ -1429,14 +1429,21 @@ runs, 1.0-1.4 s of CPU), about half of that the 10 runs solved
 ([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-under-a-second)).
 
 Placing a clip's joint finds the faces it touches (`attach::TouchingFaces`)
-with the bodies' meshes and boxes kept in the attachment check's cache, so
-the frame's many bodies are derived once a session, not once a clip.
+with the bodies' meshes kept in the attachment check's cache, and meshes
+and measures only the bodies whose boxes come within the touch of the
+clip's or spacer's ([joined where they
+touch](README.md#joints-and-attachment)): a spacer on the frame meshes the
+few tubes it is near, not its 99.
 
-On the Formula Student car, `clip_route` with a clip and a spacer on the
-LV harness held the frame 6.6 s the first time in a session and 2.8-3.3 s
-after; it now holds it 2.8 s and 1.6-2.3 s, the rest the clip's
-occurrence, its joint and the panel's openings written on the frame. The
-first `set_route` of a clearance held it 5.1 s and now 0.7 s. The answers
+On the Formula Student car, `clip_route` with a clip and a bolted spacer
+on the LV harness held the frame 6.6 s the first time in a session and
+2.8-3.3 s after, then 2.8-4.2 s and 2.1-3.1 s, 2.3 s of each the spacer's
+joint finding the faces it touches; it now holds it 0.85 s and 0.34-0.55 s
+(1.6 s of CPU), the rest the stops, the bolt (0.1 s) and the solves. The
+answer, the joints' faces and the routes are the same. What a clip on a
+run through an opening adds -- the cut written into the panel's part, its
+regeneration and the gaps of a new outline -- is still made on the frame.
+The first `set_route` of a clearance held it 5.1 s and now 0.7 s. The answers
 are the same. `set_opening` on a side skirt's opening held it
 0.26-0.43 s, its undo 0.3-0.44 s (the session's first 1.2-1.5 s) and its
 redo 0.3-0.37 s; now 0.1-0.21 s, 0.15-0.24 s and 0.08-0.15 s.

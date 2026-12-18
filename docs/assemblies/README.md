@@ -2883,13 +2883,18 @@ naming them, and two parts apart are refused with the gap. The answer
 carries the `faces` found (and, with `all`, `joints`: one mate a pair).
 `ui::PlanJointWhereTouching` is the one rule:
 the RPC and the Joint tool's **Where they touch** mode both read it.
-Body pair by body pair, each pair's meshes give the face pairs to ask
-exactly; once one exact distance is in hand, a body pair whose meshes are
-further than it by both deflections has no face pair to ask, and its walk
-stops at the top of the trees. A tab welded to the car's frame, 82 tube
+Body pair by body pair, only the pairs whose boxes come within the touch
+(and a millimetre) are meshed, and of their face pairs only those whose
+meshes are within the touch and both deflections are measured exactly;
+only when none touches is every pair walked to its nearest faces, for the
+gap the refusal names. A tab welded to the car's frame, 82 tube
 bodies, walked every tube to its nearest point and collected every face
 pair of the far ones: 2-4 s a joint, the car's five such welds 13.6
-s, now 2.4 s with the same answers.
+s, then 2.4 s with the same answers. A clip's spacer on the same frame
+still meshed all 99 tubes the first time and measured 34 face pairs on
+the curved tubes near it every time, 2.3 s a placement; it meshes the
+two or three tubes it is near and measures the pairs that touch
+(`test_attachment.cpp`).
 
 **Joining sets.** `add_mate {joint, a: [...], b?: [...], all?: bool,
 per_body?: bool, dry_run?: bool}` runs off the frame as a cancellable
