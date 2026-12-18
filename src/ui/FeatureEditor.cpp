@@ -1528,6 +1528,22 @@ bool ApplySlotItem(AppState& state, Feature& f, PickSlot slot,
                           item.kind == SelectionItem::Kind::Edge))
       return ToggleRefInList(fr->elements, item.element);
     return false;
+  case PickSlot::ExtrudeCutBodies:
+    if (auto* ext = dynamic_cast<ExtrudeFeature*>(&f);
+        ext != nullptr && ext->mode == ExtrudeMode::Cut &&
+        item.kind == SelectionItem::Kind::Body && item.id != 0) {
+      const auto it =
+          std::find(ext->cutBodies.begin(), ext->cutBodies.end(), item.id);
+      if (it == ext->cutBodies.end()) {
+        ext->cutBodies.push_back(item.id);
+        return true;
+      }
+      if (liveRegen) {
+        ext->cutBodies.erase(it);
+        return true;
+      }
+    }
+    return false;
   case PickSlot::ConvexHullSources:
     if (auto* ch = dynamic_cast<ConvexHullFeature*>(&f);
         ch != nullptr && (item.kind == SelectionItem::Kind::Body ||
@@ -1920,6 +1936,11 @@ std::vector<SlotSpec> SlotSpecsFor(const Feature& feature) {
       specs.push_back({PickSlot::ExtrudeEndFace, "Target face", kFace, false,
                        "Pick the face the extrude ends at"});
     }
+    if (ext->mode == ExtrudeMode::Cut)
+      specs.push_back({PickSlot::ExtrudeCutBodies, "Bodies", kBody, true,
+                       "Click the bodies to cut (again removes; none = "
+                       "every body)",
+                       /*required=*/false});
     return specs;
   }
   if (dynamic_cast<const RevolveFeature*>(&feature) != nullptr) {
@@ -2159,6 +2180,10 @@ bool SlotFilled(const Feature& feature, PickSlot slot) {
     auto* ext = dynamic_cast<const ExtrudeFeature*>(&feature);
     return ext != nullptr && !ext->regions.empty();
   }
+  case PickSlot::ExtrudeCutBodies: {
+    auto* ext = dynamic_cast<const ExtrudeFeature*>(&feature);
+    return ext != nullptr && !ext->cutBodies.empty();
+  }
   case PickSlot::RevolveRegions: {
     auto* rev = dynamic_cast<const RevolveFeature*>(&feature);
     return rev != nullptr && !rev->regions.empty();
@@ -2282,7 +2307,27 @@ void ArmNextUnfilledSlot(AppState& state, const Feature& feature) {
     state.slotPick = {};
 }
 
+namespace {
+// The bodies selected when an extrude started, for its Cut: it starts as a
+// new body or an add, which take none, and the selection is the feature's
+// own by the time the mode is switched (docs/ui/tool-sessions.md).
+struct ExtrudeBodySeed {
+  uint64_t featureId = 0;
+  std::vector<SelectionItem> bodies;
+};
+ExtrudeBodySeed& BodySeed() {
+  static ExtrudeBodySeed seed;
+  return seed;
+}
+} // namespace
+
 void SeedSlotsFromSelection(AppState& state, Feature& feature) {
+  if (dynamic_cast<const ExtrudeFeature*>(&feature) != nullptr) {
+    BodySeed() = {feature.GetId(), {}};
+    for (const SelectionItem& item : state.selection.items)
+      if (item.kind == SelectionItem::Kind::Body)
+        BodySeed().bodies.push_back(item);
+  }
   if (state.selection.Empty())
     return;
   std::vector<bool> consumed(state.selection.items.size(), false);
@@ -3414,7 +3459,37 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
                 DefaultExtrudeDistance(bodies, *sk, mode, ext->regions);
         }
       ext->mode = static_cast<ExtrudeMode>(mode);
+      // the bodies a cut is limited to are a cut's alone
+      if (ext->mode != ExtrudeMode::Cut)
+        ext->cutBodies.clear();
+      else if (BodySeed().featureId == ext->GetId())
+        for (const SelectionItem& item : BodySeed().bodies)
+          (void)ApplySlotItem(state, feature, PickSlot::ExtrudeCutBodies, item,
+                              0, 0, /*liveRegen=*/false);
       CommitDiscrete(state, feature, before, index, commit);
+    }
+    if (ext->mode == ExtrudeMode::Cut) {
+      PickSlotRow(state, feature, PickSlot::ExtrudeCutBodies,
+                  ext->cutBodies.empty()
+                      ? "Every body"
+                      : std::to_string(ext->cutBodies.size()) + " selected");
+      for (size_t i = 0; i < ext->cutBodies.size(); i++) {
+        ImGui::PushID(static_cast<int>(i));
+        const Feature* by = state.document->FindFeatureById(ext->cutBodies[i]);
+        const std::string label =
+            by ? by->GetName() : ("#" + std::to_string(ext->cutBodies[i]));
+        if (ImGui::SmallButton("x")) {
+          nlohmann::json before = DocumentIO::FeatureToJson(*ext);
+          ext->cutBodies.erase(ext->cutBodies.begin() +
+                               static_cast<ptrdiff_t>(i));
+          CommitDiscrete(state, feature, before, index, commit);
+          ImGui::PopID();
+          break;
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::PopID();
+      }
     }
 
     if (Feature* src = state.document->FindFeatureById(ext->sketchId)) {

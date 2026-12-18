@@ -61,7 +61,10 @@ Frame's row a Frame editor's pick
 ([frames in the editor](../modeling/README.md#frames-in-the-editor)).
 
 Conditional slots appear only in the mode that uses them (the extrude end
-face for Up-to-face, the split knife face for Face-knife mode).
+face for Up-to-face, the bodies an extrude's cut is limited to for Cut, the
+split knife face for Face-knife mode). One that appears later is seeded
+then: bodies selected before the Extrude tool are its cut's when it is
+switched to Cut, though the tool opened as an add.
 
 A slot armed by something that is not a feature — a mate, section, a CAM
 verb, the fastener tool, the Attach tool, the Align and Fit tools' points —

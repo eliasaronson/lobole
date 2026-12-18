@@ -153,6 +153,9 @@ enum class PickSlot : int {
   AttachParent,
   AttachSeatFace,
   AttachSeatAxis,
+  // The bodies a cut extrude is limited to (Body, multi;
+  // docs/modeling/README.md#a-cut-limited-to-bodies).
+  ExtrudeCutBodies,
 };
 
 // Whether `slot` is one of a Frame's (FrameOrigin..FrameToward): a Frame's

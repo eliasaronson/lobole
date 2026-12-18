@@ -2717,6 +2717,127 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
   };
 
+  // A cut limited to bodies, in the tool window
+  // (docs/modeling/README.md#a-cut-limited-to-bodies): a body selected
+  // before the tool is the cut's when it is switched to Cut, a body clicked
+  // in the viewport joins it, and leaving Cut drops them.
+  t = IM_REGISTER_TEST(engine, "defaults", "extrude_cut_limited_to_bodies");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::make_unique<BoxFeature>(
+            "A", glm::dvec3{0.0, 0.0, 0.0}, 100.0, 100.0, 50.0)),
+        *Doc());
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::make_unique<BoxFeature>(
+            "B", glm::dvec3{150.0, 0.0, 0.0}, 100.0, 100.0, 50.0)),
+        *Doc());
+    ctx->Yield();
+    const uint64_t idA = Doc()->GetFeature(0)->GetId();
+    const uint64_t idB = Doc()->GetFeature(1)->GetId();
+    const auto box = [](uint64_t id, glm::dvec3& lo, glm::dvec3& hi) {
+      for (const Body& b : Doc()->GetBodies())
+        if (b.createdBy == id)
+          b.shape.GetBoundingBox(lo, hi, /*tight=*/true);
+    };
+    const auto volume = [](uint64_t id) {
+      double v = 0.0;
+      for (const Body& b : Doc()->GetBodies())
+        if (b.createdBy == id)
+          v += b.shape.Volume();
+      return v;
+    };
+    glm::dvec3 aLo, aHi, bLo, bHi;
+    box(idA, aLo, aHi);
+    box(idB, bLo, bHi);
+    const double whole = volume(idA);
+    IM_CHECK(whole > 0.0 && std::abs(volume(idB) - whole) < 1e-6 * whole);
+    // A slot under both, 20 mm wide, across x from before A to past B.
+    const double y0 = 0.5 * (aLo.y + aHi.y);
+    ui::BeginSketchOnPlane(*s_App,
+                           SketchPlane(glm::dvec3(0.0, 0.0, aLo.z),
+                                       glm::dvec3(0, 0, 1),
+                                       glm::dvec3(1, 0, 0)),
+                           "Slot");
+    ctx->Yield();
+    if (s_App->camera)
+      s_App->camera->FinishAnimation();
+    auto* sk = dynamic_cast<SketchFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 1));
+    IM_CHECK(sk != nullptr);
+    const size_t index = Doc()->FeatureCount() - 1;
+    nlohmann::json before = DocumentIO::FeatureToJson(*sk);
+    const float x0 = float(aLo.x - 10.0), x1 = float(bHi.x + 10.0);
+    const float v0 = float(y0 - 10.0), v1 = float(y0 + 10.0);
+    sk->AddEntity(sketch::Line{{x0, v0}, {x1, v0}});
+    sk->AddEntity(sketch::Line{{x1, v0}, {x1, v1}});
+    sk->AddEntity(sketch::Line{{x1, v1}, {x0, v1}});
+    sk->AddEntity(sketch::Line{{x0, v1}, {x0, v0}});
+    nlohmann::json after = DocumentIO::FeatureToJson(*sk);
+    s_App->commands->Execute(
+        std::make_unique<ModifyFeatureCommand>(index, before, after), *Doc());
+    ctx->Yield();
+    ToolbarClick(ctx, "###tb_sk_finish");
+    ctx->Yield();
+
+    // B selected, then the tool: an add takes no bodies...
+    s_App->selection.Replace({ui::SelectionItem::Kind::Body, idB, {}});
+    ToolbarClick(ctx, "###tb_extrude");
+    ctx->Yield();
+    auto* ext = dynamic_cast<ExtrudeFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK(ext != nullptr);
+    IM_CHECK(ext->mode == ExtrudeMode::Add);
+    IM_CHECK(ext->cutBodies.empty());
+    // ...a cut takes the one selected, and leaves A whole.
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Mode/Cut");
+    ctx->Yield(2);
+    IM_CHECK(ext->mode == ExtrudeMode::Cut);
+    IM_CHECK(ext->cutBodies == std::vector<uint64_t>{idB});
+    IM_CHECK_STR_EQ(ext->GetError().c_str(), "");
+    const double slot = 20.0 * (aHi.x - aLo.x) * (aHi.z - aLo.z);
+    IM_CHECK(std::abs(volume(idA) - whole) < 1e-6 * whole);
+    IM_CHECK(std::abs(volume(idB) - (whole - slot)) < 1e-6 * whole);
+
+    // A clicked in the viewport, with the slot armed: cut too.
+    const auto slotId =
+        "###slot" +
+        std::to_string(static_cast<int>(ui::PickSlot::ExtrudeCutBodies));
+    ctx->ItemClick(slotId.c_str());
+    ctx->Yield();
+    IM_CHECK_EQ(s_App->slotPick.slot,
+                static_cast<int>(ui::PickSlot::ExtrudeCutBodies));
+    const glm::vec3 mid = glm::vec3(0.5 * (aLo + aHi));
+    const glm::vec3 top(mid.x, float(aLo.y + 15.0), float(aHi.z));
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(mid);
+    s_App->camera->SetUp(glm::vec3(0.0f, 1.0f, 0.0f));
+    s_App->camera->SetPosition(mid + glm::vec3(0.0f, 0.0f, 1.0f) *
+                                         float(glm::length(aHi - aLo)) * 3.0f *
+                                         LensScale());
+    ctx->Yield(3);
+    ctx->MouseMoveToPos(WorldToWindow(top));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK(ext->cutBodies == (std::vector<uint64_t>{idB, idA}));
+    IM_CHECK(std::abs(volume(idA) - (whole - slot)) < 1e-6 * whole);
+
+    // Back to an add: the bodies were the cut's, and go with it.
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Mode/Add");
+    ctx->Yield(2);
+    IM_CHECK(ext->mode == ExtrudeMode::Add);
+    IM_CHECK(ext->cutBodies.empty());
+    IM_CHECK_STR_EQ(ext->GetError().c_str(), "");
+    ctx->SetRef("//##MainMenuBar");
+    ui::CancelPendingFeature(*s_App);
+    ctx->Yield();
+  };
+
   // A datum axis stands in the part it is for, not at the world origin
   // where a part built anywhere else is not.
   t = IM_REGISTER_TEST(engine, "defaults", "datum_axis_through_the_part");
