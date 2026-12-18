@@ -42,6 +42,7 @@
 #include <optional>
 #include <set>
 #include <thread>
+#include <unordered_map>
 
 namespace ui {
 
@@ -415,6 +416,12 @@ struct RouteJob {
   std::vector<CADShape> shapes;                             // per leaf
   std::vector<std::shared_ptr<const collide::Mesh>> meshes; // per leaf
   std::vector<char> built; // per leaf: meshed here, to file when it lands
+  // By PlacementId, taken on the frame: the collision cache's mesh, held so
+  // the cache letting it go cannot leave the worker without one, or a deep
+  // copy to mesh (collide::CopyUnmeshed -- the copy reads what a frame's
+  // mesher writes, so the worker never touches the documents' shapes).
+  std::unordered_map<uint64_t, std::shared_ptr<const collide::Mesh>> held;
+  collide::ShapeCopies copies;
   std::vector<RouteJobInput> inputs;
   std::vector<RouteJobOutput> outputs;
   std::vector<RouteJobSlot> slots;
@@ -486,12 +493,18 @@ void RunRouteJob(RouteJob& job, BackgroundJob& bg) {
       return;
     const std::vector<size_t>& ls = *groups[g];
     const CADShape& original = job.shapes[ls.front()];
-    std::shared_ptr<const collide::Mesh> mesh = collide::Find(original);
-    const bool fresh = mesh == nullptr;
-    if (fresh) {
-      mesh = collide::Mesh::Build(
-          original.DetachedUnlocated().LocatedLike(original));
+    const uint64_t key = original.PlacementId();
+    std::shared_ptr<const collide::Mesh> mesh;
+    bool fresh = false;
+    if (const auto h = job.held.find(key); h != job.held.end()) {
+      mesh = h->second;
+    } else if (const auto c = job.copies.of.find(key);
+               c != job.copies.of.end() && c->second.IsValid()) {
+      mesh = collide::Mesh::Build(c->second);
+      fresh = true;
       meshed++;
+    } else {
+      mesh = collide::Mesh::Build(CADShape()); // no shape: no triangles
     }
     for (const size_t l : ls)
       job.meshes[l] = mesh;
@@ -655,6 +668,20 @@ void StartRouteJob(AppState& state, AssemblyDocument& asmDoc,
     }
     job->meshes.resize(n);
     job->built.assign(n, 0);
+    bool fields = false; // whether a solve reads the bodies' meshes
+    for (const RouteJobInput& in : inputs)
+      fields = fields || (in.clearance && !in.unchecked);
+    if (fields) {
+      std::vector<const CADShape*> unmeshed;
+      for (const CADShape& s : job->shapes)
+        if (s.IsValid() && s.PlacementId() != 0) {
+          if (auto m = collide::Find(s))
+            job->held.emplace(s.PlacementId(), std::move(m));
+          else
+            unmeshed.push_back(&s);
+        }
+      collide::CopyUnmeshed(unmeshed, job->copies);
+    }
   }
   job->inputs = std::move(inputs);
   job->slots = std::move(slots);

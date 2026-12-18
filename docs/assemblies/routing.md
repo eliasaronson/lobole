@@ -1563,10 +1563,11 @@ of the Routes section, which also cancels it.
   (`route::BlindReads`, which for the loom relaxes its soft vias), keys it
   (`route::KeyOver`, `Leaves::Key`'s hash over the copies) and finds the
   bodies there (`route::Meeting`); a body the collision cache has meshed
-  is shared as it is, any other is meshed from a deep copy
-  (`CADShape::DetachedUnlocated`), as the tessellation job meshes one,
-  since the frame may mesh the original meanwhile. Then it solves every
-  route on every core. The meshes it made are filed under the originals
+  is shared as it is (held by the job from the start, so the cache letting
+  it go changes nothing), any other is meshed from a deep copy made on the
+  frame before the job starts (`collide::CopyUnmeshed`), since the copy
+  reads what the frame's mesher writes. Then it solves every route on
+  every core. The meshes it made are filed under the originals
   when it lands (`collide::Adopt`), so the next solve on the frame finds
   them.
 - **It lands only on what it was solved for.** Its finish applies the runs
