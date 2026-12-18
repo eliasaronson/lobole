@@ -1945,6 +1945,10 @@ VENT_X = 1300.0               # the tie, behind the can (x <= 1288.5, the lid)
 VENT_X2 = 1365.0              # the drop: the hose to the rear motor holds
 #                               y 318-336 at z 85-105 from x 1283 to 1345
 VENT_JOG_Z = 130.0            # the run back, over that hose (its top 105)
+VENT_Y2 = 328.0               # the drop's y: the undertray's floor steps
+#                               from 5 to 10 mm thick at y 317.5 there, and
+#                               its hole is cut through two flat faces (the
+#                               thick span is flat from y 320 out)
 VENT_PROUD = 0.5              # its end this far under the undertray
 VENT_TOP = 432.0              # its run over the barb's tip (411)
 
@@ -1971,8 +1975,8 @@ def catch_can_vent(D, g, can, breather):
     # |y| 339)
     pts = [(bx, by, root), (bx, by, VENT_TOP), (bx, yv, VENT_TOP),
            (VENT_X, yv, VENT_TOP),
-           (VENT_X, yv, VENT_JOG_Z), (VENT_X2, yv, VENT_JOG_Z),
-           (VENT_X2, yv, z_end)]
+           (VENT_X, yv, VENT_JOG_Z), (VENT_X2, VENT_Y2, VENT_JOG_Z),
+           (VENT_X2, VENT_Y2, z_end)]
     D.route("catch can vent", "hose", pts, h["od"],
             wall=(h["od"] - h["id"]) / 2.0, part=VENT_PART, mirror=True,
             source=bought("Samco Sport class", "1/4 in (6.35 mm) bore "
