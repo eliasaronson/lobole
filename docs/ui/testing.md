@@ -460,7 +460,11 @@ code, and code runs everything the mode runs.
 
 One merge runs at a time on a checkout (`build/.merge.lock`): a second one
 started while the first is in its suite waits, because two suites in one
-build tree overwrite each other's temp files.
+build tree overwrite each other's temp files. The arguments are read
+before the lock is taken, so a bad one is refused at once, and `--dry-run`
+takes none. The lock is not handed down to the suite's processes
+(`flock -o`): an orphan a suite left behind once held it, and every later
+merge waited forever.
 
 | the branch changes | runs |
 |---|---|

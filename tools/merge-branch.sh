@@ -43,19 +43,6 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# One merge at a time on this checkout. build/'s lock is held only while the
-# tree changes and is shared during the suites, so a second merge started
-# mid-suite would pick, build and run its own suite in the same build tree,
-# and the two suites overwrite each other's temp files (a golden's
-# round-trip read back empty). A second merge waits for the first.
-if [ "${LOBOLE_MERGE_LOCKED:-}" != "1" ]; then
-  export LOBOLE_MERGE_LOCKED=1
-  mkdir -p "$root/build"
-  if ! flock -n "$root/build/.merge.lock" true; then
-    echo "merge-branch: another merge is running on this checkout; waiting for it" >&2
-  fi
-  exec flock "$root/build/.merge.lock" "$root/tools/merge-branch.sh" "$@"
-fi
 cd "$root"
 # Every suite a merge runs fills freed memory in designer_tests, so a read
 # after free fails every run instead of now and then under load
@@ -80,6 +67,24 @@ for a in "$@"; do
 done
 [ -n "$branch" ] || { echo "merge-branch: name the branch" >&2; exit 2; }
 git rev-parse --verify -q "$branch" >/dev/null || { echo "merge-branch: no branch $branch" >&2; exit 2; }
+# One merge at a time on this checkout. build/'s lock is held only while the
+# tree changes and is shared during the suites, so a second merge started
+# mid-suite would pick, build and run its own suite in the same build tree,
+# and the two suites overwrite each other's temp files (a golden's
+# round-trip read back empty). A second merge waits for the first. Taken
+# after the arguments are read, so a typo is refused at once rather than
+# after the merge it waited for, and not for a dry run, which changes
+# nothing. `-o`: the lock's fd is not handed to the script and so to every
+# process it starts -- a test left orphaned by a suite held it, and every
+# later merge waited on it forever.
+if [ "$dry" = 0 ] && [ "${LOBOLE_MERGE_LOCKED:-}" != "1" ]; then
+  export LOBOLE_MERGE_LOCKED=1
+  mkdir -p "$root/build"
+  if ! flock -n "$root/build/.merge.lock" true; then
+    echo "merge-branch: another merge is running on this checkout; waiting for it" >&2
+  fi
+  exec flock -o "$root/build/.merge.lock" "$root/tools/merge-branch.sh" "$@"
+fi
 # A dry run reads the branch against main from anywhere, and changes nothing.
 [ "$dry" = 1 ] || [ "$(git rev-parse --abbrev-ref HEAD)" = main ] ||
   { echo "merge-branch: not on main" >&2; exit 2; }
