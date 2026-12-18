@@ -424,6 +424,24 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** `tools/profile.sh` has no macOS mode; a sample of the test
   under Instruments on a Mac would say which side moved.
 
+### A new pose of a placement its routes pass costs seconds and memory
+
+`set_mate` with a `path` to a new value of the FS car's steering rack takes
+2.5-4 s, and with a path-traced still after each pose the instance grows
+about 20 MB a pose once the tessellation cache is at its budget. The 10
+routes the rack moves are built again on every new pose, even alternating
+between two values (`routes: 10 of 39 solved` each time); half the time
+is the route parts regenerating their tubes, each hollow `Pipe` a boolean
+of two sweeps (`PipeFeature::Execute`), then their tessellation (about
+2 s of the still that follows). The collision cache does not grow; what
+holds the 20 MB is not yet found (heaptrack over a few poses, diffed
+against a run of fewer, would name it). Asking the same value again
+costs 0.2 s: the pose lands within the keys' nanometre of the last one.
+
+What would fix it: a hollow tube swept as an annulus instead of a boolean,
+and the route parts' bodies kept by their run's key so a pose seen before
+regenerates nothing.
+
 ## Rendering
 
 ### GPU pass times read zero on a virtualised Mac
