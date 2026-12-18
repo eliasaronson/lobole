@@ -5349,8 +5349,14 @@ def plumbing(D, g):
 # the rear return's first point ahead of its clip, low enough that the run
 # from the clip, over the rear upper rail and outboard, keeps under
 # T 2.1.3c's zone over the rear tyre (y 339.5 at z 411.5): at (1300, 415,
-# 360) 2.5 cm3 of it was in the zone
-RETURN_DOWN = [(1320.0, 398.0, 340.0)]
+# 360) 2.5 cm3 of it was in the zone, and at (1320, 398, 340) 14.5 mm3 once
+# the harness strut's node moved 30 mm outboard (the clip on it with it, 9
+# mm at x 1466); at y 394 the run touches the zone, at 393 it clears it.
+# The tail from the clip lies free, and its lay flips with the run: from y
+# 390 and lower, or the point lowered to z 325-334, it lay 10 mm into the
+# rear ARB's drop link at full bump (8.5 mm off it at 393-398, z 340).
+# Thin both ways: a second clip on the tail would hold it
+RETURN_DOWN = [(1320.0, 393.0, 340.0)]
 RETURN_CLIP = ("Harness strut L", (1466.0, 237.0, 390.0), (0.0, 0.6, 0.8),
                72.0, (0.96, 0.09, -0.08))
 # each motor hose's tail, from its last clip on the car to its fitting
