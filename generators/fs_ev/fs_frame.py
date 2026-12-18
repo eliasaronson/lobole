@@ -297,6 +297,12 @@ REAR_V_Y = 150.0       # the rear top's rear V on its cross (see there)
 HARNESS_V_IN = 75.0    # the harness plane's V lands on the rear top cross this
 #                        far inboard of its end: clear of the end's joint
 HARNESS_DX = 300.0     # the harness struts land this far behind the main hoop
+HARNESS_STRUT_Y = 130.0  # the harness struts' nodes on the shoulder bar, off
+#                        the centreline: 30 mm outboard of the shoulder
+#                        belts' anchors (y 100, T 5.5.4), where the struts'
+#                        forks clear the anchors' tabs and the belts' end
+#                        fittings on them by 9 mm (on the anchors they
+#                        stood in both)
 BELT_DEG = 15.0        # the belt's slope from the shoulder to the bar's top
 #                        (T 5.5.5: -20 at most; the centreline reads -17.6)
 TSAC_POST_BACK = 160.0  # the accumulator's rear mount post at least this
@@ -644,12 +650,14 @@ def _design(pickups=None):
     g.shoulder = (xm, 100.0, z_bar)
     # The shoulder belts pull 2 x 13 kN forward on the bar (T 4.5.3); a bar
     # spanning the hoop's legs cannot take that in bending, so a strut runs
-    # from under each anchor rearward to the rear upper rail, which gets a
+    # from beside each anchor rearward to the rear upper rail, which gets a
     # post below it (T 5.5.1: a harness load into the main hoop bracing's
     # supporting structure needs additional bracing). Harness-attachment
     # row of T 3.2.1.
-    HS = g.node("harness strut", (xm, 100.0, z_bar))
-    # ...and the anchor node is made a 3D truss node by a diagonal in the
+    # (off the anchors: the struts' forks stand on the bar beside them,
+    # HARNESS_STRUT_Y; the belts' pull reaches the struts along the bar)
+    HS = g.node("harness strut", (xm, HARNESS_STRUT_Y, z_bar))
+    # ...and the strut's node is made a 3D truss node by a diagonal in the
     # main hoop's plane down to the hoop's SIS node (the bar, this diagonal
     # and the strut are not coplanar), which also triangulates the hoop's
     # lower half (the firewall's plane).

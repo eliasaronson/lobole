@@ -400,8 +400,12 @@ def loom(D, g, info):
         ("tsac", "Firewall junction",
          [(1205.0, -60.0, 320.0), (1205.0, 180.0, 318.0),
           (1225.0, 240.0, 300.0)], "TSAC"),
-        # (on up and out to the switches' backs: the trunk)
-        ("master", "Switch junction", [], "Master switches"),
+        # (on up and out to the switches' backs: the trunk, under the
+        # right harness strut, which crosses over it 12 mm under the
+        # switches' backs: straight up to them the run stood in the
+        # strut once its node moved outboard of the belt's anchor)
+        ("master", "Switch junction", [(1264.0, -190.0, 448.0)],
+         "Master switches"),
         # (aft from the master switches' junction over the TS cover to the
         # junction box's right wall, into its plug's backshell: over the
         # harness plane's right V, which on the rear plane widened to 290
