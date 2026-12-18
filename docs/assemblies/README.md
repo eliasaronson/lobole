@@ -2920,7 +2920,11 @@ stay unjoined and are reported under `alike`. Pairs whose two leaves lie
 inside one top-level placement refuse the call before adding any mate,
 naming the sub-assembly document; `dry_run: true` returns the full plan
 (`mates`, `apart`, `alike`, `same_placement`, job `work`) without mutating
-the assembly. Added mates land in one undo step.
+the assembly. Added mates land in one undo step. The plan names leaves by
+their place in the assembly as it was flattened, so when the assembly or a
+part changed while the job ran, or another tab came to the front, the
+call is refused, joining nothing
+([a landing that was overtaken](../ui/long-operations.md#a-landing-that-was-overtaken)).
 
 **The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
 per visible leaf part of `assembly::Flatten`, an edge for each thing that

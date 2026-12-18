@@ -21,7 +21,10 @@ A tab on a tube, placed where it belongs and held by nothing:
   makes the default ground refuse, and `ground` names it;
 - add_mate {joint} with no faces joins the two where they touch: found,
   refused with the gap when they are apart, refused naming the candidates
-  when a bar lies across two rails alike, and `all` joins each;
+  when a bar lies across two rails alike, and `all` joins each; the sets'
+  `join` job cancelled joins nothing, and one overtaken -- an occurrence
+  removed, or a part tab brought to the front, while it ran -- is refused
+  saying the assembly changed, joining nothing;
 - check_attachment runs as an `attachment` job (held here by
   LOBOLE_TEST_ATTACHMENT_MS, so the smoke sees it): background_jobs lists
   it while the call waits, and a cancel refuses the call, saying so.
@@ -344,6 +347,50 @@ def main():
         jworker.join(60)
         expect(not jworker.is_alive(), "the cancelled join never answered")
         expect("cancelled" in join_out.get("error", ""), join_out)
+
+        # A join job overtaken: the plan names its leaves by their place in
+        # the assembly as it was flattened, and lands on whichever assembly
+        # is in front, so an occurrence removed or another tab brought
+        # forward while it ran (another client, the GUI) would put the
+        # joints on the wrong parts. Refused instead, joining nothing.
+        for edit in ("remove", "tab"):
+            set_asm.activate()
+            # by id: the removal takes the removed occurrence's own mates
+            mates0 = {m["id"] for m in a.call("list_mates")["mates"]}
+            join_out = {}
+
+            def go_join_all():
+                try:
+                    join_out["answer"] = set_asm.join([sb1, sb2], [st],
+                                                      all=True)
+                except Exception as e:  # noqa: BLE001
+                    join_out["error"] = str(e)
+
+            jworker = threading.Thread(target=go_join_all)
+            jworker.start()
+            jdeadline = time.time() + 30
+            while not any(x["kind"] == "join"
+                          for x in other.call("background_jobs")["jobs"]):
+                expect(jworker.is_alive() and time.time() < jdeadline,
+                       f"no join job while add_mate waited: {join_out}")
+                time.sleep(0.02)
+            if edit == "remove":
+                other.call("remove_occurrence", id=sb_off.id)
+            else:
+                other.call("set_active_part", name="SubUnit")
+            expect(any(x["kind"] == "join"
+                       for x in other.call("background_jobs")["jobs"]),
+                   "the join landed before the edit: the test proves nothing")
+            jworker.join(60)
+            expect(not jworker.is_alive(), "the overtaken join never answered")
+            expect("changed" in join_out.get("error", ""),
+                   f"an overtaken join ({edit}) is refused: {join_out}")
+            if edit == "tab":
+                expect(len(a.call("list_mates")["mates"]) == 0,
+                       "the tab in front got no joints")
+            set_asm.activate()
+            added = {m["id"] for m in a.call("list_mates")["mates"]} - mates0
+            expect(not added, f"an overtaken join added no mate: {added}")
         other.close()
     finally:
         app.terminate()

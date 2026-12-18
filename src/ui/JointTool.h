@@ -156,6 +156,9 @@ struct JointToolSetPlan {
 struct JoinSetsRun {
   std::shared_ptr<const attach::JoinInput> input;
   std::map<uint64_t, std::string> asmNames;
+  // The documents as they were flattened (ProjectStamp): the plan names
+  // leaves by their place in that flattening, so it lands on nothing else.
+  uint64_t stamp = 0;
 };
 JoinSetsRun PrepareActiveJoinSets(AppState& state,
                                   const std::vector<attach::LeafRef>& a,
@@ -164,7 +167,12 @@ JoinSetsRun PrepareActiveJoinSets(AppState& state,
 using JoinSetsDone = std::function<void(
     AppState&, const attach::JoinPlan* plan,
     const std::map<uint64_t, std::string>& asmNames, const std::string& error)>;
+// `done` gets a null plan and kJoinSetsOvertaken when the documents moved on
+// while the job ran (docs/ui/long-operations.md#a-landing-that-was-overtaken).
 uint64_t StartJoinSetsJob(AppState& state, JoinSetsRun run, JoinSetsDone done);
+inline constexpr const char* kJoinSetsOvertaken =
+    "add_mate {joint}: the assembly or a part changed while the touching "
+    "faces were found off the frame, so nothing was joined: ask again";
 
 // Refusal naming the sub-assembly document(s) when pairs lie in one
 // placement, or empty.

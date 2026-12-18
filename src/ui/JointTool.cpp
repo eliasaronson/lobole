@@ -854,6 +854,7 @@ JoinSetsRun PrepareActiveJoinSets(AppState& state,
   for (const PartSlot& slot : state.parts)
     if (slot.kind == DocKind::Assembly)
       run.asmNames[slot.id] = slot.name;
+  run.stamp = ProjectStamp(state);
   return run;
 }
 
@@ -892,8 +893,15 @@ uint64_t StartJoinSetsJob(AppState& state, JoinSetsRun run, JoinSetsDone done) {
     input.reset();
     raw->done.store(true);
   });
-  bg->finish = [out, asmNames = std::move(run.asmNames),
+  bg->finish = [out, asmNames = std::move(run.asmNames), stamp = run.stamp,
                 done = std::move(done)](AppState& s) {
+    // The plan's leaves are places in the flattening it was planned on:
+    // landed on anything else they name the wrong parts, or another
+    // assembly's.
+    if (out->plan && ProjectStamp(s) != stamp) {
+      out->plan.reset();
+      out->error = kJoinSetsOvertaken;
+    }
     if (done)
       done(s, out->plan ? &*out->plan : nullptr, asmNames, out->error);
     return true;
