@@ -59,6 +59,8 @@ public:
   void VisitFeatureRefs(const RefVisitor& visit) const override {
     visit(sketchId);
     VisitRefs(endTarget, visit); // "up to face"
+    for (const uint64_t id : cutBodies)
+      visit(id); // a cut's bodies
   }
 
   const CADShape* ToolShape() const override {
@@ -120,6 +122,11 @@ public:
   // sketch (every region), the pre-v34 behavior. A region that no longer
   // matches a loop fails regeneration with a reattach-style error.
   std::vector<std::vector<uint32_t>> regions;
+  // A cut's scope (vNEXT, docs/modeling/README.md#a-cut-limited-to-bodies):
+  // the bodies it cuts, by the ids of the features that created them; every
+  // other body it passes through is left whole. Empty = every body. Only a
+  // cut has one, and every id must name a body before it.
+  std::vector<uint64_t> cutBodies;
 
   // How far the walls can move in (out, for a negative taper: its holes')
   // before the profile closes up, mm; very large when nothing closes.
@@ -129,6 +136,10 @@ public:
   // their names in `map`. False (`why` set) when the kernel cannot.
   bool TaperPrism(const SketchFeature& sketch, bool reversed, CADShape& prism,
                   ElementMap& map, std::string* why) const;
+
+  // The cut applied to `cutBodies` alone (their scope); false with the error
+  // set when one names no body before it.
+  bool CutScoped(RegenContext& ctx, CADShape prism, ElementMap map);
 
   // The last-swept cut or add prism and its face/edge names
   // (Feature::ToolShape).

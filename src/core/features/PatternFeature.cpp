@@ -13,6 +13,7 @@
 #include "core/ElementOrigin.h"
 #include "core/Expression.h"
 #include "core/features/DatumPlaneFeature.h" // ResolveParentPlane
+#include "core/features/ExtrudeFeature.h"
 
 #include <glm/gtc/constants.hpp>
 
@@ -230,6 +231,19 @@ static std::string MeshSeedRefusal(PatternKind kind,
   return {};
 }
 
+// A cut limited to bodies repeats as a tool that would cut every body:
+// refused, saying so (docs/modeling/README.md#a-cut-limited-to-bodies).
+static std::string ScopedCutRefusal(PatternKind kind, const Feature* src) {
+  const auto* ext = dynamic_cast<const ExtrudeFeature*>(src);
+  if (ext == nullptr || ext->cutBodies.empty())
+    return {};
+  return std::string("cannot ") +
+         (kind == PatternKind::Mirror ? "mirror" : "pattern") + " " +
+         ext->GetName() +
+         ": its cut is limited to bodies, and a copy of its tool would cut "
+         "every body (sketch the copies in its profile instead)";
+}
+
 std::string PatternFeature::WhyRefusedOn(const std::vector<Body>& input,
                                          const Document& doc) const {
   if (std::string why = MeshSeedRefusal(kind, input,
@@ -241,6 +255,8 @@ std::string PatternFeature::WhyRefusedOn(const std::vector<Body>& input,
   if (sourceId == 0)
     return {};
   const Feature* src = doc.FindFeatureById(sourceId);
+  if (std::string why = ScopedCutRefusal(kind, src); !why.empty())
+    return why;
   if (src != nullptr)
     if (std::string why = HolePatternRefusal(kind, *src); !why.empty())
       return why;
@@ -330,6 +346,10 @@ bool PatternFeature::Execute(RegenContext& ctx) {
     return false;
   }
   const Feature* src = instances.empty() ? ctx.FindById(sourceId) : nullptr;
+  if (std::string why = ScopedCutRefusal(kind, src); !why.empty()) {
+    SetError(why);
+    return false;
+  }
   const CADShape* tool = src != nullptr ? src->ToolShape() : nullptr;
   // Nothing to repeat is the first thing wrong with a pattern, whatever its
   // step: a pattern opened on a source that failed says so, not that its

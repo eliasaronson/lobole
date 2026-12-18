@@ -5,10 +5,12 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "TestIO.h"
+#include "core/AxisRef.h"
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/ElementMap.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/PatternFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 #include "core/sketch/SketchProfile.h"
@@ -287,6 +289,85 @@ TEST_CASE("ExtrudeFeature Cut removes material", "[extrude][feature]") {
   REQUIRE(doc.GetBodies().size() == 1);
   CHECK_THAT(doc.GetBodies()[0].shape.Volume(),
              WithinRel(32.0 - 2 * 2 * 2, 1e-4));
+}
+
+// A cut through two bodies cuts both; limited to bodies (`bodies`, their
+// creating features' ids) it cuts those and leaves the rest whole
+// (docs/modeling/README.md#a-cut-limited-to-bodies).
+TEST_CASE("A cut limited to bodies cuts those and leaves the rest whole",
+          "[extrude][feature]") {
+  const auto build = [](std::vector<uint64_t> scope, ExtrudeMode mode,
+                        uint64_t& a, uint64_t& b) {
+    auto doc = std::make_unique<Document>();
+    doc->AddFeature(std::make_unique<BoxFeature>("A", glm::dvec3(0, 0, 0), 4, 4,
+                                                 2)); // vol 32
+    doc->AddFeature(std::make_unique<BoxFeature>("B", glm::dvec3(6, 0, 0), 4, 4,
+                                                 2)); // vol 32
+    a = doc->GetFeature(0)->GetId();
+    b = doc->GetFeature(1)->GetId();
+    // a slot 1 wide from x 1 to 9: 3 mm of it in each block
+    const uint64_t sid = AddRectSketch(*doc, {1, 1.5}, {9, 2.5});
+    auto cut = std::make_unique<ExtrudeFeature>("Slot", sid, 5.0, mode);
+    cut->cutBodies = std::move(scope);
+    doc->AddFeature(std::move(cut));
+    return doc;
+  };
+  const auto volumeOf = [](const Document& d, uint64_t by) {
+    for (const Body& body : d.GetBodies())
+      if (body.createdBy == by)
+        return body.shape.Volume();
+    return -1.0;
+  };
+  uint64_t a = 0, b = 0;
+  // every body it passes
+  auto all = build({}, ExtrudeMode::Cut, a, b);
+  CHECK_THAT(volumeOf(*all, a), WithinRel(26.0, 1e-6));
+  CHECK_THAT(volumeOf(*all, b), WithinRel(26.0, 1e-6));
+  // only A
+  auto one = build({1}, ExtrudeMode::Cut, a, b);
+  REQUIRE(a == 1);
+  const Feature* slot = one->GetFeature(one->FeatureCount() - 1);
+  CHECK(slot->GetError().empty());
+  CHECK(slot->GetWarning().empty());
+  CHECK_THAT(volumeOf(*one, a), WithinRel(26.0, 1e-6));
+  CHECK_THAT(volumeOf(*one, b), WithinRel(32.0, 1e-9));
+  CHECK_FALSE(one->GetBodies()[1].reference); // given back as it was
+
+  // kept through a save and a load
+  const fs::path path = fs::temp_directory_path() / "designer_cut_scope.json";
+  REQUIRE(testio::Save(*one, path.string()));
+  auto loaded = testio::Load(path.string());
+  REQUIRE(loaded != nullptr);
+  const auto* back = dynamic_cast<const ExtrudeFeature*>(loaded->GetFeature(3));
+  REQUIRE(back != nullptr);
+  CHECK(back->cutBodies == std::vector<uint64_t>{a});
+  CHECK_THAT(volumeOf(*loaded, b), WithinRel(32.0, 1e-9));
+  fs::remove(path);
+
+  // refused, naming why: a scope that names no body before it, and one on
+  // anything but a cut
+  auto none = build({3}, ExtrudeMode::Cut, a, b); // the sketch: no body
+  const Feature* bad = none->GetFeature(none->FeatureCount() - 1);
+  CHECK(bad->GetError().find("is not before this cut or makes no body") !=
+        std::string::npos);
+  CHECK_THAT(volumeOf(*none, a), WithinRel(32.0, 1e-9));
+  auto add = build({1}, ExtrudeMode::Add, a, b);
+  CHECK(add->GetFeature(add->FeatureCount() - 1)
+            ->GetError()
+            .find("only a cut is limited to bodies") != std::string::npos);
+
+  // a pattern of it would cut every body with its copies: refused
+  auto row = build({1}, ExtrudeMode::Cut, a, b);
+  auto p = std::make_unique<PatternFeature>("Row", PatternKind::Linear,
+                                            row->GetFeature(3)->GetId());
+  p->count = 2;
+  p->spacing = 0.5;
+  p->axis.kind = AxisRef::Kind::Y;
+  CHECK(p->WhyRefusedOn(row->GetBodies(), *row)
+            .find("its cut is limited to bodies") != std::string::npos);
+  row->AddFeature(std::move(p));
+  CHECK(row->GetFeature(4)->GetError().find("its cut is limited to bodies") !=
+        std::string::npos);
 }
 
 TEST_CASE("ExtrudeFeature Cut that misses every body warns but is not an error",

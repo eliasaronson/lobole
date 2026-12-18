@@ -447,6 +447,8 @@ pick of its own rows. Code: the `Frame*` slots in `src/ui/FeatureEditor.cpp`
   normal as it goes ([twisted extrudes](#twisted-extrudes)).
 - **Taper** (`taper_deg`): the walls lean in or out as it goes
   ([tapered extrudes](#tapered-extrudes)).
+- **Bodies** (`bodies`, cut only): the bodies it cuts, every other left
+  whole ([a cut limited to bodies](#a-cut-limited-to-bodies)).
 - A cut or add extrude keeps the prism it swept (`ToolShape()`), which is what
   lets a pattern repeat it; a Hole keeps its drilled tool the same way, so a
   bolt circle is one Hole and a pattern.
@@ -470,6 +472,17 @@ pick of its own rows. Code: the `Frame*` slots in `src/ui/FeatureEditor.cpp`
   `test_hole.cpp` drills at six). An STL is float by its format: a plane typed
   at the decimal height of one of its faces is off it by that rounding, so
   sketch on the face, which takes its exact frame.
+
+### A cut limited to bodies
+
+A cut cuts every body it passes through. `bodies` (the ids of the features
+that created them, as a section's or a Boolean's) limits it to those, and
+the rest are left whole: a slot through a bracket and the plate behind it
+in one part, meant only for the bracket. Only a cut takes it; one on a new
+body or an add is refused, and so is an id that names no body before the
+cut. A pattern or mirror of a limited cut is refused: its copies would
+cut every body. The tool window has no field for it; `add_feature` and
+`modify_feature` set it.
 
 ### Twisted extrudes
 

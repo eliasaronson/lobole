@@ -160,6 +160,9 @@ const char* ExtrudeEndName(ExtrudeEnd e) {
 }
 
 std::string ExtrudeFeature::WhyIncomplete() const {
+  if (!cutBodies.empty() && mode != ExtrudeMode::Cut)
+    return "only a cut is limited to bodies: `bodies` names the bodies a cut "
+           "cuts (mode cut), and a new body or an add has none";
   if (taperDeg != 0.0 || !taperDeg.expr.empty()) {
     if (endMode != ExtrudeEnd::Blind)
       return "a taper needs end_mode blind: it leans the walls from the "
@@ -381,8 +384,49 @@ bool ExtrudeFeature::Execute(RegenContext& ctx) {
     m_tool = prism; // for a Pattern of this cut or add (ToolShape)
     m_toolMap = map;
   }
-  return ApplyBodyModeReporting(ctx.bodies, std::move(prism), std::move(map),
-                                mode, *this);
+  if (cutBodies.empty())
+    return ApplyBodyModeReporting(ctx.bodies, std::move(prism), std::move(map),
+                                  mode, *this);
+  return CutScoped(ctx, std::move(prism), std::move(map));
+}
+
+// A cut limited to `cutBodies`: every other body is held out of it as a
+// reference body is (a cut passes through those as if they were not
+// there), then given back unchanged.
+bool ExtrudeFeature::CutScoped(RegenContext& ctx, CADShape prism,
+                               ElementMap map) {
+  for (const uint64_t id : cutBodies) {
+    const bool found =
+        std::any_of(ctx.bodies.begin(), ctx.bodies.end(), [&](const Body& b) {
+          return b.createdBy == id && !b.reference;
+        });
+    if (found)
+      continue;
+    const Feature* f = ctx.FindById(id);
+    SetError("the cut's body " +
+             (f != nullptr ? "'" + f->GetName() + "' (feature " +
+                                 std::to_string(id) + ")"
+                           : "of feature " + std::to_string(id)) +
+             " is not before this cut" +
+             (f != nullptr ? std::string(" or makes no body (a reference "
+                                         "body is not cut)")
+                           : std::string(": the feature is gone")));
+    return false;
+  }
+  std::vector<const void*> held; // the shapes of the bodies held out
+  for (Body& b : ctx.bodies)
+    if (!b.reference && std::find(cutBodies.begin(), cutBodies.end(),
+                                  b.createdBy) == cutBodies.end()) {
+      held.push_back(b.shape.GeometryId());
+      b.reference = true;
+    }
+  const bool ok = ApplyBodyModeReporting(ctx.bodies, std::move(prism),
+                                         std::move(map), mode, *this);
+  for (Body& b : ctx.bodies)
+    if (b.reference &&
+        std::find(held.begin(), held.end(), b.shape.GeometryId()) != held.end())
+      b.reference = false;
+  return ok;
 }
 
 // Each side face drafted about the sketch plane, its name carried to the

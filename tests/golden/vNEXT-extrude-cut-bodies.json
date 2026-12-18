@@ -1,0 +1,118 @@
+{
+  "format": "designer-document",
+  "version": 304,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Block A",
+      "id": 1,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 4.0,
+      "height": 4.0,
+      "depth": 2.0
+    },
+    {
+      "type": "Box",
+      "name": "Block B",
+      "id": 2,
+      "position": [
+        6,
+        0,
+        0
+      ],
+      "width": 4.0,
+      "height": 4.0,
+      "depth": 2.0
+    },
+    {
+      "type": "Sketch",
+      "name": "Slot profile",
+      "id": 3,
+      "next_entity_id": 5,
+      "plane": {
+        "origin": [
+          0,
+          0,
+          1
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "uAxis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "entities": [
+        {
+          "type": "line",
+          "id": 1,
+          "a": [
+            1,
+            1.5
+          ],
+          "b": [
+            9,
+            1.5
+          ]
+        },
+        {
+          "type": "line",
+          "id": 2,
+          "a": [
+            9,
+            1.5
+          ],
+          "b": [
+            9,
+            2.5
+          ]
+        },
+        {
+          "type": "line",
+          "id": 3,
+          "a": [
+            9,
+            2.5
+          ],
+          "b": [
+            1,
+            2.5
+          ]
+        },
+        {
+          "type": "line",
+          "id": 4,
+          "a": [
+            1,
+            2.5
+          ],
+          "b": [
+            1,
+            1.5
+          ]
+        }
+      ]
+    },
+    {
+      "type": "Extrude",
+      "name": "Slot",
+      "id": 4,
+      "sketch_id": 3,
+      "distance": 1.0,
+      "mode": "cut",
+      "reversed": false,
+      "end_mode": "through_all_both",
+      "bodies": [
+        1
+      ]
+    }
+  ]
+}

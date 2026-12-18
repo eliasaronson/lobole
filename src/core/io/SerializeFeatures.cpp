@@ -1625,6 +1625,8 @@ json FeatureToJson(const Feature& feature) {
     }
     if (!ext->regions.empty()) // v34; omit = whole sketch
       j["regions"] = ext->regions;
+    if (!ext->cutBodies.empty()) // vNEXT; omit = every body
+      j["bodies"] = ext->cutBodies;
     // v168: a twist, omitted when there is none, so an untwisted extrude
     // writes what it always did.
     if (ext->twistDeg != 0.0 || !ext->twistDeg.expr.empty())
@@ -2592,7 +2594,9 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "(negative leans out), the sketch the section at its plane -- a "
      "boss or a cam lobe whose underside prints at 45; blind, not thin, "
      "not twisted; refused past the angle at which the profile closes up, "
-     "naming it (docs/modeling/README.md#tapered-extrudes)",
+     "naming it (docs/modeling/README.md#tapered-extrudes). bodies? (cut "
+     "only): the creating-feature ids of the bodies it cuts, every other "
+     "left whole (absent = every body)",
      "sketch_id:int>=0, distance?:number, distance_expr?:string, "
      "mode?:'new_body'|'add'|'cut', "
      "end_mode?:'blind'|'symmetric'|'two_sided'|'up_to_face'|'through_all'|"
@@ -2600,7 +2604,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "distance2?:number, distance2_expr?:string, reversed?:bool, "
      "regions?:any[], end_target?:object, thin?:object, "
      "twist_deg?:number, twist_expr?:string, herringbone?:bool, "
-     "taper_deg?:number, taper_expr?:string"},
+     "taper_deg?:number, taper_expr?:string, bodies?:int[]"},
     // A primitive asked for through add_feature is EXPANDED into a Sketch
     // and an Extrude/Revolve (core/Primitives.h); these rows are
     // that dialect. A stored Box/Sphere/Cylinder (position/center, from an
@@ -3492,7 +3496,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
              {"sketch_id", "distance", "distance_expr", "reversed", "mode",
               "end_mode", "distance2", "distance2_expr", "end_target",
               "regions", "twist_deg", "twist_expr", "herringbone", "taper_deg",
-              "taper_expr", "thin"}},
+              "taper_expr", "thin", "bodies"}},
             {"Box",
              {"position", "position_expr", "width", "height", "depth",
               "width_expr", "height_expr", "depth_expr"}},
@@ -4161,6 +4165,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     ext->taperDeg.expr = ReadExprText(j, "taper");
     if (j.contains("regions")) // v34
       ext->regions = j["regions"].get<std::vector<std::vector<uint32_t>>>();
+    if (j.contains("bodies")) // vNEXT
+      ext->cutBodies = UniqueIds(j.at("bodies"), "bodies");
     if (j.contains("end_target")) {
       refKeys(j["end_target"], "end_target");
       ext->endTarget =

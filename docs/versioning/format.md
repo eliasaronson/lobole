@@ -443,6 +443,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An Extrude may carry `bodies` [ids], the creating-feature ids of the bodies its cut cuts, every other left whole; absent = every body ([a cut limited to bodies](../modeling/README.md#a-cut-limited-to-bodies)). On a new body or an add, or naming no body before it, it is refused; an older build refuses the key. Golden `vNEXT-extrude-cut-bodies` |
 
 ## Paths in a project
 
