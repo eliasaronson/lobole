@@ -248,6 +248,20 @@ AXLE = {
              "prl_in": PRL_IN + 10.0,
              "rkp": (-30.0, 215.0, 395.0), "damper_dir": (-1.0, 0.0, 0.0),
              "arb_dir": 1.0,
+             # the drop link runs 155 mm aft, so the bar crosses the car
+             # BEHIND the rear plane (x 1744, 28 mm off the rear top's
+             # surface), not ahead of it: at 90 it ran under the first 80
+             # mm of the rear top V's rear member, its top 19 mm under the
+             # V's axis, and the V's bolted fork, tongue and washers
+             # (their plates 25 mm under the axis, fs_lugs.KINDS) stood in
+             # it (587, 696 and 48 mm3 a side). Lower, it met the rear
+             # bay's diagonal 5 rising to the node (2 mm at 12 lower, the
+             # fork still in reach at 8); further forward, over the
+             # accumulator's footprint (to x 1677.6), it would stand in its
+             # way out (EV 5.3.1). The link stays level and the arm square
+             # to it, so the bar's twist per degree of roll is the same
+             # (7.18): the bars' tuning (fs_dynamics.SETUP) stands
+             "arb_drop": 155.0,
              # the pushrod and the damper stand 74 deg apart, so the
              # rocker's damper arm turns over the pushrod into bump: the
              # arm is a plate outside the rocker's two, beside the pushrod
@@ -416,7 +430,9 @@ def add_rocker(axle, g, r2):
     # damper's line to an arm hanging down from a bar across the car
     g["RKB"] = g["RKA"] + ROCKER_ARB_ARM * {
         "opposite": -n2, "pushrod": n1, "back": -n1}[arb_side]
-    g["ARBE"] = g["RKB"] + L["arb_dir"] * np.array([ARB_DROP, 0, 0])
+    g["ARBE"] = g["RKB"] + np.array([L["arb_dir"] * L.get("arb_drop",
+                                                           ARB_DROP), 0,
+                                     L.get("arb_dz", 0.0)])
     # the arm stands UP from the bar (the bar under the rockers, inside the
     # frame's top, not above it)
     g["ARBC"] = g["ARBE"] - np.array([0, 0, ARB_ARM])  # bar axis, along Y

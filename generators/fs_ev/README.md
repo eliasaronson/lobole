@@ -1711,17 +1711,15 @@ joints (every bolt in its fork, every tongue in its tube) and the
 accumulator's four tabs on their tubes and brackets on their tabs among
 them.
 
-**Six pairs are left to resolve**, and `car_checks` fails on them
-(`car_checks.json` `clash.to_resolve` 6, each side's): at the rear node
-the rear top V's rear fork, tongue and washers stand in the rear ARB's
-bar (587, 696 and 48 mm3; [what it still
-meets](#the-bolted-joints)). The other ten the frame's joints brought in
+**None are left to resolve** (round 20): the six at the rear node,
+the rear top V's rear fork, tongue and washers in the rear ARB's bar
+(587, 696 and 48 mm3 a side), went with the bar behind the rear plane
+([the bolted joints](#the-bolted-joints)). The other ten the frame's joints brought in
 went: the harness strut's rear fork in the rocker's pivot tab with the
 in-line joint and the tab cut round the fork, the struts' forks in the
 shoulder belts' tabs and the harness plane V's in the webbing with the
 struts' nodes 30 mm outboard of the anchors, and the washer in the
-firewall grommet with the grommet cut round the hex heads. What moves at
-the rear node is a decision (the car's plan, item 13). Before them: none (the
+firewall grommet with the grommet cut round the hex heads. Before them: none (the
 followers round cleared the 78 the dynamics round left: "The followers
 round in the car"). The
 bodywork round's eight (the rear wing's pylons and the nose and the
@@ -4152,18 +4150,29 @@ sweep, the attachment and the mass carry them.
   (`fs_lugs.obstacles`), the master switch panel's front lower corner
   is notched round the rear top's front joint, and a suspension tab
   beside a fork is cut round it (`fs_suspension.fork_cut`).
-- **What it still meets: the rear anti-roll bar.** The bar (10 mm,
-  `fs_dynamics.SETUP`) runs along y under the first 80 mm of the rear top
-  V's rear member, its top 19 mm under the V's axis, and the V's fork,
-  tongue and washers stand in it (587, 696 and 48 mm3 a side: the clash
-  sweep's six pairs to resolve, and `car_checks` fails on them). The
-  in-line kind that cleared the harness strut's rear fork has no station
-  there: on a 187 mm member its tube's cut must stop at 93 mm
-  (`MIDDLE`), its first bolt clears the rear top only from 53 mm, and
-  from 53 mm its fork stands in the accumulator's way out. A relief round
-  the bar meets the tongue and the bolts too, since the bar crosses
-  under the joint on the diagonal. What moves instead is a decision (the
-  car's plan, item 13).
+- **The rear anti-roll bar moved behind the rear plane** (round 20). The
+  bar (10 mm, `fs_dynamics.SETUP`) ran along y under the first 80 mm of
+  the rear top V's rear member, its top 19 mm under the V's axis, and the
+  V's fork, tongue and washers stood in it (587, 696 and 48 mm3 a side:
+  the clash sweep's six pairs to resolve). The in-line kind that cleared
+  the harness strut's rear fork has no station there (on a 187 mm member
+  its tube's cut must stop at 93 mm, `MIDDLE`, its first bolt clears the
+  rear top only from 53 mm, and from 53 mm its fork stands in the
+  accumulator's way out), and a relief round the bar meets the tongue and
+  the bolts. So the bar moved, not the joint: the rear drop link runs 155
+  mm aft from the rocker (`fs_hardpoints.AXLE["rear"]["arb_drop"]`, 90
+  before), so the bar crosses the car at x 1744, behind the rear plane,
+  its bearings' tabs on the rear uprights (39 mm off the tube). Lower
+  under the V it met the rear bay's diagonal 5 rising to the node (2 mm
+  at 12 mm lower, the fork still within reach at 8); forward, over the
+  accumulator's footprint (to x 1677.6), it would stand in its way out
+  (EV 5.3.1). The link stays level and the arm square to it, so the
+  twist per degree of roll is the same (7.18 against 7.18) and
+  `fs_dynamics.SETUP` stands: every ride, roll and damping row passes as
+  before. The frame clears the bar by 7.8 mm (`part_clearance_mm`, the
+  rear diagonal), the drop link 31.8. The brake light's bolts, which
+  hang from the rear top there, moved 12 mm lower (its tab's holes 38 mm
+  under the tube: at 26 their heads stood 2.5 mm3 in the bar).
 
 ### What changed, and why
 

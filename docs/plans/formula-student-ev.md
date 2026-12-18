@@ -72,24 +72,14 @@ fixed by its owner.
     wing's pylons thinner once the shell study takes a
     4 mm pylon (a skin face merged with its top read a 17.4 mm wall).
 
-13. **The rear top V's rear joint and the rear anti-roll bar** (README
-    "The bolted joints"; the clash sweep's six pairs to resolve): the 10
-    mm bar runs under the first 80 mm of that V, its top 19 mm under the
-    V's axis, and the V's fork (two M8 one over the other, its plates 25 mm under
-    the tube), tongue and washers stand in it (587, 696 and 48 mm3 a
-    side). The in-line joint that took the harness strut's rear fork off
-    the rocker's pivot tab has no station on this V: it is 187 mm long,
-    so its tube's cut must stop at 93 mm (the app's beam study knows a
-    member by its middle), its first bolt's nut clears the rear top only
-    from 53 mm, and from 53 mm its fork stands in the accumulator's way
-    out (EV 5.3.1). A relief cut round the bar cannot be made either: the
-    bar crosses under the tongue and the bolts on the diagonal. Nor one
-    M10 on the centreline: T 3.16.4 keeps it to hoop bracing and its
-    supports, and whether this V is a brace support is a reading. What is
-    left is a decision: the V's rear node off the rear top node (on the
-    rear upper rail ahead of the bar; the frame's studies again), the
-    bar's pickup (ARBC) moved, which the kinematics own, or the V read as
-    the main hoop brace's support and its end given one M10.
+13. **The hairpin** (D 6.1.3, README "Dynamics": the design row `dyn
+    turning_circle_mm`): at the rack's stop the outer front tire sweeps
+    9.16 m and the front wing's endplate 9.75 m against 9. The lock (25
+    deg inner) is what the corner clears inside the rim (the tie rod ~3
+    mm off the motor's rear cover); ~27 deg mean needs a corner with more
+    room there, or a front wing ~350 mm narrower a side.
+14. **The front bar's span** (`dyn arb_span_front_pct`, 49.3-53.7 % over
+    the arms' three holes against 46-54): wider holes or a second bar.
 
 ## Verification
 

@@ -3787,7 +3787,9 @@ def safety(D, g):
     BT = "Brake light tab (frame weld-on)"
     D.part(BT, "steel", made("sheet", "3 mm steel"),
            sheet={"material": "steel", "gauge": "3mm"})
-    tb = tab(D, g, BT, "Rear top", (1716.0, 0.0, 330.0), (1, 0, 0), [-26.0],
+    # (its bolts 38 mm under the rear top: at 26 their heads stood in the
+    # rear ARB's bar, which crosses behind the rear plane at z 308)
+    tb = tab(D, g, BT, "Rear top", (1716.0, 0.0, 330.0), (1, 0, 0), [-38.0],
              hole_a=(-40.0, 40.0), name="brake light tab")
     xp = float(tb["o"][0])
     hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]

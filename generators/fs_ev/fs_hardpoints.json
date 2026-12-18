@@ -212,7 +212,7 @@
      322.81
     ],
     "arb_bearing": [
-     1679.14,
+     1744.14,
      333.4,
      308.35
     ],
@@ -254,7 +254,7 @@
      322.81
     ],
     "arb_bearing": [
-     1679.14,
+     1744.14,
      -333.4,
      308.35
     ],
@@ -421,7 +421,7 @@
      368.35
     ],
     "arb_arm_end": [
-     1679.14,
+     1744.14,
      333.4,
      368.35
     ]
@@ -473,7 +473,7 @@
      368.35
     ],
     "arb_arm_end": [
-     1679.14,
+     1744.14,
      -333.4,
      368.35
     ]
@@ -499,7 +499,7 @@
     "lca_rear": 29.8,
     "rocker_pivot": 37.7,
     "damper_frame": 36.6,
-    "arb_bearing": 36.5,
+    "arb_bearing": 39.1,
     "tri": 15.6
    }
   },
@@ -1273,7 +1273,7 @@
      ]
     ],
     "damper_stroke_used_mm": 51.021215475453886,
-    "arb_twist_deg_per_deg_roll": 7.18214996450493,
+    "arb_twist_deg_per_deg_roll": 7.183749597758567,
     "motor_clearance_mm": {
      "tie rod": [
       19.18,
@@ -1318,76 +1318,76 @@
      "damper shaft": 20.55,
      "damper reservoir": 76.91,
      "drop link": 124.31,
-     "arb arm": 117.58,
-     "arb bar": 115.64
+     "arb arm": 142.75,
+     "arb bar": 140.81
     },
     "part_clearance_mm": {
      "arb arm": [
-      24.1,
+      33.1,
       -21.176470588235293
      ],
      "arb arm / damper body": [
-      184.1,
+      248.4,
       30.0
      ],
      "arb arm / damper head": [
-      249.4,
+      314.4,
       -21.176470588235293
      ],
      "arb arm / damper reservoir": [
-      187.4,
-      -21.176470588235293
+      251.9,
+      0.0
      ],
      "arb arm / damper seat": [
-      143.2,
+      205.3,
       -21.176470588235293
      ],
      "arb arm / damper shaft": [
-      142.6,
+      202.5,
       -21.176470588235293
      ],
      "arb arm / damper spring": [
-      142.7,
+      205.4,
       -21.176470588235293
      ],
      "arb bar": [
-      3.7,
+      7.8,
       -21.176470588235293
      ],
      "arb bar / damper body": [
-      182.1,
+      246.4,
       30.0
      ],
      "arb bar / damper head": [
-      247.8,
-      -21.176470588235293
+      312.7,
+      0.0
      ],
      "arb bar / damper reservoir": [
-      187.9,
+      251.9,
       0.0
      ],
      "arb bar / damper seat": [
-      141.3,
+      203.4,
       -21.176470588235293
      ],
      "arb bar / damper shaft": [
-      140.7,
+      200.6,
       -21.176470588235293
      ],
      "arb bar / damper spring": [
-      140.8,
+      203.5,
       -21.176470588235293
      ],
      "arb bar / rocker arm b": [
-      76.0,
+      134.7,
       30.0
      ],
      "arb bar / rocker arm d": [
-      98.2,
+      160.9,
       -21.176470588235293
      ],
      "arb bar / rocker arm p": [
-      93.8,
+      158.4,
       -21.176470588235293
      ],
      "damper body": [
@@ -1431,7 +1431,7 @@
       -21.176470588235293
      ],
      "drop link / damper seat": [
-      101.7,
+      101.8,
       -21.176470588235293
      ],
      "drop link / damper shaft": [
@@ -1459,11 +1459,11 @@
       30.0
      ],
      "pushrod / arb arm": [
-      137.5,
+      202.5,
       30.0
      ],
      "pushrod / arb bar": [
-      135.9,
+      200.9,
       30.0
      ],
      "pushrod / damper body": [
@@ -1491,7 +1491,7 @@
       -21.176470588235293
      ],
      "pushrod / drop link": [
-      70.3,
+      70.2,
       30.0
      ],
      "pushrod / rocker arm b": [
@@ -1591,7 +1591,7 @@
       30.0
      ],
      "tab ARBC": [
-      28.4,
+      89.1,
       -21.176470588235293
      ],
      "tab DMF": [
@@ -1605,7 +1605,7 @@
     },
     "part_clearance_least_mm": 3.0,
     "damper_reservoir_deg": 100.0,
-    "spring_od_mm": 53.5
+    "spring_od_mm": 53.2
    }
   }
  },
