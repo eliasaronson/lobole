@@ -797,6 +797,51 @@ TEST_CASE("A requirements table keys its assembly once per change, and still "
   CHECK(remote::testing::AssemblyKeysTaken() == moved);
 }
 
+// The memo knows an assembly by its InstanceId, not by its address alone:
+// another assembly put where a freed one stood, at the same save stamp, is
+// another assembly, and its key is its own. Moved into the same object here,
+// which is what an allocator handing the freed address back amounts to.
+TEST_CASE("Another assembly at a freed one's address and stamp gets its own "
+          "key",
+          "[requirements][assembly]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::dvec3(0, 0, 0), 10.0, 10.0, 10.0));
+  state.document->Regenerate();
+  const uint64_t part = app.PartId();
+  ui::AddAssembly(state, "Rig");
+  const uint64_t asmId = state.parts[state.activePart].id;
+  Occurrence o;
+  o.name = "Block";
+  o.partId = part;
+  o.fixed = true;
+  state.assembly->AddOccurrence(o);
+  const uint64_t id = app.Add("light", {{"kind", "mass"}, {"document", asmId}},
+                              {{"kind", "at_most"}, {"value", 1e6}});
+  for (req::Requirement& r : state.requirements) {
+    r.evidence.taken = true;
+    r.evidence.value = 1.0;
+    r.evidence.pass = true;
+    r.evidence.inputHash = remote::testing::RequirementInputHash(state, r.id);
+    r.evidence.revision = r.revision;
+  }
+  REQUIRE(app.Row(id).at("state") == "pass");
+
+  // The same block placed elsewhere, in a new assembly.
+  AssemblyDocument other;
+  o.position = {50, 0, 0};
+  other.AddOccurrence(o);
+  const AssemblyDocument* at = state.assembly.get();
+  while (other.SaveStamp() < at->SaveStamp())
+    other.BumpVersion();
+  REQUIRE(other.SaveStamp() == at->SaveStamp());
+  REQUIRE(other.InstanceId() != at->InstanceId());
+  *state.assembly = std::move(other);
+  REQUIRE(state.assembly.get() == at);
+  CHECK(app.Row(id).at("state") == "stale");
+}
+
 // An assembly's key holds while its own documents do: moving its placement
 // in ANOTHER assembly (a video posing the FS car in a scene, every frame)
 // took the car's key again in the requirement refresh after the call, 60 ms

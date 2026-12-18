@@ -79,7 +79,7 @@ uint64_t ContentStamp(ui::AppState& state) {
     if (const Document* d = ui::SlotDoc(state, i))
       s = d->SaveStamp() * 31 + d->InstanceId();
     else if (const AssemblyDocument* a = ui::SlotAssembly(state, i))
-      s = a->SaveStamp() * 37 + 1;
+      s = a->SaveStamp() * 37 + a->InstanceId();
     else if (const cam::JobDocument* j = ui::SlotJob(state, i))
       s = j->SaveStamp() * 41 + 2;
     else if (const fem::SimDocument* sim = ui::SlotSim(state, i))
@@ -111,9 +111,12 @@ namespace {
 // table of requirements reads one assembly's key once per change, not once
 // a row. On the FS car one key is a walk of 2000 placements and every
 // body's digest; a panel of rows each taking it stalled the frame 6 s.
+// By address AND InstanceId: another assembly put where a freed one stood,
+// at the same save stamp, is not the freed one.
 struct AssemblyKeyMemo {
   uint64_t stamp = ~0ull;
-  std::map<std::pair<const AssemblyDocument*, uint64_t>, uint64_t> keys;
+  std::map<std::tuple<const AssemblyDocument*, uint64_t, uint64_t>, uint64_t>
+      keys;
 };
 AssemblyKeyMemo& KeyMemo(ui::AppState& state) {
   static AssemblyKeyMemo memo;
@@ -196,7 +199,8 @@ uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc) {
 
 uint64_t AssemblyKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
   AssemblyKeyMemo& memo = KeyMemo(state);
-  const auto at = std::make_pair(&asmDoc, asmDoc.SaveStamp());
+  const auto at =
+      std::make_tuple(&asmDoc, asmDoc.InstanceId(), asmDoc.SaveStamp());
   if (const auto it = memo.keys.find(at); it != memo.keys.end())
     return it->second;
   ReadMemo& byRead = KeysByRead();
@@ -221,7 +225,8 @@ uint64_t MotionStudyKey(ui::AppState& state, const AssemblyDocument& asmDoc,
   inputhash::Hasher which;
   which.Str("motion");
   which.Json(DocumentIO::MotionStudyToJson(study));
-  const auto at = std::make_pair(&asmDoc, which.Digest() ^ asmDoc.SaveStamp());
+  const auto at = std::make_tuple(&asmDoc, asmDoc.InstanceId(),
+                                  which.Digest() ^ asmDoc.SaveStamp());
   if (const auto it = memo.keys.find(at); it != memo.keys.end())
     return it->second;
   const uint64_t key = motion::InputKey(asmDoc, ui::PartResolverFor(state),

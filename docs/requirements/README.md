@@ -1004,7 +1004,10 @@ rather than once a row. On the FS car (854 rows) a `list_requirements` --
 and the panel's rows after an edit -- went from 1.1 s to 0.04-0.08 s.
 `tests/test_requirements.cpp`, "A requirements table keys its assembly
 once per change, and still goes stale after an edit", counts the keys
-taken.
+taken. A kept key is the assembly's by its instance as well as its
+address: another assembly put where a freed one stood, at the same save
+stamp, is another one ("Another assembly at a freed one's address and
+stamp gets its own key").
 
 An assembly's key is also kept by what it reads (`ReadStamp`: the
 assembly, every assembly under it and every part placed there, each by
