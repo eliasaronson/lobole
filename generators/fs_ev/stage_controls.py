@@ -780,11 +780,11 @@ def firewall_crossings(fw, g):
         if sec:
             # (each piece's outline 0.3 mm out: sampled, its hull lay a
             # trace inside the piece at the slab's faces)
-            forks[j["member"]["name"]] = {
+            forks[j["member"]["name"]] = ({
                 b: BW._hull2([q for v in p for q in BW._circle_pts(v, 0.3)])
-                for b, p in sec.items()}
+                for b, p in sec.items()}, (j, s_b))
     for h in out:
-        f = forks.pop(h["member"], None)
+        f, h["joint"] = forks.pop(h["member"], (None, None))
         if f:
             h["fork"] = f
             h["poly"] = BW._hull2([q for p in f.values() for v in p
@@ -961,37 +961,51 @@ def build_tube_grommets(d, fw, g, holes):
                        "path_id": cv, "outer_diameter": float(dia),
                        "wall_thickness": 0.0, "mode": "new_body"})
 
-    # round a joint: the hole's outline less each of the joint's pieces
-    # (plates, tongue, bolts), across the stack and a lip on its TS side
-    # (on the driver's the catch can's guard stands 1 mm off the
-    # insulator, round the same tubes)
+    # round a joint: the hole's outline across the stack and a lip on its
+    # TS side, less each of the joint's pieces as they stand in it: the
+    # fork's plates, the tongue, the washers, and the bolts' heads, shanks
+    # and nuts as the car places them (fs_lugs.hardware_tools), so the seal
+    # meets each hex's flats (round each piece's section across the
+    # stack, it stood off the heads where the bolts cross the firewall
+    # aslant, and lines of sight passed there: T 4.8.2). On the driver's
+    # side the catch can's guard stands 1 mm off the insulator, round the
+    # same tubes. One batch: the part regenerates once
+    import fs_lugs
     for h in [h for h in holes if h.get("fork")]:
         mn = h["member"]
-        body = None
-        for tag, poly in [("grommet", h["poly"])] + sorted(
-                h["fork"].items()):
-            sk = add(d, {"type": "Sketch", "name": f"{mn} joint {tag}",
-                         "plane": T._plane_yz(fw["x"]),
-                         "entities": T._poly(poly)})
-            e = add(d, {"type": "Extrude", "name": f"{mn} joint {tag}",
-                        "sketch_id": sk,
-                        "distance": float(span - FW_GROMMET_LIP),
-                        "mode": "new_body", "end_mode": "blind"})
-            body = e if body is None else add(d, {
-                "type": "Boolean", "name": f"{mn} joint grommet",
-                "op": "subtract", "target_id": body, "tool_id": e})
+        j, s_b = h["joint"]
+        b = fs_lugs._Batch(d)
+        sk = b.add({"type": "Sketch", "name": f"{mn} joint grommet",
+                    "plane": T._plane_yz(fw["x"]),
+                    "entities": T._poly(h["poly"])})
+        body = b.add({"type": "Extrude", "name": f"{mn} joint grommet",
+                      "sketch_id": sk,
+                      "distance": float(span - FW_GROMMET_LIP),
+                      "mode": "new_body", "end_mode": "blind"})
+        bx = fs_lugs.boxes(j, s_b)
+        tools = [fs_lugs._plate(b, j, f"{mn} joint {p}", bx[p])
+                 for p in fs_lugs.FORK + ("tongue", "tail")]
+        tools += fs_lugs.hardware_tools(b, j, s_b, f"{mn} joint")
+        for t in tools:
+            body = b.boolean(f"{mn} joint grommet", body, t, "subtract")
         for q in h.get("with", []):
-            body = add(d, {"type": "Boolean", "name": f"{mn} joint grommet",
-                           "op": "subtract", "target_id": body,
-                           "tool_id": pipe(q, od[q["member"]], "bore")})
-        sk = add(d, {"type": "Sketch", "name": f"{mn} joint grommet span",
-                     "plane": T._plane_yz(xa),
-                     "entities": T._poly(fw["outline"])})
-        slab = add(d, {"type": "Extrude", "name": f"{mn} joint grommet slab",
-                       "sketch_id": sk, "distance": float(span),
-                       "mode": "new_body", "end_mode": "blind"})
-        add(d, {"type": "Boolean", "name": f"{mn} joint grommet span cut",
-                "op": "intersect", "target_id": body, "tool_id": slab})
+            a_, b_ = axis(q, od[q["member"]] / 2.0)
+            cv = b.add({"type": "Curve3D", "name": f"{q['member']} bore axis",
+                        "kind": "bent_path", "radius": 10.0,
+                        "points": [a_, b_]})
+            pp = b.add({"type": "Pipe", "name": f"{q['member']} bore",
+                        "path_id": cv,
+                        "outer_diameter": float(od[q["member"]]),
+                        "wall_thickness": 0.0, "mode": "new_body"})
+            body = b.boolean(f"{mn} joint grommet", body, pp, "subtract")
+        sk = b.add({"type": "Sketch", "name": f"{mn} joint grommet span",
+                    "plane": T._plane_yz(xa),
+                    "entities": T._poly(fw["outline"])})
+        slab = b.add({"type": "Extrude", "name": f"{mn} joint grommet slab",
+                      "sketch_id": sk, "distance": float(span),
+                      "mode": "new_body", "end_mode": "blind"})
+        b.boolean(f"{mn} joint grommet span cut", body, slab, "intersect")
+        b.run(f"{mn} joint grommet")
     holes = [h for h in holes if not h.get("fork") and not h.get("in_fork")]
     if not holes:
         return
