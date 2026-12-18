@@ -427,18 +427,15 @@ strip cannot give to a sphere of R262.
 ### A new pose of a placement its routes pass costs seconds
 
 `set_mate` with a `path` to a new value of the FS car's steering rack takes
-about 3 s; the 10 routes the rack moves are built again and each hollow
+about 3.5 s; the 10 routes the rack moves are built again and each hollow
 `Pipe` is a boolean of two sweeps (`PipeFeature::Execute`), on the main
-thread. Setting a value the rack had before costs the same: a route takes
-a run it had only when its keys match to the nanometre
-(docs/assemblies/routing.md#a-pose-seen-before), and the flexible
-suspension lands a value set again up to 0.04 mm from where it put it
-before (alternating 5 and -5 mm), so most routes are built again. Why the
-same mate value gives two poses is not found: the loop closes to 1e-3 mm,
-so a direction the mates leave free is the likely place.
+thread. A value the rack had before takes about 0.17 s: the pose is the
+same one ([solver](assemblies/solver.md#the-same-inputs-give-the-same-pose)),
+so every route takes the run it had
+(docs/assemblies/routing.md#a-pose-seen-before), but only the last four a
+route keeps.
 
-What would help: a pose that does not depend on the one before it, and a
-hollow tube swept as an annulus instead of a boolean.
+What would help: a hollow tube swept as an annulus instead of a boolean.
 
 ## Rendering
 

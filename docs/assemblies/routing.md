@@ -1478,10 +1478,11 @@ evaluations in that cache, the remembered runs and the current one, not
 the 256 a part keeps, since each holds a tube and its tessellation. Held
 by `test_route_saved.cpp`.
 
-On the FS car this seldom hits for the steering rack: a mate value set
-again lands the suspension's parts up to 0.04 mm from where that value put
-them before, so most routes' keys differ
-([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-seconds)).
+On the FS car the steering rack set back to a value it had takes every
+route's run back in about 0.17 s, where a new value builds the 10 routes
+it moves again in about 3.5 s: the same inputs give the loop solve the same
+pose to 1e-11 mm
+([solver](solver.md#the-same-inputs-give-the-same-pose)).
 
 ### A saved solution
 

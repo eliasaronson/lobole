@@ -114,6 +114,9 @@ namespace {
 // tolerance on that, in mm. Deliberately the 1e-3 the A3 consistency check
 // already used, so "closed" keeps meaning what it meant.
 constexpr double kCloseTolMm = 1e-3;
+// Where a closed loop is taken to before its pose is kept: far under any
+// tolerance, at the rounding of placements a metre or so across.
+constexpr double kSettledMm = 1e-10;
 
 glm::dmat4 AdjustOfD(const LoopMate& m) {
   return MateAdjustFor(m.flipped, m.rotation, m.offset, m.dx, m.dy,
@@ -608,6 +611,199 @@ std::vector<LoopLimit> BindingLimits(const Bounds& b,
   return out;
 }
 
+// ---- The same inputs give the same pose -------------------------------------
+// (docs/assemblies/solver.md#the-same-inputs-give-the-same-pose)
+
+// A ball's rotation at the columns `q` holds for it: its seed with the delta
+// composed on.
+glm::dquat BallAt(const LoopMate& seed, const std::vector<double>& q, int c) {
+  const size_t k = static_cast<size_t>(c);
+  return glm::normalize(seed.ballRotation *
+                        ExpSo3(glm::dvec3(q[k], q[k + 1], q[k + 2])));
+}
+
+// Whether a step from `q` to `qn` takes a value that was inside its range out
+// of it. A value already outside (a file that says so) may stay there.
+bool LeavesRange(const Bounds& b, const std::vector<LoopMate>& mates,
+                 const std::vector<double>& q, const std::vector<double>& qn) {
+  for (size_t c = 0; c < b.lo.size(); c++) {
+    const bool was = q[c] >= b.lo[c] && q[c] <= b.hi[c];
+    if (was && (qn[c] < b.lo[c] || qn[c] > b.hi[c]))
+      return true;
+  }
+  for (const Bounds::Cone& cone : b.cones) {
+    const double now = ConeTilt(mates[cone.mate], qn, cone.column);
+    if (now > cone.rad && now > ConeTilt(mates[cone.mate], q, cone.column))
+      return true;
+  }
+  return false;
+}
+
+// A part held only by two balls -- a tie rod, a pushrod, a damper's body and
+// shaft between their two eyes -- turns freely about the line through the
+// balls' centres: nothing any mate, relation or pin says changes when it
+// does. The loop solve left it wherever its steps happened to take it, so the
+// same inputs reached from two poses gave two spins. This turns each such
+// segment to ONE place, fixed by the geometry alone: where its two balls are
+// least tilted (the sum of the cosines of their tilts, the angle a cone
+// limits, is largest), or, when the spin tilts neither, least turned. Both
+// are a + b cos(t) + c sin(t) in the spin t, so the turn is exact, not
+// searched for. A segment whose spin changes neither is left where it is.
+//
+// A segment is the occurrences joined by every mate that is not a ball
+// (fastened, revolute, slider...), and it qualifies when exactly two balls
+// cross its boundary, no anchor is in it, and the two centres are apart.
+// Turning the whole segment rigidly changes none of its own mates, so only
+// the two balls' columns are written.
+void SettleSpins(const LoopProblem& problem, const Packing& pack,
+                 const Bounds& bounds,
+                 const std::unordered_map<uint64_t, glm::dmat4>& world,
+                 std::vector<double>& q) {
+  std::vector<size_t> edges;
+  for (const LoopTreeEdge& e : problem.tree)
+    edges.push_back(e.mate);
+  for (size_t i : problem.cut)
+    edges.push_back(i);
+  std::unordered_map<uint64_t, uint64_t> parent;
+  const std::function<uint64_t(uint64_t)> find = [&](uint64_t x) -> uint64_t {
+    auto it = parent.find(x);
+    if (it == parent.end() || it->second == x)
+      return x;
+    const uint64_t root = find(it->second);
+    parent[x] = root;
+    return root;
+  };
+  // Every other mate joins its two sides, the ones the walk did not use as
+  // well (a joint judged after the pass, one whose frames did not resolve):
+  // a segment something else also holds is not free to turn.
+  std::vector<bool> walked(problem.mates.size(), false);
+  for (size_t i : edges)
+    walked[i] = true;
+  for (size_t i = 0; i < problem.mates.size(); i++) {
+    const LoopMate& m = problem.mates[i];
+    parent.emplace(m.aOcc, m.aOcc);
+    parent.emplace(m.bOcc, m.bOcc);
+    if (m.type == MateType::Ball && walked[i])
+      continue;
+    const uint64_t ra = find(m.aOcc), rb = find(m.bOcc);
+    if (ra != rb)
+      parent[ra] = rb;
+  }
+  std::unordered_set<uint64_t> anchored;
+  for (const auto& [occ, at] : problem.anchor)
+    anchored.insert(find(occ));
+  // Each segment's boundary balls, in edge order (so the result does not
+  // depend on a hash map's order).
+  struct End {
+    size_t mate;
+    bool insideB; // the segment is the ball's B side
+  };
+  std::vector<uint64_t> roots;
+  std::unordered_map<uint64_t, std::vector<End>> ends;
+  for (size_t i : edges) {
+    const LoopMate& m = problem.mates[i];
+    if (m.type != MateType::Ball || pack.columnOf[i] < 0)
+      continue;
+    const uint64_t ra = find(m.aOcc), rb = find(m.bOcc);
+    if (ra == rb)
+      continue;
+    for (const auto& [root, insideB] :
+         {std::pair<uint64_t, bool>{ra, false}, {rb, true}}) {
+      auto& list = ends[root];
+      if (list.empty())
+        roots.push_back(root);
+      list.push_back({i, insideB});
+    }
+  }
+  const glm::dvec3 z(0.0, 0.0, 1.0);
+  for (uint64_t root : roots) {
+    const std::vector<End>& e = ends[root];
+    if (e.size() != 2 || anchored.count(root) != 0 || e[0].mate == e[1].mate)
+      continue;
+    // The centres: each ball's B connector origin, where its turn is about.
+    glm::dvec3 centre[2];
+    glm::dmat3 frame[2]; // the inside connector's world orientation
+    bool placed = true;
+    for (int k = 0; k < 2; k++) {
+      const LoopMate& m = problem.mates[e[k].mate];
+      const auto wa = world.find(m.aOcc), wb = world.find(m.bOcc);
+      if (wa == world.end() || wb == world.end()) {
+        placed = false;
+        break;
+      }
+      const glm::dmat4 fbw = wb->second * m.fb;
+      centre[k] = glm::dvec3(fbw[3]);
+      frame[k] = e[k].insideB ? glm::dmat3(fbw) : glm::dmat3(wa->second * m.fa);
+    }
+    if (!placed)
+      continue;
+    const glm::dvec3 span = centre[1] - centre[0];
+    if (glm::length(span) < 1e-6)
+      continue;
+    const glm::dvec3 u = glm::normalize(span);
+    // Each ball's rotation with the segment turned by t about u: on the B
+    // side the turn composes after the ball, on the A side before it (past
+    // the mate's own twist). In the connector's frame, so exact.
+    glm::dquat seedRot[2];
+    glm::dvec3 axis[2];
+    for (int k = 0; k < 2; k++) {
+      const LoopMate& m = problem.mates[e[k].mate];
+      seedRot[k] = BallAt(m, q, pack.columnOf[e[k].mate]);
+      glm::dvec3 local = glm::transpose(frame[k]) * u;
+      if (e[k].insideB) {
+        if (m.flipped) // B is followed by Rx(pi): the axis seen through it
+          local = glm::dvec3(local.x, -local.y, -local.z);
+      } else {
+        local = glm::dvec3(glm::rotate(glm::dmat4(1.0), -m.rotation, z) *
+                           glm::dvec4(local, 0.0));
+      }
+      axis[k] = glm::normalize(local);
+    }
+    const auto turned = [&](int k, double t) {
+      const glm::dquat by = glm::angleAxis(t, axis[k]);
+      return e[k].insideB ? glm::normalize(seedRot[k] * by)
+                          : glm::normalize(glm::conjugate(by) * seedRot[k]);
+    };
+    // cos(tilt) = R_zz = 1 - 2(x^2 + y^2); tr R = 4w^2 - 1.
+    const auto tiltOf = [](const glm::dquat& b) {
+      return 1.0 - 2.0 * (b.x * b.x + b.y * b.y);
+    };
+    const auto turnOf = [](const glm::dquat& b) { return b.w * b.w; };
+    double best = 0.0;
+    bool found = false;
+    for (int measure = 0; measure < 2 && !found; measure++) {
+      const auto of = [&](const glm::dquat& b) {
+        return measure == 0 ? tiltOf(b) : turnOf(b);
+      };
+      double g[3];
+      const double at[3] = {0.0, glm::half_pi<double>(), glm::pi<double>()};
+      for (int s = 0; s < 3; s++)
+        g[s] = of(turned(0, at[s])) + of(turned(1, at[s]));
+      const double mid = 0.5 * (g[0] + g[2]);
+      const double cc = 0.5 * (g[0] - g[2]), ss = g[1] - mid;
+      if (std::hypot(cc, ss) < 1e-9)
+        continue; // the spin does not change this measure
+      best = std::atan2(ss, cc);
+      found = true;
+    }
+    if (!found || std::abs(best) < 1e-12)
+      continue;
+    std::vector<double> qn = q;
+    for (int k = 0; k < 2; k++) {
+      const LoopMate& m = problem.mates[e[k].mate];
+      const glm::dquat delta =
+          glm::normalize(glm::conjugate(m.ballRotation) * turned(k, best));
+      const glm::dvec3 w = LogSo3(glm::mat3_cast(delta));
+      const size_t c = static_cast<size_t>(pack.columnOf[e[k].mate]);
+      qn[c] = w.x;
+      qn[c + 1] = w.y;
+      qn[c + 2] = w.z;
+    }
+    if (!LeavesRange(bounds, problem.mates, q, qn))
+      q = std::move(qn);
+  }
+}
+
 // Solves ONE connected component. SolveLoops below partitions first, so this
 // never sees unknowns that cannot influence its residuals. With `tilt` set it
 // is the diagnosis's re-solve: two more columns, everything else identical.
@@ -885,6 +1081,67 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
   }
 
   residualAt(q, r, true);
+
+  // The same inputs give the same pose
+  // (docs/assemblies/solver.md#the-same-inputs-give-the-same-pose). LM stops
+  // where the loop closes to 1e-5 mm, and where inside that it stops depends
+  // on where it started: the last pose. A closed loop is taken on to the
+  // rounding floor by Newton steps on the Jacobian the rank below needs
+  // anyway (each one a single walk), and the spins nothing holds are turned
+  // to one place. A loop already there takes no step and keeps its bits.
+  bool haveJacobian = false;
+  if (!tilting && cols > 0 && r.lpNorm<Eigen::Infinity>() < kCloseTolMm) {
+    buildJacobian(q, r);
+    haveJacobian = true;
+    std::vector<int> live;
+    for (int c = 0; c < cols; c++)
+      if (jac.col(c).norm() > kCloseTolMm)
+        live.push_back(c);
+    if (!live.empty()) {
+      Eigen::MatrixXd jl(rows, static_cast<int>(live.size()));
+      for (size_t k = 0; k < live.size(); k++)
+        jl.col(static_cast<int>(k)) = jac.col(live[k]);
+      // A direction the loop leaves free is no part of the step: its
+      // singular value is finite-difference noise, not a derivative.
+      Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> cod;
+      cod.setThreshold(1e-7);
+      cod.compute(jl);
+      for (int it = 0; it < 8; it++) {
+        const double now = r.lpNorm<Eigen::Infinity>();
+        if (now <= kSettledMm)
+          break;
+        const Eigen::VectorXd d = cod.solve(-r);
+        if (!d.allFinite())
+          break;
+        std::vector<double> qn = q;
+        for (size_t k = 0; k < live.size(); k++)
+          qn[static_cast<size_t>(live[k])] += d[static_cast<int>(k)];
+        if (bounds.any && LeavesRange(bounds, problem.mates, q, qn))
+          break;
+        Eigen::VectorXd rn;
+        residualAt(qn, rn, false);
+        if (!(rn.lpNorm<Eigen::Infinity>() < 0.5 * now))
+          break; // at the floor: what is left is rounding
+        q = std::move(qn);
+        r = std::move(rn);
+      }
+    }
+    residualAt(q, r, true);
+    const std::vector<double> before = q;
+    SettleSpins(problem, pack, bounds, world, q);
+    if (q != before) {
+      Eigen::VectorXd rs;
+      residualAt(q, rs, false);
+      // A spin is exact: the loop stays closed as it was. Anything else is
+      // a segment this got wrong, and the pose stands as the solve left it.
+      if (rs.lpNorm<Eigen::Infinity>() <=
+          std::max(kSettledMm, 2.0 * r.lpNorm<Eigen::Infinity>()))
+        residualAt(q, r, true);
+      else
+        q = before;
+    }
+  }
+
   sol.residualMm = r.lpNorm<Eigen::Infinity>();
   sol.converged = sol.residualMm < kCloseTolMm;
   sol.solved = ApplyQ(problem.mates, pack, q);
@@ -920,7 +1177,8 @@ LoopSolution SolveComponent(const LoopProblem& problem, Tilt* tilt = nullptr) {
     for (size_t k = 0; k < problem.cut.size(); k++)
       dependentRows[k] = 6;
   } else {
-    buildJacobian(q, r);
+    if (!haveJacobian)
+      buildJacobian(q, r);
     // Which limits hold a loop that did not close: an unknown standing at
     // its bound whose descent direction points out of the range.
     if (bounds.any && !sol.converged && !tilting) {

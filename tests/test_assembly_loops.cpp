@@ -1660,3 +1660,150 @@ TEST_CASE("A four-bar of mirrored parts closes through their mates, as the "
       CHECK(glm::length(r - glm::dvec3(l.x, -l.y, l.z)) < 1e-3);
     }
 }
+
+// ---------------------------------------------------------------------------
+// The same inputs give the same pose
+// (docs/assemblies/solver.md#the-same-inputs-give-the-same-pose).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+assembly::LoopMate BallMate(uint64_t id, uint64_t a, const glm::dmat4& fa,
+                            uint64_t b, const glm::dmat4& fb) {
+  assembly::LoopMate m;
+  m.id = id;
+  m.type = MateType::Ball;
+  m.aOcc = a;
+  m.bOcc = b;
+  m.fa = fa;
+  m.fb = fb;
+  m.flipped = false;
+  return m;
+}
+
+// A steering linkage in miniature: a rack sliding along X, a tie rod on a
+// ball at each end, an upright turning about a tilted kingpin. Every joint
+// it needs and one it does not: the tie rod is free to spin about the line
+// through its two balls, which no input sets.
+//
+//   occ 10 ground (fixed)   20 rack   30 tie rod   40 upright
+assembly::LoopProblem Steering(double rack) {
+  const glm::dmat4 slide =
+      glm::rotate(glm::dmat4(1.0), glm::radians(90.0), glm::dvec3(0, 1, 0));
+  const glm::dmat4 kingpin =
+      glm::translate(glm::dmat4(1.0), glm::dvec3(260.0, 330.0, 40.0)) *
+      glm::rotate(glm::dmat4(1.0), glm::radians(10.0), glm::dvec3(1, 0, 0));
+  const glm::dvec3 arm(-40.0, -60.0, -40.0); // the steering arm, on the upright
+  const glm::dvec3 inner(200.0, 0.0, 0.0);   // the rack end, on the rack
+  const glm::dvec3 outer = glm::dvec3(kingpin * glm::dvec4(arm, 1.0));
+  const auto at = [](const glm::dvec3& v) {
+    return glm::translate(glm::dmat4(1.0), v);
+  };
+  assembly::LoopProblem p;
+  assembly::LoopMate rackMate;
+  rackMate.id = 1;
+  rackMate.type = MateType::Slider;
+  rackMate.aOcc = 10;
+  rackMate.bOcc = 20;
+  rackMate.fa = slide;
+  rackMate.fb = slide;
+  rackMate.flipped = false;
+  rackMate.offset = 0.0;
+  p.mates.push_back(rackMate);
+  p.mates.push_back(BallMate(2, 20, at(inner), 30, glm::dmat4(1.0)));
+  p.mates.push_back(BallMate(3, 30, at(outer - inner), 40, at(arm)));
+  p.mates.push_back(Revolute(4, 10, kingpin, 40, glm::dmat4(1.0), 0.0));
+  p.tree.push_back({0, 10, 20, false});
+  p.tree.push_back({1, 20, 30, false});
+  p.tree.push_back({3, 10, 40, false});
+  p.cut.push_back(2);
+  p.anchor.emplace_back(10, glm::dmat4(1.0));
+  p.pinned.push_back({0, MateDof::Offset, rack});
+  return p;
+}
+
+// The largest difference between two solutions' placements, mm (a rotation
+// read as its columns' change, so at 1 mm from the origin).
+double Apart(const assembly::LoopSolution& a, const assembly::LoopSolution& b) {
+  double worst = 0.0;
+  for (const auto& [id, m] : a.world) {
+    const auto it = b.world.find(id);
+    if (it == b.world.end())
+      return 1e30;
+    for (int c = 0; c < 4; c++)
+      for (int r = 0; r < 3; r++)
+        worst = std::max(worst, std::abs(m[c][r] - it->second[c][r]));
+  }
+  return worst;
+}
+
+} // namespace
+
+TEST_CASE("A rack set back to a value puts its linkage back where that value "
+          "put it",
+          "[assembly][solve][loops]") {
+  // Set the rack to 5, -5 and 5 mm again, each solve seeded from the one
+  // before as a document's is: the third must stand where the first did.
+  // Seeded from the last pose and stopped at its tolerance, the tie rod's
+  // spin came back wherever each step happened to leave it.
+  assembly::LoopProblem p = Steering(0.0);
+  std::vector<assembly::LoopSolution> at;
+  for (double rack : {5.0, -5.0, 5.0, -5.0}) {
+    p.pinned[0].value = rack;
+    const assembly::LoopSolution s = assembly::SolveLoops(p);
+    REQUIRE(s.converged);
+    CHECK(s.dof == 1); // the tie rod's spin
+    p.mates = s.solved;
+    at.push_back(s);
+  }
+  INFO("5 then 5 again apart by " << Apart(at[0], at[2]) << " mm; -5 by "
+                                  << Apart(at[1], at[3]));
+  CHECK(Apart(at[0], at[2]) < 1e-9);
+  CHECK(Apart(at[1], at[3]) < 1e-9);
+}
+
+TEST_CASE("A tie rod's spin is the same whatever spin it was seeded at",
+          "[assembly][solve][loops]") {
+  // Nothing holds a part between two balls from turning about the line
+  // through them, so the spin is where the solve puts it: where its balls
+  // are least tilted. Seeded already turned 0.4 rad about that line -- the
+  // loop still closed, every mate satisfied -- it comes back to the same
+  // place as one seeded straight.
+  const assembly::LoopProblem straight = Steering(3.0);
+  assembly::LoopProblem turned = straight;
+  // Turn the tie rod (occ 30) about its own line, which runs from its
+  // origin (the inner ball) to the outer ball: both balls change, the
+  // inner on its B side, the outer on its A side.
+  const glm::dvec3 u = glm::normalize(glm::dvec3(turned.mates[2].fa[3]));
+  const glm::dquat by = glm::angleAxis(0.4, u);
+  turned.mates[1].ballRotation = turned.mates[1].ballRotation * by;
+  turned.mates[2].ballRotation =
+      glm::conjugate(by) * turned.mates[2].ballRotation;
+  const assembly::LoopSolution a = assembly::SolveLoops(straight);
+  const assembly::LoopSolution b = assembly::SolveLoops(turned);
+  REQUIRE(a.converged);
+  REQUIRE(b.converged);
+  INFO("apart by " << Apart(a, b) << " mm");
+  CHECK(Apart(a, b) < 1e-9);
+}
+
+TEST_CASE("A settled linkage solved again keeps its bits",
+          "[assembly][solve][loops]") {
+  // The solve writes its mates back, and a key over the assembly reads them:
+  // a pose solved again from itself must not move by a rounding step.
+  assembly::LoopProblem p = Steering(7.0);
+  const assembly::LoopSolution first = assembly::SolveLoops(p);
+  REQUIRE(first.converged);
+  p.mates = first.solved;
+  const assembly::LoopSolution again = assembly::SolveLoops(p);
+  REQUIRE(again.converged);
+  for (size_t i = 0; i < p.mates.size(); i++) {
+    INFO("mate " << p.mates[i].id);
+    CHECK(again.solved[i].offset == first.solved[i].offset);
+    CHECK(again.solved[i].rotation == first.solved[i].rotation);
+    CHECK(again.solved[i].ballRotation.w == first.solved[i].ballRotation.w);
+    CHECK(again.solved[i].ballRotation.x == first.solved[i].ballRotation.x);
+    CHECK(again.solved[i].ballRotation.y == first.solved[i].ballRotation.y);
+    CHECK(again.solved[i].ballRotation.z == first.solved[i].ballRotation.z);
+  }
+}

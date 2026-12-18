@@ -17,6 +17,7 @@
 #include "core/Document.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/features/FrameFeature.h"
 #include "core/io/Serialization.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -922,4 +923,109 @@ TEST_CASE("Two levels deep: the placement that cannot move says so by path, "
   CHECK(assembly::SolveErrorsOf(r.outer).empty());
   CHECK(assembly::Solve(r.top, r.Parts(), r.Subs()).erroredMates == 0);
   CHECK(assembly::SolveErrorsOf(r.top).empty());
+}
+
+// ---- The same inputs give the same pose -------------------------------------
+// (docs/assemblies/solver.md#the-same-inputs-give-the-same-pose)
+
+TEST_CASE("A flexible steering set back to a rack value stands where that "
+          "value put it",
+          "[assembly][solver][flexible]") {
+  // A steering linkage in a sub-assembly, placed flexible: a rack sliding
+  // along Z, a tie rod on a ball at each end, an upright on a kingpin. The
+  // rack set to 5, -5 and 5 mm by path, as set_mate {path} does: the third
+  // pose is the first. Seeded each time from the last, the tie rod's spin
+  // came back wherever the solve's steps had left it.
+  const auto part = [](const std::vector<glm::dvec3>& origins) {
+    auto doc = std::make_unique<Document>();
+    for (size_t i = 0; i < origins.size(); i++) {
+      auto fr = std::make_unique<FrameFeature>("f" + std::to_string(i),
+                                               FrameKind::Explicit);
+      for (int c = 0; c < 3; c++)
+        fr->origin[c] = origins[i][c];
+      doc->AddFeature(std::move(fr));
+    }
+    doc->Regenerate();
+    return doc;
+  };
+  const glm::dvec3 kingpin(250, 300, 40), arm(-40, -60, -40), inner(200, 0, 0);
+  const glm::dvec3 outer = kingpin + arm;
+  std::unique_ptr<Document> parts[] = {
+      part({{0, 0, 0}, kingpin}),       // ground
+      part({{0, 0, 0}, inner}),         // rack
+      part({{0, 0, 0}, outer - inner}), // tie rod
+      part({{0, 0, 0}, arm}),           // upright
+      std::make_unique<Document>()};
+  const assembly::PartResolver resolve = [&](uint64_t id,
+                                             uint64_t) -> const Document* {
+    return id >= 1 && id <= 5 ? parts[id - 1].get() : nullptr;
+  };
+  AssemblyDocument sub, top;
+  const assembly::AssemblyResolver subs =
+      [&](uint64_t id) -> const AssemblyDocument* {
+    return id == kSubSlot ? &sub : nullptr;
+  };
+  uint64_t occ[4];
+  const glm::dvec3 at[4] = {{0, 0, 0}, {0, 0, 0}, inner, kingpin};
+  for (int i = 0; i < 4; i++) {
+    Occurrence o;
+    o.name = "link " + std::to_string(i);
+    o.partId = static_cast<uint64_t>(i + 1);
+    o.position = at[i];
+    o.fixed = i == 0;
+    occ[i] = sub.AddOccurrence(std::move(o));
+  }
+  const auto frame = [&](int p, size_t i) {
+    return parts[p]->GetFeature(i)->GetId();
+  };
+  const auto mate = [&](MateType type, int a, size_t fa, int b, size_t fb) {
+    Mate m;
+    m.type = type;
+    m.a.occurrenceId = occ[a];
+    m.a.anchor.frameId = frame(a, fa);
+    m.b.occurrenceId = occ[b];
+    m.b.anchor.frameId = frame(b, fb);
+    m.flipped = false;
+    return sub.AddMate(m);
+  };
+  const uint64_t rack = mate(MateType::Slider, 0, 0, 1, 0);
+  mate(MateType::Ball, 1, 1, 2, 0);
+  mate(MateType::Ball, 2, 1, 3, 1);
+  mate(MateType::Revolute, 0, 1, 3, 0);
+
+  Occurrence g;
+  g.name = "Frame";
+  g.partId = 5;
+  g.fixed = true;
+  top.AddOccurrence(std::move(g));
+  Occurrence u;
+  u.name = "Steering";
+  u.partId = kSubSlot;
+  u.refKind = OccurrenceRef::Assembly;
+  u.fixed = true;
+  u.flexible = true;
+  const uint64_t unit = top.AddOccurrence(std::move(u));
+
+  std::vector<std::vector<InnerPose>> poses;
+  for (double v : {5.0, -5.0, 5.0}) {
+    REQUIRE(
+        assembly::SetMateDofAt(top, {unit}, rack, MateDof::Offset, v, subs));
+    const assembly::SolveReport rep =
+        assembly::Solve(top, resolve, subs, {rack, MateDof::Offset, {unit}});
+    REQUIRE(rep.erroredMates == 0);
+    REQUIRE(rep.loopsClosed);
+    poses.push_back(top.FindById(unit)->innerPoses);
+  }
+  REQUIRE(poses[0].size() == poses[2].size());
+  double apart = 0.0;
+  for (const InnerPose& p : poses[0])
+    for (const InnerPose& q : poses[2])
+      if (p.occurrence == q.occurrence) {
+        const glm::dmat4 a = p.Rigid(), b = q.Rigid();
+        for (int c = 0; c < 4; c++)
+          for (int r = 0; r < 3; r++)
+            apart = std::max(apart, std::abs(a[c][r] - b[c][r]));
+      }
+  INFO("5 mm, then 5 mm again: apart by " << apart);
+  CHECK(apart < 1e-9);
 }

@@ -281,7 +281,8 @@ Jacobian and a factorization.
 - **Jacobian:** forward differences, one tree walk per column
   (h = 1e-7 · max(1, |q|)). It cannot disagree with the forward map.
 - **Solve:** Levenberg–Marquardt from the stored values, at most 100
-  iterations, converging when the worst row is under 1e-5 mm. A column that
+  iterations, converging when the worst row is under 1e-5 mm, then settled
+  ([below](#the-same-inputs-give-the-same-pose)). A column that
   moves the residual by no more than the 1e-3 mm tolerance per whole unit of
   its DOF is **frozen** at its seed: Marquardt's damping is relative to the
   diagonal, so an uninfluential DOF would otherwise be handed whatever
@@ -383,6 +384,61 @@ Inside a loop a mate's DOF is an output — turn the crank and the rocker
 follows — so the loop pass writes the solved DOFs back to the mates. The
 file then reopens where it converged, and the next solve seeds from there. A
 loop-free document is never dirtied by a solve.
+
+### The same inputs give the same pose
+
+Seeding from the stored values made the answer depend on the pose before
+it, in two ways. LM stops once the worst row is under 1e-5 mm, and where
+inside that it stops depends on where it started. And a part held only by
+two balls -- a tie rod, a pushrod, a drop link, a damper between its eyes
+-- turns freely about the line through the two centres, a direction no row
+sees, so it stayed wherever the steps left it. On the FS car, setting the
+steering rack to 5, -5 and 5 mm again put the tie rods 0.05 mm (their
+origins) from where 5 mm put them the first time, a little further each
+round, and the rack itself read back 4.999996.
+
+Two steps after LM, only on a loop that closed (`SolveComponent`):
+
+- **Settled.** Newton steps on the Jacobian the rank needs anyway, each one
+  walk, the least-norm step with the directions the loop leaves free out of
+  it, until the worst row is under 1e-10 mm or a step no longer halves it.
+  A step that would take a value out of its range is not taken.
+- **Spins.** A segment -- the occurrences joined by every mate that is not
+  a ball -- held by exactly two balls, with no anchor in it, is turned
+  about the line through their centres to where the two balls are least
+  tilted (the sum of the cosines of their tilts, what a cone limits, is
+  largest), or least turned where the spin tilts neither. Both measures
+  are `a + b cos t + c sin t` in the spin, so the turn is exact
+  (`SettleSpins`). It is kept only if no cone is left and the loop stays
+  closed; a segment something else also holds is not one.
+
+A pose already settled takes no step and keeps its bits, so a file reopens
+where it was, and the pose a set of inputs gives is the same, to 1e-11 mm on
+the car, whatever pose it is reached from. Route keys round placements to the
+nanometre ([a pose seen before](routing.md#a-pose-seen-before)), and they
+now match. What still depends on the seed is what the seed is FOR: a
+mechanism's own free DOF that nothing drives (an undriven four-bar keeps its
+angle), the branch, and any free direction that is not a two-ball spin (a
+part on a cylindrical turning about its axis with nothing else on it). Tests:
+`test_assembly_loops.cpp` ("A rack set back to a value...", "A tie rod's
+spin is the same whatever spin it was seeded at", "A settled linkage solved
+again keeps its bits"), `test_flexible_subassembly.cpp` ("A flexible
+steering set back to a rack value...").
+
+On the car (front suspension placed flexible in `Car`):
+
+| | before | after |
+|---|---|---|
+| rack to a value it had (5, -5, 5, ...) | 3.2-4.5 s, 0-7 of 14 routes given a run they had | 0.15-0.18 s, 14 of 14 |
+| rack to a new value (12 values) | 3.4-4.4 s | 3.1-3.9 s |
+| `solve_assembly`, flexible (median of 8) | 67 ms | 66 ms |
+| a suspension's motion study (25 samples, 12 studies) | 1.4-1.7 s | 1.3-1.7 s |
+
+Errors, DOF (9 front, 8 rear), redundant mates and every sample's verdict
+are the same; the worst residual went from about 1e-5 mm to 1e-11. The
+first solve of a file solved before this turns its two-ball links once, by
+up to 2 degrees about their own lines on the car (their rod ends' tilt is
+what moves); nothing else moves past 1e-5 mm.
 
 ### Branches
 
