@@ -1058,6 +1058,7 @@ public:
 struct MotionVideoResult;
 struct MotionClearanceOutcome;
 struct MateRangeOutcome;
+struct MotionShapeCopies;
 struct SequenceShow;
 
 struct RenderJob {
@@ -2006,6 +2007,11 @@ struct AppState {
     bool exact = false;
   } motionNearest;
   std::shared_ptr<collide::ExactContactCache> motionContacts;
+  // The deep copies of the live shapes a motion job's worker reads, kept by
+  // live shape so the next run reads the same ones (MotionActions.cpp,
+  // docs/assemblies/README.md#background-motion-copies-share-no-shape).
+  // Main thread only; let go when a project closes.
+  std::shared_ptr<MotionShapeCopies> motionShapeCopies;
   // The ACTIVE assembly's results by study id, and the revisions they ran at;
   // stashed on its PartSlot while another tab is active.
   std::map<uint64_t, motion::Result> motionResults;

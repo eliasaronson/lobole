@@ -463,6 +463,25 @@ answer that can say `routes_pending`
   virtual device alone is at fault, report `supported: false` when a
   frame's timestamps do not advance.
 
+### A tessellation job copies a shape the frame may be meshing
+
+- **Symptom:** none seen. Found by reading, beside the motion jobs' copies
+  (docs/assemblies/README.md#background-motion-copies-share-no-shape).
+- **Cause:** a tessellation job's worker deep-copies the document's shape
+  itself (`BRepBuilderAPI_Copy` in `TessellationJob::Work`) so that it
+  meshes a shape of its own, but the copy READS the document's faces and
+  edges on the worker, while the frame may write onto the same TShape: its
+  comment names the cases (a Derived copy on another tab, an in-context
+  ghost), and the frame's own fallbacks mesh in place
+  (`LookupOrBuildTessellation`, `PrewarmTessellations`). The mesher appends
+  polygons to an edge's list of curves while the copy walks it.
+- **Where:** `src/ui/TessellationCache.cpp` (`StartTessellationJob`,
+  `TessellationJob::Work`).
+- **Likely fix:** take the copies on the frame when the job starts, as the
+  contact report and the motion jobs do, and measure what that moves onto
+  the frame on the car; or leave out of the job a TShape another part of
+  the sync also holds.
+
 ## Reader fuzz
 
 ### Which cases the full sweep runs depends on the machine's speed

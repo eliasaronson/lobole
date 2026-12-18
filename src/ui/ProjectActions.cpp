@@ -2426,6 +2426,9 @@ void TrimHeapAfterClose() {
 }
 
 void MarkProjectOpened(AppState& state, const std::string& path) {
+  // The motion jobs' copies hold the closed project's shapes by their own
+  // handles; a job still running keeps its own (MotionActions.cpp).
+  state.motionShapeCopies.reset();
   ReleaseClosedProject();
   SettleDiscardedWork(state);
   if (!path.empty() && Autosaver::IsUnsavedSlotPath(path)) {

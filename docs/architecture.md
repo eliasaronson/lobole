@@ -577,6 +577,16 @@ by the same name drift apart without any test noticing:
   sets `SetNonDestructive`; `test_conventions.cpp` fails on a boolean built
   any other way. `tests/sweep_parallel_smoke.py` diffs a one-thread report
   against an all-thread one byte for byte.
+- **A copy of a document is not a copy of its shapes.** `CADShape`, `Body`
+  and `Document::CopyWithGeometry` copy a handle: the copy holds the same
+  TShapes, so whatever the frame writes onto a live shape -- a mesh for the
+  screen or an export, a feature's boolean -- is written onto the copy too.
+  A job whose worker reads shapes while the frame runs reads deep copies
+  made on the frame (`CADShape::DetachedUnlocated`; the motion jobs keep
+  theirs between runs,
+  docs/assemblies/README.md#background-motion-copies-share-no-shape; the
+  contact report, CAM's deferred outlines and `motion_clearance` take their
+  own).
 - `CADShape` memoizes its bounding box on the shape, so it replaces its shape
   only through `SetShape` (gated).
 - **Nothing on a clock may touch the disk or start a process on the

@@ -171,6 +171,17 @@ public:
   // call site.
   static std::unique_ptr<Document> CopyWithGeometry(const Document& other);
 
+  // The same copy, every body's B-rep passed through `shapeOf` (a mesh
+  // body has none). The bodies above are `other`'s own shapes: a copy
+  // SHARES their TShapes, and with them everything OpenCASCADE writes onto
+  // a shape -- a triangulation when anything meshes it, p-curves when a
+  // boolean takes it. A copy read on another thread while the frame goes on
+  // with `other` must not hold them; `shapeOf` gives it its own
+  // (docs/assemblies/README.md#background-motion-copies-share-no-shape).
+  static std::unique_ptr<Document>
+  CopyWithGeometry(const Document& other,
+                   const std::function<CADShape(const CADShape&)>& shapeOf);
+
   // The evaluations `other` made that this document's regen cache lacks,
   // filed here under the same keys. A chain hash names identical inputs all
   // the way down whichever document computed it, so a feature built on a
@@ -1042,7 +1053,7 @@ private:
       m_assets; // v49 image pixels
   std::vector<Body> m_bodies;
   catalog::Json m_generator = nullptr;
-  RouteOwner m_routeOwner; // saved; see RouteOwnerOf()
+  RouteOwner m_routeOwner;   // saved; see RouteOwnerOf()
   SpringOwner m_springOwner; // saved; see SpringOwnerOf()
   catalog::Json m_catalogs = catalog::Json::array();
   std::vector<lookuptable::Table> m_tables;

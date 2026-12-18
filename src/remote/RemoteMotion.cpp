@@ -1707,8 +1707,8 @@ private:
 
 // A mate_range whose job was refused (one already runs, or the mate cannot
 // be driven): answered with the refusal, not dispatched -- the handler's
-// synchronous search is a `batch`'s, and run here it would search on the
-// frame beside the job, meshing the shapes its worker reads.
+// synchronous search is a `batch`'s, and run here it would block the frame
+// for the search the job was refused.
 class RangeRefused : public Parking {
 public:
   explicit RangeRefused(std::string why) : m_why(std::move(why)) {}

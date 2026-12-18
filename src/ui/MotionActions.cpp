@@ -18,6 +18,7 @@
 #include "ui/ViewActions.h" // VisibleSceneBounds
 
 #include "cad/CADKernel.h" // ArmOccSignalHandlers
+#include "common/Logger.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -31,6 +32,86 @@
 #include <thread>
 
 namespace ui {
+
+// The deep copies a motion job's worker reads, by the live shape each was
+// copied from (MotionWorkerCopy). An entry holds its live shape, so the
+// address it is keyed by is never another's while it is here.
+struct MotionShapeCopies {
+  struct Entry {
+    CADShape live;
+    CADShape copy; // at no location: LocatedLike puts it where a body has it
+    uint64_t round = 0;
+  };
+  std::map<std::pair<const void*, int>, Entry> byShape;
+  uint64_t round = 0; // CopySubtree's: what it did not use goes
+  // Held by every run reading these copies (MotionRun::holdsKept): while
+  // anyone else holds it a worker may be reading them, and preparing a run
+  // meshes its copies on the frame, so a new run's copies are its own.
+  std::shared_ptr<const int> token = std::make_shared<const int>(0);
+};
+
+namespace {
+
+// The kept copies, or null when a running worker may be reading them.
+MotionShapeCopies* KeptCopies(AppState& state) {
+  if (!state.motionShapeCopies)
+    state.motionShapeCopies = std::make_shared<MotionShapeCopies>();
+  MotionShapeCopies* kept = state.motionShapeCopies.get();
+  return kept->token.use_count() > 1 ? nullptr : kept;
+}
+
+// `part` with every B-rep a deep copy: from `kept` (and kept there), or this
+// call's own when it is null.
+std::unique_ptr<Document> CopyDetached(const Document& part,
+                                       MotionShapeCopies* kept,
+                                       std::string* error,
+                                       size_t* copied = nullptr) {
+  bool failed = false;
+  size_t made = 0;
+  // The triangulation comes along: a shape the frame has meshed is not
+  // meshed again for the run's collision meshes.
+  const auto detach = [&](const CADShape& live) -> CADShape {
+    if (kept == nullptr) {
+      CADShape own = live.DetachedUnlocated(/*withMesh=*/true);
+      made++;
+      failed = failed || !own.IsValid();
+      return own.IsValid() ? own.LocatedLike(live) : live;
+    }
+    MotionShapeCopies::Entry& e = kept->byShape[{
+        live.GeometryId(), static_cast<int>(live.GetShape().Orientation())}];
+    if (!e.copy.IsValid()) {
+      e.live = live;
+      e.copy = live.DetachedUnlocated(/*withMesh=*/true);
+      made++;
+    }
+    e.round = kept->round;
+    failed = failed || !e.copy.IsValid();
+    return e.copy.IsValid() ? e.copy.LocatedLike(live) : live;
+  };
+  std::unique_ptr<Document> copy = Document::CopyWithGeometry(part, detach);
+  if (copied != nullptr)
+    *copied += made;
+  if (failed) {
+    if (error)
+      *error = "a body's shape would not copy for the worker "
+               "(BRepBuilderAPI_Copy failed), and the worker may not read "
+               "the part's own";
+    return nullptr;
+  }
+  return copy;
+}
+
+} // namespace
+
+std::unique_ptr<Document> MotionWorkerCopy(AppState& state,
+                                           const Document& part,
+                                           std::string* error,
+                                           std::shared_ptr<const void>* holds) {
+  MotionShapeCopies* kept = KeptCopies(state);
+  if (kept != nullptr && holds != nullptr)
+    *holds = kept->token;
+  return CopyDetached(part, kept, error);
+}
 
 SubtreeRefs WalkSubtree(AppState& state, const AssemblyDocument& root) {
   SubtreeRefs refs;
@@ -93,23 +174,54 @@ struct MotionRun {
   std::string revision;
   uint64_t inputHash = 0; // motion::InputKey of what this run reads
   std::chrono::steady_clock::time_point started;
+  // Set when `parts` read the kept copies (MotionShapeCopies::token).
+  std::shared_ptr<const void> holdsKept;
+  std::string copiesNote; // what CopySubtree copied, for the log
 };
 
 // Copies of every document under the assembly, and a resolver over them.
-void CopySubtree(AppState& state, MotionRun& run) {
+bool CopySubtree(AppState& state, MotionRun& run, std::string* error) {
   const assembly::PartResolver resolve = PartResolverFor(state);
   const SubtreeRefs refs = WalkSubtree(state, *state.assembly);
+  MotionShapeCopies* kept = KeptCopies(state);
+  size_t copied = 0;
+  if (kept != nullptr) {
+    kept->round++;
+    run.holdsKept = kept->token;
+  }
   // One copy per (part, configuration), not per occurrence: a part placed
   // four times built four Documents to overwrite each other (16 copies for
   // 10 parts on the SO-101 gripper). CopyWithGeometry, not a plain copy: a
   // plain one ends in a Regenerate that re-executes every boolean in the
   // part -- 54% of a profile of this call -- and the run only READS it.
+  // Its shapes are deep copies (MotionWorkerCopy): the bodies it is handed
+  // are the tab's own, which the frame goes on meshing and cutting.
   for (const auto& key : refs.partConfigs)
-    if (const Document* pd = resolve(key.first, key.second))
-      run.parts[key] = Document::CopyWithGeometry(*pd);
+    if (const Document* pd = resolve(key.first, key.second)) {
+      std::string why;
+      run.parts[key] = CopyDetached(*pd, kept, &why, &copied);
+      if (!run.parts[key]) {
+        if (error)
+          *error = why;
+        return false;
+      }
+    }
   for (const uint64_t slotId : refs.assemblies)
     if (const AssemblyDocument* ad = AssemblyDocById(state, slotId))
       run.assemblies[slotId] = std::make_unique<AssemblyDocument>(*ad);
+  // What this assembly's run did not read goes: the kept copies are one
+  // assembly's, not every one the session has run.
+  if (kept != nullptr)
+    std::erase_if(kept->byShape, [kept](const auto& kv) {
+      return kv.second.round != kept->round;
+    });
+  run.copiesNote =
+      std::to_string(run.parts.size()) + " parts, " + std::to_string(copied) +
+      " shapes deep-copied" +
+      (kept != nullptr ? " (" + std::to_string(kept->byShape.size()) + " kept)"
+                       : std::string(" (its own: another run holds the "
+                                     "kept ones)"));
+  return true;
 }
 
 assembly::PartResolver PartsOf(MotionRun& run) {
@@ -128,18 +240,21 @@ assembly::AssemblyResolver AssembliesOf(MotionRun& run) {
 
 // The triangulation is the one thing a run needs that MUTATES a shape
 // (BRepMesh attaches it), so it happens here, on the main thread, before any
-// worker exists.
+// worker exists. The shapes are the run's copies (MotionWorkerCopy), which
+// no other running job's worker holds.
 void PrebuildMeshes(MotionRun& run) {
-  // A mirrored placement's opposite hand (Document::Mirrored) is built here,
-  // on the main thread, like everything else the worker reads: built in the
-  // worker it would reflect shapes while the tab meshes the same ones.
+  // A mirrored placement's opposite hand (Document::Mirrored) and a leaf's
+  // assembly-cut copy (Document::CutByAssembly) are built here, on the main
+  // thread, like everything else the worker reads, and meshed with the
+  // rest: a cut shares the faces it did not cut with the copy it was cut
+  // from, so meshed in the worker it would write onto them.
   std::vector<const Document*> docs;
   for (const auto& [id, doc] : run.parts)
     docs.push_back(doc.get());
   if (const auto flat =
           assembly::Flatten(run.asmCopy, PartsOf(run), AssembliesOf(run)))
     for (const assembly::FlatInstance& inst : *flat)
-      if (inst.mirrored && inst.part != nullptr)
+      if ((inst.mirrored || inst.cutKey != 0) && inst.part != nullptr)
         docs.push_back(inst.part);
   if (!run.study.checkClash || run.study.clashMode != "mesh")
     return;
@@ -156,9 +271,19 @@ void PrebuildMeshes(MotionRun& run) {
 
 // The copies the worker reads, and the collision meshes it would otherwise
 // build off the main thread.
-void CopyForWorker(AppState& state, MotionRun& run) {
-  CopySubtree(state, run);
+bool CopyForWorker(AppState& state, MotionRun& run, std::string* error) {
+  const auto t0 = std::chrono::steady_clock::now();
+  if (!CopySubtree(state, run, error))
+    return false;
+  const auto t1 = std::chrono::steady_clock::now();
   PrebuildMeshes(run);
+  const auto ms = [](auto a, auto b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+  };
+  LOG_INFO("motion copies: {} in {:.0f} ms, collision meshes in {:.0f} ms",
+           run.copiesNote, ms(t0, t1),
+           ms(t1, std::chrono::steady_clock::now()));
+  return true;
 }
 
 bool Prepare(AppState& state, uint64_t studyId, MotionRun& run,
@@ -208,7 +333,7 @@ bool Prepare(AppState& state, uint64_t studyId, MotionRun& run,
   // (docs/assemblies/README.md#background-motion-copies-without-regenerating);
   // they were not, and a plain Document copy still is not.
   if (copyDocs)
-    CopyForWorker(state, run);
+    return CopyForWorker(state, run, error);
   return true;
 }
 
@@ -265,7 +390,8 @@ bool StartMotionRun(AppState& state, uint64_t studyId, std::string* error,
                "it with its job id; cancel_study {job} stops it)";
     return false;
   }
-  CopyForWorker(state, *run);
+  if (!CopyForWorker(state, *run, error))
+    return false;
   // Keep the previous result visible, with its revision, while running.
 
   auto bg = std::make_unique<BackgroundJob>();
@@ -1357,7 +1483,11 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
   run->asmCopy = *state.assembly;
   run->study.checkClash = true;
   run->study.clashMode = "mesh";
-  CopyForWorker(state, *run);
+  {
+    std::string why;
+    if (!CopyForWorker(state, *run, &why))
+      return fail(why);
+  }
   auto out = std::make_shared<MateRangeOutcome>();
   out->ask = ask;
   out->asmInstance = state.assembly->InstanceId();
@@ -1406,8 +1536,8 @@ motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask) {
     r.error = "no assembly tab is active";
     return r;
   }
-  // Not beside a running search: this one meshes the live bodies, whose
-  // shapes the job's copies share, while its worker reads them.
+  // Not beside a running search: one at a time (the job's worker reads
+  // copies of its own, so it is not for the shapes' sake).
   if (BackgroundJobRunning(state, "mate_range")) {
     r.error = kRangeRunning;
     return r;

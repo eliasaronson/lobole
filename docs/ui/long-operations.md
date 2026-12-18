@@ -508,7 +508,11 @@ modal, because you keep looking at the model while it runs.
 A job makes the work asynchronous; the setup that hands the worker pure data
 is main-thread by construction. `StartMotionRun` snapshots every document
 under the assembly before the worker exists, so the cost of copying a
-Document is paid on the frame.
+Document is paid on the frame. Its bodies' shapes are deep copies, kept for
+the next run
+([assemblies](../assemblies/README.md#background-motion-copies-share-no-shape)):
+a document copy alone would hand the worker the tab's own TShapes, which
+the frame goes on meshing and cutting.
 
 ## Contact reports
 

@@ -184,6 +184,16 @@ std::unique_ptr<Document> Document::CopyWithGeometry(const Document& other) {
   return std::unique_ptr<Document>(new Document(other, /*reuseGeometry=*/true));
 }
 
+std::unique_ptr<Document> Document::CopyWithGeometry(
+    const Document& other,
+    const std::function<CADShape(const CADShape&)>& shapeOf) {
+  std::unique_ptr<Document> copy = CopyWithGeometry(other);
+  for (Body& b : copy->m_bodies)
+    if (!b.IsMesh() && b.shape.IsValid())
+      b.shape = shapeOf(b.shape);
+  return copy;
+}
+
 Document::Document(const Document& other) : Document(other, false) {}
 
 namespace {

@@ -21,6 +21,7 @@
 #include <vector>
 
 class AssemblyDocument;
+class Document;
 
 namespace ui {
 
@@ -34,15 +35,34 @@ SubtreeRefs WalkSubtree(AppState& state, const AssemblyDocument& root);
 
 struct AppState;
 
+// The copy of `part` a motion job's worker reads: Document::CopyWithGeometry,
+// every body's B-rep a deep copy (CADShape::DetachedUnlocated, its
+// triangulation carried) that shares no TShape with `part`'s -- the frame
+// goes on meshing, cutting and bounding the live shapes while the worker
+// runs, and OpenCASCADE writes onto a shape for all three
+// (docs/assemblies/README.md#background-motion-copies-share-no-shape).
+// The deep copies are kept in `state.motionShapeCopies` by live shape, so
+// the next job reads the same ones and what is remembered by shape
+// identity (exact contacts, face frames, meshes) still answers it. A run
+// reading them holds them (`holds`, set when the copy is from them); while
+// one does, its worker may be reading them, and preparing a run meshes its
+// copies on the frame, so this call's are its own. Null with `error` when a
+// shape will not copy.
+std::unique_ptr<Document>
+MotionWorkerCopy(AppState& state, const Document& part, std::string* error,
+                 std::shared_ptr<const void>* holds = nullptr);
+
 // Motion studies on the active assembly tab
 // (docs/assemblies/README.md#motion-studies).
 //
 // A run is a job (kind "motion") on the A3 registry: the worker solves a COPY
-// of the assembly against COPIES of its parts, with every collision mesh
-// built on the main thread before the worker starts, so nothing it touches
-// is shared with the tab. Its result lands in `state.motionResults` on
-// finish and is keyed by the study AND the document it was run against —
-// a result never outlives a tab switch to a different assembly.
+// of the assembly against COPIES of its parts (MotionWorkerCopy: their
+// bodies are deep copies, sharing no TShape with the tab's), with every
+// collision mesh built on the main thread before the worker starts, so
+// nothing it touches is shared with the tab. Its result lands in
+// `state.motionResults` on finish and is keyed by the study AND the document it
+// was run against — a result never outlives a tab switch to a different
+// assembly.
 
 // What ONE run checks, instead of what the study says: the panel's Preview
 // (no collisions) and Validate (exact) are runs, not edits. The stored study
@@ -156,8 +176,7 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
                     MateRangeDone done, std::string* error, uint64_t owner = 0,
                     uint64_t* jobId = nullptr);
 // The same search on the frame, on the live documents: what a `batch` runs.
-// Refused (`error`) while a `mate_range` job runs: it would mesh the shapes
-// the job's worker reads.
+// Refused (`error`) while a `mate_range` job runs: one search at a time.
 motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask);
 // The Edit Mate window's last Find range for `mate`, or null: none, another
 // mate's, another assembly's (by identity: a mate id is the assembly's

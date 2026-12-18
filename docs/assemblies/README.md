@@ -874,11 +874,11 @@ for the button while it runs; then each end and what it hits, the pairs
 left out, and **Set as limits**, the same write with no margin.
 
 **One search at a time.** The search is a `mate_range` job: its worker
-reads copies whose shapes it shares with the documents, and the collision
-meshes it needs are built on the frame before it starts (`ui::StartMateRange`).
-A second `mate_range` while one runs is refused, saying so -- a `batch`'s
-too, whose search would run on the frame beside the job and mesh the very
-shapes its worker reads (`ui::MateRangeNow`). It searches the assembly as
+reads copies of the documents whose shapes are its own
+([below](#background-motion-copies-share-no-shape)), and the collision
+meshes it needs are built on the frame, on those copies, before it starts
+(`ui::StartMateRange`). A second `mate_range` while one runs is refused,
+saying so -- a `batch`'s too (`ui::MateRangeNow`). It searches the assembly as
 it was asked: when the assembly or a part it reads changed meanwhile
 (another client, the GUI, an undo), `apply` is refused writing nothing,
 and an answer without it says so (`overtaken`)
@@ -3296,11 +3296,78 @@ the tip-hash comparison an opened project uses decides whether they still
 describe the feature list. It returns `std::unique_ptr<Document>` on purpose —
 `Document` declares a copy constructor, so it has no implicit move, and
 `make_unique<Document>(CopyWithGeometry(...))` would run the full-regenerating
-copy on top. Identities survive the copy, so background runs can hit
-`ExactContactCache`. `tests/test_document_copy.cpp` asserts identical saved
+copy on top. `tests/test_document_copy.cpp` asserts identical saved
 bytes and `LastRegenStats().executed == 0`. The GUI panel shows the run's
 fraction and a Cancel (`OccurrencePanel.cpp`); `motion_status` reports the
 running job's id and fraction.
+
+## Background motion copies share no shape
+
+The bodies `CopyWithGeometry` hands its copy are the source's own: the copy
+holds the same TShapes, and with them everything OpenCASCADE writes onto a
+shape. While a job's worker reads its copies the frame goes on with the
+live documents -- the renderer meshes a body it has not drawn yet
+(`PrewarmTessellations`, `LookupOrBuildTessellation`), an export meshes one
+at its own tolerance (`CADKernel::SaveSTL`, `MeshExport`), an edit's
+feature cuts the body it was handed (`CADShape::Difference`, a destructive
+boolean) -- and each writes a triangulation, polygons or p-curves onto the
+faces and edges the worker's booleans and bounds are reading at that
+moment. That is the race the [boolean rule](../architecture.md#threading)
+is about, between the frame and a job instead of two workers; a stand-alone
+program meshing a shape on one thread while another runs non-destructive
+booleans on a shape holding the same TShape faulted (SIGSEGV) in each of
+three 15 s runs, and ran clean with a deep copy.
+
+So the copies a motion job takes (`ui::MotionWorkerCopy`, through
+`ui::CopySubtree`: `motion` runs, `mate_range`, a video's poses) pass every
+body through `Document::CopyWithGeometry(other, shapeOf)`, and the shape
+each gets is a deep copy (`CADShape::DetachedUnlocated(withMesh)`, at the
+live body's location, its triangulation carried so a shape the frame has
+meshed is not meshed again). `PrebuildMeshes` meshes those copies, a
+mirrored hand and an assembly-cut copy too (a cut shares the faces it did not
+cut with the shape it was cut from), on the frame before the worker
+starts. `motion_clearance` already measured on deep copies of its own
+(`motion::PrepareNearest`, `copies`).
+
+The deep copies are KEPT, by live shape (`AppState::motionShapeCopies`):
+the next job over the same assembly reads the same copies, so what is
+remembered by shape identity still answers it -- the
+[exact contacts](#exact-contact-reuse-across-motion-runs), the face frames a
+mate's connector asks for, the collision meshes -- and only a body that
+changed is copied again. What a run did not read goes when it is taken, and
+a closed project's go with it (`MarkProjectOpened`). A run that reads them
+holds a token (`MotionRun::holdsKept`); while any run holds it its worker
+may be reading them, and preparing a run meshes its copies on the frame,
+so a job started then (a `mate_range` beside a `motion` run) gets copies
+of its own, kept by nobody. A synchronous run (`RunMotionNow`, a `batch`'s
+`mate_range`) reads the live documents it is blocking, so its contacts are
+remembered under the live shapes and a background run's under the copies:
+the two do not answer each other.
+
+On the FS car's front suspension (`susp_front` of `car.lob`, 291
+occurrences of 92 parts, configuration "heave", headless, once the open's
+own builds had landed) the first job deep-copied 277 shapes in 72 ms
+(`motion copies:` in the log), every later one copied none in 17-20 ms, and
+the calls took what they took before, two passes each:
+
+| call | before | with the deep copies |
+|---|---|---|
+| `mate_range` `lca_L` | 6.3-7.9 s | 6.4-8.1 s |
+| `mate_range` `rocker_L` | 19.7-20.0 s | 19.4-19.5 s |
+| `run_motion_study` `front heave`, `recompute`, async | 1.24-1.30 s | 1.24-1.29 s |
+| `motion_clearance` over it, mesh | 18.0-18.2 s | 18.0-18.3 s |
+
+The kept copies cost memory instead: the instance ended 80 MB higher
+(1.80 GB RSS before, 1.88 GB after). The first job meshes its copies where
+the frame had not meshed the live shapes (2.3 s here, headless); the 0.8 s
+every later `mate_range` still spends meshing is the mirrored hands, whose
+copies are a run's own.
+
+`tests/test_motion_copies.cpp` shows the hazard without threads (an
+export's mesh and a cut on the tab's body are on a `CopyWithGeometry`
+copy's shape) and that a job's copies share no face, edge or vertex with
+the tab, are kept for the next job, are a job's own while another holds
+them, and go with a closed project.
 
 ## Snap points while hovering
 
