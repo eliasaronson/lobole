@@ -363,6 +363,11 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
 
   if (state.assembly) {
     SyncAssemblyRenderers(state, complete);
+    // As every other tab's sync ends: without it an assembly tab kept every
+    // tessellation it ever drew -- each pose of the FS car's steering rack
+    // re-meshes its route parts, and a video's memory climbed 85 MB a frame
+    // until the instance was killed.
+    TrimTessellationCache(state);
     return;
   }
 

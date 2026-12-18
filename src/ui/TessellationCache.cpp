@@ -74,6 +74,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -338,12 +339,24 @@ uint32_t OutlineAssetFor(AppState& state, BodyTessellation& entry) {
   return entry.outlineAsset;
 }
 
+// kTessellationCacheBudgetBytes, or LOBOLE_TEST_TESSELLATION_CACHE_BYTES
+// for a test that needs the trim to act on a few small bodies.
+static size_t TessellationCacheBudget() {
+  static const size_t budget = [] {
+    if (const char* v = std::getenv("LOBOLE_TEST_TESSELLATION_CACHE_BYTES"))
+      return static_cast<size_t>(std::strtoull(v, nullptr, 10));
+    return kTessellationCacheBudgetBytes;
+  }();
+  return budget;
+}
+
 void TrimTessellationCache(AppState& state) {
   if (!state.tessellationCache)
     return;
   BodyTessellationCache& cache = *state.tessellationCache;
   cache.serial++;
-  if (cache.bytes <= kTessellationCacheBudgetBytes)
+  const size_t budget = TessellationCacheBudget();
+  if (cache.bytes <= budget)
     return;
   // Oldest first, and never what this sync drew (serial - 1 after the ++).
   struct Aged {
@@ -360,10 +373,13 @@ void TrimTessellationCache(AppState& state) {
   std::sort(aged.begin(), aged.end(),
             [](const Aged& a, const Aged& b) { return a.serial < b.serial; });
   std::map<const void*, std::vector<size_t>> drop;
+  size_t dropped = 0, droppedBytes = 0;
   for (const Aged& a : aged) {
-    if (cache.bytes <= kTessellationCacheBudgetBytes)
+    if (cache.bytes <= budget)
       break;
     cache.bytes -= a.bytes;
+    droppedBytes += a.bytes;
+    dropped++;
     drop[a.key].push_back(a.index);
   }
   for (auto& [key, indices] : drop) {
@@ -378,6 +394,14 @@ void TrimTessellationCache(AppState& state) {
     }
     if (bucket.empty())
       cache.byShape.erase(key);
+  }
+  if (dropped > 0) {
+    size_t left = 0;
+    for (const auto& [key, bucket] : cache.byShape)
+      left += bucket.size();
+    LOG_INFO("Tessellation cache over budget: dropped {} bodies ({} KB), {} "
+             "left ({} KB)",
+             dropped, droppedBytes / 1024, left, cache.bytes / 1024);
   }
 }
 

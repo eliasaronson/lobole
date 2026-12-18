@@ -1786,6 +1786,15 @@ set_tests_properties(render_sky_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 
+# An assembly tab's sync trims the tessellation cache like every other tab's
+# (docs/rendering/README.md#the-tessellation-cache).
+add_test(NAME tessellation_trim_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tessellation_trim_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(tessellation_trim_smoke PROPERTIES
+                     LABELS "gui;pygui" TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # A traced still keeps its scene's meshes and BLAS, building again only a
 # changed mesh, and is byte for byte a fresh instance's still
 # (docs/rendering/still-render.md#building-the-scene).

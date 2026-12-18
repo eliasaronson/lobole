@@ -592,6 +592,23 @@ Eviction is LRU against `kPartRenderCacheBudgetBytes` (256 MB,
 `AppActionsInternal.h`) and never evicts what the current sync draws. A
 visibility toggle is a full resync through this cache.
 
+### The tessellation cache
+
+Beneath it, `AppState::tessellationCache` keeps one tessellation per body
+shape (`BodyTessellation`: the mesh, both renderer assets, the pick tree,
+the outline's edges), shared by every part and tab that draws that shape.
+Every tab's sync ends with `TrimTessellationCache`: past
+`kTessellationCacheBudgetBytes` (256 MB of vertices and indices) it drops
+the cache's hold on the bodies least recently drawn, never one the sync
+just drew, and logs what it dropped. An assembly tab's sync once returned
+before the trim, so an assembly kept every shape it had drawn: posing the
+FS car's steering rack re-meshes its route parts, and a video of it grew
+85 MB a frame until its instance was killed at 8 GB
+(`tests/tessellation_trim_smoke.py`, which sets the budget to a byte with
+`LOBOLE_TEST_TESSELLATION_CACHE_BYTES`). The budget counts vertex and
+index bytes only; the pick tree, the pick geometry and the edges each
+entry also holds come to several times that in host memory.
+
 ## Outlines
 
 `OutlineRenderer` draws edges over the solids. The default mode (set in its row
