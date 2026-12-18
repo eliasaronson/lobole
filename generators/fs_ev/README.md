@@ -2791,7 +2791,9 @@ frame against the straight line from where it leaves (`systems.json`
   in single shear, 27.8 kN.
 - **Harness anchors (T 4.5)**, by hand (`fs_joints.harness_anchors`):
   the shoulder tab carries 19.4 kN at the least (its weld to the bar;
-  the two M8 in single shear 35.1, the 4 mm fitting's bearing 29.3)
+  the two M8 in single shear 35.1, the 4 mm fitting's bearing 29.3; the
+  tab's bearing 21.6 and tear-out 23.3 on the welded steel's 180 / 104 MPa,
+  as the tab is welded to the bar: on the plain 305 they read 36.6 / 39.4)
   against 13 kN; the lap anchor 23.0 kN (its collar in tension and
   bending at the ultimate; the two M8 under the lap belt's pull, 71 deg
   up: 15.9 kN tension and 7.2 kN shear on the worse one, EN 1993-1-8's

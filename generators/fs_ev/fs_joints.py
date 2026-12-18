@@ -113,11 +113,14 @@ def harness_anchors(g=None):
     r_bar = 25.4 / 2.0
     weld_len = 2 * r_bar * math.radians(100.0)
     e_edge = 13.0
+    # (the tab's holes are within reach of its weld to the bar, so its
+    # bearing and tear-out are on T 3.2.4's welded yield, 180 MPa: on the
+    # continuous 305 they read 36.6 and 39.4 kN)
     sh = {"2 x M8 8.8 in single shear": bolt_shear("M8", 2),
-          "tab bearing (2 holes)": 2 * 1.5 * FY * D["M8"] * t,
+          "tab bearing (2 holes, welded)": 2 * 1.5 * FY_W * D["M8"] * t,
           "tab tear-out (the front hole to its edge, the ligament "
-          "between the holes)": (e_edge - D0["M8"] / 2.0) * t * TAU * 2
-          + (pitch - D0["M8"]) * t * TAU * 2,
+          "between the holes; welded)": (e_edge - D0["M8"] / 2.0) * t
+          * TAU_W * 2 + (pitch - D0["M8"]) * t * TAU_W * 2,
           "fitting bearing (4 mm, 2 holes)": 2 * 1.5 * FY * D["M8"]
           * FS.SH_FIT_T,
           "tab's weld to the bar (both faces, 3 mm legs)": 2 * weld_len
