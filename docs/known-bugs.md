@@ -514,17 +514,3 @@ regenerates nothing.
 - **Likely fix:** run it in that container with each RPC's wall time and
   the app's CPU logged (a `sitecustomize` wrapping `Client.request` did
   that) until it happens again, and find which call waited.
-
-### A clip_route build count reads 0 after a route edit solved off the frame
-
-- **Symptom:** "clip_route solves a route keeping a clearance once with its
-  clips, not first round them" (`tests/test_route_clip.cpp`) fails
-  `builds == 2` (0) whenever "a route edit is solved off the frame and
-  lands as it is made in place" runs before it in the same process: about
-  one shuffled `[route_sites]` run in three. Alone, and under ctest (one
-  process a case), it passes.
-- **Cause:** not known; something the earlier case leaves (a cache the
-  run is found in, or the build counter's baseline) outlives it.
-- **Where:** the two cases, `route::BuildCount`.
-- **Likely fix:** find what the off-frame case leaves behind and clear it
-  with the case, or count builds of this route only.

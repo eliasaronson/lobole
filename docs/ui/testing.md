@@ -133,6 +133,12 @@ below). That is the difference between a randomised suite and a flaky one.
 `--serial` puts every test in one process when hunting a leak; a green
 sharded run is not evidence of independence.
 
+`designer_tests` run as one binary shares a process the same way ctest does
+not. Each of its cases starts with the route run store empty
+(`tests/CaseStart.cpp`): the store keeps runs by everything their solve
+read, across documents, so a case that builds a route an earlier case built
+was handed that run, and its count of builds read 0.
+
 ### Replaying a failed shard
 
 A failed shard is archived under `~/.local/state/lobole/gui-failures/`

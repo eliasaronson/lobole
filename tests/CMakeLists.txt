@@ -23,6 +23,8 @@ add_executable(designer_tests
     # A run refused on memory skips its case, within the ceiling the case
     # states (docs/ui/testing.md#a-run-refused-on-memory).
     MemoryRefusal.cpp
+    # Each case starts with the route run store empty, as under ctest.
+    CaseStart.cpp
     test_actions.cpp
     test_conventions.cpp
     test_scripted_focus.cpp
