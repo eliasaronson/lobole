@@ -18,6 +18,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -90,12 +91,15 @@ inline constexpr double kNewRouteSlackPct = 5.0;
 
 // What the port-to-port drag makes: a run of the session's kind from `from`
 // through `vias` to `to`, its type from the bore of `from` (else of `to`),
-// slack 5 % on a hose or cable. Refused (0, `why` filled, nothing changed)
-// when neither frame has a bore, when no type fits it, or when the run does
-// not build -- the same refusal add_route gives. One undo step.
-uint64_t MakeRouteBetween(AppState& state, const RoutePort& from,
-                          const std::vector<RouteNode>& vias,
-                          const RoutePort& to, std::string* why);
+// slack 5 % on a hose or cable. Refused (0 and why, nothing changed) when
+// neither frame has a bore, when no type fits it, or when the run does not
+// build -- the same refusal add_route gives. One undo step, its solve off
+// the frame: `made` is told the new route's id once it lands.
+using MadeRoute =
+    std::function<void(AppState&, uint64_t id, const std::string& why)>;
+void MakeRouteBetween(AppState& state, const RoutePort& from,
+                      const std::vector<RouteNode>& vias, const RoutePort& to,
+                      MadeRoute made);
 
 // The session: open while the Route command is on.
 struct RouteSession {

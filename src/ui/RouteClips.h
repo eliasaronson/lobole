@@ -47,5 +47,10 @@ uint64_t StartClipPlan(AppState& state, const ClipRouteAsk& ask,
                        ClipPlanDone done, std::string* why, uint64_t owner = 0);
 bool PlaceClips(AppState& state, const ClipPlan& plan,
                 std::vector<ClipPlaced>& out, std::string* why);
+// Whether `plan` only says where the clips would go (`dry_run`).
+[[nodiscard]] bool ClipPlanIsDry(const ClipPlan& plan);
+// `plan` as read at `stamp` (RouteWorldStamp): after a route edit's trial
+// (StartRouteEdit), which moves it, the documents it may land on.
+void RestampClipPlan(const ClipPlan& plan, uint64_t stamp);
 
 } // namespace ui

@@ -444,7 +444,9 @@ struct ClipPlan {
   ClipRouteAsk ask;
   Search s;
   std::vector<route::SiteCandidate> sites;
-  uint64_t slot = 0, stamp = 0; // what it was read from
+  uint64_t slot = 0; // what it was read from
+  // ...and when: moved on by a route edit's trial (RestampClipPlan)
+  mutable uint64_t stamp = 0;
 };
 
 namespace {
@@ -719,6 +721,10 @@ bool PlaceClips(AppState& state, const ClipPlan& plan,
     for (size_t i = 0; i < out.size(); i++)
       out[i].node = ids[i];
   }
+  // A trial (StartRouteEdit) stops here: the joints hold each clip where
+  // it was placed, and the run with its stops is what it asks to solve.
+  if (RouteEditTrialRunning())
+    return true;
   for (size_t i = 0; i < out.size(); i++) {
     // `down`: the way a's seat faces, into b
     const auto join = [&](const Connector& a, const glm::dvec3& down,
@@ -801,6 +807,12 @@ bool PlaceClips(AppState& state, const ClipPlan& plan,
   fold();
   (void)SolveActiveAssembly(state);
   return true;
+}
+
+bool ClipPlanIsDry(const ClipPlan& plan) { return plan.ask.dryRun; }
+
+void RestampClipPlan(const ClipPlan& plan, uint64_t stamp) {
+  plan.stamp = stamp;
 }
 
 bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
@@ -1046,14 +1058,31 @@ bool PlaceChosenClips(AppState& state, std::string* why) {
         if (now.clipSearch != o.job)
           return; // another was asked, or the tab was left
         now.clipSearch = 0;
-        std::vector<ClipPlaced> placed;
-        std::string w = o.error;
-        if (o.cancelled)
-          now.panelMessage = "The clips were not placed: cancelled";
-        else if (!w.empty() || !PlaceClips(st, *o.plan, placed, &w))
-          now.panelMessage = "The clips were not placed: " + w;
-        else
-          now.clipSites = RouteSession::ClipSites{};
+        if (o.cancelled || !o.error.empty()) {
+          now.panelMessage = "The clips were not placed: " +
+                             (o.cancelled ? std::string("cancelled") : o.error);
+          return;
+        }
+        // placed with the run's new stops solved off the frame
+        // (docs/assemblies/routing.md#route-edits-off-the-frame)
+        const std::shared_ptr<const ClipPlan> plan = o.plan;
+        EditRoutesOffFrame(
+            st, "Solving the run with its clips",
+            [plan](AppState& at, const RouteEditOutcome* landing) {
+              if (landing != nullptr)
+                RestampClipPlan(*plan, landing->stamp);
+              std::vector<ClipPlaced> placed;
+              std::string w;
+              (void)PlaceClips(at, *plan, placed, &w);
+              return w;
+            },
+            [](AppState& at, const std::string& w) {
+              RouteSession& then = RouteSessionOf(at);
+              if (w.empty())
+                then.clipSites = RouteSession::ClipSites{};
+              else
+                then.panelMessage = "The clips were not placed: " + w;
+            });
       },
       why);
   if (job == 0)

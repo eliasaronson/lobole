@@ -2471,6 +2471,70 @@ private:
   std::shared_ptr<Run> m_run;
 };
 
+// The route edits whose solve runs on a route_edit job
+// (docs/assemblies/routing.md#route-edits-off-the-frame); clip_route's
+// follows its sites' job.
+bool IsRouteEdit(const std::string& m) {
+  return m == "add_route" || m == "set_route" || m == "set_route_wires" ||
+         m == "insert_route_node" || m == "clip_route";
+}
+
+// The edits whose routes were solved, by method and params, as their calls
+// are dispatched again: filed by RouteEditWait, taken by the handler. One
+// whose caller is gone is never taken: the oldest goes.
+std::deque<std::tuple<std::string, json, ui::RouteEditOutcome>> g_landedEdits;
+
+void FileLandedEdit(const std::string& m, const json& params,
+                    const ui::RouteEditOutcome& out) {
+  g_landedEdits.emplace_back(m, params, out);
+  if (g_landedEdits.size() > 8)
+    g_landedEdits.pop_front();
+}
+
+std::optional<ui::RouteEditOutcome> TakeLandedEdit(const std::string& m,
+                                                   const json& params) {
+  if (!IsRouteEdit(m))
+    return std::nullopt;
+  for (auto it = g_landedEdits.begin(); it != g_landedEdits.end(); ++it)
+    if (std::get<0>(*it) == m && std::get<1>(*it) == params) {
+      ui::RouteEditOutcome out = std::move(std::get<2>(*it));
+      g_landedEdits.erase(it);
+      return out;
+    }
+  return std::nullopt;
+}
+
+// A route edit on its route_edit job: its handler is run again once the
+// routes it solves are solved.
+class RouteEditWait : public Parking {
+public:
+  struct Run {
+    bool done = false;
+    ui::RouteEditOutcome out;
+  };
+  RouteEditWait(std::string method, std::shared_ptr<Run> run)
+      : m_method(std::move(method)), m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams& p, json&) override {
+    if (!m_run->done)
+      return Next::Wait;
+    if (m_run->out.cancelled)
+      throw std::runtime_error(m_method +
+                               " was cancelled (cancel_background_job): "
+                               "nothing was changed");
+    if (!m_run->out.error.empty())
+      throw std::runtime_error(m_method + ": " + m_run->out.error);
+    FileLandedEdit(m_method, p.raw_view(), m_run->out);
+    return Next::Dispatch;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "its route_edit job";
+  }
+
+private:
+  std::string m_method;
+  std::shared_ptr<Run> m_run;
+};
+
 // The plans of the clip_route calls being resumed, by their params: filed by
 // ClipWait as it hands a call back to its handler, and taken there. One
 // whose caller is gone is never taken: the oldest goes.
@@ -2493,9 +2557,12 @@ public:
   struct Run {
     bool done = false;
     ui::ClipPlanOutcome out;
+    // then the run with its new stops, solved on a route_edit job
+    // (docs/assemblies/routing.md#route-edits-off-the-frame)
+    std::shared_ptr<RouteEditWait::Run> solve;
   };
   explicit ClipWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
-  Next Poll(ui::AppState&, const RpcParams& p, json&) override {
+  Next Poll(ui::AppState& state, const RpcParams& p, json&) override {
     if (!m_run->done)
       return Next::Wait;
     if (m_run->out.cancelled)
@@ -2503,18 +2570,80 @@ public:
                                "(cancel_background_job): nothing was placed");
     if (!m_run->out.error.empty())
       throw std::runtime_error("clip_route: " + m_run->out.error);
-    g_clipPlans.emplace_back(p.raw_view(), m_run->out.plan);
+    std::shared_ptr<const ui::ClipPlan> plan = m_run->out.plan;
+    if (!m_run->solve && !ui::ClipPlanIsDry(*plan)) {
+      // The edit tried, and its solve started: the call waits again.
+      auto solve = std::make_shared<RouteEditWait::Run>();
+      const auto trial = [plan](ui::AppState& st) {
+        std::vector<ui::ClipPlaced> out;
+        std::string why;
+        if (!ui::PlaceClips(st, *plan, out, &why))
+          throw std::runtime_error(why);
+      };
+      if (ui::StartRouteEdit(
+              state, trial, "clip_route",
+              [solve](ui::AppState&, const ui::RouteEditOutcome& o) {
+                solve->out = o;
+                solve->done = true;
+              },
+              state.rpcConnection) != 0) {
+        m_run->solve = std::move(solve);
+        return Next::Wait;
+      }
+    }
+    if (m_run->solve) {
+      const ui::RouteEditOutcome& o = m_run->solve->out;
+      if (!m_run->solve->done)
+        return Next::Wait;
+      if (o.cancelled)
+        throw std::runtime_error("clip_route was cancelled "
+                                 "(cancel_background_job): nothing was "
+                                 "placed");
+      if (!o.error.empty())
+        throw std::runtime_error("clip_route: " + o.error);
+      // its trial moved the stamp the plan was read at, and the edit lands
+      // only where the trial left the documents
+      ui::RestampClipPlan(*plan, o.stamp);
+      FileLandedEdit("clip_route", p.raw_view(), o);
+    }
+    g_clipPlans.emplace_back(p.raw_view(), plan);
     if (g_clipPlans.size() > 8)
       g_clipPlans.pop_front();
     return Next::Dispatch;
   }
   std::string Waiting(const ui::AppState&) const override {
-    return "its clip_route job";
+    return m_run->solve ? "its route_edit job" : "its clip_route job";
   }
 
 private:
   std::shared_ptr<Run> m_run;
 };
+
+std::optional<json> HandleRoutingBody(ui::AppState& state, const std::string& m,
+                                      const RpcParams& p);
+
+// The edit's handler run as a trial, and its routes solved on a job;
+// nullptr leaves the call to its handler, in place.
+std::unique_ptr<Parking>
+ParkRouteEdit(ui::AppState& state, const std::string& m, const RpcParams& p) {
+  auto run = std::make_shared<RouteEditWait::Run>();
+  const json params = p.raw_view();
+  const auto trial = [&](ui::AppState& st) {
+    const RpcParams copy(params);
+    (void)HandleRoutingBody(st, m, copy);
+    if (!copy.UnknownKeys().empty())
+      throw std::runtime_error("unknown keys"); // the server refuses it
+  };
+  if (ui::StartRouteEdit(
+          state, trial, m,
+          [run](ui::AppState&, const ui::RouteEditOutcome& o) {
+            run->out = o;
+            run->done = true;
+          },
+          state.rpcConnection) == 0)
+    return nullptr;
+  return std::make_unique<RouteEditWait>(m, std::move(run));
+}
 
 // What route_report reads of its params.
 void ReadReportKeys(const RpcParams& p) {
@@ -2589,12 +2718,14 @@ std::unique_ptr<Parking> ParkClipRoute(ui::AppState& state,
 std::unique_ptr<Parking> ParkRoutingRequest(ui::AppState& state,
                                             const std::string& m,
                                             const RpcParams& p) {
-  if ((m != "route_report" && m != "route_clip_sites" && m != "clip_route") ||
+  if ((m != "route_report" && m != "route_clip_sites" && !IsRouteEdit(m)) ||
       !state.assembly)
     return nullptr;
   try {
     if (m == "clip_route")
       return ParkClipRoute(state, p);
+    if (IsRouteEdit(m))
+      return ParkRouteEdit(state, m, p);
     // Read and checked on the frame, so a refused call starts no job.
     auto run = std::make_shared<RouteWait::Run>();
     run->method = m;
@@ -2629,8 +2760,10 @@ std::unique_ptr<Parking> ParkRoutingRequest(ui::AppState& state,
   }
 }
 
-std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
-                                     const RpcParams& p) {
+namespace {
+
+std::optional<json> HandleRoutingBody(ui::AppState& state, const std::string& m,
+                                      const RpcParams& p) {
   if (m == "list_route_types") {
     std::optional<std::string> kind;
     if (p.contains("kind")) {
@@ -3052,6 +3185,25 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(RouteRemoved{id});
   }
   return std::nullopt;
+}
+
+} // namespace
+
+std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
+                                     const RpcParams& p) {
+  // Back from its route_edit job (RouteEditWait): the edit lands only on
+  // the documents its trial left, and every solve in it is in the store.
+  if (std::optional<ui::RouteEditOutcome> landed =
+          TakeLandedEdit(m, p.raw_view())) {
+    if (!ui::RouteEditCurrent(state, *landed)) {
+      if (m == "clip_route") // its sites go with it, not to a later call
+        (void)TakeClipPlan(p.raw_view());
+      throw std::runtime_error(m + ": " + ui::kRouteEditOvertaken);
+    }
+    const ui::LandingRouteEdit landing(*landed);
+    return HandleRoutingBody(state, m, p);
+  }
+  return HandleRoutingBody(state, m, p);
 }
 
 } // namespace remote

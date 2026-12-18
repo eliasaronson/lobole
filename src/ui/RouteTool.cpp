@@ -378,20 +378,24 @@ void LandPortDrag(AppState& state, const Ray& ray) {
                 "another port.");
       return;
     }
-    std::string why;
     const RoutePort from = d.from;
     const std::vector<RouteNode> vias = d.vias;
     EndPortDrag(s);
-    if (const uint64_t id = MakeRouteBetween(state, from, vias, to, &why)) {
-      const Route* r = state.assembly->FindRouteById(id);
-      s.message = std::format("Made '{}': a {} from {} to {}.",
-                              r ? r->name : std::string("the route"),
-                              KindLabel(s.kind), from.label, to.label);
-      s.refused = false;
-      s.selectedRoute = id;
-    } else {
-      Refuse(s, "No run made: " + why);
-    }
+    MakeRouteBetween(
+        state, from, vias, to,
+        [from, to](AppState& st, uint64_t id, const std::string& why) {
+          RouteSession& now = RouteSessionOf(st);
+          if (id == 0) {
+            Refuse(now, "No run made: " + why);
+            return;
+          }
+          const Route* r = st.assembly->FindRouteById(id);
+          now.message = std::format("Made '{}': a {} from {} to {}.",
+                                    r ? r->name : std::string("the route"),
+                                    KindLabel(now.kind), from.label, to.label);
+          now.refused = false;
+          now.selectedRoute = id;
+        });
     return;
   }
   if (const auto body = BodyUnder(state, ray)) {
@@ -597,13 +601,12 @@ RouteTypeForBore(const std::vector<route::RouteType>& project, RouteKind kind,
   return std::nullopt;
 }
 
-uint64_t MakeRouteBetween(AppState& state, const RoutePort& from,
-                          const std::vector<RouteNode>& vias,
-                          const RoutePort& to, std::string* why) {
-  const auto fail = [&](std::string w) {
-    if (why)
-      *why = std::move(w);
-    return uint64_t{0};
+void MakeRouteBetween(AppState& state, const RoutePort& from,
+                      const std::vector<RouteNode>& vias, const RoutePort& to,
+                      MadeRoute made) {
+  const auto fail = [&](const std::string& w) {
+    if (made)
+      made(state, 0, w);
   };
   if (!state.assembly)
     return fail("the active document is not an assembly");
@@ -638,11 +641,24 @@ uint64_t MakeRouteBetween(AppState& state, const RoutePort& from,
   b.kind = RouteNodeKind::Stop;
   b.at = to.at;
   r.nodes.push_back(b);
-  const uint64_t id = AddRoute(state, std::move(r), &w);
-  if (id == 0)
-    return fail(w);
-  s.lastType[s.kind] = *type;
-  return id;
+  // solved off the frame (docs/assemblies/routing.md#route-edits-off-the-frame)
+  auto id = std::make_shared<uint64_t>(0);
+  EditRoutesOffFrame(
+      state, "Solving the new route",
+      [r = std::move(r), id](AppState& st, const RouteEditOutcome*) {
+        std::string why;
+        *id = AddRoute(st, r, &why);
+        return why;
+      },
+      [id, kind = s.kind, type = *type, made](AppState& st,
+                                              const std::string& why) {
+        if (!why.empty())
+          *id = 0;
+        else
+          RouteSessionOf(st).lastType[kind] = type;
+        if (made)
+          made(st, *id, why);
+      });
 }
 
 RouteSession& RouteSessionOf(AppState& state) {
@@ -811,13 +827,23 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
     Route working = std::move(s.via.working);
     const uint64_t id = s.via.route;
     s.via = RouteSession::ViaDrag{};
-    std::string why;
-    if (SetRoute(state, id, std::move(working), &why)) {
-      s.message = "Via point moved.";
-      s.refused = false;
-    } else {
-      Refuse(s, "The via point stays where it was: " + why);
-    }
+    EditRoutesOffFrame(
+        state, "Solving the route",
+        [id, working = std::move(working)](AppState& st,
+                                           const RouteEditOutcome*) {
+          std::string why;
+          (void)SetRoute(st, id, working, &why);
+          return why;
+        },
+        [](AppState& st, const std::string& why) {
+          RouteSession& now = RouteSessionOf(st);
+          if (why.empty()) {
+            now.message = "Via point moved.";
+            now.refused = false;
+          } else {
+            Refuse(now, "The via point stays where it was: " + why);
+          }
+        });
     return true;
   }
 

@@ -646,6 +646,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(PortShown(r.pumpOcc, r.drain));
     const size_t undo0 = UndoDepth();
     IM_CHECK(DragPortToPort(ctx, r.pumpOcc, r.outlet, r.radOcc, r.inlet));
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(2);
     IM_CHECK_EQ(s_App->assembly->GetRoutes().size(), size_t{1});
     const Route& h = s_App->assembly->GetRoutes()[0];
@@ -690,6 +691,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ctx->MouseMoveToPos(WorldToWindow(*b));
     ctx->Yield(2);
     ctx->MouseClick(ImGuiMouseButton_Left);
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     ctx->LogInfo("Route window: %s", s_App->routeSession->message.c_str());
     IM_CHECK_EQ(s_App->assembly->GetRoutes().size(), size_t{1});
@@ -779,6 +781,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     // From the 30 mm outlet: the largest hose whose OD passes 30 mm.
     IM_CHECK(DragPortToPort(ctx, r.pumpOcc, r.outlet, r.radOcc, r.inlet));
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     IM_CHECK_EQ(s_App->assembly->GetRoutes().size(), size_t{1});
     IM_CHECK_EQ(s_App->assembly->GetRoutes()[0].type,
                 std::string("silicone_hose_19mm"));
@@ -1123,6 +1126,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     }
     IM_CHECK(ui::RouteDragActive(*s_App));
     ctx->MouseUp(ImGuiMouseButton_Left);
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     const Route* h = s_App->assembly->FindRouteById(hose);
     IM_CHECK(h->nodes[1].pointMm.y < -80.0);
@@ -1155,6 +1159,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ctx->ItemClick(("//###Model/###route_type_" + id).c_str());
     ctx->Yield();
     ctx->ItemClick("//$FOCUSED/###route_type_item_silicone_hose_12_7mm");
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     IM_CHECK_EQ(s_App->assembly->FindRouteById(hose)->type,
                 std::string("silicone_hose_12_7mm"));
@@ -1164,12 +1169,14 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     undo0 = UndoDepth();
     const std::string nid = id + "_2";
     ctx->ItemClick(("//###Model/###route_soft_" + nid).c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     const double radius =
         s_App->assembly->FindRouteById(hose)->nodes[1].radiusMm;
     IM_CHECK(radius > 0.0);
     IM_CHECK_EQ(UndoDepth(), undo0 + 1);
     ctx->ItemInputValue(("//###Model/###route_radius_" + nid).c_str(), "40");
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     IM_CHECK(std::abs(s_App->assembly->FindRouteById(hose)->nodes[1].radiusMm -
                       40.0) < 1e-9);
@@ -1219,6 +1226,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     const std::string cell =
         "//###Model/**/###wire_colour_" + std::to_string(id) + "_0";
     ctx->ItemInputValue(cell.c_str(), "red/black");
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     IM_CHECK_EQ(s_App->assembly->FindRouteById(id)->wires[0].colour,
                 std::string("red/black"));
@@ -1335,6 +1343,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     // The second via dragged onto the first takes its place: one step.
     size_t undo0 = UndoDepth();
     ctx->ItemDragAndDrop(row(3).c_str(), row(2).c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     IM_CHECK(order() == (std::vector<uint64_t>{1, 3, 2, 4}));
     IM_CHECK(s_App->assembly->FindRouteById(hose)->error.empty());
@@ -1349,6 +1358,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     // build: said under the route, and nothing changed.
     undo0 = UndoDepth();
     ctx->ItemDragAndDrop(row(2).c_str(), row(4).c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit"));
     ctx->Yield(3);
     IM_CHECK(order() == (std::vector<uint64_t>{1, 2, 3, 4}));
     IM_CHECK_EQ(UndoDepth(), undo0);
@@ -1358,6 +1368,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
 
     // The via removed from its row: one step, and Ctrl+Z brings it back.
     ctx->ItemClick(("//###Model/**/###route_node_remove_" + id + "_2").c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit"));
     ctx->Yield(3);
     IM_CHECK(order() == (std::vector<uint64_t>{1, 3, 4}));
     IM_CHECK(s_App->routeSession->panelMessage.empty());
@@ -1674,6 +1685,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
         s_App->assembly->FindRouteById(hose)->solved->section.odMm;
     size_t undo0 = UndoDepth();
     ctx->ItemClick(("//###Model/###route_clear_on_" + id).c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     {
       const Route* h = s_App->assembly->FindRouteById(hose);
@@ -1683,6 +1695,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     }
     undo0 = UndoDepth();
     ctx->ItemInputValue(("//###Model/###route_clearance_" + id).c_str(), "12");
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     IM_CHECK(std::abs(*s_App->assembly->FindRouteById(hose)->clearanceMm -
                       12.0) < 1e-9);
@@ -1704,6 +1717,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(3);
     undo0 = UndoDepth();
     ctx->ItemClick(("//###Model/###route_clear_on_" + id).c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     IM_CHECK(!s_App->assembly->FindRouteById(hose)->clearanceMm.has_value());
     IM_CHECK_EQ(UndoDepth(), undo0);
@@ -1847,6 +1861,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     // judged off the frame, then placed
     IM_CHECK(WaitFor(ctx, "the clips placed",
                      [] { return s_App->routeSession->clipSearch == 0; }));
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     const Route* h = s_App->assembly->FindRouteById(r.route);
     IM_CHECK_EQ(h->nodes.size(), size_t{4});
@@ -2169,6 +2184,7 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     ctx->ItemClick(("//###Model/###route_place_clips_" + id).c_str());
     IM_CHECK(WaitFor(ctx, "the clips placed",
                      [] { return s_App->routeSession->clipSearch == 0; }));
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
     ctx->Yield(3);
     h = s_App->assembly->FindRouteById(r.route);
     IM_CHECK_EQ(h->nodes.size(), size_t{4});

@@ -12,6 +12,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Occurrence.h"
+#include "core/RouteAsked.h"
 #include "core/RouteSites.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
@@ -311,14 +312,133 @@ TEST_CASE("clip_route finds its sites off the frame and places them as its "
   }
   CHECK_FALSE(ui::BackgroundJobRunning(r.state, "clip_route"));
 
-  // left alone: the clips its handler places by itself, as one undo step
+  // left alone: the clips its handler places by itself, as one undo step,
+  // once the run with their stops is solved on its route_edit job
   wait = remote::ParkRoutingRequest(r.state, "clip_route", p);
   REQUIRE(wait);
   CHECK(untouched()); // nothing before the sites are found
   ui::JoinBackgroundJobs(r.state, "clip_route");
+  REQUIRE(wait->Poll(r.state, p, got) == remote::Parking::Next::Wait);
+  CHECK(untouched()); // nor before the run is solved
+  ui::JoinBackgroundJobs(r.state, "route_edit");
   REQUIRE(wait->Poll(r.state, p, got) == remote::Parking::Next::Dispatch);
   CHECK(r.Call("clip_route", params) == here);
   CHECK(r.state.assemblyHistory.undo.size() == undo + 1);
+}
+
+TEST_CASE("a route edit is solved off the frame and lands as it is made in "
+          "place",
+          "[route][route_sites]") {
+  // Each edit that solves a route: its handler run as a trial that changes
+  // nothing, the route solved on a route_edit job, then the handler again
+  // -- building nothing on the frame -- answering what it answers in place.
+  struct Ask {
+    std::string method;
+    json params;
+  };
+  const auto stop = [](uint64_t occ, const char* frame) {
+    json at = {{"occurrence", occ}, {"frame", frame}};
+    return json{{"stop", at}};
+  };
+  const auto asks = [&](const Rig& r, bool clears) {
+    json via = {{"occurrence", r.plateOcc}};
+    via["point_mm"] = json::array({500.0, 40.0, 30.0});
+    json insert = {{"route", "Hose"}};
+    insert["node"] = json{{"via", via}};
+    json add = {{"name", "Second"},
+                {"kind", "hose"},
+                {"od_mm", 6.0},
+                {"wall_mm", 1.0},
+                {"min_bend_radius_mm", 30.0},
+                {"slack_pct", 0.0}};
+    add["nodes"] = json::array({stop(r.occA, "Outlet"), stop(r.occB, "Inlet")});
+    if (clears)
+      add["clearance_mm"] = 1.0;
+    json set = {{"route", "Hose"}, {"clearance_mm", 1.5}};
+    json clip = {{"route", "Hose"}, {"clip", r.Clip()}};
+    clip["on"] = json::array({"Plate"});
+    return std::vector<Ask>{{"set_route", set},
+                            {"insert_route_node", insert},
+                            {"add_route", add},
+                            {"clip_route", clip}};
+  };
+  const auto rig = [](bool clears) {
+    auto r = std::make_unique<Rig>();
+    if (clears)
+      r->Call("set_route", {{"route", "Hose"}, {"clearance_mm", 2.0}});
+    return r;
+  };
+  const json none = json::object();
+  for (const bool clears : {false, true}) {
+    for (size_t k = 0; k < 4; k++) {
+      const auto inPlace = rig(clears);
+      const Ask in = asks(*inPlace, clears)[k];
+      INFO(in.method << (clears ? " keeping a clearance" : ""));
+      const json here = inPlace->Call(in.method, in.params);
+
+      const auto r = rig(clears);
+      const Ask ask = asks(*r, clears)[k];
+      const remote::RpcParams p(ask.params);
+      ui::AppState& st = r->state;
+      const size_t undo = st.assemblyHistory.undo.size();
+      const size_t parts = st.parts.size();
+      const uint64_t saved = st.assembly->SaveStamp();
+      const json before = r->Call("list_routes", none);
+      const auto untouched = [&] {
+        return st.assemblyHistory.undo.size() == undo &&
+               st.parts.size() == parts && st.assembly->SaveStamp() == saved &&
+               r->Call("list_routes", none) == before;
+      };
+      // nothing solved yet, in this process: what lands is the job's
+      route::RunStore::Shared().Clear();
+      json got;
+      auto wait = remote::ParkRoutingRequest(st, ask.method, p);
+      REQUIRE(wait);
+      if (ask.method == "clip_route") {
+        ui::JoinBackgroundJobs(st, "clip_route");
+        REQUIRE(wait->Poll(st, p, got) == remote::Parking::Next::Wait);
+      }
+      REQUIRE(ui::BackgroundJobRunning(st, "route_edit"));
+      CHECK(untouched()); // the trial put everything back
+      ui::JoinBackgroundJobs(st, "route_edit");
+      REQUIRE(wait->Poll(st, p, got) == remote::Parking::Next::Dispatch);
+      const uint64_t built = route::ThreadBuildCount();
+      CHECK(r->Call(ask.method, ask.params) == here);
+      CHECK(route::ThreadBuildCount() == built); // nothing on the frame
+      CHECK(st.assemblyHistory.undo.size() == undo + 1);
+
+      // cancelled, or overtaken by an edit: refused, nothing changed
+      const auto r2 = rig(clears);
+      ui::AppState& s2 = r2->state;
+      for (const bool cancel : {true, false}) {
+        INFO((cancel ? "cancelled" : "overtaken"));
+        const size_t undo2 = s2.assemblyHistory.undo.size();
+        const json before2 = r2->Call("list_routes", none);
+        wait = remote::ParkRoutingRequest(s2, ask.method, p);
+        REQUIRE(wait);
+        if (ask.method == "clip_route") {
+          ui::JoinBackgroundJobs(s2, "clip_route");
+          REQUIRE(wait->Poll(s2, p, got) == remote::Parking::Next::Wait);
+        }
+        if (cancel)
+          CHECK(ui::CancelBackgroundJobs(s2, "route_edit") == 1);
+        else
+          AddFrame(*ui::PartDocById(s2, r2->platePart), "Mark", {0, 0, 0},
+                   {0, 0, 1}, 0.0);
+        ui::JoinBackgroundJobs(s2, "route_edit");
+        if (cancel) {
+          CHECK_THROWS_WITH(wait->Poll(s2, p, got),
+                            ContainsSubstring("was cancelled"));
+        } else {
+          REQUIRE(wait->Poll(s2, p, got) == remote::Parking::Next::Dispatch);
+          CHECK_THROWS_WITH(r2->Call(ask.method, ask.params),
+                            ContainsSubstring("the document changed while"));
+        }
+        CHECK(s2.assemblyHistory.undo.size() == undo2);
+        CHECK(r2->Call("list_routes", none) == before2);
+      }
+    }
+  }
 }
 
 TEST_CASE("set_route's nodes keep the ids of those still in their place",

@@ -1362,16 +1362,50 @@ goes on drawing, and answers for the assembly as it was asked, whatever is
 edited meanwhile. `clip_route` finds its sites on a `clip_route` job the
 same way; its handler then runs and places them on the main thread as one
 undo step, and is refused, changing nothing, when the assembly or any
-document was edited since it was asked. Placing them solves the run with
-its new stops there on the main thread, as `set_route` does: with a clip and
-a spacer on the car's LV harness that still holds the frame 9 s (21 s when
-the sites were found there too). Place clips in the panel does the
-same under the progress bar. `clip_route` is refused in a `batch`. Inside a
+document was edited since it was asked. The run with its new stops is
+solved off the frame first ([route edits](#route-edits-off-the-frame)).
+Place clips in the panel does the same under the progress bar.
+`clip_route` is refused in a `batch`. Inside a
 `batch` the other two answer in place as before. A `route` requirement's
 measure reads the report on the main thread and solves and measures it on
 the check's worker
 ([checking is a job](../requirements/README.md#checking-is-a-job)). On the Formula Student car a
 report over one study held the frame 10 s and a loom's search up to 3 s.
+
+### Route edits off the frame
+
+An edit that solves a route -- `add_route`, `set_route`,
+`set_route_wires`, `insert_route_node`, `clip_route`'s placing, and the
+Routes panel's edits, the via drag and the port-to-port drag -- solves on
+a `route_edit` job (`ui::StartRouteEdit`). The edit is made once as a
+trial: `SyncRoutes` and `RouteBuildRefusal` only note what they would
+build, the assembly and its undo history are put back, and every other
+document must be as it was (else, or when nothing needs solving, the edit
+is made in place at once). The job builds those runs into the run store
+(`route::RunStore`). When it lands the edit is made again on the main
+thread, as one undo step, and finds every run in the store: the answer is
+the one the edit gives in place, with nothing built on the frame. It is
+refused, changing nothing, when the assembly or any document was edited
+meanwhile (`ui::kRouteEditOvertaken`), and cancelled
+(`cancel_background_job`, or the Routes section's bar) it is not made.
+An RPC waits parked; inside a `batch` it is made in place.
+
+Left on the frame: an occurrence drag that drops a clip onto a run (its
+stop is part of the drag's undo step), and the solve that follows a mate,
+a move, a variable, a route type or an undo. Those edits are already
+made when the routes solve, and their own answer must say which routes
+broke (`errored_routes`).
+
+Placing a clip's joint finds the faces it touches (`attach::TouchingFaces`)
+with the bodies' meshes and boxes kept in the attachment check's cache, so
+the frame's many bodies are derived once a session, not once a clip.
+
+On the Formula Student car, `clip_route` with a clip and a spacer on the
+LV harness held the frame 6.6 s the first time in a session and 2.8-3.3 s
+after; it now holds it 2.8 s and 1.6-2.3 s, the rest the clip's
+occurrence, its joint and the panel's openings written on the frame. The
+first `set_route` of a clearance held it 5.1 s and now 0.7 s. The answers
+are the same.
 
 ### What a solve asked
 

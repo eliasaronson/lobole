@@ -11,6 +11,8 @@
 #include "core/Occurrence.h"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -138,6 +140,67 @@ RouteInputParts(AppState& state, const AssemblyDocument& asmDoc);
 // LOBOLE_TEST_ROUTE_MS in the environment), so a test can send a call while
 // it runs.
 void SetTestRouteHold(int ms);
+
+// ---- A route edit solved off the frame
+// (docs/assemblies/routing.md#route-edits-off-the-frame)
+//
+// An edit that solves routes (SetRoute, AddRoute, InsertRouteNodes,
+// PlaceClips) is run once as a trial: SyncRoutes and RouteBuildRefusal note
+// what they would solve and solve nothing, and the assembly and its history
+// are put back as they were. A `route_edit` job then solves those routes
+// into the run store (route::RunStore), and the caller runs the edit again
+// in place once it lands: every solve in it is then found in the store and
+// builds nothing, so the answer is the one the edit gives in place. The
+// edit is refused, changing nothing, when any document changed meanwhile.
+struct RouteEditSolved; // what the job found: its builds that failed
+struct RouteEditOutcome {
+  uint64_t job = 0;
+  uint64_t slot = 0, stamp = 0; // what the trial left (RouteWorldStamp)
+  bool cancelled = false;
+  std::string error; // the job fell over
+  std::shared_ptr<const RouteEditSolved> solved;
+};
+using RouteEditDone = std::function<void(AppState&, const RouteEditOutcome&)>;
+// Runs `trial` (the edit; it may throw or refuse) as a trial and starts the
+// job over what it would solve; `done` is called on the main thread when
+// the job ends, `owner` the RPC connection it dies with. 0 when there is
+// nothing worth a job: the trial was refused, solved nothing, wrote a
+// document, or the routes wait for a part's build -- then the caller makes
+// the edit in place, as before.
+uint64_t StartRouteEdit(AppState& state,
+                        const std::function<void(AppState&)>& trial,
+                        const std::string& label, RouteEditDone done,
+                        uint64_t owner = 0);
+// Whether a trial runs: an edit may stop once the routes it solves are
+// asked for (PlaceClips, before its joints).
+[[nodiscard]] bool RouteEditTrialRunning();
+// Whether the documents are as the trial left them: the edit may land.
+[[nodiscard]] bool RouteEditCurrent(AppState& state,
+                                    const RouteEditOutcome& outcome);
+// What a landing edit is refused with when they are not.
+inline constexpr const char* kRouteEditOvertaken =
+    "the document changed while the routes were solved off the frame, so "
+    "nothing was changed: ask again";
+// While one is alive, RouteBuildRefusal answers a run the job found does
+// not build with the job's reason instead of building it again.
+class LandingRouteEdit {
+public:
+  explicit LandingRouteEdit(const RouteEditOutcome& outcome);
+  ~LandingRouteEdit();
+  LandingRouteEdit(const LandingRouteEdit&) = delete;
+  LandingRouteEdit& operator=(const LandingRouteEdit&) = delete;
+};
+// Whether a `route_edit` job runs: for the Routes section's bar.
+[[nodiscard]] bool RouteEditsRunning(const AppState& state);
+// A GUI edit off the frame: `edit` (returns "" or why it is refused) is
+// run in place once its routes are solved -- `landing` then the job's
+// outcome, else null (the trial, or at once when StartRouteEdit starts no
+// job) -- and `after` told what it answered (`why` empty: done).
+using RouteEditFn =
+    std::function<std::string(AppState&, const RouteEditOutcome* landing)>;
+void EditRoutesOffFrame(
+    AppState& state, const std::string& label, RouteEditFn edit,
+    std::function<void(AppState&, const std::string& why)> after);
 
 // After an undo or redo of the assembly: makes again the part of a route
 // the step brought back, and deletes (SweepRouteOrphans) the part of one it

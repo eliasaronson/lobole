@@ -1004,9 +1004,335 @@ void PollDeferredRouteSolves(AppState& state) {
   }
 }
 
+// ---- A route edit solved off the frame
+// (docs/assemblies/routing.md#route-edits-off-the-frame)
+
+struct RouteEditSolved {
+  // the blind builds that do not build, by their store key: what
+  // RouteBuildRefusal says while the edit lands
+  std::map<uint64_t, std::string> failed;
+  size_t built = 0; // solves the job ran (the store had none of them)
+};
+
+namespace {
+
+constexpr const char* kRouteEditJobKind = "route_edit";
+
+// What a trial of an edit would solve, in the order it asks: a route's
+// blind build (RouteBuildRefusal), or a pass of SyncRoutes -- every route in
+// solve order as the pass found it, and the bodies it flattened.
+struct RouteEditCapture {
+  struct Entry {
+    Route r; // with the run it had, and its keys
+    route::Section section;
+    route::Resolution res;
+    bool errored = false; // does not resolve: keeps the run it has
+  };
+  struct Step {
+    bool blind = false;
+    std::vector<Entry> entries; // one for a blind build
+    std::shared_ptr<route::Leaves> leaves;
+  };
+  std::vector<Step> steps;
+  bool deferred = false; // a part the routes read builds: no trial
+};
+RouteEditCapture* g_capture = nullptr;
+const RouteEditSolved* g_landing = nullptr;
+
+// SyncRoutes while a trial runs: what each route would be solved from, and
+// nothing solved, written or started.
+void CaptureRoutes(AppState& state, AssemblyDocument& asmDoc,
+                   uint64_t asmSlotId) {
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  std::set<uint64_t> unmirrored;
+  for (Route& r : asmDoc.GetRoutes()) {
+    std::string why;
+    if (r.mirrorOf &&
+        !route::DeriveMirror(asmDoc, r, parts, assemblies, &why)) {
+      r.error = why;
+      unmirrored.insert(r.id);
+    }
+  }
+  RouteEditCapture::Step step;
+  bool clears = false;
+  for (const size_t oi : route::SolveOrder(asmDoc.GetRoutes())) {
+    const Route& r = asmDoc.GetRoutes()[oi];
+    RouteEditCapture::Entry& e = step.entries.emplace_back();
+    e.r = r;
+    e.errored = true;
+    if (unmirrored.count(r.id))
+      continue;
+    std::string why;
+    const auto section =
+        route::ResolveSection(r, state.projectRouteTypes, &why);
+    if (!section)
+      continue;
+    e.res = route::Resolve(asmDoc, r, *section, parts, assemblies);
+    if (!e.res.error.empty())
+      continue;
+    // a route added by the trial has no part yet (AddRoute makes it only
+    // in place); the route's own part, the live part
+    const Document* part = PartDocById(state, r.partId);
+    if (r.partId != 0 &&
+        (part == nullptr || part->RouteOwnerOf().route != r.id ||
+         part->RouteOwnerOf().assembly != asmSlotId))
+      continue;
+    e.section = *section;
+    e.errored = false;
+    clears = clears || r.clearanceMm.has_value();
+  }
+  if (clears)
+    step.leaves = std::make_shared<route::Leaves>(asmDoc, parts, assemblies);
+  g_capture->steps.push_back(std::move(step));
+}
+
+// Every document's version, and which ones there are: what a trial must
+// leave as it found it.
+uint64_t DocumentsStamp(AppState& state) {
+  inputhash::Hasher h;
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    h.U64(state.parts[i].id);
+    if (const Document* d = SlotDoc(state, i)) {
+      h.U64(d->InstanceId());
+      h.U64(d->Version());
+    }
+  }
+  return h.Digest();
+}
+
+// The job: each step solved in turn, as the edit in place would solve it,
+// into the run store. A blind build that does not build ends it: the edit
+// stops there in place too.
+void RunRouteEdit(const RouteEditCapture& capture, RouteEditSolved& out,
+                  BackgroundJob& bg) {
+  if (const int hold = TestRouteHoldMs(); hold > 0) {
+    const auto until =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(hold);
+    while (!bg.cancel.load() && g_testRouteHoldMs.load() > 0 &&
+           std::chrono::steady_clock::now() < until)
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  const route::hermite::Remember remember; // as the edit in place's
+  const uint64_t before = route::ThreadBuildCount();
+  size_t done = 0;
+  for (const RouteEditCapture::Step& step : capture.steps) {
+    if (bg.cancel.load())
+      return;
+    bg.fraction.store(static_cast<double>(done++) /
+                      static_cast<double>(capture.steps.size()));
+    if (step.blind) {
+      const RouteEditCapture::Entry& e = step.entries.front();
+      std::string why;
+      if (!route::BuildStored(e.r, e.section, e.res, &why, nullptr).run) {
+        out.failed[route::RunStore::KeyOf(e.r, e.res, nullptr, false)] = why;
+        break;
+      }
+      continue;
+    }
+    // SyncRoutes' walk, run for run (docs/assemblies/routing.md
+    // #routes-keep-clear-of-each-other)
+    std::vector<route::Tube> tubes;
+    const route::Surroundings around{step.leaves.get(), &tubes};
+    for (const RouteEditCapture::Entry& e : step.entries) {
+      if (bg.cancel.load())
+        return;
+      const Route& r = e.r;
+      std::shared_ptr<const route::Solved> run = r.solved;
+      if (!e.errored) {
+        bool kept = r.solved && e.res.key == r.solvedKey;
+        if (kept && r.clearanceMm) {
+          uint64_t tk = 0;
+          (void)route::TubeLeaves(r, e.res.nodes, route::SizeOf(e.section),
+                                  tubes, r.solved->reads, &tk);
+          kept = route::CombineKeys(step.leaves->Key(r.solved->reads), tk) ==
+                 r.solvedFieldKey;
+        }
+        if (!kept) {
+          std::string why;
+          if (auto built = route::BuildStored(r, e.section, e.res, &why,
+                                              r.clearanceMm ? &around : nullptr)
+                               .run)
+            run = std::move(built);
+        }
+      }
+      if (run)
+        tubes.push_back(route::MakeTube(r, run));
+    }
+  }
+  out.built = route::ThreadBuildCount() - before;
+}
+
+} // namespace
+
+uint64_t StartRouteEdit(AppState& state,
+                        const std::function<void(AppState&)>& trial,
+                        const std::string& label, RouteEditDone done,
+                        uint64_t owner) {
+  if (!state.assembly || g_capture != nullptr)
+    return 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  AssemblyDocument& asmDoc = *state.assembly;
+  // What the trial is undone to: the assembly and its history as they are,
+  // every other document checked unchanged after.
+  AssemblyHistory& h = state.assemblyHistory;
+  AssemblyDocument before = asmDoc;
+  const size_t undo = h.undo.size();
+  const auto redo = h.redo;
+  const auto redoStamps = h.redoStamps;
+  const auto partSteps = h.partSteps;
+  const uint64_t docs = DocumentsStamp(state);
+  const uint64_t slot = ActiveSlotId(state);
+  auto capture = std::make_shared<RouteEditCapture>();
+  bool refused = false;
+  {
+    g_capture = capture.get();
+    struct Off {
+      ~Off() { g_capture = nullptr; }
+    } off;
+    try {
+      trial(state);
+    } catch (...) {
+      refused = true; // the edit in place says why
+    }
+  }
+  const uint64_t trialVersion = state.assembly ? state.assembly->Version() : 0;
+  if (state.assembly.get() == &asmDoc)
+    asmDoc = std::move(before);
+  h.undo.resize(std::min(h.undo.size(), undo));
+  h.undoStamps.resize(std::min(h.undoStamps.size(), undo));
+  h.redo = redo;
+  h.redoStamps = redoStamps;
+  h.partSteps = partSteps;
+  size_t steps = 0;
+  for (const RouteEditCapture::Step& s : capture->steps)
+    if (s.blind || std::any_of(s.entries.begin(), s.entries.end(),
+                               [](const RouteEditCapture::Entry& e) {
+                                 return !e.errored;
+                               }))
+      steps++;
+  const char* why = refused                           ? "refused"
+                    : capture->deferred               ? "waits for a build"
+                    : state.assembly.get() != &asmDoc ? "left the assembly"
+                    : DocumentsStamp(state) != docs   ? "wrote a document"
+                    : steps == 0                      ? "solves nothing"
+                                                      : nullptr;
+  if (why != nullptr) {
+    // As it was, version and all: the edit is made in place next, and
+    // reaches the versions the trial did with the same content.
+    LOG_INFO("routes: edit '{}' made in place (its trial {})", label, why);
+    return 0;
+  }
+  // Past every version the trial reached, so that nothing it worked out is
+  // taken for what another edit makes meanwhile; not an edit (SaveStamp
+  // stays).
+  while (asmDoc.Version() <= trialVersion)
+    asmDoc.BumpRenderVersion();
+  // The bodies' meshes, made on the worker from copies.
+  const auto copies = std::make_shared<collide::ShapeCopies>();
+  for (RouteEditCapture::Step& s : capture->steps)
+    if (s.leaves)
+      s.leaves->MeshOnCopies(copies);
+  auto outcome = std::make_shared<RouteEditOutcome>();
+  outcome->slot = slot;
+  outcome->stamp = RouteWorldStamp(state, asmDoc);
+  auto solved = std::make_shared<RouteEditSolved>();
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = kRouteEditJobKind;
+  bg->label = label;
+  bg->cancellable = true;
+  bg->owner = owner;
+  bg->fraction.store(0.0);
+  BackgroundJob* raw = bg.get();
+  bg->thread = std::thread([capture, solved, raw] {
+    try {
+      RunRouteEdit(*capture, *solved, *raw);
+    } catch (const std::exception& e) {
+      raw->error = e.what();
+    }
+    raw->done.store(true); // last
+  });
+  bg->finish = [outcome, solved, raw, done = std::move(done),
+                label](AppState& st) {
+    outcome->cancelled = raw->cancel.load();
+    outcome->error = raw->error;
+    outcome->solved = solved;
+    LOG_INFO("routes: edit '{}' solved off the frame ({} built{})", label,
+             solved->built, outcome->cancelled ? ", cancelled" : "");
+    if (done)
+      done(st, *outcome);
+    return true;
+  };
+  outcome->job = StartBackgroundJob(state, std::move(bg)).id;
+  LOG_INFO(
+      "routes: edit '{}' off the frame, {} steps (its trial took {:.1f} ms)",
+      label, steps, MsSince(t0));
+  return outcome->job;
+}
+
+bool RouteEditTrialRunning() { return g_capture != nullptr; }
+
+bool RouteEditCurrent(AppState& state, const RouteEditOutcome& outcome) {
+  return state.assembly && ActiveSlotId(state) == outcome.slot &&
+         RouteWorldStamp(state, *state.assembly) == outcome.stamp;
+}
+
+LandingRouteEdit::LandingRouteEdit(const RouteEditOutcome& outcome) {
+  g_landing = outcome.solved.get();
+}
+LandingRouteEdit::~LandingRouteEdit() { g_landing = nullptr; }
+
+bool RouteEditsRunning(const AppState& state) {
+  for (const std::unique_ptr<BackgroundJob>& job : state.backgroundJobs)
+    if (job->kind == kRouteEditJobKind && !job->reaped && !job->done.load())
+      return true;
+  return false;
+}
+
+void EditRoutesOffFrame(
+    AppState& state, const std::string& label, RouteEditFn edit,
+    std::function<void(AppState&, const std::string& why)> after) {
+  const auto trial = [edit](AppState& st) {
+    if (!edit(st, nullptr).empty())
+      throw std::runtime_error("refused");
+  };
+  const auto landed = [edit, after](AppState& st, const RouteEditOutcome& o) {
+    std::string why;
+    if (o.cancelled)
+      why = "cancelled: nothing was changed";
+    else if (!o.error.empty())
+      why = o.error;
+    else if (!RouteEditCurrent(st, o))
+      why = kRouteEditOvertaken;
+    else {
+      const LandingRouteEdit landing(o);
+      why = edit(st, &o);
+    }
+    if (after)
+      after(st, why);
+  };
+  if (StartRouteEdit(state, trial, label, landed) != 0)
+    return;
+  const std::string why = edit(state, nullptr);
+  if (after)
+    after(state, why);
+}
+
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId) {
   RouteSyncReport report;
+  // A trial (StartRouteEdit) notes what it would solve, and writes nothing.
+  if (g_capture != nullptr) {
+    if (asmDoc.GetRoutes().empty())
+      return report;
+    if (RouteInputsBuilding(state, asmDoc)) {
+      g_capture->deferred = true;
+      report.deferred = true;
+      return report;
+    }
+    CaptureRoutes(state, asmDoc, asmSlotId);
+    return report;
+  }
   // The openings after the routes they let through
   // (docs/assemblies/routing.md#openings); none of either costs a test.
   if (asmDoc.GetRoutes().empty() && asmDoc.GetOpenings().empty()) {
@@ -1231,6 +1557,18 @@ std::string RouteBuildRefusal(AppState& state, const Route& r) {
                      AssemblyResolverFor(state));
   if (!res.error.empty())
     return res.error;
+  if (g_capture != nullptr) {
+    // a trial: built on the job, in the order the edit asks
+    RouteEditCapture::Step& step = g_capture->steps.emplace_back();
+    step.blind = true;
+    step.entries.push_back({r, *section, res, false});
+    return {};
+  }
+  if (g_landing != nullptr)
+    if (const auto it = g_landing->failed.find(
+            route::RunStore::KeyOf(r, res, nullptr, false));
+        it != g_landing->failed.end())
+      return it->second; // the job's build of it
   // (kept in the store, so the solve after it does not build it again)
   if (!route::BuildStored(r, *section, res, &why, nullptr).run)
     return why;
@@ -1263,6 +1601,12 @@ uint64_t AddRoute(AppState& state, Route r, std::string* error) {
   Route* added = state.assembly->FindRouteById(id);
   if (unnamed)
     added->name = "Route " + std::to_string(id);
+  if (g_capture != nullptr) {
+    // a trial makes no tab: the route is solved without its part, which
+    // holds no body before its first run is written
+    (void)SyncRoutes(state, *state.assembly, asmSlotId);
+    return id;
+  }
   added->partId = MakeRoutePart(state, added->name, asmSlotId, id);
   Occurrence o;
   o.name = added->name;

@@ -60,14 +60,32 @@ std::string NodeLabel(AppState& state, const Route& r, const RouteNode& n) {
   return on + ": frame " + std::to_string(n.at.anchor.frameId);
 }
 
+// Makes `edit` with its solve off the frame (EditRoutesOffFrame), then
+// keeps why it was refused, `refused` before it ("Not changed: ").
+void EditOffFrame(AppState& state, const std::string& label,
+                  std::function<std::string(AppState&)> edit,
+                  std::string refused) {
+  EditRoutesOffFrame(
+      state, label,
+      [edit = std::move(edit)](AppState& st, const RouteEditOutcome*) {
+        return edit(st);
+      },
+      [refused = std::move(refused)](AppState& st, const std::string& why) {
+        RouteSession& s = RouteSessionOf(st);
+        s.panelMessage = why.empty() ? std::string() : refused + why;
+      });
+}
+
 // Applies `r` to route `id` (one undo step) or keeps why it was refused.
 void Apply(AppState& state, uint64_t id, Route r) {
-  RouteSession& s = RouteSessionOf(state);
-  std::string why;
-  if (SetRoute(state, id, std::move(r), &why))
-    s.panelMessage.clear();
-  else
-    s.panelMessage = "Not changed: " + why;
+  EditOffFrame(
+      state, "Solving the route",
+      [id, r = std::move(r)](AppState& st) {
+        std::string why;
+        (void)SetRoute(st, id, r, &why);
+        return why;
+      },
+      "Not changed: ");
 }
 
 // A number committed with Enter (or by leaving the field): one edit, not
@@ -601,17 +619,25 @@ void DrawNodes(AppState& state, const Route& r) {
     }
   }
   // Applied after the rows are drawn: each replaces the route walked above.
-  std::string why;
   if (doomed != 0) {
-    if (RemoveRouteNode(state, r.id, doomed, &why))
-      s.panelMessage.clear();
-    else
-      s.panelMessage = "Not removed: " + why;
+    const uint64_t id = r.id;
+    EditOffFrame(
+        state, "Solving the route",
+        [id, doomed](AppState& st) {
+          std::string why;
+          (void)RemoveRouteNode(st, id, doomed, &why);
+          return why;
+        },
+        "Not removed: ");
   } else if (moved.node != 0) {
-    if (MoveRouteNode(state, moved.route, moved.node, onto.node, &why))
-      s.panelMessage.clear();
-    else
-      s.panelMessage = "Not moved: " + why;
+    EditOffFrame(
+        state, "Solving the route",
+        [moved, onto](AppState& st) {
+          std::string why;
+          (void)MoveRouteNode(st, moved.route, moved.node, onto.node, &why);
+          return why;
+        },
+        "Not moved: ");
   }
 }
 
@@ -783,6 +809,19 @@ void DrawRoutesSection(AppState& state) {
                     "the next solve of the assembly builds them";
     if (DrawJobProgress(bar))
       (void)CancelBackgroundJobs(state, "route");
+  }
+  // An edit whose routes are solving: the run before it is shown until it
+  // lands (docs/assemblies/routing.md#route-edits-off-the-frame).
+  if (const BackgroundJob* job = FindBackgroundJob(state, "route_edit")) {
+    JobProgress bar;
+    bar.status = job->label + " (the run before the edit is shown until it "
+                              "lands)";
+    bar.fraction = job->fraction.load();
+    bar.cancelAsked = job->cancel.load();
+    bar.cancelId = "###route_cancel_edit";
+    bar.cancelTip = "Stop solving: the edit is not made";
+    if (DrawJobProgress(bar))
+      (void)CancelBackgroundJobs(state, "route_edit");
   }
   RouteSession& s = RouteSessionOf(state);
   uint64_t doomed = 0;
