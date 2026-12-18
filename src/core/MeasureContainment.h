@@ -38,9 +38,11 @@ struct ContainmentReport {
 };
 
 // Both sets in world space. An error when either side is empty, B has no
-// solid to be inside of, or the kernel fails.
+// solid to be inside of, the kernel fails, or `cancel` is set ("cancelled").
+// `fraction`, when given, is the share done.
 std::expected<ContainmentReport, std::string>
 Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
-            const std::atomic<bool>* cancel = nullptr);
+            const std::atomic<bool>* cancel = nullptr,
+            std::atomic<double>* fraction = nullptr);
 
 } // namespace Measure

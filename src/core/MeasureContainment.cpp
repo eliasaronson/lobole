@@ -12,9 +12,12 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepLib.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -100,6 +103,22 @@ std::vector<gp_Pnt> Samples(const TopoDS_Shape& piece) {
   return pts;
 }
 
+// A copy of `solid` whose plane faces carry their edges' p-curves. A plane
+// face's are not stored: every distance or classification on it projected
+// each edge again, most of a point's cost against a volume of flat faces.
+// A copy, as the document's shape is not ours to write.
+TopoDS_Shape WithPlanePCurves(const TopoDS_Shape& solid) {
+  const TopoDS_Shape copy = BRepBuilderAPI_Copy(solid, true, false).Shape();
+  for (TopExp_Explorer f(copy, TopAbs_FACE); f.More(); f.Next()) {
+    const TopoDS_Face& face = TopoDS::Face(f.Current());
+    if (BRepAdaptor_Surface(face, false).GetType() != GeomAbs_Plane)
+      continue;
+    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next())
+      BRepLib::BuildPCurveForEdgeOnPlane(TopoDS::Edge(e.Current()), face);
+  }
+  return copy;
+}
+
 // Every face a plane and every edge a line: the solid is a polyhedron.
 bool AllPlanar(const TopoDS_Shape& solid) {
   for (TopExp_Explorer ex(solid, TopAbs_FACE); ex.More(); ex.Next())
@@ -148,7 +167,7 @@ const Body* SingleHullBody(const std::vector<Body>& bodiesB) {
 
 std::expected<ContainmentReport, std::string>
 Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
-            const std::atomic<bool>* cancel) {
+            const std::atomic<bool>* cancel, std::atomic<double>* fraction) {
   // A mesh body on a side: its triangles are its geometry, and the boolean
   // below has no faces to cut it with.
   const auto anyMesh = [](const std::vector<Body>& side) {
@@ -213,8 +232,15 @@ Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
     }
     // What of each solid of A lies outside every solid of B: each cut by
     // each in turn, so no argument holds two solids that overlap.
+    // The share done: the cuts a tenth, the samples the rest.
+    const auto done = [&](double f) {
+      if (fraction)
+        fraction->store(f);
+    };
     std::vector<TopoDS_Shape> pieces;
-    for (const TopoDS_Shape& a : A) {
+    for (size_t ia = 0; ia < A.size(); ia++) {
+      const TopoDS_Shape& a = A[ia];
+      done(0.1 * double(ia) / double(A.size()));
       TopoDS_Shape left = a;
       for (const TopoDS_Shape& b : B) {
         if (cancel && cancel->load())
@@ -250,23 +276,57 @@ Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
     }
     r.outsideVolumeMm3 = cad::VolumeOf(outside);
     r.inside = false;
-    // How far each point is from the volume: the nearest of its solids,
-    // each loaded as a SOLID (a compound is measured to its faces, so a
-    // point inside one read its distance to the nearest wall).
-    std::vector<BRepExtrema_DistShapeShape> dist(B.size());
-    for (size_t k = 0; k < B.size(); k++)
-      dist[k].LoadS1(B[k]);
-    for (const gp_Pnt& p : Samples(outside)) {
+    // How far each point is from the volume: the nearest of its solids, 0
+    // inside one (a point outside one solid may lie inside another), else
+    // the distance to its faces -- what a distance to the SOLID answers.
+    // Asked of the solid, OpenCASCADE built its classifier again for every
+    // point: minutes on a curved part of a few thousand samples against a
+    // hull of many faces. Here the distance to the walls comes first, and
+    // only a point that would be the farthest yet is asked whether it is
+    // inside a solid (built once): what lies outside is cut by every solid,
+    // so its points are next to none, and the answer is the same.
+    constexpr double kInsideTol = 0.001; // BRepExtrema's own, for a solid
+    struct Volume {
+      TopoDS_Shape solid;
+      std::unique_ptr<BRepClass3d_SolidClassifier> inside; // when first asked
+      BRepExtrema_DistShapeShape walls;
+    };
+    std::vector<Volume> vols(B.size());
+    for (size_t k = 0; k < B.size(); k++) {
+      vols[k].solid = WithPlanePCurves(B[k]);
+      std::vector<TopoDS_Shape> faces;
+      for (TopExp_Explorer ex(vols[k].solid, TopAbs_FACE); ex.More(); ex.Next())
+        faces.push_back(ex.Current());
+      vols[k].walls.LoadS1(CompoundOf(faces));
+    }
+    const auto insideAny = [&](const gp_Pnt& p) {
+      for (Volume& vol : vols) {
+        if (!vol.inside)
+          vol.inside = std::make_unique<BRepClass3d_SolidClassifier>(vol.solid);
+        vol.inside->Perform(p, kInsideTol);
+        if (vol.inside->State() == TopAbs_IN)
+          return true;
+      }
+      return false;
+    };
+    const std::vector<gp_Pnt> samples = Samples(outside);
+    for (size_t i = 0; i < samples.size(); i++) {
+      const gp_Pnt& p = samples[i];
       if (cancel && cancel->load())
         return std::unexpected(std::string("cancelled"));
+      if (i % 64 == 0)
+        done(0.1 + 0.9 * double(i) / double(samples.size()));
       const TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(p).Vertex();
       double nearest = -1.0;
-      for (BRepExtrema_DistShapeShape& d : dist) {
+      for (Volume& vol : vols) {
+        BRepExtrema_DistShapeShape& d = vol.walls;
         d.LoadS2(v);
         if (!d.Perform() || !d.IsDone())
           continue;
         nearest = nearest < 0.0 ? d.Value() : std::min(nearest, d.Value());
       }
+      if (nearest > r.protrusionMm && insideAny(p))
+        nearest = 0.0;
       if (nearest < 0.0)
         continue;
       r.points++;

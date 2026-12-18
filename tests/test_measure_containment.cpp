@@ -4,15 +4,22 @@
 // A part inside an allowed volume (docs/inspect/README.md#containment): one
 // inside reads 0, one poking out reads how far and how much.
 
+#include "CostCheck.h"
 #include "core/Feature.h"
 #include "core/MeasureContainment.h"
 
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <gp_Ax2.hxx>
+
+#include <cmath>
+#include <ctime>
 
 using Catch::Approx;
 
@@ -124,4 +131,43 @@ TEST_CASE("a zone of overlapping solids holds what is in their union",
       {Box(0, 0, 0, 60, 30, 30), Box(50, 0, 0, 60, 30, 30)});
   REQUIRE(out.has_value());
   CHECK(out->protrusionMm == Approx(5.0).margin(1e-6));
+}
+
+namespace {
+
+// A prism of `n` flat sides round the Z axis, radius r, z0 to z0 + h.
+TopoDS_Shape Prism(int n, double r, double z0, double h) {
+  BRepBuilderAPI_MakePolygon poly;
+  for (int i = 0; i < n; i++) {
+    const double a = 2.0 * M_PI * i / n;
+    poly.Add(gp_Pnt(r * std::cos(a), r * std::sin(a), z0));
+  }
+  poly.Close();
+  const TopoDS_Face base = BRepBuilderAPI_MakeFace(poly.Wire()).Face();
+  return BRepPrimAPI_MakePrism(base, gp_Vec(0, 0, h)).Shape();
+}
+
+} // namespace
+
+// The cost of the reach: a part of many faces poking out of a volume of
+// many faces, so the outside piece has some thousands of samples. Asked of
+// the volume as a SOLID, OpenCASCADE's distance built its classifier anew
+// for every one -- a car's rear wing against a hull took minutes. The
+// answer is the same as measured to each sample by hand.
+TEST_CASE("the reach of many samples out of a many-sided volume is cheap",
+          "[inspect][containment]") {
+  const Body zone = Make(Prism(96, 100.0, 0.0, 100.0));
+  const Body part = Make(Prism(64, 30.0, 50.0, 70.0)); // 20 mm out the top
+  const std::clock_t start = std::clock();
+  const auto r = Measure::Containment({part}, {zone});
+  const double cpu = double(std::clock() - start) / CLOCKS_PER_SEC;
+  REQUIRE(r.has_value());
+  CHECK_FALSE(r->inside);
+  CHECK(r->points > 1000);
+  CHECK(r->protrusionMm == Approx(20.0).margin(1e-6));
+  CHECK(r->outsideVolumeMm3 ==
+        Approx(0.5 * 64 * 30.0 * 30.0 * std::sin(2.0 * M_PI / 64) * 20.0)
+            .epsilon(1e-6));
+  INFO(r->points << " points in " << cpu << " s of CPU");
+  CHECK_COST(cpu < 6.0); // 12 s before, 1.4 s after
 }

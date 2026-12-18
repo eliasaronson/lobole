@@ -768,7 +768,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "worst_at_mm (where), points (how many were measured)}. Flush with a "
      "wall is inside. A mesh body (a swept volume) is read by its "
      "triangles: mode mesh, tolerance_mm. Refused when b has no solid or "
-     "closed mesh. Runs on the frame. The "
+     "closed mesh. A cancellable job off the frame. The "
      "requirement kind `contained_in` bounds protrusion_mm.",
      "a:int|string, b:int|string", remote::NoFlags,
      remote::Returns<ContainmentAnswer>()},
@@ -1705,14 +1705,14 @@ std::unique_ptr<Parking> ParkInsertionRequest(ui::AppState& state,
   if (const char* ms = std::getenv("LOBOLE_TEST_INSERTION_MS"))
     holdMs = std::max(0, std::atoi(ms));
   bg->thread =
-      std::thread([run, raw, holdMs, compute = std::move(slot.compute)]() {
+      std::thread([run, raw, holdMs, m, compute = std::move(slot.compute)]() {
         ArmOccSignalHandlers();
         if (holdMs > 0)
           std::this_thread::sleep_for(std::chrono::milliseconds(holdMs));
         try {
           run->answer = compute(raw->cancel, raw->fraction);
         } catch (const Standard_Failure& e) {
-          run->error = std::string("check_insertion failed: ") +
+          run->error = m + " failed: " +
                        (e.GetMessageString() ? e.GetMessageString()
                                              : "OpenCASCADE failure");
         } catch (const std::exception& e) {
@@ -1757,7 +1757,8 @@ std::unique_ptr<Parking> ParkInspectionRequest(ui::AppState& state,
                                                const std::string& m,
                                                const json& request,
                                                const RpcParams& p) {
-  if (m == "check_insertion" || m == "check_assembly_sequence")
+  if (m == "check_insertion" || m == "check_assembly_sequence" ||
+      m == "check_containment")
     return ParkInsertionRequest(state, m, p);
   if (m == "compare_scan" || m == "set_scan_deviation")
     return ParkScanCompareRequest(state, m, p);
@@ -3655,6 +3656,41 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                 b = CheckSide(state, p, "b",
                                               "check_containment");
     RefuseSameSide(a, b);
+    // Parked (ParkInspectionRequest): a cancellable `containment` job on
+    // deep copies of both sides, the request answered when it lands -- a
+    // curved part out of a volume of many faces takes seconds to minutes.
+    if (g_offFrameInsertion != nullptr) {
+      const auto copies = [&](const std::vector<uint64_t>& side) {
+        std::vector<Body> out;
+        for (const Body& body : ui::OccurrenceChainVolume(state, side)) {
+          Body nb = body;
+          if (!body.IsMesh())
+            nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
+          out.push_back(std::move(nb));
+        }
+        return out;
+      };
+      const auto nameOf = [&](const std::vector<uint64_t>& side) {
+        const Occurrence* o =
+            ui::OccurrenceAtChain(state, *state.assembly, side);
+        return o ? o->name : ChainText(side);
+      };
+      g_offFrameInsertion->kind = "containment";
+      g_offFrameInsertion->label =
+          "Containment (" + nameOf(a) + " in " + nameOf(b) + ")";
+      g_offFrameInsertion->compute =
+          [A = copies(a), B = copies(b)](const std::atomic<bool>& cancel,
+                                         std::atomic<double>& fraction) {
+            const auto r = Measure::Containment(A, B, &cancel, &fraction);
+            if (cancel.load())
+              throw std::runtime_error("check_containment: cancelled");
+            if (!r)
+              throw std::runtime_error("check_containment: " + r.error());
+            return Answer(ContainmentOf(*r));
+          };
+      // The parked request answers instead: this one is never sent.
+      return remote::Answer(ContainmentAnswer{});
+    }
     const auto r = Measure::Containment(ui::OccurrenceChainVolume(state, a),
                                         ui::OccurrenceChainVolume(state, b));
     if (!r)

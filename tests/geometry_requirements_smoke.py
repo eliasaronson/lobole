@@ -30,6 +30,8 @@ Usage: geometry_requirements_smoke.py <path-to-designer-binary>
 import math
 import os
 import sys
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "generators"))
@@ -319,7 +321,7 @@ def edge_radius(d):
     close(got["value"], 4.0, 1e-3, "rounded 4")
 
 
-def containment(d):
+def containment(d, port):
     d.call("add_part", name="aero box")
     box(d, (0, 0, 0), (100, 100, 100), "Allowed")
     d.call("add_part", name="pod")
@@ -335,6 +337,7 @@ def containment(d):
     r = d.call("check_containment", a=pod, b=allowed)
     expect(not r["inside"], r)
     close(r["protrusion_mm"], 7.0, 1e-6, "the pod's reach out of the box")
+    containment_off_frame(d, port, pod, allowed)
     close(r["outside_volume_mm3"], 7 * 12 * 12, 1e-3, "what lies outside")
     refused(d, "check_containment", "same occurrence", a=pod, b=pod)
     rid = add(d, "inside the aero box (T 8.2)", {
@@ -350,6 +353,46 @@ def containment(d):
     got = check(d, rid)["inside the aero box (T 8.2)"]
     expect(got["state"] == "pass" and got["value"] == 0.0, got)
     nested_containment(d, asm, allowed)
+
+
+def containment_off_frame(d, port, pod, allowed):
+    """check_containment waits on a cancellable `containment` job, held by
+    LOBOLE_TEST_INSERTION_MS so it is seen (docs/ui/long-operations.md
+    #containment): another client is answered meanwhile, and a cancelled
+    one is refused saying so. On the frame, a car's rear wing held the app
+    for five minutes."""
+    other = Client(port, timeout=60)
+    for cancel in (False, True):
+        out = {}
+
+        def go():
+            try:
+                out["answer"] = d.call("check_containment", a=pod, b=allowed)
+            except RuntimeError as e:
+                out["error"] = str(e)
+
+        worker = threading.Thread(target=go)
+        worker.start()
+        job, deadline = None, time.time() + 30
+        while job is None:
+            job = next((j for j in other.call("background_jobs")["jobs"]
+                        if j["kind"] == "containment"), None)
+            if job is None:
+                expect(worker.is_alive() and time.time() < deadline,
+                       f"no containment job while the call waited: {out}")
+                time.sleep(0.02)
+        expect(job["cancellable"] is True, f"it can be cancelled: {job}")
+        if cancel:
+            other.call("cancel_background_job", kind="containment")
+        worker.join(60)
+        expect(not worker.is_alive(), "check_containment never answered")
+        if cancel:
+            expect("cancelled" in out.get("error", ""),
+                   f"a cancelled check_containment says so: {out}")
+        else:
+            close(out["answer"]["protrusion_mm"], 7.0, 1e-6,
+                  "the reach, answered off the frame")
+    other.close()
 
 
 def nested_containment(d, asm, allowed):
@@ -463,12 +506,16 @@ def seals(d):
 
 def main():
     binary = sys.argv[1]
-    with launch(binary) as app:
+    env = dict(os.environ)
+    # Holds each containment job before it computes (tests only), so the
+    # smoke sees one running off the frame.
+    env["LOBOLE_TEST_INSERTION_MS"] = "500"
+    with launch(binary, env=env) as app:
         d = Client(app.port, timeout=300)
         motion_values(d, app)
         d.call("new_project")
         edge_radius(d)
-        containment(d)
+        containment(d, app.port)
         d.call("new_project")
         seals(d)
     print("geometry_requirements_smoke: ok")

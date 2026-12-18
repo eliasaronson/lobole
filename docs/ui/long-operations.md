@@ -119,6 +119,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `interference` | not cancellable (one boolean): the waiting call answers | `contact_smoke.py::cancel_interference` |
 | `insertion` | nothing: the waiting `check_insertion` is refused | `insertion_smoke.py::cancel_insertion` |
 | `assembly_sequence` | nothing: the waiting `check_assembly_sequence` is refused | `assembly_sequence_smoke.py::cancel_assembly_sequence` |
+| `containment` | nothing: a reach over some of the points would read as the reach; the waiting `check_containment` is refused saying so | `geometry_requirements_smoke.py::containment_off_frame` |
 | `feature` | an edit's build: the edit, rolled back with no undo step; an RPC's trial of a direct edit: the call, refused, the document as it was; an existing feature's: the feature, marked not built (cancelled), until it is asked for ([heavy features](#heavy-features)) | `direct/cancelling_a_heavy_delete_undoes_it`, `direct/cancelling_a_rebuild_leaves_it_not_built`, `heavy_feature_smoke.py::main`, `A build stops on its cancel and keeps nothing` |
 | `align` | nothing: the import stays where it stood; the waiting `align_import` is refused, and the Align tool keeps the import unmoved with Accept disabled | `scan_align_smoke.py::cancel_align`, `align/a_best_fit_runs_off_the_frame` |
 | `deviation` | nothing: a comparison changes nothing; the waiting `compare_scan` or `set_scan_deviation` is refused saying so and no map is shown, and the Compare to scan tool says it was cancelled | `scan_align_smoke.py::cancel_compare` |
@@ -512,6 +513,15 @@ ones only after mesh mode), mesh mode, a call
 inside `batch` or carrying `expect_revision`, and a call whose keys the
 handler did not all read, which the server refuses before any job starts
 ([inspect](../inspect/README.md#threads)).
+
+## Containment
+
+`check_containment` is a REQUEST THAT WAITS on a cancellable `containment`
+job, parked as `check_insertion` is (`ParkInsertionRequest`): the handler
+resolves both sides and deep-copies their bodies on the main thread, and
+`Measure::Containment` runs on the copies, the cuts the first tenth of
+`fraction` and the distance samples the rest
+([inspect](../inspect/README.md#containment)). A `batch` runs it in place.
 
 ## The attachment check
 

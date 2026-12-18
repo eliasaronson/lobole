@@ -1208,8 +1208,18 @@ solids that overlap is not a valid one -- given as one compound, the
 overlap read as outside, and the reach was measured to the volume's FACES
 (a compound is not a solid to `BRepExtrema_DistShapeShape`), so an M22
 eye bolt each of whose bodies was inside its zone read 73 mm outside it.
-The reach is the distance to the nearest solid of `b`, each loaded as a
-solid (`test_measure_containment.cpp`). When `b` is a single `ConvexHull`
+The reach is the distance to the nearest solid of `b`: 0 inside any of
+them, else to its faces (`test_measure_containment.cpp`). Each point is
+measured to the faces first, and only one that would be the farthest yet
+is asked whether it lies inside a solid, with a classifier built once:
+asked of the solid, OpenCASCADE's distance built that classifier again for
+every point, and a car's rear wing (23,205 points) against a hull took
+282 s; it takes 16 s, the same answer. The plane faces' p-curves are
+built once on a copy too. The call is a request that waits: both sides
+are copied on the frame and measured on a cancellable `containment` job,
+the call answering when it lands
+([long operations](../ui/long-operations.md#containment)); in a `batch`
+it runs in place. When `b` is a single `ConvexHull`
 body carrying its exact `hullPlanes` and every face of `a` is a plane,
 `Measure::Containment` answers "inside" with no boolean when every vertex of
 `a` lies under every hull plane (a polyhedron reaches furthest out of a
