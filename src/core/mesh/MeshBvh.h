@@ -39,6 +39,16 @@ public:
 
   [[nodiscard]] const TriMesh& Mesh() const { return *m_mesh; }
   [[nodiscard]] bool Empty() const { return m_nodes.empty(); }
+  // The bytes the tree and the mesh it holds take on the heap: what a cache
+  // keeping it keeps.
+  [[nodiscard]] size_t HeapBytes() const {
+    return m_order.capacity() * sizeof(uint32_t) +
+           m_nodes.capacity() * sizeof(Node) +
+           m_mesh->positions.capacity() * sizeof(glm::dvec3) +
+           m_mesh->triangles.capacity() * sizeof(m_mesh->triangles[0]) +
+           m_mesh->neighbour.capacity() * sizeof(m_mesh->neighbour[0]) +
+           m_mesh->neighbourEdge.capacity() * sizeof(m_mesh->neighbourEdge[0]);
+  }
 
   struct Hit {
     bool hit = false;

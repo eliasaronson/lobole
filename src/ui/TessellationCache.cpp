@@ -149,11 +149,6 @@ void ReleaseTessellation(AppState& state, const BodyTessellation& entry) {
     state.outlineRenderer->ReleaseAsset(entry.outlineAsset);
 }
 
-size_t TessellationBytes(const BodyTessellation& entry) {
-  return entry.vertices.size() * sizeof(Vertex3D) +
-         entry.indices.size() * sizeof(uint32_t);
-}
-
 // The hover pick's tree over a B-Rep tessellation
 // (docs/rendering/README.md#picking). A pick tests every mesh whose box the
 // ray crosses, and on an assembly a frame's or a panel's box covers most of
@@ -273,6 +268,48 @@ void MeshBodyVertices(const mesh::TriMesh& m, std::vector<Vertex3D>& vertices,
 
 } // namespace
 
+namespace {
+template <class T> size_t VecBytes(const std::vector<T>& v) {
+  return v.capacity() * sizeof(T);
+}
+template <class T>
+size_t PolylineBytes(const std::vector<std::vector<T>>& lines) {
+  size_t n = VecBytes(lines);
+  for (const auto& l : lines)
+    n += VecBytes(l);
+  return n;
+}
+
+} // namespace
+
+// What keeping the entry keeps: the two copies of its mesh (the device's and
+// the host's, which an evicted asset is uploaded again from) and everything
+// the host holds beside them -- the pick's geometry and tree, the outline's
+// adjacency. Counting only the device copy let the cache hold several times
+// its budget: on the FS car a pose of the steering rack re-meshes its route
+// tubes, whose pick trees and copies outweigh their vertex buffers several
+// times over, and the cache grew by that every pose
+// (docs/rendering/README.md#the-tessellation-cache).
+size_t TessellationBytes(const BodyTessellation& entry) {
+  const size_t device = entry.vertices.size() * sizeof(Vertex3D) +
+                        entry.indices.size() * sizeof(uint32_t);
+  size_t host = VecBytes(entry.vertices) + VecBytes(entry.indices) +
+                VecBytes(entry.triangleFaces) + PolylineBytes(entry.edges);
+  if (entry.bvh)
+    host += entry.bvh->HeapBytes();
+  if (const PickGeometry* p = entry.pick.get()) {
+    host += VecBytes(p->positions) + VecBytes(p->indices) +
+            VecBytes(p->triangleFaces) + PolylineBytes(p->edgePolylines) +
+            VecBytes(p->faces);
+    if (p->bvh && p->bvh != entry.bvh)
+      host += p->bvh->HeapBytes();
+  }
+  if (const auto& a = entry.outlineAdjacency)
+    host += VecBytes(a->triNormal) + VecBytes(a->triCentroid) +
+            VecBytes(a->smoothEdges) + VecBytes(a->staticIndices);
+  return device + host;
+}
+
 std::shared_ptr<BodyTessellation> TessellationFor(AppState& state,
                                                   const Body& body) {
   if (!body.IsMesh())
@@ -332,9 +369,13 @@ uint32_t OutlineAssetFor(AppState& state, BodyTessellation& entry) {
   }
   state.outlineRenderer->RetainAsset(entry.outlineAsset);
   if (state.tessellationCache) {
-    const size_t extra = TessellationBytes(entry);
-    entry.bytes += extra;
-    state.tessellationCache->bytes += extra;
+    // The outline's own device copy, and the adjacency it spent gone.
+    const size_t now = TessellationBytes(entry) +
+                       entry.vertices.size() * sizeof(Vertex3D) +
+                       entry.indices.size() * sizeof(uint32_t);
+    state.tessellationCache->bytes =
+        state.tessellationCache->bytes - entry.bytes + now;
+    entry.bytes = now;
   }
   return entry.outlineAsset;
 }

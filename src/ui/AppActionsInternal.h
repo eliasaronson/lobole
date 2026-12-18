@@ -115,7 +115,7 @@ struct BodyTessellation {
   // The outline's edge adjacency when a worker built it with the mesh
   // (CpuBody::adjacency), waiting for that first use; spent by it.
   std::optional<outline::EdgeAdjacency> outlineAdjacency;
-  size_t bytes = 0;        // device bytes the two assets hold, for the budget
+  size_t bytes = 0;        // device and host bytes it holds, for the budget
   uint64_t lastSerial = 0; // sync it was last used in (LRU)
 };
 
@@ -132,6 +132,9 @@ struct BodyTessellationCache {
 // kPartRenderCacheBudgetBytes): what is on screen is always resident, and
 // what is not ages out.
 inline constexpr size_t kTessellationCacheBudgetBytes = 256u * 1024 * 1024;
+
+// The bytes an entry holds, host and device, as the budget counts them.
+size_t TessellationBytes(const BodyTessellation& entry);
 
 // The tessellation for `shape`, computed once and reused. nullptr when the
 // shape meshes to nothing. The pointer is valid until the next
