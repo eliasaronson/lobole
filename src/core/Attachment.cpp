@@ -339,8 +339,11 @@ struct BodyRec {
   void Derive() const;
 };
 
+thread_local size_t t_derived = 0;
+
 void BodyRec::Derive() const {
   std::call_once(derived, [this] {
+    t_derived++;
     const CADShape& s = body.shape;
     if (!s.IsValid())
       return;
@@ -2287,7 +2290,10 @@ void SortTouchingPairs(std::vector<Touching::Pair>& pairs) {
 
 } // namespace
 
-Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b) {
+size_t BodiesDerivedOnThisThread() { return t_derived; }
+
+Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b,
+                       Cache* cache) {
   Touching out;
   if (a.part == nullptr || b.part == nullptr)
     return out;
@@ -2296,12 +2302,17 @@ Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b) {
     std::vector<std::shared_ptr<const BodyRec>> v;
     for (const Body& body : part.GetBodies())
       if (!body.reference && body.shape.IsValid()) {
-        v.push_back(MakeRec(body, false, id++));
-        v.back()->Derive(); // the document's shape: here, on this thread
+        // the cache's (derived once, by whoever asked first), else made
+        // for this call: the document's shape, derived here on this thread
+        v.push_back(cache ? RecFor(*cache, body, false)
+                          : MakeRec(body, false, id++));
+        v.back()->Derive();
       }
     return v;
   };
   const auto ra = recs(*a.part), rb = recs(*b.part);
+  if (cache != nullptr)
+    Evict(*cache);
   double nearest = std::numeric_limits<double>::infinity();
   for (const auto& x : ra)
     for (const auto& y : rb)

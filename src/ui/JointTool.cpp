@@ -429,7 +429,7 @@ TouchingPlan PlanJointWhereTouching(AppState& state, const Mate& asked,
   const assembly::FlatInstance& B = leaves[*lb];
   plan.aPath = A.path;
   plan.bPath = B.path;
-  attach::Touching t = attach::TouchingFaces(A, B);
+  attach::Touching t = attach::TouchingFaces(A, B, TheCache().get());
   // A face named on a side keeps the pairs on that face (followed, as the
   // check follows it, through later modifications).
   const auto onFace = [](const assembly::FlatInstance& leaf,
@@ -783,7 +783,8 @@ void ResolveJointPointConnectors(AppState& state, Mate& mate,
   const assembly::FlatInstance* leafA = leafFor(mate.a);
   const assembly::FlatInstance* leafB = leafFor(mate.b);
   if (leafA && leafB) {
-    const attach::Touching t = attach::TouchingFaces(*leafA, *leafB);
+    const attach::Touching t =
+        attach::TouchingFaces(*leafA, *leafB, TheCache().get());
     std::vector<size_t> hits;
     for (size_t k = 0; k < res.candidates.size(); k++) {
       const ElementRef& cf = res.candidates[k].face;

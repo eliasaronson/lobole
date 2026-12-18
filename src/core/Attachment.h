@@ -253,7 +253,10 @@ std::string JointPathText(const std::vector<uint64_t>& path);
 // there (a box's side meeting a plate along its bottom edge is not a pair),
 // the most contact first: `contactMm2` estimates the area they share (0 for
 // a line contact, a tab's end on a tube). `gapMm` is the leaves' nearest
-// distance when nothing touches.
+// distance when nothing touches. `cache` (optional): the bodies' meshes and
+// boxes are kept there (a check's cache), so asking again after an edit
+// derives only the bodies it made new; without it every body is derived
+// for this call alone.
 struct Touching {
   struct Pair {
     ElementRef a, b;
@@ -273,8 +276,12 @@ struct Touching {
   std::vector<Crossing> crossings;
   bool unnamed = false; // they meet on a face nothing can name
 };
+class Cache;
+// The bodies TouchingFaces and the checks have derived (meshed, boxed) on
+// this thread: for tests, which count it.
+[[nodiscard]] size_t BodiesDerivedOnThisThread();
 Touching TouchingFaces(const assembly::FlatInstance& a,
-                       const assembly::FlatInstance& b);
+                       const assembly::FlatInstance& b, Cache* cache = nullptr);
 
 // Named faces of `leaf` within `kJointTouchMm` of `atMm` (assembly
 // coordinates), closest first, with outward normals in assembly coordinates.

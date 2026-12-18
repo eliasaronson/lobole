@@ -662,6 +662,37 @@ TEST_CASE("Two parts are joined where they touch", "[assembly][attachment]") {
   REQUIRE(two.pairs.size() == 2);
   CHECK(two.pairs[0].a.featureId != two.pairs[1].a.featureId);
   CHECK_THAT(two.pairs[0].contactMm2, WithinAbs(two.pairs[1].contactMm2, 5.0));
+
+  // Asked again with a cache, the bodies are derived once: placing a clip
+  // asks it of a frame of many bodies (0.6 s a call on a car), and the same
+  // answer.
+  const std::shared_ptr<attach::Cache> cache = attach::NewCache();
+  size_t before = attach::BodiesDerivedOnThisThread();
+  const attach::Touching first =
+      attach::TouchingFaces(leaf("Twin"), leaf("Bar"), cache.get());
+  CHECK(attach::BodiesDerivedOnThisThread() - before == 3);
+  before = attach::BodiesDerivedOnThisThread();
+  const attach::Touching again =
+      attach::TouchingFaces(leaf("Twin"), leaf("Bar"), cache.get());
+  CHECK(attach::BodiesDerivedOnThisThread() == before);
+  for (const attach::Touching* t : {&first, &again}) {
+    REQUIRE(t->pairs.size() == two.pairs.size());
+    for (size_t k = 0; k < t->pairs.size(); k++) {
+      CHECK(Same(t->pairs[k].a, two.pairs[k].a));
+      CHECK(Same(t->pairs[k].b, two.pairs[k].b));
+      CHECK(t->pairs[k].contactMm2 == two.pairs[k].contactMm2);
+    }
+  }
+  // a part changed is derived again, the other is not
+  (void)attach::TouchingFaces(leaf("Floor"), leaf("Tab"), cache.get());
+  before = attach::BodiesDerivedOnThisThread();
+  const uint64_t thicker = w.Box({40, 40, 12});
+  w.parts[floor] = std::move(w.parts[thicker]);
+  const std::vector<assembly::FlatInstance> again2 = w.Flat(a);
+  for (const assembly::FlatInstance& f : again2)
+    if (f.path == "Floor")
+      (void)attach::TouchingFaces(f, leaf("Tab"), cache.get());
+  CHECK(attach::BodiesDerivedOnThisThread() - before == 1);
 }
 
 // A weldment of many bodies against a tab on one of them: once an exact
