@@ -219,6 +219,10 @@ VARIANTS["fol"] = {}
 # (the car's own front wing patch moved down, pylons and stays with it:
 # the same tessellation as "fol", only the height differs)
 VARIANTS["fol45"] = {"move": {"front_wing": [0.0, 0.0, -7.0]}}
+# the car after round 19-20: the front wing 1.2 mm higher (GROUND_MIN
+# 53.5), the rear wing's pylon tops inside the main element, the rear ARB
+# behind the rear plane
+VARIANTS["r20"] = {}
 
 HELMET_D = T.PERCY_HEAD_D          # T 4.3.2: the head WITH helmet
 SHOULDER_W = 440.0                 # a 95th-percentile male's shoulder

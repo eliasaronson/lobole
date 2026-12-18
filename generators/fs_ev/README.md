@@ -1597,6 +1597,29 @@ wheel lift; the balance 0.3 points rearward, CdA +0.009). One FINE case
 answered it against the two FINE cases there were; COARSE would have
 needed its own `fol` case beside it, the same cost.
 
+#### The car after round 20
+
+The car after rounds 19 and 20 (`aero_cfd.json` config `r20`, now the
+`built` one; FINE, 20 m/s, 2.61 M cells a half, its export the car as
+mounted in round 20): the front wing 1.2 mm higher (`fs_aero.GROUND_MIN`
+53.5), the rear wing's pylon tops inside the main element to 79 % of its
+chord, the rear ARB behind the rear plane. **385.7 N of downforce (51.3 %
+front) and 287.1 N of drag; ClA 1.607, CdA 1.196** against `fol`'s 1.551
+/ 1.198 at 52.7 %:
+
+| case | front wing N | rear wing N | floor + diffuser N | body N | rear wheels N | car ClA / CdA | front % |
+|---|---|---|---|---|---|---|---|
+| `fol` (the followers round) | 247.3 | 203.2 | 35.5 | -56.5 | -24.3 | 1.551 / 1.198 | 52.7 |
+| `r20` (as built) | 246.9 | 210.7 | 33.5 | -48.6 | -26.5 | 1.607 / 1.196 | 51.3 |
+
+The front wing's 1.2 mm cost it nothing measurable (246.9 against 247.3
+N); the rear wing makes 7.5 N more (the pylons' tops inside the element
+instead of under it) and the body 7.9 N less lift, its drag 13.6 N more
+and the chassis' 16.4 N less (the patches split the car differently
+where the bodies moved: their sum is what holds, CdA -0.002). The
+balance moves 1.4 points rearward. `fs_dynamics`, `fs_laptime` and the
+brake balance read it.
+
 ### Cockpit and controls on the new frame
 
 `fs_controls.cockpit(g)` designs them from the frame; `stage_controls.py`
