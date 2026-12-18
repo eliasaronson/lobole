@@ -8,6 +8,7 @@
 
 #include "cad/CADKernel.h"
 #include "cad/XcafDocument.h"
+#include "core/BodyMode.h" // OverlapWorkOnThisThread
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -687,5 +688,42 @@ TEST_CASE("An STL export writes no fuse the kernel got wrong",
     CHECK(r->shells.watertight);
     CHECK_THAT(StlVolume(path), WithinAbs(2.0 * (4000.0 + ball), 8.0));
   }
+  std::filesystem::remove(path);
+}
+
+// Bodies whose boxes overlap and which do not touch -- gears meshing 0.1 mm
+// apart -- are not fused: a planetary's five pieces spent 10 s in the
+// kernel's intersection of every face against every other, to write five
+// shells. Told apart on their triangles at the export's chord.
+TEST_CASE("An STL export fuses no bodies that do not meet", "[export][stl]") {
+  const auto path =
+      std::filesystem::temp_directory_path() / "stl-export-apart.stl";
+  Document doc;
+  doc.AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 10, 10, 10));
+  // its box overlaps the block's; the ball is 0.7 mm off its corner
+  doc.AddFeature(
+      std::make_unique<SphereFeature>("Ball", glm::dvec3(13.0), 4.5));
+  REQUIRE(doc.GetBodies().size() == 2);
+  const OverlapWork before = OverlapWorkOnThisThread();
+  const auto r = ui::ExportPartStl(doc, path.string(), -1, 0.01);
+  REQUIRE(r);
+  CHECK(r->warning.empty());
+  CHECK(r->shells.watertight);
+  CHECK(r->shells.shells == 2);
+  CHECK(OverlapWorkOnThisThread().pairs == before.pairs); // no fuse checked
+  const double ball = 4.0 / 3.0 * M_PI * 4.5 * 4.5 * 4.5;
+  CHECK_THAT(StlVolume(path), WithinAbs(1000.0 + ball, 4.0));
+
+  // Moved onto the corner, they meet and are fused: one skin.
+  Document touching;
+  touching.AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 10, 10, 10));
+  touching.AddFeature(
+      std::make_unique<SphereFeature>("Ball", glm::dvec3(12.0), 4.5));
+  const auto fused = ui::ExportPartStl(touching, path.string(), -1, 0.01);
+  REQUIRE(fused);
+  CHECK(fused->warning.empty());
+  CHECK(fused->shells.shells == 1);
   std::filesystem::remove(path);
 }

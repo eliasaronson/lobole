@@ -1440,7 +1440,12 @@ kernel bug on is what the format is often for.
 enclose and a wall through the middle of two joined bodies is printed or read
 as a gap: those whose boxes meet in one boolean, the rest gathered as the
 compound a fuse would leave (`CADShape::UnionOf`,
-[tolerances](../tolerances/README.md#exporting-a-printed-part)). The fuse is
+[tolerances](../tolerances/README.md#exporting-a-printed-part)). Bodies
+whose boxes meet but whose triangles at the export's deflection come no
+nearer than twice it, neither inside the other, cannot meet and are not
+fused: a planetary's five gears 0.1 mm apart, all boxes overlapping, took
+11 s to export, nearly all of it the kernel fusing pieces that do not
+touch, and now take 0.4-1.1 s for the same file. The fuse is
 checked (its volume against the bodies', `CheckGeometry`, no two of its
 solids overlapping), and one the kernel got wrong is not written: the bodies
 go out each as its own closed shell, with a `warning` that names them.
@@ -1740,7 +1745,7 @@ of the same part labelled as millimetres, and is not pinned.
 
 | where | covers |
 |---|---|
-| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, and an STL of a fuse the kernel got wrong holds the bodies |
+| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, an STL of a fuse the kernel got wrong holds the bodies, and bodies that do not meet are not fused |
 | `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |
