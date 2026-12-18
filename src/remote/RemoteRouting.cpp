@@ -367,8 +367,9 @@ static constexpr MethodDoc RoutingMethods[] = {
     {"list_routes",
      "The active assembly's routes, each as add_route answers it: kind, "
      "section (type or stated), nodes with where they stand (at_mm, a "
-     "stop's z), length_mm (the centreline's: the cut length), bends "
-     "{angle_deg, straight_before_mm, roll_deg}, min_radius_mm, its checks "
+     "stop's z), length_mm (the centreline's: the cut length), a hard "
+     "line's bends {angle_deg, straight_before_mm, roll_deg} (the path: "
+     "route_report centreline), min_radius_mm, its checks "
      "{name, status pass|fail|unchecked, value, limit, node?, at_mm?, "
      "note}, part_id and occurrence, `configuration` (the one the run was "
      "taken in), and `error` when it does not build where its parts now "
@@ -1392,10 +1393,15 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
       if (massKnown)
         j.mass_g = mass;
     }
-    std::vector<RouteBend> bends;
-    for (const route::Solved::Bend& b : s.bends)
-      bends.push_back({b.angleDeg, b.straightBeforeMm, b.rollDeg});
-    j.bends = std::move(bends);
+    // a hard line's bend schedule; a hose or cable bends everywhere and
+    // has none (an empty list read as a straight run): its path is
+    // route_report's centreline
+    if (r.kind == RouteKind::Rigid) {
+      std::vector<RouteBend> bends;
+      for (const route::Solved::Bend& b : s.bends)
+        bends.push_back({b.angleDeg, b.straightBeforeMm, b.rollDeg});
+      j.bends = std::move(bends);
+    }
     std::vector<RouteCheck> checks;
     for (const route::Check& c : s.checks)
       checks.push_back(CheckOf(c));

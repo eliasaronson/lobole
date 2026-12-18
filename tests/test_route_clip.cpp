@@ -961,3 +961,28 @@ TEST_CASE("A site names the body of its part it sits on, and two that hold "
                WithinAbs(1.0, 1e-9));
   }
 }
+
+// A hose or a cable bends everywhere: it has no bend schedule, and says so
+// by having no `bends` (an empty list read as a straight run). Its path is
+// route_report's centreline. A hard line lists its bends.
+TEST_CASE("list_routes gives bends for a hard line only; the centreline is "
+          "route_report's",
+          "[route][route_sites]") {
+  Rig hose;
+  const json listed = hose.Call("list_routes", json::object());
+  REQUIRE(listed.at("routes").size() == 1);
+  CHECK_FALSE(listed.at("routes")[0].contains("bends"));
+  const json report =
+      hose.Call("route_report", {{"route", "Hose"}, {"centreline", true}});
+  REQUIRE(report.at("routes").size() == 1);
+  const json& line = report.at("routes")[0].at("centreline");
+  REQUIRE(line.size() == 1);
+  CHECK(line[0].at("points_mm").size() > 2);
+  CHECK_THAT(line[0].at("points_mm")[0][0].get<double>(), WithinAbs(0, 1e-6));
+  CHECK_THAT(line[0].at("points_mm").back()[0].get<double>(),
+             WithinAbs(1000, 1e-6));
+  Rig rigid(20.0, false, RouteKind::Rigid);
+  CHECK(rigid.Call("list_routes", json::object())
+            .at("routes")[0]
+            .contains("bends"));
+}

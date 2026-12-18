@@ -1668,8 +1668,11 @@ spools; `describe` and `help('add_route')` carry
 their rows. Every route answer is the route as `list_routes` gives it:
 nodes with where they stand (`at_mm`, a stop's `z`, `turned_deg?`), `length_mm`,
 `length_mode` (`bent`, `taut`, `slack`, `fixed`), `spans?`, `segments`, `bends`
-(rigid), `min_radius_mm`, `checks`, the `configuration` the run was taken
-in, and `error` when it does not build. `route_report {directions: true}`
+(a hard line's bend schedule only: a hose or cable bends everywhere and
+has none), `min_radius_mm`, `checks`, the `configuration` the run was taken
+in, and `error` when it does not build. The run's path itself is
+`route_report {route, centreline: true}`: each branch's sampled points.
+`route_report {directions: true}`
 adds `directions` advice where a bend or fold occurs. `insert_route_node {route, node,
 after?}` puts a node after the one named, or where it falls along the run
 (the nearest point of the centreline; the ends stay the ends). The SDK
