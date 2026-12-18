@@ -430,7 +430,7 @@ constexpr MethodDoc MotionMethods[] = {
      "24 frames per second, in METRES and Y-up as glTF defines (one root "
      "node carries both). Refuses without a run, and refuses when any "
      "sample is unsolved.",
-     "path:string, study:int", remote::NoFlags,
+     "path:string, study:int", remote::NotInBatch,
      remote::Returns<MotionGlbExport>()},
     {"export_motion_video",
      "Film the study: {study, path, format?, width?, height?, fps?, frames?, "

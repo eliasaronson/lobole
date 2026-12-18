@@ -692,6 +692,29 @@ def main():
         refused(d, "batch", ["screenshot"], calls=[
             {"method": "screenshot",
              "params": {"path": os.path.join(tmp, "x.png")}}])
+        # Every call that writes a file, the BOM, a motion run's GLB, a
+        # topology's STL, G-code and a geometry diff among them: refused
+        # before anything runs, and no file is left.
+        for method, params, needle in [
+                ("export_bom", {"path": "x.csv"}, "reaches outside"),
+                ("export_motion", {"study": 1, "path": "x.glb"},
+                 "reaches outside"),
+                ("export_topo_stl", {"study": 1, "path": "x.stl"},
+                 "reaches outside"),
+                ("compare_geometry", {"golden_path": "g.brep",
+                                      "missing_path": "x.brep"},
+                 "missing_path")] + ([
+                ("cam_post", {"setup": 1, "path": "x.nc"},
+                 "reaches outside")]
+                if d.call("ping").get("features", {}).get("cam", True)
+                else []):
+            out = {k: (os.path.join(tmp, v) if k.endswith("path") else v)
+                   for k, v in params.items()}
+            refused(d, "batch", [method, needle], calls=[
+                {"method": method, "params": out}])
+            expect(not os.path.exists(out.get("path",
+                                              out.get("missing_path"))),
+                   f"a refused batch's {method} wrote no file")
         refused(d, "batch", ["no method", "describe"], calls=[
             {"method": "wibble", "params": {}}])
         refused(d, "batch", ["empty"], calls=[])

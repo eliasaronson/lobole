@@ -875,6 +875,11 @@ as one transaction:
     driver's mate value and the poses with no snapshot), the requirement
     verbs, and the git verbs `remote_add` and `remote_remove` besides the
     file and project verbs (screenshots, exports, `undo`/`redo`).
+  - *a call that writes a file*: every export (`export_bom`,
+    `export_motion` and `export_topo_stl` among them) and `cam_post`. A row
+    declaring a string `path`, `dir`, `*_path` or `*_dir` is `NotInBatch`,
+    refuses the keys that write in `BatchRefusalFor`, or is named in the
+    gate as one that only reads its file (`add_reference_image`).
 
   The project's settings, names and folders are undo steps and so
   batchable: `set_units`, `set_tube_rules`, `set_rollback` and
@@ -888,7 +893,8 @@ as one transaction:
   then (`BatchRefusalFor` in RemoteDispatch.cpp): a CAM verb given a `job`,
   or a drawing verb given a `drawing`, other than the active tab (by name or
   id; on the active one it stays batchable); `claim_component`, and
-  `update_component` with `apply`, on a part other than the active one; a
+  `update_component` with `apply`, on a part other than the active one;
+  `compare_geometry` given `missing_path` or `extra_path`; a
   `rename_variable` whose scope is the part (its rewrite of the
   requirements is outside the part's command — a project rename is a
   project-history entry and stays batchable); and `run_motion_study` given

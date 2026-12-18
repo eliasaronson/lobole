@@ -1392,6 +1392,14 @@ static std::string BatchRefusalFor(const ui::AppState& state,
                "the batch";
     }
   }
+  // The diff solids written as files: measuring alone (and drawing the
+  // delta on the part, a display) is the batch's to undo, a file is not.
+  if (method == "compare_geometry")
+    for (const char* key : {"missing_path", "extra_path"})
+      if (params.contains(key))
+        return "is given `" + std::string(key) +
+               "`, which writes the diff to a file, and a batch's rollback "
+               "cannot take a file back";
   // A run is made on a copy; `leave_at` then poses the live assembly at one
   // of its samples, writing placements and mate values with no snapshot,
   // as set_motion_pose does.

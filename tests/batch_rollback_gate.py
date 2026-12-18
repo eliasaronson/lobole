@@ -123,6 +123,20 @@ TAB_WHY = ("edits a tab's name or folder (project.json) with no "
            "TabLayoutUndo held around it")
 GUARD = re.compile(r'\bTabLayoutUndo\b')
 
+# A parameter that names a FILE: a string `path`, `dir`, or `*_path` /
+# `*_dir` in a row's column. A method declaring one writes outside the
+# document, so its row says NotInBatch, BatchRefusalFor refuses the keys
+# that write, or it is here with the reason it only READS the file. (A
+# string key, so the occurrence paths -- `path?:int[]` -- are not files.)
+FILE_PARAM = re.compile(r'(?:^|,)\s*((?:\w+_)?(?:path|dir))\??:string\b')
+FILE_READS = {
+    "add_reference_image": "reads the image it is given",
+    "cam_toolpath": "declares cam_post's `path` and `post`, and reads "
+                    "neither",
+    "menu_click": "a menu path, and a UI action, which a batch refuses",
+    "menu_items": "a menu path, and a UI action, which a batch refuses",
+}
+
 # A method whose sink is not what it looks like, with the reason.
 EXEMPT = {
     "batch": "runs its calls through HandleSemantic, which this gate "
@@ -333,6 +347,17 @@ def audit(sources, rows):
                         f"cannot undo -- give its row NotInBatch, or refuse "
                         f"the parameters that do it in BatchRefusalFor "
                         f"(docs/scripting/rpc.md#batch)")
+    for method, row in sorted(rows.items()):
+        files = FILE_PARAM.findall(row.get("column") or "")
+        if files and not covered(method) and method not in FILE_READS:
+            problems.append(
+                f"{os.path.relpath(row['file'], ROOT)}: {method} takes "
+                f"{', '.join('`' + f + '`' for f in files)}, a file it "
+                f"writes outside the document, which a batch's rollback "
+                f"cannot take back -- give its row NotInBatch, refuse the "
+                f"keys that write in BatchRefusalFor, or name it in "
+                f"FILE_READS if it only reads the file "
+                f"(docs/scripting/rpc.md#batch)")
     for method in sorted(by_params):
         if method in rows and "NotInBatch" in rows[method]["flags"]:
             problems.append(f"{method} is NotInBatch AND named in "
@@ -375,6 +400,8 @@ def planted(sources, rows):
     rows["planted_tab_hop"] = {"flags": set(), "params": [], "file": path}
     rows["planted_folder_move"] = {"flags": set(), "params": [],
                                    "file": path}
+    rows["planted_file_write"] = {"flags": set(), "params": ["path"],
+                                  "column": "path:string", "file": path}
     return sources, rows
 
 
@@ -443,7 +470,8 @@ def main():
             print("  " + p)
         return 1
     control = audit(*planted(sources, rows))
-    for planted_method in ("planted_tab_hop", "planted_folder_move"):
+    for planted_method in ("planted_tab_hop", "planted_folder_move",
+                           "planted_file_write"):
         if not any(planted_method in p for p in control):
             print(f"batch_rollback_gate: the planted {planted_method} was "
                   f"NOT found -- the audit is blind")
@@ -456,7 +484,8 @@ def main():
         return 1
     flagged = sorted(m for m, r in rows.items() if "NotInBatch" in r["flags"])
     print(f"batch_rollback_gate: ok ({len(flagged)} methods NotInBatch, the "
-          f"planted tab switch and unrecorded folder move found, every "
+          f"planted tab switch, unrecorded folder move and file write "
+          f"found, every "
           f"marked history keeps its redo)")
     return 0
 

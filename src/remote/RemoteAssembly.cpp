@@ -1417,7 +1417,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(the printed parts holding Derived copies of it: \"plate 1 x16\"). "
      "The total row's printed column is the whole as made: printed rows "
      "printed, the rest solid.",
-     "path:string", remote::NoFlags, remote::Returns<BomExported>(), 1, "bom"},
+     "path:string", remote::NotInBatch, remote::Returns<BomExported>(), 1,
+     "bom"},
     {"edit_in_context",
      "Enter in-context editing of a part within the assembly.",
      "occurrence:int", remote::NotInBatch, remote::Returns<InContextAnswer>()},

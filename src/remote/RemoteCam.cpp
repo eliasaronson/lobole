@@ -803,8 +803,8 @@ constexpr MethodDoc kCamMethods[] = {
      "complete and starting by loading its tool; `files` names every one. "
      "Waits for its passes off the frame, as cam_toolpath does; a cancelled "
      "pass refuses the call and writes nothing.",
-     "job?:int|string, path:string, post?:string, setup:int", remote::NoFlags,
-     remote::Returns<CamPost>()},
+     "job?:int|string, path:string, post?:string, setup:int",
+     remote::NotInBatch, remote::Returns<CamPost>()},
     {"export_setup_sheet",
      "Write a setup's SETUP SHEET {job?, setup, path (a .pdf), program?, "
      "picture?: bool, default true}: the printable page that goes to the "

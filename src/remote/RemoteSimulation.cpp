@@ -2867,7 +2867,7 @@ static constexpr MethodDoc SimulationMethods[] = {
     {"export_topo_stl", "Export the optimized topology as STL.",
      "path:string, smooth?:int, study:int, threshold?:number, "
      "simulation?:int|string",
-     remote::NoFlags, remote::Returns<TopoStlExport>()},
+     remote::NotInBatch, remote::Returns<TopoStlExport>()},
     {"topo_to_body",
      "A topology result as a body to model against {study, path, name?, "
      "threshold?, smooth?}: the smoothed iso-surface (export_topo_stl's) is "
