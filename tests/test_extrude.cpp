@@ -344,6 +344,23 @@ TEST_CASE("A cut limited to bodies cuts those and leaves the rest whole",
   CHECK_THAT(volumeOf(*loaded, b), WithinRel(32.0, 1e-9));
   fs::remove(path);
 
+  // an empty list names no body: refused, naming what is accepted, not
+  // read as the absent key's "every body"
+  {
+    nlohmann::json spec = DocumentIO::FeatureToJson(*one->GetFeature(3));
+    spec["bodies"] = nlohmann::json::array();
+    try {
+      (void)DocumentIO::FeatureFromJson(spec);
+      FAIL("an empty `bodies` loaded");
+    } catch (const std::exception& e) {
+      CHECK(std::string(e.what()).find("leave `bodies` out to cut every "
+                                       "body") != std::string::npos);
+    }
+    spec.erase("bodies");
+    auto every = DocumentIO::FeatureFromJson(spec);
+    CHECK(dynamic_cast<const ExtrudeFeature&>(*every).cutBodies.empty());
+  }
+
   // refused, naming why: a scope that names no body before it, and one on
   // anything but a cut
   auto none = build({3}, ExtrudeMode::Cut, a, b); // the sketch: no body

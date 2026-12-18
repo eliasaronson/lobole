@@ -4165,8 +4165,16 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     ext->taperDeg.expr = ReadExprText(j, "taper");
     if (j.contains("regions")) // v34
       ext->regions = j["regions"].get<std::vector<std::vector<uint32_t>>>();
-    if (j.contains("bodies")) // v304
+    if (j.contains("bodies")) { // v304
       ext->cutBodies = UniqueIds(j.at("bodies"), "bodies");
+      // Absent is every body; an empty list names none, and read as every
+      // body it would cut what it says it leaves whole.
+      if (ext->cutBodies.empty())
+        throw std::runtime_error(
+            "extrude bodies: an empty list names no body to cut (list the "
+            "ids of the features that created the bodies to cut, or leave "
+            "`bodies` out to cut every body)");
+    }
     if (j.contains("end_target")) {
       refKeys(j["end_target"], "end_target");
       ext->endTarget =

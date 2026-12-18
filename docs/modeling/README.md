@@ -482,7 +482,8 @@ that created them, as a section's or a Boolean's) limits it to those, and
 the rest are left whole: a slot through a bracket and the plate behind it
 in one part, meant only for the bracket. Only a cut takes it; one on a new
 body or an add is refused, and so is an id that names no body before the
-cut. A pattern or mirror of a limited cut is refused: its copies would
+cut, and an empty list (it names nothing to cut; leave `bodies` out for
+every body). A pattern or mirror of a limited cut is refused: its copies would
 cut every body. In the tool window it is the Bodies row, shown while the
 mode is Cut: click the bodies in the viewport (a second click removes
 one). Bodies selected before the tool are the cut's when it is switched to
