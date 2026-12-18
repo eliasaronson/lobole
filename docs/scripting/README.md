@@ -133,6 +133,19 @@ user from `/proc` -- pid, port (its claim, else the sockets it listens on),
 age, and working directory, marked `[DELETED]` when the worktree it ran
 from is gone -- and kills nothing.
 
+**An instance belongs to whoever started it.** An agent once opened its
+project in another agent's instance mid-render and then stopped it: the
+port was its worktree's claim, but the other had started an instance there
+in between. `tools/headless-preview.sh --start` records the starter's tree
+(its git top level, else its directory) in the app's environment as
+`LOBOLE_INSTANCE_OWNER`, refuses 8799 and a port `scratch_port.py` claimed
+for another worktree; `--stop` reads the owner back from `/proc` and refuses
+an instance another tree started unless given `--force`; and
+`scratch_port.py` in a worktree whose port another tree's instance holds
+refuses rather than answering it. An instance started any other way (the
+human's dev-watch, a smoke's) has no owner and is stopped as before
+(`tests/instance_owner_smoke.py`).
+
 `ping` reports `port`, `mode`, `ui_actions`, `project`, `dirty`, `gpu`,
 `renderer` (how start-up got to that device — software, a fallback and
 why, renderers missing, a device lost for good, and `rebuilds` /

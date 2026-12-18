@@ -33,6 +33,14 @@ port, so "which port is mine" has one answer -- unless `--range` is given:
 asking for a range is asking for ANOTHER port (a second instance beside the
 worktree's own), and the claim is skipped like any other.
 
+An instance belongs to whoever started it: tools/headless-preview.sh
+--start records the starter's worktree (or directory) in the instance's
+environment as LOBOLE_INSTANCE_OWNER, read back from /proc. A
+worktree's own port held by an instance another tree started is refused
+here rather than answered, so an agent is not told to drive or stop it.
+`--claimed-by PORT` prints the worktree a port is claimed for (nothing when
+none), for headless-preview.sh to refuse a port of another tree's.
+
 8799 is excluded whatever they all say. It is the human's dev-watch: the windowed
 build under review, whose open document an agent must never mutate (CLAUDE.md).
 
@@ -40,6 +48,7 @@ Usage:
     tools/scratch_port.py           # prints one port, or nothing if none free
     tools/scratch_port.py --range 9000 9100
     tools/scratch_port.py --claim /path/to/worktree
+    tools/scratch_port.py --claimed-by 8801
 Exit status is 1 when nothing is free, so a caller can branch on it.
 """
 
@@ -154,6 +163,25 @@ def claim_for(claims, path):
     return None
 
 
+def instance_owner(pid):
+    """The directory whose agent started instance `pid`
+    (LOBOLE_INSTANCE_OWNER in its environment), or None."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = f.read().split(b"\0")
+    except OSError:
+        return None
+    for item in env:
+        if item.startswith(b"LOBOLE_INSTANCE_OWNER="):
+            return item.split(b"=", 1)[1].decode(errors="replace") or None
+    return None
+
+
+def inside(path, owner):
+    path, owner = os.path.realpath(path), os.path.realpath(owner)
+    return path == owner or path.startswith(owner + os.sep)
+
+
 def bindable(port):
     """Whether the kernel will give us this port right now."""
     with socket.socket() as s:
@@ -171,12 +199,18 @@ def main():
                     help="inclusive port range to search (default 8800 "
                          "8899); given, a claimed worktree's own port is "
                          "not the answer: a second port is")
+    ap.add_argument("--claimed-by", type=int, metavar="PORT",
+                    help="print the worktree PORT is claimed for, if any")
     ap.add_argument("--claim", metavar="PATH",
                     help="record the port for the worktree at PATH, so no "
                          "later pick hands it out while PATH exists")
     args = ap.parse_args()
 
     claims = live_claims()
+    if args.claimed_by is not None:
+        if args.claimed_by in claims:
+            print(claims[args.claimed_by])
+        return 0
     if args.claim is not None:
         if not os.path.isdir(args.claim):
             print(f"--claim: {args.claim} is not a directory", file=sys.stderr)
@@ -187,6 +221,15 @@ def main():
     else:
         mine = None
     if mine is not None:
+        # Held by an instance another tree started: not this tree's to use.
+        pid = instance_claims().get(mine)
+        owner = instance_owner(pid) if pid else None
+        here = args.claim if args.claim is not None else os.getcwd()
+        if owner and not inside(here, owner):
+            print(f"port {mine} is this worktree's, but pid {pid} started "
+                  f"from {owner} holds it: stop it from there, or ask for "
+                  f"another with --range", file=sys.stderr)
+            return 1
         print(mine)
         return 0
     if args.range is None:

@@ -25,12 +25,22 @@
 #   tools/headless-preview.sh --start [port]    # background it, WAIT until it
 #                                               # answers, print its pid, exit
 #   tools/headless-preview.sh --gui [port]      # windowed under Xvfb: ui_action works
-#   tools/headless-preview.sh --stop [port]     # stop it, by the pid it announced
+#   tools/headless-preview.sh --stop [port] [--force]
+#                                               # stop it, by the pid it announced
 #   tools/headless-preview.sh --render PROJECT OUT.png [port]
 #                                               # one-shot: open, screenshot, exit
 #
 # Drive it with `python3 -m lobole.client <port> ...` or the MCP server
 # (LOBOLE_PORT=<port>). Screenshots work exactly as against dev-watch.
+#
+# An instance belongs to whoever started it: --start records the starter's
+# worktree (its git top level, else the directory) as LOBOLE_INSTANCE_OWNER
+# in the app's environment (read back from /proc), refuses a port
+# tools/scratch_port.py claimed for another worktree, and --stop refuses an
+# instance another tree started unless given --force. An agent once opened
+# its project in another's instance mid-render and then stopped it: the
+# port was its worktree's, but the other had started an instance there
+# (docs/scripting/README.md#the-instance-registry).
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -139,6 +149,15 @@ export XDG_CONFIG_HOME="$LOBOLE_PREVIEW_CONFIG"
 # kills a stranger. The registry it announced in is read from the process's
 # own environment, and cleared with the pid file.
 RUN_DIR="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/designer-preview"
+# Who is asking: the worktree the shell is in, else its directory.
+CALLER="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+inside() { # path owner -- whether path is owner or below it
+  local path owner
+  path="$(cd "$1" 2>/dev/null && pwd -P || printf '%s' "$1")"
+  owner="$(cd "$2" 2>/dev/null && pwd -P || printf '%s' "$2")"
+  case "$path/" in "$owner"/*) return 0 ;; esac
+  return 1
+}
 is_instance() { # pid port
   local pid="$1" port="$2" cmd
   [ -n "$pid" ] || return 1
@@ -163,6 +182,9 @@ ping_pid() {
 }
 if [ "${1:-}" = "--stop" ]; then
   PORT="${2:-8798}"
+  FORCE=""
+  [ "${2:-}" = "--force" ] && { PORT="${3:-8798}"; FORCE=1; }
+  [ "${3:-}" = "--force" ] && FORCE=1
   PID=""
   for cand in "$(cat "$RUN_DIR/$PORT.pid" 2>/dev/null)" "$(ping_pid "$PORT")" \
       "$(reg_pid "${XDG_STATE_HOME:-$HOME/.local/state}/lobole/instances/$PORT.json")" \
@@ -177,13 +199,23 @@ if [ "${1:-}" = "--stop" ]; then
     echo "headless-preview: no lobole instance serving port $PORT" >&2
     exit 1
   fi
-  rm -f "$RUN_DIR/$PORT.pid"
-  # Where it announced itself: its own XDG_STATE_HOME, read before it dies.
+  # Where it announced itself and who started it: its own environment,
+  # read before it dies.
   ITS_STATE=""
+  ITS_OWNER=""
   if [ -r "/proc/$PID/environ" ]; then
     ITS_STATE="$(tr '\0' '\n' <"/proc/$PID/environ" 2>/dev/null |
       sed -n 's/^XDG_STATE_HOME=//p')"
+    ITS_OWNER="$(tr '\0' '\n' <"/proc/$PID/environ" 2>/dev/null |
+      sed -n 's/^LOBOLE_INSTANCE_OWNER=//p')"
   fi
+  if [ -n "$ITS_OWNER" ] && [ -z "$FORCE" ] && ! inside "$CALLER" "$ITS_OWNER"; then
+    echo "headless-preview: port $PORT is served by pid $PID, which" \
+      "$ITS_OWNER started: not this tree's ($CALLER) to stop. Stop it from" \
+      "there, or pass --force if it is yours" >&2
+    exit 1
+  fi
+  rm -f "$RUN_DIR/$PORT.pid"
   ITS_REG="${ITS_STATE:-$HOME/.local/state}/lobole/instances/$PORT.json"
   # SIGTERM, then make sure. An instance in the middle of a FEM
   # factorization shuts down only once the factorization ends (it has no
@@ -211,6 +243,18 @@ fi
 # one. `wait_ready` below is the answer and was reachable only from --render.
 if [ "${1:-}" = "--start" ]; then
   PORT="${2:-8798}"
+  if [ "$PORT" = 8799 ]; then
+    echo "headless-preview: 8799 is the human's dev-watch port; pick a scratch" \
+      "one with tools/scratch_port.py" >&2
+    exit 1
+  fi
+  CLAIMED="$(python3 "$ROOT/tools/scratch_port.py" --claimed-by "$PORT" 2>/dev/null || true)"
+  if [ -n "$CLAIMED" ] && ! inside "$CALLER" "$CLAIMED"; then
+    echo "headless-preview: port $PORT is claimed for the worktree $CLAIMED," \
+      "not this one ($CALLER); pick another with tools/scratch_port.py" >&2
+    exit 1
+  fi
+  export LOBOLE_INSTANCE_OWNER="$CALLER"
   LOG="${LOBOLE_PREVIEW_LOG:-${TMPDIR:-/tmp}/designer-preview-$PORT.log}"
   # Its own session, so it survives the shell that started it and takes no
   # SIGHUP when that shell goes away. `nohup` is the fallback where setsid is

@@ -2541,6 +2541,15 @@ add_test(NAME port_claims_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(port_claims_smoke PROPERTIES TIMEOUT 120)
 
+# An instance belongs to whoever started it: headless-preview.sh refuses a
+# port claimed for another worktree and another tree's --stop
+# (docs/scripting/README.md#the-instance-registry).
+add_test(NAME instance_owner_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/instance_owner_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(instance_owner_smoke PROPERTIES TIMEOUT 120
+                     SKIP_RETURN_CODE 77)
+
 # The pyproject's claims resolve: its modules exist and each console script
 # names a real callable — `uv tool install` happens on machines where no test
 # runs, so metadata rot has to be caught here.

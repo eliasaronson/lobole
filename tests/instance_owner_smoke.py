@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""An instance belongs to whoever started it
+(docs/scripting/README.md#the-instance-registry).
+
+An agent once opened its project in another agent's running instance
+mid-render and then stopped it: the port was its worktree's, but the other
+had started an instance there. tools/headless-preview.sh now records the
+starter's tree in the instance's environment (LOBOLE_INSTANCE_OWNER), and:
+
+- `--start` refuses a port scratch_port.py claimed for another worktree;
+- `--stop` refuses an instance another tree started, and stops it from the
+  tree that started it (or with --force);
+- scratch_port.py in a worktree whose port another tree's instance holds
+  refuses instead of answering that port.
+
+Everything is this test's own: HOME (the worktree claims), the port claims,
+the state, config and run dirs.
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PREVIEW = os.path.join(ROOT, "tools", "headless-preview.sh")
+PICKER = os.path.join(ROOT, "tools", "scratch_port.py")
+
+
+def expect(cond, msg):
+    if not cond:
+        raise AssertionError(msg)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def run(cmd, cwd, env):
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True,
+                          text=True, timeout=120)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def main():
+    binary = sys.argv[1]
+    if os.path.realpath(binary) != os.path.realpath(
+            os.path.join(ROOT, "build", "lobole")):
+        print("instance_owner_smoke: headless-preview.sh runs build/lobole; "
+              "skipped for another binary")
+        return 77
+    tmp = tempfile.mkdtemp(prefix="lobole_owner_")
+    mine, theirs = (os.path.join(tmp, n) for n in ("mine", "theirs"))
+    for d in (mine, theirs, os.path.join(tmp, "home"), os.path.join(tmp, "run")):
+        os.makedirs(d)
+    env = dict(os.environ, HOME=os.path.join(tmp, "home"),
+               XDG_RUNTIME_DIR=os.path.join(tmp, "run"),
+               XDG_STATE_HOME=os.path.join(tmp, "state"),
+               LOBOLE_PREVIEW_CONFIG=os.path.join(tmp, "config"),
+               LOBOLE_PORT_CLAIMS_DIR=os.path.join(tmp, "claims"),
+               LOBOLE_RENDERER="none", LOBOLE_AUTOSAVE_S="0")
+    env.pop("LOBOLE_INSTANCE_OWNER", None)
+    port = free_port()
+    env["LOBOLE_PREVIEW_LOG"] = os.path.join(tmp, f"app-{port}.log")
+    started = run([PREVIEW, "--start", str(port)], mine, env)
+    expect(started.returncode == 0,
+           f"--start from its own tree failed: {started.stderr}")
+    pid = int(open(os.path.join(tmp, "run", "designer-preview",
+                                f"{port}.pid")).read())
+    try:
+        # Another tree's --stop is refused, naming who started it.
+        other = run([PREVIEW, "--stop", str(port)], theirs, env)
+        expect(other.returncode != 0 and alive(pid),
+               f"another tree stopped the instance: {other.stdout}"
+               f"{other.stderr}")
+        expect(os.path.realpath(mine) in other.stderr,
+               f"the refusal does not name the starter: {other.stderr}")
+
+        # The port claimed for one worktree is refused to another, and the
+        # worktree's own picker will not hand out a port another tree's
+        # instance holds.
+        claims = os.path.join(tmp, "home", ".local", "state", "lobole",
+                              "port-claims")
+        os.makedirs(claims)
+        with open(os.path.join(claims, f"{port}.json"), "w") as f:
+            json.dump({"port": port, "path": os.path.realpath(theirs)}, f)
+        picked = run([sys.executable, PICKER], theirs, env)
+        expect(picked.returncode != 0 and str(port) not in picked.stdout,
+               f"the picker handed {theirs} its port {port}, which "
+               f"{mine}'s instance holds: {picked.stdout}{picked.stderr}")
+        claimed = free_port()
+        with open(os.path.join(claims, f"{claimed}.json"), "w") as f:
+            json.dump({"port": claimed, "path": os.path.realpath(theirs)}, f)
+        taken = run([PREVIEW, "--start", str(claimed)], mine, env)
+        expect(taken.returncode != 0,
+               f"--start took {claimed}, claimed for {theirs}: "
+               f"{taken.stdout}")
+        expect("claimed" in taken.stderr, f"refusal: {taken.stderr}")
+
+        # The starter stops it.
+        own = run([PREVIEW, "--stop", str(port)], mine, env)
+        expect(own.returncode == 0, f"its own --stop failed: {own.stderr}")
+        for _ in range(50):
+            if not alive(pid):
+                break
+            time.sleep(0.1)
+        expect(not alive(pid), "the instance outlived its own --stop")
+    finally:
+        if alive(pid):
+            os.kill(pid, 15)
+    print("instance_owner_smoke: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
