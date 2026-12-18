@@ -113,6 +113,37 @@ TEST_CASE("every bool *FromString parser is [[nodiscard]]", "[convention]") {
   CHECK(unmarked.empty());
 }
 
+// An RPC parameter naming an occurrence reaches assembly::ResolvePath as a
+// name, an id or a path it was given, never as JSON text: route_clip_sites
+// passed a list of ids on as "[3]" and refused it as no such occurrence,
+// though its row takes one. The text handed over is built within a few
+// lines of the call; none of them may print JSON.
+TEST_CASE("no RPC resolves an occurrence path from JSON text", "[convention]") {
+  const std::regex call(R"(assembly::ResolvePath\()");
+  std::vector<std::string> offenders;
+  for (const SourceFile& f : SourcesUnder("src/remote", ".cpp")) {
+    std::vector<std::string> lines;
+    std::istringstream in(f.text);
+    for (std::string l; std::getline(in, l);)
+      lines.push_back(l);
+    for (size_t i = 0; i < lines.size(); i++) {
+      if (!std::regex_search(lines[i], call))
+        continue;
+      for (size_t k = i >= 3 ? i - 3 : 0; k <= i; k++)
+        if (lines[k].find(": ") != std::string::npos &&
+            lines[k].find(".dump()") != std::string::npos &&
+            lines[k].find("is_string()") != std::string::npos)
+          offenders.push_back(Relative(f.path) + ":" + std::to_string(k + 1));
+    }
+  }
+  std::string where;
+  for (const std::string& o : offenders)
+    where += o + " ";
+  INFO("pass a name, an id or a path; refuse anything else, naming them: "
+       << where);
+  CHECK(offenders.empty());
+}
+
 TEST_CASE("an enum-returning *FromString parser has no silent fallback",
           "[convention]") {
   // The other shape of the same bug. MateTypeFromString returned MateType

@@ -201,6 +201,42 @@ TEST_CASE("route_clip_sites finds where clips hold a hose and changes "
                     ContainsSubstring("spacing_mm"));
 }
 
+TEST_CASE("An occurrence path is a name, an id, a path or a list of ids, "
+          "wherever a routing call takes one",
+          "[route][route_sites]") {
+  // docs/assemblies/routing.md#clip-sites: `on`, `keep_clear` and
+  // `clearance_to` take [occurrence paths or ids]; an id chain written as a
+  // list was refused as "no occurrence '[3]'".
+  Rig r;
+  const auto sites = [&](const json& on) {
+    return r
+        .Call("route_clip_sites",
+              {{"route", "Hose"}, {"on", on}, {"clip", r.Clip()}})
+        .at("chosen");
+  };
+  const json byName = sites(json::array({"Plate"}));
+  REQUIRE(!byName.empty());
+  CHECK(sites(json::array({r.plateOcc})) == byName);
+  CHECK(sites(json::array({std::to_string(r.plateOcc)})) == byName);
+  CHECK(sites(json::array({json::array({r.plateOcc})})) == byName);
+  json keep = {{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r.Clip()}};
+  keep["keep_clear"] = json::array({"Block"});
+  const json keptByName = r.Call("route_clip_sites", keep);
+  keep["keep_clear"] = json::array({json::array({r.occB})});
+  CHECK(r.Call("route_clip_sites", keep) == keptByName);
+  json report = {{"route", "Hose"}};
+  report["clearance_to"] = json::array({"Plate"});
+  const json named = r.Call("route_report", report);
+  report["clearance_to"] = json::array({json::array({r.plateOcc})});
+  CHECK(r.Call("route_report", report) == named);
+  // anything else is refused naming what is taken
+  for (const json& bad :
+       {json(-1), json(1.5), json::array(), json::array({"Plate"}),
+        json::object({{"occurrence", 1}})})
+    CHECK_THROWS_WITH(sites(json::array({bad})),
+                      ContainsSubstring("a list of ids"));
+}
+
 TEST_CASE("route_report and route_clip_sites off the frame answer what they "
           "answer in place, and a cancelled one answers nothing",
           "[route][route_sites]") {

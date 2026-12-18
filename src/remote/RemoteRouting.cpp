@@ -1538,11 +1538,33 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
 namespace {
 
 // An occurrence path (a name or id, "a/b" or [ids]) as an id path from the
-// top.
+// top. A list of ids was handed to the resolver as its JSON text, "[3]",
+// and refused as no such occurrence.
 std::vector<uint64_t> PathArg(ui::AppState& state, const AssemblyDocument& a,
                               const json& ref, const std::string& what) {
-  const std::string text =
-      ref.is_string() ? ref.get<std::string>() : ref.dump();
+  const auto refuse = [&] {
+    return std::runtime_error(what + " " + ref.dump() +
+                              ": an occurrence path is an id, a name, a "
+                              "path (\"2/17\" or names) or a list of ids");
+  };
+  const auto isId = [](const json& id) {
+    return id.is_number_unsigned() ||
+           (id.is_number_integer() && id.get<int64_t>() >= 0);
+  };
+  std::string text;
+  if (ref.is_string()) {
+    text = ref.get<std::string>();
+  } else if (isId(ref)) {
+    text = std::to_string(ref.get<uint64_t>());
+  } else if (ref.is_array() && !ref.empty()) {
+    for (const json& id : ref) {
+      if (!isId(id))
+        throw refuse();
+      text += (text.empty() ? "" : "/") + std::to_string(id.get<uint64_t>());
+    }
+  } else {
+    throw refuse();
+  }
   const auto hit = assembly::ResolvePath(a, text, ui::PartResolverFor(state),
                                          ui::AssemblyResolverFor(state));
   if (!hit)
@@ -1998,28 +2020,8 @@ std::shared_ptr<ReportWork> ReadRouteReport(ui::AppState& state,
     // the bodies a clearance is measured against: all, or under these
     std::vector<std::vector<uint64_t>> to;
     if (p.contains("clearance_to"))
-      for (const json& ref : p.at("clearance_to")) {
-        const std::string text =
-            ref.is_string() ? ref.get<std::string>() : ref.dump();
-        const auto hit =
-            assembly::ResolvePath(a, text, ui::PartResolverFor(state),
-                                  ui::AssemblyResolverFor(state));
-        if (!hit)
-          throw std::runtime_error("route_report: clearance_to " + ref.dump() +
-                                   ": " + hit.error());
-        std::vector<uint64_t> ids;
-        std::string part;
-        for (const char c : hit->path + "/") {
-          if (c == '/') {
-            if (!part.empty())
-              ids.push_back(std::stoull(part));
-            part.clear();
-          } else {
-            part += c;
-          }
-        }
-        to.push_back(std::move(ids));
-      }
+      to = PathsArg(state, a, p.at("clearance_to"),
+                    "route_report: clearance_to");
     // Over a motion study, or several (`studies`): each one's stored run,
     // current and every sample solved, every one checked before any runs.
     if (p.contains("study") && p.contains("studies"))
