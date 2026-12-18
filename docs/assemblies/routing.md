@@ -1866,8 +1866,10 @@ panel `src/ui/RoutePanel.cpp`).
   (`ui::PlaceChosenClips`: one undo step, refused under the route naming
   why); **Clear** drops them. The search runs off the frame under the
   progress bar, whose Cancel (`###route_clips_cancel_<id>`) stops it and
-  shows nothing. Sites found for the assembly as it was --
-  any edit since, an undo -- are dropped rather than drawn or placed.
+  shows nothing. Sites found for the documents as they were --
+  any edit since, a part's as well as the assembly's, an undo -- are
+  dropped rather than drawn or placed (`ui::RouteWorldStamp`, the stamp a
+  route edit's landing is held to).
 - **Span rows.** A hose or cable with more than one span lists them under
   **Spans**, each with its length and taut length, and **Shared** (its
   share of the route's slack or length), **Slack** (its own, starting at

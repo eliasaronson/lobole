@@ -161,13 +161,14 @@ struct RouteSession {
   uint64_t selectedRoute = 0;
 
   // Find clip sites (docs/assemblies/routing.md#in-the-gui): the sites
-  // found for one route, for the assembly as it was (`asmVersion`): each
+  // found for one route, for the documents as they were (`stamp`,
+  // RouteWorldStamp): each
   // drawn on the run as a ghost clip -- those at least a clip's width apart
   // -- the chosen ones solid; a click on one toggles it, and Place clips the
   // chosen (clip_route).
   struct ClipSites {
     uint64_t route = 0;
-    uint64_t asmVersion = 0;
+    uint64_t stamp = 0;
     uint64_t clipPart = 0, clipFrame = 0, clipSeat = 0;
     struct Site {
       glm::dvec3 at{0.0}, foot{0.0}, direction{0.0};

@@ -418,8 +418,8 @@ void DrawClipSites(AppState& state, const Route& r) {
   RouteSession& s = RouteSessionOf(state);
   const std::string id = std::to_string(r.id);
   RouteSession::ClipSites& cs = s.clipSites;
-  if (cs.route == r.id && cs.asmVersion != state.assembly->Version())
-    cs = RouteSession::ClipSites{}; // found for the assembly as it was
+  if (cs.route == r.id && cs.stamp != RouteWorldStamp(state, *state.assembly))
+    cs = RouteSession::ClipSites{}; // found for the documents as they were
   const std::vector<ClipChoice> clips = ClipPartsFor(state, r);
   if (clips.empty()) {
     TextDisabledWrapped("To find clip sites, add a clip part: a Frame whose "

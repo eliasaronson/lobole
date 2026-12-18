@@ -885,7 +885,7 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
   // chooses it or lets it go -- one per support, so choosing one lets go
   // of the support's other. The nearest within a few pixels.
   if (clicked && state.hoveredHandle == 0 && s.clipSites.route != 0 &&
-      state.assembly->Version() == s.clipSites.asmVersion) {
+      RouteWorldStamp(state, *state.assembly) == s.clipSites.stamp) {
     RouteSession::ClipSites& cs = s.clipSites;
     const float reachPx = Glyph().reveal * 0.5f;
     const ImVec2 m = ImGui::GetIO().MousePos;
@@ -1179,7 +1179,7 @@ void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out) {
   // be, and a line to the surface it is fixed to; the chosen ones solid,
   // the others ghosts.
   if (s.clipSites.route != 0 &&
-      state.assembly->Version() == s.clipSites.asmVersion)
+      RouteWorldStamp(state, *state.assembly) == s.clipSites.stamp)
     if (const Route* r = state.assembly->FindRouteById(s.clipSites.route);
         r != nullptr && r->solved) {
       const float radius =

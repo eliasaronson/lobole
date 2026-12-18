@@ -1872,6 +1872,35 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->drawing->NoteCount(), size_t{0});
   };
 
+  // Clip sites found are for the documents as they were searched: a part
+  // edited since (not the assembly) takes them away, and Place clips
+  // refuses them, as a route edit's landing is refused.
+  t = IM_REGISTER_TEST(engine, "routes", "clip_sites_go_when_a_part_changes");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const ClipRig r = BuildClipRig(ctx);
+    IM_CHECK_NE(r.route, uint64_t{0});
+    const std::string id = std::to_string(r.route);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    ctx->ItemClick(("//###Model/###route_find_clips_" + id).c_str());
+    IM_CHECK(WaitFor(ctx, "the clip sites",
+                     [] { return s_App->routeSession->clipSearch == 0; }));
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->routeSession->clipSites.route, r.route);
+    IM_CHECK(ChosenSites() > 0);
+    const uint64_t version = s_App->assembly->Version();
+    Document* clip = ui::PartDocById(*s_App, r.clipPart);
+    IM_CHECK_SILENT(clip != nullptr);
+    clip->Regenerate(); // the part moved on; the assembly did not
+    IM_CHECK_EQ(s_App->assembly->Version(), version);
+    std::string why;
+    IM_CHECK(!ui::PlaceChosenClips(*s_App, &why));
+    ctx->LogInfo("refused: %s", why.c_str());
+    IM_CHECK(why.find("changed") != std::string::npos);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->routeSession->clipSites.route, uint64_t{0});
+  };
+
   // Find clip sites (docs/assemblies/routing.md#in-the-gui): a failing
   // clip_spacing row offers it; the sites are drawn on the run, a click
   // lets one go and takes it again, and Place clips the run in one undo

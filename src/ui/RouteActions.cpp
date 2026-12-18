@@ -761,6 +761,7 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
 
 uint64_t RouteWorldStamp(AppState& state, const AssemblyDocument& asmDoc) {
   inputhash::Hasher h;
+  h.U64(asmDoc.InstanceId()); // which assembly: its version restarts
   h.U64(asmDoc.Version());
   for (size_t i = 0; i < state.parts.size(); i++) {
     h.U64(state.parts[i].id);

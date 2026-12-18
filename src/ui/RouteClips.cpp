@@ -978,7 +978,7 @@ bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
       ask.on.push_back({o.id});
   RouteSession::ClipSites cs;
   cs.route = id;
-  cs.asmVersion = state.assembly->Version();
+  cs.stamp = RouteWorldStamp(state, *state.assembly);
   cs.clipPart = clip.part;
   cs.clipFrame = clip.frame;
   cs.clipSeat = clip.seat;
@@ -998,9 +998,9 @@ bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
           now.panelMessage = "No clip sites: the search was cancelled";
         else if (!o.error.empty())
           now.panelMessage = "No clip sites: " + o.error;
-        else if (!st.assembly || st.assembly->Version() != cs.asmVersion)
-          now.panelMessage = "No clip sites: the assembly changed while "
-                             "they were looked for; find them again";
+        else if (!st.assembly || RouteWorldStamp(st, *st.assembly) != cs.stamp)
+          now.panelMessage = "No clip sites: the assembly or a part changed "
+                             "while they were looked for; find them again";
         else {
           ShowClipSites(cs, o.sites);
           now.clipSites = std::move(cs);
@@ -1076,9 +1076,9 @@ bool PlaceChosenClips(AppState& state, std::string* why) {
   };
   if (cs.route == 0 || !state.assembly)
     return fail("no clip sites found: Find clip sites first");
-  if (state.assembly->Version() != cs.asmVersion)
-    return fail("the assembly changed since the sites were found: find them "
-                "again");
+  if (RouteWorldStamp(state, *state.assembly) != cs.stamp)
+    return fail("the assembly or a part changed since the sites were found: "
+                "find them again");
   ClipRouteAsk ask;
   ask.search.route = cs.route;
   ask.search.clip = ClipPart{cs.clipPart, cs.clipFrame, cs.clipSeat, 0};

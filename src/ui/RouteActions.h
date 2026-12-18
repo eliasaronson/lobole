@@ -83,8 +83,9 @@ public:
 [[nodiscard]] bool RouteSyncIsHeld();
 
 // What a job's answers about the assembly's routes are computed against:
-// the assembly in front and every document's version. One that lands on
-// another is dropped (a `route` job) or refused (a `clip_route` one).
+// the assembly in front (which one, and its version) and every document's
+// version. One that lands on another is dropped (a `route` job) or refused
+// (a `clip_route` one), and the clip sites found go with it.
 [[nodiscard]] uint64_t RouteWorldStamp(AppState& state,
                                        const AssemblyDocument& asmDoc);
 
