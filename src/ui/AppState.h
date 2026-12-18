@@ -1727,13 +1727,13 @@ struct AppState {
   StockRenderer* stockRenderer = nullptr;       // CAM cutting simulation
   FaceSelector* faceSelector = nullptr;
   IBLTextures* ibl = nullptr;
-  // The procedural outdoor sky's maps for a sun at (azimuth, elevation)
-  // degrees, built the first time a sky still asks and kept for the next one
-  // with the same sun (docs/rendering/still-render.md#the-sky). Installed with
-  // `ibl` by ui::ForgetGpuProjection after every build; null without a
-  // renderer, and the result is null when the maps cannot be built.
-  std::function<IBLTextures*(double sunAzimuthDeg, double sunElevationDeg)>
-      skyEnvironment;
+  // The procedural outdoor sky's maps for a sun `sunElevationDeg` up at
+  // azimuth 0, built the first time a sky still asks and kept for the next
+  // one with the same elevation; the still turns them to its sun's azimuth
+  // (docs/rendering/still-render.md#the-sky). Installed with `ibl` by
+  // ui::ForgetGpuProjection after every build; null without a renderer, and
+  // the result is null when the maps cannot be built.
+  std::function<IBLTextures*(double sunElevationDeg)> skyEnvironment;
   GLFWwindow* window = nullptr;
 
   // Mate creation tool (A3 phase 3): a toolbar button starts it with a mate

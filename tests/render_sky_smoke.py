@@ -13,7 +13,9 @@ The shape of the test: one block, the camera low and level so the top of the
 frame is above the horizon and the bottom below it. Against the sky the top
 must be sky BLUE and the bottom must not be; the studio still of the same
 view is a grey sweep, which is what makes the colour mean something. Then
-the sun the reply names — derived, and placed — and the refusals: an unknown
+the sun the reply names — derived, and placed; a camera moved builds no
+other sky (its maps are turned to the sun), and a placed sun stands where
+it was placed — and the refusals: an unknown
 backdrop names all three, a sun without `sky` or in quick mode is refused,
 and so is a sun at or under the horizon.
 
@@ -23,6 +25,7 @@ tests do. No image library: render_glass_smoke's zlib PNG reader.
 Usage: render_sky_smoke.py <path-to-designer-binary>
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -111,6 +114,37 @@ def main():
                and 0.0 <= sun.get("azimuth_deg", -1) < 360.0,
                f"the derived sun is reported: 40 degrees up, a bearing from "
                f"the camera ({sun})")
+
+        # The default sun follows the camera, and the sky's maps are built
+        # once per elevation and turned to it: another camera builds none.
+        built = len(re.findall(r"IBL: sky for sun", app.log()))
+        d.request("set_camera", {"target": [20, 15, 10],
+                                 "eye": [180, 15, 12]})
+        r = d.request("render_still", dict(
+            common, path=os.path.join(scratch, "side.png"), backdrop="sky"))
+        turned = (r.get("sun") or {}).get("azimuth_deg")
+        expect(r.get("ok") and turned != sun.get("azimuth_deg"),
+               f"from the side the derived sun stands elsewhere ({turned})")
+        again = len(re.findall(r"IBL: sky for sun", app.log())) - built
+        expect(again == 0, f"and no sky was built for it ({again} were)")
+        d.request("set_camera", {"target": [20, 15, 10],
+                                 "eye": [20, -160, 12]})
+
+        # Turned the right way: looking along +Y (azimuth 90), a low sun
+        # placed at 90 is in the frame, its disc white; placed behind, at
+        # 270, nothing in the frame is.
+        brightest = {}
+        for az in (90, 270):
+            out = os.path.join(scratch, f"sun{az}.png")
+            r = d.request("render_still", dict(common, path=out,
+                                               backdrop="sky",
+                                               sun_azimuth_deg=az,
+                                               sun_elevation_deg=8))
+            _, _, rows = read_png(out)
+            brightest[az] = max(min(px) for row in rows for px in row)
+        expect(brightest[90] >= 250 > brightest[270],
+               f"the sun's disc is in front when placed there, not when "
+               f"placed behind ({brightest})")
 
         out = os.path.join(scratch, "placed.png")
         r = d.request("render_still", dict(common, path=out, backdrop="sky",

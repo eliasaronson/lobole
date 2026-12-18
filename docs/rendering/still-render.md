@@ -219,17 +219,23 @@ deterministic: the same sun gives the same pixels.
 `IBLPrecompute::BuildFromImage` convolves it exactly as the HDRI is
 convolved (irradiance, prefilter chain, BRDF LUT), so the sky lights the
 model through the same split-sum IBL. `SkyEnvironment` (`app/GpuOwners.cpp`), reached
-as `AppState::skyEnvironment`, builds those maps the first time a sky still
-asks and keeps them for the next still with the same sun (rounded to a
-tenth of a degree, which the pixels then use too); a different sun replaces
-them. Unlike the HDRI's, the sky's convolution is not cached on disk: it
-takes about 0.2 s, and a file per sun direction would only pile up.
+as `AppState::skyEnvironment`, builds those maps for the sun's elevation
+with the sun at azimuth 0 the first time a sky still asks, and keeps them
+for the next still with the same elevation (rounded to a tenth of a degree,
+which the pixels then use too); another elevation replaces them. The sky is
+symmetric about the sun's vertical plane, so the still turns these maps to
+its sun's azimuth (below) rather than building a sky per azimuth: a sun that
+follows the camera, as the default one does, builds nothing when the camera
+moves (it did, 0.3-0.4 s a moved camera). Unlike the HDRI's, the sky's
+convolution is not cached on disk: it takes about 0.2 s, and a file per
+elevation would only pile up.
 
 In a sky still the rig changes in two ways (`MakeStillDesc`): the **key
 light is the sun** — its direction, with the soft shadow it already casts —
 so the shadow falls away from the disc in the backdrop; and the environment
-does **not** turn with the camera (`envRotation` is the identity), since a
-sky belongs to the world. Fill and rim stay as the rig places them. The
+does **not** turn with the camera, since a sky belongs to the world:
+`envRotation` is only the turn about Z that brings the maps' sun round to
+the still's azimuth. Fill and rim stay as the rig places them. The
 disc and its glow are moderate on purpose: the key is the sun's direct light,
 so the sky only has to give the IBL its bright side.
 
@@ -238,6 +244,8 @@ model-scale quantity, and a mid-morning sun gives short shadows that still
 model the form. Its **azimuth** defaults to the bearing of the studio key
 for this camera (Lock lights to model included) — over the viewer's left
 shoulder, so the side being looked at is lit. The reply's `sun` reports both.
+A sun that stays put in the world while the camera moves (a video) is a
+`sun_azimuth_deg` given with every still.
 
 The GUI dialog offers studio and environment; the sky is the RPC's for now.
 Underlays are not traced: a path still shows none of them, `show_always` or

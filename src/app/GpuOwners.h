@@ -111,8 +111,9 @@ void CheckStartup(const char* step, VkResult r, const std::string& detail = "");
 void SetupDepthBuffer(ImGui_ImplVulkanH_Window* wd);
 // The window's surface again after VK_ERROR_SURFACE_LOST_KHR.
 bool RebuildSurface(GLFWwindow* window);
-// The procedural sky's maps for a sun (azimuth, elevation) degrees.
-IBLTextures* SkyEnvironment(double azimuthDeg, double elevationDeg);
+// The procedural sky's maps for a sun `elevationDeg` up at azimuth 0; a
+// still turns them to its sun's azimuth with its envRotation.
+IBLTextures* SkyEnvironment(double elevationDeg);
 
 namespace gpuowners {
 

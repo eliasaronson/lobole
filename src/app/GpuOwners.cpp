@@ -190,7 +190,7 @@ std::unique_ptr<IBLTextures> g_IBLTextures;
 // The procedural sky's maps (render_still backdrop: sky), for the one sun
 // they were built for. Built on first use: most sessions never ask for one.
 static std::unique_ptr<IBLTextures> g_SkyIBL;
-static std::pair<long, long> g_SkyIBLKey{-1, -1};
+static long g_SkyIBLKey = -1;
 // LOBOLE_RENDERER and LOBOLE_FAULT, read once at start (app/StartupReport.h).
 startup::RendererChoice g_RendererChoice = startup::RendererChoice::Automatic;
 startup::Fault g_Fault;
@@ -1183,16 +1183,18 @@ static void CleanupVulkanWindow() {
                                   g_Allocator);
   g_DepthRenderPass = VK_NULL_HANDLE;
 }
-// The sky's maps for a sun at (azimuth, elevation) degrees
+// The sky's maps for a sun `elevationDeg` up, standing at azimuth 0 (+X)
 // (docs/rendering/still-render.md#the-sky): the image generated, then
 // convolved exactly as the HDRI is (about 0.2 s, so not cached on disk). The
-// sun is rounded to a tenth of a degree first, so the key and the pixels
-// agree. One sky is held at a time; a different sun replaces it behind a
-// wait-idle, since a still that used the old one has ended by the time
-// another can ask.
-IBLTextures* SkyEnvironment(double azimuthDeg, double elevationDeg) {
-  const std::pair<long, long> key{std::lround(azimuthDeg * 10.0),
-                                  std::lround(elevationDeg * 10.0)};
+// sky is symmetric about the sun's vertical plane, so a sun at any other
+// azimuth is this sky turned about Z, which the still does with its
+// envRotation: a sun that follows the camera asks for no new maps. The
+// elevation is rounded to a tenth of a degree first, so the key and the
+// pixels agree. One sky is held at a time; another elevation replaces it
+// behind a wait-idle, since a still that used the old one has ended by the
+// time another can ask.
+IBLTextures* SkyEnvironment(double elevationDeg) {
+  const long key = std::lround(elevationDeg * 10.0);
   if (g_SkyIBL && key == g_SkyIBLKey)
     return g_SkyIBL.get();
   if (g_SkyIBL) {
@@ -1200,10 +1202,8 @@ IBLTextures* SkyEnvironment(double azimuthDeg, double elevationDeg) {
     g_SkyIBL->Shutdown(g_Device);
     g_SkyIBL.reset();
   }
-  const double az = glm::radians(key.first / 10.0);
-  const double el = glm::radians(key.second / 10.0);
-  const glm::vec3 sun(static_cast<float>(std::cos(el) * std::cos(az)),
-                      static_cast<float>(std::cos(el) * std::sin(az)),
+  const double el = glm::radians(key / 10.0);
+  const glm::vec3 sun(static_cast<float>(std::cos(el)), 0.0f,
                       static_cast<float>(std::sin(el)));
   const auto t0 = std::chrono::steady_clock::now();
   IBLPrecompute ibl;
@@ -1214,8 +1214,7 @@ IBLTextures* SkyEnvironment(double azimuthDeg, double elevationDeg) {
     LOG_ERROR("IBL: the sky's maps could not be uploaded");
     return nullptr;
   }
-  LOG_INFO("IBL: sky for sun azimuth {:.1f}, elevation {:.1f} deg in {:.2f} s",
-           key.first / 10.0, key.second / 10.0,
+  LOG_INFO("IBL: sky for sun elevation {:.1f} deg in {:.2f} s", key / 10.0,
            std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
                .count());
   g_SkyIBL = std::move(tex);
@@ -1227,7 +1226,7 @@ static void ShutdownSkyEnvironment() {
   if (g_SkyIBL)
     g_SkyIBL->Shutdown(g_Device);
   g_SkyIBL.reset();
-  g_SkyIBLKey = {-1, -1};
+  g_SkyIBLKey = -1;
 }
 // A renderer whose Initialize failed — or that LOBOLE_FAULT=renderer_init:
 // <name> says failed — is NAMED, in App().renderer.missing (the menu bar's
@@ -1523,7 +1522,7 @@ const Row kRows[] = {
      [] { g_RayTracingRenderer.reset(); }},
     // The sky's maps are made on first use (most sessions never ask); the
     // row forgets which sun they were for.
-    {"g_SkyIBL", Row::Both, false, [] { g_SkyIBLKey = {-1, -1}; },
+    {"g_SkyIBL", Row::Both, false, [] { g_SkyIBLKey = -1; },
      ShutdownSkyEnvironment},
 };
 constexpr size_t kRowCount = std::size(kRows);

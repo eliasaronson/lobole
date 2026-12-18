@@ -53,7 +53,7 @@ struct RendererSet {
   RayTracingRenderer* rayTracer = nullptr;
   FaceSelector* faceSelector = nullptr;
   IBLTextures* ibl = nullptr;
-  std::function<IBLTextures*(double, double)> skyEnvironment;
+  std::function<IBLTextures*(double)> skyEnvironment;
 };
 
 // The ONE place AppState is pointed at renderers, at start-up and after a

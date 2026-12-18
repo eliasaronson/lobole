@@ -1154,9 +1154,12 @@ RTStillDesc MakeStillDesc(AppState& state, uint32_t width, uint32_t height,
                         static_cast<float>(std::sin(el)));
     // The sky is the world's, not the studio's: it does not turn with the
     // camera, and the key light IS the sun, so the shadow falls away from
-    // the disc the backdrop shows.
+    // the disc the backdrop shows. Its maps hold the sun at azimuth 0 and are
+    // turned to it here, so a sun that follows the camera builds no maps
+    // (0.3-0.4 s each, per moved camera before).
     desc.rig.key = sun;
-    desc.rig.envRotation = glm::mat3(1.0f);
+    desc.rig.envRotation = glm::mat3(glm::rotate(
+        glm::mat4(1.0f), static_cast<float>(-az), glm::vec3(0.0f, 0.0f, 1.0f)));
     // Outdoors the sun is most of the light. The sky gives about a third of
     // the studio HDRI's light, so at the studio key's strength the whole
     // still sat a stop under the studio one; at 2.5 times it a light grey
@@ -1164,8 +1167,7 @@ RTStillDesc MakeStillDesc(AppState& state, uint32_t width, uint32_t height,
     // bright with its form, and the shade side a sky-lit blue.
     desc.keyScale = 1.5f;
     ibl = state.skyEnvironment
-              ? state.skyEnvironment(*background.sunAzimuthDeg,
-                                     *background.sunElevationDeg)
+              ? state.skyEnvironment(*background.sunElevationDeg)
               : nullptr;
   }
   if (ibl) {
