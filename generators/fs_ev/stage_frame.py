@@ -719,8 +719,9 @@ def joint_rows(g, data, rules, laid=None):
     rules.append(R.report("T 3.16.3", all(
         r["bolts"].startswith(("2 x M8", "1 x M10")) for r in bj["joints"]),
         {r["member"]: r["bolts"] for r in bj["joints"]},
-        "two M8 8.8 and ISO 7093-1 washers at every bolted primary-"
-        "structure attachment but the main hoop's bracing (T 3.16.4)",
+        "two M8 8.8 with 2 mm washers (ISO 7093-1; ISO 8738 where the two "
+        "are in line) at every bolted primary-structure attachment but the "
+        "main hoop's bracing (T 3.16.4)",
         by="fs_joints"))
     rules.append(R.report("T 3.16.4", all(
         r["bolts"] == "1 x M10 8.8" for r in bj["joints"]
@@ -912,7 +913,7 @@ def joint_clashes(d, data, occ):
     return rows
 
 
-LIFT_TILT_DEG = 4.0      # a hoist's line (see lift_check)
+LIFT_TILT_DEG = J.LIFT_TILT_DEG      # a hoist's line (see lift_check)
 
 
 def lift_check(d, g, data, laid):
@@ -1087,8 +1088,8 @@ def main():
             {"choice": "accumulator lift-out path: the main hoop braces are "
              "BOLTED at both ends, one M10 8.8 on the tube centreline (T "
              "3.16.4), as are the rear top cross, its V's and the harness "
-             "plane V, and the harness struts (two M8 8.8 and ISO 7093-1 "
-             "washers an end, T 3.16.3: they crossed over the container); "
+             "plane V, and the harness struts (two M8 8.8 and washers an "
+             "end, T 3.16.3: they crossed over the container); "
              "each is a tongue in the member's end between two cheeks "
              "welded to the node, open along the member's way out, and "
              "checked at 30 kN (T 3.16.1). Routing the "

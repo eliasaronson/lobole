@@ -62,8 +62,10 @@ def bolted_joints(g, laid):
         m, k = j["member"], LUG.KINDS[j["kind"]]
         n = len(k["bolts"])
         why = "T 3.16.4: main hoop bracing, one M10 8.8 on the tube's " \
-            "centreline" if n == 1 else "T 3.16.3: two M8 8.8, ISO 7093-1 " \
-            f"washers ({m.get('desc') or m['role']})"
+            "centreline" if n == 1 else "T 3.16.3: two M8 8.8, " + (
+                "in line along the member, ISO 8738" if k.get("along")
+                else "ISO 7093-1") + \
+            f" washers ({m.get('desc') or m['role']})"
         c = LUG.capacity(j, s_b, g)
         rows.append({"joint": j["name"], "member": m["name"],
                      "tube": f"{m['od']}x{m['wall']}",

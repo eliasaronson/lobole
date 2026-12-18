@@ -36,17 +36,56 @@ import fs_spec as S
 # to it: 3.3 mm over the cheeks' height) and the cheeks to the tube; tail:
 # what of the tongue is in the tube's slot (long, tall); washer: ISO 7093-1
 KINDS = {
-    # T 3.16.3: two M8 8.8
-    "two_m8": {"size": "M8", "tongue": 12.0, "cheek": 4.0,
+    # T 3.16.3: two M8 8.8, one over the other across the member. The
+    # cheeks 1/8 in 4130 sheet: what the fork's section at the node holds
+    # 30 kN with on the rear top's front V (30.7 kN; 3 mm carried 29.1);
+    # the tongue stays 12 (its bending at the tube's end: 11.1 held 27.7)
+    "two_m8": {"size": "M8", "tongue": 12.0, "cheek": 3.175,
                "o": (-25.0, 25.0), "bolts": (-12.5, 12.5), "e": 12.0,
                "end_gap": (4.0, 2.0), "tail": (24.0, 31.0),
                "washer": (24.0, 8.4, 2.0), "nut_h": 8.0},
+    # ... and 4 mm cheeks where 1/8 in does not hold (CHEEK_4: the rear top
+    # V's rear fork, its section at the node 29.8 kN at 1/8 in)
+    "two_m8_4": {"size": "M8", "tongue": 12.0, "cheek": 4.0,
+                 "o": (-25.0, 25.0), "bolts": (-12.5, 12.5), "e": 12.0,
+                 "end_gap": (4.0, 2.0), "tail": (24.0, 31.0),
+                 "washer": (24.0, 8.4, 2.0), "nut_h": 8.0},
+    # T 3.16.3: two M8 8.8 IN LINE along the member (`along`: each bolt's
+    # station past the first), for a node where something stands close
+    # under the member (INLINE): the bolts on the tube's axis (off it, the
+    # 30 kN would bend the tube at its end), the plates 13 mm under it and
+    # 26 over, the bolts 20 mm apart (2.4 holes) under ISO 8738 washers
+    # (15 mm across and 2 mm thick, T 3.16.3's backing: the 24 mm ISO
+    # 7093-1 would overlap there, and ISO 7089's 16 mm is 1.6 thick). Along the bolts
+    # the load's arm to the bars grows by half the pitch, and the bolts
+    # carry the cheeks' couple over the cheeks' spacing: a 16 mm tongue and
+    # 6 mm cheeks hold 31.1 kN (15 / 6: 29.7; 12 / 4 at 26 mm apart: 20.9).
+    # The tongue steps down to 12 mm at the tube's end, so the tube's slots
+    # are as wide as the other joints' (tail_t)
+    "two_m8_inline": {"size": "M8", "tongue": 16.0, "tail_t": 12.0,
+                      "cheek": 6.0, "o": (-13.0, 26.0),
+                      "bolts": (0.0, 0.0), "along": (0.0, 20.0),
+                      "e": 12.0, "end_gap": (4.0, 2.0),
+                      "tail": (24.0, 31.0), "washer": (15.0, 8.0, 2.0),
+                      "nut_h": 8.0},
     # T 3.16.4: one M10 8.8 on the tube's centreline (main hoop bracing)
     "one_m10": {"size": "M10", "tongue": 14.0, "cheek": 4.0,
                 "o": (-16.0, 30.0), "bolts": (0.0,), "e": 15.0,
                 "end_gap": (2.0, 2.0), "tail": (22.0, 31.0),
                 "washer": (30.0, 10.5, 2.5), "nut_h": 10.0},
 }
+# The ends whose joints have their bolts in line ((member's name's start,
+# which end)): at the harness strut's rear node its fork stood 25 mm under
+# the tube, in the rear rocker's pivot tab (README "The bolted joints")
+INLINE = (("Harness strut", "rear"),)
+CHEEK_4 = (("Rear top V rear (bolted)", "rear"),)
+# (Not the rear top V's at the rear top node, whose fork stands in the rear
+# anti-roll bar (x 1679, z 308) that runs under that V: in line, its joint
+# reaches too far along the short V (187 mm) for its tube's cut to stop
+# short of its middle (MIDDLE) or its fork to stay out of the
+# accumulator's way out (EV 5.3.1) where its tongue clears the main hoop
+# brace's fork at the node; README "The bolted joints")
+
 BAR = 6.0            # the bars between the cheeks, along o
 GAP = 0.5            # tongue to each cheek (a lug joint's running fit)
 CLEAR = 2.0          # a part that unbolts to any tube or joint beside it
@@ -57,6 +96,18 @@ def _unit(v):
     return np.asarray(v, float) / np.linalg.norm(v)
 
 
+def bolt_uo(k):
+    """Each bolt of a kind as (its station past the first, its offset
+    along o)."""
+    along = k.get("along") or (0.0,) * len(k["bolts"])
+    return list(zip(along, k["bolts"]))
+
+
+def span(k):
+    """The first bolt to the last, along the member."""
+    return float(max(k.get("along") or (0.0,)))
+
+
 def ends(g):
     """[{member, end, node, u, o, w, kind, name}] of every bolted end."""
     out = []
@@ -65,6 +116,12 @@ def ends(g):
         q = np.asarray(m["points"][1 if idx == 0 else -2], float)
         u = _unit(q - p)
         brace = m["name"].startswith("MH brace")
+        where = _where(g, m, idx)
+        inline = any(m["name"].startswith(a) and where == b
+                     for a, b in INLINE)
+        thick = any(m["name"].startswith(a) and where == b
+                    for a, b in CHEEK_4)
+
         # the way out: up for what lifts off the rear bay, outboard in the
         # plane of the two braces for a brace
         way = np.array([0.0, math.copysign(1.0, q[1] - p[1]) if idx == 0
@@ -74,9 +131,11 @@ def ends(g):
         out.append({"member": m, "end": idx, "p": p, "u": u, "o": o,
                     "w": np.cross(u, o),
                     "length": float(np.linalg.norm(q - p)),
-                    "kind": "one_m10" if brace else "two_m8",
+                    "kind": "one_m10" if brace else
+                    "two_m8_inline" if inline else
+                    "two_m8_4" if thick else "two_m8",
                     "head": brace and idx == 0,
-                    "name": f"{m['name']}, {_where(g, m, idx)}"})
+                    "name": f"{m['name']}, {where}"})
     return out
 
 
@@ -91,10 +150,10 @@ def _where(g, m, idx):
 
 
 def stations(j, s_b):
-    """The joint's stations along u with its bolts at s_b."""
+    """The joint's stations along u with its (first) bolts at s_b."""
     k = KINDS[j["kind"]]
     s0 = s_b - k["e"]                   # the tongue's end
-    s2 = s_b + k["e"]                   # the cheeks' end
+    s2 = s_b + span(k) + k["e"]         # the cheeks' end
     s3 = s2 + k["end_gap"][1]           # the tube's end
     return {"bolt": s_b, "tongue": s0, "spacer": s0 - k["end_gap"][0],
             "cheek": s2, "tube": s3, "tail": s3 + k["tail"][0]}
@@ -112,13 +171,19 @@ def boxes(j, s_b):
            "bar +": ((0.0, o1 - BAR, -wi), (s["spacer"], o1, wi)),
            "bar -": ((0.0, o0, -wi), (s["spacer"], o0 + BAR, wi)),
            "tongue": ((s["tongue"], o0, -t2), (s["tube"], o1, t2)),
-           "tail": ((s["tube"], -k["tail"][1] / 2.0, -t2),
-                    (s["tail"], k["tail"][1] / 2.0, t2))}
+           "tail": ((s["tube"], -k["tail"][1] / 2.0, -tail_t(k) / 2.0),
+                    (s["tail"], k["tail"][1] / 2.0, tail_t(k) / 2.0))}
     return out
 
 
+def tail_t(k):
+    """The tongue's tail in the tube's slots: as thick as the tongue, or
+    stepped down to `tail_t` at the tube's end."""
+    return k.get("tail_t", k["tongue"])
+
+
 def grip(kind):
-    """Head face to nut face, the two ISO 7093-1 washers with it."""
+    """Head face to nut face, the two washers with it."""
     k = KINDS[kind]
     return k["tongue"] + 2 * GAP + 2 * k["cheek"] + 2 * k["washer"][2]
 
@@ -145,11 +210,12 @@ def _bolt_points(j, s_b, step=20, n=8):
     ro = k["washer"][0] / 2.0
     a = np.radians(np.arange(0, 360, step))
     out = []
-    for oo in k["bolts"]:
+    for du, oo in bolt_uo(k):
         for r, w0, w1 in ((ro, -half, half),
                           (0.62 * ro, -half - k["nut_h"], half + k["nut_h"] + 3.0)):
             for w in np.linspace(w0, w1, n):
-                out.append(np.stack([s_b + r * np.cos(a), oo + r * np.sin(a),
+                out.append(np.stack([s_b + du + r * np.cos(a),
+                                     oo + r * np.sin(a),
                                      np.full_like(a, w)], -1))
     return np.concatenate(out)
 
@@ -171,10 +237,12 @@ def _bolt_capsules(j, s_b):
     half = grip(j["kind"]) / 2.0
     ro = k["washer"][0] / 2.0
     out = []
-    for oo in k["bolts"]:
-        out.append((_axis(j, oo, s_b, -half), _axis(j, oo, s_b, half), ro))
-        out.append((_axis(j, oo, s_b, -half - k["nut_h"]),
-                    _axis(j, oo, s_b, half + k["nut_h"] + 3.0), 0.62 * ro))
+    for du, oo in bolt_uo(k):
+        out.append((_axis(j, oo, s_b + du, -half),
+                    _axis(j, oo, s_b + du, half), ro))
+        out.append((_axis(j, oo, s_b + du, -half - k["nut_h"]),
+                    _axis(j, oo, s_b + du, half + k["nut_h"] + 3.0),
+                    0.62 * ro))
     return out
 
 
@@ -301,6 +369,26 @@ def joint_section(j, s_b, g, after=1.0):
             for b, pts in out.items()}
 
 
+LIFT_TILT_DEG = 4.0   # the accumulator's way out: a hoist's line, this far
+#                       rearward of plumb (stage_frame.lift_check)
+LIFT_CLEAR = 1.5      # mm a fork that stays keeps off its column
+
+
+def in_lift(pts):
+    """How far the deepest of `pts` stands inside the column the
+    accumulator's box sweeps on its way out (EV 5.3.1, LIFT_TILT_DEG),
+    LIFT_CLEAR included, across the car (mm, > 0 inside), or None."""
+    box = S.ACCUMULATOR_BOX
+    t = math.tan(math.radians(LIFT_TILT_DEG))
+    pts = np.asarray(pts, float)
+    dx = np.maximum(pts[:, 2] - box["z"][1], 0.0) * t
+    hit = (pts[:, 2] > box["z"][0]) & (pts[:, 0] >= box["x"][0] + dx) & \
+        (pts[:, 0] <= box["x"][1] + dx)
+    dy = box["y"][1] + LIFT_CLEAR - np.abs(pts[hit, 1])
+    dy = dy[dy > 0.0]
+    return float(dy.max()) if len(dy) else None
+
+
 def conflicts(j, s_b, g, placed):
     """Why the joint cannot stand with its bolts at s_b ([] where it can):
     its moving points against every other tube near (a bolted member from
@@ -320,6 +408,10 @@ def conflicts(j, s_b, g, placed):
     fork = np.concatenate([_world(j, _grid(*bx[b])) for b in FORK
                            if b in bx])
     allp = np.concatenate(list(mv.values()) + [fork])
+    if j.get("host") is None:
+        deep = in_lift(fork)
+        if deep is not None:
+            why.append(f"fork {deep:.1f} mm in the accumulator's way out")
     for m in j["near"]:
         trim = trims.get(id(m), {})
         if _tube_gap(allp, m, trim) >= CLEAR:
@@ -417,6 +509,9 @@ def laid():
     return S.code_memo("fs_lugs.laid", _laid)
 
 
+MIDDLE = 0.5      # of a member's length: where its tube's cut must stop
+
+
 def layout(g, reach=120):
     """Every joint with its bolts as near its node as it can stand, the
     left side's and their mirror images: the ends at one node are placed
@@ -457,9 +552,15 @@ def layout(g, reach=120):
                            + k["end_gap"][0])
             ss = []
             for s in range(lo, reach):
+                # (the tube cut no further than its middle: the app knows
+                # a member's body by its wall over the middle 30-70 % of
+                # its path, `MemberBodies`, so a short member's joint
+                # cannot take more; it beats the beam study's map)
+                if stations(j, s)["tube"] >= MIDDLE * j["length"]:
+                    break
                 if stands(j, s):
                     ss.append(s)
-                    if len(n) == 1 or len(ss) == 25:
+                    if len(n) == 1 or len(ss) == 60:
                         break
             if not ss:
                 raise ValueError(f"{j['name']}: no place for its joint: "
@@ -593,6 +694,18 @@ def capacity(j, s_b, g):
     plane = J.bolt_shear(size, 1)
     eo = min(k["o"][1] - max(k["bolts"]), min(k["bolts"]) - k["o"][0])
     edge = min(k["e"], eo) - d0 / 2.0
+    # bolts in line: each line's tear-out runs from its end to the first
+    # hole and on between the holes; the most holes in one section; the
+    # load put through the group's middle along the member
+    rows = {}
+    for du, oo in bolt_uo(k):
+        rows.setdefault(oo, []).append(du)
+    tear = sum(edge + sum(b - a - d0 for a, b in zip(sorted(v), sorted(v)[1:]))
+               for v in rows.values())
+    across = max(sum(1 for du2, _ in bolt_uo(k) if du2 == du)
+                 for du, _ in bolt_uo(k))
+    mid = s_b + span(k) / 2.0
+    last = s_b + span(k)
     weld = _root_weld(j, s_b, g)
     at = np.array([w[0] for w in weld])
     L = np.array([w[1] for w in weld])
@@ -605,7 +718,7 @@ def capacity(j, s_b, g):
         return float((L * tc * suw / np.sqrt(c * c + 3.0 * (1.0 - c * c)))
                      .sum())
     cen = (at * L[:, None]).sum(0) / L.sum()
-    arm = s_b - cen[0]
+    arm = mid - cen[0]
     # in the cheeks' plane: the weld's shear and moment together
     rel = at - cen
     rho = np.hypot(*rel.T)
@@ -615,24 +728,25 @@ def capacity(j, s_b, g):
     m_p = 2 * float((L * tc * rho * suw
                      / np.sqrt(c * c + 3.0 * (1.0 - c * c))).sum())
     v_p = 2 * line((0.0, 1.0))
-    tip = s_b - s["spacer"]
+    tip = mid - s["spacer"]
     # the fork's box section (cheeks and bars), at the welded tubes' end
     z_box = H * tc * h + 2 * BAR * (tt + 2 * GAP) ** 2 / 4.0
     throat = min(0.7 * 3.0, wall)
     tail = k["tail"][0]
-    lines = 4 * tail + 2 * tt               # along both slots, round the end
-    a_net = (math.pi * (od - wall) - 2 * tt) * wall
+    tl = tail_t(k)
+    lines = 4 * tail + 2 * tl               # along both slots, round the end
+    a_net = (math.pi * (od - wall) - 2 * tl) * wall
     along = {
         "bolts in double shear": n * 2 * plane,
         "bolts bearing in the cheeks": n * 2 * 2.5 * su * d * tc,
         "bolts bearing in the tongue": n * 2.5 * su * d * tt,
-        "tongue tear-out": n * 2 * edge * tt * su / r3,
-        "cheeks' tear-out": n * 2 * 2 * edge * tc * su / r3,
-        "tongue's net section": (H - n * d0) * tt * su,
-        "cheeks' net section": (H - n * d0) * 2 * tc * su,
+        "tongue tear-out": 2 * tear * tt * su / r3,
+        "cheeks' tear-out": 2 * 2 * tear * tc * su / r3,
+        "tongue's net section": (H - across * d0) * tt * su,
+        "cheeks' net section": (H - across * d0) * 2 * tc * su,
         "tongue's weld in the tube's slots": lines * throat * suw / r3,
         "tube's net section at the slots": a_net * suw
-        / (1.0 - 2 * tt / lines),
+        / (1.0 - 2 * tl / lines),
         "fork's weld to the node": 2 * line((1.0, 0.0))}
     way_out = {
         "bolts in double shear": n * 2 * plane,
@@ -642,10 +756,11 @@ def capacity(j, s_b, g):
     bolt_axis = {
         "the cheeks' couple through the bolts": n * plane * h / tip,
         "the cheeks' shear": H * tc * su / r3,
+        # (from the bolts nearest the tube: there the cheeks clamp it)
         "tongue's bending at the tube's end": H * tt * tt / 4.0 * suw
-        / (s["tube"] - s_b),
+        / (s["tube"] - last),
         "fork's section at the node": z_box * suw
-        / max(s_b - root(j, s_b), 1.0),
+        / max(mid - root(j, s_b), 1.0),
         "fork's weld to the node": 2 * float(L.sum()) * tc * suw / r3}
     cases = {"along the member": along, "along the way out": way_out,
              "along the bolts": bolt_axis}
@@ -661,7 +776,7 @@ def capacity(j, s_b, g):
 
 # --- the bodies --------------------------------------------------------------
 PARTS = {"forks": "Frame joint forks", "tongues": "Frame joint tongues",
-         "washers": "Frame joint washers (ISO 7093-1)"}
+         "washers": "Frame joint washers (ISO 7093-1, ISO 8738)"}
 CUT = 0.08              # a cut plate short of its tube (fs_systems.WELD_GAP)
 SLOT_GAP = 0.1          # the tongue's tail in the tube's slot, a side
 LOOK = {"color": [0.30, 0.012, 0.010], "roughness": 0.35, "metallic": 0.2}
@@ -720,6 +835,22 @@ def _plate(b, j, name, box):
                    _rect(u0, u1, o0, o1), w1 - w0)
 
 
+def fork_tools(prism, j, s_b, name):
+    """The joint's fork (its cheeks and bars, uncut by the node's tubes)
+    as solids, `prism(name, origin, normal, u_axis, entities, depth)`
+    making each: what a part welded on the frame beside it is cut round
+    (fs_suspension.fork_cut)."""
+    out = []
+    for p, ((u0, o0, w0), (u1, o1, w1)) in boxes(j, s_b).items():
+        if p not in FORK:
+            continue
+        if np.cross(j["w"], j["u"]) @ j["o"] < 0.0:
+            o0, o1 = -o1, -o0
+        out.append(prism(f"{name} {p}", j["p"] + w0 * j["w"], j["w"],
+                         j["u"], _rect(u0, u1, o0, o1), w1 - w0))
+    return out
+
+
 def _axis(j, oo, s_b, w):
     return j["p"] + s_b * j["u"] + oo * j["o"] + w * j["w"]
 
@@ -736,9 +867,9 @@ def _holes(b, j, s_b, body, name, half):
     """The joint's bolt holes through `body`."""
     import fs_joints as J
     k = KINDS[j["kind"]]
-    for i, oo in enumerate(k["bolts"]):
+    for i, (du, oo) in enumerate(bolt_uo(k)):
         t = _cylinder(b, f"{name} drill {i + 1}",
-                      _axis(j, oo, s_b, -half - 2.0), j["w"],
+                      _axis(j, oo, s_b + du, -half - 2.0), j["w"],
                       2 * half + 4.0, J.D0[k["size"]] / 2.0)
         body = b.boolean(name, body, t, "subtract")
     return body
@@ -846,7 +977,8 @@ def build_tongues(d, g, laid):
 
 def build_washers(d, laid):
     """T 3.16.3's washers, one under each head and each nut: loose parts of
-    the joint (a standard one is ISO 7089, 16 mm across)."""
+    the joint (ISO 7093-1, 24 mm across; ISO 8738, 15 mm, where the two
+    are in line)."""
     from fs_accumulator import circle
     part = PARTS["washers"]
     d.call("add_part", name=part)
@@ -856,10 +988,10 @@ def build_washers(d, laid):
         k = KINDS[j["kind"]]
         od, bore, t = k["washer"]
         half = grip(j["kind"]) / 2.0
-        for oo in k["bolts"]:
+        for du, oo in bolt_uo(k):
             for w in (-half, half - t):
                 nm = f"{j['name']}, washer {len(names) + 1}"
-                b.prism(nm, _axis(j, oo, s_b, w), j["w"], j["u"],
+                b.prism(nm, _axis(j, oo, s_b + du, w), j["w"], j["u"],
                         [circle((0.0, 0.0), od / 2.0),
                          circle((0.0, 0.0), bore / 2.0)], t)
                 names.append(nm)
@@ -869,6 +1001,75 @@ def build_washers(d, laid):
         {"method": "set_material", "params": {"body": i,
                                               "material": "steel"}}
         for i in range(len(bodies))]}, timeout=300.0)
+
+
+# The joints' bolts and nuts as the car places them (fs_car_mount via
+# fs_mount.bolt: fit_fastener, an ISO 4017 head and its lock nut): sharp
+# hexes, a corner on the part's own +y, each turned onto its axis by the
+# shortest rotation of its +z (the app's fastener placement). Across flats
+# and the head's height, ISO 4017.
+HEX = {"M8": {"s": 13.0, "k": 5.3}, "M10": {"s": 16.0, "k": 6.4}}
+
+
+def align_z(to):
+    """(x, y, z) of a fastener whose +z is turned onto `to` by the
+    shortest rotation, as the app places one."""
+    z, t = np.array([0.0, 0.0, 1.0]), _unit(to)
+    c = float(z @ t)
+    if c > 0.999999:
+        return np.eye(3)
+    if c < -0.999999:                   # 180 degrees about x
+        return np.diag([1.0, -1.0, -1.0])
+    ax = np.cross(z, t)
+    s_ = float(np.linalg.norm(ax))
+    ax = ax / s_
+    K = np.array([[0.0, -ax[2], ax[1]], [ax[2], 0.0, -ax[0]],
+                  [-ax[1], ax[0], 0.0]])
+    return np.eye(3) + s_ * K + (1.0 - c) * K @ K     # columns: x, y, z
+
+
+def _hex(b, name, face, R, s, z0, z1):
+    """A hex prism in a fastener's frame R (columns x, y, z), its corners
+    on y, from z0 to z1 along z off `face`."""
+    from fs_accumulator import _poly
+    rc = s / math.sqrt(3.0)
+    pts = [(rc * math.cos(math.radians(a)), rc * math.sin(math.radians(a)))
+           for a in range(30, 360, 60)]
+    return b.prism(name, np.asarray(face, float) + z0 * R[:, 2], R[:, 2],
+                   R[:, 0], _poly(pts), z1 - z0)
+
+
+def hardware_tools(b, j, s_b, name):
+    """The joint's bolts, nuts and washers as solids, as the car holds
+    them (`bolts`, fs_car_mount), features of the active part added to the
+    batch `b`: [refs]. What a seal round the joint is cut by (the
+    firewall's grommet, stage_controls)."""
+    import susp_hardware as HW
+    import fs_joints as J
+    k = KINDS[j["kind"]]
+    size, hx = k["size"], HEX[k["size"]]
+    g_ = grip(j["kind"])
+    L = HW.bolt_length(g_, size)
+    m = HW.lock_nut(size)[1]
+    out = []
+    for i, bo in enumerate(bolts([(j, s_b)])):
+        head, o = np.asarray(bo["head"], float), _unit(bo["out"])
+        Rh, Rn = align_z(-o), align_z(o)
+        nut = head - o * g_
+        out.append(_hex(b, f"{name} head {i + 1}", head, Rh, hx["s"],
+                        -hx["k"], 0.0))
+        out.append(_cylinder(b, f"{name} shank {i + 1}", head, -o, L,
+                             J.D[size] / 2.0))
+        out.append(_hex(b, f"{name} nut {i + 1}", nut, Rn, hx["s"], -m,
+                        0.0))
+    od, _, t = k["washer"]
+    half = g_ / 2.0
+    for i, (du, oo) in enumerate(bolt_uo(k)):
+        for w in (-half, half - t):
+            out.append(_cylinder(b, f"{name} washer {i + 1}",
+                                 _axis(j, oo, s_b + du, w), j["w"], t,
+                                 od / 2.0))
+    return out
 
 
 def trim_members(d, laid):
@@ -882,7 +1083,7 @@ def trim_members(d, laid):
         nm = j["member"]["name"]
         s, k = stations(j, s_b), KINDS[j["kind"]]
         r = j["member"]["od"] / 2.0 + 3.0
-        w = k["tongue"] / 2.0 + SLOT_GAP
+        w = tail_t(k) / 2.0 + SLOT_GAP
         tool = _plate(b, j, j["name"] + ", cut off",
                       ((-40.0, -r, -r), (s["tube"], r, r)))
         tool = b.boolean(j["name"] + ", cut off and slot", tool, _plate(
@@ -909,9 +1110,10 @@ def obstacles(laid):
         out.append((j["name"], "frame joint", segs, 1.0))
         k = KINDS[j["kind"]]
         half = grip(j["kind"]) / 2.0 + k["nut_h"] + 3.0
-        for oo in k["bolts"]:
+        for du, oo in bolt_uo(k):
             out.append((f"{j['name']} bolt", "frame joint",
-                        [(_axis(j, oo, s_b, -half), _axis(j, oo, s_b, half))],
+                        [(_axis(j, oo, s_b + du, -half),
+                          _axis(j, oo, s_b + du, half))],
                         k["washer"][0] / 2.0))
     return out
 
@@ -925,9 +1127,9 @@ def bolts(laid):
         half = grip(j["kind"]) / 2.0
         side = 1.0 if j["w"] @ np.array(
             [0.3, math.copysign(1.0, j["p"][1] + 1e-6), 0.0]) > 0 else -1.0
-        for i, oo in enumerate(k["bolts"]):
+        for i, (du, oo) in enumerate(bolt_uo(k)):
             out.append({"name": f"{j['name']}, {k['size']} {i + 1}",
                         "joint": j["name"], "size": k["size"],
                         "grip": grip(j["kind"]), "out": side * j["w"],
-                        "head": _axis(j, oo, s_b, side * half)})
+                        "head": _axis(j, oo, s_b + du, side * half)})
     return out

@@ -1226,10 +1226,13 @@ SOURCES = [
     (NOSE_BRACKETS, _m("machined", "steel wedge blocks, tapped M5")),
     (LUG.PARTS["forks"], _m("weldment", "4130 plate, laser-cut cheeks and "
                             "bars, welded to the node in the frame's jig")),
-    (LUG.PARTS["tongues"], _m("weldment", "4130 plate 12 and 14 mm, laser-cut, "
-                              "slotted into the tube's end and welded")),
-    (LUG.PARTS["washers"], _b("any (ISO 7093-1 washers)", "ISO 7093-1 M8 / "
-                              "M10, 200 HV", why="T 3.16.3's washers")),
+    (LUG.PARTS["tongues"], _m("weldment", "4130 plate 12, 14 and 16 mm, "
+                              "laser-cut, slotted into the tube's end and "
+                              "welded")),
+    (LUG.PARTS["washers"], _b("any (ISO 7093-1 and ISO 8738 washers)",
+                              "ISO 7093-1 M8 / M10, 200 HV, and ISO 8738 "
+                              "8, 160 HV (the bolts in line)",
+                              why="T 3.16.3's washers")),
     ("Frame", _m("tube", "4130 tubes, the frame stage's cut list and bend "
                  "schedule")),
     ("tab_", _m("weldment", "4130 ears and spacer bosses welded (the "
