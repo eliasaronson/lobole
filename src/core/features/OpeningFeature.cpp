@@ -136,6 +136,7 @@ std::mutex g_beforeMutex;
 std::deque<std::pair<size_t, std::shared_ptr<const std::vector<Body>>>>
     g_before;
 size_t g_beforeRebuilds = 0;
+size_t g_beforeExecuted = 0; // the features those rebuilds executed
 } // namespace
 
 std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
@@ -157,9 +158,14 @@ std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
       if (h == hash)
         return bodies;
   g_beforeRebuilds++;
-  Document copy(doc);
-  copy.SetRollback(static_cast<int>(index));
-  auto bodies = std::make_shared<const std::vector<Body>>(copy.GetBodies());
+  // The document's own bodies, adopted (nothing executes), then the
+  // history up to the feature: a plain copy rebuilt the whole of it first,
+  // the feature and all after it included.
+  const std::unique_ptr<Document> copy = Document::CopyWithGeometry(doc);
+  g_beforeExecuted += copy->LastRegenStats().executed;
+  copy->SetRollback(static_cast<int>(index));
+  g_beforeExecuted += copy->LastRegenStats().executed;
+  auto bodies = std::make_shared<const std::vector<Body>>(copy->GetBodies());
   if (hash != 0) {
     g_before.emplace_back(hash, bodies);
     if (g_before.size() > 8)
@@ -171,4 +177,9 @@ std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
 size_t BodiesBeforeRebuilds() {
   std::lock_guard lock(g_beforeMutex);
   return g_beforeRebuilds;
+}
+
+size_t BodiesBeforeExecuted() {
+  std::lock_guard lock(g_beforeMutex);
+  return g_beforeExecuted;
 }

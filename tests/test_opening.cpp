@@ -1488,3 +1488,42 @@ TEST_CASE("A bad allowance is refused by the loader and the rule both, "
     }
   }
 }
+
+TEST_CASE("The bodies before an Opening feature are rebuilt from the "
+          "history before it alone",
+          "[opening]") {
+  // A part an open installed from saved geometry has no regeneration cache
+  // to read them from: its history up to the feature is rebuilt on a copy.
+  // The copy rebuilt its whole history first -- the feature, everything
+  // after it, on the FS car's undertray a heavy fillet inline -- and then
+  // rolled back.
+  Document doc;
+  doc.AddFeature(std::make_unique<BoxFeature>("Plate", glm::dvec3(0.0),
+                                              120.0 + 0.125, 80.0, 3.0));
+  doc.AddFeature(std::make_unique<BoxFeature>("Tab", glm::dvec3(0, 0, 3.0),
+                                              10.0, 10.0, 10.0));
+  auto open = std::make_unique<OpeningFeature>("Openings");
+  open->bodyId = doc.GetFeature(0)->GetId();
+  doc.AddFeature(std::move(open));
+  for (int k = 0; k < 3; k++) // after it
+    doc.AddFeature(std::make_unique<BoxFeature>(
+        "After " + std::to_string(k), glm::dvec3(200.0 + 20.0 * k, 0, 0), 5.0,
+        5.0, 5.0));
+  REQUIRE(doc.Regenerate());
+  // as an open leaves it: the tip alone, nothing before the feature
+  const std::unique_ptr<Document> baked = Document::CopyWithGeometry(doc);
+  REQUIRE(baked->CachedBodiesAfter(1) == nullptr);
+  const size_t rebuilds = BodiesBeforeRebuilds();
+  const size_t executed = BodiesBeforeExecuted();
+  const auto before = BodiesBefore(*baked, 2);
+  REQUIRE(BodiesBeforeRebuilds() == rebuilds + 1);
+  CHECK(BodiesBeforeExecuted() - executed == 2); // the two before it
+  REQUIRE(before->size() == 2);
+  const std::vector<Body>* inPlace = doc.CachedBodiesAfter(1);
+  REQUIRE(inPlace != nullptr);
+  for (size_t i = 0; i < 2; i++) {
+    CHECK((*before)[i].createdBy == (*inPlace)[i].createdBy);
+    CHECK_THAT((*before)[i].shape.Volume(),
+               WithinRel((*inPlace)[i].shape.Volume(), 1e-12));
+  }
+}

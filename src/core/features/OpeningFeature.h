@@ -73,3 +73,5 @@ std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
 // How many times BodiesBefore rebuilt a history on a copy in this process:
 // what a test counts.
 size_t BodiesBeforeRebuilds();
+// ...and how many features those rebuilds executed.
+size_t BodiesBeforeExecuted();
