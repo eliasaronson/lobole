@@ -8,13 +8,7 @@ moving generators/fs_ev onto them.
 
 ## Problem
 
-`fs_frame_beam.size` (:874) sizes the frame in Python: the Euler ratio worked
-out there from each member's end nodes' motion, each case's allowable kept in
-a table beside it, every round rebuilding every Pipe it changed and reading
-every study back over the RPC. The app holds all of it now, and two readings
-of one frame can drift.
-
-fs_ev also still computes `analyse_roll`/`analyse_heave` in Python and
+fs_ev still computes `analyse_roll`/`analyse_heave` in Python and
 writes the numbers into `susp_*` variables, and runs `fs_dynamics.solve`
 (:785) and `fs_hardpoints` (:1029-:2000) as searches of its own.
 
@@ -26,19 +20,6 @@ One evaluation of a corner on the sweep's copies (skeleton variables moved,
 the assembly re-solved over 25 samples, ten readings taken), timed. It
 sizes what `optimize` over the hardpoints can afford, and decides the last
 step of the car below.
-
-### The frame
-
-`fs_frame_beam.add_studies` states what each study allows (`set_study
-{allowable_mpa, buckling_safety_factor}`: 290 MPa and 1.5 on the design
-studies, each rule case its own 180 or 300 MPa), so the beam rows and their
-requirements judge what `need_ratios` does. `size` becomes `size_members
-{apply: true}` over the design studies and the rule study, with `LADDERS` as
-its ladders, the left and right pairs as its groups and the torsional
-stiffness requirement as its `stiffness`; `stage_frame.size_members` writes
-fs_frame_sizes.json from its answer. `member_rows`, `_buckling_lengths`,
-`_end_nodes`, `need_ratios`, `_relieve` and `_stiffen` go, and the receipt
-reads the rows' `stress_ratio` and `buckling_ratio`.
 
 ### The suspension and the dynamics
 
@@ -55,8 +36,7 @@ such a part is not swept (docs/requirements/README.md#not-done).
 ## Files
 
 1. src/core/DesignSweep.cpp (links between the copies, for the skeleton).
-2. generators/fs_ev/fs_frame_beam.py, stage_frame.py, stage_suspension.py,
-   fs_dynamics.py, fs_hardpoints.py.
+2. generators/fs_ev/stage_suspension.py, fs_dynamics.py, fs_hardpoints.py.
 3. generators/fs_ev/README.md, docs/requirements/README.md, docs/roadmap.md.
 
 No format change: a search writes nothing but variables and Pipe sizes.
@@ -68,6 +48,4 @@ No format change: a search writes nothing but variables and Pipe sizes.
 - `refused_calls_smoke`, `rpc_units_gate`, `tools/test-fast.sh`,
   `tools/ctest -L 'fem|requirements'`.
 - fs_ev: the app's roll-centre, anti and Ackermann requirements agree
-  with the receipt's Python numbers before the Python goes; the sized
-  frame matches `fs_frame_beam.size`'s within one ladder step a member,
-  each difference explained.
+  with the receipt's Python numbers before the Python goes.

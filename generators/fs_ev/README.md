@@ -404,7 +404,8 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_systems.py` | the systems round's layout as data: the inverters and their TS bay, the cooling, the LV battery and electronics, the shutdown circuit's parts, the dash, the accelerator, the harness; every part's source, its weld-on tabs, fasteners and joints |
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`); the brake test's lock forces (`lock_forces`, IN 11.1.1: [the brake test](#the-brake-test-in-111)) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
-| `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
+| `fs_lugs.py` | the frame's bolted joints as parts: where each fork and tongue stands, its bodies, what it carries ([the bolted joints](#the-bolted-joints)) |
+| `fs_joints.py` | the frame's bolted joints as rows (T 3.16.1's 30 kN in any direction as `fs_lugs`' capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts, the pedal pivots, the clevis pins, the wing-stay turnbuckles and the accumulator's pre-drilled brackets/rivnuts/inserts stay direct `add_fastener` / point fits where pattern mates do not apply (mechanisms, blind inserts or pre-drilled parts shared across stage documents). Every pattern-compatible bolted joint across the bodywork panels/shells, cockpit (tabs and master cylinders), aero mounts, brakes, HV, loom, cooling and systems uses hole patterns: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` / `pattern_batch` draws each joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into each mating/spacer part (`facing: same`), mates them by `add_mate {patterns}` in the lowest assembly holding both and fills every hole there (the body panels' own patterns are `fs_bodywork`'s). Those pattern joints have no coordinate fallback: a refusal stops the build |
 | `fs_critical.py` | T 10 from the screws as placed (no app): which are critical (T 10.1.1, by the parts they join), their grade and type, their locking (lock nuts, or the declared safety wire where tapped: `LOCKS`), the thread past every lock nut, the rod ends and spherical bearings, what touches the ground first; each check with its negative control ([critical fasteners](#the-systems)) |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the hoops' plates; stage_systems reports them (the TSAL's visibility, the envelopes' contents and the plain water's lines are `fs_sight`'s) |
@@ -916,17 +917,17 @@ total the app shows for `Car` is the receipt's.
   the frame's EV 5.5.8 case carries, and with the driver the CoG's z <=
   270 mm and its x in 51-55 % of the wheelbase (45-49 % on the front
   axle). `car_mass` reports their states; the car and the frame miss
-  (the car by 53.2 kg, the frame by 13.9: [Mass round](#mass-round)
+  (the car by 61.6 kg, the frame by 18.9: [Mass round](#mass-round)
   says why), the others pass.
 
 | what | value | target | result |
 |---|---|---|---|
-| mass without driver, modelled parts | 257.5 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled (since the mass budget, a mass item in the total) | 258.2 kg | <= 205 | miss |
-| mass with driver | 333.2 kg | | |
-| CoG with driver (x from the front axle, z up) | 820.3, 1.7, 261.0 mm | z <= 270 | pass |
-| CoG without driver | 902.1, 2.2, 231.2 mm | | |
-| front / rear, with driver | 46.7 / 53.3 % | 45-49 % front | pass |
+| mass without driver, modelled parts | 265.9 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
+| the same plus a 0.7 kg allowance for what is not modelled (since the mass budget, a mass item in the total) | 266.6 kg | <= 205 | miss |
+| mass with driver | 341.6 kg | | |
+| CoG with driver (x from the front axle, z up) | 835.0, 1.7, 264.9 mm | z <= 270 | pass |
+| CoG without driver | 918.4, 2.1, 237.0 mm | | |
+| front / rear, with driver | 45.7 / 54.3 % | 45-49 % front | pass |
 | tilt (T 2.9.3): the tallest driver (104.5 kg), the fluids full, the roll the springs, bars and tires allow (`fs_tilt`, cov2) | the front lifts at 65.2 deg (the rigid car 65.5) | 60 deg | pass |
 | lowest non-tire point, static with driver | 35.5 mm (the catch cans' vent hoses; the undertray 36.0, the front wing 42.8) | >= 30 (T 2.2.1), 35 target | pass |
 | yaw / pitch / roll inertia about the CoG, without driver (app) | 158 / 134 / 40 kg m^2 | | |
@@ -2196,7 +2197,7 @@ the accumulator put them.
 | part | what | where | rule, checked as |
 |---|---|---|---|
 | LVMS, TSMS | 2 x HELLA 6EK 002 843-052 (removable red key) on a 3 mm panel; two TSMPs (red) and GND (black) beside them under a hinged PETG hood (EV 4.7) | right side behind the main hoop and the firewall, the panel on two tabs inboard of the rear upper rail (its TSMPs inside the RPE), centres z 475 | T 11.2.2: zone requirement (>= 0.8 x 493 = 394, near the hoop); EV 4.7.1: `fs_hv` |
-| side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | main hoop's legs behind the head, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
+| side shutdown buttons | Eaton M22-PVT45P-MPI (45 mm) on a panel each side | the V in the main hoop's plane, behind its legs, z 700 | T 11.4.3: zone requirement (behind the hoop, head +-150) |
 | cockpit shutdown button | Eaton M22-PV (38 mm) | switch panel on the front hoop's right leg, beside the wheel's right grip, facing the driver | T 11.4.4: zone requirement; `fs_cockpit.check` (unobstructed at any wheel angle, in reach) |
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: lines of sight ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
@@ -2760,16 +2761,10 @@ frame against the straight line from where it leaves (`systems.json`
   one assembled item ("M22-PV + M22-A + M22-K01") are listed apart
   (`combined_order_codes`): whether such a unit is one CCBOM part is the
   team's to define (S 3.4.3).
-- **Bolted joints (T 3.16)**: every bolted member end is a spigot: the
-  member on a welded 4130 insert in a 4130 sleeve (+6.4 mm, 2.4 wall, 60
-  long) welded to the node, the bolts across both on the centreline in
-  double shear (one M10 at the main hoop's braces, T 3.16.4; two M8 at
-  the rear top, its V's, the harness plane's V and the harness struts, T
-  3.16.3: they are not bracing). Its capacity, by hand, 36.3 kN at the
-  least (the sleeve's foot weld) against T 3.16.1's 30 kN in any
-  direction; the old row compared the beam study's 10.9 kN demand. The
-  negative control: one M10 in single shear, 27.8 kN. The sleeves and
-  inserts (~4.3 kg for the 22 ends) are not modelled as bodies.
+- **Bolted joints (T 3.16)**: a tongue in a fork at every bolted member
+  end ([the bolted joints](#the-bolted-joints)): 30.4 kN at the least
+  against T 3.16.1's 30 kN in any direction. The negative control: one M10
+  in single shear, 27.8 kN.
 - **Harness anchors (T 4.5)**, by hand (`fs_joints.harness_anchors`):
   the shoulder tab carries 19.4 kN at the least (its weld to the bar;
   the two M8 in single shear 35.1, the 4 mm fitting's bearing 29.3)
@@ -2791,8 +2786,7 @@ frame against the straight line from where it leaves (`systems.json`
   guards, the covers, the padding, the BOTS, the springs, the junction
   box's connector and branch; the lock nuts' metal); the CoG with the
   driver 816.6, 2.2, 257.6 -> 815.8, 2.1, 257.7 mm; the front's share
-  47.0 % (45-49). Not in it: the frame's 22 spigot joints' sleeves and
-  inserts (~4.3 kg by hand, `fs_joints.SLEEVE`).
+  47.0 % (45-49).
 - **Still failing on the loom, as on main**: the trunk's bend at its
   corner by the seat's front (37.7 mm against 50.5) and the display's
   leg's 400 mm between supports (446 mm).
@@ -3876,10 +3870,13 @@ here.
 
 ## The frame
 
-`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 39.13 kg with the
-accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3);
-torsional stiffness 3191 N m/deg (the app's beam study); every rule case
-and every design case passes.
+`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 49.36 kg with the
+accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3): 41.31 of
+tube, 7.57 of [bolted joints](#the-bolted-joints) and 0.48 of tabs;
+torsional stiffness 3289 N m/deg by the app's beam study when the joints
+were welded (not rerun since; the generator's own estimate fell from 3019
+to 2657 with the joints bolted); every rule case and every design case
+passes.
 
 ### The analysis is the app's beam study
 
@@ -3917,18 +3914,22 @@ meet) and on its structural members alone:
   corners at their wheel centres) is the one the tire forces assume. The
   sprung car then balances each case at its own g (the three supports
   carry under 5 N).
-- **Buckling**: Euler, pinned-pinned over the longest run between joints;
-  least 2.2 (the MH brace, SES case).
+- **The accumulator's 40 g** goes in where each bolt's tab stands on its
+  tube, with the moment of what offset is left, not at the node beside it.
+- **Buckling**: the app's `buckling_ratio` a member (Euler, pinned-pinned
+  over the longest run between joints) times the factor asked, read from
+  the results by the rows. The bent members' (the two hoops) is not judged:
+  the app says so and the row lists them (`not_judged`).
 
 | case | largest combined stress | where | factor |
 |---|---|---|---|
-| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 165 MPa | shoulder harness bar | 1.82 on 300 |
-| T 5.5.2 2 x 7 kN at +10 deg | 89 MPa | shoulder harness bar | 2.03 on 180 |
-| T 4.5.4 lap + anti-sub 2 x 19.5 kN | 125 MPa | SIS diagonal | 2.40 on 300 |
+| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 164 MPa | main hoop plane's diagonal | 1.83 on 300 |
+| T 5.5.2 2 x 7 kN at +10 deg | 89 MPa | main hoop plane's diagonal | 2.03 on 180 |
+| T 4.5.4 lap + anti-sub 2 x 19.5 kN | 126 MPa | SIS diagonal | 2.38 on 300 |
 | T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.30 |
-| SES main hoop | 100 MPa (the hoop itself 69); top moves 1.05 mm | MH base | 1.81 |
-| EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 148 / 135 / 69 MPa | rear floor diagonals, firewall V | 1.21 / 1.34 / 2.62 |
-| car braking 1.5 g / cornering 1.6 g / bump 3 g | 276 / 140 / 250 MPa | lower rail at the front LCA's front pivot, the upper bulkhead support at the front rocker | FoS 1.58 / 3.11 / 1.74 on 435 (>= 1.5) |
+| SES main hoop | 103 MPa; top moves 0.99 mm | rear upright | 1.74 |
+| EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 172 / 179 / 145 MPa | MH base, rear bay's floor cross 2 | 1.05 / 1.01 / 1.25 |
+| car braking 1.5 g / cornering 1.6 g / bump 3 g | 216 / 131 / 264 MPa | lower rail, rear bay's post 2, the upper bulkhead support | FoS 2.01 / 3.32 / 1.65 on 435 (>= 1.5) |
 
 Each design case is a row of the rules report (`Frame design braking 1.5
 g`, `... cornering 1.6 g`, `... bump 3 g`: FoS >= 1.5 on 4130's yield
@@ -3972,17 +3973,83 @@ Every member starts at its role's T 3.2.1 minimum (`fs_spec.TUBE`): 30 x 2
 hoops, 25.4 x 2.4 shoulder bar, 25.4 x 1.65 impact, bracing and harness
 attachment, 25.4 x 1.2 bulkhead support and the members a rule case loads
 ("structural"), 16 x 1 the free members (pickup posts, floor crosses and
-diagonals). `stage_frame.py --size` steps a member (a left / right pair
-together) up its ladder while a case overloads it, round after round on
-the app, and writes `fs_frame_sizes.json`; run it again whenever a
-pickup, the layout or a load case moves (the design cases' rows fail
-when it was not). Seven members left their minimum on the design cases
-of 2026-12-07 (above): the upper bulkhead supports behind the kink to
-25.4 x 1.65 (the front rocker and damper in bump), the footwell's and
-the rear bay's first posts to 25.4 x 1.2 (the front UCA's front pivot
-in braking; the rear damper's eye and UCA pivot in bump), the MH base
-to 25.4 x 2.4 (EV 5.5.8). The torsion needed nothing: 3093 against 2500
-with every member at its minimum, 3191 as sized.
+diagonals). `stage_frame.py --size` sets every member back to it and asks
+the app's `size_members`
+(docs/simulation/README.md#sizing-the-members) for the lightest sizes off
+the ladders (`fs_frame_beam.LADDERS`, `LADDERS_OF`) that hold every case,
+a left / right pair as one group, the torsion at 2500 N m/deg; then it
+writes `fs_frame_sizes.json`. 0.5 s in the app (the generator's own
+search took 10 to 12 s for the same sizes).
+
+The file carries a key of the frame it was sized on
+(`fs_frame_beam.sizing_key`: the members with their nodes, roles and
+minimums, the pickups' loads and the ladders). A frame with another key
+prints it and fails the design row `Frame sizes (design)`, whether the
+studies ran or not: before, only the studies' own rows could show a stale
+file, and those are off by default.
+
+Thirteen members are above their minimum: the MH base (30 x 2), the rear
+bay's floor cross 2, the rear floor's diagonal and knees and the rear
+lower rails (2.4 to 2.6 mm walls) for EV 5.5.8's 40 g; the upper bulkhead
+supports (25.4 x 1.65) and the rear bay's posts 2 (19.05 x 1.245) for the
+3 g bump; the footwell's posts 2 (25.4 x 1.2) for braking. The MH base's
+axis is 2.3 mm over the other floor tubes' (`fs_frame.MH_BASE_OD`), so
+that its underside is flush with theirs: the floor closeout and the
+undertray pass under all of them. The main hoop's legs, capped through
+their feet, stop at the far side of what ends there (an end a little short
+of the node, as the raised base's, counts that much less:
+`chassis_frame._cap_length`), so they stop flush too; the firewall V's
+feet stay at the floor's level, under the base's axis, so the floor
+diagonals that leave them stay under the accumulator, and the
+accumulator's front tabs stand on the base's top.
+
+### The bolted joints
+
+`fs_lugs.py`. A member that unbolts ends in a 4130 **tongue** slotted into
+the tube and welded there; it stands between the two cheeks of a 4130
+**fork** welded to the node, the bolts across both in double shear: two M8
+8.8 (T 3.16.3), at the main hoop's braces one M10 on the tube's centreline
+(T 3.16.4). 18 ends; the rear top's V's meet its cross in welds, so the
+three come off as one piece. The joints are three parts (forks, tongues,
+ISO 7093-1 washers; 7.57 kg), their bolts and nuts are the car's, and the
+clash sweep, the attachment and the mass carry them.
+
+- **Open one way.** The fork has no wall on the member's way out: a spigot
+  in a sleeve at both ends, the joint credited by hand before, cannot be
+  put in between two fixed nodes at all. The harness struts and the
+  harness plane's V lift up, then the rear bay's top, and a brace goes
+  outboard in the braces' plane.
+- **Where each stands** is `fs_lugs.layout`'s: as near its node as its
+  plates, bolts and washers clear the other tubes and joints (31 to 89 mm).
+- **What it carries** (T 3.16.1, 30 kN in any direction, by hand): 30.4 kN
+  at the least, the tube's net section at its slots. Read: the 30 kN acts
+  at the attachment and reaches the node's weld as a force. Were the bolts'
+  distance from the node a free cantilever's arm, that weld would carry
+  8.8 to 37 kN (`weld_with_arm`): no row judges that, nor the host tube's
+  wall.
+- **The way out** (EV 5.3.1, `stage_frame.lift_check`): the accumulator
+  leaves along a line 4 deg rearward of plumb, past the forks that stay.
+  Its rear bolts are on the rear bay's floor cross 2 at y 236 (they were at
+  the post, y 292), for brackets short enough to pass them, and the rear
+  floor's diagonal starts there with a knee to the post.
+- **Through the firewall.** The joints at the main hoop's end of the
+  harness struts, the harness plane's V and the rear top's front V stand
+  in the firewall's plane, 20 mm behind the hoop. The firewall's hole is
+  round the whole joint there (fork, tongue, bolts with their washers and
+  nuts; where a rail's hole runs into it, the rail too), and a split
+  silicone grommet fills it less each piece, with a lip on the TS side
+  (`fs_lugs.joint_section`, `stage_controls.firewall_crossings`). The
+  grommet comes out before the bolts; the tongue, going up its way out,
+  leaves the slab before it meets the hole's top. T 4.8.2's and T 7.2.3's
+  lines count the joint's pieces and the rail as the firewall
+  (`fs_sight.firewall_joints`). Standing the tongue and the bolts behind
+  the firewall instead made the forks that stay 17 mm longer, into the
+  accumulator's way up (EV 5.3.1).
+- **What stands beside them** is cut round them as round a tube
+  (`fs_systems.joint_bodies` in `_sheet_cutouts`: the coolant shield and
+  the catch can's guard), the TS cover is opened round them
+  (`fs_lugs.obstacles`), and the master switch panel's front lower corner
+  is notched round the rear top's front joint.
 
 ### What changed, and why
 
@@ -4039,7 +4106,8 @@ with every member at its minimum, 3191 as sized.
 - **The accumulator's mounts** (EV 5.5.8): four nodes the floor is
   triangulated for (`fs_frame.tsac_mount_nodes`): the firewall V's feet on
   the MH base with a diagonal each back to the first floor cross, and the
-  rear mount post's floor cross with one diagonal to the rear corner.
+  rear bay's floor cross 2 at y 236, with a knee to the post and a
+  diagonal to the rear corner.
 - **The accumulator's box** grew to 480 x 431 x 200 (Power and the cells),
   which moved the rear plane 32 mm back to x 1716.
 - **Pickup tabs** sit on rails, posts and panels, never on a floor
@@ -4048,7 +4116,8 @@ with every member at its minimum, 3191 as sized.
 
 ### What holds the frame above 30 kg
 
-Of 38.7 kg of tube (the tabs are 0.4): 48 members at the impact row's
+The bolted joints are 7.5 kg. Of the tube (38.7 kg when this was
+counted, 41.3 now): 48 members at the impact row's
 25.4 x 1.65 are 23.4 kg (the lower rails, SIS, bulkhead, both hoops'
 bracing, the accumulator's side and rear structure and the harness's
 members), the hoops and the shoulder bar 5.9, the bulkhead support 3.5,
@@ -4103,11 +4172,16 @@ harness and accumulator mounts' structure are where it is.
   mm of the neck fore and aft, outboard of 150 mm): nothing for the
   shoulders to pass under.
 
-Not rows yet: T 3.8.7 (what is fitted to the main hoop or its braces
-outside the RPE, and its bracing), and the spigot joints' sleeves and
-inserts as bodies (`fs_joints` credits them by hand; the frame's mass
-and the clash sweep miss ~4 kg of them):
-[the plan](../../docs/plans/fs-frame-rules.md).
+- **T 3.8.7**: `fs_sight.hoop_items`, on the car as joined
+  (`car_checks`): every part with a joint on the main hoop or its braces.
+  Read: one that is joined to another member of the frame too is braced by
+  it (the firewall's stand-offs, the coolant shields' tabs, the pump's); one
+  that is not, and what hangs from it, stays inside the RPE's hull
+  (`check_containment`). The brake light, outside it, is the control. The
+  side shutdown buttons stood 40 mm outside it on tabs on the hoop's legs:
+  they are on the V in the hoop's plane now, 50 mm further in. A weld-on
+  part of several tabs counts as one item, tied by what is bolted over
+  them all.
 
 ### Centre of mass
 
@@ -4384,14 +4458,14 @@ clashes there.
   in under the plate, it is notched over the tab's width (corners R 4). A bent L
   bracket's 7.5 mm inside radius left the front bolt's washer no flat:
   the front plates stop 1 mm behind the firewall's TS face (checked
-  against `fs_controls.firewall`), so the box lifts straight up past it.
+  against `fs_controls.firewall`), so the box lifts up and rearward past it.
 - **Clearances** (the generator's screen, then the app's exact
   interference): every mount solid 1.0 mm or more from every frame tube
   but the tab's 0.1 mm weld gap over its own tube (and, at the left rear,
   over the start of the rear floor diagonal at the same node); the
   mounts, tabs and shell against the four frame groups: no clash. The
-  frame stage's lift-out (EV 5.3.1) passes with the new brackets, and
-  fails with the harness struts welded, as it must.
+  frame stage's lift-out (EV 5.3.1) passes, and its shell fails past the
+  harness struts welded, as it must.
 - **Loads** (EV 5.5.8 as a rigid bolt group, the pack's corrected mass at
   its CoG): up to 4.9 kN fore-aft and 6.3 kN lateral a bolt, 3.8 kN
   vertical. The tabs by hand, as a cantilever off the tube at 180 MPa
@@ -5290,8 +5364,9 @@ re-anchored them by position, each on its member (`fs_systems.member`
   front fittings turned each hose back on itself); at the front the supply
   takes the rear port and the return the front one over it; at the rear
   the hoses' last clips are on the bay's lower rail (the supply) and
-  beside its upper rail (the return, outboard of the catch can and over
-  the damper's reservoir), not at fixed points on the bay's first
+  on the harness strut ahead of its rear joint (the return, over the
+  rocker, its 570 mm tail outboard of the hoop brace's foot), not at fixed
+  points on the bay's first
   diagonal, which now stands at the first post.
 - **The brakes**: the rear unions on the bay's first post behind the
   firewall (on the diagonal they stood ahead of it and the hard lines

@@ -10,8 +10,6 @@ requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)):
 
 - [fs-ts-wiring](fs-ts-wiring.md): the rain test (EV 4.5.4 / IN 9), EV
   4.5.8.
-- [fs-frame-rules](fs-frame-rules.md): T 3.8.7 and the spigot joints as
-  bodies.
 - [fs-documents](fs-documents.md): the SE3D, the SES, ASES and IAD
   inputs, the ESF's shutdown order and TS single-line, the three
   drawings.

@@ -29,7 +29,7 @@ the model, so a sheet's numbers are the receipts' and change with the car.
 ## The shape of the fix
 
 1. **The SE3D**: a build step that exports the frame (every primary
-   member and its attachment details: the tabs, the spigot joints), the
+   member and its attachment details: the tabs, the bolted joints), the
    AIP, the TSAC and its mounts from `Car` to one STEP, structured by
    part (`export_step` on a selection), and a row under T 3.7.3 that the
    file holds every primary member's body.

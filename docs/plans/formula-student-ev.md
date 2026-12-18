@@ -25,7 +25,7 @@ reviews asked for that is not built yet.
   plane V) overloads the main hoop 4.2 times in its SES case, 2.9 with
   an X under the lamp
   (README "The TSAL and EV 4.10.8's reading" has the search).
-- **The car is 257.5 kg (258.2 with the allowance) against the spec's 205**, which this layout cannot
+- **The car is 265.9 kg (266.6 with the allowance) against the spec's 205**, which this layout cannot
   reach without losing points (README "Mass round", "Mass round 2"): a kg
   is worth 0.7 points, and the frame, the pack and the bought drive are
   147 kg of it. Of the levers the first round left, the rear wing's
@@ -71,6 +71,20 @@ fixed by its owner.
     box brackets and the ARB's plate housings are hollowed); the rear
     wing's pylons thinner once the shell study takes a
     4 mm pylon (a skin face merged with its top read a 17.4 mm wall).
+
+13. **The bolted joints, what they still meet** (README "The bolted
+    joints"): the frame's joints are parts now, and the clash sweep finds
+    two places where a joint and another design want the same space.
+    At the rear node the rear top's rear V's fork (its two M8 one over
+    the other, the plates 25 mm each side of the tube) sits on the rear
+    ARB's bar, and the harness strut's rear fork in the rocker's pivot
+    tab: a joint kind with its bolts in line along the member (the plates
+    about 13 mm each side) clears the bar by about 4 mm; or the rear
+    pickups move, which the kinematics own. At the main hoop the harness
+    strut's and the harness plane V's forks stand where the shoulder
+    belts' tabs and webbing are on the bar (the mounts are 180-230 mm
+    apart, T 5.5.4, which leaves no room beside the forks): the shoulder
+    tabs on the forks, or the struts' nodes moved off the anchors.
 
 ## Verification
 
