@@ -300,12 +300,21 @@ class Frame:
         return None
 
     def _cap_length(self, m, idx):
-        """How far a capped end is drawn past its node: the largest radius
-        of the OTHER ends there, so its end face is flush with their
-        outsides and no cope against it runs off its end."""
+        """How far a capped end is drawn past its node: to the far side of
+        the OTHER ends there (each one's radius past where it ends, along
+        the capped member's way out: an end a little short of the node, as
+        a bigger tube raised to keep its underside flush, counts that much
+        less), so its end face is flush with their outsides and no cope
+        against it runs off its end."""
         n = self._node_of(m, idx)
-        others = [self._r(o) for o, _ in n["ends"] if o is not m]
-        return max(others) if others else 0.0
+        e = m["points"][idx]
+        q = m["points"][1 if idx == 0 else -2]
+        d = [a - b for a, b in zip(e, q)]
+        ln = math.sqrt(sum(c * c for c in d)) or 1.0
+        out = [c / ln for c in d]
+        others = [sum((a - b) * c for a, b, c in zip(o["points"][j], e, out))
+                  + self._r(o) for o, j in n["ends"] if o is not m]
+        return max(0.0, max(others)) if others else 0.0
 
     def _capped(self, m):
         """The member's corners with each capped end drawn past its node."""
