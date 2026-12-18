@@ -72,19 +72,24 @@ fixed by its owner.
     wing's pylons thinner once the shell study takes a
     4 mm pylon (a skin face merged with its top read a 17.4 mm wall).
 
-13. **The bolted joints, what they still meet** (README "The bolted
-    joints"): the frame's joints are parts now, and the clash sweep finds
-    two places where a joint and another design want the same space.
-    At the rear node the rear top's rear V's fork (its two M8 one over
-    the other, the plates 25 mm each side of the tube) sits on the rear
-    ARB's bar, and the harness strut's rear fork in the rocker's pivot
-    tab: a joint kind with its bolts in line along the member (the plates
-    about 13 mm each side) clears the bar by about 4 mm; or the rear
-    pickups move, which the kinematics own. At the main hoop the harness
-    strut's and the harness plane V's forks stand where the shoulder
-    belts' tabs and webbing are on the bar (the mounts are 180-230 mm
-    apart, T 5.5.4, which leaves no room beside the forks): the shoulder
-    tabs on the forks, or the struts' nodes moved off the anchors.
+13. **The rear top V's rear joint and the rear anti-roll bar** (README
+    "The bolted joints"; the clash sweep's six pairs to resolve): the 10
+    mm bar runs under the first 80 mm of that V, its top 19 mm under the
+    V's axis, and the V's fork (two M8 one over the other, its plates 25 mm under
+    the tube), tongue and washers stand in it (587, 696 and 48 mm3 a
+    side). The in-line joint that took the harness strut's rear fork off
+    the rocker's pivot tab has no station on this V: it is 187 mm long,
+    so its tube's cut must stop at 93 mm (the app's beam study knows a
+    member by its middle), its first bolt's nut clears the rear top only
+    from 53 mm, and from 53 mm its fork stands in the accumulator's way
+    out (EV 5.3.1). A relief cut round the bar cannot be made either: the
+    bar crosses under the tongue and the bolts on the diagonal. Nor one
+    M10 on the centreline: T 3.16.4 keeps it to hoop bracing and its
+    supports, and whether this V is a brace support is a reading. What is
+    left is a decision: the V's rear node off the rear top node (on the
+    rear upper rail ahead of the bar; the frame's studies again), the
+    bar's pickup (ARBC) moved, which the kinematics own, or the V read as
+    the main hoop brace's support and its end given one M10.
 
 ## Verification
 

@@ -1170,40 +1170,30 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 `rules_report.md` (a build after the frame's and the aero's studies,
 2026-12-18, the lines of sight and envelopes the app's): `fs_rules.py`
 carries 361 rules (190 geo, 20 koz, 8 fem, 1 mass, 33 calc, 66 doc, 12
-test, 31 n/a). Of the 252 checks 200 pass, 48 are not checked (each names
-the plan that will check it, or says none holds it), 1 is unchecked (EV
-5.5.8, the accumulator's studies not run) and 3 fail: EV 4.10.8 (the
-TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)),
-S 3.4.1 (the cost BOM: 17 parts are more than one purchase each, and four
-order codes are combined) and T 4.8.2: lines from the TS bay to the
-driver pass the firewall beside the heads of the bolts of the joints that
-stand in it (the harness struts' and the harness plane V's at the main
-hoop, 0.02 % of the lines): the grommet is cut round each piece's section
-over its own thickness, and round a bolt's head that section is a round
-envelope larger than the hex. Standing the bolts clear of the firewall
-moved those joints 9-13 mm along their members and their forks into the
-accumulator's way up (EV 5.3.1, 30 mm). Of the
+test, 31 n/a). Of the 252 checks 202 pass, 48 are not checked (each names
+the plan that will check it, or says none holds it) and 2 fail: EV
+4.10.8 (the TSAL, read per direction: [the
+TSAL](#the-tsal-and-ev-4108s-reading)) and S 3.4.1 (the cost BOM: 17 parts
+are more than one purchase each, and four order codes are combined).
+T 4.8.2 passes since the firewall's joint grommet is cut round the
+joints' pieces and the bolts' hex heads as the car places them (cut round
+each piece's section across the stack, it stood off the heads where the
+bolts cross the firewall aslant, and 0.02 % of the lines from the TS bay
+to the driver passed there). Of the
 12 tests 2 are predicted to pass (IN 11.1 by the lock forces, [the brake
 test](#the-brake-test-in-111); IN 7 by T 2.9.3's tilt) and 10 are not
 predicted (IN 9 and EV 4.5.4 wait for fs-ts-wiring's rain prediction;
 egress, free play, the screwdriver and the rest no model can).
-Of the 32 design checks 24 pass and 8 fail: four of the dynamics'
-targets (the front bar's span; the rear low-speed damping, 0.76 rebound
-and 0.49 compression; the front wing's clearance under braking, 9.4 mm:
-the car is 8.3 kg heavier with the frame's joints, and the solve finds no
-setup in its range that meets them), the rear wing's lateral case (a
-factor of 1.97 against 2, since round 17 moved the wing), and:
-- the rear coolant return over the motion: its tail, clipped to the
-  harness strut since the rear node's joints took the rail, comes 10 mm
-  into the rear ARB's drop link at one pose of the travel;
+Of the 32 design checks 29 pass and 3 fail:
+- the dynamics' front bar span (49.3-53.7 % of the roll stiffness front
+  across its three holes, against 46-54 either way): no catalogue set
+  with the front hole the solve keeps reaches both ends;
 - the phase cables over the motion: the front motor's lead out of the
   motor's own gland (in the rear cover's face) folds on 30.8 mm (43.2
   allowed) at 265 mm (its worst reach 259), and the rear left one changes
   side of the TSAC's segment 4 between two poses;
-- T 7.2 hoses: the left inverter's two hoses through the TS bay's skirt.
-  The route's check reads the skirt's plane as if it had no hole there
-  (-11.1 and -9.8 mm); the solids stand 1.4 and 1.5 mm apart, still under
-  the 5 and 2.5 asked.
+- T 7.2 hoses: the hose from the inverters to the tee stands 2.33 mm off
+  the TS bay's front plate, 2.5 asked.
 
 **Mass**: the first build on main read 280 kg because the mass model
 gave every body of `motor_*` the datasheet's 3.55 kg: the real motor has
@@ -1686,24 +1676,27 @@ builds and checks them (`controls.json`), the car builds the same.
 
 The whole car at static: a mesh-screened sweep over every level of the tree,
 then the exact boolean for each flagged pair, resolved to its leaves by
-their id chains (a bought bolt's occurrences all share its name): ~750 leaf
-pairs, ~5 min. Ten overlaps are by design (`stage_car_checks.DESIGNED`: each
+their id chains (a bought bolt's occurrences all share its name): ~1260
+leaf pairs, ~30 s. Eight overlaps are by design (`stage_car_checks.DESIGNED`: each
 damper's shaft in its body, the pedal box's master cylinders, the driver
 stand-in, matched by its whole occurrence name: a substring match also
-exempted the `Driver safety` system and the `Driver harness`). 311 pairs touch: the suspension's joints (every ball on its
-bolt, every bolt in its clevis, every tab on the frame) and the
+exempted the `Driver safety` system and the `Driver harness`). 1193 pairs touch: the suspension's joints (every ball on its
+bolt, every bolt in its clevis, every tab on the frame), the frame's
+joints (every bolt in its fork, every tongue in its tube) and the
 accumulator's four tabs on their tubes and brackets on their tabs among
 them.
 
-**Sixteen pairs are left to resolve** since the frame's joints are parts
-(`car_checks.json` `clash.to_resolve` 16, each side's): at the rear node
+**Six pairs are left to resolve**, and `car_checks` fails on them
+(`car_checks.json` `clash.to_resolve` 6, each side's): at the rear node
 the rear top V's rear fork, tongue and washers stand in the rear ARB's
-bar (219, 289 and 7.5 mm3) and the harness strut's rear fork in the
-rocker's pivot tab (658 mm3); at the main hoop the harness struts' forks
-stand in the shoulder belts' tabs (81 mm3) and the harness plane V's in
-the belts' webbing on the bar (129 mm3); and one
-washer touches the firewall grommet (0.0). Each wants a decision, not a
-nudge (the car's plan, item 13). Before them: none (the
+bar (587, 696 and 48 mm3; [what it still
+meets](#the-bolted-joints)). The other ten the frame's joints brought in
+went: the harness strut's rear fork in the rocker's pivot tab with the
+in-line joint and the tab cut round the fork, the struts' forks in the
+shoulder belts' tabs and the harness plane V's in the webbing with the
+struts' nodes 30 mm outboard of the anchors, and the washer in the
+firewall grommet with the grommet cut round the hex heads. What moves at
+the rear node is a decision (the car's plan, item 13). Before them: none (the
 followers round cleared the 78 the dynamics round left: "The followers
 round in the car"). The
 bodywork round's eight (the rear wing's pylons and the nose and the
@@ -2008,7 +2001,12 @@ elbow forward and down; the rear return's elbow points aft, its tail
 climbs behind the rocker to a clip over the upper rail aft of it, and the
 hose runs forward over the damper's reservoir (a second clip, 10 mm higher
 than it was, off the damper body), outboard of the catch can and under its
-guard into the sidepod.
+guard into the sidepod. Its run comes into the strut's clip from
+(1320, 393, 340) (`fs_systems.RETURN_DOWN`): at y 394 it touches T
+2.1.3c's zone over the rear tyre. The tail lies free from the clip, and
+its lay flips with the run: from y 390 down, or the point lowered to z
+325-334, it lay 10 mm into the rear ARB's drop link at full bump (7 mm
+off it at 393). Thin both ways; a second clip on the tail would hold it.
 
 **The clips are the app's** (`fs_clips.place_routes`, in `car_joints`):
 `plumbing()` names each hose's clip sites (on the shroud's wall and beside
@@ -2059,7 +2057,7 @@ suspension's bodies at every pose, off each other and off the posts.
 | to the front motor (supply) | -2.7 | 5.5 | the upper wishbone, an end of the travel, straight ahead |
 | from the front motor (return) | -8.7 | 10.4 | the upper wishbone, the travel's other end, straight ahead |
 | to the rear motor (supply) | 2.4 | 10.0 | the upper wishbone, an end of the travel |
-| from the rear motor (return) | -5.3 | 9.5 | the damper's body, the same end |
+| from the rear motor (return) | -5.3 | 7.0 | the rear ARB's drop link, full droop |
 
 Not measured by it: the brake hoses and the motors' phase leads against
 the suspension (their rows read the wheel), and the hoses' sag.
@@ -2377,7 +2375,12 @@ the clip's ear -- when the gap holds a screw and a nut, and the site is
 refused when it does not. Otherwise a nut and washer behind, else the
 nut alone, else the last layer tapped when it is 5 mm or more. Each is
 still checked placed, as above; a pair the meshes already prove apart
-(their distance past both deflections) is not asked exactly. `car.json` `build.systems.clips` lists each clip,
+(their distance past both deflections) is not asked exactly, and each
+placement's pairs go to `interference` as one list (`pairs`), the meshes
+first and the exact answer for what they leave, not a call a pair
+(`fs_clips._overlaps`; a body this car lacks is found once and left out,
+`ABSENT`): the clips' step 128 -> 95 s wall, 217 -> 187 s of the app's
+CPU (load 11 then, 7 now). `car.json` `build.systems.clips` lists each clip,
 its stand-off and fastener, the supports no made part holds (each with
 every site tried and why it was refused) and each route's checks after.
 **On the coolant shield** (1 mm sheet, the radiator's fan close behind
@@ -3471,11 +3474,26 @@ the real part gives the same solid.
   laminate's governing index, the sideways mode >= 25 Hz (over wheel
   hop), now a modal study on the same shells (the mode carrying the most
   effective mass sideways; the Rayleigh estimate from the static sway
-  beside it). `aero.json` `lateral`: the rear wing 161 N (142 of it
-  inertia), 0.58 mm, FoS 13, its sideways mode **45.6 Hz** (0.66 kg of
-  effective mass; Rayleigh read 73), the front wing 81 N, 1.8 mm, FoS 8,
-  **35.5 Hz** (2.0 kg; Rayleigh 30). Each stay by hand: 249 N along it
-  with all the force on one, buckling at 10.5 kN (42 x).
+  beside it). `aero.json` `lateral`: the rear wing 159 N (139 of it
+  inertia), 0.69 mm, FoS 14.7, its sideways mode **42.4 Hz** (Rayleigh
+  60), the front wing 87 N, 0.48 mm, FoS 17.2, **52.8 Hz** (Rayleigh 46).
+  Each stay by hand: 249 N along it with all the force on one, buckling
+  at 10.5 kN (42 x).
+- **The rear pylons' top** (`fs_aero.rear_wing` `pylon_top`,
+  `pylon_knee_z`): each pylon's top edge is a rib inside the main
+  element, fused to both skins, from x 1560 to 79 % of the chord; its
+  rear edge stands up at x 1700 to z 752 (16 mm under the element's
+  underside there) and runs on to the rib's end, so the pylon meets the
+  skins ahead of the trailing 15 % (filled in the part, open skin edges
+  in the shell study) and still backs the flap brackets under the flaps.
+  Straight up at x 1700 its corner met the element 6 mm off the trailing
+  edge once T 8.2.4 moved the wing forward, and the laminate's factor
+  read 1.97 sideways there, 1.23 and 1.33 under T 8.3.1's 200 N on the
+  main element and flap 2; now 14.7, 18.5 and 4.6, the governing point
+  the main element's skin at the pylon's front (x 1561). (6 mm flap
+  brackets instead held the corner sideways, 5.1, and took the main
+  element's 200 N case to 0.75 there; the rear edge stopped at z 700
+  left the brackets nothing under the flaps, and flap 2 moved 7.9 mm.)
 
 **The boxes and cylinders that stay, and why** (each is what a sketch of
 the part would give): the weld-on tabs, brackets, panels and plates (cut
@@ -3717,16 +3735,20 @@ part number to confirm), one part (one purchase), 1.5 kg by estimate.
   node (`fs_frame_beam`). The seat is notched at each rear corner for the
   anchor and its belts (T 5.4.2: through the seat at the bottom of its
   sides; T 5.3.3: the notch rolled or grommeted).
-- **Shoulder anchors**: the wrap round the bar the frame was drawn for
-  cannot be made where the struts land (y +-100: the strut is welded where
-  the loop would pass, and wraps beside it are 118 or 282 mm apart against
-  T 5.5.4's 180-230), and the seat's back is 21 mm in front of the bar. So
-  a 5 mm 4130 tab is welded on the bar's top at each strut's node, the
+- **Shoulder anchors**: the seat's back is 21 mm in front of the bar, so
+  a 5 mm 4130 tab is welded on the bar's top at y +-100, the
   strap's end fitting (a 4 mm steel plate) on it with two M8 8.8 along
   the strap, 22 mm apart, their middle 32 mm over the bar's axis (T
   4.5.2; T 4.5.5: steel over 1.6 mm, no test): 200 mm apart (T 5.5.4),
-  the strap -11.1 deg from the shoulder (T 5.5.5: +10 to -20); the load
-  goes straight into the strut. A slot in the seat's back for each. The
+  the strap -11.1 deg from the shoulder (T 5.5.5: +10 to -20). The
+  harness struts' nodes on the bar stand 30 mm outboard of the tabs (y
+  +-130, `fs_frame.HARNESS_STRUT_Y`): on them, the struts' bolted forks
+  stood in the tabs and the strap's end fittings (81 and 129 mm3 in the
+  clash sweep); there they clear both by 9 mm, and the anchor's pull
+  reaches the strut through 30 mm of the bar, in bending: T 4.5.3's 2 x
+  13 kN reads 280 MPa there against the welded 300 (1.07; 1.83 with the
+  struts under the anchors). A slot in the seat's back
+  for each. The
   strap is looped through the fitting's slot round its end bar and lies
   flat on the fitting (edge-on: the bolts are horizontal), turning
   through 90 deg to lie flat over the shoulder.
@@ -3891,13 +3913,17 @@ here.
 
 ## The frame
 
-`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 49.36 kg with the
-accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3): 41.31 of
-tube, 7.57 of [bolted joints](#the-bolted-joints) and 0.48 of tabs;
-torsional stiffness 3286 N m/deg (the app's beam study; 3289 before the
-joints were parts; the generator's own estimate fell from 3019 to 2657);
-every rule case and every design case passes (the 3 g bump the closest:
-264 MPa in the upper bulkhead support, a factor of 1.10).
+`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 49.21 kg with the
+accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3): 41.24 of
+tube, 7.49 of [bolted joints](#the-bolted-joints) (forks 3.42, tongues
+3.66, washers 0.41) and 0.48 of tabs; torsional stiffness 3269 N m/deg
+(the app's beam study; 3289 before the joints were parts; the
+generator's own estimate fell from 3019 to 2652); every rule case and
+every design case passes (the shoulder belts' T 4.5.3 the closest: 280
+MPa in the shoulder harness bar, a factor of 1.07, since the harness
+struts' nodes stand 30 mm outboard of the belts' anchors and the bar
+carries the pull to them in bending; 1.83 with the struts under the
+anchors).
 
 ### The analysis is the app's beam study
 
@@ -3944,11 +3970,11 @@ meet) and on its structural members alone:
 
 | case | largest combined stress | where | factor |
 |---|---|---|---|
-| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 164 MPa | main hoop plane's diagonal | 1.83 on 300 |
-| T 5.5.2 2 x 7 kN at +10 deg | 89 MPa | main hoop plane's diagonal | 2.03 on 180 |
+| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 280 MPa | the shoulder harness bar | 1.07 on 300 |
+| T 5.5.2 2 x 7 kN at +10 deg | 151 MPa | the shoulder harness bar | 1.19 on 180 |
 | T 4.5.4 lap + anti-sub 2 x 19.5 kN | 126 MPa | SIS diagonal | 2.38 on 300 |
-| T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.30 |
-| SES main hoop | 103 MPa; top moves 0.99 mm | rear upright | 1.74 |
+| T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.32 |
+| SES main hoop | 106 MPa; top moves 1.01 mm | rear upright | 1.70 |
 | EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 172 / 179 / 145 MPa | MH base, rear bay's floor cross 2 | 1.05 / 1.01 / 1.25 |
 | car braking 1.5 g / cornering 1.6 g / bump 3 g | 216 / 131 / 264 MPa | lower rail, rear bay's post 2, the upper bulkhead support | FoS 2.01 / 3.32 / 1.65 on 435 (>= 1.5) |
 
@@ -4032,8 +4058,24 @@ the tube and welded there; it stands between the two cheeks of a 4130
 8.8 (T 3.16.3), at the main hoop's braces one M10 on the tube's centreline
 (T 3.16.4). 18 ends; the rear top's V's meet its cross in welds, so the
 three come off as one piece. The joints are three parts (forks, tongues,
-ISO 7093-1 washers; 7.57 kg), their bolts and nuts are the car's, and the
-clash sweep, the attachment and the mass carry them.
+washers; 7.49 kg), their bolts and nuts are the car's, and the clash
+sweep, the attachment and the mass carry them.
+
+- **Four kinds** (`KINDS`): two M8 one over the other across the member,
+  the plates 25 mm each side of the tube, the cheeks 1/8 in sheet (4 mm
+  until the weight round: 1/8 in holds 30.7 kN where 3 mm held 29.1, the
+  fork's section at the node); the same with 4 mm cheeks at the rear top
+  V's rear end, where 1/8 in held 29.8 kN; two M8 **in line** along the
+  member at the harness strut's rear end (`INLINE`), on the tube's axis,
+  the plates 13 mm under it and 26 over, 20 mm apart under ISO 8738
+  washers (15 mm across, 2 mm thick: T 3.16.3's backing; ISO 7093-1's 24
+  mm would overlap, ISO 7089's 16 mm is 1.6 thick), a 16 mm tongue and 6
+  mm cheeks (31.1 kN; the bolts carry the
+  cheeks' couple over a longer arm) stepping down to 12 mm in the tube's
+  slots; one M10 at the braces. The forks are not pocketed: the room
+  between their welds and the washers takes a pocket 8 mm tall only on
+  the bottom brace's (14 g over the car), and a lighter M10 fork does not
+  hold (1/8 in cheeks: 25.6 kN).
 
 - **Open one way.** The fork has no wall on the member's way out: a spigot
   in a sleeve at both ends, the joint credited by hand before, cannot be
@@ -4041,9 +4083,14 @@ clash sweep, the attachment and the mass carry them.
   harness plane's V lift up, then the rear bay's top, and a brace goes
   outboard in the braces' plane.
 - **Where each stands** is `fs_lugs.layout`'s: as near its node as its
-  plates, bolts and washers clear the other tubes and joints (31 to 89 mm).
+  plates, bolts and washers clear the other tubes and joints (32 to 72
+  mm), its tube cut no further than its middle (the app knows a member's
+  body by its wall over the middle 30-70 % of its path, `MemberBodies`),
+  and a fork that stays 1.5 mm out of the column the accumulator sweeps
+  on its way out (`in_lift`, EV 5.3.1's line).
 - **What it carries** (T 3.16.1, 30 kN in any direction, by hand): 30.4 kN
-  at the least, the tube's net section at its slots. Read: the 30 kN acts
+  at the least, the tube's net section at its slots (the in-line joints
+  31.1, the cheeks' couple). Read: the 30 kN acts
   at the attachment and reaches the node's weld as a force. Were the bolts'
   distance from the node a free cantilever's arm, that weld would carry
   8.8 to 37 kN (`weld_with_arm`): no row judges that, nor the host tube's
@@ -4058,8 +4105,14 @@ clash sweep, the attachment and the mass carry them.
   in the firewall's plane, 20 mm behind the hoop. The firewall's hole is
   round the whole joint there (fork, tongue, bolts with their washers and
   nuts; where a rail's hole runs into it, the rail too), and a split
-  silicone grommet fills it less each piece, with a lip on the TS side
-  (`fs_lugs.joint_section`, `stage_controls.firewall_crossings`). The
+  silicone grommet fills it less each piece as it stands, with a lip on
+  the TS side (`fs_lugs.joint_section`, `stage_controls.firewall_crossings`):
+  the plates, the washers and each bolt's hex head, shank and nut as the
+  car places them (`fs_lugs.hardware_tools`: a fastener turned onto its
+  axis by the shortest rotation of its +z, as `fit_fastener` places it),
+  so the seal meets the hexes' flats. (Round each piece's section,
+  extruded through the slab, it stood off the heads where the bolts cross
+  the firewall aslant, and lines of sight passed there: T 4.8.2.) The
   grommet comes out before the bolts; the tongue, going up its way out,
   leaves the slab before it meets the hole's top. T 4.8.2's and T 7.2.3's
   lines count the joint's pieces and the rail as the firewall
@@ -4069,8 +4122,21 @@ clash sweep, the attachment and the mass carry them.
 - **What stands beside them** is cut round them as round a tube
   (`fs_systems.joint_bodies` in `_sheet_cutouts`: the coolant shield and
   the catch can's guard), the TS cover is opened round them
-  (`fs_lugs.obstacles`), and the master switch panel's front lower corner
-  is notched round the rear top's front joint.
+  (`fs_lugs.obstacles`), the master switch panel's front lower corner
+  is notched round the rear top's front joint, and a suspension tab
+  beside a fork is cut round it (`fs_suspension.fork_cut`).
+- **What it still meets: the rear anti-roll bar.** The bar (10 mm,
+  `fs_dynamics.SETUP`) runs along y under the first 80 mm of the rear top
+  V's rear member, its top 19 mm under the V's axis, and the V's fork,
+  tongue and washers stand in it (587, 696 and 48 mm3 a side: the clash
+  sweep's six pairs to resolve, and `car_checks` fails on them). The
+  in-line kind that cleared the harness strut's rear fork has no station
+  there: on a 187 mm member its tube's cut must stop at 93 mm
+  (`MIDDLE`), its first bolt clears the rear top only from 53 mm, and
+  from 53 mm its fork stands in the accumulator's way out. A relief round
+  the bar meets the tongue and the bolts too, since the bar crosses
+  under the joint on the diagonal. What moves instead is a decision (the
+  car's plan, item 13).
 
 ### What changed, and why
 
@@ -5007,7 +5073,13 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
   the rocker mount's pin hole is through its 12 mm face only; a clevis's
   web tapers with the ears' necks, and the leg notches meet at the ears'
   inner faces instead of overlapping by 0.5 mm (which left 0.1 mm2
-  slivers at the front lower wishbone's rear tab).
+  slivers at the front lower wishbone's rear tab). A tab within 100 mm of
+  a bolted frame joint's node is cut round that joint's fork (its cheeks
+  and bars, `fs_suspension.fork_cut`, `fs_lugs.fork_tools`) as it is round
+  the tubes, and welded to it: the rear rocker's mount stood 86 mm3 in
+  the rear top cross's fork at the node they share. The rocker mount's
+  cut comes before its pin's thread is tapped (cut after, the block lost
+  its thread and the pin stood 417 mm3 in it).
 - **The damper stands beside the rocker.** With both of the bell-crank's
   arms square to their links the pushrod and the damper lie in one plane
   and cross 60-80 mm below the rocker, whatever the pushrod point, the
@@ -5284,69 +5356,65 @@ turns from open (high speed, 0-4.3).
 
 | | front | rear |
 |---|---|---|
-| spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | the same |
-| preload collar, from the frame eye | 35.5 mm (1.5 mm of thread to spare) | 37.0 mm (3.5) |
-| spring installed / at full bump / solid | 100.5 / 75.0 / 48.5 mm | 98.8 / 73.3 / 48.5 |
-| bar (solid 4130), its arm's hole | 9.0 mm, 60 mm hole | 6.0 mm, 60 mm hole |
+| spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | Hyperco 18FS300 (52.5 N/mm, 300 lbf/in) |
+| preload collar, from the frame eye | 35.5 mm (1.7 mm of thread to spare) | 41.0 mm (6.8) |
+| spring installed / at full bump / solid | 100.3 / 74.2 / 48.5 mm | 95.2 / 69.1 / 46.2 |
+| bar (solid 4130), its arm's hole | 10.5 mm, 60 mm hole | 10.0 mm, 48 mm hole (the stiffest) |
 | low-speed compression / rebound (clicks from closed) | 4 / 4 | 4 / 4 |
 | high-speed compression / rebound (turns from open) | 4.0 / 4.0 | 4.3 / 4.0 |
 
-**Achieved** (`dynamics.json`, the car at 329.8 kg with the driver, CoG
-z 261, 46.7 % front; the motion ratios, roll centres and bar twists the
+The rear's 18FS400 and 6 mm bar left its low-speed damping at 0.76
+rebound and 0.49 compression: on that spring the Öhlins' clicks step
+the ratio ~0.1 a click around the band and none lands in it. The solve
+now prices each spring by how near its dampers can come to their targets
+(`_damping_cost`) and the roll's damping ratio of the bars with them;
+the 18FS300 holds both bands. The rear arm's link went to its stiffest
+hole (the solve keeps `SETUP`'s holes): in the middle one no bar held the
+roll's damping ratio, the balance at the limit and the front's share of
+the transfer at once on these springs (each pair in the catalogue failed
+one more row). The softer rear pitches the car more under braking, so
+the front wing went up 1.2 mm for its clearance (below).
+
+**Achieved** (`dynamics.json`, the car at 341.5 kg with the driver, CoG
+z 265, 45.7 % front; the motion ratios, roll centres and bar twists the
 app's):
 
 | target | achieved | target | |
 |---|---|---|---|
-| ride frequency | 3.67 Hz front, 3.38 rear | 3.5 / 3.25 +- 0.2 | pass |
-| front jounce, 1.5 g braking at top speed with its downforce | 13.7 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.1 mm (static 42.5; the CFD's ClA 1.55 at 52.7 % front) | >= 10 | pass |
-| roll gradient at the suspension | 0.48 deg/g | 0.50 +- 0.05 | pass |
-| load transfer distribution, front | 50.4 % (neutral 48.7) | neutral + 2 +- 1.5 | pass |
-| its span over the arms' holes | **49.7 - 51.5 %** | reaches 46 and 54 | **fail** |
-| low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.82 / 0.53 rear | 0.85 / 0.55 +- 0.05 | pass |
-| high-speed damping, past the knee | 0.32-0.39 | 0.35 +- 0.05 | pass |
-| wheel hop's damping (15.4 Hz) | 0.29 / 0.33 | >= 0.25 | pass |
-| roll damping at the low-speed setting | **0.99** (sprung roll inertia 31 kg m^2 about the roll axis) | 0.6-0.9 | **fail** |
-| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.007 / +0.013 / +0.020 deg/g | 0 to +1 | pass |
-| the limit: front first by | 1.7 / 2.0 / 2.4 % at 10 / 20 / 30 m/s | 0-3 % | pass |
-| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 26.5 / 24.5 mm; 1.5 / 3.5 mm; 145 / 68 MPa | | pass |
+| ride frequency | 3.64 Hz front, 3.09 rear | 3.5 / 3.25 +- 0.2 | pass |
+| front jounce, 1.5 g braking at top speed with its downforce | 14.1 mm | <= 25 | pass |
+| front wing's clearance in that case | 10.2 mm (static 44.0; the CFD's ClA 1.55 at 52.7 % front) | >= 10 | pass |
+| roll gradient at the suspension | 0.45 deg/g | 0.50 +- 0.05 | pass |
+| load transfer distribution, front | 50.2 % | 50.2 +- 1.5 | pass |
+| its span over the arms' holes | **49.3 - 53.7 %** | reaches 46 and 54 | **fail** |
+| low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.84 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
+| high-speed damping, past the knee | 0.31-0.40 | 0.35 +- 0.05 | pass |
+| wheel hop's damping (15 Hz) | 0.29 / 0.34 | >= 0.25 | pass |
+| roll damping at the low-speed setting | 0.89 | 0.6-0.9 | pass |
+| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.009 / +0.015 / +0.023 deg/g | 0 to +1 | pass |
+| the limit: front first by | 2.1 / 2.4 / 2.96 % at 10 / 20 / 30 m/s | 0-3 % | pass |
+| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 25.7 / 22.9 mm; 1.7 / 6.8 mm; 169 / 141 MPa | | pass |
 
-Roll stiffness at the suspension 686 N m/deg front (springs 585, bar 101)
-and 561 rear (547, 14): the bars are small next to the springs (the old
-5/8 x 0.065 tubes were 574 / 544 each), and what sets the distribution is
-the roll centres and the axles' masses. The ARB's three holes move the
-front's share 49.7-51.5 % (not 46-54: bars this small cannot reach far;
-stiffer bars to give the holes reach cost the gradient and the
-distribution, so the solve chooses the springs and bars without this row
-and reports it). The sensitivity to the tire's load sensitivity (6 / 12 / 20 % per
-static load): the limit stays front-first, 0.8-2.6 %; the understeer
-gradient stays under 0.01 deg/g.
+Roll stiffness at the suspension 781 N m/deg front (springs 585, bar
+196) and 634 rear (469, 166). The limit's 2.96 % at 30 m/s is 0.04 under
+its band's end: a kilogram on the rear could tip it.
 
 **The front wing's clearance under braking** is held by the wing's
 height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
 spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
-36 mm springs do not fit the body's thread at this damper's length. The
-wing went up 7 mm (`fs_aero.GROUND_MIN` 52): its lowest point is 42.5 mm
-at static and 10.1 mm over the road at 1.5 g from top speed. (The braking
-case read `fs_dynamics`' 35.5 mm fallback until the followers round: the
-car stage ran it before it measured the ground clearance; it reads the
-front wing's own lowest point now, `ground_clearance.front_wing_lowest_mm`.)
+36 mm springs do not fit the body's thread at this damper's length; the
+18FS400 that would hold it puts the front's ride at 3.82 Hz. The wing
+stands at `fs_aero.GROUND_MIN` 53.5: its lowest point is 44.0 mm at
+static and 10.2 mm over the road at 1.5 g from top speed. (The braking
+case reads the front wing's own lowest point,
+`ground_clearance.front_wing_lowest_mm`.)
 
-**What fails, and why** (they stay failing rows, the targets unmoved):
-- **The roll's damping ratio, ~0.99 against 0.6-0.9**: with the ride's
-  low-speed ratios on their targets the sprung roll inertia about the roll
-  axis (~31 kg m^2: the corners hold 25 of the car's 42 about its CoG) is
-  light for the roll stiffness the gradient asks. Damping that suits the
-  ride over-damps the roll; only the targets, or the inertia, can move.
-- **The bars' span, 49.7-51.5 % against reaching 46 and 54**: bars as small
-  as the gradient and the distribution want (the springs carry 585 / 547 N
-  m/deg of the axles' roll stiffness, the bars ~100 / 14) cannot move the
-  distribution far from any hole; stiffer bars run softer would, at the
-  gradient's cost.
-
-(On the car before the CFD was run again, with round 3's ClA and front
-share, the solve chose an 18FS300 at the rear and other bars; with the
-car's own numbers it chooses `SETUP` again.)
+**What fails, and why** (a failing row, the target unmoved):
+- **The bars' span, 49.3-53.7 % against reaching 46 and 54**: bars as
+  small as the gradient and the distribution want (the springs carry 585
+  / 469 N m/deg of the axles' roll stiffness, the bars ~200 / 170) cannot
+  move the distribution far from any hole; stiffer bars run softer would,
+  at the gradient's cost.
 
 **Readers**: `fs_tilt` takes its spring rates and bars from `SETUP`
 (`fs_dynamics.bar_roll_stiffness`); `fs_laptime` scales its MU in the
