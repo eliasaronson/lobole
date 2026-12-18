@@ -1114,6 +1114,10 @@ DESIGN = [
     Rule("dyn brake_front_leads_pct",
          "the balance bar as set: the fronts lock first at every speed "
          "(fs_brakes.set_balance)", {}, "calc", "fs_brakes"),
+    Rule("dyn turning_circle_mm",
+         "the car through D 6.1.3's 9 m hairpin: the circle its outermost "
+         "point sweeps at full lock (stage_car_dynamics.turning_circle)",
+         {}, "calc", "stage_car_dynamics"),
 ]
 
 # the digest's ids a carried row answers besides its own (Rule.covers),

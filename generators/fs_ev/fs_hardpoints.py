@@ -268,10 +268,14 @@ AXLE = {
              # (damper_plate_side; README "Mate ranges")
              "damper_arm": "outside"},
 }
-# Steering lock at the inner wheel. The tightest FS hairpin is ~4.5 m
-# outside radius: the outer front wheel at ~4.4 m needs asin(1540/4400) =
-# 20.5 deg; at 50 % Ackermann the inner then turns ~24.5 deg. 25 deg is
-# the lock (the rack's stops, T 2.8.3).
+# Steering lock at the inner wheel: 25 deg (the rack's stops, T 2.8.3),
+# 21.6 at the outer. It is what the corner clears: at the outer lock in
+# droop the tie rod passes the motor's rear cover by ~3 mm (MOTOR_GAP), at
+# the inner in bump the lower wishbone's rear leg the rim by 4.8; stage B
+# searched again for 26 / 27 / 28 deg leaves 2.0 / 1.2 / 0.4 mm and 3.5 /
+# 2.1 / 0.7. D 6.1.3's 9 m hairpin read at the car's outermost point is
+# not met at this lock: stage_car_dynamics.turning_circle (the outer
+# front tire 9.14 m, the front wing's endplate 9.8 m).
 STEER_LOCK_DEG = 25.0
 # The rack's housing ends short of the rack's ends by the travel to its
 # stop and a margin: the rack end's clevis (its inboard face 20 mm inside

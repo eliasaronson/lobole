@@ -3769,6 +3769,32 @@ against its 26 (the front failed) and 239 bar in the front against its 39
 (the rear failed): the 76-750's smaller bore makes the front the tighter
 of the two.
 
+**The bar as set: the fronts lock first at every speed** (round 20,
+`fs_brakes.set_balance`, the design row `dyn brake_front_leads_pct`).
+The ideal above is a standstill's on rigid tires. At speed the downforce
+(the CFD's ClA at its front share) adds load to both axles and the
+deceleration rises with it (1.55 g at rest, 1.93 g at 33.3 m/s), and the
+tires' friction falls with load (`fs_dynamics.MU_SENS`): on the nominal
+tire the ideal front share falls from 0.697 at rest to 0.686 at top
+speed, and on a rigid tire (no load sensitivity) it rises to 0.746 there.
+The bar was at the standstill's 0.733, which the rigid reading passes at
+speed. It is now set 0.015 over the most front-heavy ideal over the speeds
+(0, 10, ..., 33.3 m/s) and the sensitivities (0, 0.06, 0.12, 0.2): **0.761
+of the braking to the front**, 0.540 of the bar's range (0.502 before).
+The fronts' share over the ideal is then 6.4-7.5 % on the nominal tire
+from standstill to top speed, and 1.5 / 4.5 / 6.4 / 8.8 % at the
+sensitivities' worst speed; the lines read 49.7-62.3 bar front and
+31.2-39.0 rear over the speeds. The pedal force for 1.5 g at the set bar
+is 627 N; IN 11.1's all four lock at 749 N there, against T 6.1.10's 2 kN.
+What the bar cannot see: the downforce's shift with pitch (the CFD is at
+the static ride height), and regeneration, which IN 11.1.3 turns off for
+the test and the car's model does not split. The track simulator reads
+the balance as `ideal_front_share`; the bar as set is `set_front_share`
+in `car_dynamics.json` `brake_lock`. Rear anti-lift under braking is 6.0
+% (`fs_hardpoints` `ACHIEVED.rear.detail.anti_lift_brake_pct`), front
+anti-dive 18.6 % (its target 20): the pitch the rear springs allow is
+the front wing's clearance row's (below).
+
 Writing the test found the corner's sizing wrong by two:
 `fs_corner.brake_check` divided the clamp by both of the opposed caliper's
 pistons, where each pad is pushed by the one on its side. Fixed
@@ -5453,8 +5479,8 @@ the transfer at once on these springs (each pair in the catalogue failed
 one more row). The softer rear pitches the car more under braking, so
 the front wing went up 1.2 mm for its clearance (below).
 
-**Achieved** (`dynamics.json`, the car at 341.5 kg with the driver, CoG
-z 265, 45.7 % front; the motion ratios, roll centres and bar twists the
+**Achieved** (`dynamics.json`, the car at 341.9 kg with the driver, CoG
+z 265, 45.8 % front; the motion ratios, roll centres and bar twists the
 app's):
 
 | target | achieved | target | |

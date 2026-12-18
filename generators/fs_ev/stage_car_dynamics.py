@@ -35,6 +35,57 @@ import fs_dynamics as DY          # noqa: E402
 BRAKE_LEAD_MIN_PCT = 0.5
 
 
+# D 6.1.3 (D 8.1 for the driverless layout): hairpins of 9 m outside
+# diameter. Read at the car's outermost point, the tightest reading
+HAIRPIN_OUTSIDE_D_MM = 9000.0
+
+
+def turning_circle(steer, boxes):
+    """The circles the car's outermost points sweep at full lock, turning
+    at walking pace about a point on the rear axle's line (the rear
+    wheels unsteered, no slip): the front axle steered by the mean of its
+    two wheels' angles at the rack's stop (with 50 % Ackermann the inner
+    and the outer each imply another centre; at no slip the two tires'
+    side forces cancel near the mean), as the track simulator reads it.
+    `steer`: the suspension's static steer curve (toe of each wheel by
+    rack); `boxes`: {name: (x min, x max, y half)} the parts' plan
+    extents (car frame: x rearward from the front axle). Returns
+    {lock: ..., by_part: {name: diameter mm}, worst: (name, mm)}."""
+    import fs_spec as S
+    lock = max((-r["toe_L"] + r["toe_R"]) / 2.0 for r in steer)
+    inner = max(max(abs(r["toe_L"]), abs(r["toe_R"])) for r in steer)
+    outer = max(min(abs(r["toe_L"]), abs(r["toe_R"])) for r in steer
+                if abs(r["rack"]) == max(abs(q["rack"]) for q in steer))
+    L = S.WHEELBASE_MM
+    r0 = L / math.tan(math.radians(lock))      # the centre off the car's
+    #                                            centreline, on the rear axle
+    out = {}
+    # the outer tires: their tread's four corners, the front one turned
+    # by the outer wheel's angle
+    for nm, xc, half, d in (("outer front tire", 0.0, S.TRACK_F_MM / 2,
+                             outer),
+                            ("outer rear tire", L, S.TRACK_R_MM / 2, 0.0)):
+        c, sn = math.cos(math.radians(d)), math.sin(math.radians(d))
+        best = 0.0
+        for a in (-1, 1):
+            for b in (-1, 1):
+                ax_ = (L - xc) + a * S.TIRE_OD_MM / 2 * c \
+                    + b * S.TIRE_WIDTH_MM / 2 * sn
+                ay_ = r0 + half - a * S.TIRE_OD_MM / 2 * sn \
+                    + b * S.TIRE_WIDTH_MM / 2 * c
+                best = max(best, math.hypot(ax_, ay_))
+        out[nm] = 2.0 * best
+    for nm, (x0, x1, yh) in boxes.items():
+        out[nm] = 2.0 * max(math.hypot(L - x, r0 + yh) for x in (x0, x1))
+    worst = max(out.items(), key=lambda kv: kv[1])
+    return {"lock_mean_deg": round(lock, 2), "inner_deg": round(inner, 2),
+            "outer_deg": round(outer, 2), "centre_off_axis_mm": round(r0),
+            "by_part_mm": {k: round(v) for k, v in out.items()},
+            "worst": [worst[0], round(worst[1])],
+            "limit_mm": HAIRPIN_OUTSIDE_D_MM,
+            "pass": worst[1] <= HAIRPIN_OUTSIDE_D_MM}
+
+
 def bound_of(k, r, tgt):
     """The requirement's bound for row r of target k (tgt: its TARGETS
     row, None for the rows that hold the committed SETUP)."""
@@ -129,6 +180,26 @@ def main():
                      "of the braking over the ideal at this speed (the "
                      "fronts lock first; fs_brakes.set_balance)",
                      "state": "pass" if holds(b, value) else "fail"})
+    # the hairpin: the outermost points at full lock
+    steer = CS.data_of("suspension")["axles"]["front"]["steer"][
+        "steer_static"]["curve"]
+    wings = CS.data_of("aero")["wings"]
+    boxes = {n: (w["bbox_mm"]["min"][0], w["bbox_mm"]["max"][0],
+                 max(abs(w["bbox_mm"]["min"][1]), w["bbox_mm"]["max"][1]))
+             for n, w in wings.items()}
+    tc = turning_circle(steer, boxes)
+    for nm, dmm in tc["by_part_mm"].items():
+        b = {"kind": "at_most", "value": HAIRPIN_OUTSIDE_D_MM}
+        rows.append({"name": f"dynamics: turning_circle_mm ({nm})",
+                     "variable": "dyn_turning_circle_mm_" + re.sub(
+                         r"[^a-z0-9]+", "_", nm.lower()).strip("_"),
+                     "value": float(dmm), "bound": b, "unit": "mm",
+                     "rule": "dyn turning_circle_mm",
+                     "summary": "the circle this point sweeps at full lock "
+                     "about the rear axle's line (D 6.1.3's 9 m hairpin "
+                     "read at the outermost point; "
+                     "stage_car_dynamics.turning_circle)",
+                     "state": "pass" if holds(b, dmm) else "fail"})
     states = {}
     for r in rows:
         states[r["state"]] = states.get(r["state"], 0) + 1
@@ -140,7 +211,15 @@ def main():
              "value": {"front_share": bal["front_share"], "bar": bal["bar"],
                        "least_lead_pct": bal["least_front_leads_pct"],
                        "by_mu_sens": bal["least_lead_by_mu_sens_pct"]},
-             "how": bal["how"]}],
+             "how": bal["how"]},
+            {"id": "dyn turning_circle_mm",
+             "summary": "the outermost point's circle at full lock, <= "
+             "9 m (D 6.1.3)", "result": "pass" if tc["pass"] else "FAIL",
+             "value": dict(tc["by_part_mm"], lock_mean_deg=tc[
+                 "lock_mean_deg"]),
+             "how": "stage_car_dynamics.turning_circle: about the rear "
+             "axle's line at the mean of the wheels' angles at the stop"}],
+        "turning_circle": tc,
         # the car these numbers are of: car_mass' read of car_joints'
         # project (car_rules holds it to the project it reports into)
         "read_project": car.get("read_project"),
