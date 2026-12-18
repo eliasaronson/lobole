@@ -38,6 +38,8 @@ inline constexpr const char* kRoutesFolder = "Routes";
 struct RouteSyncReport {
   int errored = 0; // routes left in error
   int written = 0; // route parts rewritten
+  // given a run they had before at these keys (Route::recent), not solved
+  int recalled = 0;
   // nothing solved: a heavy feature still builds, and the routes are solved
   // when it lands (PollDeferredRouteSolves)
   bool deferred = false;

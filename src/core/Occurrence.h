@@ -615,6 +615,17 @@ struct Route {
     std::optional<double> massG;
   };
   std::shared_ptr<const std::vector<SettledBranch>> settled;
+  // Transient: the runs it had lately, each with the keys it was solved at
+  // (`solvedKey`, `solvedFieldKey`), the latest first (ui::SyncRoutes). A
+  // pose seen before -- a mate driven back, an undo -- resolves within
+  // those keys' nanometre and takes that run as it keeps its last one, so
+  // its part is written with the bits it held then and regenerates from
+  // its cache (docs/assemblies/routing.md#a-pose-seen-before).
+  struct Recent {
+    std::shared_ptr<const route::Solved> run;
+    uint64_t key = 0, fieldKey = 0;
+  };
+  std::vector<Recent> recent;
 
   const RouteNode* FindNode(uint64_t nodeId) const {
     for (const RouteNode& n : nodes)

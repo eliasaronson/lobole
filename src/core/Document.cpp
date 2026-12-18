@@ -1771,9 +1771,19 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
 // for edits low in it. An entry costs what its feature made and nothing it
 // passed through (bodies are shared shapes), so this bounds memory at a few
 // times one full chain.
+//
+// A route's part is the exception: every new pose of what the route passes
+// writes it a new run, and each kept evaluation of its tube holds the tube
+// and its tessellation: 256 of them a part grew the FS car's app by tens of
+// MB a pose of the steering rack, for evaluations nothing asks for again. It
+// keeps the runs its route remembers (RouteActions.cpp's kRecentRuns, 4) and
+// the current one, which is all a pose seen before can find
+// (docs/assemblies/routing.md#a-pose-seen-before).
 size_t Document::RegenCacheCap() const {
   if (TestNoRegenCache())
     return 0;
+  if (m_routeOwner.route != 0)
+    return 5 * m_features.size();
   return std::max<size_t>(256, 3 * m_features.size());
 }
 

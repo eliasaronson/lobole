@@ -97,7 +97,9 @@ Topic pages:
    object's own evaluation skips the copy. The cache is bounded at
    `max(256, 3 × features)` entries, least recently used first, never an
    entry of the current chain: on the OM615 cylinder head (389 features) a
-   full alternative history is about 130 MB resident.
+   full alternative history is about 130 MB resident. A route's part keeps
+   `5 × features`: the runs its route remembers and the current one
+   (docs/assemblies/routing.md#a-pose-seen-before).
    `LastRegenStats()` reports `{executed, cached}`; `ClearRegenCache()`
    empties it. `TipChainHash()` is the last feature's hash; baked geometry
    and the Derived stale check key on it (baked geometry is described in the

@@ -1421,7 +1421,7 @@ caller posing a flexible placement and then rendering it waits as long
 either way. On the FS car a new pose of the steering rack costs 3-4 s,
 half of it the route parts' tubes regenerated (each hollow `Pipe` is a
 boolean of two sweeps) and about a twentieth the runs
-([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-seconds-and-memory)).
+([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-seconds)).
 
 Placing a clip's joint finds the faces it touches (`attach::TouchingFaces`)
 with the bodies' meshes and boxes kept in the attachment check's cache, so
@@ -1464,6 +1464,24 @@ frame solves without the store. Held by
 `test_route_field.cpp` against `route::BuildCount`, with each run compared
 to one built afresh. On the Formula Student car the 33 reports of its
 suspension studies went from 272 s of CPU to 110.
+
+### A pose seen before
+
+A route keeps the last four runs it had (`Route::recent`), each with the
+keys it was solved at. When its keys match one of them -- an undo, or a
+mate set back to a value that lands its parts within a nanometre of where
+they stood -- it takes that run as it keeps its last one when nothing
+moved (`ui::SyncRoutes`, logged as "given a run they had"), and its part
+is written with the bits it held then, which its regeneration cache still
+has: nothing is built or swept again. A route's part keeps `5 × features`
+evaluations in that cache, the remembered runs and the current one, not
+the 256 a part keeps, since each holds a tube and its tessellation. Held
+by `test_route_saved.cpp`.
+
+On the FS car this seldom hits for the steering rack: a mate value set
+again lands the suspension's parts up to 0.04 mm from where that value put
+them before, so most routes' keys differ
+([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-seconds)).
 
 ### A saved solution
 

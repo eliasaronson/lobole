@@ -528,3 +528,58 @@ TEST_CASE("A route moved away and solved back writes the run its part "
   CHECK(points() == saved);
   fs::remove_all(path);
 }
+
+TEST_CASE("A pose seen before takes the run its route had there, and its "
+          "part the tube it had",
+          "[route]") {
+  // A mate driven back to a value it had lands its parts within a
+  // nanometre of where they stood, not on the same bits: the run store,
+  // which keys a run's nodes to the bit, has nothing, and the route was
+  // built again and its tube swept again on every pose
+  // (docs/assemblies/routing.md#a-pose-seen-before).
+  const fs::path path = fs::temp_directory_path() / "route_recent_rig.lob";
+  const uint64_t b2 = SaveRig(path);
+  ui::AppState state;
+  REQUIRE(OpenAndCount(state, path) == 0);
+  const auto plain = [&]() -> Route& {
+    for (Route& r : state.assembly->GetRoutes())
+      if (r.name == "Plain")
+        return r;
+    FAIL("no Plain route");
+    return state.assembly->GetRoutes().front();
+  };
+  Document* part = ui::PartDocById(state, plain().partId);
+  REQUIRE(part != nullptr);
+  const auto tube = [&] {
+    REQUIRE(part->GetBodies().size() == 1);
+    return part->GetBodies()[0].shape.GeometryId();
+  };
+  Occurrence* end = state.assembly->FindById(b2);
+  REQUIRE(end != nullptr);
+  const glm::dvec3 start = end->position;
+  const auto pose = [&](double dy) {
+    end->position = start + glm::dvec3(0, dy, 0);
+    const uint64_t before = route::BuildCount();
+    ui::SolveActiveAssembly(state);
+    REQUIRE(plain().error.empty());
+    return route::BuildCount() - before;
+  };
+  CHECK(pose(20.0) == 1);
+  const void* there = tube();
+  const auto run = plain().solved;
+  CHECK(pose(40.0) == 1);
+  CHECK(tube() != there);
+  // back, a thousandth of a nanometre off: nothing built, nothing swept
+  CHECK(pose(20.0 + 1e-9) == 0);
+  CHECK(plain().solved == run);
+  CHECK(tube() == there);
+  // and the pose it started at, read from the file
+  CHECK(pose(0.0) == 0);
+  // A new pose after another keeps the part no more evaluations than the
+  // runs its route remembers can find: each holds a tube, and 256 of them a
+  // part grew the app with every pose.
+  for (int i = 1; i <= 8; i++)
+    CHECK(pose(100.0 + 10.0 * i) == 1);
+  CHECK(part->RegenCacheSize() <= 5 * part->FeatureCount());
+  fs::remove_all(path);
+}

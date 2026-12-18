@@ -299,6 +299,21 @@ bool WriteSettled(AppState& state, Document& part, Route& r,
   return WriteRoutePart(part, r, s);
 }
 
+// The run a route has now among those it had lately (Route::recent), the
+// latest first; a few, each of them small beside the parts it writes.
+constexpr size_t kRecentRuns = 4;
+void RememberRun(Route& r) {
+  if (!r.solved)
+    return;
+  std::erase_if(r.recent, [&](const Route::Recent& was) {
+    return was.run == r.solved ||
+           (was.key == r.solvedKey && was.fieldKey == r.solvedFieldKey);
+  });
+  r.recent.insert(r.recent.begin(), {r.solved, r.solvedKey, r.solvedFieldKey});
+  if (r.recent.size() > kRecentRuns)
+    r.recent.resize(kRecentRuns);
+}
+
 } // namespace
 
 void SweepRouteOrphans(AppState& state, const AssemblyDocument& asmDoc,
@@ -724,9 +739,11 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
     if (part == nullptr)
       continue; // SyncRoutes errored it already
     r->error.clear();
+    RememberRun(*r); // the one it leaves, too: a run read from the file
     r->solved = out.solved;
     r->solvedKey = in.res.key;
     r->solvedFieldKey = out.fieldKey;
+    RememberRun(*r);
     if (WriteSettled(state, *part, *r, *out.solved))
       report.written++;
     r->writtenStamp = part->SaveStamp();
@@ -1476,6 +1493,28 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       }
       return;
     }
+    // A run it had before at these keys -- a pose seen before: that run, as
+    // the last one is kept, and its part written with the bits it held then
+    // (docs/assemblies/routing.md#a-pose-seen-before).
+    if (!toJob)
+      for (const Route::Recent& was : r.recent) {
+        if (was.key != res.key ||
+            (r.clearanceMm &&
+             fieldKeyOf(r, *section, res, was.run->reads) != was.fieldKey))
+          continue;
+        r.error.clear();
+        const Route::Recent take = was; // RememberRun reorders the list
+        RememberRun(r);
+        r.solved = take.run;
+        r.solvedKey = take.key;
+        r.solvedFieldKey = take.fieldKey;
+        RememberRun(r);
+        report.recalled++;
+        if (WriteSettled(state, *part, r, *r.solved))
+          report.written++;
+        r.writtenStamp = part->SaveStamp();
+        return;
+      }
     if (g_offFrame) {
       // Left to the job: the run it has stays meanwhile.
       RouteJobInput in;
@@ -1515,9 +1554,11 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
       return;
     }
     r.error.clear();
+    RememberRun(r); // the one it leaves, too: a run read from the file
     r.solved = solved;
     r.solvedKey = res.key;
     r.solvedFieldKey = fieldKey;
+    RememberRun(r);
     if (WriteSettled(state, *part, r, *solved))
       report.written++;
     r.writtenStamp = part->SaveStamp();
@@ -1540,10 +1581,10 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                   std::move(slots), leaves ? &*leaves : nullptr);
   else // with routes still solving, when their job lands
     (void)SyncOpenings(state, asmDoc, asmSlotId);
-  if (built > 0)
-    LOG_INFO("routes: {} of {} solved, {} written, in {:.1f} ms (the "
-             "bodies flattened in {:.1f} ms)",
-             built, asmDoc.GetRoutes().size(), report.written,
+  if (built > 0 || report.recalled > 0)
+    LOG_INFO("routes: {} of {} solved, {} given a run they had, {} written, "
+             "in {:.1f} ms (the bodies flattened in {:.1f} ms)",
+             built, asmDoc.GetRoutes().size(), report.recalled, report.written,
              std::chrono::duration<double, std::milli>(
                  std::chrono::steady_clock::now() - t0)
                  .count(),
