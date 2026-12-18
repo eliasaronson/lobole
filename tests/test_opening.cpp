@@ -23,9 +23,12 @@
 #include "core/features/SketchFeature.h"
 #include "core/io/ExportDxf.h"
 #include "core/io/Serialization.h"
+#include "remote/RemoteRouting.h"
+#include "remote/RpcParams.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/OpeningActions.h"
 #include "ui/ProjectActions.h"
@@ -1487,6 +1490,124 @@ TEST_CASE("A bad allowance is refused by the loader and the rule both, "
       CHECK_THAT(opening::AllowanceProblem(a), ContainsSubstring(b.says));
     }
   }
+}
+
+TEST_CASE("An opening's edit is solved off the frame and lands as it is "
+          "made in place; its undo and redo solve nothing",
+          "[opening][route]") {
+  // docs/assemblies/routing.md#route-edits-off-the-frame: set_opening's
+  // handler run as a trial that changes nothing, its opening solved on the
+  // route_edit job, then the handler again, solving nothing on the frame.
+  using nlohmann::json;
+  const auto call = [](Rig& r, const std::string& m, const json& p) {
+    const auto out = remote::HandleRoutingRpc(r.state, m, remote::RpcParams(p));
+    REQUIRE(out);
+    return *out;
+  };
+  const bool part = GENERATE(false, true);
+  INFO((part ? "a part through it" : "a route through it"));
+  const auto rig = [&] {
+    auto r = std::make_unique<Rig>();
+    Opening o = r->Through(1.0);
+    if (part)
+      o = PartThrough(*r, {PlaceBox(*r, "Bar", {140, -10, 0}, {30, 30, 30})},
+                      1.0);
+    std::string why;
+    const uint64_t id = ui::AddOpening(r->state, o, &why);
+    INFO(why);
+    REQUIRE(id != 0);
+    return std::make_pair(std::move(r), id);
+  };
+  ui::ForgetOpeningSolves();
+  auto [inPlace, id0] = rig();
+  const json params = {{"opening", id0}, {"clearance_mm", 2.0}};
+  const json here = call(*inPlace, "set_opening", params);
+
+  ui::ForgetOpeningSolves();
+  auto [rp, id] = rig();
+  Rig& r = *rp;
+  REQUIRE(id == id0);
+  const remote::RpcParams p(params);
+  const size_t undo = r.state.assemblyHistory.undo.size();
+  const std::vector<opening::Cut> before = r.Feature()->cuts;
+  const json listed = call(r, "list_openings", json::object());
+  const auto untouched = [&] {
+    return r.state.assemblyHistory.undo.size() == undo &&
+           opening::SameCuts(r.Feature()->cuts, before) &&
+           call(r, "list_openings", json::object()) == listed;
+  };
+  // (what the rig solved is kept: the undo below finds it)
+  auto wait = remote::ParkRoutingRequest(r.state, "set_opening", p);
+  REQUIRE(wait);
+  REQUIRE(ui::BackgroundJobRunning(r.state, "route_edit"));
+  CHECK(untouched()); // the trial put everything back
+  ui::JoinBackgroundJobs(r.state, "route_edit");
+  json got;
+  REQUIRE(wait->Poll(r.state, p, got) == remote::Parking::Next::Dispatch);
+  size_t work = ui::OpeningWorkOnThisThread();
+  const json landed = call(r, "set_opening", params);
+  CHECK(landed == here);
+  // its gaps are measured on the panel as built, here; nothing is solved
+  CHECK(ui::OpeningWorkOnThisThread() == work + 1);
+  CHECK(r.state.assemblyHistory.undo.size() == undo + 1);
+  const std::vector<opening::Cut> after = r.Feature()->cuts;
+
+  // an undo and a redo find their solves and gaps: nothing is solved again
+  work = ui::OpeningWorkOnThisThread();
+  REQUIRE(ui::UndoAssembly(r.state));
+  CHECK(opening::SameCuts(r.Feature()->cuts, before));
+  CHECK(call(r, "list_openings", json::object()) == listed);
+  REQUIRE(ui::RedoAssembly(r.state));
+  CHECK(opening::SameCuts(r.Feature()->cuts, after));
+  CHECK(ui::OpeningWorkOnThisThread() == work);
+
+  // cancelled, or overtaken by an edit: refused, nothing changed
+  for (const bool cancel : {true, false}) {
+    INFO((cancel ? "cancelled" : "overtaken"));
+    ui::ForgetOpeningSolves();
+    auto [r2p, id2] = rig();
+    Rig& r2 = *r2p;
+    const size_t undo2 = r2.state.assemblyHistory.undo.size();
+    const json listed2 = call(r2, "list_openings", json::object());
+    wait = remote::ParkRoutingRequest(r2.state, "set_opening", p);
+    REQUIRE(wait);
+    if (cancel)
+      CHECK(ui::CancelBackgroundJobs(r2.state, "route_edit") == 1);
+    else
+      r2.state.assembly->BumpVersion();
+    ui::JoinBackgroundJobs(r2.state, "route_edit");
+    if (cancel) {
+      CHECK_THROWS_WITH(wait->Poll(r2.state, p, got),
+                        ContainsSubstring("was cancelled"));
+    } else {
+      REQUIRE(wait->Poll(r2.state, p, got) == remote::Parking::Next::Dispatch);
+      CHECK_THROWS_WITH(call(r2, "set_opening", params),
+                        ContainsSubstring("the document changed while"));
+    }
+    CHECK(r2.state.assemblyHistory.undo.size() == undo2);
+    CHECK(call(r2, "list_openings", json::object()) == listed2);
+  }
+}
+
+TEST_CASE("An opening that does not solve is not solved again while nothing "
+          "it reads moves",
+          "[opening][route]") {
+  Rig r;
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, r.Through(2.0), &why);
+  REQUIRE(id != 0);
+  r.state.assembly->FindById(r.occPlate)->position.z = 50.0 + 1.0;
+  r.state.assembly->BumpVersion();
+  ui::SolveActiveAssembly(r.state);
+  REQUIRE_THAT(r.state.assembly->FindOpeningById(id)->error,
+               ContainsSubstring("does not cross"));
+  const size_t work = ui::OpeningWorkOnThisThread();
+  // a sync that moved nothing it reads: every edit's, every undo's
+  r.state.assembly->BumpVersion();
+  ui::SolveActiveAssembly(r.state);
+  CHECK(ui::OpeningWorkOnThisThread() == work);
+  CHECK_THAT(r.state.assembly->FindOpeningById(id)->error,
+             ContainsSubstring("does not cross"));
 }
 
 TEST_CASE("An opening in error since its project opened keeps its panel's "

@@ -994,8 +994,12 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->openingSession->clearanceMm > 0.0);
     GuiShot(ctx, "opening_tool_preview");
     ctx->ItemClick("//###ToolWindow/###open_add");
-    ctx->Yield(3);
-    IM_CHECK_EQ(s_App->assembly->GetOpenings().size(), size_t{1});
+    // solved off the frame
+    // (docs/assemblies/routing.md#route-edits-off-the-frame)
+    IM_CHECK(WaitFor(ctx, "the opening added", [] {
+      return s_App->assembly->GetOpenings().size() == 1;
+    }));
+    IM_CHECK_STR_EQ(s_App->openingSession->why.c_str(), "");
     const uint64_t id = s_App->assembly->GetOpenings().front().id;
     {
       const Opening& o = *s_App->assembly->FindOpeningById(id);

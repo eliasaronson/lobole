@@ -129,7 +129,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `route_report` | nothing: a report on some of the samples would read as the report on all of them; the waiting `route_report` is refused saying so | `route_report and route_clip_sites off the frame answer what they answer in place, and a cancelled one answers nothing` |
 | `route_clip_sites` | nothing: the supports found would read as all the run wants; the waiting `route_clip_sites` is refused saying so, and Find clip sites shows none | `route_report and route_clip_sites off the frame answer what they answer in place, and a cancelled one answers nothing` |
 | `clip_route` | nothing: the clips are placed only once every site is found; the waiting `clip_route` is refused saying so, and Place clips leaves the sites as they were | `clip_route finds its sites off the frame and places them as its handler does` |
-| `route_edit` | nothing: the edit is made only when its routes are solved; the waiting call is refused saying so, and a Routes panel edit is not made | `a route edit is solved off the frame and lands as it is made in place` |
+| `route_edit` | nothing: the edit is made only when its routes and openings are solved; the waiting call is refused saying so, and a Routes panel or Opening tool edit is not made | `a route edit is solved off the frame and lands as it is made in place` |
 
 ## Cancel, quit and close
 

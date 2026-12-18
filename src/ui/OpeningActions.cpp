@@ -669,11 +669,16 @@ const opening::Passing* PassingAt(const Resolved& m, size_t pose,
   return nullptr;
 }
 
+// opening::Build's solves and the gaps measured on this thread
+// (OpeningWorkOnThisThread).
+thread_local size_t t_openingWork = 0;
+
 // The least gap at each of the report's crossings, over the poses it holds,
 // on the panel as built.
 void MeasureGaps(const Resolved& m,
                  const std::vector<std::vector<GapSource>>& sources,
                  const CADShape& built, opening::Report& rep) {
+  t_openingWork++;
   rep.gapMm.assign(rep.crossings.size(), std::nullopt);
   rep.gapSample.assign(rep.crossings.size(), -1);
   for (size_t c = 0; c < rep.crossings.size() && c < sources.size(); c++)
@@ -688,6 +693,13 @@ void MeasureGaps(const Resolved& m,
       }
     }
 }
+
+// MeasureGaps, kept by the member's key and the panel as built (`builtKey`:
+// its part's chain hash and the body), so an undo or a redo measures
+// nothing; 0 for either keeps nothing.
+void MeasureGapsKept(const Resolved& m, uint64_t memberKey, uint64_t builtKey,
+                     const std::vector<std::vector<GapSource>>& sources,
+                     const CADShape& built, opening::Report& rep);
 
 // A grommet's hole in place of the run's own: one crossing, the circle of
 // its panel_hole_mm round the centre of the run's section there (crossed
@@ -759,6 +771,205 @@ bool SeatGrommet(AssemblyDocument& asmDoc, const Resolved& m,
   return true;
 }
 
+// ---- Each opening's solve kept by its key
+// (docs/assemblies/routing.md#how-an-opening-is-solved)
+
+// What one opening's own solve found, before its body's openings are
+// merged: its crossings, each with what its least gap is measured over, or
+// why it does not solve; over a study, what passed at each sample.
+struct MemberSolve {
+  opening::Solved all;
+  std::vector<std::vector<GapSource>> sources;
+  std::vector<std::vector<opening::Passing>> posed;
+};
+
+// What that solve reads: opening::Build's asks, one per thing passing.
+struct MemberAsk {
+  uint64_t key = 0;
+  opening::Ask base; // the panel body, its name, bends and sheet
+  std::vector<opening::Passing> passing;            // as things stand
+  std::vector<double> clearance;                    // per passing
+  std::vector<std::vector<opening::Passing>> posed; // a study's samples
+  std::string study;                                // its name
+};
+
+MemberSolve SolveMember(const MemberAsk& a) {
+  t_openingWork++;
+  MemberSolve out;
+  out.posed = a.posed;
+  opening::Solved& all = out.all;
+  const auto passingAt = [&](size_t pose,
+                             size_t through) -> const opening::Passing* {
+    const std::vector<opening::Passing>& list =
+        pose == 0 ? a.passing : a.posed.at(pose - 1);
+    for (const opening::Passing& p : list)
+      if (p.through == through)
+        return &p;
+    return nullptr;
+  };
+  // One ask per thing passing: each its own clearance; over a study, at
+  // every pose, united.
+  for (size_t i = 0; i < a.passing.size() && all.error.empty(); i++) {
+    opening::Ask ask = a.base;
+    ask.clearanceMm = a.clearance[i];
+    std::vector<std::vector<opening::Crossing>> poses;
+    for (size_t pose = 0; pose <= a.posed.size() && all.error.empty(); pose++) {
+      const opening::Passing* p = passingAt(pose, a.passing[i].through);
+      if (p == nullptr) {
+        all.error = a.passing[i].what + " is not there at sample " +
+                    std::to_string(pose - 1);
+        break;
+      }
+      ask.passing = {*p};
+      opening::Solved one = opening::Build(ask);
+      if (!one.error.empty())
+        all.error = pose == 0 ? one.error
+                              : "at sample " + std::to_string(pose - 1) +
+                                    " of study '" + a.study + "': " + one.error;
+      poses.push_back(std::move(one.crossings));
+    }
+    if (!all.error.empty())
+      break;
+    if (poses.size() == 1) {
+      for (opening::Crossing& c : poses.front()) {
+        out.sources.push_back({GapSource{c, 0}});
+        all.crossings.push_back(std::move(c));
+      }
+      continue;
+    }
+    opening::United u = opening::Unite(poses);
+    for (size_t c = 0; c < u.crossings.size(); c++) {
+      std::vector<GapSource> from;
+      for (const auto& [pose, idx] : u.from[c])
+        from.push_back({poses[pose][idx], pose});
+      out.sources.push_back(std::move(from));
+      all.crossings.push_back(std::move(u.crossings[c]));
+    }
+  }
+  return out;
+}
+
+// The solves lately made, by MemberKey: an undo, a redo, and every sync
+// that moved nothing an opening reads -- one that errors included -- find
+// theirs here and solve nothing.
+inputhash::Store<MemberSolve>& MemberSolves() {
+  static inputhash::Store<MemberSolve> store(64);
+  return store;
+}
+
+// What a member's solve reads, to the bit: its panel's history before the
+// cut (`inputHash`), the opening's key (Resolve), and the names its errors
+// give. 0 (kept nowhere) with no history hash.
+uint64_t MemberKey(uint64_t inputHash, const Resolved& m) {
+  if (inputHash == 0 || m.key == 0)
+    return 0;
+  inputhash::Hasher h;
+  h.U64(inputHash);
+  h.U64(m.key);
+  h.Str(m.panelName);
+  for (const opening::Passing& p : m.passing)
+    h.Str(p.what);
+  return h.Digest();
+}
+
+// The least gaps measured, by the member's key and the panel as built.
+struct KeptGaps {
+  std::vector<std::optional<double>> mm;
+  std::vector<int> sample;
+};
+inputhash::Store<KeptGaps>& GapStore() {
+  static inputhash::Store<KeptGaps> store(128);
+  return store;
+}
+
+// Asks a trial (BeginOpeningTrial) noted instead of solving them.
+std::shared_ptr<OpeningAsks> g_trial;
+
+} // namespace
+
+struct OpeningAsks {
+  std::vector<MemberAsk> asks;
+  std::vector<std::shared_ptr<const MemberSolve>> solved; // parallel
+};
+
+void BeginOpeningTrial() { g_trial = std::make_shared<OpeningAsks>(); }
+
+std::shared_ptr<OpeningAsks> EndOpeningTrial() {
+  std::shared_ptr<OpeningAsks> out = std::move(g_trial);
+  g_trial = nullptr;
+  if (out && out->asks.empty())
+    return nullptr;
+  return out;
+}
+
+size_t OpeningAskCount(const OpeningAsks& asks) { return asks.asks.size(); }
+
+void SolveOpeningAsks(OpeningAsks& asks, const std::atomic<bool>& cancel) {
+  asks.solved.assign(asks.asks.size(), nullptr);
+  for (size_t i = 0; i < asks.asks.size() && !cancel.load(); i++)
+    asks.solved[i] =
+        std::make_shared<const MemberSolve>(SolveMember(asks.asks[i]));
+}
+
+void FileOpeningAsks(const OpeningAsks& asks) {
+  for (size_t i = 0; i < asks.asks.size() && i < asks.solved.size(); i++)
+    if (asks.solved[i])
+      MemberSolves().Put(asks.asks[i].key, asks.solved[i]);
+}
+
+size_t OpeningWorkOnThisThread() { return t_openingWork; }
+
+void ForgetOpeningSolves() {
+  MemberSolves().Clear();
+  GapStore().Clear();
+}
+
+namespace {
+
+// `s` with its own copy of every shape, at the same place: a worker's
+// (docs/ui/long-operations.md).
+CADShape Detached(const CADShape& s) {
+  return s.IsValid() ? s.DetachedUnlocated().LocatedLike(s) : s;
+}
+
+void DetachPassing(std::vector<opening::Passing>& list) {
+  for (opening::Passing& p : list)
+    for (CADShape& b : p.bodies)
+      b = Detached(b);
+}
+
+void MeasureGapsKept(const Resolved& m, uint64_t memberKey, uint64_t builtKey,
+                     const std::vector<std::vector<GapSource>>& sources,
+                     const CADShape& built, opening::Report& rep) {
+  uint64_t key = 0;
+  if (memberKey != 0 && builtKey != 0) {
+    inputhash::Hasher h;
+    h.U64(memberKey);
+    h.U64(builtKey);
+    key = h.Digest();
+  }
+  if (const auto kept = GapStore().Find(key)) {
+    rep.gapMm = kept->mm;
+    rep.gapSample = kept->sample;
+    return;
+  }
+  MeasureGaps(m, sources, built, rep);
+  GapStore().Put(key, std::make_shared<const KeptGaps>(
+                          KeptGaps{rep.gapMm, rep.gapSample}));
+}
+
+// The panel as built, for the gaps kept: its part's whole history and the
+// body; 0 while a feature of it builds.
+uint64_t BuiltKey(const Document& part, uint64_t bodyId) {
+  const uint64_t tip = part.TipChainHash();
+  if (tip == 0)
+    return 0;
+  inputhash::Hasher h;
+  h.U64(tip);
+  h.U64(bodyId);
+  return h.Digest();
+}
+
 // What one group (one body of one part) solves to.
 struct GroupSolve {
   std::vector<std::shared_ptr<opening::Report>> reports; // per member
@@ -766,18 +977,22 @@ struct GroupSolve {
   std::vector<opening::Solved> solved;                   // per member
   // per member, parallel to its solved crossings
   std::vector<std::vector<std::vector<GapSource>>> sources;
+  std::vector<uint64_t> keys; // per member: MemberKey
   opening::Merged merged;
   bool complete = true; // every member's crossings are in the merge
+  bool pending = false; // a trial noted a member's solve, unmade
 };
 
 GroupSolve SolveGroup(AppState& state, const AssemblyDocument& asmDoc,
                       uint64_t asmSlot, const std::vector<Resolved*>& members,
-                      const std::vector<Body>& input, uint64_t bodyId) {
+                      const std::vector<Body>& input, uint64_t inputHash,
+                      uint64_t bodyId) {
   GroupSolve g;
   g.reports.resize(members.size());
   g.errors.resize(members.size());
   g.solved.resize(members.size());
   g.sources.resize(members.size());
+  g.keys.resize(members.size());
   const auto body =
       std::find_if(input.begin(), input.end(),
                    [&](const Body& b) { return b.createdBy == bodyId; });
@@ -796,65 +1011,54 @@ GroupSolve SolveGroup(AppState& state, const AssemblyDocument& asmDoc,
       g.complete = false;
       continue;
     }
-    if (m.study != nullptr)
-      if (std::string why = PosePassing(state, asmDoc, asmSlot, m);
-          !why.empty()) {
-        g.errors[k] = why;
-        if (m.o->report)
-          g.solved[k].crossings = m.o->report->crossings;
-        else
-          g.complete = false;
-        g.sources[k].resize(g.solved[k].crossings.size());
-        continue;
-      }
-    // One ask per thing passing: each its own clearance; over a study, at
-    // every pose, united.
-    opening::Solved all;
-    std::vector<std::vector<GapSource>> sources;
-    for (size_t i = 0; i < m.passing.size() && all.error.empty(); i++) {
-      opening::Ask ask;
-      ask.panel = body->shape;
-      ask.panelName = m.panelName;
-      ask.bends = BendsOf(*m.placed, *body);
+    const uint64_t key = MemberKey(inputHash, m);
+    g.keys[k] = key;
+    std::shared_ptr<const MemberSolve> s = MemberSolves().Find(key);
+    if (s != nullptr) {
+      m.posed = s->posed;
+    } else {
+      if (m.study != nullptr)
+        if (std::string why = PosePassing(state, asmDoc, asmSlot, m);
+            !why.empty()) {
+          g.errors[k] = why;
+          if (m.o->report)
+            g.solved[k].crossings = m.o->report->crossings;
+          else
+            g.complete = false;
+          g.sources[k].resize(g.solved[k].crossings.size());
+          continue;
+        }
+      MemberAsk ask;
+      ask.key = key;
+      ask.base.panel = body->shape;
+      ask.base.panelName = m.panelName;
+      ask.base.bends = BendsOf(*m.placed, *body);
       if (m.placed->SheetMetal())
-        ask.sheetThicknessMm = m.placed->SheetMetal()->thickness;
-      ask.clearanceMm = clearance[i];
-      std::vector<std::vector<opening::Crossing>> poses;
-      for (size_t pose = 0; pose <= m.posed.size() && all.error.empty();
-           pose++) {
-        const opening::Passing* p = PassingAt(m, pose, m.passing[i].through);
-        if (p == nullptr) {
-          all.error = m.passing[i].what + " is not there at sample " +
-                      std::to_string(pose - 1);
-          break;
+        ask.base.sheetThicknessMm = m.placed->SheetMetal()->thickness;
+      ask.passing = m.passing;
+      ask.clearance = clearance;
+      ask.posed = m.posed;
+      if (m.study != nullptr)
+        ask.study = m.study->name;
+      // A trial notes it for the route_edit job, on copies, and solves it
+      // when the edit lands (docs/assemblies/routing.md
+      // #route-edits-off-the-frame); a study's poses are solved here.
+      if (g_trial != nullptr && m.study == nullptr && key != 0) {
+        if (std::none_of(g_trial->asks.begin(), g_trial->asks.end(),
+                         [&](const MemberAsk& a) { return a.key == key; })) {
+          ask.base.panel = Detached(ask.base.panel);
+          DetachPassing(ask.passing);
+          g_trial->asks.push_back(std::move(ask));
         }
-        ask.passing = {*p};
-        opening::Solved one = opening::Build(ask);
-        if (!one.error.empty())
-          all.error = pose == 0 ? one.error
-                                : "at sample " + std::to_string(pose - 1) +
-                                      " of study '" + m.study->name +
-                                      "': " + one.error;
-        poses.push_back(std::move(one.crossings));
-      }
-      if (!all.error.empty())
-        break;
-      if (poses.size() == 1) {
-        for (opening::Crossing& c : poses.front()) {
-          sources.push_back({GapSource{c, 0}});
-          all.crossings.push_back(std::move(c));
-        }
+        g.pending = true;
+        g.complete = false;
         continue;
       }
-      opening::United u = opening::Unite(poses);
-      for (size_t c = 0; c < u.crossings.size(); c++) {
-        std::vector<GapSource> from;
-        for (const auto& [pose, idx] : u.from[c])
-          from.push_back({poses[pose][idx], pose});
-        sources.push_back(std::move(from));
-        all.crossings.push_back(std::move(u.crossings[c]));
-      }
+      s = std::make_shared<const MemberSolve>(SolveMember(ask));
+      MemberSolves().Put(key, s);
     }
+    opening::Solved all = s->all;
+    std::vector<std::vector<GapSource>> sources = s->sources;
     if (all.error.empty() && m.grommet)
       all.error = SeatHole(m, all.crossings, sources);
     if (!all.error.empty()) {
@@ -1165,8 +1369,12 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
       }
       continue;
     }
-    GroupSolve g =
-        SolveGroup(state, asmDoc, asmSlotId, members, input.bodies, bodyId);
+    GroupSolve g = SolveGroup(state, asmDoc, asmSlotId, members, input.bodies,
+                              input.hash, bodyId);
+    // A trial (StartRouteEdit) only notes what the edit would solve: it
+    // writes nothing (docs/assemblies/routing.md#route-edits-off-the-frame).
+    if (g_trial != nullptr)
+      continue;
     for (size_t k = 0; k < members.size(); k++) {
       Opening& o = *members[k]->o;
       o.error = g.errors[k];
@@ -1195,10 +1403,12 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
     for (const Body& b : live->GetBodies())
       if (b.createdBy == bodyId)
         built = &b;
+    const uint64_t builtKey = BuiltKey(*live, bodyId);
     for (size_t k = 0; k < members.size(); k++) {
       opening::Report& rep = *g.reports[k];
       if (built != nullptr && g.errors[k].empty())
-        MeasureGaps(*members[k], g.sources[k], built->shape, rep);
+        MeasureGapsKept(*members[k], g.keys[k], builtKey, g.sources[k],
+                        built->shape, rep);
       Opening& o = *members[k]->o;
       o.report = std::move(g.reports[k]);
       o.solvedKey = o.error.empty() ? members[k]->key : 0;
@@ -1208,6 +1418,8 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
         seated++;
     }
   }
+  if (g_trial != nullptr)
+    return report;
   // A feature of this assembly no opening reads any more: taken out, unless
   // an opening in error still names its body.
   for (size_t i = 0; i < state.parts.size(); i++) {
@@ -1281,8 +1493,10 @@ void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
   for (Resolved& r : resolved)
     members.push_back(&r);
   const Input input = InputOf(*mine.placed, asmSlotId, mine.body);
-  GroupSolve g =
-      SolveGroup(state, asmDoc, asmSlotId, members, input.bodies, mine.body);
+  GroupSolve g = SolveGroup(state, asmDoc, asmSlotId, members, input.bodies,
+                            input.hash, mine.body);
+  if (g.pending)
+    return; // a trial's: solved when the edit lands
   const Document* live = PartDocById(state, mine.slot);
   const Body* built = nullptr;
   if (live != nullptr)
@@ -1297,7 +1511,8 @@ void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
       continue;
     opening::Report& rep = *g.reports[k];
     if (built != nullptr && g.errors[k].empty())
-      MeasureGaps(*members[k], g.sources[k], built->shape, rep);
+      MeasureGapsKept(*members[k], g.keys[k], BuiltKey(*live, mine.body),
+                      g.sources[k], built->shape, rep);
     other.report = std::move(g.reports[k]);
   }
 }
@@ -1341,12 +1556,13 @@ std::string PreviewOpening(AppState& state, const Opening& candidate,
   if (!r.error.empty())
     return r.error;
   // Where things stand only: the union over a study is solved when it is
-  // written.
+  // written. Not kept: its key does not say where a dragged run is.
   r.study = nullptr;
+  r.key = 0;
   const Input input = InputOf(*r.placed, ActiveSlotId(state), r.body);
   std::vector<Resolved*> members = {&r};
-  GroupSolve g =
-      SolveGroup(state, a, ActiveSlotId(state), members, input.bodies, r.body);
+  GroupSolve g = SolveGroup(state, a, ActiveSlotId(state), members,
+                            input.bodies, input.hash, r.body);
   if (!g.errors.front().empty())
     return g.errors.front();
   for (const opening::Crossing& c : g.solved.front().crossings) {
@@ -1402,7 +1618,9 @@ std::string OpeningRefusal(AppState& state, const Opening& o) {
   const Input input = InputOf(*r.placed, ActiveSlotId(state), r.body);
   std::vector<Resolved*> members = {&r};
   GroupSolve g = SolveGroup(state, copy, ActiveSlotId(state), members,
-                            input.bodies, r.body);
+                            input.bodies, input.hash, r.body);
+  if (g.pending)
+    return {}; // a trial's: refused, if it is, when the edit lands
   if (!g.errors.front().empty())
     return g.errors.front();
   if (g.solved.front().crossings.empty())

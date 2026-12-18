@@ -65,8 +65,9 @@ void CloseOpeningTool(AppState& state);
 void OpeningToolPicked(AppState& state, const SelectionItem& item);
 // The opening the tool would add or set.
 [[nodiscard]] Opening OpeningFromTool(AppState& state);
-// Adds it (or sets the one edited): one undo step. False with the session's
-// `why` set when refused.
+// Adds it (or sets the one edited): one undo step, solved off the frame
+// (docs/assemblies/routing.md#route-edits-off-the-frame); the session's
+// `status` or `why` says how it went. False when refused at once.
 bool ApplyOpeningTool(AppState& state);
 void DrawOpeningToolWindow(AppState& state);
 

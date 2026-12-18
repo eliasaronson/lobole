@@ -37,6 +37,7 @@
 #include "ui/PanelTitles.h"
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame (mate session window)
 #include "ui/ReactionActions.h"
+#include "ui/RouteActions.h"
 #include "ui/RoutePanel.h"
 #include "ui/RouteTool.h" // UnofferedConnectorNotes
 #include "ui/SelectionPipeline.h"
@@ -464,10 +465,14 @@ void DrawOpeningChildren(AppState& state, const Occurrence& panel) {
       EditOpeningInTool(state, id);
   }
   ImGui::Unindent();
-  if (remove != 0) {
-    std::string why;
-    (void)RemoveOpening(state, remove, &why);
-  }
+  if (remove != 0)
+    EditRoutesOffFrame(
+        state, "Removing the opening",
+        [remove](AppState& st, const RouteEditOutcome*) {
+          std::string why;
+          return RemoveOpening(st, remove, &why) ? std::string() : why;
+        },
+        nullptr);
 }
 
 void DrawMatesSection(AppState& state) {

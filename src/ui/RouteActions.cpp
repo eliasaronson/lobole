@@ -29,6 +29,8 @@
 #include "ui/OpeningActions.h"
 #include "ui/ProjectActions.h" // SlotVersion
 
+#include <Standard_Failure.hxx>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1185,11 +1187,17 @@ uint64_t StartRouteEdit(AppState& state,
   const uint64_t slot = ActiveSlotId(state);
   auto capture = std::make_shared<RouteEditCapture>();
   bool refused = false;
+  std::shared_ptr<OpeningAsks> openings;
   {
     g_capture = capture.get();
+    BeginOpeningTrial();
     struct Off {
-      ~Off() { g_capture = nullptr; }
-    } off;
+      std::shared_ptr<OpeningAsks>& openings;
+      ~Off() {
+        g_capture = nullptr;
+        openings = EndOpeningTrial();
+      }
+    } off{openings};
     try {
       trial(state);
     } catch (...) {
@@ -1211,6 +1219,9 @@ uint64_t StartRouteEdit(AppState& state,
                                  return !e.errored;
                                }))
       steps++;
+  // and the openings it would solve (docs/assemblies/routing.md#openings)
+  if (openings)
+    steps += OpeningAskCount(*openings);
   const char* why = refused                           ? "refused"
                     : capture->deferred               ? "waits for a build"
                     : state.assembly.get() != &asmDoc ? "left the assembly"
@@ -1244,19 +1255,25 @@ uint64_t StartRouteEdit(AppState& state,
   bg->owner = owner;
   bg->fraction.store(0.0);
   BackgroundJob* raw = bg.get();
-  bg->thread = std::thread([capture, solved, raw] {
+  bg->thread = std::thread([capture, solved, openings, raw] {
     try {
       RunRouteEdit(*capture, *solved, *raw);
+      if (openings && !raw->cancel.load())
+        SolveOpeningAsks(*openings, raw->cancel);
     } catch (const std::exception& e) {
       raw->error = e.what();
+    } catch (const Standard_Failure& e) {
+      raw->error = e.GetMessageString();
     }
     raw->done.store(true); // last
   });
-  bg->finish = [outcome, solved, raw, done = std::move(done),
+  bg->finish = [outcome, solved, openings, raw, done = std::move(done),
                 label](AppState& st) {
     outcome->cancelled = raw->cancel.load();
     outcome->error = raw->error;
     outcome->solved = solved;
+    if (openings && !outcome->cancelled && outcome->error.empty())
+      FileOpeningAsks(*openings);
     LOG_INFO("routes: edit '{}' solved off the frame ({} built{})", label,
              solved->built, outcome->cancelled ? ", cancelled" : "");
     if (done)
@@ -1323,14 +1340,16 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   RouteSyncReport report;
   // A trial (StartRouteEdit) notes what it would solve, and writes nothing.
   if (g_capture != nullptr) {
-    if (asmDoc.GetRoutes().empty())
-      return report;
-    if (RouteInputsBuilding(state, asmDoc)) {
-      g_capture->deferred = true;
-      report.deferred = true;
-      return report;
+    if (!asmDoc.GetRoutes().empty()) {
+      if (RouteInputsBuilding(state, asmDoc)) {
+        g_capture->deferred = true;
+        report.deferred = true;
+        return report;
+      }
+      CaptureRoutes(state, asmDoc, asmSlotId);
     }
-    CaptureRoutes(state, asmDoc, asmSlotId);
+    // and what the openings after them would solve; noted, nothing written
+    (void)SyncOpenings(state, asmDoc, asmSlotId);
     return report;
   }
   // The openings after the routes they let through

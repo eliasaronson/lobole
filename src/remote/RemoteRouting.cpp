@@ -330,15 +330,15 @@ static constexpr MethodDoc RoutingMethods[] = {
      "where `through` [{route, branch?} | {occurrence, inner_path?}] "
      "passes it (docs/assemblies/routing.md#openings), `clearance_mm` all "
      "round (unset: the route's; neither is refused); `shape` round, "
-     "outline or rect; openings nearer than `min_web_mm` merge. The "
-     "assembly writes the cut into the panel's part and moves it with what "
-     "passes. `study` (a motion study's id): the cut passes it at every "
+     "outline or rect; openings nearer than `min_web_mm` merge. The cut "
+     "is written into the panel's part and follows what passes. `study` (a "
+     "motion study's id): the cut passes it at every "
      "pose too. `allowance` {for: grommet|edge_trim, part?, mm?}: a "
      "grommet occurrence whose Frame states panel_hole_mm sets the hole and "
      "is seated in it, or `mm` a trim adds to the clearance. Refused, "
-     "changing nothing, when it would not solve. Returns the opening "
-     "(crossings with gap_mm, outlines) and errored_openings. Not in a "
-     "batch: it rewrites the panel's part.",
+     "changing nothing, when it would not solve. Solved off the frame; an "
+     "edit meanwhile refuses the call. Returns the opening (crossings with "
+     "gap_mm, outlines) and errored_openings. Not in a batch.",
      "panel:object, through:object[], name?:string, "
      "clearance_mm?:number>=0, shape?:@opening_shapes, "
      "min_web_mm?:number>0, study?:int|null, allowance?:object|null",
@@ -351,8 +351,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "min_web_mm?:number>0, study?:int|null, allowance?:object|null",
      NotInBatch, Returns<OpeningAnswer>()},
     {"remove_opening",
-     "Remove opening `opening` (id or name) and its cut. One undo step; not "
-     "in a batch.",
+     "Remove opening `opening` (id or name) and its cut, as set_opening "
+     "solves. One undo step; not in a batch.",
      "opening:int|string", NotInBatch, Returns<OpeningRemoved>()},
     {"list_openings", "The active assembly's openings, and the errored ones.",
      "", Deferrable, Returns<OpeningList>()},
@@ -2473,12 +2473,13 @@ private:
   std::shared_ptr<Run> m_run;
 };
 
-// The route edits whose solve runs on a route_edit job
+// The route and opening edits whose solve runs on a route_edit job
 // (docs/assemblies/routing.md#route-edits-off-the-frame); clip_route's
 // follows its sites' job.
 bool IsRouteEdit(const std::string& m) {
   return m == "add_route" || m == "set_route" || m == "set_route_wires" ||
-         m == "insert_route_node" || m == "clip_route";
+         m == "insert_route_node" || m == "clip_route" || m == "add_opening" ||
+         m == "set_opening" || m == "remove_opening";
 }
 
 // The edits whose routes were solved, by method and params, as their calls

@@ -14,6 +14,7 @@
 #include "ui/FeatureEditor.h" // PickSlot, kOpeningToolSlot
 #include "ui/OpeningActions.h"
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame
+#include "ui/RouteActions.h"   // EditRoutesOffFrame
 #include "ui/RouteTool.h"      // RouteSession::live
 
 #include "imgui.h"
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 
 namespace ui {
 
@@ -291,27 +293,41 @@ bool ApplyOpeningTool(AppState& state) {
         s.panel == 0 ? "pick the panel first" : "pick what passes through it";
     return false;
   }
-  std::string why;
-  Opening o = OpeningFromTool(state);
-  if (s.editing != 0) {
-    if (!SetOpening(state, s.editing, std::move(o), &why)) {
-      s.why = why;
-      return false;
-    }
-    s.status = "changed";
-  } else {
-    const uint64_t id = AddOpening(state, std::move(o), &why);
-    if (id == 0) {
-      s.why = why;
-      return false;
-    }
-    s.editing = id; // what Apply changes from here
-    const Opening* added = state.assembly->FindOpeningById(id);
-    s.status = "added " + (added ? added->name : std::string("it"));
-  }
+  // Solved off the frame as a route edit is
+  // (docs/assemblies/routing.md#route-edits-off-the-frame): made once as a
+  // trial, then again when the job lands, as one undo step.
+  const uint64_t editing = s.editing;
+  s.status = editing != 0 ? "changing..." : "adding...";
   s.why.clear();
-  s.candidate = {};
-  return true;
+  // the id the edit made (the trial's too, which the landing overwrites)
+  const auto made = std::make_shared<uint64_t>(editing);
+  EditRoutesOffFrame(
+      state, editing != 0 ? "Solving the opening" : "Cutting the opening",
+      [made, editing, o = OpeningFromTool(state)](AppState& st,
+                                                  const RouteEditOutcome*) {
+        std::string why;
+        if (editing != 0)
+          return SetOpening(st, editing, o, &why) ? std::string() : why;
+        *made = AddOpening(st, o, &why);
+        return *made != 0 ? std::string() : why;
+      },
+      [made, editing](AppState& st, const std::string& why) {
+        if (!st.openingSession)
+          return;
+        OpeningSession& ss = *st.openingSession;
+        ss.why = why;
+        if (!why.empty()) {
+          ss.status.clear();
+          return;
+        }
+        ss.editing = *made; // what Apply changes from here
+        const Opening* o =
+            st.assembly ? st.assembly->FindOpeningById(*made) : nullptr;
+        ss.status = editing != 0 ? "changed"
+                                 : "added " + (o ? o->name : std::string("it"));
+        ss.candidate = {};
+      });
+  return s.why.empty();
 }
 
 void UpdateOpeningPreviews(AppState& state) {

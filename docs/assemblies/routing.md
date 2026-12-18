@@ -1154,7 +1154,11 @@ car's undertray each rebuild took seconds. Its key is the opening's definition, 
 the panel's history up to the feature (`Document::ChainHashAt`) and what
 passes (a route's solve key, a part's tip chain hash, configuration and
 placement): a solve that moves none of them does no work, and one whose
-outlines come out the same writes nothing.
+outlines come out the same writes nothing. Each opening's solve is kept by
+that key, and each gap measured by the key and the panel's chain hash as
+built (`MemberSolves`, `GapStore`), so an undo or a redo that brings back
+an earlier definition solves nothing, and an opening that does not solve
+is not solved again at every sync.
 
 ### The Opening feature
 
@@ -1376,10 +1380,17 @@ report over one study held the frame 10 s and a loom's search up to 3 s.
 
 ### Route edits off the frame
 
-An edit that solves a route -- `add_route`, `set_route`,
-`set_route_wires`, `insert_route_node`, `clip_route`'s placing, and the
-Routes panel's edits, the via drag and the port-to-port drag -- solves on
-a `route_edit` job (`ui::StartRouteEdit`). The edit is made once as a
+An edit that solves a route or an opening -- `add_route`, `set_route`,
+`set_route_wires`, `insert_route_node`, `clip_route`'s placing,
+`add_opening`, `set_opening`, `remove_opening`, the Routes panel's edits,
+the via drag and the port-to-port drag, and the Opening tool's Add or Apply
+and the panel's Remove opening -- solves on a `route_edit` job
+(`ui::StartRouteEdit`). The trial also notes each opening whose solve is
+not kept (`ui::OpeningAsks`); the job solves those after the runs, and the
+landing finds them. One solved over a motion study's poses is solved in
+place. The cut written into the panel's part, that part's regeneration and
+the gaps of a new outline, measured on the panel as built, stay on the
+frame. The edit is made once as a
 trial: `SyncRoutes` and `RouteBuildRefusal` only note what they would
 build, the assembly and its undo history are put back, and every other
 document must be as it was (else, or when nothing needs solving, the edit
@@ -1407,7 +1418,9 @@ LV harness held the frame 6.6 s the first time in a session and 2.8-3.3 s
 after; it now holds it 2.8 s and 1.6-2.3 s, the rest the clip's
 occurrence, its joint and the panel's openings written on the frame. The
 first `set_route` of a clearance held it 5.1 s and now 0.7 s. The answers
-are the same.
+are the same. `set_opening` on a side skirt's opening held it
+0.26-0.43 s, its undo 0.3-0.44 s (the session's first 1.2-1.5 s) and its
+redo 0.3-0.37 s; now 0.1-0.21 s, 0.15-0.24 s and 0.08-0.15 s.
 
 ### What a solve asked
 

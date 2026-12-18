@@ -12,7 +12,9 @@
 
 #include <glm/glm.hpp>
 
+#include <atomic>
 #include <map>
+#include <memory>
 
 #include <cstdint>
 #include <set>
@@ -88,6 +90,30 @@ OpeningOccurrences(const AssemblyDocument& asmDoc);
 // from the openings' last solves.
 [[nodiscard]] std::vector<route::Check>
 OpeningFitChecks(const AssemblyDocument& asmDoc, const Route& r);
+
+// ---- Opening solves off the frame
+// (docs/assemblies/routing.md#route-edits-off-the-frame)
+//
+// Each opening's solve is kept by what it reads (its key and its panel's
+// history before the cut), so an undo, a redo or a sync that moved nothing
+// solves nothing. While a route edit's trial runs (StartRouteEdit), a solve
+// no store holds is noted instead of made, on copies of its shapes; the
+// route_edit job makes them, and the edit made again where it lands finds
+// them.
+struct OpeningAsks;
+void BeginOpeningTrial();
+// What the trial noted; null when nothing.
+[[nodiscard]] std::shared_ptr<OpeningAsks> EndOpeningTrial();
+[[nodiscard]] size_t OpeningAskCount(const OpeningAsks& asks);
+// On the job's worker.
+void SolveOpeningAsks(OpeningAsks& asks, const std::atomic<bool>& cancel);
+// On the main thread, as the job lands.
+void FileOpeningAsks(const OpeningAsks& asks);
+// Openings solved (opening::Build) and gaps measured on the calling thread
+// so far; tests.
+[[nodiscard]] size_t OpeningWorkOnThisThread();
+// Drops every kept solve and gap; tests.
+void ForgetOpeningSolves();
 
 // The assemblies (slot ids) whose openings `doc` holds a feature of.
 [[nodiscard]] std::vector<uint64_t> OpeningAssembliesOf(const Document& doc);
