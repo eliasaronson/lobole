@@ -78,7 +78,11 @@ namespace {
 // (`mirror_of`: the seed whose material and mass the copy takes; a seed
 // fused with its reflection holds `mass_shares` of its mass_g). A 9 blob
 // was a mirror that consumed its seed.
-constexpr int kGeometryFormat = 10;
+// 11: a body's own reference flag. A reference part's bodies were written
+// with the part's flag stamped over their own, so a 10 blob cannot say which
+// were ghosts of their own (a hull envelope, a swept volume, a mirrored
+// ghost) once the part's flag is turned off.
+constexpr int kGeometryFormat = 11;
 
 // A mesh body's blob is mesh::ToBlob's (core/mesh/MeshBlob.h).
 std::string MeshBlob(const mesh::TriMesh& m) { return mesh::ToBlob(m); }
@@ -472,8 +476,9 @@ bool SaveGeometry(const Document& doc, const std::string& dir,
                                   body.displayColor.z};
       }
       // A derived ghost stays a ghost across a baked open: without this a
-      // reloaded jaw would weigh its servo (v84).
-      if (body.reference)
+      // reloaded jaw would weigh its servo (v84). The body's OWN flag, not
+      // the reference part's stamped over it (geometry format 11).
+      if (body.reference && !body.referenceFromPart)
         entry["reference"] = true;
       if (body.derivedFrom != 0)
         entry["derived_from"] = body.derivedFrom;

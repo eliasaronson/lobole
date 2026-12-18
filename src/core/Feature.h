@@ -346,6 +346,11 @@ struct Body {
   // CAM, the FEM mesh, Add/Cut and Boolean operands, the assembly's placed
   // bodies. Transient like the shape, stamped by the creating feature.
   bool reference = false;
+  // `reference` was set by the PART's flag (Document::SetReference), not by
+  // the body's own feature: the body is matter once the part's flag is off.
+  // What a bake writes as the body's own flag, so a reference part
+  // reopened from its geometry turned off gives back each body's own.
+  bool referenceFromPart = false;
   std::vector<ThreadRegion> threadRegions; // derived opt-in contact semantics
   // A retaining ring or its groove (RingGrip, above): the same opt-in.
   std::vector<RingGrip> ringGrips;

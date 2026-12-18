@@ -360,7 +360,10 @@ Consequences:
   (4), its ring grips (5), a Derived copy's source body (`derived_from`,
   6: how a reopened copy finds the size bands its snapshot carries and its
   source body's print settings), and its snap hooks' noses (`snap_noses`, 9:
-  what a contact check [relieves](../inspect/README.md#a-snap-hooks-nose)). A baked open re-derives none of them, and
+  what a contact check [relieves](../inspect/README.md#a-snap-hooks-nose)), and
+  its own `reference` flag (11: a reference part's bodies were written with
+  the part's flag over their own, so turning the flag off after a reopen
+  made a hull envelope, a swept volume or a mirrored ghost matter). A baked open re-derives none of them, and
   without the threads every screw in a reopened tapped hole read as an exact
   clash.
 - **A body's input digest travels with it** (`shape_digest`): the digest

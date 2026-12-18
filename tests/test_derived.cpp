@@ -25,11 +25,13 @@
 #include "core/Measure.h"
 #include "core/Occurrence.h"
 #include "core/features/BooleanFeature.h"
+#include "core/features/ConvexHullFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/features/PatternFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 #include "core/io/SerializationInternal.h" // 275
@@ -1253,4 +1255,61 @@ TEST_CASE("a reference part stamps all bodies at regen end, preserves internal "
   REQUIRE(am.occurrences.size() == 1);
   CHECK(am.occurrences[0].name == "Bracket");
   CHECK_THAT(am.volume, WithinRel(1000.0, 1e-6));
+}
+
+// A reference part's bake holds every body as a ghost -- the part's flag is
+// stamped on all of them. Read back, each body's OWN flag must survive it:
+// the reopen once rebuilt that flag from Derived features alone, so a
+// ConvexHull envelope (v277) and a mirror's reflection of it (v288) came
+// back as matter, and turning the part's reference off fused and weighed
+// them -- only after a reopen from the bake.
+TEST_CASE("a reference part reopened from its bake keeps each body's own "
+          "reference flag",
+          "[derived][baked]") {
+  auto part = std::make_unique<Document>();
+  part->AddFeature(
+      std::make_unique<BoxFeature>("Box", glm::vec3(2, 0, 0), 2.0, 2.0, 2.0));
+  const uint64_t box = part->GetFeature(0)->GetId();
+  auto hull = std::make_unique<ConvexHullFeature>("Envelope",
+                                                  std::vector<uint64_t>{box});
+  hull->reference = true;
+  part->AddFeature(std::move(hull));
+  const uint64_t env = part->GetFeature(1)->GetId();
+  auto mir = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, env);
+  mir->basePlane = PlaneType::YZ;
+  part->AddFeature(std::move(mir));
+  REQUIRE(part->Regenerate());
+  REQUIRE(part->GetBodies().size() == 3);
+  const std::vector<bool> natural{false, true, true};
+  for (size_t i = 0; i < natural.size(); i++)
+    CHECK(part->GetBodies()[i].reference == natural[i]);
+  const double boxMm3 = 8.0;
+
+  part->SetReference(true);
+  const fs::path path = TempPath("ref-part-natural.lob");
+  REQUIRE(testio::Save(*part, path.string()));
+  auto loaded = testio::Load(path.string());
+  std::error_code ec;
+  fs::remove_all(path, ec);
+  REQUIRE(loaded);
+  REQUIRE(loaded->IsReference());
+  // Read from the bake, not rebuilt: what the bug needed.
+  CHECK(loaded->LastRegenStats().executed == 0);
+  REQUIRE(loaded->GetBodies().size() == 3);
+  for (const Body& b : loaded->GetBodies())
+    CHECK(b.reference);
+
+  SECTION("turning the part's reference off") { loaded->SetReference(false); }
+  SECTION("a copy of it, turned off") {
+    loaded = Document::CopyWithGeometry(*loaded);
+    loaded->SetReference(false);
+  }
+  REQUIRE(loaded->GetBodies().size() == 3);
+  for (size_t i = 0; i < natural.size(); i++) {
+    INFO("body " << i);
+    CHECK(loaded->GetBodies()[i].reference == natural[i]);
+  }
+  const auto mass = Measure::MassOfBodies(loaded->GetBodies());
+  REQUIRE(mass);
+  CHECK_THAT(mass->volume, WithinRel(boxMm3, 1e-6));
 }

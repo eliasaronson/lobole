@@ -1007,7 +1007,10 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
     if (!m_reference)
       return;
     for (Body& b : m_bodies)
-      b.reference = true;
+      if (!b.reference) {
+        b.reference = true;
+        b.referenceFromPart = true;
+      }
   };
 
   // Rollback bar: only the prefix regenerates; the tail keeps its params but
@@ -1151,17 +1154,20 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
       m_chain = hashes;
       for (size_t i = 0; i + 1 < upTo; i++)
         m_cache[hashes[i]] = {{}, /*bodiesValid=*/false, nullptr, 0};
-      if (upTo > 0) {
-        std::vector<Body> natural = m_bodies;
-        if (m_reference)
-          for (Body& b : natural) {
-            const auto* df = dynamic_cast<const DerivedFeature*>(
-                FindFeatureById(b.createdBy));
-            b.reference = df != nullptr && df->reference;
-          }
-        m_cache[hashes[upTo - 1]] = {std::move(natural), /*bodiesValid=*/true,
-                                     nullptr, 0};
-      }
+      // Each body's OWN reference flag: a bake writes that one, and a copy
+      // (CopyWithGeometry) hands over bodies the part's flag stamped, which
+      // say so (referenceFromPart). The part's flag goes back on below
+      // (stampReference). Rebuilt from Derived features alone, a ConvexHull
+      // envelope or a mirror's ghost came back as matter when the part's
+      // flag went off.
+      for (Body& b : m_bodies)
+        if (b.referenceFromPart) {
+          b.reference = false;
+          b.referenceFromPart = false;
+        }
+      if (upTo > 0)
+        m_cache[hashes[upTo - 1]] = {m_bodies, /*bodiesValid=*/true, nullptr,
+                                     0};
       for (size_t i = 0; i < upTo; i++)
         m_features[i]->SetDerivedFor(hashes[i]);
       // Restore the advice the features gave when this geometry was built:
