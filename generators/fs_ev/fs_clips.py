@@ -581,8 +581,8 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
         # may graze the band. A hose's liner grips it: its own clips do)
         own = next(x["occurrence"] for x in d.call("list_routes")["routes"]
                    if x["id"] == rid)
-        if any(not _apart(d, o, own) and
-               d.call("interference", a=o, b=own).get("clash") for o in mine):
+        if any(r.get("clash") for _, r in
+               _overlaps(d, [(o, own) for o in mine])):
             hit = "its own run"
     if hit:
         d.call("set_active_part", part="Car")
@@ -697,40 +697,69 @@ def _occ_ids(d):
     return {o["id"] for o in d.call("list_occurrences")["occurrences"]}
 
 
-def _apart(d, a, b):
-    """Whether the meshes prove a and b apart: their distance on the meshes
-    past both deflections (`tolerance_mm`), so the exact distance is above
-    0 and no overlap can be there. Asked first because a named exact pair
-    measures the exact distance even when the meshes settle it: 0.1-0.6 s
-    against the frame or a firewall, 6-90 ms on the meshes; most pairs a
-    clip is asked about are far apart."""
-    r = d.call("interference", a=a, b=b, mode="mesh")
-    dist, tol = r.get("distance_mm"), r.get("tolerance_mm")
-    return (r.get("state") == "clear" and dist is not None and tol is not None
-            and float(dist) > float(tol))
+ABSENT = set()         # what _listed was asked about that this car lacks
+
+
+def _listed(d, pairs, **kw):
+    """`interference` on every (a, b) of `pairs` in one call: [((a, b), its
+    answer)] in their order, the pairs with a body this car does not hold
+    left out. One name it does not know refuses the whole list, so a refused
+    list's bodies are asked about one by one, once (ABSENT)."""
+    pairs = [p for p in pairs if p[1] not in ABSENT]
+    if not pairs:
+        return []
+
+    def ask():
+        return list(zip(pairs, d.call(
+            "interference", pairs=[{"a": a, "b": b} for a, b in pairs],
+            **kw)["answers"]))
+    try:
+        return ask()
+    except Exception:       # noqa: BLE001 - a body not in this car
+        gone = set()
+        for b in dict.fromkeys(b for _, b in pairs):
+            try:
+                d.call("interference", a=pairs[0][0], b=b, mode="mesh")
+            except Exception:       # noqa: BLE001 - it is this one
+                gone.add(b)
+        if not gone or gone == {b for _, b in pairs}:
+            raise                   # not a missing body
+        ABSENT.update(gone)
+        pairs = [p for p in pairs if p[1] not in gone]
+        return ask()
+
+
+def _overlaps(d, pairs):
+    """[((a, b), the exact answer)] of the `pairs` the meshes do not prove
+    apart: a distance on the meshes past both deflections (`tolerance_mm`)
+    puts the exact distance above 0, so no overlap can be there. Asked first
+    because a named exact pair measures the exact distance even when the
+    meshes settle it: 0.1-0.6 s against the frame or a firewall, 6-90 ms on
+    the meshes; most pairs a clip is asked about are far apart."""
+    near = []
+    for p, r in _listed(d, pairs, mode="mesh"):
+        dist, tol = r.get("distance_mm"), r.get("tolerance_mm")
+        if not (r.get("state") == "clear" and dist is not None and
+                tol is not None and float(dist) > float(tol)):
+            near.append(p)
+    return _listed(d, near)
 
 
 def _meets(d, occs, at, weld=False, also=()):
     """The first body (AROUND, `also`, or a clip placed within
     NEAR_PLACED) one of occs overlaps by more than a trace (exact), else
-    None. A pair the meshes prove apart (_apart) is not asked exactly."""
+    None."""
     at = np.asarray(at, float)
     near = [o for o, p in PLACED if np.linalg.norm(p - at) < NEAR_PLACED]
-    for o in occs:
-        for b in AROUND + [x for x in also if x not in AROUND] + near:
-            try:
-                if _apart(d, o, b):
-                    continue
-                r = d.call("interference", a=o, b=b)
-            except Exception:       # noqa: BLE001 - not in this car
-                continue
-            v = float(r.get("volume_mm3") or 0.0)
-            # (a stand-off's foot on its tube, leaning with the line: its
-            # edge in the tube's wall, under the weld; stage_car_checks
-            # DESIGNED holds it to the same cubic millimetre)
-            dip = WELD_DIP if weld and b == FRAME and o == occs[0] else 0.01
-            if r.get("clash") and v > dip:
-                return f"{b} ({float(r['volume_mm3']):.1f} mm3)"
+    bodies = AROUND + [x for x in also if x not in AROUND] + near
+    for (o, b), r in _overlaps(d, [(o, b) for o in occs for b in bodies]):
+        v = float(r.get("volume_mm3") or 0.0)
+        # (a stand-off's foot on its tube, leaning with the line: its
+        # edge in the tube's wall, under the weld; stage_car_checks
+        # DESIGNED holds it to the same cubic millimetre)
+        dip = WELD_DIP if weld and b == FRAME and o == occs[0] else 0.01
+        if r.get("clash") and v > dip:
+            return f"{b} ({v:.1f} mm3)"
     return None
 
 
