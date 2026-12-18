@@ -54,6 +54,11 @@ if [ "${DEV_WATCH_VALIDATE:-0}" = "1" ]; then
   echo "dev-watch: VALIDATION ON (VK_LAYER_PATH=$VK_LAYER_PATH)"
 fi
 
+# The app announces itself as the human's dev-watch in the instance
+# registry (`dev_watch`), which is what tools/headless-preview.sh --stop
+# reads to never stop it, whatever port it serves.
+export LOBOLE_DEV_WATCH=1
+
 stamp() { stat -c %Y "$BIN" 2>/dev/null || echo 0; }
 launch() {
   # Tee app output to $LOG (readable by tooling/an assistant) and the terminal.

@@ -13,6 +13,9 @@ starter's tree in the instance's environment (LOBOLE_INSTANCE_OWNER), and:
 - `--start` refuses a port scratch_port.py claimed for another worktree;
 - `--stop` refuses an instance another tree started, and stops it from the
   tree that started it (or with --force);
+- `--stop` refuses an instance with no owner (not started by --start) unless
+  given --force -- `--stop 8799` once killed the human's dev-watch -- and
+  the dev-watch (its registry entry's `dev_watch`) even with --force;
 - scratch_port.py in a worktree whose port another tree's instance holds
   refuses instead of answering that port.
 
@@ -123,6 +126,50 @@ def main():
     finally:
         if alive(pid):
             os.kill(pid, 15)
+
+    # Instances --start did not start: no owner, so not this tree's.
+    for dev_watch in (False, True):
+        penv = dict(env)
+        if dev_watch:
+            penv["LOBOLE_DEV_WATCH"] = "1"
+        # The plain form: the app on a named port, as dev-watch starts it,
+        # and no owner, as nothing but --start records one.
+        port = free_port()
+        log = open(os.path.join(tmp, f"plain-{port}.log"), "w")
+        app = subprocess.Popen([PREVIEW, str(port)], env=penv, stdout=log,
+                               stderr=subprocess.STDOUT)
+        try:
+            reg = os.path.join(tmp, "state", "lobole", "instances",
+                               f"{port}.json")
+            for _ in range(200):
+                if os.path.exists(reg):
+                    break
+                time.sleep(0.05)
+            expect(os.path.exists(reg), f"no registry entry at {reg}")
+            expect(json.load(open(reg)).get("pid") == app.pid,
+                   "the plain form does not run the app as its own pid")
+            what = "the dev-watch" if dev_watch else "an unowned instance"
+            plain = run([PREVIEW, "--stop", str(port)], mine, env)
+            expect(plain.returncode != 0 and app.poll() is None,
+                   f"--stop stopped {what}: {plain.stdout}{plain.stderr}")
+            forced = run([PREVIEW, "--stop", str(port), "--force"], mine, env)
+            if dev_watch:
+                expect(json.load(open(reg)).get("dev_watch") is True,
+                       "the dev-watch does not say so in the registry")
+                expect(forced.returncode != 0 and app.poll() is None,
+                       f"--stop --force stopped the dev-watch: "
+                       f"{forced.stdout}{forced.stderr}")
+                expect("dev-watch" in forced.stderr,
+                       f"refusal: {forced.stderr}")
+            else:
+                expect(forced.returncode == 0,
+                       f"--force did not stop it: {forced.stderr}")
+                app.wait(timeout=30)
+        finally:
+            if app.poll() is None:
+                app.terminate()
+                app.wait(timeout=30)
+            log.close()
     print("instance_owner_smoke: ok")
     return 0
 

@@ -37,7 +37,9 @@
 # worktree (its git top level, else the directory) as LOBOLE_INSTANCE_OWNER
 # in the app's environment (read back from /proc), refuses a port
 # tools/scratch_port.py claimed for another worktree, and --stop refuses an
-# instance another tree started unless given --force. An agent once opened
+# instance this tree did not start -- another tree's, or one with no owner
+# at all -- unless given --force, and the human's dev-watch even then. An
+# agent once opened
 # its project in another's instance mid-render and then stopped it: the
 # port was its worktree's, but the other had started an instance there
 # (docs/scripting/README.md#the-instance-registry).
@@ -209,14 +211,30 @@ if [ "${1:-}" = "--stop" ]; then
     ITS_OWNER="$(tr '\0' '\n' <"/proc/$PID/environ" 2>/dev/null |
       sed -n 's/^LOBOLE_INSTANCE_OWNER=//p')"
   fi
-  if [ -n "$ITS_OWNER" ] && [ -z "$FORCE" ] && ! inside "$CALLER" "$ITS_OWNER"; then
+  ITS_REG="${ITS_STATE:-$HOME/.local/state}/lobole/instances/$PORT.json"
+  # The human's dev-watch is never this script's to stop, --force or not: it
+  # says so in the registry it announced in (`dev_watch`, set by
+  # tools/dev-watch.sh through LOBOLE_DEV_WATCH), and in its environment.
+  # Its port is whatever dev-watch was given, so a literal 8799 here missed
+  # one on another port.
+  if grep -q '"dev_watch"[[:space:]]*:[[:space:]]*true' "$ITS_REG" 2>/dev/null ||
+      { [ -r "/proc/$PID/environ" ] &&
+        tr '\0' '\n' <"/proc/$PID/environ" 2>/dev/null |
+          grep -qx 'LOBOLE_DEV_WATCH=1'; }; then
+    echo "headless-preview: port $PORT is the human's dev-watch (pid $PID);" \
+      "it is never stopped from here" >&2
+    exit 1
+  fi
+  # Ours only when this tree started it. An instance with no owner was not
+  # started by --start -- the human's, a test's, a plain launch -- so it is
+  # not ours either: `--stop 8799` once killed the human's dev-watch.
+  if [ -z "$FORCE" ] && { [ -z "$ITS_OWNER" ] || ! inside "$CALLER" "$ITS_OWNER"; }; then
     echo "headless-preview: port $PORT is served by pid $PID, which" \
-      "$ITS_OWNER started: not this tree's ($CALLER) to stop. Stop it from" \
-      "there, or pass --force if it is yours" >&2
+      "${ITS_OWNER:-something other than --start} started: not this tree's" \
+      "($CALLER) to stop. Stop it from there, or pass --force if it is yours" >&2
     exit 1
   fi
   rm -f "$RUN_DIR/$PORT.pid"
-  ITS_REG="${ITS_STATE:-$HOME/.local/state}/lobole/instances/$PORT.json"
   # SIGTERM, then make sure. An instance in the middle of a FEM
   # factorization shuts down only once the factorization ends (it has no
   # interruption points), and "stopped" printed after a bare kill left one

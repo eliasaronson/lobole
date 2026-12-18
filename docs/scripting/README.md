@@ -103,7 +103,8 @@ instance itself was started with.
 Every instance that opens a remote port writes
 `$XDG_STATE_HOME/lobole/instances/<port>.json` —
 `{app, pid, port, mode: gui|headless, started}` (an older build's
-`offscreen` reads as `headless`) — and removes it
+`offscreen` reads as `headless`), plus `dev_watch: true` when it is the
+human's `tools/dev-watch.sh` instance (`LOBOLE_DEV_WATCH=1`) — and removes it
 when the port closes (`src/remote/InstanceRegistry.h`). A crash leaves the
 file behind, so the pid is the truth: readers skip entries whose process is
 gone and delete them. The app's own reader (`remote::LiveInstances`) also
@@ -140,11 +141,14 @@ in between. `tools/headless-preview.sh --start` records the starter's tree
 (its git top level, else its directory) in the app's environment as
 `LOBOLE_INSTANCE_OWNER`, refuses 8799 and a port `scratch_port.py` claimed
 for another worktree; `--stop` reads the owner back from `/proc` and refuses
-an instance another tree started unless given `--force`; and
+an instance this tree did not start unless given `--force`; and
 `scratch_port.py` in a worktree whose port another tree's instance holds
-refuses rather than answering it. An instance started any other way (the
-human's dev-watch, a smoke's) has no owner and is stopped as before
-(`tests/instance_owner_smoke.py`).
+refuses rather than answering it. An instance started any other way (a
+smoke's, a plain launch) has no owner, so it is not this tree's either and
+needs `--force`: `--stop 8799` once killed the human's dev-watch. The
+dev-watch itself is refused even with `--force`, found by its registry
+entry's `dev_watch` (or `LOBOLE_DEV_WATCH` in its environment), not by a
+port number (`tests/instance_owner_smoke.py`).
 
 `ping` reports `port`, `mode`, `ui_actions`, `project`, `dirty`, `gpu`,
 `renderer` (how start-up got to that device — software, a fallback and

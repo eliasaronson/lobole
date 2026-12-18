@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 
 #ifndef _WIN32
 #include <csignal>
@@ -122,11 +123,16 @@ bool AnnounceInstance(uint16_t port, const std::string& mode) {
     // crashed, and a stale file for a dead pid helps nobody.
     LiveInstances();
 
-    const json j{{"app", "lobole"},
-                 {"pid", CurrentPid()},
-                 {"port", port},
-                 {"mode", mode},
-                 {"started", NowSeconds()}};
+    json j{{"app", "lobole"},
+           {"pid", CurrentPid()},
+           {"port", port},
+           {"mode", mode},
+           {"started", NowSeconds()}};
+    // The human's instance (tools/dev-watch.sh sets it): what
+    // headless-preview.sh --stop reads to never stop it, on any port.
+    if (const char* dw = std::getenv("LOBOLE_DEV_WATCH");
+        dw != nullptr && std::string_view(dw) == "1")
+      j["dev_watch"] = true;
     const fs::path target = FileFor(port);
     const fs::path tmp = target.string() + ".tmp";
     {
