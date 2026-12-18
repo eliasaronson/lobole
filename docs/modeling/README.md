@@ -739,6 +739,18 @@ interference checks: [holes-and-threads.md](holes-and-threads.md#thread).
   pitch. `MakePipeShell` swept that tube without complaint and BRepCheck
   passed it; it was a solid that crosses itself, which only
   `check_geometry {deep: true}` saw (`tests/test_pipe.cpp`).
+  A hollow Pipe sweeps its outside and its bore down the same spine and
+  puts the solid together from their faces -- the outside's walls, the
+  bore's turned inward, and the two end caps made rings
+  (`TubeFromSweeps`, `PipeFeature.cpp`) -- instead of cutting the bore
+  out by a boolean, which was most of a route part's regeneration. The
+  faces come in the order that boolean gave them, so every face and edge
+  index and every name made from one (`<id>/face62`, a clip's joint, a
+  measurement) is the one it was; `test_pipe.cpp` holds it face by face
+  and edge by edge against the boolean, along a hermite run, a bent path,
+  a straight, a short run and a helix (the volumes agree to the bit but on
+  the helix, a few ULP). Only sweeps that are not that shape (a closed
+  path has no caps) are still cut (`PipeBoreBooleans`).
 
 ### A sweep that crosses itself is refused
 

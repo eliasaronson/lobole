@@ -424,18 +424,23 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** `tools/profile.sh` has no macOS mode; a sample of the test
   under Instruments on a Mac would say which side moved.
 
-### A new pose of a placement its routes pass costs seconds
+### A new pose of a placement its routes pass costs under a second
 
-`set_mate` with a `path` to a new value of the FS car's steering rack takes
-about 3.5 s; the 10 routes the rack moves are built again and each hollow
-`Pipe` is a boolean of two sweeps (`PipeFeature::Execute`), on the main
-thread. A value the rack had before takes about 0.17 s: the pose is the
-same one ([solver](assemblies/solver.md#the-same-inputs-give-the-same-pose)),
-so every route takes the run it had
+`set_mate` with a `path` to a new value of the FS car's steering rack holds
+the frame 0.5-0.95 s; the 10 routes the rack moves are solved again
+(0.3-0.5 s of it, `routes: 10 of 39 solved`) and their parts regenerated,
+on the main thread. It held it 3.3-4.4 s while each hollow `Pipe` cut its
+bore by a boolean; a tube is now built from its two sweeps' faces
+(docs/modeling/README.md#3d-curves-sweep-loft-and-pipe). A value the rack
+had before takes about 0.17 s: the pose is the same one
+([solver](assemblies/solver.md#the-same-inputs-give-the-same-pose)), so
+every route takes the run it had
 (docs/assemblies/routing.md#a-pose-seen-before), but only the last four a
 route keeps.
 
-What would help: a hollow tube swept as an annulus instead of a boolean.
+What would help: the solve after a mate off the frame, which needs an
+answer that can say `routes_pending`
+(docs/assemblies/routing.md#route-edits-off-the-frame).
 
 ## Rendering
 

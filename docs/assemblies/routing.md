@@ -313,7 +313,8 @@ it needs the kernel, and an unchanged route does not solve at all. What a
 changed hose costs is its part's regeneration: about 0.2 s for a 560 mm
 hose through one via (a rigid line 0.05 s; measured 2026-12 on this
 machine), most of it the Pipe's hollowing boolean between the swept
-tori. The part holds a Curve3D of kind
+tori; a hollow Pipe is now built from its two sweeps' faces with no boolean
+([pipe](../modeling/README.md#3d-curves-sweep-loft-and-pipe)). The part holds a Curve3D of kind
 `hermite`: its points and, per piece, the start and end tangents, each
 piece built as biarcs within 0.1 mm of its span (a straight where both
 tangents are zero), swept by a Pipe (a cable's with no wall, solid). Arcs
@@ -1420,10 +1421,12 @@ made when the routes solve, and their own answer must say which routes
 broke (`errored_routes`). Off the frame, that answer could only say
 `routes_pending`, and the next call would wait for the job anyway: a
 caller posing a flexible placement and then rendering it waits as long
-either way. On the FS car a new pose of the steering rack costs 3-4 s,
-half of it the route parts' tubes regenerated (each hollow `Pipe` is a
-boolean of two sweeps) and about a twentieth the runs
-([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-seconds)).
+either way. On the FS car a new pose of the steering rack held the frame
+3.3-4.4 s (median 3.8 s, 4.2 s of CPU), most of it the route parts'
+tubes regenerated, each hollow `Pipe` then a boolean of two sweeps; built
+from the sweeps' faces, it holds it 0.5-0.95 s (median 0.6-0.9 s over two
+runs, 1.0-1.4 s of CPU), about half of that the 10 runs solved
+([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-under-a-second)).
 
 Placing a clip's joint finds the faces it touches (`attach::TouchingFaces`)
 with the bodies' meshes and boxes kept in the attachment check's cache, so
@@ -1482,7 +1485,7 @@ by `test_route_saved.cpp`.
 
 On the FS car the steering rack set back to a value it had takes every
 route's run back in about 0.17 s, where a new value builds the 10 routes
-it moves again in about 3.5 s: the same inputs give the loop solve the same
+it moves again in about 0.6-0.9 s: the same inputs give the loop solve the same
 pose to 1e-11 mm
 ([solver](solver.md#the-same-inputs-give-the-same-pose)).
 

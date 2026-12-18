@@ -14,7 +14,9 @@
 // (`pathId`) is a sketch OR a Curve3D (fit-spline / helix / control-poly), via
 // the same ResolveSweepPathWire as Sweep. A circle of `outerDiameter` is built
 // normal to the path at its start and skinned down the spine; when
-// `wallThickness` > 0 an inner pipe is subtracted to make a tube. Reuses
+// `wallThickness` > 0 the bore is swept too and the tube made of both
+// sweeps' faces, as the boolean cutting one from the other would have made
+// it, face for face. Reuses
 // SweepProfileAlongSpine — no duplicate sweep code. Modes reuse ApplyBodyMode.
 // Regeneration fails per-feature when the path is missing/unusable, the wall is
 // thicker than the radius, or OCC rejects the sweep.
@@ -27,6 +29,11 @@
 [[nodiscard]] CADShape PipeOuterSolid(const RegenContext& ctx, uint64_t pathId,
                                       double outerDiameter, double extra,
                                       std::string* error);
+
+// How many hollow pipes this process cut their bore from the outer sweep by a
+// boolean: only one whose two sweeps do not have the shape of a tube
+// (PipeFeature::Execute builds every other one from the sweeps' faces).
+[[nodiscard]] uint64_t PipeBoreBooleans();
 
 class PipeFeature : public Feature {
 public:

@@ -12,21 +12,30 @@
 #include "core/features/SweepFeature.h" // ResolveSweepPathWire, SweepProfileAlongSpine
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepLProp_CLProps.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GCPnts_UniformAbscissa.hxx>
+#include <Geom_Surface.hxx>
 #include <Standard_Failure.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Pln.hxx>
 
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Wire.hxx>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <gp_Ax2.hxx>
@@ -60,6 +69,92 @@ TopoDS_Wire StartSectionCircle(const TopoDS_Wire& spine, double radius) {
     return TopoDS_Wire();
   BRepBuilderAPI_MakeWire wire(edge.Edge());
   return wire.IsDone() ? wire.Wire() : TopoDS_Wire();
+}
+
+std::atomic<uint64_t> gBoreBooleans{0};
+
+// The plane a cap face lies on, its normal as the face's surface has it.
+std::optional<gp_Dir> CapNormal(const TopoDS_Face& face) {
+  BRepAdaptor_Surface s(TopoDS::Face(face.Oriented(TopAbs_FORWARD)));
+  if (s.GetType() != GeomAbs_Plane)
+    return std::nullopt;
+  const gp_Pln pln = s.Plane();
+  gp_Dir n = pln.Axis().Direction();
+  if (!pln.Direct())
+    n.Reverse();
+  return n;
+}
+
+// The outer cap `outer` with the inner sweep's cap `inner`'s wire as its
+// hole: the face the boolean leaves at that end, on the outer cap's plane.
+std::optional<TopoDS_Face> AnnulusCap(const TopoDS_Face& outer,
+                                      const TopoDS_Face& inner) {
+  const std::optional<gp_Dir> no = CapNormal(outer), ni = CapNormal(inner);
+  if (!no || !ni || no->IsNormal(*ni, 1e-6))
+    return std::nullopt;
+  const TopoDS_Face of = TopoDS::Face(outer.Oriented(TopAbs_FORWARD));
+  const TopoDS_Face inf = TopoDS::Face(inner.Oriented(TopAbs_FORWARD));
+  TopLoc_Location loc;
+  const Handle(Geom_Surface) surface = BRep_Tool::Surface(of, loc);
+  BRep_Builder b;
+  TopoDS_Face face;
+  b.MakeFace(face, surface, loc, BRep_Tool::Tolerance(of));
+  for (TopoDS_Iterator it(of); it.More(); it.Next())
+    b.Add(face, it.Value());
+  // A hole runs the other way round the face's normal from its outline.
+  const bool sameWay = no->Dot(*ni) > 0.0;
+  for (TopoDS_Iterator it(inf); it.More(); it.Next())
+    b.Add(face, sameWay ? it.Value().Reversed() : it.Value());
+  return TopoDS::Face(face.Oriented(outer.Orientation()));
+}
+
+// The tube between two sweeps of one spine, `outer` the larger: the outer
+// sweep's walls, the inner sweep's turned inside out, and the two annular
+// caps -- the solid `outer.Difference(inner)` gives, built from the faces the
+// sweeps already have instead of intersecting them. The faces come in the
+// order that boolean puts them (outer wall 0, the start cap, then each
+// outer wall with the inner wall before it, the end cap, the last inner
+// wall), so every face and edge index -- and every name made from them
+// ('2/face62', a clip's joint, a measurement) -- is the one the boolean
+// gave; test_pipe.cpp holds it face by face, edge by edge, against the
+// boolean. Nullopt when the sweeps are not that shape (a closed path has
+// no caps), and the caller cuts.
+std::optional<CADShape> TubeFromSweeps(const CADShape& outer,
+                                       const CADShape& inner) {
+  std::vector<TopoDS_Face> o, in;
+  for (TopExp_Explorer e(outer.GetShape(), TopAbs_FACE); e.More(); e.Next())
+    o.push_back(TopoDS::Face(e.Current()));
+  for (TopExp_Explorer e(inner.GetShape(), TopAbs_FACE); e.More(); e.Next())
+    in.push_back(TopoDS::Face(e.Current()));
+  if (o.size() < 3 || o.size() != in.size())
+    return std::nullopt;
+  const size_t n = o.size() - 2; // the walls; the two caps last
+  for (size_t k = 0; k < n; k++)
+    if (CapNormal(o[k]) || CapNormal(in[k]))
+      return std::nullopt;
+  const std::optional<TopoDS_Face> start = AnnulusCap(o[n], in[n]);
+  const std::optional<TopoDS_Face> end = AnnulusCap(o[n + 1], in[n + 1]);
+  if (!start || !end)
+    return std::nullopt;
+  BRep_Builder b;
+  TopoDS_Shell shell;
+  b.MakeShell(shell);
+  b.Add(shell, o[0]);
+  b.Add(shell, *start);
+  for (size_t k = 1; k < n; k++) {
+    b.Add(shell, o[k]);
+    b.Add(shell, in[k - 1].Reversed());
+  }
+  b.Add(shell, *end);
+  b.Add(shell, in[n - 1].Reversed());
+  shell.Closed(true);
+  TopoDS_Solid solid;
+  b.MakeSolid(solid);
+  b.Add(solid, shell);
+  TopoDS_Compound result; // as the boolean answers
+  b.MakeCompound(result);
+  b.Add(result, solid);
+  return CADShape(result);
 }
 
 std::string At(const gp_Pnt& p) {
@@ -203,6 +298,10 @@ CADShape PipeOuterSolid(const RegenContext& ctx, uint64_t pathId,
   return solid;
 }
 
+uint64_t PipeBoreBooleans() {
+  return gBoreBooleans.load(std::memory_order_relaxed);
+}
+
 PipeFeature::PipeFeature(const std::string& name, uint64_t pathId,
                          double outerDiameter, double wallThickness,
                          ExtrudeMode mode)
@@ -280,7 +379,8 @@ bool PipeFeature::Execute(RegenContext& ctx) {
     return false;
   }
 
-  // Hollow: subtract an inner pipe swept down the same spine.
+  // Hollow: an inner pipe swept down the same spine, its walls turned in
+  // and the caps made rings (TubeFromSweeps) -- else cut from the outer.
   if (wallThickness > 1e-9) {
     const TopoDS_Wire innerWire =
         StartSectionCircle(spine, rOuter - wallThickness);
@@ -290,7 +390,12 @@ bool PipeFeature::Execute(RegenContext& ctx) {
       SetError("pipe bore sweep failed");
       return false;
     }
-    result = result.Difference(inner);
+    if (std::optional<CADShape> tube = TubeFromSweeps(result, inner)) {
+      result = std::move(*tube);
+    } else {
+      gBoreBooleans.fetch_add(1, std::memory_order_relaxed);
+      result = result.Difference(inner);
+    }
     if (!result.IsValid() || result.Volume() < 1e-9) {
       SetError("pipe bore subtraction produced an invalid solid");
       return false;

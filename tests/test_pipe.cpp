@@ -6,13 +6,33 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "core/Document.h"
+#include "core/ElementHistory.h"
 #include "core/Feature.h"
+#include "core/Measure.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/PipeFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/features/SweepFeature.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Circ.hxx>
 
 #include <cmath>
+#include <cstdio>
+#include <map>
 #include <memory>
+#include <string>
+#include <vector>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinRel;
@@ -167,5 +187,135 @@ TEST_CASE("A pipe along a helix tighter than the tube is refused", "[pipe]") {
     const double length = 1.5 * std::hypot(2.0 * M_PI * 11.0, pitch);
     CHECK_THAT(doc->GetBodies()[0].shape.Volume(),
                WithinRel(M_PI * 2.5 * 2.5 * length, 1e-4));
+  }
+}
+
+namespace {
+// What the tube's faces and edges are, index by index: the kind of surface,
+// its area, centroid and way round; each edge's length and midpoint; and the
+// names the part gives them.
+struct TubeLayout {
+  std::vector<std::string> faces, edges;
+  std::map<int, std::string> faceNames, edgeNames;
+  double volume = 0.0;
+};
+TubeLayout Layout(const CADShape& shape) {
+  TubeLayout out;
+  const auto put = [](double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.9g", std::abs(v) < 1e-9 ? 0.0 : v);
+    return std::string(buf);
+  };
+  const auto at = [&](const gp_Pnt& p) {
+    return put(p.X()) + "," + put(p.Y()) + "," + put(p.Z());
+  };
+  TopTools_IndexedMapOfShape faces, edges;
+  TopExp::MapShapes(shape.GetShape(), TopAbs_FACE, faces);
+  TopExp::MapShapes(shape.GetShape(), TopAbs_EDGE, edges);
+  for (int i = 1; i <= faces.Extent(); i++) {
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(faces(i), g);
+    BRepAdaptor_Surface s(TopoDS::Face(faces(i)));
+    out.faces.push_back(std::to_string(static_cast<int>(s.GetType())) + " " +
+                        put(g.Mass()) + " " + at(g.CentreOfMass()) + " " +
+                        std::to_string(faces(i).Orientation()));
+  }
+  for (int i = 1; i <= edges.Extent(); i++) {
+    GProp_GProps g;
+    BRepGProp::LinearProperties(edges(i), g);
+    out.edges.push_back(put(g.Mass()) + " " + at(g.CentreOfMass()));
+  }
+  ElementMap map;
+  topo::NamePrimitiveElements(shape, "7", map);
+  out.faceNames = {map.names.begin(), map.names.end()};
+  out.edgeNames = {map.edgeNames.begin(), map.edgeNames.end()};
+  out.volume = shape.Volume();
+  return out;
+}
+} // namespace
+
+// A hollow pipe was its outer sweep less a sweep of its bore, a boolean
+// that cost a route's part half its regeneration. It is now the two
+// sweeps' faces put together, and must be the solid the boolean gave: the
+// same faces and edges in the same order -- every face index and every name
+// a joint, a clip or a measurement holds -- and the same volume.
+TEST_CASE("A hollow pipe is the boolean's tube without the boolean",
+          "[pipe][sweep]") {
+  std::vector<std::unique_ptr<CurveFeature>> paths;
+  auto hose = std::make_unique<CurveFeature>("Hose", Curve3DKind::Hermite);
+  hose->points = {{0, 0, 0}, {100, 20, 0}, {180, 80, 40}, {200, 200, 60}};
+  hose->tangents = {{100, 0, 0},   {100, 50, 0},  {100, 50, 0},
+                    {30, 100, 20}, {30, 100, 20}, {0, 100, 0}};
+  paths.push_back(std::move(hose));
+  auto shortHose =
+      std::make_unique<CurveFeature>("Short", Curve3DKind::Hermite);
+  shortHose->points = {{0, 0, 0}, {100, 20, 0}};
+  shortHose->tangents = {{100, 0, 0}, {100, 50, 0}};
+  paths.push_back(std::move(shortHose));
+  auto bent = std::make_unique<CurveFeature>("Bent", Curve3DKind::BentPath);
+  bent->points = {{-200, 0, 0}, {-200, 0, 90}, {200, 0, 90}, {200, 0, 0}};
+  bent->radius = 45.0;
+  paths.push_back(std::move(bent));
+  auto straight =
+      std::make_unique<CurveFeature>("Straight", Curve3DKind::BentPath);
+  straight->points = {{0, 0, 0}, {10, 30, 300}};
+  straight->radius = 45.0;
+  paths.push_back(std::move(straight));
+  auto coil = std::make_unique<CurveFeature>("Coil", Curve3DKind::Helix);
+  coil->radius = 40.0;
+  coil->pitch = 30.0;
+  coil->turns = 2.5;
+  paths.push_back(std::move(coil));
+
+  for (auto& path : paths) {
+    const std::string name = path->GetName();
+    INFO(name);
+    const uint64_t booleans = PipeBoreBooleans();
+    Document doc;
+    doc.AddFeature(std::move(path));
+    const uint64_t pathId = doc.GetFeature(0)->GetId();
+    doc.AddFeature(std::make_unique<PipeFeature>("Tube", pathId, 12.0, 1.0));
+    REQUIRE(doc.Regenerate());
+    CHECK(PipeBoreBooleans() == booleans);
+    REQUIRE(doc.GetBodies().size() == 1);
+    const CADShape& tube = doc.GetBodies()[0].shape;
+    CHECK(Measure::CheckGeometry(tube).valid);
+
+    // The boolean the pipe was, by hand.
+    const TopoDS_Shape& edges =
+        dynamic_cast<const CurveFeature*>(doc.GetFeature(0))
+            ->EdgeShape()
+            .GetShape();
+    const TopoDS_Wire spine =
+        edges.ShapeType() == TopAbs_WIRE
+            ? TopoDS::Wire(edges)
+            : BRepBuilderAPI_MakeWire(TopoDS::Edge(edges)).Wire();
+    TopExp_Explorer first(spine, TopAbs_EDGE);
+    BRepAdaptor_Curve c(TopoDS::Edge(first.Current()));
+    gp_Pnt p;
+    gp_Vec t;
+    c.D1(c.FirstParameter(), p, t);
+    const auto circle = [&](double r) {
+      return BRepBuilderAPI_MakeWire(
+                 BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(p, gp_Dir(t)), r))
+                     .Edge())
+          .Wire();
+    };
+    const CADShape outer =
+        SweepProfileAlongSpine(circle(6.0), spine, SweepFrame::CorrectedFrenet);
+    const CADShape inner =
+        SweepProfileAlongSpine(circle(5.0), spine, SweepFrame::CorrectedFrenet);
+    const CADShape cut = outer.Difference(inner);
+    REQUIRE(cut.IsValid());
+
+    const TubeLayout want = Layout(cut), got = Layout(tube);
+    CHECK(got.faces == want.faces);
+    CHECK(got.edges == want.edges);
+    CHECK(got.faceNames == want.faceNames);
+    CHECK(got.edgeNames == want.edgeNames);
+    // to the bit on all but the helix, whose volume integrates a few ULP
+    // apart over the same faces
+    CHECK_THAT(got.volume, WithinRel(want.volume, 1e-13));
+    CHECK(tube.GetShape().ShapeType() == cut.GetShape().ShapeType());
   }
 }
