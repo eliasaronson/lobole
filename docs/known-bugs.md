@@ -424,6 +424,21 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** `tools/profile.sh` has no macOS mode; a sample of the test
   under Instruments on a Mac would say which side moved.
 
+### An opening's edit, and its undo, solve it on the frame
+
+`set_opening` on the Formula Student car holds the frame 0.3-0.55 s for an
+opening in the TS bay's side skirt, and its `undo` 0.25-0.5 s. Each solves
+the opening's group again in `SyncOpenings` (`src/ui/OpeningActions.cpp`):
+`opening::Build`'s intersections with the panel and `opening::GapAt`'s
+`BRepAlgoAPI_Common` and `BRepExtrema_DistShapeShape` against the panel as
+built, about 0.3 s; another 80 ms is the requirement and reported-state
+hashes every mutating call takes (`remote::HashInputRefs`). An undo solves
+again what it restores, because the part's Opening feature was rewritten.
+
+What would fix it: keeping a group's solve by its key (`groupKey`), so an
+undo or a redo finds it, and solving an edited group off the frame as a
+route edit is (docs/assemblies/routing.md#route-edits-off-the-frame).
+
 ## Rendering
 
 ### GPU pass times read zero on a virtualised Mac
