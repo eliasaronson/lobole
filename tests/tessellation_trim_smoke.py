@@ -18,7 +18,16 @@ shape, the one before left idle. The budget is one byte
 drawn in that sync, and logs what it dropped and how many are left. The
 count left must stay at what one capture draws, not grow with the edits.
 
-Needs a renderer; skips (77) without one.
+The second half is the other side of that trim: what is ON SCREEN is never
+dropped. An assembly draws a part it has drawn before from the part render
+cache, without looking its bodies' tessellations up, so the trim saw them as
+idle and released buffers still drawn; the sync after that tore the last
+instance down with them, and the parts vanished from the viewport while
+nothing about them had changed. So: two parts placed, captured, then synced
+again and again with nothing of theirs edited (a third occurrence hidden and
+shown), and the last capture must still show both, as the first did.
+
+Needs a renderer and pillow; skips (77) without either.
 
 Usage: tessellation_trim_smoke.py <path-to-designer-binary>
 """
@@ -32,7 +41,23 @@ from lobole.client import Client  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
 from smoke_shapes import box  # noqa: E402
 
+try:
+    from PIL import Image, ImageChops
+except ImportError:  # pillow is not a hard dependency of the project
+    print("tessellation_trim_smoke: pillow not installed — skipping")
+    sys.exit(77)
+
 EDITS = 8
+RESYNCS = 4
+
+
+def differing_fraction(a, b):
+    """The share of pixels that differ by more than a little between two
+    captures of the same view."""
+    diff = ImageChops.difference(Image.open(a).convert("L"),
+                                 Image.open(b).convert("L"))
+    hist = diff.histogram()
+    return sum(hist[24:]) / max(1, sum(hist))
 
 
 def expect(condition, message):
@@ -71,6 +96,34 @@ def main():
             d.call("modify_feature", feature_id=block, feature=f)
             d.request("set_active_part", {"part": "Rig"})
             d.request("screenshot", {"path": shot, "view": "iso"})
+
+        # What is drawn stays: nothing of these two parts changes, the
+        # assembly syncs RESYNCS times over, the picture must not.
+        d.request("add_part", {"name": "Peg"})
+        d.request("set_active_part", {"part": "Peg"})
+        box(d, (0, 0, 0), (10, 10, 50), "Peg")
+        d.request("add_assembly", {"name": "Pair"})
+        d.request("set_active_part", {"part": "Pair"})
+        d.request("add_occurrence", {"part": "Block", "name": "B",
+                                     "fixed": True})
+        d.request("add_occurrence", {
+            "part": "Peg", "name": "P", "fixed": True,
+            "transform": {"position": [60.0, 0.0, 0.0]}})
+        toggled = d.request("add_occurrence", {
+            "part": "Peg", "name": "T", "fixed": True,
+            "transform": {"position": [-200.0, 0.0, 0.0]}})["id"]
+        d.request("set_occurrence_visible", {"id": toggled,
+                                             "visible": False})
+        first = os.path.join(scratch, "pair-first.png")
+        d.request("screenshot", {"path": first, "view": "iso"})
+        last = os.path.join(scratch, "pair-last.png")
+        for _ in range(RESYNCS):
+            d.request("set_occurrence_visible", {"id": toggled,
+                                                 "visible": True})
+            d.request("screenshot", {"path": last, "view": "iso"})
+            d.request("set_occurrence_visible", {"id": toggled,
+                                                 "visible": False})
+            d.request("screenshot", {"path": last, "view": "iso"})
         log = app.log()
     finally:
         app.terminate()
@@ -85,6 +138,11 @@ def main():
     expect(max(left for _, left in trims) <= 2,
            f"and it keeps only what a capture draws, not every shape it "
            f"drew ({trims})")
+    frac = differing_fraction(first, last)
+    expect(frac < 0.002,
+           f"parts that did not change are still drawn after {RESYNCS * 2} "
+           f"syncs under the budget ({frac:.2%} of pixels differ from the "
+           f"first capture)")
     print("tessellation_trim_smoke: ok")
     return 0
 

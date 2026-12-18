@@ -125,8 +125,9 @@ uses.
 
 A still places its scene again (`BeginScene`, an instance per body,
 `BuildAccelerationStructures`), but **keeps the meshes**: a body read from
-the tessellation cache is keyed by that tessellation (`FindMesh`), which is
-never changed once made, so a mesh and its BLAS are built the first time a
+the tessellation cache is keyed by that tessellation (`FindMesh`, on a
+token the tessellation carries, so a kept mesh does not keep the
+tessellation's host copy alive), which is never changed once made, so a mesh and its BLAS are built the first time a
 still places them and placed by the TLAS alone after. A still of a scene
 that only moved builds no BLAS; an edited part builds its new mesh; the
 TLAS is built every still. A section cap, the ground plane and a body

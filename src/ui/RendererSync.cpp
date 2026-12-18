@@ -886,10 +886,12 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
       return rtm;
     };
     uint32_t matId = state.rayTracer->AddMaterial(rtMaterialOf(mat));
-    int64_t meshId = cached != nullptr ? state.rayTracer->FindMesh(cached.get())
-                                       : int64_t{-1};
+    int64_t meshId = cached != nullptr
+                         ? state.rayTracer->FindMesh(cached->rtKey.get())
+                         : int64_t{-1};
     if (meshId < 0)
-      meshId = state.rayTracer->AddMesh(vertices, indices, cached);
+      meshId = state.rayTracer->AddMesh(
+          vertices, indices, cached != nullptr ? cached->rtKey : nullptr);
     const uint32_t mesh = static_cast<uint32_t>(meshId);
 
     // Faces with looks of their own (v164): a material per look and an index
@@ -2033,6 +2035,12 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
       tally.buildMs += MsSince(buildStart);
     }
     it->second.lastUsed = cache.syncSerial;
+    // A hit draws these bodies without looking them up: stamp them as used,
+    // so the tessellation cache's LRU order is the order they were drawn.
+    if (state.tessellationCache)
+      for (const SharedBody& sb : it->second.bodies)
+        if (sb.tess)
+          sb.tess->lastSerial = state.tessellationCache->serial;
     PlaceLeaf(state, inst, *rootOcc, it->second, tally);
   }
   // Land every upload this sync recorded before anything reads the assets.

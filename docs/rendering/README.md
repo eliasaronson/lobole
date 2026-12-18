@@ -580,10 +580,10 @@ assembly: remove every instance, re-add). What makes that cheap is
 `AppState::partRenderCache` (`src/ui/TessellationCache.cpp`): per part as
 drawn -- a `PartRenderKey` (slot id, configuration, material), stamped with
 `PartStamp` (the document's `Version` mixed with its configurations'
-revision, since editing a configuration moves no `Version`) -- it keeps the
-tessellation and both renderer assets, holding its own reference through
-`MeshRenderer::RetainAsset` / `OutlineRenderer::RetainAsset`, so the assets
-survive the instance teardown at the head of every resync. One asset serves
+revision, since editing a configuration moves no `Version`) -- it keeps its
+bodies' `BodyTessellation`s from the cache below, which hold both renderer
+assets (`MeshRenderer::RetainAsset` / `OutlineRenderer::RetainAsset`), so the
+assets survive the instance teardown at the head of every resync. One asset serves
 every occurrence of a part in one configuration and material. Parts a
 tessellation job is still meshing are left out of a windowed resync and
 added to the projection as they finish, without one
@@ -600,12 +600,20 @@ the outline's edges), shared by every part and tab that draws that shape.
 Every tab's sync ends with `TrimTessellationCache`: past
 `kTessellationCacheBudgetBytes` (256 MB) it drops
 the cache's hold on the bodies least recently drawn, never one the sync
-just drew, and logs what it dropped. An assembly tab's sync once returned
+just drew nor one anything else still holds, and logs what it dropped. The
+second rule is what keeps an assembly drawn: a part render cache hit places
+its bodies without looking them up here, so to the trim they looked idle,
+it released buffers still on screen, and the next sync's teardown freed
+them -- after three syncs under the budget an unchanged assembly's parts
+vanished from the viewport while a traced still, reading the host vertices,
+still showed them. A hit now also stamps its bodies as used, so the LRU
+order is the order they were drawn. An assembly tab's sync once returned
 before the trim, so an assembly kept every shape it had drawn: posing the
 FS car's steering rack re-meshes its route parts, and a video of it grew
 85 MB a frame until its instance was killed at 8 GB
 (`tests/tessellation_trim_smoke.py`, which sets the budget to a byte with
-`LOBOLE_TEST_TESSELLATION_CACHE_BYTES`). The budget counts everything an
+`LOBOLE_TEST_TESSELLATION_CACHE_BYTES`, then syncs an unchanged assembly
+eight times and compares the pictures). The budget counts everything an
 entry holds (`TessellationBytes`): the device copy, the host's, the edges,
 the pick geometry and its tree, the outline's adjacency. It once counted
 the device copy alone, and the rest came to several times that: on the car

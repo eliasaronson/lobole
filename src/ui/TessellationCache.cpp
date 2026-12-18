@@ -399,7 +399,14 @@ void TrimTessellationCache(AppState& state) {
   const size_t budget = TessellationCacheBudget();
   if (cache.bytes <= budget)
     return;
-  // Oldest first, and never what this sync drew (serial - 1 after the ++).
+  // Oldest first, and never what this sync drew (serial - 1 after the ++),
+  // nor an entry anything else still holds: a part render cache entry draws
+  // its bodies on a hit without looking them up here, so their lastSerial
+  // says nothing about whether they are on screen. Dropping the cache's
+  // hold on those freed buffers still drawn -- the instance teardown at the
+  // head of the next sync took the last reference, and an unchanged
+  // assembly's parts vanished. Held entries stay, counted: the bytes are
+  // what is resident, and they age out here once their holder lets go.
   struct Aged {
     const void* key;
     size_t index;
@@ -409,7 +416,8 @@ void TrimTessellationCache(AppState& state) {
   std::vector<Aged> aged;
   for (const auto& [key, bucket] : cache.byShape)
     for (size_t i = 0; i < bucket.size(); i++)
-      if (bucket[i]->lastSerial + 1 < cache.serial)
+      if (bucket[i]->lastSerial + 1 < cache.serial &&
+          bucket[i].use_count() == 1)
         aged.push_back({key, i, bucket[i]->lastSerial, bucket[i]->bytes});
   std::sort(aged.begin(), aged.end(),
             [](const Aged& a, const Aged& b) { return a.serial < b.serial; });
@@ -427,9 +435,8 @@ void TrimTessellationCache(AppState& state) {
     auto& bucket = cache.byShape[key];
     std::sort(indices.rbegin(), indices.rend());
     for (size_t i : indices) {
-      // Only the CACHE's hold is dropped: a live instance, or a part render
-      // cache entry still pointing at this tessellation, keeps its own
-      // reference and the buffers with it.
+      // Nothing else holds the entry (above), so this frees its buffers
+      // once no instance draws them -- the next sync's teardown.
       ReleaseTessellation(state, *bucket[i]);
       bucket.erase(bucket.begin() + static_cast<long>(i));
     }

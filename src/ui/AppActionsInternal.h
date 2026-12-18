@@ -117,6 +117,11 @@ struct BodyTessellation {
   std::optional<outline::EdgeAdjacency> outlineAdjacency;
   size_t bytes = 0;        // device and host bytes it holds, for the budget
   uint64_t lastSerial = 0; // sync it was last used in (LRU)
+  // What a still keeps its traced copy of this mesh under
+  // (RayTracingRenderer::FindMesh): a token of its own, so the kept mesh
+  // holds a few bytes alive rather than this entry's vertices and pick tree,
+  // outside the budget, until the next still drops it.
+  std::shared_ptr<const char> rtKey = std::make_shared<const char>('\0');
 };
 
 struct BodyTessellationCache {
@@ -243,11 +248,12 @@ struct PartRenderCacheEntry {
 };
 
 // AppState::partRenderCache's payload: PartRenderKey (part, configuration,
-// material) -> its entry. The assets inside are RETAINED in both renderers
-// (MeshRenderer::RetainAsset / OutlineRenderer::RetainAsset), so they survive
-// the instance teardown at the head of every resync. Anything that drops an
-// entry must release them first — ReleasePartRenderCache /
-// EvictPartRenderCache below are the only two places that should.
+// material) -> its entry. The assets inside are retained in both renderers
+// by the tessellation cache (BodyTessellation), so they survive the instance
+// teardown at the head of every resync. An entry holds its bodies'
+// BodyTessellations, and TrimTessellationCache never drops one that anything
+// else holds -- so what an entry draws stays resident while the entry
+// exists, and ages out of the tessellation cache once it is gone.
 struct PartRenderCacheStore {
   std::unordered_map<PartRenderKey, PartRenderCacheEntry, PartRenderKeyHash>
       parts;
