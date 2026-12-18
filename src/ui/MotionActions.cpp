@@ -81,7 +81,7 @@ std::string Revision(AppState& state, uint64_t studyId) {
 // Everything a run reads, copied so the worker shares nothing with the tab.
 struct MotionRun {
   uint64_t studyId = 0;
-  const AssemblyDocument* ranAgainst = nullptr; // identity, never dereferenced
+  uint64_t ranAgainst = 0; // the assembly's InstanceId, not its address
   MotionStudy study;
   AssemblyDocument asmCopy;
   // (part, configuration) -> a copy evaluated in it
@@ -187,7 +187,7 @@ bool Prepare(AppState& state, uint64_t studyId, MotionRun& run,
   run.contacts = state.motionContacts;
   run.revision = Revision(state, studyId);
   run.studyId = studyId;
-  run.ranAgainst = state.assembly.get();
+  run.ranAgainst = state.assembly->InstanceId();
   run.study = *s;
   // What THIS run checks. Applied to the copy only, after the revision was
   // taken from the stored study — so the study is not edited and a preview
@@ -289,7 +289,7 @@ bool StartMotionRun(AppState& state, uint64_t studyId, std::string* error,
     Remember(s, run->result, run->inputHash);
     // Only for the document it was run against: a tab switched underneath
     // a run does not receive somebody else's collision table.
-    if (s.assembly.get() == run->ranAgainst) {
+    if (s.assembly && s.assembly->InstanceId() == run->ranAgainst) {
       // The poses being played are about to be replaced.
       if (s.motionPlaybackStudy == run->studyId)
         StopMotionPlayback(s);
@@ -1328,12 +1328,13 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
   // here: tessellating is the one step that writes to a shape.
   auto run = std::make_shared<MotionRun>();
   run->asmCopy = *state.assembly;
-  run->ranAgainst = state.assembly.get();
   run->study.checkClash = true;
   run->study.clashMode = "mesh";
   CopyForWorker(state, *run);
   auto out = std::make_shared<MateRangeOutcome>();
   out->ask = ask;
+  out->asmInstance = state.assembly->InstanceId();
+  out->stamp = ProjectStamp(state);
   if (const Mate* m = state.assembly->FindMateById(ask.mate))
     out->name = m->name;
 
@@ -1355,12 +1356,13 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
     raw->done.store(true); // last
   });
   bg->finish = [run, out, done](AppState& s) {
-    if (s.assembly.get() != run->ranAgainst)
+    if (!s.assembly || s.assembly->InstanceId() != out->asmInstance)
       out->error = "the assembly it searched is no longer the active tab";
     else if (out->result.cancelled)
       out->error = "cancelled";
     else
       out->error = out->result.error;
+    out->overtaken = out->error.empty() && ProjectStamp(s) != out->stamp;
     if (done)
       done(s, *out);
     return true;

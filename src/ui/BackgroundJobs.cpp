@@ -4,6 +4,11 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/FeatureBuildJob.h"
 
+#include "core/Document.h"
+#include "core/InputHash.h"
+#include "core/Occurrence.h"
+#include "ui/AppActionsInternal.h" // SlotDoc, SlotAssembly
+
 #include "ui/AppState.h"
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
@@ -124,6 +129,28 @@ BackgroundJob& StartBackgroundJob(AppState& state,
   job->id = state.nextJobId++;
   state.backgroundJobs.push_back(std::move(job));
   return *state.backgroundJobs.back();
+}
+
+uint64_t ProjectStamp(AppState& state) {
+  inputhash::Hasher h;
+  h.U64(state.activePart >= 0 &&
+                static_cast<size_t>(state.activePart) < state.parts.size()
+            ? state.parts[static_cast<size_t>(state.activePart)].id
+            : 0);
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    h.U64(state.parts[i].id);
+    if (const Document* d = SlotDoc(state, i)) {
+      h.U64(d->InstanceId());
+      h.U64(d->Version());
+      h.U64(d->SaveStamp());
+      h.U64(d->SymbolsRevision());
+    } else if (const AssemblyDocument* a = SlotAssembly(state, i)) {
+      h.U64(a->InstanceId());
+      h.U64(a->Version());
+      h.U64(a->SaveStamp());
+    }
+  }
+  return h.Digest();
 }
 
 bool BackgroundJobRunning(const AppState& state, const std::string& kind) {

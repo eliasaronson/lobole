@@ -75,6 +75,15 @@ BackgroundJob& StartBackgroundJob(AppState& state,
 [[nodiscard]] BackgroundJob* FindBackgroundJob(AppState& state,
                                                const std::string& kind);
 
+// What a job that writes when it lands was started on
+// (docs/ui/long-operations.md#a-landing-that-was-overtaken): the tab in
+// front, and every part's and assembly's identity and version, in front or
+// stashed. Taken when the job starts and again when it lands: a stamp that
+// moved means an edit, an undo, a tab switched or a document opened or
+// closed meanwhile, and the landing refuses to write what it worked out
+// for documents that are no longer there.
+[[nodiscard]] uint64_t ProjectStamp(AppState& state);
+
 // Ask every job of `kind` to stop. Returns how many were asked; a job that
 // cannot be interrupted is still asked (it finishes the piece it is on, and
 // the domain's `finish` reads `cancel` to decide what NOT to start next).

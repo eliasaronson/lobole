@@ -404,12 +404,15 @@ struct MateRangeAnswer {
   std::optional<bool> applied;
   std::optional<std::array<double, 2>> limits_deg;
   std::optional<std::array<double, 2>> limits_mm;
+  // The assembly or a part it reads changed while it searched: the range
+  // is for the assembly as it was asked (and an `apply` is refused).
+  std::optional<std::string> overtaken;
 };
 LOBOLE_RESULT(MateRangeAnswer, mate, name, dof, start_deg, start_mm, max, min,
               excluded, moving, step_deg, step_mm, bound_deg, bound_mm,
               resolution_deg, resolution_mm, step_stated, rate_mm, thin_mm,
               solves, pairs_screened, mesh_checks, exact_checks, exact_reused,
-              seconds, applied, limits_deg, limits_mm)
+              seconds, applied, limits_deg, limits_mm, overtaken)
 
 // --- the study edits ---------------------------------------------------------
 

@@ -7,7 +7,8 @@
 both ways into a post; the found ends checked by `interference` (clear at
 the limit, a clash just past it); the query changing nothing; `apply` with
 a margin as one undo step; a cancel, which writes nothing; a second search
-while one runs, refused (a batch's too); and the refusals -- an unknown
+while one runs, refused (a batch's too); a search overtaken by an edit,
+whose apply is refused writing nothing; and the refusals -- an unknown
 mate, a fastened,
 a ball and a planar mate, a cylindrical without its dof, a step or margin in
 the other DOF's unit, a margin without apply.
@@ -141,6 +142,41 @@ def second_mate_range(d, port, h):
     other.close()
 
 
+def overtaken_mate_range(d, port, h):
+    """The search runs on copies: the mate turned meanwhile (another client,
+    the GUI), its `apply` is refused writing nothing, and an answer without
+    apply says it is for the assembly as it was asked."""
+    other = Client.wait_for(port)
+    for apply in (True, False):
+        out = {}
+        kw = {"apply": True} if apply else {}
+        worker = slow_range(d, h, out, **kw)
+        running_range(other, worker, out)
+        other.call("set_mate", id=h, rotation_deg=10)
+        expect(any(j["kind"] == "mate_range"
+                   for j in other.call("background_jobs")["jobs"]),
+               "the search landed before the edit: the test proves nothing")
+        worker.join(120)
+        expect(not worker.is_alive(), "the overtaken mate_range never "
+               "answered")
+        if apply:
+            err = out.get("error", "")
+            expect("nothing written" in err and "changed" in err,
+                   f"an overtaken apply is refused: {out}")
+            expect("limits" not in mate(d, h), "an overtaken apply wrote "
+                   "nothing")
+        else:
+            answer = out.get("answer")
+            expect(answer is not None and "as it was asked" in
+                   answer.get("overtaken", ""),
+                   f"an overtaken answer says whose it is: {out}")
+        other.call("set_mate", id=h, rotation_deg=0)
+    # Not overtaken: answered as before, saying nothing of it.
+    expect("overtaken" not in d.call("mate_range", mate=h),
+           "a search nothing overtook says nothing of it")
+    other.close()
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -207,6 +243,7 @@ def main():
 
         cancel_mate_range(d, app.port, h)
         second_mate_range(d, app.port, h)
+        overtaken_mate_range(d, app.port, h)
 
         # apply: the range found, pulled in by the margin, one undo step.
         applied = d.call("mate_range", mate=h, apply=True, margin_deg=1)

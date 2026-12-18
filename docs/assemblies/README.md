@@ -878,7 +878,11 @@ reads copies whose shapes it shares with the documents, and the collision
 meshes it needs are built on the frame before it starts (`ui::StartMateRange`).
 A second `mate_range` while one runs is refused, saying so -- a `batch`'s
 too, whose search would run on the frame beside the job and mesh the very
-shapes its worker reads (`ui::MateRangeNow`).
+shapes its worker reads (`ui::MateRangeNow`). It searches the assembly as
+it was asked: when the assembly or a part it reads changed meanwhile
+(another client, the GUI, an undo), `apply` is refused writing nothing,
+and an answer without it says so (`overtaken`)
+([a landing that was overtaken](../ui/long-operations.md#a-landing-that-was-overtaken)).
 
 **Cost**: the answer counts its `solves`, the pairs screened by their
 boxes, the mesh checks, the exact checks, the pairs a seat answered

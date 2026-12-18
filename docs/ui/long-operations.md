@@ -132,6 +132,30 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `clip_route` | nothing: the clips are placed only once every site is found; the waiting `clip_route` is refused saying so, and Place clips leaves the sites as they were | `clip_route finds its sites off the frame and places them as its handler does` |
 | `route_edit` | nothing: the edit is made only when its routes and openings are solved; the waiting call is refused saying so, and a Routes panel or Opening tool edit is not made | `a route edit is solved off the frame and lands as it is made in place` |
 
+## A landing that was overtaken
+
+A job that writes when it lands worked on the documents as they stood when
+it started, and nothing holds them still while it runs: another client,
+the GUI or an undo may edit them, and another tab may come to the front.
+So such a job takes a stamp when it starts (`ui::ProjectStamp`: the tab in
+front, and every part's and assembly's identity and version) and again
+when it lands; a stamp that moved refuses the write, changing nothing,
+with an answer that says so -- the rule route edits follow
+([route edits off the frame](../assemblies/routing.md#route-edits-off-the-frame)).
+An identity, never an address: an assembly closed and another opened can
+land at the same address.
+
+| kind | when overtaken |
+|---|---|
+| `mate_range` | `apply` is refused, writing nothing; without it the answer carries `overtaken` (the range is for the assembly as it was asked). In the Edit Mate window the range found -- and its Set as limits -- is shown only while the stamp holds and only for its own assembly (by identity: a mate id is the assembly's own), and dropped once it moves (`ui::ShownMateRange`) |
+| `motion_clearance` | the Motion window's list is shown only for its own assembly and while each study's run is the one it measured over (`ui::ShownMotionClearance`), and dropped once a study is re-run or goes stale; the RPC answers what it measured |
+| `join` | `add_mate {joint}` with sets is refused, joining nothing: its plan names leaves by their place in the flattening it was planned on, and lands on whichever assembly is in front |
+| `align` | `align_import` best fit is refused, changing nothing, when its part was edited at all (the import, the body it lays onto) or its tab left: it fits the triangles gathered when it was asked |
+| `optimize` | with `apply`, the best point is kept unapplied, `not_applied` saying the project changed |
+| `deviation` | `set_scan_deviation`'s map is not shown on a part edited meanwhile, or another part (by identity) |
+| `import` | not refused: it reads only its file, and lands. Its reply counts what it added from the part as it stood just before it landed (`ImportJob::beforeLanding`), and an assembly's from the tabs it made, so an edit meanwhile is not reported as the import's |
+| `route_clip_sites` (the panel's) | the sites found are dropped, not drawn or placed, once `ui::RouteWorldStamp` moves -- a part's edit too, not only the assembly's |
+
 ## Cancel, quit and close
 
 Cancel is a request. A job whose inner work has no interruption points
@@ -349,7 +373,9 @@ assembly it plans and writes the sidecars. Its `finish` is first called once
 after the join to read the verdict (a feature import, a failure, a cancel, or
 "materialize"), then once per poll, materializing a slice of parts per frame
 and returning `false` until the last. A feature lands in the part tab the
-import was started from, seeded with what the worker read, so the main
+import was started from, seeded with what the worker read (an edit there
+meanwhile is not the import's: the reply reads the part as it stood just
+before it landed), so the main
 thread's share is the placement, the box and the names: 1.2 s of a
 61 s import of 100k triangles. When the materialize starts it turns
 `cancellable` off, which the modal and `background_jobs` both show. The

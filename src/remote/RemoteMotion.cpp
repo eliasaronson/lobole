@@ -406,7 +406,10 @@ constexpr MethodDoc MotionMethods[] = {
      "up to the bodies' own turns, or a ball turning in its socket -- "
      "seconds). A job "
      "(`mate_range`, background_jobs): the call answers when it lands; "
-     "one asked while another runs, inside a batch too, is refused. "
+     "one asked while another runs, inside a batch too, is refused. It "
+     "searches copies: when the assembly or a part it reads changed "
+     "meanwhile, `apply` is refused writing nothing, and an answer without "
+     "it carries `overtaken` (it is for the assembly as it was asked). "
      "Without apply nothing changes.",
      "mate:int>=0, dof?:'rotation'|'offset', step_deg?:number>0, "
      "step_mm?:number>0, apply?:bool, margin_deg?:number>=0, "
@@ -1682,7 +1685,16 @@ public:
                                "(cancel_background_job): nothing was found");
     if (!o.error.empty())
       throw std::runtime_error("mate_range: " + o.error);
-    answer = Answer(RangeAnswer(state, m_run->call, o.name, o.result));
+    // Searched on copies: what it found is for the assembly as it was
+    // asked, and nothing is written from it once that has moved on.
+    if (o.overtaken && m_run->call.apply)
+      throw std::runtime_error(std::string("mate_range: nothing written: ") +
+                               ui::kMateRangeOvertaken + "; ask again");
+    MateRangeAnswer a = RangeAnswer(state, m_run->call, o.name, o.result);
+    if (o.overtaken)
+      a.overtaken = std::string(ui::kMateRangeOvertaken) +
+                    ": this range is for the assembly as it was asked";
+    answer = Answer(a);
     return Next::Answer;
   }
   std::string Waiting(const ui::AppState&) const override {

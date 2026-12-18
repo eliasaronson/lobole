@@ -131,7 +131,16 @@ struct MateRangeOutcome {
   std::string name; // the mate's, when asked
   motion::RangeResult result;
   std::string error; // a refusal; "cancelled" when cancelled
+  // What was searched: the assembly (its identity, not its address) and
+  // the documents as they stood (ProjectStamp). `overtaken`: they had moved
+  // on when it landed, so the range is for the assembly as it was asked --
+  // nothing may be written from it (kMateRangeOvertaken).
+  uint64_t asmInstance = 0, stamp = 0;
+  bool overtaken = false;
 };
+inline constexpr const char* kMateRangeOvertaken =
+    "the assembly or a part it reads changed while the range was searched "
+    "off the frame";
 using MateRangeDone = std::function<void(AppState&, const MateRangeOutcome&)>;
 bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
                     MateRangeDone done, std::string* error, uint64_t owner = 0,
