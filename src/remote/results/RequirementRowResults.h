@@ -105,10 +105,12 @@ struct ReqStudyResult {
   std::optional<remote::Nullable<double>> buckling_factor;
   std::optional<std::vector<std::string>> warnings;
   std::optional<std::string> not_converged;
+  // a beam study's members nothing judged (a bent member's buckling)
+  std::optional<std::vector<std::string>> not_judged;
 };
 LOBOLE_RESULT(ReqStudyResult, case_, member, rotation_deg, node_offset_mm, at,
               body, service_max_c, basis, buckling_factor, warnings,
-              not_converged)
+              not_converged, not_judged)
 
 // clearance: how the gap was measured, a clash's overlap, and over a motion
 // study the samples and the pose of the smallest gap.

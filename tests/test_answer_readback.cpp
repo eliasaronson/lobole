@@ -38,6 +38,7 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/features/SweptVolumeFeature.h"
 #include "core/features/WormFeature.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemCheck.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/RecognitionJson.h"
@@ -49,6 +50,7 @@
 #include "remote/FeatureReports.h"
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteHelpers.h"
+#include "remote/RequirementDetail.h"
 #include "remote/results/AssemblyResults.h"
 #include "remote/results/CatalogResults.h"
 #include "remote/results/DispatchResults.h"
@@ -70,6 +72,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <regex>
 #include <set>
 #include <string>
 #include <tuple>
@@ -1522,4 +1525,54 @@ TEST_CASE("A requirement's detail answers its measure kind's struct",
   }
   CHECK_THROWS_AS(RequirementDetail("no_such_kind", json{{"a", 1}}),
                   std::logic_error);
+}
+
+// A beam study's worst member over every member, with one bent member
+// that is compressed and so cannot be judged for buckling: its detail
+// names that member (`not_judged`) and reads back as the study_result
+// row's. It threw "`not_judged` is not a field" on every frame with a
+// bent hoop.
+TEST_CASE("A beam reading's members not judged read back as its detail",
+          "[remote][requirements]") {
+  const fem::beam::MemberQuantity* q =
+      fem::beam::MemberQuantityOf("buckling_ratio");
+  REQUIRE(q != nullptr);
+  fem::beam::MemberReadings c;
+  c.caseName = "braking";
+  c.rows = {{"Front bulkhead", 0.4, true}, {"Main hoop", std::nullopt, true}};
+  const fem::beam::BeamQuantityReading r =
+      fem::beam::WorstOverMembers(*q, "", {c});
+  REQUIRE(r.detail.contains("not_judged"));
+  CHECK(remote::readback::RequirementDetail("study_result", r.detail) ==
+        r.detail);
+}
+
+// Every key a measure writes into a requirement's detail by name is a key
+// of some measure kind's struct: one that is not reaches a caller as "is
+// not a field" only when that branch runs (the test above). By name only:
+// a detail built whole is the struct's own answer.
+TEST_CASE("Every detail key a measure writes is a requirement detail's key",
+          "[remote][requirements][conventions]") {
+  const std::string text =
+      remote::result::TypeText<remote::RequirementDetail>();
+  std::set<std::string> keys;
+  const std::regex field(R"(([a-z_0-9]+)\??:)");
+  for (auto it = std::sregex_iterator(text.begin(), text.end(), field);
+       it != std::sregex_iterator(); ++it)
+    keys.insert((*it)[1].str());
+  const std::regex write(R"re(detail\["([a-z_0-9]+)"\])re");
+  for (const char* file :
+       {"src/core/fem/FemBeamStudy.cpp", "src/core/PartMeasures.cpp",
+        "src/core/DesignSweep.cpp", "src/remote/RemoteRequirements.cpp"}) {
+    std::ifstream in(std::filesystem::path(TestSourceDir()) / file);
+    REQUIRE(in);
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    for (auto it = std::sregex_iterator(src.begin(), src.end(), write);
+         it != std::sregex_iterator(); ++it) {
+      const std::string key = (*it)[1].str();
+      INFO(file << " writes detail[\"" << key << "\"]");
+      CHECK(keys.count(key) == 1);
+    }
+  }
 }

@@ -4501,7 +4501,11 @@ them it uses, at or under 1 holding:
 
 The frame's own buckling modes, and a compressed member's bending grown by
 its axial force, are in neither ratio (`not_checked`). A `study_result`
-requirement bounds each ([the kinds](../requirements/README.md)).
+requirement bounds each ([the kinds](../requirements/README.md)); the
+worst member's `buckling_ratio` names the bent members it could not judge
+in its detail's `not_judged` (`test_answer_readback.cpp`: until that key
+was in the detail's struct, every such row was refused as "`not_judged` is
+not a field").
 
 ### Sizing the members
 
