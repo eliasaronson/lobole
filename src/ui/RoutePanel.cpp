@@ -189,6 +189,7 @@ void DrawLength(AppState& state, const Route& r) {
         Route next = r;
         next.slackPct = v;
         Apply(state, r.id, std::move(next));
+        return; // `r` is the route just replaced: stop reading it
       }
     } else if (mode == 2) {
       ImGui::SameLine();
@@ -197,6 +198,7 @@ void DrawLength(AppState& state, const Route& r) {
         Route next = r;
         next.fixedLengthMm = v;
         Apply(state, r.id, std::move(next));
+        return; // `r` is the route just replaced: stop reading it
       }
     }
   }
@@ -752,10 +754,10 @@ void DrawDetails(AppState& state, const Route& r) {
     ImGui::TextWrapped("Does not build: %s", r.error.c_str());
     ImGui::PopStyleColor();
   }
-  DrawTypeCombo(state, r);
   // Each part below may replace the route (an edit applied): the rest of
-  // the frame reads it again by id.
+  // the frame reads it again by id, taken before the first of them.
   const uint64_t id = r.id;
+  DrawTypeCombo(state, r);
   const auto again = [&]() -> const Route* {
     return state.assembly->FindRouteById(id);
   };

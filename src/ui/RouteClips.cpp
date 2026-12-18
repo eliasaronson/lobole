@@ -681,8 +681,12 @@ bool PlaceClips(AppState& state, const ClipPlan& plan,
       state.assemblyHistory.redo.pop_back();
       state.assemblyHistory.redoStamps.pop_back();
     }
-    RestoreRouteParts(state, *state.assembly, slot);
-    (void)SolveActiveAssembly(state);
+    // A trial (StartRouteEdit) puts the assembly back itself, and must
+    // leave every other document as it found it: no part made or solved.
+    if (!RouteEditTrialRunning()) {
+      RestoreRouteParts(state, *state.assembly, slot);
+      (void)SolveActiveAssembly(state);
+    }
     out.clear();
     return fail(w + " (nothing was placed)");
   };

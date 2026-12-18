@@ -1222,8 +1222,11 @@ uint64_t StartRouteEdit(AppState& state,
     }
   }
   const uint64_t trialVersion = state.assembly ? state.assembly->Version() : 0;
+  // Copied back, not moved: each vector keeps its storage, so a Route,
+  // Opening or Occurrence a caller holds across the edit (the Routes panel
+  // drawing the route it edits) is still where it was, with what it held.
   if (state.assembly.get() == &asmDoc)
-    asmDoc = std::move(before);
+    asmDoc = before;
   h.undo.resize(std::min(h.undo.size(), undo));
   h.undoStamps.resize(std::min(h.undoStamps.size(), undo));
   h.redo = redo;
@@ -1245,6 +1248,10 @@ uint64_t StartRouteEdit(AppState& state,
                     : DocumentsStamp(state) != docs   ? "wrote a document"
                     : steps == 0                      ? "solves nothing"
                                                       : nullptr;
+  if (refused && DocumentsStamp(state) != docs)
+    LOG_WARN("routes: edit '{}' was refused in its trial after writing a "
+             "document, which the trial does not put back",
+             label);
   if (why != nullptr) {
     // As it was, version and all: the edit is made in place next, and
     // reaches the versions the trial did with the same content.

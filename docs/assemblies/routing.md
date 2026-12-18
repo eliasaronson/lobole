@@ -1400,8 +1400,10 @@ place. The cut written into the panel's part, that part's regeneration and
 the gaps of a new outline, measured on the panel as built, stay on the
 frame. The edit is made once as a
 trial: `SyncRoutes` and `RouteBuildRefusal` only note what they would
-build, the assembly and its undo history are put back, and every other
-document must be as it was (else, or when nothing needs solving, the edit
+build, the assembly and its undo history are put back -- copied back
+into the same storage, so a route, opening or occurrence a caller holds
+across the edit (the Routes panel drawing the route it edits) stays where
+it was -- and every other document must be as it was (else, or when nothing needs solving, the edit
 is made in place at once). The job builds those runs into the run store
 (`route::RunStore`). When it lands the edit is made again on the main
 thread, as one undo step, and finds every run in the store: the answer is

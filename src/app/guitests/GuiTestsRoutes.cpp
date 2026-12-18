@@ -31,6 +31,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <string>
 #include <thread>
 
@@ -1727,6 +1728,66 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(UndoDepth(), undo0);
     IM_CHECK(s_App->routeSession->panelMessage.find("Not changed") !=
              std::string::npos);
+  };
+
+  // The slack and cut-length fields: each a set_route solved off the
+  // frame, whose trial puts the assembly back under the panel still
+  // drawing the route it read. The trial moved the assembly back, freeing
+  // the routes' storage, and the panel read the route after the edit from
+  // memory that was freed; the assembly is now put back in place, so a
+  // route held across an edit stays where it was.
+  t = IM_REGISTER_TEST(engine, "routes", "panel_length_fields");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {170.0, 20.0, 20.0});
+    const uint64_t hose = AddHose(r);
+    IM_CHECK_NE(hose, uint64_t{0});
+    {
+      Route h = *s_App->assembly->FindRouteById(hose);
+      h.slackPct = 5.0;
+      std::string why;
+      IM_CHECK(ui::SetRoute(*s_App, hose, h, &why));
+    }
+    ctx->Yield(2);
+    const std::string id = std::to_string(hose);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    // where the panel holds the route: an edit puts it back in place
+    const Route* held = s_App->assembly->FindRouteById(hose);
+    size_t undo0 = UndoDepth();
+    ctx->ItemInputValue(("//###Model/###route_slack_" + id).c_str(), "8");
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
+    ctx->Yield(3);
+    {
+      const Route* h = s_App->assembly->FindRouteById(hose);
+      IM_CHECK(h->slackPct.has_value());
+      IM_CHECK(std::abs(*h->slackPct - 8.0) < 1e-9);
+      IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+      IM_CHECK(h == held);
+    }
+    double taut = 0.0;
+    {
+      Route h = *s_App->assembly->FindRouteById(hose);
+      IM_CHECK(h.solved != nullptr);
+      taut = h.solved->tautMm;
+      h.slackPct.reset();
+      h.fixedLengthMm = std::round(taut + 10.0);
+      std::string why;
+      IM_CHECK(ui::SetRoute(*s_App, hose, h, &why));
+    }
+    ctx->Yield(3);
+    undo0 = UndoDepth();
+    const double cut = std::round(taut + 20.0);
+    ctx->ItemInputValue(("//###Model/###route_fixed_" + id).c_str(),
+                        std::format("{:.0f}", cut).c_str());
+    IM_CHECK(WaitForJobs(ctx, "route_edit")); // solved off the frame
+    ctx->Yield(3);
+    {
+      const Route* h = s_App->assembly->FindRouteById(hose);
+      IM_CHECK(h->fixedLengthMm.has_value());
+      IM_CHECK(std::abs(*h->fixedLengthMm - cut) < 1e-9);
+      IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+      IM_CHECK(h == held);
+    }
   };
 
   // The flattened harness drawing (docs/drawings/README.md#harness-views),
