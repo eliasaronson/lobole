@@ -73,7 +73,10 @@ def main():
         CS.open_saved(st, "car_joints")
         app = R.as_app(d)
         now = CS.project_hash(d)
-        moved = [s for s, rec in (("car_mass", mass), ("car_checks", checks))
+        # (car_dynamics opens no project: it records the one car_mass
+        # read, whose numbers it computed from)
+        moved = [s for s, rec in (("car_mass", mass), ("car_checks", checks),
+                                  ("car_dynamics", dyn))
                  if rec.get("read_project") != now]
         if moved:
             raise SystemExit(

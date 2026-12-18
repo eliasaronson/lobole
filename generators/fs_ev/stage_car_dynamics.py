@@ -108,6 +108,9 @@ def main():
         states[r["state"]] = states.get(r["state"], 0) + 1
     CS.finish(st, {
         "extra_rules": DY.rule_rows(out),
+        # the car these numbers are of: car_mass' read of car_joints'
+        # project (car_rules holds it to the project it reports into)
+        "read_project": car.get("read_project"),
         "dynamics": {"pass": out["pass"], "setup": out["setup"],
                      "requirements": states,
                      "failing": {k: v for k, v in out["rows"].items()
