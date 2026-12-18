@@ -784,18 +784,49 @@ SETUP = {
     "front": {"spring": "Hyperco 18FS350", "collar_mm": 35.5,
               "bar_mm": 10.5, "hole_mm": 60.0,
               "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
-    "rear": {"spring": "Hyperco 18FS400", "collar_mm": 36.5,
-             "bar_mm": 6.0, "hole_mm": 60.0,
-             "lsc": 4, "hsc": 4.3, "lsr": 4, "hsr": 4.3},
+    # (the rear arm's link in its stiffest hole: in the middle one no bar
+    # held the roll's damping ratio, the balance at the limit and the
+    # front's share of the transfer at once on these springs)
+    "rear": {"spring": "Hyperco 18FS300", "collar_mm": 41.0,
+             "bar_mm": 10.0, "hole_mm": 48.0,
+             "lsc": 4, "hsc": 4.3, "lsr": 4, "hsr": 4.0},
 }
 
 
+def _damping_cost(I, base):
+    """{axle: {spring: cost}}: how far each axle's own damping rows (the
+    low-speed ratios at the knee, the high-speed slopes, the hop) miss on
+    that spring with its adjusters at their best. The low-speed adjuster
+    clicks: around 0.8 of critical one click moves the ratio by ~0.1, so a
+    spring decides whether the band can be met at all."""
+    keys = ("zeta_ls_rebound", "zeta_ls_compression", "zeta_hs", "zeta_hop")
+    out = {a: {} for a in AXLES}
+    if damper_curves() is None:
+        return out
+    for a in AXLES:
+        for sp in SPRING:
+            st = {x: dict(base[x]) for x in AXLES}
+            st[a]["spring"] = sp
+            dm = damping(I, _adjusters(I, st))[a]
+            rows = {"zeta_ls_rebound": [dm["rebound"]["zeta_ls"]],
+                    "zeta_ls_compression": [dm["compression"]["zeta_ls"]],
+                    "zeta_hs": [dm[s_]["zeta_hs"]
+                                for s_ in ("rebound", "compression")],
+                    "zeta_hop": [dm["zeta_hop"]]}
+            out[a][sp] = cost({k: [(a, v, _judge(k, v)) for v in rows[k]]
+                               for k in keys})
+    return out
+
+
 def solve(I=None, verbose=True):
-    """The springs and the bars first (ride, platform, roll, balance), then
-    each axle's four adjusters against their damping targets."""
+    """The springs and the bars (ride, platform, roll, balance, and whether
+    each axle's dampers can meet their targets on that spring), then each
+    axle's four adjusters against their damping targets."""
     I = I or inputs()
     best = None
     base = {a: dict(SETUP[a]) for a in AXLES}
+    dc = _damping_cost(I, base)
+    adj = {}
     for sf in SPRING:
         for sr in SPRING:
             for bf in BAR_DIAMETERS_MM:
@@ -803,7 +834,21 @@ def solve(I=None, verbose=True):
                     st = {"front": dict(base["front"], spring=sf, bar_mm=bf),
                           "rear": dict(base["rear"], spring=sr, bar_mm=br)}
                     j, _ = _eval_no_damping(I, st)
-                    c = cost(j)
+                    c = cost(j) + dc["front"].get(sf, 0.0) + \
+                        dc["rear"].get(sr, 0.0)
+                    if dc["front"] and (best is None or
+                                        round(c, 3) <= best[0][0]):
+                        # the roll's damping ratio: the bars' stiffness
+                        # against both axles' low-speed damping
+                        if (sf, sr) not in adj:
+                            adj[(sf, sr)] = _adjusters(I, st)
+                        sk = {a: dict(st[a], **{
+                            k_: adj[(sf, sr)][a][k_]
+                            for k_ in ("lsc", "hsc", "lsr", "hsr")})
+                            for a in AXLES}
+                        zr = damping(I, sk)["zeta_roll"]
+                        c += cost({"zeta_roll": [
+                            ("car", zr, _judge("zeta_roll", zr))]})
                     # among equals, the one nearest the targets' middles
                     key = (round(c, 3), _centre(I, st))
                     if best is None or key < best[0]:
