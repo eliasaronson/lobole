@@ -1625,7 +1625,7 @@ json FeatureToJson(const Feature& feature) {
     }
     if (!ext->regions.empty()) // v34; omit = whole sketch
       j["regions"] = ext->regions;
-    if (!ext->cutBodies.empty()) // vNEXT; omit = every body
+    if (!ext->cutBodies.empty()) // v304; omit = every body
       j["bodies"] = ext->cutBodies;
     // v168: a twist, omitted when there is none, so an untwisted extrude
     // writes what it always did.
@@ -4165,7 +4165,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     ext->taperDeg.expr = ReadExprText(j, "taper");
     if (j.contains("regions")) // v34
       ext->regions = j["regions"].get<std::vector<std::vector<uint32_t>>>();
-    if (j.contains("bodies")) // vNEXT
+    if (j.contains("bodies")) // v304
       ext->cutBodies = UniqueIds(j.at("bodies"), "bodies");
     if (j.contains("end_target")) {
       refKeys(j["end_target"], "end_target");

@@ -1352,9 +1352,9 @@
       "source": "tests/golden/v302-extrude-through-all-both.json"
     },
     {
-      "design": "golden/vNEXT-extrude-cut-bodies",
+      "design": "golden/v304-extrude-cut-bodies",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-extrude-cut-bodies.json"
+      "source": "tests/golden/v304-extrude-cut-bodies.json"
     },
     {
       "design": "generator/gear",

@@ -122,7 +122,7 @@ public:
   // sketch (every region), the pre-v34 behavior. A region that no longer
   // matches a loop fails regeneration with a reattach-style error.
   std::vector<std::vector<uint32_t>> regions;
-  // A cut's scope (vNEXT, docs/modeling/README.md#a-cut-limited-to-bodies):
+  // A cut's scope (v304, docs/modeling/README.md#a-cut-limited-to-bodies):
   // the bodies it cuts, by the ids of the features that created them; every
   // other body it passes through is left whole. Empty = every body. Only a
   // cut has one, and every id must name a body before it.
