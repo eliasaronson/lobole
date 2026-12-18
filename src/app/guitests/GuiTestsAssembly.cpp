@@ -1319,11 +1319,14 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->LogInfo("nearest: %s", s_App->motionClearanceLast->error.c_str());
     IM_CHECK(s_App->motionClearanceLast->error.empty());
 
-    // Remove: no holds, the refusal gone with the next change.
+    // Remove: no holds, the refusal gone with the next change -- and the
+    // nearest approach measured over the held run with it: it is for the
+    // study as it was.
     ctx->ItemClick("###motion_hold_remove_0");
     ctx->Yield(2);
     IM_CHECK(study()->holds.empty());
     IM_CHECK(s_App->motionHoldRefusal.empty());
+    IM_CHECK(s_App->motionClearanceLast == nullptr);
     ctx->SetRef("//##MainMenuBar");
     ctx->ItemClick("//Motion###ToolWindow/###motion_close");
     ctx->Yield(2);
@@ -3438,7 +3441,9 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
   // Find range (docs/assemblies/README.md#finding-a-mates-range): the Edit
   // Mate window's button runs the search as a job, its bar standing in for
   // the button; the ends land under it, and Set as limits writes them as
-  // the mate's range in one undo step.
+  // the mate's range in one undo step. What it found is for the assembly
+  // as it was searched: after an edit or an undo it is gone, and another
+  // assembly's mate of the same id shows none of it.
   t = IM_REGISTER_TEST(engine, "assembly", "mate_find_range_sets_limits");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     ctx->SetRef("//##MainMenuBar");
@@ -3449,49 +3454,76 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
         ->GetBodies()[0]
         .shape.GetBoundingBox(lo, hi);
     const double h = hi.z - lo.z;
-    (void)ui::AddAssembly(*s_App, "Range");
-    ctx->Yield();
-    Occurrence base;
-    base.name = "Base";
-    base.partId = partId;
-    base.fixed = true;
-    const uint64_t baseId = s_App->assembly->AddOccurrence(base);
-    Occurrence arm;
-    arm.name = "Arm";
-    arm.partId = partId;
-    const uint64_t armId = s_App->assembly->AddOccurrence(arm);
-    // The stop stands where the arm would be a quarter turn round, at the
-    // arm's level: the arm meets it turning either way.
-    Occurrence stop;
-    stop.name = "Stop";
-    stop.partId = partId;
-    stop.fixed = true;
-    stop.position = glm::dvec3(0.0, 0.0, h + 1.0);
-    stop.orientation =
-        glm::angleAxis(glm::radians(90.0), glm::dvec3(0.0, 0.0, 1.0));
-    (void)s_App->assembly->AddOccurrence(stop);
-    Mate axle;
-    axle.type = MateType::Revolute;
-    axle.name = "axle";
-    axle.a.occurrenceId = baseId;
-    axle.a.anchor.origin = true;
-    axle.b.occurrenceId = armId;
-    axle.b.anchor.origin = true;
-    axle.flipped = false;
-    axle.offset = h + 1.0; // just above the base
-    const uint64_t axleId = s_App->assembly->AddMate(axle);
-    ui::SolveActiveAssembly(*s_App);
+    // The rig, in the assembly in front: the arm on an axle above the base.
+    struct Rig {
+      uint64_t axle = 0, stop = 0, slot = 0;
+    };
+    const auto build = [&](const char* name) {
+      (void)ui::AddAssembly(*s_App, name);
+      ctx->Yield();
+      Rig rig;
+      rig.slot = s_App->parts[static_cast<size_t>(s_App->activePart)].id;
+      Occurrence base;
+      base.name = "Base";
+      base.partId = partId;
+      base.fixed = true;
+      const uint64_t baseId = s_App->assembly->AddOccurrence(base);
+      Occurrence arm;
+      arm.name = "Arm";
+      arm.partId = partId;
+      const uint64_t armId = s_App->assembly->AddOccurrence(arm);
+      // The stop stands where the arm would be a quarter turn round, at the
+      // arm's level: the arm meets it turning either way.
+      Occurrence stop;
+      stop.name = "Stop";
+      stop.partId = partId;
+      stop.fixed = true;
+      stop.position = glm::dvec3(0.0, 0.0, h + 1.0);
+      stop.orientation =
+          glm::angleAxis(glm::radians(90.0), glm::dvec3(0.0, 0.0, 1.0));
+      rig.stop = s_App->assembly->AddOccurrence(stop);
+      Mate axle;
+      axle.type = MateType::Revolute;
+      axle.name = "axle";
+      axle.a.occurrenceId = baseId;
+      axle.a.anchor.origin = true;
+      axle.b.occurrenceId = armId;
+      axle.b.anchor.origin = true;
+      axle.flipped = false;
+      axle.offset = h + 1.0; // just above the base
+      rig.axle = s_App->assembly->AddMate(axle);
+      ui::SolveActiveAssembly(*s_App);
+      return rig;
+    };
+    // Another assembly whose mate has the same id, built first: what is
+    // found in one is not shown in the other.
+    const Rig other = build("Range2");
+    const Rig rig = build("Range");
+    const uint64_t axleId = rig.axle;
+    IM_CHECK_EQ(other.axle, axleId);
+    const auto bringForward = [&](const Rig& r) {
+      const auto idx = ui::SlotIndexById(*s_App, r.slot);
+      IM_CHECK_SILENT(idx.has_value());
+      ui::SetActivePart(*s_App, *idx);
+      ctx->Yield(2);
+      ui::StartMateEdit(*s_App, r.axle);
+      ctx->Yield(3);
+    };
     s_App->mateRangeLast.reset();
     ui::StartMateEdit(*s_App, axleId);
     ctx->Yield(3);
 
     ctx->SetRef("//Edit Mate###ToolWindow");
-    ctx->ItemClick("###mate_find_range");
-    // The job runs off the frame; its bar is drawn in the button's place.
-    IM_CHECK(WaitFor(ctx, "the range search", [&] {
-      return !ui::BackgroundJobRunning(*s_App, "mate_range") &&
-             s_App->mateRangeLast != nullptr;
-    }));
+    const auto findRange = [&] {
+      ctx->ItemClick("###mate_find_range");
+      // The job runs off the frame; its bar is drawn in the button's place.
+      IM_CHECK(WaitFor(ctx, "the range search", [&] {
+        return !ui::BackgroundJobRunning(*s_App, "mate_range") &&
+               s_App->mateRangeLast != nullptr;
+      }));
+      ctx->Yield(2);
+    };
+    findRange();
     const auto last = s_App->mateRangeLast;
     ctx->LogInfo("range: %s / %s (%s)",
                  motion::RangeEndText(last->result, last->result.up).c_str(),
@@ -3505,6 +3537,30 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     // The search changed nothing.
     const Mate* m = s_App->assembly->FindMateById(axleId);
     IM_CHECK(!m->rotationRange.has_value());
+    IM_CHECK(ctx->ItemExists("###mate_range_apply"));
+
+    // The other assembly's mate of the same id shows none of it; back in
+    // this one, nothing having changed, it is there again.
+    bringForward(other);
+    IM_CHECK(!ctx->ItemExists("###mate_range_apply"));
+    bringForward(rig);
+    IM_CHECK(ctx->ItemExists("###mate_range_apply"));
+
+    // The stop moved: what was found is for the assembly as it was, so it
+    // goes, and Set as limits with it; an undo does not bring it back.
+    ui::SnapshotAssembly(*s_App);
+    s_App->assembly->FindById(rig.stop)->position.x += 0.5;
+    s_App->assembly->BumpVersion();
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    IM_CHECK(!ctx->ItemExists("###mate_range_apply"));
+    IM_CHECK(s_App->mateRangeLast == nullptr);
+    IM_CHECK(ui::UndoAssembly(*s_App));
+    ctx->Yield(3);
+    IM_CHECK(!ctx->ItemExists("###mate_range_apply"));
+    findRange();
+    IM_CHECK(s_App->mateRangeLast != nullptr &&
+             s_App->mateRangeLast->error.empty());
 
     const size_t undo0 = s_App->assemblyHistory.undo.size();
     ctx->Yield(2);

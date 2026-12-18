@@ -762,6 +762,12 @@ static void DrawFindRange(AppState& state, Mate* sel) {
       if (!StartMateRange(
               state, {sel->id, dofs[k].first},
               [](AppState& s, const MateRangeOutcome& o) {
+                if (o.overtaken) {
+                  s.mateRangeLast.reset();
+                  s.mateRangeRefusal = std::string("Range not found: ") +
+                                       kMateRangeOvertaken + "; find it again";
+                  return;
+                }
                 s.mateRangeLast = std::make_shared<MateRangeOutcome>(o);
               },
               &why))
@@ -772,8 +778,7 @@ static void DrawFindRange(AppState& state, Mate* sel) {
                         "stands until a part it moves first touches "
                         "another, and say where.");
   }
-  const auto& last = state.mateRangeLast;
-  if (last && last->ask.mate == sel->id) {
+  if (const MateRangeOutcome* last = ShownMateRange(state, sel->id)) {
     const motion::RangeResult& r = last->result;
     if (!last->error.empty()) {
       TextDisabledWrapped("Range not found: " + last->error);
@@ -1202,8 +1207,8 @@ void DrawMotionNearest(AppState& state, const MotionStudy& sel) {
                                   "samples: the parts and the distance "
                                   "above. Runs the study first when its "
                                   "run is not current.");
-  const auto& last = state.motionClearanceLast;
-  if (!last || state.motionClearanceStudy != sel.id)
+  const MotionClearanceOutcome* last = ShownMotionClearance(state, sel.id);
+  if (last == nullptr)
     return;
   if (!last->error.empty()) {
     TextDisabledWrapped(

@@ -1984,12 +1984,14 @@ struct AppState {
   // (docs/assemblies/README.md#holding-a-second-mate).
   std::string motionHoldRefusal;
   // The Motion window's last Nearest approach (MotionActions.h), and the
-  // study it was asked for.
+  // study it was asked for. Shown only while it is current
+  // (ShownMotionClearance).
   std::shared_ptr<const MotionClearanceOutcome> motionClearanceLast;
   uint64_t motionClearanceStudy = 0;
   // The Edit Mate window's last Find range (MotionActions.h,
   // docs/assemblies/README.md#finding-a-mates-range), and why its Start or
-  // its Set as limits was refused.
+  // its Set as limits was refused. Shown only while it is current
+  // (ShownMateRange).
   std::shared_ptr<const MateRangeOutcome> mateRangeLast;
   std::string mateRangeRefusal;
   // What the window's Nearest approach asks (motion_clearance's of,

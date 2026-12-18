@@ -1058,7 +1058,8 @@ struct ClearanceJob {
   std::vector<uint64_t> studies;
   motion::NearestAsk ask;
   MotionClearanceDone done;
-  const AssemblyDocument* against = nullptr;
+  uint64_t against = 0; // the assembly's InstanceId, not its address
+  std::vector<std::string> revisions; // each study's run, as measured over
   uint64_t owner = 0;
   size_t next = 0;
   uint64_t waitingJob = 0; // the "motion" job it started, 0 = none
@@ -1080,17 +1081,19 @@ struct ClearanceJob {
     delivered = true;
     MotionClearanceOutcome o;
     o.studies = studies;
+    o.asmInstance = against;
     o.error = std::move(error);
     if (o.error.empty()) {
       o.in = in;
       o.out = out;
+      o.revisions = revisions;
     }
     if (done)
       done(s, o);
   }
   // One tick on the main thread; true once it has delivered.
   bool Tick(AppState& s, BackgroundJob& job) {
-    if (s.assembly.get() != against) {
+    if (!s.assembly || s.assembly->InstanceId() != against) {
       if (waitingJob != 0)
         (void)CancelBackgroundJobById(s, waitingJob,
                                       "its motion_clearance's tab was left");
@@ -1159,6 +1162,7 @@ struct ClearanceJob {
       }
       // Every run current: gather on the main thread, measure on a worker.
       std::vector<motion::StudyRun> runs;
+      revisions.clear();
       for (const uint64_t sid : studies) {
         const motion::Result* r = MotionResultFor(s, sid);
         if (r == nullptr || !r->error.empty() || r->cancelled) {
@@ -1171,6 +1175,7 @@ struct ClearanceJob {
                         s.assembly->FindMotionStudyById(sid)->driverDof ==
                             MateDof::Rotation,
                         r});
+        revisions.push_back(s.motionResultRevisions[sid]);
       }
       in = std::make_shared<motion::NearestIn>();
       if (const auto ok = motion::PrepareNearest(
@@ -1242,7 +1247,7 @@ bool StartMotionClearance(AppState& state, std::vector<uint64_t> studies,
   cj->studies = std::move(studies);
   cj->ask = std::move(ask);
   cj->done = std::move(done);
-  cj->against = state.assembly.get();
+  cj->against = state.assembly->InstanceId();
   cj->owner = owner;
   auto bg = std::make_unique<BackgroundJob>();
   bg->kind = "motion_clearance";
@@ -1288,6 +1293,28 @@ bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
         s.motionClearanceLast = std::make_shared<MotionClearanceOutcome>(o);
       },
       error);
+}
+
+const MotionClearanceOutcome* ShownMotionClearance(AppState& state,
+                                                   uint64_t studyId) {
+  const std::shared_ptr<const MotionClearanceOutcome> last =
+      state.motionClearanceLast;
+  if (!last || state.motionClearanceStudy != studyId || !state.assembly ||
+      state.assembly->InstanceId() != last->asmInstance)
+    return nullptr;
+  if (!last->error.empty())
+    return last.get();
+  for (size_t k = 0; k < last->studies.size(); k++) {
+    const uint64_t sid = last->studies[k];
+    const auto it = state.motionResultRevisions.find(sid);
+    if (k >= last->revisions.size() ||
+        it == state.motionResultRevisions.end() ||
+        it->second != last->revisions[k] || MotionResultStale(state, sid)) {
+      state.motionClearanceLast.reset(); // measured over a run that is gone
+      return nullptr;
+    }
+  }
+  return last.get();
 }
 
 double MotionNearestWithinMm(AppState& state) {
@@ -1388,6 +1415,18 @@ motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask) {
   return motion::FindRange(*state.assembly, PartResolverFor(state),
                            AssemblyResolverFor(state), ask,
                            state.rpcCallerGone);
+}
+
+const MateRangeOutcome* ShownMateRange(AppState& state, uint64_t mate) {
+  const std::shared_ptr<const MateRangeOutcome> last = state.mateRangeLast;
+  if (!last || last->ask.mate != mate || !state.assembly ||
+      state.assembly->InstanceId() != last->asmInstance)
+    return nullptr; // another assembly's: kept for when it is back in front
+  if (ProjectStamp(state) != last->stamp) {
+    state.mateRangeLast.reset(); // found on documents that have moved on
+    return nullptr;
+  }
+  return last.get();
 }
 
 std::optional<std::pair<double, double>>

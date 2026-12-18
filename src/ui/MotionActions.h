@@ -99,6 +99,10 @@ struct MotionClearanceOutcome {
   std::shared_ptr<const motion::NearestIn> in; // set when measured
   motion::NearestOut out;
   std::string error; // a refusal; "cancelled" when cancelled
+  // What it measured over: the assembly (its identity) and each study's
+  // run, by the revision it was run at, in `studies` order.
+  uint64_t asmInstance = 0;
+  std::vector<std::string> revisions;
 };
 using MotionClearanceDone =
     std::function<void(AppState&, const MotionClearanceOutcome&)>;
@@ -115,6 +119,12 @@ bool StartMotionClearance(AppState& state, std::vector<uint64_t> studies,
 // `state.motionClearanceLast`.
 bool StartMotionClearanceFromPanel(AppState& state, uint64_t studyId,
                                    std::string* error);
+// The Motion window's last Nearest approach for `studyId`, or null: none,
+// another study's, another assembly's (by identity, a study id is the
+// assembly's own), or measured over a run that is no longer the study's
+// current one -- dropped then.
+const MotionClearanceOutcome* ShownMotionClearance(AppState& state,
+                                                   uint64_t studyId);
 // The Within the window asks: the one typed, else a tenth of the visible
 // assembly's size; 0 when nothing is visible.
 double MotionNearestWithinMm(AppState& state);
@@ -149,6 +159,12 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
 // Refused (`error`) while a `mate_range` job runs: it would mesh the shapes
 // the job's worker reads.
 motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask);
+// The Edit Mate window's last Find range for `mate`, or null: none, another
+// mate's, another assembly's (by identity: a mate id is the assembly's
+// own), or searched on documents that have moved on since (ProjectStamp:
+// an edit, an undo) -- dropped then, so neither it nor its Set as limits
+// outlives what it was found on.
+const MateRangeOutcome* ShownMateRange(AppState& state, uint64_t mate);
 // The range a search found, each end pulled in by `margin` (rad or mm): the
 // limits "Set as limits" and `mate_range {apply}` write. nullopt with `why`
 // when an end is free (there is no value to write) or the margin closes it.

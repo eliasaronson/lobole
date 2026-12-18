@@ -168,7 +168,9 @@ revolute, slider or cylindrical has **Find range** (`###mate_find_range`;
 a cylindrical's `###mate_find_range_rotation` and `_offset`): a
 `mate_range` job whose `DrawJobProgress` bar stands in for the button,
 then each end and what it hits, and **Set as limits**
-(`###mate_range_apply`, one undo step)
+(`###mate_range_apply`, one undo step) -- for the assembly as it was
+searched: after an edit or an undo they are gone, and another assembly's
+mate of the same id shows none of it
 ([finding a mate's range](../assemblies/README.md#finding-a-mates-range)).
 
 - A part placement's editor adds its **Configuration** picker
