@@ -20,7 +20,9 @@ that was, and refuses a box it cannot use), and the same numbers after
 save and reopen; its map is shown
 and cleared (`set_scan_deviation`). `cancel_align`: a cancelled fit answers
 with a refusal and leaves the import where it stood; a cancelled compare
-answers with a refusal too.
+answers with a refusal too. `overtaken_align`: a fit whose part is edited
+while it runs is refused the same way, the import left where it stood
+(docs/ui/long-operations.md#a-landing-that-was-overtaken).
 
 Usage: scan_align_smoke.py <path-to-designer-binary>
 """
@@ -155,6 +157,48 @@ def cancel_align(d, port, import_id, box_id):
     other.close()
 
 
+def overtaken_align(d, port, import_id, box_id):
+    """A best fit fits the triangles gathered when it was asked: the body it
+    lays the scan onto edited while it runs (another client, the GUI), the
+    waiting call is refused and the import stays where it stood."""
+    other = Client.wait_for(port)
+    out = {}
+
+    def go():
+        try:
+            out["answer"] = d.call("align_import", feature_id=import_id,
+                                   mode="best_fit", onto=box_id)
+        except RuntimeError as e:
+            out["error"] = str(e)
+
+    worker = threading.Thread(target=go)
+    worker.start()
+    deadline = time.time() + 30
+    while not any(j["kind"] == "align"
+                  for j in other.call("background_jobs")["jobs"]):
+        expect(worker.is_alive() and time.time() < deadline,
+               f"no align job while the call waited: {out}")
+        time.sleep(0.02)
+    feats = other.call("get_state")["features"]
+    was = next(f for f in feats if f["id"] == box_id)
+    other.call("modify_feature", feature_id=box_id,
+               feature=dict(was, distance=was["distance"] + 5.0))
+    expect(any(j["kind"] == "align"
+               for j in other.call("background_jobs")["jobs"]),
+           "the fit landed before the edit: the test proves nothing")
+    before = next(f for f in other.call("get_state")["features"]
+                  if f["id"] == import_id)
+    worker.join(60)
+    expect(not worker.is_alive(), "the overtaken best fit never answered")
+    expect("was edited" in out.get("error", ""),
+           f"an overtaken best fit is refused, saying so: {out}")
+    after = next(f for f in d.call("get_state")["features"]
+                 if f["id"] == import_id)
+    expect(after == before, "an overtaken best fit moved the import")
+    other.call("modify_feature", feature_id=box_id, feature=was)
+    other.close()
+
+
 def cancel_compare(d, port, import_id, box_id):
     """A compare is a `deviation` job with a cancel; cancelled, the waiting
     call is refused, saying so."""
@@ -257,6 +301,7 @@ def main():
 
         # Cancelled first: the scan is still where it was read.
         cancel_align(d, app.port, import_id, box_id)
+        overtaken_align(d, app.port, import_id, box_id)
 
         depth = d.call("get_state").get("undo_depth")
         r = d.call("align_import", feature_id=import_id, mode="best_fit",

@@ -12,10 +12,13 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+
+class Document;
 
 namespace ui {
 
@@ -123,6 +126,11 @@ struct ImportJob {
   enum class Outcome { Running, Landed, Failed, Cancelled };
   Outcome outcome = Outcome::Running;
   std::string landedError;
+  // A feature import: called on the part it lands in just before the
+  // feature is added, so what a caller reports of the part's change reads
+  // the part as it stood then, not as it stood when the read began (an
+  // edit meanwhile is not the import's).
+  std::function<void(const Document&)> beforeLanding;
   // Wall and CPU seconds the worker spent reading (logged, and the measure
   // the mesh cost law was fitted to).
   double workerSeconds = 0.0;

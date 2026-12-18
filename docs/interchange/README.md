@@ -589,8 +589,11 @@ that made no body. The fit is `importalign::BestFit`
   its progress and a cancel between passes, and the request is answered
   when it lands (`ParkModelingRequest`, [requests that
   wait](../architecture.md#requests-that-wait)); a `batch` runs it in
-  place. Cancelled, it is refused and changes nothing; an import moved,
-  removed or closed while it ran is refused the same way.
+  place. Cancelled, it is refused and changes nothing; so is one whose
+  part was edited at all while it ran -- the import moved or removed, the
+  body it lays onto changed -- or whose tab was left: it fits the triangles
+  gathered when it was asked
+  ([a landing that was overtaken](../ui/long-operations.md#a-landing-that-was-overtaken)).
 - **In the Align tool**, Best fit runs as soon as the body is picked, from
   the import where it stands, and its result reads in the document's unit,
   three figures, with a floor ("under 0.001 mm"), wrapped only at spaces.

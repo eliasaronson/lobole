@@ -149,17 +149,19 @@ ScanComparison CompareScanOrPark(ui::AppState& state, Document* doc,
   if (const std::string why = scancompare::Gather(*doc, rq, *input);
       !why.empty())
     throw std::runtime_error(m + ": " + why);
-  const Document* target = doc;
-  const uint64_t version = doc->Version();
+  // Which part (its identity: an address can be another part's after a
+  // close and an open), and how far edited.
+  const uint64_t instance = doc->InstanceId(), version = doc->Version();
   const auto commit =
-      [m, show, target, version,
+      [m, show, instance, version,
        input](ui::AppState& s,
               const std::shared_ptr<const scancompare::Outcome>& outcome) {
         if (outcome->deviation.cancelled)
           throw std::runtime_error(m + ": cancelled; nothing was shown");
         ScanComparison reply = ScanComparisonOf(*outcome);
         if (show) {
-          if (s.document.get() != target || target->Version() != version)
+          if (!s.document || s.document->InstanceId() != instance ||
+              s.document->Version() != version)
             throw std::runtime_error(
                 m + ": the part changed or its tab closed while it compared; "
                     "nothing is shown -- ask again");

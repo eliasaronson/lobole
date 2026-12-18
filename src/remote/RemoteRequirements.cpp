@@ -505,7 +505,8 @@ const MethodDoc RequirementMethods[] = {
      "(converged|completed|max_evaluations|budget|cancelled), method, "
      "variables, not_measured}. Nothing is written unless apply: true, which "
      "sets the best FEASIBLE point's variables as one undo step and answers "
-     "regen and the requirements that changed, as set_variable does; "
+     "regen and the requirements that changed, as set_variable does -- not "
+     "when the project changed while a search off the frame ran; "
      "otherwise applied: false with not_applied saying why. A job "
      "(optimize): async answers {job}; study_status {job} follows it, "
      "cancel_study {job} stops it keeping the best so far; otherwise the "
@@ -6788,10 +6789,20 @@ std::vector<RequirementChange> CollectRequirementChanges(
   return changed;
 }
 
+// `overtaken`: the documents moved on while a search off the frame ran
+// (ui::ProjectStamp), so its best point is for the model as it was.
 void ApplyOptimizeAnswer(ui::AppState& state, const OptimizePlan& plan,
-                         const optimize::Output& optOut, OptimizeAnswer& out) {
+                         const optimize::Output& optOut, OptimizeAnswer& out,
+                         bool overtaken = false) {
   if (!plan.apply)
     return;
+  if (overtaken && optOut.best && !optOut.cancelled && optOut.feasible) {
+    out.applied = false;
+    out.not_applied = "the project changed while it searched (an edit, an "
+                      "undo, a tab opened or closed): the best point is for "
+                      "the model as it was, so it is left unapplied";
+    return;
+  }
   if (!optOut.best || optOut.cancelled || !optOut.feasible) {
     out.applied = false;
     out.not_applied = optOut.cancelled ? "the search was cancelled"
@@ -6848,6 +6859,7 @@ struct OptimizeRun {
   optimize::Output output;
   std::string error;
   std::chrono::steady_clock::time_point started;
+  uint64_t stamp = 0; // ui::ProjectStamp of what it copied
   OptimizeRun() = default;
   OptimizeRun(const OptimizeRun&) = delete;
   OptimizeRun& operator=(const OptimizeRun&) = delete;
@@ -6900,6 +6912,7 @@ uint64_t StartOptimize(ui::AppState& state, OptimizePlan plan, uint64_t owner) {
   run->inputs = OptimizeInputs(state, plan, run->dir);
   run->plan = std::move(plan);
   run->started = std::chrono::steady_clock::now();
+  run->stamp = ui::ProjectStamp(state);
   auto job = std::make_unique<ui::BackgroundJob>();
   job->kind = kOptimizeKind;
   job->label = "Optimize: reading the copies";
@@ -6931,7 +6944,8 @@ uint64_t StartOptimize(ui::AppState& state, OptimizePlan plan, uint64_t owner) {
     } else {
       OptimizeAnswer ans =
           BuildOptimizeAnswer(run->plan, run->output, seconds, raw->id);
-      ApplyOptimizeAnswer(st, run->plan, run->output, ans);
+      ApplyOptimizeAnswer(st, run->plan, run->output, ans,
+                          ui::ProjectStamp(st) != run->stamp);
       KeepOptimize(raw->id, KeptOptimizeAnswer{ans, {}});
     }
     return true;

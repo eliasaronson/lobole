@@ -734,8 +734,13 @@ namespace {
 // it here instead of reading the file on the frame.
 struct OffFrameImport {
   std::shared_ptr<ui::ImportJob> job;
-  size_t bodiesBefore = 0;
-  json preDigest;
+  // The part as it stood just before the import landed in it
+  // (ImportJob::beforeLanding): an edit while it read is not the import's.
+  struct Before {
+    size_t bodies = 0;
+    json digest;
+  };
+  std::shared_ptr<Before> before = std::make_shared<Before>();
 };
 thread_local OffFrameImport* g_offFrameImport = nullptr;
 
@@ -851,7 +856,10 @@ ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
 // visible only by opening each of 97 tabs: 12 were broken on the SO-101 arm
 // and the response said the import had succeeded (the regen-honesty rule,
 // for the one mutating RPC that was not keeping it).
-ImportStepAnswer ImportAssemblyReply(ui::AppState& state, size_t tabsBefore,
+// `partSlots`: the tabs the import made, by slot id -- not "every tab past
+// the count there was", which a tab opened or closed while it read moves.
+ImportStepAnswer ImportAssemblyReply(ui::AppState& state,
+                                     const std::vector<uint64_t>& partSlots,
                                      const interchange::UpDecision& decided) {
   ImportStepAnswer out;
   std::vector<ImportOccurrence>& occs = out.occurrences.emplace();
@@ -860,14 +868,15 @@ ImportStepAnswer ImportAssemblyReply(ui::AppState& state, size_t tabsBefore,
       occs.push_back({o.id, o.name});
   std::vector<ImportFailedFeature> failed;
   size_t partTabs = 0;
-  for (size_t i = tabsBefore; i < state.parts.size(); i++) {
-    const Document* part = ui::PartDocById(state, state.parts[i].id);
-    if (part == nullptr)
-      continue; // the assembly tab the import also creates
+  for (const uint64_t slot : partSlots) {
+    const auto i = ui::SlotIndexById(state, slot);
+    const Document* part = ui::PartDocById(state, slot);
+    if (!i || part == nullptr)
+      continue; // the assembly tab the import also creates, or one closed
     partTabs++;
     for (const auto& f : part->GetFeatures())
       if (!f->GetError().empty())
-        failed.push_back({state.parts[i].name, f->GetName(), f->GetError()});
+        failed.push_back({state.parts[*i].name, f->GetName(), f->GetError()});
   }
   out.assembly_index = state.activePart;
   out.parts = partTabs;
@@ -909,8 +918,8 @@ public:
       break;
     }
     if (job.kind == ui::ImportJob::Kind::Assembly) {
-      answer = remote::Answer(
-          ImportAssemblyReply(state, job.tabsBefore, job.decided));
+      answer =
+          remote::Answer(ImportAssemblyReply(state, job.partIds, job.decided));
       return Next::Answer;
     }
     // Where it landed, the live part: no occurrence, no configuration.
@@ -918,8 +927,8 @@ public:
     if (doc == nullptr)
       throw std::runtime_error("import_step: the part it imported into was "
                                "closed before the call answered");
-    answer = remote::Answer(ImportFeatureReply(*doc, m_slot.bodiesBefore,
-                                               m_slot.preDigest, job.mesh));
+    answer = remote::Answer(ImportFeatureReply(
+        *doc, m_slot.before->bodies, m_slot.before->digest, job.mesh));
     return Next::Answer;
   }
 
@@ -2733,11 +2742,14 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       // whole, as its timeout told the caller ("do not send it again").
       // Only its answer is dropped (docs/ui/long-operations.md#import).
       request.owner = 0;
-      g_offFrameImport->bodiesBefore = doc->GetBodies().size();
-      g_offFrameImport->preDigest = BodyDigestJson(*doc);
       std::string error;
       if (!ui::StartImport(state, request, &error, &g_offFrameImport->job))
         throw std::runtime_error("import_step: " + error);
+      g_offFrameImport->job->beforeLanding =
+          [before = g_offFrameImport->before](const Document& part) {
+            before->bodies = part.GetBodies().size();
+            before->digest = BodyDigestJson(part);
+          };
       // Parked: the answer is the job's when it lands (ImportWait).
       return remote::Answer(ImportStepAnswer{});
     }
@@ -2750,7 +2762,10 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                                     &decided)) {
         throw std::runtime_error(error);
       }
-      return remote::Answer(ImportAssemblyReply(state, tabsBefore, decided));
+      std::vector<uint64_t> made; // synchronous: every tab past the count
+      for (size_t i = tabsBefore; i < state.parts.size(); i++)
+        made.push_back(state.parts[i].id);
+      return remote::Answer(ImportAssemblyReply(state, made, decided));
     }
     const size_t before = doc->GetBodies().size();
     const auto preDigest = BodyDigestJson(*doc);

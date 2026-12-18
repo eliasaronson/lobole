@@ -18,7 +18,10 @@ main thread, with nothing to show for it and nothing to stop it. Now:
   `allow_large_mesh`, changing nothing; with it, the job starts;
 - `add_feature` of an Import past the limit is refused naming import_step;
 - `--file` of a mesh is the same job, cancellable, and past the limit it is
-  refused naming `--allow-large-mesh`.
+  refused naming `--allow-large-mesh`;
+- an edit while it reads -- a body added to the part, a part tab opened --
+  is not counted as the import's: the reply's `bodies` / `parts` are what
+  it added.
 
 LOBOLE_TEST_IMPORT_HOLD_MS holds the worker before it reads (a cancel still
 ends the hold), so "while it runs" is a state the test reaches, not a race.
@@ -36,6 +39,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from smoke_app import launch  # noqa: E402
 from smoke_meshes import torus  # noqa: E402
+from smoke_shapes import box  # noqa: E402
 from lobole.client import Client  # noqa: E402
 
 HOLD = {"LOBOLE_TEST_IMPORT_HOLD_MS": "60000"}
@@ -167,6 +171,37 @@ def main():
                    f"a second import_step: {second or 'accepted'}")
             other.call("cancel_background_job", kind="import")
             call.join()
+            other.close()
+
+        # An edit while the import reads (another client, the GUI) is not
+        # the import's: the reply counts what the import added, from the
+        # part (or the tabs) as they stood when it landed.
+        with launch(binary, env={"LOBOLE_TEST_IMPORT_HOLD_MS": "1500"}) as app:
+            d = app.client
+            other = Client.wait_for(app.port)
+            box(d, (0, 0, 0), (2, 3, 4), "Blk")
+            step = os.path.join(tmp, "blk.step")
+            expect(d.call("export_step", path=step)["bodies"] == 1, "export")
+            call = Call(d, "import_step", {"path": small})
+            wait_for(lambda: import_jobs(other), "the held import job")
+            box(other, (10, 0, 0), (1, 1, 1), "Meanwhile")
+            expect(import_jobs(other), "the import landed before the edit: "
+                   "the test proves nothing")
+            call.join()
+            expect(call.error is None, f"the import failed: {call.error}")
+            expect(call.result.get("bodies") == 1,
+                   f"the reply counts only the import's body: {call.result}")
+            d.call("new_project")
+            call = Call(d, "import_step", {"path": step,
+                                           "as_assembly": True})
+            wait_for(lambda: import_jobs(other), "the held assembly import")
+            other.call("add_part", name="Meanwhile")
+            expect(import_jobs(other), "the import landed before the edit: "
+                   "the test proves nothing")
+            call.join()
+            expect(call.error is None, f"the import failed: {call.error}")
+            expect(call.result.get("parts") == 1,
+                   f"the reply counts only the import's tabs: {call.result}")
             other.close()
 
         # Past the limit, as facets: refused, naming the count, the time and

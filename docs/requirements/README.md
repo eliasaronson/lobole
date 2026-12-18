@@ -1349,8 +1349,12 @@ cancelled, seconds}`; `best` is the best point evaluated, feasible or the
 nearest. Nothing is written unless `apply: true`, which sets the best point's
 variables as one undo step (`ui::ApplyVariableEdits`) and answers `regen`
 and the requirements whose state moved, as `set_variable` does -- only when
-that point is feasible and the search was not cancelled; otherwise
-`applied: false` with `not_applied` saying why. A job (kind `optimize`):
+that point is feasible, the search was not cancelled, and nothing in the
+project changed while a search off the frame ran (it searched copies: an
+edit, an undo, a tab opened or closed meanwhile leaves its best point for
+the model as it was,
+[overtaken](../ui/long-operations.md#a-landing-that-was-overtaken));
+otherwise `applied: false` with `not_applied` saying why. A job (kind `optimize`):
 `async` answers with the `job`, `study_status {job}` follows it,
 `cancel_study {job}` stops it keeping the best so far; the last eight
 answers stay in memory for `optimize_result {job?}`. `optimize` is

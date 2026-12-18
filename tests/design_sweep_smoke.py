@@ -16,7 +16,9 @@ document.
 
 The async form is a job study_status follows; a second sweep while it runs
 is refused naming it; cancel_study stops one between points and keeps the
-points done; and a sweep whose client leaves is cancelled with it. Each
+points done; and a sweep whose client leaves is cancelled with it. An
+optimize with `apply` whose project is edited while it searches keeps its
+best point unapplied, saying the project changed. Each
 point is held LOBOLE_TEST_SWEEP_MS so the job is still running when asked.
 
 Usage: design_sweep_smoke.py <path-to-designer-binary>
@@ -98,6 +100,37 @@ def test_optimize_cancel(d, cam_d):
            kept)
     expect(kept.get("applied") is False and "cancelled" in
            kept.get("not_applied", ""), kept)
+
+
+def test_optimize_overtaken(d, cam_d, low, req_id):
+    """An optimize with apply searches copies: the model edited while it
+    runs (another client, the GUI), the best point it found is for the
+    model as it was, so it is kept unapplied, saying why, and nothing it
+    searched is written."""
+    first = d.call("optimize", **{
+        "variables": [{"name": "cam_d", "min": low, "max": cam_d}],
+        "satisfy": [req_id],
+        "max_evaluations": 20,
+        "budget_s": 60.0,
+        "apply": True,
+        "async": True,
+    })
+    opt_job = first["job"]
+    expect(d.call("optimize_result", job=opt_job).get("running") is True,
+           "the search is running when it is asked about")
+    d.call("set_variable", name="overtaken_probe", expression="1",
+           scope="project")
+    expect(d.call("optimize_result", job=opt_job).get("running") is True,
+           "the search ended before the edit: the test proves nothing")
+    st = wait_done(d, opt_job)
+    expect(st["outcome"] == "done", st)
+    kept = d.call("optimize_result", job=opt_job)
+    expect(kept.get("applied") is False and "changed" in
+           kept.get("not_applied", ""), kept)
+    now = {v["name"]: v["value"]
+           for v in d.call("list_variables")["variables"]}
+    expect(abs(now["cam_d"] - cam_d) < 1e-6, f"nothing written: {now}")
+    d.call("undo")  # the probe
 
 
 def main():
@@ -245,6 +278,7 @@ def main():
         expect(abs(restored["cam_d"] - cam_d) < 1e-6, restored)
 
         test_optimize_cancel(d, cam_d)
+        test_optimize_overtaken(d, cam_d, breaks + 1.0, req_id)
         after_cancel = {v["name"]: v["value"]
                         for v in d.call("list_variables")["variables"]}
         expect(abs(after_cancel["cam_d"] - cam_d) < 1e-6, after_cancel)

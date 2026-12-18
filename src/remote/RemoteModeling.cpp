@@ -1257,7 +1257,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "import's or onto's), point_mm, radius_mm} limits it to the patch "
      "within the radius, laid from where it stands. It runs as an `align` "
      "job (background_jobs, cancel_background_job {kind: align}) and "
-     "answers when it lands; cancelled, it changes nothing. "
+     "answers when it lands; cancelled, or its part edited or its tab "
+     "left meanwhile, it changes nothing. "
      "Points are where the "
      "bodies stand now (get_state, measure, a pick), in mm. Any other mode is "
      "refused, naming the five. Returns the inputs, the new {placement: "
@@ -3333,26 +3334,37 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (p.contains("tolerance_mm"))
       echo.tolerance_mm = *request.toleranceMm;
     const importplace::Placement current = imp->placement;
-    Document* const target = doc;
+    Document* const asked = doc;
+    // Which part, and how far edited: the fit is of the triangles gathered
+    // now, so a parked one lands only on the part as it stands now.
+    const uint64_t instance = doc->InstanceId(), stamp = doc->SaveStamp();
     // `parked`: the fit ran on a job, and the document may have moved on
     // since it was asked.
-    const auto commit = [fid, echo, current, target](
+    const auto commit = [fid, echo, current, asked, instance, stamp](
                             ui::AppState& state,
                             const importalign::Result& aligned, bool parked) {
       const char* const mode = echo.mode.c_str();
       if (aligned.cancelled)
         throw std::runtime_error(std::string("align_import ") + mode +
                                  ": cancelled; the document is unchanged");
+      Document* const target =
+          !parked ? asked
+          : state.document != nullptr &&
+                  state.document->InstanceId() == instance &&
+                  state.document->SaveStamp() == stamp
+              ? state.document.get()
+              : nullptr;
       size_t at = 0;
       auto* now =
-          !parked || state.document.get() == target
+          target != nullptr
               ? dynamic_cast<ImportFeature*>(target->FindFeatureById(fid, &at))
               : nullptr;
       if (now == nullptr || !(now->placement == current))
         throw std::runtime_error(
             std::string("align_import ") + mode +
-            ": the import was moved, removed or its part closed while the "
-            "fit ran; nothing was changed -- ask again");
+            ": the part was edited (the import moved or removed, the body it "
+            "is laid onto changed) or its tab left while the fit ran; nothing "
+            "was changed -- ask again");
       const json before = DocumentIO::FeatureToJson(*now);
       json after;
       {

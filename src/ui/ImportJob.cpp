@@ -331,6 +331,8 @@ bool Finish(AppState& state, const std::shared_ptr<ImportJob>& jobPtr) {
       }
       if (static_cast<int>(*slot) != state.activePart)
         SetActivePart(state, *slot);
+      if (job->beforeLanding && state.document)
+        job->beforeLanding(*state.document);
       const ImportRequest& rq = job->request;
       CADKernel::ImportedModel parsed = std::move(job->model);
       std::string featureError;
