@@ -783,6 +783,18 @@ TEST_CASE("A requirements table keys its assembly once per change, and still "
   CHECK(remote::testing::AssemblyKeysTaken() - once == 1);
   for (const json& row : rows.at("requirements"))
     CHECK(row.at("state") == "stale");
+
+  // An edit of a part the assembly does not place reads nothing of it: no
+  // key, though every mutating call asks for one before and after it.
+  const uint64_t moved = remote::testing::AssemblyKeysTaken();
+  ui::AddPart(state, "Elsewhere");
+  for (int edit = 0; edit < 3; edit++) {
+    state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Box", glm::dvec3(0, 0, 10.0 * edit), 5.0, 5.0, 5.0));
+    state.document->Regenerate();
+    rows = remote::RequirementRows(state);
+  }
+  CHECK(remote::testing::AssemblyKeysTaken() == moved);
 }
 
 // The panel's rows read every placed body's digest for their input hashes,

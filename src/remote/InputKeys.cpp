@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <limits>
 #include <map>
 #include <optional>
@@ -124,6 +125,52 @@ AssemblyKeyMemo& KeyMemo(ui::AppState& state) {
   return memo;
 }
 
+// AssemblyKey's answers by what they read (ReadStamp), across edits: every
+// mutating call hashes the reported requirements before and after it, so
+// an edit anywhere took each assembly's key again -- on the FS car 60-80 ms
+// a call -- though nothing under the assembly had moved.
+struct ReadMemo {
+  std::map<uint64_t, uint64_t> keys;
+  std::deque<uint64_t> order;
+};
+ReadMemo& KeysByRead() {
+  static ReadMemo memo;
+  return memo;
+}
+
+// Which documents AssemblyKeyNow reads and how far each has been edited:
+// the assembly and every one under it, every part placed in the
+// configuration placed (each instance and both its counters, which only
+// grow). The same stamp is the same content.
+uint64_t ReadStamp(ui::AppState& state, const AssemblyDocument& asmDoc) {
+  inputhash::Hasher h;
+  h.U64(asmDoc.InstanceId());
+  h.U64(asmDoc.Version());
+  h.U64(asmDoc.SaveStamp());
+  const auto parts = ui::PartResolverFor(state);
+  const auto assemblies = ui::AssemblyResolverFor(state);
+  for (const auto& [id, version] :
+       assembly::SubtreeVersions(asmDoc, parts, assemblies)) {
+    h.U64(id);
+    h.U64(version);
+    if (const AssemblyDocument* sub = assemblies(id)) {
+      h.U64(sub->InstanceId());
+      h.U64(sub->Version());
+      h.U64(sub->SaveStamp());
+    }
+  }
+  for (const auto& [part, configuration] :
+       assembly::SubtreePartConfigurations(asmDoc, assemblies)) {
+    h.U64(part);
+    h.U64(configuration);
+    const Document* d = parts(part, configuration);
+    h.U64(d != nullptr ? d->InstanceId() : 0);
+    h.U64(d != nullptr ? d->Version() : 0);
+    h.U64(d != nullptr ? d->SaveStamp() : 0);
+  }
+  return h.Digest();
+}
+
 std::atomic<uint64_t> g_assemblyKeysTaken{0};
 
 uint64_t AssemblyKeyNow(ui::AppState& state, const AssemblyDocument& asmDoc) {
@@ -152,8 +199,19 @@ uint64_t AssemblyKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
   const auto at = std::make_pair(&asmDoc, asmDoc.SaveStamp());
   if (const auto it = memo.keys.find(at); it != memo.keys.end())
     return it->second;
+  ReadMemo& byRead = KeysByRead();
+  const uint64_t read = ReadStamp(state, asmDoc);
+  if (const auto it = byRead.keys.find(read); it != byRead.keys.end())
+    return memo.keys[at] = it->second;
   const uint64_t key = AssemblyKeyNow(state, asmDoc);
   memo.keys[at] = key;
+  if (byRead.keys.emplace(read, key).second) {
+    byRead.order.push_back(read);
+    if (byRead.order.size() > 64) {
+      byRead.keys.erase(byRead.order.front());
+      byRead.order.pop_front();
+    }
+  }
   return key;
 }
 
