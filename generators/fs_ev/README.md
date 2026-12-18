@@ -1167,25 +1167,35 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (a build without studies, 2026-12-17, the lines of
-sight and envelopes the app's): `fs_rules.py` carries 361 rules (190
-geo, 20 koz, 8 fem, 1 mass, 33 calc, 66 doc, 12 test, 31 n/a). Of the
-252 checks 194 pass, 49 are not checked (each names the plan that will
-check it, or says none holds it), 7 are unchecked (their studies not
-run: EV 5.5.8, T 4.5.3/4, T 5.5.2, T 5.7.3, and T 8.3.1/2, whose rear
-wing moved since its study) and 2 fail: EV 4.10.8 (the TSAL, read per
-direction: [the TSAL](#the-tsal-and-ev-4108s-reading)) and S 3.4.1 (the
-cost BOM: 17 parts are more than one purchase each, and four order codes
-are combined). Of the
+`rules_report.md` (a build after the frame's and the aero's studies,
+2026-12-18, the lines of sight and envelopes the app's): `fs_rules.py`
+carries 361 rules (190 geo, 20 koz, 8 fem, 1 mass, 33 calc, 66 doc, 12
+test, 31 n/a). Of the 252 checks 200 pass, 48 are not checked (each names
+the plan that will check it, or says none holds it), 1 is unchecked (EV
+5.5.8, the accumulator's studies not run) and 3 fail: EV 4.10.8 (the
+TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)),
+S 3.4.1 (the cost BOM: 17 parts are more than one purchase each, and four
+order codes are combined) and T 4.8.2: lines from the TS bay to the
+driver pass the firewall beside the heads of the bolts of the joints that
+stand in it (the harness struts' and the harness plane V's at the main
+hoop, 0.02 % of the lines): the grommet is cut round each piece's section
+over its own thickness, and round a bolt's head that section is a round
+envelope larger than the hex. Standing the bolts clear of the firewall
+moved those joints 9-13 mm along their members and their forks into the
+accumulator's way up (EV 5.3.1, 30 mm). Of the
 12 tests 2 are predicted to pass (IN 11.1 by the lock forces, [the brake
 test](#the-brake-test-in-111); IN 7 by T 2.9.3's tilt) and 10 are not
 predicted (IN 9 and EV 4.5.4 wait for fs-ts-wiring's rain prediction;
 egress, free play, the screwdriver and the rest no model can).
-Of the 31 design checks 22 pass, 5 are unchecked (the frame's three
-beam cases, the SES main hoop case, the rear wing's lateral case) and 4
-fail:
-two of the dynamics' targets (the front bar's span,
-the roll damping), and:
+Of the 32 design checks 24 pass and 8 fail: four of the dynamics'
+targets (the front bar's span; the rear low-speed damping, 0.76 rebound
+and 0.49 compression; the front wing's clearance under braking, 9.4 mm:
+the car is 8.3 kg heavier with the frame's joints, and the solve finds no
+setup in its range that meets them), the rear wing's lateral case (a
+factor of 1.97 against 2, since round 17 moved the wing), and:
+- the rear coolant return over the motion: its tail, clipped to the
+  harness strut since the rear node's joints took the rail, comes 10 mm
+  into the rear ARB's drop link at one pose of the travel;
 - the phase cables over the motion: the front motor's lead out of the
   motor's own gland (in the rear cover's face) folds on 30.8 mm (43.2
   allowed) at 265 mm (its worst reach 259), and the rear left one changes
@@ -1685,7 +1695,15 @@ bolt, every bolt in its clevis, every tab on the frame) and the
 accumulator's four tabs on their tubes and brackets on their tabs among
 them.
 
-**No pair is left to resolve** (`car.json` `clash.to_resolve` 0; the
+**Sixteen pairs are left to resolve** since the frame's joints are parts
+(`car_checks.json` `clash.to_resolve` 16, each side's): at the rear node
+the rear top V's rear fork, tongue and washers stand in the rear ARB's
+bar (219, 289 and 7.5 mm3) and the harness strut's rear fork in the
+rocker's pivot tab (658 mm3); at the main hoop the harness struts' forks
+stand in the shoulder belts' tabs (81 mm3) and the harness plane V's in
+the belts' webbing on the bar (129 mm3); and one
+washer touches the firewall grommet (0.0). Each wants a decision, not a
+nudge (the car's plan, item 13). Before them: none (the
 followers round cleared the 78 the dynamics round left: "The followers
 round in the car"). The
 bodywork round's eight (the rear wing's pylons and the nose and the
@@ -1941,8 +1959,11 @@ overflow (a tail out of the neck's rear) the catch can's side inlet.
   to x 1300 beside the rear bay's second diagonal, clamped to it, down
   outboard of it to z 130, back over the hose to the rear motor (which
   holds y 318-336 at z 85-105 from x 1283 to 1345, where the first drop
-  ran through it) to x 1365, and straight down outboard of the rear lower
-  rail through a hole in the undertray (`stage_systems.vent_openings`: an
+  ran through it) to x 1365 and y 328, and straight down outboard of the
+  rear lower rail through a hole in the undertray where its floor is flat
+  (it steps from 5 to 10 mm thick at y 317.5, and `add_opening` cuts only
+  through a wall with two flat faces: at y 317.4 the hole went 959 mm
+  through the panel's ends) (`stage_systems.vent_openings`: an
   `add_opening` through the hose, round, 1 mm all round) to 0.5 mm under
   the undertray's underside (z 35.5; the chassis' bottom 42.3). The row
   checks its bore (6.35 mm, T 7.2.9's 3 mm), its end under the chassis,
@@ -3873,10 +3894,10 @@ here.
 `stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 49.36 kg with the
 accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3): 41.31 of
 tube, 7.57 of [bolted joints](#the-bolted-joints) and 0.48 of tabs;
-torsional stiffness 3289 N m/deg by the app's beam study when the joints
-were welded (not rerun since; the generator's own estimate fell from 3019
-to 2657 with the joints bolted); every rule case and every design case
-passes.
+torsional stiffness 3286 N m/deg (the app's beam study; 3289 before the
+joints were parts; the generator's own estimate fell from 3019 to 2657);
+every rule case and every design case passes (the 3 g bump the closest:
+264 MPa in the upper bulkhead support, a factor of 1.10).
 
 ### The analysis is the app's beam study
 
