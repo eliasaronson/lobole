@@ -482,6 +482,20 @@ def rear_wing(elements=None):
         "pylon_bead": False, "stay_t": REAR_STAY,
         "pylon_foot_z": 352.5,     # 0.2 over the rear top cross's top
         "pylon_fix": [(1592.0, 352.5), (1690.0, 352.5)],
+        # the pylon's top edge, a rib inside the main element between its
+        # skins, from x 1560 to 79 % of the chord; its rear edge up to 16
+        # mm under the element's underside at x 1700 and on to there, so
+        # it meets the skins ahead of the filled trailing 15 %, where the
+        # shell study's skins end open, and under the flap brackets
+        # (which the flaps hang on) all the way back. Straight up at x
+        # 1700, 6 mm off the trailing edge once T 8.2.4 moved the wing
+        # forward, its corner met their open edges, and the laminate's
+        # factor read 1.97 sideways at that corner (6 mm flap brackets:
+        # 5.1, and 0.75 under T 8.3.1 there; the rear edge up only to z
+        # 700, the brackets lost the pylon under the flaps, and flap 2
+        # moved 7.9 mm under T 8.3.1 at a factor of 0.67)
+        "pylon_top": (1560.0, 1475.0 - fwd + 0.79 * 240.0),
+        "pylon_knee_z": 752.0,
     }
 
 
@@ -645,9 +659,9 @@ def pylon_outline(wing, secs):
                 (-600.0, 88.0), (fx + 25.0, fz + 24.0),
                 (fx + 25.0, fz - 15.0), (-620.0, 50.0)]
     zf = wing["pylon_foot_z"]
-    x_a, x_b = 1560.0, 1700.0
-    return [(1575.0, zf), (1700.0, zf), (x_b, _mid_z(m, x_b)),
-            (x_a, _mid_z(m, x_a))]
+    x_a, x_b = wing["pylon_top"]
+    return [(1575.0, zf), (1700.0, zf), (1700.0, wing["pylon_knee_z"]),
+            (x_b, _mid_z(m, x_b)), (x_a, _mid_z(m, x_a))]
 
 
 def design(pts=None, wings=None):
