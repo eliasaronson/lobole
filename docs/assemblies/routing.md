@@ -1407,7 +1407,13 @@ Left on the frame: an occurrence drag that drops a clip onto a run (its
 stop is part of the drag's undo step), and the solve that follows a mate,
 a move, a variable, a route type or an undo. Those edits are already
 made when the routes solve, and their own answer must say which routes
-broke (`errored_routes`).
+broke (`errored_routes`). Off the frame, that answer could only say
+`routes_pending`, and the next call would wait for the job anyway: a
+caller posing a flexible placement and then rendering it waits as long
+either way. On the FS car a new pose of the steering rack costs 3-4 s,
+half of it the route parts' tubes regenerated (each hollow `Pipe` is a
+boolean of two sweeps) and about a twentieth the runs
+([known bugs](../known-bugs.md#a-new-pose-of-a-placement-its-routes-pass-costs-seconds-and-memory)).
 
 Placing a clip's joint finds the faces it touches (`attach::TouchingFaces`)
 with the bodies' meshes and boxes kept in the attachment check's cache, so
