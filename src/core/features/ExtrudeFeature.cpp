@@ -413,18 +413,28 @@ bool ExtrudeFeature::CutScoped(RegenContext& ctx, CADShape prism,
                            : std::string(": the feature is gone")));
     return false;
   }
-  std::vector<const void*> held; // the shapes of the bodies held out
+  // What the bodies held out are, to give back exactly those: a B-Rep's
+  // TShape, a mesh body's triangles. A mesh body has no shape, and keyed on
+  // the shape alone every held mesh body was a null that handed back EVERY
+  // null-shaped ghost as matter -- a swept volume beside an imported scan.
+  const auto identity = [](const Body& b) -> const void* {
+    return b.IsMesh() ? static_cast<const void*>(b.mesh.get())
+                      : b.shape.GeometryId();
+  };
+  std::vector<const void*> held;
   for (Body& b : ctx.bodies)
     if (!b.reference && std::find(cutBodies.begin(), cutBodies.end(),
                                   b.createdBy) == cutBodies.end()) {
-      held.push_back(b.shape.GeometryId());
+      if (const void* id = identity(b))
+        held.push_back(id);
       b.reference = true;
     }
   const bool ok = ApplyBodyModeReporting(ctx.bodies, std::move(prism),
                                          std::move(map), mode, *this);
   for (Body& b : ctx.bodies)
-    if (b.reference &&
-        std::find(held.begin(), held.end(), b.shape.GeometryId()) != held.end())
+    if (const void* id = identity(b);
+        b.reference && id != nullptr &&
+        std::find(held.begin(), held.end(), id) != held.end())
       b.reference = false;
   return ok;
 }

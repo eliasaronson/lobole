@@ -18,6 +18,8 @@
 #include "core/MotionSweep.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
+#include "core/features/ExtrudeFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/features/SweptVolumeFeature.h"
 #include "core/io/Serialization.h"
 #include "core/mesh/MeshBoolean.h"
@@ -463,6 +465,65 @@ TEST_CASE("a SweptVolume builds its envelope from the snapshot it holds",
     bad = j;
     bad["snapshot"]["extra"] = 1;
     CHECK_THROWS(DocumentIO::FeatureFromJson(bad));
+  }
+}
+
+// A cut limited to bodies holds every other body out of it as a ghost and
+// gives it back after. It found what to give back by shape identity, which
+// a mesh body does not have (null): holding a mesh body out handed back
+// EVERY null-shaped ghost as matter -- here a swept envelope, which then
+// weighed and fused like a real body.
+TEST_CASE("a scoped cut gives back the bodies it held, and only those",
+          "[motion][mesh][modeling][extrude]") {
+  World w;
+  w.parts[1] = SpherePart({50.0, 0, 0}, 10.0);
+  const uint64_t arm = w.Place("arm", 1);
+  const motion::Result run = TurnRun(arm, 0, 90.0, 7);
+  motion::SweepSource src;
+  src.of = {{arm}};
+  std::vector<motion::SweptBody> bodies;
+  REQUIRE(motion::Collect(w.asmDoc, w.Parts(), nullptr, {&run}, src, bodies)
+              .empty());
+  const std::string bytes = motion::EncodeSwept(bodies);
+
+  Document part;
+  part.AddFeature(
+      std::make_unique<BoxFeature>("A", glm::dvec3(-200, 0, 0), 4, 4, 2));
+  const uint64_t a = part.GetFeature(0)->GetId();
+  for (const bool reference : {false, true}) {
+    auto sv =
+        std::make_unique<SweptVolumeFeature>(reference ? "Ghost" : "Matter");
+    sv->assembly = 7;
+    sv->studies = {3};
+    sv->of = {{arm}};
+    sv->sourceKey = SweptVolumeFeature::KeyOf(bytes);
+    sv->asset = SweptVolumeFeature::AssetNameFor(sv->sourceKey);
+    sv->assemblyName = "Arm";
+    sv->reference = reference;
+    part.SetAsset(sv->asset,
+                  std::vector<unsigned char>(bytes.begin(), bytes.end()));
+    part.AddFeature(std::move(sv));
+  }
+  auto sk = std::make_unique<SketchFeature>("Slot", SketchPlane{PlaneType::XY});
+  sk->AddRectangle({-199, 1.5}, {-197, 2.5});
+  part.AddFeature(std::move(sk));
+  const uint64_t sid = part.GetFeature(part.FeatureCount() - 1)->GetId();
+  auto cut =
+      std::make_unique<ExtrudeFeature>("Cut", sid, 5.0, ExtrudeMode::Cut);
+  cut->cutBodies = {a};
+  part.AddFeature(std::move(cut));
+  REQUIRE(part.Regenerate());
+  INFO(part.GetFeature(part.FeatureCount() - 1)->GetError());
+  REQUIRE(part.GetFeature(part.FeatureCount() - 1)->GetError().empty());
+
+  REQUIRE(part.GetBodies().size() == 3);
+  for (const Body& b : part.GetBodies()) {
+    INFO(b.name);
+    if (b.createdBy == a)
+      CHECK_FALSE(b.reference);
+    else
+      CHECK(b.reference ==
+            (part.FindFeatureById(b.createdBy)->GetName() == "Ghost"));
   }
 }
 
