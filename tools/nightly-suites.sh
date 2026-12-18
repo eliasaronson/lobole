@@ -12,28 +12,63 @@
 #
 #   tools/nightly-suites.sh            # the night's last queue item
 #   tools/nightly-suites.sh --status   # the last run's one line
+#   tools/nightly-suites.sh --help     # this text
+#
+# Not the configured suites (the big generators, the action matrix, every
+# reader-fuzz case, the kernel cases, the FEM reference cases): those run
+# on a merge whose paths reach them, and on --release.
 #
 # Each run keeps its whole log, <state>/lobole/nightly/<date>-<sha>.log,
 # appends one line to history.tsv there and rewrites latest.txt:
-# date, commit, verdict (green, red, build_failed), passed/total, wall
-# seconds, and the failing tests' names. A red run raises a desktop
-# notification where one can be shown. Exit status: 0 green, 1 otherwise.
+# date, commit, verdict (green, red, incomplete, build_failed),
+# passed/total, wall seconds, uncommitted files, skipped tests, and the
+# failing tests' names. `incomplete` is a run that passed but did not run
+# everything it is for: the MuJoCo checks skipped for want of mujoco, or
+# main moved under it. A run that is not green raises a desktop
+# notification where one can be shown. Exit status: 0 green, 1 otherwise,
+# 2 for a refused argument or checkout.
 #
-# It builds and tests the checkout as it stands; uncommitted files are
-# counted in the line (`dirty=N`) so a red caused by one is told apart.
-# tools/build.sh and tools/ctest take build/'s lock, so a merge running at
-# the same time waits for it, or it for the merge.
+# It runs only on main's own checkout (not a worktree, not another branch)
+# and builds and tests it as it stands; uncommitted files are counted in the
+# line (`dirty=N`) so a red caused by one is told apart. It holds
+# build/.merge.lock for the whole run, so no merge lands between its build
+# and its suites: the commit in the line is the one built and tested.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/lobole/nightly"
-mkdir -p "$state"
 
-if [[ "${1:-}" == "--status" ]]; then
-  cat "$state/latest.txt" 2>/dev/null || echo "nightly-suites: no run yet"
-  exit 0
-fi
+case "${1:-}" in
+  "") ;;
+  --status)
+    cat "$state/latest.txt" 2>/dev/null || echo "nightly-suites: no run yet"
+    exit 0 ;;
+  -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
+  *) echo "nightly-suites: unknown argument '$1' (accepted: --status," \
+       "--help, or none to run)" >&2
+     exit 2 ;;
+esac
+[[ $# -le 1 ]] || { echo "nightly-suites: one argument at most" >&2; exit 2; }
 
 cd "$repo"
+# Main's own checkout: a worktree's git dir is not the common one.
+if [[ "$(realpath "$(git rev-parse --absolute-git-dir)")" != \
+      "$(realpath "$(git rev-parse --git-common-dir)")" ]] ||
+   [[ "$(git rev-parse --abbrev-ref HEAD)" != main ]]; then
+  echo "nightly-suites: $repo is not main's checkout on main; run it" \
+    "from there" >&2
+  exit 2
+fi
+
+# The whole run under the merge lock, as merge-branch.sh takes it: a merge
+# started now waits for the night's run, and the run for a merge under way.
+# `-o`: not handed to the suites' processes, so an orphan cannot keep it.
+if [[ "${LOBOLE_NIGHTLY_LOCKED:-}" != 1 ]]; then
+  export LOBOLE_NIGHTLY_LOCKED=1
+  mkdir -p "$repo/build"
+  exec flock -o "$repo/build/.merge.lock" "$repo/tools/nightly-suites.sh" "$@"
+fi
+mkdir -p "$state"
+
 sha="$(git rev-parse --short HEAD)"
 dirty="$(git status --porcelain --untracked-files=no | wc -l)"
 day="$(date +%F)"
@@ -54,7 +89,7 @@ verdict=green passed=0 total=0 failed=""
     export LOBOLE_MUJOCO_SITE="$site"
     echo "nightly-suites: mujoco from $site"
   else
-    echo "nightly-suites: no mujoco, its smokes skip: $(tail -3 "$state/mujoco-site.err")"
+    echo "nightly-suites: NO MUJOCO, its smokes skip: $(tail -3 "$state/mujoco-site.err")"
   fi
   tools/ctest -LE gui -j"$(nproc)" --output-on-failure 2>&1 || true
   ./tools/gui-tests-xvfb.sh 2>&1 || true
@@ -86,10 +121,22 @@ if [[ "$verdict" == green ]]; then
   guifail="$(grep -aoE '[A-Za-z0-9_/]+ test failed' "$log" | sed 's/ test failed$//' | sort -u | paste -sd ';' - || true)"
   [[ -n "$guifail" ]] && failed="${failed:+$failed;}gui:$guifail"
 fi
+# ctest counts a skipped test as passed; the line says how many there were.
+skipped="$(grep -cE '^\s+[0-9]+ - .*\(Skipped\)' "$log" || true)"
+# Passed is not green when it did not run what it is for.
+if [[ "$verdict" == green ]] && grep -q '^nightly-suites: NO MUJOCO' "$log"; then
+  verdict=incomplete failed="mujoco missing: the MuJoCo checks skipped"
+fi
+now="$(git rev-parse --short HEAD)"
+if [[ "$now" != "$sha" ]]; then
+  [[ "$verdict" == green ]] && verdict=incomplete
+  failed="${failed:+$failed;}main moved to $now during the run"
+fi
 
 wall=$(($(date +%s) - start))
-line="$(printf '%s\t%s\t%s\t%s/%s\t%ss\tdirty=%s\t%s' \
-  "$day" "$sha" "$verdict" "$passed" "$total" "$wall" "$dirty" "$failed")"
+line="$(printf '%s\t%s\t%s\t%s/%s\t%ss\tdirty=%s\tskipped=%s\t%s' \
+  "$day" "$sha" "$verdict" "$passed" "$total" "$wall" "$dirty" "$skipped" \
+  "$failed")"
 echo "$line" >> "$state/history.tsv"
 echo "$line" > "$state/latest.txt"
 echo "$line"

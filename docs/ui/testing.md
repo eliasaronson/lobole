@@ -615,12 +615,21 @@ more; the whole of it once a night blocks no merge.
 So the last item of every night's work queue, after its last merge, is
 `tools/nightly-suites.sh`: it builds main's checkout as it stands and runs
 the headless suite (`-LE gui`, the slow tests included), the GUI suite and
-the python GUI smokes (`-L pygui`). It keeps the whole log under
+the python GUI smokes (`-L pygui`) -- those three, not the configured
+suites (the big generators, the action matrix, every reader-fuzz case, the
+kernel cases, the FEM reference cases), which a merge runs when its paths
+reach them and a release always. It runs only on main's own checkout, and
+holds `build/.merge.lock` for the whole run, so no merge lands between its
+build and its suites and the commit it records is the one it tested. It
+keeps the whole log under
 `<state>/lobole/nightly/`, appends one line (date, commit, verdict,
-passed/total over all three, wall time, uncommitted file count, the failing
-tests' names, GUI ones marked `gui:`) to `history.tsv` there and rewrites
-`latest.txt`; a red run raises a desktop notification.
-`tools/nightly-suites.sh --status` prints the last line. A red line is read
+passed/total over all three, wall time, uncommitted file count, skipped
+tests, the failing tests' names, GUI ones marked `gui:`) to `history.tsv`
+there and rewrites `latest.txt`; a run that is not green raises a desktop
+notification. A run that passed without running what it is for -- the
+MuJoCo checks skipped for want of mujoco, or main moved under it -- is
+`incomplete`, not green. `tools/nightly-suites.sh --status` prints the last
+line; any other argument but `--help` is refused. A red line is read
 first thing and bisected across that night's merges the same morning, so a
 break is never more than a day old.
 
