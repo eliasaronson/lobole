@@ -1671,6 +1671,15 @@ builds and checks them (`controls.json`), the car builds the same.
   height; the backing plate now spans them (|y| 181, it was the pad's
   110: the stand-offs stood beside it unjoined, and the 890 N study ran
   on a plate held by nothing). T 5.7.3: 177 MPa, FoS 1.56 (GPU, 12 s).
+  The hand check at the plate's corners (`fs_joints.head_restraint_corner`)
+  spread the corner's 890 N over twice the arm, as if the plate went on
+  both sides of the load; at a corner one side is the plate's edge, so the
+  width is the arm and the stress twice what it read (4 mm: 334 MPa, not
+  167), and it used fy 240 where the study's row uses 276. On one yield
+  (`fs_controls.AL6061`, 276) and the one-sided spread **the plate is 5
+  mm** (`fs_controls.HR_PLATE_T`): 213.6 MPa, FoS 1.29 by hand (the
+  corner a lower bound: it ignores the pad's own stiffness); the study's
+  row (the load at the pad's top) 146.8 MPa, FoS 1.88.
 
 ### Clashes
 

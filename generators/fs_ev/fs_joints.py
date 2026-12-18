@@ -201,13 +201,15 @@ def harness_anchors(g=None):
 
 
 # --- the head restraint's plate under 890 N at a corner (T 5.7.3) ----------
-def head_restraint_corner(hr, fy=240.0):
-    """The plate (6061-T6, fy 240) under 890 N at each corner of its
-    surface: a cantilever from the nearest stand-off's edge, its width
-    the 45 deg spread from the load to that edge (at least 2 x the arm),
-    and at the top edge's middle between the stand-offs as a beam on
-    them."""
+def head_restraint_corner(hr, fy=None):
+    """The plate (6061-T6, fy 276 as the FEM row's: fs_controls.AL6061)
+    under 890 N at each corner of its surface: a cantilever from the
+    nearest stand-off's edge, its width the load's 45 deg spread to that
+    edge on ONE side only (a corner's other side is the plate's free
+    edge: the width is the arm, not twice it), and at the top edge's
+    middle between the stand-offs as a beam on them."""
     import fs_controls as C
+    fy = C.AL6061["yield_mpa"] if fy is None else fy
     P = 890.0
     t = C.HR_PLATE_T
     pl = hr["plate"]
@@ -220,7 +222,7 @@ def head_restraint_corner(hr, fy=240.0):
                 dz = max(0.0, b["z"][0] - zc, zc - b["z"][1])
                 arm = math.hypot(dy, dz)
                 best = arm if best is None or arm < best else best
-            w = max(2.0 * best, 10.0)
+            w = max(best, 10.0)
             sig = P * best / (w * t * t / 6.0)
             rows[f"corner y {yc:.0f} z {zc:.0f}"] = {
                 "arm_mm": round(best, 1), "stress_mpa": round(sig, 1)}
@@ -237,6 +239,7 @@ def head_restraint_corner(hr, fy=240.0):
             "fos": round(fy / worst, 2), "pass": worst < fy,
             "how": "890 N at each corner of the plate: a cantilever from "
             "the nearest stand-off's edge, its width the load's 45 deg "
-            "spread (2 x the arm); and between the stand-offs, a beam on "
-            "them as wide as the plate; 6061-T6 fy 240 (the plate is "
-            "bolted to its stand-offs: no weld)"}
+            "spread to one side (the arm: the corner's other side is the "
+            "plate's edge); and between the stand-offs, a beam on them as "
+            "wide as the plate; 6061-T6 fy %.0f, the FEM row's (the plate "
+            "is bolted to its stand-offs: no weld)" % fy}

@@ -1256,8 +1256,11 @@ def firewall(L):
 HR_PAD = (200.0, 180.0)      # pad width (y) x height (z): over T 5.7.2's
 #                              150 x 150, the helmet's point 90/100 mm from
 #                              the edges (>= 50)
-HR_PLATE_T = 4.0             # backing plate, 6061-T6 (3 mm yielded under
-#                              T 5.7.3's 890 N at the pad's top: FoS 0.66)
+HR_PLATE_T = 5.0             # backing plate, 6061-T6 (3 mm yielded under
+#                              T 5.7.3's 890 N at the pad's top: FoS 0.66;
+#                              4 mm read 334 MPa at a corner by hand, the
+#                              load spread to one side: fs_joints.
+#                              head_restraint_corner)
 HR_PLATE_GROW = 10.0         # the plate 10 mm past the pad on every side
 HR_BRACKET = (40.0, 140.0)   # two stand-off blocks (y, z) on the main
 #                              hoop's V legs, 15 mm deep (fs_spec stack),
