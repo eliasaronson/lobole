@@ -826,6 +826,11 @@ as one transaction:
   a direct edit (Delete, Offset, Move or Replace Face), which `add_feature`
   and `modify_feature` refuse when it would not build
   ([modeling](../modeling/README.md#direct-edit)).
+- **A burst of poses.** Several `set_occurrence_transform`s and a
+  `set_camera` go in one batch as one round trip and one snapshot: a
+  frame of a video placing a car, 20 cones and the camera took 48 ms as a
+  batch against 154 ms as 22 calls, so there is no separate many-poses
+  call.
 - **`$ref`.** `{"$ref": n}` anywhere in a call's params is the result of the
   n-th call (1-based) — its `id` by default, `{"$ref": n, "key": "..."}` for
   another field — so a sketch and the extrude that names it go in one batch.

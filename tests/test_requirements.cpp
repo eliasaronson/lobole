@@ -797,6 +797,64 @@ TEST_CASE("A requirements table keys its assembly once per change, and still "
   CHECK(remote::testing::AssemblyKeysTaken() == moved);
 }
 
+// An assembly's key holds while its own documents do: moving its placement
+// in ANOTHER assembly (a video posing the FS car in a scene, every frame)
+// took the car's key again in the requirement refresh after the call, 60 ms
+// of a 70 ms set_occurrence_transform. Counted, not timed.
+TEST_CASE("An assembly's key is not taken again for an edit of another "
+          "assembly that places it",
+          "[requirements][assembly]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::dvec3(0, 0, 0), 10.0, 10.0, 10.0));
+  state.document->Regenerate();
+  const uint64_t part = app.PartId();
+  ui::AddAssembly(state, "Car");
+  const uint64_t carId = state.parts[state.activePart].id;
+  Occurrence o;
+  o.name = "Block";
+  o.partId = part;
+  o.fixed = true;
+  state.assembly->AddOccurrence(o);
+  const uint64_t id = app.Add("light", {{"kind", "mass"}, {"document", carId}},
+                              {{"kind", "at_most"}, {"value", 1e6}});
+  ui::AddAssembly(state, "Scene");
+  Occurrence placed;
+  placed.name = "car";
+  placed.partId = carId;
+  placed.refKind = OccurrenceRef::Assembly;
+  const uint64_t occ = state.assembly->AddOccurrence(placed);
+  for (req::Requirement& r : state.requirements) {
+    r.evidence.taken = true;
+    r.evidence.value = 1.0;
+    r.evidence.pass = true;
+    r.evidence.inputHash = remote::testing::RequirementInputHash(state, r.id);
+    r.evidence.revision = r.revision;
+  }
+  (void)remote::RequirementRows(state);
+  const uint64_t once = remote::testing::AssemblyKeysTaken();
+  for (int frame = 0; frame < 5; frame++) {
+    state.assembly->FindById(occ)->position = {100.0 * (frame + 1), 0, 0};
+    state.assembly->BumpVersion();
+    const json rows = remote::RequirementRows(state);
+    CHECK(rows.at("requirements").at(0).at("state") == "pass");
+  }
+  CHECK(remote::testing::AssemblyKeysTaken() == once);
+
+  // The part inside the car edited: its key is taken again, the row stale.
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].id == part)
+      ui::SetActivePart(state, i);
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Boss", glm::dvec3(0, 0, 10), 4.0, 4.0, 4.0));
+  state.document->Regenerate();
+  const json rows = remote::RequirementRows(state);
+  CHECK(remote::testing::AssemblyKeysTaken() - once == 1);
+  CHECK(app.Row(id).at("state") == "stale");
+  (void)rows;
+}
+
 // The panel's rows read every placed body's digest for their input hashes,
 // and the first of a session took them on the frame (2.2 s on the FS car).
 // They are taken on a worker, from deep copies, while the rows read

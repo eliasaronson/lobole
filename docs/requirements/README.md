@@ -1004,6 +1004,14 @@ and the panel's rows after an edit -- went from 1.1 s to 0.04-0.08 s.
 once per change, and still goes stale after an edit", counts the keys
 taken.
 
+An assembly's key is also kept by what it reads (`ReadStamp`: the
+assembly, every assembly under it and every part placed there, each by
+instance, version and save stamp; the last 64 keys), so an edit of another
+document finds it. Every mutating call refreshes the rows after it, and
+moving the FS car's placement in a scene assembly took the car's key each
+time: `set_occurrence_transform` went from 70 ms to 7 ms ("An assembly's
+key is not taken again for an edit of another assembly that places it").
+
 The same holds for `reported` rows, which every mutating call reads before
 and after it runs (to say in its own response which it turned stale): a
 row's hash is kept per input set (`by` and `inputs`) for the content it was
