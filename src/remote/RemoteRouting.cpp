@@ -317,9 +317,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "is. `dry_run` answers where each clip would go and places nothing. "
      "Returns `clips` [{at_mm, s_mm, on, stand_off_mm, position_mm, "
      "occurrence, spacer?, node, mates, fasteners?}] and the route as "
-     "list_routes gives it, with its checks. The sites are found off the "
-     "frame; an edit meanwhile refuses the call. Not in a batch: its "
-     "rollback is its own undo step.",
+     "list_routes gives it, with its checks. The sites and the run are "
+     "solved off the frame; an edit meanwhile refuses the call. Not in a "
+     "batch.",
      "route:int|string, clip:object, sites?:object[], on?:any[], "
      "spacing_mm?:number>0, from?:int|string, to?:int|string, "
      "max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, "
