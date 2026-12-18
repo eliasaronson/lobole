@@ -137,6 +137,8 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
                     MateRangeDone done, std::string* error, uint64_t owner = 0,
                     uint64_t* jobId = nullptr);
 // The same search on the frame, on the live documents: what a `batch` runs.
+// Refused (`error`) while a `mate_range` job runs: it would mesh the shapes
+// the job's worker reads.
 motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask);
 // The range a search found, each end pulled in by `margin` (rad or mm): the
 // limits "Set as limits" and `mate_range {apply}` write. nullopt with `why`

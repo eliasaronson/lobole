@@ -1302,6 +1302,12 @@ double MotionNearestWithinMm(AppState& state) {
 
 // --- A mate's range (docs/assemblies/README.md#finding-a-mates-range) -------
 
+namespace {
+constexpr const char* kRangeRunning =
+    "a range search is already running (background_jobs lists it; "
+    "cancel_background_job stops it)";
+} // namespace
+
 bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
                     MateRangeDone done, std::string* error, uint64_t owner,
                     uint64_t* jobId) {
@@ -1317,8 +1323,7 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
       !why.empty())
     return fail(why);
   if (BackgroundJobRunning(state, "mate_range"))
-    return fail("a range search is already running (background_jobs lists "
-                "it; cancel_background_job stops it)");
+    return fail(kRangeRunning);
   // The worker's own copies, and every collision mesh it may ask for built
   // here: tessellating is the one step that writes to a shape.
   auto run = std::make_shared<MotionRun>();
@@ -1367,9 +1372,15 @@ bool StartMateRange(AppState& state, const motion::RangeAsk& ask,
 }
 
 motion::RangeResult MateRangeNow(AppState& state, const motion::RangeAsk& ask) {
+  motion::RangeResult r;
   if (!state.assembly) {
-    motion::RangeResult r;
     r.error = "no assembly tab is active";
+    return r;
+  }
+  // Not beside a running search: this one meshes the live bodies, whose
+  // shapes the job's copies share, while its worker reads them.
+  if (BackgroundJobRunning(state, "mate_range")) {
+    r.error = kRangeRunning;
     return r;
   }
   return motion::FindRange(*state.assembly, PartResolverFor(state),

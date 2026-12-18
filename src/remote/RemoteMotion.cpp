@@ -405,7 +405,8 @@ constexpr MethodDoc MotionMethods[] = {
      "pairs a seat answered with no boolean -- a pose already found clear "
      "up to the bodies' own turns, or a ball turning in its socket -- "
      "seconds). A job "
-     "(`mate_range`, background_jobs): the call answers when it lands. "
+     "(`mate_range`, background_jobs): the call answers when it lands; "
+     "one asked while another runs, inside a batch too, is refused. "
      "Without apply nothing changes.",
      "mate:int>=0, dof?:'rotation'|'offset', step_deg?:number>0, "
      "step_mm?:number>0, apply?:bool, margin_deg?:number>=0, "
@@ -1692,6 +1693,21 @@ private:
   std::shared_ptr<Run> m_run;
 };
 
+// A mate_range whose job was refused (one already runs, or the mate cannot
+// be driven): answered with the refusal, not dispatched -- the handler's
+// synchronous search is a `batch`'s, and run here it would search on the
+// frame beside the job, meshing the shapes its worker reads.
+class RangeRefused : public Parking {
+public:
+  explicit RangeRefused(std::string why) : m_why(std::move(why)) {}
+  Next Poll(ui::AppState&, const RpcParams&, json&) override {
+    throw std::runtime_error("mate_range: " + m_why);
+  }
+
+private:
+  std::string m_why;
+};
+
 // A motion_clearance parked on its `motion_clearance` job: answered when it
 // lands (docs/architecture.md#requests-that-wait).
 class ClearanceWait : public Parking {
@@ -1750,7 +1766,7 @@ std::unique_ptr<Parking> ParkRangeRequest(ui::AppState& state,
               wait->done = true;
             },
             &why, state.rpcConnection))
-      return nullptr; // the handler refuses it, in its own words
+      return std::make_unique<RangeRefused>(std::move(why));
     return std::make_unique<RangeWait>(std::move(wait));
   } catch (...) {
     return nullptr; // the handler refuses it, in its own words
@@ -2673,7 +2689,7 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
   if (m == "mate_range") {
     // rpc-params: mate, dof, step_deg, step_mm, apply, margin_deg, margin_mm
     // The synchronous path, which a `batch` takes (any other call parks on
-    // the job, ParkMotionRequest).
+    // the job, or is refused there, ParkMotionRequest).
     const RangeCall call = ReadRangeCall(state, p);
     const Mate* mate = NeedAssembly(state).FindMateById(call.ask.mate);
     const std::string name = mate ? mate->name : std::string();

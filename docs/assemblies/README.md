@@ -873,6 +873,13 @@ range**): a `mate_range` job off the frame whose bar and Cancel stand in
 for the button while it runs; then each end and what it hits, the pairs
 left out, and **Set as limits**, the same write with no margin.
 
+**One search at a time.** The search is a `mate_range` job: its worker
+reads copies whose shapes it shares with the documents, and the collision
+meshes it needs are built on the frame before it starts (`ui::StartMateRange`).
+A second `mate_range` while one runs is refused, saying so -- a `batch`'s
+too, whose search would run on the frame beside the job and mesh the very
+shapes its worker reads (`ui::MateRangeNow`).
+
 **Cost**: the answer counts its `solves`, the pairs screened by their
 boxes, the mesh checks, the exact checks, the pairs a seat answered
 (`exact_reused`, [below](#a-seat-is-asked-once)) and the seconds. Each

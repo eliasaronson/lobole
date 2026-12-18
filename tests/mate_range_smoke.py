@@ -6,8 +6,9 @@
 (docs/assemblies/README.md#finding-a-mates-range): a door on a hinge swung
 both ways into a post; the found ends checked by `interference` (clear at
 the limit, a clash just past it); the query changing nothing; `apply` with
-a margin as one undo step; a cancel, which writes nothing; and the
-refusals -- an unknown mate, a fastened,
+a margin as one undo step; a cancel, which writes nothing; a second search
+while one runs, refused (a batch's too); and the refusals -- an unknown
+mate, a fastened,
 a ball and a planar mate, a cylindrical without its dof, a step or margin in
 the other DOF's unit, a margin without apply.
 """
@@ -94,6 +95,52 @@ def cancel_mate_range(d, port, h):
     other.close()
 
 
+def slow_range(d, h, out, **kw):
+    """A search on a step fine enough (0.002 degrees: seconds) that another
+    client can ask something while it runs; its answer or refusal lands in
+    `out`."""
+    def go():
+        try:
+            out["answer"] = d.call("mate_range", mate=h, step_deg=0.002, **kw)
+        except Exception as e:  # noqa: BLE001 -- the refusal is the point
+            out["error"] = str(e)
+
+    worker = threading.Thread(target=go)
+    worker.start()
+    return worker
+
+
+def running_range(other, worker, out):
+    """The `mate_range` job the waiting call started."""
+    deadline = time.time() + 30
+    while True:
+        job = next((j for j in other.call("background_jobs")["jobs"]
+                    if j["kind"] == "mate_range"), None)
+        if job is not None:
+            return job
+        expect(worker.is_alive() and time.time() < deadline,
+               f"no mate_range job while the call waited: {out}")
+        time.sleep(0.02)
+
+
+def second_mate_range(d, port, h):
+    """A second mate_range while one runs is refused, saying so -- not run on
+    the frame beside it -- and so is one inside a batch; the running one is
+    not disturbed."""
+    other = Client.wait_for(port)
+    out = {}
+    worker = slow_range(d, h, out)
+    running_range(other, worker, out)
+    refused(other, "mate_range", ["already running"], mate=h)
+    refused(other, "batch", ["already running"],
+            calls=[{"method": "mate_range", "params": {"mate": h}}])
+    expect(worker.is_alive(), f"the first search still runs: {out}")
+    other.call("cancel_background_job", kind="mate_range")
+    worker.join(60)
+    expect("cancelled" in out.get("error", ""), out)
+    other.close()
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -159,6 +206,7 @@ def main():
         expect(abs(stepped["max"]["limit_deg"] - hi) < 2 * res, stepped)
 
         cancel_mate_range(d, app.port, h)
+        second_mate_range(d, app.port, h)
 
         # apply: the range found, pulled in by the margin, one undo step.
         applied = d.call("mate_range", mate=h, apply=True, margin_deg=1)
