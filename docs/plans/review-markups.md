@@ -34,6 +34,16 @@ plan builds on them instead of adding a fourth kind of note:
 - **Drawing notes** (`DrawingNote`, `src/core/drawing/DrawingDocument.h`)
   are text on a sheet. They are printed annotations, not reviews, and they
   stay as they are.
+- **`comment` fields**: a variable (`Parameter::comment`), a tolerance
+  (`Tolerance::comment`, `src/core/Document.h`) and a table
+  (`lookuptable::Table::comment`) each carry one string, saved in the
+  document beside the thing, set by `set_variable`, `set_tolerance` and
+  `set_table`, and shown in the Variables and Tolerances panels. Generators
+  write what a value is and why there, and the literal finder reads its
+  leading unit (`CommentKind`, `src/core/Literals.cpp`;
+  docs/variables/README.md#literals-that-should-be-expressions). They are
+  the design reason this plan's notes generalise
+  ([why and todo notes](#why-and-todo-notes)).
 
 ## The model
 
@@ -170,6 +180,80 @@ geometry and `Verify` stays the bar. Its answer lists `markups_lost`, the
 markups the merged model no longer resolves, so the merge reports in its
 own response that the other branch deleted what a review was about.
 
+## Why and todo notes
+
+A markup is a statement made against one version of the design: it has an
+author, a thread and a state, and it outlives what it was about, which is
+why it lives in `markups/` and reports `lost`. Two other notes are not
+like that. A **why** ("3.2 mm: the insert wants 1.5 × its OD around it")
+and a **todo** ("replace with the bought bracket once it is chosen") are
+statements about one thing as it is now. They should change in the same
+commit as the thing, go when it goes, and have no thread and no open or
+resolved state.
+
+So they are not markups but **fields on the thing**, in the document, as
+`comment` already is on a variable, a tolerance and a table:
+
+- **`comment`** is the why. The key that exists keeps its meaning and its
+  saved form; `CommentKind` keeps reading its leading unit, and no file
+  moves. It is added, under the same key, to a feature, a sketch element
+  (beside `construction`, `src/core/io/SerializeFeatures.cpp`), a mate and
+  an occurrence (`src/core/io/SerializeAssembly.cpp`).
+- **`todo`** is new, one string, on every one of those things and on a
+  variable, a tolerance and a table. Empty means none, and it is omitted
+  when empty, so a document with no notes saves byte for byte as before.
+
+Both are 0 to 4,000 characters, the markup's limit; a longer text is
+refused whole, by the RPC and by the loader, naming the limit and the
+length. Neither stores an author or a date: the line's last commit says
+both (`GitVault::BlameLine`, new, over the file the thing lives in), and a
+project without history has none to show. Both are document edits, so
+they are on the undo stack and mark the document dirty, unlike a markup.
+
+**Why a field, in terms of merging.** In the directory form a feature, a
+mate and an occurrence are each one file, one key a line
+(docs/versioning/history.md#branches-and-merging), so a note inside the
+thing's own JSON merges as the thing does:
+
+| both sides… | result |
+|---|---|
+| edited the thing and its note on one side, nothing on the other | clean: the note arrives in the same commit as the edit it explains |
+| changed the value on one side and the note on the other | git merges the two lines, clean |
+| changed the same note | an **Item** conflict on that file, field `comment` or `todo`, settled by `TakeField` beside the value it describes |
+| deleted the thing on one side, edited its note on the other | the edit-against-delete case that collection already has: no orphan to find |
+| renamed a variable | the note is in the same object, so it is carried; nothing resolves a name |
+
+A note kept as a markup with no thread would be a second file, keyed by an
+id and pointing at the thing by reference: a deleted feature would leave
+it `lost` in `markups/` for someone to clean up, a value and the reason
+for it could merge from different sides with nothing to flag it, and a
+rename would have to be followed. A field has none of that to build.
+
+**Reading and writing.**
+
+| RPC | does |
+|---|---|
+| `set_note {target, comment?, todo?}` | sets either field on one thing; `""` clears it; a key omitted keeps it. `target` is `{feature: id}`, `{sketch: id, element: id}`, `{mate: id}`, `{occurrence: id or path}`, `{variable: name, scope?}`, `{tolerance: id}` or `{table: name}`, and any other key, or one naming nothing, is refused with the kinds accepted. One undo step; NeedsPart only for a part's things. Answers `regen` like any edit |
+| `list_notes {kind?: comment\|todo\|all, document?}` | every non-empty note in the project with its target, text and, with history, `last_changed: {commit, by, at}`. `todo` is what an agent asked to "work through the todos" lists |
+
+`set_variable`, `set_tolerance` and `set_table` keep their `comment` and
+gain `todo`, with the same omitted-keeps rule `set_variable` already has.
+The rows that read a thing (`get_state`'s features and the sketch
+elements it lists, `list_variables`, `list_occurrences`, `list_mates`)
+answer `comment` and `todo` when set. `open_project` and `get_state` report `open_todos: n`
+beside `open_markups`.
+
+**GUI.** The feature editor, the sketch element's properties, the mate and
+occurrence editors get a Why field and a Todo field; the Variables and
+Tolerances panels a Todo column beside the comment. A thing with a todo
+shows a marker on its row in the Model panel and a tooltip with both notes
+and the line's last commit. The Review panel's filter gains **Todos**,
+listing `list_notes {kind: todo}` with Go there selecting the thing; a todo
+is cleared by emptying it, not resolved.
+
+The keys are a format change, inside this plan's one **vNEXT** bump, with
+its own goldens below.
+
 ## RPCs
 
 These live in a new domain module, `src/remote/RemoteMarkups.cpp`, with
@@ -233,9 +317,22 @@ the version that addressed it.
 ## Files
 
 - New: `src/core/Markups.{h,cpp}` (the model, its JSON, anchor resolution),
-  `src/remote/RemoteMarkups.{h,cpp}`, `src/ui/ReviewPanel.{h,cpp}`,
-  `tests/test_markups.cpp`, `tests/markups_smoke.py`,
-  `tests/golden/vNEXT-markups{,.expect}.json`.
+  `src/core/Notes.{h,cpp}` (a note target, its lookup and the text rule),
+  `src/remote/RemoteMarkups.{h,cpp}` (also `set_note`, `list_notes`),
+  `src/ui/ReviewPanel.{h,cpp}`, `tests/test_markups.cpp`,
+  `tests/test_notes.cpp`, `tests/markups_smoke.py`,
+  `tests/golden/vNEXT-markups{,.expect}.json`,
+  `tests/golden/vNEXT-notes{,.expect}.json`,
+  `tests/golden/assembly/vNEXT-notes{,.expect}.json`.
+- Notes on things: `src/core/Feature.h` (`comment`, `todo`, one header
+  batch with the sketch element's and `Document.h`'s `todo`),
+  `src/core/io/SerializeFeatures.cpp`, `src/core/io/SerializeAssembly.cpp`,
+  `src/core/io/Serialization.cpp` (variables, tolerances),
+  `src/core/LookupTable.cpp`, `src/core/io/GitVault.{h,cpp}` (`BlameLine`),
+  `src/remote/RemoteProject.cpp` (`todo` on `set_variable`/`set_table`,
+  `open_todos`), `src/remote/RemotePrintFit.cpp` (`set_tolerance`),
+  `src/ui/FeatureEditor.cpp`, `src/ui/VariablesPanel.cpp`,
+  `src/ui/TolerancePanel.cpp`, the Model panels' rows.
 - Changed: `src/ui/AppState.h` (`markups`), `src/ui/ProjectActions.cpp`
   (write and read `markups/`, beside `WriteRequirements`/`ReadRequirements`),
   `src/core/io/Serialization.cpp` (the single-file `markups` key),
@@ -262,6 +359,21 @@ the version that addressed it.
   - the case that matters most: a lost markup is still lost, and still on
     its old name, after another regeneration, even though a neighbouring
     face sits where it was.
+- `tests/test_notes.cpp` `[notes]`: each target kind set, read, undone
+  and saved; a text over the limit and an unknown target refused with
+  nothing changed; a document with no notes saving byte-identical to
+  today; `CommentKind` still reading a variable's comment set through
+  `set_note`; a todo on a feature that is then deleted leaving no note
+  anywhere.
+- Goldens `vNEXT-notes` (a part: a feature, a sketch element, a variable,
+  a tolerance and a table with both notes) and `assembly/vNEXT-notes` (a
+  mate and an occurrence), read back and compared.
+- `[merge]` for notes: a value changed on one branch and its note on the
+  other merging clean; the same todo changed on both an Item conflict
+  `TakeField` settles on the `todo` field; a feature deleted against its
+  note edited falling into the existing edit/delete class.
+- `markups_smoke.py` adds `set_note`/`list_notes {kind: todo}` through a
+  save and reopen, and `open_todos` on `open_project`.
 - Golden `vNEXT-markups`: a lone part holding one markup of each anchor
   kind, a thread and a resolved markup, read back and compared.
 - `tests/test_projectmerge.cpp` `[merge]` covers: markups added on both
@@ -305,4 +417,8 @@ the version that addressed it.
   name, and in "Resolution and failure" as reported rather than an error.
 - docs/ui/panels.md: the Review panel.
 - docs/ui/keybindings.md: the command.
+- docs/variables/README.md and docs/tolerances/README.md: `todo` beside
+  `comment`; docs/modeling/README.md, docs/sketching/README.md and
+  docs/assemblies/README.md: the notes on a feature, a sketch element, a
+  mate and an occurrence.
 - docs/scripting/mcp.md: `open_markups` in what an agent sees first.

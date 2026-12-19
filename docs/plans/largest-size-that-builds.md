@@ -31,6 +31,19 @@ angle has nowhere to go without breaking the
 [unit-in-the-key rule](../conventions.md#units-and-angles), and nothing says
 whether the sizes that build lie below the number or above it.
 
+A size is not the only thing that can make a blend build. A Fillet whose
+edges include both convex and concave ones is handed to
+`BRepFilletAPI_MakeFillet` in one build (`topo::EdgeBlendNamed`,
+`src/core/ElementHistory.cpp`), and where that fails the size search runs
+straight away. Parasolid, on 544 fillet configurations of a gearbox, built
+about 17 % of them only in two passes and only in one order: 83 with the
+convex rounds first, 11 with the concave fillets first. In one build the
+order edges are added in makes no difference
+([a chamfer where a convex and a concave edge meet](../modeling/README.md#a-chamfer-where-a-convex-and-a-concave-edge-meet)
+measured that to 1e-6 mm3); two builds, one on the other's result, are a
+different construction, which Loböle never tries for a Fillet. It reports a
+smaller radius, or none, for a set that builds at the radius asked.
+
 ## The shape of the fix
 
 ### One search, out of BlendFit
@@ -119,6 +132,54 @@ regeneration never changes a stored size, and the size that builds reaches
 the document only through `fit: "reduce"` on the call or the **Use**
 button, as now.
 
+### A mixed Fillet is tried in two passes before any size
+
+Where a Fillet's single build at the asked radius is not kept (it fails, or
+`unkept` refuses its result), and its edges include both kinds, it is built
+again in two passes, on copies as every blend build is: the convex edges,
+then on that result the concave ones; where that is not kept either, the
+concave first. The first order kept is the feature's result, and only where
+neither is does the refusal and the size search below run.
+
+- **Which kind an edge is** is read from the solid, as `OddAfterAlike`
+  (`src/core/features/FilletFeature.cpp`) already reads it for a Chamfer:
+  `Measure::BlendProbe::Dihedral` under π is convex, over it concave. The
+  unit split is the builder's contour (`topo::EdgeBlendContours`), since a
+  pass cannot take half a tangent chain: a contour is convex or concave when
+  every edge of it is, one that is neither (tangent faces) or both goes in
+  the first pass of each order, and where either pass would be empty no
+  retry runs. The order is then the solid's, never the pick order's.
+- **The second pass finds its edges** on what the first left, by place
+  (`PiecesOf`), and names through the first pass's map, as Chamfer's
+  stages already do in `blendAt`: that loop takes its stages from
+  `FilletPasses` (new) for a Fillet as it takes them from `ChamferStages`
+  for a Chamfer.
+- **It is the geometry asked for, not a substitute**: every picked edge,
+  rounded at the stored radius, and nothing else, held to every check a
+  single build is (`Measure::InvalidReasons`, the loose gap, tolerance
+  growth, the volume a blend can move, measured on the merged base as
+  now). What the order decides is the corner where a convex and a concave
+  round meet: a cut and a fill do not commute, so the round built first
+  runs its full length and the other ends on it. That is why the order is
+  fixed by the solid and said.
+- **Said in the feature's own regen**: a kept two-pass result sets the
+  feature's warning, "built in two passes, the convex rounds first (one
+  build of all of them fails); for the other corner make two Fillets, the
+  concave first", which reaches `regen.warnings` on the mutating call
+  ([what a response carries](../scripting/rpc.md#what-a-response-carries))
+  and the feature row in the GUI. A later edit that lets the single build
+  succeed again drops the warning, so the corner changing is never
+  silent. A set the single build keeps runs no retry and builds as it
+  does today, byte for byte.
+- **Cost**: the retry is at most four builds, charged to `fit::Budget` (three
+  times the failing single build's CPU, at least 0.5 s, none when that build
+  cost more than 4 s), checked before each pass; a retry the budget stops
+  is said in the refusal ("not tried in two passes: out of time"). The
+  blend's nine-build size search that follows is unchanged and builds in
+  one pass, so the size it reports is one a single build keeps.
+- Chamfer is unchanged: its stages already put the odd edge of a corner
+  after the two alike.
+
 ### Where it appears
 
 - **RPC**: `regen.failed[].fits` and the refusal's diagnostic, as for a
@@ -143,7 +204,8 @@ button, as now.
   `src/core/Feature.h` (`FitHint`, `FitField`): one header batch.
 - `src/core/features/`: DraftFeature, OffsetFaceFeature, ExtrudeFeature,
   RibFeature, EdgeFlangeFeature, JogFeature, ShellFeature (its budget
-  constants move), SketchFeature.
+  constants move), SketchFeature, FilletFeature (`FilletPasses`, the
+  retry in `Execute`, `blendAt`'s stage loop shared by both ops).
 - `src/core/FeatureTrial.cpp`.
 - `src/remote/RemoteHelpers.h`, `src/remote/results/CommonResults.h`,
   `src/remote/RemoteModeling.cpp` (diagnostic, `ReduceRequested`, describe
@@ -167,6 +229,23 @@ button, as now.
   minimums. Rib and the kernel-only cases: the size reported builds and
   the hint's `fails` does not. One case per feature where nothing builds
   names the stopping faces.
+- **A mixed Fillet in two passes** (`tests/test_fillet.cpp`):
+  - the order logic through a fake builder, as the budget's test drives
+    one: a set whose single build and convex-first build fail and whose
+    concave-first build passes keeps that result with the warning naming
+    the order; one where every order fails runs the size search and its
+    refusal is today's; the four builds stop at the budget.
+  - Every Fillet test that builds today builds the same BREP with no
+    warning: the single build comes first.
+  - On a real part, a set only one order builds, its result held to the
+    closed-form volume of the two rounds and the corner where the second
+    ends on the first. None is known yet: the action matrix gains
+    `body.fillet_all` (every edge not `smooth`, the least of `edge.fillet`'s
+    defaults over them), whose fillet mixes convex and concave edges on
+    nearly every part of the corpus; a row the warning marks is one only an
+    order builds, and the first becomes this test and a
+    [kernel case](../modeling/README.md#kernel-cases) recording the single
+    build's failure.
 - **The cached body is unchanged by a search**: its serialised BREP before
   and after a refused Draft, Offset Face and Taper is byte-identical.
 - **The budget is a COST check**
