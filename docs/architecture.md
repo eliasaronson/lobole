@@ -465,11 +465,14 @@ job that finds its sites, whose handler then places them ([routing](assemblies/r
 `check_requirements` with something to measure, on the check's job
 ([requirements](requirements/README.md#checking-is-a-job)), and a
 synchronous `design_sweep`, on its job
-([design sweep](requirements/README.md#design-sweep)); and `import_step`,
+([design sweep](requirements/README.md#design-sweep)); `import_step`,
 on the `import` job, in every mode ([long
-operations](ui/long-operations.md#import)); and an `align_import`
+operations](ui/long-operations.md#import)); an `align_import`
 best fit, on its `align` job, which commits the placement when it lands
-([laying a scan onto a body](interchange/README.md#laying-a-scan-onto-a-body)).
+([laying a scan onto a body](interchange/README.md#laying-a-scan-onto-a-body));
+and any call whose digest would measure many bodies at once, or a
+`save_project` whose parts lack many bodies' digests, on a `body-measures`
+job ([body measures](ui/long-operations.md#body-measures)).
 Before any of them, a request that would wait on the main thread for a
 job's workers waits parked instead (`JobGate`): one that would land a
 `route` job still solving off the frame (landing joins its worker;

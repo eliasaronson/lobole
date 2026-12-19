@@ -56,6 +56,7 @@
 #include "render/RenderSheet.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
+#include "ui/BodyMeasures.h"
 #include "ui/CamJobs.h"
 #include "ui/Commands.h" // ActiveContext (get_keymap)
 #include "ui/DerivedActions.h"
@@ -1117,6 +1118,60 @@ private:
   bool m_routes = false; // the last poll found the routes it reads pending
 };
 
+// The digest the call in hand may defer (remote::DeferDigest): allowed only
+// around one call's handler, never inside a batch (whose answer is built of
+// its calls') nor in a parked answer's poll.
+struct DigestDeferral {
+  bool allowed = false;
+  bool deferred = false;
+  const Document* doc = nullptr;
+  json before;
+};
+DigestDeferral g_digestDeferral; // the main thread's
+
+// Scope: the pump allows a deferral for one handler.
+struct AllowDigestDeferral {
+  explicit AllowDigestDeferral(bool allow) {
+    g_digestDeferral = {};
+    g_digestDeferral.allowed = allow;
+  }
+  ~AllowDigestDeferral() { g_digestDeferral.allowed = false; }
+};
+
+// A call whose digest was deferred: its answer goes out when the
+// `body-measures` job has filed the volumes and boxes, with the digest
+// computed then from the memos (a body the job did not file -- one a later
+// edit made -- is measured here, as it would have been).
+class DigestWait : public remote::Parking {
+public:
+  DigestWait(ui::AppState& state, json result, const Document& doc, json before)
+      : m_result(std::move(result)), m_before(std::move(before)),
+        m_slot(ui::FeatureBuildSlotOf(state, &doc)) {
+    m_landed = ui::StartBodyMeasures(state, doc,
+                                     ui::kMeasureTightBox | ui::kMeasureVolume,
+                                     /*minMissing=*/1);
+  }
+  Next Poll(ui::AppState& state, const remote::RpcParams&,
+            json& answer) override {
+    if (m_landed && !m_landed->load())
+      return Next::Wait;
+    answer = std::move(m_result);
+    if (const Document* doc = ui::FeatureBuildDoc(state, m_slot);
+        doc != nullptr && answer.is_object())
+      answer["digest"] = remote::DigestJson(m_before, *doc);
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "the bodies' volumes and boxes, measured off the frame";
+  }
+
+private:
+  json m_result;
+  json m_before;
+  uint64_t m_slot = 0;
+  std::shared_ptr<const std::atomic<bool>> m_landed;
+};
+
 // A call that left its part with a heavy feature building answers when the
 // build lands, with the regen and digest of the part as built -- the regen
 // honesty rule, off the frame, as import_step waits on its job. A cancel of
@@ -1869,6 +1924,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
             (request.method == "add_feature" ||
              request.method == "modify_feature"));
         g_linksTaken = json::array();
+        const AllowDigestDeferral deferral(request.method != "batch");
         result = HandleSemantic(request, state, handled, params);
         if (!g_linksTaken.empty()) {
           if (!request.linksUpdated.is_array())
@@ -2070,6 +2126,25 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           m_parked.push_back(std::move(parked));
           continue;
         }
+        // A digest of many bodies not yet measured: answered once a job
+        // has measured them off the frame (remote::DeferDigest).
+        if (g_digestDeferral.deferred &&
+            ui::FeatureBuildDoc(
+                state, ui::FeatureBuildSlotOf(state, g_digestDeferral.doc)) ==
+                g_digestDeferral.doc) {
+          auto parked = std::make_shared<Parked>();
+          parked->request = std::move(request);
+          parked->params =
+              std::make_unique<remote::RpcParams>(parked->request.params);
+          (void)parked->params->raw(); // its keys were checked when it ran
+          parked->wait = std::make_unique<DigestWait>(
+              state, std::move(result), *g_digestDeferral.doc,
+              std::move(g_digestDeferral.before));
+          g_digestDeferral = {};
+          m_parked.push_back(std::move(parked));
+          continue;
+        }
+        g_digestDeferral = {};
         RespondAnswer(request.method, request.connection, request.id, result);
         continue;
       }
@@ -2265,3 +2340,21 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     }
   }
 }
+
+namespace remote {
+bool DeferDigest(const Document& doc, const nlohmann::json& before) {
+  DigestDeferral& d = g_digestDeferral;
+  if (!d.allowed)
+    return false;
+  if (d.deferred)
+    return d.doc == &doc; // the same part asked twice: one wait answers both
+  if (doc.GetBodies().size() < ui::kBodyMeasuresMinBodies ||
+      ui::BodiesMissingMeasures(doc, ui::kMeasureTightBox | ui::kMeasureVolume)
+              .size() < ui::kBodyMeasuresMinBodies)
+    return false;
+  d.deferred = true;
+  d.doc = &doc;
+  d.before = before;
+  return true;
+}
+} // namespace remote

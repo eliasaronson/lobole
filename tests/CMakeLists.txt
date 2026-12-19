@@ -2847,3 +2847,11 @@ endforeach()
 get_property(LOBOLE_ALL_TESTS DIRECTORY PROPERTY TESTS)
 set_property(TEST ${LOBOLE_ALL_TESTS} APPEND PROPERTY
              ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+
+# A part of many bodies is measured off the frame: open_project's digest and
+# save_project's input digests wait on a body-measures job, and answer the
+# numbers the frame gave (docs/ui/long-operations.md#body-measures).
+add_test(NAME body_measures_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/body_measures_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(body_measures_smoke PROPERTIES TIMEOUT 120)

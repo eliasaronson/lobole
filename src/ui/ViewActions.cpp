@@ -803,11 +803,21 @@ size_t kFitWarmThreads() {
   return std::max<size_t>(1, std::thread::hardware_concurrency() / 4);
 }
 
-// The visible part bodies of the assembly in front with no exact box on
-// THE DOCUMENT'S OWN shape, each shape once.
+// The visible part bodies of the assembly in front -- or the bodies of the
+// part in front -- with no exact box on THE DOCUMENT'S OWN shape, each shape
+// once. A part of thousands of bodies (a car imported from one STEP) was
+// bounded on the frame by the open's fit.
 std::vector<const CADShape*> ShapesWithoutTightBox(AppState& state) {
   std::vector<const CADShape*> out;
   std::unordered_set<const void*> seen;
+  if (!state.assembly) {
+    if (state.document)
+      for (const Body& body : state.document->GetBodies())
+        if (!body.IsMesh() && body.shape.IsValid() &&
+            !body.shape.HasTightBox() && seen.insert(&body.shape).second)
+          out.push_back(&body.shape);
+    return out;
+  }
   const bool showRef = EffectiveShowReferenceGeometry(state);
   for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
     if (inst.visible && inst.part != nullptr &&
@@ -870,9 +880,8 @@ void FitCameraOnOpen(AppState& state) {
   // A frame waits on the fit, so a big assembly's exact boxes are bounded
   // off it.
   std::vector<CADShape> missing;
-  if (state.assembly)
-    for (const CADShape* s : ShapesWithoutTightBox(state))
-      missing.push_back(*s);
+  for (const CADShape* s : ShapesWithoutTightBox(state))
+    missing.push_back(*s);
   if (missing.size() < kFitWarmMinBodies) {
     FitCameraToDocument(state);
     return;
@@ -965,7 +974,7 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
     items->push_back({std::move(shape)});
   auto job = std::make_unique<BackgroundJob>();
   job->kind = kKind;
-  job->label = "Framing the assembly";
+  job->label = state.assembly ? "Framing the assembly" : "Framing the part";
   job->cancellable = false;
   BackgroundJob* raw = job.get();
   job->thread = std::thread([items, raw] {
@@ -1003,7 +1012,7 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
         secondsBefore + std::chrono::duration<double>(
                             std::chrono::steady_clock::now() - raw->started)
                             .count();
-    const bool sameTab = st.assembly && st.activePart >= 0 &&
+    const bool sameTab = (st.assembly || st.document) && st.activePart >= 0 &&
                          static_cast<size_t>(st.activePart) < st.parts.size() &&
                          st.parts[st.activePart].id == asmId;
     // The boxes go onto the DOCUMENT'S shapes, found by identity and
@@ -1035,7 +1044,7 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
                            glm::length(st.camera->GetTarget() - target) <=
                                1e-5f * (1.0f + glm::length(target));
     if (!sameTab || !untouched) {
-      LOG_INFO("Assembly framing off the frame: {} bodies bounded in {:.2f} "
+      LOG_INFO("Framing off the frame: {} bodies bounded in {:.2f} "
                "s (the {}: kept)",
                remembered, seconds,
                sameTab ? "camera had moved" : "tab had changed");
@@ -1044,7 +1053,7 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
     // Bodies that appeared while it ran have no box yet: another round on
     // the worker, not a bounding here.
     if (!still.empty() && round < kFitWarmRounds) {
-      LOG_INFO("Assembly framing off the frame: {} bodies bounded, {} new "
+      LOG_INFO("Framing off the frame: {} bodies bounded, {} new "
                "since, bounding those (round {})",
                remembered, still.size(), round + 1);
       StartFitWarm(st, std::move(still), eye, target, asmId, round + 1,
@@ -1056,7 +1065,7 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
     glm::vec3 lo, hi;
     if (SceneBounds(st, lo, hi, BoundsMode::KnownTight))
       FitCameraToBox(st, lo, hi);
-    LOG_INFO("Assembly framed off the frame: {} bodies bounded in {:.2f} s{}",
+    LOG_INFO("Framed off the frame: {} bodies bounded in {:.2f} s{}",
              remembered, seconds,
              still.empty() ? ""
                            : " (" + std::to_string(still.size()) +

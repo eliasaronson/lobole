@@ -559,6 +559,16 @@ back unchanged, changed, and to `add_feature`.
   state before the call: `{volume_mm3, added[], removed[]}`. Bodies key on
   `created_by`, so a zero-volume add, a body removed, or a body that split
   into two lumps is visible in the call that caused it.
+  A digest that
+  would measure many bodies at once (`ui::kBodyMeasuresMinBodies`, 64, with
+  no volume or exact box yet) is not taken on the frame: the call answers
+  parked once a `body-measures` job has measured them on copies
+  (`remote::DeferDigest`, [body
+  measures](../ui/long-operations.md#body-measures)), with the numbers the
+  frame would have given. `open_project` of a part imported from a whole
+  car (4096 bodies) held the frame 41 s for it after the part had loaded;
+  it holds it under 0.4 s, and the call answers in 8.5 s where it took 44 s.
+  Never inside a `batch`, whose calls answer in place.
 - **`nonfinite`** on any message holding NaN or infinity: JSON has no
   spelling for them, so each is written `null`, and the message gains a
   top-level `nonfinite: ["/result/bodies/0/volume_mm3", …]` of JSON pointers to

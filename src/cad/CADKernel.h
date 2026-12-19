@@ -22,6 +22,10 @@
 #include <utility>
 #include <vector>
 
+namespace cad {
+struct Integral;
+}
+
 namespace mesh {
 struct Recognition; // core/mesh/Segment.h
 struct TriMesh;     // core/mesh/TriMesh.h
@@ -139,6 +143,20 @@ public:
   // bounding a detached copy whose answer belongs to another shape.
   void ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const;
   [[nodiscard]] static size_t SharedTightBoxCount();
+  // The volume memo (Volume, MassProperties) the same way, for a worker
+  // that integrates a DETACHED copy: `HasVolume` says whether this shape's
+  // volume would be a memo read (a shape whose placement scales is never
+  // memoized, so it says true: there is nothing to warm);
+  // `OwnIntegralUnmemoized` integrates the shape unlocated and FORWARD --
+  // what the memo keeps -- reading and writing no memo; and
+  // `RememberOwnIntegral` files such an integral under `shape`'s identity.
+  // The caller vouches that it is `shape`'s geometry: a deep copy's
+  // integral is the same bits
+  // (docs/modeling/README.md#body-measures-off-the-frame).
+  [[nodiscard]] bool HasVolume() const;
+  void OwnIntegralUnmemoized(cad::Integral& out) const;
+  static void RememberOwnIntegral(const CADShape& shape,
+                                  const cad::Integral& own);
   // A curved face's own tight box is remembered too, by its TShape and
   // location: a boolean's result keeps the faces it did not cut, so a hole
   // in a part of a few hundred curved faces bounds only the faces the hole
@@ -724,6 +742,9 @@ public:
   static void RememberTightBox(const CADShape&, const glm::dvec3&,
                                const glm::dvec3&) {}
   bool HasTightBox() const { return false; }
+  bool HasVolume() const { return true; }
+  void OwnIntegralUnmemoized(cad::Integral&) const {}
+  static void RememberOwnIntegral(const CADShape&, const cad::Integral&) {}
   void ExactBoxUnmemoized(glm::dvec3& min, glm::dvec3& max) const {
     min = max = glm::dvec3(0);
   }

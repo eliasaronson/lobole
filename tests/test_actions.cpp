@@ -38,6 +38,8 @@
 #include "remote/RemoteAssembly.h"
 #include "render/Camera.h"
 #include "study_fixtures.h"
+#include "ui/BackgroundJobs.h"
+#include "ui/BodyMeasures.h"
 #include "ui/CreateActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
@@ -60,9 +62,11 @@
 
 #include "MemoryRefusal.h"
 #include "cad/CADKernel.h"
+#include "cad/Integrate.h"
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/InputHash.h"
 #include "core/Measure.h"
 #include "core/Occurrence.h"
 #include "core/PartMeasures.h"
@@ -437,6 +441,52 @@ TEST_CASE("assembly bounds rotate a placed part's corners",
 // as the open used to (docs/rendering/README.md
 // #the-camera-fit-waits-for-a-look). Bounding every body before the open
 // answered tripled the OM615's open on every agent instance, picture or none.
+// A part of thousands of bodies (a car imported from one STEP) asked for all
+// their volumes, boxes or digests at once held the frame 12-40 s: the open's
+// answer and the first save. The body-measures job takes them on deep copies
+// off the frame and files them under the document's shapes, the same bits
+// the frame would have computed (docs/ui/long-operations.md#body-measures).
+TEST_CASE("a part's body measures are taken off the frame, the same bits",
+          "[actions][measure]") {
+  ui::AppState state = MakeHeadlessState();
+  Document& doc = *state.document;
+  // Bodies apart, each of its own size.
+  for (int i = 0; i < 70; i++)
+    AddBox(doc, glm::vec3(20.0f * static_cast<float>(i), 0.0f, 0.0f),
+           5.0 + 0.1 * i, 8.0, 3.0 + 0.01 * i);
+  doc.Regenerate();
+  REQUIRE(doc.GetBodies().size() == 70);
+  constexpr unsigned kAll =
+      ui::kMeasureTightBox | ui::kMeasureVolume | ui::kMeasureDigest;
+  // Fewer missing than the caller's floor: nothing is started.
+  CHECK(ui::StartBodyMeasures(state, doc, kAll, 71) == nullptr);
+  REQUIRE(ui::BodiesMissingMeasures(doc, kAll).size() == 70);
+
+  const auto landed = ui::StartBodyMeasures(state, doc, kAll);
+  REQUIRE(landed != nullptr);
+  ui::JoinBackgroundJobs(state, "body-measures");
+  CHECK(landed->load());
+  CHECK(ui::BodiesMissingMeasures(doc, kAll).empty());
+
+  // Every ask now reads a memo: no box and no digest computed here.
+  const size_t boxes = CADShape::TightBoxesComputedOnThisThread();
+  const size_t digests = inputhash::ShapeDigestsComputedOnThisThread();
+  for (const Body& b : doc.GetBodies()) {
+    glm::dvec3 lo, hi, lo2, hi2;
+    b.shape.GetBoundingBox(lo, hi, /*tight=*/true);
+    b.shape.ExactBoxUnmemoized(lo2, hi2);
+    CHECK(lo == lo2);
+    CHECK(hi == hi2);
+    cad::Integral own;
+    b.shape.OwnIntegralUnmemoized(own);
+    CHECK(b.shape.Volume() == own.volume);
+    CHECK(inputhash::DigestOf(b.shape) ==
+          inputhash::ShapeDigestOf(b.shape.GetShape()));
+  }
+  CHECK(CADShape::TightBoxesComputedOnThisThread() == boxes);
+  CHECK(inputhash::ShapeDigestsComputedOnThisThread() == digests);
+}
+
 TEST_CASE("a headless open leaves the exact camera fit to the first look",
           "[actions][camera][assembly]") {
   namespace fs = std::filesystem;

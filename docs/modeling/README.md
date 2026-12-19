@@ -3274,6 +3274,17 @@ without the memo each call walks the whole B-Rep. Filling a slot writes to the
 shape, so it follows the OCC lazy-cache rule: the parallel sweeps warm bounds
 single-threaded before workers start.
 
+### Body measures off the frame
+
+A worker may measure a body for the memos without writing them: on a deep
+copy (`DetachedUnlocated`), `ExactBoxUnmemoized` gives the exact box and
+`OwnIntegralUnmemoized` the volume integral the volume cache keeps (the
+shape unlocated and forward); the main thread then files them under the
+document's shape (`RememberTightBox`, `RememberOwnIntegral`), and `HasVolume`
+says whether a volume is a memo read. The copy's numbers are the original's
+bits. The `body-measures` job is built on them
+([long operations](../ui/long-operations.md#body-measures)).
+
 ## Hole cutters: compound when disjoint
 
 `HoleFeature` combines its cutters into one compound when no two holes overlap

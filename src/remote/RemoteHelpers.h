@@ -569,8 +569,20 @@ inline nlohmann::json DigestDeltaJson(const nlohmann::json& before,
 
 // The digest as a struct-backed answer carries it: the bodies now, and the
 // delta against `before` (BodyDigestJson of the document before the edit).
+// A digest that would measure many bodies at once on the frame -- the open
+// of a part imported from a whole car (4096 bodies) held it 40 s for their
+// volumes and boxes -- is DEFERRED when the pump allows it: the answer goes
+// out parked once a `body-measures` job has taken them off the frame, its
+// digest computed then from the memos
+// (docs/ui/long-operations.md#body-measures).
+// True when this digest is deferred; the caller leaves it empty. Defined
+// in RemoteUiActions.cpp, beside the pump.
+bool DeferDigest(const Document& doc, const nlohmann::json& before);
+
 inline Digest DigestOf(const nlohmann::json& before, const Document& doc) {
   Digest out;
+  if (DeferDigest(doc, before))
+    return out;
   out.bodies = BodyDigestOf(doc);
   nlohmann::json after = nlohmann::json::array();
   for (const DigestBody& d : out.bodies)
@@ -586,6 +598,12 @@ inline Digest DigestOf(const nlohmann::json& before, const Document& doc) {
 // BodyDigestJson(doc) BEFORE the edit, pass it here after.
 inline nlohmann::json DigestJson(const nlohmann::json& before,
                                  const Document& doc) {
+  if (DeferDigest(doc, before))
+    return {{"bodies", nlohmann::json::array()},
+            {"delta",
+             {{"volume_mm3", 0.0},
+              {"added", nlohmann::json::array()},
+              {"removed", nlohmann::json::array()}}}};
   nlohmann::json bodies = BodyDigestJson(doc);
   nlohmann::json delta = DigestDeltaJson(before, bodies);
   return {{"bodies", std::move(bodies)}, {"delta", std::move(delta)}};

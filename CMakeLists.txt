@@ -1124,6 +1124,7 @@ set(app_sources
     src/ui/DiskPoller.cpp
     src/ui/ConflictsPanel.cpp
     src/ui/BackgroundJobs.cpp
+    src/ui/BodyMeasures.cpp
     src/ui/ImportJob.cpp
     src/ui/FeatureBuildJob.cpp
     src/ui/OpenJob.cpp

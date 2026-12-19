@@ -647,6 +647,28 @@ void CADShape::RememberTightBox(const CADShape& shape, const glm::dvec3& min,
 
 bool CADShape::HasTightBox() const { return m_boxValid[1]; }
 
+bool CADShape::HasVolume() const {
+  if (!IsValid() || !VolumeCache::Rigid(m_shape))
+    return true; // nothing a memo would keep
+  return TheVolumeCache().Find(m_shape).has_value();
+}
+
+void CADShape::OwnIntegralUnmemoized(cad::Integral& out) const {
+  out = cad::Integral{};
+  if (!IsValid())
+    return;
+  cad::IntegrateOptions o; // the volume alone, as Volume() takes it
+  o.area = false;
+  out = cad::Integrate(VolumeCache::Own(m_shape), o);
+}
+
+void CADShape::RememberOwnIntegral(const CADShape& shape,
+                                   const cad::Integral& own) {
+  if (!shape.IsValid() || !VolumeCache::Rigid(shape.m_shape))
+    return;
+  TheVolumeCache().Store(shape.m_shape, own, /*hasArea=*/false);
+}
+
 namespace {
 thread_local size_t t_tightBoxesComputed = 0;
 } // namespace

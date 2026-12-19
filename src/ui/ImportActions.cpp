@@ -75,6 +75,7 @@
 #include "core/features/ThreadFeature.h"
 #include "core/sketch/SketchProfile.h"
 #include "ui/AssemblyActions.h"
+#include "ui/BodyMeasures.h"
 #include "ui/CamPlayback.h"   // SyncCamPlayback (SyncRenderersToDocument)
 #include "ui/FastenerTool.h"  // SyncFastenerGhost (SyncRenderersToDocument)
 #include "ui/FeatureEditor.h" // PickSlot (thread face slot)
@@ -403,7 +404,18 @@ bool ImportAsFeature(AppState& state, const std::string& filename,
       state.importNoteWarn = true;
       state.importNoteUntil = -1.0;
     }
-  FitCameraToDocument(state);
+  // A part of thousands of bodies (a car imported from one STEP) was
+  // bounded exactly here, on the frame, 4 s; and its first save took the
+  // bodies' digests there, 12 s. It is framed as an open frames one, and
+  // its volumes, boxes and digests are measured off the frame
+  // (docs/ui/long-operations.md#body-measures).
+  if (state.document->GetBodies().size() >= kBodyMeasuresMinBodies) {
+    FitCameraOnOpen(state);
+    (void)StartBodyMeasures(state, *state.document,
+                            kMeasureTightBox | kMeasureVolume | kMeasureDigest);
+  } else {
+    FitCameraToDocument(state);
+  }
   return true;
 }
 

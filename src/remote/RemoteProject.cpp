@@ -47,6 +47,7 @@
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
+#include "ui/BodyMeasures.h"
 #include "ui/ConflictsPanel.h"
 #include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
@@ -105,7 +106,9 @@ static constexpr MethodDoc ProjectMethods[] = {
      "building_features[] {part, feature, feature_id}, when present: "
      "features still building off the frame (get_state's `build`); a "
      "call that reads geometry waits for them (describe's "
-     "answers_while_building).",
+     "answers_while_building). A part of many bodies answers once their "
+     "volumes and exact boxes, which its `digest` reads, are measured off "
+     "the frame (docs/ui/long-operations.md#body-measures).",
      "path:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::OpenProjectAnswer>()},
     {"save_project",
@@ -118,6 +121,9 @@ static constexpr MethodDoc ProjectMethods[] = {
      "the .dsgn is left as it was; a .lob already there, or any other .dsgn, "
      "is refused. Returns `path` (where it was written) and, after that, "
      "`migrated_from` (the .dsgn). "
+     "Parts of many bodies whose input digests are not known yet wait "
+     "while they are taken off the frame, then save as ever "
+     "(docs/ui/long-operations.md#body-measures). "
      "Refuses when the project changed on disk since it was opened; "
      "{force:true} saves over it. Refuses, too, a save back over a project "
      "whose open_project reported a `dropped` entry that is not derived, "
@@ -937,6 +943,11 @@ public:
     case ui::ImportJob::Outcome::Landed:
       break;
     }
+    // The landing measures a big part's bodies off the frame: the answer's
+    // digest reads them when they are in
+    // (docs/ui/long-operations.md#body-measures).
+    if (ui::BackgroundJobRunning(state, "body-measures"))
+      return Next::Wait;
     if (job.kind == ui::ImportJob::Kind::Assembly) {
       answer =
           remote::Answer(ImportAssemblyReply(state, job.partIds, job.decided));
@@ -959,8 +970,53 @@ private:
 
 } // namespace
 
+namespace {
+// A save of parts whose bodies' digests are not yet known waits while a
+// `body-measures` job takes them off the frame, then saves as it would have,
+// reading them from the memo: a part imported from a whole car (4096 bodies)
+// held the frame 12 s for them (docs/ui/long-operations.md#body-measures).
+class SaveDigestsWait : public Parking {
+public:
+  Next Poll(ui::AppState& state, const RpcParams&, json&) override {
+    if (ui::BackgroundJobRunning(state, "body-measures"))
+      return Next::Wait; // its own, or an import's landing
+    if (m_started)
+      return Next::Dispatch;
+    m_started = true;
+    bool any = false;
+    ui::EnsureParts(state);
+    for (size_t i = 0; i < state.parts.size(); i++)
+      if (const Document* d = ui::SlotDoc(state, i))
+        any |= ui::StartBodyMeasures(state, *d, ui::kMeasureDigest) != nullptr;
+    return any ? Next::Wait : Next::Dispatch;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "the bodies' digests, taken off the frame";
+  }
+
+private:
+  bool m_started = false;
+};
+
+bool SaveNeedsDigests(ui::AppState& state) {
+  if (ui::BackgroundJobRunning(state, "body-measures"))
+    return true;
+  ui::EnsureParts(state);
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (const Document* d = ui::SlotDoc(state, i);
+        d != nullptr && d->GetBodies().size() >= ui::kBodyMeasuresMinBodies &&
+        ui::BodiesMissingMeasures(*d, ui::kMeasureDigest).size() >=
+            ui::kBodyMeasuresMinBodies)
+      return true;
+  return false;
+}
+} // namespace
+
 std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
                                            const std::string& m, RpcParams& p) {
+  if (m == "save_project")
+    return SaveNeedsDigests(state) ? std::make_unique<SaveDigestsWait>()
+                                   : nullptr;
   if (m != "import_step" || !state.document)
     return nullptr; // without a part, the ordinary gate refuses it
   OffFrameImport slot;
