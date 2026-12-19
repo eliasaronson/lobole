@@ -303,6 +303,32 @@ strip cannot give to a sphere of R262.
 
 ## Interchange
 
+### A STEP with more than 500 shapes comes into a part cut short, and says ok
+
+- **Symptom:** the Formula Student car exported with `export_step` (4101
+  placed shapes, 559 products, 158 MB) and imported into a new part's
+  `import_step` gives 500 bodies; the reply's `regen` is `ok` with no
+  warning, so the caller is not told that 3601 shapes were left out.
+- **Cause:** the import keeps at most 500 shapes and says so only in the
+  log ([interchange](interchange/README.md)).
+- **Where:** the Import feature's shape loop, behind `import_step`
+  (`src/remote/RemoteProject.cpp`).
+- **Likely fix:** refuse past the cap, naming the count and `as_assembly`,
+  or keep going and put the cap in the feature's own warning
+  (tests/regen_honesty_smoke.py).
+
+### A STEP assembly import makes a part per placement, not per product
+
+- **Symptom:** the same car file through `import_step {as_assembly: true}`
+  (97 s, 1.13 GB peak) makes 2498 part documents for 559 products and 1974
+  instances, so a part placed many times (bolts, rod ends) is many parts.
+- **Cause:** not traced: whether the reader keys a part on the product or
+  on each placed shape.
+- **Where:** the assembly path of `import_step`
+  (`src/remote/RemoteProject.cpp`).
+- **Likely fix:** one part per product (and configuration), placed once per
+  instance, as `export_step` writes them.
+
 ### An IGES box whose faces miss by more than 1/10000 of its size comes in open
 
 - **Symptom:** a box of six trimmed planes whose edge stops 0.01 mm short
