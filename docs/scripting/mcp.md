@@ -52,6 +52,13 @@ The server resolves which instance to talk to, in this order:
 4. **None** — autostart (below), or, with autostart off, refuse naming the
    exact start command for a Loböle that is actually installed here.
 
+Attaching is not owning. An instance another tree started, or a human
+did, answers the tools that only read; one that would change it (an open,
+an edit, a screenshot) is refused before it is sent (`ForeignInstance`,
+naming whose it is), unless the server runs with
+`LOBOLE_DRIVE_ANY_INSTANCE=1` ([README.md](README.md#the-instance-registry)).
+The instance it autostarts is its own tree's.
+
 It connects lazily on the first tool call and reconnects across a
 connection found dropped before a call is sent ([a failed
 call](#a-failed-call)), so registering it before the app is running is

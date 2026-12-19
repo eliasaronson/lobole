@@ -223,6 +223,19 @@ def generate():
     for name, (column, _) in rows.items():
         lines.append(f"    {name!r}: {column!r},")
     lines += ["}", ""]
+    # The rows flagged ReadOnly (src/remote/RemoteHelpers.h): what a client
+    # still sends to an instance another tree or a human started.
+    paths = sorted(glob.glob(str(ROOT / "src/remote/Remote*.cpp")))
+    read_only = sorted(n for n, r in method_docs(paths).items()
+                       if "ReadOnly" in r["flags"])
+    lines += ["",
+              "# The methods that change nothing the instance holds (MethodFlag",
+              "# ReadOnly): the only ones a client sends to an instance another",
+              "# tree or a human started (docs/scripting/README.md",
+              "# #the-instance-registry).",
+              "READ_ONLY: frozenset[str] = frozenset({"]
+    lines += [f"    {n!r}," for n in read_only]
+    lines += ["})", ""]
     for name, (_, params) in rows.items():
         if not params:
             continue

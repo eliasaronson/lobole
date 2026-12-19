@@ -1620,6 +1620,11 @@ def _autostart():
     if (real_dir / "machines").is_dir():
         shutil.copytree(real_dir / "machines", cfg / "machines")
     env["XDG_CONFIG_HOME"] = str(pathlib.Path(scratch, "config"))
+    # It is this server's tree's instance, so the calls that change it are
+    # sent (lobole.client's owner check,
+    # docs/scripting/README.md#the-instance-registry).
+    from lobole.client import mark_owned
+    env = mark_owned(env)
     # "It dies with this server" has to hold when the server is SIGKILLed
     # too, where atexit never runs: the app asks the kernel for SIGTERM when
     # this process exits (src/app/ParentWatch.h). An older binary ignores the

@@ -140,6 +140,19 @@ class DeviceLost(Refused):
     CODE = "device_lost"
 
 
+class ForeignInstance(Refused):
+    """Refused by the CLIENT, before anything was sent: the call would change
+    an instance this tree did not start -- another worktree's, or one a human
+    launched (its registry entry and `ping` carry no `owner`). Only the
+    methods that change nothing (lobole.rpc.READ_ONLY) reach such an
+    instance; `Client(..., drive_any_instance=True)` or
+    LOBOLE_DRIVE_ANY_INSTANCE=1 drives it anyway
+    (docs/scripting/README.md#the-instance-registry). `diagnostic` carries
+    `owner` (None for a human's) and `caller`, the trees this process
+    speaks for."""
+    CODE = "foreign_instance"
+
+
 class DoesNotFit(Refused):
     """A Fillet, Chamfer or Shell whose size does not build: `observed` is
     the size asked, `fits` the answer the app searched for, {param (radius or
@@ -264,7 +277,7 @@ _BY_CODE: dict[str, type[Refused]] = {
     cls.CODE: cls for cls in (
         MissingArgument, UnknownArgument, InvalidArgument, StaleRevision,
         StaleSnapshot, BudgetExceeded, InternalError, DeviceLost,
-        DoesNotFit, InsufficientMemory, BatchRolledBack)
+        DoesNotFit, InsufficientMemory, BatchRolledBack, ForeignInstance)
     if cls.CODE}
 
 

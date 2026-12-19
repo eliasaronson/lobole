@@ -27,8 +27,8 @@ import time
 from typing import Any, Callable
 
 from lobole.errors import (CallTimedOut, ConnectionLost, ExpectationFailed,
-                           LoboleError, NonFiniteError, Refused,
-                           UnknownArgument, refusal)
+                           ForeignInstance, LoboleError, NonFiniteError,
+                           Refused, UnknownArgument, refusal)
 
 
 ResponseObserver = Callable[[str, Any, BaseException | None], None]
@@ -128,14 +128,122 @@ def _jsonable(value):
     raise TypeError(f"Object of type {type(value).__name__} is not JSON "
                     "serializable")
 
+
+# --- Whose instance is it (docs/scripting/README.md#the-instance-registry) --
+#
+# An instance belongs to the tree that started it: tools/headless-preview.sh,
+# tests/smoke_app.py and the MCP server's autostart put the starter's tree in
+# its environment as LOBOLE_INSTANCE_OWNER, which `ping` answers as `owner`
+# (and its registry entry records). One with none was launched by a human.
+# A client sends a call that changes anything only to an instance of its own
+# tree, so a session in one checkout cannot open its project in another's
+# instance, or edit what a human has open; a read goes anywhere.
+
+DRIVE_ANY_ENV = "LOBOLE_DRIVE_ANY_INSTANCE"
+
+
+def _tree_of(path):
+    """The git top level holding `path`, else `path` itself, resolved -- the
+    rule headless-preview.sh applies to its caller's directory."""
+    import pathlib
+    p = pathlib.Path(path).resolve()
+    for d in (p, *p.parents):
+        if (d / ".git").exists():
+            return str(d)
+    return str(p)
+
+
+def caller_trees():
+    """The trees this process speaks for: the checkout whose lobole package
+    it imported (the one a script in a worktree runs, wherever it was
+    started), the tree of its working directory, and LOBOLE_INSTANCE_OWNER
+    when it was itself started on a tree's behalf."""
+    import pathlib
+    trees = set()
+    here = pathlib.Path(__file__).resolve()
+    if len(here.parents) > 2 and (here.parents[2] / ".git").exists():
+        trees.add(str(here.parents[2]))
+    try:
+        trees.add(_tree_of(os.getcwd()))
+    except OSError:
+        pass
+    if os.environ.get("LOBOLE_INSTANCE_OWNER"):
+        trees.add(_tree_of(os.environ["LOBOLE_INSTANCE_OWNER"]))
+    return trees
+
+
+def _parent_of(pid):
+    """`pid`'s parent: /proc where there is one, else `ps`; None unknown."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            # The ppid is the second field after the parenthesised name.
+            return int(f.read().rpartition(")")[2].split()[1])
+    except OSError:
+        pass
+    if os.path.isdir("/proc/self"):
+        return None  # a /proc that lacks it: the process is gone
+    import subprocess
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                             capture_output=True, text=True, timeout=5)
+        return int(out.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _descends_from(pid, ancestor):
+    """Whether process `pid` is `ancestor` or a child of it at any depth: an
+    instance this process launched -- a test's, the MCP server's autostart
+    -- is its own whatever its environment says."""
+    seen = 0
+    while isinstance(pid, int) and pid > 1 and seen < 64:
+        if pid == ancestor:
+            return True
+        pid = _parent_of(pid)
+        seen += 1
+    return False
+
+
+def mark_owned(env=None):
+    """`env` (a copy of os.environ when None) with LOBOLE_INSTANCE_OWNER
+    naming this process's tree, for a launcher to start an instance with:
+    its calls then reach it from this tree."""
+    env = dict(os.environ if env is None else env)
+    if not env.get("LOBOLE_INSTANCE_OWNER"):
+        env["LOBOLE_INSTANCE_OWNER"] = _tree_of(os.getcwd())
+    return env
+
+
+def _reads_only(method):
+    """Whether `method` changes nothing an instance holds (MethodFlag
+    ReadOnly, generated into lobole.rpc.READ_ONLY). A method this tree's
+    table does not know counts as one that changes something."""
+    from lobole.rpc import READ_ONLY
+    return method in READ_ONLY
+
+
 class Client:
     """`strict`: an answer holding a non-finite number raises NonFiniteError
     instead of warning. Unset, it follows LOBOLE_REMOTE_STRICT=1, which
     tests/smoke_app.py sets, so every smoke runs strict."""
 
     def __init__(self, port, host="127.0.0.1", timeout=60.0, strict=None,
-                 observer: ResponseObserver | None = None):
+                 observer: ResponseObserver | None = None,
+                 drive_any_instance: bool | None = None):
+        """`drive_any_instance`: send calls that change something to an
+        instance another tree or a human started, which is refused
+        (ForeignInstance) otherwise. Unset, it follows
+        LOBOLE_DRIVE_ANY_INSTANCE=1."""
         self._address = (host, port)
+        if drive_any_instance is None:
+            drive_any_instance = os.environ.get(DRIVE_ANY_ENV) == "1"
+        self.drive_any_instance = drive_any_instance
+        # Whose instance answers this connection: checked once, before its
+        # first call that changes something, and again after a reconnect.
+        self._mine = None
+        # Set while the client asks that itself: no hook or observer sees
+        # its own `ping`.
+        self._quiet = False
         self._timeout = timeout
         self.sock = socket.create_connection((host, port), timeout=timeout)
         # Read through our own buffer, not makefile(): a socket file that
@@ -145,13 +253,14 @@ class Client:
         self._buffer = b""
         self._id = 0
         if strict is None:
-            import os
             strict = os.environ.get("LOBOLE_REMOTE_STRICT") == "1"
         self.strict = strict
         self.observer = observer
 
     def _notify(self, method: str, result: Any,
                 error: BaseException | None) -> None:
+        if self._quiet:
+            return
         obs = self.observer if self.observer is not None else active_observer()
         if obs is not None:
             obs(method, result, error)
@@ -196,8 +305,12 @@ class Client:
                 self._notify(method, None, err)
                 raise err
             return self.help((params or {}).get("method", ""))
-        for hook in list(_REQUEST_HOOKS):
-            hook(method, params)
+        self._ensure_connected(method)
+        if not self.drive_any_instance and not _reads_only(method):
+            self._check_owner(method)
+        if not self._quiet:
+            for hook in list(_REQUEST_HOOKS):
+                hook(method, params)
         self._id += 1
         request = {"id": self._id, "method": method, "params": {} if params is None else params}
         line = json.dumps(request, allow_nan=False, default=_jsonable) + "\n"
@@ -246,6 +359,46 @@ class Client:
         finally:
             if timeout is not None and self.sock is not None:
                 self.sock.settimeout(previous)
+
+    def _check_owner(self, method):
+        """Refuse `method`, before it is sent, when the instance on this
+        connection is not this tree's (ForeignInstance)."""
+        if self._mine is True:
+            return
+        self._quiet = True
+        try:
+            info = self.request("ping")
+        finally:
+            self._quiet = False
+        owner = info.get("owner") if isinstance(info, dict) else None
+        pid = info.get("pid") if isinstance(info, dict) else None
+        if isinstance(info, dict) and "owner" not in info:
+            # An older build's ping: its registry entry says the same.
+            for entry in Client.instances():
+                if entry.get("port") == self._address[1] and \
+                        entry.get("pid") == pid:
+                    owner = entry.get("owner")
+        trees = caller_trees()
+        if (owner and _tree_of(owner) in trees) or \
+                _descends_from(pid, os.getpid()):
+            self._mine = True
+            return
+        whose = (f"the instance on port {self._address[1]} was started from "
+                 f"{owner}" if owner else
+                 f"the instance on port {self._address[1]} was started by a "
+                 "human (no tree owns it)")
+        err = ForeignInstance(
+            f"{method}: not sent: {whose}, not from this tree "
+            f"({', '.join(sorted(trees))}), and {method} would change it. "
+            "Reads still go through. Start an instance of your own "
+            "(tools/headless-preview.sh --start <port>), or pass "
+            f"drive_any_instance=True / {DRIVE_ANY_ENV}=1 to drive this one "
+            "anyway.",
+            {"operation": method, "code": ForeignInstance.CODE,
+             "owner": owner or None, "caller": sorted(trees),
+             "port": self._address[1], "pid": pid})
+        self._notify(method, None, err)
+        raise err
 
     def _readline(self):
         """One line from the app, or "" at the end of the stream. A timeout
@@ -313,6 +466,8 @@ class Client:
         call."""
         if self.sock is not None:
             return
+        # Another instance may answer the port now.
+        self._mine = None
         try:
             self.sock = socket.create_connection(self._address,
                                                  timeout=self._timeout)

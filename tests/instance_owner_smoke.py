@@ -18,6 +18,13 @@ the app writes into its registry entry as `owner`, and:
   `--stop` by port once killed the human's own instance -- even with --force;
 - scratch_port.py in a worktree whose port another tree's instance holds
   refuses instead of answering that port.
+- a client (lobole.client, the MCP server through it) in another tree
+  reads such an instance but is refused (ForeignInstance) any call that
+  changes it -- open_project, new_project, an edit -- before it is sent,
+  unless it says LOBOLE_DRIVE_ANY_INSTANCE=1; its own tree drives it; an
+  instance a human launched is read-only to every tree. A session in the
+  main checkout once opened its project in a worktree agent's instance,
+  whose later timings and stills were of the wrong car.
 
 Everything is this test's own: HOME (the worktree claims), the port claims,
 the state, config and run dirs.
@@ -58,6 +65,36 @@ def alive(pid):
     except ProcessLookupError:
         return False
     return True
+
+
+# A client in `cwd`: reads get_state, then tries `method`. Prints what each
+# did as JSON.
+DRIVER = r"""
+import json, sys
+from lobole.client import Client
+from lobole.errors import ForeignInstance
+c = Client(int(sys.argv[1]))
+out = {"read": "features" in c.call("get_state")}
+try:
+    c.request(sys.argv[2], json.loads(sys.argv[3]))
+    out["write"] = "sent"
+except ForeignInstance as e:
+    out["write"] = "refused"
+    out["owner"] = e.diagnostic.get("owner")
+    out["message"] = str(e)
+print(json.dumps(out))
+"""
+
+
+def drive(port, cwd, env, method="new_project", params="{}", anyway=False):
+    e = dict(env, PYTHONPATH=os.path.join(ROOT, "python"))
+    e.pop("LOBOLE_INSTANCE_OWNER", None)
+    e.pop("LOBOLE_DRIVE_ANY_INSTANCE", None)
+    if anyway:
+        e["LOBOLE_DRIVE_ANY_INSTANCE"] = "1"
+    r = run([sys.executable, "-c", DRIVER, str(port), method, params], cwd, e)
+    expect(r.returncode == 0, f"the driver failed: {r.stdout}{r.stderr}")
+    return json.loads(r.stdout.strip().splitlines()[-1])
 
 
 def main():
@@ -114,6 +151,31 @@ def main():
                f"--start took {claimed}, claimed for {theirs}: "
                f"{taken.stdout}")
         expect("claimed" in taken.stderr, f"refusal: {taken.stderr}")
+
+        # Another tree reads it, and is refused what would change it --
+        # what is open, or the document -- before anything is sent.
+        for method, params in (("new_project", "{}"),
+                               ("open_project", '{"path": "/nonexistent.lob"}'),
+                               ("add_part", '{"name": "Theirs"}')):
+            got = drive(port, theirs, env, method, params)
+            expect(got["read"] and got["write"] == "refused" and
+                   got["owner"] == os.path.realpath(mine),
+                   f"{method} from another tree: {got}")
+        expect("drive_any_instance" in got["message"],
+               f"the refusal does not say how to drive it anyway: {got}")
+        parts = lambda: [p["name"] for p in json.loads(run(
+            [sys.executable, "-m", "lobole.client", str(port), "list_parts"],
+            mine, dict(env, PYTHONPATH=os.path.join(ROOT, "python"))
+        ).stdout)["parts"]]
+        expect("Theirs" not in parts(), "a refused add_part reached the app")
+        # Told to, it drives it; and the tree that started it does.
+        got = drive(port, theirs, env, "add_part", '{"name": "Theirs"}',
+                    anyway=True)
+        expect(got["write"] == "sent" and "Theirs" in parts(),
+               f"LOBOLE_DRIVE_ANY_INSTANCE=1: {got}")
+        got = drive(port, mine, env, "add_part", '{"name": "Mine"}')
+        expect(got["write"] == "sent" and "Mine" in parts(),
+               f"its own tree: {got}")
 
         # The starter stops it.
         own = run([PREVIEW, "--stop", str(port)], mine, env)
@@ -178,6 +240,12 @@ def main():
     try:
         expect("owner" not in json.load(open(reg_of(port))),
                "an instance nobody's tree started names an owner")
+        # Read-only to every tree, the one it was launched from included.
+        for cwd in (mine, theirs):
+            got = drive(port, cwd, env)
+            expect(got["read"] and got["write"] == "refused" and
+                   got["owner"] is None and "human" in got["message"],
+                   f"a human's instance from {cwd}: {got}")
         for extra in ([], ["--force"]):
             refused = run([PREVIEW, "--stop", str(port)] + extra, mine, env)
             expect(refused.returncode != 0 and app.poll() is None,

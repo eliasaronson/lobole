@@ -31,6 +31,10 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# The stand-in is no instance of any tree: what is tested here is the
+# transport, not whose instance it is (that is instance_owner_smoke's), so
+# the client sends it everything without asking `ping` first.
+os.environ["LOBOLE_DRIVE_ANY_INSTANCE"] = "1"
 
 from lobole.client import Client  # noqa: E402
 from lobole.errors import (CallTimedOut, ConnectionLost,  # noqa: E402

@@ -147,12 +147,35 @@ instance holds refuses rather than answering it.
 
 **An instance with no owner is a human's.** One launched by hand -- the
 app from a menu or a terminal -- carries no `LOBOLE_INSTANCE_OWNER`, so its
-registry entry has no `owner`. Agents read from it (`ping`, `get_state`,
-screenshots) and never mutate its document or stop it, and `--stop`
+registry entry has no `owner`. Agents read from it (`ping`, `get_state`)
+and never mutate its document or stop it, and `--stop`
 refuses it even with `--force`: a `--stop` by port once killed the human's
-own instance. A test's instance has no owner either; the test stops it by
-its own pid (`tests/smoke_app.py`). `tests/instance_owner_smoke.py` holds
-all of this.
+own instance. A test's instance is its tree's: `tests/smoke_app.py` starts
+it with `LOBOLE_INSTANCE_OWNER` set, and stops it by its own pid.
+
+**A client changes only its own tree's instance.** Stopping was guarded;
+driving was not: a session in the main checkout opened its project in a
+worktree agent's instance, and the agent's later timings and stills were of
+the wrong car. So `lobole.client.Client` (and the MCP server, which calls
+through it) asks the instance whose it is before the first call that would
+change anything -- `ping` answers `owner`, the same `LOBOLE_INSTANCE_OWNER`;
+an older build's registry entry where `ping` has none -- and compares it
+with the trees the caller speaks for: the checkout whose `lobole` package
+it imported, the git top level of its working directory, and
+`LOBOLE_INSTANCE_OWNER` when it was itself started on a tree's behalf. An
+instance that is not one of them, or has no owner, gets only the methods
+flagged `ReadOnly` in their MethodDoc row (`describe`'s `read_only`,
+`lobole.rpc.READ_ONLY`, held to their names by `tests/rpc_flags_gate.py`);
+anything else -- `open_project`, `new_project`, an edit, a camera move, a
+screenshot, an export -- raises `lobole.ForeignInstance` before it is
+sent, naming the owner and saying how to go on. An instance the caller
+launched itself (a child process, on Linux) is its own whatever its
+environment says. `Client(..., drive_any_instance=True)` or
+`LOBOLE_DRIVE_ANY_INSTANCE=1` drives it anyway: the human's own scripts
+against their own instance, or an agent the human told to. The MCP
+server's autostarted instance carries its tree (`lobole.client.mark_owned`,
+which a launcher of its own can use too). `tests/instance_owner_smoke.py`
+holds all of this.
 
 `ping` reports `port`, `mode`, `ui_actions`, `project`, `dirty`, `gpu`,
 `renderer` (how start-up got to that device — software, a fallback and
@@ -163,9 +186,10 @@ why, renderers missing, a device lost for good, and `rebuilds` /
 `occ` (the OpenCASCADE version it was built against), `occ_patches` (our
 kernel patches it carries), `kernel_faults` (faults inside OpenCASCADE caught
 this session: [modeling](../modeling/README.md#a-caught-kernel-fault)),
-`features` (optional subsystems compiled in, e.g. `cam`) and
+`features` (optional subsystems compiled in, e.g. `cam`),
 `binary_replaced` — true when the executable on disk was rebuilt after this
-process started, so the instance is serving old code.
+process started, so the instance is serving old code — and `owner`, the
+tree that started it (absent for a human's).
 
 ## Clients
 

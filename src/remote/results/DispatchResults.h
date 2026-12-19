@@ -876,10 +876,15 @@ struct PingAnswer {
   int kernel_faults;
   PingFeatures features;
   bool binary_replaced;
+  // The tree that started this instance (LOBOLE_INSTANCE_OWNER, as its
+  // registry entry says); absent when none did -- a human's instance. A
+  // client compares it with its own tree before a call that changes
+  // anything (docs/scripting/README.md#the-instance-registry).
+  std::optional<std::string> owner;
 };
 LOBOLE_RESULT(PingAnswer, ok, app, port, pid, mode, ui_actions, project, dirty,
               gpu, renderer, safe_mode, occ, occ_patches, kernel_faults,
-              features, binary_replaced)
+              features, binary_replaced, owner)
 
 // --- settings, keys, render options
 // --------------------------------------------

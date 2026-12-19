@@ -440,9 +440,11 @@ static constexpr remote::MethodDoc kServerMethods[] = {
     {"ping",
      "Liveness check; returns {ok, app, port, pid, mode, ui_actions, "
      "project, dirty, gpu, renderer, safe_mode, occ, features, "
-     "binary_replaced, kernel_faults, occ_patches}. `pid` is this "
+     "binary_replaced, kernel_faults, occ_patches, owner?}. `pid` is this "
      "process's id, so "
-     "a launcher can tell its own instance from one already on the port. `gpu` "
+     "a launcher can tell its own instance from one already on the port. "
+     "`owner` is the tree that started it (absent: a human did); a client "
+     "refuses to change an instance another tree or a human started. `gpu` "
      "is the device that answers "
      "renders — empty until the renderer is up (a --headless instance "
      "starts it the first time something asks for pixels, or renderer_start "
@@ -2585,6 +2587,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
             fem::FindCalculix(state.settings.calculixPath, nullptr))
       out.features.calculix = remote::PingCalculix{ccx->path, ccx->Version()};
     out.binary_replaced = BinaryReplaced();
+    // Who started it, read where the registry entry reads it from
+    // (InstanceRegistry.cpp): the environment it was started with.
+    if (const char* owner = std::getenv("LOBOLE_INSTANCE_OWNER");
+        owner != nullptr && *owner != '\0')
+      out.owner = owner;
     return remote::Answer(out);
   }
   if (m == "crash_reports") {

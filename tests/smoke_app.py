@@ -624,6 +624,12 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
     # failure or a lost device would otherwise wait for a click that never
     # comes (app/StartupReport.h). A test of the box itself sets "0".
     e.setdefault("LOBOLE_NO_DIALOG", "1")
+    # This tree's instance, as headless-preview.sh records it: a client
+    # refuses to change an instance another tree or a human started
+    # (docs/scripting/README.md#the-instance-registry). A test of an
+    # unowned one passes LOBOLE_INSTANCE_OWNER="" in its env.
+    e.setdefault("LOBOLE_INSTANCE_OWNER", os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__))))
 
     log_path = os.path.join(tmp, "app.log")
     cmd = [binary]

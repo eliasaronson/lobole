@@ -191,8 +191,10 @@ if [ "$MODE" = app ]; then
       APP_FLAG=(--hidden)
       ;;
   esac
+  # This tree's instance: the driver, another process, changes it
+  # (docs/scripting/README.md#the-instance-registry).
   XDG_CONFIG_HOME="$OUT/app-config" XDG_STATE_HOME="$OUT/app-state" \
-    LOBOLE_NO_DIALOG=1 \
+    LOBOLE_NO_DIALOG=1 LOBOLE_INSTANCE_OWNER="${LOBOLE_INSTANCE_OWNER:-$ROOT}" \
     "${PDEATH[@]}" "${LAUNCH[@]}" "${PERF_RECORD[@]}" -- \
     "$BIN" "${APP_FLAG[@]}" --remote "$PORT" --exit-with-parent --autosave 0 &
   RECORD_PID=$!
