@@ -12,6 +12,9 @@
 
 #include <BOPTools_AlgoTools3D.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -29,6 +32,7 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp_Dir.hxx>
@@ -39,6 +43,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_set>
@@ -133,6 +138,12 @@ const char* OpNoun(BooleanOp op) {
 std::string Mm3(double v) {
   char buf[48];
   std::snprintf(buf, sizeof buf, "%.1f mm3", v);
+  return buf;
+}
+
+std::string Mm(double v) {
+  char buf[48];
+  std::snprintf(buf, sizeof buf, "%.3g mm", v);
   return buf;
 }
 
@@ -543,6 +554,124 @@ bool AnyVertexIn(const TopoDS_Face& face, const Bnd_Box& box) {
       return true;
   return false;
 }
+
+// A vertex tolerance past this blinds the checks that reach by the
+// operands' tolerances (BooleanRefusal's reachTol), and the result is held
+// to a volume identity instead (LooseIdentity). The width a regeneration
+// warns at (Measure::kGrowthWarnMm): an ordinary boolean leaves none.
+constexpr double kLooseIdentityMm = Measure::kGrowthWarnMm;
+// How far the identity may miss, of the larger operand: what the random
+// designs hold their three identities to
+// (docs/modeling/README.md#random-designs).
+constexpr double kLooseIdentityRel = 2e-3;
+
+double MaxVertexTolerance(const CADShape& s) {
+  return s.IsValid() ? BRep_Tool::MaxTolerance(s.GetShape(), TopAbs_VERTEX)
+                     : 0.0;
+}
+
+// The volume of `op` on copies of `target` and `tool`, built
+// non-destructively; none when the kernel cannot build it.
+std::optional<double> VolumeOf(BooleanOp op, const CADShape& target,
+                               const CADShape& tool) {
+  try {
+    std::unique_ptr<BRepAlgoAPI_BooleanOperation> run;
+    switch (op) {
+    case BooleanOp::Union:
+      run = std::make_unique<BRepAlgoAPI_Fuse>();
+      break;
+    case BooleanOp::Subtract:
+      run = std::make_unique<BRepAlgoAPI_Cut>();
+      break;
+    case BooleanOp::Intersect:
+      run = std::make_unique<BRepAlgoAPI_Common>();
+      break;
+    }
+    TopTools_ListOfShape args, tools;
+    args.Append(BRepBuilderAPI_Copy(target.GetShape()).Shape());
+    tools.Append(BRepBuilderAPI_Copy(tool.GetShape()).Shape());
+    run->SetArguments(args);
+    run->SetTools(tools);
+    run->SetNonDestructive(true);
+    run->Build();
+    if (!run->IsDone())
+      return {};
+    return CADShape(run->Shape()).Volume();
+  } catch (const Standard_Failure&) {
+    return {};
+  }
+}
+
+// Why the result is wrong by volume, when a vertex of it or of an operand is
+// looser than kLooseIdentityMm; empty when it is right, or nothing is loose
+// (every ordinary boolean, which pays one look at its vertices).
+//
+// The checks after the faces' reach as far as the operands' largest
+// tolerance, so such a vertex hides from them whatever lies within twice
+// its tolerance, and asking points there does not help: a classifier calls
+// ON everything inside a 3.3 mm vertex's tolerance, and IN or OUT round it
+// as the fat geometry falls. That is where a kernel that left one went
+// wrong: a cone's rim touching a ball from inside left a vertex of 3.3 mm on
+// their union, and the intersection of the cone with that union lost 65 mm3
+// there. So the result is weighed against the other booleans of the same
+// operands (built here, on copies, non-destructively), with A and B the
+// operands' volumes:
+//   V(A u B) = V(A) + V(B) - V(A n B) = V(B) + V(A - B)
+//   V(A n B) = V(A) + V(B) - V(A u B) = V(A) - V(A - B)
+//   V(A - B) = V(A) - V(A n B)        = V(A u B) - V(B)
+// Either witness agreeing keeps it. One can be the wrong one -- the same
+// union was right and the cone's intersection with the ball 76 mm3 short
+// -- so a result is refused only when neither agrees, or neither builds.
+std::string LooseIdentity(BooleanOp op, const CADShape& target,
+                          const CADShape& tool, const CADShape& result) {
+  const double loosest =
+      std::max({MaxVertexTolerance(result), MaxVertexTolerance(target),
+                MaxVertexTolerance(tool)});
+  if (loosest <= kLooseIdentityMm)
+    return {};
+  const double a = target.Volume(), b = tool.Volume(), r = result.Volume();
+  const double tol = kLooseIdentityRel * std::max(a, b);
+  struct Witness {
+    BooleanOp op;
+    std::function<double(double)> expect; // from the witness's volume
+  };
+  std::vector<Witness> witnesses;
+  switch (op) {
+  case BooleanOp::Union:
+    witnesses = {{BooleanOp::Intersect, [&](double v) { return a + b - v; }},
+                 {BooleanOp::Subtract, [&](double v) { return b + v; }}};
+    break;
+  case BooleanOp::Intersect:
+    witnesses = {{BooleanOp::Union, [&](double v) { return a + b - v; }},
+                 {BooleanOp::Subtract, [&](double v) { return a - v; }}};
+    break;
+  case BooleanOp::Subtract:
+    witnesses = {{BooleanOp::Intersect, [&](double v) { return a - v; }},
+                 {BooleanOp::Union, [&](double v) { return v - b; }}};
+    break;
+  }
+  std::string said;
+  for (const Witness& w : witnesses) {
+    const auto v = VolumeOf(w.op, target, tool);
+    if (!v)
+      continue;
+    const double want = w.expect(*v);
+    if (std::abs(r - want) <= tol)
+      return {};
+    if (said.empty())
+      said = "it weighs " + Mm3(r) + " where the " +
+             (w.op == BooleanOp::Union       ? "union"
+              : w.op == BooleanOp::Intersect ? "intersection"
+                                             : "cut") +
+             " of the same operands (" + Mm3(*v) + ") says " + Mm3(want);
+  }
+  return (said.empty() ? "no other boolean of the same operands could be "
+                         "built to weigh it"
+                       : said + ", and neither that nor the other boolean "
+                                "that would weigh it agrees") +
+         std::string(", and a vertex tolerance of ") + Mm(loosest) +
+         " hides it from every other check";
+}
 } // namespace
 
 OverlapWork OverlapWorkOnThisThread() { return tlOverlapWork; }
@@ -762,6 +891,17 @@ std::string BooleanRefusal(const std::string& feature, BooleanOp op,
       reachTol = std::max(reachTol, BRep_Tool::MaxTolerance(*s, TopAbs_VERTEX));
     reachTol = 2.0 * (reachTol + fuzzy);
 
+    // What that reach hides when a vertex is loose: the result weighed
+    // against the complementary boolean (LooseIdentity). Nothing to ask of
+    // an ordinary boolean.
+    if (const std::string why = LooseIdentity(op, target, tool, result);
+        !why.empty())
+      return head + "made body '" + body +
+             "' WRONG though it passes BRepCheck: " + why + volumes +
+             ". Surfaces that touch at a point or along a line are the usual "
+             "cause (a rim touching a ball): move the tool clear of them, or "
+             "through them";
+
     // 3. Where the solids are. A solid of a cut with a face outside the
     // tool is where it should be, and the faces above have said so for
     // nearly every solid there is; one whose faces all lie ON the tool's
@@ -909,11 +1049,6 @@ namespace {
 // far under anything a drawing would dimension.
 constexpr double kFuzzyRel = 1e-5;
 
-std::string Mm(double v) {
-  char buf[48];
-  std::snprintf(buf, sizeof buf, "%.3g mm", v);
-  return buf;
-}
 } // namespace
 
 // What a retried result's volume must lie between, which BooleanRefusal asks

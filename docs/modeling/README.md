@@ -3014,9 +3014,28 @@ These three sample, so they can miss, and what they measure must be wrong by
 more than the operands' tolerances and the fuzzy value. Of 18000 booleans on
 6000 random pairs (one to five primitives each on a 5 mm grid, most pairs
 sharing surfaces, every result weighed against a Monte Carlo volume) 49 used
-to be kept wrong, by up to the whole body, and 2 still are, both on an operand
-whose own fuzzy retry lost 83 mm3 of 1996
-([known bugs](../known-bugs.md)).
+to be kept wrong, by up to the whole body, and 2 still were, both by a loose
+vertex.
+
+- **A loose vertex.** Reaching by the operands' tolerances, the checks above
+  are blind within twice the loosest of them, and a vertex the kernel leaves
+  at millimetres hides exactly the place it went wrong. Asking points there
+  does not help: the classifier calls ON everything inside a 3.3 mm vertex's
+  tolerance and IN or OUT round it as the fat geometry falls. So when a
+  vertex of the result or of an operand is looser than 0.1 mm
+  (`kLooseIdentityMm`, the width a regeneration warns at), the result is
+  weighed against the other booleans of the same operands, built on copies,
+  non-destructively (`LooseIdentity`): `V(A u B) = V(A) + V(B) - V(A n B) =
+  V(B) + V(A - B)`, and the same for the other two, to 0.2 % of the larger
+  operand. Either witness agreeing keeps it, since one can be the wrong one;
+  neither, or neither built, refuses it. A cone's rim touching a ball from
+  inside left a 3.3 mm vertex on their union, which is right (4406.2 mm3,
+  4405.4 +- 1.5 sampled), while the cone's intersection with the ball came
+  out 76 mm3 short: the union is kept through its second witness, and the
+  intersection of the cone with that union, 65 mm3 short, is refused. A
+  union of three cylinders whose fuzzy retry came out 75 mm3 short is
+  refused the same way (`tests/test_boolean_volume.cpp`). An ordinary
+  boolean has no such vertex and pays one look at its vertices.
 
 The faces are judged on every core, each worker with its own classifier and
 context; the first wrong face in the result's face order is the one

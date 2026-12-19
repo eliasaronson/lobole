@@ -901,6 +901,39 @@ TEST_CASE("A cut leaves a body out of its reach exactly as it was",
 // mm3, 2.4e-7 of the block. The cut was judged by volume alone, under a 1e-6
 // floor, and dropped as "removed no material". A cylinder resting ON the top
 // along a line removes nothing, and must still leave the block as it was.
+// A cone's base rim touching a ball from inside, at one point: the union
+// leaves a vertex there with a tolerance of 3.3 mm. The union is right, but
+// the checks of anything built on it reach as far as that tolerance and pass
+// over the place: the intersection of the union with the cone-and-box it
+// holds lost 65 mm3 there, with no warning (random boolean pairs, seed
+// 8439).
+TEST_CASE("A loose vertex does not hide a wrong boolean", "[boolean]") {
+  const CADShape cone(
+      BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(5, 0, 0), gp_Dir(0, 0, 1)), 5.0, 2.5,
+                           15.0)
+          .Shape());
+  const CheckedBoolean a =
+      CheckedBooleanNamed("A", BooleanOp::Union, "Cone", cone, ElementMap{},
+                          Box(0, 5, 0, 2.5, 10, 2.5), ElementMap{}, 9);
+  INFO("A: " << a.refusal << a.error);
+  REQUIRE(a.shape.IsValid());
+  const double whole = a.shape.Volume();
+  CHECK_THAT(whole, WithinAbs(749.7, 0.1));
+  const CheckedBoolean b =
+      CheckedBooleanNamed("B", BooleanOp::Union, "A", a.shape, ElementMap{},
+                          Ball(5, 5, 0, 10), ElementMap{}, 9);
+  INFO("B: " << b.refusal << b.error << " " << b.warning);
+  if (!b.shape.IsValid()) {
+    CHECK_FALSE(b.refusal.empty()); // refused, saying why
+    return;
+  }
+  // Kept: then right (4405.4 +- 1.5 mm3 by 2e7 points sampled from the
+  // primitives' own equations), and A lies inside it.
+  CHECK_THAT(b.shape.Volume(), WithinAbs(4405.4, 4.0));
+  RefusedOrRight(BooleanOp::Intersect, a.shape, b.shape, whole);
+  RefusedOrRight(BooleanOp::Intersect, b.shape, a.shape, whole);
+}
+
 TEST_CASE("A cut 0.001 mm deep is kept and one that only touches is not",
           "[boolean][body-mode]") {
   const auto groove = [](double dip) {
@@ -981,4 +1014,35 @@ TEST_CASE("A tiny add is kept and one inside the body is not",
     TopExp::MapShapes(body.shape.GetShape(), TopAbs_FACE, faces);
     CHECK(faces.Extent() == 6);
   }
+}
+
+// Two cylinders on one axis united with a third across them: the exact
+// union is refused and the fuzzy retry's was kept 75 mm3 short, its checks'
+// samples passing over the place (random boolean pairs, seed 966). The right
+// volume is 1988.3 +- 0.6 mm3, by 4e7 points sampled from the cylinders' own
+// equations.
+TEST_CASE("A union kept through the fuzzy retry is not short", "[boolean]") {
+  const gp_Dir x(1, 0, 0);
+  const CADShape pair(
+      BRepAlgoAPI_Fuse(
+          BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 5, 5), x), 5.0, 10.0)
+              .Shape(),
+          BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 5, 5), x), 2.5, 10.0)
+              .Shape())
+          .Shape());
+  const CADShape upright(
+      BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 5), gp_Dir(0, 0, 1)), 5.0,
+                               15.0)
+          .Shape());
+  const CheckedBoolean out =
+      CheckedBooleanNamed("Up", BooleanOp::Union, "Pair", pair, ElementMap{},
+                          upright, ElementMap{}, 9);
+  INFO(out.refusal << out.error << " / " << out.warning << " / fuzzy "
+                   << out.fuzzy << " / tolerance "
+                   << Measure::MaxToleranceMm(out.shape));
+  CHECK(out.error.empty());
+  if (out.shape.IsValid())
+    CHECK_THAT(out.shape.Volume(), WithinAbs(1988.3, 2.0));
+  else
+    CHECK_FALSE(out.refusal.empty());
 }
