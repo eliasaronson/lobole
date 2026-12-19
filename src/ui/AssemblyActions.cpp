@@ -6,6 +6,7 @@
 #include "core/features/ImportFeature.h"
 #include "ui/BodyAppearance.h"
 #include "ui/DerivedActions.h" // AuditPartRead
+#include "ui/DisplayPose.h"
 #include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteTool.h"
@@ -697,7 +698,8 @@ glm::dmat4 DisplayMatrix(const AppState& state, const Occurrence& o) {
   // A spring stretches between its ends' played positions.
   if (SpringPlaybackWorld(state, o, played))
     return glm::translate(glm::dmat4(1.0), ExplodeOffset(state, o.id)) * played;
-  if (MotionPlaybackWorld(state, o.id, played))
+  if (MotionPlaybackWorld(state, o.id, played) ||
+      DisplayPoseTop(state, o.id, played))
     return glm::translate(glm::dmat4(1.0), ExplodeOffset(state, o.id)) * played;
   return glm::translate(glm::dmat4(1.0), ExplodeOffset(state, o.id)) *
          OccurrenceMatrix(o);

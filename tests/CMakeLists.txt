@@ -2661,6 +2661,16 @@ add_test(NAME flexible_subassembly_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(flexible_subassembly_smoke PROPERTIES TIMEOUT 180)
 
+# Display poses (docs/assemblies/README.md#display-poses): a pose drawn
+# without touching the document, pixel for pixel what set_mate draws, from a
+# tab above a rigid sub-assembly too; an edit drops it; spins; refusals.
+add_test(NAME display_pose_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/display_pose_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(display_pose_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # Errors inside a flexible placement named by path over RPC
 # (docs/assemblies/README.md#errors-inside-a-flexible-placement): a table
 # held off its grid by the placement's configuration, named in

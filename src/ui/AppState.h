@@ -100,6 +100,7 @@ class DiskPoller;          // ui/DiskPoller.h
 struct PartRenderCacheStore;
 struct BodyTessellationCache;
 struct TessellationJob; // AppActionsInternal.h
+struct DisplayPose;     // ui/DisplayPose.h
 
 struct GeometryChange {
   bool valid = false;
@@ -2032,6 +2033,10 @@ struct AppState {
   // (docs/assemblies/README.md#motion-video). Read the way the stored
   // result is — the same interpolation — and never a reason to stop.
   std::shared_ptr<const motion::Result> motionPlaybackPinned;
+  // A DISPLAY POSE (ui/DisplayPose.h, docs/assemblies/README.md#display-poses):
+  // every leaf drawn where a pose solved on copies put it, the document
+  // untouched. Null when none is shown.
+  std::shared_ptr<const DisplayPose> displayPose;
   // The last video export's outcome (export_motion_video,
   // docs/assemblies/README.md#motion-video): what motion_video_status and the
   // panel report once the job is gone. Null until one has finished.

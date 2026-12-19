@@ -8,6 +8,7 @@
 #include "imgui.h" // KeyCtrl: the placement drag snaps unless Ctrl says free
 #include "ui/CamPanel.h" // ActiveCamSetup, RefreshCamToolpaths (the placement gizmo)
 #include "ui/CamTool.h" // RunCamVerification
+#include "ui/DisplayPose.h"
 #include "ui/DocumentSlots.h"
 #include "ui/FlexibleActions.h" // a moving part of a flexible unit
 #include "ui/JobActions.h"      // JobPlacedBodies
@@ -377,8 +378,11 @@ void PushOccurrenceLive(AppState& state, uint64_t occId) {
     // Inside a flexible placement (v129) playback moves each moving leaf
     // on its own, not just the unit.
     glm::dmat4 played;
-    if (!m.innerPath.empty() &&
-        MotionPlaybackLocal(state, *occ, m.innerPath, m.localXf, played))
+    if (DisplayPoseLeaf(state, occId, m.innerPath, played))
+      xf = glm::translate(glm::dmat4(1.0), ExplodeOffset(state, occId)) *
+           played; // a display pose (ui/DisplayPose.h)
+    else if (!m.innerPath.empty() &&
+             MotionPlaybackLocal(state, *occ, m.innerPath, m.localXf, played))
       xf = base * played;
     // ...and an exploded view may displace it on its own (v130).
     if (const glm::dvec3 inner = ExplodeInnerOffset(state, occId, m.innerPath);

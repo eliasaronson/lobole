@@ -1482,6 +1482,33 @@ LOBOLE_RESULT(MateSet, a, b, flipped, id, name, offset, rotation, rotation_deg,
               errored_mates, errored_routes, errors, routes_pending,
               failing_routes, limits_held, requirements)
 
+// set_display_pose (docs/assemblies/README.md#display-poses): what was shown
+// -- each assembly the pose was solved in, the routes it left behind (their
+// runs are the last solved; `moved_mm` how far their nodes went), and how
+// long it took.
+struct DisplayPoseSolvedRow {
+  std::vector<uint64_t> path;
+  std::string name;
+  int errored_mates;
+  std::optional<std::vector<std::string>> errors;
+};
+LOBOLE_RESULT(DisplayPoseSolvedRow, path, name, errored_mates, errors)
+struct DisplayPoseStaleRoute {
+  std::vector<uint64_t> path;
+  uint64_t id;
+  std::string name;
+  double moved_mm;
+};
+LOBOLE_RESULT(DisplayPoseStaleRoute, path, id, name, moved_mm)
+struct DisplayPoseShown {
+  bool shown;
+  uint64_t leaves;
+  std::vector<DisplayPoseSolvedRow> solved;
+  std::vector<DisplayPoseStaleRoute> stale_routes;
+  double seconds;
+};
+LOBOLE_RESULT(DisplayPoseShown, shown, leaves, solved, stale_routes, seconds)
+
 // add_relation, set_relation: the relation as the file writes it, with its
 // error and held member; an epicyclic with stepped planets lists the
 // planets' relations, and add_relation its warnings.

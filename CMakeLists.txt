@@ -1208,6 +1208,7 @@ set(app_sources
     src/ui/AssemblyPartEdit.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
+    src/ui/DisplayPose.cpp
     src/ui/ReactionActions.cpp
     src/ui/MotionVideo.cpp
     src/ui/SequencePlayback.cpp

@@ -3,6 +3,7 @@
 
 #include "ui/RendererSync.h"
 #include "core/fem/SimDocument.h"
+#include "ui/DisplayPose.h"
 #include "ui/DocumentSlots.h"
 #include "ui/MotionActions.h"
 #include "ui/ProjectActions.h"
@@ -661,6 +662,8 @@ void SyncRenderersToDocument(AppState& state) {
   // restart.
   if (state.renderer.lost)
     return;
+  // A display pose made before an edit or a tab switch is not drawn over it.
+  DropStaleDisplayPose(state);
   SyncSketchViewRollback(state);
   SyncDocumentRenderers(state);
   SyncFieldRenderer(state);
@@ -726,13 +729,17 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
       const auto& bodies = inst.part->GetBodies();
       // The explode, as the raster sync composes it: the top-level
       // occurrence's step, then a flexible unit's moving part's own.
+      // A display pose's place, when one is shown (ui/DisplayPose.h).
+      glm::dmat4 placed = inst.world;
+      (void)DisplayPoseLeaf(state, inst.rootOccurrenceId, inst.innerIds,
+                            placed);
       const glm::mat4 world(
           glm::translate(
               glm::dmat4(1.0),
               ExplodeInnerOffset(state, inst.rootOccurrenceId, inst.innerIds)) *
           glm::translate(glm::dmat4(1.0),
                          ExplodeOffset(state, inst.rootOccurrenceId)) *
-          inst.world);
+          placed);
       for (size_t bi = 0; bi < bodies.size(); bi++) {
         if (bodies[bi].reference)
           continue;
@@ -1517,7 +1524,11 @@ glm::dmat4 DrawnLeafWorld(AppState& state, const Occurrence& occ,
   glm::dmat4 world =
       glm::translate(glm::dmat4(1.0), ExplodeOffset(state, occ.id)) * docWorld;
   glm::dmat4 played;
-  if (MotionPlaybackWorld(state, occ.id, played)) {
+  // A display pose (ui/DisplayPose.h) draws the leaf where its copies put it.
+  if (DisplayPoseLeaf(state, occ.id, innerIds, played)) {
+    world =
+        glm::translate(glm::dmat4(1.0), ExplodeOffset(state, occ.id)) * played;
+  } else if (MotionPlaybackWorld(state, occ.id, played)) {
     glm::dmat4 local = glm::inverse(OccurrenceMatrix(occ)) * docWorld;
     glm::dmat4 leaf; // a moving leaf of a flexible placement (v129)
     if (MotionPlaybackLocal(state, occ, innerIds, local, leaf))

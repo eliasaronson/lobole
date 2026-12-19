@@ -2907,6 +2907,15 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       loop.pinned.push_back(
           {it->second, driven.dof,
            MateDofValue(asmDoc.GetMates()[it->second], driven.dof)});
+    // ...and every further one a display pose gives with it.
+    for (const Driven::Pin& pin : driven.more) {
+      const auto at = indexOfMate.find(pin.mate);
+      if (pin.mate != 0 && at != indexOfMate.end() &&
+          MateHasDof(asmDoc.GetMates()[at->second].type, pin.dof))
+        loop.pinned.push_back(
+            {at->second, pin.dof,
+             MateDofValue(asmDoc.GetMates()[at->second], pin.dof)});
+    }
   }
   // So is every member a relation over several mates HELD in propagation:
   // the loop's least squares would otherwise share the turn among them all.
@@ -3628,6 +3637,8 @@ SolveReport SolveOnce(AssemblyDocument& asmDoc, const PartResolver& partById,
     Driven own = driven;
     if (!driven.path.empty())
       own.mate = 0; // a path with nothing to expand names no mate here
+    std::erase_if(own.more,
+                  [](const Driven::Pin& pin) { return !pin.path.empty(); });
     return WithExprErrors(asmDoc,
                           SolveCore(asmDoc, partById, asmById, own, diagnose));
   }
@@ -3635,6 +3646,10 @@ SolveReport SolveOnce(AssemblyDocument& asmDoc, const PartResolver& partById,
   Driven inner = driven;
   inner.mate = ex.MateId(driven.path, driven.mate);
   inner.path.clear();
+  for (Driven::Pin& pin : inner.more) {
+    pin.mate = ex.MateId(pin.path, pin.mate);
+    pin.path.clear();
+  }
   SolveReport report = SolveCore(ex.doc, partById, asmById, inner, diagnose);
   CollapseFlexible(ex, asmDoc, &report);
   return WithExprErrors(asmDoc, std::move(report));

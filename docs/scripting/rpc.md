@@ -832,7 +832,13 @@ as one transaction:
   `set_camera` go in one batch as one round trip and one snapshot: a
   frame of a video placing a car, 20 cones and the camera took 48 ms as a
   batch against 154 ms as 22 calls, so there is no separate many-poses
-  call.
+  call for the document. A pose only to be LOOKED at -- a film's frame,
+  mate values and placements nobody means to keep -- is
+  `set_display_pose`, which edits nothing: no undo step, no dirty flag, no
+  route solve ([display poses](../assemblies/README.md#display-poses)). A
+  frame of the Formula Student car (rack, four corner travels, the body's
+  place, twenty wheel parts spun) took 0.18 s posed so, against 4.5 s
+  through `set_mate` and `set_occurrence_transform`.
 - **`$ref`.** `{"$ref": n}` anywhere in a call's params is the result of the
   n-th call (1-based) — its `id` by default, `{"$ref": n, "key": "..."}` for
   another field — so a sketch and the extrude that names it go in one batch.

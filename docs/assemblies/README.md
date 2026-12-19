@@ -1522,6 +1522,72 @@ capture in `src/app/main.cpp` (`ViewportFrameCapture`),
 `src/common/ChildProcess.{h,cpp}` (PATH lookup and a child fed on stdin:
 `posix_spawn`, or `CreateProcessW` on Windows).
 
+## Display poses
+
+`set_display_pose` draws the active assembly at mate values and placements
+the caller gives, without touching the document: no edit, no undo step,
+not dirty, nothing saved. It is what a film made of stills wants -- each
+frame a steering angle, four suspension travels, a body's place and the
+wheels' turn -- where posing the document with `set_mate` and
+`set_occurrence_transform` costs an undo snapshot, a solve, every route
+re-solved and the document dirtied, per frame.
+
+```
+set_display_pose {
+  occurrences?: [{path: [ids], transform: {position (mm), orientation | rotate}}],
+  mates?:       [{path?: [ids], mate: id, rotation_deg | offset_mm}],
+  spins?:       [{path: [ids], angle_deg, axis: "x"|"y"|"z", about?: [ids]}],
+  clear?: true }
+```
+
+- **Paths** start at the active assembly. A mate's `path` is `set_mate`'s:
+  empty for the active assembly's own mate; ending at a flexible placement,
+  that placement's pose of a mate inside it; through a rigid sub-assembly it
+  reaches into it -- from a scene that places the car rigid, `[car,
+  susp_front]` names the steering rack inside the car's flexible front
+  suspension. An occurrence's `path` ends at it; only one nothing mates, or
+  a fixed one, is placed (what its mates place is posed through them).
+- **Solved on copies.** Each assembly a value reaches is copied and solved
+  once (`ui::SetDisplayPose`, `src/ui/DisplayPose.cpp`), deepest first so a
+  host solves against its posed insides, with every value given pinned
+  while the loops close (`assembly::Driven::more`; `set_mate` pins the one
+  it sets). The active assembly is then flattened against the copies and every
+  leaf's world kept in `AppState::displayPose`.
+- **Drawn everywhere a leaf is drawn**: `DrawnLeafWorld` (the raster sync),
+  `PushOccurrenceLive` (matrices only, no re-tessellation),
+  `DisplayMatrix`, and the path tracer's scene, so a quick and a path still
+  both show it. The first pose resyncs once; the next ones push matrices.
+- **Spins** turn a placed part about an axis of its own part frame (or of
+  `about`'s) through that frame's origin, after the solve: how a wheel
+  fastened to its upright turns. What [rides on](../parts/README.md#attached-and-mated)
+  a spun part turns with it, so a leaf turned by two spins (named, and
+  riding another named) is refused rather than turned twice. On the Formula
+  Student car the rim, wheel centre, tyre, hub and disc share one frame with
+  the axle along its Z, and the wheel bolts and nuts ride them: a wheel is
+  five spins of one angle about `z`.
+- **Relations still speak.** A value a relation disagrees with is settled
+  as `set_mate`'s solve settles it, and the relation's error is in the
+  answer's `solved[].errors`, counted in `errored_mates`.
+- **Routes keep their last run.** A hose or cable is a part written from its
+  solve; showing another run would mean writing it. The answer's
+  `stale_routes` names each route whose nodes the pose moved against the
+  assembly holding it, and how far (`moved_mm`); posing the document with
+  `set_mate` solves them.
+- **How long it lasts**: until the next `set_display_pose` (each replaces
+  the pose whole), `{clear: true}`, a tab switch, or any document's version
+  moving (`DropStaleDisplayPose`, called by every renderer sync): an edit is
+  drawn as the document has it, never under an old pose.
+- **Refused, changing nothing**: no assembly tab, an unknown path (naming
+  what the level holds), mate (naming the mates with a value) or part, a DOF
+  the mate lacks, a value outside its range or held by a configuration, a
+  placement its mates decide or inside a flexible placement, a route's
+  part, two paths reaching one shared sub-assembly document, an unknown
+  key, `clear` beside anything.
+
+`tests/display_pose_smoke.py` holds a display pose to `set_mate`'s pose
+pixel for pixel, from the assembly's tab and from a tab above it, and checks
+the document, its dirty flag and its undo are untouched.
+
 ## Swept volumes
 
 The space moving parts pass through, as geometry to design against: a
@@ -3499,7 +3565,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   as a quaternion or `rotate {axis, angle_deg}`), `set_occurrence_visible`,
   `set_occurrence_fixed`, `rename_occurrence`,
   `set_occurrence_configuration`, `set_occurrence_material`,
-  `set_occurrence_flexible`, `select_occurrence`. `add_occurrence` takes
+  `set_occurrence_flexible`, `select_occurrence`; `set_display_pose`
+  draws a pose without editing ([display poses](#display-poses)). `add_occurrence` takes
   `configuration` and `material` too, and `mirror_of`; `transform.mirror`
   and `set_hand_names` are the [mirrored occurrences](#mirrored-occurrences).
 - Mates: `add_mate` (`derive: twist|pose` reads a fastened mate's numbers

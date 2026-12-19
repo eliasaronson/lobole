@@ -453,6 +453,16 @@ struct Driven {
   // v129: the flexible placement the mate is inside (Relation::mateAPath);
   // empty = a mate of the document being solved.
   std::vector<uint64_t> path;
+  // Further DOFs held as this one is while the loops close: a display pose
+  // sets several at once -- a steering rack and each corner's travel -- and
+  // none of them is the loop's unknown
+  // (docs/assemblies/README.md#display-poses).
+  struct Pin {
+    uint64_t mate = 0;
+    MateDof dof = MateDof::Rotation;
+    std::vector<uint64_t> path;
+  };
+  std::vector<Pin> more;
 };
 
 // `diagnose`: when a loop does not close, look for the one tilted connector

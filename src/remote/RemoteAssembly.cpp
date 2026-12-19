@@ -34,6 +34,7 @@
 #include "remote/results/AssemblyResults.h"
 #include "remote/results/ModelingResults.h"
 #include "ui/BoltLoads.h"
+#include "ui/DisplayPose.h"
 #include "ui/DocumentSlots.h"
 #include "ui/SelectionPipeline.h"
 
@@ -172,6 +173,33 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "id?:int>=0, occurrence?:int>=0, transform:object, "
      "expect_revision?:revision",
      remote::NoFlags, remote::Returns<OccurrenceEdited>()},
+    {"set_display_pose",
+     "Draw the active assembly at a pose WITHOUT changing the document "
+     "(docs/assemblies/README.md#display-poses): no edit, no undo step, not "
+     "dirty, not saved. `occurrences` [{path: [ids from the active assembly "
+     "to the occurrence], transform: {position (mm), orientation [x,y,z,w] "
+     "OR rotate {axis, angle_deg}}}] places occurrences nothing mates (or "
+     "fixed ones); `mates` [{path?, mate, rotation_deg | offset_mm}] sets "
+     "mate values, `path` as set_mate's (empty: the active assembly's own; "
+     "ending at a flexible placement: its pose of the inner mate; through a "
+     "rigid sub-assembly it reaches into it); "
+     "`spins` [{path: [ids to a placed part], angle_deg, axis: x|y|z of its "
+     "part frame, about?: [ids to another part whose frame gives the "
+     "axis]}] turns a part, and what rides on it, about its own axis after "
+     "the solve (a wheel fastened to its upright). Every assembly a value "
+     "reaches is solved once, on a copy, every value given pinned; relations "
+     "it breaks are in solved[].errors. The leaves are drawn "
+     "where the copies put them, in the viewport, quick and path stills. "
+     "Routes keep their last run: `stale_routes` names those whose nodes "
+     "moved and how far (re-solve them by posing the document with "
+     "set_mate). The pose lasts until the next set_display_pose, {clear: "
+     "true}, a tab switch or any edit; each call replaces it whole. "
+     "Refused, changing nothing: an unknown path, mate or part, a DOF the "
+     "mate lacks, a value outside its range or held by a configuration, a "
+     "placement its mates decide, two paths reaching one shared "
+     "sub-assembly, a leaf two spins turn, clear beside anything else.",
+     "clear?:bool, mates?:object[], occurrences?:object[], spins?:object[]",
+     remote::NoFlags, remote::Returns<DisplayPoseShown>()},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
      "neighbours here spell that argument `occurrence`, and one method "
@@ -2088,6 +2116,155 @@ json NormalizeTransform(json t) {
   t["orientation"] = {q.x, q.y, q.z, q.w};
   t.erase("rotate");
   return t;
+}
+
+// set_display_pose (docs/assemblies/README.md#display-poses): the entries
+// read and checked here, the rest -- every path, mate and range -- by
+// ui::SetDisplayPose before anything is shown.
+namespace {
+std::vector<uint64_t> IdPath(const json& entry, const char* what) {
+  if (!entry.contains("path"))
+    return {};
+  const json& p = entry.at("path");
+  if (!p.is_array())
+    throw std::runtime_error(std::string(what) +
+                             ".path is a list of occurrence ids");
+  std::vector<uint64_t> out;
+  for (const json& v : p) {
+    if (!v.is_number_unsigned())
+      throw std::runtime_error(std::string(what) +
+                               ".path is a list of occurrence ids; got " +
+                               p.dump());
+    out.push_back(v.get<uint64_t>());
+  }
+  return out;
+}
+void OnlyKeys(const json& entry, std::initializer_list<const char*> keys,
+              const char* what) {
+  if (!entry.is_object())
+    throw std::runtime_error(std::string(what) + " entries are objects");
+  for (const auto& [k, v] : entry.items()) {
+    bool known = false;
+    std::string list;
+    for (const char* key : keys) {
+      known = known || k == key;
+      list += (list.empty() ? "" : ", ") + std::string(key);
+    }
+    if (!known)
+      throw std::runtime_error(std::string(what) + " entry key '" + k +
+                               "' is not one; it takes " + list);
+  }
+}
+const json& ListParam(const RpcParams& p, const char* key) {
+  static const json empty = json::array();
+  if (!p.contains(key))
+    return empty;
+  if (!p.at(key).is_array())
+    throw std::runtime_error(std::string(key) + " is a list");
+  return p.at(key);
+}
+} // namespace
+
+DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
+  if (!state.assembly)
+    throw std::runtime_error(
+        "the active document is not an assembly — switch tabs with "
+        "set_active_part (see list_parts)");
+  if (p.contains("clear")) {
+    if (!p.at("clear").is_boolean() || !p.at("clear").get<bool>())
+      throw std::runtime_error("clear is true, alone; to show a pose give "
+                               "occurrences, mates or spins");
+    if (p.contains("occurrences") || p.contains("mates") || p.contains("spins"))
+      throw std::runtime_error("clear: true takes nothing beside it");
+    ui::ClearDisplayPose(state);
+    return DisplayPoseShown{false, 0, {}, {}, 0.0};
+  }
+  ui::DisplayPoseRequest req;
+  for (const json& e : ListParam(p, "occurrences")) {
+    OnlyKeys(e, {"path", "occurrence", "transform"}, "occurrences");
+    ui::DisplayPoseRequest::Place pl;
+    pl.path = IdPath(e, "occurrences");
+    if (e.contains("occurrence")) {
+      if (!pl.path.empty())
+        throw std::runtime_error(
+            "an occurrences entry takes `path` or `occurrence`, not both");
+      pl.path = {e.at("occurrence").get<uint64_t>()};
+    }
+    if (!e.contains("transform") || !e.at("transform").is_object())
+      throw std::runtime_error("each occurrences entry needs a transform "
+                               "{position, orientation | rotate}");
+    const json t = NormalizeTransform(e.at("transform"));
+    for (const auto& [k, v] : t.items())
+      if (k != "position" && k != "orientation")
+        throw std::runtime_error("transform key '" + k +
+                                 "' is not one here; it takes position, "
+                                 "orientation or rotate");
+    if (t.contains("position"))
+      pl.position = remote::Vec3Param(t.at("position"), "transform.position");
+    if (t.contains("orientation"))
+      pl.orientation =
+          remote::QuatParam(t.at("orientation"), "transform.orientation");
+    req.places.push_back(std::move(pl));
+  }
+  for (const json& e : ListParam(p, "mates")) {
+    OnlyKeys(e, {"path", "mate", "rotation_deg", "offset_mm"}, "mates");
+    ui::DisplayPoseRequest::MateValue mv;
+    mv.path = IdPath(e, "mates");
+    if (!e.contains("mate") || !e.at("mate").is_number_unsigned())
+      throw std::runtime_error("each mates entry names its `mate` by id");
+    mv.mate = e.at("mate").get<uint64_t>();
+    const bool turn = e.contains("rotation_deg"),
+               slide = e.contains("offset_mm");
+    if (turn == slide)
+      throw std::runtime_error("mate " + std::to_string(mv.mate) +
+                               ": give rotation_deg or offset_mm, one per "
+                               "entry (a second entry for the other)");
+    const json& v = e.at(turn ? "rotation_deg" : "offset_mm");
+    if (!v.is_number() || !std::isfinite(v.get<double>()))
+      throw std::runtime_error(
+          std::string(turn ? "rotation_deg" : "offset_mm") +
+          " is a number; got " + v.dump());
+    mv.dof = turn ? MateDof::Rotation : MateDof::Offset;
+    mv.value = turn ? angles::ToRadians(v.get<double>()) : v.get<double>();
+    req.mates.push_back(std::move(mv));
+  }
+  for (const json& e : ListParam(p, "spins")) {
+    OnlyKeys(e, {"path", "angle_deg", "axis", "about"}, "spins");
+    ui::DisplayPoseRequest::Spin sp;
+    sp.path = IdPath(e, "spins");
+    if (!e.contains("angle_deg") || !e.at("angle_deg").is_number())
+      throw std::runtime_error("each spins entry needs angle_deg");
+    sp.angleRad = angles::ToRadians(e.at("angle_deg").get<double>());
+    const std::string axis = e.contains("axis") && e.at("axis").is_string()
+                                 ? e.at("axis").get<std::string>()
+                                 : std::string("?");
+    if (axis != "x" && axis != "y" && axis != "z")
+      throw std::runtime_error(
+          "a spin's axis is x, y or z of the part's own "
+          "frame; got " +
+          (e.contains("axis") ? e.at("axis").dump() : std::string("none")));
+    sp.axis = axis[0] - 'x';
+    if (e.contains("about")) {
+      json about = json::object();
+      about["path"] = e.at("about");
+      sp.about = IdPath(about, "spins.about");
+    }
+    req.spins.push_back(std::move(sp));
+  }
+  if (req.places.empty() && req.mates.empty() && req.spins.empty())
+    throw std::runtime_error("set_display_pose: give occurrences, mates or "
+                             "spins to show, or clear: true");
+  const ui::DisplayPoseOutcome done = ui::SetDisplayPose(state, req);
+  DisplayPoseShown out{true, done.leaves, {}, {}, done.seconds};
+  for (const auto& s : done.solved) {
+    DisplayPoseSolvedRow row{s.path, s.name, s.erroredMates, std::nullopt};
+    if (!s.errors.empty())
+      row.errors = s.errors;
+    out.solved.push_back(std::move(row));
+  }
+  for (const auto& r : done.staleRoutes)
+    out.stale_routes.push_back({r.path, r.id, r.name, r.movedMm});
+  return out;
 }
 
 // A mate's rotational DOF is stored, and carried across this boundary, in
@@ -5031,6 +5208,10 @@ AssemblyDocument& ActiveAssemblyFor(ui::AppState& state, const std::string& m) {
 
 std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                       const RpcParams& p) {
+  if (m == "set_display_pose") {
+    // rpc-params: clear, mates, occurrences, spins
+    return remote::Answer(SetDisplayPoseRpc(state, p));
+  }
   // An assembly's literals, a part's being RemoteModeling's
   // (docs/variables/README.md#literals-that-should-be-expressions).
   std::string literalsName;
