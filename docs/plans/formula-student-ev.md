@@ -74,10 +74,14 @@ fixed by its owner.
 
 13. **The hairpin** (D 6.1.3, README "Dynamics": the design row `dyn
     turning_circle_mm`): at the rack's stop the outer front tire sweeps
-    9.16 m and the front wing's endplate 9.75 m against 9. The lock (25
-    deg inner) is what the corner clears inside the rim (the tie rod ~3
-    mm off the motor's rear cover); ~27 deg mean needs a corner with more
-    room there, or a front wing ~350 mm narrower a side.
+    9.16 m and the front wing's endplate 9.75 m against 9. The wing
+    needs a mean lock of 26.1 deg (23.3 now); at 23.3 it could be no
+    wider than 205 mm a side. The lock (25 deg inner) is what the corner
+    clears inside the rim: the tie rod 3.15 mm off the motor's rear
+    cover against the 3 the hardpoints keep, and 26 deg already takes it
+    to 2.4 with the ball joints free too (README "Dynamics"). It needs a
+    corner with more room at the motor's rear cover, or the steering arm
+    ahead of the axle.
 14. **The front bar's span** (`dyn arb_span_front_pct`, 49.3-53.7 % over
     the arms' three holes against 46-54): wider holes or a second bar.
 15. **The rear coolant return's tail** (README "The clips are the

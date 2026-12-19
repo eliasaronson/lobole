@@ -5511,15 +5511,23 @@ the mean of its wheels' angles at the rack's stop (23.3 deg: 24.99 inner,
 21.60 outer), the centre 3577 mm off the centreline. The outer front
 tire sweeps **9.16 m**, the front wing's outer endplate **9.75 m**, the
 rear tire 8.56 and the rear wing 8.59. 9 m at the wing needs a mean lock
-of ~26.5-27 deg, or the wing ~350 mm narrower a side; neither is in the
-corner. The lock is what the corner clears: at the outer lock in droop
-the tie rod passes the motor's rear cover by ~3 mm, at the inner in bump
-the lower wishbone's rear leg the rim by 4.8, and stage B searched again
-for 26 / 27 / 28 deg (`fs_hardpoints.py --stage-b-front`) leaves those
-2.0 / 1.2 / 0.4 mm and 3.5 / 2.1 / 0.7 mm. The rack's travel is not the
-limit (its housing meets the chassis at +-38.8 mm). So the row fails and
-says by how much; what would move it is a corner with more room inside
-the rim (the motor's cover), not a steering number.
+of 26.1 deg (the centre 3138 mm off the centreline, the endplate's front
+corner 2441 mm ahead of the rear axle and 642 out); at today's 23.3 the
+wing could be no wider than 205 mm a side, which is no front wing. The
+lock is what the corner clears: at the outer lock in droop the tie rod
+passes the motor's rear cover by 3.15 mm, at the inner in bump the lower
+wishbone's rear leg the rim by 4.8, against the 3 mm the hardpoints keep
+(`MOTOR_GAP`). Stage B alone at 26 / 27 / 28 deg leaves those 2.0 / 1.2 /
+0.4 mm and 3.5 / 2.1 / 0.7 mm. Freeing the ball joints too (stage A with
+the frame's pivots held as built, then stage B) gains ~1.5 mm: 2.4 / 3.6
+mm at 26, 1.96 / 2.06 at 28 (mean 25.9), 0.41 / 1.39 at 29. The tie rod's
+outer point above the wheel centre (35-60 mm, as at the rear) leaves 0.2
+mm at 28, and anywhere 40-140 mm behind it 1.2. The rack's travel is not
+the limit (its housing meets the chassis at +-38.8 mm). So the row fails
+and says by how much; one more degree of lock already takes the tie rod
+inside its 3 mm, and the wing needs three. What would move it is a corner
+with more room inside the rim at the motor's rear cover (or the steering
+arm ahead of the axle), not a steering number.
 
 **The front wing's clearance under braking** is held by the wing's
 height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
