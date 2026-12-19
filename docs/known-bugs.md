@@ -542,3 +542,26 @@ answer that can say `routes_pending`
 - **Likely fix:** run it in that container with each RPC's wall time and
   the app's CPU logged (a `sitecustomize` wrapping `Client.request` did
   that) until it happens again, and find which call waited.
+
+## Instances
+
+### Any client can open a project in another tree's instance
+
+- **Symptom:** a session in the main checkout ran `headless-preview.sh
+  --start 8802` on a port a worktree agent's instance already served, then
+  opened main's `scratch/fs_ev/car.lob` there. That replaced the worktree's
+  open project in the agent's own instance, and the agent's later timings
+  and stills were of the wrong car until it was told. Nothing was saved.
+- **Cause:** ownership is checked only where an instance is started or
+  stopped. `--start` refuses a port claimed by another worktree, and its
+  `wait_ready` fails when another process answers the port, but a caller
+  that goes on to drive the port reaches whatever instance answers. The
+  registry records each instance's `owner` (the tree that started it), and
+  no RPC client reads it before a call that changes the instance's state.
+- **Where:** `python/lobole/client.py` (`Client`, the MCP server through it),
+  `tools/headless-preview.sh`.
+- **Likely fix:** the client compares the instance's `owner` with the
+  caller's tree on connect and refuses `open_project`, `new_project` and
+  other calls that change what is open, unless the caller passes an
+  explicit override; a call that only reads stays allowed. A smoke test
+  starts an instance owned by one tree and drives it from another.
