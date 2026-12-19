@@ -704,8 +704,11 @@ outline still builds it on first use.
   camera like the lights do.
   A path-traced still with `backdrop: sky` swaps in a second set of maps,
   built the same way from a procedural sky image and lit by its sun
-  ([still-render.md#the-sky](still-render.md#the-sky)); the viewport and
-  quick stills always use the studio HDRI.
+  ([still-render.md#the-sky](still-render.md#the-sky)); so does a quick
+  still with `backdrop: sky`, rebinding the mesh renderer's IBL to them for
+  the capture (`MeshRenderer::RebindIBL`,
+  [outdoors](still-render.md#outdoors)). The viewport always uses the
+  studio HDRI.
 - **Tone mapping**: one curve for every picture; see
   [tone mapping](#tone-mapping).
 - **Anti-aliasing**: 4x MSAA over the whole main pass, resolved into the
@@ -771,6 +774,11 @@ casts nothing) and draws only the opaque caster set (`GetShadowCasters`:
 visible, non-ghost instances). `mesh.frag` samples it with 3x3 PCF; the
 normal-offset bias (1.5 texels) is applied in `mesh.vert`. The map is
 independent of the window and survives swapchain rebuilds.
+A capture may narrow the fit: `SceneView::shadowFocus` (a point and a
+half-size, 0 = off) cuts the map's lateral extent to that cube in light
+space, the depth range left the whole scene's. Only an outdoor quick still
+sets it, round its camera target, so a car on a 100 m track is not drawn
+into 5 cm texels ([outdoors](still-render.md#outdoors)).
 
 ### SSAO
 

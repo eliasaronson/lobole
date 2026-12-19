@@ -392,7 +392,8 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
   // home view when locked to the model; the colours are core/Conventions.h,
   // shared with the stock block and the ray tracer.
   const conv::LightRig rig = Rig(view.view);
-  ubo.primaryLight.direction = glm::vec4(rig.key, conv::kKeyLight.a);
+  ubo.primaryLight.direction = glm::vec4(
+      rig.key, conv::kKeyLight.a * (m_still ? m_still->keyScale : 1.0f));
   ubo.primaryLight.color = glm::vec4(glm::vec3(conv::kKeyLight), 1.0f);
   ubo.fillLight.direction = glm::vec4(rig.fill, conv::kFillLight.a);
   ubo.fillLight.color = glm::vec4(glm::vec3(conv::kFillLight), 1.0f);
@@ -524,31 +525,30 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
       // counts are small, so the extra draws are cheap. The highlight ranges
       // are VERTEX ranges, which a sub-draw of the index buffer keeps (its
       // vertexOffset is 0), so a body drawn in looks highlights the same.
-      const auto drawLook = [&](uint32_t firstIndex, uint32_t count,
-                                const glm::vec4& baseColor,
-                                const glm::vec4& material,
-                                const glm::vec4& proc) {
-        push.highlight = glm::uvec4(sel0.x, sel0.y, instance->hoverRange.x,
-                                    instance->hoverRange.y);
-        push.material = material;
-        push.baseColor = baseColor;
-        push.procMaterial = procFor(proc);
-        vkCmdPushConstants(commandBuffer, m_pipelineLayout,
-                           VK_SHADER_STAGE_VERTEX_BIT |
-                               VK_SHADER_STAGE_FRAGMENT_BIT,
-                           0, sizeof(push), &push);
-        vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
-        for (size_t r = 1; r < instance->selRanges.size(); r++) {
-          push.highlight =
-              glm::uvec4(instance->selRanges[r].x, instance->selRanges[r].y,
-                         0xFFFFFFFFu, 0xFFFFFFFFu);
-          vkCmdPushConstants(commandBuffer, m_pipelineLayout,
-                             VK_SHADER_STAGE_VERTEX_BIT |
-                                 VK_SHADER_STAGE_FRAGMENT_BIT,
-                             0, sizeof(push), &push);
-          vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
-        }
-      };
+      const auto drawLook =
+          [&](uint32_t firstIndex, uint32_t count, const glm::vec4& baseColor,
+              const glm::vec4& material, const glm::vec4& proc) {
+            push.highlight = glm::uvec4(sel0.x, sel0.y, instance->hoverRange.x,
+                                        instance->hoverRange.y);
+            push.material = material;
+            push.baseColor = baseColor;
+            push.procMaterial = procFor(proc);
+            vkCmdPushConstants(commandBuffer, m_pipelineLayout,
+                               VK_SHADER_STAGE_VERTEX_BIT |
+                                   VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0, sizeof(push), &push);
+            vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
+            for (size_t r = 1; r < instance->selRanges.size(); r++) {
+              push.highlight =
+                  glm::uvec4(instance->selRanges[r].x, instance->selRanges[r].y,
+                             0xFFFFFFFFu, 0xFFFFFFFFu);
+              vkCmdPushConstants(commandBuffer, m_pipelineLayout,
+                                 VK_SHADER_STAGE_VERTEX_BIT |
+                                     VK_SHADER_STAGE_FRAGMENT_BIT,
+                                 0, sizeof(push), &push);
+              vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
+            }
+          };
 
       const uint32_t indexCount = static_cast<uint32_t>(asset->indices.size());
       if (instance->runs.empty()) {
@@ -761,6 +761,34 @@ void MeshRenderer::RebindShadowMap(VkImageView shadowMap) {
     write.descriptorCount = 1;
     write.pImageInfo = &info;
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  }
+}
+
+void MeshRenderer::RebindIBL(VkImageView irradiance, VkImageView prefilter,
+                             VkImageView brdf, VkSampler envSampler,
+                             VkSampler lutSampler) {
+  m_iblIrradiance = irradiance;
+  m_iblPrefilter = prefilter;
+  m_iblBrdf = brdf;
+  m_iblEnvSampler = envSampler;
+  m_iblLutSampler = lutSampler;
+  for (size_t i = 0; i < m_descriptorSets.size(); i++) {
+    const VkDescriptorImageInfo infos[3] = {
+        {m_iblEnvSampler, m_iblIrradiance,
+         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {m_iblEnvSampler, m_iblPrefilter,
+         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {m_iblLutSampler, m_iblBrdf, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkWriteDescriptorSet writes[3]{};
+    for (uint32_t b = 0; b < 3; b++) {
+      writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      writes[b].dstSet = m_descriptorSets[i];
+      writes[b].dstBinding = b + 1;
+      writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      writes[b].descriptorCount = 1;
+      writes[b].pImageInfo = &infos[b];
+    }
+    vkUpdateDescriptorSets(m_device, 3, writes, 0, nullptr);
   }
 }
 
@@ -997,7 +1025,10 @@ bool MeshRenderer::CreateGraphicsPipeline() {
       VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
   colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
   colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-  colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+  // Alpha is "over": what a pixel's coverage says, which an outdoor still
+  // reads (docs/rendering/still-render.md#outdoors); no colour depends on it.
+  colorBlendAttachment.dstAlphaBlendFactor =
+      VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
   colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
   if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo,
                                 nullptr, &m_ghostPipeline) != VK_SUCCESS) {

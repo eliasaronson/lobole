@@ -25,7 +25,7 @@ bool CaptureScreenshot(
     const std::function<void(VkCommandBuffer)>& recordPrepass,
     FrameStats* stats, VkImageLayout colorFinalLayout, uint32_t repeat,
     const std::function<void()>& afterEachSubmit,
-    std::vector<uint8_t>* pixelsOut) {
+    std::vector<uint8_t>* pixelsOut, std::vector<uint8_t>* alphaOut) {
   auto fail = [&](const char* what) {
     if (error)
       *error = what;
@@ -265,6 +265,11 @@ bool CaptureScreenshot(
     rgb[i * 3 + 0] = src[i * 4 + (bgra ? 2 : 0)];
     rgb[i * 3 + 1] = src[i * 4 + 1];
     rgb[i * 3 + 2] = src[i * 4 + (bgra ? 0 : 2)];
+  }
+  if (alphaOut != nullptr) {
+    alphaOut->resize(size_t(width) * height);
+    for (size_t i = 0; i < size_t(width) * height; i++)
+      (*alphaOut)[i] = src[i * 4 + 3];
   }
   vkUnmapMemory(device, bufferMemory);
 

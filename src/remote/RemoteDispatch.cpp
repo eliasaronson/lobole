@@ -81,6 +81,7 @@
 #include "remote/results/DispatchResults.h"
 #include "ui/TemplateActions.h"
 
+#include "core/LightRig.h"
 #include "core/fem/Calculix.h" // FindCalculix, for ping's features
 #include "render/Camera.h"
 #include "render/FrameTimer.h"
@@ -744,8 +745,15 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "and averaged down. `line_weight` (quick only): the edges' width in "
      "PIXELS of the output image, 0.25-4, default the viewport's (1) -- "
      "drawn k times wider at k times the size, so lines stay as dark as on "
-     "screen at any supersample. The path tracer's samples/seed/ground/"
-     "backdrop are refused in quick mode. The path tracer needs a GPU with "
+     "screen at any supersample. Quick `backdrop`: viewport (default, the "
+     "viewport's colour) or sky -- the path tracer's sky behind the model "
+     "and lighting it, its sun the key light, placed in the WORLD by "
+     "sun_azimuth_deg/sun_elevation_deg (defaults as path), so a moving "
+     "camera does not move the light; `ground` (default true with sky) a "
+     "matte floor under the scene that takes the shadows; with either the "
+     "shadow map is fitted round the camera's target "
+     "(docs/rendering/still-render.md#outdoors). samples and seed are "
+     "refused in quick mode. The path tracer needs a GPU with "
      "ray tracing: on a software device (ping's renderer.software) or in "
      "safe mode it answers ok: false with the reason, and mode: quick still "
      "works. A --headless instance starts its renderer for it; with none to "
@@ -2901,14 +2909,31 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // parameters mean nothing here, and are refused rather than dropped: a
       // caller asking for 4096 samples of a raster image has the wrong idea
       // about what came back.
-      for (const char* k : {"samples", "seed", "ground", "backdrop",
-                            "sun_azimuth_deg", "sun_elevation_deg"})
+      for (const char* k : {"samples", "seed"})
         if (p.contains(k))
           throw std::runtime_error(
               std::string("`") + k +
               "` is a path-tracer setting; a quick render draws what the "
               "viewport draws (supersample sets its smoothness, outlines and "
               "line_weight its edges). Drop it, or use mode: path");
+      // Outdoors (docs/rendering/still-render.md#outdoors): the path
+      // tracer's sky and a ground, drawn by the viewport's renderers. The
+      // studio sweep and the HDRI are the path tracer's alone.
+      const std::string quickBackdrop =
+          p.value("backdrop", std::string("viewport"));
+      if (quickBackdrop != "viewport" && quickBackdrop != "sky")
+        throw std::runtime_error(
+            "backdrop " + quickBackdrop +
+            (quickBackdrop == "studio" || quickBackdrop == "environment"
+                 ? " is the path tracer's (mode: path)"
+                 : std::string(" is not one")) +
+            "; a quick render's backdrops: viewport (the viewport's colour, "
+            "the default), sky (the path tracer's outdoor sky, its sun the "
+            "key light)");
+      const bool quickSky = quickBackdrop == "sky";
+      if (p.contains("ground") && !p.at("ground").is_boolean())
+        throw std::runtime_error("ground is true or false; got " +
+                                 p.at("ground").dump());
       if (!state.captureRaster)
         throw std::runtime_error(
             "a quick render needs a renderer, and this instance has none");
@@ -2935,6 +2960,50 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         req.lineWeight = static_cast<float>(v);
       }
       req.path = p.value("path", std::string("render.png"));
+      req.sky = quickSky;
+      req.ground = p.value("ground", quickSky);
+      for (const char* k : {"sun_azimuth_deg", "sun_elevation_deg"}) {
+        if (!p.contains(k))
+          continue;
+        if (!quickSky)
+          throw std::runtime_error(std::string("`") + k +
+                                   "` places the sun of backdrop: sky; this "
+                                   "still's backdrop is " +
+                                   quickBackdrop);
+        const json& v = p[k];
+        if (!v.is_number() || !std::isfinite(v.get<double>()))
+          throw std::runtime_error(std::string(k) +
+                                   " is an angle in degrees; got " + v.dump());
+      }
+      if (quickSky) {
+        if (p.contains("sun_elevation_deg")) {
+          const double el = p["sun_elevation_deg"].get<double>();
+          if (el <= 0.0 || el > 90.0)
+            throw std::runtime_error(
+                std::format("sun_elevation_deg is the sun's height above the "
+                            "horizon, more than 0 and at most 90; got {}",
+                            el));
+          req.sunElevationDeg = el;
+        } else {
+          req.sunElevationDeg = ui::kDefaultSunElevationDeg;
+        }
+        if (p.contains("sun_azimuth_deg")) {
+          req.sunAzimuthDeg = std::fmod(
+              std::fmod(p["sun_azimuth_deg"].get<double>(), 360.0) + 360.0,
+              360.0);
+        } else if (state.camera) {
+          // Where the studio key stands for this camera, as a path sky
+          // still's sun: over the viewer's left shoulder.
+          glm::vec3 k = conv::StudioRig(state.camera->GetViewMatrix(),
+                                        state.lightsLockedToModel)
+                            .key;
+          k.z = 0.0f;
+          req.sunAzimuthDeg =
+              glm::length(k) > 1e-4f
+                  ? std::fmod(glm::degrees(std::atan2(k.y, k.x)) + 360.0, 360.0)
+                  : 0.0;
+        }
+      }
       const auto t0 = std::chrono::steady_clock::now();
       std::string error, warning;
       ui::RasterFrame frame;
@@ -2973,6 +3042,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
               .count();
       if (req.outlines && frame.lineWeight > 0.0f)
         result.line_weight = frame.lineWeight;
+      result.backdrop = quickBackdrop;
+      if (quickSky)
+        result.sun = remote::StillSun{req.sunAzimuthDeg, req.sunElevationDeg};
       if (!warning.empty())
         result.warnings = std::vector<std::string>{warning};
       return remote::Answer(result);

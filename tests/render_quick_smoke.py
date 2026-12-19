@@ -10,7 +10,8 @@ framebuffer (docs/rendering/still-render.md#quick-mode). What must hold:
 
   - the PNG is exactly W x H, whatever k was;
   - a still of the model is not one colour, and a still of nothing says so;
-  - path-tracer parameters are REFUSED in quick mode, naming the one given,
+  - path-tracer parameters (`samples`, `seed`, the studio and HDRI
+    backdrops) are REFUSED in quick mode, naming the one given,
     and an unknown mode is refused naming the modes;
   - nothing is left changed: it resizes every scene renderer, the SSAO
     targets and the line widths for the capture, so the viewport's next
@@ -24,7 +25,10 @@ framebuffer (docs/rendering/still-render.md#quick-mode). What must hold:
     be drawn 1 px wide at k times the size and averaged down in linear
     light: a third of the viewport's darkness at 2x, a ninth at 4x;
   - `outlines: false` draws none, `line_weight` scales them, and a bad value
-    of either is refused.
+    of either is refused;
+  - `backdrop: sky` draws the sky behind the model and a ground under it,
+    the sun stands still when given, and the viewport is left as it was
+    (docs/rendering/still-render.md#outdoors).
 
 Needs a renderer, not ray tracing, so it runs on llvmpipe too.
 
@@ -227,6 +231,61 @@ def lines_match_the_viewport(d, scratch):
            f"line_weight 0.5 draws lighter ones (ink {ink_half:.1f})")
 
 
+def outdoors(d, scratch):
+    """`backdrop: sky` (docs/rendering/still-render.md#outdoors): the sky
+    behind the model, a ground under it with its shadow, a sun that stands
+    still in the world when given, and the viewport left as it was."""
+    def still(name, **params):
+        out = os.path.join(scratch, name)
+        r = d.request("render_still", {"mode": "quick", "path": out,
+                                       "width": 160, "height": 120,
+                                       "supersample": 1, **params})
+        expect(r.get("ok"), f"{name}: an outdoor quick still renders ({r})")
+        return r, read_png(out)[2]
+
+    # Low enough that the horizon is in the picture.
+    d.request("set_camera", {"eye": [150, -150, 40], "target": [20, 10, 15],
+                             "up": [0, 0, 1]})
+    viewport_shot = os.path.join(scratch, "before-outdoors.png")
+    d.request("screenshot", {"path": viewport_shot})
+    r, sky = still("sky.png", backdrop="sky")
+    expect(r.get("backdrop") == "sky" and r.get("sun"),
+           f"the answer names the backdrop and the sun it used ({r})")
+    top = sky[0][80]
+    expect(top[2] > top[0] + 20,
+           f"the top of the picture is sky, blue over red ({top})")
+    _, viewport = still("viewport.png")
+    expect(viewport[0][80] != top, "and not the viewport's colour")
+
+    # The ground takes the block's shadow; without it the sky's own ground
+    # shows there, unshadowed.
+    _, bare = still("sky-no-ground.png", backdrop="sky", ground=False)
+    expect(any(sky[y][x] != bare[y][x] for y in range(60, 120)
+               for x in range(160)),
+           "ground: false leaves the ground plane out")
+    after = os.path.join(scratch, "after-outdoors.png")
+    d.request("screenshot", {"path": after})
+    expect(sha(after) == sha(viewport_shot),
+           "the viewport draws exactly what it drew before the outdoor "
+           "stills (its lights, its maps and its meshes put back)")
+
+    # Given an azimuth, the sun stands still while the camera goes round;
+    # left out, it stands where the studio key does for this camera.
+    d.request("set_camera", {"eye": [150, -150, 120], "target": [20, 10, 15],
+                             "up": [0, 0, 1]})
+    a, _ = still("sun-a.png", backdrop="sky", sun_azimuth_deg=120)
+    free_a, _ = still("sun-free-a.png", backdrop="sky")
+    d.request("set_camera", {"eye": [-150, -150, 120], "target": [20, 10, 15],
+                             "up": [0, 0, 1]})
+    b, _ = still("sun-b.png", backdrop="sky", sun_azimuth_deg=120)
+    free_b, _ = still("sun-free-b.png", backdrop="sky")
+    expect(a["sun"] == b["sun"] and
+           abs(a["sun"]["azimuth_deg"] - 120) < 1e-9,
+           f"a given sun stays put as the camera turns ({a['sun']})")
+    expect(free_a["sun"]["azimuth_deg"] != free_b["sun"]["azimuth_deg"],
+           "a sun left out turns with the camera, as the studio key does")
+
+
 def main():
     binary = sys.argv[1]
     scratch = tempfile.mkdtemp(prefix="designer_quick_")
@@ -262,10 +321,27 @@ def main():
         expect(sha(before) == sha(after),
                "the viewport draws exactly what it drew before the still")
 
-        for param, value in (("samples", 64), ("seed", 2), ("ground", False),
-                             ("backdrop", "studio")):
+        for param, value in (("samples", 64), ("seed", 2)):
             expect(refused(d, {"mode": "quick", param: value}, param),
                    f"`{param}` is refused in quick mode, by name")
+        for value in ("studio", "environment"):
+            expect(refused(d, {"mode": "quick", "backdrop": value},
+                           "path tracer's"),
+                   f"backdrop {value} is refused in quick mode as the path "
+                   "tracer's")
+        expect(refused(d, {"mode": "quick", "backdrop": "skye"}, "sky"),
+               "an unknown backdrop is refused, naming viewport and sky")
+        expect(refused(d, {"mode": "quick", "sun_azimuth_deg": 90},
+                       "backdrop: sky"),
+               "a sun without the sky is refused")
+        for el in (0, -5, 91):
+            expect(refused(d, {"mode": "quick", "backdrop": "sky",
+                               "sun_elevation_deg": el}, "sun_elevation_deg"),
+                   f"a sun elevation of {el} is refused")
+        expect(refused(d, {"mode": "quick", "ground": "yes"}, "ground"),
+               "ground must be true or false")
+        outdoors(d, scratch)
+        d.request("fit_view", {})
         for value in (0, 0.1, 5, -1, "thick", None):
             expect(refused(d, {"mode": "quick", "line_weight": value},
                            "line_weight"),

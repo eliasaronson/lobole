@@ -3268,6 +3268,15 @@ struct AppState {
     bool outlines = true;
     float lineWeight = 0.0f;
     std::string path = "render.png";
+    // Outdoors (docs/rendering/still-render.md#outdoors): the path tracer's
+    // procedural sky behind the model and lighting it, its sun the key light
+    // standing where `sunAzimuthDeg`/`sunElevationDeg` put it in the WORLD
+    // (degrees; the caller's defaults already applied), and a ground plane
+    // under the scene. Either one fits the shadow map round the camera's
+    // target rather than over the whole scene.
+    bool sky = false;
+    double sunAzimuthDeg = 0.0, sunElevationDeg = 40.0;
+    bool ground = false;
   };
   std::function<bool(const RasterStill&, RasterFrame* out, std::string* error,
                      std::string* warning)>

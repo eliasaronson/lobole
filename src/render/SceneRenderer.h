@@ -48,6 +48,12 @@ struct SceneView {
   // World section planes; the sketch lines and the underlay images ignore
   // them.
   ClipPlaneArray clips = NoClipPlanes();
+  // Where the shadow map looks (ShadowRenderer): xyz a world point, w the
+  // half-size of a box round it. The map's lateral extent is the casters'
+  // box cut down to this one, so a car on a 100 m track is not shadowed at
+  // the track's resolution. w = 0: the whole caster box, as the viewport
+  // has it (docs/rendering/still-render.md#outdoors).
+  glm::vec4 shadowFocus{0.0f};
 };
 
 // The Vulkan viewport and scissor of a SceneView: its rectangle, depth 0..1.

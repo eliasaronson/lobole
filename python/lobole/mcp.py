@@ -2856,11 +2856,11 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
           "face (select_face first).")
 
 
-@_tool("A rendered still of the model, returned as an image; part AND "
+@_tool("A rendered still of the model, as an image; part AND "
        "assembly tabs. Frame with view/fit_view first. mode='quick' (the "
-       "default) is the model as the viewport draws it, in about a "
-       "second; mode='path' is the offline path tracer (needs a "
-       "ray-tracing GPU; the app freezes for the duration). "
+       "default) is the model as the viewport draws it, in a second; "
+       "mode='path' is the offline path tracer (a ray-tracing GPU; the "
+       "app is busy until done). "
        "help('render_still') has the options.",
        more="mode='quick': materials, lights, shadows, ambient "
        "occlusion, outlines, without sketches, gizmos or selection, "
@@ -2868,15 +2868,16 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
        "edge lines and line_weight (0.25-4 px of the output image) "
        "thickens them (quick only). mode='path': samples=64 is a fast "
        "preview, 512+ presentation quality, ground adds a "
-       "shadow-catcher plane. backdrop (path only): 'studio' (a neutral "
-       "sweep), 'environment' (the studio HDRI) or 'sky' (an outdoor sky "
-       "that also lights the model, its sun the key light; "
+       "shadow-catcher plane. backdrop: 'sky' (both modes: an outdoor "
+       "sky that also lights the model, its sun the key light; "
        "sun_azimuth_deg CCW from +X and sun_elevation_deg place the sun, "
-       "defaults derived from the camera and 40). Optional path also "
-       "keeps the PNG.")
+       "defaults from the camera and 40; quick ground is a floor that "
+       "takes the shadows, on with the sky); path only: 'studio' (its "
+       "default) or 'environment' (the studio HDRI); quick only: "
+       "'viewport' (its default). Optional path keeps the PNG.")
 def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  supersample: int = 2, samples: int = 512, seed: int = 1,
-                 ground: bool = True, outlines: bool = True,
+                 ground: bool | None = None, outlines: bool = True,
                  line_weight: float = 0.0, path: str = "",
                  backdrop: str | None = None,
                  sun_azimuth_deg: float | None = None,
@@ -2887,7 +2888,8 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
     # quick still asked for a sky is refused there rather than quietly drawn
     # without one (CLAUDE.md, "Refuse, don't substitute").
     given = _given(backdrop=backdrop, sun_azimuth_deg=sun_azimuth_deg,
-                   sun_elevation_deg=sun_elevation_deg, fit=fit)
+                   sun_elevation_deg=sun_elevation_deg, fit=fit,
+                   ground=ground)
     if mode == "quick":
         extra = {"line_weight": line_weight} if line_weight else {}
         r = _call("render_still", width=width, height=height, mode="quick",
@@ -2895,8 +2897,8 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                   **extra, **given)
     else:
         r = _call("render_still", width=width, height=height, mode=mode,
-                  samples=samples, seed=seed, ground=ground,
-                  outlines=outlines, path=out, **given)
+                  samples=samples, seed=seed, outlines=outlines,
+                  path=out, **given)
     if not r.get("ok"):
         raise RuntimeError("render failed: " + str(r.get("error", "unknown")))
     return Image(path=out)

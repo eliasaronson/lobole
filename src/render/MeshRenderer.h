@@ -12,6 +12,7 @@
 #include "render/VulkanCommon.h" // vkutil::StagingBatch (asset upload batching)
 
 #include <algorithm>
+#include <cmath>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -391,8 +392,34 @@ public:
   // its key from here, with the SceneView the main pass then draws, so the
   // map is rendered from exactly the light the main pass shades with.
   conv::LightRig Rig(const glm::mat4& view) const {
-    return conv::StudioRig(view, m_lightsLocked);
+    conv::LightRig rig = conv::StudioRig(view, m_lightsLocked);
+    if (m_still) {
+      rig.key = m_still->key;
+      rig.envRotation = m_still->envRotation;
+      // The shadow map's roll: any direction off the key does.
+      const glm::vec3 side =
+          std::abs(rig.key.z) < 0.9f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+      rig.up = glm::normalize(side - rig.key * glm::dot(side, rig.key));
+    }
+    return rig;
   }
+  // An outdoor still's light (docs/rendering/still-render.md#outdoors): the
+  // key is the sun, fixed in the world, at `keyScale` times the studio
+  // key's strength, and the environment is turned by `envRotation` (the
+  // sky's maps hold their sun at azimuth 0). Fill and rim stay the rig's.
+  // Set for one capture and cleared after it.
+  struct StillLighting {
+    glm::vec3 key{0.0f, 0.0f, 1.0f};
+    glm::mat3 envRotation{1.0f};
+    float keyScale = 1.0f;
+  };
+  void SetStillLighting(const std::optional<StillLighting>& still) {
+    m_still = still;
+  }
+  // Point the IBL bindings at other maps (the sky's for an outdoor still,
+  // then back). Behind wait-idle only, as RebindAOMap.
+  void RebindIBL(VkImageView irradiance, VkImageView prefilter,
+                 VkImageView brdf, VkSampler envSampler, VkSampler lutSampler);
 
   // Shadow-pass draw list: every visible, non-ghost instance (ghosts don't
   // write depth in the main pass and must not cast), plus the combined
@@ -442,6 +469,7 @@ private:
   // The slot of `id` in a vector of `count`, or SIZE_MAX (not ours).
   size_t SlotOf(uint32_t id, size_t count) const;
 
+  std::optional<StillLighting> m_still;
   // IBL texture handles (owned by IBLTextures; bound into descriptor sets).
   VkImageView m_iblIrradiance = VK_NULL_HANDLE;
   VkImageView m_iblPrefilter = VK_NULL_HANDLE;

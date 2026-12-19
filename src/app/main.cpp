@@ -32,6 +32,7 @@
 #include "imgui_te_engine.h"
 #include "imgui_te_internal.h" // TestsAll, for --gui-test-shuffle
 #endif
+#include "core/Parallel.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteServer.h"
 #include "render/Camera.h"
@@ -50,6 +51,7 @@
 #include "render/ShadowRenderer.h"
 #include "render/SketchRenderer.h"
 #include "render/StockRenderer.h"
+#include "render/ToneCurve.h"
 #include "render/UnderlayRenderer.h"
 #include "render/VulkanCommon.h"
 #include "ui/AppState.h"
@@ -411,6 +413,132 @@ static void AimRenderersBack(const RasterTarget& t,
   }
 }
 
+// An outdoor quick still (docs/rendering/still-render.md#outdoors): the
+// path tracer's sky lighting the model -- the key light IS its sun, fixed in
+// the world, the IBL its maps turned to the sun's azimuth -- and a matte
+// ground under the scene. The shadow map spends itself round the camera's
+// target. What it changed, for EndOutdoorStill to put back.
+struct OutdoorStill {
+  bool sky = false;
+  glm::vec3 sun{0.0f, 0.0f, 1.0f};
+  uint32_t ground = 0; // the ground's mesh instance, 0 = none
+  bool failed = false; // the sky's maps could not be built
+};
+
+static OutdoorStill BeginOutdoorStill(const ui::AppState::RasterStill& req,
+                                      SceneView& view) {
+  OutdoorStill o;
+  if (!req.sky && !req.ground)
+    return o;
+  // The shadow map round what the camera looks at, half as far again on
+  // every side as the camera stands from it.
+  const glm::vec3 target = g_Camera->GetTarget();
+  const float reach = glm::length(g_Camera->GetPosition() - target);
+  view.shadowFocus = glm::vec4(target, 1.5f * std::max(reach, 1e-3f));
+  if (req.sky) {
+    // As MakeStillDesc lights a sky still, and the sky's maps are built for
+    // the elevation rounded as SkyEnvironment rounds it.
+    const double el =
+        glm::radians(std::lround(req.sunElevationDeg * 10.0) / 10.0);
+    const double az = glm::radians(req.sunAzimuthDeg);
+    o.sun = glm::vec3(static_cast<float>(std::cos(el) * std::cos(az)),
+                      static_cast<float>(std::cos(el) * std::sin(az)),
+                      static_cast<float>(std::sin(el)));
+    IBLTextures* sky = SkyEnvironment(req.sunElevationDeg);
+    o.failed = sky == nullptr;
+    if (sky != nullptr) {
+      MeshRenderer::StillLighting light;
+      light.key = o.sun;
+      light.envRotation =
+          glm::mat3(glm::rotate(glm::mat4(1.0f), static_cast<float>(-az),
+                                glm::vec3(0.0f, 0.0f, 1.0f)));
+      light.keyScale = 1.5f; // MakeStillDesc's outdoor key
+      g_MeshRenderer->SetStillLighting(light);
+      g_MeshRenderer->RebindIBL(sky->IrradianceView(), sky->PrefilterView(),
+                                sky->BrdfLutView(), sky->EnvSampler(),
+                                sky->LutSampler());
+      o.sky = true;
+    }
+  }
+  if (req.ground) {
+    // The path tracer's catcher, as a matte floor: just under the scene,
+    // ten diagonals out each way, the colour of the sky's own ground.
+    std::vector<ShadowCaster> casters;
+    glm::vec3 lo, hi;
+    if (g_MeshRenderer->GetShadowCasters(casters, lo, hi)) {
+      const float diag = std::max(glm::length(hi - lo), 1e-3f);
+      const float half = 10.0f * diag;
+      const glm::vec3 c = 0.5f * (lo + hi);
+      const float z = lo.z - 0.001f * diag;
+      const glm::vec3 n = conv::kWorldUpF;
+      std::vector<Vertex3D> quad(4);
+      const glm::vec2 xy[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+      for (int i = 0; i < 4; i++) {
+        quad[i].position =
+            glm::vec3(c.x + half * xy[i].x, c.y + half * xy[i].y, z);
+        quad[i].normal = n;
+      }
+      o.ground = g_MeshRenderer->AddMesh(quad, {0, 1, 2, 0, 2, 3});
+      const glm::vec3 earth =
+          IBLPrecompute::SkyRadiance(glm::vec3(0, 0, -1), o.sun) /
+          std::max(o.sun.z, 0.2f);
+      g_MeshRenderer->SetMeshMaterial(
+          o.ground, glm::clamp(earth, glm::vec3(0.05f), glm::vec3(0.6f)),
+          glm::vec4(0.0f, 0.95f, 0.2f, 0.04f));
+    }
+  }
+  return o;
+}
+
+static void EndOutdoorStill(const OutdoorStill& o) {
+  if (o.sky) {
+    vkDeviceWaitIdle(g_Device);
+    g_MeshRenderer->SetStillLighting(std::nullopt);
+    g_MeshRenderer->RebindIBL(
+        g_IBLTextures->IrradianceView(), g_IBLTextures->PrefilterView(),
+        g_IBLTextures->BrdfLutView(), g_IBLTextures->EnvSampler(),
+        g_IBLTextures->LutSampler());
+  }
+  if (o.ground != 0) {
+    vkDeviceWaitIdle(g_Device);
+    g_MeshRenderer->RemoveMesh(o.ground);
+  }
+}
+
+// Fill what the model does not cover with the sky along each pixel's ray,
+// through the tone curve every picture shares. `rgb` holds the model over
+// transparent black, so a pixel is its colour plus (1 - coverage) of sky:
+// an edge half on the model is half sky, as the MSAA resolve averaged it.
+static void CompositeSky(std::vector<uint8_t>& rgb,
+                         const std::vector<uint8_t>& alpha, uint32_t W,
+                         uint32_t H, const SceneView& view,
+                         const glm::vec3& sun) {
+  if (alpha.size() != size_t(W) * H)
+    return;
+  const glm::mat4 inv = glm::inverse(view.proj * view.view);
+  parallel::For(H, [&](size_t y) {
+    for (uint32_t x = 0; x < W; x++) {
+      const size_t i = size_t(y) * W + x;
+      const float a = alpha[i] / 255.0f;
+      if (a >= 1.0f)
+        continue;
+      const glm::vec2 ndc(2.0f * (x + 0.5f) / W - 1.0f,
+                          2.0f * (y + 0.5f) / H - 1.0f);
+      const glm::vec4 p0 = inv * glm::vec4(ndc, 0.0f, 1.0f);
+      const glm::vec4 p1 = inv * glm::vec4(ndc, 0.5f, 1.0f);
+      const glm::vec3 d =
+          glm::normalize(glm::vec3(p1) / p1.w - glm::vec3(p0) / p0.w);
+      const glm::vec3 sky = IBLPrecompute::SkyRadiance(d, sun);
+      for (int c = 0; c < 3; c++) {
+        const float v =
+            rgb[i * 3 + c] + (1.0f - a) * 255.0f * tone::ToDisplay(sky[c]);
+        rgb[i * 3 + c] =
+            static_cast<uint8_t>(std::clamp(v + 0.5f, 0.0f, 255.0f));
+      }
+    }
+  });
+}
+
 // QUICK render (docs/rendering/still-render.md#quick-mode): the model as the
 // viewport rasterizes it, captured supersampled at k x the requested size
 // into `out` (DownsampleToPng averages it down and writes it). Synchronous;
@@ -473,22 +601,35 @@ static bool CaptureRasterStill(const RasterTarget& t,
       }
     }
   }
-  const AimedCapture aimed = AimRenderersAt(W, H, k, lines);
+  AimedCapture aimed = AimRenderersAt(W, H, k, lines);
+  // Outdoors (docs/rendering/still-render.md#outdoors): the sky's light and
+  // a ground, both undone below.
+  const OutdoorStill outdoor = BeginOutdoorStill(req, aimed.view);
+  VkClearValue clear = t.clear;
+  if (req.sky)
+    clear.color = {{0.0f, 0.0f, 0.0f, 0.0f}}; // coverage 0: the sky's
 
   out->rgb.clear();
   std::string captureError;
   FrameStats stats; // whole frame: there is no chrome in it
+  std::vector<uint8_t> alpha;
   const bool captured = CaptureScreenshot(
       g_Device, g_PhysicalDevice, g_Queue, g_CommandPool, t.pass, t.format, W,
-      H, t.clear,
+      H, clear,
       [&](VkCommandBuffer cb) { RecordModel(cb, t.frame, aimed.view); },
       /*outputPath=*/"", &captureError, g_MSAASamples,
       [&](VkCommandBuffer cb) {
         RecordScenePrepasses(cb, t.frame, aimed.view);
       },
-      &stats, t.finalLayout, 1, {}, &out->rgb);
+      &stats, t.finalLayout, 1, {}, &out->rgb, req.sky ? &alpha : nullptr);
 
+  EndOutdoorStill(outdoor);
   AimRenderersBack(t, aimed.outline);
+  // Lit by the studio instead, it would be a picture of something else.
+  if (outdoor.failed)
+    return fail("the sky's lighting maps could not be built (see the log)");
+  if (captured && req.sky)
+    CompositeSky(out->rgb, alpha, W, H, aimed.view, outdoor.sun);
 
   if (!captured)
     return fail(captureError.empty() ? "the capture failed" : captureError);

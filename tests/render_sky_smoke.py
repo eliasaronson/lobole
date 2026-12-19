@@ -16,7 +16,7 @@ view is a grey sweep, which is what makes the colour mean something. Then
 the sun the reply names — derived, and placed; a camera moved builds no
 other sky (its maps are turned to the sun), and a placed sun stands where
 it was placed — and the refusals: an unknown
-backdrop names all three, a sun without `sky` or in quick mode is refused,
+backdrop names all three, a sun without `sky` is refused in either mode,
 and so is a sun at or under the horizon.
 
 Needs a GPU with ray tracing; skips (77) without one, as the other still
@@ -168,7 +168,7 @@ def main():
                "a sun past the zenith is refused")
         expect(refused(d, {"mode": "quick", "sun_azimuth_deg": 10},
                        "sun_azimuth_deg"),
-               "a sun in quick mode is refused, by name")
+               "a sun in a quick still without the sky is refused, by name")
         return 0
     finally:
         app.terminate()

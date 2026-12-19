@@ -151,6 +151,32 @@ void ShadowRenderer::RecordShadowPass(VkCommandBuffer cb, MeshRenderer& scene,
       mn = glm::min(mn, lp);
       mx = glm::max(mx, lp);
     }
+    // An outdoor still (SceneView::shadowFocus) spends the map round what
+    // the camera looks at: the casters' box cut down, across the light, to
+    // a box round the focus. Along the light the depth range stays the
+    // whole scene's, so a caster outside the focus still shades the inside
+    // of it. A compact model inside the focus box is fitted as before.
+    if (sceneView.shadowFocus.w > 0.0f) {
+      const glm::vec3 fc(sceneView.shadowFocus);
+      const float h = sceneView.shadowFocus.w;
+      glm::vec2 fmn(std::numeric_limits<float>::max()), fmx = -fmn;
+      for (int c = 0; c < 8; c++) {
+        const glm::vec3 corner =
+            fc +
+            h * glm::vec3((c & 1) ? 1 : -1, (c & 2) ? 1 : -1, (c & 4) ? 1 : -1);
+        const glm::vec2 lp(view * glm::vec4(corner, 1.0f));
+        fmn = glm::min(fmn, lp);
+        fmx = glm::max(fmx, lp);
+      }
+      const glm::vec2 lo = glm::max(glm::vec2(mn), fmn);
+      const glm::vec2 hi = glm::min(glm::vec2(mx), fmx);
+      if (lo.x < hi.x && lo.y < hi.y) {
+        mn.x = lo.x;
+        mn.y = lo.y;
+        mx.x = hi.x;
+        mx.y = hi.y;
+      }
+    }
     // Small margin so edge texels and the depth range have slack without
     // wasting resolution (a slack far plane invites peter-panning).
     const glm::vec3 pad = glm::vec3(0.01f * diag + 1e-4f);

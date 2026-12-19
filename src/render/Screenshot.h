@@ -59,10 +59,13 @@ bool CaptureScreenshot(
     FrameStats* stats = nullptr,
     VkImageLayout colorFinalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
     uint32_t repeat = 1, const std::function<void()>& afterEachSubmit = {},
-    std::vector<uint8_t>* pixelsOut = nullptr);
+    std::vector<uint8_t>* pixelsOut = nullptr,
+    std::vector<uint8_t>* alphaOut = nullptr);
 
 // `pixelsOut` (above) receives the frame as tightly packed RGB8 when given;
-// with an empty `outputPath` nothing is written to disk.
+// with an empty `outputPath` nothing is written to disk. `alphaOut` the
+// alpha channel, one byte a pixel: what an outdoor still reads as how much
+// of each pixel the model covers.
 
 // The averaging alone, into `out` ((w / k) x (h / k) RGB8), for a caller
 // that encodes the frame itself. The same average as below; `progress` runs

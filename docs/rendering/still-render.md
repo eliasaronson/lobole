@@ -31,10 +31,15 @@ picture of the model at a chosen size, in one of two modes:
 | `supersample` | quick only: 1-4 | 2 |
 | `line_weight` | quick only: edge width in px of the output, 0.25-4 | the viewport's (1) |
 
-An unknown `mode` or `backdrop` is refused naming the accepted values. The
-path tracer's parameters (`samples`, `seed`, `ground`, `backdrop`, the sun's
-two) are **refused** in quick mode rather than ignored, and `line_weight` in
-path mode. A sun parameter with any backdrop but `sky` is refused, as is an
+In quick mode `backdrop` is `viewport` (the default: the viewport's own
+colour) or `sky`, `ground` is a matte floor (default true with `sky`, false
+otherwise), and the sun's two place the sky's sun as in path mode
+([outdoors](#outdoors)).
+
+An unknown `mode` or `backdrop` is refused naming the accepted values
+(quick names its two, and calls `studio` and `environment` the path
+tracer's). `samples` and `seed` are **refused** in quick mode rather than
+ignored, and `line_weight` in path mode. A sun parameter with any backdrop but `sky` is refused, as is an
 elevation outside (0, 90]. A path reply names its `backdrop`; a sky reply
 also carries the `sun` it was lit by, `{azimuth_deg, elevation_deg}`,
 derived or not. `supersample` outside 1-4, a `line_weight` outside 0.25-4 and an
@@ -291,7 +296,50 @@ only `main.cpp` can provide, reachable from `ui/` and `remote/`.
 the pipelines' MSAA, and `DownsampleToPng` (`render/Screenshot.cpp`) averages
 it down, with an optional progress and cancel flag. k is lowered, with a note
 in the reply, if k·W passes the device's image or framebuffer limit. The
-background is the viewport's.
+background is the viewport's, or the sky ([outdoors](#outdoors)).
+
+### Outdoors
+
+`backdrop: "sky"` in quick mode draws the path tracer's sky behind the model
+and lights the model with it, through the viewport's own renderers
+(`CaptureRasterStill`, `BeginOutdoorStill` in `app/main.cpp`):
+
+- **The light.** As a sky path still: the key light IS the sun, at 1.5 times
+  the studio key, the IBL bindings point at the sky's maps
+  (`SkyEnvironment`, `MeshRenderer::RebindIBL`) turned to the sun's azimuth,
+  and fill and rim stay where the rig puts them
+  (`MeshRenderer::SetStillLighting`; the shadow map reads its key from the
+  same `Rig`). Given `sun_azimuth_deg`, the sun stands still in the world, so
+  a moving camera does not move the light; left out it stands where the
+  studio key stands for this camera, as in a path sky still. The reply
+  carries the `sun` used and the `backdrop`.
+- **The sky behind.** The capture clears to transparent black, so its alpha
+  is how much of each pixel the model covers; every pixel not wholly covered
+  takes the sky along its ray for the rest (`CompositeSky`), the radiance
+  `IBLPrecompute::SkyRadiance` gives -- the function `GenerateSky` fills the
+  path tracer's map with -- through the [tone curve](README.md#tone-mapping),
+  before the average down. An edge half on the model is half sky, as the
+  MSAA resolve made it. For the alpha to be coverage, the blended pipelines
+  (ghost and glass, outlines, underlays) blend alpha "over" (destination
+  factor `ONE_MINUS_SRC_ALPHA`); no colour depends on alpha, and the
+  viewport clears it to 1, so nothing on screen changes.
+- **The ground.** `ground: true` adds a matte quad to the mesh renderer for
+  the capture: just under the scene's casters, ten diagonals out each way
+  as the path tracer's catcher, coloured as the sky's own ground under this
+  sun. It takes the shadow map and the AO; past its edge the sky's ground
+  shows.
+- **The shadow map round the target.** With either, the capture's
+  `SceneView::shadowFocus` is the camera's target and 1.5 times its
+  distance from the eye, and `ShadowRenderer` cuts the map's lateral extent
+  down to that box in light space (the depth range stays the whole scene's,
+  so whatever stands between the sun and the focus still casts). On the
+  Formula Student car over a 100 m track the map went from 5-7 cm texels to
+  about 1.7; a model inside the box is fitted as before. The viewport, and a
+  quick still with neither, are unchanged.
+
+The studio sweep and the HDRI as a background stay the path tracer's.
+When the sky's maps cannot be built the still fails, saying so, rather
+than come back lit by the studio.
 
 ### Lines in a quick still
 
@@ -354,7 +402,12 @@ The still's radiance and G-buffer readbacks use host-cached memory
   still of exactly the requested size, not one colour, in seconds; a
   path-tracer parameter in quick mode is refused naming it, as are bad
   `line_weight` and `outlines` values; the viewport's own screenshot is
-  byte-identical before and after. Then the lines, on a light-grey block at
+  byte-identical before and after. Outdoors: a `backdrop: sky` still has
+  sky at the top where the viewport's has its colour, `ground: false`
+  changes the lower half, a given sun stays at its azimuth as the camera
+  goes round while a derived one turns with it, the viewport is
+  byte-identical after, and the studio and HDRI backdrops, an unknown one,
+  a sun without the sky and an elevation outside (0, 90] are refused. Then the lines, on a light-grey block at
   the viewport's size and camera: a 1x still IS the viewport's screenshot,
   byte for byte, so its `outlines: false` twin is the viewport without lines;
   what the lines take off their bare twin at 2x and 4x is within 10% of the
@@ -367,7 +420,7 @@ The still's radiance and G-buffer readbacks use host-cached memory
   is sky blue and the bottom ground, where the studio still of the same view
   is neither; the reply names the derived sun and an explicit one is used as
   given; an unknown backdrop is refused naming all three, a sun parameter
-  without `sky` or in quick mode is refused, as is an elevation outside
+  without `sky` is refused in either mode, as is an elevation outside
   (0, 90]. Skips (77) without ray tracing.
 - `tests/underlay_show_always_smoke.py` — a pure-red underlay with
   `show_always` is red in a quick still taken with no sketch in edit, and the

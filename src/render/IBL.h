@@ -45,6 +45,10 @@ public:
   // the sun). Deterministic: the same direction gives the same pixels.
   static Image GenerateSky(const glm::vec3& sunToward, int width = 1024,
                            int height = 512);
+  // The same sky's radiance along one world direction `d` (unit, Z up):
+  // what GenerateSky writes at each pixel, and what a quick still behind
+  // the model shows (docs/rendering/still-render.md#outdoors).
+  static glm::vec3 SkyRadiance(const glm::vec3& d, const glm::vec3& sunToward);
 
   const Image& Environment() const { return m_env; } // full-res source HDR
   const Image& Irradiance() const { return m_irradiance; }
