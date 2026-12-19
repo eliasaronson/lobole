@@ -585,8 +585,9 @@ by the same name drift apart without any test noticing:
   made on the frame (`CADShape::DetachedUnlocated`; the motion jobs keep
   theirs between runs,
   docs/assemblies/README.md#background-motion-copies-share-no-shape; the
-  contact report, CAM's deferred outlines and `motion_clearance` take their
-  own).
+  contact report, CAM's deferred outlines, `motion_clearance` and the
+  tessellation job take their own,
+  docs/assemblies/README.md#opening-a-big-assembly).
 - `CADShape` memoizes its bounding box on the shape, so it replaces its shape
   only through `SetShape` (gated).
 - **Nothing on a clock may touch the disk or start a process on the

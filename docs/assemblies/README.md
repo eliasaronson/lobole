@@ -3225,11 +3225,20 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
     57 frames, at most 37 ms in one: build 0.13 s, upload wait 0.12 s,
     picking 3 ms.
   - **A worker meshes a deep copy** of its body (`BRepBuilderAPI_Copy`,
-    no triangulation): the frames run meanwhile, and the document's shape
-    may be meshed on the main thread too (a Derived copy on another tab)
-    or be a boolean's argument, which writes to it
+    no triangulation), taken on the frame when the job starts
+    (`StartTessellationJob`): the frames run meanwhile, and the document's
+    shape may be meshed on the main thread too (a Derived copy on another
+    tab, an in-context ghost, `LookupOrBuildTessellation`'s fallback) or be
+    a boolean's argument, which writes to it
     ([inspect](../inspect/README.md#query-booleans-are-non-destructive)).
-    The copy costs the job about 0.6 s of its 2 s and the frame nothing.
+    A copy READS every face and edge it copies, so taken on the worker it
+    read them while the frame could be writing onto them; the workers now
+    never hold the document's shape (`TessellationJobReads`,
+    `tests/test_tessellation_job.cpp`). One copy per shape, however many
+    parts place it, taken on every core while the frame waits (a copy only
+    reads, and nothing writes to the shape while the frame is there): on the
+    FS car's windowed open (2472 bodies of 560 parts) 0.2 s of the frame,
+    where one thread took 1.1 s.
     Every RPC but `ping`, `frame_stats`, `background_jobs` and
     `cancel_background_job` (`ui::WaitsForTessellation`) waits for the
     jobs before it runs (`FinishTessellationJobs`), so a call that runs the

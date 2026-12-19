@@ -363,9 +363,10 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
 // The assembly sync's tessellation as a JOB: the parts a frame found
 // missing, meshed on worker threads while the frames go on drawing what is
 // ready (docs/assemblies/README.md#opening-a-big-assembly). Each worker
-// meshes a deep copy of its shape, so nothing the job does writes to a shape
-// the document holds. Defined in TessellationCache.cpp; AppState keeps the
-// jobs in flight (tessellationJobs).
+// meshes a deep copy of its shape, taken on the frame when the job starts,
+// so a worker neither writes to nor reads a shape the document holds while
+// the frame may be meshing or cutting it. Defined in TessellationCache.cpp;
+// AppState keeps the jobs in flight (tessellationJobs).
 struct TessellationJob;
 // One part a job finished: its meshes, and the PartStamp it was meshed at --
 // an edit since makes them another version's, and the sync drops them.
@@ -394,6 +395,10 @@ bool WaitTessellationJob(TessellationJob& job, double timeoutMs = -1.0);
 // How many bodies the job meshes, and how long it has run: for the log.
 [[nodiscard]] size_t TessellationJobBodies(const TessellationJob& job);
 [[nodiscard]] double TessellationJobAgeMs(const TessellationJob& job);
+// The TShape of every shape the job's workers read: the job's own copies,
+// none of them a document's.
+[[nodiscard]] const std::vector<const void*>&
+TessellationJobReads(const TessellationJob& job);
 // Stops every job in flight and lets them go: a project replaced (slot ids
 // are reused, and a job's keys would name the new project's parts).
 void CancelTessellationJobs(AppState& state);

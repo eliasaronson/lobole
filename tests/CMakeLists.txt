@@ -65,6 +65,7 @@ add_executable(designer_tests
     test_document.cpp
     test_document_copy.cpp
     test_motion_copies.cpp
+    test_tessellation_job.cpp
     test_determinism.cpp
     test_regen_cache.cpp
     test_parts.cpp

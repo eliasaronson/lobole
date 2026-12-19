@@ -85,6 +85,7 @@
 
 #include <Standard_Failure.hxx> // ...and what it converts faults into
 
+#include "core/Parallel.h"
 #include <BRepBuilderAPI_Copy.hxx> // the job meshes a copy of its shape
 
 #include <atomic>
@@ -701,9 +702,10 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
 // or run a boolean on it, which writes p-curves onto its edges
 // (docs/inspect/README.md#query-booleans-are-non-destructive). So a worker
 // meshes a deep COPY of its shape (BRepBuilderAPI_Copy, geometry and
-// topology in the same order, no triangulation): it reads the document's
-// shape once and writes only to its own. The copy costs a little of the
-// workers' time and none of the frame's.
+// topology in the same order, no triangulation), and the copy is taken HERE,
+// on the frame, when the job starts: a copy reads every face and edge of
+// the shape it copies, and taken on the worker it read them while the frame
+// went on writing onto them. The worker never sees the document's shape.
 struct TessellationJob {
   struct Part {
     PartRenderKey key;
@@ -714,7 +716,7 @@ struct TessellationJob {
   struct Item {
     size_t part = 0;
     size_t body = 0;
-    CADShape shape; // a handle on the document's shape: keeps it alive
+    CADShape shape; // the job's own deep copy of the document's shape
   };
   // Fixed once the workers start; only the slots of `parts` change.
   std::vector<std::unique_ptr<Part>> parts;
@@ -724,6 +726,9 @@ struct TessellationJob {
   size_t threads = 0;
   bool withOutline = false;
   std::chrono::steady_clock::time_point started;
+  double copyMs = 0.0; // the copies, taken on the frame at the start
+  // The TShape of every copy handed to the workers (TessellationJobReads).
+  std::vector<const void*> reads;
 
   std::atomic<size_t> next{0};
   std::atomic<bool> cancel{false};
@@ -765,12 +770,7 @@ struct TessellationJob {
           break;
         Part& part = *parts[item.part];
         try {
-          BRepBuilderAPI_Copy copier(item.shape.GetShape(),
-                                     /*copyGeom=*/Standard_True,
-                                     /*copyMesh=*/Standard_False);
-          if (copier.IsDone())
-            MeshBodyInto(CADShape(copier.Shape()), withOutline,
-                         part.bodies[item.body]);
+          MeshBodyInto(item.shape, withOutline, part.bodies[item.body]);
         } catch (const Standard_Failure& e) {
           LOG_WARN("Tessellation failed for part {}: {}", part.key.part,
                    e.GetMessageString());
@@ -778,7 +778,7 @@ struct TessellationJob {
           LOG_WARN("Tessellation failed for part {}: {}", part.key.part,
                    e.what());
         }
-        item.shape = CADShape(); // the job's hold on it, let go early
+        item.shape = CADShape(); // the copy, let go early
         if (part.remaining.fetch_sub(1) == 1)
           PartDone(item.part);
       }
@@ -786,12 +786,12 @@ struct TessellationJob {
     if (running.fetch_sub(1) == 1) {
       if (!cancel.load())
         LOG_INFO("Tessellation job: {} bodies of {} parts meshed in {:.0f} ms "
-                 "on {} threads",
+                 "on {} threads (copied on the frame in {:.0f} ms)",
                  bodies, parts.size(),
                  std::chrono::duration<double, std::milli>(
                      std::chrono::steady_clock::now() - started)
                      .count(),
-                 threads);
+                 threads, copyMs);
       std::lock_guard<std::mutex> lock(mu);
       cv.notify_all();
     }
@@ -805,7 +805,7 @@ std::shared_ptr<TessellationJob> StartTessellationJob(
   job->started = std::chrono::steady_clock::now();
   job->withOutline = state.outlineRenderer != nullptr;
   std::unordered_map<const void*, size_t> groupOf;
-  std::vector<size_t> empty;
+  std::vector<CADShape> sources; // by group: the document's shape
   for (const auto& [key, doc] : keys) {
     if (job->index.count(key) != 0)
       continue;
@@ -813,7 +813,6 @@ std::shared_ptr<TessellationJob> StartTessellationJob(
     job->index.emplace(key, pi);
     auto part = std::make_unique<TessellationJob::Part>();
     part->key = key;
-    size_t count = 0;
     if (doc != nullptr) {
       part->stamp = PartStamp(*doc);
       const auto& bodies = doc->GetBodies();
@@ -825,21 +824,67 @@ std::shared_ptr<TessellationJob> StartTessellationJob(
             (bodies[bi].reference && !doc->IsReference()) ||
             bodies[bi].IsMesh())
           continue;
+        // One copy per TShape, shared by the items that place it: they run
+        // in sequence on one worker, as before.
         const void* tshape = bodies[bi].shape.GetShape().TShape().get();
         auto [it, fresh] = groupOf.emplace(tshape, job->groups.size());
-        if (fresh)
+        if (fresh) {
           job->groups.emplace_back();
-        job->groups[it->second].push_back({pi, bi, bodies[bi].shape});
-        count++;
+          sources.push_back(bodies[bi].shape);
+        }
+        job->groups[it->second].push_back({pi, bi, CADShape()});
       }
     }
-    part->remaining.store(count);
-    job->bodies += count;
-    if (count == 0)
-      empty.push_back(pi);
     job->parts.push_back(std::move(part));
   }
+  // The copies, on every core while the frame waits: a copy only reads the
+  // document's shape, and nothing writes to it meanwhile, the frame being
+  // here. On the FS car (2472 bodies) one thread took 1.1 s of the frame,
+  // every core 0.2 s.
+  std::vector<CADShape> copies(sources.size());
+  parallel::For(sources.size(), [&](size_t g) {
+    thread_local bool armed = false; // per thread, as in PrewarmTessellations
+    if (!armed) {
+      ArmOccSignalHandlers();
+      armed = true;
+    }
+    try {
+      BRepBuilderAPI_Copy copier(sources[g].GetShape(),
+                                 /*copyGeom=*/Standard_True,
+                                 /*copyMesh=*/Standard_False);
+      if (copier.IsDone())
+        copies[g] = CADShape(copier.Shape());
+    } catch (const Standard_Failure& e) {
+      LOG_WARN("Tessellation copy failed: {}", e.GetMessageString());
+    } catch (...) {
+      // A worker must not throw; the shape is left to the frame below.
+    }
+  });
+  std::vector<size_t> count(job->parts.size(), 0);
+  for (size_t g = 0; g < job->groups.size(); g++) {
+    // A shape that will not copy is not meshed by the job; the frame's own
+    // fallback (LookupOrBuildTessellation) meshes it.
+    if (!copies[g].IsValid()) {
+      job->groups[g].clear();
+      continue;
+    }
+    job->reads.push_back(copies[g].GeometryId());
+    for (TessellationJob::Item& item : job->groups[g]) {
+      item.shape = copies[g];
+      count[item.part]++;
+    }
+  }
+  std::vector<size_t> empty;
+  for (size_t pi = 0; pi < job->parts.size(); pi++) {
+    job->parts[pi]->remaining.store(count[pi]);
+    job->bodies += count[pi];
+    if (count[pi] == 0)
+      empty.push_back(pi);
+  }
   job->finished = std::move(empty);
+  job->copyMs = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - job->started)
+                    .count();
   // Half the cores, capped, as the prewarm measured.
   const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
   const size_t workers =
@@ -892,6 +937,11 @@ bool TessellationJobSpent(const TessellationJob& job) {
 }
 
 size_t TessellationJobBodies(const TessellationJob& job) { return job.bodies; }
+
+const std::vector<const void*>&
+TessellationJobReads(const TessellationJob& job) {
+  return job.reads;
+}
 
 double TessellationJobAgeMs(const TessellationJob& job) {
   return std::chrono::duration<double, std::milli>(
