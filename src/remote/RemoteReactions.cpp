@@ -59,7 +59,7 @@ constexpr MethodDoc ReactionsMethods[] = {
      "loads?:object[], gravity?:bool, acceleration_g?:number[3], "
      "hold?:object[], study?:int>=0, sample?:int>=0, samples?:int[], "
      "case?:int>=0",
-     remote::NoFlags, remote::Returns<MateReactionsAnswer>()},
+     remote::ReadOnly, remote::Returns<MateReactionsAnswer>()},
     {"add_reaction_case",
      "Keep a mate_reactions request as a named reaction case. It is what "
      "a study's mate_reaction load, a mate_reaction requirement and the "
@@ -97,7 +97,7 @@ constexpr MethodDoc ReactionsMethods[] = {
      "sharing a load by least norm), `applied` (the loads' total about the "
      "origin, N and N*mm) and `residual_n`; or `refused`, why it does not "
      "solve now (a mate gone, a run gone stale).",
-     "", remote::NoFlags, remote::Returns<ReactionCasesList>()},
+     "", remote::ReadOnly, remote::Returns<ReactionCasesList>()},
 };
 
 AssemblyDocument& NeedAssembly(ui::AppState& state, const std::string& m) {

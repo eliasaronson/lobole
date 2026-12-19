@@ -87,7 +87,8 @@ static constexpr MethodDoc PrintMethods[] = {
      "override and, per body, what it resolves to (`settings`, a plate's "
      "piece reading its SOURCE part's under the plate's own) with a one-line "
      "description. Read-only; `part` reads any part from any tab.",
-     "part?:string|int", remote::Deferrable,
+     "part?:string|int",
+     remote::Deferrable | remote::ReadOnly | remote::BuildAware,
      remote::Returns<PrintSettingsReport>()},
     {"export_print_job",
      "Write a PRINT JOB: one 3MF Bambu Studio opens and slices. `plates` "

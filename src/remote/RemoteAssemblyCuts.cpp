@@ -80,7 +80,7 @@ static constexpr MethodDoc AssemblyCutMethods[] = {
      "where it is now, each part it `cuts` (path, occurrence, part_id, "
      "removed_mm3) and, for one that removes nothing where the parts now "
      "stand, `error`; `errored` lists those.",
-     "", NoFlags, remote::Returns<AssemblyCutsList>()},
+     "", ReadOnly, remote::Returns<AssemblyCutsList>()},
 };
 
 std::span<const MethodDoc> AssemblyCutMethodDocs() {

@@ -599,8 +599,13 @@ edit made the follow-up wait answers when that solve has run, its `regen`
 then saying what the solve left broken (`AssemblySolveWait`,
 `RemoteUiActions.cpp`): the FS car's open rebuilt a rim's import off the
 frame, and a `set_variable` on another part of the same suspension failed
-on the rim's mate while it built. `heavy_feature_smoke.py`
-(`placed_while_building`) holds it.
+on the rim's mate while it built. The solve an open or a tab switch runs
+on the assembly in front waits the same way
+(`SolveActiveAssemblyUnlessBuilding`), and so does a call that reads the
+assembly meanwhile -- `solve_assembly`, `list_mates`, a move
+([calls while features build](../ui/long-operations.md#calls-while-features-build)).
+`heavy_feature_smoke.py` (`placed_while_building`, `reads_while_building`)
+holds it.
 
 The answer's `regen` names what the follow-up solve left wrong: every mate
 carrying an error (a loop that does not close, holes that no longer line up, a

@@ -244,7 +244,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "with a `sample` names its `study`.",
      "route?:int|string, study?:int, studies?:int[], centreline?:bool, "
      "clearance_to?:any[], directions?:bool",
-     Deferrable, Returns<RouteReport>()},
+     Deferrable | ReadOnly | BuildAware, Returns<RouteReport>()},
     {"route_clip_sites",
      "Where clips can hold a route. Route `route` (id or name) of the "
      "active assembly (docs/assemblies/routing.md#clip-sites); reads only. The "
@@ -293,7 +293,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "width_mm?:number>0, bore_mm?:number>0, "
      "max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, "
      "study?:int, rejected?:bool",
-     Deferrable, Returns<RouteClipSites>()},
+     Deferrable | ReadOnly | BuildAware, Returns<RouteClipSites>()},
     {"clip_route",
      "Places clips along a route. Route `route` (id or name) of the active "
      "assembly (docs/assemblies/routing.md#clip-sites): at each site an "
@@ -358,7 +358,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "solves. One undo step; not in a batch.",
      "opening:int|string", NotInBatch, Returns<OpeningRemoved>()},
     {"list_openings", "The active assembly's openings, and the errored ones.",
-     "", Deferrable, Returns<OpeningList>()},
+     "", Deferrable | ReadOnly | BuildAware, Returns<OpeningList>()},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
      "placement. One undo step brings all three back. Not in a batch: it "
@@ -374,7 +374,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "note}, part_id and occurrence, `configuration` (the one the run was "
      "taken in), and `error` when it does not build where its parts now "
      "stand (its part keeps the last good run).",
-     "", Deferrable, Returns<RouteList>()},
+     "", Deferrable | ReadOnly | BuildAware, Returns<RouteList>()},
     {"list_route_types",
      "The route-type library (docs/assemblies/routing.md#route-types): the "
      "built-in entries, each with the datasheet it came from (`source`, "
@@ -385,8 +385,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "bundle, kg_per_m at od_mm). `kind` narrows to one of those; "
      "`fits_bore_mm` to the entries whose outside diameter passes a bore of "
      "that size.",
-     "kind?:@route_type_kinds, fits_bore_mm?:number>0", Deferrable,
-     Returns<RouteTypes>()},
+     "kind?:@route_type_kinds, fits_bore_mm?:number>0",
+     Deferrable | ReadOnly | BuildAware, Returns<RouteTypes>()},
     {"add_route_type",
      "Add a route type to the project's library (saved in project.json, "
      "undone like a variable): name, kind, od_mm, wall_mm (hose and "

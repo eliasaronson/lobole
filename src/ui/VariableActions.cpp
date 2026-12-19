@@ -138,6 +138,14 @@ std::set<uint64_t>& DeferredSolves() {
   return slots;
 }
 
+// The assemblies whose LOOK -- the solve an open or a tab switch runs on the
+// one in front -- waits for such a build. Apart from DeferredSolves because
+// no call's answer waits on them: an open answers while its features build.
+std::set<uint64_t>& LookDeferredSolves() {
+  static std::set<uint64_t> slots;
+  return slots;
+}
+
 // The name of a part `a` places, anywhere in its subtree, that has a heavy
 // feature waiting or building off the frame; empty when none has.
 std::string PlacedPartBuilding(AppState& state, const AssemblyDocument& a,
@@ -166,15 +174,44 @@ std::vector<std::string> DeferredAssemblySolves(const AppState& state) {
   return names;
 }
 
-void PollDeferredAssemblySolves(AppState& state) {
-  if (DeferredSolves().empty())
+void SolveActiveAssemblyUnlessBuilding(AppState& state) {
+  if (!state.assembly)
     return;
-  const size_t before = DeferredSolves().size();
+  const uint64_t slotId = state.parts[static_cast<size_t>(state.activePart)].id;
+  if (const std::string building =
+          PlacedPartBuilding(state, *state.assembly, PartResolverFor(state),
+                             AssemblyResolverFor(state));
+      !building.empty()) {
+    if (LookDeferredSolves().insert(slotId).second)
+      LOG_INFO("assembly in front is solved once '{}' has built its heavy "
+               "features",
+               building);
+    return;
+  }
+  (void)SolveActiveAssembly(state);
+}
+
+void PollDeferredAssemblySolves(AppState& state) {
+  if (DeferredSolves().empty() && LookDeferredSolves().empty())
+    return;
+  const size_t before = DeferredSolves().size() + LookDeferredSolves().size();
   (void)SolveAssembliesPlacing(state, {});
-  if (DeferredSolves().size() < before)
+  const size_t after = DeferredSolves().size() + LookDeferredSolves().size();
+  if (after < before)
     LOG_INFO("assemblies: {} solved once the heavy features of the parts "
              "they place landed",
-             before - DeferredSolves().size());
+             before - after);
+}
+
+std::vector<std::string> PendingAssemblySolves(const AppState& state) {
+  std::vector<std::string> names;
+  if (DeferredSolves().empty() && LookDeferredSolves().empty())
+    return names;
+  for (const auto& slot : state.parts)
+    if (DeferredSolves().contains(slot.id) ||
+        LookDeferredSolves().contains(slot.id))
+      names.push_back(slot.name);
+  return names;
 }
 
 size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
@@ -224,7 +261,8 @@ size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
           follows = true;
           break;
         }
-    if (!exprsMoved && !follows)
+    const bool looked = LookDeferredSolves().contains(slotId);
+    if (!exprsMoved && !follows && !looked)
       continue;
     // A part it places still builds a heavy feature off the frame: its
     // bodies are those before the feature, so a mate on a face made at or
@@ -233,13 +271,14 @@ size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
     if (const std::string building =
             PlacedPartBuilding(state, *a, partById, asmById);
         !building.empty()) {
-      if (DeferredSolves().insert(slotId).second)
+      if ((exprsMoved || follows) && DeferredSolves().insert(slotId).second)
         LOG_INFO("assembly '{}' is solved once '{}' has built its heavy "
                  "features",
                  state.parts[i].name, building);
       continue;
     }
     DeferredSolves().erase(slotId);
+    LookDeferredSolves().erase(slotId);
     followed += follows ? 1 : 0;
     if (a == state.assembly.get()) {
       (void)SolveActiveAssemblyReport(state);

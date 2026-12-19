@@ -75,8 +75,8 @@ static constexpr MethodDoc DrawingMethods[] = {
     {"list_drawing_sheets",
      "The active drawing's sheets in order: id, name, paper, which is "
      "active, and how many views, dims and notes each holds.",
-     "", remote::NoFlags, remote::Returns<DrawingSheetsAnswer>()},
-    {"list_drawings", "List drawing documents.", "", remote::NoFlags,
+     "", remote::ReadOnly, remote::Returns<DrawingSheetsAnswer>()},
+    {"list_drawings", "List drawing documents.", "", remote::ReadOnly,
      remote::Returns<DrawingListAnswer>()},
     {"set_drawing_view",
      "Edit a view {id, position?, scale?, name?, "
@@ -218,7 +218,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "normalised — a pair's time counts for both of its members, because "
      "leaving out either avoids it. A cached re-projection reports zero, "
      "which is what it spent.",
-     "", remote::NoFlags, remote::Returns<DrawingViewsAnswer>()},
+     "", remote::ReadOnly, remote::Returns<DrawingViewsAnswer>()},
     {"update_drawing",
      "Re-project all views from current geometry. {drawing?} names the sheet. "
      "`budget_s` bounds the WHOLE "
@@ -247,7 +247,7 @@ static constexpr MethodDoc DrawingMethods[] = {
     {"list_drawing_geometry",
      "Projected 2D curves of a view (for picking/dimensioning): `center`, "
      "`radius`, `p1`/`p2` in the view plane, mm at model scale.",
-     "view:int", remote::NoFlags, remote::Returns<DrawingGeometryAnswer>()},
+     "view:int", remote::ReadOnly, remote::Returns<DrawingGeometryAnswer>()},
     {"add_drawing_dim",
      "Add a driven dimension between picked view geometry {view, kind, refs: "
      "[{edge | sil_face: {feature_id, element}, end?: 1 | 2, extreme?, "
@@ -272,7 +272,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      remote::NoFlags, remote::Returns<DrawingDimAdded>()},
     {"remove_drawing_dim", "Remove a dimension by id.", "id:int",
      remote::NoFlags, remote::Returns<ProjectEdit>()},
-    {"list_drawing_dims", "List dimensions with values.", "", remote::NoFlags,
+    {"list_drawing_dims", "List dimensions with values.", "", remote::ReadOnly,
      remote::Returns<DrawingDimsAnswer>()},
     {"add_harness_view",
      "Add a flattened HARNESS view (docs/drawings/README.md#harness-views): "
@@ -402,7 +402,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "naming the frame: remove or change the frame first.",
      "id:int", remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_drawing_notes", "List notes with leader state and table kind.", "",
-     remote::NoFlags, remote::Returns<DrawingNotesAnswer>()},
+     remote::ReadOnly, remote::Returns<DrawingNotesAnswer>()},
 };
 std::span<const MethodDoc> DrawingMethodDocs() { return DrawingMethods; }
 

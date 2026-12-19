@@ -1374,7 +1374,7 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     // A4: an assembly active on open solves immediately (no stamps yet), so
     // mates re-solve on load — the format's stated contract.
     if (state.assembly && AssemblyPartsStale(state))
-      SolveActiveAssembly(state);
+      SolveActiveAssemblyUnlessBuilding(state);
     // The saved study and motion results whose inputs still hash as they
     // did read current (docs/simulation/README.md#studies-as-jobs). The
     // motion results the session held were the previous project's.

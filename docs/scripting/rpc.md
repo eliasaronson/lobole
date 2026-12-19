@@ -104,7 +104,13 @@ index that is always affordable, and the details by area or by name.
   `document_format_version`, the `inspection_contract` version and hash
   (below), and `next`, which says how to go on.
 - **`{area}`** answers that area: its rows, each with its `doc`, `params`
-  (or `params_free_form: true`), `requires_part_doc`, `returns`, `since`,
+  (or `params_free_form: true`), `requires_part_doc`, `read_only` (it
+  changes nothing the instance holds, so a client sends it to an instance
+  another tree started: [the registry](README.md#the-instance-registry)),
+  `answers_while_building` (it answers while heavy features build instead
+  of waiting for them:
+  [long operations](../ui/long-operations.md#calls-while-features-build)),
+  `returns`, `since`,
   `area`, and a `request_schema` for a method with a
   [contract](#typed-contracts); or, for a vocabulary area, its tables. An
   unknown area is refused naming the areas.

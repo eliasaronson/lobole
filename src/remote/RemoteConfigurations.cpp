@@ -58,7 +58,8 @@ static constexpr MethodDoc ConfigurationMethods[] = {
      "`part` (id or name) from any tab. An assembly's mate_overrides give "
      "a held turn as `rotation` (radians) and `rotation_deg` (degrees) and "
      "a held slide as `offset` (mm).",
-     "part?:string|int", remote::NoFlags, remote::Returns<ConfigurationList>()},
+     "part?:string|int", remote::ReadOnly,
+     remote::Returns<ConfigurationList>()},
     {"set_configuration",
      "Edit a configuration's overrides/suppressions. PART: "
      "parameter_overrides [{name, expression}], suppressed_features [ids], "

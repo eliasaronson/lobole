@@ -928,18 +928,73 @@ bool RemoteServer::ConnectionOpen(uint64_t connection) {
 
 namespace {
 
-// A request that reads the active part's geometry while a heavy feature
-// builds waits for it (docs/ui/long-operations.md#heavy-features): answered
-// from the bodies before the feature, it would describe a model the recipe
-// does not make. Dispatched as soon as nothing builds.
+// What a geometry read waits for: the parts building a heavy feature off the
+// frame -- the active one alone (`activeOnly`), or every part of the project
+// -- and, for the latter, the assembly solves left for when they land
+// (ui::PendingAssemblySolves), which the poll runs after the landing.
+std::vector<std::string> PartsBuilding(ui::AppState& state, bool activeOnly) {
+  std::vector<std::string> names;
+  if (activeOnly) {
+    if (state.document && state.document->PendingBuild() != nullptr) {
+      const uint64_t active = ui::ActiveSlotId(state);
+      for (const auto& slot : state.parts)
+        if (slot.id == active)
+          names.push_back(slot.name);
+      if (names.empty())
+        names.emplace_back("the active part");
+    }
+    return names;
+  }
+  if (ui::AnyFeatureBuildPending(state))
+    for (const auto& slot : state.parts)
+      if (const Document* d = ui::FeatureBuildDoc(state, slot.id);
+          d != nullptr && d->PendingBuild() != nullptr)
+        names.push_back(slot.name);
+  for (const std::string& a : ui::PendingAssemblySolves(state))
+    names.push_back("the solve of " + a);
+  return names;
+}
+
+// A request whose answer reads geometry, while a part it may read builds a
+// heavy feature, waits for it
+// (docs/ui/long-operations.md#calls-while-features-build): answered from the
+// bodies before the feature -- a mate on a face that does not exist yet, a
+// still without the wing -- it would
+// describe a model the recipe does not make, and report as errors what is
+// only not built yet. A part method (NeedsPart) reads the active part; any
+// other may read every part (an assembly's, a drawing's, a still's), so it
+// waits while any builds. Dispatched as soon as nothing it may read builds;
+// a cancelled build leaves the feature not built, which the answer says.
 class BuildGate : public remote::Parking {
 public:
+  explicit BuildGate(bool activeOnly) : m_activeOnly(activeOnly) {}
   Next Poll(ui::AppState& state, const remote::RpcParams&, json&) override {
-    if (state.document && state.document->PendingBuild() != nullptr)
-      return Next::Wait;
-    return Next::Dispatch;
+    return PartsBuilding(state, m_activeOnly).empty() ? Next::Dispatch
+                                                      : Next::Wait;
   }
+  std::string Waiting(const ui::AppState& state) const override {
+    std::string names;
+    for (const std::string& n :
+         PartsBuilding(const_cast<ui::AppState&>(state), m_activeOnly))
+      names += (names.empty() ? "'" : ", '") + n + "'";
+    return "heavy features still building, and what waits for them: " + names;
+  }
+
+private:
+  bool m_activeOnly = false;
 };
+
+// Whether `method` waits for builds now, and for which parts (BuildGate).
+std::optional<bool> BuildGateFor(ui::AppState& state,
+                                 const std::string& method) {
+  if (!remote::MethodWaitsForBuilds(method))
+    return std::nullopt;
+  const bool activeOnly =
+      (remote::MethodFlagsOf(method) & remote::NeedsPart) != 0;
+  if (PartsBuilding(state, activeOnly).empty())
+    return std::nullopt;
+  return activeOnly;
+}
 
 // A call that would wait on the main thread for a job's workers -- land a
 // `route` job (its worker joined), or finish the tessellation jobs a big
@@ -1061,10 +1116,6 @@ private:
   json m_params;
   bool m_routes = false; // the last poll found the routes it reads pending
 };
-
-bool ActivePartBuilding(const ui::AppState& state) {
-  return state.document && state.document->PendingBuild() != nullptr;
-}
 
 // A call that left its part with a heavy feature building answers when the
 // build lands, with the regen and digest of the part as built -- the regen
@@ -1687,14 +1738,11 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           ~Caller() { state.rpcConnection = 0; }
         } caller{state};
         state.rpcConnection = parked->request.connection;
-        // A geometry read waits while the active part builds a heavy
+        // A geometry read waits while a part it may read builds a heavy
         // feature (BuildGate, above).
-        if (ActivePartBuilding(state) &&
-            (remote::MethodFlagsOf(parked->request.method) &
-             remote::NeedsPart) &&
-            !(remote::MethodFlagsOf(parked->request.method) &
-              remote::Deferrable))
-          parked->wait = std::make_unique<BuildGate>();
+        if (const std::optional<bool> activeOnly =
+                BuildGateFor(state, parked->request.method))
+          parked->wait = std::make_unique<BuildGate>(*activeOnly);
         if (!parked->wait)
           parked->wait = remote::ParkCamRequest(state, parked->request.method,
                                                 *parked->params);

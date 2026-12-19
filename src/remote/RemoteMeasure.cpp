@@ -448,7 +448,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "is a yes/no riding on a cheap check — contact_report on the same tab "
      "gives the exact gaps. Naming a `body` checks that one and skips the "
      "connectivity pass entirely.",
-     "body?:int, deep?:bool", remote::NeedsPart, Returns<GeometryCheck>()},
+     "body?:int, deep?:bool", remote::NeedsPart | remote::ReadOnly,
+     Returns<GeometryCheck>()},
     {"mass_properties",
      "An open body (a shell or face outside any solid, an open mesh) is "
      "REFUSED, named: it encloses no volume, so it has no mass or centre. "
@@ -547,7 +548,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "(docs/assemblies/README.md#mass-groups).",
      "part?:string|int, body?:int, items?:bool, occurrences?:any[], "
      "excluding?:any[]",
-     remote::NoFlags, Returns<MassProperties>()},
+     remote::ReadOnly, Returns<MassProperties>()},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
     // guessing, so a row that promises a branch nobody wrote is the
@@ -699,7 +700,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "a:object, b?:object, kind?:'distance'|'angle'|'both', "
      "distance_kind?:string, mode?:'exact'|'mesh', within_mm?:number, "
      "part?:string|int",
-     remote::NoFlags, remote::Returns<MeasureAnswer>()},
+     remote::ReadOnly, remote::Returns<MeasureAnswer>()},
     {"frame",
      "The frame of a thing — origin, unit x/y/z, and a column-major 4x4 "
      "`matrix` — in PART space on a part tab, or in WORLD space with "
@@ -716,19 +717,19 @@ static constexpr MethodDoc MeasureMethods[] = {
      "against it and never transcribes a coordinate.",
      "part?:string|int, frame?:string|int|object, feature_id?:int>=0, "
      "element?:string, occurrence?:string|int",
-     remote::NoFlags, remote::Returns<FrameAnswer>()},
+     remote::ReadOnly, remote::Returns<FrameAnswer>()},
     {"geometry_snapshot",
      "Immutable, bounded edge measurements in part coordinates. Requires a "
      "stable part_id and body index; never switches tabs. fields defaults to "
      "center,radius (`radius` and `length_mm` in mm, `center`/`midpoint` "
      "positions in mm); circular filters circles and arcs. max_elements bounds "
      "the edges scanned, before analysis. Revision is process/document scoped.",
-     "part_id, body, circular, fields, max_elements", remote::NoFlags,
+     "part_id, body, circular, fields, max_elements", remote::ReadOnly,
      remote::Returns<GeometrySnapshot>()},
     {"validate_snapshot",
      "Check a geometry snapshot revision. Stale snapshots raise a structured "
      "error; this does not refresh or silently resolve old measurements.",
-     "revision", remote::NoFlags, remote::Returns<SnapshotValid>()},
+     "revision", remote::ReadOnly, remote::Returns<SnapshotValid>()},
     {"list_elements",
      "Stable face/edge names per body (the toponaming handles "
      "measure/fillet/mates use), with a face's `area_mm2`, an edge's "
@@ -794,7 +795,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "part?:string|int, configuration?:string|int, body?:int, entity?:int>=0, "
      "made_by?:string|int, role?:string, via?:string|int, max_faces?:int>=0, "
      "walls?:bool",
-     remote::NoFlags, Returns<ElementList>()},
+     remote::ReadOnly, Returns<ElementList>()},
     {"curve_points",
      "The polyline a Curve3D actually BUILT, sampled to `deflection_mm` "
      "(default 0.1) with the arc length of each point from the start. A bent "
@@ -804,8 +805,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "that reconstructs them owns a second copy of the geometry that can "
      "drift from this one. `curve` names the Curve3D; omit it on a part with "
      "exactly one and it is taken.",
-     "curve?:int, deflection_mm?:number, part?:int|string", Deferrable,
-     Returns<CurvePoints>()},
+     "curve?:int, deflection_mm?:number, part?:int|string",
+     Deferrable | ReadOnly, Returns<CurvePoints>()},
     {"tube_schedule",
      "The cut list and the bend schedule for every tube MEMBER of the part. "
      "It walks the BODIES: a member is a length of tube that EXISTS, so a "
@@ -825,7 +826,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "answer); without that it falls back to a bare R < 1.5 x D and says so "
      "in `tight_rule`. `curve` narrows it to one path. The sheet side's "
      "answer to the same question is list_bends.",
-     "curve?:int, part?:int|string", Deferrable, Returns<TubeSchedule>()},
+     "curve?:int, part?:int|string", Deferrable | ReadOnly,
+     Returns<TubeSchedule>()},
     {"min_radius",
      "The sharpest convex turn of a part's surface "
      "(docs/inspect/README.md#edge-radius) {part?, bodies?: names or "
@@ -855,7 +857,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "(docs/inspect/README.md#covered-by-fasteners).",
      "part?:string|int, bodies?:any[], facing?:number[3], "
      "away_from?:object, within_deg?:number>0, covered_in?:string|int",
-     remote::NoFlags, Returns<MinRadiusRow>()},
+     remote::ReadOnly, Returns<MinRadiusRow>()},
     {"query_geometry",
      "Declarative element query with a built-in assertion: filter faces/"
      "edges by geometry_type, normal/axis (+angle_tol_deg), radius "
@@ -897,7 +899,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "min_area?:number, min_length?:number, near_point?:number[3], "
      "normal?:number[3], on_point?:number[3], part?:int|string, "
      "radius?:number, radius_tol?:number, role?:string, via?:int|string",
-     remote::NoFlags, remote::Returns<GeometryQueryAnswer>()},
+     remote::ReadOnly, remote::Returns<GeometryQueryAnswer>()},
     {"compare_geometry",
      "Boolean-diff similarity: {golden_path} (STEP/BREP reference) vs the "
      "active doc, or {a, b} bodies/occurrences. `metrics`: \"all\" (the "
@@ -926,7 +928,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "a?:int|string, align?:bool, b?:int|string, extra_path?:string, "
      "golden_path?:string, materialize?:bool, metrics?:string, "
      "missing_path?:string",
-     remote::NoFlags, remote::Returns<CompareGeometryAnswer>()},
+     remote::ReadOnly, remote::Returns<CompareGeometryAnswer>()},
     {"clear_geometry_delta",
      "Remove the compare_geometry materialize overlay, leaving the plain "
      "model. Harmless when there is none.",
@@ -969,7 +971,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "not finite, not min < max on every axis, or holding no vertex of the "
      "scan is refused before the job starts.",
      "scan:int, body:int, tolerance_mm?:number>0, box_mm?:object",
-     remote::NeedsPart, Returns<ScanComparison>()},
+     remote::NeedsPart | remote::ReadOnly, Returns<ScanComparison>()},
     {"set_scan_deviation",
      "Show compare_scan's answer as a map on the scan "
      "(docs/inspect/README.md#the-map): its vertices coloured by their "
@@ -1036,7 +1038,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "base_plane?:string, bodies?:any[], direction?:number[3], "
      "enclosed?:bool, loops?:bool, normal?:number[3], offset?:number, "
      "origin?:number[3], part?:int|string, regions?:bool",
-     remote::NoFlags, remote::Returns<SectionAnswer>()},
+     remote::ReadOnly, remote::Returns<SectionAnswer>()},
     {"set_section",
      "Enable/disable the live section clip {base_plane: xy|xz|yz, offset?, "
      "reverse?}. Works on part AND assembly tabs, with filled cut caps on "
@@ -1067,7 +1069,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "cutting), offset, tilt, reverse, visible, and the cut plane "
      "{normal, d}. `uncapped` names the open mesh bodies the cut draws with "
      "no cap: an open mesh has no inside to fill.",
-     "", remote::NoFlags, Returns<SectionList>()},
+     "", remote::ReadOnly, Returns<SectionList>()},
     {"update_section",
      "Change one cut {id, base_plane?, plane_id?, offset? (mm along the "
      "normal), tilt_u?, tilt_v? (degrees), reverse? (false keeps the half "
@@ -1090,7 +1092,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "`host_normal` is the outward normal of the largest planar face the "
      "feature sits in (null when none is planar): the plane a Move Face of "
      "it stays in. Nothing is changed.",
-     "faces:object[]", remote::NeedsPart, Returns<GrownFaces>()},
+     "faces:object[]", remote::NeedsPart | remote::ReadOnly,
+     Returns<GrownFaces>()},
 };
 std::span<const MethodDoc> MeasureMethodDocs() { return MeasureMethods; }
 

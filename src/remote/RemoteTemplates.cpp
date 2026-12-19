@@ -54,7 +54,7 @@ constexpr MethodDoc TemplateMethods[] = {
      "every instance in the project with `template_changed` (true when the "
      "library's template is not the one it expands: update_template_instances "
      "follows it). definition: true adds the saved JSON.",
-     "definition?:bool, name?:string", remote::NoFlags,
+     "definition?:bool, name?:string", remote::ReadOnly | remote::BuildAware,
      remote::Returns<TemplateList>()},
     {"delete_template",
      "Remove a template from the library {name}. Its instances keep the "

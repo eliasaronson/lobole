@@ -80,7 +80,7 @@ constexpr MethodDoc SpringsMethods[] = {
      "(N; a damper's null), solid_length_mm and state (ok, solid, "
      "over_max), or `error` when it does not stand (its part keeps its last "
      "good length). A torsion spring: angle_deg, moment_n_mm (N*mm).",
-     "", NoFlags, Returns<SpringList>()},
+     "", ReadOnly, Returns<SpringList>()},
     {"spring_report",
      "Each spring over motion study `study`'s stored, current run: per "
      "sample its length_mm, length_per_driver (mm per degree or per mm of "
@@ -90,7 +90,7 @@ constexpr MethodDoc SpringsMethods[] = {
      "damper's force needs `driver_speed`: the driver's speed, deg/s for a "
      "turning driver, mm/s for a sliding one. `clean`: no spring refused "
      "at any sample. Changes nothing.",
-     "study:int>=0, driver_speed?:number", NoFlags, Returns<SpringReport>()},
+     "study:int>=0, driver_speed?:number", ReadOnly, Returns<SpringReport>()},
     {"spring_equilibrium",
      "Where the active assembly comes to rest under its springs: the free "
      "revolute, slider and cylindrical mate values (none driven, held or "

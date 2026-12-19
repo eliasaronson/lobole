@@ -2030,6 +2030,12 @@ set_tests_properties(rpc_typed_requests_gate PROPERTIES TIMEOUT 60)
 add_test(NAME rpc_returns_gate
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_returns_gate.py)
 set_tests_properties(rpc_returns_gate PROPERTIES TIMEOUT 60)
+# ReadOnly and BuildAware are earned: a read that changes nothing, an answer
+# honest while heavy features build (docs/ui/long-operations.md
+# #calls-while-features-build).
+add_test(NAME rpc_flags_gate
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_flags_gate.py)
+set_tests_properties(rpc_flags_gate PROPERTIES TIMEOUT 60)
 
 # A struct-backed row's handler answers its struct (remote::Answer), no row
 # goes back to a string, and open data is listed with why

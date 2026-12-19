@@ -1652,7 +1652,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "set_sim_geometry; each shell with what it resolves to now: its "
      "body, faces and walls and what it leaves out) and whether it is the "
      "tab in front.",
-     "subject?:int|string", remote::NoFlags, remote::Returns<SimulationList>()},
+     "subject?:int|string", remote::ReadOnly,
+     remote::Returns<SimulationList>()},
     {"add_simulation",
      "Make another simulation {subject?: a part's or an assembly's tab name "
      "or id (default: the subject of the simulation tab in front, else the "
@@ -1776,7 +1777,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "element_size_mm, faces, edges}], findings: [{kind: edge|face|gap, "
      "body, size_mm, element_size_mm, element?, other_element?, feature?: "
      "{id, name}, suppressible, through?, at_mm}], gaps_skipped?, note?}.",
-     "simulation?:int|string, study?:int", remote::NoFlags,
+     "simulation?:int|string, study?:int", remote::ReadOnly,
      remote::Returns<SimGeometryCheckAnswer>()},
     {"clear_sim_storage",
      "Clear a simulation's stored meshes and results {simulation?}, as its "
@@ -1837,7 +1838,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "a pin's flag, no unit; `thermal_load` is a structural study's "
      "temperature field, `uniform_c` and `stress_free_c` in degrees C or "
      "`from_study`, the thermal study whose field it takes.",
-     "simulation?:int|string", remote::NoFlags, remote::Returns<StudyList>()},
+     "simulation?:int|string", remote::ReadOnly, remote::Returns<StudyList>()},
     {"set_study",
      "Edit study settings (mesh size, materials, solver options). mesh_size "
      "and filter_radius are MILLIMETRES; each of them, volume_fraction and "
@@ -2347,8 +2348,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "iterations of an iterative solve; a direct factorization has no "
      "interruption points and ends first) and drops its answer. A job "
      "id that names no study job, or one that has ended, is refused.",
-     "id?:int, job?:int, study?:int, simulation?:int|string", remote::NoFlags,
-     remote::Returns<StudyCancelled>()},
+     "id?:int, job?:int, study?:int, simulation?:int|string",
+     remote::BuildAware, remote::Returns<StudyCancelled>()},
     {"study_status",
      "Status/progress of a study: {running, job, meshing?, iteration…} "
      "while a job runs, else the cached result's state (with `input_hash`) "
@@ -2373,8 +2374,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "absent while it meshes and assembles); `gpu_declined`, once a GPU "
      "that was offered is not solving it, says why (too little device "
      "memory, or the GPU solve gave up) while it runs on the CPU instead.",
-     "id?:int, job?:int, study?:int, simulation?:int|string", remote::NoFlags,
-     remote::Returns<StudyStatus>()},
+     "id?:int, job?:int, study?:int, simulation?:int|string",
+     remote::ReadOnly | remote::BuildAware, remote::Returns<StudyStatus>()},
     {"study_results",
      "Result summary: {type, elements, nodes, stale} plus a `bodies` "
      "array, one entry PER BODY, because a part study meshes and solves each "
@@ -2611,7 +2612,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(docs/simulation/README.md#a-beam-study-on-calculix).",
      "id?:int, layer_normal?:number[3], members?:string[], nodes?:bool, "
      "rotation?:object, study?:int, simulation?:int|string",
-     remote::NoFlags, remote::Returns<StudyResultAnswer>()},
+     remote::ReadOnly, remote::Returns<StudyResultAnswer>()},
     {"size_members",
      "Size a tube frame's members from stocked sizes "
      "(docs/simulation/README.md#sizing-the-members) {studies: [study ids of "
@@ -2668,7 +2669,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "A size_members search's answer {job?: the job id, else the last one}: "
      "what size_members answered once finished, or {job, running: true, "
      "fraction, label} while it runs. Refused naming the jobs kept.",
-     "job?:int", remote::Deferrable, remote::Returns<SizeMembersAnswer>()},
+     "job?:int", remote::Deferrable | remote::ReadOnly | remote::BuildAware,
+     remote::Returns<SizeMembersAnswer>()},
     {"set_result_display",
      "Choose the result field the VIEWPORT draws, and how far it exaggerates "
      "the deformation {study, field, deform_scale?, mode? (0-based, which "
@@ -2743,7 +2745,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "an assembly study every refusal is this one row). `fix.params` is the "
      "call to make, with null where the caller chooses (a face, a "
      "material). run_study refuses the first of these; this is the list.",
-     "id?:int, study?:int, simulation?:int|string", remote::NoFlags,
+     "id?:int, study?:int, simulation?:int|string", remote::ReadOnly,
      remote::Returns<StudyCheckAnswer>()},
     {"export_study_result",
      "Write a solved study's result as a VTK unstructured grid {id (or "
@@ -2814,7 +2816,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "at?:number[3], case?:int|string, face?:object|string, id?:int, "
      "layer_normal?:number[3], occurrence?:int|string, study?:int, "
      "simulation?:int|string",
-     remote::NoFlags, remote::Returns<StudyProbe>()},
+     remote::ReadOnly, remote::Returns<StudyProbe>()},
     {"export_study_inp",
      "Write the CalculiX deck a STATIC, BUCKLING or THERMAL study would run "
      "{id (or study), "
@@ -2860,7 +2862,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "finite numbers.",
      "at_mm?:number[3], case?:int|string, id?:int, study?:int, "
      "simulation?:int|string",
-     remote::NoFlags, remote::Returns<StudySample>()},
+     remote::ReadOnly, remote::Returns<StudySample>()},
     {"set_topo_ghost", "Toggle the topology-optimization ghost overlay.",
      "on?:bool, study:int, simulation?:int|string", remote::NoFlags,
      remote::Returns<TopoGhost>()},

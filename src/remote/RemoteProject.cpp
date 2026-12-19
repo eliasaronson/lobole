@@ -84,7 +84,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "unsaved changes included — a script that resets between phases means "
      "exactly that, so it is not gated, and `ping` is how a caller checks "
      "which instance and which project it is talking to first.",
-     "", remote::NotInBatch, remote::Returns<remote::ProjectReopened>()},
+     "", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::ProjectReopened>()},
     {"open_project",
      "Open a project {path} (.lob directory, .json file, or a .dsgn -- the "
      "extension before the rename, still read). Returns "
@@ -102,8 +103,10 @@ static constexpr MethodDoc ProjectMethods[] = {
      "stored copy are both gone, a feature the kernel no longer builds), "
      "with a `warning` naming the first; empty when every part built. "
      "building_features[] {part, feature, feature_id}, when present: "
-     "features still building off the frame (get_state's `build`).",
-     "path:string", remote::NotInBatch,
+     "features still building off the frame (get_state's `build`); a "
+     "call that reads geometry waits for them (describe's "
+     "answers_while_building).",
+     "path:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::OpenProjectAnswer>()},
     {"save_project",
      "Save the project to {path, message?, force?, overwrite_lossy?}. "
@@ -122,7 +125,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "saves anyway and its reply carries `warning` listing what was lost. "
      "A save to any other path is never refused for it.",
      "path:string, message?:string, force?:bool, overwrite_lossy?:bool",
-     remote::NotInBatch, remote::Returns<remote::SaveProjectAnswer>()},
+     remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::SaveProjectAnswer>()},
     {"import_parts",
      "Copy parts {path, parts: [name]} from the saved project at `path` "
      "into this one, each under its name, with its features, baked bodies "
@@ -141,7 +145,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "Session revision of all model tabs, plus unresolved occurrence "
      "references. "
      "Use before/after staged validation; any mismatch makes the report stale.",
-     "", remote::NoFlags, remote::Returns<remote::ValidationRevision>()},
+     "", remote::ReadOnly, remote::Returns<remote::ValidationRevision>()},
     {"input_hashes",
      "The input hash of each document, FEM study, motion study and project "
      "variable named -- {documents?: [id], studies?: [{document, study}], "
@@ -163,13 +167,13 @@ static constexpr MethodDoc ProjectMethods[] = {
      "does not exist is refused, naming those that do.",
      "documents?:int[], studies?:object[], motion_studies?:object[], "
      "variables?:string[]",
-     NoFlags, remote::Returns<InputHashesAnswer>()},
+     ReadOnly, remote::Returns<InputHashesAnswer>()},
     {"component_status",
      "Read generated component ownership and a guarded revision by stable "
      "part_id, or find it by namespace/key. Modified means human edits "
      "conflict.",
-     "key?:string, namespace?:string, part_id?:int", remote::NoFlags,
-     remote::Returns<ComponentStatus>()},
+     "key?:string, namespace?:string, part_id?:int",
+     remote::ReadOnly | remote::BuildAware, remote::Returns<ComponentStatus>()},
     {"claim_component",
      "Explicitly assign generated ownership to an existing part. Requires its "
      "current revision; never steals another component's ownership. Undoable.",
@@ -366,44 +370,54 @@ static constexpr MethodDoc ProjectMethods[] = {
      remote::Returns<remote::VisualExportAnswer>(), 1, "io"},
     {"checkpoint_create",
      "Name the current state of the whole project a version {name}.",
-     "name:string", remote::NotInBatch,
+     "name:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::CheckpointCreated>()},
-    {"checkpoint_list", "List named versions.", "", remote::NoFlags,
+    {"checkpoint_list", "List named versions.", "",
+     remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::CheckpointList>()},
     {"checkpoint_restore", "Put the project back to a named version {name}.",
-     "name:string", remote::NotInBatch, remote::Returns<remote::ProjectEdit>()},
+     "name:string", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::ProjectEdit>()},
     {"history_log", "List the project's versions (every save).", "limit?:int",
-     remote::NoFlags, remote::Returns<remote::HistoryLog>()},
+     remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::HistoryLog>()},
     {"history_restore", "Put the project back to a version {commit}.",
-     "commit:string", remote::NotInBatch,
+     "commit:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::ProjectEdit>()},
     {"branch_list", "List separate lines of work, and which one is current.",
-     "", remote::NoFlags, remote::Returns<remote::BranchList>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::BranchList>()},
     {"branch_create", "Start a separate line of work {name, switch?:true}.",
-     "name:string, switch?:bool", remote::NotInBatch,
+     "name:string, switch?:bool", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::BranchAnswer>()},
     {"branch_switch", "Move to a separate line of work {name}.", "name:string",
-     remote::NotInBatch, remote::Returns<remote::BranchAnswer>()},
+     remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::BranchAnswer>()},
     {"branch_merge",
      "Bring {name} into the current line of work. A "
      "'conflicted' status is an outcome, not an error.",
-     "name:string", remote::NotInBatch, remote::Returns<remote::MergeAnswer>()},
+     "name:string", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::MergeAnswer>()},
     {"conflict_list",
      "What two merged versions disagree about, in document "
      "terms — including the duplicate ids git merges "
      "cleanly and never reports.",
-     "", remote::NoFlags, remote::Returns<remote::ConflictList>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::ConflictList>()},
     {"conflict_resolve",
      "Resolve one conflict {path, take: mine|theirs|auto, field?}. 'auto' is "
      "the union merge for an order, a rebuild for derived geometry, and a "
      "renumber for a duplicate id.",
      "field?:string, path:string, take?:'mine'|'theirs'|'auto'",
-     remote::NotInBatch, remote::Returns<remote::ConflictResolved>()},
+     remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::ConflictResolved>()},
     {"merge_finish",
      "Verify the merged project LOADS AND REGENERATES, then "
      "keep it. Refuses with {broken} when it does not.",
-     "", remote::NotInBatch, remote::Returns<remote::ProjectReopened>()},
-    {"merge_abort", "Throw an in-progress merge away.", "", remote::NotInBatch,
+     "", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::ProjectReopened>()},
+    {"merge_abort", "Throw an in-progress merge away.", "",
+     remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::ProjectReopened>()},
     {"set_variable",
      "Add or redefine a variable {name, expression, comment?, "
@@ -419,7 +433,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "comment?:string",
      remote::Deferrable, remote::Returns<remote::SetVariableAnswer>()},
     {"list_variables", "Project variables and the active part's local ones.",
-     "", remote::NoFlags, remote::Returns<VariableList>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<VariableList>()},
     {"set_table",
      "Add or replace a PROJECT table {name, columns: [names], rows, "
      "comment?} (docs/variables/README.md#tables), read in any expression "
@@ -437,7 +452,8 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"list_tables",
      "The project's tables {name?}: every one, or the one named (refused "
      "naming the tables there are).",
-     "name?:string", remote::NoFlags, remote::Returns<TableList>()},
+     "name?:string", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<TableList>()},
     {"delete_table",
      "Delete a project table {name}; refused while any expression reads it "
      "(a variable, a feature or a requirement, naming them), or when there "
@@ -451,8 +467,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "an unrecognised one is refused, naming what is accepted.",
      "angle?:string, length?:string, mass?:string", remote::NoFlags,
      remote::Returns<remote::UnitsAnswer>()},
-    {"get_units", "The active document's display units.", "", remote::NoFlags,
-     remote::Returns<UnitsAnswer>()},
+    {"get_units", "The active document's display units.", "",
+     remote::ReadOnly | remote::BuildAware, remote::Returns<UnitsAnswer>()},
     {"rename_variable",
      "Rename a variable {name, new_name, scope?}, rewriting "
      "every referencing expression, a requirement's included.",
@@ -467,38 +483,40 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"remote_list",
      "The project's remotes, and how far ahead/behind this "
      "branch is.",
-     "", remote::NoFlags, remote::Returns<remote::RemoteList>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::RemoteList>()},
     {"remote_add",
      "Give the project a remote {name?:origin, url}. A shared "
      "project stops committing built geometry.",
-     "name?:string, url:string", remote::NotInBatch,
+     "name?:string, url:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::Done>()},
     {"remote_remove", "Forget a remote {name}.", "name:string",
-     remote::NotInBatch, remote::Returns<remote::Done>()},
+     remote::NotInBatch | remote::BuildAware, remote::Returns<remote::Done>()},
     {"fetch",
      "Bring down refs from {remote?:origin} without touching the "
      "working tree.",
-     "remote?:string", remote::NotInBatch,
+     "remote?:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::FetchAnswer>()},
     {"pull",
      "Fetch {remote?:origin} and merge it in. A 'conflicted' status "
      "is an outcome — see conflict_list. It is also the status of a merge "
      "git calls clean that leaves a project which does not load (both sides "
      "minted the same id); `open_error` then carries the loader's message.",
-     "remote?:string", remote::NotInBatch,
+     "remote?:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::MergeAnswer>()},
     {"push",
      "Send this branch to {remote?:origin}. 'rejected' means someone "
      "else pushed first; pull, then push again.",
-     "remote?:string", remote::NotInBatch,
+     "remote?:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::PushAnswer>()},
     {"clone_project", "Clone {url} into {path} and open it.",
-     "path:string, url:string", remote::NotInBatch,
+     "path:string, url:string", remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::CloneAnswer>()},
     {"autosave_now",
      "Autosave every dirty document immediately, ignoring "
      "the interval; returns how many were written.",
-     "", remote::NotInBatch, remote::Returns<remote::AutosaveNow>()},
+     "", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::AutosaveNow>()},
     {"autosave_status",
      "Which documents have autosaved work waiting to be "
      "recovered. Also `unsaved_offer`: the never-saved work a stopped "
@@ -511,33 +529,35 @@ static constexpr MethodDoc ProjectMethods[] = {
      "a slot with no record), and `offered` whether File > Open Recent > "
      "Unsaved work lists it (a windowed instance's, or one with no record). "
      "open_project on a `path` opens that work untitled and dirty.",
-     "", remote::NoFlags, remote::Returns<remote::AutosaveStatus>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::AutosaveStatus>()},
     {"project_changed_on_disk",
      "Has anything else written to the project since it was opened or last "
      "saved? (a terminal command, another editor, a second instance)",
-     "", remote::NoFlags, remote::Returns<remote::ChangedOnDisk>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::ChangedOnDisk>()},
     {"create_folder",
      "Create a bottom-tab-bar folder {folder}, empty. Display grouping only "
      "— ids, references and storage are unaffected. Idempotent.",
-     "folder:string", remote::NoFlags,
+     "folder:string", remote::BuildAware,
      remote::Returns<remote::FolderCreated>()},
     {"move_to_folder",
      "Put tabs in a folder: {part, folder}. `part` is a name/id/index or an "
      "ARRAY of them (parts, assemblies and drawings alike); folder \"\" "
      "moves them back to the top level. The folder must already exist, so a "
      "typo is an error instead of a new folder.",
-     "folder:string, part:int|string|any[]", remote::NoFlags,
+     "folder:string, part:int|string|any[]", remote::BuildAware,
      remote::Returns<remote::FolderMoved>()},
     {"rename_folder",
      "Rename folder {folder} to {new_name}, members and "
      "all. Renaming onto an existing folder MERGES them "
      "(reported as merged:true).",
-     "folder:string, new_name:string", remote::NoFlags,
+     "folder:string, new_name:string", remote::BuildAware,
      remote::Returns<remote::FolderRenamed>()},
     {"dissolve_folder",
      "Remove folder {folder}; its tabs return to the top level. Documents "
      "are never deleted with their folder — see delete_part for that.",
-     "folder:string", remote::NoFlags,
+     "folder:string", remote::BuildAware,
      remote::Returns<remote::FolderDissolved>()},
 };
 std::span<const MethodDoc> ProjectMethodDocs() { return ProjectMethods; }

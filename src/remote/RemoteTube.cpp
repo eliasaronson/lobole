@@ -67,7 +67,8 @@ static constexpr MethodDoc TubeMethods[] = {
      "where that number came from. With no rules set it answers null and "
      "lists what IS stocked, so a picker built from it cannot offer a size "
      "set_tube_rules would refuse.",
-     "part?:int|string", remote::Deferrable,
+     "part?:int|string",
+     remote::Deferrable | remote::ReadOnly | remote::BuildAware,
      remote::Returns<TubeRulesAnswer>()},
     {"check_frame",
      "Is this frame a TRUSS, and can its nodes be built? On the member "
@@ -86,7 +87,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "frame is, which is a beam model's question, and whether a PANEL braces "
      "a bay, which a floor or a firewall does as surely as a diagonal. So an "
      "empty `violations` is not a claim that the frame is stiff.",
-     "part?:int|string", remote::Deferrable,
+     "part?:int|string", remote::Deferrable | remote::ReadOnly,
      remote::Returns<TubeCheckAnswer>()},
     {"export_members",
      "Write one STEP per tube MEMBER into {dir}, each file named for its "
@@ -133,7 +134,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "what this build cannot answer — ovality and springback belong to the "
      "tooling and the machine, which it has no model of — so an empty "
      "`violations` cannot be read as 'all clear' on those.",
-     "part?:int|string", remote::Deferrable,
+     "part?:int|string", remote::Deferrable | remote::ReadOnly,
      remote::Returns<TubeCheckAnswer>()},
 };
 

@@ -19,6 +19,9 @@ twice for an add_feature. Now, over the RPC:
 - a reopen in the same session reuses the build (no job);
 - an open that rebuilds it, cancelled, answers with the feature not built
   (`regen.unbuilt`, state `cancelled`), and build_feature builds it.
+- while an open's rebuild builds it, a call that reads geometry
+  (solve_assembly, list_mates, bom) waits and answers the model as built,
+  and one that does not (ping, a tab switch, get_state) answers at once.
 
 LOBOLE_TEST_HEAVY_FORCE sends every Delete Face to a job (a bore is two
 faces, far under the estimate) and LOBOLE_TEST_HEAVY_DELAY_MS holds the
@@ -263,6 +266,7 @@ def main():
                 expect("is built" in str(e), f"refusal: {e}")
             other.close()
         placed_while_building(binary, tmp)
+        reads_while_building(binary, tmp)
     print("heavy_feature_smoke: OK")
 
 
@@ -343,6 +347,69 @@ def placed_while_building(binary, tmp):
         mates = d.call("list_mates")["mates"]
         expect(all(not m.get("error") for m in mates),
                f"a mate left in error after the build landed: {mates}")
+        other.close()
+
+
+
+def reads_while_building(binary, tmp):
+    """A call whose answer reads geometry waits while a part it may read
+    builds (docs/ui/long-operations.md#calls-while-features-build). After the
+    FS car's open, solve_assembly reported 36 errored mates ("holes have no
+    partner", faces that "no longer exist") and a residual of 3917.8 mm; a
+    minute later, 0 and 2.3e-13. A call that does not read it -- ping, the
+    jobs, a tab switch, get_state, which reports the build -- answers at
+    once. Each waiting call is on a connection of its own: a parked request
+    holds only its own connection's later ones."""
+    project = os.path.join(tmp, "rig.lob")
+    for root, dirs, _ in os.walk(project):
+        for name in dirs:
+            if name == "geometry":
+                shutil.rmtree(os.path.join(root, name))
+    with launch(binary, env=env(5000)) as app:
+        d = app.client
+        other = Client.wait_for(app.port)
+        rows = {r["name"]: r for r in d.call("describe", all=True)["methods"]}
+        expect(not rows["solve_assembly"]["answers_while_building"] and
+               rows["get_state"]["answers_while_building"] and
+               rows["get_state"]["read_only"] and
+               not rows["solve_assembly"]["read_only"],
+               "describe's read_only / answers_while_building")
+        opened, jobs = pipelined(app.port, [
+            ("open_project", {"path": project}), ("background_jobs", {})])
+        expect("result" in opened, f"open_project failed: {opened}")
+        expect([j for j in jobs["result"]["jobs"] if j["kind"] == "feature"],
+               f"the open's rebuild is not a job by the next call: {jobs}")
+        # Answered at once while it builds.
+        d.call("set_active_part", part="Rig")
+        other.call("ping")
+        other.call("list_parts")
+        base = other.call("get_state", part="Part 1")
+        expect(any(f.get("build") in ("building", "waiting")
+                   for f in base["features"]),
+               f"get_state does not say what builds: {base['features']}")
+        expect(feature_jobs(other), "a call that reads no geometry waited")
+        # Each waits for the build, and answers the model as built.
+        clients = [Client.wait_for(app.port) for _ in range(3)]
+        calls = [Call(clients[0], "solve_assembly", {}),
+                 Call(clients[1], "list_mates", {}),
+                 Call(clients[2], "bom", {})]
+        time.sleep(1.0)
+        expect(feature_jobs(other) and
+               all(c.thread.is_alive() for c in calls),
+               "a geometry read answered while a part it reads builds")
+        for c in calls:
+            c.join()
+            expect(c.error is None, f"failed: {c.error}")
+        expect(not feature_jobs(other), "answered before the build landed")
+        solved = calls[0].result
+        expect(solved.get("errored_mates", 0) == 0 and
+               not solved.get("errors"),
+               f"solve_assembly reported mates broken by a part not built "
+               f"yet: {solved}")
+        expect(all(not m.get("error") for m in calls[1].result["mates"]),
+               f"list_mates: {calls[1].result}")
+        for c in clients:
+            c.close()
         other.close()
 
 

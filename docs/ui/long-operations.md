@@ -695,9 +695,9 @@ or Shell tries the size asked, and then the size its refusal named, a build
 no store holds until it has run (`sdk_smoke`'s braced panel). A
 batch commits and builds it as any heavy
 feature, and a call whose own build fails is refused then, the batch
-rolled back. While the active part builds, every request that
-reads its geometry -- a `NeedsPart` method that is not `Deferrable` --
-waits (`BuildGate`), so no answer describes the bodies before the feature;
+rolled back. A call that reads geometry while a part it may read
+builds waits for it ([below](#calls-while-features-build)), so no answer
+describes the bodies before the feature;
 `get_state` answers at once, with each feature's `build` (`building`,
 `waiting`, `cancelled`) and `regen.unbuilt`, which also makes `regen.ok`
 false. `build_feature {feature_id}` asks for a cancelled one. An
@@ -738,6 +738,60 @@ coming, none held), `direct/cancelling_a_heavy_delete_undoes_it`,
 knob `LOBOLE_TEST_HEAVY_FORCE` / `LOBOLE_TEST_HEAVY_DELAY_MS`
 (`heavy::SetTestOptions`) sends every heavy-capable feature to a job and
 holds its worker first.
+
+### Calls while features build
+
+An open answers before its heavy features have built: the FS car's
+bodywork and wing build for about a minute after `open_project`
+returns. Answered from the bodies before them, `solve_assembly` reported
+36 errored mates ("holes have no partner", faces that "no longer exist")
+and a residual of 3917.8 mm, `set_occurrence_flexible` and
+`set_display_pose` 18-32 bodywork errors, and `render_still` drew the car
+without its wing and sidepods -- a minute later, 0 errors and 2.3e-13.
+Each answered as if the model were final.
+
+So the dispatcher holds a call, before anything of it runs, while a part
+it may read builds (`BuildGate`, `src/remote/RemoteUiActions.cpp`), and
+dispatches it once they have landed; the answer is the model as built, a
+cancelled build leaving the feature not built, which `regen` says. Which
+parts: the active one for a part method (`NeedsPart`); every part of the
+project for any other, since an assembly, a drawing, a still or a BOM may
+read any. Which calls, by kind (`remote::WaitsForBuilds`, the MethodDoc
+row's flags):
+
+| kind | while a part it may read builds | e.g. |
+|---|---|---|
+| a read of geometry, a solve, a still, an export | **waits**, then answers the model as built | `solve_assembly`, `list_mates`, `measure`, `mass_properties`, `bom`, `render_still`, `screenshot`, `export_step` |
+| an edit that is not `Deferrable` | **waits**, then runs: its answer (a solve's mates, a digest) reads the model | `set_occurrence_flexible`, `set_display_pose`, `set_occurrence_transform`, `add_mate` |
+| an edit that queues behind the build (`Deferrable`, not `ReadOnly`) | runs at once, and **answers when the build lands** (`BuildWait`, `AssemblySolveWait`) | `add_feature`, `modify_feature`, `set_variable` |
+| `BuildAware`: reads no part geometry, reports the build, or waits only for the builds it reads | **answers at once** | `ping`, `background_jobs`, `cancel_background_job`, `get_state` (its `build` and `regen.unbuilt`), tab switches, open/save/undo, the history and git, settings, job status polls; the route reads, which `RoutesItReadsPending` holds for the builds of the routes they read |
+| a UI action | goes to the GUI at once: its Cancel must stay clickable | `menu_click`, `item_click` |
+
+What the calls would read is kept honest too. The solve an open runs on
+the assembly in front (and a tab switch on one whose parts moved) is left,
+while a part it places builds, to `ui::PollDeferredAssemblySolves`, which
+runs it once they have landed (`ui::SolveActiveAssemblyUnlessBuilding`):
+solved at the open, the mates held the errors above until something solved
+them again. A held call waits for that solve as well as for the builds.
+
+Waiting is the default: a new method waits until its row says
+`BuildAware`, so no new reader arrives answering from half-built geometry.
+The flag is earned: `tests/rpc_flags_gate.py` fails a `BuildAware` row
+whose branch reads bodies, an assembly's flattening, a measurement or a
+capture, unless it names why its answer is honest (`get_state` reports the
+build; an undo that leaves its part building answers when it lands).
+`describe` publishes the column as `answers_while_building`. The wait is
+as long as the build, which `cancel_background_job {kind: "feature"}`
+(or the GUI's Cancel) ends; a long one gets the parked request's log line
+naming the parts ("heavy features still building in 'Bodywork'"). A parked
+call holds only its own connection's later calls, so another connection's
+`ping` or `get_state` answers meanwhile. Once nothing builds, the check is
+one walk of the parts' pending builds per call: on the FS car opened built
+(24 assemblies), two A/B rounds against the build before it put the medians
+of `ping`, `list_occurrences`, `list_mates` and `solve_assembly` within the
+noise of a shared machine (9.1 against 9.2 ms for `list_occurrences`, the
+others lower on the new build). `heavy_feature_smoke.py::reads_while_building`
+holds it over the RPC.
 
 ## What is not on the registry
 

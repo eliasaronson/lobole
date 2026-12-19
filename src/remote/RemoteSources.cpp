@@ -52,7 +52,8 @@ static constexpr MethodDoc SourcesMethods[] = {
      "`effective` bought | made | unsourced (a standard part is bought, its "
      "`designation` the part number), and for a made part the `output` "
      "found or what is `missing` (docs/assemblies/README.md#part-sources).",
-     "part?:int|string", Deferrable, remote::Returns<PartSourceAnswer>()},
+     "part?:int|string", Deferrable | ReadOnly | BuildAware,
+     remote::Returns<PartSourceAnswer>()},
     {"check_sources",
      "Is every part of an assembly bought or made, with what makes it? "
      "(docs/assemblies/README.md#part-sources) One row per BOM row "
@@ -72,7 +73,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "listed not_checked, never passed. `ok` only when every row passes; "
      "`failing` names the rows that do not. The `sourced` requirement "
      "reads this.",
-     "assembly?:int|string", NoFlags, remote::Returns<SourcesCheck>()},
+     "assembly?:int|string", ReadOnly, remote::Returns<SourcesCheck>()},
     {"set_part_mass",
      "Say what a whole PART weighs (docs/inspect/README.md#a-parts-mass): "
      "mass_g (grams), or from_source: true -- the catalogue_mass_g its "

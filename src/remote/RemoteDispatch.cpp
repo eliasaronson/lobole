@@ -425,15 +425,17 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "argument the index -- the areas (session, modeling, sketch, assembly, "
      "studies, cam, ..., and the vocabularies feature_types, materials and "
      "enums), each with one line and its method or entry names. {area} "
-     "answers that area's rows (doc, params, requires_part_doc, returns, "
-     "request_schema) or its vocabulary tables; an unknown area is refused "
+     "answers that area's rows (doc, params, requires_part_doc, read_only, "
+     "answers_while_building, returns, request_schema) or its vocabulary "
+     "tables; an unknown area is refused "
      "naming the areas. {query} answers the rows whose name or first "
      "sentence holds every word of it, case ignored, and the feature types "
      "it names. {method} narrows to that method's row alone; an unknown "
      "method is refused naming close matches. {all: true} is every row and "
      "every vocabulary at once, for a program that reads the whole surface. "
      "One of the four at most.",
-     "method?:string, area?:string, query?:string, all?:bool", remote::NoFlags,
+     "method?:string, area?:string, query?:string, all?:bool",
+     remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::DescribeAnswer>()},
     {"ping",
      "Liveness check; returns {ok, app, port, pid, mode, ui_actions, "
@@ -486,7 +488,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "that has since been rebuilt on disk: it will keep serving the OLD "
      "code, which is indistinguishable from a missing feature or a "
      "regression unless you ask.",
-     "", remote::NoFlags, remote::Returns<remote::PingAnswer>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::PingAnswer>()},
     {"crash_reports",
      "The crash reports on this machine, newest first: one folder each under "
      "the state dir's crashes/, made at start-up from a session that ended "
@@ -502,7 +505,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "on software rendering (renderer-fallback.json, the failure it "
      "recorded), else null. Read-only, and "
      "nothing is ever sent anywhere.",
-     "", remote::Deferrable, remote::Returns<remote::CrashReportsAnswer>()},
+     "", remote::Deferrable | remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::CrashReportsAnswer>()},
     {"debug_crash",
      "Crash this process on purpose, to test crash reports end to end after "
      "edits have been made (--crash-test crashes before there are any): "
@@ -521,7 +525,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment.",
      "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|"
      "'heap_corruption'|'sigpipe'",
-     remote::NotInBatch, remote::Returns<remote::DebugCrashAnswer>()},
+     remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::DebugCrashAnswer>()},
     {"debug_fault",
      "Fail on purpose, the ways a handler can, so the tests that judge a "
      "failure can be shown to see it (tests/hostile_params_smoke.py "
@@ -547,7 +552,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "kind:'out_of_range'|'json_out_of_range'|'bad_optional_access'|"
      "'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|"
      "'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'",
-     remote::NoFlags, remote::Returns<remote::DebugFaultAnswer>()},
+     remote::BuildAware, remote::Returns<remote::DebugFaultAnswer>()},
     {"debug_returns",
      "Answer a key this row does not declare, on purpose, so the server's "
      "check of its own answers can be shown to catch it "
@@ -557,7 +562,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "/result/undeclared, alone or as a batch's call; any other sends it. "
      "Refused unless the app was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in "
      "its environment.",
-     "", remote::NoFlags, remote::Returns<remote::DebugReturnsAnswer>()},
+     "", remote::BuildAware, remote::Returns<remote::DebugReturnsAnswer>()},
     {"background_jobs",
      "Every long operation running off the frame, as {jobs: [{id, kind, label, "
      "fraction, cancellable, elapsed_seconds}]}. `fraction` is -1 when the "
@@ -618,13 +623,14 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "panel's -- made once it lands; cancelled, it is not made). Empty "
      "when nothing is running. Not the CAM job document -- that is "
      "list_job_parts.",
-     "", remote::NoFlags, remote::Returns<remote::BackgroundJobsAnswer>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::BackgroundJobsAnswer>()},
     {"cancel_background_job",
      "Ask every job of {kind} to stop; returns {asked}. A job with no "
      "interruption points (a `cam` pass) finishes the piece it is on and "
      "starts nothing further; the answer says `cancellable: false` for it. "
      "Refuses a kind that is not running, naming what is.",
-     "kind:string", remote::NoFlags,
+     "kind:string", remote::BuildAware,
      remote::Returns<remote::CancelJobAnswer>()},
     {"get_state",
      "Full snapshot: features (with errors), bodies (volume_mm3, solids, the "
@@ -648,18 +654,20 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "sizes in mm: pitch_diameter, tip_diameter, root_diameter, "
      "axial_pitch, length, centre_distance, throat_diameter, "
      "tip_crest_diameter, face_width, worm_pitch_diameter).",
-     "part?:string|int", remote::NoFlags,
+     "part?:string|int", remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::GetStateAnswer>()},
     {"undo",
      "Undo one step (assembly snapshot history on an assembly tab). On a "
      "part tab the answer carries the bodies' `digest` (as add_feature's: "
      "each body's volume and bbox, and the delta), `feature_count` and the "
      "part's `revision`, so what the step gave back needs no get_state.",
-     "", remote::NotInBatch, remote::Returns<remote::UndoAnswer>()},
+     "", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::UndoAnswer>()},
     {"redo",
      "Redo one step; on a part tab with the bodies' `digest`, "
      "`feature_count` and `revision`, as undo.",
-     "", remote::NotInBatch, remote::Returns<remote::RedoAnswer>()},
+     "", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::RedoAnswer>()},
 };
 
 // The viewport: camera, picks, captures and renders.
@@ -691,7 +699,7 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "(eye to target), where it would fix none.",
      "direction?:number[3], distance?:number, eye?:number[3], "
      "target?:number[3], up?:number[3]",
-     remote::NoFlags, remote::Returns<remote::SetCameraAnswer>()},
+     remote::BuildAware, remote::Returns<remote::SetCameraAnswer>()},
     {"orient_to_face",
      "Look straight at the selected face. Draws: starts a --headless "
      "instance's renderer, refused as no_renderer when none can be had and "
@@ -768,7 +776,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
     {"rt_build", "Build ray-tracing acceleration structures.", "",
      remote::NeedsRenderer, remote::Returns<remote::RtBuildAnswer>()},
     {"set_render_options", "Toggle shadows/SSAO/quality options.",
-     "shadow_map?:int, shadows?:bool, ssao?:string", remote::NeedsRenderer,
+     "shadow_map?:int, shadows?:bool, ssao?:string",
+     remote::NeedsRenderer | remote::BuildAware,
      remote::Returns<remote::RenderOptionsAnswer>()},
     {"renderer_start",
      "Start the renderer if it is not up, and say how it went: answers "
@@ -778,7 +787,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "instance render\" without drawing. Refused as no_renderer when no "
      "device holds (renderer.unavailable says why) or LOBOLE_RENDERER=none "
      "(docs/rendering/README.md#starting-the-renderer-when-first-asked).",
-     "", remote::NeedsRenderer, remote::Returns<remote::RendererStatusRow>()},
+     "", remote::NeedsRenderer | remote::BuildAware,
+     remote::Returns<remote::RendererStatusRow>()},
     {"frame_stats",
      "Frame-time statistics over the last {window} frames (default 240): "
      "fps, avg/p50/p95/max ms and the update|ui|wait|record|present split; "
@@ -798,7 +808,8 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "to measure a pass, since the encode between saved captures leaves the "
      "GPU idle enough to drop its clocks.",
      "hud?:bool, renders?:int, reset?:bool, window?:int>=1",
-     remote::NeedsRenderer, remote::Returns<remote::FrameStatsAnswer>()},
+     remote::NeedsRenderer | remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::FrameStatsAnswer>()},
 };
 
 // The user's preferences, keymap and layout.
@@ -808,7 +819,8 @@ static constexpr remote::MethodDoc kSettingsMethods[] = {
      "graphics devices this machine offers) is empty on a --headless "
      "instance until its renderer is up: reading the preferences never "
      "starts it.",
-     "", remote::NoFlags, remote::Returns<remote::GetSettingsAnswer>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::GetSettingsAnswer>()},
     {"set_settings",
      "Change user preferences {key: value, ...}; persists (in safe mode, "
      "for the session only: settings.json is not written). A gpu_device "
@@ -821,30 +833,34 @@ static constexpr remote::MethodDoc kSettingsMethods[] = {
      "crashed a start) and rebuilds onto it when the ladder now puts it "
      "first, answering the same way; a device that is not skipped is "
      "refused, naming those that are.",
-     "*", remote::NotInBatch, remote::Returns<remote::SetSettingsAnswer>()},
+     "*", remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::SetSettingsAnswer>()},
     {"get_keymap",
      "The keyboard bindings (docs/ui/keybindings.md): every command with "
      "its context, label, current chord and default, plus any conflicts. "
      "{context: \"sketch\"} narrows it. A context binding SHADOWS a global "
      "one with the same chord — that is how N is Coincident while sketching "
      "and align-to-face everywhere else.",
-     "context?:string", remote::NoFlags,
+     "context?:string", remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::GetKeymapAnswer>()},
     {"set_keybinding",
      "Rebind one command: {command: \"part.fillet\", chord: \"Shift+B\"}. "
      "An empty chord unbinds it; {reset: true} restores the default. "
      "Persists. Escape/Enter/Delete/arrows are fixed and have no command.",
-     "chord?:string, command:string, reset?:bool", remote::NotInBatch,
+     "chord?:string, command:string, reset?:bool",
+     remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::KeybindingAnswer>()},
-    {"reset_layout", "Reset the dock layout.", "", remote::NotInBatch,
-     remote::Returns<remote::Done>()},
+    {"reset_layout", "Reset the dock layout.", "",
+     remote::NotInBatch | remote::BuildAware, remote::Returns<remote::Done>()},
 };
 
 // The project's tabs.
 static constexpr remote::MethodDoc kTabMethods[] = {
     {"add_part", "Add a new empty part tab.", "name?:string",
-     remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
-    {"add_assembly", "Add an assembly tab.", "name?:string", remote::NotInBatch,
+     remote::NotInBatch | remote::BuildAware,
+     remote::Returns<remote::TabAnswer>()},
+    {"add_assembly", "Add an assembly tab.", "name?:string",
+     remote::NotInBatch | remote::BuildAware,
      remote::Returns<remote::TabAnswer>()},
     {"list_parts",
      "List project TABS — every one, with `type`: part | assembly | "
@@ -852,9 +868,10 @@ static constexpr remote::MethodDoc kTabMethods[] = {
      "sweep that filed 'everything list_parts returned and nothing else "
      "claimed' into a Fasteners folder put the engine and the carburettor "
      "there. Filter on `type` unless you mean all five.",
-     "", remote::NoFlags, remote::Returns<remote::ListPartsAnswer>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<remote::ListPartsAnswer>()},
     {"rename_part", "Rename a part.", "new_name:string, part:string|int",
-     remote::NoFlags, remote::Returns<remote::TabAnswer>()},
+     remote::BuildAware, remote::Returns<remote::TabAnswer>()},
 };
 
 // Driving the GUI as a user does: each goes on the ImGui queue (UiAction).
@@ -865,7 +882,7 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "List the menu bar's contents: no {path} = the top-level "
      "menus, {path: \"File\"} = that menu's items (submenu: "
      "true = walk deeper). The menu closes again.",
-     "path?:string", remote::UiAction,
+     "path?:string", remote::UiAction | remote::ReadOnly,
      remote::Returns<remote::MenuItemsAnswer>()},
     {"key_press",
      "Send a key chord, e.g. \"Ctrl+Z\". It goes to the focused text field "
@@ -915,7 +932,8 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "UI test tier: list what the popup of {ref|id} holds "
      "(submenu: true = address its children as "
      "\"Parent/Child\"), then close it.",
-     "button?:int, ref^target:string, id^target:int", remote::UiAction,
+     "button?:int, ref^target:string, id^target:int",
+     remote::UiAction | remote::ReadOnly,
      remote::Returns<remote::PopupItemsAnswer>()},
     {"item_combo",
      "UI test tier: choose {value} in the combo {ref|id} "
@@ -930,7 +948,7 @@ static constexpr remote::MethodDoc kUiMethods[] = {
      "32-byte buffer, so a long one is CUT — `label_truncated` "
      "says so, and the numeric `id` is the handle item_click "
      "always accepts.",
-     "depth?:int, ref?:string", remote::UiAction,
+     "depth?:int, ref?:string", remote::UiAction | remote::ReadOnly,
      remote::Returns<remote::UiItemsAnswer>()},
     {"scroll_panel",
      "UI test tier: scroll a docked panel {window, to: top|bottom|<y>}; "
@@ -2295,6 +2313,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       entry.area = MethodArea(d.name);
       entry.doc = d.doc;
       entry.requires_part_doc = (d.flags & remote::NeedsPart) != 0;
+      entry.read_only = (d.flags & remote::ReadOnly) != 0;
+      entry.answers_while_building = !remote::WaitsForBuilds(d.flags);
       // "" = takes nothing; "*" = a free-form spec read opaquely, where
       // the strict unknown-key check is off and prose is the only guide.
       const std::string ps = d.params ? d.params : "";
@@ -4370,6 +4390,11 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
 
 namespace remote {
 uint8_t MethodFlagsOf(const std::string& method) { return MethodFlags(method); }
+
+bool MethodWaitsForBuilds(const std::string& method) {
+  const MethodDoc* d = FindMethod(method);
+  return d != nullptr && WaitsForBuilds(d->flags);
+}
 
 bool EnsureRenderer(ui::AppState& state, std::string* why) {
   if (!state.startRenderer) // the window: built before the first request

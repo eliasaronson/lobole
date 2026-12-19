@@ -13,10 +13,9 @@ docs/assemblies/routing.md#over-a-motion, #checks, #solving-off-the-frame.
   advice per failing sample, built as the motion builds it.
 - `directions` on a hard line says why there is no row.
 - With a part a route's stop sits on still building a heavy feature
-  (LOBOLE_TEST_HEAVY_FORCE and a held worker), a route edit, a route read
-  and get_state of the route's part wait for it and answer the routes
-  solved after it -- not the run from before -- and a move that could not
-  solve them says so in its own answer (`routes_pending`).
+  (LOBOLE_TEST_HEAVY_FORCE and a held worker), a move of an occurrence, a
+  route edit, a route read and get_state of the route's part wait for it
+  and answer the routes solved after it -- not the run from before.
 - The same build holds nothing that does not read those routes: list_routes
   of an assembly whose routes do not touch the building part, get_state of
   an ordinary part and of that assembly's route part answer while it
@@ -296,11 +295,13 @@ def waits_for_builds(binary):
             moved = other.call("set_occurrence_transform", occurrence=ph,
                                transform={"position": [300, 160, 0],
                                           "orientation": [0, 0, 0, 1]})
-            building = bool(feature_jobs(other))
-            if building:
-                expect("routes_pending" in moved.get("solve", moved) or
-                       "routes_pending" in moved,
-                       f"the move says its routes wait: {moved}")
+            # The move reads the parts it places: it waits for the build
+            # (docs/ui/long-operations.md#calls-while-features-build), and
+            # answers with its routes solved, not pending.
+            expect(not feature_jobs(other) and
+                   "routes_pending" not in moved.get("solve", moved) and
+                   "routes_pending" not in moved,
+                   f"the move answered before the build landed: {moved}")
             listed = other.call("list_routes")["routes"][0]
             expect(not feature_jobs(other),
                    "list_routes answered once the build landed")

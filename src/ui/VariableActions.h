@@ -67,6 +67,18 @@ size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
 void PollDeferredAssemblySolves(AppState& state);
 [[nodiscard]] std::vector<std::string>
 DeferredAssemblySolves(const AppState& state);
+// The solve an open or a tab switch runs on the assembly in front whose parts
+// moved (AssemblyPartsStale): run now, or -- while a part it places still
+// builds a heavy feature -- left to PollDeferredAssemblySolves, which solves
+// it once they have landed. Solved against the bodies before the feature, a
+// mate on a face made at or after it reads as broken (the FS car's open: 36
+// errored mates that were only not built yet).
+void SolveActiveAssemblyUnlessBuilding(AppState& state);
+// Every assembly whose solve waits for builds to land, by name: an edit's
+// follow-up (DeferredAssemblySolves) and an open's or a tab switch's look.
+// What a call that reads an assembly waits for besides the builds.
+[[nodiscard]] std::vector<std::string>
+PendingAssemblySolves(const AppState& state);
 
 // What the gate a project-variable edit ran took (SyncProjectScope runs it
 // once the parts have regenerated, before the assemblies placing them are

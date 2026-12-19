@@ -86,7 +86,8 @@ namespace remote {
 static constexpr MethodDoc AssemblyMethods[] = {
     {"set_active_part",
      "Switch the active tab {part: name|id|index} (legacy: name, index).",
-     "part?:string|int, name?:string|int, index?:int>=0", remote::NotInBatch,
+     "part?:string|int, name?:string|int, index?:int>=0",
+     remote::NotInBatch | remote::BuildAware,
      remote::Returns<ActiveTabAnswer>()},
     {"delete_part",
      "Delete a part/assembly/drawing tab {part: name|id|index} (legacy: "
@@ -144,7 +145,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "where it actually sits, which get_state cannot give you because its "
      "boxes are in the part's own space. For a single named point or axis "
      "use `frame` with an occurrence instead.",
-     "bounds?:bool", remote::NoFlags, remote::Returns<OccurrenceList>()},
+     "bounds?:bool", remote::ReadOnly, remote::Returns<OccurrenceList>()},
     {"set_occurrence_transform",
      "Set an occurrence's world transform {id, transform: {position, "
      "orientation [x,y,z,w] OR rotate {axis, angle_deg}}}. Either half may "
@@ -538,7 +539,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "its poses (offset in mm, ball_rotation [x,y,z,w]), its last "
      "solve's errors "
      "(docs/assemblies/README.md#errors-inside-a-flexible-placement).",
-     "path?:int[]|null", remote::NoFlags, remote::Returns<MateList>()},
+     "path?:int[]|null", remote::ReadOnly, remote::Returns<MateList>()},
     {"list_patterns",
      "Every hole pattern the active assembly places "
      "(docs/assemblies/README.md#pattern-mates): `path` and `occurrence` "
@@ -550,7 +551,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "parts, the pattern `mate` on it, and `error` when it did not "
      "regenerate. `occurrences` [id|name] lists only the patterns under "
      "those top-level occurrences.",
-     "occurrences?:any[]", remote::NoFlags, remote::Returns<PatternList>()},
+     "occurrences?:any[]", remote::ReadOnly, remote::Returns<PatternList>()},
     {"add_relation",
      "Couple two mates' degrees of freedom {type: "
      "gear|chain|rack|screw|linear|cam|freewheel|click|worm|intermittent|"
@@ -799,7 +800,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "sub-assembly relations, each `error` its last solve's there (a "
      "cam's lift as add_relation takes it, degrees against mm or "
      "degrees).",
-     "path?:int[]|null", remote::NoFlags, remote::Returns<RelationList>()},
+     "path?:int[]|null", remote::ReadOnly, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id?:int", remote::NoFlags,
      remote::Returns<SelectedAnswer>()},
     {"solve_assembly",
@@ -1045,7 +1046,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "wires, length_mm, mass_g, routes}]: each wire type, colour and part "
      "number's cut lengths summed, the spool usage "
      "(docs/assemblies/routing.md#the-bom).",
-     "", remote::NoFlags, remote::Returns<BomAnswer>(), 1, "bom"},
+     "", remote::ReadOnly, remote::Returns<BomAnswer>(), 1, "bom"},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
      "is wrong with it (docs/parts/README.md). A length derived from other "
@@ -1097,7 +1098,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "model mm)}: what a rule about which screws hold what reads.",
      "loads?:object|object[], slip_friction?:number, occurrences?:any[], "
      "stacks?:bool",
-     remote::NoFlags, remote::Returns<FastenerCheckAnswer>(), 1,
+     remote::ReadOnly, remote::Returns<FastenerCheckAnswer>(), 1,
      "standard_parts"},
     {"set_fastener_preload",
      "States how a placed screw is tightened. "
@@ -1147,7 +1148,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(what was measured, and how much came from the kept answers)}. The "
      "assembly panel marks the top-level occurrences holding a floating "
      "part.",
-     "ground?:any[], occurrences?:any[]", remote::NoFlags,
+     "ground?:any[], occurrences?:any[]", remote::ReadOnly,
      remote::Returns<AttachmentCheck>()},
     {"add_bearing",
      "Place an ISO 15 ball bearing in the active assembly where told "
@@ -1186,7 +1187,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "d_a_max_mm for the shaft shoulder, D_a_max_mm for the housing's, "
      "r_a_max_mm for either fillet; SKF's, null where SKF prints none), so "
      "the shoulders are modelled inside them.",
-     "min_bore_mm?:number, series?:string", remote::NoFlags,
+     "min_bore_mm?:number, series?:string", remote::ReadOnly,
      remote::Returns<BearingList>(), 1, "standard_parts"},
     {"list_spherical_bearings",
      "The radial spherical plain bearings this build carries "
@@ -1198,7 +1199,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "alpha_deg (tilt angle), r1_min_mm, r2_min_mm, mass_kg (the "
      "catalogue's)}. A bore past the largest is refused saying how far the "
      "table reaches.",
-     "min_bore_mm?:number", remote::NoFlags,
+     "min_bore_mm?:number", remote::ReadOnly,
      remote::Returns<SphericalBearingList>(), 1, "standard_parts"},
     {"add_spherical_bearing",
      "Place a radial spherical plain bearing in the active assembly where "
@@ -1231,7 +1232,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "end), thread_length_mm (l1 male, l3 female), alpha_deg, mass_kg}, "
      "smallest bore first.",
      "male?:bool, min_bore_mm?:number, right_hand?:bool, thread?:string",
-     remote::NoFlags, remote::Returns<RodEndList>(), 1, "standard_parts"},
+     remote::ReadOnly, remote::Returns<RodEndList>(), 1, "standard_parts"},
     {"add_rod_end",
      "Place a rod end in the active assembly where told "
      "(docs/parts/README.md#rod-ends). `designation` as list_rod_ends "
@@ -1301,8 +1302,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "and the standard's thickness range), housing, hex and torques. "
      "`fits_od_mm` narrows to the ranges holding that diameter, `band_mm` "
      "to one band.",
-     "band_mm?:number, fits_od_mm?:number", remote::Deferrable,
-     remote::Returns<HoseClampList>(), 1, "standard_parts"},
+     "band_mm?:number, fits_od_mm?:number",
+     remote::Deferrable | remote::ReadOnly, remote::Returns<HoseClampList>(), 1,
+     "standard_parts"},
     {"add_retaining_ring",
      "Place a DIN 471 (external, for a shaft) or DIN 472 (internal, for a "
      "bore) retaining ring in the active assembly where told "
@@ -1359,7 +1361,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "generator models a journal long enough for its groove and land (B + "
      "m + n past a shoulder) before cutting it. An unknown standard is "
      "refused naming din471 and din472.",
-     "min_size_mm?:number, standard:string", remote::NoFlags,
+     "min_size_mm?:number, standard:string", remote::ReadOnly,
      remote::Returns<RetainingRingList>(), 1, "standard_parts"},
     {"fit_bearing",
      "Put a bearing on a picked SEAT and mate it there "
@@ -1425,7 +1427,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "never a pass.",
      "catalog?:string, designation?:string, hash?:string, "
      "occurrence:int, revision?:string",
-     remote::NoFlags, remote::Returns<SeatCheck>(), 1, "standard_parts"},
+     remote::ReadOnly, remote::Returns<SeatCheck>(), 1, "standard_parts"},
     {"set_hand_names",
      "What a part's two hands are called where they are listed apart -- the "
      "BOM, balloons, a drawing's opposite-hand note {part: name|id, "
@@ -1456,7 +1458,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
     {"remove_exploded_view", "Remove an exploded view.",
      "id:int, expect_revision?:revision", remote::NoFlags,
      remote::Returns<ProjectEdit>()},
-    {"list_exploded_views", "List exploded views.", "", remote::NoFlags,
+    {"list_exploded_views", "List exploded views.", "", remote::ReadOnly,
      remote::Returns<ExplodedViewList>()},
     {"set_explode_step",
      "Add/edit an explode step (occurrence + offset). `offset` is a [x, y, z] "
@@ -1520,7 +1522,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "with `world_mm`, where it is now (the solved placement of what it "
      "rides on), or `why` it cannot be placed. A sub-assembly's own items "
      "are its own (open it), and are weighed through each placement of it.",
-     "", remote::NoFlags, remote::Returns<MassItemsList>(), 1, "bom"},
+     "", remote::ReadOnly, remote::Returns<MassItemsList>(), 1, "bom"},
     {"set_mass_groups",
      "State the groups the active assembly's mass is read in "
      "(docs/assemblies/README.md#mass-groups): {groups: [{id?, name, members: "
@@ -1545,7 +1547,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
     {"get_mass_groups",
      "The active assembly's mass groups as set_mass_groups states them, "
      "each member with its name.",
-     "", remote::NoFlags, remote::Returns<MassGroupsAnswer>(), 1, "bom"},
+     "", remote::ReadOnly, remote::Returns<MassGroupsAnswer>(), 1, "bom"},
     {"set_assembly_sequence",
      "State the order the active assembly goes together in, and how "
      "(docs/assemblies/README.md#assembly-sequences): {steps: [{occurrence: "
@@ -1589,7 +1591,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "each step with its occurrence's name (a group's `names`, a pose's "
      "`mate_name`s, and its mate's); a number bound to the variables "
      "carries its `<key>_expr` beside it.",
-     "", remote::NoFlags, remote::Returns<AssemblySequenceAnswer>()},
+     "", remote::ReadOnly, remote::Returns<AssemblySequenceAnswer>()},
 };
 std::span<const MethodDoc> AssemblyMethodDocs() { return AssemblyMethods; }
 

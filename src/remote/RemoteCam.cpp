@@ -104,7 +104,7 @@ constexpr MethodDoc kCamMethods[] = {
      "rotary?, holding?, tools}. A setup names one and EMBEDS a copy of it; "
      "set_cam_setup "
      "{machine} puts one on a setup.",
-     "", remote::NoFlags, remote::Returns<CamMachines>()},
+     "", remote::ReadOnly | remote::BuildAware, remote::Returns<CamMachines>()},
     {"save_machine",
      "Write a machine to the store {machine: {name, post?, travel?: {min: "
      "[x,y,z], max: [x,y,z]}, fit_arcs?, has_rotary_axis?, rapid_feed?, "
@@ -181,7 +181,7 @@ constexpr MethodDoc kCamMethods[] = {
      "with `why`, never substituted) and `placements`, each {setup, id, pos, "
      "rot_z, enabled, frame, clamped_per_part}. The id is what an operation "
      "target and a placement name.",
-     "job?:int|string", remote::NoFlags, remote::Returns<CamJobParts>()},
+     "job?:int|string", remote::ReadOnly, remote::Returns<CamJobParts>()},
     {"check_layout",
      "How the parts are arranged in the stock {job?, setup?}. Per placement: "
      "`fit` -- `inside`, `partly_outside` (hanging over an edge) or "
@@ -195,7 +195,7 @@ constexpr MethodDoc kCamMethods[] = {
      "not while you drag: a sheet is laid out THROUGH states like these. The "
      "refusal lands again at cam_toolpath and cam_post, where the mistake "
      "becomes G-code.",
-     "job?:int|string, setup?:int", remote::NoFlags,
+     "job?:int|string, setup?:int", remote::ReadOnly,
      remote::Returns<CamLayout>()},
     {"set_job_placement",
      "Where a part sits in the stock {setup, part, pos?: [x,y], rot_z?, "
@@ -288,7 +288,7 @@ constexpr MethodDoc kCamMethods[] = {
      "stock's margin, bottom_margin and size, a fixture box's width and "
      "height, and the machine's travel are mm; feed_plunge and rapid_feed "
      "mm/min; tip_angle degrees.",
-     "job?:int|string", remote::NoFlags, remote::Returns<CamSetups>()},
+     "job?:int|string", remote::ReadOnly, remote::Returns<CamSetups>()},
     {"set_cam_setup",
      "Change a setup {id, name?, machine?: name, post?, safe_z?, "
      "lay_face_up?: {feature_id, "
@@ -620,7 +620,7 @@ constexpr MethodDoc kCamMethods[] = {
      "sample_step_mm_expr?:string, stepdown_expr?:string, "
      "stepover_expr?:string, stock_to_leave_expr?:string, "
      "top_z_expr?:string, width_mm_expr?:string, z_step_mm_expr?:string",
-     remote::NoFlags, remote::Returns<CamOpDerived>()},
+     remote::ReadOnly, remote::Returns<CamOpDerived>()},
     {"cam_toolpath",
      "Generate toolpaths for a setup {setup, async?} without writing a file: "
      "per operation, the move count, cut length (mm, the tool TIP's path: "

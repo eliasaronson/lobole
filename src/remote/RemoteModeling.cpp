@@ -1459,8 +1459,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(its chain's own scatter), on_cut (the pieces fit's own three tests "
      "still pass)}. A traced entity whose section was removed is not "
      "listed. Read-only. Refused for a sketch with no section.",
-     "sketch_id:int>=1", remote::NeedsPart, remote::Returns<SectionFitAnswer>(),
-     1, "sketch"},
+     "sketch_id:int>=1", remote::NeedsPart | remote::ReadOnly,
+     remote::Returns<SectionFitAnswer>(), 1, "sketch"},
     {"sketch_candidates",
      "What the geometry traced over a sketch's section nearly is "
      "(docs/sketching/README.md#relations-the-scan-supports): each traced "
@@ -1479,7 +1479,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "and nominal_mm/_deg}. A relation the sketch already holds is not "
      "listed. Read-only. Refused for a sketch with no section, or nothing "
      "traced over it (trace_section).",
-     "sketch_id:int>=1, max_sigmas?:number>0", remote::NeedsPart,
+     "sketch_id:int>=1, max_sigmas?:number>0",
+     remote::NeedsPart | remote::ReadOnly,
      remote::Returns<SketchCandidatesAnswer>(), 1, "sketch"},
     {"accept_candidates",
      "Add sketch_candidates' rows as ordinary constraints and driving "
@@ -1682,7 +1683,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "changes. `part` (name or id) lints another part than the active one. "
      "Run it after building a part from literals; extract_variables "
      "{reuse: true} binds the literal findings.",
-     "part?:int|string", remote::NoFlags,
+     "part?:int|string", remote::ReadOnly,
      remote::Returns<CheckLiteralsAnswer>()},
     {"extract_variables",
      "Turn the active part's literal dimensions into named variables with "

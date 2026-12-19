@@ -1069,6 +1069,13 @@ struct DescribeMethod {
   std::string area;
   std::string doc;
   bool requires_part_doc;
+  // Changes nothing the instance holds (MethodFlag ReadOnly): what a client
+  // still sends to an instance another tree or a human started.
+  bool read_only;
+  // Answers while heavy features build without waiting for them
+  // (MethodFlag BuildAware); every other method waits while a part it may
+  // read builds, except an edit that queues behind the build.
+  bool answers_while_building;
   std::optional<bool> params_free_form;
   std::optional<std::vector<std::string>> params;
   std::optional<std::string> returns;
@@ -1077,9 +1084,9 @@ struct DescribeMethod {
   std::optional<remote::AnyValue> returns_schema;
   std::optional<remote::AnyValue> result_schema;
 };
-LOBOLE_RESULT(DescribeMethod, name, area, doc, requires_part_doc,
-              params_free_form, params, returns, since, request_schema,
-              returns_schema, result_schema)
+LOBOLE_RESULT(DescribeMethod, name, area, doc, requires_part_doc, read_only,
+              answers_while_building, params_free_form, params, returns, since,
+              request_schema, returns_schema, result_schema)
 
 struct DescribeInspectionContract {
   int version;

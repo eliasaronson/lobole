@@ -19,7 +19,7 @@ const MethodDoc docs[] = {
      "record's bore_diameter, outer_diameter, width and seat limits "
      "(shaft_min/max, housing_min/max, shoulder_min/max, fillet_radius_max) "
      "are mm.",
-     "options:object, path:string", NotInBatch,
+     "options:object, path:string", NotInBatch | ReadOnly,
      remote::Returns<CatalogPreview>()},
     {"import_catalog",
      "Install the exact previewed file as an immutable catalog revision. "
@@ -31,7 +31,7 @@ const MethodDoc docs[] = {
     {"list_catalogs",
      "List project catalog revisions and resolution status, without private "
      "record data.",
-     "", remote::NoFlags, remote::Returns<CatalogList>()},
+     "", remote::ReadOnly | remote::BuildAware, remote::Returns<CatalogList>()},
     {"query_catalog",
      "Get a designation or a page (limit <=100) of records from a resolved "
      "catalog. Optional hash pins the expected content. Missing references "
@@ -41,7 +41,7 @@ const MethodDoc docs[] = {
      "next_offset is a record index, null after the last page.",
      "catalog:string, hash?:string, revision:string, "
      "designation?:string, limit?:int>=0, offset?:int>=0",
-     remote::NoFlags, remote::Returns<CatalogQuery>()},
+     remote::ReadOnly, remote::Returns<CatalogQuery>()},
     {"catalog_requirements",
      "Preview bearing-seat limits against explicit measurements in mm: "
      "shaft_diameter, housing_diameter, shoulder_diameter, fillet_radius. "
@@ -50,7 +50,7 @@ const MethodDoc docs[] = {
      "minimum and observed are mm.",
      "catalog:string, hash?:string, revision:string, "
      "designation:string, measurements?:object",
-     remote::NoFlags, remote::Returns<CatalogRequirements>()},
+     remote::ReadOnly, remote::Returns<CatalogRequirements>()},
     {"export_catalog",
      "Export a versioned catalog package as reference metadata or embedded "
      "data. mode is required. Embedded export is refused for reference-only "

@@ -6,6 +6,7 @@
 #include "ui/DrawingActions.h"
 #include "ui/MotionActions.h" // AdoptSavedMotionResults
 #include "ui/RendererSync.h"
+#include "ui/VariableActions.h" // SolveActiveAssemblyUnlessBuilding
 #include "ui/ViewActions.h"
 
 #include "core/Units.h"
@@ -1298,7 +1299,7 @@ void SetActivePart(AppState& state, size_t index) {
   // parts regenerated since its last solve re-solves it, so mates track part
   // edits without an explicit solve_assembly.
   if (state.assembly && AssemblyPartsStale(state))
-    SolveActiveAssembly(state);
+    SolveActiveAssemblyUnlessBuilding(state);
   // An assembly's saved motion results are the ones MotionResultFor answers.
   if (state.assembly)
     AdoptSavedMotionResults(state);

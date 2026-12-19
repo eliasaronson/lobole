@@ -709,7 +709,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "a:int|string, b:int|string, entry:'positive'|'negative'|'either', "
      "mate?:int|string, axis?:object, allowance_mm?:number, samples?:int, "
      "rotations?:int, lead_in_mm?:number",
-     remote::NoFlags, remote::Returns<InsertionAnswer>()},
+     remote::ReadOnly, remote::Returns<InsertionAnswer>()},
     {"check_assembly_sequence",
      "Check the active assembly's sequence "
      "(docs/assemblies/README.md#assembly-sequences; set_assembly_sequence "
@@ -734,7 +734,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "requirement, Play) is answered from it, `reused: true` and the "
      "timings those of the run it kept. Runs as an assembly_sequence job, "
      "off the frame.",
-     "", remote::NoFlags, remote::Returns<SequenceAnswer>()},
+     "", remote::ReadOnly, remote::Returns<SequenceAnswer>()},
     {"check_seal",
      "Whether two occurrences' contact SEALS (docs/inspect/README.md#seals) "
      "{a, b: occurrence ids or names, or paths into a sub-assembly "
@@ -754,7 +754,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "contact_area_mm2, overlap_volume_mm3, note?}. Refused when the two "
      "do not touch. Runs on the frame: seconds on modelled threads. The "
      "requirement kind `seal` bounds least_width_mm.",
-     "a:int|string, b:int|string", remote::NoFlags,
+     "a:int|string, b:int|string", remote::ReadOnly,
      remote::Returns<SealAnswer>()},
     {"check_containment",
      "Whether occurrence a lies inside occurrence b, an ALLOWED volume "
@@ -770,7 +770,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "triangles: mode mesh, tolerance_mm. Refused when b has no solid or "
      "closed mesh. A cancellable job off the frame. The "
      "requirement kind `contained_in` bounds protrusion_mm.",
-     "a:int|string, b:int|string", remote::NoFlags,
+     "a:int|string, b:int|string", remote::ReadOnly,
      remote::Returns<ContainmentAnswer>()},
     {"ray_cast",
      "Cast one or more straight rays against the visible placed bodies of the "
@@ -789,7 +789,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "origin_mm?:number[3], direction?:number[3], to_mm?:number[3], "
      "max_mm?:number>0, all?:bool, ignore?:any[], rays?:object[], "
      "origins_mm?:any[], directions?:object",
-     remote::NoFlags, remote::Returns<RayCastAnswer>()},
+     remote::ReadOnly, remote::Returns<RayCastAnswer>()},
     {"line_of_sight",
      "Check straight-line visibility between two regions `from` and `to` of "
      "the active assembly (docs/inspect/README.md#line-of-sight), in "
@@ -813,7 +813,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "before casting when any reference resolves to no surface.",
      "from:object|any[], to:object|any[], expect:'clear'|'blocked', "
      "by?:any[], ignore?:any[], spacing_mm?:number>0",
-     remote::NoFlags, remote::Returns<LineOfSightAnswer>()},
+     remote::ReadOnly, remote::Returns<LineOfSightAnswer>()},
     {"interference",
      "Pairwise check between bodies or occurrences: {clash, volume_mm3, "
      "distance, "
@@ -933,7 +933,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "pairs?:object[], mode?:'exact'|'mesh', max_pairs?:int>=0, "
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
      "confirm?:'exact', separate?:bool",
-     remote::NoFlags, remote::Returns<InterferenceAnswer>()},
+     remote::ReadOnly, remote::Returns<InterferenceAnswer>()},
     {"near",
      "What stands within a distance of one occurrence "
      "(docs/inspect/README.md#near) {of: an occurrence id, name or path "
@@ -955,7 +955,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "against side inside `of` or holding it, a part tab.",
      "of:int|string, within_mm:number, against?:any[], "
      "mode?:'mesh'|'exact', limit?:int, deadline_s?:number",
-     remote::NoFlags, remote::Returns<NearAnswer>()},
+     remote::ReadOnly, remote::Returns<NearAnswer>()},
     {"contact_report",
      "Contact graph: connected components (len 1 = one connected "
      "structure), per-pair state/distance, near_misses (gap <= near_tol, "
@@ -1003,7 +1003,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "async?:bool, deadline_s?:number, exact_face_budget?:int>=0, "
      "max_pairs?:int>=0, mode?:string, near_tol?:number, "
      "outlive_client?:bool, touch_tol?:number, separate?:bool",
-     remote::NoFlags, remote::Returns<ContactReportAnswer>()},
+     remote::ReadOnly, remote::Returns<ContactReportAnswer>()},
     {"contact_status",
      "An async contact_report by its `job` id, from any tab: {job, kind, "
      "label, running: true, fraction, elapsed_seconds, cancellable, "
@@ -1013,7 +1013,8 @@ static constexpr MethodDoc ContactMethods[] = {
      "synchronous call would have answered (a cancelled run keeps none; "
      "its distance, near_tol and touch_tol in millimetres). "
      "An id that names no contact job is refused, naming those there are.",
-     "job:int", remote::NoFlags, remote::Returns<ContactStatus>()},
+     "job:int", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<ContactStatus>()},
 };
 std::span<const MethodDoc> ContactMethodDocs() { return ContactMethods; }
 

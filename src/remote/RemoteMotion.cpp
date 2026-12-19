@@ -130,7 +130,7 @@ constexpr MethodDoc MotionMethods[] = {
      remote::Returns<MotionStudyRemoved>()},
     {"list_motion_studies",
      "Every study, with whether it has a result and whether one is running.",
-     "", remote::NoFlags, remote::Returns<MotionStudyList>()},
+     "", remote::ReadOnly, remote::Returns<MotionStudyList>()},
     {"run_motion_study",
      "Run it: {study, async?, include_poses?, leave_at?, leave_at_deg?, "
      "leave_at_mm?, recompute?, outlive_client?}. A run whose INPUTS hash "
@@ -265,8 +265,8 @@ constexpr MethodDoc MotionMethods[] = {
      "landed (the same shape run_motion_study returns, `trace` included "
      "when asked: {study, trace}; with include_poses a sample's mates give "
      "rotation_deg and offset, mm).",
-     "include_poses?:bool, study:int, trace?:object[]", remote::NoFlags,
-     remote::Returns<MotionStatus>()},
+     "include_poses?:bool, study:int, trace?:object[]",
+     remote::ReadOnly | remote::BuildAware, remote::Returns<MotionStatus>()},
     {"check_followers",
      "Whether each follower stays on its cam, over a motion study's STORED "
      "run (run_motion_study first; a stale or missing run is refused) "
@@ -309,7 +309,7 @@ constexpr MethodDoc MotionMethods[] = {
      "summed over the relations, at the samples every one has a force.",
      "study:int>=0, relations?:int[], speed_rpm?:number>0, "
      "max_pressure_angle_deg?:number>0",
-     remote::NoFlags, remote::Returns<FollowerCheckAnswer>()},
+     remote::ReadOnly, remote::Returns<FollowerCheckAnswer>()},
     {"motion_value",
      "A geometric reading at every sample of a motion study's STORED run "
      "(run_motion_study first; a stale or missing run is refused), and one "
@@ -354,7 +354,7 @@ constexpr MethodDoc MotionMethods[] = {
      "take `value` and `unit` (the reading's, or y_unit/x_unit for a slope).",
      "study:int>=0, reading?:object, readings?:object, expression?:string, "
      "unit?:string, against?:object, take?:string, at?:number",
-     remote::NoFlags, remote::Returns<MotionValueAnswer>()},
+     remote::ReadOnly, remote::Returns<MotionValueAnswer>()},
     {"motion_clearance",
      "What comes nearest to what over one or several motion studies, "
      "through flexible placements (docs/assemblies/README.md"
@@ -380,7 +380,7 @@ constexpr MethodDoc MotionMethods[] = {
      "relative to anything are refused naming why.",
      "within_mm:number>0, study?:int>=0, studies?:int[], of?:any[], "
      "against?:any[], except?:any[], mode?:'mesh'|'exact', limit?:int>=1",
-     remote::NoFlags, remote::Returns<MotionClearanceAnswer>()},
+     remote::ReadOnly, remote::Returns<MotionClearanceAnswer>()},
     {"mate_range",
      "A mate's range from where the parts first collide "
      "(docs/assemblies/README.md#finding-a-mates-range): the mate's DOF "
@@ -496,7 +496,8 @@ constexpr MethodDoc MotionMethods[] = {
      "The video export in progress, if any ({running, fraction}), and the "
      "last one to finish (`last`: the same shape export_motion_video answers, "
      "plus ok and error).",
-     "", remote::NoFlags, remote::Returns<MotionVideoStatus>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<MotionVideoStatus>()},
 };
 
 // `clash_deflection_mm`: a positive number of mm, or null to derive it per

@@ -328,7 +328,7 @@ const MethodDoc RequirementMethods[] = {
      "same object as `expect`, judged after its last regeneration.",
      "volume_mm3?:number>=0, mass_g?:number>=0, body_count?:int>=0, "
      "bbox_mm?:number[3], tolerance_pct?:number>=0, part?:string|int",
-     NoFlags, Returns<ExpectAnswer>()},
+     ReadOnly, Returns<ExpectAnswer>()},
     {"list_requirements",
      "Every requirement and where it stands, WITHOUT measuring: state pass | "
      "fail (evidence for the current model and revision) | stale (the model "
@@ -342,7 +342,7 @@ const MethodDoc RequirementMethods[] = {
      "`gravity` speeds in rpm, `holds_at_speed` and `expected_gap` yes or "
      "no, `distance` in mm, `material_area` in mm2; a line_of_sight's "
      "`points` (one per sampled point) only with detail: true.",
-     "detail?:bool", NoFlags, Returns<RequirementList>()},
+     "detail?:bool", ReadOnly, Returns<RequirementList>()},
     {"check_requirements",
      "Check the requirements {ids?: some of them, async?, recompute?, "
      "outlive_client?}: measure each through the RPC that computes it and "
@@ -475,7 +475,8 @@ const MethodDoc RequirementMethods[] = {
      "what design_sweep answers once it has run (cancelled: true with the "
      "points done when it was stopped), or {running: true, fraction, "
      "label} while it runs. Refused naming the sweeps there are.",
-     "job?:int", Deferrable, Returns<DesignSweepResult>()},
+     "job?:int", Deferrable | ReadOnly | BuildAware,
+     Returns<DesignSweepResult>()},
     {"optimize",
      "Search variables for a design that meets the requirements, on the "
      "design sweep's copies (docs/requirements/README.md#optimize): "
@@ -520,7 +521,7 @@ const MethodDoc RequirementMethods[] = {
      "An optimize search's answer {job?: the job id, else the last one}: what "
      "optimize answered once finished, or {running: true, fraction, label} "
      "while running. Refused naming kept jobs.",
-     "job?:int", Deferrable, Returns<OptimizeResult>()},
+     "job?:int", Deferrable | ReadOnly | BuildAware, Returns<OptimizeResult>()},
     // The declared clearances (v97) are clearance requirements now
     // (docs/requirements/README.md#clearance-assertions). These four keep
     // their words for the scripts that use them.
@@ -535,7 +536,7 @@ const MethodDoc RequirementMethods[] = {
     {"list_assertions",
      "The active assembly's clearance requirements and where each stands, "
      "WITHOUT re-checking: holds | violated | unverifiable | stale | never.",
-     "", NoFlags, Returns<AssertionList>()},
+     "", ReadOnly, Returns<AssertionList>()},
     {"remove_assertion", "Remove a declared clearance (a requirement) {id}.",
      "id:int", NotInBatch, Returns<RequirementRemoved>()},
     {"verify_assertions",

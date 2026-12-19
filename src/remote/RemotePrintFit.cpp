@@ -144,7 +144,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "max_bridge_mm?:number>0, min_gap_mm?:number>0, "
      "stl_deflection_mm?:number>0, min_air_mm?:number>0, "
      "max_slender_ratio?:number>0, flex?:object[]",
-     remote::NoFlags, remote::Returns<CheckPrintAnswer>()},
+     remote::ReadOnly, remote::Returns<CheckPrintAnswer>()},
     {"check_fit",
      "ISO 286 limits and fits. {hole:{class:\"H7\"}} alone gives that "
      "class's band; adding {shaft:{class:\"g6\"}} gives the fit between "
@@ -174,7 +174,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "there is a model.",
      "hole?:object, intent?:string, part?:int|string, shaft?:object, "
      "size?:number",
-     remote::NoFlags, remote::Returns<CheckFitAnswer>()},
+     remote::ReadOnly, remote::Returns<CheckFitAnswer>()},
     {"list_print_profiles",
      "Your print profiles, from ~/.config/lobole/print_profiles/*.json "
      "(docs/tolerances/README.md#print-profiles): each a named copy of an "
@@ -201,7 +201,8 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "part names one (set_print_process {profile}) and EMBEDS a copy. "
      "`defaults` are the built-in tables, read-only, that a new profile "
      "starts from (get_print_process's `tables`).",
-     "", remote::NoFlags, remote::Returns<PrintProfiles>()},
+     "", remote::ReadOnly | remote::BuildAware,
+     remote::Returns<PrintProfiles>()},
     {"save_print_profile",
      "Write a print profile to your store {profile: {name, process, "
      "material, conditions?, stl_deflection_mm?, layer_height_mm?, "
@@ -282,7 +283,8 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "uses yours, save_print_profile {from_part} keeps the part's) or "
      "missing. `stl_deflection_mm` is what export_stl meshes it at. A "
      "printed part also lists its Threads with what to model for each.",
-     "part?:int|string", remote::Deferrable,
+     "part?:int|string",
+     remote::Deferrable | remote::ReadOnly | remote::BuildAware,
      remote::Returns<GetPrintProcessAnswer>()},
     {"print_allowance",
      "What to MODEL for one printed diameter (a thread's `pitch` in mm): "
@@ -310,7 +312,8 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "designation?:string, kind:string, material?:string, "
      "process?:string, profile?:string, part?:int|string, "
      "size_mm?:number, stl_deflection_mm?:number",
-     remote::Deferrable, remote::Returns<PrintAllowanceAnswer>()},
+     remote::Deferrable | remote::ReadOnly,
+     remote::Returns<PrintAllowanceAnswer>()},
     {"set_tolerance",
      "Record what a face's SIZE is allowed to vary by: {feature_id, element, "
      "class: \"H7\"} — or {lower, upper} in mm for limits no class "
@@ -352,7 +355,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "or the distance between the two faces. A ref whose element no longer "
      "resolves is listed `resolved: false` rather than dropped: the intent "
      "outlives the topology that carried it.",
-     "part?:int|string", remote::NoFlags, remote::Returns<ToleranceList>()},
+     "part?:int|string", remote::ReadOnly, remote::Returns<ToleranceList>()},
     {"clear_tolerance",
      "Remove one tolerance by {id}, from the active part or `part` (name, "
      "stable id or slot index).",
@@ -374,7 +377,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "one as zero and silently shortening the chain. Each answered term "
      "names its `tolerance` (the id) and its nominal, lower and upper in mm; "
      "the sum's nominal, min and max are mm.",
-     "part?:int|string, terms:any[]", remote::NeedsPart,
+     "part?:int|string, terms:any[]", remote::NeedsPart | remote::ReadOnly,
      remote::Returns<StackUpAnswer>()},
     {"check_fits",
      "Every fit this assembly declares, checked. A round mate already names "
@@ -394,7 +397,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "part is at the size it prints (its model carries the allowance) and "
      "carries `print` with what to model; one modelled at the bare size is "
      "unverified as two basic sizes, and the reason says what to model.",
-     "", remote::NoFlags, remote::Returns<CheckFitsAnswer>()},
+     "", remote::ReadOnly, remote::Returns<CheckFitsAnswer>()},
 };
 std::span<const MethodDoc> PrintFitMethodDocs() { return PrintFitMethods; }
 

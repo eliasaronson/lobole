@@ -217,7 +217,37 @@ enum MethodFlag : uint8_t {
   // method still answers (docs/rendering/README.md#a-lost-device). While a
   // rebuild is pending, requests wait in the queue instead.
   NeedsRenderer = 1u << 4,
+  // Changes nothing the instance holds: not the document, what is open, the
+  // tab, the selection, the camera or a setting (it may start a job that
+  // only measures). A client refuses every OTHER method on an instance
+  // another tree started, or a human did, unless told to drive it anyway
+  // (docs/scripting/README.md#the-instance-registry); describe publishes it
+  // as `read_only` and python/lobole/rpc.py as READ_ONLY.
+  // tests/rpc_flags_gate.py holds the names to it.
+  ReadOnly = 1u << 5,
+  // Answers while heavy features build off the frame without waiting for
+  // them, because its answer is honest then: it reads no part geometry (a
+  // status poll, a setting, a tab, the file, the history), reports the
+  // build itself (get_state's `build` and `regen.unbuilt`), or waits only
+  // for the builds it reads (the route reads, RoutesItReadsPending). Every
+  // other method -- except an edit that queues behind the build
+  // (Deferrable, not ReadOnly), which answers when it lands -- waits while
+  // a part it may read builds (BuildGate,
+  // docs/ui/long-operations.md#calls-while-features-build).
+  // tests/rpc_flags_gate.py audits the rows that carry it.
+  BuildAware = 1u << 6,
 };
+
+// Whether the dispatcher holds a method with these flags while a part it may
+// read builds a heavy feature (BuildAware, above). A UI action is not held:
+// the GUI shows what builds, and its Cancel has to stay clickable.
+constexpr bool WaitsForBuilds(uint8_t flags) {
+  if (flags & (BuildAware | UiAction))
+    return false;
+  // An edit that queues behind the build, and answers when it lands
+  // (BuildWait, AssemblySolveWait).
+  return !((flags & Deferrable) && !(flags & ReadOnly));
+}
 
 // A receipt on the wire. Attached by every RPC that returns a VERDICT, so a
 // caller cannot mistake "could not check" for "clean" (core/Receipt.h).
@@ -719,6 +749,10 @@ inline nlohmann::json BodyDigestOf(const Document* doc) {
 // RemoteDispatch.cpp, which owns the tables; RemoteUiActions.cpp asks it
 // whether a method belongs on the ImGui queue.
 uint8_t MethodFlagsOf(const std::string& method);
+// Whether the dispatcher holds `method` while a part it may read builds a
+// heavy feature (WaitsForBuilds); false for one we do not know, which the
+// handler refuses.
+bool MethodWaitsForBuilds(const std::string& method);
 
 // The refusal of a NeedsRenderer method once the graphics device is lost
 // (`reason` as AppState::RendererStatus::lostReason says it), and its

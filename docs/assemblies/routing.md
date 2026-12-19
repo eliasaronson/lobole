@@ -1619,9 +1619,16 @@ of the Routes section, which also cancels it.
   drawing calls any assembly's. `get_state` has no route section: it
   reads a route only as the bodies of a route part, so it waits only when
   the part it describes is the route part of pending routes, and answers
-  every other part at once. A call that moved parts while its routes
-  waited says so in its own answer (`routes_pending`, beside
-  `errored_mates`) rather than list routes it did not solve. A harness
+  every other part at once. The route reads (`list_routes`,
+  `route_report`, `list_openings`, `route_clip_sites`) are `BuildAware`:
+  this is the only wait they take, so a build of a part no route reads
+  holds none of them. A call that reads more than routes -- a move, a
+  solve, a measure -- waits for any build first
+  ([calls while features build](../ui/long-operations.md#calls-while-features-build)),
+  so it answers its routes solved; one that moved parts while its routes
+  were still pending all the same says so in its own answer
+  (`routes_pending`, beside `errored_mates`) rather than list routes it
+  did not solve. A harness
   view drawn meanwhile shows the run before until the solve lands; the
   requests for its sheet wait (`tests/route_spans_smoke.py`,
   `tests/test_route_deferral.cpp`).

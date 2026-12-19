@@ -485,10 +485,12 @@ Joined on the main thread, a call after the FS car's windowed open held
 the frame for the whole solve, and a `background_jobs` poll for the whole
 tessellation (10 s). It is a gate rather than a wait for the call's own
 work, so once the workers are done the call goes through every check
-again, its own parking included. A request that reads a part's geometry
-while a heavy feature of it builds waits for the build, and a call that left
-its part building one answers when it lands, with the part as built
-([heavy features](ui/long-operations.md#heavy-features)). The pump sets
+again, its own parking included. A request that reads geometry while a
+part it may read builds a heavy feature waits for the build (`BuildGate`:
+the active part for a part method, every part for any other, unless its
+row says `BuildAware`), and a call that left its part building one answers
+when it lands, with the part as built
+([calls while features build](ui/long-operations.md#calls-while-features-build)). The pump sets
 `AppState::rpcConnection` while it asks, so a job a parked request starts
 belongs to its client.
 **A long wait is said in the log.** The frames run on while a request is
