@@ -651,7 +651,13 @@ def main():
             return c
         with step(f"{axle}: configurations"):
             cf = {"heave": cfg("heave", held, ["roll"]),
-                  "roll": cfg("roll", held, ["heave"])}
+                  "roll": cfg("roll", held, ["heave"]),
+                  # the four corners each on their own wishbone: neither
+                  # coupling, nothing held. The assembly's active state
+                  # (below), so a pose of the car (set_mate, a display
+                  # pose of four travels) meets no relation; heave and roll
+                  # are the studies' own configurations
+                  "free": cfg("corners free", [], ["heave", "roll"])}
             th = {z: lca_deg_at(g, z) for z in
                   (-H.DROOP_MM - 2, H.JOUNCE_MM + 2, -STEER_BUMP_MM, STEER_BUMP_MM,
                    -27.0, 27.0)}
@@ -664,6 +670,10 @@ def main():
             rec["mate_ranges"] = mate_ranges(
                 d, name, mates, cf, front,
                 need={"lca_L": driven_span(g, front)})
+            # base (both couplings live) asks lca_R = -lca_L and = +lca_L
+            # at once: only the rest pose satisfies it
+            d.call("set_active_configuration", id=cf["free"])
+            rec["active_configuration"] = "corners free"
         studies = {}
 
         def study(sname, driver, dof, lo, hi, c):

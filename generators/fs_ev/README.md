@@ -169,7 +169,8 @@ difference between asking ten questions and asking one.
   `get_state`, changed and sent back); `--mate NAME:key=value` a mate's
   value in `--asm`, then the assembly solved; `--config NAME` a
   configuration (the suspension's ranges are found under `heave`: in the
-  base one the roll relation holds the wishbones); `--no-limits` clears
+  active one, `corners free`, each wishbone moves alone and the other
+  side does not follow); `--no-limits` clears
   `--asm`'s mate limits, so a range ends where the parts first touch, not
   on a limit a stage wrote.
 - Questions: `--range MATE` (`mate_range`: each end, what it meets, where);
@@ -5151,6 +5152,28 @@ it stands to the right stand-in upright's `spin` frame (`add_mate
 {derive: pose}`): the receipt's `right.hold` shows none moved when the mates
 solved. The Derived + mirror Pattern copies and their mirrored Frames are
 gone; the BOM lists each corner part as a left / right pair.
+
+### Four corners free: the couplings are the studies'
+
+Each suspension couples its two lower wishbones by two relations, `heave`
+(lca_R = -lca_L) and `roll` (lca_R = +lca_L), and each study's
+configuration suppresses the one it does not drive (`heave`, `roll`, the
+steer and lock ones). With both live (the base configuration) the
+assembly asks both at once, which only the rest pose meets: a car posed
+at any travel settled between them, with a relation error per axle
+(the front posed at +2 / -1.5 deg: "relation 'roll': not satisfied: mate
+67's rotation is -0.6667 deg where this relation wants 0.6667"). The suspension stage adds a third configuration, `corners
+free` (both relations suppressed, nothing held), and makes it the
+assembly's active one (`stage_suspension`, receipt `axles.<axle>.
+active_configuration`), so the saved suspensions and the car that places
+them move each corner on its own wishbone; a study still names the
+coupling it needs. Nothing it measures moved: `suspension.json` before and
+after differs only in the studies' ids (one configuration more takes an
+id). A display pose of the car at four travels (`set_display_pose`, the
+lower wishbones at +2, -1.5, +1, -2.5 deg and the rack at +10 mm) answers
+no relation error on either axle, where the base answered one each, and
+`set_mate` on the car's suspensions lands the same four travels (the front
+left at 1.9985 deg, the rest exact) with no errored mate.
 
 ## The suspension's joints
 

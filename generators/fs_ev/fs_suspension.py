@@ -22,7 +22,12 @@ Kinematic DOFs and how a study drives them:
   - steer (front): the rack's slider.
 Configurations pick which relation is live (the other suppressed) and hold
 the DOF a study does not drive: the rack at 0 for heave/roll, the LCA at
-droop / static / bump for the three steer studies.
+droop / static / bump for the three steer studies. The assembly's active
+configuration is `corners free` (both relations suppressed, nothing held):
+the base, with both live, asks lca_R = -lca_L and = +lca_L at once, so any
+pose but rest settled between them with two relation errors. Free, each
+corner moves on its own wishbone (a pose of the car, a display pose of
+four travels); a study names the coupling it needs.
 
 What the app returns per sample (`include_poses`) is turned into camber,
 toe, roll centre, motion ratio, ARB twist and the anti numbers HERE
