@@ -5175,6 +5175,29 @@ no relation error on either axle, where the base answered one each, and
 `set_mate` on the car's suspensions lands the same four travels (the front
 left at 1.9985 deg, the rest exact) with no errored mate.
 
+### What turns with a wheel
+
+A wheel is five parts that share the axle's frame, its Z along the axle:
+the bought rim (`rim_<c>`) and tyre (`tire_<c>`), the made wheel centre
+(`wheelcentre_<c>`), the hub (`hub_<c>`) and the brake disc (`disc_<c>`),
+for each corner `c` of FL, FR, RL, RR; the wheel bolts and nuts ride them
+and a display spin turns them too
+([display poses](../../docs/assemblies/README.md#display-poses)). The
+car's own placement of them is a list, not a sub-assembly: the hub and
+disc are corner parts fastened to the upright's `spin` frame
+(`corner_assembly`), the rim, centre and tyre the suspension's, and a
+wheel assembly between them would move every mate, clearance and mass row
+that names them. `car_assemble` writes the list (`car.json` `wheel_spin`):
+per corner each part's path from `Car` (`[susp_front, id]`, names beside
+the ids), its axis (`z`) and `forward_sign`, the sign of the angle that
+turns it rolling forward (the car runs to -x, so a wheel's spin vector
+points to -y: -1 on the left, whose axles' Z point to +y, +1 on the
+right). A mirrored leaf (the right hub and disc) carries its reflection
+in its geometry, not its placement, so its sign is its placement's like
+the rest of its corner's. The stage checks the list with one display pose
+turning all twenty by 30 deg rolling forward: the app refuses a leaf named
+twice or riding another named one, and it answered no refusal.
+
 ## The suspension's joints
 
 `fs_suspension.py` builds the parts, `susp_hardware.py` says what each

@@ -72,6 +72,63 @@ def car_requirements(d, top):
             "corner_rows_dropped": dropped}
 
 
+# What turns with each wheel: the bought rim and tyre, the made wheel
+# centre (one frame, the rim's), the hub and the brake disc (the corner's
+# `spin` frame), each with the axle along its part frame's Z. The wheel
+# bolts and nuts ride them (a display pose turns a rider with its part).
+WHEEL_SPIN_PARTS = ("rim", "wheelcentre", "tire", "hub", "disc")
+CORNERS = (("susp_front", "FL"), ("susp_front", "FR"),
+           ("susp_rear", "RL"), ("susp_rear", "RR"))
+
+
+def _z_of(q):
+    """The part frame's Z in its placement's frame, from an [x, y, z, w]
+    quaternion (a mirrored leaf's reflection lives in its geometry, never
+    in its placement: docs/assemblies/README.md#mirrored-occurrences)."""
+    x, y, z, w = q
+    return (2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y))
+
+
+def wheel_spin(d, top):
+    """Per corner, the occurrences a display spin of the wheel turns
+    (`set_display_pose {spins}`, docs/assemblies/README.md#display-poses):
+    each part's path from `Car`, the axis (its part frame's `z`) and the
+    sign that turns it ROLLING FORWARD (the car's -x: a wheel's spin
+    vector along -y, so the left side's +y axles take -1). Checked by one
+    display pose turning all twenty, which the app refuses if a leaf is
+    named twice or rides another named one, and cleared."""
+    out = {}
+    for asm, sx in CORNERS:
+        d.call("set_active_part", part=asm)
+        occs = {o["name"]: o for o in
+                d.call("list_occurrences")["occurrences"]}
+        rows = []
+        for k in WHEEL_SPIN_PARTS:
+            o = occs[f"{k}_{sx}"]
+            z = _z_of(o["transform"]["orientation"])
+            rows.append({"part": k, "occurrence": o["name"],
+                         "path": [top[asm], o["id"]],
+                         "path_names": [asm, o["name"]],
+                         "axis": "z", "forward_sign": -1 if z[1] > 0 else 1,
+                         "axis_in_car": [round(v, 4) for v in z]})
+        out[sx] = rows
+    d.call("set_active_part", part="Car")
+    spins = [{"path": r["path"], "axis": "z",
+              "angle_deg": 30.0 * r["forward_sign"]}
+             for rows in out.values() for r in rows]
+    ans = d.request("set_display_pose", {"spins": spins})
+    d.request("set_display_pose", {"clear": True})
+    if ans.get("error"):
+        raise SystemExit(f"wheel spin: {ans['error']}")
+    return {"corners": out, "check": {
+        "spins": len(spins), "leaves": ans.get("leaves"),
+        "errored": [s for s in ans.get("solved") or []
+                    if s.get("errored_mates")]},
+        "how": "set_display_pose {spins: [{path, axis: 'z', angle_deg: "
+               "forward_sign x the wheel's turn}]}, all five of a corner "
+               "by one angle; the wheel bolts and nuts ride them"}
+
+
 def main():
     st = CS.context("car_assemble")
     d = CS.client(st)
@@ -102,6 +159,8 @@ def main():
         for n in ("Car", "Driver"):
             CS.ok(d.call("add_occurrence", part=n, name=n, fixed=True), n)
         d.call("set_active_part", part="Car")
+    with st.step("what turns with each wheel"):
+        out["wheel_spin"] = wheel_spin(d, top)
     D_sys = K.systems_design()
     with st.step("systems: the parts the motors carry"):
         out["systems"]["on_motors"] = SS.place_on_motors(d, D_sys, ids, top)

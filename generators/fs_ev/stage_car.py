@@ -66,6 +66,7 @@ def merge(sub):
     build = {k: v for k, v in parts.items() if k != "systems"}
     build["systems"] = systems
     build["hidden"] = asm["hidden"]
+    build["wheel_spin"] = asm.get("wheel_spin")
     build["inherited_requirements"] = asm.get("requirements")
     build["mounting"] = mount["mounting"]
     build["tab_folders"] = joints["tab_folders"]
@@ -96,6 +97,9 @@ def merge(sub):
         data[k] = present[k]
     # the car's rules as car.lob holds them (car_rules: the app's rows)
     data["rule_requirements"] = sub["car_rules"]["rule_requirements"]
+    # per corner what a display spin of the wheel turns (car_assemble):
+    # read by what films the car (lobole-racing's export)
+    data["wheel_spin"] = asm.get("wheel_spin")
     data["build_failures"] = build_failures(build)
     return data
 
