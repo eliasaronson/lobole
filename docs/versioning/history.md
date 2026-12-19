@@ -84,7 +84,7 @@ directory format produces five classes, and they are not the same pick:
 |---|---|---|
 | Item | one feature / mate / dimension file edited on both sides | whole side, or one field at a time (`TakeField`). Rare: git already merges disjoint fields of one item, since the JSON is one sorted key per line |
 | Order | an `index.json` id list | three-way union against the merge base (`UnionIndex`): additions from both sides kept, deletions stay deleted. Their additions anchor to the entry that preceded them on their side, then step past ours, because feature order is regeneration order. Picking a side would drop the other side's features from the order |
-| DuplicateId | two files claiming one id (`15-box.json`, `15-hole.json`) | git merges this CLEANLY, so it never appears in `Unmerged`; found by walking the tree. Renumbered by `RenumberDuplicate` |
+| DuplicateId | two files claiming one id (`15-box.json`, `15-hole.json`; or two requirements, `requirements/1-mass.json`) | git merges this CLEANLY, so it never appears in `Unmerged`; found by walking the tree. Renumbered by `RenumberDuplicate` |
 | Project | `project.json` | whole side |
 | Derived | `geometry/*` | either side; the chain hash decides at load. Auto-resolved |
 
@@ -103,6 +103,14 @@ against. The key scan excludes only known-foreign id spaces (`entity_id`,
 `body_id`, `part_id`, …), so a new feature type over-reports rather than
 under-reports. Cross-document references (a mate into a part) are out of its
 scope; `Verify` is the backstop.
+
+Requirements are numbered by the project, not by a document: their ids come
+from `requirements_next_id` in `project.json`, so two branches that each
+state one both take the same id, and git merges the two files and the
+counter without a word. Theirs is renumbered past both the highest
+requirement id and the counter, the counter moves past it, and no
+reference is followed: nothing refers to a requirement by its id, and the
+document and study ids inside one are another id space.
 
 Sketch entity ids cannot collide this way: each is minted from a hash of
 the entity's own geometry (`SketchFeature::MintEntityId`), so two people

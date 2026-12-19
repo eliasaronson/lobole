@@ -5,11 +5,14 @@
 
 #include "cad/CADKernel.h"
 #include "core/Document.h"
+#include "core/Requirements.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/GitVault.h"
 #include "core/io/ProjectMerge.h"
 #include "core/io/Serialization.h"
+#include "ui/AppState.h"
+#include "ui/ProjectActions.h"
 
 #include <nlohmann/json.hpp>
 
@@ -814,6 +817,79 @@ TEST_CASE("Without a merge to attribute against, it still refuses", "[merge]") {
 // that replace them — a pure function of a commit's file list, so the cases
 // live here rather than behind git.
 // ---------------------------------------------------------------------------
+
+// Requirements are project state, one file each under requirements/
+// (docs/requirements/README.md#saved-form), numbered from project.json's
+// requirements_next_id. Two branches that each state one take the same id
+// and git merges both files and the counter without a word; the project
+// then refused to open ("also has id 1").
+TEST_CASE("Two branches' requirements with one id renumber, and the project "
+          "opens with both",
+          "[merge][requirements]") {
+  if (!GitVault::Available())
+    SKIP("git is not on PATH");
+  ScratchProject p("requirements");
+  SeedProject(p);
+  REQUIRE(GitVault::Init(p.path()));
+  REQUIRE(GitVault::CommitAll(p.path(), "save"));
+  const std::string main = GitVault::CurrentBranch(p.path());
+
+  // Each side states a mass requirement on part 1 -- the same number as the
+  // requirement id, which the renumber must leave alone.
+  const auto state = [&](const std::string& name, double max) {
+    req::Requirement r;
+    r.id = 1;
+    r.name = name;
+    r.measure = {{"kind", "mass"}, {"document", 1}};
+    r.bound = req::BoundFromJson({{"kind", "at_most"}, {"value", max}});
+    p.WriteJson("requirements/1-" + req::Slug(name) + ".json", req::ToJson(r));
+    json index = json::parse(p.Read("project.json"));
+    index["requirements_next_id"] = 2;
+    p.WriteJson("project.json", index);
+  };
+  REQUIRE(GitVault::CreateBranch(p.path(), "alice", true));
+  state("alice mass", 100);
+  REQUIRE(GitVault::CommitAll(p.path(), "alice states a mass"));
+  REQUIRE(GitVault::SwitchBranch(p.path(), main));
+  REQUIRE(GitVault::CreateBranch(p.path(), "bob", true));
+  state("bob mass", 200);
+  REQUIRE(GitVault::CommitAll(p.path(), "bob states a mass"));
+  REQUIRE(GitVault::SwitchBranch(p.path(), "alice"));
+
+  std::string error;
+  REQUIRE(GitVault::Merge(p.path(), "bob", &error) ==
+          GitVault::MergeStatus::Merged);
+
+  const ProjectMerge::Report report = ProjectMerge::Scan(p.path());
+  REQUIRE(report.conflicts.size() == 1);
+  const ProjectMerge::Conflict& c = report.conflicts[0];
+  CHECK(c.kind == ProjectMerge::ConflictKind::DuplicateId);
+  CHECK(c.id == 1);
+  CHECK(c.itemKind == "requirement");
+  CHECK(c.summary.find("Two requirements claim id 1") != std::string::npos);
+
+  REQUIRE(ProjectMerge::RenumberDuplicate(p.path(), c, &error));
+  CHECK(ProjectMerge::Scan(p.path()).Empty());
+
+  // Ours keeps its id, theirs moves past it, and the counter moves past both
+  // so the next requirement stated is not a third claim on an old id.
+  const json alice = json::parse(p.Read("requirements/1-alice-mass.json"));
+  CHECK(alice.at("id") == 1);
+  REQUIRE(p.Has("requirements/2-bob-mass.json"));
+  const json bob = json::parse(p.Read("requirements/2-bob-mass.json"));
+  CHECK(bob.at("id") == 2);
+  CHECK(bob.at("measure").at("document") == 1);
+  CHECK_FALSE(p.Has("requirements/1-bob-mass.json"));
+  CHECK(json::parse(p.Read("project.json")).at("requirements_next_id") == 3);
+
+  // The outcome: the merged project opens, with both requirements.
+  ui::AppState opened;
+  REQUIRE(ui::OpenProject(opened, p.path(), &error));
+  REQUIRE(opened.requirements.size() == 2);
+  CHECK(opened.requirements[0].name == "alice mass");
+  CHECK(opened.requirements[1].name == "bob mass");
+  CHECK(opened.nextRequirementId == 3);
+}
 
 TEST_CASE("A change summary reads as the tabs do", "[merge]") {
   using ProjectMerge::SummarizePaths;

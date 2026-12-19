@@ -936,7 +936,9 @@ the assembly's `assertions/`.
 In a project directory, one file per requirement,
 `requirements/<id>-<slug>.json`, beside `project.json`, which carries
 `requirements_next_id`; so stating or checking two requirements on two
-branches touches two files. A lone part's file carries the list as
+branches touches two files. Two branches that each state one give both the
+same id; the merge renumbers theirs
+([branches and merging](../versioning/history.md#branches-and-merging)). A lone part's file carries the list as
 `requirements` in its envelope, and reopens with them pointed at it (its
 file names no document id); a requirement naming another document keeps the
 project in the directory form. Field detail and the version are in

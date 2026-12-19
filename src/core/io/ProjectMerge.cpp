@@ -33,10 +33,14 @@ namespace {
 // lives in, the key its ordered id list has in index.json, and what to call
 // one of them to a person. Adding a collection to the format means adding a
 // row here — the same discipline the `describe` RPC table uses.
+// A row with no index key is the project's own, beside project.json rather
+// than in a document: requirements (docs/requirements/README.md#saved-form),
+// numbered by project.json's `requirements_next_id`.
 struct Collection {
   const char* dir;
   const char* indexKey;
   const char* label;
+  bool ProjectLevel() const { return indexKey[0] == '\0'; }
 };
 constexpr Collection kCollections[] = {
     {"features", "features", "feature"},
@@ -46,6 +50,7 @@ constexpr Collection kCollections[] = {
     {"mates", "mates", "mate"},
     {"views", "views", "view"},
     {"dims", "dims", "dimension"},
+    {"requirements", "", "requirement"},
 };
 
 const Collection* CollectionForDir(const std::string& dir) {
@@ -1111,6 +1116,8 @@ uint64_t NextFreeId(const fs::path& documentDir) {
   uint64_t highest = 0;
   std::error_code ec;
   for (const Collection& collection : kCollections) {
+    if (collection.ProjectLevel())
+      continue;
     const fs::path dir = documentDir / collection.dir;
     if (!fs::is_directory(dir, ec))
       continue;
@@ -1122,6 +1129,26 @@ uint64_t NextFreeId(const fs::path& documentDir) {
     }
   }
   return highest + 1;
+}
+
+// One past the highest requirement id on disk and past what project.json's
+// counter already handed out: the loader takes the larger of the two, and an
+// id below the counter may belong to a requirement since deleted (ids are
+// never reused).
+uint64_t NextFreeRequirementId(const fs::path& projectDir,
+                               const fs::path& requirementsDir) {
+  uint64_t next = 1;
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(requirementsDir, ec)) {
+    if (ec)
+      break;
+    next = std::max(next, IdFromFilename(entry.path().filename().string()) + 1);
+  }
+  const json index = ParseOrNull(ReadFile(projectDir / "project.json"));
+  if (index.is_object() && index.contains("requirements_next_id") &&
+      index["requirements_next_id"].is_number_unsigned())
+    next = std::max(next, index["requirements_next_id"].get<uint64_t>());
+  return next;
 }
 
 bool WriteText(const fs::path& path, const std::string& text,
@@ -1146,8 +1173,26 @@ bool RenumberDuplicate(const std::string& projectDir, const Conflict& conflict,
     return false;
   }
   std::error_code ec;
-  const fs::path documentDir = DocumentDirOf(projectDir, conflict.path);
+  const Collection* collection = CollectionForDir(
+      (fs::path(projectDir) / conflict.path).parent_path().filename().string());
+  const bool projectLevel = collection && collection->ProjectLevel();
+  // A requirement's ids are the project's: its "document" is the project
+  // folder, and nothing else counts in them.
+  const fs::path documentDir = projectLevel
+                                   ? fs::path(projectDir)
+                                   : DocumentDirOf(projectDir, conflict.path);
   const uint64_t oldId = conflict.id;
+  // The id space the contested id lives in: a document's collections share
+  // one (NextFreeId), the project's requirements have their own.
+  const auto sameIdSpace = [&](const std::string& rel) {
+    const fs::path p = fs::path(projectDir) / rel;
+    if (projectLevel)
+      return p.parent_path() ==
+             (fs::path(projectDir) / conflict.path).parent_path();
+    const Collection* c = CollectionForDir(p.parent_path().filename().string());
+    return c && !c->ProjectLevel() &&
+           DocumentDirOf(projectDir, rel) == documentDir;
+  };
 
   // Which side added which file. When we know, a reference is not ambiguous
   // at all: their extrude meant their sketch, ours meant ours. When we do
@@ -1168,7 +1213,8 @@ bool RenumberDuplicate(const std::string& projectDir, const Conflict& conflict,
     // clothes.
     const bool idIsNew = !std::any_of(
         sides.inBase.begin(), sides.inBase.end(), [&](const std::string& p) {
-          return IdFromFilename(fs::path(p).filename().string()) == oldId;
+          return IdFromFilename(fs::path(p).filename().string()) == oldId &&
+                 sameIdSpace(p);
         });
     if (idIsNew && pathIsTheirs != otherIsTheirs) {
       attributed = true;
@@ -1187,8 +1233,13 @@ bool RenumberDuplicate(const std::string& projectDir, const Conflict& conflict,
 
   // Anything that still points at the contested id and CANNOT be attributed
   // to the side being renumbered makes this unresolvable automatically.
+  // Nothing refers to a requirement by its id, and a requirement's own
+  // fields hold document and study ids that may equal it: so a requirement
+  // is renumbered alone, and no reference is looked for.
   std::vector<fs::path> rewrite;
   for (const Collection& collection : kCollections) {
+    if (projectLevel || collection.ProjectLevel())
+      break;
     const fs::path dir = documentDir / collection.dir;
     if (!fs::is_directory(dir, ec))
       continue;
@@ -1240,7 +1291,9 @@ bool RenumberDuplicate(const std::string& projectDir, const Conflict& conflict,
     }
   }
 
-  const uint64_t newId = NextFreeId(documentDir);
+  const uint64_t newId =
+      projectLevel ? NextFreeRequirementId(projectDir, full.parent_path())
+                   : NextFreeId(documentDir);
   json item = ParseOrNull(ReadFile(full));
   if (!item.is_object()) {
     if (error)
@@ -1262,14 +1315,27 @@ bool RenumberDuplicate(const std::string& projectDir, const Conflict& conflict,
     return false;
   fs::remove(full, ec);
 
+  // A requirement is listed by its file alone; the counter in project.json
+  // moves past the new id, so the next one stated does not take it again.
+  // A project.json still in conflict does not parse and is left for its
+  // own resolution: the loader takes the larger of counter and ids anyway.
+  const fs::path projectIndexPath = fs::path(projectDir) / "project.json";
+  json projectIndex = ParseOrNull(ReadFile(projectIndexPath));
+  const bool bumpCounter = projectLevel && projectIndex.is_object();
+  if (bumpCounter) {
+    projectIndex["requirements_next_id"] = newId + 1;
+    if (!WriteText(projectIndexPath, projectIndex.dump(2) + "\n", error))
+      return false;
+  }
+
   // And the index has to list it. When both sides added the id, the merged
   // list holds it TWICE (which the loader refuses); the second occurrence is
   // the one that becomes the new id. Otherwise it goes in beside the first.
   const fs::path indexPath = documentDir / "index.json";
-  json index = ParseOrNull(ReadFile(indexPath));
+  json index = projectLevel ? json() : ParseOrNull(ReadFile(indexPath));
   if (index.is_object()) {
-    const Collection* collection =
-        CollectionForDir(full.parent_path().filename().string());
+    // Both files sit in one collection folder, so the conflict's collection
+    // is the renumbered file's.
     const std::string key = collection ? collection->indexKey : "features";
     if (index.contains(key) && index[key].is_array()) {
       std::vector<uint64_t> ids;
@@ -1311,6 +1377,9 @@ bool RenumberDuplicate(const std::string& projectDir, const Conflict& conflict,
         projectDir, fs::relative(renamed, projectDir, ec).generic_string(),
         item.dump(2) + "\n", &ignored);
     GitVault::ResolveAsDeleted(projectDir, renumberPath, &ignored);
+    if (bumpCounter)
+      GitVault::ResolveWithContent(projectDir, "project.json",
+                                   projectIndex.dump(2) + "\n", &ignored);
     for (const fs::path& path : rewrite) {
       GitVault::ResolveWithContent(
           projectDir, fs::relative(path, projectDir, ec).generic_string(),
