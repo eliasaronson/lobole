@@ -3410,7 +3410,21 @@ remembered by shape identity still answers it -- the
 [exact contacts](#exact-contact-reuse-across-motion-runs), the face frames a
 mate's connector asks for, the collision meshes -- and only a body that
 changed is copied again. What a run did not read goes when it is taken, and
-a closed project's go with it (`MarkProjectOpened`). A run that reads them
+a closed project's go with it (`MarkProjectOpened`). A part placed
+mirrored is read as its opposite hand, and that is kept the same way:
+`CopySubtree` flattens the live assembly first, which builds each mirrored
+leaf's hand on its live part (`Document::Mirrored`, cached there until the
+part regenerates), and `CopyWithGeometry(other, shapeOf)` carries a current
+hand into the copy through `shapeOf`, so its bodies are kept copies of the
+live hand's. A copy left to reflect its own bodies made new shapes on every
+run, which the collision meshes meshed again and no memo kept by shape
+knew. The collision meshes built on kept copies are kept beside them
+(`MotionShapeCopies::meshes`, by copy and deflection; an assembly cut's
+copy, new every run, is not), and go with them. On the FS car's front
+suspension (`mate_range` on a lower wishbone, 92 parts, 36 of the 313 kept
+shapes the mirrored hands') a repeated run spent 0.85-0.87 s of the frame
+rebuilding the mirrored hands and every collision mesh; keeping the hands
+took that to 0.63-0.71 s, and keeping the meshes to 1 ms. A run that reads them
 holds a token (`MotionRun::holdsKept`); while any run holds it its worker
 may be reading them, and preparing a run meshes its copies on the frame,
 so a job started then (a `mate_range` beside a `motion` run) gets copies

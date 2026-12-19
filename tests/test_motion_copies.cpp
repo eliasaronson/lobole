@@ -196,3 +196,55 @@ TEST_CASE("A motion job's copies share no shape with the tab, and the next "
   ui::MarkProjectOpened(state, "");
   CHECK(state.motionShapeCopies == nullptr);
 }
+
+TEST_CASE("A motion job's copy carries the part's opposite hand, the same "
+          "shapes on every job until an edit",
+          "[motion][copy][mate_range]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state, "Pin");
+  state.document->AddFeature(std::make_unique<CylinderFeature>(
+      "Pin", glm::dvec3(0.0, 8.0, 0.0), glm::dvec3(0, 0, 1), 6.0, 20.0));
+  const Document& live = *state.document;
+  // The frame (or the run's own flatten) builds the live part's hand.
+  const CADShape theirs = live.Mirrored().GetBodies()[0].shape;
+
+  std::string error;
+  std::shared_ptr<const void> held;
+  std::unique_ptr<Document> first =
+      ui::MotionWorkerCopy(state, live, &error, &held);
+  INFO(error);
+  REQUIRE(first != nullptr);
+  REQUIRE(held != nullptr);
+  const CADShape mine = first->Mirrored().GetBodies()[0].shape;
+  CHECK_FALSE(ShareAny(mine, theirs));
+  CHECK_FALSE(ShareAny(mine, live.GetBodies()[0].shape));
+  CHECK(mine.Volume() == theirs.Volume());
+  // The mirror image (across XZ), not the part: the pin stood at y = +8.
+  glm::dvec3 lo, hi;
+  mine.GetBoundingBox(lo, hi);
+  CHECK(hi.y < 0.0);
+  held.reset();
+
+  // The next job's copy hands out the same shapes, not a new reflection:
+  // what is meshed and remembered by shape answers it too.
+  first.reset();
+  const std::unique_ptr<Document> again =
+      ui::MotionWorkerCopy(state, live, &error, &held);
+  REQUIRE(again != nullptr);
+  CHECK(again->Mirrored().GetBodies()[0].shape.GeometryId() ==
+        mine.GeometryId());
+  held.reset();
+
+  // An edit makes it another hand.
+  state.document->AddFeature(std::make_unique<CylinderFeature>(
+      "Head", glm::dvec3(0.0, 8.0, 20.0), glm::dvec3(0, 0, 1), 10.0, 4.0));
+  (void)live.Mirrored();
+  const std::unique_ptr<Document> edited =
+      ui::MotionWorkerCopy(state, live, &error, &held);
+  REQUIRE(edited != nullptr);
+  const CADShape after = edited->Mirrored().GetBodies()[0].shape;
+  CHECK(after.GeometryId() != mine.GeometryId());
+  CHECK(edited->Mirrored().GetBodies().size() == 2);
+}

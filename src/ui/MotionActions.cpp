@@ -43,6 +43,15 @@ struct MotionShapeCopies {
     uint64_t round = 0;
   };
   std::map<std::pair<const void*, int>, Entry> byShape;
+  // The collision meshes built on kept copies, by copy and deflection: a
+  // copy is the same shape on the next run, so its mesh is the same mesh.
+  // An entry holds its copy, so the address is never another's here.
+  struct MeshEntry {
+    CADShape shape;
+    std::shared_ptr<const collide::Mesh> mesh;
+    uint64_t round = 0;
+  };
+  std::map<std::pair<const void*, double>, MeshEntry> meshes;
   uint64_t round = 0; // CopySubtree's: what it did not use goes
   // Held by every run reading these copies (MotionRun::holdsKept): while
   // anyone else holds it a worker may be reading them, and preparing a run
@@ -196,6 +205,15 @@ bool CopySubtree(AppState& state, MotionRun& run, std::string* error) {
   // part -- 54% of a profile of this call -- and the run only READS it.
   // Its shapes are deep copies (MotionWorkerCopy): the bodies it is handed
   // are the tab's own, which the frame goes on meshing and cutting.
+  //
+  // A part placed mirrored is read as its opposite hand
+  // (Document::Mirrored), which a copy carries only when the live part has
+  // built it: built here, on the live part where it stays until an edit, so
+  // its deep copies are kept with the rest. A copy left to reflect its own
+  // bodies made new shapes every run, meshed again for the collision
+  // meshes and unknown to every memo kept by shape.
+  [[maybe_unused]] const auto built =
+      assembly::Flatten(*state.assembly, resolve, AssemblyResolverFor(state));
   for (const auto& key : refs.partConfigs)
     if (const Document* pd = resolve(key.first, key.second)) {
       std::string why;
@@ -242,7 +260,7 @@ assembly::AssemblyResolver AssembliesOf(MotionRun& run) {
 // (BRepMesh attaches it), so it happens here, on the main thread, before any
 // worker exists. The shapes are the run's copies (MotionWorkerCopy), which
 // no other running job's worker holds.
-void PrebuildMeshes(MotionRun& run) {
+void PrebuildMeshes(MotionRun& run, MotionShapeCopies* kept) {
   // A mirrored placement's opposite hand (Document::Mirrored) and a leaf's
   // assembly-cut copy (Document::CutByAssembly) are built here, on the main
   // thread, like everything else the worker reads, and meshed with the
@@ -258,15 +276,37 @@ void PrebuildMeshes(MotionRun& run) {
         docs.push_back(inst.part);
   if (!run.study.checkClash || run.study.clashMode != "mesh")
     return;
+  const double deflection = run.study.clashDeflectionMm;
+  std::set<const void*> keptCopies;
+  if (kept != nullptr)
+    for (const auto& [live, e] : kept->byShape)
+      keptCopies.insert(e.copy.GeometryId());
   for (const Document* doc : docs)
     for (const Body& b : doc->GetBodies()) {
       if (b.reference || !b.shape.IsValid())
         continue;
       const void* key = b.shape.GeometryId();
-      if (!run.meshes.count(key))
-        run.meshes[key] =
-            collide::Mesh::Build(b.shape, run.study.clashDeflectionMm);
+      if (run.meshes.count(key))
+        continue;
+      // A kept copy's mesh from the run before. A body that is no kept copy
+      // (an assembly cut's) is new to every run, and is not kept.
+      if (kept != nullptr) {
+        const auto it = kept->meshes.find({key, deflection});
+        if (it != kept->meshes.end()) {
+          it->second.round = kept->round;
+          run.meshes[key] = it->second.mesh;
+          continue;
+        }
+      }
+      run.meshes[key] = collide::Mesh::Build(b.shape, deflection);
+      if (kept != nullptr && keptCopies.count(key) != 0)
+        kept->meshes[{key, deflection}] = {b.shape, run.meshes[key],
+                                           kept->round};
     }
+  if (kept != nullptr)
+    std::erase_if(kept->meshes, [kept](const auto& kv) {
+      return kv.second.round != kept->round;
+    });
 }
 
 // The copies the worker reads, and the collision meshes it would otherwise
@@ -276,7 +316,8 @@ bool CopyForWorker(AppState& state, MotionRun& run, std::string* error) {
   if (!CopySubtree(state, run, error))
     return false;
   const auto t1 = std::chrono::steady_clock::now();
-  PrebuildMeshes(run);
+  // The kept copies' meshes are kept with them, when the run reads those.
+  PrebuildMeshes(run, run.holdsKept ? state.motionShapeCopies.get() : nullptr);
   const auto ms = [](auto a, auto b) {
     return std::chrono::duration<double, std::milli>(b - a).count();
   };

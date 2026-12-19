@@ -191,6 +191,23 @@ std::unique_ptr<Document> Document::CopyWithGeometry(
   for (Body& b : copy->m_bodies)
     if (!b.IsMesh() && b.shape.IsValid())
       b.shape = shapeOf(b.shape);
+  // The opposite hand `other` has built comes along, its bodies through
+  // `shapeOf` too: without it the copy's Mirrored() reflects its bodies
+  // again, into new shapes nothing has meshed or remembered. Only a current
+  // one: a stale one is another version's.
+  std::lock_guard<std::mutex> lock(other.m_mirroredLock);
+  if (other.m_mirrored != nullptr && other.m_mirroredAt == other.m_version) {
+    // Its bodies set as Mirrored() sets them, not left to the copy's
+    // regeneration, which would build the part's own hand.
+    copy->m_mirrored = CopyWithGeometry(*other.m_mirrored);
+    copy->m_mirrored->m_bodies = other.m_mirrored->m_bodies;
+    for (Body& b : copy->m_mirrored->m_bodies)
+      if (!b.IsMesh() && b.shape.IsValid())
+        b.shape = shapeOf(b.shape);
+    copy->m_mirrored->m_version = copy->m_version;
+    copy->m_mirrored->m_configurationsRevision = copy->m_configurationsRevision;
+    copy->m_mirroredAt = copy->m_version;
+  }
   return copy;
 }
 

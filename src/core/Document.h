@@ -178,6 +178,10 @@ public:
   // boolean takes it. A copy read on another thread while the frame goes on
   // with `other` must not hold them; `shapeOf` gives it its own
   // (docs/assemblies/README.md#background-motion-copies-share-no-shape).
+  // `other`'s opposite hand comes along when it has a current one
+  // (Mirrored()), its bodies through `shapeOf` as well, so the copy's
+  // Mirrored() hands out the same shapes on every copy instead of
+  // reflecting again.
   static std::unique_ptr<Document>
   CopyWithGeometry(const Document& other,
                    const std::function<CADShape(const CADShape&)>& shapeOf);
@@ -1124,7 +1128,8 @@ private:
   PartMass m_partMass;                // saved; see GetPartMass()
   bool m_reference = false;           // saved; see IsReference()
   // Mirrored()'s cache: the opposite hand and the Version it was built at.
-  // Not copied (a copy builds its own), not saved.
+  // Not copied (a copy builds its own) except by CopyWithGeometry with a
+  // `shapeOf`, not saved.
   mutable std::mutex m_mirroredLock;
   mutable std::unique_ptr<Document> m_mirrored;
   mutable uint64_t m_mirroredAt = 0;
