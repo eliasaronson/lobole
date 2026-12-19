@@ -91,8 +91,8 @@ session's read of it rather than reading it again (both below).
   `in`) scales the shape once as it is read; it is refused on a STEP, IGES
   or glTF and an unknown string is refused. An STL, OBJ, PLY or BREP that
   comes out under 1 mm across gets a warning naming the fix.
-- **At most 500 shapes** are imported from one file, with a log line when
-  capped; the cap guards against pathological files only.
+- **Every placed shape comes in**, however many the file has: there is no
+  count past which they are dropped ([how many shapes](#how-many-shapes)).
 - **Face names** carry the body ordinal (`<id>/b<N>/…`), because every body
   of one import shares its producing feature.
 - **The chain hash keys on the file's bytes**, not its path
@@ -194,6 +194,22 @@ colour, "Imported with a warning: body \"Part 1\" came in open: 4 free
 edges" (`ImportAsFeature`), beside the warning glyph on the import's row
 (`import/an_open_solid_says_so`, through the import job with
 `box-open.step`).
+
+### How many shapes
+
+An Import makes a body of every shape the file places, with no cap. It used
+to keep the first 500 (20 before that) and say so only in the log, so the
+Formula Student car's STEP (4096 placed shapes, 557 products, 158 MB)
+came into a part as 500 bodies with a clean `regen`. The cap saved nothing
+of the import: by the time it was applied every shape had already been
+read, placed, measured and checked, so all it did was drop bodies. Measured
+on that car (one headless instance, a loaded 22-core machine): 89 s for
+`import_step` into a part against 56 s for the first 500, 6 s of it on the
+main thread taking the bodies' tight boxes to fit the camera; 1.3 GB peak;
+17 s to save, 20 to 23 s to open, 35 s for the first picture (every body
+tessellated) and 0.6 s a picture after it. `Every shape a STEP places comes
+in, past 500 of them` (`tests/test_import_store.cpp`) imports 512 placed
+cubes.
 
 ### What a STEP read costs
 

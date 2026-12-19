@@ -286,6 +286,42 @@ TEST_CASE("split_shells makes a body of each open shell; an open body has no "
   CHECK(Measure::MassOfBodies(solid.GetBodies(), &why).has_value());
 }
 
+TEST_CASE("Every shape a STEP places comes in, past 500 of them",
+          "[import][interchange]") {
+  // The import kept the first 500 placed shapes and said so only in the log:
+  // a 4096-shape car came in as 500 bodies with a clean regen
+  // (docs/interchange/README.md#how-many-shapes). One small box product
+  // placed 512 times, a row apart each.
+  CADKernel& k = CADKernel::Instance();
+  CADKernel::ImportedModel model;
+  CADKernel::ImportedShape cube;
+  cube.shape = k.CreateBox(2.0, 2.0, 2.0);
+  cube.name = "Cube";
+  model.products.push_back(std::move(cube));
+  constexpr size_t kPlaced = 512;
+  for (size_t i = 0; i < kPlaced; i++) {
+    CADKernel::ImportedInstance inst;
+    inst.transform[3] = glm::dvec4(4.0 * static_cast<double>(i % 32),
+                                   4.0 * static_cast<double>(i / 32), 0.0, 1.0);
+    model.instances.push_back(inst);
+  }
+  const fs::path dir = fs::temp_directory_path() / "lobole-import-store-test";
+  fs::create_directories(dir);
+  const std::string path = (dir / "512-cubes.step").string();
+  REQUIRE(k.SaveSTEPStructured(path, model, "Cubes"));
+
+  ImportFeature::ForgetReads();
+  Document doc;
+  doc.AddFeature(std::make_unique<ImportFeature>("Cubes", path));
+  REQUIRE(doc.GetBodies().size() == kPlaced);
+  CHECK(doc.GetFeature(0)->GetError().empty());
+  CHECK(doc.GetFeature(0)->GetWarning().empty());
+  double volume = 0.0;
+  for (const Body& b : doc.GetBodies())
+    volume += b.shape.Volume();
+  CHECK_THAT(volume, WithinAbs(8.0 * kPlaced, 1e-6));
+}
+
 TEST_CASE("A placement turns by an axis and an angle, or onto a frame",
           "[import]") {
   using nlohmann::json;

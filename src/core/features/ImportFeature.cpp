@@ -934,19 +934,12 @@ bool ImportFeature::Execute(RegenContext& ctx) {
       keepOrigin ? glm::dvec3(0.0) : (combinedMin + combinedMax) * 0.5;
   m_shift = -center;
 
-  // Real-world assembly STEPs run to hundreds of instances (the Waveshare
-  // adapter test file has 143); the cap only guards against pathological
-  // files, so it must sit above real ones.
-  constexpr size_t kMaxShapes = 500;
-  if (placed.size() > kMaxShapes) {
-    LOG_WARN("ImportFeature '{}': '{}' has {} shapes, importing first {}",
-             m_name, path, placed.size(), kMaxShapes);
-  }
-
+  // Every shape the file places comes in: no count is cut off. The read
+  // above has already paid for every one of them (read, placed, measured,
+  // checked), so a cap here saved nothing of the import and only dropped
+  // bodies (docs/interchange/README.md#how-many-shapes).
   size_t added = 0;
   for (auto& p : placed) {
-    if (added >= kMaxShapes)
-      break;
     added++;
     // All import bodies share createdBy, so the prefix carries the body
     // ordinal — otherwise two bodies' identical face names would resolve
