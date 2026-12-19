@@ -5200,14 +5200,13 @@ def plumbing(D, g):
     P_TO, D_TO = beside(rl, (x_p1 + 59.0, 300.0, 55.0), (0.0, 0.73, 0.68),
                         68.7, (0.962, 0.177, -0.209))
     # the return's one, on the harness strut ahead of its rear joint
-    # (fs_lugs), up and outboard of it: from there the tail goes over the
-    # rocker, outboard of the main hoop brace's foot, and loops behind the
-    # wishbone to the cap. (Not on the brace: there the clip stood 16 mm
-    # outside the RPE, T 3.8.7; nor on the rail further aft, where the
-    # joints and the brace leave no way up)
+    # (fs_lugs), up and outboard of it: from there the run goes over the
+    # rocker to the tail's clip on the rear upper rail (RETURN_TAIL_CLIP).
+    # (Not on the brace: there the clip stood 16 mm outside the RPE,
+    # T 3.8.7)
     P_FROM2, D_FROM2 = beside(member(g, RETURN_CLIP[0]), *RETURN_CLIP[1:])
-    # and a second on its tail, on the main hoop brace's foot over the
-    # rocker: the tail's lay is the clip's, not the run's (RETURN_TAIL_CLIP)
+    # and a second on its tail, on the rear upper rail under the drop
+    # link: the tail's lay is the clip's, not the run's (RETURN_TAIL_CLIP)
     P_FROM3, D_FROM3 = beside(member(g, RETURN_TAIL_CLIP[0]),
                               *RETURN_TAIL_CLIP[1:])
     # the front return's on the front hoop's leg, high: with its elbow up,
@@ -5278,9 +5277,9 @@ def plumbing(D, g):
          joint_a=(MFX["front"], pf_r[0]), joint_b=(YR, y_f[0]),
          clips_at=ca("hose from the front motor"))
     hose(D, "hose from the rear motor", H38, pr_r, dm[("rear", "rear")],
-         y_r, (1, 0, 0), RETURN_DOWN + [(1210.0, 412.0, 265.0),
-                          (1137.0, 362.0, 240.0), (1060.0, 330.0, 200.0),
-                          (900.0, 328.0, 190.0)],
+         y_r, (1, 0, 0), RETURN_DOWN + [
+             (1210.0, 412.0, 265.0), (1137.0, 362.0, 240.0),
+             (1060.0, 330.0, 200.0), (900.0, 328.0, 190.0)],
          joint_a=(MFX["rear"], pr_r[0]), joint_b=(YR, y_r[0]),
          clips_at=ca("hose from the rear motor"))
     # the Y -> the radiator's top tank: in line, straight
@@ -5365,18 +5364,29 @@ def plumbing(D, g):
 RETURN_DOWN = [(1320.0, 393.0, 340.0)]
 RETURN_CLIP = ("Harness strut L", (1466.0, 237.0, 390.0), (0.0, 0.6, 0.8),
                72.0, (0.96, 0.09, -0.08))
-# The tail's own clip, on the main hoop brace's foot (its axis at x 1655
-# is at y 259, z 415), up and outboard of it where the tail passes over
-# the rocker toward the rear top: the tail lies free from here, not from
-# the strut's clip 190 mm ahead, so its lay past the rear ARB's drop link
-# no longer turns with the run's point ahead of the strut's clip (one clip
-# left the tail's start free to follow the run: RETURN_DOWN's note). Not
-# outboard of the drop link: at 110 mm out (y 359) the tail cleared it at
-# every cut from 320 to 400 mm, but the clip stood 87 mm outside the RPE
-# (T 3.8.7) and it and the tail in T 2.1.3c's zone over the rear tire
-RETURN_TAIL_CLIP = ("MH brace L", (1655.0, 259.0, 415.0), (0.0, 0.9, 0.44),
-                    66.0, (0.68, 0.40, -0.61))
-RETURN_TAIL_EAR = (-0.45, 0.0, 0.89)
+# The tail's own clip, on the rear upper rail's upper outboard flank 65
+# mm ahead of its joint with the main hoop brace, a short post under the
+# rear ARB's drop link (y 333, z 368): the tail comes up to it from the
+# cap's rear port outboard of the rail and under the link, and the run
+# leaves it forward, up and inboard over the rail, square to its post,
+# and over the rocker to the strut's clip. The tail lies free from here,
+# not from the strut's clip 180 mm ahead, so its lay no longer turns with
+# the run's point ahead of that clip (one clip left the tail's start free
+# to follow the run: RETURN_DOWN's note). Not on the brace, where the clip
+# stood 46 mm outside the RPE (T 3.8.7) and the tail hung over the drop
+# link into T 2.1.3c's zone over the rear tire (216 mm3) and 4.7 mm into
+# the link at full droop. Not under the rocker's and the upper
+# wishbone's tabs: the run along the rear bay at z 285-310 had 2-3.6 mm
+# to the rocker's tab or the wishbone's rear tab, which leave no way
+# between them. Nor beside the rail under the link, where a clip's post
+# square to the rail turns the run up outboard toward the link (3 mm off
+# it) or found no place for a clip, and the tail rising from it folded
+# at full bump: the app's route_report over the rear heave, against the
+# whole rear suspension
+RETURN_TAIL_CLIP = ("Rear upper rail L", (1650.0, 314.0, 356.0),
+                    (0.0, 0.735, 0.677), 31.0, (0.75, 0.42, -0.51))
+# its ear up and inboard, toward the open bay over the rail
+RETURN_TAIL_EAR = (0.66, -0.51, 0.55)
 # each motor hose's tail, from its last clip on the car to its fitting
 # on the end cap: the points it is laid through at static (from the clip
 # toward the fitting), taut through them, so that its cut length (its run
@@ -5389,12 +5399,9 @@ RETURN_TAIL_EAR = (-0.45, 0.0, 0.89)
 TAIL_VIAS = {"hose to the front motor": [],
              "hose from the front motor": [],
              "hose to the rear motor": [],
-             # (from the tail's clip on the brace, RETURN_TAIL_CLIP: over
-             # the rear ARB's drop link, which runs aft at y 333, z 368 to
-             # the bar behind the rear plane, and down outboard of it to
-             # the cap's rear port)
-             "hose from the rear motor": [(1712.0, 352.0, 392.0),
-                                          (1700.0, 372.0, 300.0)]}
+             # (from the tail's clip on the rail, RETURN_TAIL_CLIP, it lies
+             # free: no point to lay it through)
+             "hose from the rear motor": []}
 
 
 # each motor tail cut to a length (fixed_length_mm): over its longest reach
@@ -5403,12 +5410,13 @@ TAIL_VIAS = {"hose to the front motor": [],
 TAIL_LEN = {"hose to the front motor": 338.5,
             "hose from the front motor": 514.0,
             "hose to the rear motor": 245.0,
-            # (from the tail's clip on the brace: 570 from the strut's;
-            # its shortest run 322 at static, 335.6 at full droop. Cut
-            # 320-336 the tail lies clear of the rear ARB's drop link;
-            # 340-358 and 363-400 it lay in it, 66-71 mm3: the app's
-            # set_route on the built car)
-            "hose from the rear motor": 336.0}
+            # (from the tail's clip on the rail: its shortest run 261.5 at
+            # full droop; cut 268 or 274 it kept 10.1 / 9.9 mm off the
+            # rear suspension over the travel (the drop link); with the
+            # clip turned further up the tail folded at full bump: the
+            # app's route_report over the rear heave, against the whole
+            # rear suspension)
+            "hose from the rear motor": 274.0}
 # what the app's solve keeps each off its neighbours at static (the P-clips
 # on the shroud's outboard wall hold the front ones 1.8 mm off the
 # radiator's side plate)

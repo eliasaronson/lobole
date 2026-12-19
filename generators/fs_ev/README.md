@@ -2054,24 +2054,28 @@ clip, and its lay flipped with the run: from y 390 down, or the point
 lowered to z 325-334, it lay 10 mm into the rear ARB's drop link at full
 bump (7 mm off it at 393).
 
-**Round 20 gave the tail its own clip and it is still not right.** With
-the bar behind the rear plane the drop link runs aft at y 333, z 368 from
-the rocker to x 1744, and the old tail's loop behind the rocker stood in
-it. The tail's clip is now on the main hoop brace's foot
-(`fs_systems.RETURN_TAIL_CLIP`, 66 mm out, at y 320, z 440): the run ahead
-no longer moves it (`RETURN_DOWN` from y 360 to 393 leaves the tail where
-it is, the app's `set_route` on the built car), but the tail's own lay
-flips with its cut: clear of the link cut 320-336 mm, in it (66-71 mm3)
-at 340-358 and from 363, against a shortest run of 322 at static and
-335.6 at full droop. It is cut to 336 (`TAIL_LEN`): the car's clash sweep
-is clean, but over the travel it comes 4.7 mm into the link near full
-droop (`coolant hoses off the suspension (design)` fails), the clip stands
-45 mm outside the RPE on a main hoop brace (**T 3.8.7 fails**) and the
-tail 216 mm3 into T 2.1.3c's zone (**fails**). A clip 110 mm out (y 359,
-outboard of the link) held the tail clear at every cut from 320 to 400
-mm, but 87 mm outside the RPE and deeper in the zone. What is left is a
-site inside the RPE that keeps the whole tail on one side of the link:
-not on the main hoop's braces, and not over the rear tyre.
+**The tail's own clip is on the rear upper rail.** With the bar behind
+the rear plane the drop link runs aft at y 333, z 368 from the rocker to
+x 1744, and the old tail's loop behind the rocker stood in it. Round 20
+clipped the tail on the main hoop brace's foot: 45 mm outside the RPE on
+a brace (T 3.8.7), the tail 216 mm3 into T 2.1.3c's zone over the rear
+tyre and 4.7 mm into the link near full droop. The clip is now on the
+rail's upper outboard flank 65 mm ahead of its joint with the brace, an
+8 mm weld-on post under the link (`fs_systems.RETURN_TAIL_CLIP`, the app's
+site at (1646, 313, 356)): the tail loops from the cap's rear port aft
+and up outboard of the rail and under the link to it, and the run leaves
+it forward, up and inboard over the rail, square to the post, to the
+strut's clip. Cut 274 mm (`TAIL_LEN`, its shortest run 261.5 at full
+droop), the hose keeps 11.2 mm off the rear suspension over the travel
+(the drop link, at full bump) and its 33 mm radius; T 3.8.7, T 2.1.3c and
+`coolant hoses off the suspension (design)` pass. The sites that did not
+work, by the app's `route_report` over the rear heave against the whole
+rear suspension: along the rear bay under the rocker (its tab and the
+upper wishbone's rear tab leave 2-3.6 mm and no way between them);
+beside the rail under the link, where a post square to the rail turns
+the run up outboard into the link (3 mm off it) or the app finds no
+place for a clip; and with the clip turned further up, where the tail
+folds at full bump.
 
 **The clips are the app's** (`fs_clips.place_routes`, in `car_joints`):
 `plumbing()` names each hose's clip sites (on the shroud's wall and beside
@@ -5584,7 +5588,7 @@ re-anchored them by position, each on its member (`fs_systems.member`
   takes the rear port and the return the front one over it; at the rear
   the hoses' last clips are on the bay's lower rail (the supply) and
   on the harness strut ahead of its rear joint (the return, over the
-  rocker, its 570 mm tail outboard of the hoop brace's foot), not at fixed
+  rocker, its tail clipped again on the rear upper rail), not at fixed
   points on the bay's first
   diagonal, which now stands at the first post.
 - **The brakes**: the rear unions on the bay's first post behind the

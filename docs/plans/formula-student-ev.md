@@ -84,12 +84,6 @@ fixed by its owner.
     ahead of the axle.
 14. **The front bar's span** (`dyn arb_span_front_pct`, 49.3-53.7 % over
     the arms' three holes against 46-54): wider holes or a second bar.
-15. **The rear coolant return's tail** (README "The clips are the
-    app's"): its clip on the main hoop brace stands 45 mm outside the RPE
-    (T 3.8.7) and the tail reaches T 2.1.3c's zone and, near full droop,
-    the rear ARB's drop link (4.7 mm in). It needs a clip site inside the
-    RPE, off the main hoop's braces and the rear tyre's zone, that keeps
-    the tail on one side of the link.
 
 ## Verification
 
