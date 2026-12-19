@@ -221,10 +221,10 @@ int64_t AutosaveWritten(const std::string& project) {
 
 // The picked project has an autosave newer than its saved form: work a
 // session autosaved and never saved. What ended that session is not known
-// here -- a crash, a stop (tools/dev-watch.sh relaunching on a rebuild, a
-// logout) and an RPC that opened another project over it all leave one -- so
-// the text says what is known: when it was written, and that it was never
-// saved (docs/versioning/README.md#autosave-and-recovery).
+// here -- a crash, a stop (a kill, a logout) and an RPC that opened another
+// project over it all leave one -- so the text says what is known: when it was
+// written, and that it was never saved
+// (docs/versioning/README.md#autosave-and-recovery).
 void DrawRecoveryModal(AppState& state) {
   if (state.recoveryOffer.empty())
     return;

@@ -148,7 +148,7 @@ using Member =
                  std::vector<std::string> Settings::*>;
 
 struct Field {
-  const char* key;     // JSON key, and the window's "###id"
+  const char* key; // JSON key, and the window's "###id"
   // The Preferences category the row is drawn on: each distinct string is
   // one page, in the order it first appears here (docs/ui/settings.md).
   const char* section;
@@ -211,8 +211,8 @@ std::filesystem::path SetAside(const std::filesystem::path& file,
 void SetSessionOnly(bool sessionOnly);
 bool SessionOnly();
 
-// Atomic, and it re-reads first: two instances run at once here (a windowed
-// dev-watch plus headless agents), so a blind write would let one silently
+// Atomic, and it re-reads first: two instances run at once here (a human's
+// window plus agents' instances), so a blind write would let one silently
 // revert the other. Only keys that differ from `before` are overwritten.
 bool Save(const Settings& current, const Settings& before,
           std::string* error = nullptr);

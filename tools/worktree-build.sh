@@ -11,14 +11,13 @@
 #     are new cost, not a from-scratch compile.
 #   - The GPU GUI suite self-serializes (tools/gui-tests-xvfb.sh flock), so
 #     concurrent suites across worktrees don't flake.
-#   - Ports: the human's dev-watch owns 8799 (the reviewed build); each
-#     worktree drives its own render instance on a SCRATCH port, and this
-#     script PICKS one and prints the command. It used to say "pass a distinct
+#   - Ports: each worktree drives its own render instance on a SCRATCH
+#     port, and this script PICKS one and prints the command. It used to say "pass a distinct
 #     one per worktree" — a value a human had to hold, in a repo that
 #     everywhere else refuses to let one (tools/scratch_port.py asks the
 #     kernel, the announced instances, the port claims running instances
 #     hold in /tmp/lobole-ports-<uid> and the ports other worktrees claimed,
-#     claims this one's, and never hands out 8799).
+#     and claims this one's).
 #   - Integration is SERIAL: each worktree branch merges to main one at a time
 #     with full suites between merges. Parallel *implementation*, sequential
 #     *integration*. Only worth it when the work is genuinely file-disjoint
@@ -111,9 +110,9 @@ echo "worktree-build: done."
 # port only once it runs, and two worktrees built minutes apart were both
 # told the same one.
 if PORT="$("$ROOT/tools/scratch_port.py" --claim "$ROOT")"; then
-  echo "  scratch port for this worktree: $PORT   (8799 is main's dev-watch)"
+  echo "  scratch port for this worktree: $PORT"
   echo "  tools/headless-preview.sh $PORT"
 else
-  echo "  no scratch port free in 8800-8899 — pick one yourself, but not 8799"
+  echo "  no scratch port free in 8800-8899 — pick a free one yourself"
 fi
 echo "  tools/merge-branch.sh <branch>   # from main: lands it, removes this worktree"

@@ -1669,7 +1669,7 @@ def _resolve_port():
 
     The old behaviour was to assume 8437 and report "not reachable" when the
     app was running on any other port; this repo's own .mcp.json hardcoded
-    8799 to work around it. Instances announce themselves now
+    another to work around it. Instances announce themselves now
     (src/remote/InstanceRegistry.h), so: a pinned port wins, one running
     instance is obvious, several are ambiguous and get asked about rather
     than guessed between.

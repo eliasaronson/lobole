@@ -42,9 +42,9 @@ source so external users get the fix too.
   `tools/scratch_port.py` (a worktree's `tools/worktree-build.sh` already
   claimed one), start it with
   `systemd-run --user --scope -p MemoryMax=8G tools/headless-preview.sh --start <port>`
-  and stop it with `tools/headless-preview.sh --stop <port>`. The human's
-  `dev-watch` instance is in `~/.local/state/lobole/instances/`: read from it
-  at most, never mutate it. Give a long-running instance its own
+  and stop it with `tools/headless-preview.sh --stop <port>`. An instance
+  whose entry in `~/.local/state/lobole/instances/` has no `owner` is the
+  human's: read from it at most, never mutate or stop it. Give a long-running instance its own
   `XDG_STATE_HOME` so its autosave does not land beside the human's.
 - **Research real dimensions first** (datasheets, drawings, photographs),
   each in a named variable whose line says where it came from.

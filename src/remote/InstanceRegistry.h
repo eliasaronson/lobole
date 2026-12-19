@@ -11,7 +11,7 @@
 // of being told which port to assume.
 //
 // The MCP server used to default to port 8437 while this repo's .mcp.json
-// hardcoded 8799 (dev-watch's port), and any other port produced "Lobole is
+// hardcoded another, and any other port produced "Lobole is
 // not reachable" while the app was running perfectly. Nobody's app was
 // missing; the client just could not find it.
 //
@@ -20,7 +20,8 @@
 //   $XDG_STATE_HOME/lobole/instances/<port>.json
 //   (%LOCALAPPDATA%\Lobole\state\instances\<port>.json on Windows)
 //     { "app": "lobole", "pid": …, "port": …,
-//       "mode": "gui"|"headless", "started": <unix seconds> }
+//       "mode": "gui"|"headless", "started": <unix seconds>,
+//       "owner": <worktree> }
 //
 // and removes it when the port closes. A crash leaves the file behind, so a
 // reader must treat the pid as the truth (`kill(pid, 0)`) and every writer
@@ -28,6 +29,10 @@
 // actually cares about: "gui" has a renderer and a test engine (screenshots
 // and ui_action work), "headless" has no GUI to drive and starts a renderer
 // when first asked for pixels (ping's renderer.state says whether it has).
+// `owner` is LOBOLE_INSTANCE_OWNER from the app's environment, the worktree
+// tools/headless-preview.sh started it from; absent when no tree did, which
+// marks an instance a human launched: agents read from it and never mutate
+// or stop it (docs/scripting/README.md#the-instance-registry).
 //
 // Deliberately NOT here: the open project and whether it has unsaved changes.
 // Those change constantly, and a file rewritten on every edit is a worse
@@ -37,7 +42,8 @@ namespace remote {
 struct InstanceInfo {
   int pid = 0;
   uint16_t port = 0;
-  std::string mode; // "gui" | "headless" (a stored "offscreen" reads headless)
+  std::string mode;  // "gui" | "headless" (a stored "offscreen" reads headless)
+  std::string owner; // the starter's worktree; empty when a human launched it
   int64_t started = 0;
 };
 

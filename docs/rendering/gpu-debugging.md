@@ -12,17 +12,26 @@ Neither measures time — that is the frame-time instrument
 ([frame-pacing.md](frame-pacing.md)) — and neither reports device memory,
 which nothing in the app does yet.
 
-## Validation layers — did we use the API correctly
+## Validation layers
 
 ```
-DEV_WATCH_VALIDATE=1 tools/dev-watch.sh
+LOBOLE_VK_VALIDATE=1 tools/headless-preview.sh --start <port>   # an agent's
+tools/nix-run 'LOBOLE_VK_VALIDATE=1 build/lobole'               # a window
 ```
 
-Sets `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` with **synchronization
-validation** and **GPU-assisted validation** enabled, so the problem is named
-in the dev-watch log. Run it inside `nix-shell` so `VK_LAYER_PATH` is set
-(`tools/dev-watch.sh` derives it from nixpkgs as a fallback). It is slow — a
-debugging mode, not a default. What it finds:
+`LOBOLE_VK_VALIDATE=1` on any launch (`gpuowners::EnableValidation`) adds
+`VK_LAYER_KHRONOS_validation` to the loader's `VK_INSTANCE_LAYERS` with
+**synchronization validation** and **GPU-assisted validation** enabled
+(`VK_LAYER_ENABLES`) before any instance is made, so the first device and
+every rebuild are validated, and the layer names the problem on the app's
+stdout -- `headless-preview.sh`'s log, or the terminal. The log says
+`Vulkan validation on`. The layer comes from `VK_LAYER_PATH`, which
+shell.nix sets, so launch through `tools/nix-run` (or `headless-preview.sh`
+from a nix shell); where the loader cannot find it, the app refuses to start
+and says so rather than run unvalidated. `0` or unset is off; any other
+value is refused. It is slow — a debugging mode, not a default.
+`tests/device_rebuild_smoke.py --validate` runs a device rebuild under it.
+What it finds:
 
 - **use-after-free of in-flight resources** — a buffer destroyed while a
   submitted frame still reads it, which surfaces as `VK_ERROR_DEVICE_LOST`

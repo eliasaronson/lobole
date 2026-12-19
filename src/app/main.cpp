@@ -2054,7 +2054,7 @@ bool gpuowners::EnsureStarted(ui::AppState& app, std::string* why) {
 }
 
 int main(int argc, char** argv) {
-  InstallCrashHandler(); // fatal-signal backtraces in dev-watch logs
+  InstallCrashHandler(); // fatal-signal backtraces on stderr and to a file
   CommandLineArgs args = parseCommandLineArgs(argc, argv);
   for (int i = 1; i < argc; i++)
     g_StartArgs.emplace_back(argv[i]);
@@ -2076,6 +2076,7 @@ int main(int argc, char** argv) {
   // value that is not one of the accepted ones is said, never read as the
   // nearest (app/StartupReport.h).
   bool safeModeFromEnv = false;
+  bool validate = false;
   {
     const auto env = [](const char* name) {
       const char* v = std::getenv(name);
@@ -2090,12 +2091,19 @@ int main(int argc, char** argv) {
                                     &safeModeFromEnv, &error) ||
         !startup::ZeroOneFromString("LOBOLE_NO_DIALOG", env("LOBOLE_NO_DIALOG"),
                                     &noDialog, &error) ||
+        !startup::ZeroOneFromString("LOBOLE_VK_VALIDATE",
+                                    env("LOBOLE_VK_VALIDATE"), &validate,
+                                    &error) ||
         !startup::FaultFromString(env("LOBOLE_FAULT"),
                                   allow != nullptr &&
                                       std::string_view(allow) == "1",
                                   &g_Fault, &error) ||
         !startup::SoftwareDriverFromString(env("LOBOLE_SOFTWARE_DRIVER"),
                                            &g_SoftwareDriver, &error)) {
+      std::cerr << "Error: " << error << std::endl;
+      return 2;
+    }
+    if (validate && !gpuowners::EnableValidation(&error)) {
       std::cerr << "Error: " << error << std::endl;
       return 2;
     }
@@ -2381,7 +2389,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   // The window is shown (non-blocking) unless --hidden asks for an offscreen
   // session — rendering and screenshots work either way, since presents don't
   // need a mapped window. (--remote alone used to imply hidden, which made
-  // dev-watch instances invisibly render for nobody.)
+  // windowed instances invisibly render for nobody.)
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
@@ -2835,7 +2843,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   if (args.remoteRequested) {
     // Fail fast on a taken port, as the headless path does (RunHeadless).
     // This path ignored the result, so `--hidden --remote <taken>` — how every
-    // preview instance and dev-watch starts — came up looking healthy and
+    // windowed preview instance starts — came up looking healthy and
     // served nothing, and the client just timed out with no reason given.
     // This path always has a renderer (a --headless instance starts its own
     // when first asked), so screenshots work; whether the GUI can be DRIVEN is

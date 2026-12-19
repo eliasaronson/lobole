@@ -1241,9 +1241,10 @@ renderer, and by looking at the pictures.
   device_lost`, then `screenshot`, `select_face` and a quick `render_still`
   answer with no `device_lost` seen, `ping` counts the rebuild, and
   `set_settings {gpu_device}` answers with the device it landed on and back.
-  `--validate` runs it under the Khronos validation layer (synchronization
-  and GPU-assisted, as `DEV_WATCH_VALIDATE=1`) and fails on any validation
-  message in the log. GUI: `app/device_rebuild_keeps_the_session` (a
+  `--validate` runs it with `LOBOLE_VK_VALIDATE=1`, the Khronos validation
+  layer with synchronization and GPU-assisted validation
+  ([gpu-debugging.md](gpu-debugging.md#validation-layers)), and fails on any
+  validation message in the log. GUI: `app/device_rebuild_keeps_the_session` (a
   show-always reference image, a FEM field, a face picked by click and a
   quick still across a loss, the undo stack and tabs unchanged, then the
   preference onto another device and back where one can present, skipped by

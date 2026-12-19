@@ -1965,6 +1965,52 @@ gpuowners::Outcome RunPendingRebuild(ui::AppState& app,
 
 namespace gpuowners {
 
+bool EnableValidation(std::string* error) {
+  constexpr const char* kLayer = "VK_LAYER_KHRONOS_validation";
+  const auto set = [](const char* name, const std::string& value) {
+#if defined(_WIN32)
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+  };
+  const auto get = [](const char* name) {
+    const char* v = std::getenv(name);
+    return std::string(v ? v : "");
+  };
+  // Added to what is there, never replacing it: a caller may already ask
+  // for another layer.
+  std::string layers = get("VK_INSTANCE_LAYERS");
+  if (layers.find(kLayer) == std::string::npos)
+    layers = layers.empty() ? kLayer : layers + ":" + kLayer;
+  set("VK_INSTANCE_LAYERS", layers);
+  std::string enables = get("VK_LAYER_ENABLES");
+  for (const char* feature :
+       {"VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT",
+        "VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT"})
+    if (enables.find(feature) == std::string::npos)
+      enables = enables.empty() ? feature : enables + "," + feature;
+  set("VK_LAYER_ENABLES", enables);
+
+  uint32_t count = 0;
+  vkEnumerateInstanceLayerProperties(&count, nullptr);
+  std::vector<VkLayerProperties> found(count);
+  vkEnumerateInstanceLayerProperties(&count, found.data());
+  for (const VkLayerProperties& p : found)
+    if (std::strcmp(p.layerName, kLayer) == 0) {
+      LOG_INFO("Vulkan validation on ({}, synchronization + GPU-assisted)",
+               kLayer);
+      return true;
+    }
+  const std::string path = get("VK_LAYER_PATH");
+  *error = std::string("LOBOLE_VK_VALIDATE=1, but the Vulkan loader finds "
+                       "no ") +
+           kLayer + " (VK_LAYER_PATH=" + (path.empty() ? "unset" : path) +
+           "). Run through tools/nix-run, whose shell sets VK_LAYER_PATH, or "
+           "install the Vulkan validation layers.";
+  return false;
+}
+
 int FlushAutosaveNow(ui::AppState& app) {
   Autosaver now(1.0);
   now.Prime(-1.0e9);

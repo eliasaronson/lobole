@@ -174,7 +174,7 @@ TEST_CASE("Settings: a session-only save writes nothing", "[settings]") {
   CHECK(fs::exists(settings::ConfigPath()));
 }
 
-// Two instances run at once here (a windowed dev-watch plus headless agents).
+// Two instances run at once here (a human's window plus agents' instances).
 // A blind write would let whichever saved last revert the other.
 TEST_CASE("Settings: a save merges instead of clobbering", "[settings]") {
   ScratchConfig scratch("merge");

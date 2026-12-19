@@ -309,7 +309,7 @@ TEST_CASE("Job edits are unsaved changes, and autosave sees them",
 // pose; the solve then puts it back on the saved bits -- and that return,
 // compared after the re-derivation, read as a move. The assembly turned
 // dirty on a tab switch, autosaved a copy identical to the saved file, and a
-// stop (dev-watch relaunching) kept it.
+// stop (a SIGTERM) kept it.
 TEST_CASE("Looking at an assembly whose rider re-derives off its saved pose "
           "is not an unsaved change",
           "[savestamp][autosave][assembly]") {

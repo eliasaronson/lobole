@@ -816,7 +816,7 @@ bool SaveMerged(const Settings& current, const Settings* before,
   const fs::path path(ConfigPath());
 
   // Re-read and merge rather than write our whole struct: two instances run
-  // at once here (a windowed dev-watch plus headless agents), and a blind
+  // at once here (a human's window plus agents' instances), and a blind
   // write would silently revert whatever the other one changed. Only the
   // keys THIS instance actually changed are overwritten.
   json out;

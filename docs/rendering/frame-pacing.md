@@ -155,7 +155,7 @@ on Xvfb presents in ~99 ms against 75 ms of GPU time (shadow 19, SSAO 16,
 main 40, RTX 4060 laptop), where a real display would show that time as
 `wait` a frame later. A frame watchdog stall "presenting a frame" under
 Xvfb is therefore a frame whose GPU work was that long -- another process
-on the same GPU (a GUI test shard, the dev-watch instance) included -- not
+on the same GPU (a GUI test shard, another instance) included -- not
 a present that hung. Two cold opens of the car under Xvfb with
 `LOBOLE_WATCHDOG_S=1` logged none; the 1.3 s one seen once did not recur.
 

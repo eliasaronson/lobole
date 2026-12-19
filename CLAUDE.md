@@ -264,56 +264,34 @@ overwritten.
 
 ## Driving / screenshotting the running app
 
-There is one mode without a window, `--headless`: it starts with no Vulkan
-at all and brings the renderer up the first time something asks for pixels
-(docs/rendering/README.md#starting-the-renderer-when-first-asked).
-- **The human's instance is `dev-watch.sh`, and the REGISTRY says which port** —
-  `~/.local/state/lobole/instances/*.json`, or `Client.instances()`; a port
-  number written in a doc goes stale while the registry cannot. It is a
-  windowed build in their display session that relaunches on rebuild, and it is
-  the build under review. Read from it (get_state) freely; do NOT mutate their
-  open document — or their preferences (`set_settings` writes
-  `~/.config/lobole/settings.json`). `headless-preview.sh` gives its instance
-  a scratch config dir for exactly that reason, seeded from the real one so it
-  still looks like their app.
-- **Agents/CI get their OWN instance**: `./tools/headless-preview.sh --start
-  <scratch-port>` backgrounds it, waits until it answers, and prints the pid;
-  `--stop <port>` kills it by the pid it announced. **Never sleep for it** — a
-  headless instance is drivable in about a SECOND; its first screenshot
-  starts the renderer (a GPU, else lavapipe; `renderer_start` asks without
-  drawing). Without `--start` the plain form serves in the foreground.
-  It runs `--headless` — the real renderer (full materials/shadows/SSAO) with
-  no window, no Xvfb, no display server. **It has NO PANELS, so the 3D
-  viewport is the whole framebuffer** — anything that draws full-window looks
-  perfect here while being scaled and offset in the real app, so that bug is
-  invisible headless and needs a windowed GUI test
-  (`cam/simulation_plays_and_gives_it_back` asserts it). It projects the
-  document into the renderers only when something LOOKS (a capture, or an RPC
-  that resolves an element to a mesh), so `get_state` omits `bodies[].mesh`
-  while the projection is behind rather than reporting the previous edit's id
-  (docs/rendering/README.md#headless-mode-and-lazy-projection). A new scene renderer
-  is a row in `kRows` plus `RegisterSceneRenderers()`, both in
-  src/app/GpuOwners.cpp, and nowhere else; `test_conventions.cpp` fails if
-  either is missing (docs/rendering/README.md#scene-renderers).
-  It also does NOT isolate `XDG_STATE_HOME`: its autosave lands in the user's
-  real `~/.local/state/lobole/`, beside theirs (each instance has its own
-  unsaved slot: docs/versioning/README.md#every-instance-has-its-own-unsaved-slot),
-  and its opens land in their recent list. Export a scratch one when driving a job.
-  Use a scratch port (`tools/scratch_port.py` picks one that is free and
-  unclaimed, and never the human's). One-shot:
-  `headless-preview.sh --render PROJECT OUT.png <port>`. Only `ui_action`
-  needs a GUI: `headless-preview.sh --gui <port>` (windowed under Xvfb).
-- **Non-visual checks need no GPU**: `build/lobole --headless --remote <port>`
-  loads no driver until a pixel call; `LOBOLE_RENDERER=none` makes it refuse
-  those (`no_renderer`) instead — what the smokes launch with unless they
-  pass `renders=True` (tests/smoke_app.py).
-- **Don't guess ports**: every instance announces itself in
-  `~/.local/state/lobole/instances/<port>.json` (`Client.instances()` in
-  the python client). `ping` reports the port, the open project, whether it is
-  dirty, and whether ui_action is available in that build.
-- Drive any of them with `python3` and `from lobole import Client` (or the
-  SDK, `lobole.connect()`), or the `lobole` MCP tools. Screenshots come back
-  as images — actually look at them; verify volumes with real numbers.
+- **Your OWN instance**: `tools/headless-preview.sh --start <port>` (a port
+  from `tools/scratch_port.py`; a worktree has one claimed) backgrounds it,
+  waits until it answers (about a SECOND — never sleep for it) and prints
+  the pid; `--stop <port>` stops it by that pid. It records your tree as its
+  `owner`, and gets a scratch config dir seeded from the real one, so
+  `set_settings` never writes the human's preferences. It does NOT isolate
+  `XDG_STATE_HOME` (autosave and recent list land in the user's); export a
+  scratch one when driving a job. `--render PROJECT OUT.png <port>` is a
+  one-shot; only `ui_action` needs `--gui <port>` (windowed under Xvfb).
+- **An instance with no `owner` is a human's** (in the registry,
+  `~/.local/state/lobole/instances/<port>.json` or `Client.instances()`):
+  read from it, never mutate its document or stop it; `--stop` refuses it
+  (docs/scripting/README.md#the-instance-registry). Don't guess ports —
+  every instance announces itself there, and `ping` reports the port,
+  project, dirty state and whether ui_action works.
+- `--headless` has NO window and NO PANELS: the 3D viewport is the whole
+  framebuffer, so a full-window draw that is scaled wrong in the real app
+  looks perfect here (a windowed GUI test catches it). Its renderer starts
+  on the first pixel request (a GPU, else lavapipe), and it projects the
+  document only when something LOOKS, so `get_state` omits `bodies[].mesh`
+  while that is behind (docs/rendering/README.md#headless-mode-and-lazy-projection).
+  A new scene renderer is a row in `kRows` plus `RegisterSceneRenderers()`
+  in src/app/GpuOwners.cpp, nowhere else (`test_conventions.cpp`).
+- **Non-visual checks need no GPU**: `LOBOLE_RENDERER=none` refuses pixel
+  calls (`no_renderer`) — what the smokes use unless `renders=True`
+  (tests/smoke_app.py).
+- Drive with `from lobole import Client` (or `lobole.connect()`), or the
+  `lobole` MCP tools. Look at screenshots; verify volumes with numbers.
 
 ## Parallel work in git worktrees
 
@@ -334,7 +312,7 @@ plus `designer_tests` in a fresh tree (docs/architecture.md#precompiled-headers)
 If it compiles everything, main's `build/` is on an old toolchain:
 `tools/fix-stale-nix-cache.sh`. It then **claims and prints a scratch port** for that
 worktree, kept until the worktree is deleted (`tools/scratch_port.py` — free per
-the kernel, unclaimed by any running instance or worktree, never the human's;
+the kernel, unclaimed by any running instance or worktree;
 `tools/stray-instances.sh` lists every running lobole, an orphan's deleted cwd
 marked). Integrate SERIALLY, in the order branches finish:
 `tools/merge-branch.sh BRANCH [--full|--release] [--dry-run]` cherry-picks under `build/`'s lock
@@ -380,7 +358,7 @@ A/B'd in alternating fresh instances, which holds on a busy machine
 ## Crash debugging
 
 `main()` installs a `std::stacktrace` handler (CrashHandler.cpp) — SIGSEGV/ABRT
-print a symbolized stack to stderr → the dev-watch log, and write raw frames
+print a symbolized stack to stderr (the instance's log), and write raw frames
 to a crash file that the next start turns into a report folder under
 `<state>/crashes/` (`crash_reports` RPC; `tools/symbolize-crash.py` names
 the frames). `lobole --crash-test` exercises it; `debug_crash` does after
@@ -390,8 +368,9 @@ document, `session.log`'s `edit:`/`rpc:` lines are the steps, and the test
 crashes before the fix. A HANG is reported by the frame watchdog: `main thread stalled
 N s (in <RPC or dialog>)` plus the main thread's stack, then `resumed after`
 (docs/architecture.md#crashes-and-stalls); `LOBOLE_WATCHDOG_S=0` turns it off
-under a debugger. `DEV_WATCH_VALIDATE=1 tools/dev-watch.sh` turns on Vulkan
-sync/GPU-assisted validation (slow; for device-lost/OOB bugs).
+under a debugger. `LOBOLE_VK_VALIDATE=1` on any launch (through nix, for
+`VK_LAYER_PATH`) turns on Vulkan sync/GPU-assisted validation (slow; for
+device-lost/OOB bugs; docs/rendering/gpu-debugging.md#validation-layers).
 
 **GPU:** two different questions — "did we use Vulkan correctly" (validation
 layers, above) and "what did this frame actually draw" (a RenderDoc capture:

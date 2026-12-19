@@ -76,7 +76,7 @@ is meant to catch actually live.
 
 Each run launches its own `lobole --headless` on a kernel-chosen port and
 pins that port into the agent's MCP config, so a sweep can never wander onto
-the developer's instance on 8799. The agent runs with `--tools ""` — **no
+the developer's own instance. The agent runs with `--tools ""` — **no
 built-in tools at all**: no shell, no file reads, no repo. Whatever it builds,
 it built through the MCP surface alone. It runs from an empty directory outside
 the repo with `--setting-sources ""`, so no CLAUDE.md, settings or memory reach

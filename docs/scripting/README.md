@@ -103,8 +103,8 @@ instance itself was started with.
 Every instance that opens a remote port writes
 `$XDG_STATE_HOME/lobole/instances/<port>.json` —
 `{app, pid, port, mode: gui|headless, started}` (an older build's
-`offscreen` reads as `headless`), plus `dev_watch: true` when it is the
-human's `tools/dev-watch.sh` instance (`LOBOLE_DEV_WATCH=1`) — and removes it
+`offscreen` reads as `headless`), plus `owner` -- the worktree that started
+it, from `LOBOLE_INSTANCE_OWNER` -- when a tree did, and removes it
 when the port closes (`src/remote/InstanceRegistry.h`). A crash leaves the
 file behind, so the pid is the truth: readers skip entries whose process is
 gone and delete them. The app's own reader (`remote::LiveInstances`) also
@@ -128,8 +128,7 @@ pid is gone. Not on Windows.
 `Client.instances()` in `python/lobole/client.py` reads the registry; the
 MCP server and `lobole.sdk.connect()` attach through it, so no client has
 to guess a port. `tools/scratch_port.py` picks a port that is free per the
-kernel, unclaimed per the registry and the port claims, and never the
-human's. `tools/stray-instances.sh` lists every running lobole of this
+kernel and unclaimed per the registry and the port claims. `tools/stray-instances.sh` lists every running lobole of this
 user from `/proc` -- pid, port (its claim, else the sockets it listens on),
 age, and working directory, marked `[DELETED]` when the worktree it ran
 from is gone -- and kills nothing.
@@ -137,18 +136,23 @@ from is gone -- and kills nothing.
 **An instance belongs to whoever started it.** An agent once opened its
 project in another agent's instance mid-render and then stopped it: the
 port was its worktree's claim, but the other had started an instance there
-in between. `tools/headless-preview.sh --start` records the starter's tree
-(its git top level, else its directory) in the app's environment as
-`LOBOLE_INSTANCE_OWNER`, refuses 8799 and a port `scratch_port.py` claimed
-for another worktree; `--stop` reads the owner back from `/proc` and refuses
-an instance this tree did not start unless given `--force`; and
-`scratch_port.py` in a worktree whose port another tree's instance holds
-refuses rather than answering it. An instance started any other way (a
-smoke's, a plain launch) has no owner, so it is not this tree's either and
-needs `--force`: `--stop 8799` once killed the human's dev-watch. The
-dev-watch itself is refused even with `--force`, found by its registry
-entry's `dev_watch` (or `LOBOLE_DEV_WATCH` in its environment), not by a
-port number (`tests/instance_owner_smoke.py`).
+in between. Every instance `tools/headless-preview.sh` starts carries the
+starter's tree (its git top level, else its directory) in its environment as
+`LOBOLE_INSTANCE_OWNER`, which the app copies into its registry entry as
+`owner`. `--start` refuses a port `scratch_port.py` claimed for another
+worktree; `--stop` reads the owner back from `/proc` (the registry where
+there is none) and refuses an instance another tree started unless given
+`--force`; and `scratch_port.py` in a worktree whose port another tree's
+instance holds refuses rather than answering it.
+
+**An instance with no owner is a human's.** One launched by hand -- the
+app from a menu or a terminal -- carries no `LOBOLE_INSTANCE_OWNER`, so its
+registry entry has no `owner`. Agents read from it (`ping`, `get_state`,
+screenshots) and never mutate its document or stop it, and `--stop`
+refuses it even with `--force`: a `--stop` by port once killed the human's
+own instance. A test's instance has no owner either; the test stops it by
+its own pid (`tests/smoke_app.py`). `tests/instance_owner_smoke.py` holds
+all of this.
 
 `ping` reports `port`, `mode`, `ui_actions`, `project`, `dirty`, `gpu`,
 `renderer` (how start-up got to that device — software, a fallback and

@@ -49,7 +49,6 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 PLANS_DIR = ROOT / "docs" / "plans"
-DEV_WATCH_PORT = 8799
 
 NON_STAGE_H2 = {
     "problem",
@@ -701,7 +700,7 @@ def read_instances() -> list[AppInstance]:
                 AppInstance(
                     port=port,
                     pid=pid,
-                    kind=str(d.get("kind") or ("dev-watch" if port == DEV_WATCH_PORT else "app")),
+                    kind=str(d.get("kind") or "app"),
                     project=proj,
                     cwd=pid_cwd(pid) if pid else "",
                 )
@@ -1350,7 +1349,7 @@ def run_tui(stdscr: Any) -> None:
         y = 2
         if streams and h >= 16:
             inst_tags = [
-                f":{i.port} {'dev-watch' if i.port == DEV_WATCH_PORT else i.kind}"
+                f":{i.port} {i.kind}"
                 for i in instances
             ]
             inst_str = f"  (instances: {', '.join(inst_tags)})" if inst_tags else ""

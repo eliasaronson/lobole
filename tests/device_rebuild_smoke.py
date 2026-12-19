@@ -20,9 +20,9 @@ XDG_STATE_HOME (a rebuild autosaves) with LOBOLE_ALLOW_DEBUG_CRASH=1:
     landed on, in its own response, and back again; with one device that can
     show the window, that half is skipped by name.
 
-`--validate` runs each instance with the Khronos validation layer
-(VK_INSTANCE_LAYERS, synchronization and GPU-assisted validation, as
-DEV_WATCH_VALIDATE=1 does; docs/rendering/gpu-debugging.md) and fails on any
+`--validate` runs each instance with LOBOLE_VK_VALIDATE=1, the Khronos
+validation layer with synchronization and GPU-assisted validation
+(docs/rendering/gpu-debugging.md#validation-layers), and fails on any
 validation error in the app's log.
 
 Usage: device_rebuild_smoke.py <designer> [headless|windowed|both]
@@ -79,10 +79,7 @@ def one(binary, mode, validate):
     env.pop("XDG_STATE_HOME", None)  # smoke_app's scratch one, never the real
     env.pop("XDG_CONFIG_HOME", None)
     if validate:
-        env["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation"
-        env["VK_LAYER_ENABLES"] = (
-            "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT,"
-            "VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT")
+        env["LOBOLE_VK_VALIDATE"] = "1"
     extra = ["--autosave", "0"]
     if mode == "windowed":
         extra.append("--hidden")
@@ -197,6 +194,8 @@ def one(binary, mode, validate):
         expect("the graphics device was rebuilt" in log,
                "the log names the rebuild")
         if validate:
+            expect("Vulkan validation on" in log,
+                   "the log says the validation layer is on")
             bad = [line for line in log.splitlines()
                    if VALIDATION.search(line) and
                    not LAYER_SETTINGS.search(line)]

@@ -135,6 +135,16 @@ struct Start {
   std::optional<startup::FallbackRecord> restartedFrom;
 };
 
+// LOBOLE_VK_VALIDATE=1 (docs/rendering/gpu-debugging.md#validation-layers):
+// the Khronos validation layer, with synchronization and GPU-assisted
+// validation, asked of the Vulkan loader through its own variables
+// (VK_INSTANCE_LAYERS, VK_LAYER_ENABLES) before any instance is made, so
+// every instance this process makes -- the first and each rebuild -- is
+// validated, and the layer's reports go to stdout. Refused (false, `error`
+// says why) when the loader cannot find the layer: a validated run that
+// quietly is not would read as a clean one.
+bool EnableValidation(std::string* error);
+
 // Autosave every dirty document NOW, whatever the interval says (and even
 // with autosave off): a rebuild does it before anything is torn down, and the
 // lost state does it for the copy a restart recovers from. Returns how many.

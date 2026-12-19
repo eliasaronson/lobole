@@ -57,7 +57,7 @@ struct ScratchState {
 
 // A client should be able to FIND the app rather than be told which port to
 // assume — the MCP server defaulted to 8437 while the repo's .mcp.json
-// hardcoded 8799, and any other port read as "Designer is not reachable".
+// hardcoded another, and any other port read as "Designer is not reachable".
 TEST_CASE("An instance announces itself and withdraws", "[remote][registry]") {
   ScratchState scratch("designer-registry-basic");
 
@@ -73,6 +73,28 @@ TEST_CASE("An instance announces itself and withdraws", "[remote][registry]") {
   remote::WithdrawInstance(8901);
   CHECK(remote::LiveInstances().empty());
   remote::WithdrawInstance(8901); // twice is not an error
+}
+
+// Who started it is in the registry: an instance with no owner is one a
+// human launched, which agents read from and never mutate or stop.
+TEST_CASE("An instance says which tree started it", "[remote][registry]") {
+  ScratchState scratch("designer-registry-owner");
+  const char* old = std::getenv("LOBOLE_INSTANCE_OWNER");
+  const std::string previous = old ? old : "";
+  unsetenv("LOBOLE_INSTANCE_OWNER");
+  REQUIRE(remote::AnnounceInstance(8906, "headless"));
+  setenv("LOBOLE_INSTANCE_OWNER", "/work/lobole-wtX", 1);
+  REQUIRE(remote::AnnounceInstance(8907, "headless"));
+  if (old)
+    setenv("LOBOLE_INSTANCE_OWNER", previous.c_str(), 1);
+  else
+    unsetenv("LOBOLE_INSTANCE_OWNER");
+  auto live = remote::LiveInstances();
+  REQUIRE(live.size() == 2);
+  for (const auto& i : live)
+    CHECK(i.owner == (i.port == 8907 ? "/work/lobole-wtX" : ""));
+  remote::WithdrawInstance(8906);
+  remote::WithdrawInstance(8907);
 }
 
 TEST_CASE("Two instances are both discoverable", "[remote][registry]") {

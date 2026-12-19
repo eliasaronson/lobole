@@ -128,11 +128,12 @@ bool AnnounceInstance(uint16_t port, const std::string& mode) {
            {"port", port},
            {"mode", mode},
            {"started", NowSeconds()}};
-    // The human's instance (tools/dev-watch.sh sets it): what
-    // headless-preview.sh --stop reads to never stop it, on any port.
-    if (const char* dw = std::getenv("LOBOLE_DEV_WATCH");
-        dw != nullptr && std::string_view(dw) == "1")
-      j["dev_watch"] = true;
+    // Who started it (tools/headless-preview.sh records the worktree). No
+    // owner means nobody's tree did: a human's instance, which an agent
+    // reads from and never mutates or stops.
+    if (const char* owner = std::getenv("LOBOLE_INSTANCE_OWNER");
+        owner != nullptr && *owner != '\0')
+      j["owner"] = owner;
     const fs::path target = FileFor(port);
     const fs::path tmp = target.string() + ".tmp";
     {
@@ -204,6 +205,8 @@ std::vector<InstanceInfo> LiveInstances() {
       // is --headless now.
       if (info.mode == "offscreen")
         info.mode = "headless";
+      if (auto it = j.find("owner"); it != j.end() && it->is_string())
+        info.owner = it->get<std::string>();
       info.started =
           j.contains("started")
               ? whole("started", 0, std::numeric_limits<int64_t>::max())

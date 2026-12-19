@@ -365,8 +365,10 @@ class Client:
     def instances():
         """Running instances that announced themselves, newest first.
 
-        Each is {"pid", "port", "mode": "gui"|"headless", "started"} (an
-        older build's "offscreen" instance reads as headless). The open
+        Each is {"pid", "port", "mode": "gui"|"headless", "started"}, plus
+        "owner" (the worktree that started it) when a tree did; one without
+        is a human's, to read from and never mutate. An older build's
+        "offscreen" instance reads as headless. The open
         project is not here — it changes while the instance runs; `ping` reports it. The app
         writes one file per open remote port under
         $XDG_STATE_HOME/lobole/instances (see src/remote/InstanceRegistry.h);

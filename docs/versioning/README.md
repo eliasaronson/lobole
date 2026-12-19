@@ -620,8 +620,7 @@ instance's unsaved slot — never another instance's. Recovery:
 - GUI: on open, a "Recover autosave?" modal names how many documents have
   newer work and when it was autosaved. It does not say what ended the
   session that wrote it, because that is not known here: a crash, a stop
-  ([below](#a-stop-offers-unsaved-work-back): `tools/dev-watch.sh`
-  relaunching on every rebuild is one) and an RPC that opened another project
+  ([below](#a-stop-offers-unsaved-work-back)) and an RPC that opened another project
   over it all leave one; closing the window or opening another project by
   hand [asks first](#the-unsaved-changes-prompt) and leaves none.
   "Open saved file" deletes it. Accepting lays every recovered document over the project
@@ -652,8 +651,8 @@ and its drawing views project again.
 
 ### A stop offers unsaved work back
 
-A stop is not a crash: SIGTERM, SIGINT or SIGHUP (`tools/dev-watch.sh`
-relaunching on a rebuild, a logout) gets no crash report. It used to get
+A stop is not a crash: SIGTERM, SIGINT or SIGHUP (a kill, a logout, a
+launcher restarting the app on a rebuild) gets no crash report. It used to get
 nothing at all -- the marker was deleted and the never-saved work sat in its
 slot unseen. Now the **visible windowed app**'s stop handler renames its
 marker to a stop note, `sessions/<stem>.stopped`, instead of deleting it

@@ -13,12 +13,9 @@
 # cannot do is DRIVE the GUI (ui_action needs an interface to click), so
 # `--gui` keeps the old shape: the windowed app, invisible, under Xvfb.
 #
-# vs. dev-watch.sh: dev-watch runs a WINDOWED instance in YOUR session on the
-# canonical port (8799 = the build you're looking at). This runs an isolated
-# instance on a SCRATCH port — so parallel agents / git worktrees each get
-# their own without colliding with your main instance. Convention:
-#   dev-watch 8799  = main, the binary you review
-#   headless-preview = agents/CI/worktrees, scratch ports
+# It runs on a SCRATCH port (tools/scratch_port.py), so parallel agents and
+# git worktrees each get their own without colliding with one another or
+# with an instance a human launched.
 #
 # Usage:
 #   tools/headless-preview.sh [port]            # serve until Ctrl-C (default 8798)
@@ -31,15 +28,16 @@
 #                                               # one-shot: open, screenshot, exit
 #
 # Drive it with `python3 -m lobole.client <port> ...` or the MCP server
-# (LOBOLE_PORT=<port>). Screenshots work exactly as against dev-watch.
+# (LOBOLE_PORT=<port>).
 #
-# An instance belongs to whoever started it: --start records the starter's
-# worktree (its git top level, else the directory) as LOBOLE_INSTANCE_OWNER
-# in the app's environment (read back from /proc), refuses a port
-# tools/scratch_port.py claimed for another worktree, and --stop refuses an
-# instance this tree did not start -- another tree's, or one with no owner
-# at all -- unless given --force, and the human's dev-watch even then. An
-# agent once opened
+# An instance belongs to whoever started it: every form here records the
+# starter's worktree (its git top level, else the directory) as
+# LOBOLE_INSTANCE_OWNER in the app's environment (read back from /proc);
+# --start refuses a port tools/scratch_port.py claimed for another worktree,
+# and --stop refuses an instance another tree started unless given --force.
+# An instance with NO owner was launched some other way -- by a human, whose
+# instance and open document an agent never touches -- and --stop refuses it
+# even with --force. An agent once opened
 # its project in another's instance mid-render and then stopped it: the
 # port was its worktree's, but the other had started an instance there
 # (docs/scripting/README.md#the-instance-registry).
@@ -103,7 +101,7 @@ wait_ready() {
 # A scratch instance must not write the HUMAN's preferences. Settings live in
 # $XDG_CONFIG_HOME/lobole (docs/ui/settings.md), and an agent calling
 # set_settings — or just toggling shadows to compare a render — would
-# otherwise change the config of the windowed instance on 8799. Point it at a
+# otherwise change the config of the human's own app. Point it at a
 # per-port scratch dir, seeded from the real one so the preview still LOOKS
 # like the user's app. Same reasoning as the per-shard isolation in
 # gui-tests-xvfb.sh. Override by exporting XDG_CONFIG_HOME yourself.
@@ -182,6 +180,8 @@ ping_pid() {
     python3 -c 'import json, sys; print(json.load(sys.stdin).get("pid", ""))' \
       2>/dev/null
 }
+# Every instance started below is this tree's: --stop reads it back.
+export LOBOLE_INSTANCE_OWNER="$CALLER"
 if [ "${1:-}" = "--stop" ]; then
   PORT="${2:-8798}"
   FORCE=""
@@ -212,26 +212,32 @@ if [ "${1:-}" = "--stop" ]; then
       sed -n 's/^LOBOLE_INSTANCE_OWNER=//p')"
   fi
   ITS_REG="${ITS_STATE:-$HOME/.local/state}/lobole/instances/$PORT.json"
-  # The human's dev-watch is never this script's to stop, --force or not: it
-  # says so in the registry it announced in (`dev_watch`, set by
-  # tools/dev-watch.sh through LOBOLE_DEV_WATCH), and in its environment.
-  # Its port is whatever dev-watch was given, so a literal 8799 here missed
-  # one on another port.
-  if grep -q '"dev_watch"[[:space:]]*:[[:space:]]*true' "$ITS_REG" 2>/dev/null ||
-      { [ -r "/proc/$PID/environ" ] &&
-        tr '\0' '\n' <"/proc/$PID/environ" 2>/dev/null |
-          grep -qx 'LOBOLE_DEV_WATCH=1'; }; then
-    echo "headless-preview: port $PORT is the human's dev-watch (pid $PID);" \
-      "it is never stopped from here" >&2
+  # Without /proc (macOS) the owner is read from the registry entry, which
+  # the app writes from the same variable.
+  if [ ! -r "/proc/$PID/environ" ]; then
+    for reg in "${XDG_STATE_HOME:-$HOME/.local/state}/lobole/instances/$PORT.json" \
+        "$HOME/.local/state/lobole/instances/$PORT.json"; do
+      [ "$(reg_pid "$reg")" = "$PID" ] || continue
+      ITS_REG="$reg"
+      ITS_OWNER="$(python3 -c 'import json, sys
+print(json.load(open(sys.argv[1])).get("owner", ""))' "$reg" 2>/dev/null || true)"
+      break
+    done
+  fi
+  # An instance with no owner was not started from here: a human's launch
+  # (or a test's, which stops its own by pid). It is never this script's to
+  # stop, --force or not -- a --stop by port once killed the human's own
+  # instance.
+  if [ -z "$ITS_OWNER" ]; then
+    echo "headless-preview: port $PORT is served by pid $PID, which no" \
+      "worktree started (a human's instance?): it is never stopped from here" >&2
     exit 1
   fi
-  # Ours only when this tree started it. An instance with no owner was not
-  # started by --start -- the human's, a test's, a plain launch -- so it is
-  # not ours either: `--stop 8799` once killed the human's dev-watch.
-  if [ -z "$FORCE" ] && { [ -z "$ITS_OWNER" ] || ! inside "$CALLER" "$ITS_OWNER"; }; then
+  # Ours only when this tree started it; --force takes another tree's.
+  if [ -z "$FORCE" ] && [ -n "$ITS_OWNER" ] && ! inside "$CALLER" "$ITS_OWNER"; then
     echo "headless-preview: port $PORT is served by pid $PID, which" \
-      "${ITS_OWNER:-something other than --start} started: not this tree's" \
-      "($CALLER) to stop. Stop it from there, or pass --force if it is yours" >&2
+      "$ITS_OWNER started: not this tree's ($CALLER) to stop. Stop it" \
+      "from there, or pass --force if it is yours" >&2
     exit 1
   fi
   rm -f "$RUN_DIR/$PORT.pid"
@@ -261,18 +267,12 @@ fi
 # one. `wait_ready` below is the answer and was reachable only from --render.
 if [ "${1:-}" = "--start" ]; then
   PORT="${2:-8798}"
-  if [ "$PORT" = 8799 ]; then
-    echo "headless-preview: 8799 is the human's dev-watch port; pick a scratch" \
-      "one with tools/scratch_port.py" >&2
-    exit 1
-  fi
   CLAIMED="$(python3 "$ROOT/tools/scratch_port.py" --claimed-by "$PORT" 2>/dev/null || true)"
   if [ -n "$CLAIMED" ] && ! inside "$CALLER" "$CLAIMED"; then
     echo "headless-preview: port $PORT is claimed for the worktree $CLAIMED," \
       "not this one ($CALLER); pick another with tools/scratch_port.py" >&2
     exit 1
   fi
-  export LOBOLE_INSTANCE_OWNER="$CALLER"
   LOG="${LOBOLE_PREVIEW_LOG:-${TMPDIR:-/tmp}/designer-preview-$PORT.log}"
   # Its own session, so it survives the shell that started it and takes no
   # SIGHUP when that shell goes away. `nohup` is the fallback where setsid is

@@ -5,8 +5,8 @@
 """A stop with never-saved work offers it back at the next start
 (docs/versioning/README.md#a-stop-offers-unsaved-work-back).
 
-A stop is not a crash: SIGTERM -- tools/dev-watch.sh relaunching on a
-rebuild -- deleted the session marker, so the next start offered nothing and
+A stop is not a crash: SIGTERM -- a kill, a logout, a launcher restarting
+the app on a rebuild -- deleted the session marker, so the next start offered nothing and
 the unsaved slot sat in the state dir unseen. The windowed app now renames
 its marker to a stop note instead, and the next windowed start offers the
 slot the note names.

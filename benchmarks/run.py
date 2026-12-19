@@ -27,7 +27,7 @@ Three things are deliberately taken out of the agent's hands:
   and grades name-independent geometry. The app is never asked whether it
   succeeded.
 * **The port.** Instances are launched here and pinned into the MCP config, so
-  a run can never wander onto the developer's own instance on 8799 and start
+  a run can never wander onto the developer's own instance and start
   editing their open document.
 
 Runs are SEQUENTIAL on purpose: wall-clock is one of the numbers, and a

@@ -5,7 +5,7 @@
 """A spur gear: an involute computed here, a part in the app.
 
     python3 generators/gear.py --module 2 --teeth 24 --thickness 8 --bore 6
-    python3 generators/gear.py --port 8799 ...   # into a specific instance
+    python3 generators/gear.py --port 8802 ...   # into a specific instance
 
 What this is (docs/roadmap.md#not-planned, "an interpreter inside regeneration"):
 the kind of thing other CADs grow a workbench or a feature language for, done

@@ -15,8 +15,8 @@
 //      recorded at start-up — nothing up to here allocates, so a corrupt heap
 //      cannot stop it;
 //   3. then, best effort, the SYMBOLIZED std::stacktrace (C++23), to the file
-//      and to stderr as it always went, so dev-watch logs show where a crash
-//      happened. On Windows, a minidump beside the crash file instead.
+//      and to stderr as it always went, so an instance's log shows where a
+//      crash happened. On Windows, a minidump beside the crash file instead.
 //
 // The default handler is restored first, and the signal re-raised at the
 // end, so the process still core-dumps as before. The next start turns the

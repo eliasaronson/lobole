@@ -15,7 +15,7 @@ Four sources, because none alone is enough:
 
   - the kernel, for "is anything bound here right now";
   - the announced instances, for "does an app own this even though it is
-    momentarily unbound" — a relaunching dev-watch is exactly that;
+    momentarily unbound" — one restarting is exactly that;
   - the port claims every instance writes, /tmp/lobole-ports-<uid>/<port>
     holding its pid, which do not follow XDG_STATE_HOME: an agent's
     instance run with a scratch state dir announces itself there, where the
@@ -41,8 +41,8 @@ here rather than answered, so an agent is not told to drive or stop it.
 `--claimed-by PORT` prints the worktree a port is claimed for (nothing when
 none), for headless-preview.sh to refuse a port of another tree's.
 
-8799 is excluded whatever they all say. It is the human's dev-watch: the windowed
-build under review, whose open document an agent must never mutate (CLAUDE.md).
+An instance nobody's tree started (no owner: one a human launched) is
+announced like any other, so its port is skipped too.
 
 Usage:
     tools/scratch_port.py           # prints one port, or nothing if none free
@@ -58,9 +58,6 @@ import json
 import os
 import socket
 import sys
-
-# The port the human's dev-watch owns. Never handed out.
-DEV_WATCH_PORT = 8799
 
 
 def announced_ports():
@@ -235,8 +232,7 @@ def main():
     if args.range is None:
         args.range = [8800, 8899]
 
-    claimed = (announced_ports() | set(claims) | set(instance_claims())
-               | {DEV_WATCH_PORT})
+    claimed = announced_ports() | set(claims) | set(instance_claims())
     for port in range(args.range[0], args.range[1] + 1):
         if port not in claimed and bindable(port):
             if args.claim is not None:

@@ -1020,8 +1020,8 @@ call that asked, remembered for the session,
   app refuses 1, which is also what an orphan's parent reads, and the
   kernel kills everything in a pid namespace when its init exits. It prints
   the app's pid; kill by that.
-  The MCP server's autostart arms the same; `headless-preview.sh` and
-  `dev-watch.sh` do not, because their instances are meant to outlive them.
+  The MCP server's autostart arms the same; `headless-preview.sh` does not,
+  because its instances are meant to outlive it.
 - The GUI runner shards, shuffles by default and prints the seed that
   replays the run; a failing shard is archived under
   `$XDG_STATE_HOME/lobole/gui-failures/` (a worktree's under its own
