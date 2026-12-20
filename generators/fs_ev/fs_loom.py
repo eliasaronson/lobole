@@ -274,7 +274,8 @@ def loom(D, g, info):
         "VCU B": ("VCU (AEM VCU200)", (1086.5, -46.7, 241.8), (1, 0, 0),
                   "AEM VCU"),
         # the fuse block's feed and returns, up out of its top
-        "Fuse block": ("LV fuse and relay box", (1100.0, 40.0, 269.2),
+        "Fuse block": ("LV fuse and relay box",
+                       (1100.0, 40.0, D._lv_tops["LV fuse and relay box"]),
                        (0, 0, 1), "fuse block"),
         # the AiM's 37-pin plug, 1 mm short of its end
         "Display": ("Display (AiM MXS 1.3 Strada)",

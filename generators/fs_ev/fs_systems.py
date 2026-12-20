@@ -1000,16 +1000,17 @@ def unit_bodies(nm, o, size):
                               [(0.0, 0.0), (2.6, 0.0), (2.6, 1.6),
                                (0.0, 1.6)], look=SH.ZINC))
     elif nm.startswith("LV fuse"):
-        # Blue Sea 5045: the black base, six blade fuses, its clear cover
+        # Blue Sea 5045: the black base, its four blade fuses in a row,
+        # its clear cover
         out.append(SH.rplate("base", (x, y, z), (1, 0, 0), (0, 1, 0),
                              rect(0, lx, 0, ly), 12.0, 4.0, look=SH.BLACK))
-        cols = [SH.RED, SH.BLUE, SH.YELLOW, SH.GREEN, SH.RED, SH.WHITE]
-        for k in range(6):
-            out.append(SH.rplate(f"fuse {k + 1}", (x + 12.0 + (k % 2) * 34.0,
-                                                   y + 14.0 + (k // 2)
-                                                   * 26.0, z + 12.0),
-                                 (1, 0, 0), (0, 1, 0), rect(0, 19.0, 0, 5.0),
-                                 18.0, 1.0, look=cols[k]))
+        cols = [SH.RED, SH.BLUE, SH.YELLOW, SH.GREEN]
+        for k in range(4):
+            out.append(SH.rplate(f"fuse {k + 1}", (x + 10.0 + k * 19.0,
+                                                   y + ly / 2.0 - 2.5,
+                                                   z + 12.0),
+                                 (1, 0, 0), (0, 1, 0), rect(0, 15.0, 0, 5.0),
+                                 min(18.0, lz - 15.0), 1.0, look=cols[k]))
         out.append(SH.rplate("cover", (x + 2.0, y + 2.0, z + lz - 3.0),
                              (1, 0, 0), (0, 1, 0),
                              rect(0, lx - 4.0, 0, ly - 4.0), 3.0, 4.0,
@@ -1165,33 +1166,30 @@ def lv_plate(D, g):
     DCDC = ("DC-DC 24-12 V (for the VCU and the dash)", bought(
         "MEAN WELL", "SD-25B-12", None, "https://www.meanwell.com/Upload/"
         "PDF/SD-25/SD-25-SPEC.PDF", "MEAN WELL's spec: 99 x 97 x 36 "
-        "(case 905), holes 89 x 55.5; 0.38 kg packed. DRAWN STILL as the "
-        "estimated 78 x 51 x 28 (on the LV plate, which the LV loom's "
-        "round owns); the VCU200 and the AiM dash take 9-16 V",
-        verified=True), (948.0, 20.0), (78.0, 51.0, 28.0),
+        "(case 905), holes 89 x 55.5; 0.38 kg packed; the VCU200 and the "
+        "AiM dash take 9-16 V",
+        verified=True), (919.0, 20.0), (99.0, 97.0, 36.0),
         200.0)
     FUSE = ("LV fuse and relay box", bought(
         "Blue Sea Systems", "5045 (ST blade fuse block, 4 circuits; the "
         "6-circuit blocks are 5025/5028/5033)", None,
         "https://www.bluesea.com/ (dimensioned drawing 5045.pdf, "
         "vendor/bluesea_5045/)", "Blue Sea's drawing: 92.5 x 43.8 x 32.5, "
-        "#8 screws on 65.1, a 10-32 stud; DRAWN STILL as the estimated "
-        "80 x 100 x 41 (a fuse and relay box, the LV loom's round's)",
-        verified=False),
-        (1043.0, 20.0), (80.0, 100.0, 41.0), 200.0)
+        "#8 screws on 65.1, a 10-32 stud", verified=True),
+        (1034.0, 20.0), (92.5, 43.8, 32.5), 200.0)
     BSPD = ("BSPD (standalone board)", made(
         "printed", "PETG housing for the team's BSPD board (T 11.6: "
         "standalone, non-programmable); the PCB assembly bought to the "
-        "team's drawing"), (948.0, 80.0), (70.0, 55.0, 25.0), 90.0)
+        "team's drawing"), (919.0, 125.0), (70.0, 55.0, 25.0), 90.0)
     SDCB = ("Shutdown circuit board", made(
         "printed", "PETG housing; SDC relays, the IMD/AMS latches, the "
-        "TSAL driver"), (948.0, 140.0), (70.0, 55.0, 25.0), 90.0)
+        "TSAL driver"), (1015.0, 145.0), (70.0, 55.0, 25.0), 90.0)
     INERT = ("Inertia switch (Sensata resettable crash sensor)", bought(
         "Sensata Technologies", "360 deg Resettable Crash Sensor (FS "
         "inertia switch)", None, "https://www.jsae.or.jp/files_publish/page/"
         "527/STJ_resettable-crash-sensor.pdf", "envelope ESTIMATED (60 x "
         "60 x 50 mm); 10 A, trips 8-30 g, manual reset", verified=False),
-        (1045.0, 128.0), (60.0, 60.0, 50.0), 150.0)
+        (1045.0, 75.0), (60.0, 60.0, 50.0), 150.0)
     items = [VCU, DCDC, FUSE, BSPD, SDCB, INERT]
     zc = z0 + 2.0
     holes = []
@@ -1235,6 +1233,7 @@ def lv_plate(D, g):
                    "unit's, not a critical fastener, T 10.1.1)")
         top = zc + 2.0 + lz
         assert top < seat_outer_z(cx) - 5.0, (nm, top, seat_outer_z(cx))
+        D._lv_tops = dict(getattr(D, "_lv_tops", {}), **{nm: top})
     D.body(P, plate("plate", (0, 0, z0), (1, 0, 0), (0, 1, 0),
                     rect(x0, x1, -yy, yy), 2.0, holes))
     for a, b in pts:

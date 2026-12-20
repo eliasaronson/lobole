@@ -4873,13 +4873,22 @@ the discharge relay (Gigavac's GV200 is normally open: the PNC113,
 81.3 x 37 x 54, 135 g), the LEM DHAB S/124 (52.75 x 48.2 x 24, a 22.5 mm
 aperture, 82 g; LEM publishes its STEP), the TS glands (the M12 is an MS-M,
 the BRUSH starts at M16), the sense fuse (the SPXV is 10 x 85, 1500 V; the
-10 x 38 is the SPF); found wrong and left drawn as they were, with the
-datasheet's numbers in the source -- the MEAN WELL SD-25B-12 (99 x 97 x
-36, drawn 78 x 51 x 28), the Blue Sea 5045 (4 circuits, 92.5 x 43.8 x
-32.5), the HELLA battery isolator (a round dia 57 front), the HELLA brake
-light (283 x 25 x 11), the Setrab's end tanks (~32.5, drawn 20; no 154 mm
-core in the series). Not public: the Sensata inertia switch's outline,
-the ISR caliper's body.
+10 x 38 is the SPF); redrawn to their datasheets -- the MEAN WELL
+SD-25B-12 (99 x 97 x 36, was 78 x 51 x 28) and the Blue Sea 5045 (4
+circuits in a row, 92.5 x 43.8 x 32.5, was 80 x 100 x 41) on the LV
+plate, laid out again round them (the BSPD and SDC boards and the
+inertia switch moved; the loom's stop on the fuse block follows its
+top), the HELLA battery isolator (its round dia 57 housing,
+`fs_systems.ISOLATOR`); still drawn as they were, with the datasheet's
+numbers in the source -- the HELLA brake light (283 x 25 x 11), the
+discharge relay and resistor (inside the junction box beside the HVD's
+receptacle and its studs: a layout of the box's floor), the BSPD sensor
+(LEM's 52.75 x 48.2 x 24 with a 22.5 aperture: it grows 9 mm a side
+toward DC- out beside it) and the Setrab's end tanks (~32.5, drawn 26;
+no 154 mm core in the series: either the core shortens 13 mm, which the
+cooling's margin has to take, or the radiator stands 13 mm taller in the
+sidepod). Not public: the Sensata inertia switch's outline, the ISR
+caliper's body.
 
 **The motor against AMK's data** (the systems round took the STEP's
 envelope: [the corner in motion](#the-corner-in-motion)): AMK's dimensional drawing (PDK 205481 2022/15 p. 19)
