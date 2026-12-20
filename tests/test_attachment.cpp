@@ -1170,6 +1170,89 @@ TEST_CASE("A connector by assembly point resolves face, edge, import print, "
   std::filesystem::remove(stepPath);
 }
 
+// An imported file of several solids is one feature's several bodies, their
+// faces named by body ("12/b2/..."). A joint `add_mate` found touching on
+// the second of them was refused as it was added -- "a side's face does not
+// resolve to a connector frame" -- because the connector looked for the face
+// on the FIRST body its feature made, and stopped there.
+TEST_CASE("A joint on an imported part's second solid is added where the "
+          "plan found it",
+          "[assembly][attachment]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state, "Block");
+  const uint64_t blockPart = state.parts[0].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::vec3(0, 0, 0), 10, 10, 5));
+  REQUIRE(state.document->Regenerate());
+
+  // Two solids apart in one file: two bodies of one Import.
+  const CADShape s1 =
+      CADKernel::Instance().CreateBox(glm::dvec3(0), glm::dvec3(20, 20, 5));
+  const CADShape s2 = CADKernel::Instance().CreateBox(glm::dvec3(50, 0, 0),
+                                                      glm::dvec3(20, 20, 5));
+  const std::filesystem::path stepPath =
+      std::filesystem::temp_directory_path() /
+      "designer_test_joint_second_solid.step";
+  REQUIRE(CADKernel::Instance().SaveSTEP(stepPath.string(), {s1, s2}));
+  const uint64_t stepPart = state.parts[ui::AddPart(state, "Imported")].id;
+  state.document->AddFeature(
+      std::make_unique<ImportFeature>("Kit", stepPath.string()));
+  REQUIRE(state.document->Regenerate());
+  std::filesystem::remove(stepPath);
+  REQUIRE(state.document->GetBodies().size() == 2);
+  // The second body's top, in the part's frame: where the block goes.
+  const Body& second = state.document->GetBodies()[1];
+  REQUIRE(second.createdBy == state.document->GetBodies()[0].createdBy);
+  glm::dvec3 lo, hi;
+  second.shape.GetBoundingBox(lo, hi);
+
+  ui::AddAssembly(state, "Rig");
+  Occurrence oKit;
+  oKit.name = "Kit";
+  oKit.partId = stepPart;
+  oKit.fixed = true;
+  const uint64_t idKit = state.assembly->AddOccurrence(oKit);
+  Occurrence oBlock;
+  oBlock.name = "Block";
+  oBlock.partId = blockPart;
+  oBlock.position =
+      glm::dvec3(0.5 * (lo.x + hi.x) - 5.0, 0.5 * (lo.y + hi.y) - 5.0, hi.z);
+  const uint64_t idBlock = state.assembly->AddOccurrence(oBlock);
+
+  Mate asked;
+  asked.type = MateType::Fastened;
+  asked.joint = MateJoint{JointKind::Weld, std::nullopt};
+  asked.a.occurrenceId = idKit;
+  asked.b.occurrenceId = idBlock;
+  const ui::TouchingPlan plan = ui::PlanJointWhereTouching(state, asked, false);
+  INFO(plan.why);
+  REQUIRE(plan.chosen.size() == 1);
+  // Found on the second solid...
+  REQUIRE(second.elementMap.Resolve(plan.chosen[0].a.name).has_value());
+  // ...and added there, holding the block where it stands.
+  std::string why;
+  const std::vector<uint64_t> ids =
+      ui::AddJointsWhereTouching(state, asked, plan, &why);
+  INFO(why);
+  REQUIRE(ids.size() == 1);
+  const Mate* made = state.assembly->FindMateById(ids[0]);
+  REQUIRE(made != nullptr);
+  CHECK(made->error.empty());
+  CHECK(glm::length(glm::dvec3(state.assembly->FindById(idBlock)->position) -
+                    glm::dvec3(oBlock.position)) < 1e-6);
+
+  // A face no body of the import has is still refused, naming it.
+  Mate gone = asked;
+  gone.a.anchor.face = ElementRef{second.createdBy, "999/b7/face0"};
+  gone.b.anchor.face = plan.chosen[0].b;
+  why.clear();
+  CHECK(ui::AddJointMates(state, {gone}, &why).empty());
+  CHECK_THAT(why, Catch::Matchers::ContainsSubstring("999/b7/face0"));
+  CHECK_THAT(why, Catch::Matchers::ContainsSubstring("not found"));
+}
+
 TEST_CASE("Joining sets pairs leaves, enforces per_body, refuses same "
           "placement, and adds in one undo",
           "[assembly][attachment]") {

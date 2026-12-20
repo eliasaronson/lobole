@@ -539,8 +539,23 @@ std::vector<uint64_t> AddJointMates(AppState& state, std::vector<Mate> asked,
       return fail(e.what());
     }
     if (m.type == MateType::Fastened &&
-        !DeriveMateFromPlacement(state, m, assembly::MateDerive::Pose))
-      return fail("a side's face does not resolve to a connector frame");
+        !DeriveMateFromPlacement(state, m, assembly::MateDerive::Pose)) {
+      // Which side, which face, and why: the resolver's own reason.
+      for (const Connector* c : {&m.a, &m.b}) {
+        std::string reason;
+        if (assembly::ConnectorLocalFrame(
+                *c, *state.assembly, PartResolverFor(state), &reason,
+                AssemblyResolverFor(state), /*followModified=*/false,
+                /*prints=*/nullptr, /*jointFrame=*/true))
+          continue;
+        const Occurrence* o = state.assembly->FindById(c->occurrenceId);
+        return fail(std::string("side ") + (c == &m.a ? "a" : "b") +
+                    "'s face '" + c->anchor.face.name + "' on '" +
+                    (o != nullptr ? o->name : std::to_string(c->occurrenceId)) +
+                    "' does not resolve to a connector frame: " + reason);
+      }
+      return fail("the two sides' frames give no pose to hold");
+    }
   }
   SnapshotAssembly(state);
   for (Mate& m : asked)

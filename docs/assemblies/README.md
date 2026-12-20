@@ -3004,6 +3004,17 @@ it (`list_elements`' `made_by`) where its body was created by another is
 refused naming the id to use ("reference it as {feature_id: N}"), as a
 Fillet's and a Shell's references are.
 
+One feature can make several bodies -- an import one per solid of the file,
+its faces named by body (`12/b3/...`), a cope its tube's two pieces -- so a
+connector's face is looked for on each body that feature made, and resolves
+on the one whose names hold it (`assembly::ConnectorLocalFrame`). It looked
+on the first only, so every face of an imported part's second and later
+solids was refused as a joint was added, though `add_mate {dry_run}` had
+found the pair touching. A joint that is refused as it is added names the
+side, its face and the resolver's reason ("side a's face '12/b2/face5' on
+'Kit' does not resolve to a connector frame: face ... not found on its
+part").
+
 **Connectors at a point (`at_mm`).** Any mate connector (`add_mate`,
 `set_mate`) may pass `{occurrence, at_mm: [x, y, z], toward?: [dx, dy, dz],
 inner_path?}` in assembly coordinates instead of `{face}` (`ui::FaceAtPoint`,

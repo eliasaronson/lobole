@@ -1125,8 +1125,26 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
   }
 
   const ElementRef& ref = c.anchor.face;
+  // One feature can make several bodies -- an import makes one per solid
+  // in the file, its face names carrying the body ("12/b3/..."), and a cope
+  // splits its tube in two -- so the face's body is the one of them whose
+  // map has it, not the first. Taking the first refused every face of an
+  // imported part's second and later solids: a joint `add_mate` had just
+  // found touching (docs/assemblies/README.md#joints-and-attachment).
+  const Body* owner = nullptr;
   for (const Body& body : part->GetBodies()) {
     if (body.createdBy != ref.featureId)
+      continue;
+    if (owner == nullptr)
+      owner = &body; // none has it: the first says why
+    if (followModified ? FollowedFace(body.elementMap, ref.name).has_value()
+                       : body.elementMap.Resolve(ref.name).has_value()) {
+      owner = &body;
+      break;
+    }
+  }
+  for (const Body& body : part->GetBodies()) {
+    if (&body != owner)
       continue;
     // A seat follows its face through later modifications (FollowedFace).
     auto faceIdx = followModified ? FollowedFace(body.elementMap, ref.name)
