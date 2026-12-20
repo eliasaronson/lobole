@@ -3470,3 +3470,34 @@ TEST_CASE("a results header holds result structs and their macros only",
   }());
   CHECK(offenders.empty());
 }
+
+// A build off the frame regenerates a copy of the part's tail on a worker
+// (Document::SnapshotRest), and every B-rep that copy's features hold must
+// be its own: a builder writes to its arguments while the frame meshes the
+// part's shapes (docs/architecture.md#threading). A Clone shares them, so a
+// feature whose derived state holds a CADShape deep-copies it in
+// DetachDerivedShapes -- and a member added without one is shared silently,
+// a heap corruption frames away from anything of ours.
+TEST_CASE("a feature holding a B-rep detaches it for a build off the frame",
+          "[convention]") {
+  const std::regex member(
+      R"(^[ \t]+(?:mutable[ \t]+)?[\w:<>, ]*\bCADShape\b[\w:<>, ]*[ \t]+(\w+)[ \t]*;)",
+      std::regex::multiline);
+  std::vector<std::string> problems;
+  for (const SourceFile& f : SourcesUnder("src/core/features", ".h")) {
+    std::smatch m;
+    if (!std::regex_search(f.text, m, member))
+      continue;
+    if (f.text.find("DetachDerivedShapes() override") == std::string::npos)
+      problems.push_back(Relative(f.path) + ": '" + m[1].str() +
+                         "' holds a CADShape and the feature has no "
+                         "DetachDerivedShapes override");
+  }
+  INFO([&] {
+    std::string s;
+    for (const std::string& p : problems)
+      s += "  " + p + "\n";
+    return s;
+  }());
+  CHECK(problems.empty());
+}

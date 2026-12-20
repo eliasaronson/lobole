@@ -2872,6 +2872,18 @@ struct AppState {
     // The edit a user cancel last rolled back (its undo stamp), so the RPC
     // that made it answers with the refusal (remote BuildWait).
     uint64_t revertedStamp = 0;
+    // A landing that stopped at a feature an edit changed while it built
+    // asks for a continuation: the job it starts answers the same edit
+    // (`causedBy`, Command::CausedBuild) while the part's request is the
+    // one the landing left (`atSerial`, Document::PendingSerial).
+    uint64_t continuesCausedBy = 0;
+    uint64_t continuesAtSerial = 0;
+    // A save made while the part had unbuilt features left no baked
+    // geometry; the landing that finishes the part writes it to `bakeDir`
+    // while the part is still at `bakeVersion` (Document::Version), i.e.
+    // nothing edited it since (docs/ui/long-operations.md#heavy-features).
+    std::string bakeDir;
+    uint64_t bakeVersion = 0;
   };
   std::map<uint64_t, FeatureBuildTrack> featureBuilds;
   // File > Import of a mesh past the triangle limit asks before it starts

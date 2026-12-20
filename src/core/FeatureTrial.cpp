@@ -88,7 +88,9 @@ Outcome TryOnACopy(Document& doc, const Feature& f, std::optional<size_t> at) {
   if (const heavy::Request* pending = copy->PendingBuild();
       pending != nullptr && pending->featureId == built->GetId()) {
     out.kind = Outcome::Kind::Heavy;
-    out.heavy = copy->PendingBuildShared();
+    // The job builds the feature alone, on a copy of what it reads: what
+    // follows it is the commit's to build.
+    out.heavy = copy->SnapshotRest(/*featureOnly=*/true);
     return out;
   }
   if (Outcome no = RefusalOf(f, *built); no.kind == Outcome::Kind::Refused)

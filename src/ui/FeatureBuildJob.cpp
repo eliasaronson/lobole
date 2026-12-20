@@ -8,6 +8,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/HeavyBuild.h"
+#include "core/io/GeometryCache.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/BackgroundJobs.h"
@@ -36,9 +37,12 @@ struct Build {
   // (Command::CausedBuild); a user cancel rolls that edit back when it is
   // still the top of the part's undo stack.
   uint64_t serial = 0;
-  bool superseded = false;             // cancelled by the poll: the key moved
-  bool cancelApplied = false;          // a user cancel's document side is done
-  std::optional<heavy::Result> result; // written by the worker before done
+  // The part's request serial the build was last matched to: a new one
+  // with the same key moves `serial` to the edit that made it (the poll).
+  uint64_t matchedSerial = 0;
+  bool superseded = false;    // cancelled by the poll: the key moved
+  bool cancelApplied = false; // a user cancel's document side is done
+  bool built = false;         // written by the worker before done
   std::string error;
 };
 
@@ -129,35 +133,78 @@ void ApplyCancel(AppState& state, Build& build) {
   track.serialSeen = doc.PendingSerial();
 }
 
+// Writes the part's baked geometry a save made while it was building could
+// not (docs/ui/long-operations.md#heavy-features): once the part has no
+// unbuilt feature, and only when nothing edited it since that save.
+void PayOwedBake(AppState::FeatureBuildTrack& track, Document& doc,
+                 bool unchangedSinceSave) {
+  if (track.bakeDir.empty())
+    return;
+  if (!unchangedSinceSave) {
+    track.bakeDir.clear(); // an edit since: the next save bakes
+    return;
+  }
+  if (doc.HasUnbuilt()) {
+    track.bakeVersion = doc.Version(); // this landing was ours, not an edit
+    return;
+  }
+  const std::string dir = std::move(track.bakeDir);
+  track.bakeDir.clear();
+  if (!doc.CommitGeometry())
+    return;
+  std::string error;
+  if (!DocumentIO::SaveGeometry(doc, dir, &error))
+    LOG_WARN("Could not bake geometry after the build landed: {}", error);
+  else
+    LOG_INFO("Baked the geometry the save while it built left out ({})", dir);
+}
+
 bool Finish(AppState& state, BackgroundJob& bg,
             const std::shared_ptr<Build>& build) {
   Payloads().erase(&bg);
   auto& track = state.featureBuilds[build->slotId];
   if (track.jobId == bg.id)
     track.jobId = 0;
-  // Paid for, whoever still wants it: the store keeps it for an undo, a
-  // copy or a reopen whose key it is.
-  if (build->result)
-    heavy::Put(*build->result);
+  const bool userCancel = bg.cancel.load() && !build->superseded;
+  // Paid for, whoever still wants it: the store keeps a heavy feature's
+  // build for an undo, a copy or a reopen whose key it is. A cancel keeps
+  // nothing (the cancel rule).
+  if (!userCancel)
+    for (heavy::Built& b : build->request->filed)
+      heavy::Put(std::move(b));
+  build->request->filed.clear();
   if (build->superseded)
     return true;
-  if (bg.cancel.load()) {
+  if (userCancel) {
     ApplyCancel(state, *build);
     return true;
   }
-  if (!build->error.empty())
-    LOG_ERROR("Build of '{}' failed off the frame: {}", build->featureName,
-              build->error);
   const std::optional<Part> part = PartBySlot(state, build->slotId);
-  if (!part || !build->result)
+  if (!part)
     return true;
   Document& doc = *part->doc;
   const heavy::Request* pending = doc.PendingBuild();
   if (pending == nullptr || pending->hash != build->hash)
     return true; // the part moved on; the store has it for when it comes back
-  doc.AdoptBuilt(*build->result);
-  doc.Regenerate();
+  if (!build->built) {
+    // The job threw outside any feature: left not built, as a cancel
+    // leaves it, rather than asked for again by the next poll.
+    LOG_ERROR("Build of '{}' failed off the frame: {}", build->featureName,
+              build->error.empty() ? std::string("it stopped") : build->error);
+    doc.CancelBuild(build->hash);
+    track.serialSeen = doc.PendingSerial();
+    return true;
+  }
+  const bool unchangedSinceSave = doc.Version() == track.bakeVersion;
+  // Installs what the job built and executes nothing: a feature an edit
+  // made while it built changed is asked for again, and continues it.
+  doc.LandBuild(*build->request);
   track.serialSeen = doc.PendingSerial();
+  if (doc.PendingBuild() != nullptr) {
+    track.continuesCausedBy = build->serial;
+    track.continuesAtSerial = doc.PendingSerial();
+  }
+  PayOwedBake(track, doc, unchangedSinceSave);
   LOG_INFO("Build of '{}' landed after {:.1f} s", build->featureName,
            std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                          bg.started)
@@ -166,16 +213,24 @@ bool Finish(AppState& state, BackgroundJob& bg,
 }
 
 void Start(AppState& state, const Part& part) {
-  std::shared_ptr<heavy::Request> request = part.doc->PendingBuildShared();
-  // The worker's inputs are its own: OpenCASCADE writes to a builder's
-  // arguments and the frame meshes the document's shapes.
-  heavy::Detach(*request);
+  // The job's own request: the part from the feature to its end, on deep
+  // copies of what it reads. OpenCASCADE writes to a builder's arguments
+  // and the frame meshes the document's shapes.
+  std::shared_ptr<heavy::Request> request = part.doc->SnapshotRest();
+  auto& track = state.featureBuilds[part.slotId];
   auto build = std::make_shared<Build>();
   build->slotId = part.slotId;
   build->hash = request->hash;
   build->featureName = request->featureName;
   build->request = request;
   build->serial = part.doc->PendingSerial();
+  build->matchedSerial = build->serial;
+  // A continuation answers the edit that made the build it continues.
+  if (track.continuesAtSerial != 0 &&
+      track.continuesAtSerial == part.doc->PendingSerial())
+    build->serial = track.continuesCausedBy;
+  track.continuesAtSerial = 0;
+  track.continuesCausedBy = 0;
   auto bg = std::make_unique<BackgroundJob>();
   bg->kind = kFeatureBuildKind;
   bg->label = "Building '" + request->featureName + "'";
@@ -186,7 +241,7 @@ void Start(AppState& state, const Part& part) {
     // OCC's signal handler is per thread.
     ArmOccSignalHandlers();
     try {
-      build->result = heavy::Run(*build->request, &raw->cancel, &raw->fraction);
+      build->built = heavy::Run(*build->request, &raw->cancel, &raw->fraction);
     } catch (const std::exception& e) {
       build->error = e.what();
     } catch (...) {
@@ -197,9 +252,12 @@ void Start(AppState& state, const Part& part) {
   bg->finish = [build, raw](AppState& s) { return Finish(s, *raw, build); };
   Payloads()[raw] = build;
   BackgroundJob& started = StartBackgroundJob(state, std::move(bg));
-  state.featureBuilds[part.slotId].jobId = started.id;
-  LOG_INFO("Building '{}' off the frame (estimated {:.1f} s)",
-           request->featureName, request->estimateS);
+  track.jobId = started.id;
+  const size_t tail =
+      request->rest ? request->rest->FeatureCount() - request->index - 1 : 0;
+  LOG_INFO("Building '{}' and the {} feature(s) after it off the frame "
+           "(estimated {:.1f} s)",
+           request->featureName, tail, request->estimateS);
 }
 
 } // namespace
@@ -207,10 +265,9 @@ void Start(AppState& state, const Part& part) {
 uint64_t StartTrialBuild(AppState& state,
                          std::shared_ptr<heavy::Request> request,
                          uint64_t owner) {
-  heavy::Detach(*request);
   struct Trial {
-    std::shared_ptr<heavy::Request> request;
-    std::optional<heavy::Result> result;
+    std::shared_ptr<heavy::Request> request; // SnapshotRest'd by the trial
+    bool built = false;
     std::string error;
   };
   auto trial = std::make_shared<Trial>();
@@ -224,7 +281,7 @@ uint64_t StartTrialBuild(AppState& state,
   bg->thread = std::thread([trial, raw] {
     ArmOccSignalHandlers();
     try {
-      trial->result = heavy::Run(*trial->request, &raw->cancel, &raw->fraction);
+      trial->built = heavy::Run(*trial->request, &raw->cancel, &raw->fraction);
     } catch (const std::exception& e) {
       trial->error = e.what();
     } catch (...) {
@@ -233,10 +290,13 @@ uint64_t StartTrialBuild(AppState& state,
     raw->done.store(true);
   });
   bg->finish = [trial](AppState&) {
-    // A cancelled trial leaves nothing (Run answered nullopt); a failed
-    // build is a result whose feature carries the error, and is stored too.
-    if (trial->result)
-      heavy::Put(*trial->result);
+    // A cancelled trial leaves nothing (Run answered false); a failed
+    // build is an evaluation whose feature carries the error, and is stored
+    // too.
+    if (trial->built)
+      for (heavy::Built& b : trial->request->filed)
+        heavy::Put(std::move(b));
+    trial->request->filed.clear();
     if (!trial->error.empty())
       LOG_ERROR("Trial build of '{}' failed off the frame: {}",
                 trial->request->featureName, trial->error);
@@ -279,7 +339,10 @@ void PollFeatureBuilds(AppState& state) {
         // The same evaluation, asked for again (a preview accepted while it
         // builds: removed and added back): it answers the newer request,
         // and so belongs to the edit that made that one.
-        build->serial = serial;
+        if (serial != build->matchedSerial) {
+          build->serial = serial;
+          build->matchedSerial = serial;
+        }
         continue;
       }
     }

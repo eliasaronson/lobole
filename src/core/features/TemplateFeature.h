@@ -50,6 +50,11 @@ public:
   std::unique_ptr<Feature> Clone() const override {
     return std::make_unique<TemplateFeature>(*this);
   }
+  // Its expanded features' own derived shapes.
+  void DetachDerivedShapes() override {
+    for (const auto& f : m_expanded)
+      f->DetachDerivedShapes();
+  }
 
   // The expansion is owning pointers, so it is cloned rather than assigned.
   void CopyDerivedState(const Feature& executed) override;

@@ -21,7 +21,12 @@ twice for an add_feature. Now, over the RPC:
   (`regen.unbuilt`, state `cancelled`), and build_feature builds it.
 - while an open's rebuild builds it, a call that reads geometry
   (solve_assembly, list_mates, bom) waits and answers the model as built,
-  and one that does not (ping, a tab switch, get_state) answers at once.
+  and one that does not (ping, a tab switch, get_state) answers at once;
+- what follows it builds in the same job: its landing holds the instance
+  for no longer than a frame's budget, where it once executed every
+  feature after it on the frame (the FS car: 4-30 s a landing);
+- a save while it builds bakes the part's geometry when it lands, unless
+  an edit came between.
 
 LOBOLE_TEST_HEAVY_FORCE sends every Delete Face to a job (a bore is two
 faces, far under the estimate) and LOBOLE_TEST_HEAVY_DELAY_MS holds the
@@ -44,6 +49,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from smoke_app import launch  # noqa: E402
 from smoke_shapes import box, cylinder  # noqa: E402
 from lobole.client import Client  # noqa: E402
+import host_load  # noqa: E402
+
+# heavy::kOffFrameS: the hold a heavy feature is taken off the frame for.
+OFF_FRAME_S = 0.25
 
 
 def expect(cond, msg):
@@ -267,6 +276,7 @@ def main():
             other.close()
         placed_while_building(binary, tmp)
         reads_while_building(binary, tmp)
+        tail_builds_off_the_frame(binary, tmp)
     print("heavy_feature_smoke: OK")
 
 
@@ -411,6 +421,135 @@ def reads_while_building(binary, tmp):
         for c in clients:
             c.close()
         other.close()
+
+
+class Pinger:
+    """Pings every 20 ms on a connection of its own until stopped; `gaps`
+    are the times between answers -- the longest is the longest hold."""
+
+    def __init__(self, port):
+        self.client = Client.wait_for(port)
+        self.gaps = []
+        self.stopping = False
+        self.thread = threading.Thread(target=self._run)
+
+    def _run(self):
+        last = time.monotonic()
+        while not self.stopping:
+            self.client.call("ping")
+            now = time.monotonic()
+            self.gaps.append(now - last)
+            last = now
+            time.sleep(0.02)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stopping = True
+        self.thread.join(timeout=60)
+        self.client.close()
+        return False
+
+
+def has_geometry(project):
+    return os.path.isfile(os.path.join(project, "geometry", "index.json"))
+
+
+def tail_env():
+    """Every executed feature sleeps 400 ms, so a feature executed on the
+    frame is a hold the pings see."""
+    e = env(1000)
+    e["LOBOLE_TEST_REGEN_DELAY_MS"] = "400"
+    return e
+
+
+def tail_builds_off_the_frame(binary, tmp):
+    """What follows a heavy feature builds in its job
+    (docs/ui/long-operations.md#heavy-features). The job built the feature
+    alone, and its landing executed every feature after it on the frame:
+    on the FS car, Booleans of aero bodies with their checks, 4-30 s each
+    landing. A heavy feature before five others, built by build_feature
+    (the regeneration that asks for it executes nothing), holds the
+    instance for no longer than a frame's budget from the call to the
+    landing; five features x 400 ms in the landing was 2 s. A save while it
+    builds leaves no baked geometry (the part has no tip); the landing
+    writes it, so the next open rebuilds nothing -- unless an edit came
+    between, which leaves it to the next save."""
+    project = os.path.join(tmp, "tail.lob")
+    with launch(binary, env=env(0)) as app:
+        d = app.client
+        blk, bore = drilled(d)
+        d.call("add_feature", feature=delete_face(blk, bore))
+        for k in range(5):
+            box(d, [60 + 15 * k, 0, 0], [10, 10, 10], name=f"Lug {k}")
+        d.call("save_project", path=project)
+    shutil.rmtree(os.path.join(project, "geometry"))
+
+    saved = os.path.join(tmp, "tail-saved.lob")
+    with launch(binary, env=tail_env()) as app:
+        d = app.client
+        other = Client.wait_for(app.port)
+        # The open's rebuild cancelled: the fill is not built.
+        call = Call(d, "open_project", {"path": project})
+        wait_for(lambda: feature_jobs(other), "the rebuild's job")
+        other.call("cancel_background_job", kind="feature")
+        call.join()
+        expect(call.error is None, f"open_project failed: {call.error}")
+        wait_for(lambda: not feature_jobs(other), "the cancel to land")
+        fid = [f for f in d.call("get_state")["features"]
+               if f.get("build") == "cancelled"][0]["id"]
+        with host_load.Window(app.pid) as busy, Pinger(app.port) as pings:
+            call = Call(d, "build_feature", {"feature_id": fid})
+            wait_for(lambda: feature_jobs(other), "the build's job")
+            # Saved while it builds: no tip, so no geometry yet.
+            other.call("save_project", path=saved)
+            expect(not has_geometry(saved),
+                   "baked geometry saved while the part builds")
+            call.join()
+        expect(call.error is None, f"build_feature failed: {call.error}")
+        r = call.result
+        expect(r["regen"]["ok"] and "unbuilt" not in r["regen"],
+               f"build_feature did not answer the part whole: {r['regen']}")
+        worst = max(pings.gaps)
+        print(f"heavy_feature_smoke: the longest hold from build_feature to "
+              f"its landing, five features after it: {1000 * worst:.0f} ms",
+              flush=True)
+        host_load.judge(busy, worst < OFF_FRAME_S,
+                        f"a ping waited {worst:.2f} s while the build and "
+                        f"what follows it landed (budget {OFF_FRAME_S} s)",
+                        expect, "heavy_feature_smoke")
+        expect(has_geometry(saved),
+               "the landing did not bake what the save left out")
+        other.close()
+    with launch(binary, env=env(0)) as app:
+        o = app.client.call("open_project", path=saved)
+        expect(o.get("rebuilt_parts") == 0,
+               f"the save made while it built reopened rebuilt: {o}")
+
+    # An edit between the save and the landing: nothing baked, and the
+    # landing stops at what the edit added -- built by a second job.
+    saved = os.path.join(tmp, "tail-edited.lob")
+    with launch(binary, env=tail_env()) as app:
+        d = app.client
+        other = Client.wait_for(app.port)
+        opened = Call(d, "open_project", {"path": project})
+        wait_for(lambda: feature_jobs(other), "the open's rebuild")
+        other.call("save_project", path=saved)
+        call = Call(other, "add_feature", {"feature": {
+            "type": "Box", "name": "Late", "on": "Top", "centered": False,
+            "offset": [0.0, 60.0], "width": 5.0, "depth": 5.0,
+            "height": 5.0}})
+        call.join()
+        expect(call.error is None, f"add_feature failed: {call.error}")
+        opened.join()
+        expect(opened.error is None, f"open_project failed: {opened.error}")
+        expect(not feature_jobs(d), "answered before the builds landed")
+        regen = d.call("get_state")["regen"]
+        expect(regen["ok"] and "unbuilt" not in regen, f"after: {regen}")
+        expect(not has_geometry(saved),
+               "baked over a save an edit came after")
 
 
 if __name__ == "__main__":

@@ -72,13 +72,11 @@ size_t FinishBuilds(ui::LoadedProject& loaded) {
     Document& doc = *slot.doc;
     for (size_t guard = 0; doc.PendingBuild() != nullptr; guard++) {
       REQUIRE(guard <= doc.FeatureCount());
-      std::shared_ptr<heavy::Request> req = doc.PendingBuildShared();
-      heavy::Detach(*req);
-      const std::optional<heavy::Result> built =
-          heavy::Run(*req, nullptr, nullptr);
-      REQUIRE(built.has_value());
-      doc.AdoptBuilt(*built);
-      (void)doc.Regenerate(); // a part may carry a failing feature
+      std::shared_ptr<heavy::Request> job = doc.SnapshotRest();
+      REQUIRE(heavy::Run(*job, nullptr, nullptr));
+      for (heavy::Built& b : job->filed)
+        heavy::Put(std::move(b));
+      (void)doc.LandBuild(*job); // a part may carry a failing feature
       landed++;
     }
     CHECK_FALSE(doc.HasUnbuilt());

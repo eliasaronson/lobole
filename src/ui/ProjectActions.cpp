@@ -81,6 +81,7 @@
 #include "render/OutlineRenderer.h"
 #include "render/RayTracingRenderer.h"
 #include "render/SketchRenderer.h"
+#include "ui/FeatureBuildJob.h"
 
 #include "core/InputHash.h"
 #include "core/MotionStudy.h"
@@ -540,6 +541,21 @@ static bool SaveProjectUnguarded(AppState& state, const std::string& path,
   return WriteProject(state, target, error);
 }
 
+// A part saved while it builds off the frame bakes no geometry (it has no
+// tip yet); the landing that finishes it writes the blob the save would
+// have, unless something edits it first
+// (docs/ui/long-operations.md#heavy-features).
+static void NoteOwedBake(AppState& state, const Document& doc,
+                         const std::string& dir) {
+  auto& track = state.featureBuilds[FeatureBuildSlotOf(state, &doc)];
+  if (doc.PendingBuild() != nullptr && doc.CommitGeometry()) {
+    track.bakeDir = dir;
+    track.bakeVersion = doc.Version();
+  } else {
+    track.bakeDir.clear();
+  }
+}
+
 // The write itself, to a target the checks above have passed.
 static bool WriteProject(AppState& state, const std::string& path,
                          std::string* error) {
@@ -583,8 +599,10 @@ static bool WriteProject(AppState& state, const std::string& path,
       *error = r.error();
     if (r && fs::is_directory(path))
       RemoveContainerForm(fs::path(path));
-    if (r)
+    if (r) {
       StampDiskState(state, path); // we just wrote it; disk and memory agree
+      NoteOwedBake(state, *state.document, path);
+    }
     return r.has_value();
   }
   // A multi-document project is about to become a DIRECTORY. Writing it
@@ -700,6 +718,8 @@ static bool WriteProject(AppState& state, const std::string& path,
         break;
       case DocKind::Part:
         r = DocumentIO::Save(*SlotDoc(state, i), docDir.string());
+        if (r)
+          NoteOwedBake(state, *SlotDoc(state, i), docDir.string());
         break;
       }
       if (!r) {

@@ -7,28 +7,28 @@
 // (docs/ui/long-operations.md#heavy-features). Regeneration stays on the main
 // thread; a document that opts in (Document::SetBuildsOffFrame) stops at a
 // heavy feature its caches miss and leaves a Request, which the UI hands to a
-// `feature` job. The job runs the feature's own Execute on deep copies of its
-// inputs and files the Result here, keyed by the feature's chain hash, where
-// the regeneration that follows -- and every copy, undo or reopen in the
-// session -- finds it.
+// `feature` job. The job regenerates a copy of the part from that feature to
+// its end (Request::rest, Document::SnapshotRest) on deep copies of what it
+// reads, and the part adopts that copy's evaluations: what follows the heavy
+// feature builds off the frame too. A heavy feature's own evaluation is also
+// filed here, keyed by its chain hash, where every copy, undo or reopen in
+// the session finds it.
 //
 // Nothing in this header touches the UI: the store and the request are pure
 // data, and Run is what the worker calls.
 
-#include "core/Configuration.h"
-#include "core/Expression.h"
 #include "core/Feature.h"
 #include "core/PrintAllowance.h"
-#include "core/SheetMetal.h"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+class Document;
 
 namespace heavy {
 
@@ -42,79 +42,84 @@ inline constexpr double kOffFrameS = 0.25;
                                   const std::vector<Body>& input,
                                   const printfit::Process* print = nullptr);
 
-// The evaluation a build produced: the bodies after the feature and the
-// feature as its Execute left it -- exactly a regen cache entry.
-struct Result {
+// A finished heavy evaluation in the store: the bodies after the feature and
+// the feature as its Execute left it -- exactly a regen cache entry.
+struct Built {
   size_t hash = 0;
   std::vector<Body> bodiesAfter;
   std::shared_ptr<const Feature> executed;
 };
 
-// What a stopped regeneration hands over: everything the feature's Execute
-// reads, copied so the document may change while the build runs. `input`
-// still shares its shapes with the document; Detach (main thread) makes them
-// the job's own.
+// What a stopped regeneration hands over: where it stopped and the bodies
+// that feature reads, which still share their shapes with the document. The
+// job's copy of it (Start) gets `rest` on the main thread
+// (Document::SnapshotRest): the part's features from `index` on, on deep
+// copies, which the worker regenerates (Run).
 struct Request {
   size_t index = 0;        // the feature's position when it was asked for
   uint64_t featureId = 0;  // ... and its identity
   std::string featureName; // for the job's label
-  size_t hash = 0;         // its chain hash: the result's key
+  size_t hash = 0;         // its chain hash: the evaluation asked for
   double estimateS = 0.0;  // Feature::BuildCostS on `input`
-  std::unique_ptr<Feature> feature;
-  // Clones of every feature it references (VisitFeatureRefs), in history
-  // order: what RegenContext::FindById searches.
-  std::vector<std::unique_ptr<Feature>> refs;
   std::vector<Body> input;
-  // The shapes `input` had before Detach, by body index: a body the build
-  // leaves untouched gets its document shape back, so the renderers do not
-  // tessellate a copy of what they already hold.
+  // Filled by Document::SnapshotRest. The worker reads and writes only
+  // these; the main thread reads them again once the job is done.
+  std::shared_ptr<Document> rest;
+  // The input shapes before they were detached, and their copies, by body
+  // index: a body the build leaves untouched gets its document shape back
+  // at the landing, so the renderers do not tessellate a copy of what they
+  // already hold (Document::RemapCachedShapes).
   std::vector<CADShape> original;
-  SymbolTable symbols;
-  std::optional<Configuration> configuration;
-  std::optional<sheet::SheetMetalRules> sheetMetal;
-  std::optional<printfit::Process> print;
-  glm::dvec3 printUp{0.0, 0.0, 1.0};
-  // The document assets the feature reads (an Import's stored copy of its
-  // file): RegenContext::assets in the build.
-  std::map<std::string, std::vector<unsigned char>> assets;
-  bool detached = false;
+  std::vector<CADShape> detached;
+  // The heavy evaluations the build filed (Put, on the worker): handed to
+  // the store when the job lands or is superseded, never on a cancel.
+  std::vector<Built> filed;
 };
 
-// Deep-copies the request's input bodies (CADShape::DetachedUnlocated, put
-// back at their locations). MAIN THREAD: the copy reads the shapes the frame
-// meshes.
-void Detach(Request& request);
-
-// Builds the request on the calling thread (a worker), with `cancel` and
-// `fraction` reachable from the builders' progress indicators (Interrupt,
-// below). nullopt when the build was cancelled; a feature that fails is a
-// Result whose `executed` carries the error, as a regeneration would leave
-// it.
-std::optional<Result> Run(Request& request, const std::atomic<bool>* cancel,
-                          std::atomic<double>* fraction);
+// Regenerates `request.rest` on the calling thread (a worker), with `cancel`
+// and `fraction` reachable from the builders' progress indicators and from
+// the regeneration itself (AtFeature, below). False when the build was
+// cancelled: nothing of it is kept. A feature that fails is an evaluation
+// that carries the error, as a regeneration on the frame would leave it.
+bool Run(Request& request, const std::atomic<bool>* cancel,
+         std::atomic<double>* fraction);
 
 // The build's cancel and progress, for the code it runs: the direct-edit
 // builders' deadline (directedit::MakeDeadline) reads Cancelled() at every
-// progress point and writes its fraction. Thread-local, set by Run.
+// progress point and writes its fraction, the fraction of the feature
+// executing now. Thread-local, set by Run.
 bool Cancelled();
 void ReportFraction(double f);
+// Called by Document::RegenerateImpl before it executes feature `index` of
+// `count`: the job's fraction moves to that feature's share. False when the
+// build is cancelled, and the regeneration stops. Always true off a build
+// (the main thread, an open's workers).
+bool AtFeature(size_t index, size_t count);
+// Whether the calling thread is running a build (inside Run): a feature
+// whose Execute throws there is an evaluation that failed, as the build of
+// one feature always made it.
+bool InBuild();
 
 // The process-wide store of finished builds, keyed by chain hash -- the hash
 // of every feature up to and including the built one, which is what makes
 // it a content key across documents (a copy, a trial, a reopen). Bounded:
 // the oldest out. Thread-safe.
-std::optional<Result> Find(size_t hash);
-void Put(Result result);
+// Inside Run, Put files into Request::filed instead.
+std::optional<Built> Find(size_t hash);
+void Put(Built built);
 void ForgetAll(); // tests
 size_t StoreSize();
 
 // The test knob (tests only): every feature that may build off the frame
 // does, whatever its estimate, and the worker first sleeps `delayMs` --
 // polling its cancel -- so a test can watch it build and cancel it. Also set
-// by LOBOLE_TEST_HEAVY_FORCE=1 and LOBOLE_TEST_HEAVY_DELAY_MS.
+// by LOBOLE_TEST_HEAVY_FORCE=1 and LOBOLE_TEST_HEAVY_DELAY_MS. `tailDelayMs`
+// holds the worker the same way before each feature after the one asked
+// for, so a test can cancel it while it builds what follows.
 struct TestOptions {
   bool force = false;
   int delayMs = 0;
+  int tailDelayMs = 0;
 };
 void SetTestOptions(const TestOptions& options);
 TestOptions GetTestOptions();

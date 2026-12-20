@@ -754,13 +754,13 @@ public:
   // A HEAVY feature may build off the frame
   // (docs/ui/long-operations.md#heavy-features): on a document that builds so,
   // a regeneration that reaches it uncached stops there and a background job
-  // runs its Execute on deep copies of `input`. It goes there when BuildCostS
-  // -- an estimate in seconds from what it would act on, never a constant per
-  // type -- reaches heavy::kOffFrameS. Its Execute must read only the context's
-  // bodies, the features it references (VisitFeatureRefs), the symbols and
-  // the configuration, sheet-metal and print context; of the assets, only
-  // an Import's stored copy of its file (heavy::Request::assets) and what
-  // SeeAssets decoded into the feature.
+  // regenerates a copy of the part from it to the end (Document::
+  // SnapshotRest) on deep copies of `input` and of the derived shapes the
+  // tail reads (DetachDerivedShapes). It goes there when BuildCostS -- an
+  // estimate in seconds from what it would act on, never a constant per
+  // type -- reaches heavy::kOffFrameS. Its Execute reads the context as on
+  // the frame; it must not reach for anything outside the document (another
+  // part, the app), which the worker does not own.
   // `print` is the part's print process (RegenContext::print), or null: a
   // feature whose size comes from it (a Cradle's clearance) is costed at it.
   [[nodiscard]] virtual bool MayBuildOffFrame() const { return false; }
@@ -779,6 +779,20 @@ public:
   virtual void
   SeeAssets(const std::map<std::string, std::vector<unsigned char>>& assets) {
     (void)assets;
+  }
+
+  // Makes every B-rep the feature's derived state holds (a cut's tool, a
+  // curve's edge, a decode cache) its own deep copy, sharing no TShape with
+  // the clone it was taken from. A build off the frame regenerates a copy of
+  // the part's tail on a worker (Document::SnapshotRest), and a builder
+  // there writes to its arguments while the frame meshes the part's own
+  // shapes (docs/architecture.md#threading). A feature header declaring a
+  // CADShape member overrides it; tests/test_conventions.cpp holds that.
+  virtual void DetachDerivedShapes() {}
+  // A deep copy of `shape` at its location, for DetachDerivedShapes.
+  static void DetachShape(CADShape& shape) {
+    if (shape.GeometryId() != nullptr)
+      shape = shape.DetachedUnlocated().LocatedLike(shape);
   }
 
   // The tool solid a feature that CUTS or ADDS swept on its last Execute, for

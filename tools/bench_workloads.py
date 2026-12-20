@@ -145,6 +145,17 @@ def _declared():
     })
     from_test("clock", "clock/clock.lob", "big")
     from_test("planetary", "planetary/planetary.lob", "big")
+    # The Formula Student car, every stage: its rounds and fillets on aero
+    # parts build off the frame, and what follows each was the hold
+    # open/settled measures (docs/ui/long-operations.md#heavy-features).
+    # It has no test.json; declared here, as the chassis is.
+    fx["fs_ev"] = Fixture("fs_ev", "fs_ev/car.lob", {
+        "steps": [["{python}", "-u", "{generators}/fs_ev/build.py",
+                   "--port", "{port}"]],
+        "markers": ["rules: "],
+        "renders": False,
+        "budget_s": 14400,
+    }, "big")
     return fx
 
 
@@ -271,7 +282,8 @@ def _first_render(which):
 # Rough seconds for a whole open/rebuild row (warm-up and five repeats), for
 # --dry-run before this machine has a history of it. Rough on purpose: the
 # history replaces them after the first run.
-REBUILD_S = {"om615": 300, "engine": 90, "clock": 900, "planetary": 400}
+REBUILD_S = {"om615": 300, "engine": 90, "clock": 900, "planetary": 400,
+             "fs_ev": 600}
 
 def _open_baked(fx, kind="headless"):
     # "lazy" is the instance nobody configured (an MCP or agent instance):
@@ -324,16 +336,19 @@ def _strip_geometry(src, dst):
     return sorted(names)
 
 
+def _stripped_setup(ctx):
+    if "stripped" not in ctx.state:
+        src = ctx.working_copy()
+        dst = os.path.join(ctx.work, "rebuild-" + os.path.basename(src))
+        ctx.state["removed"] = _strip_geometry(src, dst)
+        ctx.state["stripped"] = dst
+    ctx.expect(bool(ctx.state["removed"]),
+               "the project has no part with saved geometry to remove")
+    ctx.call("new_project")
+
+
 def _open_rebuild(fx):
-    def setup(ctx):
-        if "stripped" not in ctx.state:
-            src = ctx.working_copy()
-            dst = os.path.join(ctx.work, "rebuild-" + os.path.basename(src))
-            ctx.state["removed"] = _strip_geometry(src, dst)
-            ctx.state["stripped"] = dst
-        ctx.expect(bool(ctx.state["removed"]),
-                   "the project has no part with saved geometry to remove")
-        ctx.call("new_project")
+    setup = _stripped_setup
 
     def body(ctx):
         r = ctx.timed("open", "open_project", path=ctx.state["stripped"])
@@ -352,6 +367,69 @@ def _open_rebuild(fx):
         f"open_project of {fx} with every part's geometry/ removed",
         "headless", body, setup, reset=_new_project, fixture=fx,
         set=FIXTURES[fx].set, estimate_s=REBUILD_S.get(fx, 30), setup_s=10)
+
+
+def _open_settled(fx):
+    # open/rebuild stops at the answer, which comes before any heavy
+    # feature's build lands; this one goes on until the last `feature` job
+    # has landed, with the longest hold of the main thread meanwhile: what
+    # a second connection pinging every 20 ms waited longest for.
+    import threading
+    import time
+
+    def body(ctx):
+        from lobole.client import Client
+        pinger = Client(ctx.app.port, timeout=600)
+        gaps, stop = [], threading.Event()
+
+        def ping():
+            last = time.monotonic()
+            while not stop.is_set():
+                pinger.request("ping", {}, timeout=600)
+                now = time.monotonic()
+                gaps.append(now - last)
+                last = now
+                time.sleep(0.02)
+
+        th = threading.Thread(target=ping)
+        th.start()
+        jobs = set()
+        try:
+            t0 = time.perf_counter()
+            ctx.timed("open", "open_project", path=ctx.state["stripped"])
+            while True:
+                now = [j for j in ctx.call("background_jobs")["jobs"]
+                       if j["kind"] == "feature"]
+                jobs.update(j["id"] for j in now)
+                if not now:
+                    break
+                time.sleep(0.05)
+            settled = time.perf_counter() - t0
+        finally:
+            stop.set()
+            th.join()
+            pinger.close()
+        if ctx.sample is not None:
+            ctx.sample["total"] += settled - ctx.sample["phases"]["open"]
+            ctx.sample["phases"]["settled"] = round(settled, 6)
+        ctx.note("feature_jobs", len(jobs))
+        ctx.note("longest_hold_ms", round(1000 * max(gaps or [0.0]), 1))
+        unbuilt = []
+        for part in ctx.call("list_parts").get("parts", []):
+            if part.get("type", "part") != "part":
+                continue
+            regen = ctx.call("get_state", part=part["name"]).get("regen", {})
+            if regen.get("unbuilt"):
+                unbuilt.append(part["name"])
+        ctx.expect(not unbuilt, f"parts left not built: {unbuilt[:8]}")
+
+    return Workload(
+        f"open/settled/{fx}",
+        f"open_project of {fx} with every part's geometry/ removed, until "
+        "the last heavy feature's build has landed",
+        "headless", body, _stripped_setup, reset=_new_project, fixture=fx,
+        set=FIXTURES[fx].set, estimate_s=2 * REBUILD_S.get(fx, 30),
+        setup_s=10)
 
 
 # history ------------------------------------------------------------------
@@ -1080,6 +1158,8 @@ def _all():
     rows.append(_open_baked("om615", "lazy"))
     for fx in FIXTURES:
         rows.append(_open_rebuild(fx))
+    for fx in FIXTURES:
+        rows.append(_open_settled(fx))
     rows.append(Workload(
         "history/om615-head",
         "on the OM615 cylinder head: rollback to the start and back, an "

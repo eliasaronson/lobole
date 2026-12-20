@@ -82,6 +82,8 @@ public:
   std::unique_ptr<Feature> Clone() const override {
     return std::make_unique<DerivedFeature>(*this);
   }
+  // A decode cache: dropped, so the copy decodes its own.
+  void DetachDerivedShapes() override { m_decoded.clear(); }
 
   void CopyDerivedState(const Feature& executed) override {
     RestoreExecuted<DerivedFeature>(executed);

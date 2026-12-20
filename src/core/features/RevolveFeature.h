@@ -28,6 +28,7 @@ public:
   std::unique_ptr<Feature> Clone() const override {
     return std::make_unique<RevolveFeature>(*this);
   }
+  void DetachDerivedShapes() override { DetachShape(m_tool); }
 
   void CopyDerivedState(const Feature& executed) override {
     RestoreExecuted<RevolveFeature>(executed);

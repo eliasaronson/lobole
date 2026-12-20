@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/HeavyBuild.h"
-#include "core/Measure.h"
+#include "core/Document.h"
 
 #include "cad/CADKernel.h"
 #include "common/Logger.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <deque>
@@ -21,11 +22,18 @@ namespace {
 struct Interrupt {
   const std::atomic<bool>* cancel = nullptr;
   std::atomic<double>* fraction = nullptr;
+  // The share of the job the feature executing now is: ReportFraction maps
+  // its own 0..1 into it (AtFeature).
+  double base = 0.0;
+  double span = 1.0;
+  // Where Put files while a build runs (Request::filed).
+  std::vector<Built>* filed = nullptr;
+  size_t from = 0; // the first feature the build executes
 };
 thread_local Interrupt t_interrupt;
 
 std::mutex g_storeMutex;
-std::deque<Result> g_store; // oldest first
+std::deque<Built> g_store; // oldest first
 // A finished build is a few bodies (shared shapes): a handful of the
 // session's heavy features, each with a couple of alternatives to undo to.
 constexpr size_t kStoreCap = 32;
@@ -62,86 +70,38 @@ bool BuildsOffFrame(const Feature& f, const std::vector<Body>& input,
   return f.BuildCostS(input, print) >= kOffFrameS;
 }
 
-void Detach(Request& request) {
-  if (request.detached)
-    return;
-  request.original.clear();
-  request.original.reserve(request.input.size());
-  for (Body& b : request.input) {
-    request.original.push_back(b.shape);
-    if (b.shape.GeometryId() != nullptr)
-      b.shape = b.shape.DetachedUnlocated().LocatedLike(b.shape);
-  }
-  request.detached = true;
-}
-
-std::optional<Result> Run(Request& request, const std::atomic<bool>* cancel,
-                          std::atomic<double>* fraction) {
+bool Run(Request& request, const std::atomic<bool>* cancel,
+         std::atomic<double>* fraction) {
   struct Scope {
     Interrupt saved = t_interrupt;
     ~Scope() { t_interrupt = saved; }
   } scope;
-  t_interrupt = {cancel, fraction};
+  request.filed.clear();
+  t_interrupt = {cancel, fraction, 0.0, 1.0, &request.filed, request.index};
   const auto cancelled = [&] { return cancel != nullptr && cancel->load(); };
   if (const int ms = GetTestOptions().delayMs; ms > 0) {
     const auto end =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
       if (cancelled())
-        return std::nullopt;
+        return false;
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
   }
-  if (cancelled())
-    return std::nullopt;
-
-  std::vector<Body> bodies = request.input;
-  std::vector<std::unique_ptr<Feature>> features;
-  features.reserve(request.refs.size() + 1);
-  for (const auto& r : request.refs)
-    features.push_back(r->Clone());
-  std::unique_ptr<Feature> f = request.feature->Clone();
-  Feature* built = f.get();
-  features.push_back(std::move(f));
-  RegenContext ctx{bodies,
-                   features,
-                   features.size() - 1,
-                   &request.symbols,
-                   nullptr,
-                   request.sheetMetal ? &*request.sheetMetal : nullptr};
-  ctx.configuration = request.configuration ? &*request.configuration : nullptr;
-  ctx.print = request.print ? &*request.print : nullptr;
-  ctx.printUp = request.printUp;
-  ctx.assets = &request.assets;
-  built->ClearError();
-  built->ClearWarning();
-  bool ok = false;
-  const std::vector<CADShape> before = Measure::BrepShapes(bodies);
-  try {
-    ok = built->Execute(ctx);
-  } catch (const std::exception& e) {
-    built->SetError(e.what());
-  }
-  if (ok)
-    Measure::NoteToleranceGrowth(*built, before, Measure::BrepShapes(bodies));
+  if (cancelled() || request.rest == nullptr)
+    return false;
+  // The real regeneration, on the part's tail: hits up to the feature asked
+  // for, then every feature from it executes, each checking the cancel
+  // first (AtFeature) and the direct-edit builders at their own progress
+  // points.
+  (void)request.rest->Regenerate();
   // A cancel the builder saw ends in a refusal that is not the feature's:
   // nothing of it is kept.
-  if (cancelled())
-    return std::nullopt;
-  if (!ok && built->GetError().empty())
-    built->SetError("regeneration failed");
-  FollowModifiedFaces(bodies);
-  // What the build did not touch is the document's own shape again.
-  if (request.detached)
-    for (size_t i = 0; i < bodies.size() && i < request.original.size(); i++)
-      if (i < request.input.size() &&
-          bodies[i].shape.SameGeometryAs(request.input[i].shape))
-        bodies[i].shape = request.original[i];
-  Result out;
-  out.hash = request.hash;
-  out.bodiesAfter = std::move(bodies);
-  out.executed = std::shared_ptr<const Feature>(built->Clone());
-  return out;
+  if (cancelled()) {
+    request.filed.clear();
+    return false;
+  }
+  return true;
 }
 
 bool Cancelled() {
@@ -150,22 +110,49 @@ bool Cancelled() {
 
 void ReportFraction(double f) {
   if (t_interrupt.fraction != nullptr)
-    t_interrupt.fraction->store(f);
+    t_interrupt.fraction->store(t_interrupt.base + t_interrupt.span * f);
 }
 
-std::optional<Result> Find(size_t hash) {
+bool InBuild() { return t_interrupt.filed != nullptr; }
+
+bool AtFeature(size_t index, size_t count) {
+  if (t_interrupt.cancel == nullptr && t_interrupt.fraction == nullptr)
+    return true;
+  const size_t from = t_interrupt.from;
+  if (count > from) {
+    t_interrupt.span = 1.0 / static_cast<double>(count - from);
+    t_interrupt.base =
+        static_cast<double>(std::min(index, count) - std::min(index, from)) *
+        t_interrupt.span;
+    if (t_interrupt.fraction != nullptr)
+      t_interrupt.fraction->store(t_interrupt.base);
+  }
+  if (const int ms = GetTestOptions().tailDelayMs; ms > 0 && index > from) {
+    const auto end =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (!Cancelled() && std::chrono::steady_clock::now() < end)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return !Cancelled();
+}
+
+std::optional<Built> Find(size_t hash) {
   if (hash == 0)
     return std::nullopt;
   std::lock_guard lock(g_storeMutex);
-  for (const Result& r : g_store)
+  for (const Built& r : g_store)
     if (r.hash == hash)
       return r;
   return std::nullopt;
 }
 
-void Put(Result result) {
+void Put(Built result) {
   if (result.hash == 0 || result.executed == nullptr)
     return;
+  if (t_interrupt.filed != nullptr) {
+    t_interrupt.filed->push_back(std::move(result));
+    return;
+  }
   std::lock_guard lock(g_storeMutex);
   for (auto it = g_store.begin(); it != g_store.end(); ++it)
     if (it->hash == result.hash) {

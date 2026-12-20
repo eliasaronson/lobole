@@ -1368,11 +1368,13 @@ static constexpr MethodDoc ModelingMethods[] = {
      remote::Returns<PartEdit>()},
     {"build_feature",
      "Build a feature whose off-the-frame build was cancelled -- a heavy "
-     "feature, such as a Delete Face of many faces, that get_state marks "
+     "feature, such as a Delete Face of many faces, or one after it that "
+     "an edit changed while it built -- which get_state marks "
      "`build: cancelled` and regen lists in `unbuilt` "
      "(docs/ui/long-operations.md#heavy-features). It builds as a "
-     "`feature` job and the call answers when it lands, with {regen, "
-     "digest}. Saved state is not edited, so there is no undo step. "
+     "`feature` job with every feature after it, and the call answers "
+     "when that lands, with {regen, digest}. Saved state is not edited, "
+     "so there is no undo step. "
      "Refused for a feature that is built, building or waiting behind "
      "another, saying which.",
      "feature_id:int>=0", remote::NeedsPart | remote::Deferrable,

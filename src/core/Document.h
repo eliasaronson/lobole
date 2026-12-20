@@ -30,6 +30,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -123,7 +124,6 @@ void EvaluateParameterTable(
 // never on geometry directly.
 namespace heavy {
 struct Request;
-struct Result;
 } // namespace heavy
 
 class Document {
@@ -891,9 +891,42 @@ public:
     return m_pending;
   }
   uint64_t PendingSerial() const { return m_pendingSerial; }
-  // Files a finished build in the regen cache, where the next regeneration
-  // hits it. Does not regenerate.
-  void AdoptBuilt(const heavy::Result& result);
+  // The job's own copy of the pending request, with `rest`: this part from
+  // the requested feature to its end, as a document of its own, that the
+  // worker regenerates (heavy::Run). MAIN THREAD, as it reads the shapes
+  // the frame meshes: the features are clones whose derived shapes the
+  // tail can read are deep copies (Feature::DetachDerivedShapes), the
+  // bodies the feature reads are deep copies seeded as the evaluation
+  // before it, and nothing else is evaluated -- the first regeneration of
+  // `rest` hits up to the feature and executes from it. `featureOnly` stops
+  // `rest` after the feature (a trial: the commit builds what follows).
+  // Null when nothing is pending.
+  [[nodiscard]] std::shared_ptr<heavy::Request>
+  SnapshotRest(bool featureOnly = false) const;
+  // Lands a finished job: its evaluations adopted (each untouched input
+  // shape the document's own again) and the part regenerated under a
+  // LandingScope. The caller has checked the job answers PendingBuild().
+  bool LandBuild(heavy::Request& job);
+  // Held by the regeneration that lands a job: a feature that misses the
+  // cache and is not among `evaluated` (the chain hashes the job built) --
+  // one an edit made while it built changed -- is not executed here but
+  // asked for, as a heavy feature is, so a landing never executes what
+  // follows on the frame.
+  class LandingScope {
+  public:
+    LandingScope(Document& doc, std::unordered_set<size_t> evaluated);
+    ~LandingScope();
+    LandingScope(const LandingScope&) = delete;
+    LandingScope& operator=(const LandingScope&) = delete;
+
+  private:
+    Document& m_doc;
+    std::unordered_set<size_t> m_evaluated;
+  };
+  // Gives every cached body a shape `shapeOf` returns for it (a job's
+  // copies back to the part's own shapes, before AdoptEvaluations).
+  void
+  RemapCachedShapes(const std::function<CADShape(const CADShape&)>& shapeOf);
   // Marks the evaluation with chain hash `hash` not built (cancelled): a
   // regeneration that reaches it uncached leaves it Cancelled instead of
   // asking for it. Regenerates.
@@ -1025,8 +1058,8 @@ private:
   // override targets included. Not the parameter table, nor a regeneration.
   void RenameReferences(const std::string& oldName, const std::string& newName);
 
-  // The one copy implementation; both public forms delegate to it.
-  Document(const Document& other, bool reuseGeometry);
+  // The one copy implementation; both public forms and SnapshotRest
+  // delegate to it (CopyKind, declared below).
 
   // Records an edit to saved state that does not regenerate (SaveStamp()).
   // CommandStack calls it too: whatever a command, its undo or its redo
@@ -1216,4 +1249,12 @@ private:
   std::shared_ptr<heavy::Request> m_pending;
   uint64_t m_pendingSerial = 0;
   std::set<size_t> m_cancelledBuilds; // chain hashes (CancelBuild)
+  uint64_t m_buildAsked = 0; // RequestBuild's feature, for one regeneration
+  const std::unordered_set<size_t>* m_landing = nullptr; // LandingScope
+  // A `rest` (SnapshotRest) owns what the part only points at: the
+  // project's variables, read by its regeneration on a worker.
+  std::shared_ptr<const SymbolTable> m_ownProjectSymbols;
+  std::shared_ptr<const std::vector<Parameter>> m_ownProjectParameters;
+  enum class CopyKind { Plain, ReuseGeometry, Unevaluated };
+  Document(const Document& other, CopyKind kind);
 };

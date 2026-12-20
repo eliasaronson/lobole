@@ -170,14 +170,12 @@ struct Project {
   // Lands it, as the `feature` job's worker and its poll would.
   void LandBuild() {
     Document& h = Heavy();
-    std::shared_ptr<heavy::Request> req = h.PendingBuildShared();
-    REQUIRE(req != nullptr);
-    heavy::Detach(*req);
-    const std::optional<heavy::Result> built =
-        heavy::Run(*req, nullptr, nullptr);
-    REQUIRE(built.has_value());
-    h.AdoptBuilt(*built);
-    REQUIRE(h.Regenerate());
+    std::shared_ptr<heavy::Request> job = h.SnapshotRest();
+    REQUIRE(job != nullptr);
+    REQUIRE(heavy::Run(*job, nullptr, nullptr));
+    for (heavy::Built& b : job->filed)
+      heavy::Put(std::move(b));
+    REQUIRE(h.LandBuild(*job));
     REQUIRE_FALSE(ui::AnyFeatureBuildPending(state));
   }
   // A fastened mate between two occurrences of Car, at their origins (never

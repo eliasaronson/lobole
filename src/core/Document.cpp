@@ -181,7 +181,8 @@ uint64_t NextDocumentInstanceId() {
 uint64_t Document::NextInstanceId() { return NextDocumentInstanceId(); }
 
 std::unique_ptr<Document> Document::CopyWithGeometry(const Document& other) {
-  return std::unique_ptr<Document>(new Document(other, /*reuseGeometry=*/true));
+  return std::unique_ptr<Document>(
+      new Document(other, CopyKind::ReuseGeometry));
 }
 
 std::unique_ptr<Document> Document::CopyWithGeometry(
@@ -211,7 +212,7 @@ std::unique_ptr<Document> Document::CopyWithGeometry(
   return copy;
 }
 
-Document::Document(const Document& other) : Document(other, false) {}
+Document::Document(const Document& other) : Document(other, CopyKind::Plain) {}
 
 namespace {
 
@@ -360,14 +361,6 @@ Document::BuildOffFrameScope::~BuildOffFrameScope() {
 }
 bool Document::BuildOffFrameScopeHeld() { return t_buildOffFrameScope; }
 
-void Document::AdoptBuilt(const heavy::Result& result) {
-  if (result.hash == 0 || result.executed == nullptr)
-    return;
-  m_cache.insert_or_assign(result.hash,
-                           RegenCacheEntry{result.bodiesAfter, true,
-                                           result.executed, ++m_regenClock});
-}
-
 void Document::CancelBuild(size_t hash) {
   if (hash == 0)
     return;
@@ -380,10 +373,150 @@ bool Document::RequestBuild(uint64_t featureId) {
     return false;
   // The mark is on the evaluation, which this regeneration is about to ask
   // for again: drop every mark, since only the one it stops at matters and
-  // any other is an evaluation no history reaches now.
+  // any other is an evaluation no history reaches now. Asked for, not
+  // built here: the regeneration stops at it and leaves a request, as it
+  // does at a heavy feature, so what follows builds off the frame too.
   m_cancelledBuilds.clear();
+  m_buildAsked = featureId;
   Regenerate();
   return true;
+}
+
+std::shared_ptr<heavy::Request> Document::SnapshotRest(bool featureOnly) const {
+  if (m_pending == nullptr)
+    return nullptr;
+  auto job = std::make_shared<heavy::Request>();
+  job->index = m_pending->index;
+  job->featureId = m_pending->featureId;
+  job->featureName = m_pending->featureName;
+  job->hash = m_pending->hash;
+  job->estimateS = m_pending->estimateS;
+  job->input = m_pending->input;
+  const size_t from = job->index;
+  // The part as a document of its own, not evaluated: the copy
+  // constructor's last Regenerate would build the whole part here, on the
+  // frame.
+  auto rest =
+      std::shared_ptr<Document>(new Document(*this, CopyKind::Unevaluated));
+  // The project's variables, owned: the worker evaluates them while the
+  // frame may change the project's.
+  if (m_projectSymbols != nullptr) {
+    rest->m_ownProjectSymbols =
+        std::make_shared<const SymbolTable>(*m_projectSymbols);
+    rest->m_projectSymbols = rest->m_ownProjectSymbols.get();
+  }
+  if (m_projectParameters != nullptr) {
+    rest->m_ownProjectParameters =
+        std::make_shared<const std::vector<Parameter>>(*m_projectParameters);
+    rest->m_projectParameters = rest->m_ownProjectParameters.get();
+  }
+  // The same stop as the part, so the chain hashes are the part's.
+  rest->m_viewRollback = m_viewRollback;
+  if (featureOnly)
+    rest->m_viewRollback =
+        static_cast<int>(std::min(from + 1, rest->m_features.size()));
+  if (rest->m_viewRollback >= static_cast<int>(rest->m_features.size()))
+    rest->m_viewRollback = -1;
+
+  // The bodies the feature reads, its own (OpenCASCADE writes to a
+  // builder's arguments, and the frame meshes the part's shapes).
+  std::vector<Body> input = job->input;
+  for (Body& b : input) {
+    if (b.IsMesh() || b.shape.GeometryId() == nullptr)
+      continue;
+    job->original.push_back(b.shape);
+    b.shape = b.shape.DetachedUnlocated().LocatedLike(b.shape);
+    job->detached.push_back(b.shape);
+  }
+  // Seeded as a baked open seeds the cache: every feature before `from`
+  // a placeholder its object already holds (DerivedFor), the one before it
+  // carrying the bodies `from` reads. Its first regeneration is hits up to
+  // `from`, and executes from there.
+  for (size_t i = 0; i < from && i < m_chain.size(); i++) {
+    rest->m_features[i]->SetDerivedFor(m_chain[i]);
+    rest->m_cache[m_chain[i]] = {{}, /*bodiesValid=*/false, nullptr, 0};
+  }
+  if (from > 0 && from <= m_chain.size())
+    rest->m_cache[m_chain[from - 1]] = {std::move(input), true, nullptr, 0};
+  // The derived shapes the tail can reach: its own features' and those of
+  // every feature it names.
+  std::set<uint64_t> named;
+  for (size_t i = from; i < rest->m_features.size(); i++) {
+    rest->m_features[i]->VisitFeatureRefs(
+        [&](uint64_t id) { named.insert(id); });
+    rest->m_features[i]->DetachDerivedShapes();
+  }
+  for (size_t i = 0; i < from && i < rest->m_features.size(); i++)
+    if (named.count(rest->m_features[i]->GetId()) != 0)
+      rest->m_features[i]->DetachDerivedShapes();
+  job->rest = std::move(rest);
+  return job;
+}
+
+void Document::RemapCachedShapes(
+    const std::function<CADShape(const CADShape&)>& shapeOf) {
+  for (auto& [hash, entry] : m_cache)
+    for (Body& b : entry.bodiesAfter)
+      if (!b.IsMesh() && b.shape.GeometryId() != nullptr)
+        b.shape = shapeOf(b.shape);
+  for (auto& [key, entry] : m_selectiveCache)
+    if (entry.body && !entry.body->IsMesh() &&
+        entry.body->shape.GeometryId() != nullptr)
+      entry.body->shape = shapeOf(entry.body->shape);
+}
+
+Document::LandingScope::LandingScope(Document& doc,
+                                     std::unordered_set<size_t> evaluated)
+    : m_doc(doc), m_evaluated(std::move(evaluated)) {
+  m_doc.m_landing = &m_evaluated;
+}
+
+Document::LandingScope::~LandingScope() { m_doc.m_landing = nullptr; }
+
+bool Document::LandBuild(heavy::Request& job) {
+  if (job.rest == nullptr)
+    return true;
+  Document& rest = *job.rest;
+  // What the build left untouched is the part's own shape again.
+  rest.RemapCachedShapes([&](const CADShape& s) {
+    for (size_t k = 0; k < job.detached.size(); k++)
+      if (s.SameGeometryAs(job.detached[k]))
+        return job.original[k];
+    return s;
+  });
+  // AdoptEvaluations, moved rather than copied: `rest` is spent, and each
+  // entry's bodies carry their element maps.
+  const auto t0 = std::chrono::steady_clock::now();
+  size_t adopted = 0;
+  for (auto& [hash, entry] : rest.m_cache)
+    if (entry.bodiesValid && entry.executed != nullptr &&
+        m_cache.count(hash) == 0) {
+      entry.lastUse = ++m_regenClock;
+      m_cache.emplace(hash, std::move(entry));
+      adopted++;
+    }
+  for (auto& [key, entry] : rest.m_selectiveCache)
+    if (entry.executed != nullptr && m_selectiveCache.count(key) == 0) {
+      entry.lastUse = ++m_regenClock;
+      m_selectiveCache.emplace(key, std::move(entry));
+    }
+  std::unordered_set<size_t> evaluated;
+  for (size_t i = job.index; i < rest.m_chain.size(); i++)
+    evaluated.insert(rest.m_chain[i]);
+  const auto t1 = std::chrono::steady_clock::now();
+  bool ok = true;
+  {
+    const LandingScope landing(*this, std::move(evaluated));
+    ok = Regenerate();
+  }
+  const auto ms = [](auto a, auto b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+  };
+  LOG_INFO("Landed '{}': {} evaluation(s) adopted in {:.0f} ms, the part "
+           "regenerated in {:.0f} ms ({} executed)",
+           job.featureName, adopted, ms(t0, t1),
+           ms(t1, std::chrono::steady_clock::now()), m_lastStats.executed);
+  return ok;
 }
 
 // The one copy implementation, behind both public forms. A list of members,
@@ -395,15 +528,15 @@ bool Document::RequestBuild(uint64_t featureId) {
 // Regenerate() at the end rebuilds it: m_bodies, the regen cache,
 // m_tipHash, m_lastStats. m_version starts at 0 like any other new document.
 // The baked-geometry hand-off is the one exception, and only under
-// `reuseGeometry`: it is set precisely so that Regenerate has something to
-// install instead of rebuilding (see CopyWithGeometry).
+// `CopyKind::ReuseGeometry`: it is set precisely so that Regenerate has
+// something to install instead of rebuilding (see CopyWithGeometry).
 //
 // A new PERSISTENT member added to this class must be added here too, and
 // tests/test_document_copy.cpp is what says so: it saves an original and its
 // copy and diffs the two files, so a field that copying forgets shows up as a
 // diff rather than as a duplicated tab quietly missing something. It runs
 // that same diff over BOTH copy forms.
-Document::Document(const Document& other, bool reuseGeometry)
+Document::Document(const Document& other, CopyKind kind)
     : m_assets(other.m_assets), m_parameters(other.m_parameters),
       m_tolerances(other.m_tolerances),
       m_configurations(other.m_configurations), m_units(other.m_units),
@@ -442,14 +575,16 @@ Document::Document(const Document& other, bool reuseGeometry)
   // not match, Regenerate ignores the blob and rebuilds. Warnings come along
   // because nothing runs to raise them again — the same reason a baked open
   // carries them.
-  if (reuseGeometry && other.m_tipHash != 0) {
+  if (kind == CopyKind::ReuseGeometry && other.m_tipHash != 0) {
     m_bakedBodies = other.m_bodies;
     m_bakedHash = other.m_tipHash;
     for (const std::unique_ptr<Feature>& f : other.m_features)
       if (!f->GetWarning().empty())
         m_bakedWarnings[f->GetId()] = f->GetWarning();
   }
-  Regenerate();
+  // SnapshotRest's copy is seeded and regenerated by the worker instead.
+  if (kind != CopyKind::Unevaluated)
+    Regenerate();
 }
 
 Feature* Document::GetFeature(size_t index) {
@@ -775,6 +910,9 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
   const size_t pendingBefore = m_pending ? m_pending->hash : 0;
   std::shared_ptr<heavy::Request> pendingKept = std::move(m_pending);
   m_pending.reset();
+  // RequestBuild's feature: asked for by this regeneration, and from then
+  // on kept by its request.
+  const uint64_t buildAsked = std::exchange(m_buildAsked, 0);
   bool stopped = false;
   const auto settlePending = [&] {
     const size_t now = m_pending ? m_pending->hash : 0;
@@ -1270,6 +1408,49 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
   // placeholder, which knows its hash but not its bodies: a feature that
   // must execute there cannot, and the pass restarts with every feature
   // executing, as a bake's first edit always has.
+  // A part that builds off the frame stops at feature i: it is Building
+  // (or Cancelled), everything after it Waiting, the bodies those before
+  // it, and a request -- the kept one when it asks for the same evaluation
+  // -- says what to build (docs/ui/long-operations.md#heavy-features).
+  const auto stopAt = [&](size_t i, bool cancelled) {
+    Feature& f = *m_features[i];
+    const size_t h = hashes[i];
+    f.ClearError();
+    f.ClearWarning();
+    f.SetDerivedFor(0);
+    m_unbuilt[f.GetId()] =
+        cancelled ? BuildState::Cancelled : BuildState::Building;
+    for (size_t j = i + 1; j < upTo; j++) {
+      m_features[j]->ClearError();
+      m_features[j]->ClearWarning();
+      m_features[j]->SetDerivedFor(0);
+      m_unbuilt[m_features[j]->GetId()] = BuildState::Waiting;
+    }
+    if (!cancelled) {
+      if (pendingKept && pendingKept->hash == h &&
+          pendingKept->featureId == f.GetId()) {
+        pendingKept->index = i;
+        m_pending = std::move(pendingKept);
+      } else {
+        // Where it stopped and what the feature reads; the job's copy of
+        // the part is made when it starts (SnapshotRest).
+        auto req = std::make_shared<heavy::Request>();
+        req->index = i;
+        req->featureId = f.GetId();
+        req->featureName = f.GetName();
+        req->hash = h;
+        req->estimateS = f.BuildCostS(m_bodies, m_print ? &*m_print : nullptr);
+        req->input = m_bodies;
+        m_pending = std::move(req);
+      }
+    }
+    LOG_INFO("Feature '{}' {} off the frame; {} feature(s) after it wait",
+             f.GetName(),
+             cancelled ? "is not built (its build was cancelled)" : "builds",
+             upTo - i - 1);
+    stopped = true;
+  };
+
   bool chainOk = true;
   for (bool executeAll : {false, true}) {
     chainOk = true;
@@ -1491,7 +1672,7 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
           !suppressed &&
           heavy::BuildsOffFrame(f, m_bodies, m_print ? &*m_print : nullptr);
       if (heavyHere) {
-        if (std::optional<heavy::Result> built = heavy::Find(h)) {
+        if (std::optional<heavy::Built> built = heavy::Find(h)) {
           const std::vector<BodyDiffSnap> beforeHeavy = snapshotBodiesForDiff();
           m_bodiesFromBlob = 0;
           m_bodiesBlobSource.clear();
@@ -1515,67 +1696,7 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
           continue;
         }
         if (m_buildsOffFrame) {
-          f.ClearError();
-          f.ClearWarning();
-          f.SetDerivedFor(0);
-          const bool cancelled = m_cancelledBuilds.count(h) != 0;
-          m_unbuilt[f.GetId()] =
-              cancelled ? BuildState::Cancelled : BuildState::Building;
-          for (size_t j = i + 1; j < upTo; j++) {
-            m_features[j]->ClearError();
-            m_features[j]->ClearWarning();
-            m_features[j]->SetDerivedFor(0);
-            m_unbuilt[m_features[j]->GetId()] = BuildState::Waiting;
-          }
-          if (!cancelled) {
-            if (pendingKept && pendingKept->hash == h &&
-                pendingKept->featureId == f.GetId()) {
-              pendingKept->index = i;
-              m_pending = std::move(pendingKept);
-            } else {
-              auto req = std::make_shared<heavy::Request>();
-              req->index = i;
-              req->featureId = f.GetId();
-              req->featureName = f.GetName();
-              req->hash = h;
-              req->estimateS =
-                  f.BuildCostS(m_bodies, m_print ? &*m_print : nullptr);
-              req->feature = f.Clone();
-              req->input = m_bodies;
-              req->symbols = m_symbols;
-              if (const Configuration* cfg = ActiveConfig())
-                req->configuration = *cfg;
-              req->sheetMetal = m_sheetMetal;
-              req->print = m_print;
-              req->printUp = PrintUp(m_printSettings);
-              // An Import's stored copy of its file, which it reads when the
-              // file is gone.
-              if (const auto* imp = dynamic_cast<const ImportFeature*>(&f);
-                  imp != nullptr && !imp->stored.empty())
-                if (const auto it = m_assets.find(imp->stored);
-                    it != m_assets.end())
-                  req->assets.emplace(it->first, it->second);
-              // The features it names, as RegenContext::FindById would
-              // resolve them here, in history order.
-              RegenContext refCtx{m_bodies,   m_features, i,
-                                  &m_symbols, &m_assets,  nullptr};
-              refCtx.configuration = ActiveConfig();
-              std::set<uint64_t> ids;
-              f.VisitFeatureRefs([&](uint64_t id) { ids.insert(id); });
-              for (size_t k = 0; k < i; k++)
-                if (ids.count(m_features[k]->GetId()) != 0 &&
-                    refCtx.FindById(m_features[k]->GetId()) != nullptr)
-                  req->refs.push_back(m_features[k]->Clone());
-              m_pending = std::move(req);
-            }
-          }
-          LOG_INFO("Feature '{}' {} off the frame; {} feature(s) after it "
-                   "wait",
-                   f.GetName(),
-                   cancelled ? "is not built (its build was cancelled)"
-                             : "builds",
-                   upTo - i - 1);
-          stopped = true;
+          stopAt(i, m_cancelledBuilds.count(h) != 0);
           break;
         }
       }
@@ -1638,6 +1759,28 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
         }
       }
 
+      // Not a heavy feature, but not executed here either: one whose build
+      // was cancelled, the one the kept request or RequestBuild asks for,
+      // and -- in the regeneration that lands a job -- one the job did not
+      // build (an edit made while it built changed it). A landing never
+      // executes what follows on the frame.
+      if (m_buildsOffFrame && !suppressed && !heavyHere) {
+        const bool cancelled = m_cancelledBuilds.count(h) != 0;
+        const bool kept = pendingKept && pendingKept->hash == h &&
+                          pendingKept->featureId == f.GetId();
+        const bool landing = m_landing != nullptr && m_landing->count(h) == 0;
+        if (cancelled || kept || landing || buildAsked == f.GetId()) {
+          stopAt(i, cancelled);
+          break;
+        }
+      }
+      // A build off the frame (heavy::Run) stops on its cancel between
+      // features, and moves its progress to this one.
+      if (!heavy::AtFeature(i, upTo)) {
+        stopped = true;
+        break;
+      }
+
       m_bodiesFromBlob = 0; // executed: the bodies are this build's now
       m_bodiesBlobSource.clear();
       f.ClearError();
@@ -1657,7 +1800,14 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
         ctx.printUp = PrintUp(m_printSettings);
         m_lastStats.executed++;
         const unsigned faultsBefore = occsig::FaultCount();
-        execOk = ExecuteNoting(f, ctx);
+        try {
+          execOk = ExecuteNoting(f, ctx);
+        } catch (const std::exception& e) {
+          if (!heavy::InBuild())
+            throw;
+          f.SetError(e.what());
+          execOk = false;
+        }
         faulted = occsig::FaultCount() != faultsBefore;
         if (faulted) {
           // A fault long-jumped out of the kernel's frames: what the cache

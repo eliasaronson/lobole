@@ -40,6 +40,7 @@ public:
   std::unique_ptr<Feature> Clone() const override {
     return std::make_unique<HoleFeature>(*this);
   }
+  void DetachDerivedShapes() override { DetachShape(m_tool); }
 
   void CopyDerivedState(const Feature& executed) override {
     RestoreExecuted<HoleFeature>(executed);
@@ -122,12 +123,12 @@ public:
   // The pitch matters only for a tapped hole and only because the drill
   // depends on it (M6 coarse taps to 5.0, M6 fine to 5.25). 0 means the
   // coarse pitch, read out of the vendored standard rather than assumed.
-  std::string fitThread; // "M6"; empty = a plain diameter, as before
-                         // (or, on a pattern with a thread, the pattern's)
-  std::string fitKind;   // close | normal | loose | tapped
+  std::string fitThread;   // "M6"; empty = a plain diameter, as before
+                           // (or, on a pattern with a thread, the pattern's)
+  std::string fitKind;     // close | normal | loose | tapped
   ExprValue fitPitch{0.0}; // mm; 0 = coarse, and only read when tapped
-  ExprValue depth{1.0};  // bore depth; `through` overrides it
-  bool through = false; // drill far enough to pierce any body below
+  ExprValue depth{1.0};    // bore depth; `through` overrides it
+  bool through = false;    // drill far enough to pierce any body below
 
   // The included angle of the drill's point, degrees, that a BLIND hole's
   // floor is modelled with: a cone under the bore, its face role `point`.

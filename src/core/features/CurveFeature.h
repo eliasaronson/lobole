@@ -88,6 +88,7 @@ public:
   std::unique_ptr<Feature> Clone() const override {
     return std::make_unique<CurveFeature>(*this);
   }
+  void DetachDerivedShapes() override { DetachShape(m_edgeShape); }
 
   void CopyDerivedState(const Feature& executed) override {
     RestoreExecuted<CurveFeature>(executed);
