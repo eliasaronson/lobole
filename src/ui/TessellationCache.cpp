@@ -69,6 +69,7 @@
 #include "core/mesh/MeshBvh.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
+#include "ui/DisplayPose.h"
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
@@ -465,6 +466,8 @@ void ReleaseTessellationCache(AppState& state) {
 }
 
 void ForgetTessellationAssets(AppState& state, bool release) {
+  // A display pose's moved route tessellations hold assets of their own.
+  ForgetDisplayPoseRouteAssets(state, release);
   if (!state.tessellationCache)
     return;
   for (const auto& [key, bucket] : state.tessellationCache->byShape)

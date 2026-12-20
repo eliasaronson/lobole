@@ -249,6 +249,21 @@ void MeshRenderer::RemoveInstance(uint32_t instanceId) {
   m_instances[SlotOf(instanceId, m_instances.size())].reset();
 }
 
+void MeshRenderer::SetInstanceAsset(uint32_t instanceId, uint32_t assetId) {
+  MeshInstance* instance = GetInstance(instanceId);
+  MeshAsset* next = GetAsset(assetId);
+  if (!instance || !next || instance->assetId == assetId)
+    return;
+  next->refCount++;
+  MeshAsset* was = GetAsset(instance->assetId);
+  if (was && --was->refCount == 0) {
+    WaitDeviceIdleOnce();
+    DestroyAssetBuffers(was);
+    m_assets[SlotOf(instance->assetId, m_assets.size())].reset();
+  }
+  instance->assetId = assetId;
+}
+
 void MeshRenderer::SetInstanceTransform(uint32_t instanceId,
                                         const glm::mat4& transform) {
   if (MeshInstance* instance = GetInstance(instanceId)) {

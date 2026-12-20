@@ -18,7 +18,8 @@
 // (remote/RemoteRequirements.h), an import_step on the import job
 // (remote/RemoteProject.h), an align_import best_fit on its align job
 // (remote/RemoteModeling.h), a compare_scan or set_scan_deviation on its
-// deviation job (remote/RemoteScanCompare.h).
+// deviation job (remote/RemoteScanCompare.h), a set_display_pose asking
+// for its routes solved on those solves (remote/RemoteAssembly.h).
 
 #include <nlohmann/json.hpp>
 

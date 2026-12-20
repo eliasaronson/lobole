@@ -851,7 +851,9 @@ as one transaction:
   call for the document. A pose only to be LOOKED at -- a film's frame,
   mate values and placements nobody means to keep -- is
   `set_display_pose`, which edits nothing: no undo step, no dirty flag, no
-  route solve ([display poses](../assemblies/README.md#display-poses)). A
+  route written -- the routes it moves are drawn carried by their nodes, or
+  solved off the frame ([display poses](../assemblies/README.md#display-poses),
+  [routes at a display pose](../assemblies/README.md#routes-at-a-display-pose)). A
   frame of the Formula Student car (rack, four corner travels, the body's
   place, twenty wheel parts spun) took 0.18 s posed so, against 4.5 s
   through `set_mate` and `set_occurrence_transform`.

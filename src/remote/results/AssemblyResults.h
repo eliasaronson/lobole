@@ -1493,13 +1493,22 @@ struct DisplayPoseSolvedRow {
   std::optional<std::vector<std::string>> errors;
 };
 LOBOLE_RESULT(DisplayPoseSolvedRow, path, name, errored_mates, errors)
+// How it is drawn (docs/assemblies/README.md#routes-at-a-display-pose):
+// "kept" (its last run), "carried" (that run carried by its nodes: an
+// approximation) or "solved" (solved at the pose); `solving` while a solve
+// is still coming; `end_gap_mm` the farthest its drawn stops stand from
+// where the pose puts them (absent with no run to draw).
 struct DisplayPoseStaleRoute {
   std::vector<uint64_t> path;
   uint64_t id;
   std::string name;
   double moved_mm;
+  std::string drawn;
+  bool solving;
+  std::optional<double> end_gap_mm;
 };
-LOBOLE_RESULT(DisplayPoseStaleRoute, path, id, name, moved_mm)
+LOBOLE_RESULT(DisplayPoseStaleRoute, path, id, name, moved_mm, drawn, solving,
+              end_gap_mm)
 struct DisplayPoseShown {
   bool shown;
   uint64_t leaves;

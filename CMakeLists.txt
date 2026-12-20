@@ -468,6 +468,7 @@ set(core_sources
     src/core/RouteSites.cpp
     src/core/RouteMirror.cpp
     src/core/RouteMotion.cpp
+    src/core/RouteCarry.cpp
     src/core/RouteHermite.cpp
     src/core/CamProfileMath.cpp
     src/core/features/CamProfileFeature.cpp

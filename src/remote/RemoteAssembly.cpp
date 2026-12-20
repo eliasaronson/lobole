@@ -68,12 +68,14 @@
 #include <algorithm>
 
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using nlohmann::json;
@@ -191,15 +193,22 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "reaches is solved once, on a copy, every value given pinned; relations "
      "it breaks are in solved[].errors. The leaves are drawn "
      "where the copies put them, in the viewport, quick and path stills. "
-     "Routes keep their last run: `stale_routes` names those whose nodes "
-     "moved and how far (re-solve them by posing the document with "
-     "set_mate). The pose lasts until the next set_display_pose, {clear: "
+     "A route whose nodes the pose moves is only DRAWN moved, never written: "
+     "`routes` \"carried\" (default; its last run carried by its nodes' "
+     "moves, an approximation: ends on their stops, length not held), "
+     "\"solving\" (carried, and solved at the pose off the frame, each run "
+     "swapped in when it lands), \"solved\" (the call waits for those "
+     "solves) or \"kept\" (its last run). `stale_routes` names each with "
+     "moved_mm, drawn (kept|carried|solved), solving and end_gap_mm; no "
+     "check is run on a drawn run (route_report reads the document's). "
+     "The pose lasts until the next set_display_pose, {clear: "
      "true}, a tab switch or any edit; each call replaces it whole. "
      "Refused, changing nothing: an unknown path, mate or part, a DOF the "
      "mate lacks, a value outside its range or held by a configuration, a "
      "placement its mates decide, two paths reaching one shared "
      "sub-assembly, a leaf two spins turn, clear beside anything else.",
-     "clear?:bool, mates?:object[], occurrences?:object[], spins?:object[]",
+     "clear?:bool, mates?:object[], occurrences?:object[], spins?:object[], "
+     "routes?:'kept'|'carried'|'solving'|'solved'",
      remote::NoFlags, remote::Returns<DisplayPoseShown>()},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
@@ -2167,20 +2176,13 @@ const json& ListParam(const RpcParams& p, const char* key) {
 }
 } // namespace
 
-DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
-  if (!state.assembly)
-    throw std::runtime_error(
-        "the active document is not an assembly — switch tabs with "
-        "set_active_part (see list_parts)");
-  if (p.contains("clear")) {
-    if (!p.at("clear").is_boolean() || !p.at("clear").get<bool>())
-      throw std::runtime_error("clear is true, alone; to show a pose give "
-                               "occurrences, mates or spins");
-    if (p.contains("occurrences") || p.contains("mates") || p.contains("spins"))
-      throw std::runtime_error("clear: true takes nothing beside it");
-    ui::ClearDisplayPose(state);
-    return DisplayPoseShown{false, 0, {}, {}, 0.0};
-  }
+namespace {
+DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
+                                    const ui::DisplayPoseOutcome& done);
+}
+
+// Every entry read and checked, nothing shown.
+static ui::DisplayPoseRequest ReadDisplayPose(const RpcParams& p) {
   ui::DisplayPoseRequest req;
   for (const json& e : ListParam(p, "occurrences")) {
     OnlyKeys(e, {"path", "occurrence", "transform"}, "occurrences");
@@ -2253,10 +2255,60 @@ DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
     }
     req.spins.push_back(std::move(sp));
   }
+  if (p.contains("routes")) {
+    const json& v = p.at("routes");
+    const std::string how = v.is_string() ? v.get<std::string>() : v.dump();
+    if (how == "kept")
+      req.routes = ui::PoseRoutes::Kept;
+    else if (how == "carried")
+      req.routes = ui::PoseRoutes::Carried;
+    else if (how == "solving")
+      req.routes = ui::PoseRoutes::Solving;
+    else if (how == "solved")
+      req.routes = ui::PoseRoutes::Solved;
+    else
+      throw std::runtime_error("routes '" + how +
+                               "' is not one; it takes kept, carried, "
+                               "solving or solved");
+  }
   if (req.places.empty() && req.mates.empty() && req.spins.empty())
     throw std::runtime_error("set_display_pose: give occurrences, mates or "
                              "spins to show, or clear: true");
+  return req;
+}
+
+DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
+  if (!state.assembly)
+    throw std::runtime_error(
+        "the active document is not an assembly — switch tabs with "
+        "set_active_part (see list_parts)");
+  if (p.contains("clear")) {
+    if (!p.at("clear").is_boolean() || !p.at("clear").get<bool>())
+      throw std::runtime_error("clear is true, alone; to show a pose give "
+                               "occurrences, mates or spins");
+    if (p.contains("occurrences") || p.contains("mates") ||
+        p.contains("spins") || p.contains("routes"))
+      throw std::runtime_error("clear: true takes nothing beside it");
+    ui::ClearDisplayPose(state);
+    return DisplayPoseShown{false, 0, {}, {}, 0.0};
+  }
+  const ui::DisplayPoseRequest req = ReadDisplayPose(p);
   const ui::DisplayPoseOutcome done = ui::SetDisplayPose(state, req);
+  // Asked to wait for the runs, and not parked (inside a batch): here.
+  if (req.routes == ui::PoseRoutes::Solved)
+    while (ui::DisplayPoseRoutesSolving(state)) {
+      (void)ui::LandDisplayPoseRoutes(state);
+      if (ui::DisplayPoseRoutesSolving(state))
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  return DisplayPoseShownOf(state, done);
+}
+
+namespace {
+// The answer: what was solved, and the routes as they are drawn NOW (a
+// solve that landed since says "solved").
+DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
+                                    const ui::DisplayPoseOutcome& done) {
   DisplayPoseShown out{true, done.leaves, {}, {}, done.seconds};
   for (const auto& s : done.solved) {
     DisplayPoseSolvedRow row{s.path, s.name, s.erroredMates, std::nullopt};
@@ -2264,10 +2316,46 @@ DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
       row.errors = s.errors;
     out.solved.push_back(std::move(row));
   }
-  for (const auto& r : done.staleRoutes)
-    out.stale_routes.push_back({r.path, r.id, r.name, r.movedMm});
+  for (const auto& r : ui::DisplayPoseRouteRows(state)) {
+    DisplayPoseStaleRoute row{r.path,  r.id,      r.name,      r.movedMm,
+                              r.drawn, r.solving, std::nullopt};
+    if (std::isfinite(r.endGapMm))
+      row.end_gap_mm = r.endGapMm;
+    out.stale_routes.push_back(std::move(row));
+  }
   return out;
 }
+
+// set_display_pose {routes: "solved"}: the pose shown at once, the answer
+// once every route solve asked for it has landed -- refused when another
+// pose replaced it meanwhile (its solves are dropped).
+class DisplayPoseRoutesWait : public Parking {
+public:
+  DisplayPoseRoutesWait(ui::DisplayPoseOutcome done)
+      : m_done(std::move(done)) {}
+  Next Poll(ui::AppState& state, const RpcParams& params,
+            nlohmann::json& answer) override {
+    (void)params;
+    if (!state.displayPose || !state.displayPoseRoutes ||
+        state.displayPoseRoutes->serial != m_done.serial)
+      throw std::runtime_error(
+          "set_display_pose: the pose was replaced or cleared before its "
+          "routes were solved (another call, an edit or a tab switch); its "
+          "solves were dropped");
+    (void)ui::LandDisplayPoseRoutes(state);
+    if (ui::DisplayPoseRoutesSolving(state))
+      return Next::Wait;
+    answer = Answer(DisplayPoseShownOf(state, m_done));
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return "the routes the display pose moved, solved at the pose";
+  }
+
+private:
+  ui::DisplayPoseOutcome m_done;
+};
+} // namespace
 
 // A mate's rotational DOF is stored, and carried across this boundary, in
 // RADIANS -- `phase` on a relation is radians for the same reason, and a
@@ -4910,10 +4998,31 @@ TryParkJoinSets(ui::AppState& state, const std::string& m, const RpcParams& p) {
   }
 }
 
+// A display pose whose routes are to be solved: shown now, answered once
+// they land (docs/assemblies/README.md#routes-at-a-display-pose).
+static std::unique_ptr<Parking> TryParkDisplayPose(ui::AppState& state,
+                                                   const std::string& m,
+                                                   const RpcParams& p) {
+  if (m != "set_display_pose" || !state.assembly || p.contains("clear") ||
+      !p.contains("routes") || p.at("routes") != "solved")
+    return nullptr;
+  try {
+    const ui::DisplayPoseRequest req = ReadDisplayPose(p);
+    if (!p.UnknownKeys().empty())
+      return nullptr; // refused by the server, against what was read
+    return std::make_unique<DisplayPoseRoutesWait>(
+        ui::SetDisplayPose(state, req));
+  } catch (...) {
+    return nullptr; // the handler refuses it, in its own words
+  }
+}
+
 std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
                                              const std::string& m,
                                              const RpcParams& p) {
   if (std::unique_ptr<Parking> wait = TryParkJoinSets(state, m, p))
+    return wait;
+  if (std::unique_ptr<Parking> wait = TryParkDisplayPose(state, m, p))
     return wait;
   if (m != "check_attachment" || !state.assembly)
     return nullptr;

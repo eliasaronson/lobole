@@ -40,6 +40,8 @@ add_executable(designer_tests
     test_route.cpp
     test_route_path.cpp
     test_route_live.cpp
+    test_route_carry.cpp
+    test_display_pose_routes.cpp
     test_route_live_bench.cpp
     test_warm_memos.cpp
     test_route_field.cpp

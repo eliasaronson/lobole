@@ -9,24 +9,43 @@
 // the assemblies they reach, so the document is never posed, dirtied or
 // given an undo step. Every leaf is drawn where the copies put it: the
 // raster sync, the live pushes and the path tracer's scene all read it
-// through DrawnLeafWorld / DisplayPoseLeaf. Routes keep their last run; the
-// outcome names those whose ends moved.
+// through DrawnLeafWorld / DisplayPoseLeaf. A route the pose moves is drawn
+// carried by its nodes, or solved at the pose off the frame
+// (docs/assemblies/README.md#routes-at-a-display-pose): only drawn, never
+// written to the document.
 
 #include "core/AssemblySolve.h"
+#include "core/RouteCarry.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+namespace outline {
+struct EdgeAdjacency;
+}
+
 namespace ui {
 
 struct AppState;
+struct BodyTessellation;
+class RouteLiveSolver;
+
+// How a display pose draws the routes it moves.
+enum class PoseRoutes {
+  Kept,    // their last run, where the document has it
+  Carried, // that run carried by its nodes' moves: an approximation
+  Solving, // carried, and solved off the frame; each run swapped in as it lands
+  Solved,  // the same, the call answering once every run has landed
+};
 
 // What is drawn: every leaf of the active assembly by its key (the
 // top-level occurrence, then FlatInstance::innerIds), and every top-level
@@ -68,6 +87,7 @@ struct DisplayPoseRequest {
   std::vector<Place> places;
   std::vector<MateValue> mates;
   std::vector<Spin> spins;
+  PoseRoutes routes = PoseRoutes::Carried;
 };
 
 struct DisplayPoseOutcome {
@@ -86,10 +106,71 @@ struct DisplayPoseOutcome {
     uint64_t id = 0;
     std::string name;
     double movedMm = 0.0; // the most any of its nodes moved
+    std::string drawn;    // "kept", "carried" or "solved"
+    bool solving = false; // a solve at the pose is still coming
+    // The farthest its drawn run's stops stand from where the pose puts
+    // them; NaN when it has no run to draw.
+    double endGapMm = std::numeric_limits<double>::quiet_NaN();
   };
   std::vector<StaleRoute> staleRoutes;
   size_t leaves = 0;
   double seconds = 0.0;
+  uint64_t serial = 0; // DisplayPoseRoutes::serial of the pose shown
+};
+
+// A route the pose moved, as it is drawn: its last run carried by its
+// nodes, or onto a run solved at the pose. Its part's tessellation moved
+// with it is made when a renderer first places the leaf.
+struct DrawnRoute {
+  std::vector<uint64_t> host; // the assembly holding it, from the active
+  std::vector<uint64_t> leaf; // its part's leaf key
+  uint64_t route = 0;
+  std::string name;
+  double movedMm = 0.0;
+  std::string drawn = "carried";
+  bool solving = false;
+  double endGapMm = 0.0;
+  std::shared_ptr<const route::Solved> run; // the document's run
+  std::vector<route::RunLine> lines;        // of `run`
+  route::Carry carry;
+  glm::dmat4 partLocal{1.0}; // the route part's placement in `host`
+  // Where the pose puts each stop, and how each line's first node turned:
+  // what a solved run is checked and carried by.
+  std::map<uint64_t, glm::dvec3> stops;
+  std::map<uint64_t, glm::dvec3> nodesAt; // every node's, vias too
+  std::vector<glm::dquat> startTurn;
+  uint64_t solveKey = 0; // the resolution asked of the solver
+  // By body index, made on first draw; and the document's tessellation
+  // each was moved from (kept from pose to pose, so a new pose of the same
+  // routes swaps their instances instead of placing every leaf again).
+  std::map<size_t, std::shared_ptr<BodyTessellation>> moved;
+  std::map<size_t, std::shared_ptr<BodyTessellation>> bases;
+};
+
+// Every drawn route of the pose shown, the solver of its runs, and each
+// route tessellation's vertices bound to its run (kept from pose to pose
+// while the run and the tessellation are the same: a frame pays only the
+// move).
+struct DisplayPoseRoutes {
+  uint64_t serial = 0; // counts poses shown; a solve is for one of them
+  std::map<std::vector<uint64_t>, DrawnRoute> byLeaf;
+  std::shared_ptr<RouteLiveSolver> solver;
+  // The solver's id for each route asked: its leaf.
+  std::map<uint64_t, std::vector<uint64_t>> asked;
+  struct Binding {
+    std::shared_ptr<BodyTessellation> base; // kept, so the key stays its
+    std::shared_ptr<const route::Solved> run;
+    glm::dmat4 partLocal{1.0};
+    std::vector<route::Bound> vertices;
+    std::vector<std::vector<route::Bound>> edges;
+    // The outline's edge adjacency of `base`, built once: a moved copy
+    // keeps its edges and their classes, and takes its triangles' normals
+    // and centres anew.
+    std::shared_ptr<const outline::EdgeAdjacency> adjacency;
+  };
+  std::map<const BodyTessellation*, Binding> bindings;
+  // Runs a solve brought back for a pose no longer shown: dropped.
+  uint64_t dropped = 0;
 };
 
 // Solve and show `req`, replacing any pose shown. Refused (throws
@@ -107,6 +188,29 @@ void ClearDisplayPose(AppState& state);
 void DropStaleDisplayPose(AppState& state);
 // The versions of every open document and which assembly is in front.
 uint64_t DisplayPoseStamp(AppState& state);
+
+// Takes what the route solver finished: a run for the pose shown is drawn,
+// one for an earlier pose dropped. True when a drawn route changed (the
+// caller resyncs). Called by SyncRenderersToDocument and by a call waiting
+// for the solves.
+bool LandDisplayPoseRoutes(AppState& state);
+// Whether solves asked for the pose shown are still running.
+bool DisplayPoseRoutesSolving(const AppState& state);
+// The routes of the pose shown as they are drawn now (the rows of
+// DisplayPoseOutcome::staleRoutes, updated as solves land).
+std::vector<DisplayPoseOutcome::StaleRoute>
+DisplayPoseRouteRows(const AppState& state);
+// The tessellation the leaf `root`/`innerIds`'s body `body` is drawn with
+// when it is a route the pose moved: `base` (the document's) moved with
+// the run, its GPU assets made on first use. Null when the leaf is no
+// drawn route.
+std::shared_ptr<BodyTessellation>
+DisplayPoseRouteBody(AppState& state, uint64_t root,
+                     const std::vector<uint64_t>& innerIds, size_t body,
+                     const std::shared_ptr<BodyTessellation>& base);
+// Gives back the moved tessellations' GPU assets (`release`) and forgets
+// their ids: a device rebuilt, or the drawn routes let go.
+void ForgetDisplayPoseRouteAssets(AppState& state, bool release);
 
 // Where a display pose draws the leaf `innerIds` of top-level occurrence
 // `root`, or the top-level occurrence itself: false when none is shown or it

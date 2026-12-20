@@ -664,6 +664,8 @@ void SyncRenderersToDocument(AppState& state) {
     return;
   // A display pose made before an edit or a tab switch is not drawn over it.
   DropStaleDisplayPose(state);
+  // Its routes solved at the pose since, swapped in (a resync when any).
+  (void)LandDisplayPoseRoutes(state);
   SyncSketchViewRollback(state);
   SyncDocumentRenderers(state);
   SyncFieldRenderer(state);
@@ -700,6 +702,9 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     size_t bodyIndex = 0;
     bool mirrored = false; // the opposite hand: another cache entry
     uint64_t cut = 0;      // cut by the assembly: another again
+    // The leaf, for a route a display pose draws moved.
+    uint64_t root = 0;
+    std::vector<uint64_t> innerIds;
   };
   std::vector<RTItem> rtItems;
   // Section caps are computed per PART (Measure::SectionCaps takes a body
@@ -746,7 +751,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
         rtItems.push_back({&bodies[bi], world, inst.partId,
                            inst.configurationId, inst.material,
                            PartStamp(*inst.part), bi, inst.mirrored,
-                           inst.cutKey});
+                           inst.cutKey, inst.rootOccurrenceId, inst.innerIds});
       }
       pushCapSource(bodies, world);
     }
@@ -792,6 +797,10 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
         it.bodyIndex >= entry->second.bodies.size())
       return nullptr;
     const SharedBody& sb = entry->second.bodies[it.bodyIndex];
+    if (sb.tess && state.displayPoseRoutes)
+      if (auto moved = DisplayPoseRouteBody(state, it.root, it.innerIds,
+                                            it.bodyIndex, sb.tess))
+        return moved;
     return sb.tess && !sb.tess->vertices.empty() ? sb.tess : nullptr;
   };
 
@@ -1812,7 +1821,18 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
   const glm::mat4 xf(world);
   const bool showRef = EffectiveShowReferenceGeometry(state);
   for (size_t bi = 0; bi < entry.bodies.size(); bi++) {
-    const SharedBody& sb = entry.bodies[bi];
+    // A route a display pose moved draws its tessellation moved with the
+    // run (docs/assemblies/README.md#routes-at-a-display-pose).
+    SharedBody posedRoute;
+    const SharedBody* body = &entry.bodies[bi];
+    if (state.displayPoseRoutes && body->tess)
+      if (auto moved = DisplayPoseRouteBody(state, inst.rootOccurrenceId,
+                                            inst.innerIds, bi, body->tess)) {
+        posedRoute = *body;
+        posedRoute.tess = std::move(moved);
+        body = &posedRoute;
+      }
+    const SharedBody& sb = *body;
     if (!sb.tess || (sb.reference && !showRef))
       continue; // empty or reference hidden
     const auto instanceStart = SyncClock::now();
@@ -1883,6 +1903,62 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
 }
 
 } // namespace
+
+bool SwapDisplayPoseRoutes(AppState& state) {
+  if (!state.displayPoseRoutes || !state.meshRenderer)
+    return true; // nothing projected: the next sync places them
+  DisplayPoseRoutes& R = *state.displayPoseRoutes;
+  // Every row of a drawn route first, so a refusal changes nothing.
+  struct Swap {
+    DocumentRenderMesh* row;
+    std::shared_ptr<BodyTessellation> base;
+  };
+  std::vector<Swap> swaps;
+  for (DocumentRenderMesh& row : state.gpu.documentMeshes) {
+    if (row.occurrenceId == 0)
+      continue;
+    std::vector<uint64_t> key{row.occurrenceId};
+    key.insert(key.end(), row.innerPath.begin(), row.innerPath.end());
+    const auto it = R.byLeaf.find(key);
+    if (it == R.byLeaf.end() || it->second.drawn == "kept")
+      continue;
+    const auto base = it->second.bases.find(row.bodyIndex);
+    if (base == it->second.bases.end() || !base->second)
+      return false;
+    swaps.push_back({&row, base->second});
+  }
+  state.meshRenderer->BeginAssetBatch();
+  if (state.outlineRenderer)
+    state.outlineRenderer->BeginAssetBatch();
+  for (const Swap& sw : swaps) {
+    DocumentRenderMesh& row = *sw.row;
+    std::shared_ptr<BodyTessellation> t = DisplayPoseRouteBody(
+        state, row.occurrenceId, row.innerPath, row.bodyIndex, sw.base);
+    if (!t || t->meshAsset == 0)
+      continue;
+    state.meshRenderer->SetInstanceAsset(row.meshId, t->meshAsset);
+    const glm::mat4 xf = state.meshRenderer->GetInstanceTransform(row.meshId)
+                             .value_or(glm::mat4(1.0f));
+    if (state.outlineRenderer && row.outlineId != 0) {
+      if (t->outlineAsset == 0)
+        OutlineAssetFor(state, *t);
+      state.outlineRenderer->RemoveMesh(row.outlineId);
+      row.outlineId = state.outlineRenderer->AddInstance(t->outlineAsset, xf);
+    }
+    if (state.faceSelector && t->pick) {
+      state.faceSelector->RemoveMesh(row.meshId);
+      state.faceSelector->AddMesh(row.meshId, t->pick, xf,
+                                  PickOrder{row.occurrenceId,
+                                            LeafPickKey(row.innerPath),
+                                            row.bodyIndex});
+    }
+    row.edgePolylines = t->edges;
+  }
+  state.meshRenderer->EndAssetBatch();
+  if (state.outlineRenderer)
+    state.outlineRenderer->EndAssetBatch();
+  return true;
+}
 
 void SyncAssemblyRenderers(AppState& state, bool complete) {
   if (!state.partRenderCache)

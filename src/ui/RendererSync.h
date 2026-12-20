@@ -22,10 +22,10 @@
 class SketchPlane;
 class SketchFeature;
 class SplitFeature;
-class FilletFeature; // defined in core/features/FilletFeature.h
-struct RTStillDesc;  // defined in RayTracingRenderer.h
+class FilletFeature;            // defined in core/features/FilletFeature.h
+struct RTStillDesc;             // defined in RayTracingRenderer.h
 enum class StillBackdrop : int; // defined in RayTracingRenderer.h (Studio = 0)
-struct Ray;          // defined in FaceSelector.h
+struct Ray;                     // defined in FaceSelector.h
 
 // Pushing the document at the renderers, and rendering a still.
 //
@@ -239,5 +239,12 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
 // job.done/progress/finished/success/error so the Render modal can show
 // progress.
 void PumpRenderJob(AppState& state);
+
+// A display pose's route instances pointed at their tessellations moved
+// with the run (docs/assemblies/README.md#routes-at-a-display-pose), every
+// other leaf left as placed: what a new pose drawing the same routes does
+// instead of placing every leaf again. False when one cannot be swapped (a
+// tessellation not met yet): the caller places them all again.
+bool SwapDisplayPoseRoutes(AppState& state);
 
 } // namespace ui

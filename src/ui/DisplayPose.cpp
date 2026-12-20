@@ -6,19 +6,31 @@
 #include "common/Logger.h"
 #include "core/Configuration.h"
 #include "core/InputHash.h"
+#include "core/Parallel.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/RendererSync.h"
+#include "ui/RouteLive.h"
+
+#include "cad/FaceSelector.h"
+#include "core/RouteField.h"
+#include "core/RouteSolve.h"
+#include "render/MeshRenderer.h"
+#include "render/OutlineEdges.h"
+#include "render/OutlineRenderer.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 
 namespace ui {
@@ -120,6 +132,39 @@ Walk WalkPath(AppState& state, const std::vector<uint64_t>& path,
   w.docs.push_back(doc);
   w.slots.push_back(slot);
   return w;
+}
+
+// The point `s` along a line of points with arc lengths `at`.
+glm::dvec3 PointAt(const std::vector<glm::dvec3>& p,
+                   const std::vector<double>& at, double s) {
+  if (p.empty())
+    return glm::dvec3(0.0);
+  size_t i = 0;
+  while (i + 2 < p.size() && at[i + 1] < s)
+    i++;
+  if (p.size() < 2)
+    return p[0];
+  const double seg = at[i + 1] - at[i];
+  const double u = seg > 1e-12 ? std::clamp((s - at[i]) / seg, 0.0, 1.0) : 0.0;
+  return glm::mix(p[i], p[i + 1], u);
+}
+
+// The farthest the drawn run's stops stand from where the pose puts them:
+// the run as the document has it (`kept`), or as carried.
+double EndGap(const DrawnRoute& d, bool kept) {
+  double gap = 0.0;
+  for (size_t li = 0; li < d.lines.size(); li++) {
+    const route::RunLine& l = d.lines[li];
+    const std::vector<glm::dvec3>& p =
+        kept || li >= d.carry.lines.size() ? l.points : d.carry.lines[li].to;
+    for (size_t k = 0; k < l.nodes.size() && k < l.nodeS.size(); k++) {
+      const auto stop = d.stops.find(l.nodes[k]);
+      if (stop != d.stops.end())
+        gap = std::max(gap,
+                       glm::length(PointAt(p, l.s, l.nodeS[k]) - stop->second));
+    }
+  }
+  return gap;
 }
 
 glm::dmat4 Spin(const glm::dmat4& about, int axis, double angle) {
@@ -423,8 +468,33 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   }
 
   // ---- The routes the pose moved -------------------------------------------
-  for (const auto& [path, h] : hosts) {
-    for (const Route& r : h.copy->GetRoutes()) {
+  // Each drawn carried by its nodes (or kept, or solved below): only drawn,
+  // never written (docs/assemblies/README.md#routes-at-a-display-pose).
+  auto drawn = std::make_shared<DisplayPoseRoutes>();
+  const std::shared_ptr<DisplayPoseRoutes> before = state.displayPoseRoutes;
+  if (before) {
+    drawn->serial = before->serial;
+    drawn->solver = before->solver;
+    drawn->bindings = std::move(before->bindings);
+    drawn->dropped = before->dropped;
+  }
+  drawn->serial++;
+  // What was asked of the solver is for the pose before: forgotten, and a
+  // solve still running finishes into nothing.
+  if (drawn->solver)
+    drawn->solver->Clear();
+  const bool solve =
+      req.routes == PoseRoutes::Solving || req.routes == PoseRoutes::Solved;
+  uint64_t asked = 0;
+  for (auto& [path, h] : hosts) {
+    std::shared_ptr<route::Leaves> leaves; // the posed bodies, when asked
+    std::vector<route::Tube> tubes;
+    const Route* prev = nullptr;
+    for (const size_t oi : route::SolveOrder(h.copy->GetRoutes())) {
+      if (prev != nullptr && prev->solved)
+        tubes.push_back(route::MakeTube(*prev, prev->solved));
+      const Route& r = h.copy->GetRoutes()[oi];
+      prev = &r;
       double moved = 0.0;
       for (const RouteNode& n : r.nodes) {
         const Occurrence* was = h.doc->FindById(n.at.occurrenceId);
@@ -443,23 +513,127 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
             std::max(moved, glm::length(glm::dvec3(was->Rigid() * *fWas * p) -
                                         glm::dvec3(now->Rigid() * *fNow * p)));
       }
-      if (moved > 1e-3)
-        out.staleRoutes.push_back({path, r.id, r.name, moved});
+      if (moved <= 1e-3)
+        continue;
+      std::vector<uint64_t> leaf = path;
+      leaf.push_back(r.occurrenceId);
+      DrawnRoute d;
+      d.host = path;
+      d.leaf = leaf;
+      d.route = r.id;
+      d.name = r.name;
+      d.movedMm = moved;
+      d.drawn = "kept";
+      d.endGapMm = std::numeric_limits<double>::quiet_NaN();
+      std::string noSection;
+      const auto section =
+          route::ResolveSection(r, state.projectRouteTypes, &noSection);
+      const Occurrence* holder = h.doc->FindById(r.occurrenceId);
+      route::Resolution was, now;
+      if (section && r.solved && holder != nullptr) {
+        was = route::Resolve(*h.doc, r, *section, parts, subs);
+        now = route::Resolve(*h.copy, r, *section, parts, posed);
+      }
+      if (section && r.solved && holder != nullptr && was.error.empty() &&
+          now.error.empty() && was.nodes.size() == now.nodes.size()) {
+        d.run = r.solved;
+        d.lines = route::RunLines(*r.solved);
+        d.partLocal = holder->Rigid();
+        std::map<uint64_t, glm::dmat4> moves;
+        for (size_t i = 0; i < now.nodes.size(); i++) {
+          moves[now.nodes[i].id] =
+              now.nodes[i].frame * glm::inverse(was.nodes[i].frame);
+          d.nodesAt[now.nodes[i].id] = now.nodes[i].at;
+          if (now.nodes[i].stop)
+            d.stops[now.nodes[i].id] = now.nodes[i].at;
+        }
+        d.carry = route::CarryByNodes(d.lines, moves);
+        for (const route::Carry::Line& cl : d.carry.lines)
+          d.startTurn.push_back(cl.turn.empty() ? glm::dquat(1, 0, 0, 0)
+                                                : cl.turn.front());
+        const bool keep = req.routes == PoseRoutes::Kept;
+        d.endGapMm = EndGap(d, keep);
+        if (!keep)
+          d.drawn = "carried";
+        if (solve) {
+          // As the live drag's re-route solves it
+          // (docs/assemblies/routing.md#in-the-gui): a clearance against the
+          // posed bodies, the routes before it as their document runs.
+          RouteLiveSolver::Around field;
+          if (r.clearanceMm && !r.solved->reads.Empty()) {
+            if (!leaves)
+              leaves = std::make_shared<route::Leaves>(*h.copy, parts, posed);
+            if (leaves->Error().empty()) {
+              uint64_t tubeKey = 0;
+              std::vector<route::FieldLeaf> others =
+                  route::TubeLeaves(r, now.nodes, route::SizeOf(*section),
+                                    tubes, r.solved->reads, &tubeKey);
+              field.field = route::WithTubes(leaves->Take(r.solved->reads),
+                                             std::move(others));
+              field.key =
+                  route::CombineKeys(leaves->Key(r.solved->reads), tubeKey);
+            }
+          }
+          if (!drawn->solver)
+            drawn->solver = std::make_shared<RouteLiveSolver>();
+          if (const char* ms = std::getenv("LOBOLE_TEST_POSE_ROUTE_MS")) {
+            const int hold = std::atoi(ms);
+            drawn->solver->SetBeforeSolve([hold](std::stop_token stop) {
+              for (int i = 0; i < hold && !stop.stop_requested(); i += 10)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            });
+          }
+          d.solveKey = now.key;
+          d.solving = true;
+          // Ids of the solver's own, never reused: a result is found by it.
+          const uint64_t id = (drawn->serial << 20) | ++asked;
+          drawn->asked[id] = leaf;
+          drawn->solver->Submit(id, r, *section, std::move(now),
+                                std::move(field));
+        }
+      }
+      // The document's tessellations it was drawn from, when the pose
+      // before drew it from the same run.
+      if (before)
+        if (const auto was = before->byLeaf.find(leaf);
+            was != before->byLeaf.end() && was->second.run == d.run)
+          d.bases = was->second.bases;
+      DisplayPoseOutcome::StaleRoute row{path,    r.id,      r.name,    moved,
+                                         d.drawn, d.solving, d.endGapMm};
+      out.staleRoutes.push_back(std::move(row));
+      drawn->byLeaf[leaf] = std::move(d);
     }
   }
 
-  // ---- Shown
-  // -----------------------------------------------------------------
+  // ---- Shown ---------------------------------------------------------------
   pose->assembly = state.assembly->InstanceId();
   pose->stamp = DisplayPoseStamp(state);
   out.leaves = pose->leaves.size();
+  out.serial = drawn->serial;
   const bool first = state.displayPose == nullptr;
+  // The same routes drawn moved as by the pose before: their instances
+  // swapped and the rest pushed (SwapDisplayPoseRoutes). Another set: every
+  // leaf placed again.
+  const auto movedLeaves = [](const DisplayPoseRoutes* r) {
+    std::set<std::vector<uint64_t>> leaves;
+    if (r != nullptr)
+      for (const auto& [k, d] : r->byLeaf)
+        if (d.drawn != "kept")
+          leaves.insert(k);
+    return leaves;
+  };
+  bool resync = first || movedLeaves(before.get()) != movedLeaves(drawn.get());
+  if (before)
+    ForgetDisplayPoseRouteAssets(state, true);
   state.displayPose = std::move(pose);
-  if (first)
-    state.gpu.syncedDocumentVersion = UINT64_MAX; // RT, pickers follow too
-  else
+  state.displayPoseRoutes = std::move(drawn);
+  if (!resync) {
     for (const Occurrence& o : state.assembly->GetOccurrences())
       PushOccurrenceLive(state, o.id); // matrices only
+    resync = !SwapDisplayPoseRoutes(state);
+  }
+  if (resync)
+    state.gpu.syncedDocumentVersion = UINT64_MAX; // RT, pickers follow too
   out.seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
           .count();
@@ -469,6 +643,16 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
 void ClearDisplayPose(AppState& state) {
   if (!state.displayPose)
     return;
+  if (state.displayPoseRoutes) {
+    ForgetDisplayPoseRouteAssets(state, true);
+    // Kept for its solver's workers; what it drew and asked is gone.
+    state.displayPoseRoutes->byLeaf.clear();
+    state.displayPoseRoutes->asked.clear();
+    state.displayPoseRoutes->bindings.clear();
+    state.displayPoseRoutes->serial++;
+    if (state.displayPoseRoutes->solver)
+      state.displayPoseRoutes->solver->Clear();
+  }
   state.displayPose.reset();
   state.gpu.syncedDocumentVersion = UINT64_MAX;
 }
@@ -506,6 +690,211 @@ bool DisplayPoseTop(const AppState& state, uint64_t occurrence,
     return false;
   world = it->second;
   return true;
+}
+
+bool LandDisplayPoseRoutes(AppState& state) {
+  DisplayPoseRoutes* R = state.displayPoseRoutes.get();
+  if (R == nullptr || !R->solver)
+    return false;
+  bool changed = false;
+  for (RouteLiveSolver::Result& done : R->solver->Take()) {
+    const auto a = R->asked.find(done.route);
+    auto d = a == R->asked.end() ? R->byLeaf.end() : R->byLeaf.find(a->second);
+    // Asked for another pose (the ids are the pose's own), or for another
+    // resolution of this route: not this pose's run.
+    if (d == R->byLeaf.end() || !d->second.solving ||
+        d->second.solveKey != done.key) {
+      R->dropped++;
+      continue;
+    }
+    DrawnRoute& dr = d->second;
+    dr.solving = false;
+    changed = true;
+    if (!done.error.empty() || done.lines.empty()) {
+      LOG_INFO("display pose: route '{}' does not solve at the pose ({}); "
+               "drawn carried",
+               dr.name, done.error);
+      continue;
+    }
+    route::Carry onto =
+        route::CarryOnto(dr.lines, done.lines, dr.startTurn, dr.nodesAt);
+    if (onto.lines.empty())
+      continue; // another tree than the run's: stays carried
+    dr.carry = std::move(onto);
+    dr.drawn = "solved";
+    dr.endGapMm = EndGap(dr, false);
+    for (auto& [bi, t] : dr.moved)
+      if (t) {
+        if (state.meshRenderer && t->meshAsset != 0)
+          state.meshRenderer->ReleaseAsset(t->meshAsset);
+        if (state.outlineRenderer && t->outlineAsset != 0)
+          state.outlineRenderer->ReleaseAsset(t->outlineAsset);
+      }
+    dr.moved.clear();
+  }
+  if (changed && state.displayPose && !SwapDisplayPoseRoutes(state))
+    state.gpu.syncedDocumentVersion = UINT64_MAX;
+  return changed;
+}
+
+bool DisplayPoseRoutesSolving(const AppState& state) {
+  if (!state.displayPoseRoutes)
+    return false;
+  for (const auto& [k, d] : state.displayPoseRoutes->byLeaf)
+    if (d.solving)
+      return true;
+  return false;
+}
+
+std::vector<DisplayPoseOutcome::StaleRoute>
+DisplayPoseRouteRows(const AppState& state) {
+  std::vector<DisplayPoseOutcome::StaleRoute> out;
+  if (!state.displayPoseRoutes || !state.displayPose)
+    return out;
+  for (const auto& [k, d] : state.displayPoseRoutes->byLeaf)
+    out.push_back(
+        {d.host, d.route, d.name, d.movedMm, d.drawn, d.solving, d.endGapMm});
+  return out;
+}
+
+std::shared_ptr<BodyTessellation>
+DisplayPoseRouteBody(AppState& state, uint64_t root,
+                     const std::vector<uint64_t>& innerIds, size_t body,
+                     const std::shared_ptr<BodyTessellation>& base) {
+  DisplayPoseRoutes* R = state.displayPoseRoutes.get();
+  if (R == nullptr || !base || !state.displayPose)
+    return nullptr;
+  std::vector<uint64_t> key{root};
+  key.insert(key.end(), innerIds.begin(), innerIds.end());
+  const auto it = R->byLeaf.find(key);
+  if (it == R->byLeaf.end() || it->second.drawn == "kept" ||
+      it->second.carry.lines.empty())
+    return nullptr;
+  DrawnRoute& d = it->second;
+  d.bases[body] = base;
+  std::shared_ptr<BodyTessellation>& moved = d.moved[body];
+  if (!moved) {
+    // Each vertex bound once to its nearest point of the run, in the
+    // assembly's frame the run is in.
+    DisplayPoseRoutes::Binding& b = R->bindings[base.get()];
+    if (b.base != base || b.run != d.run || b.partLocal != d.partLocal) {
+      b = {};
+      b.base = base;
+      b.run = d.run;
+      b.partLocal = d.partLocal;
+      double reach = 1.0;
+      for (const route::Solved::Branch& br : d.run->branches)
+        reach = std::max(reach, 0.5 * br.diameterMm + 1.0);
+      std::vector<glm::dvec3> pts;
+      pts.reserve(base->vertices.size());
+      for (const Vertex3D& v : base->vertices)
+        pts.push_back(glm::dvec3(d.partLocal * glm::dvec4(v.position, 1.0)));
+      // In chunks over the cores: each point's place is its own.
+      constexpr size_t kChunk = 8192;
+      const size_t chunks = (pts.size() + kChunk - 1) / kChunk;
+      std::vector<std::vector<route::Bound>> parts(chunks);
+      parallel::For(chunks, [&](size_t c) {
+        const auto from = pts.begin() + static_cast<std::ptrdiff_t>(c * kChunk);
+        const auto to =
+            pts.begin() +
+            static_cast<std::ptrdiff_t>(std::min(pts.size(), (c + 1) * kChunk));
+        parts[c] =
+            route::Bind(d.lines, std::vector<glm::dvec3>(from, to), reach);
+      });
+      for (std::vector<route::Bound>& part : parts)
+        b.vertices.insert(b.vertices.end(), part.begin(), part.end());
+      for (const std::vector<glm::vec3>& e : base->edges) {
+        pts.clear();
+        for (const glm::vec3& p : e)
+          pts.push_back(glm::dvec3(d.partLocal * glm::dvec4(p, 1.0)));
+        b.edges.push_back(route::Bind(d.lines, pts, reach));
+      }
+    }
+    const glm::dmat4 toLocal = glm::inverse(d.partLocal);
+    const glm::dmat3 turnIn(d.partLocal), turnOut(toLocal);
+    auto t = std::make_shared<BodyTessellation>();
+    t->solid = base->solid;
+    t->indices = base->indices;
+    t->triangleFaces = base->triangleFaces;
+    t->vertices = base->vertices;
+    // Pure arithmetic on vectors of their own: split over the cores.
+    constexpr size_t kChunk = 8192;
+    parallel::For((t->vertices.size() + kChunk - 1) / kChunk, [&](size_t c) {
+      const size_t end = std::min(t->vertices.size(), (c + 1) * kChunk);
+      for (size_t i = c * kChunk; i < end; i++) {
+        Vertex3D& v = t->vertices[i];
+        glm::dvec3 p(d.partLocal * glm::dvec4(v.position, 1.0)), n;
+        route::Move(d.carry, b.vertices[i], p, turnIn * glm::dvec3(v.normal), p,
+                    n);
+        v.position = glm::vec3(toLocal * glm::dvec4(p, 1.0));
+        v.normal = glm::vec3(glm::normalize(turnOut * n));
+      }
+    });
+    if (state.outlineRenderer && !b.adjacency && !base->vertices.empty())
+      b.adjacency = std::make_shared<const outline::EdgeAdjacency>(
+          outline::BuildEdgeAdjacency(
+              &base->vertices[0].position, base->vertices.size(),
+              sizeof(Vertex3D), base->indices.data(), base->indices.size(),
+              0.5f, &base->vertices[0].normal));
+    if (b.adjacency) {
+      outline::EdgeAdjacency a = *b.adjacency;
+      for (size_t tri = 0;
+           tri < a.triNormal.size() && 3 * tri + 2 < t->indices.size(); tri++) {
+        const glm::vec3 p0 = t->vertices[t->indices[3 * tri]].position;
+        const glm::vec3 p1 = t->vertices[t->indices[3 * tri + 1]].position;
+        const glm::vec3 p2 = t->vertices[t->indices[3 * tri + 2]].position;
+        const glm::vec3 n = glm::cross(p1 - p0, p2 - p0);
+        const float l = glm::length(n);
+        a.triNormal[tri] = l > 1e-12f ? n / l : glm::vec3(0.0f);
+        a.triCentroid[tri] = (p0 + p1 + p2) / 3.0f;
+      }
+      t->outlineAdjacency = std::move(a);
+    }
+    t->edges = base->edges;
+    for (size_t e = 0; e < t->edges.size() && e < b.edges.size(); e++)
+      for (size_t i = 0; i < t->edges[e].size(); i++) {
+        const glm::dvec3 p(d.partLocal * glm::dvec4(t->edges[e][i], 1.0));
+        t->edges[e][i] = glm::vec3(
+            toLocal *
+            glm::dvec4(route::MovePoint(d.carry, b.edges[e][i], p), 1.0));
+      }
+    t->pick = FaceSelector::BuildPickGeometry(
+        t->vertices, t->indices, t->triangleFaces, t->edges, t->solid, nullptr);
+    moved = std::move(t);
+  }
+  // Its own GPU assets, held by the drawn route (a device rebuilt forgets
+  // them: ForgetDisplayPoseRouteAssets).
+  if (state.meshRenderer && moved->meshAsset == 0) {
+    moved->meshAsset =
+        state.meshRenderer->CreateAsset(moved->vertices, moved->indices);
+    state.meshRenderer->RetainAsset(moved->meshAsset);
+  }
+  if (state.outlineRenderer && moved->outlineAsset == 0) {
+    if (moved->outlineAdjacency)
+      moved->outlineAsset = state.outlineRenderer->CreateAsset(
+          moved->vertices, moved->indices, *moved->outlineAdjacency);
+    else
+      moved->outlineAsset =
+          state.outlineRenderer->CreateAsset(moved->vertices, moved->indices);
+    state.outlineRenderer->RetainAsset(moved->outlineAsset);
+  }
+  return moved;
+}
+
+void ForgetDisplayPoseRouteAssets(AppState& state, bool release) {
+  if (!state.displayPoseRoutes)
+    return;
+  for (auto& [k, d] : state.displayPoseRoutes->byLeaf)
+    for (auto& [bi, t] : d.moved) {
+      if (!t)
+        continue;
+      if (release && state.meshRenderer && t->meshAsset != 0)
+        state.meshRenderer->ReleaseAsset(t->meshAsset);
+      if (release && state.outlineRenderer && t->outlineAsset != 0)
+        state.outlineRenderer->ReleaseAsset(t->outlineAsset);
+      t->meshAsset = 0;
+      t->outlineAsset = 0;
+    }
 }
 
 } // namespace ui

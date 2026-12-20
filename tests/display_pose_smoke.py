@@ -155,6 +155,64 @@ def main():
             "a spin of a part riding a spun part (it turns with it)")
         app.call("set_display_pose", clear=True)
 
+        # ---- Routes: drawn at the pose, never written ---------------------
+        # A hose from a fixed port to one on a part nothing mates, which a
+        # pose places elsewhere (docs/assemblies/README.md
+        # #routes-at-a-display-pose).
+        for name, z in (("port a", [1, 0, 0]), ("port b", [-1, 0, 0])):
+            app.call("add_part", name=name)
+            app.call("set_active_part", name=name)
+            app.call("add_feature", feature={
+                "type": "Frame", "name": "p", "kind": "explicit",
+                "origin": [0, 0, 0], "z_axis": z, "x_axis": [0, 0, 1],
+                "route": {"bore_mm": 12.0}})
+        app.call("add_assembly", name="hosed")
+        app.call("set_active_part", name="hosed")
+        pa = app.call("add_occurrence", part="port a", fixed=True)["id"]
+        pb = app.call("add_occurrence", part="port b", transform={
+            "position": [160, 40, 0]})["id"]
+        app.call("add_route", kind="hose", name="Hose", od_mm=6.0,
+                 wall_mm=1.0, min_bend_radius_mm=20.0,
+                 nodes=[{"stop": {"occurrence": pa, "frame": "p"}},
+                        {"stop": {"occurrence": pb, "frame": "p"}}])
+        app.call("set_camera", eye=[60, -200, 120], target=[60, 20, 10],
+                 up=[0, 0, 1])
+        hose_before = app.call("list_routes")["routes"]
+        dirty = app.call("ping").get("dirty")
+        moved = {"path": [pb], "transform": {"position": [160, 80, 30]}}
+        kept = app.call("set_display_pose", occurrences=[moved],
+                        routes="kept")
+        row = kept["stale_routes"][0]
+        expect(row["drawn"] == "kept" and row["end_gap_mm"] > 49.0,
+               f"kept: the last run, 50 mm off its moved stop: {row}")
+        kept_still = still("hose-kept.png")
+        carried = app.call("set_display_pose", occurrences=[moved])
+        row = carried["stale_routes"][0]
+        expect(row["drawn"] == "carried" and not row["solving"] and
+               row["end_gap_mm"] < 1e-3,
+               f"carried by default, its ends on their stops: {row}")
+        expect(still("hose-carried.png") != kept_still,
+               "the still draws the carried hose")
+        solved = app.call("set_display_pose", occurrences=[moved],
+                          routes="solved")
+        row = solved["stale_routes"][0]
+        expect(row["drawn"] == "solved" and not row["solving"] and
+               row["end_gap_mm"] < 1e-3,
+               f"solved: the call waits for the run at the pose: {row}")
+        expect(still("hose-solved.png") != kept_still,
+               "the still draws the solved hose")
+        expect(app.call("list_routes")["routes"] == hose_before,
+               "the route and its run are the document's still")
+        expect(app.call("ping").get("dirty") == dirty,
+               "drawing the routes does not dirty the document")
+        refused(lambda: app.call("set_display_pose", occurrences=[moved],
+                                 routes="exact"), "kept, carried",
+                "an unknown routes value (the four named)")
+        app.call("set_display_pose", clear=True)
+        expect(still("hose-cleared.png") == kept_still,
+               "clear draws the document's run again")
+        setup_camera()
+
         # ---- Refused, changing nothing -----------------------------------
         machine.activate()
         refused(lambda: app.call("set_display_pose", mates=[

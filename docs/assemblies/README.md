@@ -1573,11 +1573,11 @@ set_display_pose {
 - **Relations still speak.** A value a relation disagrees with is settled
   as `set_mate`'s solve settles it, and the relation's error is in the
   answer's `solved[].errors`, counted in `errored_mates`.
-- **Routes keep their last run.** A hose or cable is a part written from its
-  solve; showing another run would mean writing it. The answer's
-  `stale_routes` names each route whose nodes the pose moved against the
-  assembly holding it, and how far (`moved_mm`); posing the document with
-  `set_mate` solves them.
+- **Routes are drawn, never written.** A hose or cable is a part written
+  from its solve; a pose moves only what is drawn of it
+  ([below](#routes-at-a-display-pose)). The answer's `stale_routes` names
+  each route whose nodes the pose moved against the assembly holding it,
+  how far (`moved_mm`), and how it is drawn.
 - **How long it lasts**: until the next `set_display_pose` (each replaces
   the pose whole), `{clear: true}`, a tab switch, or any document's version
   moving (`DropStaleDisplayPose`, called by every renderer sync): an edit is
@@ -1592,6 +1592,70 @@ set_display_pose {
 `tests/display_pose_smoke.py` holds a display pose to `set_mate`'s pose
 pixel for pixel, from the assembly's tab and from a tab above it, and checks
 the document, its dirty flag and its undo are untouched.
+
+### Routes at a display pose
+
+`routes` says how the routes a pose moves are drawn
+(`ui::DisplayPoseRoutes`, `src/core/RouteCarry.h`); none of them changes a
+route, its run or its part, and nothing that checks a route -- its
+clearance, bend and length rows, `route_report`, a `route` requirement --
+reads what is drawn.
+
+- **`carried`, the default.** The route's last run carried by its nodes.
+  Each node's placement in the document and at the pose (the frame its
+  stop or via is held in, resolved on the document and on the posed copy)
+  gives a rigid move, and each point of the run takes a blend of the moves
+  of the nodes either side of it along its branch: the rotations slerped
+  and the moved points mixed by a smoothstep of the arc length between
+  them. A stop's end and its stub move rigidly with the stop, a clip on
+  the frame holds, and the span between bends smoothly; the length is not
+  held. The route part's tessellation is moved with it: each vertex bound
+  once to its nearest point of the run, its offset turned as the run turns
+  there, so the tube keeps its section. The binding is kept while the run
+  and the tessellation are the same, so a frame pays only the move.
+- **`solving`.** Carried, and each such route solved at the pose off the
+  frame (`ui::RouteLiveSolver`, as the [live re-route of a
+  drag](routing.md#in-the-gui): the posed copy resolved; a route keeping a
+  clearance against the posed bodies, with the routes before it as their
+  document runs). When a run lands for the pose still shown, the
+  tessellation is carried onto it instead: each point to the same share of
+  the new run's length, its section turned by parallel transport from the
+  first node's move. A run asked for a pose since replaced is dropped (the
+  solver is cleared at each pose, and a result is taken only for the
+  resolution asked for the pose shown). Runs land at the next renderer
+  sync -- before every frame and every capture -- or for a waiting call.
+- **`solved`.** The same, the call answering once every run has landed:
+  parked ([requests that wait](../architecture.md#requests-that-wait)),
+  in place inside a `batch`. Refused, the pose left shown, when another
+  pose replaces it meanwhile.
+- **`kept`.** The last run, where the document has it.
+
+Each row of `stale_routes` says `drawn` (`kept`, `carried` or `solved`),
+`solving` while a solve is still coming, and `end_gap_mm`: the farthest a
+stop of the run as drawn stands from where the pose puts it. A route
+without a run (in error) is drawn as kept and has no gap. Not carried: a
+node on a part a [spin](#display-poses) turns (the spin comes after the
+solve); and a spring's or damper's part, which keeps its last length.
+
+On the FS car, posed as a race video poses it (the car placed, the rack
+and four lower arms set), 18 routes move up to 83 mm. Kept, their stops
+stood up to 83 mm off what they attach to; carried, within 0.03 mm (the
+offset the document's own run has at one stop), and solved within
+0.002 mm. A carried pose took 0.18-0.19 s where a kept one took
+0.12-0.14 s, and the still after it no longer: the first pose binds the
+routes' tessellations (in chunks over the cores) and places every leaf; a
+pose after it moves only the route tessellations and swaps their
+instances onto them (`MeshRenderer::SetInstanceAsset`), each copy taking
+the outline's edge adjacency its tessellation was given once, with its
+triangles' normals and centres anew. Solved, a pose took 0.19-0.23 s
+after the first (3.9 s: the posed bodies flattened and meshed for the
+routes keeping a clearance); at full lock or full travel two to four of
+the 18 do not build at the pose (a fold) and stay carried.
+
+`tests/test_route_carry.cpp` holds the carry and the binding;
+`tests/test_display_pose_routes.cpp` a hose's moved end on its stop,
+carried and solved, with the document untouched, and a solve overtaken by
+another pose never drawn; `tests/display_pose_smoke.py` the same over RPC.
 
 ## Swept volumes
 

@@ -1421,7 +1421,10 @@ made when the routes solve, and their own answer must say which routes
 broke (`errored_routes`). Off the frame, that answer could only say
 `routes_pending`, and the next call would wait for the job anyway: a
 caller posing a flexible placement and then rendering it waits as long
-either way. On the FS car a new pose of the steering rack held the frame
+either way. A caller that only wants to SEE routes at many poses -- a film
+-- poses a copy instead and has them drawn carried or solved there, never
+written ([routes at a display
+pose](README.md#routes-at-a-display-pose)). On the FS car a new pose of the steering rack held the frame
 3.3-4.4 s (median 3.8 s, 4.2 s of CPU), most of it the route parts'
 tubes regenerated, each hollow `Pipe` then a boolean of two sweeps; built
 from the sweeps' faces, it holds it 0.5-0.95 s (median 0.6-0.9 s over two

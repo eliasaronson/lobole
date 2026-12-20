@@ -215,6 +215,11 @@ public:
   uint32_t AddInstance(uint32_t assetId,
                        const glm::mat4& transform = glm::mat4(1.0f));
   void RemoveInstance(uint32_t instanceId);
+  // Draws the instance with another asset of the same topology, keeping its
+  // transform, look and highlights: a display pose's route moved with its
+  // run (docs/assemblies/README.md#routes-at-a-display-pose). The old asset
+  // goes when this was its last holder, as RemoveInstance lets it go.
+  void SetInstanceAsset(uint32_t instanceId, uint32_t assetId);
   void SetInstanceTransform(uint32_t instanceId, const glm::mat4& transform);
   // What an instance is actually rendering at. Exists so a test can assert
   // the RENDERER's state rather than recomputing the caller's arithmetic —

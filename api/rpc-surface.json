@@ -363,7 +363,7 @@
   "set_camera": ["direction", "distance", "eye", "target", "up"],
   "set_configuration": ["id", "mate_overrides", "name", "parameter_overrides", "suppressed_features", "suppressed_mates", "suppressed_occurrences", "suppressed_relations", "unsuppressed_features"],
   "set_derived_follow": ["feature_id", "follow"],
-  "set_display_pose": ["clear", "mates", "occurrences", "spins"],
+  "set_display_pose": ["clear", "mates", "occurrences", "routes", "spins"],
   "set_drawing_sheet": ["active", "index", "landscape", "name", "sheet", "size", "title_block"],
   "set_drawing_view": ["base_view", "configuration", "detail", "exploded_view", "hidden", "id", "name", "position", "position_expr", "quality", "rotation_deg", "rotation_deg_expr", "scale", "scale_expr", "section", "sheet", "show_hidden"],
   "set_explode": ["factor", "view"],

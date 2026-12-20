@@ -99,8 +99,9 @@ class DiskPoller;          // ui/DiskPoller.h
 // Defined in AppActionsInternal.h, where Vertex3D is complete.
 struct PartRenderCacheStore;
 struct BodyTessellationCache;
-struct TessellationJob; // AppActionsInternal.h
-struct DisplayPose;     // ui/DisplayPose.h
+struct TessellationJob;   // AppActionsInternal.h
+struct DisplayPose;       // ui/DisplayPose.h
+struct DisplayPoseRoutes; // ui/DisplayPose.h
 
 struct GeometryChange {
   bool valid = false;
@@ -2037,6 +2038,10 @@ struct AppState {
   // every leaf drawn where a pose solved on copies put it, the document
   // untouched. Null when none is shown.
   std::shared_ptr<const DisplayPose> displayPose;
+  // Its routes as drawn, and the solver of their runs at the pose
+  // (docs/assemblies/README.md#routes-at-a-display-pose). Null until a pose
+  // moves a route.
+  std::shared_ptr<DisplayPoseRoutes> displayPoseRoutes;
   // The last video export's outcome (export_motion_video,
   // docs/assemblies/README.md#motion-video): what motion_video_status and the
   // panel report once the job is gone. Null until one has finished.

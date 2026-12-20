@@ -418,7 +418,10 @@ round leave it 5e-5 apart.
 
 What would help: the solve after a mate off the frame, which needs an
 answer that can say `routes_pending`
-(docs/assemblies/routing.md#route-edits-off-the-frame).
+(docs/assemblies/routing.md#route-edits-off-the-frame). A film does not
+pay it: a display pose draws the routes it moves carried by their nodes
+or solved off the frame, without writing them
+(docs/assemblies/README.md#routes-at-a-display-pose).
 
 Each new pose, drawn, still grows the process about 7 MB (thirty poses
 with a capture after each); undrawn, about 1 MB. It was 15 MB while the
