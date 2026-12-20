@@ -8,10 +8,9 @@ reviews asked for that is not built yet.
 
 - **Some bought parts are still envelopes**: the dampers, the rim shells
   are the vendors' own CAD, and the motor is AMK's envelope from its STEP
-  (README "The bought parts from their vendors' CAD"); several estimated
-  envelopes were checked against the vendors' datasheets and turned out
-  wrong, and are still drawn at the old size (listed there). AMK's
-  inverter STEP is not used yet.
+  (README "The bought parts from their vendors' CAD"); of the estimated
+  envelopes the vendors' datasheets corrected, five are still drawn at
+  the old size (listed there). AMK's inverter STEP is not used yet.
 - **The interlocks along the TS wiring and a suspension member (EV
   4.4.3) are not checked.** (The front phase cables' run inside the
   cockpit is a firewalled duct now: README "The tractive system outside
@@ -43,11 +42,19 @@ fixed by its owner.
 
 7. **Bought parts, what is left**: the inverter's STEP (AMK, public)
    in place of its envelope; the envelopes the datasheets corrected
-   redrawn (the DC-DC converter, the fuse block, the discharge relay and
-   resistor, the BSPD sensor, the battery isolator, the brake light, the
-   radiator's end tanks); the caliper's length and width, which nothing
-   public gives; what holds the motor's end cap (its ring's fastening:
-   README "The corner in motion").
+   redrawn (the discharge relay and resistor, the BSPD sensor, the brake
+   light, the radiator's end tanks); the caliper's length and width,
+   which nothing public gives; what holds the motor's end cap (its ring's
+   fastening: README "The corner in motion"). Round 23 built the
+   inverter's STEP and the brake light (branch `wtcar23-wip`) and left
+   them unmerged: the file is the 4WD kit, two uses of the 2WD kit 47540,
+   whose 71 000 faces are 97 % its electronics (a fastener near it did
+   not answer in five minutes: they go in as their boxes); the leads land
+   on its studs but the app refuses a fastened joint on its solids' faces
+   ("a side's face does not resolve to a connector frame"); its new phase
+   cable hole in the rear wall lets EV 4.5.1's probe in and its outline
+   lets 1-3 of T 4.8.2's lines past the firewall; HELLA's 283 mm lamp
+   stands 21.5 mm outside T 6.3.3's zone.
 9. **The systems in motion**: the runs over the suspension's travel and
    the steering's lock are the app's (`stage_systems.routes_over_motion`,
    docs/assemblies/routing.md#over-a-motion), the phase cables with the
@@ -55,7 +62,18 @@ fixed by its owner.
    clearance to the rest of the corner is the app's to measure too, not
    asked yet). Left: the rear motor leads made the car's routes like the
    front ones (they are still checked as temporary routes on the
-   generator's bodies' ends); and the interlock wires along them.
+   generator's bodies' ends); and the interlock wires along them. Found
+   in round 23: no tube is within a P-clip's reach where the rear leads
+   leave the frame (57 mm off the rear lower rail; a clip on the bay's
+   third post puts its nut in the post; the run lowered to the rail
+   passes through the rear lower wishbone), so they want a bracket; an
+   interlock pair laid as a free route of its own beside its lead
+   crosses the lead and leaves its path, so it wants the lead's own
+   bundle; and the front lead's fold (30.8 mm against 43.2 over the
+   steering) goes with its gland on a 90 deg elbow leaving forward (43.5
+   mm at 314 mm), but 314 mm from the gland reaches the driver (EV
+   4.4.3, 26 of 18 000 rays): the elbow wants a shorter lead from a duct
+   end further outboard.
 10. **The TSAL**: two answers from outside the model decide it. Where the
     SES puts the main hoop's load: spread to the top's corners, an open
     portal top may hold, and a lamp centred in it hides nothing. And
@@ -68,9 +86,15 @@ fixed by its owner.
     assembly study of a tab with its bolt, spacers and the bearing's inner
     ring bonded, each tab under its joint's worst force,
     `susp_hardware.joint_loads`, before the ears go from 4 to 3 mm and the
-    box brackets and the ARB's plate housings are hollowed); the rear
-    wing's pylons thinner once the shell study takes a
-    4 mm pylon (a skin face merged with its top read a 17.4 mm wall).
+    box brackets and the ARB's plate housings are hollowed). Tried in
+    round 23 on the front lower wishbone's front tab (its 4.8 kN braking
+    force on the GE 12 E's inner ring, the tab held on its coped faces):
+    the app refuses the study, the inner ring "shares no face with the
+    group" at the fuse's 1e-3 mm, though `measure` puts it, the bolt and
+    the washer at 0.0 mm from the tab's bosses; a contact study
+    (CalculiX) is the other way to carry the clamped stack. The rear
+    wing's pylons thinner once the shell study takes a 4 mm pylon (a skin
+    face merged with its top read a 17.4 mm wall).
 
 13. **The hairpin** (D 6.1.3, README "Dynamics": the design row `dyn
     turning_circle_mm`): at the rack's stop the outer front tire sweeps
@@ -82,8 +106,6 @@ fixed by its owner.
     to 2.4 with the ball joints free too (README "Dynamics"). It needs a
     corner with more room at the motor's rear cover, or the steering arm
     ahead of the axle.
-14. **The front bar's span** (`dyn arb_span_front_pct`, 49.3-53.7 % over
-    the arms' three holes against 46-54): wider holes or a second bar.
 
 ## Verification
 
