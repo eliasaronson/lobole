@@ -19,8 +19,8 @@ import tempfile
 import time
 
 from lobole.client import Client  # noqa: E402
-from lobole.errors import (BatchRolledBack, ExpectationFailed,  # noqa: E402
-                           Refused)
+from lobole.errors import (BatchFailed, BatchRolledBack,  # noqa: E402
+                           ExpectationFailed, Refused)
 from smoke_app import launch_app  # noqa: E402
 from smoke_shapes import box  # noqa: E402
 
@@ -232,9 +232,20 @@ def rollback_on(d, tmp):
     expect(not d.call("ping")["dirty"], "and the project still reads saved")
     redo_is_spare("rollback_on 'regen'")
 
-    # The same for a batch refused because a call threw.
-    refused(d, "batch", ["rolled back"], calls=[good, leak, {
-        "method": "delete_feature", "params": {"feature_id": 999999}}])
+    # The same for a batch refused because a call threw. A refusal with no
+    # diagnostic of its own (an id that does not exist) still names the
+    # call in fields, not only in the sentence (docs/scripting/rpc.md#batch).
+    try:
+        d.call("batch", calls=[good, leak, {
+            "method": "delete_feature", "params": {"feature_id": 999999}}])
+        raise AssertionError("a batch with a failing call was accepted")
+    except BatchFailed as e:
+        expect("rolled back" in str(e), str(e))
+        expect(e.code == "batch_failed" and e.call == 3
+               and e.method == "delete_feature",
+               f"the failed call is named in fields: {e.diagnostic}")
+        expect([f["call"] for f in e.failures] == [3]
+               and "diagnostic" not in e.failures[0], e.failures)
     expect(world() == before, f"a thrown call: {world()} vs {before}")
     redo_is_spare("a thrown call")
 

@@ -322,8 +322,29 @@ async def run(port):
             expect(refused.is_error and "sketch" in refused.content[0].text,
                    "an unknown area is refused naming the areas")
             found = await call("describe", query="mate")
-            expect("add_mate" in {r["name"] for r in found["methods"]},
-                   "describe(query) searches the methods")
+            ranked = [r.get("name") for r in found["matches"]]
+            expect("add_mate" in ranked[:3] and len(ranked) <= 8
+                   and found["total"] >= len(ranked),
+                   f"describe(query) ranks the methods: {ranked}")
+            # A plain word finds the row the docs spell another way, with
+            # what the next call takes (docs/scripting/rpc.md#how-a-query-ranks).
+            com = await call("describe", query="center of mass")
+            mp = [r for r in com["matches"][:3]
+                  if r.get("name") == "mass_properties"]
+            expect(mp and "signature" in mp[0],
+                   f"'center of mass' finds mass_properties with its "
+                   f"signature: {com['matches'][:3]}")
+            ch = await call("describe", query="chamfer", limit=3)
+            expect(len(ch["matches"]) <= 3 and any(
+                r.get("feature_type") == "Chamfer"
+                and r.get("via") == "add_feature" for r in ch["matches"]),
+                   f"a feature type is in the one list: {ch['matches']}")
+            sc = await call("describe", query="run a python script")
+            expect("execute_script" in sc.get("tools", []),
+                   f"a tool that is not an RPC is named: {sc.get('tools')}")
+            size = len(json.dumps(found, separators=(",", ":")))
+            expect(size < 4000, f"an eight-row query answer is {size} "
+                   "characters")
             mate = (await call("describe", method="add_mate"))["methods"][0]
             expect("request_schema" in mate,
                    "describe('add_mate') carries its schemas")
@@ -400,6 +421,30 @@ async def run(port):
             await call("set_variable", name="height", expression="width / 2")
             await call("set_variable", name="thickness", expression="5")
             await call("set_variable", name="corner_r", expression="4")
+            # A refused argument answers the method's whole signature,
+            # types and all (docs/scripting/mcp.md#a-failed-call).
+            bad = await session.call_tool("rpc", {
+                "method": "set_variable",
+                "params": {"name": "w", "expresion": "1"}})
+            text = bad.content[0].text if bad.content else ""
+            sig = text.find("set_variable takes {name:string")
+            expect(bad.is_error and 0 < sig < text.find("nothing was changed")
+                   and "expression:" in text[sig:],
+                   f"a refused key answers the signature ({text})")
+            # A failed batch call is named, and so is its method.
+            bad = await session.call_tool("rpc", {
+                "method": "batch", "params": {"calls": [
+                    {"method": "set_variable",
+                     "params": {"name": "w", "expression": "1"}},
+                    {"method": "delete_feature",
+                     "params": {"feature_id": 999999}}]}})
+            text = bad.content[0].text if bad.content else ""
+            expect(bad.is_error and "batch call 2 (delete_feature)" in text
+                   and "nothing was changed" in text,
+                   f"a failed batch names its call ({text})")
+            expect("w" not in {v["name"] for v in
+                               (await call("list_variables"))["variables"]},
+                   "and the batch was rolled back")
 
             # Rectangle from four free lines (unconstrained, deliberately off
             # their final positions — the constraints must do the work)

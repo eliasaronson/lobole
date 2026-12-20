@@ -137,6 +137,7 @@
 
 using nlohmann::json;
 
+#include "remote/MethodFind.h"
 #include "remote/RemoteServerInternal.h"
 
 // Deciding what an RPC MEANS: the server's own methods, the part-tab gate, and
@@ -428,13 +429,20 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "answers that area's rows (doc, params, requires_part_doc, read_only, "
      "answers_while_building, returns, request_schema) or its vocabulary "
      "tables; an unknown area is refused "
-     "naming the areas. {query} answers the rows whose name or first "
-     "sentence holds every word of it, case ignored, and the feature types "
-     "it names. {method} narrows to that method's row alone; an unknown "
-     "method is refused naming close matches. {all: true} is every row and "
-     "every vocabulary at once, for a program that reads the whole surface. "
-     "One of the four at most.",
-     "method?:string, area?:string, query?:string, all?:bool",
+     "naming the areas. {query} ranks the methods and feature types by "
+     "how well they match its words: a word of the name counts most, then "
+     "one of the first sentence, a parameter key or the area, then the "
+     "rest of the doc; words, not substrings, case and a plural s ignored, "
+     "and a few plain words read as the docs spell them (center as centre, "
+     "bolt as fastener). It answers the best `limit` (default 8), best "
+     "first, each with its `rank` and `signature`, and `total`, how many "
+     "matched at all; a feature type comes with `via` (add_feature) and "
+     "its `fields`. {method} narrows to that method's row alone, with its "
+     "`signature`; an unknown method is refused naming close matches. "
+     "{all: true} is every row and every vocabulary at once, for a program "
+     "that reads the whole surface. One of the four at most.",
+     "method?:string, area?:string, query?:string, all?:bool, "
+     "limit?:int>=1<=25",
      remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::DescribeAnswer>()},
     {"ping",
@@ -2229,8 +2237,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // document. The whole surface is most of a megabyte and every new verb
     // grows it, so with no argument it is the INDEX: the areas, each with a
     // line and its method names. {area} answers one area's rows or its
-    // vocabulary tables, {query} the rows whose name or first sentence
-    // holds every word, {method} one row (three separate dogfooding agents
+    // vocabulary tables, {query} the methods and feature types its words
+    // are about, best first, {method} one row (three separate dogfooding agents
     // reached for it before it existed), and {all: true} everything, for a
     // program that types itself from it (the SDK, the gates).
     const std::string only = p.value("method", std::string{});
@@ -2263,6 +2271,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       throw std::runtime_error(
           "describe: `all` is only ever true (the whole surface); leave it "
           "out for the index");
+    if (p.contains("limit") && !p.contains("query"))
+      throw std::runtime_error(
+          "describe: `limit` is how many rows a {query} answers; it goes "
+          "with query only");
+    const size_t limit = p.contains("limit") ? p.at("limit").get<size_t>() : 8;
     const DescribeAreaDef* area = nullptr;
     if (p.contains("area")) {
       std::vector<std::string> names;
@@ -2279,35 +2292,6 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error(msg);
       }
     }
-    // A method's first sentence, lower-cased: what {query} searches beside
-    // its name, and the line an index row shows.
-    const auto lower = [](std::string text) {
-      for (char& c : text)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-      return text;
-    };
-    const auto firstSentence = [](const std::string& doc) {
-      for (size_t i = 0; i < doc.size(); i++)
-        if ((doc[i] == '.' || doc[i] == '!' || doc[i] == '?') &&
-            (i + 1 == doc.size() ||
-             std::isspace(static_cast<unsigned char>(doc[i + 1]))))
-          return doc.substr(0, i + 1);
-      return doc;
-    };
-    std::vector<std::string> words;
-    {
-      std::istringstream in(lower(query));
-      for (std::string w; in >> w;)
-        words.push_back(w);
-    }
-    const auto matches = [&](const std::string& name, const std::string& doc) {
-      const std::string hay = lower(name) + " " + lower(firstSentence(doc));
-      for (const std::string& w : words)
-        if (hay.find(w) == std::string::npos)
-          return false;
-      return true;
-    };
-
     remote::DescribeAnswer out;
     out.app = "lobole";
     out.api_version = remote::kApiVersion;
@@ -2325,8 +2309,13 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       const std::string ps = d.params ? d.params : "";
       if (ps == "*")
         entry.params_free_form = true;
-      else // the names alone; the types are in `request_schema`
+      else { // the names alone; the types are in `request_schema`
         entry.params = remote::contract::ParamNames(ps);
+        // One row asked for, or found: the column as written, which is the
+        // next call's whole shape in one line.
+        if (!only.empty() || !query.empty())
+          entry.signature = ps;
+      }
       // What comes BACK, as the row states it: its nesting is the half a
       // caller gets wrong (tests/rpc_returns_gate.py).
       entry.returns = std::string(d.returns.Text());
@@ -2349,9 +2338,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     const auto featureTypes = [&] {
       auto& rows = out.feature_types.emplace();
       for (const auto& ft : DocumentIO::FeatureTypes())
-        if (words.empty() || matches(ft.type, ""))
-          rows.push_back(
-              {ft.type, ft.sinceVersion, ft.params, FeatureContractColumn(ft)});
+        rows.push_back(
+            {ft.type, ft.sinceVersion, ft.params, FeatureContractColumn(ft)});
     };
     const auto entityTypes = [&] {
       auto& rows = out.sketch_entity_types.emplace();
@@ -2435,16 +2423,39 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       return remote::Answer(out);
     }
     if (!query.empty()) {
-      // Every word, anywhere in the name or the first sentence: the
-      // feature types too, since add_feature is how most of a part is made
-      // and "chamfer" is a type, not a method.
+      // Ranked (remote/MethodFind.h): the feature types beside the methods,
+      // since add_feature is how most of a part is made and "chamfer" is a
+      // type, not a method. One ranking; `rank` says where each row is in
+      // it.
       out.query = query;
       out.methods.emplace();
-      for (const MethodTable& t : AllMethodTables())
-        for (const remote::MethodDoc& d : t)
-          if (matches(d.name, d.doc))
-            addRow(d);
-      featureTypes();
+      out.feature_types.emplace();
+      const std::vector<remote::find::Row>& rows = remote::find::SurfaceRows();
+      const remote::find::Ranking ranking =
+          remote::find::Rank(query, rows, limit);
+      out.total = static_cast<int>(ranking.total);
+      int rank = 0;
+      for (const remote::find::Hit& hit : ranking.hits) {
+        const remote::find::Row& row = rows[hit.row];
+        ++rank;
+        if (!row.featureType) {
+          addRow(*FindMethod(row.name));
+          out.methods->back().rank = rank;
+          continue;
+        }
+        for (const auto& ft : DocumentIO::FeatureTypes())
+          if (row.name == ft.type) {
+            remote::DescribeFeatureType& t = out.feature_types->emplace_back(
+                remote::DescribeFeatureType{ft.type, ft.sinceVersion, ft.params,
+                                            FeatureContractColumn(ft)});
+            t.via = "add_feature";
+            t.fields = row.keys;
+            t.rank = rank;
+          }
+      }
+      if (ranking.total == 0)
+        out.next = "nothing matched '" + query +
+                   "'; describe() lists every area and its methods";
       return remote::Answer(out);
     }
 
@@ -2478,9 +2489,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     if (!all) {
       out.next = "describe {area} for an area's rows (each method's doc, its "
                  "params and what it returns) or its vocabulary; {query} "
-                 "for the rows whose name or first sentence holds every "
-                 "word; {method} for one row whole; help('<method>') for "
-                 "its prose";
+                 "for the methods and feature types its words are about, "
+                 "best first, with their signatures; {method} for one row "
+                 "whole; help('<method>') for its prose";
       return remote::Answer(out);
     }
     out.methods.emplace();
@@ -4286,15 +4297,16 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
         ", so the document is as it was before the batch. " +
         std::to_string(calls.size() - results.size() - 1) +
         " later call(s) did not run.";
-    if (std::any_of(failures.begin(), failures.end(), [](const json& failure) {
-          return failure.contains("diagnostic");
-        })) {
-      remote::ContractError error("batch", "batch_failed", "/params/calls",
-                                  "all calls valid", failures, message);
-      error.diagnostic["failures"] = failures;
-      throw error;
-    }
-    throw std::runtime_error(message);
+    // Always structured, whether or not the failure carried a diagnostic
+    // of its own: the call's number and method are fields, not only words
+    // of the sentence (docs/scripting/rpc.md#batch).
+    const json& stopped = failures.back();
+    remote::ContractError error("batch", "batch_failed", "/params/calls",
+                                "all calls valid", failures, message);
+    error.diagnostic["failures"] = failures;
+    error.diagnostic["call"] = stopped.at("call");
+    error.diagnostic["method"] = stopped.at("method");
+    throw error;
   }
 
   // The result judged before it is kept: the regeneration summary and the

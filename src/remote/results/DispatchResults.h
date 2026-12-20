@@ -1088,10 +1088,18 @@ struct DescribeMethod {
   std::optional<remote::AnyValue> request_schema;
   std::optional<remote::AnyValue> returns_schema;
   std::optional<remote::AnyValue> result_schema;
+  // The row's params column as written, its types and all
+  // (docs/scripting/rpc.md#typed-contracts): on a {query} or {method} row,
+  // so the next call can be written without asking again. Absent on a
+  // free-form row.
+  std::optional<std::string> signature;
+  // Its place in a {query} answer's one ranking, methods and feature types
+  // together, 1 = the best match.
+  std::optional<int> rank;
 };
 LOBOLE_RESULT(DescribeMethod, name, area, doc, requires_part_doc, read_only,
               answers_while_building, params_free_form, params, returns, since,
-              request_schema, returns_schema, result_schema)
+              request_schema, returns_schema, result_schema, signature, rank)
 
 struct DescribeInspectionContract {
   int version;
@@ -1105,8 +1113,14 @@ struct DescribeFeatureType {
   int since_version;
   std::string params;
   std::string contract;
+  // On a {query} answer: the method that makes it ("add_feature"), the
+  // type's own field names, and its place in the one ranking.
+  std::optional<std::string> via;
+  std::optional<std::vector<std::string>> fields;
+  std::optional<int> rank;
 };
-LOBOLE_RESULT(DescribeFeatureType, type, since_version, params, contract)
+LOBOLE_RESULT(DescribeFeatureType, type, since_version, params, contract, via,
+              fields, rank)
 
 struct DescribeEntityType {
   std::string type;
@@ -1191,12 +1205,16 @@ struct DescribeAnswer {
   std::optional<std::vector<std::string>> material_slugs;
   std::optional<std::map<std::string, DescribeMaterial>> materials;
   std::optional<std::vector<std::string>> views;
+  // On a {query} answer: how many methods and feature types matched at all,
+  // of which the best `limit` are answered.
+  std::optional<int> total;
 };
 LOBOLE_RESULT(DescribeAnswer, app, api_version, document_format_version, area,
               query, areas, next, methods, inspection_contract, feature_types,
               sketch_entity_types, constraint_kinds, mate_types, relation_kinds,
               joint_kinds, route_kinds, route_type_kinds, opening_shapes,
               constraint_value_units, extrude_modes, extrude_end_modes,
-              drawing_dim_kinds, axis_kinds, material_slugs, materials, views)
+              drawing_dim_kinds, axis_kinds, material_slugs, materials, views,
+              total)
 
 } // namespace remote

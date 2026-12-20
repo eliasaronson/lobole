@@ -138,13 +138,22 @@ reached with **`rpc(method, params)`** and documented by **`help(method)`**.
   in a few words, not the formats ([format documentation](#format-documentation)).
 - `describe()` through the tool is the app's index
   ([rpc.md](rpc.md#describe)): the areas, each with one line and its
-  method names. `describe(area=...)` and `describe(query=...)` answer rows
-  cut down by `describe_rows`: each method's name, its doc to the first
-  sentence, its parameter keys, and a feature type's `params`; the whole
-  row, `returns` and schemas included, is `describe(method=...)`'s, and a
-  feature type's `contract` is in `help('feature/<Type>')`. An agent that
-  needs a method it cannot name calls `describe()`, then
-  `describe(area=...)` for the area it names.
+  method names. `describe(area=...)` answers rows cut down by
+  `describe_rows`: each method's name, its doc to the first sentence, its
+  parameter keys, and a feature type's field names; the whole row,
+  `returns` and schemas included, is `describe(method=...)`'s, and a
+  feature type's `contract` is in `help('feature/<Type>')`.
+- An agent that needs a method it cannot name asks
+  `describe(query='<what it does>')`. The app ranks
+  ([how a query ranks](rpc.md#how-a-query-ranks)), and `query_rows` answers
+  ONE list, `matches`, best first: a method as `{name, area, doc,
+  signature}` (the doc to its first sentence, the signature its typed
+  params column), a feature type as `{feature_type, via: "add_feature",
+  fields}`; with `total`, how many matched, and `tools`, the announced
+  tools a word of the query names that are not RPCs (`execute_script`,
+  `instances`). `limit` (default 8, at most 25) asks for more. Eight rows
+  are about 2k characters, where `mate` once answered 56 rows and 13.7k by
+  substring.
 - `screenshot` and `render_still` return the image inline, and so does
   `rpc('render_sheet')`; `sheet=True` on `rpc` and `execute_script` adds
   one after the call ([build and see](#build-and-see)).
@@ -218,7 +227,11 @@ agent asks anything, so `mcp_formats_gate` measures them: the server's
 without it, the descriptions. The limits sit at what the slimmed list
 measured plus 5%, and the failure says where a long text belongs:
 `_TOOL_HELP` for a tool, `FEATURE_ROWS` for a feature type. Each run plants
-an oversized description and fails unless the budget catches it.
+an oversized description and fails unless the budget catches it. The
+budget is in characters, which needs no tokenizer and measures the same
+everywhere; the gate prints the estimate in tokens beside it (characters /
+4: 24,400 characters is about 6.1k tokens). It is trimmed, never raised: a
+new text pays for itself by cutting another.
 
 ### A failed call
 
@@ -238,6 +251,17 @@ sheet: [build and see](#build-and-see)). A refused `add_feature` or `modify_feat
 says where the format of the type it sent is: "`help('feature/<Type>')`
 has its format" (`help('features')` for a type that does not exist).
 `client_transport_smoke` counts the sends.
+
+A refused argument (`unknown_argument`, `missing_argument`,
+`invalid_argument`) names the key and the keys accepted, but not their
+types, so `_Server.call_tool` adds the method's signature before that
+ending: "set_variable takes {name:string, expression:string|number, ...}."
+For a failed batch, the method of the call that failed; for a free-form
+row, "help('<method>') has its format". The signature is read from
+`describe {method}` on the error path only, cached per attached instance;
+the validation, its order and its diagnostics stay the app's (and the
+SDK's preflight, which mirrors them). A failed batch call is named in the
+error's fields as well as its text: [rpc.md](rpc.md#batch).
 
 ### `execute_script`
 

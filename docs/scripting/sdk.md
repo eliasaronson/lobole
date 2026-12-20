@@ -98,6 +98,7 @@ LoboleError
 │   ├── StaleRevision, StaleSnapshot, BudgetExceeded
 │   ├── DeviceLost      the device was lost and a rebuild could not save it
 │   ├── DoesNotFit      a Fillet's or Chamfer's size does not build; .fits_mm does
+│   ├── BatchFailed     a batch's call failed, so it rolled back; .call, .method, .failures
 │   ├── BatchRolledBack a batch with rollback_on undid itself; .failed, .checks
 │   └── InternalError   the handler fell over; rolled back all the same
 ├── NonFiniteError      the call ran, and its answer held NaN/inf

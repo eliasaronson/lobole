@@ -114,17 +114,61 @@ index that is always affordable, and the details by area or by name.
   `area`, and a `request_schema` for a method with a
   [contract](#typed-contracts); or, for a vocabulary area, its tables. An
   unknown area is refused naming the areas.
-- **`{query}`** answers the rows whose name or first sentence holds every
-  word of it, case ignored, with the feature types whose name does
-  (`{query: "chamfer"}` finds the type, which no method is named after).
-- **`{method}`** narrows the answer to that one row, with only `app`,
-  `api_version` and `document_format_version` beside it, and refuses an
-  unknown name naming the close matches.
+- **`{query}`** ranks the methods and the feature types by how well they
+  match its words, and answers the best `limit` of them (default 8, at
+  most 25), best first, with `total`, how many matched at all. A method
+  row is the `{area}` row plus `signature` and `rank`; a feature type
+  comes in `feature_types` with `via: "add_feature"`, its own `fields` and
+  `rank`, so `{query: "chamfer"}` finds the type, which no method is named
+  after. `rank` is the place in the one ranking the two lists share. When
+  nothing matches, `next` says so and points at the index. The ranking is
+  [below](#how-a-query-ranks).
+- **`{method}`** narrows the answer to that one row, with its `signature`
+  and only `app`, `api_version` and `document_format_version` beside it,
+  and refuses an unknown name naming the close matches.
 - **`{all: true}`** is everything at once: the index, every row and every
   vocabulary. It is for a program that types itself from the surface (the
   SDK at connect time, the gates), not for reading.
 
-One of the four at most; two are refused.
+One of the four at most; two are refused, and so is `limit` without
+`query`.
+
+A row's **`signature`** is its params column as the table writes it
+([typed contracts](#typed-contracts)), for example `name:string,
+expression:string|number, scope?:'project'|'part', comment?:string`: every
+key, whether it is optional, its type and its unit suffix, in one line, so
+the next call can be written without asking again. A `@vocabulary` in it
+stays a name; its values are in `describe {area: "enums"}`. A free-form row
+(`params_free_form`) has none. Only `{query}` and `{method}` rows carry it;
+`{all}` has the `request_schema` instead.
+
+### How a query ranks
+
+`src/remote/MethodFind.cpp` ranks, a pure function over the rows
+(`AllMethodTables()` and `DocumentIO::FeatureTypes()`), so the SDK, the CLI
+and the MCP tool get the same answer and `tests/test_method_find.cpp` tests
+it without a dispatcher.
+
+- **Words, not substrings.** Both sides are split on anything that is not
+  a letter or a digit (a feature type's CamelCase too) and lower-cased, a
+  trailing plural `s` is dropped, and a few stop words ("of", "the", "a",
+  "to", ...) are left out. `mate` finds the mates and not `estimate`.
+- **Any word scores, more words score more.** Per query word, the best of:
+  a word of the name 4 (a prefix of one, four letters or more, 3), a word
+  of the first sentence 2, a parameter key (a type's field) or the area 1,
+  a word of the rest of the doc 0.5. The exact name adds 100.
+- **Best first, and the same every time.** Ties go to the shorter name,
+  then the alphabet.
+- **Plain words.** A short table (`Spellings()`) lets a query word stand
+  for the word the docs use: `center` for `centre`, `color` for `colour`,
+  `weight` for `mass`, `bolt`/`screw`/`nut` for `fastener`,
+  `picture`/`image` for `screenshot`. The test holds every target to a
+  word some row uses.
+
+`test_method_find.cpp` holds a table of questions to the row each must
+find in its top three (`center of mass` finds `mass_properties`, `bolt`
+`add_fastener`, `chamfer` the `Chamfer` type), and plants a row named after
+a query, which must rank first.
 
 The **method areas** come from the [tables](#the-methoddoc-table):
 `AllMethodTables` (`src/remote/RemoteDispatch.cpp`) names the area of each
@@ -159,8 +203,9 @@ vocabularies come from the same tables the parsers refuse against, so
 parser accepts but `describe` does not list fails `FeatureFromJson` itself
 (`test_serialization.cpp`).
 
-To look something up, call `describe` for the index, then `describe
-{area}` for the area it names; `{query}` when the name is a guess.
+To look something up by what it does, `describe {query}` with the words
+of the question; `describe` for the index, then `describe {area}`, to
+browse.
 
 ### The API version
 
@@ -835,6 +880,12 @@ as one transaction:
   tables, through the same `EditMarks` a single call uses
   ([above](#a-refused-call-changes-nothing)) — and the refusal names the
   call, the reason, what was undone and how many later calls did not run.
+  Its diagnostic is always `code: batch_failed`, with `call` (the failed
+  call's 1-based number), `method` and `failures` as fields, whether or not
+  the call's own refusal had a diagnostic (`delete_feature` of a missing
+  id has none): `failures[].diagnostic` is the call's own when it had one.
+  The python client raises `lobole.BatchFailed`, with `.call`, `.method`
+  and `.failures`.
   Every exception counts, a kernel `Standard_Failure` included; a call that
   fell over carries `code: internal` in its `failures[].diagnostic`. A batch
   refused with nothing undone leaves the project saved if it was: its
@@ -1464,7 +1515,7 @@ it in fields, a `diagnostic`:
 
 `code` is `missing_argument`, `unknown_argument`, `invalid_argument` (a
 type, an enum, a range or a shape), `stale_revision`, `batch_failed` (a
-batch's call threw; `failures` lists them), **`batch_rolled_back`** (a batch
+batch's call threw; `call` and `method` name it, `failures` lists them), **`batch_rolled_back`** (a batch
 sent with `rollback_on` undid itself on a bad result, carrying `regen.failed`
 or `expect.checks`: [above](#a-batch-that-undoes-itself)), **`does_not_fit`** or
 `returns_contract` (not a refusal: an app checking its own answers found

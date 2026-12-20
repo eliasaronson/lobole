@@ -14,7 +14,7 @@ either raises is a `LoboleError`; a refused call is a `Refused`
 (lobole.errors).
 """
 from lobole.client import Client
-from lobole.errors import (BatchRolledBack, BudgetExceeded, CallTimedOut, ConnectionLost,
+from lobole.errors import (BatchFailed, BatchRolledBack, BudgetExceeded, CallTimedOut, ConnectionLost,
                            DeviceLost, ExpectationFailed,
                            DoesNotFit, ForeignInstance, InsufficientMemory,
                            InternalError, InvalidArgument, LoboleError,
@@ -26,7 +26,7 @@ from lobole.errors import (BatchRolledBack, BudgetExceeded, CallTimedOut, Connec
 from lobole.sdk import App, connect
 
 __all__ = [
-    "App", "BatchRolledBack", "BudgetExceeded", "CallTimedOut", "Client", "ConnectionLost",
+    "App", "BatchFailed", "BatchRolledBack", "BudgetExceeded", "CallTimedOut", "Client", "ConnectionLost",
     "DeviceLost", "ExpectationFailed",
     "DoesNotFit", "ForeignInstance", "InsufficientMemory", "InternalError",
     "InvalidArgument", "LoboleError", "MissingArgument", "NonFiniteError",

@@ -116,6 +116,7 @@ add_executable(designer_tests
     test_rpc_contract.cpp
     test_rpc_results.cpp
     test_rpc_errors.cpp
+    test_method_find.cpp
     test_screen_space_mapping.cpp
     test_recent_projects.cpp
     test_gitvault.cpp

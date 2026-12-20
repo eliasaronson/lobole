@@ -844,9 +844,10 @@ The loop that works — follow it every time:
    Never guess ids — read them from tool results or get_state. Read a
    type's format before its first use: help('feature/<Type>'), several in
    one call (help('feature/Sketch,Extrude,Fillet')); help('features')
-   lists the types. A method you cannot name: describe() lists the areas
-   and their methods, describe(area='sketch') one area's methods with
-   their keys, describe(query='mirror') searches. Unknown fields ERROR instead of vanishing, so trust
+   lists the types. A method you cannot name: describe(query='mirror a
+   body') ranks the methods and types by what they do, with signatures;
+   describe() lists the areas, describe(area='sketch') one area's methods
+   with their keys. Unknown fields ERROR instead of vanishing, so trust
    the error text — it names the accepted vocabulary.
 4. VERIFY after every mutating step — the order is EXECUTE, MEASURE, then
    RENDER. Measure first: every call that rebuilds the part answers `regen`
@@ -1266,8 +1267,13 @@ class _Server(MCPServer):
             except UnexpectedToolError as e:
                 cause = e.__cause__
                 if isinstance(cause, (RuntimeError, ValueError, OSError)):
+                    # Off the event loop: it may ask the app for a row.
+                    import anyio  # type: ignore[import-not-found,unused-ignore]
+                    signature = await anyio.to_thread.run_sync(
+                        _signature_sentence, cause)
                     raise ToolError(
                         f"Error executing tool {name}: {cause}"
+                        + signature
                         + _after(cause)
                         + _format_pointer(name, arguments)
                         + _no_sheet(name, arguments, cause)) from cause
@@ -1278,13 +1284,13 @@ class _Server(MCPServer):
 # to the method tables with every other text (tests/agent_prose.py).
 INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "modeling, read help('modeling-workflow') (the loop that works; also "
-    "served as the modeling-workflow prompt), and for a model of a real "
+    "a prompt), and for a model of a real "
     "product help('design-guide'). The listed tools are the "
     "conversational surface; EVERY other RPC (assemblies, drawings, studies, "
-    "configurations, sketch constraints, imports and exports, raw GUI "
+    "CAM, sketch constraints, raw GUI "
     "actions) is reached with rpc('<method>', {...}) and documented by "
-    "help('<method>'); describe() lists them by area. For a part built with loops or computed arguments, "
-    "execute_script (python with the client pre-bound as `d`) beats a tool "
+    "help('<method>'); describe(query='<what it does>') finds one. For a part built with loops or computed arguments, "
+    "execute_script (python, the client bound as `d`) beats a tool "
     "call per step. For many edits at once, rpc('batch', {'calls': [...]}) "
     "runs them as ONE transaction — one regeneration, one undo step, and a "
     "rollback if any call fails, or with rollback_on 'regen'|'expect'|'both' "
@@ -1294,7 +1300,7 @@ INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "sketch with rpc('import_sketch'); a REAL object as a mesh at true size "
     "from phone photos: help('docs/interchange/photos.md'); an organic "
     "shape from a mesh modeller: help('organic-shapes'). help() serves "
-    "every documentation page a text here cites, #section and all, and "
+    "every page a text here cites, #section and all, and "
     "help('examples') lists complete builds with their stated results. "
     "Numbers in answers are rounded to 6 significant figures (at least 4 "
     "decimals), except values read back to edit (get_state's features, "
@@ -1309,6 +1315,54 @@ def _after(cause):
     if isinstance(cause, Refused):
         return " — nothing was changed, so it is safe to send again corrected."
     return ""
+
+
+# The codes of a refused ARGUMENT: what the method takes is the answer to it.
+_ARGUMENT_CODES = ("unknown_argument", "missing_argument", "invalid_argument")
+# Each method's describe signature, read on the error path only, once per
+# attached instance (as _app_feature_types does).
+_signature_cache: dict = {}
+
+
+def _signature_sentence(cause):
+    """What a refused argument says after the app's own sentence: the whole
+    signature of the method it was refused by -- the key names AND their
+    types, which the refusal's `accepted` list does not carry
+    (docs/scripting/mcp.md#a-failed-call). For a batch, the method of the
+    call that failed. "" for any other refusal, or when the row cannot be
+    read."""
+    from lobole.errors import Refused
+    if not isinstance(cause, Refused):
+        return ""
+    diag = cause.diagnostic or {}
+    method = None
+    if diag.get("code") in _ARGUMENT_CODES:
+        method = diag.get("operation")
+    elif diag.get("code") == "batch_failed":
+        failure = (diag.get("failures") or [{}])[-1]
+        inner = failure.get("diagnostic") or {}
+        if inner.get("code") in _ARGUMENT_CODES:
+            method = inner.get("operation") or failure.get("method")
+    if not isinstance(method, str) or not method:
+        return ""
+    try:
+        key = ((_attached or {}).get("port"), (_attached or {}).get("pid"))
+        if key not in _signature_cache:
+            _signature_cache.clear()
+            _signature_cache[key] = {}
+        known = _signature_cache[key]
+        if method not in known:
+            row = _call("describe", method=method)["methods"][0]
+            known[method] = (None if row.get("params_free_form")
+                             else row.get("signature", ""))
+    except (RuntimeError, ValueError, OSError, KeyError, IndexError):
+        return ""
+    signature = known[method]
+    if signature is None:
+        return f" help('{method}') has its format."
+    if not signature:
+        return f" {method} takes no parameters."
+    return f" {method} takes {{{signature}}}."
 
 
 def _no_sheet(name, arguments, cause):
@@ -1845,7 +1899,7 @@ def _first_sentence(doc, cap=120):
 
 
 def describe_rows(desc):
-    """describe(area=...) and describe(query=...) as the tool answers them:
+    """describe(area=...) as the tool answers it (a query is query_rows'):
     each method's name, first sentence and parameter keys, and a feature
     type's fields in words. The rest of a row -- its whole prose,
     `returns`, the request and result schemas -- is describe(method=...)'s,
@@ -1889,18 +1943,79 @@ def describe_rows(desc):
     return out
 
 
+def _query_words(text):
+    """A query's words as the app's ranking reads them
+    (src/remote/MethodFind.cpp): split on what is not a letter or digit,
+    lower-cased, a trailing plural s dropped."""
+    import re
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        out.add(w)
+    return out
+
+
+def query_rows(desc):
+    """describe(query=...) as the tool answers it: ONE list, best first, the
+    methods and feature types together as the app ranked them. A method is
+    {name, area, doc (its first sentence), signature}; a feature type
+    {feature_type, via: add_feature, fields}. `tools` adds the announced
+    tools a word names that are not RPCs (execute_script, instances)
+    (docs/scripting/mcp.md#the-tool-surface)."""
+    ranked = []
+    for row in desc.get("methods", []):
+        short = {"name": row["name"], "area": row.get("area"),
+                 "doc": _first_sentence(row.get("doc", ""))}
+        if row.get("params_free_form"):
+            short["params_free_form"] = True
+        else:
+            short["signature"] = row.get("signature", "")
+        if row.get("requires_part_doc"):
+            short["requires_part_doc"] = True
+        ranked.append((row.get("rank", 0), short))
+    for ft in desc.get("feature_types", []):
+        ranked.append((ft.get("rank", 0),
+                       {"feature_type": ft["type"],
+                        "via": ft.get("via", "add_feature"),
+                        "fields": ft.get("fields", [])}))
+    ranked.sort(key=lambda r: r[0])
+    out = {"query": desc.get("query"), "matches": [r for _, r in ranked],
+           "total": desc.get("total", len(ranked))}
+    words = _query_words(desc.get("query") or "")
+    found = {r["name"] for _, r in ranked if "name" in r}
+    tools = [n for n in sorted(_EXPOSED) if n not in found
+             and words & _query_words(n.replace("_", " "))]
+    if tools:
+        out["tools"] = tools
+    if desc.get("next"):
+        out["next"] = desc["next"]
+    out["rows"] = ("best first; describe(method=...) is a row whole, "
+                   "help('<method>') its prose, help('feature/<Type>') a "
+                   "type's format")
+    return out
+
+
 # The keys every feature spec may carry beside its type's own
 # (docs/scripting/rpc.md#typed-feature-specs).
 _SPEC_COMMON_KEYS = {"type", "name", "id", "material", "appearance",
                      "face_appearance", "suppressed"}
 
 
-@_tool("The API by area. describe(): the areas (modeling, sketch, ..., "
-       "feature_types, materials) and their methods. "
-       "area='sketch': its methods and their keys. query='fillet': search. "
-       "method='add_mate': the whole row; read it before guessing a key "
-       "(an unknown one is REFUSED).",
-       more="Give one of method, area, query at most. An unknown area is "
+@_tool("The API. query='center of mass': the methods and feature types "
+       "it is about, best first, with signatures. describe(): the areas "
+       "and their methods; area='sketch': its rows. method='add_mate': the "
+       "whole row; read it before guessing a key (an unknown one is "
+       "REFUSED).",
+       more="Give one of method, area, query at most; limit (1-25, default "
+       "8) goes with query. A query ranks words, not substrings: a word of "
+       "a method's name counts most, then its first sentence, its keys, "
+       "the rest of its doc; center reads as centre, bolt as fastener "
+       "(docs/scripting/rpc.md#how-a-query-ranks). It answers `matches`, "
+       "one list: a method {name, area, doc, signature}, a feature type "
+       "{feature_type, via: add_feature, fields}; `total`, how many "
+       "matched; `tools`, the tools its words name that are not RPCs. An "
+       "unknown area is "
        "refused naming the areas. The rows of describe(area) and "
        "describe(query) cut each doc to its first sentence and leave out "
        "`returns`, request_schema and result_schema (describe(method) has "
@@ -1916,18 +2031,23 @@ _SPEC_COMMON_KEYS = {"type", "name", "id", "material", "appearance",
        "views). A method with params_free_form: true reads its params "
        "object opaquely, so the prose (help('<method>')) is the only guide "
        "there. A feature type's format in prose is help('feature/<Type>').")
-def describe(method: str = "", area: str = "", query: str = "") -> dict:
+def describe(method: str = "", area: str = "", query: str = "",
+             limit: int = 0) -> dict:
     given = [k for k, v in (("method", method), ("area", area),
                             ("query", query)) if v]
     if len(given) > 1:
         raise ValueError("describe takes one of method, area or query; it "
                          f"was given {' and '.join(given)}")
+    if limit and not query:
+        raise ValueError("describe: limit is how many rows a query answers; "
+                         "it goes with query only")
     if method:
         out = _call("describe", method=method)
     elif area:
         out = describe_rows(_call("describe", area=area))
     elif query:
-        out = describe_rows(_call("describe", query=query))
+        out = query_rows(_call("describe", query=query,
+                               **({"limit": limit} if limit else {})))
     else:
         out = _call("describe")
     # Which instance answered. Everything below describes an app; this says
@@ -3360,8 +3480,8 @@ _reference("ui_action", _UI_ACTION_DOC)
        "format (STEP, IGES, STL, OBJ, PLY, glTF, BREP), "
        "rpc('import_sketch', {path}) a DXF or SVG into a sketch. "
        "describe() lists the areas and their methods, "
-       "describe(area='<area>') one area's rows, describe(query='<word>') "
-       "searches them. Prefer this over guessing.")
+       "describe(area='<area>') one area's rows, describe(query='<what it "
+       "does>') ranks them with signatures. Prefer this over guessing.")
 def rpc(method: str, params: dict | None = None,
         precise: bool = False, sheet: bool = False) -> dict | str | tuple:
     if method == "render_sheet":

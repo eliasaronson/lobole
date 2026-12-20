@@ -100,7 +100,10 @@ def announced_tools(m):
 # the slimmed list measured plus 5% (docs/scripting/mcp.md#the-size-budget).
 # The list loads into every session; a long text belongs in help() --
 # _TOOL_HELP for a tool, FEATURE_ROWS for a feature type -- not here.
-BUDGET_TOTAL = 24400  # 23218 measured
+# In characters, which needs no tokenizer and measures the same anywhere;
+# the summary prints the estimate in tokens beside it (characters / 4).
+# Trimmed, never raised: a new text pays for itself by cutting another.
+BUDGET_TOTAL = 24400  # 24381 measured: about 6.1k tokens
 BUDGET_TOOL = 2700  # add_feature, 2551 measured
 
 
@@ -404,8 +407,10 @@ def main():
         for p in problems:
             print("  " + p)
         return 1
+    total = len(m.INSTRUCTIONS) + sum(sizes.values())
     print(f"mcp formats gate: tool list {len(m.INSTRUCTIONS)} + "
-          f"{sum(sizes.values())} characters (budget {BUDGET_TOTAL}), the "
+          f"{sum(sizes.values())} characters, about {total // 4} tokens "
+          f"(budget {BUDGET_TOTAL}, about {BUDGET_TOTAL // 4}), the "
           f"largest tool {max(sizes.values())} (budget {BUDGET_TOOL}), "
           f"measured as {measured}")
     print(f"mcp formats gate: {len(desc['feature_types'])} feature types, "

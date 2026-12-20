@@ -196,6 +196,20 @@ def check_batch_precheck(raw):
     print('batch: an unknown key is structured; a batch pre-checks every call')
 
 
+def check_describe_limit(raw):
+    """describe's `limit` is typed like any key: a range miss either side is
+    refused, and refused changes nothing (docs/scripting/rpc.md#describe)."""
+    before = world(raw)
+    for bad in (0, 26):
+        e = refused(lambda: raw.call('describe', query='fillet', limit=bad),
+                    'invalid_argument')
+        assert e.diagnostic['param'] == 'limit', e.diagnostic
+    got = raw.call('describe', query='fillet', limit=25)
+    assert len(got['methods']) + len(got['feature_types']) <= 25, got
+    assert world(raw) == before, 'a refused describe changed the document'
+    print('describe: limit is held to 1..25')
+
+
 def check_sdk(raw):
     app = App(raw)
     sent = []
@@ -383,7 +397,7 @@ def check_error_classes():
     for cls in (MissingArgument, UnknownArgument, InvalidArgument,
                 errors.StaleRevision, errors.StaleSnapshot,
                 errors.BudgetExceeded, errors.InternalError,
-                errors.DeviceLost):
+                errors.DeviceLost, errors.BatchFailed):
         e = errors.refusal('x', {'code': cls.CODE})
         assert type(e) is cls and isinstance(e, errors.LoboleError), cls
     for diagnostic in ({'code': 'a_code_from_a_newer_app'}, {}, None):
@@ -604,6 +618,7 @@ def main():
             rows, typed = check_schemas(raw, docs)
             check_refusals(raw, rows, typed)
             check_batch_precheck(raw)
+            check_describe_limit(raw)
             check_sdk(raw)
             check_feature_contracts(raw)
             check_revision_guard(raw)

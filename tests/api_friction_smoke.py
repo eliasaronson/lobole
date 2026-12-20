@@ -240,9 +240,27 @@ def client_checks(port):
     expect("fillet" in {r["name"] for r in hits["methods"]}
            and "Fillet" in {t["type"] for t in hits["feature_types"]},
            "describe(query=) finds methods and feature types, case ignored")
-    stl = {r["name"] for r in d.call("describe", query="export stl")["methods"]}
-    expect("export_stl" in stl and "export_step" not in stl,
-           f"every word of a query must match: {sorted(stl)}")
+    ranks = sorted([r["rank"] for r in hits["methods"]]
+                   + [t["rank"] for t in hits["feature_types"]])
+    expect(ranks == list(range(1, len(ranks) + 1)) and len(ranks) <= 8
+           and hits["total"] >= len(ranks),
+           f"one ranking, at most the default limit of 8: {ranks}")
+    expect(all(t["via"] == "add_feature" and "fields" in t
+               for t in hits["feature_types"]),
+           "a feature type found says how it is made")
+    stl = d.call("describe", query="export stl", limit=3)["methods"]
+    expect(stl[0]["name"] == "export_stl" and stl[0]["rank"] == 1
+           and "signature" in stl[0] and len(stl) <= 3,
+           f"the row both words name ranks first: {stl}")
+    nothing = d.call("describe", query="zzqx")
+    expect(nothing["total"] == 0 and not nothing["methods"]
+           and "describe()" in nothing["next"],
+           f"a query nothing matches says so: {nothing.get('next')}")
+    try:
+        d.call("describe", area="sketch", limit=3)
+        raise AssertionError("describe took a limit without a query")
+    except RuntimeError as e:
+        expect("query only" in str(e), f"limit goes with query: {e}")
     try:
         d.call("describe", area="sketch", query="fillet")
         raise AssertionError("describe took two narrowings")

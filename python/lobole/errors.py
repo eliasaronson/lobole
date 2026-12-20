@@ -17,6 +17,8 @@
     │   ├── BudgetExceeded      code budget_exceeded
     │   ├── InsufficientMemory  code insufficient_memory: a mesh or solve
     │   │                       estimated past the free memory, not started
+    │   ├── BatchFailed         code batch_failed: a call of a batch
+    │   │                       failed, and the batch rolled back
     │   ├── BatchRolledBack     code batch_rolled_back: a batch with
     │   │                       rollback_on undid itself on a bad result
     │   └── InternalError       code internal: the handler fell over
@@ -176,6 +178,18 @@ class InsufficientMemory(Refused):
     memory = property(lambda self: self._field("memory") or {})
 
 
+class BatchFailed(Refused):
+    """A call of a batch failed, so the batch stopped and rolled back: the
+    document is as it was before it (docs/scripting/rpc.md#batch). `call` is
+    the failed call's number (1-based), `method` its method, `failures` the
+    rows {call, method, error, diagnostic?} -- `diagnostic` the call's own,
+    when its refusal had one."""
+    CODE = "batch_failed"
+
+    method = property(lambda self: self._field("method"))
+    failures = property(lambda self: self._field("failures") or [])
+
+
 class BatchRolledBack(Refused):
     """A batch sent with `rollback_on` ran, and its result was bad, so it
     undid itself as a failed call does: the document is as it was before the
@@ -277,7 +291,8 @@ _BY_CODE: dict[str, type[Refused]] = {
     cls.CODE: cls for cls in (
         MissingArgument, UnknownArgument, InvalidArgument, StaleRevision,
         StaleSnapshot, BudgetExceeded, InternalError, DeviceLost,
-        DoesNotFit, InsufficientMemory, BatchRolledBack, ForeignInstance)
+        DoesNotFit, InsufficientMemory, BatchFailed, BatchRolledBack,
+        ForeignInstance)
     if cls.CODE}
 
 
