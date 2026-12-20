@@ -94,6 +94,18 @@ private:
   Impl* m;
 };
 
+// The goldens whose own read costs a rebuild long enough (a modeled
+// thread, a worm, a swept volume: most of their damaged cases rebuild them)
+// that the every-case sweep runs each operator once and an eighth of the
+// rest of their cases. Named here, not timed: a read timed once a run
+// landed on either side of a threshold on this hybrid machine, so the same
+// seed ran different cases. A golden is named without its version
+// (`v146-worm` is `worm`), so a renumbered one keeps its place.
+const std::vector<std::string>& HeavyGoldens();
+// Whether a corpus input ("part/v146-worm.json", "part-dir/v146-worm") is
+// one of them.
+bool IsHeavyInput(const std::string& corpus);
+
 // The harness's own test: the first `limit` cases of one part file, read by
 // a planted reader instead of the real one, so the rules are seen to catch
 // what they claim (a reader that drops a key, one that refuses without

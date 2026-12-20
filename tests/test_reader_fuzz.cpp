@@ -165,6 +165,34 @@ std::string GoldenBytes(const char* name) {
 }
 } // namespace
 
+// The every-case sweep ran an eighth of the cases of an input whose read
+// was timed at a quarter second or more, and the cam profile's timed 0.14 s
+// to 0.38 s across runs: the same seed ran 13 603 cases on a quiet machine
+// and 13 238 under load. Which inputs are heavy is a list of goldens, by
+// name, and each name is a golden.
+TEST_CASE("Reader fuzz: the heavy inputs are named and not timed",
+          "[reader_fuzz]") {
+  CHECK(readerfuzz::IsHeavyInput("part/v198-cam-profile.json"));
+  CHECK(readerfuzz::IsHeavyInput("part-dir/v198-cam-profile"));
+  CHECK(readerfuzz::IsHeavyInput("part/v300-cam-profile.json"));
+  CHECK_FALSE(readerfuzz::IsHeavyInput("part/v236-fold.json"));
+  CHECK_FALSE(readerfuzz::IsHeavyInput("part-dir/v17-full"));
+  CHECK_FALSE(readerfuzz::IsHeavyInput("cam-profile-copy"));
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden";
+  for (const std::string& name : readerfuzz::HeavyGoldens()) {
+    INFO(name);
+    int found = 0;
+    for (const auto& e : fs::directory_iterator(golden)) {
+      const std::string file = e.path().filename().string();
+      if (file.ends_with(".json") && !file.ends_with(".expect.json") &&
+          readerfuzz::IsHeavyInput("part/" + file) &&
+          file.ends_with("-" + name + ".json"))
+        ++found;
+    }
+    CHECK(found == 1);
+  }
+}
+
 TEST_CASE("Mutate: cases are seeded, reproducible and cover every operator",
           "[reader_fuzz]") {
   const std::string bytes = GoldenBytes("v17-full.json");

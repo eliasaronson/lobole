@@ -1060,11 +1060,19 @@ from the `READER_FUZZ_*` lines of `tests/test_reader_fuzz.cpp` at configure
 time (under ASan one family alone ran past ctest's 20 minutes); the part
 files and the part directories run as four shards each (`… 1/4` to `4/4`,
 split by a hash of the input's name). Two exceptions keep
-it to minutes: an input whose own read takes a quarter second or more (a
-modeled thread, a worm, a text sketch — most of its damaged cases rebuild
-it) runs every operator once and an eighth of the rest, and the git vault
-runs a handful of operators, each case costing six git processes. Each
-prints its count and time.
+it to minutes: a heavy golden -- a modeled thread, a worm, a swept volume,
+whose damaged cases mostly rebuild it -- runs every operator once and an
+eighth of the rest, and the git vault runs a handful of operators, each
+case costing six git processes. The heavy goldens are a list, by name
+without their version (`HeavyGoldens`, `tests/mutate/ReaderFuzz.cpp`),
+not a clock: a read timed once a run fell on either side of a quarter
+second on this hybrid machine, and one seed ran 13 603 cases on a quiet
+machine and 13 238 under load. Now a seed and its options name one case
+set on any machine, and the sweep's cost is set by that list and the case
+counts. An input not on it whose read takes a second of CPU or more is
+named in a note, and the sweep runs all of its cases; an external corpus
+(`LOBOLE_READER_CORPUS`, below) has no heavy inputs. Each prints its
+count and time.
 `Reader fuzz: the harness catches what it claims to` plants a reader that
 drops an unknown key, one that refuses without naming the file, one that
 spins past its CPU budget and one that sleeps past a (shortened) wall

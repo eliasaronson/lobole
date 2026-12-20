@@ -43,6 +43,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <functional>
@@ -1456,11 +1457,16 @@ struct Sweep::Impl {
       work = scratch / "work" / in.path.filename();
       fs::create_directories(work.parent_path());
     }
-    // An input whose read takes a quarter second or more (a modeled thread,
-    // a worm, a text sketch: most of its damaged cases rebuild it) runs an
-    // eighth of its cases even in the full sweep, and every operator at
-    // least once: its hundreds of rebuilds were most of the sweep's time.
-    const bool heavy = every && planted == nullptr && base.seconds >= 0.25;
+    // A heavy input (HeavyGoldens) runs an eighth of its cases even in the
+    // full sweep, and every operator at least once: its hundreds of
+    // rebuilds were most of the sweep's time. Which inputs are heavy is
+    // named, not timed, so a seed names one case set on any machine; one
+    // that reads slowly and is not named is only reported.
+    const bool heavy = every && planted == nullptr && IsHeavyInput(in.corpus);
+    if (every && planted == nullptr && !heavy && base.seconds >= 1.0)
+      std::cout << "  note: " << in.corpus << " read in " << base.seconds
+                << " s of CPU; if that is its rebuild, name it in "
+                   "HeavyGoldens (tests/mutate/ReaderFuzz.cpp)\n";
     std::set<std::string> heavyOps;
     for (const Case& c : cases) {
       if (limit != 0 && summary.cases >= limit)
@@ -1749,6 +1755,35 @@ struct Sweep::Impl {
   OtherSetup SetupOther();
   void RunOther();
 };
+
+const std::vector<std::string>& HeavyGoldens() {
+  // Each read 0.3 s of CPU or more when the list was made (the cam profile
+  // 0.14 s to 0.5 s), most of it the rebuild.
+  static const std::vector<std::string> names = {
+      "worm",       "thread-flank",    "modeled-thread", "swept-volume",
+      "normal-cut", "datum-fit-torus", "cam-profile",    "refold-vent",
+  };
+  return names;
+}
+
+bool IsHeavyInput(const std::string& corpus) {
+  std::string name = corpus.substr(corpus.rfind('/') + 1);
+  if (name.ends_with(".json"))
+    name.resize(name.size() - 5);
+  // The version: a `v`, then digits, or a pending golden's upper-case
+  // placeholder, then `-`.
+  if (name.starts_with("v")) {
+    size_t i = 1;
+    while (i < name.size() &&
+           (std::isdigit(static_cast<unsigned char>(name[i])) ||
+            std::isupper(static_cast<unsigned char>(name[i]))))
+      ++i;
+    if (i > 1 && i < name.size() && name[i] == '-')
+      name.erase(0, i + 1);
+  }
+  const auto& heavy = HeavyGoldens();
+  return std::find(heavy.begin(), heavy.end(), name) != heavy.end();
+}
 
 Sweep::Sweep(Family family, bool every, uint64_t seed, int shard, int shards)
     : m(new Impl{family,
