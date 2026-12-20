@@ -1486,13 +1486,17 @@ LOBOLE_RESULT(MateSet, a, b, flipped, id, name, offset, rotation, rotation_deg,
 // -- each assembly the pose was solved in, the routes it left behind (their
 // runs are the last solved; `moved_mm` how far their nodes went), and how
 // long it took.
+// `reused` (true, else absent): taken from the pose before, which asked the
+// same of that assembly
+// (docs/assemblies/README.md#a-pose-that-repeats-a-solve).
 struct DisplayPoseSolvedRow {
   std::vector<uint64_t> path;
   std::string name;
   int errored_mates;
   std::optional<std::vector<std::string>> errors;
+  std::optional<bool> reused;
 };
-LOBOLE_RESULT(DisplayPoseSolvedRow, path, name, errored_mates, errors)
+LOBOLE_RESULT(DisplayPoseSolvedRow, path, name, errored_mates, errors, reused)
 // How it is drawn (docs/assemblies/README.md#routes-at-a-display-pose):
 // "kept" (its last run), "carried" (that run carried by its nodes: an
 // approximation) or "solved" (solved at the pose); `solving` while a solve

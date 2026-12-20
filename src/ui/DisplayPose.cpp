@@ -85,10 +85,12 @@ struct Host {
   std::vector<uint64_t> path;
   uint64_t slot = 0; // its document's slot id; 0 = the active assembly
   const AssemblyDocument* doc = nullptr;
-  std::unique_ptr<AssemblyDocument> copy;
+  std::shared_ptr<AssemblyDocument> copy;
   std::string name;
   bool solve = false;
   assembly::Driven driven;
+  uint64_t key = 0; // what it is asked, and what the hosts in it are
+  const DisplayPose::SolvedHost* reuse = nullptr; // the pose before's
 };
 
 // The documents a path walks through: `docs[i]` holds `path[i]`.
@@ -468,9 +470,63 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
       Refuse("a spin's angle_deg must be a finite number");
   }
 
+  // ---- What each host is asked ----------------------------------------------
+  // Its own values and placements, the documents' versions, and the keys of
+  // the hosts inside it (it solves against them). Deepest first.
+  const uint64_t stamp = DisplayPoseStamp(state);
+  {
+    std::vector<Host*> deep;
+    for (auto& [p, h] : hosts)
+      deep.push_back(&h);
+    std::sort(deep.begin(), deep.end(), [](const Host* a, const Host* b) {
+      return a->path.size() > b->path.size();
+    });
+    for (Host* h : deep) {
+      inputhash::Hasher k;
+      k.U64(stamp);
+      k.U64(h->slot);
+      for (uint64_t id : h->path)
+        k.U64(id);
+      for (const MateSet& ms : mateSets[h->path]) {
+        k.U64(ms.inner.size());
+        for (uint64_t id : ms.inner)
+          k.U64(id);
+        k.U64(ms.mate);
+        k.U64(static_cast<uint64_t>(ms.dof));
+        k.F64(ms.value);
+      }
+      for (const PlaceSet& ps : placeSets[h->path]) {
+        k.U64(ps.occurrence);
+        k.U64(ps.position ? 1 : 0);
+        if (ps.position)
+          for (int i = 0; i < 3; i++)
+            k.F64((*ps.position)[i]);
+        k.U64(ps.orientation ? 1 : 0);
+        if (ps.orientation)
+          for (int i = 0; i < 4; i++)
+            k.F64((*ps.orientation)[i]);
+      }
+      for (const Host* in : deep)
+        if (in != h && in->path.size() > h->path.size() &&
+            std::equal(h->path.begin(), h->path.end(), in->path.begin()))
+          k.U64(in->key);
+      h->key = k.Digest();
+      if (state.displayPose &&
+          state.displayPose->assembly == state.assembly->InstanceId())
+        if (const auto was = state.displayPose->solved.find(h->path);
+            was != state.displayPose->solved.end() && was->second.key == h->key)
+          h->reuse = &was->second;
+    }
+  }
+
   // ---- Solved on the copies ------------------------------------------------
   for (auto& [path, h] : hosts) {
-    h.copy = std::make_unique<AssemblyDocument>(*h.doc);
+    if (h.reuse != nullptr) {
+      h.copy = h.reuse->copy; // as solved for the same values
+      h.solve = true;
+      continue;
+    }
+    h.copy = std::make_shared<AssemblyDocument>(*h.doc);
     for (const PlaceSet& ps : placeSets[path]) {
       Occurrence* o = h.copy->FindById(ps.occurrence);
       if (ps.position)
@@ -513,6 +569,12 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   for (Host* h : order) {
     if (!h->solve)
       continue;
+    if (h->reuse != nullptr) {
+      DisplayPoseOutcome::Solved s = h->reuse->row;
+      s.reused = true;
+      out.solved.push_back(std::move(s));
+      continue;
+    }
     const assembly::SolveReport rep =
         assembly::Solve(*h->copy, parts, posed, h->driven, /*diagnose=*/false);
     DisplayPoseOutcome::Solved s;
@@ -621,8 +683,31 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
     drawn->solver->Clear();
   const bool solve =
       req.routes == PoseRoutes::Solving || req.routes == PoseRoutes::Solved;
+  drawn->how = req.routes;
   uint64_t asked = 0;
+  // Routes drawn as the pose before drew them, their moved tessellations
+  // and GPU assets kept (not released below).
+  std::set<std::vector<uint64_t>> carriedOver;
   for (auto& [path, h] : hosts) {
+    // A host whose solve was taken from the pose before draws its routes
+    // as that pose drew them -- the same runs carried the same way -- when
+    // it asked the same of them and none was still solving
+    // (docs/assemblies/README.md#a-pose-that-repeats-a-solve).
+    if (h.reuse != nullptr && before && before->how == req.routes) {
+      bool same = true;
+      for (const auto& [leaf, d] : before->byLeaf)
+        same = same && !(d.host == path && d.solving);
+      if (same) {
+        for (const auto& [leaf, d] : before->byLeaf)
+          if (d.host == path) {
+            drawn->byLeaf[leaf] = d;
+            carriedOver.insert(leaf);
+            out.staleRoutes.push_back({path, d.route, d.name, d.movedMm,
+                                       d.drawn, d.solving, d.endGapMm});
+          }
+        continue;
+      }
+    }
     std::shared_ptr<route::Leaves> leaves; // the posed bodies, when asked
     std::vector<route::Tube> tubes;
     const Route* prev = nullptr;
@@ -743,7 +828,15 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
 
   // ---- Shown ---------------------------------------------------------------
   pose->assembly = state.assembly->InstanceId();
-  pose->stamp = DisplayPoseStamp(state);
+  pose->stamp = stamp;
+  for (const DisplayPoseOutcome::Solved& row : out.solved) {
+    const Host& h = hosts.at(row.path);
+    DisplayPose::SolvedHost& kept = pose->solved[row.path];
+    kept.key = h.key;
+    kept.copy = h.copy;
+    kept.row = row;
+    kept.row.reused = false;
+  }
   out.leaves = pose->leaves.size();
   out.serial = drawn->serial;
   const bool first = state.displayPose == nullptr;
@@ -759,8 +852,12 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
     return leaves;
   };
   bool resync = first || movedLeaves(before.get()) != movedLeaves(drawn.get());
-  if (before)
+  if (before) {
+    for (const std::vector<uint64_t>& leaf : carriedOver)
+      if (const auto it = before->byLeaf.find(leaf); it != before->byLeaf.end())
+        it->second.moved.clear(); // the new pose's now
     ForgetDisplayPoseRouteAssets(state, true);
+  }
   state.displayPose = std::move(pose);
   state.displayPoseRoutes = std::move(drawn);
   if (!resync) {

@@ -191,7 +191,11 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "axis]}] turns a part, and what rides on it, about its own axis after "
      "the solve (a wheel fastened to its upright). Every assembly a value "
      "reaches is solved once, on a copy, every value given pinned; relations "
-     "it breaks are in solved[].errors. The leaves are drawn "
+     "it breaks are in solved[].errors. One asked exactly what the pose "
+     "shown asked of it (values, placements, the documents unchanged) "
+     "takes that solve instead, solved[].reused true: a film's sub-frames "
+     "that change only placements and spins cost no solve. The leaves are "
+     "drawn "
      "where the copies put them, in the viewport, quick and path stills. "
      "A route whose nodes the pose moves is only DRAWN moved, never written: "
      "`routes` \"carried\" (default; its last run carried by its nodes' "
@@ -2328,9 +2332,12 @@ DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
     out.springs.push_back(std::move(row));
   }
   for (const auto& s : done.solved) {
-    DisplayPoseSolvedRow row{s.path, s.name, s.erroredMates, std::nullopt};
+    DisplayPoseSolvedRow row{s.path, s.name, s.erroredMates, std::nullopt,
+                             std::nullopt};
     if (!s.errors.empty())
       row.errors = s.errors;
+    if (s.reused)
+      row.reused = true;
     out.solved.push_back(std::move(row));
   }
   for (const auto& r : ui::DisplayPoseRouteRows(state)) {

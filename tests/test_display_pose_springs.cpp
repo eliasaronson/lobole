@@ -197,3 +197,64 @@ TEST_CASE("A display pose stretches a spring inside a flexible "
   const glm::dvec3 end(drawn * glm::dvec4(0, 0, 60.0, 1.0));
   CHECK(glm::length(end - glm::dvec3(30, 200, 50)) < 1e-9);
 }
+
+// A pose asking an assembly exactly what the pose shown asked of it takes
+// that solve (docs/assemblies/README.md#a-pose-that-repeats-a-solve): a
+// film's sub-frames move the machine and keep its values, and cost no solve.
+TEST_CASE("A display pose that repeats an assembly's values reuses its solve",
+          "[display_pose]") {
+  Parts p;
+  const uint64_t slideSlot =
+      p.state.parts.at(ui::AddAssembly(p.state, "Slide")).id;
+  Slide s(p.state, p.rail, p.carriage);
+  const uint64_t springOcc =
+      p.state.assembly->FindSpringById(s.spring)->occurrenceId;
+  const uint64_t machineSlot =
+      p.state.parts.at(ui::AddAssembly(p.state, "Machine")).id;
+  Occurrence u;
+  u.name = "slide unit";
+  u.partId = slideSlot;
+  u.refKind = OccurrenceRef::Assembly;
+  u.fixed = true;
+  const uint64_t unit = p.state.assembly->AddOccurrence(u);
+  ui::SolveActiveAssembly(p.state);
+  std::string why;
+  REQUIRE(ui::SetOccurrenceFlexible(p.state, unit, true, &why));
+  ui::AddAssembly(p.state, "Stage");
+  Occurrence m;
+  m.name = "machine";
+  m.partId = machineSlot;
+  m.refKind = OccurrenceRef::Assembly;
+  const uint64_t machine = p.state.assembly->AddOccurrence(m);
+  ui::SolveActiveAssembly(p.state);
+
+  const auto pose = [&](double mm, glm::dvec3 at) {
+    ui::DisplayPoseRequest req;
+    req.mates.push_back({{machine, unit}, s.slide, MateDof::Offset, mm});
+    req.places.push_back({{machine}, at, std::nullopt});
+    return ui::SetDisplayPose(p.state, req);
+  };
+  const auto springEnd = [&] {
+    glm::dmat4 drawn;
+    REQUIRE(ui::DisplayPoseLeaf(p.state, machine, {unit, springOcc}, drawn));
+    return glm::dvec3(drawn * glm::dvec4(0, 0, 60.0, 1.0));
+  };
+  const ui::DisplayPoseOutcome first = pose(30.0, {0, 0, 0});
+  REQUIRE(first.solved.size() == 1);
+  CHECK_FALSE(first.solved[0].reused);
+  CHECK(glm::length(springEnd() - glm::dvec3(30, 0, 0)) < 1e-9);
+  // The same value, the machine moved: the solve taken, drawn moved.
+  const ui::DisplayPoseOutcome moved = pose(30.0, {500, 0, 0});
+  REQUIRE(moved.solved.size() == 1);
+  CHECK(moved.solved[0].reused);
+  CHECK(moved.solved[0].path == first.solved[0].path);
+  CHECK(glm::length(springEnd() - glm::dvec3(530, 0, 0)) < 1e-9);
+  // Another value: solved again.
+  const ui::DisplayPoseOutcome other = pose(10.0, {500, 0, 0});
+  REQUIRE(other.solved.size() == 1);
+  CHECK_FALSE(other.solved[0].reused);
+  CHECK(glm::length(springEnd() - glm::dvec3(510, 0, 0)) < 1e-9);
+  // Cleared, nothing to take: the same value solves again.
+  ui::ClearDisplayPose(p.state);
+  CHECK_FALSE(pose(10.0, {500, 0, 0}).solved[0].reused);
+}

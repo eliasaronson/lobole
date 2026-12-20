@@ -47,16 +47,6 @@ enum class PoseRoutes {
   Solved,  // the same, the call answering once every run has landed
 };
 
-// What is drawn: every leaf of the active assembly by its key (the
-// top-level occurrence, then FlatInstance::innerIds), and every top-level
-// occurrence, in world space.
-struct DisplayPose {
-  uint64_t assembly = 0; // the active assembly's InstanceId it was made on
-  uint64_t stamp = 0;    // DisplayPoseStamp when it was made
-  std::unordered_map<uint64_t, glm::dmat4> tops;
-  std::map<std::vector<uint64_t>, glm::dmat4> leaves;
-};
-
 struct DisplayPoseRequest {
   // An occurrence's placement in the assembly holding it: `path` from the
   // active assembly down to it. Either half may be absent and keeps the
@@ -97,6 +87,8 @@ struct DisplayPoseOutcome {
     std::string name;
     int erroredMates = 0;
     std::vector<std::string> errors;
+    // Taken from the pose before, which asked the same of it.
+    bool reused = false;
   };
   std::vector<Solved> solved;
   // A route whose nodes the pose moved, against the assembly holding it:
@@ -134,6 +126,27 @@ struct DisplayPoseOutcome {
   uint64_t serial = 0; // DisplayPoseRoutes::serial of the pose shown
 };
 
+// What is drawn: every leaf of the active assembly by its key (the
+// top-level occurrence, then FlatInstance::innerIds), and every top-level
+// occurrence, in world space.
+struct DisplayPose {
+  uint64_t assembly = 0; // the active assembly's InstanceId it was made on
+  uint64_t stamp = 0;    // DisplayPoseStamp when it was made
+  std::unordered_map<uint64_t, glm::dmat4> tops;
+  std::map<std::vector<uint64_t>, glm::dmat4> leaves;
+  // Each assembly it solved, as solved, and the key of what it was asked
+  // (its values and placements, those of the assemblies it holds, the
+  // documents' versions): a next pose that asks the same of it takes it
+  // rather than solving again
+  // (docs/assemblies/README.md#a-pose-that-repeats-a-solve).
+  struct SolvedHost {
+    uint64_t key = 0;
+    std::shared_ptr<AssemblyDocument> copy; // never changed once solved
+    DisplayPoseOutcome::Solved row;
+  };
+  std::map<std::vector<uint64_t>, SolvedHost> solved;
+};
+
 // A route the pose moved, as it is drawn: its last run carried by its
 // nodes, or onto a run solved at the pose. Its part's tessellation moved
 // with it is made when a renderer first places the leaf.
@@ -169,6 +182,7 @@ struct DrawnRoute {
 // move).
 struct DisplayPoseRoutes {
   uint64_t serial = 0; // counts poses shown; a solve is for one of them
+  PoseRoutes how = PoseRoutes::Carried; // what the pose shown asked
   std::map<std::vector<uint64_t>, DrawnRoute> byLeaf;
   std::shared_ptr<RouteLiveSolver> solver;
   // The solver's id for each route asked: its leaf.

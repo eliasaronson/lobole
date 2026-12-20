@@ -243,3 +243,51 @@ TEST_CASE("A route solve overtaken by another display pose is dropped",
   CHECK(glm::length(end - b) < 1e-6);
   CHECK(glm::length(end - a) > 50.0);
 }
+
+// A pose that repeats the values the pose shown solved
+// (docs/assemblies/README.md#a-pose-that-repeats-a-solve) takes that solve
+// and draws the routes as that pose drew them: the same moved tessellation,
+// not one carried again.
+TEST_CASE("A display pose that repeats a solve keeps its routes as drawn",
+          "[route][display_pose]") {
+  Project p;
+  // The block on a slide along the fitting's outlet: a value to pose.
+  Mate m;
+  m.name = "slide";
+  m.type = MateType::Slider;
+  m.a.occurrenceId = p.occA;
+  m.a.anchor.frameId = p.FrameOf(p.fitting);
+  m.b.occurrenceId = p.occB;
+  m.b.anchor.frameId = p.FrameOf(p.block);
+  m.offsetRange = MateRange{-400.0, 400.0};
+  const uint64_t slide = p.Car().AddMate(m);
+  ui::SolveActiveAssembly(p.state);
+  const auto pose = [&](double mm) {
+    ui::DisplayPoseRequest req;
+    req.mates.push_back({{}, slide, MateDof::Offset, mm});
+    return ui::SetDisplayPose(p.state, req);
+  };
+  const ui::DisplayPoseOutcome first =
+      pose(p.Car().FindMateById(slide)->offset + 60.0);
+  REQUIRE(first.solved.size() == 1);
+  CHECK_FALSE(first.solved[0].reused);
+  REQUIRE(first.staleRoutes.size() == 1);
+  const auto base = p.Base();
+  const auto moved =
+      ui::DisplayPoseRouteBody(p.state, p.Hose().occurrenceId, {}, 0, base);
+  REQUIRE(moved != nullptr);
+  const ui::DisplayPoseOutcome again =
+      pose(p.Car().FindMateById(slide)->offset + 60.0);
+  REQUIRE(again.solved.size() == 1);
+  CHECK(again.solved[0].reused);
+  REQUIRE(again.staleRoutes.size() == 1);
+  CHECK(again.staleRoutes[0].drawn == first.staleRoutes[0].drawn);
+  CHECK(ui::DisplayPoseRouteBody(p.state, p.Hose().occurrenceId, {}, 0, base) ==
+        moved);
+  // Another value: carried anew.
+  const ui::DisplayPoseOutcome other =
+      pose(p.Car().FindMateById(slide)->offset + 20.0);
+  CHECK_FALSE(other.solved[0].reused);
+  CHECK(ui::DisplayPoseRouteBody(p.state, p.Hose().occurrenceId, {}, 0, base) !=
+        moved);
+}

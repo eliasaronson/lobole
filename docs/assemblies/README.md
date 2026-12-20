@@ -1557,7 +1557,9 @@ set_display_pose {
   host solves against its posed insides, with every value given pinned
   while the loops close (`assembly::Driven::more`; `set_mate` pins the one
   it sets). The active assembly is then flattened against the copies and every
-  leaf's world kept in `AppState::displayPose`.
+  leaf's world kept in `AppState::displayPose`. An assembly asked exactly
+  what the pose shown asked of it takes that solve
+  ([below](#a-pose-that-repeats-a-solve)).
 - **Drawn everywhere a leaf is drawn**: `DrawnLeafWorld` (the raster sync),
   `PushOccurrenceLive` (matrices only, no re-tessellation),
   `DisplayMatrix`, and the path tracer's scene, so a quick and a path still
@@ -1696,6 +1698,31 @@ the still after it costs the same.
 `tests/test_display_pose_springs.cpp` holds a spring stretched at the
 active assembly and inside a flexible sub-assembly, the document, the
 part and its placement untouched.
+
+### A pose that repeats a solve
+
+Nearly all of a pose's cost is its solves and the routes they move: on
+the FS car, posed as a film poses it, 0.29-0.31 s with the rack's and the
+four arms' values and 0.014 s with only the car's placement and the
+wheels' spins. A pose that asks an assembly exactly what the pose shown
+asked of it -- the same values and placements, the same of every assembly
+inside it, and no document changed since (the key is hashed in
+`SetDisplayPose` and kept with the pose, `DisplayPose::solved`) -- takes
+that solve instead of solving again, and its row in `solved` says
+`reused: true`. Its routes are drawn as the pose before drew them, their
+moved tessellations and GPU assets kept, when `routes` is the same and
+none was still solving. What changes around it is posed as usual: the
+placements and spins of the assemblies above it, and the camera.
+
+So the sub-frames of a film frame, which move the car and turn its wheels
+but keep its suspension's values, cost a still each and almost no pose: on
+the car a reused pose takes about 0.03 s, and a frame of four sub-frames,
+each with a 960x540 quick still, 1.02 s against 0.46 s for one. A cleared
+pose, a tab switch and any edit drop the kept solves with the pose.
+`tests/test_display_pose_springs.cpp` holds a repeated value reused while
+the machine holding it moves, and a new one solved;
+`tests/test_display_pose_routes.cpp` a repeated value's route drawn with
+the tessellation the pose before moved.
 
 ## Swept volumes
 
