@@ -651,7 +651,8 @@ synchronous call parks on it.
 ## Heavy features
 
 Regeneration runs on the main thread on every path, and stays there (below).
-Only a feature that may cost seconds builds as a `feature` job: Delete Face
+Only a feature that may cost seconds builds as a `feature` job -- and,
+in that job, everything after it in its part: Delete Face
 of many faces today (`BRepAlgoAPI_Defeaturing` on one thread: the Voron fan
 grill's 916 faces, 14 s), a [Cradle](../modeling/README.md#cradle) (a
 distance field and a level set over millions of cells, seconds to a minute),
@@ -682,35 +683,72 @@ everything up to and including it, so a content key across documents. A
 hit is installed like a regen-cache hit. A miss STOPS the regeneration:
 the feature is `building`, everything after it `waiting`, the bodies are
 those before it, the tip hash is withheld (nothing bakes it or hands it to
-a copy), and `Document::PendingBuild` holds a request: a clone of the
-feature and of every feature it references, its input bodies, the symbols,
-configuration, sheet-metal and print context. Any other document -- a
-copy, a trial, a test, a sweep's worker -- builds it inline as before, and
-files what it built in the store.
+a copy), and `Document::PendingBuild` holds a request: where it stopped and
+the bodies the feature reads. Any other document -- a copy, a trial, a
+test, a sweep's worker -- builds it inline as before, and files what it
+built in the store.
 
 `ui::PollFeatureBuilds` (`src/ui/FeatureBuildJob.h`, part of
 `PollBackgroundJobs`) starts one `feature` job per part with a request. The
 RPC pump also runs it between any two calls it answers in one tick, so a
 build a call left waiting -- an open's, on a part other than the active
-one -- is listed by `background_jobs` however soon the next call comes. On
-the main thread it deep-copies the input bodies (`heavy::Detach`:
-OpenCASCADE writes to a builder's arguments and the frame meshes the
-document's shapes); the worker runs the feature's own Execute on them
-(`heavy::Run`), its cancel and progress reachable through the direct-edit
-builders' deadline, which polls `heavy::Cancelled` at every progress point.
-The `finish` files the result in the store and the part's regen cache
-(`AdoptBuilt`) and regenerates the part, which hits it and builds what
-follows; untouched bodies keep the document's own shapes. A second heavy
-feature downstream is the next job.
+one -- is listed by `background_jobs` however soon the next call comes.
+
+**The job builds the rest of the part.** On the main thread
+(`Document::SnapshotRest`) the job gets the part from the requested
+feature to its end as a document of its own, `rest`, not evaluated: the
+features cloned, the project's variables copied, its regen cache seeded as
+a baked open seeds one -- every feature before the requested one a
+placeholder its clone already holds, the one before it carrying the
+bodies the feature reads. Those bodies are deep copies, and so is every
+B-rep the tail's features and the features they name hold
+(`Feature::DetachDerivedShapes`: a cut's tool, a curve's edge, a decode
+cache; `[convention]` fails a feature header that declares a `CADShape`
+member without it), since OpenCASCADE writes to a builder's arguments and
+the frame meshes the part's shapes ([threading](../architecture.md#threading)).
+The worker (`heavy::Run`) regenerates `rest` with the real regeneration:
+hits up to the requested feature, then every feature from it executes,
+element naming, body keys, errors after an earlier failure and all. A
+second heavy feature downstream builds in the same job (`rest` does not
+build off the frame). The regeneration checks the cancel before each
+feature it executes (`heavy::AtFeature`), and the direct-edit builders at
+every progress point (`heavy::Cancelled`); the job's fraction moves
+feature by feature, a heavy feature's own progress inside its share. A
+heavy evaluation it builds is filed for the store (`heavy::Put` inside a
+job collects into `Request::filed`).
+
+**A landing only installs.** The `finish` hands the job's heavy
+evaluations to the store and, when the part still asks for that build,
+lands it (`Document::LandBuild`): every cached body of `rest` that is an
+input it left untouched gets the part's own shape back (the renderers do
+not tessellate copies), the part adopts `rest`'s evaluations
+(`AdoptEvaluations`) and regenerates under a `Document::LandingScope`,
+which is all hits: `executed` is 0. A feature that misses there and that
+the job did not build -- an edit made while it built changed it -- is not
+executed but asked for, as a heavy feature is: it is `building`, what
+follows it `waiting`, and the poll starts the next job from it, a
+continuation that answers the edit the first build answered (for the
+cancel, below). Whenever the part's kept request asks for that feature
+again (another edit after it, the RPC pump's regeneration), the
+regeneration stops there too rather than executing it on the frame, and
+so does one that reaches a feature `build_feature` asked for
+(`Document::RequestBuild`) or whose build was cancelled.
+
+An edit's own regeneration of features no build precedes stays on the
+main thread: an edit downstream of a built heavy feature executes what it
+changed there, as before. A heavy direct edit's trial builds the feature
+alone (`SnapshotRest(featureOnly)`), and the commit's regeneration
+executes what follows it.
 
 **An edit made while one builds** restarts it if it changes what the
 feature builds from, and otherwise waits. The request is a content key: an
 edit upstream of the feature, or to it, or an undo past it, moves its chain
 hash, and the running build could only land as an entry nobody reads, so it
 is cancelled as superseded (not a user cancel) and the new key builds. An
-edit downstream leaves the key; the job runs on and the edit is built when
-it lands. What a superseded job finished is kept in the store, so a redo
-back to it is instant.
+edit downstream leaves the key; the job runs on with the tail it took, and
+its landing stops at the first feature the edit changed, which the next job
+builds. What a superseded job finished of a heavy feature is kept in the
+store, so a redo back to it is instant.
 
 **Undo.** The edit is on the undo stack from the moment it is made; undo
 order is the order of edits, whatever is building.
@@ -742,9 +780,12 @@ assembly placing a part that builds is solved when the build lands, and a
 call whose edit asked for that solve answers then
 ([assemblies follow their parts](../assemblies/README.md#assemblies-follow-their-parts)).
 
-**Cancel** ([the rule](#the-cancel-rule)). The build belongs to an edit
+**Cancel** ([the rule](#the-cancel-rule)). A job is one build to the user
+wherever it is in the part's tail, and a cancel keeps nothing of it: no
+store entry, no adopted evaluation. The build belongs to an edit
 when that edit's execution asked for it (`Command::CausedBuild`, the
-request's serial; a batch's one step, a preview accepted while it builds).
+request's serial; a batch's one step, a preview accepted while it builds,
+a continuation of that edit's build).
 Cancelling it while that edit is still the top of its part's undo stack
 rolls the edit back and discards it (`CommandStack::RollbackSince`): the
 features and the saved bytes as before, no undo step, and the call that
@@ -761,20 +802,44 @@ panel's bar, the tree's **Cancel build**, `cancel_background_job {kind:
 client that made it: it is the document's.
 
 **Saving** while one builds saves the recipe and no baked geometry for that
-part; a reopen in the session hits the store, one after a restart rebuilds
-it off the frame.
+part (it has no tip yet, and `SaveGeometry` removes a stale blob). The save
+notes the debt (`FeatureBuildTrack::bakeDir`, the part's `Version()` at the
+save); the landing that leaves the part with nothing unbuilt writes the
+blob the save would have (`SaveGeometry`, on the main thread as a save's
+is), when nothing edited the part since -- an edit leaves it to the next
+save. The project stamp skips `geometry/`
+([changes made outside the app](../versioning/README.md#changes-made-outside-the-app)),
+so the write trips no external-change guard, and the next open of that save
+rebuilds nothing.
 
 On the fan grill (`scratch/imported-edits`' steps on the Voron exhaust
 grill STL, a 2937-face refined body), the `add_feature` of the 916-face
 Delete Face answers in 15 s with the part as built, and the longest the main
 thread was held meanwhile -- a second connection pinging every 20 ms -- was
-26 ms. GUI: `direct/a_heavy_delete_face_builds_off_the_frame` (frames keep
+26 ms. On the Formula Student car (`scratch/fs_ev/car.lob`, 534 parts,
+every part's geometry removed), the open's rounds and fillets on aero parts
+each stopped their part, and each landing executed the Booleans of large
+aero bodies after it, with their geometry checks, on the frame: the
+watchdog logged holds of 3.5, 3.8, 16.5, 28.5 and 13.8 s after the open
+answered, and it settled 99 s after the call. With the tail in the job,
+each of the eleven landings regenerated its part in 0-4 ms with nothing
+executed (`Landed '...'` in the log), the longest hold from the open's
+answer until the last build landed was 0.27 s -- the solve of the
+assembly placing those parts, after the last landing -- and it settled in
+69 s (`open/settled/fs_ev`,
+[the workloads](../performance/README.md#the-workloads)). The open's own
+read of the parts still holds the main thread for most of its 26-28 s. GUI:
+`direct/a_heavy_delete_face_builds_off_the_frame` (frames keep
 coming, none held), `direct/cancelling_a_heavy_delete_undoes_it`,
 `direct/cancelling_a_rebuild_leaves_it_not_built`; core:
-`tests/test_heavy_build.cpp`; RPC: `tests/heavy_feature_smoke.py`. The test
-knob `LOBOLE_TEST_HEAVY_FORCE` / `LOBOLE_TEST_HEAVY_DELAY_MS`
+`tests/test_heavy_build.cpp`; RPC: `tests/heavy_feature_smoke.py` (with
+`LOBOLE_TEST_REGEN_DELAY_MS`, a heavy feature before five others holds
+the instance under `heavy::kOffFrameS` from `build_feature` to its landing,
+and a save while it builds bakes when it lands). The test knob
+`LOBOLE_TEST_HEAVY_FORCE` / `LOBOLE_TEST_HEAVY_DELAY_MS`
 (`heavy::SetTestOptions`) sends every heavy-capable feature to a job and
-holds its worker first.
+holds its worker first; `tailDelayMs` holds it before each feature after
+the requested one.
 
 ### Calls while features build
 

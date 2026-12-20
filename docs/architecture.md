@@ -288,7 +288,8 @@ expression-driven field, then executes the feature list in order. If a
 feature fails, it returns false and the bodies are those of the successful
 prefix. It runs on the calling thread. The one exception is a heavy
 feature on a part the app holds (a Delete Face of many faces): the
-regeneration stops at it and its build runs as a `feature` job
+regeneration stops at it, and a `feature` job regenerates a copy of the
+part from it to the end on a worker, which the part adopts when it lands
 ([heavy features](ui/long-operations.md#heavy-features)).
 
 - **Incremental.** The regeneration cache (`RegenCacheEntry`) keys each

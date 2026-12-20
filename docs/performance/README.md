@@ -29,8 +29,8 @@ tools/bench.py fixtures                      # build the fixtures, time nothing
 ```
 
 `run` takes workload names or globs; an unknown one is refused, naming
-`list`. `--set big` adds the workloads on the clock and planetary fixtures,
-which take ten minutes or more to build. `--set mesh` is the organic-mesh
+`list`. `--set big` adds the workloads on the clock, planetary and fs_ev
+fixtures, which take ten minutes or more to build (the car, hours). `--set mesh` is the organic-mesh
 rows alone ([mesh workloads](#mesh-workloads)). `--binary` measures another build,
 `--repeats N` overrides a row's repeats, `--history PATH` writes and reads
 another history file. `--scale small` is the cut-down form the harness's own
@@ -106,6 +106,7 @@ what has regressed before or what a user waits on.
 | `open/baked/<fixture>` | `open_project` of a copy baked by this build | `rebuilt_parts` is 0 |
 | `open/baked-lazy/om615` | the same open on the instance an agent gets when it configures nothing (no `LOBOLE_RENDERER`): it can render, so a camera fit done during the open costs here and not in the row above ([the camera fit waits for a look](../rendering/README.md#the-camera-fit-waits-for-a-look)) | `rebuilt_parts` is 0 |
 | `open/rebuild/<fixture>` | `open_project` of a copy with every part's `geometry/` removed | every part that had geometry rebuilt, reason "no saved geometry" |
+| `open/settled/<fixture>` | the same open, timed on until no `feature` job remains; phases `feature_jobs` and `longest_hold_ms`, the longest gap between a second connection's pings every 20 ms ([heavy features](../ui/long-operations.md#heavy-features): `open/rebuild` answers before any build lands, so it cannot see a landing's hold) | no part is left with `regen.unbuilt` |
 | `history/om615-head` | on the cylinder head, evaluated once untimed: rollback to the start and back, the second Extrude's distance edited (a value no repeat used), undo, redo | the edit executes; `regen.executed == 0` after the return, the undo and the redo |
 | `boolean/plate-holes` | one `batch`: a plate with a 20 × 20 Hole pattern (one point sketch) beside a plate of 400 separate Cylinder cuts | the hole count of each plate, from `list_elements` |
 | `boolean/pegs` | separate pegs joined to a plate in one `Extrude` (`add`), at `n` and `2n` | closed-form volume and body count `1` |
@@ -187,7 +188,9 @@ Most recipes are the generator's own `test.json`
 ([generators/README.md](../../generators/README.md#the-big-generators-as-tests)):
 om615 (`--stage preview`), engine, hook, hinge_box and chess (`--only
 board`). The chassis has no test and is declared in the table
-(`chassis.py --save`). Clock and planetary are in `--set big`. A fixture
+(`chassis.py --save`), and so is fs_ev, the Formula Student car
+(`fs_ev/build.py`, every stage, saving `fs_ev/car.lob`). Clock, planetary
+and fs_ev are in `--set big`. A fixture
 can carry probes taken when it is built: the chess board's per-operation
 move counts are the ones `cam/chess-board` holds a run to.
 
