@@ -2775,6 +2775,19 @@ Loböle restarted. The calls build on a copy of the body
 ([above](#kernel-calls-build-on-a-copy-of-the-cached-body)), so a fault
 damages only throwaway topology.
 
+The conversion is ours, not OpenCASCADE's handler: inside a scope
+(`Standard_ErrorHandler::IsInTryBlock()`) the dispatcher in
+`src/cad/OccSignals.cpp` raises the exception OCC's handler would, with the
+same message, but holds it in a per-thread handle. OCC's way raised it
+through handle temporaries the long jump skipped (`NewInstance(...)->Jump()`,
+and `Jump` hands `this` to `Abort` as another), so every fault kept its
+exception and message, 90 bytes, for the life of the process. The handle
+gives back what the jump left counted once the catching scope is gone: at
+the thread's next fault, when `CallCatchingSignals` catches it, and at the
+thread's exit (`tests/test_occ_signals.cpp`, a thousand faults leave the
+heap as it was). OCC's SIGFPE handler also turned floating-point traps on
+for good; ours leaves them as `ArmOccSignalHandlers` set them, off.
+
 The faults the [action matrix](#action-matrix) found are OpenCASCADE's, and
 patched in every build we make but the Debian package, which links
 Ubuntu's own (`nix/patches/`, written up for upstream with

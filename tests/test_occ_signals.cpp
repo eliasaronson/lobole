@@ -20,10 +20,17 @@
 #include <gp_Pln.hxx>
 
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__SANITIZE_ADDRESS__)
+extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
+#elif defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace {
 
@@ -35,34 +42,7 @@ namespace {
   *p = 1; // NOLINT: the point
 }
 
-#if defined(__SANITIZE_ADDRESS__)
-extern "C" void __lsan_disable();
-extern "C" void __lsan_enable();
-#endif
-
-// OpenCASCADE leaks the exception of every fault it converts: SegvHandler
-// makes it in a handle (OSD_SIGSEGV::NewInstance(...)->Jump()), Jump passes
-// `this` to Standard_ErrorHandler::Abort as another, and the long jump out
-// of the handler skips both handles' destructors, so 90 bytes a fault (the
-// exception and its message) are never freed, on any thread. LeakSanitizer
-// reports it when no stale pointer to the last one is left in what it scans,
-// which in the threaded case below it once was not. What this thread
-// allocates while one lives is not a leak to LeakSanitizer: only the fault
-// a case makes on purpose is held in one. See
-// docs/known-bugs.md#a-fault-opencascade-converts-leaks-its-exception
-struct DeliberateFault {
-#if defined(__SANITIZE_ADDRESS__)
-  DeliberateFault() { __lsan_disable(); }
-  ~DeliberateFault() { __lsan_enable(); }
-#else
-  DeliberateFault() = default;
-#endif
-  DeliberateFault(const DeliberateFault&) = delete;
-  DeliberateFault& operator=(const DeliberateFault&) = delete;
-};
-
 std::optional<std::string> FaultInScope() {
-  const DeliberateFault fault;
   return occsig::RunCatchingOccSignals([] { NullWrite(); });
 }
 
@@ -164,9 +144,6 @@ TEST_CASE("A fault on one thread is that thread's failure while others are "
       for (int i = 0; i < kCalls; ++i) {
         // Every other call faults; the rest open a nested scope and work.
         const bool fault = (i + t) % 2 == 0;
-        std::optional<DeliberateFault> held;
-        if (fault)
-          held.emplace();
         bool innerFailed = false;
         const auto why = occsig::RunCatchingOccSignals([&] {
           if (fault) {
@@ -196,3 +173,34 @@ TEST_CASE("A fault on one thread is that thread's failure while others are "
     CHECK(wrong[t] == 0);
   }
 }
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__GLIBC__)
+namespace {
+// The bytes the process has allocated and not freed.
+std::size_t HeapInUse() {
+#if defined(__SANITIZE_ADDRESS__)
+  return __sanitizer_get_current_allocated_bytes();
+#else
+  return mallinfo2().uordblks;
+#endif
+}
+} // namespace
+
+// OpenCASCADE's own handler raised a fault's exception through two handle
+// temporaries the long jump skipped, so every fault kept its OSD_SIGSEGV and
+// message (90 bytes) for the life of the process. A thousand faults now
+// leave no more than the one the thread last caught.
+TEST_CASE("A caught fault frees the exception it became", "[occ]") {
+  for (int i = 0; i < 10; ++i)
+    REQUIRE(FaultInScope());
+  const std::size_t before = HeapInUse();
+  constexpr int kFaults = 1000;
+  int caught = 0;
+  for (int i = 0; i < kFaults; ++i)
+    caught += FaultInScope().has_value() ? 1 : 0;
+  const std::size_t after = HeapInUse();
+  CHECK(caught == kFaults);
+  INFO("heap grew " << (after > before ? after - before : 0) << " bytes");
+  CHECK(after < before + 4096);
+}
+#endif

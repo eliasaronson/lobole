@@ -14,11 +14,13 @@
 #include <OSD.hxx>
 #include <OSD_Exception.hxx>
 #include <OSD_Signal.hxx>
+#include <Standard.hxx>
 #include <Standard_ErrorHandler.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Type.hxx>
 
 #include <atomic>
+#include <cstdlib>
 #include <mutex>
 
 #if defined(_WIN32)
@@ -38,6 +40,14 @@
 #include <float.h>
 #include <windows.h>
 #else
+#include <OSD_SIGBUS.hxx>
+#include <OSD_SIGILL.hxx>
+#include <OSD_SIGSEGV.hxx>
+#include <Standard_NumericError.hxx>
+
+#include <alloca.h>
+#include <cstdio>
+#include <cstring>
 #include <pthread.h>
 #include <signal.h>
 #endif
@@ -46,6 +56,46 @@ namespace {
 
 std::mutex g_armMutex;
 
+// The exception the last fault on this thread became, held until the scope
+// that caught it is gone. Standard_Failure::Jump hands `this` to
+// Standard_ErrorHandler::Abort as a handle temporary, and the long jump out
+// of the signal handler skips its destructor, so that count is never given
+// back. OCC's own handlers also raise through NewInstance's temporary,
+// another count lost, and every converted fault kept its exception and
+// message for the life of the process. Ours makes the exception in this
+// handle instead, and Release gives back what the jump skipped once the
+// catching scope's handler (the only other holder) has been destroyed: at
+// the next fault on the thread, when CallCatchingSignals catches it, and at
+// the thread's exit.
+struct InFlight {
+  Handle(Standard_Failure) failure;
+  InFlight() = default;
+  InFlight(const InFlight&) = delete;
+  InFlight& operator=(const InFlight&) = delete;
+  ~InFlight() { Release(); }
+  void Release() {
+    if (failure.IsNull())
+      return;
+    // Ours is the one count left that anything will release: the rest are
+    // the temporaries Jump left on the stack it jumped off (one in OCCT
+    // 7.9, none in a kernel that stops leaking it).
+    for (int n = failure->GetRefCount(); n > 1; --n)
+      failure->DecrementRefCounter();
+    failure.Nullify();
+  }
+  // The long jump to the innermost OCC catch scope, which rethrows `f` there
+  // as a C++ exception. Only inside one (IsInTryBlock): with no scope Jump
+  // prints "no catch was found" and exits.
+  [[noreturn]] void Jump(Standard_Failure* f) {
+    Release();
+    failure = f;
+    failure->Jump(); // through the pointer: no handle temporary of ours
+    std::abort();    // not reached
+  }
+};
+
+thread_local InFlight t_inFlight;
+
 #if !defined(_WIN32)
 
 // The faults OCC turns into exceptions inside its catch scopes, and the stop
@@ -53,9 +103,8 @@ std::mutex g_armMutex;
 constexpr int kFaults[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL};
 constexpr int kStops[] = {SIGINT, SIGHUP, SIGQUIT, SIGTERM};
 
-// Per signal: OCC's action and the one that was there before it. Written
-// under g_armMutex before the dispatcher is installed, read in the handler.
-struct sigaction g_occ[NSIG];
+// Per signal: the action that was there before OCC's. Written under
+// g_armMutex before the dispatcher is installed, read in the handler.
 struct sigaction g_prior[NSIG];
 bool g_dispatching[NSIG];
 
@@ -77,15 +126,52 @@ void Call(const struct sigaction& a, int sig, siginfo_t* info, void* ctx) {
   raise(sig);
 }
 
+// What OCC's own handlers raise for each fault (OSD_signal.cxx, Handler
+// and SegvHandler), the same exceptions with the same messages, but made in
+// t_inFlight so that the exception is freed (InFlight). OCC's SIGFPE
+// handler also turned floating-point traps on, for good, on the thread; we
+// arm OCC with them off, and an integer division by zero in a scope does
+// not change that.
+[[noreturn]] void JumpToOcc(int sig, const siginfo_t* info) {
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, sig);
+  pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+  switch (sig) {
+  case SIGSEGV: {
+    char what[100];
+    std::snprintf(
+        what, sizeof what,
+        "SIGSEGV 'segmentation violation' detected. Address %lx.",
+        info != nullptr ? reinterpret_cast<unsigned long>(info->si_addr) : 0ul);
+    const int frames = OSD::SignalStackTraceLength();
+    char* stack = nullptr;
+    if (frames != 0) {
+      const int len = frames * 200 > 2048 ? frames * 200 : 2048;
+      stack = static_cast<char*>(alloca(len));
+      std::memset(stack, 0, len);
+      Standard::StackTrace(stack, len, frames);
+    }
+    t_inFlight.Jump(new OSD_SIGSEGV(what, stack));
+  }
+  case SIGBUS:
+    t_inFlight.Jump(new OSD_SIGBUS("SIGBUS 'bus error' detected."));
+  case SIGILL:
+    t_inFlight.Jump(new OSD_SIGILL("SIGILL 'illegal instruction' detected."));
+  default: // SIGFPE
+    t_inFlight.Jump(
+        new Standard_NumericError("SIGFPE Arithmetic exception detected"));
+  }
+}
+
 void Dispatch(int sig, siginfo_t* info, void* ctx) {
-  // Inside an OCC_CATCH_SIGNALS scope OCC's handler long-jumps to it and
-  // the fault becomes a Standard_Failure the algorithm reports. Anywhere
-  // else it would print "no catch was found" and exit(1); the crash handler
+  // Inside an OCC_CATCH_SIGNALS scope the fault long-jumps to it and
+  // becomes a Standard_Failure the algorithm reports. Anywhere else OCC's
+  // handler would print "no catch was found" and exit(1); the crash handler
   // reports it instead.
   if (Standard_ErrorHandler::IsInTryBlock())
-    Call(g_occ[sig], sig, info, ctx);
-  else
-    Call(g_prior[sig], sig, info, ctx);
+    JumpToOcc(sig, info);
+  Call(g_prior[sig], sig, info, ctx);
 }
 
 #else // _WIN32
@@ -131,7 +217,8 @@ bool g_vectored = false;
     std::snprintf(what, sizeof what, "Windows exception 0x%08lX",
                   static_cast<unsigned long>(code));
   }
-  Handle(Standard_Failure) failure;
+  // Made in t_inFlight, so that the long jump does not keep it (InFlight).
+  Standard_Failure* failure = nullptr;
   switch (code) {
   case EXCEPTION_ACCESS_VIOLATION:
     failure = new OSD_Exception_ACCESS_VIOLATION(what);
@@ -165,8 +252,7 @@ bool g_vectored = false;
   }
   // Built with OCC_CONVERT_SIGNALS (any non-MSVC build of OCC): the long
   // jump to the innermost OCC_CATCH_SIGNALS, which rethrows it there.
-  failure->Jump();
-  std::abort(); // not reached: Jump returns only when there is no scope
+  t_inFlight.Jump(failure);
 }
 
 bool IsFault(DWORD code) {
@@ -284,13 +370,10 @@ void ArmOccSignalHandlers() {
   for (int sig : kStops)
     sigaction(sig, &before[sig], nullptr);
   for (int sig : kFaults) {
-    struct sigaction occ{};
-    sigaction(sig, nullptr, &occ);
     const bool wasOurs = before[sig].sa_sigaction == Dispatch &&
                          (before[sig].sa_flags & SA_SIGINFO);
     if (!g_dispatching[sig] || !wasOurs)
       g_prior[sig] = before[sig];
-    g_occ[sig] = occ;
     g_dispatching[sig] = true;
     struct sigaction dispatch{};
     dispatch.sa_sigaction = Dispatch;
@@ -322,6 +405,9 @@ bool CallCatchingSignals(void (*fn)(void*), void* ctx, std::string* why) {
     fn(ctx);
     return true;
   } catch (const Standard_Failure& e) {
+    // The scope's handler is gone: what the fault became (a copy of it is
+    // `e`) can be let go.
+    t_inFlight.Release();
 #if !defined(_WIN32)
     // Left by longjmp: make sure the fault that brought us here is not
     // still blocked on this thread.

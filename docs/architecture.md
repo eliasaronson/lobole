@@ -742,8 +742,9 @@ second's.
   ways a handler can without crashing, for the hostile sweep's self-test
   ([rpc.md](scripting/rpc.md#the-hostile-sweep)). OpenCASCADE's own signal
   handler does not replace this one: `ArmOccSignalHandlers` puts it back
-  after `OSD::SetSignal` and defers to OCC's only for a fault inside an OCC
-  catch scope ([modeling](modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid)).
+  after `OSD::SetSignal`, and a fault inside an OCC catch scope it turns
+  into OCC's exception itself, without OCC's leak
+  ([modeling](modeling/README.md#a-caught-kernel-fault)).
 - **The handler never hangs** (POSIX). A corrupt heap can leave the
   allocator's lock HELD -- by the crashing thread itself, when malloc
   noticed the corruption and aborted -- and then anything that allocates
