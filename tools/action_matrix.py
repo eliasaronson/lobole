@@ -68,6 +68,18 @@ BASELINE = os.path.join(MATRIX, "baseline.json")
 ACTION_TIMEOUT_S = 60.0
 SAMPLE_EVERY = 32          # --sample: one (design, action, family) in 32
 # What a blend that ran on past a crease says (FilletFeature's warning).
+# A mixed Fillet built in two passes says so in its warning
+# (docs/modeling/README.md#a-mixed-fillet-is-tried-in-two-passes): the result
+# is the one asked for, so the row passes, marked: a row only an order builds.
+TWO_PASSES = "built in two passes, the "
+# The most sharp edges body.fillet_all rounds in one Fillet.
+FILLET_ALL_EDGES = 64
+# The actions whose refusal names the size that builds
+# (docs/modeling/README.md#the-size-that-fits), and the field it is about.
+FIT_ACTIONS = {"edge.fillet": "radius", "edge.chamfer": "radius",
+               "face.shell": "thickness", "face.draft": "angle_deg",
+               "face.offset_in": "distance_mm",
+               "face.offset_out": "distance_mm"}
 RUN_ON = "which is not picked: OpenCASCADE's blend builder takes faces " \
     "meeting within 5.7 degrees for tangent and blends it too"
 DETERMINISM_EVERY = 8      # --determinism: one in 8, of the sample's designs
@@ -85,7 +97,7 @@ ACTIONS = ("edge.fillet", "edge.chamfer", "edge.frame",
            "face.hole", "face.shell", "face.draft", "face.frame",
            "curved.thread", "curved.frame",
            "body.pattern_linear", "body.pattern_circular", "body.mirror",
-           "body.split",
+           "body.split", "body.fillet_all",
            "face.delete", "face.delete_feature", "face.offset_out",
            "face.offset_in", "face.move", "face.replace")
 OUTCOMES = ("pass", "refuse", "fail", "finding")
@@ -529,7 +541,8 @@ def plan_actions(els, state, grow=None, inside=None):
         def feature(f):
             return {"method": "add_feature", "params": {"feature": f}}
 
-        # Edges.
+        # Edges. Every sharp one's least fillet default, for body.fillet_all.
+        sharp, least_r = [], None
         for e in b["edges"]:
             length = e.get("length_mm", 0.0)
             if length <= 0:
@@ -542,6 +555,8 @@ def plan_actions(els, state, grow=None, inside=None):
                     lim.append(e["radius"])
                 r = round(0.1 * min(lim), 6)
                 if r > 0:
+                    sharp.append(e)
+                    least_r = r if least_r is None else min(least_r, r)
                     for t, a in (("Fillet", "edge.fillet"),
                                  ("Chamfer", "edge.chamfer")):
                         add("edge", e, a, [feature({
@@ -551,6 +566,18 @@ def plan_actions(els, state, grow=None, inside=None):
                 add("edge", e, "edge.frame", [feature({
                     "type": "Frame", "name": "AM frame",
                     "kind": "from_element", "elements": [ref(e)]})], "same")
+        # Every sharp edge in one Fillet, at the least of edge.fillet's
+        # defaults over them: convex and concave together on nearly every
+        # part, what the two passes are for.
+        # Not past FILLET_ALL_EDGES: a refusal names the edges that stop it
+        # by building each alone, a minute on a modelled thread's hundred.
+        if len(sharp) > FILLET_ALL_EDGES:
+            not_tried("body.fillet_all", "more sharp edges than "
+                      f"{FILLET_ALL_EDGES}")
+        elif len(sharp) > 1 and least_r:
+            add("body", {"name": str(cb)}, "body.fillet_all", [feature({
+                "type": "Fillet", "name": "AM fillet all",
+                "edges": [ref(e) for e in sharp], "radius": least_r})], "any")
         # Faces.
         planar = [f for f in b["faces"] if f.get("kind") == "plane"
                   and "normal" in f and "centroid" in f]
@@ -1195,7 +1222,11 @@ def run_action(src, act, ctx, record=True):
     except (ConnectionError, OSError) as e:
         return outcome("finding", "crash", f"{method}: {e}"), "restart"
     except Refused as e:
-        return judge_refusal(src, e, ctx)
+        judged = judge_refusal(src, e, ctx)
+        if judged[0]["outcome"] == "refuse" and act["action"] in FIT_ACTIONS \
+                and len(calls) == 1:
+            return fit_followup(src, act, e, ctx, record)
+        return judged
     try:
         result = judge_accepted(src, act, answer, ctx, record)
     except TimeoutError as e:
@@ -1241,6 +1272,51 @@ def run_action(src, act, ctx, record=True):
                        f"part: {f.message}", result["digest"]), "rebuild"
     ctx.revision = st.get("revision", {}).get("version")
     return result, None
+
+
+def with_size(act, param, value):
+    """`act` with its feature's `param` set to `value`."""
+    call = act["calls"][0]
+    feat = dict(call["params"]["feature"], **{param: value})
+    return dict(act, calls=[{"method": call["method"],
+                             "params": dict(call["params"], feature=feat)}])
+
+
+def fit_followup(src, act, e, ctx, record):
+    """A refusal of an action whose size a search answers
+    (docs/modeling/README.md#the-size-that-fits): a does_not_fit that names a
+    size is applied -- added at that size, judged as any action, undone --
+    and one that is not a pass is a finding, fits_does_not_build. Under
+    --deep a refusal that names no size is tried at a tenth of the size, and
+    a pass there is a finding, size_cures_unnamed: a refusal a size cures
+    that names none."""
+    diag = getattr(e, "diagnostic", None) or {}
+    msg = _message(e)
+    refused = outcome("refuse", "", msg)
+    fits = diag.get("fits") or {}
+    size = fits.get("fits_mm", fits.get("fits_deg"))
+    if diag.get("code") == "does_not_fit" and isinstance(size, (int, float)):
+        param = diag.get("param") or FIT_ACTIONS[act["action"]]
+        got, restore = run_action(src, with_size(act, param, size), ctx,
+                                  record)
+        if got["outcome"] != "pass":
+            return outcome("finding", "fits_does_not_build",
+                           f"refused ({msg}), and {param} {size} it named "
+                           f"did not pass: {got['class']} {got['message']}",
+                           got.get("digest")), restore or "rebuild"
+        return refused, restore
+    if DEEP and diag.get("code") != "does_not_fit":
+        param = FIT_ACTIONS[act["action"]]
+        asked = act["calls"][0]["params"]["feature"].get(param)
+        if isinstance(asked, (int, float)) and asked:
+            got, restore = run_action(
+                src, with_size(act, param, 0.1 * asked), ctx, record)
+            if got["outcome"] == "pass":
+                return outcome("finding", "size_cures_unnamed",
+                               f"refused ({msg}) naming no size, and "
+                               f"{param} {0.1 * asked} builds"), restore
+            return refused, restore
+    return refused, None
 
 
 def judge_refusal(src, e, ctx):
@@ -1302,8 +1378,10 @@ def judge_accepted(src, act, answer, ctx, record=True):
     # (docs/modeling/README.md#a-blend-that-runs-on-past-a-crease-says-so).
     warned = [w for w in regen.get("warnings", [])
               if (w.get("name"), w.get("warning")) not in had and
-              not (act["action"] in ("edge.fillet", "edge.chamfer") and
-                   RUN_ON in (w.get("warning") or ""))]
+              not (act["action"] in ("edge.fillet", "edge.chamfer",
+                                     "body.fillet_all") and
+                   (RUN_ON in (w.get("warning") or "") or
+                    TWO_PASSES in (w.get("warning") or "")))]
     if warned:
         return outcome("fail", "warned", "; ".join(
             f"{w.get('name')}: {w.get('warning')}" for w in warned))
@@ -1311,6 +1389,10 @@ def judge_accepted(src, act, answer, ctx, record=True):
     st, after = bodies_of(src)
     digest = body_digest(after, ctx.bodies)
     result = judge_built(src, act, regen, geometry, st, after, digest, ctx)
+    if result.get("outcome") == "pass" and any(
+            TWO_PASSES in (w.get("warning") or "")
+            for w in regen.get("warnings", [])):
+        result["class"] = "two_passes"
     # What the tolerance watch (and with --deep the deep check) finds on the
     # bodies the action made or changed, beside the outcome, which it does
     # not move (docs/inspect/README.md#the-record-of-real-parts).
@@ -2333,7 +2415,8 @@ EXPECT = {"edge.fillet": "any", "edge.chamfer": "any", "edge.frame": "same",
           "body.pattern_circular": "any", "body.mirror": "any",
           "body.split": "same", "face.delete": "any",
           "face.delete_feature": "any", "face.offset_out": "add",
-          "face.offset_in": "cut", "face.move": "same", "face.replace": "any"}
+          "face.offset_in": "cut", "face.move": "same", "face.replace": "any",
+          "body.fillet_all": "any"}
 
 
 # --- the self-test --------------------------------------------------------
@@ -2418,6 +2501,29 @@ def self_test():
         raise Refused("fillet radius must be smaller than the edge it "
                       "rounds", {"code": "invalid_argument"})
     expect("a refusal", {"add_feature": refuse}, "refuse")
+
+    # A does_not_fit names a size: it is applied, and where that does not
+    # pass the size named is a finding.
+    def does_not_fit(builds):
+        def answer(params, state):
+            r = params.get("feature", {}).get("radius")
+            if r == 0.5:
+                return accepted(() if builds else [
+                    {"name": "F", "error": "fillet radius 0.5 mm does not "
+                     "fit: no radius builds on these edges, down to "
+                     "0.001 mm"}])(params, state)
+            raise Refused("fillet radius 1 mm does not fit: the largest "
+                          "radius that fits is 0.5 mm",
+                          {"code": "does_not_fit", "param": "radius",
+                           "fits": {"param": "radius", "asked_mm": 1,
+                                    "fits_mm": 0.5, "side": "at_most",
+                                    "basis": "built"}})
+        return answer
+    expect("a size named that builds", {"add_feature": does_not_fit(True)},
+           "refuse")
+    expect("a size named that does not build",
+           {"add_feature": does_not_fit(False)}, "finding",
+           "fits_does_not_build")
 
     def edit_then_refuse(params, state):
         raise Refused("this part is the output of route 2: an edit here "
@@ -2606,7 +2712,8 @@ def self_test():
         for p in problems:
             print("  - " + p)
         return 1
-    print("action_matrix self-test: a pass, a refusal, a refusal that moved "
+    print("action_matrix self-test: a pass, a refusal, a size a refusal named "
+          "that builds and one that does not, a refusal that moved "
           "the revision, one that rolled its edit back (and one whose "
           "rollback left a feature or moved the revision), a broken feature, a caught OSD_SIGSEGV, a silent "
           "message, a hole that added and an undo that did not undo were each "
