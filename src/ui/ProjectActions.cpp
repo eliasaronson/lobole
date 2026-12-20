@@ -2394,9 +2394,7 @@ static std::atomic<bool> g_trimPending{false};
 // freed heap stayed with the allocator (TrimHeapAfterClose, on the next
 // frame). Called with the new project in place; only what no one but the
 // memos holds goes.
-static void ReleaseClosedProject() {
-  ForgetAttachmentChecks();
-  heavy::ForgetAll();
+size_t ForgetUnheldShapeMemos() {
   // The memos hold each other's shapes (a mesh's source is a volume's key),
   // so each counts the other's handles; and a solid let go releases the
   // faces it held, which may be keys too: round until nothing more goes.
@@ -2406,14 +2404,25 @@ static void ReleaseClosedProject() {
       a[t] += n;
     return a;
   };
-  while (collide::ForgetUnheld(
-             plus(CADShape::MemoHeldShapes(), inputhash::HeldShapeDigests())) +
-             CADShape::ForgetUnheldShapes(
-                 plus(collide::HeldShapes(), inputhash::HeldShapeDigests())) +
-             inputhash::ForgetUnheldShapeDigests(
-                 plus(CADShape::MemoHeldShapes(), collide::HeldShapes())) >
-         0)
-    ;
+  size_t gone = 0;
+  for (;;) {
+    const size_t round =
+        collide::ForgetUnheld(
+            plus(CADShape::MemoHeldShapes(), inputhash::HeldShapeDigests())) +
+        CADShape::ForgetUnheldShapes(
+            plus(collide::HeldShapes(), inputhash::HeldShapeDigests())) +
+        inputhash::ForgetUnheldShapeDigests(
+            plus(CADShape::MemoHeldShapes(), collide::HeldShapes()));
+    if (round == 0)
+      return gone;
+    gone += round;
+  }
+}
+
+static void ReleaseClosedProject() {
+  ForgetAttachmentChecks();
+  heavy::ForgetAll();
+  (void)ForgetUnheldShapeMemos();
   g_trimPending.store(true);
 }
 

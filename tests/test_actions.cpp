@@ -487,6 +487,52 @@ TEST_CASE("a part's body measures are taken off the frame, the same bits",
   CHECK(inputhash::ShapeDigestsComputedOnThisThread() == digests);
 }
 
+// The memos hold each shape they remember, so the shapes an edit or a solve
+// replaced lived on in them until their rings pushed them out: each new pose
+// of the FS car's steering rack kept its ten route parts' old bodies, with
+// the triangulation a draw wrote into them, about 20 MB a pose. The entries
+// no one else holds are let go as the session goes, not only when the
+// project closes (docs/architecture.md#a-closed-project-is-let-go).
+TEST_CASE("the shapes an edit replaced are let go by the memos as it goes",
+          "[actions][memory]") {
+  ui::AppState state = MakeHeadlessState();
+  Document& doc = *state.document;
+  AddBox(doc, glm::vec3(0.0f), 10.0, 8.0, 3.0);
+  doc.Regenerate();
+  const auto held = [] {
+    size_t n = 0;
+    for (const auto& [t, k] : CADShape::MemoHeldShapes())
+      n += k;
+    for (const auto& [t, k] : inputhash::HeldShapeDigests())
+      n += k;
+    return n;
+  };
+  (void)ui::ForgetUnheldShapeMemos(); // what earlier tests left
+  const size_t before = held();
+  constexpr int kEdits = 20;
+  for (int i = 0; i < kEdits; i++) {
+    auto* box = dynamic_cast<BoxFeature*>(doc.GetFeature(0));
+    REQUIRE(box != nullptr);
+    box->width = ExprValue(11.0 + i);
+    doc.Regenerate();
+    REQUIRE(doc.GetBodies().size() == 1);
+    // What an answer's digest and a save ask of the new body.
+    const CADShape& shape = doc.GetBodies()[0].shape;
+    (void)shape.Volume();
+    glm::dvec3 lo, hi;
+    shape.GetBoundingBox(lo, hi, /*tight=*/true);
+    (void)inputhash::DigestOf(shape);
+    // The regeneration cache keeps earlier builds on purpose; on the car
+    // the route parts keep only their last runs. Here nothing but the
+    // memos is to hold the shapes this edit replaced.
+    doc.ClearRegenCache();
+    ui::TrimShapeMemos(state, /*minIntervalS=*/0.0);
+  }
+  // The live body's entries, not one per edit.
+  CHECK(held() < before + 8);
+  CHECK(held() > before); // the premise: the live body is remembered
+}
+
 TEST_CASE("a headless open leaves the exact camera fit to the first look",
           "[actions][camera][assembly]") {
   namespace fs = std::filesystem;

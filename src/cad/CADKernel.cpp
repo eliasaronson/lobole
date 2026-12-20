@@ -186,7 +186,10 @@ struct VolumeCache {
     cad::Integral own; // the TShape unlocated and FORWARD; no faces
     bool hasArea = false;
   };
-  static constexpr size_t kCapacity = 4096;
+  // Past the bodies of a part imported from a whole car (4096), every one
+  // of which the open's digest reads; entries no one else holds are let go
+  // as the session goes (ui::TrimShapeMemos).
+  static constexpr size_t kCapacity = 16384;
   std::mutex mutex;
   std::unordered_map<const TopoDS_TShape*, Entry> entries;
   std::deque<const TopoDS_TShape*> order; // insertion order, for eviction

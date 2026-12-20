@@ -280,6 +280,22 @@ void MarkProjectOpened(AppState& state, const std::string& path);
 // PollBackgroundJobs calls it.
 void TrimHeapAfterClose();
 
+// The shape memos (volumes, exact boxes, face frames, collision meshes,
+// input digests) hold each shape they remember, so a regeneration's old
+// shapes lived on in them -- with the triangulation a draw wrote into
+// them -- until their rings, thousands deep, pushed them out: each new pose
+// of the FS car's steering rack kept its ten route parts' old bodies, about
+// 20 MB (docs/architecture.md#a-closed-project-is-let-go). The entries no
+// one else holds go: nothing can ask about them again. Returns how many
+// shapes went. A closed project's memos go the same way.
+size_t ForgetUnheldShapeMemos();
+// ForgetUnheldShapeMemos while a project is open, once the project's stamp
+// moved (an edit, a solve, a job that landed) and at most every
+// `minIntervalS`: on the FS car a round is 17-33 ms of the frame, so an edit
+// made every frame (a drag) pays it every few seconds, not every frame.
+// PollBackgroundJobs calls it.
+void TrimShapeMemos(AppState& state, double minIntervalS = 5.0);
+
 // After loading a recovery sidecar: the document belongs at `path` but is
 // deliberately dirty (unsaved recovered changes), so autosave keeps running
 // and a save prompt is meaningful.

@@ -659,7 +659,7 @@ restore -- and `ui::MarkProjectOpened`, which every one of them ends in,
 lets go of what the process kept of it (`ReleaseClosedProject`,
 `src/ui/ProjectActions.cpp`). Several memos keep shapes by their own
 handles, so that an address is never recycled under a key: the volume
-cache (4096 solids) and the tight-box memo (1024) in `cad/CADKernel.cpp`,
+cache (16384 solids) and the tight-box memo (1024) in `cad/CADKernel.cpp`,
 the collision meshes (`collide`, pruned only when the cache doubles), the
 attachment check's copies and sources (`ui::ForgetAttachmentChecks`) and the
 heavy builds' results (`heavy::ForgetAll`). Bounded rings, but thousands of
@@ -675,7 +675,7 @@ and they go round until nothing more goes, since a solid let go releases
 faces that may be keys of their own. Nothing the new project uses is
 touched.
 
-The input hash's digest memo (`inputhash::Hasher::Shape`, 4096 shapes in
+The input hash's digest memo (`inputhash::Hasher::Shape`, 16384 shapes in
 `core/InputHash.cpp`) holds its shapes the same way and was left out of
 that round: an assembly's hash visits every part's body, so a project whose
 parts were REBUILT on open (no saved geometry, or an older build's) left
@@ -685,6 +685,23 @@ every rebuilt body behind in it. Four opens of the FS frame rebuilding its
 its turn in the same round now (`inputhash::ForgetUnheldShapeDigests`,
 counting the other two memos' handles and counted by them): 4 MB in use
 and 107 MB RSS after each frame open, 20 MB and 298 MB after the car.
+
+**And as the session goes.** The same entries pile up while a project is
+open: an edit or a solve replaces shapes, and the memos are then the last
+to hold the old ones -- with the triangulation a draw wrote into them --
+until their rings push them out. Each new pose of the FS car's steering
+rack re-solves ten routes, and each kept its parts' old bodies: the
+process grew 15 MB a pose over thirty new poses, each drawn, for the
+thousands of poses the rings hold. So `PollBackgroundJobs` lets them go
+while it runs (`ui::TrimShapeMemos`, the same round as a close,
+`ui::ForgetUnheldShapeMemos`): only when the project's stamp moved, and at
+most every 5 s, since a round on the car is 17-33 ms of the frame. Each
+pose lets 28 shapes go, and the same thirty poses grow 7 MB a pose; what
+the rest is has not been found (undrawn, a pose grows about 1 MB). The
+volume cache and the digest memo hold 16384 each, past
+the 4096 bodies of a part imported from the whole car, which an open's
+digest and a save read whole; what bounds their memory is this, not the
+ring. `[memory]` in `tests/test_actions.cpp`.
 
 Then, on the next frame, `malloc_trim(0)` (`ui::TrimHeapAfterClose`, from
 `PollBackgroundJobs`, after the reap has let go of what the old project's

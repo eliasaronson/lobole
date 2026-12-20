@@ -4,6 +4,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/FeatureBuildJob.h"
 
+#include "common/Logger.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
 #include "core/Occurrence.h"
@@ -58,6 +59,10 @@ void PollBackgroundJobs(AppState& state) {
   // panel, an undo, a configuration switched -- moves its row by the next
   // frame. Microseconds a requirement, and nothing without one.
   RefreshRequirementsInPlace(state);
+
+  // The shapes an edit or a solve replaced, let go by the memos that were
+  // the last to hold them.
+  TrimShapeMemos(state);
 
   // Last: a project closed since the last frame gives its freed heap back,
   // after the reap above let go of what its jobs held.
@@ -151,6 +156,26 @@ uint64_t ProjectStamp(AppState& state) {
     }
   }
   return h.Digest();
+}
+
+void TrimShapeMemos(AppState& state, double minIntervalS) {
+  static auto s_last = std::chrono::steady_clock::time_point{};
+  static uint64_t s_stamp = 0;
+  const auto now = std::chrono::steady_clock::now();
+  if (std::chrono::duration<double>(now - s_last).count() < minIntervalS)
+    return;
+  const uint64_t stamp = ProjectStamp(state);
+  if (stamp == s_stamp)
+    return;
+  s_last = now;
+  s_stamp = stamp;
+  const size_t gone = ForgetUnheldShapeMemos();
+  if (gone > 0)
+    LOG_DEBUG("Shape memos: {} shapes nothing else held let go in {:.1f} ms",
+              gone,
+              std::chrono::duration<double, std::milli>(
+                  std::chrono::steady_clock::now() - now)
+                  .count());
 }
 
 bool BackgroundJobRunning(const AppState& state, const std::string& kind) {

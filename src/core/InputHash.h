@@ -87,8 +87,11 @@ void RememberShapeDigest(const CADShape& shape, uint64_t digest);
 inline constexpr int kShapeDigestScheme = 1;
 
 // How many shapes' digests Hasher::Shape remembers (oldest out first): a
-// caller warming the memo for a walk over more would push out its own.
-inline constexpr size_t kShapeMemoCapacity = 4096;
+// caller warming the memo for a walk over more would push out its own. Past
+// the bodies of a part imported from a whole car (4096): the save reads
+// every one. Entries no one else holds are let go as the session goes
+// (ui::TrimShapeMemos), so the ring is not what bounds the memory.
+inline constexpr size_t kShapeMemoCapacity = 16384;
 
 // The digest memo holds each shape it remembers, as the volume and box memos
 // do (CADShape::ForgetUnheldShapes): a closed project's shapes went on living
