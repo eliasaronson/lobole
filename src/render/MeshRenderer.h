@@ -84,8 +84,12 @@ struct ShadowCaster {
 // One tessellation, uploaded once and shared by any number of instances.
 class MeshAsset {
 public:
-  std::vector<Vertex3D> vertices; // CPU copy kept for updates/picking
-  std::vector<uint32_t> indices;
+  // Counts, not a copy: the caller holds the mesh (the tessellation cache
+  // keeps one), and a host copy here was a second one of every mesh drawn
+  // that nothing read past the upload -- 126 MB on the FS car
+  // (docs/rendering/README.md#the-tessellation-cache).
+  uint32_t vertexCount = 0;
+  uint32_t indexCount = 0;
 
   // In the renderer's BufferPool (docs/rendering/README.md#buffer-memory).
   VkBuffer vertexBuffer = VK_NULL_HANDLE;
@@ -209,6 +213,11 @@ public:
   // do, so the last holder (instance or retainer) frees the buffers.
   void RetainAsset(uint32_t assetId);
   void ReleaseAsset(uint32_t assetId);
+  // What the asset holds, device and host: its buffers as the pool sized
+  // them and whatever the renderer keeps beside them. 0 for no such asset.
+  // The tessellation cache's budget counts it
+  // (docs/rendering/README.md#the-tessellation-cache).
+  [[nodiscard]] size_t AssetBytes(uint32_t assetId) const;
 
   // Instances: drawn occurrences of an asset. Removing the last instance of
   // an asset destroys the asset's buffers too, unless a RetainAsset holds it.
@@ -512,7 +521,9 @@ private:
 
   MeshAsset* GetAsset(uint32_t assetId);
   MeshInstance* GetInstance(uint32_t instanceId);
-  bool CreateAssetBuffers(MeshAsset* asset);
+  bool CreateAssetBuffers(MeshAsset* asset,
+                          const std::vector<Vertex3D>& vertices,
+                          const std::vector<uint32_t>& indices);
   // Open only between BeginAssetBatch/EndAssetBatch; CreateAssetBuffers uses
   // it when set and a one-shot batch of its own otherwise.
   std::unique_ptr<vkutil::StagingBatch> m_assetBatch;

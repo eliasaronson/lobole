@@ -403,6 +403,52 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->outlineRenderer->AssetCount(), (size_t)0);
   };
 
+  // The tessellation cache's budget counts what keeping an entry keeps
+  // (docs/rendering/README.md#the-tessellation-cache): its renderer assets
+  // as the renderers hold them -- the device buffers and the outline's edge
+  // adjacency, which leaves the entry for the outline asset on first use and
+  // used to leave the count with it -- and the running total is what a
+  // recount of every entry gives, after the outline asset changed one.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "tessellation_budget_counts_what_it_holds");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Counted");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence o;
+    o.name = "Box";
+    o.partId = partId;
+    o.fixed = true;
+    s_App->assembly->AddOccurrence(o);
+    ctx->Yield(3);
+    IM_CHECK(s_App->tessellationCache != nullptr);
+    size_t recount = 0, outlined = 0;
+    for (const auto& [key, bucket] : s_App->tessellationCache->byShape)
+      for (const auto& e : bucket) {
+        recount += ui::TessellationBytes(*s_App, *e);
+        IM_CHECK_EQ(e->bytes, ui::TessellationBytes(*s_App, *e));
+        if (e->meshAsset == 0)
+          continue;
+        const size_t device = e->vertices.size() * sizeof(Vertex3D) +
+                              e->indices.size() * sizeof(uint32_t);
+        IM_CHECK_GE(s_App->meshRenderer->AssetBytes(e->meshAsset), device);
+        IM_CHECK_GE(e->bytes, ui::TessellationHostBytes(*e) + device);
+        if (e->outlineAsset == 0)
+          continue;
+        outlined++;
+        // the outline's own buffers and the adjacency a box's twelve
+        // feature edges fill
+        IM_CHECK_GT(s_App->outlineRenderer->AssetBytes(e->outlineAsset),
+                    device + 24 * sizeof(uint32_t));
+        IM_CHECK_GE(e->bytes, ui::TessellationHostBytes(*e) + 2 * device);
+      }
+    IM_CHECK_GT(outlined, (size_t)0);
+    IM_CHECK_EQ(s_App->tessellationCache->bytes, recount);
+  };
+
   // A big assembly's missing parts are meshed as a JOB and placed as they
   // finish (docs/assemblies/README.md#opening-a-big-assembly): the frame
   // that starts it draws what is cached -- here nothing -- and later frames

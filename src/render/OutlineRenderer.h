@@ -86,6 +86,11 @@ public:
   // WITHIN a sync was step one, sharing ACROSS syncs is step two.
   void RetainAsset(uint32_t assetId);
   void ReleaseAsset(uint32_t assetId);
+  // What the asset holds: its buffers as the pool sized them and the edge
+  // adjacency it classifies every view from. 0 for no such asset. The
+  // tessellation cache's budget counts it
+  // (docs/rendering/README.md#the-tessellation-cache).
+  [[nodiscard]] size_t AssetBytes(uint32_t assetId) const;
   // Collect many CreateAsset uploads behind one submit+wait; see
   // MeshRenderer::BeginAssetBatch. Render() flushes an unpaired batch.
   void BeginAssetBatch();

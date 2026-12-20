@@ -88,6 +88,13 @@
 
 #include "core/Parallel.h"
 #include <BRepBuilderAPI_Copy.hxx> // the job meshes a copy of its shape
+// What a shape's triangulation weighs (ShapeTriangulationBytes)
+#include <BRep_Tool.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
+#include <Poly_Triangulation.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
 
 #include <atomic>
 #include <condition_variable>
@@ -284,33 +291,98 @@ size_t PolylineBytes(const std::vector<std::vector<T>>& lines) {
 
 } // namespace
 
-// What keeping the entry keeps: the two copies of its mesh (the device's and
-// the host's, which an evicted asset is uploaded again from) and everything
-// the host holds beside them -- the pick's geometry and tree, the outline's
-// adjacency. Counting only the device copy let the cache hold several times
-// its budget: on the FS car a pose of the steering rack re-meshes its route
-// tubes, whose pick trees and copies outweigh their vertex buffers several
-// times over, and the cache grew by that every pose
-// (docs/rendering/README.md#the-tessellation-cache).
-size_t TessellationBytes(const BodyTessellation& entry) {
-  const size_t device = entry.vertices.size() * sizeof(Vertex3D) +
-                        entry.indices.size() * sizeof(uint32_t);
-  size_t host = VecBytes(entry.vertices) + VecBytes(entry.indices) +
-                VecBytes(entry.triangleFaces) + PolylineBytes(entry.edges);
+size_t ShapeTriangulationBytes(const CADShape& shape) {
+  if (!shape.IsValid())
+    return 0;
+  size_t n = 0;
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape.GetShape(), TopAbs_FACE, faces);
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    TopLoc_Location loc;
+    const Handle(Poly_Triangulation) & t =
+        BRep_Tool::Triangulation(TopoDS::Face(faces(i)), loc);
+    if (t.IsNull())
+      continue;
+    const size_t point = t->IsDoublePrecision() ? sizeof(gp_Pnt) : 12;
+    const size_t uv = t->IsDoublePrecision() ? sizeof(gp_Pnt2d) : 8;
+    n += sizeof(Poly_Triangulation) + size_t(t->NbNodes()) * point +
+         size_t(t->NbTriangles()) * sizeof(Poly_Triangle);
+    if (t->HasUVNodes())
+      n += size_t(t->NbNodes()) * uv;
+    if (t->HasNormals())
+      n += size_t(t->NbNodes()) * 12; // gp_Vec3f
+  }
+  // The edges' polygons on those triangulations: a node index and a
+  // parameter per point.
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(shape.GetShape(), TopAbs_EDGE, edges);
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    Handle(Poly_PolygonOnTriangulation) poly;
+    Handle(Poly_Triangulation) tri;
+    TopLoc_Location loc;
+    for (int k = 1;; ++k) {
+      BRep_Tool::PolygonOnTriangulation(TopoDS::Edge(edges(i)), poly, tri, loc,
+                                        k);
+      if (poly.IsNull())
+        break;
+      n += sizeof(Poly_PolygonOnTriangulation) +
+           size_t(poly->NbNodes()) * (sizeof(int) + sizeof(double));
+    }
+  }
+  return n;
+}
+
+// What the entry keeps on the host by itself. Its renderer assets are the
+// renderers' to size (TessellationBytes).
+size_t TessellationHostBytes(const BodyTessellation& entry) {
+  size_t host = sizeof(BodyTessellation) + VecBytes(entry.vertices) +
+                VecBytes(entry.indices) + VecBytes(entry.triangleFaces) +
+                PolylineBytes(entry.edges) + entry.shapeBytes;
   if (entry.bvh)
-    host += entry.bvh->HeapBytes();
+    host += entry.bvh->HeapBytes(); // with the mesh it walks
+  else if (entry.mesh)              // a mesh body's own triangles
+    host += VecBytes(entry.mesh->positions) + VecBytes(entry.mesh->triangles) +
+            VecBytes(entry.mesh->neighbour) +
+            VecBytes(entry.mesh->neighbourEdge);
   if (const PickGeometry* p = entry.pick.get()) {
-    host += VecBytes(p->positions) + VecBytes(p->indices) +
-            VecBytes(p->triangleFaces) + PolylineBytes(p->edgePolylines) +
-            VecBytes(p->faces);
+    host += sizeof(PickGeometry) + VecBytes(p->positions) +
+            VecBytes(p->indices) + VecBytes(p->triangleFaces) +
+            PolylineBytes(p->edgePolylines) + VecBytes(p->faces);
     if (p->bvh && p->bvh != entry.bvh)
       host += p->bvh->HeapBytes();
   }
   if (const auto& a = entry.outlineAdjacency)
-    host += VecBytes(a->triNormal) + VecBytes(a->triCentroid) +
-            VecBytes(a->smoothEdges) + VecBytes(a->staticIndices);
-  return device + host;
+    host += outline::AdjacencyBytes(*a);
+  return host;
 }
+
+// What keeping the entry keeps, for the budget: everything above, and its
+// two renderer assets as the renderers hold them -- the device buffers as
+// the pool sized them, and the outline asset's edge adjacency, which leaves
+// the entry for the asset on first use. It once counted the device copy
+// alone, then that and the host's: the outline's adjacency, the mesh
+// renderer's own copy of every mesh (since dropped) and the shapes'
+// triangulations were left out, a third of what the FS car's cache held
+// (docs/rendering/README.md#the-tessellation-cache).
+size_t TessellationBytes(const AppState& state, const BodyTessellation& entry) {
+  size_t n = TessellationHostBytes(entry);
+  if (state.meshRenderer && entry.meshAsset != 0)
+    n += state.meshRenderer->AssetBytes(entry.meshAsset);
+  if (state.outlineRenderer && entry.outlineAsset != 0)
+    n += state.outlineRenderer->AssetBytes(entry.outlineAsset);
+  return n;
+}
+
+namespace {
+// Counts `entry` again into the cache's total, after anything it holds
+// changed: an asset made, the adjacency spent.
+void Recount(AppState& state, BodyTessellation& entry) {
+  BodyTessellationCache& cache = *state.tessellationCache;
+  const size_t now = TessellationBytes(state, entry);
+  cache.bytes = cache.bytes - entry.bytes + now;
+  entry.bytes = now;
+}
+} // namespace
 
 std::shared_ptr<BodyTessellation> TessellationFor(AppState& state,
                                                   const Body& body) {
@@ -330,8 +402,7 @@ std::shared_ptr<BodyTessellation> TessellationFor(AppState& state,
       entry->meshAsset =
           state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
       state.meshRenderer->RetainAsset(entry->meshAsset);
-      entry->bytes = TessellationBytes(*entry);
-      cache.bytes += entry->bytes;
+      Recount(state, *entry);
     }
     return entry;
   }
@@ -349,9 +420,8 @@ std::shared_ptr<BodyTessellation> TessellationFor(AppState& state,
   entry->meshAsset =
       state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
   state.meshRenderer->RetainAsset(entry->meshAsset);
-  entry->bytes = TessellationBytes(*entry);
+  Recount(state, *entry);
   entry->lastSerial = cache.serial;
-  cache.bytes += entry->bytes;
   bucket.push_back(entry);
   return entry;
 }
@@ -370,15 +440,8 @@ uint32_t OutlineAssetFor(AppState& state, BodyTessellation& entry) {
         state.outlineRenderer->CreateAsset(entry.vertices, entry.indices);
   }
   state.outlineRenderer->RetainAsset(entry.outlineAsset);
-  if (state.tessellationCache) {
-    // The outline's own device copy, and the adjacency it spent gone.
-    const size_t now = TessellationBytes(entry) +
-                       entry.vertices.size() * sizeof(Vertex3D) +
-                       entry.indices.size() * sizeof(uint32_t);
-    state.tessellationCache->bytes =
-        state.tessellationCache->bytes - entry.bytes + now;
-    entry.bytes = now;
-  }
+  if (state.tessellationCache) // the outline's buffers and adjacency
+    Recount(state, entry);
   return entry.outlineAsset;
 }
 
@@ -649,8 +712,7 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
       entry->meshAsset =
           state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
       state.meshRenderer->RetainAsset(entry->meshAsset);
-      entry->bytes = TessellationBytes(*entry);
-      cache.bytes += entry->bytes;
+      Recount(state, *entry);
     }
     return entry;
   }
@@ -684,9 +746,9 @@ LookupOrBuildTessellation(AppState& state, const CADShape& shape,
   entry->meshAsset =
       state.meshRenderer->CreateAsset(entry->vertices, entry->indices);
   state.meshRenderer->RetainAsset(entry->meshAsset);
-  entry->bytes = TessellationBytes(*entry);
+  entry->shapeBytes = ShapeTriangulationBytes(shape);
+  Recount(state, *entry);
   entry->lastSerial = cache.serial;
-  cache.bytes += entry->bytes;
   bucket.push_back(entry);
   return entry;
 }

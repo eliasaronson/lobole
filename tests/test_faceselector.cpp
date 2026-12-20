@@ -1080,12 +1080,16 @@ TEST_CASE("two placements at one depth pick by their order, not by which "
 // (docs/rendering/README.md#the-tessellation-cache). It counted the device
 // copy alone, and a body's pick geometry and tree outweigh that several
 // times: on the FS car the cache held several times its budget and grew by
-// the route tubes each pose of the steering rack re-meshed.
-TEST_CASE("a tessellation's bytes count its pick geometry and tree",
+// the route tubes each pose of the steering rack re-meshed. Then it left out
+// the triangulation BRepMesh writes onto the shape the entry holds, which
+// is larger than the entry's own vertex array.
+TEST_CASE("a tessellation's bytes count its pick geometry, tree and the "
+          "shape's triangulation",
           "[picking]") {
   CADShape cyl = CADKernel::Instance().CreateCylinder(
       glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0), 10.0, 30.0);
   REQUIRE(cyl.IsValid());
+  CHECK(ui::ShapeTriangulationBytes(cyl) == 0); // not meshed yet
   CADShape::Mesh mesh = cyl.GenerateMesh(0.01);
   ui::BodyTessellation entry;
   entry.vertices = CADMeshConverter::ConvertCADMeshToVertices(mesh);
@@ -1100,14 +1104,22 @@ TEST_CASE("a tessellation's bytes count its pick geometry and tree",
   entry.bvh = std::make_shared<const mesh::Bvh>(tri);
   entry.pick = FaceSelector::BuildPickGeometry(
       entry.vertices, entry.indices, entry.triangleFaces, {}, true, entry.bvh);
-  const size_t device = entry.vertices.size() * sizeof(Vertex3D) +
-                        entry.indices.size() * sizeof(uint32_t);
+  // A point (3 doubles) and a triangle (3 ints) per node and triangle of
+  // the mesh: the triangulation the mesh was read from.
+  const size_t triangulation =
+      entry.vertices.size() * 24 + entry.indices.size() / 3 * 12;
+  entry.shapeBytes = ui::ShapeTriangulationBytes(cyl);
+  CHECK(entry.shapeBytes >= triangulation);
+  CHECK(entry.shapeBytes < 3 * triangulation);
+  const size_t host = entry.vertices.size() * sizeof(Vertex3D) +
+                      entry.indices.size() * sizeof(uint32_t);
   const size_t pick = entry.pick->positions.size() * sizeof(glm::vec3) +
                       entry.pick->indices.size() * sizeof(uint32_t);
-  // the host's copy, the pick's, and the tree once though both hold it
-  CHECK(ui::TessellationBytes(entry) >=
-        2 * device + pick + entry.bvh->HeapBytes());
-  CHECK(ui::TessellationBytes(entry) <
-        2 * device + pick + 2 * entry.bvh->HeapBytes() +
+  // the host's copy, the pick's, the tree once though both hold it, and
+  // the shape's triangulation
+  CHECK(ui::TessellationHostBytes(entry) >=
+        host + pick + entry.bvh->HeapBytes() + entry.shapeBytes);
+  CHECK(ui::TessellationHostBytes(entry) <
+        host + pick + 2 * entry.bvh->HeapBytes() + entry.shapeBytes +
             entry.triangleFaces.capacity() * 8 + 4096);
 }

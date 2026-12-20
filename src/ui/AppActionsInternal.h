@@ -115,6 +115,9 @@ struct BodyTessellation {
   // The outline's edge adjacency when a worker built it with the mesh
   // (CpuBody::adjacency), waiting for that first use; spent by it.
   std::optional<outline::EdgeAdjacency> outlineAdjacency;
+  // The triangulation OpenCASCADE keeps on `shape` (BRepMesh writes it onto
+  // the faces), measured once with the entry: holding the shape holds it.
+  size_t shapeBytes = 0;
   size_t bytes = 0;        // device and host bytes it holds, for the budget
   uint64_t lastSerial = 0; // sync it was last used in (LRU)
   // What a still keeps its traced copy of this mesh under
@@ -138,8 +141,17 @@ struct BodyTessellationCache {
 // what is not ages out.
 inline constexpr size_t kTessellationCacheBudgetBytes = 256u * 1024 * 1024;
 
-// The bytes an entry holds, host and device, as the budget counts them.
-size_t TessellationBytes(const BodyTessellation& entry);
+// The bytes an entry holds on the host by itself: its mesh, edges, pick
+// geometry and tree, an outline adjacency not yet spent, its shape's
+// triangulation, and the entry itself.
+size_t TessellationHostBytes(const BodyTessellation& entry);
+// All it holds, as the budget counts it: the host's, and its renderer
+// assets as the renderers size them -- the device buffers as the pool
+// allocated them and the outline asset's adjacency
+// (docs/rendering/README.md#the-tessellation-cache).
+size_t TessellationBytes(const AppState& state, const BodyTessellation& entry);
+// The triangulation OpenCASCADE keeps on `shape`'s faces and edges.
+size_t ShapeTriangulationBytes(const CADShape& shape);
 
 // The tessellation for `shape`, computed once and reused. nullptr when the
 // shape meshes to nothing. The pointer is valid until the next

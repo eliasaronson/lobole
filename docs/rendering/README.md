@@ -613,12 +613,26 @@ FS car's steering rack re-meshes its route parts, and a video of it grew
 85 MB a frame until its instance was killed at 8 GB
 (`tests/tessellation_trim_smoke.py`, which sets the budget to a byte with
 `LOBOLE_TEST_TESSELLATION_CACHE_BYTES`, then syncs an unchanged assembly
-eight times and compares the pictures). The budget counts everything an
-entry holds (`TessellationBytes`): the device copy, the host's, the edges,
-the pick geometry and its tree, the outline's adjacency. It once counted
-the device copy alone, and the rest came to several times that: on the car
-each new pose of the rack grew the app by the route tubes it re-meshed
-long after the cache read as full (`test_faceselector.cpp`).
+eight times and compares the pictures). The budget counts everything keeping an
+entry keeps (`TessellationBytes`): on the host its mesh, edges, pick
+geometry and tree, and the triangulation BRepMesh wrote onto the shape it
+holds (`ShapeTriangulationBytes`, measured once with the entry, and larger
+than the entry's own vertex array); and its two renderer assets as the
+renderers hold them (`MeshRenderer::AssetBytes`,
+`OutlineRenderer::AssetBytes`): the device buffers as the pool sized them,
+and the outline asset's edge adjacency. Each entry is counted again
+whenever what it holds changes (`Recount`: an asset made, the adjacency
+handed to the outline asset). It once counted the device copy alone, and
+the rest came to several times that: on the car each new pose of the rack
+grew the app by the route tubes it re-meshed long after the cache read as
+full (`test_faceselector.cpp`). Then it counted the host's copy too but
+left out the adjacency once the outline asset took it, the shapes'
+triangulations, and a third copy of every mesh the mesh renderer kept on
+the host and read only to upload it -- which it no longer keeps
+(`MeshAsset` holds counts). On the FS car the count said 912 MB where the
+entries held 1234 MB and their shapes' triangulations more
+(`assembly/tessellation_budget_counts_what_it_holds` checks the count
+against the renderers' and the running total against a recount).
 
 ## Outlines
 

@@ -775,6 +775,15 @@ uint32_t OutlineRenderer::AddMesh(const std::vector<Vertex3D>& vertices,
   return AddInstance(assetId);
 }
 
+size_t OutlineRenderer::AssetBytes(uint32_t assetId) const {
+  const size_t slot = AssetSlot(assetId);
+  if (slot == SIZE_MAX || !m_assets[slot])
+    return 0;
+  const OutlineAsset& a = *m_assets[slot];
+  return sizeof(OutlineAsset) + a.vertexBufferMemory.size +
+         a.indexBufferMemory.size + outline::AdjacencyBytes(a.adjacency);
+}
+
 size_t OutlineRenderer::AssetCount() const {
   size_t n = 0;
   for (const auto& asset : m_assets)

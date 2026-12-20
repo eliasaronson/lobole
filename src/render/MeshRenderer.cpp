@@ -152,13 +152,19 @@ MeshInstance* MeshRenderer::GetInstance(uint32_t instanceId) {
   return slot == SIZE_MAX ? nullptr : m_instances[slot].get();
 }
 
+size_t MeshRenderer::AssetBytes(uint32_t assetId) const {
+  const size_t slot = SlotOf(assetId, m_assets.size());
+  if (slot == SIZE_MAX || !m_assets[slot])
+    return 0;
+  const MeshAsset& a = *m_assets[slot];
+  return sizeof(MeshAsset) + a.vertexBufferMemory.size +
+         a.indexBufferMemory.size;
+}
+
 uint32_t MeshRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
                                    const std::vector<uint32_t>& indices) {
   auto asset = std::make_unique<MeshAsset>();
-  asset->vertices = vertices;
-  asset->indices = indices;
-
-  if (!CreateAssetBuffers(asset.get())) {
+  if (!CreateAssetBuffers(asset.get(), vertices, indices)) {
     return 0; // Invalid asset id
   }
 
@@ -174,14 +180,11 @@ void MeshRenderer::UpdateAsset(uint32_t assetId,
   if (!asset)
     return;
 
-  asset->vertices = vertices;
-  asset->indices = indices;
-
   // Ensure the old buffers aren't referenced by an in-flight frame before
   // destroying them.
   vkDeviceWaitIdle(m_device);
   DestroyAssetBuffers(asset);
-  CreateAssetBuffers(asset);
+  CreateAssetBuffers(asset, vertices, indices);
 }
 
 uint32_t MeshRenderer::AddInstance(uint32_t assetId,
@@ -498,7 +501,7 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
         continue;
 
       MeshAsset* asset = GetAsset(instance->assetId);
-      if (!asset || asset->vertices.empty())
+      if (!asset || asset->vertexCount == 0)
         continue;
 
       push.model = instance->transform;
@@ -565,7 +568,7 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
             }
           };
 
-      const uint32_t indexCount = static_cast<uint32_t>(asset->indices.size());
+      const uint32_t indexCount = asset->indexCount;
       if (instance->runs.empty()) {
         drawLook(0, indexCount, instance->baseColor, instance->materialParams,
                  instance->procParams);
@@ -645,8 +648,8 @@ void MeshRenderer::HashContent(render::FrameKey& key) const {
       key.Pod(uint64_t{0});
       continue;
     }
-    key.Pod(asset->vertices.size());
-    key.Pod(asset->indices.size());
+    key.Pod(asset->vertexCount);
+    key.Pod(asset->indexCount);
     key.Pod(asset->vertexBuffer);
     key.Pod(asset->indexBuffer);
     key.Pod(asset->bboxMin);
@@ -693,8 +696,7 @@ void MeshRenderer::HighlightInstance(uint32_t instanceId) {
   if (!asset)
     return;
   // Full vertex range = the whole instance; additive like face highlights.
-  instance->selRanges.push_back(
-      glm::uvec2(0, static_cast<uint32_t>(asset->vertices.size())));
+  instance->selRanges.push_back(glm::uvec2(0, asset->vertexCount));
 }
 
 void MeshRenderer::HoverInstance(uint32_t instanceId) {
@@ -707,8 +709,7 @@ void MeshRenderer::HoverInstance(uint32_t instanceId) {
   // Full vertex range = the whole instance, which the vertex stage's range
   // test already understands. Additive, so every mesh of one occurrence
   // lights together.
-  instance->hoverRange =
-      glm::uvec2(0, static_cast<uint32_t>(asset->vertices.size()));
+  instance->hoverRange = glm::uvec2(0, asset->vertexCount);
 }
 
 glm::uvec2 MeshRenderer::InstanceHoverRange(uint32_t instanceId) {
@@ -742,11 +743,10 @@ bool MeshRenderer::GetShadowCasters(std::vector<ShadowCaster>& out,
     if (!instance || !instance->visible || instance->ghost)
       continue;
     MeshAsset* asset = GetAsset(instance->assetId);
-    if (!asset || asset->vertices.empty())
+    if (!asset || asset->vertexCount == 0)
       continue;
 
-    out.push_back({asset->vertexBuffer, asset->indexBuffer,
-                   static_cast<uint32_t>(asset->indices.size()),
+    out.push_back({asset->vertexBuffer, asset->indexBuffer, asset->indexCount,
                    instance->transform});
     for (int c = 0; c < 8; c++) {
       const glm::vec3 corner((c & 1) ? asset->bboxMax.x : asset->bboxMin.x,
@@ -1166,22 +1166,26 @@ bool MeshRenderer::CreateDescriptorSets() {
   return true;
 }
 
-bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset) {
+bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset,
+                                      const std::vector<Vertex3D>& vertices,
+                                      const std::vector<uint32_t>& indices) {
   m_assetSerial++;
-  if (!asset || asset->vertices.empty())
+  if (!asset)
+    return false;
+  asset->vertexCount = static_cast<uint32_t>(vertices.size());
+  asset->indexCount = static_cast<uint32_t>(indices.size());
+  if (vertices.empty())
     return false;
 
   // Local-space bounds for the shadow frustum fit (see GetShadowCasters).
-  asset->bboxMin = asset->bboxMax = asset->vertices[0].position;
-  for (const Vertex3D& v : asset->vertices) {
+  asset->bboxMin = asset->bboxMax = vertices[0].position;
+  for (const Vertex3D& v : vertices) {
     asset->bboxMin = glm::min(asset->bboxMin, v.position);
     asset->bboxMax = glm::max(asset->bboxMax, v.position);
   }
 
-  const VkDeviceSize vertexBufferSize =
-      sizeof(asset->vertices[0]) * asset->vertices.size();
-  const VkDeviceSize indexBufferSize =
-      sizeof(asset->indices[0]) * asset->indices.size();
+  const VkDeviceSize vertexBufferSize = sizeof(vertices[0]) * vertices.size();
+  const VkDeviceSize indexBufferSize = sizeof(uint32_t) * indices.size();
 
   // Every CreateBuffer here used to drop its bool. On an allocation failure
   // the out-params were left UNINITIALIZED and handed straight to
@@ -1201,7 +1205,7 @@ bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset) {
     return batch.Upload(size, src, usage, m_bufferPool, outBuffer, outMemory);
   };
 
-  if (!uploadViaStaging(vertexBufferSize, asset->vertices.data(),
+  if (!uploadViaStaging(vertexBufferSize, vertices.data(),
                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, asset->vertexBuffer,
                         asset->vertexBufferMemory)) {
     LOG_ERROR("MeshRenderer: vertex buffer upload failed ({} bytes)",
@@ -1213,17 +1217,19 @@ bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset) {
     // continues with one extra submit.
     batch.Flush();
     DestroyAssetBuffers(asset);
+    asset->vertexCount = asset->indexCount = 0; // nothing to draw
     return false;
   }
 
-  if (!asset->indices.empty() &&
-      !uploadViaStaging(indexBufferSize, asset->indices.data(),
+  if (!indices.empty() &&
+      !uploadViaStaging(indexBufferSize, indices.data(),
                         VK_BUFFER_USAGE_INDEX_BUFFER_BIT, asset->indexBuffer,
                         asset->indexBufferMemory)) {
     LOG_ERROR("MeshRenderer: index buffer upload failed ({} bytes)",
               indexBufferSize);
     batch.Flush(); // see above: the vertex copy is still pending
     DestroyAssetBuffers(asset);
+    asset->vertexCount = asset->indexCount = 0;
     return false;
   }
 

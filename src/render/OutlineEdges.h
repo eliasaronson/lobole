@@ -46,6 +46,14 @@ struct EdgeAdjacency {
   }
 };
 
+// The heap the adjacency holds: what keeping one costs.
+inline size_t AdjacencyBytes(const EdgeAdjacency& a) {
+  return a.triNormal.capacity() * sizeof(glm::vec3) +
+         a.triCentroid.capacity() * sizeof(glm::vec3) +
+         a.smoothEdges.capacity() * sizeof(EdgeAdjacency::SmoothEdge) +
+         a.staticIndices.capacity() * sizeof(uint32_t);
+}
+
 // Builds adjacency from a triangle mesh. `positions` walks `positionCount`
 // vertices `positionStride` bytes apart (pass sizeof(Vertex3D) to read
 // positions straight out of a renderer vertex array). Internal edges whose
