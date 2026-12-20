@@ -5155,9 +5155,11 @@ def plumbing(D, g):
          (0, 1, 0), [(705.0, 326.7, 200.0), (790.0, 320.0, 145.0)],
          rtype=M34,
          joint_a=(P, po[0]), joint_b=(BU, un[ZU[1]][0]))
-    # the lower union -> the tee
+    # the lower union -> the tee (its via 9 mm aft of the union: at 7 the
+    # moulded bend passed the TS bay front plate's edge 2.33 mm off, under
+    # the 2.5 it keeps; at 9 2.76, bending on 30 mm)
     hose(D, "hose inverter to tee", H34, un[ZU[0]], (0, 1, 0), t_in,
-         (-1, 0, 0), [(XU + 7.0, 290.0, ZU[0])], rtype=M34,
+         (-1, 0, 0), [(XU + 9.0, 290.0, ZU[0])], rtype=M34,
          joint_a=(BU, un[ZU[0]][0]),
          joint_b=(TE, t_in[0]))
     # the tee -> each motor: at the rear the supply into the end cap's
