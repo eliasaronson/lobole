@@ -1796,7 +1796,11 @@ TEST_CASE("A distance of zero is refused, not solved", "[solver][flip]") {
 // construction circle centred on the end of a line 100 long: the line
 // driven to 400 came back with all six corners on one point -- every
 // constraint met, the sides all equal at zero -- and was accepted. A
-// collapse now sends the edit into continuation as a flip does.
+// collapse now sends the edit into continuation as a flip does. Driven to
+// 10000 every step continuation could afford still collapsed it, and the
+// edit was refused, "would collapse line N to a point": a solve that
+// collapses is now solved again from a seed that carries the hexagon with
+// the circle's centre.
 TEST_CASE("A length edit does not collapse a hexagon tied to the line's end",
           "[solver][flip]") {
   using K = sketch::ConstraintKind;
@@ -1826,21 +1830,8 @@ TEST_CASE("A length edit does not collapse a hexagon tied to the line's end",
     s.constraints.push_back({K::Equal, {hex[0], 0}, {hex[k], 0}});
   s.constraints.push_back({K::Distance, {line, 0}, {line, 1}, cx});
   const size_t length = s.constraints.size() - 1;
-  // 400 is carried; 10000 (a hundred times the line, three hundred the
-  // hexagon) collapses at every step continuation can afford, and is
-  // refused naming the collapse -- never kept collapsed.
-  {
-    const EditRun far = RunEdit(s, {{length, 10000.0}});
-    if (!far.edit.Accepted())
-      CHECK_THAT(far.edit.refusal,
-                 Catch::Matchers::ContainsSubstring("to a point"));
-    else
-      for (uint32_t h : hex) {
-        const auto& l = std::get<sketch::Line>(far.editOut[s.IndexOfEntity(h)]);
-        CHECK_THAT(glm::length(l.b - l.a), WithinRel(R, 1e-6));
-      }
-  }
-  for (const double to : {400.0}) {
+  // 400; 10000 is a hundred times the line and three hundred the hexagon.
+  for (const double to : {400.0, 10000.0}) {
     INFO("length " << to);
     const EditRun run = RunEdit(s, {{length, to}});
     REQUIRE(run.plain.ok);

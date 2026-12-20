@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -382,6 +383,94 @@ struct Solver::Impl {
         out.push_back(i);
     return out;
   }
+  // Puts every point that rides a circle's or an arc's centre -- held on
+  // that curve, or coincident with a point that is -- where `from` had it,
+  // moved by the same step as the centre has moved since `from`. A solve
+  // starts from where its seed has things, and the nearest answer for a
+  // hexagon held on a circle whose centre an edit carried far off is to
+  // slide all six corners to the circle's nearest point; seeded carried
+  // whole, it is already solved. False when nothing rides a centre that
+  // moved.
+  bool CarryRiders(const Snapshot& from) {
+    std::map<double*, double> was;
+    for (const auto& [p, v] : from)
+      was[p] = v;
+    // Coincident points move together: one group each.
+    std::map<GCS::Point*, GCS::Point*> parent;
+    const std::function<GCS::Point*(GCS::Point*)> root = [&](GCS::Point* q) {
+      auto it = parent.find(q);
+      if (it == parent.end() || it->second == q)
+        return q;
+      return it->second = root(it->second);
+    };
+    const auto refused = [&](size_t k) {
+      return std::any_of(unsupported.begin(), unsupported.end(),
+                         [&](const Unsupported& u) { return u.index == k; });
+    };
+    std::map<GCS::Point*, GCS::Point*> onCentre; // point -> the centre
+    for (size_t k = 0; k < constraints.size(); k++) {
+      const Constraint& con = constraints[k];
+      if (refused(k))
+        continue;
+      if (con.kind == ConstraintKind::Coincident) {
+        GCS::Point* a = Resolve(con.a);
+        GCS::Point* b = Resolve(con.b);
+        if (a != nullptr && b != nullptr)
+          parent[root(a)] = root(b);
+      } else if (con.kind == ConstraintKind::PointOnLine) {
+        GCS::Point* a = Resolve(con.a);
+        GCS::Point* centre = nullptr;
+        if (const auto c = circleOf.find(con.b.entity); c != circleOf.end())
+          centre = &circles[static_cast<size_t>(c->second)].center;
+        else if (const auto r = arcOf.find(con.b.entity); r != arcOf.end())
+          centre = &arcs[static_cast<size_t>(r->second)].center;
+        if (a != nullptr && centre != nullptr)
+          onCentre[a] = centre;
+      }
+    }
+    // Each group's one centre (none, or two that disagree: not a rider).
+    std::map<GCS::Point*, GCS::Point*> centreOf;
+    std::set<GCS::Point*> ambiguous;
+    for (const auto& [pt, centre] : onCentre) {
+      GCS::Point* g = root(pt);
+      const auto it = centreOf.find(g);
+      if (it == centreOf.end())
+        centreOf[g] = centre;
+      else if (it->second->x != centre->x || it->second->y != centre->y)
+        ambiguous.insert(g);
+    }
+    for (GCS::Point* g : ambiguous)
+      centreOf.erase(g);
+    // How far a centre moved: its own step, or, riding a centre itself,
+    // that one's.
+    const auto value = [&](double* p) {
+      const auto it = was.find(p);
+      return it == was.end() ? *p : it->second;
+    };
+    std::map<GCS::Point*, glm::dvec2> moved;
+    const std::function<glm::dvec2(GCS::Point*, int)> step =
+        [&](GCS::Point* c, int depth) -> glm::dvec2 {
+      const auto rides = centreOf.find(root(c));
+      if (depth < 8 && rides != centreOf.end() && rides->second != c)
+        return step(rides->second, depth + 1);
+      return {*c->x - value(c->x), *c->y - value(c->y)};
+    };
+    bool any = false;
+    for (GCS::Point& gp : gcsPoints) {
+      const auto it = centreOf.find(root(&gp));
+      if (it == centreOf.end() || fixedParams.count(gp.x) ||
+          fixedParams.count(gp.y))
+        continue;
+      const glm::dvec2 d = step(it->second, 0);
+      if (d == glm::dvec2(0.0))
+        continue;
+      *gp.x = value(gp.x) + d.x;
+      *gp.y = value(gp.y) + d.y;
+      any = true;
+    }
+    return any;
+  }
+
   void ResetDragGuard() {
     dragSigns = Signs();
     dragPrevTarget.assign(dragTarget.begin(), dragTarget.end());
@@ -1635,6 +1724,28 @@ EditOutcome Solver::SolveValueEdit(const std::vector<ValueChange>& asked) {
   const std::vector<double> e0 = im.Extents();
   std::vector<size_t> collapsed;
 
+  // A solve that collapsed a line or a circle, solved again from a seed
+  // that carries whatever rides a moved centre (Impl::CarryRiders) from
+  // `from`. True when that one keeps every orientation and extent clear
+  // where `from` had them; false with the solver at `from`, its reference
+  // too.
+  const auto carried = [&](const Impl::Snapshot& from,
+                           const std::vector<int>& signsFrom,
+                           const std::vector<double>& extentsFrom) {
+    if (!im.CarryRiders(from))
+      return false;
+    im.sys.initSolution();
+    const SolveResult r = im.RunSolve();
+    if (r.ok && Impl::Turned(signsFrom, im.Signs()).empty() &&
+        Impl::Collapsed(extentsFrom, im.Extents()).empty()) {
+      out.solve = r;
+      return true;
+    }
+    Impl::Put(from);
+    im.sys.initSolution();
+    return false;
+  };
+
   // One jump: an ordinary edit costs one solve and the check.
   out.solve = im.RunSolve();
   std::vector<size_t> turned;
@@ -1642,6 +1753,10 @@ EditOutcome Solver::SolveValueEdit(const std::vector<ValueChange>& asked) {
     turned = Impl::Turned(s0, im.Signs());
     collapsed = Impl::Collapsed(e0, im.Extents());
     if (turned.empty() && collapsed.empty()) {
+      out.reached = true;
+      return out;
+    }
+    if (turned.empty() && carried(pre, s0, e0)) {
       out.reached = true;
       return out;
     }
@@ -1680,6 +1795,11 @@ EditOutcome Solver::SolveValueEdit(const std::vector<ValueChange>& asked) {
         tr = Impl::Turned(signsAt, signs);
         extents = im.Extents();
         gone = Impl::Collapsed(extentsAt, extents);
+        if (tr.empty() && !gone.empty() && carried(at, signsAt, extentsAt)) {
+          signs = im.Signs();
+          extents = im.Extents();
+          gone.clear();
+        }
       }
       if (r.ok && tr.empty() && gone.empty()) {
         t = tn;

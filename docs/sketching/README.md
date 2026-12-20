@@ -1425,9 +1425,18 @@ after a solve sends the one jump into continuation, and a step that
 collapses one is undone. A regular hexagon inscribed in a construction
 circle centred on the end of a line 100 long, the line driven to 400: the
 one jump put all six corners on one point -- every constraint met, the
-sides all equal at zero -- and was accepted; continuation carries it whole.
-Driven to 10000, every step continuation can afford collapses it, and the
-edit is refused, "would collapse line N to a point" (`[flip]`).
+sides all equal at zero -- and was accepted. Every solve starts from its
+seed, and the nearest answer for points left far behind is to slide them
+all to the circle's nearest point, so a solve that collapses something is
+solved once more from a seed that **carries the riders**: every point held
+on a circle or an arc, or coincident with one that is, goes where the step
+started it, moved as far as that curve's centre moved in the collapsed
+solve (a centre that rides another centre moves with that one; a point on
+two curves whose centres disagree is not carried). The hexagon then
+follows the line's end whole, to 400 and to 10000 alike, in the one jump
+and a retry. What that retry still leaves collapsed sends the edit into
+continuation, whose steps retry a collapse the same way, and an edit continuation cannot carry without a
+collapse is refused, "would collapse line N to a point" (`[flip]`).
 
 #### A distance of zero
 
