@@ -480,14 +480,19 @@ FilletPasses(const Body& body, const std::vector<int>& indices) {
   std::vector<int> placed;
   for (const topo::BlendContour& c :
        topo::EdgeBlendContours(body.shape, indices, EdgeBlendOp::Fillet)) {
-    int all = 2; // 2: nothing seen yet
+    // A contour is convex when its edges are convex or tangent (a round
+    // running on across a smooth seam), concave likewise; one of both
+    // kinds, or of tangent edges only, is neither.
+    bool hasConvex = false, hasConcave = false;
     std::vector<int> picked;
     for (const int e : c.edges) {
       const int k = kind(e);
-      all = all == 2 ? k : (all == k ? all : 0);
+      hasConvex = hasConvex || k == 1;
+      hasConcave = hasConcave || k == -1;
       if (std::find(indices.begin(), indices.end(), e) != indices.end())
         picked.push_back(e);
     }
+    const int all = hasConvex == hasConcave ? 0 : hasConvex ? 1 : -1;
     std::vector<int>& into = all == 1 ? convex : all == -1 ? concave : either;
     for (const int e : picked)
       if (std::find(placed.begin(), placed.end(), e) == placed.end()) {
@@ -872,6 +877,9 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     // builds, inside three times what the one build cost.
     if (op == EdgeBlendOp::Fillet)
       if (const auto passes = FilletPasses(*body, indices)) {
+        LOG_INFO("FilletFeature '{}': one build not kept; in two passes, "
+                 "{} convex and {} concave edges",
+                 m_name, (*passes)[0][0].size(), (*passes)[0][1].size());
         fit::Budget budget(fit::ThreadCpuS() - singleStart);
         CADShape out;
         ElementMap named;
@@ -886,10 +894,22 @@ bool FilletFeature::Execute(RegenContext& ctx) {
                 named = body->elementMap;
                 fail = {};
               }
-              if (!stageOnto(out, named, stages[static_cast<size_t>(k)], k == 0,
-                             merges, err, fail))
+              const char* first =
+                  order == PassOrder::ConvexFirst ? "convex" : "concave";
+              const auto& edgesNow = stages[static_cast<size_t>(k)];
+              if (!stageOnto(out, named, edgesNow, k == 0, merges, err, fail)) {
+                LOG_INFO("FilletFeature '{}': {} first, pass {} of {} edges "
+                         "did not build: {}",
+                         m_name, first, k + 1, edgesNow.size(), err);
                 return false;
-              return k == 0 || unkept(out, asked).empty();
+              }
+              if (k == 0)
+                return true;
+              const std::string no = unkept(out, asked);
+              if (!no.empty())
+                LOG_INFO("FilletFeature '{}': {} first, not kept: {}", m_name,
+                         first, no);
+              return no.empty();
             },
             [&] { return budget.Spent(); });
         if (tried.kept) {
@@ -900,9 +920,9 @@ bool FilletFeature::Execute(RegenContext& ctx) {
                            "build of all of them fails); for the other corner "
                            "make two Fillets, the concave first"
                          : "built in two passes, the concave rounds first (one "
-                           "build of all of them fails, and so does the convex "
-                           "first); for the other corner make two Fillets, "
-                           "the convex first");
+                           "build of all of them fails, as do the convex "
+                           "rounds first); for the other corner make two "
+                           "Fillets, the convex first");
           return true;
         }
         if (tried.stopped)

@@ -24,6 +24,7 @@
 #include "core/features/OffsetFaceFeature.h"
 #include "core/features/RibFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/io/Serialization.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -413,4 +414,97 @@ TEST_CASE("Every feature with a fit field is in the list a refusal names",
     INFO(type << " is in fit::FitFeatureTypes but answers no FitParams");
     CHECK(std::find(found.begin(), found.end(), type) != found.end());
   }
+}
+
+// A Fillet only two passes build (docs/modeling/README.md#a-mixed-fillet-is-
+// tried-in-two-passes), from the action matrix's body.fillet_all: every
+// sharp edge of the thread-flank golden's body rounded 0.236079, where the
+// one build of all 42 is not a solid to keep, and neither kind builds alone
+// but the one the order puts first.
+TEST_CASE("A fillet only two passes build keeps that and says the order",
+          "[fillet][fit]") {
+  auto loaded = DocumentIO::Load((std::filesystem::path(TestSourceDir()) /
+                                  "tests" / "golden" / "v173-thread-flank.json")
+                                     .string());
+  REQUIRE(loaded.has_value());
+  Document& doc = **loaded;
+  REQUIRE(doc.Regenerate());
+  const double r = 0.236079;
+  const std::vector<std::string> names = {
+      "1/face0;G2[1/face0;M2|2/face28;M2].0",
+      "1/face0;G2[1/face0;M2|2/face34;M2]",
+      "1/face0;G2[1/face0;M2|2/face36;M2]",
+      "1/face0;G2[1/face0;M2|2/face30;M2].0",
+      "1/face1;U0;M2",
+      "1/face0;G2[1/face1;M2|2/face34;M2]",
+      "1/face0;G2[1/face0;M2|2/face40;M2]",
+      "1/face0;G2[1/face0;M2|1/face1;M2]",
+      "2/face34;U1",
+      "1/face0;G2[1/face0;M2|2/face22;M2].0",
+      "2/face28;U1",
+      "1/face0;G2[1/face0;M2|2/face28;M2].1",
+      "1/face0;G2[1/face0;M2|2/face30;M2].1",
+      "1/face0;G2[1/face0;M2|2/face24;M2].0",
+      "2/face30;U1",
+      "2/face36;U1;M2",
+      "1/face1;G2[1/face0;M2|2/face41;M2].0",
+      "1/face1;G2[2/face36;M2|2/face40;M2]",
+      "1/face1;G2[1/face0;M2|2/face41;M2].1",
+      "2/face40;U1;M2",
+      "2/face24;U1",
+      "1/face0;G2[1/face0;M2|2/face16;M2].0",
+      "2/face22;U1",
+      "1/face0;G2[1/face0;M2|2/face22;M2].1",
+      "1/face0;G2[1/face0;M2|2/face24;M2].1",
+      "1/face0;G2[1/face0;M2|2/face18;M2].0",
+      "2/face18;U1",
+      "1/face0;G2[1/face0;M2|2/face10;M2]",
+      "2/face16;U1",
+      "1/face0;G2[1/face0;M2|2/face16;M2].1",
+      "1/face0;G2[1/face0;M2|2/face18;M2].1",
+      "1/face0;G2[1/face0;M2|2/face12;M2]",
+      "2/face12;U1",
+      "2/face10;U1;M2",
+      "1/face2;G2[1/face0;M2|2/face11;M2].0",
+      "1/face0;G2[1/face0;M2|1/face2;M2]",
+      "1/face2;U0;M2",
+      "1/face0;G2[1/face2;M2|2/face12;M2]",
+      "1/face0;G2[1/face0;M2|2/face6;M2]",
+      "2/face11;U0;M2",
+      "1/face2;G2[2/face10;M2|2/face6;M2]",
+      "1/face2;G2[1/face0;M2|2/face11;M2].1"};
+  std::vector<ElementRef> refs;
+  for (const std::string& n : names)
+    refs.push_back({1, n});
+  const Body base = doc.GetBodies().at(0);
+  std::vector<int> indices;
+  for (const std::string& n : names) {
+    const auto e = base.elementMap.ResolveEdge(n);
+    REQUIRE(e.has_value());
+    indices.push_back(*e);
+  }
+  // Two passes run only where the one build of all of them is not kept:
+  // the warning below is that record.
+  const auto passes = FilletPasses(base, indices);
+  REQUIRE(passes.has_value());
+  doc.AddFeature(std::make_unique<FilletFeature>("All", refs, r));
+  Feature* f = doc.GetFeature(doc.FeatureCount() - 1);
+  INFO(f->GetError());
+  REQUIRE(f->GetError().empty());
+  CHECK_THAT(f->GetWarning(), ContainsSubstring("built in two passes, the "));
+  const bool convexFirst =
+      f->GetWarning().find("the convex rounds first") != std::string::npos;
+  const CADShape& built = doc.GetBodies().at(0).shape;
+  CHECK(Measure::InvalidReasons(built).empty());
+  // Every picked edge rounded, and nothing else: no sharp edge it was given
+  // is left, and the volume moved is a round's, under the reach the feature
+  // holds every blend to (a few mm3 on a part of hundreds).
+  const double moved = built.Volume() - base.shape.Volume();
+  INFO("the rounds moved " << moved << " mm3"
+                           << (convexFirst ? ", convex first"
+                                           : ", concave first"));
+  CHECK(moved != 0.0);
+  CHECK(std::abs(moved) < 0.05 * base.shape.Volume());
+  for (const std::string& n : names)
+    CHECK_FALSE(doc.GetBodies().at(0).elementMap.ResolveEdge(n).has_value());
 }
