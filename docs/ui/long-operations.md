@@ -360,7 +360,8 @@ Every import that is not a sketch's is one `import` job
 File › Import of any STEP, IGES, STL, OBJ, PLY, glTF or BREP, the `import_step` RPC,
 and `--file` at startup in all three modes. An `ImportRequest` carries the
 path, the unit, `keep_origin`, the up axis and turn, the mode (`Auto`: a STEP
-with several instances is an assembly; `Feature`; `Assembly`, which is
+that places parts more than once is an assembly, a part of several bodies
+placed once is not (`ImportedModel::Placements`); `Feature`; `Assembly`, which is
 `as_assembly`), `allowLargeMesh` and an owner (0 for every import: the import is the
 document's, so a client that disconnects -- a timeout, an exit -- does not
 cancel it; it lands whole, and only the reply is dropped, which is what

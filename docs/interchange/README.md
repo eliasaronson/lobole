@@ -1284,19 +1284,53 @@ vendor's model is bought under their part number
 `check_sources` names one whose first feature is an Import as looking
 bought ([part sources](../assemblies/README.md#part-sources)).
 
-A STEP or IGES with several placed instances becomes an assembly
+A STEP or IGES that places parts more than once becomes an assembly
 (`src/core/io/ImportAssembly.{h,cpp}`, `ui::ImportStepAsAssembly` in
 `src/ui/AssemblyActions.cpp`):
 
+- **One part per product, one occurrence per placement.** The reader
+  (`ModelFromXcaf`, `src/cad/CADKernel.cpp`) keys a product on its
+  definition label, so a hundred identical screws are one product placed a
+  hundred times, however deep in sub-assemblies they sit. A product whose
+  shape holds several NAMED solids is ONE part of several bodies
+  (`ProductBodies`): a body is the solids that carry its name (so a body
+  of two solids stays one), an unnamed solid beside them is a body of its
+  own (`<product> <n>`), and each is coloured by its sub-shape, else the
+  product's. The reader lists one entry a body, grouped by
+  `ImportedShape::part`, and the instances placing them together share
+  `ImportedInstance::placement`. A product of unnamed solids stays the one
+  body it always was, so a one-body part of two solids reads back as one.
 - `interchange::BuildAssemblyImportPlan` takes an already-parsed model and
-  writes one `.brep` per unique product, centred at its own origin. Each
-  occurrence's placement composes the instance transform with that centring,
-  so the parts land where the file put them. A non-rigid instance transform
-  imports as its closest rigid placement.
-- Materializing creates one part tab per unique product (an `Import` of its
-  `.brep`, carrying the product's colour on the feature) and one assembly
-  that places them. A hundred identical screws are one part and a hundred
-  occurrences. Names come from the file, made unique among the parts.
+  writes one `.brep` per body of each part, all centred on the whole part.
+  Each occurrence's placement composes the instance transform with that
+  centring, so the parts land where the file put them. A non-rigid instance
+  transform imports as its closest rigid placement.
+- **A reflecting placement is the other hand.** An instance whose transform
+  has a negative determinant (STEP's axis placements cannot say one; an
+  IGES transformation matrix or a mapped item can) places the SAME part as
+  a [mirrored occurrence](../assemblies/README.md#mirrored-occurrences):
+  reflected about the part's XZ plane and placed by the rigid rest. It is
+  its own BOM row, as the other hand the shop makes, and an edit to the
+  part edits both hands. Our own export writes a mirrored occurrence as a
+  product of its own holding the reflected bodies, so that file reads back
+  as two parts, the hands as written.
+- **Sub-assemblies are flattened**: every leaf is placed in the one
+  imported assembly at its composed placement; a part in two copies of a
+  sub-assembly is still one part.
+- Materializing creates one part tab per part (one `Import` of each body's
+  `.brep`, named after the body and carrying its colour; several bodies
+  keep the part's origin, `keep_origin`, so they stay where they are
+  against each other) and one assembly that places them. Names come from
+  the file, made unique among the parts.
+- **Measured on the FS car** (557 products, 1974 placements, 4096 bodies,
+  a 161 MB STEP from `export_step`): `import_step {as_assembly: true}`
+  made 2488 parts and 4096 occurrences, one part a body, in 111 s at
+  1.16 GB peak; it makes 557 parts and 1974 occurrences in 53-68 s at
+  1.25-1.33 GB (two runs, on a machine building other trees).
+  Its BOM has every one of the car's own 551 rows, to the name and the
+  count, and six more: the rod ends' and spherical bearings' inner rings
+  (56 placements), which the car keeps out of its BOM and STEP has no way
+  to say so.
 - The `.brep` files go to `<project>/imported/<name>/`, or, before the
   project has been saved, to `<user state dir>/import-staging/<name>/`. The
   first save into a directory moves staged files into the project and
@@ -1317,10 +1351,11 @@ runs as the `import` background job (`src/ui/ImportJob.{h,cpp}`,
 modal, as `import_step` and `--file` do. The worker reads the file
 (`ImportFeature::ReadModel`, what the feature's own regeneration reads):
 a STEP's parse (no progress available from OpenCASCADE) and transfer (a
-real percentage), a mesh's file, faces and sewing; when a STEP has more than
-one placed instance it extracts the `.brep` files, and the main thread then
-creates the tabs and occurrences a slice per frame. A STEP with one placed
-instance, and any mesh or BREP, becomes an `Import` feature in the part the
+real percentage), a mesh's file, faces and sewing; when a STEP places
+parts more than once (`ImportedModel::Placements`: a part of several bodies
+placed once is one placement) it extracts the `.brep` files, and the main
+thread then creates the tabs and occurrences a slice per frame. A STEP
+placing one part, and any mesh or BREP, becomes an `Import` feature in the part the
 import was started from, seeded with what the worker read (and the volume it
 measured), so the feature does not read it again. The worker touches only
 plain data; every document mutation stays on the main thread. The job can be
@@ -1357,8 +1392,14 @@ XCAF. The RPC and the Export dialog both go through `ui::ExportStep`, so a
 file carries the same structure whichever way it was asked for.
 
 - **A part tab** exports one product named after the tab. One body is the
-  product itself; several make it an assembly of named, coloured body
-  products, because STEP colours attach to products. Derived reference
+  product's shape; several are ONE product whose shape is a compound of
+  their solids, flat, each solid carrying its body's name and colour on
+  its sub-shape (written with `write.stepcaf.subshapes.name`; a name on a
+  compound inside the shape is not written, which is why a body is
+  written as its solids). A body is not a part: written as
+  products of their own, as they once were, every body was a part to a
+  receiving system's BOM and to our own [assembly import](#importing-an-assembly)
+  -- the FS car came back as 2488 parts for its 557. Derived reference
   bodies are never written. `body` narrows the export to one body.
 - **An assembly tab** is built from `assembly::Flatten`, the one tree walk,
   whose `FlatInstance::levels` record the sub-assembly placements above each
@@ -1435,8 +1476,9 @@ are the resource sequence `write.step.sequence` names, which is set to one
 the resource does not define.
 
 **Reading our own files back.** `CADKernel::LoadSTEP` (used by
-`compare_geometry {golden_path}`) returns one shape per placed leaf, so a
-structured multi-body file still yields one shape per body.
+`compare_geometry {golden_path}`) returns one shape per placed leaf, and a
+leaf of several solids as one shape a solid, so a structured multi-body
+file still yields one shape per body.
 
 ## Exporting STL and BREP
 
@@ -1764,8 +1806,8 @@ of the same part labelled as millimetres, and is not pinned.
 
 | where | covers |
 |---|---|
-| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies; a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, an STL of a fuse the kernel got wrong holds the bodies, and bodies that do not meet are not fused |
-| `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
+| `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies, each a named, coloured solid; an assembly read back is one part per product placed per instance (the plan, the tabs, the BOM); a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, an STL of a fuse the kernel got wrong holds the bodies, and bodies that do not meet are not fused |
+| `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences, a reflecting instance placed as the other hand); a several-body part read back body for body, a body of two solids one body, a one-body part of two solids not split; no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |
 | `tests/test_import_align.cpp` `[align]` | a placement's angles read back; composing an alignment is the matrix product; a mesh body and a B-Rep placed (moved vertices, volume, face names kept); the keys written, read and refused; floor on a tilted box as a mesh and as facets, then scaled by a known edge with the floor kept; three points; principal axes; the rim of an open scan on z = 0 with the figure standing; each refusal |

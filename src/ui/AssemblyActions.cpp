@@ -612,13 +612,18 @@ uint64_t MaterializeImportedPart(AppState& state,
   PartSlot& slot = state.parts[static_cast<size_t>(state.activePart)];
   slot.folder = asmName;
   CreateFolder(state, asmName); // register (idempotent) so saves know it
-  auto feature = std::make_unique<ImportFeature>(p.name, p.brepPath);
-  feature->hasColor = p.hasColor;
-  feature->color = p.color;
-  feature->upAxis = p.upAxis; // explicit: a .brep has no header to read
-  feature->turnDeg = p.turnDeg;
-  feature->keepOrigin = p.keepOrigin;
-  state.document->AddFeature(std::move(feature));
+  // One Import a body: each names its body and carries its colour, and
+  // several share the part's centred frame (keepOrigin), so they stay where
+  // the file has them.
+  for (const interchange::PlannedBody& b : p.bodies) {
+    auto feature = std::make_unique<ImportFeature>(b.name, b.brepPath);
+    feature->hasColor = b.hasColor;
+    feature->color = b.color;
+    feature->upAxis = p.upAxis; // explicit: a .brep has no header to read
+    feature->turnDeg = p.turnDeg;
+    feature->keepOrigin = p.keepOrigin;
+    state.document->AddFeature(std::move(feature));
+  }
   return slot.id;
 }
 
@@ -636,7 +641,9 @@ void MaterializeImportedAssembly(AppState& state,
     occ.name = o.name;
     occ.position = o.position;
     occ.orientation = o.orientation;
-    occ.fixed = first; // the first occurrence anchors, as insert-part does
+    occ.mirror = o.mirror; // the other hand
+                           // (docs/assemblies/README.md#mirrored-occurrences)
+    occ.fixed = first;     // the first occurrence anchors, as insert-part does
     first = false;
     state.assembly->AddOccurrence(occ);
   }

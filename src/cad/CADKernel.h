@@ -561,11 +561,24 @@ public:
     // coordinates; `shape` is then empty
     // (docs/interchange/README.md#mesh-bodies).
     std::shared_ptr<const mesh::TriMesh> mesh;
+    // A body of a several-body part. A STEP product whose shape holds
+    // several named solids is ONE part
+    // (docs/interchange/README.md#importing-an-assembly) and reads as one
+    // entry here per body -- the solids that carry one name -- so a part
+    // import makes a body of each: `part` is the index of the part's first
+    // body in `products` (equal = one part) and `partName` the product's
+    // name, while `name` is the body's own. SIZE_MAX: a part of its own.
+    size_t part = SIZE_MAX;
+    std::string partName;
   };
   struct ImportedInstance {
     size_t product = 0;        // index into ImportedModel::products
     glm::dmat4 transform{1.0}; // composed placement (world of the file)
     std::string name;          // instance label name ("" when unnamed)
+    // The instances that place the bodies of one several-body part once
+    // share this: the index of the first of them. SIZE_MAX: a placement of
+    // its own.
+    size_t placement = SIZE_MAX;
   };
   // What a file says about who wrote it, for deciding which axis is up
   // (interchange::DecideUpAxis, docs/interchange/README.md#up-axis). Each
@@ -588,6 +601,15 @@ public:
     // 46,900 triangles"), for the import's reply; empty for anything else.
     std::string representation;
     std::string representationWhy;
+    // How many placements of parts `instances` holds: a several-body part
+    // placed once is one, however many bodies it has.
+    size_t Placements() const {
+      size_t n = 0;
+      for (size_t i = 0; i < instances.size(); i++)
+        if (instances[i].placement == SIZE_MAX || instances[i].placement == i)
+          n++;
+      return n;
+    }
   };
   // How a long STEP read reports itself and how it is stopped. Both hooks are
   // called ON THE READING THREAD, so an implementation that a UI thread also
@@ -655,8 +677,10 @@ public:
     std::string material;
   };
   // A leaf product. One body is written as the product itself; several make
-  // the product an assembly of body products, because STEP colours attach to
-  // products and a part's bodies may differ.
+  // ONE product whose shape is a compound of their solids, each solid named
+  // and coloured as its body on its own sub-shape: a body is not a part,
+  // and a receiving system that read body products counted every body as a
+  // part.
   struct StepPart {
     std::string name;
     std::vector<StepBody> bodies;

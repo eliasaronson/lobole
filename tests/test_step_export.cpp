@@ -16,6 +16,7 @@
 #include "core/Occurrence.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/io/ImportAssembly.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // BuildVisualExportItems
 #include "ui/BodyAppearance.h"
@@ -31,6 +32,7 @@
 #include <BRepGProp.hxx>
 #include <BRep_Builder.hxx>
 #include <GProp_GProps.hxx>
+#include <Interface_Static.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <TDF_Label.hxx>
@@ -40,6 +42,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
 #include <XCAFDoc_ColorTool.hxx>
@@ -52,6 +55,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -128,6 +132,14 @@ struct Node {
     std::shared_ptr<Node> node;
   };
   std::vector<Child> children;
+  // A product of several solids: each body, named and coloured on its
+  // sub-shape (a several-body part is ONE product).
+  struct Body {
+    std::string name;
+    bool hasColor = false;
+    glm::vec3 color{0.0f};
+  };
+  std::vector<Body> bodies;
 };
 
 std::shared_ptr<Node> ReadNode(const Handle(XCAFDoc_ColorTool) & colors,
@@ -142,6 +154,21 @@ std::shared_ptr<Node> ReadNode(const Handle(XCAFDoc_ColorTool) & colors,
     node->color = glm::vec3(qc.Red(), qc.Green(), qc.Blue());
   }
   node->isAssembly = XCAFDoc_ShapeTool::IsAssembly(def);
+  const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(def);
+  if (!node->isAssembly && shape.ShapeType() == TopAbs_COMPOUND) {
+    Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(def);
+    for (TopoDS_Iterator it(shape); it.More(); it.Next()) {
+      Node::Body body;
+      TDF_Label sub;
+      if (shapes->FindSubShape(def, it.Value(), sub))
+        body.name = LabelName(sub);
+      if (colors->GetColor(it.Value(), XCAFDoc_ColorSurf, qc)) {
+        body.hasColor = true;
+        body.color = glm::vec3(qc.Red(), qc.Green(), qc.Blue());
+      }
+      node->bodies.push_back(body);
+    }
+  }
   if (node->isAssembly) {
     TDF_LabelSequence comps;
     XCAFDoc_ShapeTool::GetComponents(def, comps);
@@ -164,6 +191,7 @@ std::shared_ptr<Node> ReadStepTree(const std::string& path) {
   STEPCAFControl_Reader reader;
   reader.SetNameMode(Standard_True);
   reader.SetColorMode(Standard_True);
+  Interface_Static::SetIVal("read.stepcaf.subshapes.name", 1);
   REQUIRE(reader.ReadFile(path.c_str()) == IFSelect_RetDone);
   REQUIRE(reader.Transfer(doc));
   Handle(XCAFDoc_ShapeTool) shapes =
@@ -291,13 +319,14 @@ TEST_CASE("an assembly exports as its tree: each part once, placed by "
   CHECK_THAT(b2InRight.X(), WithinAbs(-100.0, 1e-4)); // (5,0,0) turned 90°
   CHECK_THAT(b2InRight.Y(), WithinAbs(5.0, 1e-4));
 
-  // A multi-body part is a product of named body products, each coloured
-  // as the viewport draws it.
+  // A multi-body part is ONE product: its bodies are its solids, each named
+  // and coloured as the viewport draws it -- not products of their own,
+  // which a receiving system's BOM counted as parts.
   CHECK(p.node->name == "Plate");
-  REQUIRE(p.node->isAssembly);
-  REQUIRE(p.node->children.size() == 2);
-  const Node::Child& top = ChildNamed(*p.node, "Top");
-  ChildNamed(*p.node, "Bottom");
+  CHECK_FALSE(p.node->isAssembly);
+  REQUIRE(p.node->bodies.size() == 2);
+  CHECK(p.node->bodies[0].name == "Top");
+  CHECK(p.node->bodies[1].name == "Bottom");
 
   // Colours are what the screen shows: resolved by the one resolver the
   // renderers use, the palette seeded from the part as the assembly tab
@@ -308,7 +337,8 @@ TEST_CASE("an assembly exports as its tree: each part once, placed by "
   REQUIRE(plateDoc != nullptr);
   const glm::vec3 steel =
       ui::ResolveBodyLook(plateDoc->GetBodies()[0], palette).Color();
-  CheckColor(*top.node, steel);
+  REQUIRE(p.node->bodies[0].hasColor);
+  CHECK_THAT(p.node->bodies[0].color.g, WithinAbs(steel.g, 1.0 / 255));
 
   // Millimetres, said explicitly.
   CHECK_THAT(Slurp(path), ContainsSubstring("SI_UNIT(.MILLI.,.METRE.)"));
@@ -326,6 +356,78 @@ TEST_CASE("an assembly exports as its tree: each part once, placed by "
   std::filesystem::remove(path);
 }
 
+// An assembly import makes one part per PRODUCT, placed once per instance
+// (docs/interchange/README.md#importing-an-assembly): the car's STEP came
+// back as 2488 parts for its 557, because a several-body part was written as
+// an assembly of body products and each body read back as a part.
+TEST_CASE("an assembly read back is one part per product, placed per "
+          "instance",
+          "[step][export][import][assembly]") {
+  Rig rig;
+  const std::string path = TempPath("designer_step_rig_back.step");
+  REQUIRE(ui::ExportStep(rig.state, nullptr, -1, path));
+  const auto dir = std::filesystem::temp_directory_path() / "lobole_rig_back";
+  std::filesystem::remove_all(dir);
+
+  const auto plan = interchange::BuildAssemblyImportPlan(
+      path, dir.string(), interchange::UpAxis::None);
+  REQUIRE(plan.error.empty());
+  std::map<std::string, const interchange::PlannedPart*> parts;
+  for (const auto& p : plan.parts)
+    parts[p.name] = &p;
+  REQUIRE(parts.size() == 2);
+  REQUIRE(parts.count("Bolt"));
+  REQUIRE(parts.count("Plate"));
+  // The plate is one part of its two bodies, each named and coloured.
+  const interchange::PlannedPart& plate = *parts["Plate"];
+  REQUIRE(plate.bodies.size() == 2);
+  CHECK(plate.bodies[0].name == "Top");
+  CHECK(plate.bodies[1].name == "Bottom");
+  size_t palette = static_cast<size_t>(rig.plate);
+  const glm::vec3 steel =
+      ui::ResolveBodyLook(ui::PartDocById(rig.state, rig.plate)->GetBodies()[0],
+                          palette)
+          .Color();
+  REQUIRE(plate.bodies[0].hasColor);
+  CHECK_THAT(plate.bodies[0].color.g, WithinAbs(steel.g, 1.0 / 255));
+  REQUIRE(parts["Bolt"]->bodies.size() == 1);
+  CHECK(parts["Bolt"]->bodies[0].hasColor);
+  // Two bolts per bracket, twice, and Loose; a plate per bracket.
+  std::map<std::string, int> placed;
+  for (const auto& o : plan.occurrences)
+    placed[plan.parts[o.part].name]++;
+  CHECK(placed["Bolt"] == 5);
+  CHECK(placed["Plate"] == 2);
+  CHECK(plan.occurrences.size() == 7);
+
+  // Materialized: one tab per part, the plate's bodies where the plate
+  // has them, and the BOM counts what the rig's does.
+  rig.state.projectPath = dir.string(); // the sidecars stay out of ~/.local
+  const size_t tabsBefore = rig.state.parts.size();
+  std::string error;
+  REQUIRE(ui::ImportStepAsAssembly(rig.state, path, &error,
+                                   interchange::UpAxis::None));
+  CHECK(rig.state.parts.size() == tabsBefore + 3); // two parts, an assembly
+  std::map<std::string, int> counted;
+  for (const ui::BomRow& row : ui::ComputeBom(rig.state).rows)
+    counted[row.partName] += row.quantity;
+  CHECK(counted == std::map<std::string, int>{{"Bolt", 5}, {"Plate", 2}});
+  const Document* back = nullptr;
+  for (const auto& slot : rig.state.parts)
+    if (slot.name == "Plate" && slot.id != rig.plate)
+      back = ui::PartDocById(rig.state, slot.id);
+  REQUIRE(back != nullptr);
+  REQUIRE(back->GetBodies().size() == 2);
+  glm::dvec3 tmin, tmax, bmin, bmax;
+  back->GetBodies()[0].shape.GetBoundingBox(tmin, tmax);
+  back->GetBodies()[1].shape.GetBoundingBox(bmin, bmax);
+  CHECK(back->GetBodies()[0].name == "Top");
+  CHECK_THAT(tmin.z - bmin.z, WithinAbs(5.0, 1e-4)); // still 5 mm apart
+  CHECK_THAT(back->GetBodies()[0].shape.Volume(), WithinAbs(200.0, 1e-3));
+  std::filesystem::remove(path);
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("a part exports as one named product of its bodies",
           "[step][export]") {
   ui::AppState state = MakeHeadlessState();
@@ -340,9 +442,10 @@ TEST_CASE("a part exports as one named product of its bodies",
     CHECK(counts->bodies == 2);
     const std::shared_ptr<Node> root = ReadStepTree(path);
     CHECK(root->name == "Plate");
-    REQUIRE(root->children.size() == 2);
-    CHECK(ChildNamed(*root, "Top").node->name == "Top");
-    ChildNamed(*root, "Bottom");
+    CHECK_FALSE(root->isAssembly);
+    REQUIRE(root->bodies.size() == 2);
+    CHECK(root->bodies[0].name == "Top");
+    CHECK(root->bodies[1].name == "Bottom");
     std::vector<CADShape> leaves;
     REQUIRE(CADKernel::Instance().LoadSTEP(path, leaves));
     CHECK(leaves.size() == 2); // a flat reader saw ONE compound here

@@ -112,6 +112,7 @@
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_TShape.hxx>
 #include <algorithm>
@@ -2323,6 +2324,19 @@ CADShape CADKernel::CreateCone(const glm::dvec3& center,
   return CADShape();
 }
 
+namespace {
+// One body of a product of several (ProductBodies, below).
+struct ProductBody {
+  std::string name;
+  std::vector<TopoDS_Shape> solids;
+};
+std::vector<ProductBody> ProductBodies(const Handle(XCAFDoc_ShapeTool) & tool,
+                                       const TDF_Label& def,
+                                       const TopoDS_Shape& whole,
+                                       const std::string& productName);
+TopoDS_Shape ShapeOf(const ProductBody& body);
+} // namespace
+
 bool CADKernel::LoadSTEP(const std::string& filename,
                          std::vector<CADShape>& shapes) {
   shapes.clear();
@@ -2337,6 +2351,8 @@ bool CADKernel::LoadSTEP(const std::string& filename,
   std::scoped_lock exchange(DataExchangeMutex()); // XcafDocument.h
   XcafDocument doc;
   STEPCAFControl_Reader reader;
+  // A body of a several-body part is named on its solid (SaveSTEPModel).
+  Interface_Static::SetIVal("read.stepcaf.subshapes.name", 1);
   if (reader.ReadFile(filename.c_str()) != IFSelect_RetDone)
     return false;
   try {
@@ -2360,8 +2376,16 @@ bool CADKernel::LoadSTEP(const std::string& filename,
           return;
         }
         const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(def);
-        if (!shape.IsNull())
+        if (shape.IsNull())
+          return;
+        // A part of several bodies is one product of several named solids:
+        // one shape a body, as ModelFromXcaf reads it.
+        const std::vector<ProductBody> bodies =
+            ProductBodies(tool, def, shape, "");
+        if (bodies.empty())
           shapes.push_back(CADShape(shape.Moved(here)));
+        for (const ProductBody& b : bodies)
+          shapes.push_back(CADShape(ShapeOf(b).Moved(here)));
       };
   TDF_LabelSequence roots;
   tool->GetFreeShapes(roots);
@@ -2388,6 +2412,79 @@ std::string XcafLabelName(const TDF_Label& label) {
     return out;
   }
   return {};
+}
+
+// The bodies of a product whose shape holds several, as SaveSTEPModel
+// writes a part of several bodies: ONE product whose shape is a compound of
+// the bodies' solids, each named (and coloured) on its sub-shape. A body is
+// the solids that carry its name, so a body of two solids stays one body;
+// a solid without a name is a body of its own, named `<product> <n>`. Empty
+// when no solid is named: a product of unnamed solids stays the one body it
+// always was (a single body of two solids round-trips as one).
+std::vector<ProductBody> ProductBodies(const Handle(XCAFDoc_ShapeTool) & tool,
+                                       const TDF_Label& def,
+                                       const TopoDS_Shape& whole,
+                                       const std::string& productName) {
+  if (whole.IsNull() || whole.ShapeType() != TopAbs_COMPOUND)
+    return {};
+  std::vector<TopoDS_Shape> leaves;
+  std::function<void(const TopoDS_Shape&)> flatten =
+      [&](const TopoDS_Shape& c) {
+        for (TopoDS_Iterator it(c); it.More(); it.Next())
+          if (it.Value().ShapeType() == TopAbs_COMPOUND)
+            flatten(it.Value());
+          else
+            leaves.push_back(it.Value());
+      };
+  flatten(whole);
+  // Bodies are solids (or a surface body's shells): a product of faces --
+  // an IGES quilt, its trimmed surfaces named one by one -- is one surface
+  // to sew, never a body a face.
+  const bool bodiesOnly =
+      std::all_of(leaves.begin(), leaves.end(), [](const TopoDS_Shape& l) {
+        return l.ShapeType() == TopAbs_SOLID ||
+               l.ShapeType() == TopAbs_COMPSOLID ||
+               l.ShapeType() == TopAbs_SHELL;
+      });
+  if (leaves.size() < 2 || !bodiesOnly)
+    return {};
+  std::vector<ProductBody> bodies;
+  bool named = false;
+  for (const TopoDS_Shape& leaf : leaves) {
+    TDF_Label sub;
+    std::string name;
+    if (tool->FindSubShape(def, leaf, sub))
+      name = XcafLabelName(sub);
+    named = named || !name.empty();
+    auto it = name.empty() ? bodies.end()
+                           : std::find_if(bodies.begin(), bodies.end(),
+                                          [&](const ProductBody& b) {
+                                            return b.name == name;
+                                          });
+    if (it == bodies.end())
+      bodies.push_back({name, {leaf}});
+    else
+      it->solids.push_back(leaf);
+  }
+  if (!named)
+    return {};
+  for (size_t k = 0; k < bodies.size(); k++)
+    if (bodies[k].name.empty())
+      bodies[k].name =
+          (productName.empty() ? std::string("Body") : productName) + " " +
+          std::to_string(k + 1);
+  return bodies;
+}
+
+TopoDS_Shape ShapeOf(const ProductBody& body) {
+  if (body.solids.size() == 1)
+    return body.solids.front();
+  BRep_Builder builder;
+  TopoDS_Compound compound;
+  builder.MakeCompound(compound);
+  for (const TopoDS_Shape& s : body.solids)
+    builder.Add(compound, s);
+  return compound;
 }
 
 // A rigid gp_Trsf as a glm placement. glm is column-major: m[col][row];
@@ -2501,10 +2598,28 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
   Handle(XCAFDoc_ColorTool) colors =
       XCAFDoc_DocumentTool::ColorTool(doc->Main());
 
-  // One product entry per unique definition label, keyed by its entry
-  // string — 100 identical screws stay 1 product + 100 instances.
-  std::map<std::string, size_t> productIndex;
-  auto productOf = [&](const TDF_Label& def) -> size_t {
+  const auto colorOf = [&](const TDF_Label& def, const TopoDS_Shape& shape,
+                           CADKernel::ImportedShape& p) {
+    Quantity_Color qc;
+    if (colors->GetColor(def, XCAFDoc_ColorSurf, qc) ||
+        colors->GetColor(def, XCAFDoc_ColorGen, qc) ||
+        colors->GetColor(shape, XCAFDoc_ColorSurf, qc) ||
+        colors->GetColor(shape, XCAFDoc_ColorGen, qc) ||
+        VisColor(materials, def, qc) || FaceColor(shapes, colors, def, qc)) {
+      p.hasColor = true;
+      p.color = glm::vec3(static_cast<float>(qc.Red()),
+                          static_cast<float>(qc.Green()),
+                          static_cast<float>(qc.Blue()));
+    }
+  };
+
+  // One product per unique definition label, keyed by its entry string --
+  // 100 identical screws stay 1 product + 100 instances. A product whose
+  // shape holds several named solids is one part of several bodies
+  // (ProductBodies): an entry a body, named and coloured by its sub-shape,
+  // grouped by `part` (docs/interchange/README.md#importing-an-assembly).
+  std::map<std::string, std::pair<size_t, size_t>> productIndex; // first, n
+  auto productOf = [&](const TDF_Label& def) -> std::pair<size_t, size_t> {
     TCollection_AsciiString entry;
     TDF_Tool::Entry(def, entry);
     const std::string key(entry.ToCString());
@@ -2512,23 +2627,40 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
     if (it != productIndex.end())
       return it->second;
 
+    const TopoDS_Shape whole = shapes->GetShape(def);
     CADKernel::ImportedShape p;
-    p.shape = CADShape(shapes->GetShape(def));
+    p.shape = CADShape(whole);
     p.name = XcafLabelName(def);
-    Quantity_Color qc;
-    if (colors->GetColor(def, XCAFDoc_ColorSurf, qc) ||
-        colors->GetColor(def, XCAFDoc_ColorGen, qc) ||
-        colors->GetColor(shapes->GetShape(def), XCAFDoc_ColorSurf, qc) ||
-        colors->GetColor(shapes->GetShape(def), XCAFDoc_ColorGen, qc) ||
-        VisColor(materials, def, qc) || FaceColor(shapes, colors, def, qc)) {
-      p.hasColor = true;
-      p.color = glm::vec3(static_cast<float>(qc.Red()),
-                          static_cast<float>(qc.Green()),
-                          static_cast<float>(qc.Blue()));
+    colorOf(def, whole, p);
+    const std::vector<ProductBody> bodies =
+        ProductBodies(shapes, def, whole, p.name);
+    const size_t first = out.products.size();
+    if (bodies.empty()) {
+      out.products.push_back(std::move(p));
+      return productIndex.emplace(key, std::make_pair(first, size_t{1}))
+          .first->second;
     }
-    productIndex.emplace(key, out.products.size());
-    out.products.push_back(std::move(p));
-    return out.products.size() - 1;
+    for (const ProductBody& b : bodies) {
+      CADKernel::ImportedShape body;
+      body.shape = CADShape(ShapeOf(b));
+      body.part = first;
+      body.partName = p.name;
+      body.name = b.name;
+      Quantity_Color qc;
+      if (colors->GetColor(b.solids.front(), XCAFDoc_ColorSurf, qc) ||
+          colors->GetColor(b.solids.front(), XCAFDoc_ColorGen, qc)) {
+        body.hasColor = true;
+        body.color = glm::vec3(static_cast<float>(qc.Red()),
+                               static_cast<float>(qc.Green()),
+                               static_cast<float>(qc.Blue()));
+      } else {
+        body.hasColor = p.hasColor;
+        body.color = p.color;
+      }
+      out.products.push_back(std::move(body));
+    }
+    return productIndex.emplace(key, std::make_pair(first, bodies.size()))
+        .first->second;
   };
 
   // Walk the instance tree, composing locations down to leaf products.
@@ -2552,12 +2684,19 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
             visit(comps.Value(i), here, childName);
           }
         } else {
-          CADKernel::ImportedInstance inst;
-          inst.product = productOf(def);
-          inst.transform = TrsfToMat4(here);
-          inst.name =
-              !instName.empty() ? instName : out.products[inst.product].name;
-          out.instances.push_back(std::move(inst));
+          const auto [first, count] = productOf(def);
+          const size_t placement = count > 1 ? out.instances.size() : SIZE_MAX;
+          for (size_t k = 0; k < count; k++) {
+            CADKernel::ImportedInstance inst;
+            inst.product = first + k;
+            inst.transform = TrsfToMat4(here);
+            const auto& product = out.products[inst.product];
+            inst.name = !instName.empty() ? instName
+                        : count > 1       ? product.partName
+                                          : product.name;
+            inst.placement = placement;
+            out.instances.push_back(std::move(inst));
+          }
         }
       };
 
@@ -2615,6 +2754,8 @@ bool CADKernel::LoadSTEPStructured(const std::string& filename,
   STEPCAFControl_Reader reader;
   reader.SetNameMode(Standard_True);
   reader.SetColorMode(Standard_True);
+  // A body of a several-body part is named on its solid (SaveSTEPModel).
+  Interface_Static::SetIVal("read.stepcaf.subshapes.name", 1);
   // No progress hook exists for the parse itself — report it as a phase with
   // an indeterminate fraction rather than pretending to a percentage.
   if (progress != nullptr)
@@ -3421,11 +3562,12 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
                        Quantity_Color(c->r, c->g, c->b, Quantity_TOC_RGB),
                        XCAFDoc_ColorSurf);
   };
-  const auto bodyLabel = [&](const StepBody& b) {
+  // A body as the solid it is written as. XCAF makes a LOCATED shape an
+  // assembly of one placed component, again anonymous ("SOLID"). A body's
+  // location is where it sits in its part, which is exactly what the product
+  // must hold: bake it into the geometry.
+  const auto ready = [](const StepBody& b) {
     TopoDS_Shape shape = b.shape.GetShape();
-    // XCAF makes a LOCATED shape an assembly of one placed component, again
-    // anonymous ("SOLID"). A body's location is where it sits in its part,
-    // which is exactly what the product must hold: bake it into the geometry.
     if (!shape.Location().IsIdentity()) {
       BRepBuilderAPI_Transform bake(shape.Located(TopLoc_Location()),
                                     shape.Location().Transformation(),
@@ -3433,30 +3575,32 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
       if (bake.IsDone())
         shape = bake.Shape();
     }
-    shape = StepReady(shape);
-    TDF_Label label = shapes->AddShape(shape, /*makeAssembly=*/Standard_False);
-    name(label, b.name);
-    paint(label, b.color);
-    // Faces painted apart (v164): a colour on the face's sub-shape label,
-    // which a reader lays over the body's. The bake above copies the shape
-    // but keeps its face order, so the explorer index still names the face.
-    if (!b.faceColors.empty()) {
-      std::map<int, glm::vec3> byIndex(b.faceColors.begin(),
-                                       b.faceColors.end());
-      int i = 0;
-      for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next(), ++i) {
-        const auto it = byIndex.find(i);
-        if (it == byIndex.end())
-          continue;
-        const TDF_Label sub = shapes->AddSubShape(label, ex.Current());
-        if (!sub.IsNull())
-          paint(sub, it->second);
-      }
+    return StepReady(shape);
+  };
+  // Faces painted apart (v164): a colour on the face's sub-shape label,
+  // which a reader lays over the body's. The bake above copies the shape but
+  // keeps its face order, so the explorer index still names the face.
+  const auto paintFaces = [&](const TDF_Label& label, const TopoDS_Shape& body,
+                              const StepBody& b) {
+    if (b.faceColors.empty())
+      return;
+    std::map<int, glm::vec3> byIndex(b.faceColors.begin(), b.faceColors.end());
+    int i = 0;
+    for (TopExp_Explorer ex(body, TopAbs_FACE); ex.More(); ex.Next(), ++i) {
+      const auto it = byIndex.find(i);
+      if (it == byIndex.end())
+        continue;
+      const TDF_Label sub = shapes->AddSubShape(label, ex.Current());
+      if (!sub.IsNull())
+        paint(sub, it->second);
     }
-    return label;
   };
 
-  // Parts first: every placement below refers to one of these labels.
+  // Parts first: every placement below refers to one of these labels. A
+  // part is ONE product: several bodies are one shape of several solids, each
+  // named and coloured on its sub-shape (a body is not a part: written as
+  // products of their own, every body was a part to a receiving system and
+  // to our own import, docs/interchange/README.md#exporting-step).
   std::vector<TDF_Label> partLabels;
   for (const StepPart& part : model.parts) {
     if (part.bodies.empty())
@@ -3464,19 +3608,52 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
     for (const StepBody& b : part.bodies)
       if (!b.shape.IsValid())
         return fail("part \"" + part.name + "\" has an invalid body");
+    std::vector<TopoDS_Shape> bodies;
+    for (const StepBody& b : part.bodies)
+      bodies.push_back(ready(b));
     TDF_Label label;
-    if (part.bodies.size() == 1) {
-      label = bodyLabel(part.bodies.front());
-      name(label, part.name);
+    if (bodies.size() == 1) {
+      label = shapes->AddShape(bodies.front(), /*makeAssembly=*/Standard_False);
+      paint(label, part.bodies.front().color);
+      paintFaces(label, bodies.front(), part.bodies.front());
     } else {
-      label = shapes->NewShape();
-      name(label, part.name);
-      for (const StepBody& b : part.bodies) {
-        const TDF_Label comp =
-            shapes->AddComponent(label, bodyLabel(b), TopLoc_Location());
-        name(comp, b.name);
+      // Each body as its solids, flat: a STEP name or colour attaches to a
+      // solid, not to a compound inside the product's shape (a body a
+      // boolean left as a compound of one solid lost its name). A body of
+      // several solids names each of them, and a reader takes the solids
+      // that share a name as one body (ProductBodies).
+      std::vector<std::vector<TopoDS_Shape>> leaves(bodies.size());
+      std::function<void(const TopoDS_Shape&, std::vector<TopoDS_Shape>&)>
+          flatten = [&](const TopoDS_Shape& c, std::vector<TopoDS_Shape>& to) {
+            if (c.ShapeType() != TopAbs_COMPOUND) {
+              to.push_back(c);
+              return;
+            }
+            for (TopoDS_Iterator it(c); it.More(); it.Next())
+              flatten(it.Value(), to);
+          };
+      BRep_Builder builder;
+      TopoDS_Compound compound;
+      builder.MakeCompound(compound);
+      for (size_t i = 0; i < bodies.size(); i++) {
+        flatten(bodies[i], leaves[i]);
+        for (const TopoDS_Shape& leaf : leaves[i])
+          builder.Add(compound, leaf);
+      }
+      label = shapes->AddShape(compound, /*makeAssembly=*/Standard_False);
+      for (size_t i = 0; i < bodies.size(); i++) {
+        for (const TopoDS_Shape& leaf : leaves[i]) {
+          const TDF_Label sub = shapes->AddSubShape(label, leaf);
+          if (sub.IsNull())
+            return fail("part \"" + part.name + "\": body \"" +
+                        part.bodies[i].name + "\" could not be labelled");
+          name(sub, part.bodies[i].name);
+          paint(sub, part.bodies[i].color);
+        }
+        paintFaces(label, bodies[i], part.bodies[i]);
       }
     }
+    name(label, part.name);
     partLabels.push_back(label);
   }
 
@@ -3528,6 +3705,8 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
 
   STEPCAFControl_Writer writer;
   NoShapeProcessing(writer);
+  // A body's name is its sub-shape's: written on the solid.
+  Interface_Static::SetIVal("write.stepcaf.subshapes.name", 1);
   try {
     if (!writer.Transfer(doc, STEPControl_AsIs))
       return fail("the STEP translator refused the model");

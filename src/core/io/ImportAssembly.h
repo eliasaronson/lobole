@@ -20,15 +20,23 @@
 // tabs/occurrences from the result.
 namespace interchange {
 
-struct PlannedPart {
-  std::string name;     // unique among planned parts ("Widget", "Widget 2")
-  std::string brepPath; // extracted geometry, CENTERED at the part origin
+// One body of a part: an Import feature of its own .brep in the part tab.
+struct PlannedBody {
+  std::string name;     // the solid's name in the file, else the part's
+  std::string brepPath; // extracted geometry, in the PART's centred frame
   bool hasColor = false;
   glm::vec3 color{0.0f};
+};
+
+struct PlannedPart {
+  std::string name; // unique among planned parts ("Widget", "Widget 2")
+  // One per solid of the product: a several-body part is one part. The
+  // geometry is centred on the whole part, so its bodies keep their places.
+  std::vector<PlannedBody> bodies;
   // The import's resolved up axis, carried explicitly: a .brep has no header,
-  // so the part tab stands up on its own. With a turn the part also keeps
-  // the .brep's origin (`keepOrigin`), which is what the occurrence's
-  // R·P·R⁻¹ placement assumes.
+  // so the part tab stands up on its own. With a turn, or with several
+  // bodies, the part also keeps the .brep's origin (`keepOrigin`), which is
+  // what the occurrence's R·P·R⁻¹ placement and the bodies' places assume.
   UpAxis upAxis = UpAxis::None;
   double turnDeg = 0.0;
   bool keepOrigin = false;
@@ -39,6 +47,11 @@ struct PlannedOccurrence {
   std::string name;
   glm::dvec3 position{0.0};
   glm::dquat orientation{1.0, 0.0, 0.0, 0.0};
+  // A placement that reflects (a negative determinant) is the part's other
+  // hand: a mirrored occurrence of the same part, its own BOM row
+  // (docs/assemblies/README.md#mirrored-occurrences), placed by the rigid
+  // rest of the transform.
+  bool mirror = false;
 };
 
 struct AssemblyImportPlan {
@@ -48,12 +61,13 @@ struct AssemblyImportPlan {
   UpDecision up;     // what the whole import was turned by, and why
 };
 
-// Extracts one centered .brep per unique product of an ALREADY-PARSED model
-// into `destDir` (created if missing). Each occurrence's placement composes
-// the instance transform with the centering offset, so materialized parts
-// land exactly where the file put them. Non-rigid instance transforms import
-// at their rigid part (rotation+translation of the closest similarity) — in
-// practice real CAD writes rigid placements only.
+// Extracts one centered .brep per body of each unique product of an
+// ALREADY-PARSED model into `destDir` (created if missing): one part per
+// product, however often it is placed and however many solids it holds. Each
+// occurrence's placement composes the instance transform with the centering
+// offset, so materialized parts land exactly where the file put them. Non-rigid
+// instance transforms import at their rigid part (rotation+translation of the
+// closest similarity) — in practice real CAD writes rigid placements only.
 //
 // `stepPath` names the source in error messages and the log only — nothing is
 // read from it. Parsing is the caller's, because it is by far the expensive

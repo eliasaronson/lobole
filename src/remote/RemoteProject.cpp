@@ -274,8 +274,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "carries product structure: each (part, configuration, material) is ONE "
      "named, coloured product -- \"part (configuration) material\" -- placed "
      "once per occurrence in its configuration, each sub-assembly a nested "
-     "assembly, each body of a multi-body part its own named product; "
-     "millimetres. {body} "
+     "assembly, a multi-body part ONE product whose bodies are its named, "
+     "coloured solids; millimetres. {body} "
      "exports one body of a part. Replies {bodies} (part) or {shapes} "
      "(assembly) — placed body shapes — plus {products} and {instances}. "
      "No `deflection`: STEP is exact, so it is refused.",

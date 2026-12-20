@@ -76,44 +76,74 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
     return plan;
   }
 
-  // One part per product: geometry re-centered at the part origin (parts
-  // model around their own origin; the offset moves into the occurrence).
+  // Parts are products: a product whose shape is several solids reads as
+  // one entry per solid, grouped by `part`, and is ONE part of several
+  // bodies. Each part's geometry is re-centred on the whole part (parts model
+  // around their own origin; the offset moves into the occurrence).
+  const auto partKey = [&](size_t product) {
+    const size_t k = model.products[product].part;
+    return k == SIZE_MAX ? product : k;
+  };
+  std::vector<std::vector<size_t>> bodiesOf(model.products.size());
+  for (size_t i = 0; i < model.products.size(); i++)
+    if (model.products[i].shape.IsValid())
+      bodiesOf[partKey(i)].push_back(i);
+  size_t partsTotal = 0;
+  for (const auto& b : bodiesOf)
+    partsTotal += b.empty() ? 0 : 1;
+
   std::vector<glm::dvec3> centers(model.products.size(), glm::dvec3(0.0));
-  std::vector<bool> productUsable(model.products.size(), false);
+  std::vector<size_t> partOf(model.products.size(), SIZE_MAX);
   std::set<std::string> usedNames;
-  for (size_t i = 0; i < model.products.size(); i++) {
-    const auto& product = model.products[i];
-    if (!product.shape.IsValid())
+  for (size_t key = 0; key < model.products.size(); key++) {
+    const std::vector<size_t>& bodies = bodiesOf[key];
+    if (bodies.empty())
       continue;
+    const auto& first = model.products[key];
+    glm::dvec3 lo(0.0), hi(0.0);
+    for (size_t b = 0; b < bodies.size(); b++) {
+      glm::dvec3 min(0.0), max(0.0);
+      model.products[bodies[b]].shape.GetBoundingBox(min, max);
+      lo = b == 0 ? min : glm::min(lo, min);
+      hi = b == 0 ? max : glm::max(hi, max);
+    }
+    centers[key] = (lo + hi) * 0.5;
 
-    glm::dvec3 min(0.0), max(0.0);
-    product.shape.GetBoundingBox(min, max);
-    centers[i] = (min + max) * 0.5;
-
-    std::string base = !product.name.empty()
-                           ? product.name
+    const std::string& productName =
+        first.part == SIZE_MAX ? first.name : first.partName;
+    std::string base = !productName.empty()
+                           ? productName
                            : "Part " + std::to_string(plan.parts.size() + 1);
     std::string name = base;
     for (int n = 2; usedNames.count(name); n++)
       name = base + " " + std::to_string(n);
     usedNames.insert(name);
 
-    CADShape centered = product.shape.Transformed(glm::dmat4(1.0));
-    centered.Translate(-centers[i]);
-    const std::string brep =
-        (std::filesystem::path(destDir) /
-         (SanitizeStem(name) + "-" + std::to_string(i) + ".brep"))
-            .string();
-    if (!CADKernel::Instance().SaveBREP(brep, centered)) {
-      plan.error = "could not write '" + brep + "'";
-      return plan;
-    }
-    productUsable[i] = true;
     // The part tab turns itself (the .brep is in the file's axes) and keeps
-    // the .brep's origin when it does, so the placement below is exact.
-    plan.parts.push_back({name, brep, product.hasColor, product.color,
-                          plan.up.applied, turnDeg, turned});
-    if (onProduct && !onProduct(i + 1, model.products.size())) {
+    // the .brep's origin when it does, so the placement below is exact; a
+    // part of several bodies keeps it too, each body an Import of its own
+    // that would otherwise centre itself.
+    PlannedPart part{
+        name, {}, plan.up.applied, turnDeg, turned || bodies.size() > 1};
+    for (size_t b : bodies) {
+      const auto& body = model.products[b];
+      CADShape centered = body.shape.Transformed(glm::dmat4(1.0));
+      centered.Translate(-centers[key]);
+      const std::string bodyName =
+          bodies.size() > 1 && !body.name.empty() ? body.name : name;
+      const std::string brep =
+          (std::filesystem::path(destDir) /
+           (SanitizeStem(name) + "-" + std::to_string(b) + ".brep"))
+              .string();
+      if (!CADKernel::Instance().SaveBREP(brep, centered)) {
+        plan.error = "could not write '" + brep + "'";
+        return plan;
+      }
+      part.bodies.push_back({bodyName, brep, body.hasColor, body.color});
+    }
+    partOf[key] = plan.parts.size();
+    plan.parts.push_back(std::move(part));
+    if (onProduct && !onProduct(plan.parts.size(), partsTotal)) {
       plan.error = "import cancelled";
       return plan;
     }
@@ -123,25 +153,33 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
     return plan;
   }
 
-  // Products vector indexes differ from parts once invalid ones are skipped.
-  std::vector<size_t> partOf(model.products.size(), SIZE_MAX);
-  for (size_t i = 0, next = 0; i < model.products.size(); i++)
-    if (productUsable[i])
-      partOf[i] = next++;
-
-  for (const auto& inst : model.instances) {
-    if (inst.product >= partOf.size() || partOf[inst.product] == SIZE_MAX)
+  // The part's other hand: its bodies reflected about its own XZ plane, as a
+  // mirrored occurrence places them (Document::Mirrored).
+  const glm::dmat4 mirrorY = glm::scale(glm::dmat4(1.0), glm::dvec3(1, -1, 1));
+  for (size_t i = 0; i < model.instances.size(); i++) {
+    const auto& inst = model.instances[i];
+    // The bodies of one several-body part placed once are one occurrence.
+    if (inst.placement != SIZE_MAX && inst.placement != i)
+      continue;
+    if (inst.product >= model.products.size())
+      continue;
+    const size_t key = partKey(inst.product);
+    if (partOf[key] == SIZE_MAX)
       continue;
     // Part geometry is centered, so the placement composes the instance
     // transform with the centering offset: world = M * T(center). The part
     // tab holds R * (centred geometry), and the whole file is turned by R,
     // so the occurrence is R * M * T(center) * R^-1.
-    const glm::dmat4 placed =
-        R * inst.transform *
-        glm::translate(glm::dmat4(1.0), centers[inst.product]) *
-        glm::inverse(R);
+    glm::dmat4 placed = R * inst.transform *
+                        glm::translate(glm::dmat4(1.0), centers[key]) *
+                        glm::inverse(R);
     PlannedOccurrence occ;
-    occ.part = partOf[inst.product];
+    // A reflecting placement is the other hand of the same part, not a
+    // rotation: quat_cast of it was a wrong turn, silently.
+    occ.mirror = glm::determinant(glm::dmat3(placed)) < 0.0;
+    if (occ.mirror)
+      placed = placed * mirrorY;
+    occ.part = partOf[key];
     occ.name = !inst.name.empty() ? inst.name : plan.parts[occ.part].name;
     occ.position = glm::dvec3(placed[3]);
     occ.orientation = glm::normalize(glm::quat_cast(glm::dmat3(placed)));

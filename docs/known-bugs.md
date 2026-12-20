@@ -267,18 +267,6 @@ strip cannot give to a sphere of R262.
 
 ## Interchange
 
-### A STEP assembly import makes a part per placement, not per product
-
-- **Symptom:** the same car file through `import_step {as_assembly: true}`
-  (97 s, 1.13 GB peak) makes 2498 part documents for 559 products and 1974
-  instances, so a part placed many times (bolts, rod ends) is many parts.
-- **Cause:** not traced: whether the reader keys a part on the product or
-  on each placed shape.
-- **Where:** the assembly path of `import_step`
-  (`src/remote/RemoteProject.cpp`).
-- **Likely fix:** one part per product (and configuration), placed once per
-  instance, as `export_step` writes them.
-
 ### An IGES box whose faces miss by more than 1/10000 of its size comes in open
 
 - **Symptom:** a box of six trimmed planes whose edge stops 0.01 mm short

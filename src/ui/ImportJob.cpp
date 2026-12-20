@@ -216,7 +216,7 @@ void Run(ImportJob* job, BackgroundJob* bg, int holdMs, bool holdDeaf) {
     // worker exists to move off the UI thread — so the decision moves with it.
     const bool assembly = rq.mode == ImportRequest::Mode::Assembly ||
                           (rq.mode == ImportRequest::Mode::Auto &&
-                           IsStructured(rq.path) && model.instances.size() > 1);
+                           IsStructured(rq.path) && model.Placements() > 1);
     if (!assembly) {
       job->kind = ImportJob::Kind::Feature;
       // Measured here rather than by the feature on the main thread: a
@@ -258,6 +258,9 @@ void Run(ImportJob* job, BackgroundJob* bg, int holdMs, bool holdDeaf) {
     job->plan = interchange::BuildAssemblyImportPlan(
         model, job->stepPath, job->destDir,
         [job, bg](size_t doneCount, size_t total) {
+          // Parts, not the reader's entries: a several-body part is one.
+          job->partsTotal.store(static_cast<int>(total),
+                                std::memory_order_relaxed);
           job->partsDone.store(static_cast<int>(doneCount),
                                std::memory_order_relaxed);
           const double f = total > 0 ? static_cast<double>(doneCount) /

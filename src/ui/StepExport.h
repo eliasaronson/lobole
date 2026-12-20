@@ -35,7 +35,7 @@ std::vector<CADKernel::StepBody> PartStepBodies(const Document& part,
                                                 size_t palette,
                                                 const std::string& wears = {});
 
-// A part: one product named `name`, one body product per non-reference body
+// A part: one product named `name`, one named solid per non-reference body
 // (only `bodyIndex`'s when >= 0; it indexes the non-reference bodies, as
 // get_state lists them). Refuses a part with nothing to write.
 std::expected<CADKernel::StepExportModel, std::string>

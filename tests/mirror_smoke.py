@@ -260,25 +260,30 @@ def main():
         d.call("new_project")
         d.call("import_step", path=step, as_assembly=True, keep_origin=True,
                up_axis="none")
-        # Each hand's product holds its two bodies, which import as parts of
-        # their own: the plate as modelled and the plate mirrored.
+        # Each hand is one part of its two bodies (a body is not a part,
+        # docs/interchange/README.md#importing-an-assembly): the plate as
+        # modelled and the plate mirrored.
         parts = {p["name"]: p for p in d.call("list_parts")["parts"]}
-        expect("Plate" in parts and "Plate 2" in parts,
-               f"both hands' plates re-imported: {list(parts)}")
+        expect("bracket LH" in parts and "bracket RH" in parts,
+               f"both hands re-imported as parts: {list(parts)}")
         states = {}
-        for name in ("Plate", "Plate 2"):
+        for name in ("bracket LH", "bracket RH"):
             d.call("set_active_part", index=parts[name]["index"])
             st = d.call("get_state")
-            expect(len(st["bodies"]) == 1, f"{name}: one solid: {st['bodies']}")
-            b = st["bodies"][0]
-            states[name] = (b["volume_mm3"], b["bbox_min"], b["bbox_max"])
-        (vl, l0, l1), (vr, r0, r1) = states["Plate"], states["Plate 2"]
+            bodies = {b["name"]: b for b in st["bodies"]}
+            expect(set(bodies) == {"Plate", "Post"},
+                   f"{name}: its two bodies: {st['bodies']}")
+            p, q = bodies["Plate"], bodies["Post"]
+            states[name] = (p["volume_mm3"], q["bbox_min"], q["bbox_max"])
+        (vl, l0, l1), (vr, r0, r1) = states["bracket LH"], states["bracket RH"]
         expect(vr > 0 and abs(vl - vr) < 1e-3 and abs(vl - 1000.0) < 1e-3,
                f"the mirrored solid is valid, of the same volume: {vl} {vr}")
+        # Each part is centred on its two bodies, so the posts reflect about
+        # the part's XZ plane.
         reflected = (close(r0, [l0[0], -l1[1], l0[2]], 1e-3) and
                      close(r1, [l1[0], -l0[1], l1[2]], 1e-3))
         expect(reflected,
-               f"one plate is the other reflected: {l0}..{l1} vs {r0}..{r1}")
+               f"one post is the other reflected: {l0}..{l1} vs {r0}..{r1}")
 
         exact_mirrored_box(d)
         print("mirror_smoke: OK")

@@ -917,7 +917,7 @@ tab in front, 658 ms to 115 ms and 13-49 ms to 11-22 ms.
 
 ## Imported geometry inside a project
 
-An assembly import extracts one `.brep` per unique product. Before the
+An assembly import extracts one `.brep` per body of each unique product. Before the
 project has a folder these land in `<user state dir>/import-staging/`; the
 first save into a directory copies them to `<project>/imported/` and
 repoints the Import features (`AdoptStagedImports` in `ProjectActions.cpp`),

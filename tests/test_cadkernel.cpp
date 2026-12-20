@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <unistd.h>
 
 using Catch::Matchers::WithinAbs;
@@ -1159,10 +1160,11 @@ TEST_CASE("Assembly import plan extracts centered parts + placed occurrences",
       std::find_if(plan.parts.begin(), plan.parts.end(),
                    [](const auto& p) { return p.name == "Widget"; });
   REQUIRE(widget != plan.parts.end());
-  CHECK(widget->hasColor);
-  CHECK_THAT(widget->color.r, WithinAbs(0.9, 0.05));
+  REQUIRE(widget->bodies.size() == 1);
+  CHECK(widget->bodies[0].hasColor);
+  CHECK_THAT(widget->bodies[0].color.r, WithinAbs(0.9, 0.05));
   CADShape widgetShape;
-  REQUIRE(k.LoadBREP(widget->brepPath, widgetShape));
+  REQUIRE(k.LoadBREP(widget->bodies[0].brepPath, widgetShape));
   glm::dvec3 min, max;
   widgetShape.GetBoundingBox(min, max);
   CHECK_THAT(glm::length((min + max) * 0.5), WithinAbs(0.0, 1e-4));
@@ -1208,8 +1210,10 @@ TEST_CASE("Assembly import plan extracts centered parts + placed occurrences",
   REQUIRE(plan2.occurrences.size() == plan.occurrences.size());
   for (size_t i = 0; i < plan.parts.size(); i++) {
     CHECK(plan2.parts[i].name == plan.parts[i].name);
-    CHECK(plan2.parts[i].hasColor == plan.parts[i].hasColor);
-    CHECK_THAT(glm::length(plan2.parts[i].color - plan.parts[i].color),
+    CHECK(plan2.parts[i].bodies[0].hasColor ==
+          plan.parts[i].bodies[0].hasColor);
+    CHECK_THAT(glm::length(plan2.parts[i].bodies[0].color -
+                           plan.parts[i].bodies[0].color),
                WithinAbs(0.0, 1e-5));
   }
   for (size_t i = 0; i < plan.occurrences.size(); i++) {
@@ -1546,7 +1550,7 @@ TEST_CASE("an assembly import turns every placement as R·P·R⁻¹",
   const glm::dvec3 c(1, 2, 3); // the block's centre in the file
   // Each part-tab point x (= R·(file point − c)) lands at R·P·(file point).
   CADShape part;
-  REQUIRE(k.LoadBREP(plan.parts[0].brepPath, part));
+  REQUIRE(k.LoadBREP(plan.parts[0].bodies[0].brepPath, part));
   for (size_t i = 0; i < 2; i++) {
     const glm::dmat4 Pi = model.instances[i].transform;
     const auto& o = plan.occurrences[i];
@@ -1559,6 +1563,110 @@ TEST_CASE("an assembly import turns every placement as R·P·R⁻¹",
       const glm::dvec3 want = glm::dvec3(R * Pi * glm::dvec4(fileP, 1.0));
       CHECK_THAT(glm::length(world - want), WithinAbs(0.0, 1e-9));
     }
+  }
+  std::filesystem::remove_all(dir);
+}
+
+// A part of several bodies is ONE STEP product whose solids carry the
+// bodies' names; the reader takes it back body for body: a body a boolean
+// left as a compound of one solid keeps its name, a body of two solids is
+// one body, and a one-body part of two solids is not split at all.
+TEST_CASE("a several-body part reads back body for body",
+          "[kernel][import][step]") {
+  CADKernel& k = CADKernel::Instance();
+  const auto box = [&](double x) {
+    return k.CreateBox(glm::dvec3(x, 0, 0), glm::dvec3(x + 2, 2, 2));
+  };
+  CADKernel::StepExportModel model;
+  model.parts.push_back(
+      {"Bracket",
+       {{CADShape::CompoundOf({box(0)}), "Plate", glm::vec3(0.8f, 0.1f, 0.1f)},
+        {CADShape::CompoundOf({box(10), box(20)}), "Pins", std::nullopt},
+        {box(30), "Boss", std::nullopt}}});
+  model.parts.push_back(
+      {"Two", {{CADShape::CompoundOf({box(0), box(5)}), "Two", std::nullopt}}});
+  CADKernel::StepAssembly rig{"Rig", {}};
+  for (int i = 0; i < 2; i++)
+    rig.components.push_back(
+        {false, 0, glm::translate(glm::dmat4(1.0), glm::dvec3(0, 10.0 * i, 0)),
+         "B" + std::to_string(i + 1)});
+  rig.components.push_back(
+      {false, 1, glm::translate(glm::dmat4(1.0), glm::dvec3(0, 50, 0)), "T"});
+  model.assemblies.push_back(rig);
+  model.rootIsAssembly = true;
+  const auto path =
+      (std::filesystem::temp_directory_path() / "lobole_bodies.step").string();
+  REQUIRE(k.SaveSTEPModel(path, model));
+
+  CADKernel::ImportedModel back;
+  REQUIRE(k.LoadSTEPStructured(path, back));
+  REQUIRE(back.products.size() == 4); // three bodies of one part, and Two
+  CHECK(back.Placements() == 3);
+  CHECK(back.instances.size() == 2 * 3 + 1);
+  std::map<std::string, const CADKernel::ImportedShape*> byName;
+  for (const auto& p : back.products)
+    byName[p.name] = &p;
+  REQUIRE(byName.count("Plate"));
+  REQUIRE(byName.count("Pins"));
+  REQUIRE(byName.count("Boss"));
+  REQUIRE(byName.count("Two"));
+  CHECK(byName["Plate"]->partName == "Bracket");
+  CHECK(byName["Plate"]->part == byName["Pins"]->part);
+  CHECK(byName["Plate"]->hasColor);
+  CHECK_THAT(byName["Plate"]->color.r, WithinAbs(0.8, 0.01));
+  CHECK(byName["Pins"]->shape.SolidCount() == 2);
+  CHECK(byName["Two"]->part == SIZE_MAX);
+  CHECK(byName["Two"]->shape.SolidCount() == 2);
+
+  // The flat reader: one shape a placed body.
+  std::vector<CADShape> leaves;
+  REQUIRE(k.LoadSTEP(path, leaves));
+  CHECK(leaves.size() == 2 * 3 + 1);
+  std::filesystem::remove(path);
+}
+
+// A placement that reflects is the part's other hand: a mirrored occurrence
+// of the SAME part (its own BOM row), placed by the rigid rest. quat_cast of
+// a reflecting matrix was a wrong turn, without a word.
+TEST_CASE("an assembly import places a reflecting instance as the other hand",
+          "[kernel][import][assembly]") {
+  CADKernel& k = CADKernel::Instance();
+  CADKernel::ImportedModel model;
+  // An L: not symmetric about any plane through its centre.
+  model.products.push_back(
+      {k.CreateBox(glm::dvec3(0.0), glm::dvec3(10, 2, 2))
+           .Union(k.CreateBox(glm::dvec3(0.0), glm::dvec3(2, 6, 2))),
+       "Lug", false, glm::vec3(0)});
+  const glm::dmat4 M =
+      glm::translate(glm::dmat4(1.0), glm::dvec3(40, 5, 0)) *
+      glm::rotate(glm::dmat4(1.0), glm::radians(30.0), glm::dvec3(0, 0, 1)) *
+      glm::scale(glm::dmat4(1.0), glm::dvec3(-1, 1, 1));
+  model.instances.push_back({0, glm::dmat4(1.0), "Right"});
+  model.instances.push_back({0, M, "Left"});
+  const auto dir =
+      std::filesystem::temp_directory_path() / "lobole_mirror_plan";
+  std::filesystem::remove_all(dir);
+  const auto plan = interchange::BuildAssemblyImportPlan(
+      model, "pair.step", dir.string(), nullptr, interchange::UpAxis::None);
+  REQUIRE(plan.error.empty());
+  REQUIRE(plan.parts.size() == 1);
+  REQUIRE(plan.occurrences.size() == 2);
+  CHECK_FALSE(plan.occurrences[0].mirror);
+  REQUIRE(plan.occurrences[1].mirror);
+  // The part tab's point x is the file's x - c; a mirrored occurrence shows
+  // it reflected about the part's XZ plane, then placed.
+  glm::dvec3 lo, hi;
+  model.products[0].shape.GetBoundingBox(lo, hi);
+  const glm::dvec3 c = (lo + hi) * 0.5;
+  const auto& o = plan.occurrences[1];
+  const glm::dmat4 O = glm::translate(glm::dmat4(1.0), o.position) *
+                       glm::mat4_cast(o.orientation) *
+                       glm::scale(glm::dmat4(1.0), glm::dvec3(1, -1, 1));
+  for (const glm::dvec3 fileP :
+       {glm::dvec3(0, 0, 0), glm::dvec3(10, 2, 2), glm::dvec3(2, 6, 0)}) {
+    const glm::dvec3 world = glm::dvec3(O * glm::dvec4(fileP - c, 1.0));
+    const glm::dvec3 want = glm::dvec3(M * glm::dvec4(fileP, 1.0));
+    CHECK_THAT(glm::length(world - want), WithinAbs(0.0, 1e-9));
   }
   std::filesystem::remove_all(dir);
 }
