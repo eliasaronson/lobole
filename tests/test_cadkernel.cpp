@@ -2309,3 +2309,46 @@ TEST_CASE("FacePlaneComputed takes a flat B-spline face and refuses a curved "
   }));
   CHECK_FALSE(slight.FacePlaneComputed(0, c, n, u));
 }
+
+// A mirrored sphere's face that spans its whole period and runs along its
+// seam line past the seam's end (`--metamorphic` seed 163, the half ring
+// with a Ø10 sphere on its top face mirrored across YZ): written as it was,
+// the reader put the edge on the seam line on the wrong side and read the
+// face back as 39 mm² of its 275, the body 524 mm³ short. Such a face is
+// written as two halves (docs/interchange/README.md#step-round-trip).
+TEST_CASE("a face along its seam line comes back whole through STEP",
+          "[kernel][step][export]") {
+  CADKernel& k = CADKernel::Instance();
+  CADShape body;
+  REQUIRE(k.LoadBREP(std::string(TestSourceDir()) +
+                         "/tests/fixtures/occ/step-mirrored-sphere-seam.brep",
+                     body));
+  const double volume = body.Volume();
+  REQUIRE_THAT(volume, WithinAbs(5671.19, 0.01));
+  CADKernel::StepExportModel model;
+  model.parts.push_back({"Ring", {{body, "Ring", std::nullopt}}});
+  const auto path =
+      (std::filesystem::temp_directory_path() / "lobole_seam_line.step")
+          .string();
+  size_t split = 0;
+  REQUIRE(k.SaveSTEPModel(path, model, nullptr, &split));
+  // Both spheres' faces run along their seam lines (the mirrored one at
+  // u = 2π, the other at 0): each is written as two halves, and said.
+  CHECK(split == 2);
+  std::vector<CADShape> back;
+  REQUIRE(k.LoadSTEP(path, back));
+  REQUIRE(back.size() == 1);
+  CHECK_THAT(back[0].Volume(), WithinRel(volume, 1e-6));
+  int backFaces = 0;
+  for (TopExp_Explorer ex(back[0].GetShape(), TopAbs_FACE); ex.More();
+       ex.Next())
+    backFaces++;
+  CHECK(backFaces == 8 + 2);
+  CHECK(interchange::CheckImportedSolid(back[0]).empty());
+  // The document's body is not touched by the split: it keeps its faces.
+  int faces = 0;
+  for (TopExp_Explorer ex(body.GetShape(), TopAbs_FACE); ex.More(); ex.Next())
+    faces++;
+  CHECK(faces == 8);
+  std::filesystem::remove(path);
+}

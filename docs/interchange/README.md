@@ -1471,6 +1471,24 @@ preparations broke that, so the writer runs none (`NoShapeProcessing`) and
   unorientable shell. Loops sharing a vertex are valid STEP, and the reader
   takes them as they are.
 
+- **A face along its seam line is written as two halves.** A face that
+  spans its surface's whole u period and has an edge it uses once lying
+  where u = 0 and u = 2π meet -- a mirrored sphere whose seam runs from its
+  south pole up to a ring's top plane and on along the plane's edge --
+  leaves the reader to guess which side of the face that edge is on, and
+  it guessed wrong: the face came back as 39 mm² of its 275, the body
+  524 mm³ short (`--metamorphic` seed 163; the body is
+  `tests/fixtures/occ/step-mirrored-sphere-seam.brep`, held by "a face along
+  its seam line comes back whole through STEP" in
+  `tests/test_cadkernel.cpp`). The same sphere unmirrored, its edge
+  at u = 0 rather than 2π, read back whole, but which end the reader takes
+  is not something to rely on. `SplitAtSeamLine` splits such a face across
+  its period (`ShapeUpgrade_ClosedFaceDivide`, on a copy): exact, and only
+  such faces, so the file has one face more for each and every other face
+  keeps its count. `export_step` says how many in `faces_split`, and
+  `--metamorphic`'s `step` check takes exactly that many faces more on the
+  way back, none fewer.
+
 OpenCASCADE 7.9 takes the writer's operations as flags; before 7.9 they
 are the resource sequence `write.step.sequence` names, which is set to one
 the resource does not define.
@@ -1807,7 +1825,7 @@ of the same part labelled as millimetres, and is not pinned.
 | where | covers |
 |---|---|
 | `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies, each a named, coloured solid; an assembly read back is one part per product placed per instance (the plan, the tabs, the BOM); a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, an STL of a fuse the kernel got wrong holds the bodies, and bodies that do not meet are not fused |
-| `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences, a reflecting instance placed as the other hand); a several-body part read back body for body, a body of two solids one body, a one-body part of two solids not split; no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
+| `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences, a reflecting instance placed as the other hand); a several-body part read back body for body, a body of two solids one body, a one-body part of two solids not split; a face along its seam line read back whole (`tests/fixtures/occ/step-mirrored-sphere-seam.brep`); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |
 | `tests/test_import_align.cpp` `[align]` | a placement's angles read back; composing an alignment is the matrix product; a mesh body and a B-Rep placed (moved vertices, volume, face names kept); the keys written, read and refused; floor on a tilted box as a mesh and as facets, then scaled by a known edge with the floor kept; three points; principal axes; the rim of an open scan on z = 0 with the figure standing; each refusal |

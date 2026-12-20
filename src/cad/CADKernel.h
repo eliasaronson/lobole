@@ -704,8 +704,11 @@ public:
   };
   // Millimetres, always written as such. False on a non-rigid transform, an
   // invalid shape or a reference past the end; `error` says which.
+  // `facesSplit` counts the faces written as two halves, each one more face
+  // in the file than in the part (docs/interchange/README.md#step-round-trip).
   bool SaveSTEPModel(const std::string& filename, const StepExportModel& model,
-                     std::string* error = nullptr);
+                     std::string* error = nullptr,
+                     size_t* facesSplit = nullptr);
   // The flat form: products + one assembly of placed instances. Kept for the
   // import tests that author their fixtures with it; it writes through
   // SaveSTEPModel.

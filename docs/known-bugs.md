@@ -208,7 +208,11 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** first find which of the two builds is right (the volume
   of the sphere's part outside the half ring, worked out by hand on
   `moved-38`), then build the sphere about axes from the face it stands on.
-- **Cases:** `tests/fuzz/open/moved-38.jsonl`, `moved-3.jsonl`.
+- **Cases:** `tests/fuzz/open/moved-38.jsonl`, `moved-3.jsonl`; also
+  `step-163.jsonl`, the same half ring and sphere, found by the `step`
+  check -- its STEP half is fixed
+  (docs/interchange/README.md#step-round-trip), and it stays here because
+  the replay trips this `moved` check first.
 
 ### A union with a copy 1e-6 mm away can take a minute
 
@@ -285,34 +289,6 @@ strip cannot give to a sphere of R262.
   small against the part; the dome first needs its free edge named.
 - **Cases:** `solidcraft/import/3845-iges-trim-pieces-miss-by-a-gap`,
   `solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome`.
-
-### A mirrored sphere's face loses its seam through STEP
-
-- **Symptom:** `export_step` then `import_step(keep_origin: true)` fails
-  `--metamorphic`'s `step` check on seed 163: a Ø10 sphere added on a half
-  ring's top face and mirrored across YZ reads back 220.9 mm³ short
-  (5801.31 against 5580.42 mm³; the minimised case 5671.19 against
-  5147.59), valid. The mirrored sphere's face comes back as 39.2 mm² of its
-  274.9: the reader drops the seam that runs from the south pole up to the
-  ring's top plane, and the part of the face below it. The same sphere
-  unmirrored, in the same body, reads back whole. Of seeds 0-199 (191
-  run) it is the one `step` failure of this kind; seed 181 fails the same
-  check's blend half, a Fillet of 1.11 mm the built body refuses ("the
-  largest radius that fits is 0.933 mm") and its re-import does not, on
-  main before this round as after it; not looked at.
-- **Cause:** not traced. The face is on a left-handed sphere whose
-  boundary runs along the seam meridian above the point where the seam
-  stops being one; `StepReady` turns it right-handed and its pcurves are
-  continuous in the first period, and the loss is the same without that
-  (`docs/interchange/README.md#step-round-trip`). Neither reading with
-  `read.surfacecurve.mode` 3 (pcurves recomputed: 4623.99 mm³) nor giving
-  the edge on the seam its second pcurve before writing brings it back.
-- **Where:** OpenCASCADE's STEP reader (`StepToTopoDS_TranslateEdgeLoop`)
-  or the pcurves the writer derives for that face.
-- **Likely fix:** read the written file in a second STEP reader to say
-  which side is wrong; then patch the reader, or split such a face at its
-  seam before writing.
-- **Cases:** `tests/fuzz/open/step-163.jsonl`.
 
 ## Kernel
 

@@ -1617,8 +1617,11 @@ def check_split(run, final):
                 pass
 
 
-def check_step_roundtrip_pair(orig_info, reimp_info, geom):
-    """Compare exported vs keep_origin re-imported bodies."""
+def check_step_roundtrip_pair(orig_info, reimp_info, geom, faces_split=0):
+    """Compare exported vs keep_origin re-imported bodies. `faces_split` is
+    the export's own count of faces it wrote as two halves (a face along its
+    seam line, docs/interchange/README.md#step-round-trip): the bodies read
+    back with exactly that many faces more, none fewer."""
     if not geom.get("valid", True):
         raise Failure("step", f"re-imported STEP invalid: {geom.get('bodies')}")
     if len(orig_info) != len(reimp_info):
@@ -1631,8 +1634,13 @@ def check_step_roundtrip_pair(orig_info, reimp_info, geom):
             raise Failure("step", f"volume {vo!r} vs re-imported {vr!r}")
         if so != sr:
             raise Failure("step", f"solids {so} vs re-imported {sr}")
-        if fo != fr:
+        if fr < fo or (fr > fo and not faces_split):
             raise Failure("step", f"face count {fo} vs re-imported {fr}")
+    extra = (sum(tuple(r)[2] for r in reimp_info) -
+             sum(tuple(o)[2] for o in orig_info))
+    if extra != faces_split:
+        raise Failure("step", f"{extra} faces more re-imported, the export "
+                      f"split {faces_split}")
 
 
 def check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol, geom,
@@ -1675,7 +1683,7 @@ def check_step_metamorphic(run, d, design, final, orig_els, step_records):
     os.close(fd2_)
     try:
         orig_info = _sorted_step_info(final, orig_els, _volume_slack(run))
-        run.call("export_step", {"path": step_path})
+        exported = run.call("export_step", {"path": step_path})
         run.call("add_part", {"name": "StepFinal"})
         run.call("set_active_part", {"part": "StepFinal"})
         imported = run.call("import_step", {"path": step_path,
@@ -1686,7 +1694,8 @@ def check_step_metamorphic(run, d, design, final, orig_els, step_records):
         reimp_info = _sorted_step_info(
             imported.get("digest", {}).get("bodies") or run.bodies(),
             run.elements(), _volume_slack(run))
-        check_step_roundtrip_pair(orig_info, reimp_info, geom)
+        check_step_roundtrip_pair(orig_info, reimp_info, geom,
+                                  (exported or {}).get("faces_split", 0))
 
         blends = [s for s in design if s["op"] in ("fillet", "chamfer")]
         if not blends:
@@ -2363,6 +2372,14 @@ def self_test():
     check_step_roundtrip_pair([(1000.0, 1, 6)], [(1000.0, 1, 6)], valid_g)
     expect_class("step", lambda: check_step_roundtrip_pair(
         [(1000.0, 1, 6)], [(1000.0, 1, 7)], valid_g))
+    # A face the export says it wrote as two halves is one face more, and
+    # only that: a missing one, or one more than it said, still fails.
+    check_step_roundtrip_pair([(1000.0, 1, 6)], [(1000.0, 1, 7)], valid_g, 1)
+    expect_class("step", lambda: check_step_roundtrip_pair(
+        [(1000.0, 1, 6)], [(1000.0, 1, 8)], valid_g, 1))
+    expect_class("step", lambda: check_step_roundtrip_pair(
+        [(1000.0, 1, 6), (10.0, 1, 6)], [(1000.0, 1, 7), (10.0, 1, 5)],
+        valid_g, 1))
     check_step_blend_pair(None, None, 995.0, 995.0, valid_g)
     expect_class("step", lambda: check_step_blend_pair(
         None, "refused", 995.0, 0.0, None))

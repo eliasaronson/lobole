@@ -510,8 +510,12 @@ struct StepExportAnswer {
   size_t instances;
   std::optional<size_t> bodies;
   std::optional<size_t> shapes;
+  // Faces written as two halves (a face along its seam line), when any: the
+  // file reads back with this many faces more than the part has.
+  std::optional<size_t> faces_split;
 };
-LOBOLE_RESULT(StepExportAnswer, path, products, instances, bodies, shapes)
+LOBOLE_RESULT(StepExportAnswer, path, products, instances, bodies, shapes,
+              faces_split)
 
 struct BrepExportAnswer {
   std::string path;

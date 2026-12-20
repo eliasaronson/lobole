@@ -25,6 +25,9 @@ struct StepExportCounts {
                         // counts 2): what the file holds, solid by solid
   size_t products = 0;  // distinct (part, configuration, material) written
   size_t instances = 0; // placed parts (1 for a part export)
+  // Faces written as two halves, so the file reads back with this many
+  // faces more than the part has (docs/interchange/README.md#step-round-trip).
+  size_t facesSplit = 0;
 };
 
 // Every body of `part` in its on-screen colour, `palette` seeded the way

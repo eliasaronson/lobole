@@ -75,7 +75,9 @@
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <ShapeCustom.hxx>
+#include <ShapeUpgrade_ClosedFaceDivide.hxx>
 #include <gp_Vec2d.hxx>
 #if OCC_VERSION_HEX >= 0x070900
 #include <ShapeProcess.hxx>
@@ -3217,6 +3219,79 @@ bool CADKernel::FacetsFromMesh(const mesh::TriMesh& m, CADShape& shape,
 
 namespace {
 
+// Whether `f` spans its surface's whole u period and has an edge it uses
+// ONCE lying along the period's bound -- the seam line, where u = u0 and
+// u = u0 + period are one place. A STEP reader cannot tell which side of
+// the face such an edge is on: a mirrored sphere's face whose seam ran from
+// its south pole up to a ring's top plane, and on along the plane's edge,
+// read back as 39 mm2 of its 275 (`--metamorphic` seed 163).
+bool HasEdgeOnSeamLine(const TopoDS_Face& f) {
+  const Handle(Geom_Surface) surf = BRep_Tool::Surface(f);
+  if (surf.IsNull() || !surf->IsUPeriodic())
+    return false;
+  Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+  BRepTools::UVBounds(f, u0, u1, v0, v1);
+  constexpr double kTol = 1e-7;
+  if (u1 - u0 < surf->UPeriod() - kTol)
+    return false;
+  for (TopExp_Explorer ex(f, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+    if (BRep_Tool::Degenerated(e) || BRep_Tool::IsClosed(e, f))
+      continue;
+    Standard_Real a = 0.0, b = 0.0;
+    const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e, f, a, b);
+    if (pc.IsNull())
+      continue;
+    for (const double bound : {u0, u1}) {
+      bool on = true;
+      for (const double t : {a, 0.5 * (a + b), b})
+        on = on && std::abs(pc->Value(t).X() - bound) < kTol;
+      if (on)
+        return true;
+    }
+  }
+  return false;
+}
+
+// Such a face is written as two halves, split across its period
+// (ShapeUpgrade_ClosedFaceDivide): neither half spans the period, so no
+// edge sits where u0 and u0 + period meet, and the reader has no side to
+// guess. Exact -- the halves are the face -- and only such faces are split,
+// so every other face keeps its count through a round trip. `copied`: the
+// shape is the writer's own already; otherwise it shares faces with the
+// document's body and is copied before anything is split.
+TopoDS_Shape SplitAtSeamLine(const TopoDS_Shape& in, bool copied,
+                             size_t* split) {
+  std::vector<TopoDS_Face> faces;
+  for (TopExp_Explorer fx(in, TopAbs_FACE); fx.More(); fx.Next())
+    if (HasEdgeOnSeamLine(TopoDS::Face(fx.Current())))
+      faces.push_back(TopoDS::Face(fx.Current()));
+  if (faces.empty())
+    return in;
+  TopoDS_Shape s =
+      copied ? in : BRepBuilderAPI_Copy(in, /*copyGeom=*/Standard_True).Shape();
+  if (!copied) {
+    faces.clear();
+    for (TopExp_Explorer fx(s, TopAbs_FACE); fx.More(); fx.Next())
+      if (HasEdgeOnSeamLine(TopoDS::Face(fx.Current())))
+        faces.push_back(TopoDS::Face(fx.Current()));
+  }
+  Handle(ShapeBuild_ReShape) context = new ShapeBuild_ReShape;
+  size_t n = 0;
+  for (const TopoDS_Face& f : faces) {
+    ShapeUpgrade_ClosedFaceDivide divide(f);
+    divide.SetNbSplitPoints(1);
+    divide.SetContext(context);
+    if (divide.Perform()) {
+      context->Replace(f, divide.Result());
+      n++;
+    }
+  }
+  if (split != nullptr)
+    *split += n;
+  return n > 0 ? context->Apply(s) : s;
+}
+
 // A shape as STEP should receive it, and the writer told to leave it alone
 // (docs/interchange/README.md#step-round-trip). Two of the writer's own
 // default preparations broke a round trip through OpenCASCADE's reader:
@@ -3234,10 +3309,11 @@ namespace {
 //     at one point, which the reader joined into an unorientable shell.
 //
 // So the right-handed surfaces are made here, every face on a periodic
-// surface has its pcurves moved into the first period, and the writer runs
+// surface has its pcurves moved into the first period, a face with an edge
+// on its seam line is split in two (SplitAtSeamLine), and the writer runs
 // no shape processing of its own. Sharing a vertex between loops is valid
 // STEP, and the reader takes it as it is.
-TopoDS_Shape StepReady(const TopoDS_Shape& in) {
+TopoDS_Shape StepReady(const TopoDS_Shape& in, size_t* split = nullptr) {
   if (in.IsNull())
     return in;
   // A mesh body's faces carry triangles and no surface: nothing to do.
@@ -3297,7 +3373,7 @@ TopoDS_Shape StepReady(const TopoDS_Shape& in) {
     for (const OnSurface& g : group(s))
       any = any || shiftOf(g).SquareMagnitude() > 0.0;
     if (!any)
-      return s;
+      return SplitAtSeamLine(s, /*copied=*/false, split);
     // The pcurves are written in place, so on a copy: DirectFaces shares
     // every face it did not turn with the document's own body.
     s = BRepBuilderAPI_Copy(s, /*copyGeom=*/Standard_True).Shape();
@@ -3334,7 +3410,7 @@ TopoDS_Shape StepReady(const TopoDS_Shape& in) {
           builder.Range(edge, face, first, last);
         }
     }
-    return s;
+    return SplitAtSeamLine(s, /*copied=*/true, split);
   } catch (const Standard_Failure&) {
     return in; // as before: the writer gets the body as it is
   }
@@ -3526,8 +3602,8 @@ std::optional<gp_Trsf> RigidTrsf(const glm::dmat4& m) {
 } // namespace
 
 bool CADKernel::SaveSTEPModel(const std::string& filename,
-                              const StepExportModel& model,
-                              std::string* error) {
+                              const StepExportModel& model, std::string* error,
+                              size_t* facesSplit) {
   const auto fail = [&](std::string why) {
     if (error != nullptr)
       *error = std::move(why);
@@ -3566,7 +3642,8 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
   // assembly of one placed component, again anonymous ("SOLID"). A body's
   // location is where it sits in its part, which is exactly what the product
   // must hold: bake it into the geometry.
-  const auto ready = [](const StepBody& b) {
+  size_t split = 0;
+  const auto ready = [&split](const StepBody& b) {
     TopoDS_Shape shape = b.shape.GetShape();
     if (!shape.Location().IsIdentity()) {
       BRepBuilderAPI_Transform bake(shape.Located(TopLoc_Location()),
@@ -3575,7 +3652,7 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
       if (bake.IsDone())
         shape = bake.Shape();
     }
-    return StepReady(shape);
+    return StepReady(shape, &split);
   };
   // Faces painted apart (v164): a colour on the face's sub-shape label,
   // which a reader lays over the body's. The bake above copies the shape but
@@ -3721,6 +3798,8 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
     return fail(std::string("the STEP translator failed: ") +
                 e.GetMessageString());
   }
+  if (facesSplit != nullptr)
+    *facesSplit = split;
   return true;
 }
 

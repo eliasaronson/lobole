@@ -277,7 +277,10 @@ static constexpr MethodDoc ProjectMethods[] = {
      "assembly, a multi-body part ONE product whose bodies are its named, "
      "coloured solids; millimetres. {body} "
      "exports one body of a part. Replies {bodies} (part) or {shapes} "
-     "(assembly) — placed body shapes — plus {products} and {instances}. "
+     "(assembly) — placed body shapes — plus {products} and {instances}, "
+     "and {faces_split} when a face along its seam line was written as two "
+     "halves (the file then reads back with that many faces more; "
+     "docs/interchange/README.md#step-round-trip). "
      "No `deflection`: STEP is exact, so it is refused.",
      "path:string, part?:string|int, body?:int", remote::NotInBatch,
      remote::Returns<remote::StepExportAnswer>(), 1, "io"},
@@ -2414,6 +2417,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       // `bodies` for a part, `shapes` for an assembly: the counts each reply
       // has always carried, so a caller reading either keeps working.
       (onAssembly ? out.shapes : out.bodies) = counts->bodies;
+      if (counts->facesSplit > 0)
+        out.faces_split = counts->facesSplit;
       return remote::Answer(out);
     }
     // STL: the one helper File > Export calls too

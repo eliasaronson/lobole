@@ -310,6 +310,7 @@ ExportStep(AppState& state, const Document* part, int bodyIndex,
         "glTF, OBJ or PLY (export_visual) or BREP");
   std::string why;
   bool saved = false;
+  size_t split = 0;
   {
     std::scoped_lock exchange(DataExchangeMutex());
     const int schema = Interface_Static::IVal("write.step.schema");
@@ -318,7 +319,7 @@ ExportStep(AppState& state, const Document* part, int bodyIndex,
       Interface_Static::SetIVal("write.step.schema", 5);      // AP242DIS
       Interface_Static::SetIVal("write.step.tessellated", 1); // On
     }
-    saved = CADKernel::Instance().SaveSTEPModel(path, *model, &why);
+    saved = CADKernel::Instance().SaveSTEPModel(path, *model, &why, &split);
     if (!meshName.empty()) {
       Interface_Static::SetIVal("write.step.schema", schema);
       Interface_Static::SetIVal("write.step.tessellated", tess);
@@ -326,7 +327,9 @@ ExportStep(AppState& state, const Document* part, int bodyIndex,
   }
   if (!saved)
     return std::unexpected("STEP export failed writing " + path + ": " + why);
-  return CountStepModel(*model);
+  StepExportCounts counts = CountStepModel(*model);
+  counts.facesSplit = split;
+  return counts;
 }
 
 } // namespace ui
