@@ -120,6 +120,37 @@ def main():
         expect(abs(volume(d) - got) < 1e-9 * got,
                f"and the same body: {volume(d)} vs {got}")
 
+        # An Offset Face through the body is reduced on the same call: the
+        # stored distance is the one built, its sign kept
+        # (docs/modeling/README.md#an-offset-faces-distance).
+        d.call("new_project")
+        cube = box(d, (0, 0, 0), (20, 20, 20), "C")["id"]
+        q = d.call("query_geometry", element_type="face",
+                   on_point=[10, 10, 20], expected_count=1)
+        top = q["matches"][0]["element"]
+        offset = {"type": "OffsetFace", "name": "O", "body_id": cube,
+                  "faces": [{"feature_id": cube, "element": top}],
+                  "distance_mm": -25.0}
+        r = d.call("add_feature", feature=offset, fit="reduce")
+        red = r.get("reduced") or {}
+        expect(red.get("param") == "distance_mm"
+               and red.get("asked_mm") == -25.0
+               and -20.0 < red.get("built_mm", 0.0) < -19.0,
+               f"an offset through the body is reduced: {r}")
+        f = next(x for x in d.call("get_state")["features"]
+                 if x["id"] == r["id"])
+        expect(f["distance_mm"] == red["built_mm"],
+               f"the stored distance is the one built: {f}")
+        want = 400.0 * (20.0 + red["built_mm"])
+        expect(abs(volume(d) - want) < 1e-6 * want,
+               f"the block left is {want}: {volume(d)}")
+        path = os.path.join(tmp, "offset.lob")
+        d.call("save_project", path=path)
+        d.call("new_project")
+        opened = d.call("open_project", path=path)
+        expect(opened["regen"]["ok"] and abs(volume(d) - want) < 1e-6 * want,
+               f"and reopens the same: {opened}")
+
         print("fit_reduce_smoke: OK")
         return 0
     finally:

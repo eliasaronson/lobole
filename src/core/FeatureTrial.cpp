@@ -7,6 +7,7 @@
 #include "core/HeavyBuild.h"
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DraftFeature.h"
+#include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
@@ -14,6 +15,7 @@
 #include "core/features/OffsetFaceFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/ReplaceFaceFeature.h"
+#include "core/features/RibFeature.h"
 #include "core/features/ShellFeature.h"
 
 namespace trial {
@@ -35,13 +37,17 @@ bool IsDirectEdit(const Feature& f) {
 // builder left an invalid solid or one that crosses itself
 // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid); a
 // Pattern -- linear, circular or a mirror -- whose copies do not fuse with
-// their seed (a mirror of a coil across its own axis).
+// their seed (a mirror of a coil across its own axis); a tapered Extrude
+// and a Rib, whose size does not build (refused with the size that does).
 bool TriedOnACopy(const Feature& f) {
   if (const auto* ho = dynamic_cast<const HoleFeature*>(&f))
     return ho->patternId != 0;
+  if (const auto* ex = dynamic_cast<const ExtrudeFeature*>(&f))
+    return ex->taperDeg != 0.0;
   return IsDirectEdit(f) || dynamic_cast<const FilletFeature*>(&f) != nullptr ||
          dynamic_cast<const ShellFeature*>(&f) != nullptr ||
          dynamic_cast<const DraftFeature*>(&f) != nullptr ||
+         dynamic_cast<const RibFeature*>(&f) != nullptr ||
          dynamic_cast<const PatternFeature*>(&f) != nullptr ||
          dynamic_cast<const HolePatternFeature*>(&f) != nullptr;
 }

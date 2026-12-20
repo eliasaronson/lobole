@@ -156,15 +156,21 @@ class ForeignInstance(Refused):
 
 
 class DoesNotFit(Refused):
-    """A Fillet, Chamfer or Shell whose size does not build: `observed` is
-    the size asked, `fits` the answer the app searched for, {param (radius or
-    thickness), asked_mm, fits_mm (None: nothing built), fails_mm, basis,
-    element?}, and `fits_mm` the size to send instead -- or ask for it with
-    `fit="reduce"` (docs/scripting/rpc.md#structured-errors)."""
+    """A feature whose size does not build -- a Fillet's or Chamfer's
+    radius, a Shell's or Rib's thickness, a Draft's angle, an Offset Face's
+    distance, an Extrude's taper, an Edge Flange's radius or length, a Jog's
+    height: `observed` is the size asked, `fits` the answer the app searched
+    for, {param, asked_mm, fits_mm (None: nothing built), fails_mm} for a
+    length or {asked_deg, fits_deg, fails_deg} for an angle, side (at_most |
+    at_least), basis, element?}, and `fits_mm` or `fits_deg` the size to send
+    instead -- or ask for it with `fit="reduce"`
+    (docs/scripting/rpc.md#structured-errors)."""
     CODE = "does_not_fit"
 
     fits = property(lambda self: self._field("fits"))
     fits_mm = property(lambda self: (self._field("fits") or {}).get("fits_mm"))
+    fits_deg = property(
+        lambda self: (self._field("fits") or {}).get("fits_deg"))
 
 
 class InsufficientMemory(Refused):

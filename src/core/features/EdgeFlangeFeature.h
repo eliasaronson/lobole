@@ -63,6 +63,12 @@ public:
   bool RecordsWhatItIsKeyedOn() const override { return true; }
 
   bool Execute(RegenContext& ctx) override;
+  // The hint for a field under the rules' least (`param` "radius" or
+  // "length"): `least` raised by `over` (a fraction, for an exclusive
+  // least) and rounded up, confirmed by one build of a clone at it.
+  [[nodiscard]] FitHint LeastHint(const RegenContext& ctx, const char* param,
+                                  double asked, double least,
+                                  double over) const;
 
   void VisitFeatureRefs(const RefVisitor& visit) const override {
     for (const ElementRef& e : edges)
@@ -75,6 +81,12 @@ public:
     visit({radius, ExprQuantity::Length, "radius"});
     visit({offsetStart, ExprQuantity::Length, "offset_start"});
     visit({offsetEnd, ExprQuantity::Length, "offset_end"});
+  }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "radius" ? &radius : param == "length" ? &length : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"radius", "length"};
   }
 
   [[nodiscard]] std::string WhyIncomplete() const override {

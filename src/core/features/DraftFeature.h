@@ -6,6 +6,7 @@
 #include "cad/SketchPlane.h" // PlaneType
 #include "core/ElementMap.h"
 #include "core/Feature.h"
+#include "core/SizeFit.h"
 
 #include <cstdint>
 #include <optional>
@@ -56,12 +57,23 @@ public:
   void VisitExprs(const ExprVisitor& visit) override {
     visit({angleDeg, ExprQuantity::Angle, "angle_deg"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "angle_deg" ? &angleDeg : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"angle_deg"};
+  }
 
   uint64_t bodyId = 0;
   std::vector<ElementRef> faces;
   ExprValue angleDeg{5.0};
   PlaneType neutralPlane =
       PlaneType::XY; // pull direction = this plane's normal
+
+  // The last size search (core/SizeFit.h), kept with the executed state so
+  // a feature that stays broken does not search again. Derived, never
+  // serialized; restored by CopyDerivedState with the rest of the object.
+  fit::Memo fitMemo;
 };
 
 // The largest angle the Draft tool opens with: a draft a mould or a casting

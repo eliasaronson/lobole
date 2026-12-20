@@ -463,6 +463,78 @@ CADShape BlendUnnamed(const Body& body, const std::vector<int>& indices,
 
 } // namespace
 
+std::optional<std::array<std::vector<std::vector<int>>, 2>>
+FilletPasses(const Body& body, const std::vector<int>& indices) {
+  if (indices.size() < 2)
+    return std::nullopt;
+  Measure::BlendProbe probe(body);
+  // +1 convex, -1 concave, 0 neither (tangent faces, or one face only), as
+  // OddAfterAlike reads them.
+  const auto kind = [&](int idx) {
+    const std::optional<double> angle = probe.Dihedral(idx);
+    if (!angle || std::abs(*angle - std::numbers::pi) < 1e-2)
+      return 0;
+    return *angle < std::numbers::pi ? 1 : -1;
+  };
+  std::vector<int> convex, concave, either;
+  std::vector<int> placed;
+  for (const topo::BlendContour& c :
+       topo::EdgeBlendContours(body.shape, indices, EdgeBlendOp::Fillet)) {
+    int all = 2; // 2: nothing seen yet
+    std::vector<int> picked;
+    for (const int e : c.edges) {
+      const int k = kind(e);
+      all = all == 2 ? k : (all == k ? all : 0);
+      if (std::find(indices.begin(), indices.end(), e) != indices.end())
+        picked.push_back(e);
+    }
+    std::vector<int>& into = all == 1 ? convex : all == -1 ? concave : either;
+    for (const int e : picked)
+      if (std::find(placed.begin(), placed.end(), e) == placed.end()) {
+        into.push_back(e);
+        placed.push_back(e);
+      }
+  }
+  // A picked edge no contour took: the builder's to refuse, in one build.
+  for (const int e : indices)
+    if (std::find(placed.begin(), placed.end(), e) == placed.end())
+      return std::nullopt;
+  if (convex.empty() || concave.empty())
+    return std::nullopt;
+  // In the body's edge order, whatever order they were picked in.
+  for (std::vector<int>* v : {&convex, &concave, &either})
+    std::sort(v->begin(), v->end());
+  std::vector<int> convexFirst = convex, concaveFirst = concave;
+  convexFirst.insert(convexFirst.end(), either.begin(), either.end());
+  concaveFirst.insert(concaveFirst.end(), either.begin(), either.end());
+  std::sort(convexFirst.begin(), convexFirst.end());
+  std::sort(concaveFirst.begin(), concaveFirst.end());
+  return std::array<std::vector<std::vector<int>>, 2>{
+      std::vector<std::vector<int>>{convexFirst, concave},
+      std::vector<std::vector<int>>{concaveFirst, convex}};
+}
+
+TwoPasses TryTwoPasses(const std::function<bool(PassOrder, int)>& pass,
+                       const std::function<bool()>& stop) {
+  TwoPasses out;
+  for (const PassOrder order :
+       {PassOrder::ConvexFirst, PassOrder::ConcaveFirst})
+    for (int k = 0; k < 2; k++) {
+      if (stop()) {
+        out.stopped = true;
+        return out;
+      }
+      ++out.passes;
+      if (!pass(order, k))
+        break; // this order fails: the next
+      if (k == 1) {
+        out.kept = order;
+        return out;
+      }
+    }
+  return out;
+}
+
 std::string FilletFeature::WhyRefusedOn(const std::vector<Body>& input,
                                         const Document& doc) const {
   (void)doc;
@@ -693,6 +765,41 @@ bool FilletFeature::Execute(RegenContext& ctx) {
       return std::string(what) + " " + grew;
     return wrongVolume(built, size);
   };
+  // One stage of a blend built in stages onto `out`: the first stage's edges
+  // are the body's own; a later stage's are what the stages before it left
+  // of the picked ones -- shortened at the corner, and named afresh, so they
+  // are found by place, on the edge they were cut from. A chamfer's stages
+  // (ChamferStages) and a mixed fillet's passes (FilletPasses) both.
+  TopTools_IndexedMapOfShape pickedEdges;
+  TopExp::MapShapes(body->shape.GetShape(), TopAbs_EDGE, pickedEdges);
+  const auto stageOnto = [&](CADShape& out, ElementMap& named,
+                             const std::vector<int>& stage, bool first,
+                             bool merge, std::string& err,
+                             topo::EdgeBlendFailure& fail) {
+    std::vector<int> at;
+    if (first) {
+      at = stage;
+    } else {
+      for (int idx : stage) {
+        const std::vector<int> left =
+            PiecesOf(TopoDS::Edge(pickedEdges(idx + 1)), out.GetShape());
+        if (left.empty()) {
+          const std::string* name = body->elementMap.EdgeNameOf(idx);
+          err = std::string(what) + " edge '" +
+                (name != nullptr ? *name : "?") + "' was consumed by the " +
+                what + "s built before it at a corner they share";
+          out = CADShape();
+          return false;
+        }
+        at.insert(at.end(), left.begin(), left.end());
+      }
+    }
+    ElementMap next;
+    out = topo::EdgeBlendNamed(out, named, at, op, radius, GetId(), next, &err,
+                               &fail, merge);
+    named = std::move(next);
+    return out.IsValid();
+  };
   // The blend at the asked size, its splits merged or (`merge` false) the
   // body as it is.
   const auto blendAt = [&](bool merge, ElementMap& named, std::string& err,
@@ -700,37 +807,13 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     if (op != EdgeBlendOp::Chamfer)
       return topo::EdgeBlendNamed(body->shape, body->elementMap, indices, op,
                                   radius, GetId(), named, &err, &fail, merge);
-    // In stages (ChamferStages). A later stage's edges are what the stages
-    // before it left of the picked ones: shortened at the corner, and named
-    // afresh, so they are found by place, on the edge they were cut from.
+    // In stages (ChamferStages).
     const std::vector<std::vector<int>> stages = ChamferStages(*body, indices);
-    TopTools_IndexedMapOfShape picked;
-    TopExp::MapShapes(body->shape.GetShape(), TopAbs_EDGE, picked);
     CADShape out = body->shape;
     named = body->elementMap;
-    for (size_t k = 0; k < stages.size() && out.IsValid(); k++) {
-      std::vector<int> at;
-      if (k == 0) {
-        at = stages[0];
-      } else {
-        for (int idx : stages[k]) {
-          const std::vector<int> left =
-              PiecesOf(TopoDS::Edge(picked(idx + 1)), out.GetShape());
-          if (left.empty()) {
-            const std::string* name = body->elementMap.EdgeNameOf(idx);
-            err = "chamfer edge '" + (name != nullptr ? *name : "?") +
-                  "' was consumed by the chamfers built before it at a "
-                  "corner they share";
-            return CADShape();
-          }
-          at.insert(at.end(), left.begin(), left.end());
-        }
-      }
-      ElementMap next;
-      out = topo::EdgeBlendNamed(out, named, at, op, radius, GetId(), next,
-                                 &err, &fail, merge);
-      named = std::move(next);
-    }
+    for (size_t k = 0; k < stages.size(); k++)
+      if (!stageOnto(out, named, stages[k], k == 0, merge, err, fail))
+        return CADShape();
     return out;
   };
   // First on the body as it is, which is what a blend that builds there
@@ -740,9 +823,12 @@ bool FilletFeature::Execute(RegenContext& ctx) {
   // left a later feature on the other cap's name with nothing to find).
   const bool merges = !base.shape.GetShape().IsSame(body->shape.GetShape());
   std::string cause;
+  // Said in the refusal when the two passes below ran out of time.
+  std::string passesNote;
   if (past) {
     cause = past->why;
   } else {
+    const double singleStart = fit::ThreadCpuS();
     result = blendAt(false, map, error, failure);
     if (result.IsValid())
       cause = unkept(result, asked);
@@ -779,6 +865,49 @@ bool FilletFeature::Execute(RegenContext& ctx) {
         SetWarning(failure.runOn);
       return true;
     }
+    // Not kept in one build, its edges convex and concave: in two passes,
+    // the convex rounds first, then the concave first, before any size
+    // (docs/modeling/README.md#a-mixed-fillet-is-tried-in-two-passes). The
+    // same edges at the same radius, held to the same checks; at most four
+    // builds, inside three times what the one build cost.
+    if (op == EdgeBlendOp::Fillet)
+      if (const auto passes = FilletPasses(*body, indices)) {
+        fit::Budget budget(fit::ThreadCpuS() - singleStart);
+        CADShape out;
+        ElementMap named;
+        std::string err;
+        topo::EdgeBlendFailure fail;
+        const TwoPasses tried = TryTwoPasses(
+            [&](PassOrder order, int k) {
+              const auto& stages =
+                  (*passes)[order == PassOrder::ConvexFirst ? 0 : 1];
+              if (k == 0) {
+                out = body->shape;
+                named = body->elementMap;
+                fail = {};
+              }
+              if (!stageOnto(out, named, stages[static_cast<size_t>(k)], k == 0,
+                             merges, err, fail))
+                return false;
+              return k == 0 || unkept(out, asked).empty();
+            },
+            [&] { return budget.Spent(); });
+        if (tried.kept) {
+          body->shape = std::move(out);
+          body->elementMap = std::move(named);
+          SetWarning(*tried.kept == PassOrder::ConvexFirst
+                         ? "built in two passes, the convex rounds first (one "
+                           "build of all of them fails); for the other corner "
+                           "make two Fillets, the concave first"
+                         : "built in two passes, the concave rounds first (one "
+                           "build of all of them fails, and so does the convex "
+                           "first); for the other corner make two Fillets, "
+                           "the convex first");
+          return true;
+        }
+        if (tried.stopped)
+          passesNote = "; not tried in two passes: out of time";
+      }
   }
 
   // The size does not fit: say the one that does
@@ -875,7 +1004,8 @@ bool FilletFeature::Execute(RegenContext& ctx) {
              // nothing about it: a gap the blend left open.
              : cause.find("close a gap") != std::string::npos
                  ? "; at " + fit::Mm(asked) + " mm the " + cause
-                 : std::string()),
+                 : std::string()) +
+            passesNote,
         fit::HintOf(*answer));
   LOG_ERROR("FilletFeature '{}': {}", m_name, GetError());
   return false;

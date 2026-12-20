@@ -1220,13 +1220,29 @@ def main():
                   {"feature": too_big, "fit": "smaller"},
                   needle="'fit' must be one of: exact, reduce",
                   tab=part["name"])
-            spec = next(f for f in d.call("get_state")["features"]
-                        if f["id"] == plate["created_by"])
-            check("fit on an Extrude", "modify_feature",
-                  {"feature_id": spec["id"], "feature": spec,
-                   "fit": "reduce"},
-                  needle="applies to a Fillet, Chamfer or Shell",
-                  tab=part["name"])
+            fitted = {"Fillet", "Chamfer", "Shell", "Draft", "OffsetFace",
+                      "Extrude", "Rib", "EdgeFlange", "Jog"}
+            spec = next((f for f in d.call("get_state")["features"]
+                         if f.get("type") not in fitted), None)
+            note(spec is not None, "a feature with no size a search answers")
+            if spec is not None:
+                check(f"fit on a {spec['type']}", "modify_feature",
+                      {"feature_id": spec["id"], "feature": spec,
+                       "fit": "reduce"},
+                      needle="'fit' applies to a Fillet, Chamfer, Shell, "
+                             "Draft", tab=part["name"])
+            # An offset through the plate is refused with the offset that
+            # builds, and changes nothing
+            # (docs/modeling/README.md#an-offset-faces-distance).
+            flat = next(f["name"] for f in plate["faces"]
+                        if f.get("kind") == "plane")
+            check("an offset through the body", "add_feature",
+                  {"feature": {"type": "OffsetFace", "name": "Through",
+                               "body_id": plate["created_by"],
+                               "faces": [{"feature_id": plate["created_by"],
+                                          "element": flat}],
+                               "distance_mm": -1000.0}},
+                  needle="consumes the body", tab=part["name"])
             check("fit reduce on an expression", "add_feature",
                   {"feature": dict(too_big, radius_expr="1000"),
                    "fit": "reduce"},

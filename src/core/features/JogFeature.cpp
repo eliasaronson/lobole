@@ -3,6 +3,7 @@
 
 #include "core/features/JogFeature.h"
 #include "cad/NonDestructiveBoolean.h"
+#include "core/SizeFit.h"
 
 #include "core/Angles.h"
 #include "core/ElementHistory.h"
@@ -114,10 +115,23 @@ bool JogFeature::Execute(RegenContext& ctx) {
   // between them makes up the rest. Under that there is no wall to make.
   const double floor = (2.0 * R + t) * (1.0 - std::cos(theta));
   if (height < floor - 1e-9) {
-    SetError("a jog of " + std::to_string(height) + " mm is lower than its " +
-             "two bends: at radius " + std::to_string(R) + " mm and " +
-             std::to_string(angleDeg) + " degrees they alone climb " +
-             std::to_string(floor) + " mm");
+    // The least height, as the size that builds: rounded up and built once
+    // to confirm (docs/modeling/README.md#the-size-that-fits).
+    FitHint hint;
+    hint.param = "height";
+    hint.side = "at_least";
+    hint.askedMm = height;
+    hint.failsMm = height;
+    const double fits = fit::RoundUp3(floor);
+    auto probe = Clone();
+    static_cast<JogFeature&>(*probe).height = fits;
+    if (fit::BuildsOnACopy(*probe, ctx))
+      hint.fitsMm = fits;
+    SetError("a jog of " + fit::Mm(height) + " mm is lower than its " +
+                 "two bends: at radius " + fit::Mm(R) + " mm and " +
+                 fit::Mm(angleDeg) + " degrees they alone climb " +
+                 fit::Mm(floor) + " mm",
+             std::move(hint));
     return false;
   }
   const double wallLen = (height - floor) / std::sin(theta);

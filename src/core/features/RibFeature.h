@@ -39,8 +39,14 @@ public:
   void VisitExprs(const ExprVisitor& visit) override {
     visit({thickness, ExprQuantity::Length, "thickness"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "thickness" ? &thickness : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"thickness"};
+  }
 
-  uint64_t sketchId = 0;  // the open profile
+  uint64_t sketchId = 0;      // the open profile
   ExprValue thickness{1.0};   // symmetric about the profile curve
   bool flipDirection = false; // grow along -normal instead of +normal
   // Target body's creating-feature id (the boolean/pattern operand

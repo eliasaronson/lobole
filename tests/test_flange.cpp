@@ -243,6 +243,19 @@ TEST_CASE("a flange refuses a radius the material cannot take",
   const std::string why = doc.GetFeature(2)->GetError();
   CHECK_FALSE(why.empty());
   CHECK(why.find("tighter") != std::string::npos);
+  // The least the material takes is the radius that builds
+  // (docs/modeling/README.md#a-rules-least): at it the flange builds.
+  auto* f = dynamic_cast<EdgeFlangeFeature*>(doc.GetFeature(2));
+  REQUIRE(f->GetFitHint().has_value());
+  const FitHint h = *f->GetFitHint();
+  CHECK(h.param == "radius");
+  CHECK(h.side == "at_least");
+  REQUIRE(h.fitsMm.has_value());
+  CHECK(*h.fitsMm >= kMinRadius);
+  CHECK(*h.fitsMm < kMinRadius * 1.01);
+  f->radius = *h.fitsMm;
+  REQUIRE(doc.Regenerate());
+  CHECK(f->GetError().empty());
 }
 
 TEST_CASE("a flange refuses a length that leaves no wall", "[sheetmetal]") {
@@ -255,6 +268,18 @@ TEST_CASE("a flange refuses a length that leaves no wall", "[sheetmetal]") {
   flange->lengthMode = FlangeLengthMode::Outside; // 2 mm < R + t of setback
   doc.AddFeature(std::move(flange));
   CHECK_FALSE(doc.GetFeature(2)->GetError().empty());
+  // A hair over what the bend alone takes builds, and is the hint.
+  auto* f = dynamic_cast<EdgeFlangeFeature*>(doc.GetFeature(2));
+  REQUIRE(f->GetFitHint().has_value());
+  const FitHint h = *f->GetFitHint();
+  CHECK(h.param == "length");
+  CHECK(h.side == "at_least");
+  REQUIRE(h.fitsMm.has_value());
+  CHECK(*h.fitsMm > kMinRadius + kThickness);
+  CHECK(*h.fitsMm < (kMinRadius + kThickness) * 1.01);
+  f->length = *h.fitsMm;
+  REQUIRE(doc.Regenerate());
+  CHECK(f->GetError().empty());
 }
 
 TEST_CASE("an inset bend line gets its relief", "[sheetmetal]") {

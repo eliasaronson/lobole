@@ -55,6 +55,12 @@ public:
   void VisitExprs(const ExprVisitor& visit) override {
     visit({thickness, ExprQuantity::Length, "thickness"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "thickness" ? &thickness : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"thickness"};
+  }
 
   uint64_t bodyId = 0; // producing-feature id of the body to hollow
   std::vector<ElementRef> openFaces;

@@ -390,6 +390,35 @@ void ResolveAnchorNames(const Document& doc, json& fj) {
     at(fj["target"], "datum_id", AnchorWanted::Plane);
 }
 
+// The refusal's diagnostic for a size that does not build
+// (docs/scripting/rpc.md#structured-errors): code does_not_fit, the field's
+// path, and `expected` {max_mm}, {max_deg}, {min_mm} or {min_deg} by the
+// hint's unit and side, null where nothing builds.
+json DoesNotFitDiagnostic(const FitHint& fit) {
+  const bool least = fit.side == "at_least", deg = fit.unit == "deg";
+  const char* key =
+      least ? (deg ? "min_deg" : "min_mm") : (deg ? "max_deg" : "max_mm");
+  return {{"code", "does_not_fit"},
+          {"path", "/params/feature/" + fit.param},
+          {"param", fit.param},
+          {"observed", fit.askedMm},
+          {"expected", fit.fitsMm ? json{{key, *fit.fitsMm}} : json(nullptr)},
+          {"fits", FitHintJson(fit)}};
+}
+
+// A sketch fillet's radius the corner is too small for: does_not_fit, as a
+// feature's, at the op's own field.
+json SketchFilletDiagnostic(double asked, double largest) {
+  FitHint hint;
+  hint.param = "radius";
+  hint.askedMm = asked;
+  hint.fitsMm = largest;
+  hint.failsMm = asked;
+  json out = DoesNotFitDiagnostic(hint);
+  out["path"] = "/params/radius";
+  return out;
+}
+
 // A direct edit, a Fillet, Chamfer or Shell, a HolePattern and a Hole on one,
 // and a Draft are tried on a copy of the part before anything is committed
 // (core/FeatureTrial.h, which the GUI's Draft tool shares): one whose own
@@ -425,15 +454,7 @@ bool RefuseFailingDirectEdit(Document& doc, const Feature& f,
     break;
   }
   if (const auto& fit = tried.fit)
-    throw remote::ContractError(
-        tried.message,
-        {{"code", "does_not_fit"},
-         {"path", "/params/feature/" + fit->param},
-         {"param", fit->param},
-         {"observed", fit->askedMm},
-         {"expected",
-          fit->fitsMm ? json{{"max_mm", *fit->fitsMm}} : json(nullptr)},
-         {"fits", FitHintJson(*fit)}});
+    throw remote::ContractError(tried.message, DoesNotFitDiagnostic(*fit));
   throw std::runtime_error(tried.message);
 }
 
@@ -456,29 +477,34 @@ bool ReduceRequested(const RpcParams& p, const Document& doc, const Feature& f,
     e.diagnostic["accepted"] = {"exact", "reduce"};
     throw e;
   }
-  const auto* fil = dynamic_cast<const FilletFeature*>(&f);
-  const auto* sh = dynamic_cast<const ShellFeature*>(&f);
-  if (fil == nullptr && sh == nullptr)
+  // Every feature with a field a size search answers (Feature::FitField),
+  // named from the one list (fit::FitFeatureTypes).
+  const std::vector<std::string> params = f.FitParams();
+  if (params.empty()) {
+    std::string names;
+    const std::vector<std::string>& types = fit::FitFeatureTypes();
+    for (size_t k = 0; k < types.size(); k++)
+      names += (k == 0 ? "" : k + 1 == types.size() ? " or " : ", ") + types[k];
     throw remote::ContractError(
         method, "invalid_argument", "/params/fit",
-        json{{"feature_types", {"Fillet", "Chamfer", "Shell"}}}, f.TypeName(),
-        std::string(method) +
-            ": 'fit' applies to a Fillet, Chamfer or "
-            "Shell, whose size can be reduced to one "
-            "that builds; this " +
+        json{{"feature_types", types}}, f.TypeName(),
+        std::string(method) + ": 'fit' applies to a " + names +
+            ", whose size can be changed to one that builds; this " +
             f.TypeName() + " has none. Send it without 'fit'");
+  }
   if (v != "reduce")
     return false;
-  const ExprValue& size = fil != nullptr ? fil->radius : sh->thickness;
-  const char* field = fil != nullptr ? "radius" : "thickness";
-  if (size.Bound())
-    throw std::runtime_error(
-        std::string(method) +
-        ": fit \"reduce\" stores the size that builds, "
-        "and this " +
-        f.TypeName() + "'s " + field + " is the expression '" + size.expr +
-        "', which a number would overwrite; send a number, or change the "
-        "variable");
+  for (const std::string& field : params) {
+    const ExprValue* size = const_cast<Feature&>(f).FitField(field);
+    if (size != nullptr && size->Bound())
+      throw std::runtime_error(
+          std::string(method) +
+          ": fit \"reduce\" stores the size that builds, "
+          "and this " +
+          f.TypeName() + "'s " + field + " is the expression '" + size->expr +
+          "', which a number would overwrite; send a number, or change the "
+          "variable");
+  }
   if (doc.InBulkEdit())
     throw std::runtime_error(std::string(method) +
                              ": fit \"reduce\" is refused inside a batch, "
@@ -495,10 +521,9 @@ bool ReduceRequested(const RpcParams& p, const Document& doc, const Feature& f,
 // would be when nothing fits, and when the part cannot be tried now.
 std::optional<FitReduced> ReduceToFit(Document& doc, Feature& f,
                                       std::optional<size_t> at) {
-  auto* fil = dynamic_cast<FilletFeature*>(&f);
-  auto* sh = dynamic_cast<ShellFeature*>(&f);
-  ExprValue& size = fil != nullptr ? fil->radius : sh->thickness;
-  const double asked = size.value;
+  // The field the refusal's hint names, and its value as asked.
+  std::string param, unit = "mm";
+  double asked = 0.0;
   std::string basis;
   // The size that fits was built by the search that named it, so it builds
   // again; a second round is for a bound's size the search went under.
@@ -513,16 +538,39 @@ std::optional<FitReduced> ReduceToFit(Document& doc, Feature& f,
     } catch (const remote::ContractError& e) {
       const json& d = e.diagnostic;
       if (round >= 2 || d.value("code", "") != "does_not_fit" ||
-          !d.contains("fits") || !d["fits"]["fits_mm"].is_number())
+          !d.contains("fits"))
         throw;
-      size = d["fits"]["fits_mm"].get<double>();
-      basis = d["fits"].value("basis", "built");
+      const json& fits = d["fits"];
+      const bool deg = fits.contains("fits_deg");
+      const char* key = deg ? "fits_deg" : "fits_mm";
+      ExprValue* size = f.FitField(fits.value("param", ""));
+      if (size == nullptr || !fits.contains(key) || !fits[key].is_number())
+        throw;
+      if (param.empty()) {
+        param = fits.value("param", "");
+        unit = deg ? "deg" : "mm";
+        asked = size->value;
+      }
+      *size = fits[key].get<double>();
+      basis = fits.value("basis", "built");
     }
   }
-  if (size.value == asked)
+  if (param.empty())
     return std::nullopt;
-  return FitReduced{fil != nullptr ? "radius" : "thickness", asked, size.value,
-                    basis};
+  const double built = f.FitField(param)->value;
+  if (built == asked)
+    return std::nullopt;
+  FitReduced r;
+  r.param = param;
+  r.basis = basis;
+  if (unit == "deg") {
+    r.asked_deg = asked;
+    r.built_deg = built;
+  } else {
+    r.asked_mm = asked;
+    r.built_mm = built;
+  }
+  return r;
 }
 
 // What a spline's cut dropped (SketchFeature::CutReport::dropped), for a
@@ -1175,14 +1223,21 @@ static constexpr MethodDoc ModelingMethods[] = {
      "basic profile it cuts prints tight (docs/tolerances/README.md). A "
      "DeleteFace, OffsetFace, MoveFace or ReplaceFace that would not build "
      "is refused with its error, the document unchanged "
-     "(docs/modeling/README.md#direct-edit). So is a Fillet, Chamfer or "
-     "Shell whose size does not build, with the size that does: a "
-     "`diagnostic` {code: does_not_fit, param: radius | thickness, observed, "
-     "fits: {param, asked_mm, fits_mm, fails_mm, basis: built | bound, "
-     "element?}} (docs/modeling/README.md#the-size-that-fits). `fit` "
-     "\"reduce\" (default \"exact\") on one of those three builds the size "
-     "that fits instead and STORES it, answering `reduced` {param, asked_mm, "
-     "built_mm, basis} beside `regen`, and nothing when the size asked built; "
+     "(docs/modeling/README.md#direct-edit). So is a Fillet, Chamfer, "
+     "Shell, Draft, OffsetFace, tapered Extrude or Rib whose size does not "
+     "build, with the size that does: a `diagnostic` {code: does_not_fit, "
+     "param: radius | thickness | angle_deg | distance_mm | taper_deg, "
+     "observed, expected: {max_mm} | {max_deg} | {min_mm} | {min_deg}, "
+     "fits: {param, asked_mm, fits_mm, fails_mm (or asked_deg, fits_deg, "
+     "fails_deg for an angle), side: at_most | at_least, basis: built | "
+     "bound, element?}} (docs/modeling/README.md#the-size-that-fits); an "
+     "EdgeFlange's radius or length and a Jog's height under their rules' "
+     "least are broken features whose regen.failed[].fits names it. `fit` "
+     "\"reduce\" (default \"exact\") on a Fillet, Chamfer, Shell, Draft, "
+     "OffsetFace, Extrude, Rib, EdgeFlange or Jog builds the size "
+     "that builds instead and STORES it, answering `reduced` {param, "
+     "asked_mm, built_mm (or asked_deg, built_deg), basis} beside `regen`, "
+     "and nothing when the size asked built; "
      "refused for a size given as an expression, inside a batch, and where "
      "nothing fits (docs/modeling/README.md#reducing-on-the-call). So is a "
      "feature the bodies "
@@ -1348,8 +1403,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "triangle of distances or turn an arc inside out, is refused naming "
      "the dimension, and the document is unchanged; a direct edit (DeleteFace, "
      "OffsetFace, MoveFace, ReplaceFace) that would not build is refused "
-     "with its error, the document unchanged, a Fillet, Chamfer or Shell "
-     "whose size does not build is refused with the size that does "
+     "with its error, the document unchanged, a Fillet, Chamfer, Shell, "
+     "Draft, OffsetFace, tapered Extrude or Rib whose size does not build "
+     "is refused with the size that does "
      "(diagnostic code does_not_fit, as add_feature) -- or, with `fit` "
      "\"reduce\", stored at that size and answered `reduced`, as "
      "add_feature -- and so is a feature the "
@@ -1730,7 +1786,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "corner side removed, one spline left. `near` picks the corner when the "
      "two share two "
      "ends (refused without it). A radius too large is refused naming the "
-     "largest that fits. Returns arc_id, `replaced` ([{spline, pieces}]: "
+     "largest that fits, in a `diagnostic` {code: does_not_fit, path: "
+     "/params/radius, expected: {max_mm}, fits: {param, asked_mm, fits_mm, "
+     "side, basis}} as a feature's size is. Returns arc_id, `replaced` "
+     "([{spline, pieces}]: "
      "each cut spline and its pieces in order) and `dropped` (what each cut "
      "could not keep: [{spline, constraint (its index before the cut), "
      "kind, where, poles (0-based), text}], or {spline, expression, poles, "
@@ -3187,7 +3246,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         reduced = ReduceToFit(*doc, *probe, index);
         // The size built is the size stored.
         if (reduced)
-          spec[reduced->param] = reduced->built_mm;
+          spec[reduced->param] =
+              reduced->built_mm ? *reduced->built_mm : *reduced->built_deg;
       } else {
         RefuseFailingDirectEdit(*doc, *probe, index);
       }
@@ -4723,9 +4783,17 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         nearUV = glm::dvec2(n[0].get<double>(), n[1].get<double>());
       }
       SketchFeature::CutReport report;
+      double largest = 0.0;
+      const double asked = p.at("radius").get<double>();
       const uint32_t arcId = sk->FilletCorner(
           p.at("entity1").get<uint32_t>(), p.at("entity2").get<uint32_t>(),
-          p.at("radius").get<double>(), nearUV, &whyNot, nullptr, &report);
+          asked, nearUV, &whyNot, &largest, &report);
+      // A radius the corner is too small for is refused with the largest
+      // that fits, as a feature's size is
+      // (docs/scripting/rpc.md#structured-errors).
+      if (arcId == 0 && largest > 0.0)
+        throw remote::ContractError("fillet failed: " + whyNot,
+                                    SketchFilletDiagnostic(asked, largest));
       if (arcId == 0) // loud, not {"arc_id": 0} — a silent no-op to a script
         throw std::runtime_error("fillet failed: " + whyNot);
       result.arc_id = arcId;

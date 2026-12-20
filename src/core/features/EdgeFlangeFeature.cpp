@@ -3,6 +3,7 @@
 
 #include "core/features/EdgeFlangeFeature.h"
 #include "core/ElementHistory.h"
+#include "core/SizeFit.h"
 
 #include "core/Angles.h"
 #include "core/sheet/Flange.h"
@@ -84,6 +85,24 @@ EdgeFlangeFeature::EdgeFlangeFeature(const std::string& name,
   m_name = name;
 }
 
+FitHint EdgeFlangeFeature::LeastHint(const RegenContext& ctx, const char* param,
+                                     double asked, double least,
+                                     double over) const {
+  FitHint h;
+  h.param = param;
+  h.unit = "mm";
+  h.side = "at_least";
+  h.askedMm = asked;
+  h.failsMm = asked;
+  const double fits = fit::RoundUp3(least * (1.0 + over));
+  auto probe = Clone();
+  auto& flange = static_cast<EdgeFlangeFeature&>(*probe);
+  (std::string(param) == "radius" ? flange.radius : flange.length) = fits;
+  if (fit::BuildsOnACopy(flange, ctx))
+    h.fitsMm = fits;
+  return h;
+}
+
 bool EdgeFlangeFeature::Execute(RegenContext& ctx) {
   if (ctx.sheetMetal == nullptr) {
     SetError("this part has no sheet-metal rules - set the material and gauge "
@@ -105,9 +124,18 @@ bool EdgeFlangeFeature::Execute(RegenContext& ctx) {
   const double R = radius > 0.0 ? radius : rules.EffectiveBendRadius();
   const double minR = sheet::MinBendRadius(rules.material, t);
   if (R < minR - 1e-9) {
-    SetError("bend radius " + std::to_string(R) + " mm is tighter than " +
-             rules.material + " takes at " + rules.gauge + " (minimum " +
-             std::to_string(minR) + " mm)");
+    const std::string why =
+        "bend radius " + fit::Mm(R) + " mm is tighter than " + rules.material +
+        " takes at " + rules.gauge + " (minimum " + fit::Mm(minR) + " mm)";
+    // The least the rules take, as the size that builds: a radius stated
+    // on the flange (one that is 0 is the rules' own, not this field's)
+    // gets it as a hint, rounded up and built once to confirm
+    // (docs/modeling/README.md#the-size-that-fits).
+    if (radius > 0.0) {
+      SetError(why, LeastHint(ctx, "radius", R, minR, 0.0));
+      return false;
+    }
+    SetError(why);
     return false;
   }
 
@@ -135,10 +163,18 @@ bool EdgeFlangeFeature::Execute(RegenContext& ctx) {
   else if (lengthMode == FlangeLengthMode::Inside)
     wall = length - R * halfTan;
   if (wall <= 1e-9) {
-    SetError("flange length " + std::to_string(length) + " mm (" +
-             FlangeLengthModeName(lengthMode) +
-             ") leaves no wall past the bend - at radius " + std::to_string(R) +
-             " mm the bend alone needs more than that");
+    const std::string why = "flange length " + fit::Mm(length) + " mm (" +
+                            FlangeLengthModeName(lengthMode) +
+                            ") leaves no wall past the bend - at radius " +
+                            fit::Mm(R) +
+                            " mm the bend alone needs more than that";
+    // The bend's own share of the length, exclusive: a hair over it.
+    const double bend = length - wall;
+    if (bend > 0.0) {
+      SetError(why, LeastHint(ctx, "length", length, bend, 1e-3));
+      return false;
+    }
+    SetError(why);
     return false;
   }
 

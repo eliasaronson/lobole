@@ -23,6 +23,7 @@
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/DeleteFaceFeature.h"
+#include "core/features/DraftFeature.h"
 #include "core/features/EdgeFlangeFeature.h"
 #include "core/features/FlatPatternFeature.h"
 #include "core/features/FoldFeature.h"
@@ -74,6 +75,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <random>
 
 #include <BRepAlgoAPI_Cut.hxx>
@@ -5822,6 +5824,134 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!ui::HasPendingFeature(*s_App));
     IM_CHECK_EQ(s_App->commands->UndoDepth(), undo + 1);
     IM_CHECK(Measure::InvalidReasons(Doc()->GetBodies().back().shape).empty());
+  };
+
+  // A draft that leans a wall into the pocket beside it says the angle that
+  // builds, and the tool window's button types it into the angle field: a
+  // 30 x 20 x 10 block whose pocket leaves 2 mm walls, its outer wall drafted
+  // 30 degrees, builds under atan(2 / 10)
+  // (docs/modeling/README.md#a-drafts-angle).
+  t = IM_REGISTER_TEST(engine, "draft",
+                       "too_steep_offers_the_angle_that_builds");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto add = [](std::unique_ptr<Feature> f) {
+      s_App->commands->Execute(
+          std::make_unique<AddFeatureCommand>(std::move(f)), *Doc());
+      return Doc()->GetFeatures().back()->GetId();
+    };
+    const uint64_t block = add(std::make_unique<BoxFeature>(
+        "Block", glm::vec3(0.0f), 30.0, 20.0, 10.0));
+    const uint64_t pocket = add(std::make_unique<BoxFeature>(
+        "Pocket", glm::vec3(2.0f, 2.0f, 2.0f), 26.0, 16.0, 9.0));
+    const uint64_t body = add(std::make_unique<BooleanFeature>(
+        "Hollow", block, pocket, BooleanOp::Subtract));
+    ctx->Yield(2);
+    IM_CHECK(Doc()->GetFeatures().back()->GetError().empty());
+    std::string wall;
+    for (const Body& b : Doc()->GetBodies()) {
+      if (b.createdBy != body)
+        continue;
+      for (int i = 0; i < b.shape.FaceCount(); i++) {
+        glm::dvec3 c, n, u;
+        if (b.shape.FacePlane(i, c, n, u) && std::abs(c.x) < 1e-6 && n.x < -0.5)
+          wall = *b.elementMap.NameOf(i);
+      }
+    }
+    IM_CHECK(!wall.empty());
+    ToolbarClick(ctx, "###tb_draft");
+    ctx->Yield();
+    size_t idx = 0;
+    auto* dr =
+        dynamic_cast<DraftFeature*>(ui::ResolvePendingFeature(*s_App, &idx));
+    IM_CHECK(dr != nullptr);
+    dr->bodyId = body;
+    dr->faces = {ElementRef{body, wall}};
+    dr->neutralPlane = PlaneType::XY;
+    dr->angleDeg = 30.0;
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    IM_CHECK(dr->GetError().find("the largest angle that builds is") !=
+             std::string::npos);
+    IM_CHECK(dr->GetFitHint().has_value());
+    const double fits = dr->GetFitHint()->fitsMm.value_or(0.0);
+    const double limit = std::atan(0.2) * 180.0 / std::numbers::pi;
+    IM_CHECK(fits > 0.0 && fits <= limit);
+    IM_CHECK((ctx->ItemInfo("//###ToolWindow/###tw_accept").ItemFlags &
+              ImGuiItemFlags_Disabled) != 0);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###tw_fit"));
+    const size_t undo = s_App->commands->UndoDepth();
+    ctx->ItemClick("//###ToolWindow/###tw_fit");
+    ctx->Yield(2);
+    IM_CHECK_EQ(dr->angleDeg.value, fits);
+    IM_CHECK(dr->GetError().empty());
+    IM_CHECK(!ctx->ItemExists("//###ToolWindow/###tw_fit"));
+    ctx->ItemClick("//###ToolWindow/###tw_accept");
+    ctx->Yield(2);
+    IM_CHECK(!ui::HasPendingFeature(*s_App));
+    IM_CHECK_EQ(s_App->commands->UndoDepth(), undo + 1);
+    IM_CHECK(Measure::InvalidReasons(Doc()->GetBodies().back().shape).empty());
+  };
+
+  // An inward offset through the body says the offset that builds, and the
+  // tool window's button types it into the distance field, sign and all
+  // (docs/modeling/README.md#an-offset-faces-distance).
+  t = IM_REGISTER_TEST(engine, "offset_face",
+                       "too_deep_offers_the_offset_that_builds");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::make_unique<BoxFeature>(
+            "Block", glm::vec3(0.0f), 20.0, 20.0, 20.0)),
+        *Doc());
+    ctx->Yield(2);
+    const uint64_t boxId = Doc()->GetFeatures().back()->GetId();
+    std::string top;
+    {
+      const Body& b = Doc()->GetBodies().back();
+      for (int i = 0; i < b.shape.FaceCount(); i++) {
+        glm::dvec3 c, n, u;
+        if (b.shape.FacePlane(i, c, n, u) && std::abs(c.z - 20.0) < 1e-6 &&
+            n.z > 0.5)
+          top = *b.elementMap.NameOf(i);
+      }
+    }
+    IM_CHECK(!top.empty());
+    ToolbarClick(ctx, "###tb_offset_face");
+    ctx->Yield();
+    size_t idx = 0;
+    auto* off = dynamic_cast<OffsetFaceFeature*>(
+        ui::ResolvePendingFeature(*s_App, &idx));
+    IM_CHECK(off != nullptr);
+    off->bodyId = boxId;
+    off->faces = {ElementRef{boxId, top}};
+    off->distance = -25.0;
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    IM_CHECK(off->GetError().find("the largest offset that builds is") !=
+             std::string::npos);
+    IM_CHECK(off->GetFitHint().has_value());
+    const double fits = off->GetFitHint()->fitsMm.value_or(0.0);
+    IM_CHECK(fits < -19.0 && fits > -20.0);
+    IM_CHECK((ctx->ItemInfo("//###ToolWindow/###tw_accept").ItemFlags &
+              ImGuiItemFlags_Disabled) != 0);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###tw_fit"));
+    const size_t undo = s_App->commands->UndoDepth();
+    ctx->ItemClick("//###ToolWindow/###tw_fit");
+    ctx->Yield(2);
+    IM_CHECK_EQ(off->distance.value, fits);
+    IM_CHECK(off->GetError().empty());
+    IM_CHECK(!ctx->ItemExists("//###ToolWindow/###tw_fit"));
+    ctx->ItemClick("//###ToolWindow/###tw_accept");
+    ctx->Yield(2);
+    IM_CHECK(!ui::HasPendingFeature(*s_App));
+    IM_CHECK_EQ(s_App->commands->UndoDepth(), undo + 1);
+    IM_CHECK(std::abs(Doc()->GetBodies().back().shape.Volume() -
+                      400.0 * (20.0 + fits)) < 1e-6);
   };
 
   // Sheet metal: the whole Tier 1 flow through the GUI — declare the stock,

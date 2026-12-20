@@ -409,6 +409,7 @@ set(core_sources
     src/core/AssemblyQueries.cpp
     src/core/MeasureBlend.cpp
     src/core/BlendFit.cpp
+    src/core/SizeFit.cpp
     src/core/MeasureSeal.cpp
     src/core/MeasureInsertion.cpp
     src/core/SequenceTimeline.cpp

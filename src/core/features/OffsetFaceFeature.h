@@ -6,6 +6,7 @@
 #include "core/DirectEdit.h"
 #include "core/ElementMap.h"
 #include "core/Feature.h"
+#include "core/SizeFit.h"
 
 #include <cstdint>
 #include <string>
@@ -46,6 +47,12 @@ public:
   void VisitExprs(const ExprVisitor& visit) override {
     visit({distance, ExprQuantity::Length, "distance_mm"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "distance_mm" ? &distance : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"distance_mm"};
+  }
 
   [[nodiscard]] std::string WhyIncomplete() const override {
     return faces.empty() ? "pick the faces to offset" : "";
@@ -55,16 +62,25 @@ public:
   std::vector<ElementRef> faces;
   ExprValue distance{1.0}; // mm, + outward
   directedit::Fingerprints fingerprints;
+
+  // The last size search (core/SizeFit.h), kept with the executed state so
+  // a feature that stays broken does not search again. Derived, never
+  // serialized; restored by CopyDerivedState with the rest of the object.
+  fit::Memo fitMemo;
 };
 
 namespace directedit {
 
 // The offset, built: `out` and `map` set on success, else why not. What
 // ReplaceFace runs for a parallel planar target too. `op` names the edit in
-// a refusal.
+// a refusal. `sizeCures`, when given, says whether another distance may
+// build where this one did not: a builder's failure or a result the checks
+// refuse, not a face the edit cannot take at any distance nor a builder that
+// ran out of time.
 std::string OffsetFaces(const Picked& picked, double distance, uint64_t tag,
                         CADShape& out, ElementMap& map,
-                        const std::string& op = "Offset Face");
+                        const std::string& op = "Offset Face",
+                        bool* sizeCures = nullptr);
 
 // How thick the body is under the face at `faceIndex`: from a point well
 // inside the face, along its inward normal, to where the line leaves the

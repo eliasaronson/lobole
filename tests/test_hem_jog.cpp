@@ -388,6 +388,21 @@ TEST_CASE("a jog lower than its own bends is refused", "[sheetmetal][jog]") {
   doc.AddFeature(std::make_unique<JogFeature>("Jog", line, 3.0));
   const std::string why = Last(doc).GetError();
   CHECK(why.find("lower than its") != std::string::npos);
+  // What the two bends alone climb, rounded up, is the height that builds
+  // (docs/modeling/README.md#a-rules-least).
+  auto& jog =
+      dynamic_cast<JogFeature&>(*doc.GetFeature(doc.FeatureCount() - 1));
+  REQUIRE(jog.GetFitHint().has_value());
+  const FitHint h = *jog.GetFitHint();
+  CHECK(h.param == "height");
+  CHECK(h.side == "at_least");
+  REQUIRE(h.fitsMm.has_value());
+  const double floor = 2 * kR + kT;
+  CHECK(*h.fitsMm >= floor);
+  CHECK(*h.fitsMm < floor * 1.01);
+  jog.height = *h.fitsMm;
+  REQUIRE(doc.Regenerate());
+  CHECK(jog.GetError().empty());
 }
 
 TEST_CASE("a jog lays flat and folds back", "[sheetmetal][jog]") {

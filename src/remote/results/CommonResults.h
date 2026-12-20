@@ -49,18 +49,24 @@ LOBOLE_RESULT(Receipt, claims, schema, standing, summary, verified_by)
 
 // --- the regeneration summary: every mutating verb's `regen` --------------
 
-// A size that does not fit, and the one that does.
+// A size that does not build, and the one that does: a length in `_mm`
+// keys, an angle in `_deg` keys, and the side of it the sizes that build
+// lie on (at_most | at_least).
 struct FitHintRow {
   std::string param;
-  double asked_mm;
-  remote::Nullable<double> fits_mm;
+  std::optional<double> asked_mm;
+  std::optional<remote::Nullable<double>> fits_mm;
+  std::optional<double> asked_deg;
+  std::optional<remote::Nullable<double>> fits_deg;
+  std::string side;
   std::string basis;
   std::optional<double> fails_mm;
+  std::optional<double> fails_deg;
   std::optional<std::string> element;
   std::optional<bool> stopped;
 };
-LOBOLE_RESULT(FitHintRow, param, asked_mm, fits_mm, basis, fails_mm, element,
-              stopped)
+LOBOLE_RESULT(FitHintRow, param, asked_mm, fits_mm, asked_deg, fits_deg, side,
+              basis, fails_mm, fails_deg, element, stopped)
 
 struct RegenFailed {
   size_t index;

@@ -221,8 +221,11 @@ TEST_CASE("add_feature refuses a Draft that leaves an invalid solid",
     why = e.what();
   }
   INFO(why);
-  CHECK_THAT(why, ContainsSubstring("Draft refused: draft produced an "
-                                    "invalid solid (intersecting wires)"));
+  CHECK_THAT(why, ContainsSubstring("Draft refused: draft angle 2\u00b0 does "
+                                    "not build: draft produced an invalid "
+                                    "solid (intersecting wires)"));
+  // With the angle that builds (docs/modeling/README.md#a-drafts-angle).
+  CHECK_THAT(why, ContainsSubstring("the largest angle that builds is "));
   CHECK_THAT(why, ContainsSubstring("The document is unchanged"));
   CHECK(doc.FeatureCount() == before);
   CHECK(doc.Revision() == revision);

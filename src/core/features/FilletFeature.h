@@ -7,7 +7,10 @@
 #include "core/ElementMap.h"
 #include "core/Feature.h"
 
+#include <array>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <vector>
 
 enum class EdgeBlendOp { Fillet, Chamfer };
@@ -72,6 +75,12 @@ public:
   void VisitExprs(const ExprVisitor& visit) override {
     visit({radius, ExprQuantity::Length, "radius"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "radius" ? &radius : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"radius"};
+  }
 
   std::vector<ElementRef> edges; // all share featureId (one body per feature)
   EdgeBlendOp op = EdgeBlendOp::Fillet;
@@ -84,3 +93,30 @@ public:
   // serialized; restored by CopyDerivedState with the rest of the object.
   fit::Memo fitMemo;
 };
+
+// A mixed Fillet in two passes
+// (docs/modeling/README.md#a-mixed-fillet-is-tried-in-two-passes): where
+// one build of convex and concave rounds together is not kept, the convex
+// ones are built first and the concave on that result, else the concave
+// first. Which order kept is said in the feature's warning, since the corner
+// where the two kinds meet is the order's.
+enum class PassOrder { ConvexFirst, ConcaveFirst };
+
+// The two orders' passes, each a list of two edge sets (body edge indices):
+// [ConvexFirst] = {convex and neither, concave}, [ConcaveFirst] = {concave
+// and neither, convex}. A builder's contour (a tangent chain) is one unit,
+// convex or concave when every edge of it is. None when the edges are not
+// of both kinds, so no retry runs.
+std::optional<std::array<std::vector<std::vector<int>>, 2>>
+FilletPasses(const Body& body, const std::vector<int>& indices);
+
+// The order logic, apart from the builder: `pass(order, k)` builds pass k
+// (0, then 1 on its result) and says whether it built -- pass 1 whether the
+// result is kept. `stop` is asked before each pass (fit::Budget::Spent).
+struct TwoPasses {
+  std::optional<PassOrder> kept;
+  bool stopped = false; // the budget ran out before an order was kept
+  int passes = 0;       // builds run
+};
+TwoPasses TryTwoPasses(const std::function<bool(PassOrder, int)>& pass,
+                       const std::function<bool()>& stop);

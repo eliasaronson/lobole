@@ -8,9 +8,11 @@
 #include "common/Logger.h"
 #include "core/Angles.h"
 #include "core/BodyMode.h"
+#include "core/SizeFit.h"
 #include "core/features/SketchFeature.h"
 #include "core/sketch/SketchProfile.h"
 
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRep_Builder.hxx>
 #include <Standard_Failure.hxx>
@@ -342,13 +344,19 @@ bool ExtrudeFeature::Execute(RegenContext& ctx) {
     // Refused past the angle at which the profile closes up
     // (docs/modeling/README.md#tapered-extrudes): its walls move in by
     // L tan(taper) at the far end, and the profile is gone when that
-    // reaches its inradius (a hole's, leaning out).
+    // reaches its inradius (a hole's, leaning out). That angle is a bound
+    // that refuses: a taper past it is not built, and the largest that
+    // builds is searched from just under it; one the kernel fails on under
+    // it is searched with no seed (docs/modeling/README.md#the-size-that-fits).
     const double length = std::abs(total);
     const double close = TaperCloseDistance(loops);
+    const double sign = taperDeg < 0.0 ? -1.0 : 1.0;
+    const double asked = std::abs(taperDeg.value);
+    std::optional<fit::Bound> past;
     if (close < 1e299) {
       const double limitDeg = glm::degrees(std::atan(close / length));
-      if (std::abs(taperDeg) >= limitDeg - 1e-9) {
-        char buf[200];
+      if (asked >= limitDeg - 1e-9) {
+        char buf[240];
         std::snprintf(buf, sizeof buf,
                       "a taper of %.4g degrees closes the profile up before "
                       "the end: over %.4g mm its %s %.4g mm apart at most, "
@@ -357,13 +365,53 @@ bool ExtrudeFeature::Execute(RegenContext& ctx) {
                       taperDeg > 0.0 ? "walls come together from"
                                      : "holes' walls come together from",
                       2.0 * close, limitDeg);
-        SetError(buf);
-        return false;
+        past = fit::Bound{limitDeg, buf, {}, fit::BoundKind::Taper};
       }
     }
+    // Each candidate leans a copy of the prism, topology only: the draft
+    // builder writes onto its input.
+    const auto leaned = [&](double deg, CADShape& out, ElementMap& names,
+                            std::string* why) {
+      out =
+          CADShape(BRepBuilderAPI_Copy(prism.GetShape(), false, false).Shape());
+      names = map;
+      return TaperPrism(*sketch, sweepReversed, deg, out, names, why);
+    };
     std::string why;
-    if (!TaperPrism(*sketch, sweepReversed, prism, map, &why)) {
-      SetError(why);
+    CADShape built;
+    ElementMap builtMap;
+    const double drawStart = fit::ThreadCpuS();
+    if (!past && leaned(taperDeg, built, builtMap, &why)) {
+      prism = std::move(built);
+      map = std::move(builtMap);
+    } else {
+      const double drawS = past ? 0.0 : fit::ThreadCpuS() - drawStart;
+      fit::Budget budget(drawS);
+      std::optional<fit::Answer> answer;
+      // No memo: the prism the taper leans is built afresh on every
+      // evaluation, and an unchanged extrude is not evaluated again.
+      if (!budget.None()) {
+        answer = fit::LargestThatBuilds(
+            asked, past,
+            [&](double deg) {
+              CADShape c;
+              ElementMap m;
+              return leaned(sign * deg, c, m, nullptr);
+            },
+            [&] { return budget.Spent(); },
+            {.seedIsBound = past.has_value(), .least = 1e-3});
+        fit::NoteSearchCost({drawS, budget.SpentS()});
+      }
+      if (!answer) {
+        SetError(why);
+        return false;
+      }
+      FitHint hint = fit::HintOf(*answer, "taper_deg", "deg", "at_most", sign);
+      if (past)
+        hint.basis = "bound";
+      SetError((past ? past->why : why) +
+                   fit::LargestClause(*answer, "taper", "°", sign),
+               std::move(hint));
       return false;
     }
   }
@@ -444,7 +492,7 @@ bool ExtrudeFeature::CutScoped(RegenContext& ctx, CADShape prism,
 // taper as under a length edit); the caps keep theirs, and the edges are
 // named again from their faces.
 bool ExtrudeFeature::TaperPrism(const SketchFeature& sketch, bool reversed,
-                                CADShape& prism, ElementMap& map,
+                                double deg, CADShape& prism, ElementMap& map,
                                 std::string* why) const {
   const glm::dvec3 n = sketch.plane.GetNormal() * (reversed ? -1.0 : 1.0);
   const glm::dvec3 o = sketch.plane.GetOrigin();
@@ -471,7 +519,7 @@ bool ExtrudeFeature::TaperPrism(const SketchFeature& sketch, bool reversed,
         if (name != nullptr && (name->find("/cap0") != std::string::npos ||
                                 name->find("/cap1") != std::string::npos))
           continue;
-        draft->Add(f, pull, glm::radians(taperDeg.value), neutral);
+        draft->Add(f, pull, glm::radians(deg), neutral);
         if (!draft->AddDone()) {
           if (why)
             *why = "the taper could not lean the wall '" +
@@ -520,7 +568,15 @@ bool ExtrudeFeature::TaperPrism(const SketchFeature& sketch, bool reversed,
           out.names[at - 1] = name;
       }
     }
-    prism = CADShape(after);
+    CADShape leaned(after);
+    // Valid to the builder and not a solid: a wall leaned through a narrow
+    // nose of the profile crosses its neighbour.
+    if (const std::string bad = Measure::InvalidReasons(leaned); !bad.empty()) {
+      if (why)
+        *why = "the taper leaves an invalid solid (" + bad + ")";
+      return false;
+    }
+    prism = std::move(leaned);
     topo::ApplyFallbackPasses(prism, out);
     map = std::move(out);
     return true;

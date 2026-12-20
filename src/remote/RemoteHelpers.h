@@ -650,15 +650,24 @@ inline const char* BuildStateName(Document::BuildState s) {
 }
 
 // A FitHint as `regen.failed[].fits` and the refusal's diagnostic carry it:
-// {param, asked_mm, fits_mm (null: nothing built), fails_mm?, basis,
-// element?, stopped?}.
+// {param, asked_mm, fits_mm (null: nothing built), fails_mm?} for a length
+// or the same in `_deg` for an angle, side, basis, element?, stopped?.
 inline FitHintRow FitHintOf(const FitHint& h) {
   FitHintRow j;
   j.param = h.param;
-  j.asked_mm = h.askedMm;
+  j.side = h.side;
   j.basis = h.basis;
-  j.fits_mm = h.fitsMm;
-  j.fails_mm = h.failsMm;
+  remote::Nullable<double> fits;
+  fits = h.fitsMm;
+  if (h.unit == "deg") {
+    j.asked_deg = h.askedMm;
+    j.fits_deg = fits;
+    j.fails_deg = h.failsMm;
+  } else {
+    j.asked_mm = h.askedMm;
+    j.fits_mm = fits;
+    j.fails_mm = h.failsMm;
+  }
   if (!h.element.empty())
     j.element = h.element;
   if (h.stopped)

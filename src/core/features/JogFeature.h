@@ -39,6 +39,12 @@ public:
     visit({height, ExprQuantity::Length, "height"});
     visit({angleDeg, ExprQuantity::Angle, "angle_deg"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "height" ? &height : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"height"};
+  }
 
   [[nodiscard]] std::string WhyIncomplete() const override {
     return sketchId == 0 ? "pick a sketch holding one line drawn on a sheet "

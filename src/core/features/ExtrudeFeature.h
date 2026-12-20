@@ -80,6 +80,12 @@ public:
     visit({twistDeg, ExprQuantity::Angle, "twist_deg"});
     visit({taperDeg, ExprQuantity::Angle, "taper_deg"});
   }
+  ExprValue* FitField(const std::string& param) override {
+    return param == "taper_deg" ? &taperDeg : nullptr;
+  }
+  [[nodiscard]] std::vector<std::string> FitParams() const override {
+    return {"taper_deg"};
+  }
 
   // A twist is a Blind or Symmetric solid extrude's: the other end modes
   // and a thin wall are refused here, naming what is accepted, so the tool
@@ -133,10 +139,11 @@ public:
   // before the profile closes up, mm; very large when nothing closes.
   [[nodiscard]] double
   TaperCloseDistance(const std::vector<sketch::Loop>& loops) const;
-  // Leans `prism`'s walls by taperDeg about the sketch plane, carrying
-  // their names in `map`. False (`why` set) when the kernel cannot.
-  bool TaperPrism(const SketchFeature& sketch, bool reversed, CADShape& prism,
-                  ElementMap& map, std::string* why) const;
+  // Leans `prism`'s walls by `deg` about the sketch plane, carrying
+  // their names in `map`. False (`why` set) when the kernel cannot, or when
+  // the leaned prism is not a valid solid.
+  bool TaperPrism(const SketchFeature& sketch, bool reversed, double deg,
+                  CADShape& prism, ElementMap& map, std::string* why) const;
 
   // The cut applied to `cutBodies` alone (their scope); false with the error
   // set when one names no body before it.

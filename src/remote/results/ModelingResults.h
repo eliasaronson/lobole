@@ -347,11 +347,14 @@ LOBOLE_RESULT(FollowedName, feature_id, from, to)
 // fit "reduce": the size asked, and the one that built.
 struct FitReduced {
   std::string param;
-  double asked_mm;
-  double built_mm;
+  std::optional<double> asked_mm;
+  std::optional<double> built_mm;
+  std::optional<double> asked_deg;
+  std::optional<double> built_deg;
   std::string basis;
 };
-LOBOLE_RESULT(FitReduced, param, asked_mm, built_mm, basis)
+LOBOLE_RESULT(FitReduced, param, asked_mm, built_mm, asked_deg, built_deg,
+              basis)
 
 // An import's up axis, and how the import knows (interchange::ToJson).
 struct ImportUpAxisRow {

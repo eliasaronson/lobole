@@ -246,8 +246,11 @@ std::optional<double> ThicknessUnder(const Body& body, int faceIndex) {
 }
 
 std::string OffsetFaces(const Picked& picked, double distance, uint64_t tag,
-                        CADShape& out, ElementMap& map, const std::string& op) {
+                        CADShape& out, ElementMap& map, const std::string& op,
+                        bool* sizeCures) {
   const Body& body = *picked.body;
+  if (sizeCures != nullptr)
+    *sizeCures = false;
   if (!InModelSpace(distance) || std::abs(distance) < 1e-6)
     return op + " distance " + Mm(distance) +
            " mm is not a distance to move a face by";
@@ -267,6 +270,10 @@ std::string OffsetFaces(const Picked& picked, double distance, uint64_t tag,
                " mm consumes the body: it is " + Mm(*t) + " mm thick there";
     }
   }
+  // From here on what fails is the builders' or the checks' answer at this
+  // distance, which another distance may not share.
+  if (sizeCures != nullptr)
+    *sizeCures = true;
   Expect expect;
   expect.volume =
       distance > 0.0 ? Expect::Volume::Grows : Expect::Volume::Shrinks;
@@ -312,6 +319,8 @@ std::string OffsetFaces(const Picked& picked, double distance, uint64_t tag,
         error = op + " of " + NameList(picked.names) + " gave up after " +
                 std::to_string(int(BuilderBudgetS(picked.names.size()))) +
                 " s: the faces around them are too costly to offset";
+        if (sizeCures != nullptr)
+          *sizeCures = false;
         return error; // a draw again would cost as much
       }
       // A fault is not drawn again: the builder long-jumped out of its own
@@ -455,16 +464,101 @@ bool OffsetFaceFeature::Execute(RegenContext& ctx) {
       return false;
     }
   }
-  CADShape result;
-  ElementMap map;
-  if (std::string why =
-          directedit::OffsetFaces(picked, distance, GetId(), result, map);
-      !why.empty()) {
+  const Body& body = *picked.body;
+  const double sign = distance < 0.0 ? -1.0 : 1.0;
+  const double asked = std::abs(distance.value);
+  // Inward, the thickness under a face is a bound that refuses: an offset
+  // through it consumes the body, and is not built
+  // (docs/modeling/README.md#the-size-that-fits).
+  std::optional<fit::Bound> past;
+  if (distance < 0.0 && std::isfinite(asked))
+    for (size_t k = 0; k < picked.indices.size(); k++) {
+      const auto t = directedit::ThicknessUnder(body, picked.indices[k]);
+      if (t && asked >= *t - 1e-6 && (!past || *t < past->size))
+        past =
+            fit::Bound{*t,
+                       "offsetting `" + picked.names[k] + "` by " +
+                           fit::Mm(distance) + " mm consumes the body: it is " +
+                           fit::Mm(*t) + " mm thick there",
+                       picked.names[k], fit::BoundKind::Thickness};
+    }
+  std::string why;
+  const double drawStart = fit::ThreadCpuS();
+  if (!past) {
+    CADShape result;
+    ElementMap map;
+    bool cures = false;
+    why = directedit::OffsetFaces(picked, distance, GetId(), result, map,
+                                  "Offset Face", &cures);
+    if (why.empty()) {
+      picked.body->shape = result;
+      picked.body->elementMap = map;
+      return true;
+    }
+    if (!cures) {
+      SetError(why);
+      LOG_ERROR("OffsetFaceFeature '{}': {}", m_name, why);
+      return false;
+    }
+  }
+  // The distance does not build: search the one that does, on its
+  // magnitude, inside three times what the failing build cost (fit::Budget);
+  // past the thickness, from just under it.
+  const double drawS = past ? 0.0 : fit::ThreadCpuS() - drawStart;
+  fit::Budget budget(drawS);
+  if (budget.None()) {
     SetError(why);
     LOG_ERROR("OffsetFaceFeature '{}': {}", m_name, why);
     return false;
   }
-  picked.body->shape = result;
-  picked.body->elementMap = map;
-  return true;
+  // Each candidate on a copy of the body, topology only: the cells'
+  // booleans write onto their arguments, and the body is the previous
+  // feature's cached result.
+  Body copy = body;
+  copy.shape = CADShape(
+      BRepBuilderAPI_Copy(body.shape.GetShape(), false, false).Shape());
+  const auto buildsAt = [&](const std::vector<size_t>& ks, double d) {
+    directedit::Picked some = picked;
+    some.body = &copy;
+    some.indices.clear();
+    some.names.clear();
+    for (const size_t k : ks) {
+      some.indices.push_back(picked.indices[k]);
+      some.names.push_back(picked.names[k]);
+    }
+    CADShape r;
+    ElementMap m;
+    return directedit::OffsetFaces(some, sign * d, GetId(), r, m).empty();
+  };
+  std::vector<size_t> all(picked.indices.size());
+  for (size_t k = 0; k < all.size(); k++)
+    all[k] = k;
+  const int op = static_cast<int>(sign) * fit::kOffsetOp;
+  std::optional<fit::Answer> answer =
+      fitMemo.For(body.shape, picked.indices, op, asked);
+  if (!answer) {
+    answer = fit::LargestThatBuilds(
+        asked, past, [&](double d) { return buildsAt(all, d); },
+        [&] { return budget.Spent(); },
+        {.seedIsBound = past.has_value(), .least = 1e-3});
+    fit::NoteSearchCost({drawS, budget.SpentS()});
+    fitMemo = fit::Memo{body.shape, picked.indices, op, *answer};
+  }
+  std::string culprits;
+  if (!answer->fits && !answer->stopped && all.size() > 1)
+    culprits = fit::StoppingElements(
+        picked.names, answer->fails,
+        [&](size_t k) { return buildsAt({k}, answer->fails); },
+        [&] { return budget.Spent(); }, 16, {}, 0,
+        {.kind = "face", .unit = " mm", .apart = "offset them separately"});
+  FitHint hint = fit::HintOf(*answer, "distance_mm", "mm", "at_most", sign);
+  if (past) {
+    hint.basis = "bound";
+    hint.element = past->element;
+    why = past->why;
+  }
+  SetError(why + fit::LargestClause(*answer, "offset", " mm", sign) + culprits,
+           std::move(hint));
+  LOG_ERROR("OffsetFaceFeature '{}': {}", m_name, GetError());
+  return false;
 }

@@ -491,17 +491,21 @@ struct RegenContext {
 // every feature, and a Template instance after each feature it expands.
 void FollowModifiedFaces(std::vector<Body>& bodies);
 
-// The size that fits, beside a blend's error
-// (docs/modeling/README.md#the-size-that-fits): a Fillet or Chamfer that does
-// not build at the size asked searches for the largest that does
-// (core/BlendFit.h), and says it here as well as in its sentence.
-// `regen.failed[].fits` and the refusal's `diagnostic` carry it. Set and
-// cleared with the error; transient like it.
+// The size that builds, beside a feature's error
+// (docs/modeling/README.md#the-size-that-fits): a Fillet, Chamfer, Shell,
+// Draft, Offset Face, tapered Extrude or Rib that does not build at the size
+// asked searches for the largest that does (core/SizeFit.h); an Edge Flange
+// or Jog under its rules' minimum names the least. Said here as well as in
+// its sentence. `regen.failed[].fits` and the refusal's `diagnostic` carry
+// it. Set and cleared with the error; transient like it. The sizes are the
+// field's own, sign and all: millimetres or degrees by `unit`.
 struct FitHint {
-  std::string param;             // the feature's field: "radius"
+  std::string param;             // the feature's field: "radius", "angle_deg"
+  std::string unit = "mm";       // "mm" | "deg"
+  std::string side = "at_most";  // "at_most" | "at_least": where sizes build
   double askedMm = 0.0;          // the size asked
-  std::optional<double> fitsMm;  // the largest that built; none: nothing did
-  std::optional<double> failsMm; // the least known to fail
+  std::optional<double> fitsMm;  // the size that built; none: nothing did
+  std::optional<double> failsMm; // the nearest known to fail
   std::string basis = "built";   // "built" | "bound" (refused unbuilt)
   std::string element;           // the face or edge whose bound decided it
   bool stopped = false;          // the search was cancelled part way
@@ -676,6 +680,18 @@ public:
   // still visited; the literals lint leaves it out.
   using ExprVisitor = ::ExprVisitor;
   virtual void VisitExprs(const ExprVisitor& visit) { (void)visit; }
+
+  // The field a FitHint names (FitHint::param), or null: what the GUI's Use
+  // button types the size into and fit "reduce" stores it in, without a
+  // list of feature types (docs/modeling/README.md#the-size-that-fits).
+  virtual ExprValue* FitField(const std::string& param) {
+    (void)param;
+    return nullptr;
+  }
+  // The fields FitField answers, for a refusal that names them.
+  [[nodiscard]] virtual std::vector<std::string> FitParams() const {
+    return {};
+  }
 
   // Every OTHER feature of THIS history that this one names by stable id —
   // the edges of the dependency graph, which is how "what depends on this

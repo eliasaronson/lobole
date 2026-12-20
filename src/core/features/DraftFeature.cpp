@@ -246,6 +246,166 @@ std::string DraftFeature::WhyRefusedOn(const std::vector<Body>& input,
   return SplitFromUndrafted(*body, idx, faces, NeutralPlaneOf(*body, n));
 }
 
+namespace {
+
+// One draft of `idx` (faces of `body`) by `angleDeg`, on a copy: the result
+// and its names, or why not. `sizeCures` says whether another angle may
+// build where this one did not (docs/modeling/README.md#the-size-that-fits):
+// a build not done, a kernel fault, an invalid result or a loose gap; not
+// "no effect", nor a face the builder will not take at all.
+struct DraftBuilt {
+  std::string error;
+  bool sizeCures = false;
+  CADShape shape;
+  ElementMap map;
+  double maxTaper = 0.0, farthest = 0.0;
+};
+
+DraftBuilt DraftOnce(const Body& body, const std::vector<int>& idx,
+                     const glm::dvec3& n, double angleDeg, uint64_t tag,
+                     bool named) {
+  DraftBuilt out;
+  // On a copy, topology only, as Shell's and the blend's are: the body is
+  // the previous feature's cached result, which the draft builder writes its
+  // p-curves and tolerances onto, and a draft that faulted part-way left it
+  // half-written for undo to serve. A copy keeps the explorer order, and
+  // with it every index-keyed name.
+  const TopoDS_Shape shape =
+      BRepBuilderAPI_Copy(body.shape.GetShape(), false, false).Shape();
+  const gp_Dir pull(n.x, n.y, n.z);
+  const gp_Pln neutral = NeutralPlaneOf(body, n);
+  const double angleRad = angles::ToRadians(angleDeg);
+  const auto fail = [&](std::string why, bool cures) {
+    out.error = std::move(why);
+    out.sizeCures = cures;
+    return std::move(out);
+  };
+  try {
+    BRepOffsetAPI_DraftAngle draft(shape);
+    int applied = 0;
+    int i = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next(), i++) {
+      if (std::find(idx.begin(), idx.end(), i) == idx.end())
+        continue;
+      {
+        // How far the face's far end lies from the neutral plane, from its
+        // own bounding box: the tilt is about the neutral plane, so a face
+        // that starts above it moves by its whole distance from it, not by
+        // its own height (a 1 mm boss on a 50 mm part moves 50 tan(a)).
+        // This is the number that explains a surprising result -- 25
+        // degrees sounds modest until you notice it moves the face nearly
+        // a millimetre on a 2 mm wall.
+        Bnd_Box fbox;
+        BRepBndLib::Add(ex.Current(), fbox);
+        if (!fbox.IsVoid()) {
+          double xmin, ymin, zmin, xmax, ymax, zmax;
+          fbox.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+          const double base = neutral.Location().XYZ().Dot(pull.XYZ());
+          const double reach = std::max(
+              std::abs(glm::dot(glm::dvec3(xmin, ymin, zmin), n) - base),
+              std::abs(glm::dot(glm::dvec3(xmax, ymax, zmax), n) - base));
+          out.farthest = std::max(out.farthest, reach);
+          out.maxTaper = std::max(out.maxTaper, reach * std::tan(angleRad));
+        }
+      }
+      draft.Add(TopoDS::Face(ex.Current()), pull, angleRad, neutral);
+      if (!draft.AddDone())
+        return fail("draft rejected a face (not tiltable about the neutral "
+                    "plane?)",
+                    false);
+      applied++;
+    }
+    if (applied == 0)
+      return fail("no drafted faces resolved", false);
+    // Faulted on ordinary designs (a draft after a chamfer and a shell:
+    // SIGSEGV in Draft_Modification::Perform, tools/fuzz.py). In a signal
+    // scope it is a failed draft, not a dead app (cad/OccSignals.h).
+    if (const auto why = occsig::RunCatchingOccSignals([&] { draft.Build(); }))
+      return fail("draft failed inside OpenCASCADE (" + *why +
+                      "); a smaller angle, or the faces one at a time, "
+                      "usually builds",
+                  true);
+    if (!draft.IsDone())
+      return fail("draft failed (the builder could not tilt the faces this "
+                  "far)",
+                  true);
+    CADShape result(draft.Shape());
+    // OCC can report success and hand back the input solid (the same trap
+    // ShellFeature hit): tapering a face always moves material, so an
+    // unchanged volume means the draft did not happen.
+    if (result.IsValid() &&
+        std::abs(result.Volume() - body.shape.Volume()) <
+            1e-9 * std::max(1.0, std::abs(body.shape.Volume())))
+      return fail("draft had no effect: the angle is too small, or these "
+                  "faces cannot tilt about this neutral plane",
+                  false);
+    if (!result.IsValid() || result.Volume() < 1e-9)
+      return fail("draft produced an invalid solid", true);
+    if (const std::string bad = Measure::InvalidReasons(result); !bad.empty())
+      return fail("draft produced an invalid solid (" + bad +
+                      "); a smaller angle, or the faces one at a time, "
+                      "usually builds",
+                  true);
+    // Valid to BRepCheck and wrong: an edge the builder could not place,
+    // its vertices' tolerance covering the distance
+    // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+    if (const std::string gap = Measure::LooseGapLeft(body.shape, result);
+        !gap.empty())
+      return fail("draft left a solid that crosses itself (" + gap +
+                      "): a face it tilts meets one it leaves there; draft "
+                      "that face as well",
+                  true);
+    if (named) {
+      // Names through the builder's own history: a face a draft leaves alone
+      // keeps its name, one it moved keeps it with ";M<id>", one it made from
+      // an edge or a face is named by that ";G<id>". Fresh "<id>/faceN" names
+      // numbered the faces in the order the builder happened to hand them
+      // back, which changed from one run to the next: a draft on a shelled
+      // body's inner wall picked a different face after a rebuild from nothing
+      // (tools/fuzz.py). Fresh names only if no history is to be had.
+      ElementMap map;
+      {
+        TopTools_ListOfShape args = topo::HistoryArguments(shape);
+        DraftHistory reported{draft, {}, {}};
+        const Handle(BRepTools_History) history =
+            new BRepTools_History(args, reported);
+        if (!history.IsNull())
+          map = topo::NamesThroughHistory(CADShape(shape), body.elementMap,
+                                          *history, result, tag);
+        else
+          topo::NamePrimitiveElements(result, std::to_string(tag), map);
+      }
+      out.map = std::move(map);
+    }
+    out.shape = std::move(result);
+    return out;
+  } catch (const Standard_Failure& e) {
+    // An OCC message can be empty ("shell failed:" said nothing); its type
+    // still says what threw.
+    const char* said = e.GetMessageString();
+    return fail(
+        std::string("draft failed: OpenCASCADE threw ") +
+            e.DynamicType()->Name() +
+            (said != nullptr && *said ? std::string(" (") + said + ")" : "") +
+            "; a smaller angle, or the faces one at a time, usually "
+            "builds",
+        true);
+  }
+}
+
+// The sentence's own advice goes where the angle that builds is named.
+std::string WithoutAdvice(std::string why) {
+  for (const char* advice :
+       {"; a smaller angle, or the faces one at a time, usually builds",
+        "; a smaller angle, or the faces one at a time, usually "
+        "builds"})
+    if (why.ends_with(advice))
+      why.resize(why.size() - std::string_view(advice).size());
+  return why;
+}
+
+} // namespace
+
 bool DraftFeature::Execute(RegenContext& ctx) {
   if (faces.empty()) {
     if (std::none_of(ctx.bodies.begin(), ctx.bodies.end(),
@@ -304,106 +464,13 @@ bool DraftFeature::Execute(RegenContext& ctx) {
     return false;
   }
 
-  // On a copy, topology only, as Shell's and the blend's are: the body is
-  // the previous feature's cached result, which the draft builder writes its
-  // p-curves and tolerances onto, and a draft that faulted part-way left it
-  // half-written for undo to serve. A copy keeps the explorer order, and
-  // with it every index-keyed name.
-  const TopoDS_Shape shape =
-      BRepBuilderAPI_Copy(body->shape.GetShape(), false, false).Shape();
   const glm::dvec3 n = PlaneNormal(neutralPlane);
-  const gp_Dir pull(n.x, n.y, n.z);
-  const gp_Pln neutral = NeutralPlaneOf(*body, n);
-  const double angleRad = angles::ToRadians(angleDeg);
   const double volumeBefore = body->shape.Volume();
-  // How far the taper actually travels: the drafted face's farthest reach
-  // from the neutral plane times tan(angle). This is the number that explains a
-  // surprising result — 25 degrees sounds modest until you notice it moves the
-  // face nearly a millimetre on a 2 mm wall.
-  double maxTaper = 0.0, farthest = 0.0;
-
-  try {
-    BRepOffsetAPI_DraftAngle draft(shape);
-    int applied = 0;
-    int i = 0;
-    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next(), i++) {
-      if (std::find(idx.begin(), idx.end(), i) == idx.end())
-        continue;
-      {
-        // How far the face's far end lies from the neutral plane, from its
-        // own bounding box: the tilt is about the neutral plane, so a face
-        // that starts above it moves by its whole distance from it, not by
-        // its own height (a 1 mm boss on a 50 mm part moves 50 tan(a)).
-        Bnd_Box fbox;
-        BRepBndLib::Add(ex.Current(), fbox);
-        if (!fbox.IsVoid()) {
-          double xmin, ymin, zmin, xmax, ymax, zmax;
-          fbox.Get(xmin, ymin, zmin, xmax, ymax, zmax);
-          const double base = neutral.Location().XYZ().Dot(pull.XYZ());
-          const double reach = std::max(
-              std::abs(glm::dot(glm::dvec3(xmin, ymin, zmin), n) - base),
-              std::abs(glm::dot(glm::dvec3(xmax, ymax, zmax), n) - base));
-          farthest = std::max(farthest, reach);
-          maxTaper = std::max(maxTaper, reach * std::tan(angleRad));
-        }
-      }
-      draft.Add(TopoDS::Face(ex.Current()), pull, angleRad, neutral);
-      if (!draft.AddDone()) {
-        SetError("draft rejected a face (not tiltable about the neutral "
-                 "plane?)");
-        return false;
-      }
-      applied++;
-    }
-    if (applied == 0) {
-      SetError("no drafted faces resolved");
-      return false;
-    }
-    // Faulted on ordinary designs (a draft after a chamfer and a shell:
-    // SIGSEGV in Draft_Modification::Perform, tools/fuzz.py). In a signal
-    // scope it is a failed draft, not a dead app (cad/OccSignals.h).
-    if (const auto why =
-            occsig::RunCatchingOccSignals([&] { draft.Build(); })) {
-      SetError("draft failed inside OpenCASCADE (" + *why +
-               "); a smaller angle, or the faces one at a time, usually "
-               "builds");
-      return false;
-    }
-    if (!draft.IsDone()) {
-      SetError("draft failed (angle too large for the geometry?)");
-      return false;
-    }
-    CADShape result(draft.Shape());
-    // OCC can report success and hand back the input solid (the same trap
-    // ShellFeature hit): tapering a face always moves material, so an
-    // unchanged volume means the draft did not happen.
-    if (result.IsValid() &&
-        std::abs(result.Volume() - body->shape.Volume()) <
-            1e-9 * std::max(1.0, std::abs(body->shape.Volume()))) {
-      SetError("draft had no effect: the angle is too small, or these faces "
-               "cannot tilt about this neutral plane");
-      return false;
-    }
-    if (!result.IsValid() || result.Volume() < 1e-9) {
-      SetError("draft produced an invalid solid");
-      return false;
-    }
-    if (const std::string bad = Measure::InvalidReasons(result); !bad.empty()) {
-      SetError("draft produced an invalid solid (" + bad +
-               "); a smaller angle, or the faces one at a time, usually "
-               "builds");
-      return false;
-    }
-    // Valid to BRepCheck and wrong: an edge the builder could not place,
-    // its vertices' tolerance covering the distance
-    // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
-    if (const std::string gap = Measure::LooseGapLeft(body->shape, result);
-        !gap.empty()) {
-      SetError("draft left a solid that crosses itself (" + gap +
-               "): a face it tilts meets one it leaves there; draft that "
-               "face as well");
-      return false;
-    }
+  const double drawStart = fit::ThreadCpuS();
+  DraftBuilt built = DraftOnce(*body, idx, n, angleDeg, GetId(), true);
+  if (built.error.empty()) {
+    const CADShape& result = built.shape;
+    const double maxTaper = built.maxTaper, farthest = built.farthest;
     // A draft that reshapes a large part of the body is valid geometry and
     // almost always a mistake: an angle that sounds modest travels a long way
     // on a tall face, and on a shelled part the taper can cut clean through
@@ -424,37 +491,64 @@ bool DraftFeature::Execute(RegenContext& ctx) {
                     angleDeg.value, maxTaper, farthest, changed * 100.0);
       SetWarning(msg);
     }
-    // Names through the builder's own history: a face a draft leaves alone
-    // keeps its name, one it moved keeps it with ";M<id>", one it made from
-    // an edge or a face is named by that ";G<id>". Fresh "<id>/faceN" names
-    // numbered the faces in the order the builder happened to hand them
-    // back, which changed from one run to the next: a draft on a shelled
-    // body's inner wall picked a different face after a rebuild from nothing
-    // (tools/fuzz.py). Fresh names only if no history is to be had.
-    ElementMap map;
-    {
-      TopTools_ListOfShape args = topo::HistoryArguments(shape);
-      DraftHistory reported{draft, {}, {}};
-      const Handle(BRepTools_History) history =
-          new BRepTools_History(args, reported);
-      if (!history.IsNull())
-        map = topo::NamesThroughHistory(CADShape(shape), body->elementMap,
-                                        *history, result, GetId());
-      else
-        topo::NamePrimitiveElements(result, std::to_string(GetId()), map);
-    }
-    body->shape = std::move(result);
-    body->elementMap = std::move(map);
+    body->shape = std::move(built.shape);
+    body->elementMap = std::move(built.map);
     return true;
-  } catch (const Standard_Failure& e) {
-    // An OCC message can be empty ("shell failed:" said nothing); its type
-    // still says what threw.
-    const char* said = e.GetMessageString();
-    SetError(std::string("draft failed: OpenCASCADE threw ") +
-             e.DynamicType()->Name() +
-             (said != nullptr && *said ? std::string(" (") + said + ")" : "") +
-             "; a smaller angle, or the faces one at a time, usually builds");
-    LOG_ERROR("DraftFeature '{}': {}", m_name, GetError());
+  }
+  if (!built.sizeCures) {
+    SetError(built.error);
     return false;
   }
+  // The angle does not build: search the one that does
+  // (docs/modeling/README.md#the-size-that-fits), on the angle's magnitude,
+  // inside three times what this build cost (fit::Budget). The first guess
+  // is the Draft tool's default for the body, which is not a bound: where
+  // it builds the search goes on above it.
+  const double drawS = fit::ThreadCpuS() - drawStart;
+  const double sign = angleDeg < 0.0 ? -1.0 : 1.0;
+  const double asked = std::abs(angleDeg.value);
+  fit::Budget budget(drawS);
+  if (budget.None()) {
+    SetError(built.error);
+    return false;
+  }
+  const auto buildsAt = [&](const std::vector<int>& faces, double deg) {
+    return DraftOnce(*body, faces, n, sign * deg, GetId(), false).error.empty();
+  };
+  // Keyed on the side the angle leans and the neutral plane too: either
+  // changes what builds on the same faces.
+  const int op = static_cast<int>(sign) *
+                 (fit::kDraftOp * 4 + static_cast<int>(neutralPlane));
+  std::optional<fit::Answer> answer = fitMemo.For(body->shape, idx, op, asked);
+  if (!answer) {
+    std::optional<fit::Bound> guess;
+    if (const auto d = DefaultDraftAngleDeg(*body, neutralPlane, std::nullopt))
+      guess = fit::Bound{*d, {}, {}, fit::BoundKind::Width};
+    answer = fit::LargestThatBuilds(
+        asked, guess, [&](double deg) { return buildsAt(idx, deg); },
+        [&] { return budget.Spent(); }, {.seedIsBound = false, .least = 1e-3});
+    fit::NoteSearchCost({drawS, budget.SpentS()});
+    fitMemo = fit::Memo{body->shape, idx, op, *answer};
+  }
+  // Nothing builds on several faces: which of them stop it.
+  std::string culprits;
+  if (!answer->fits && !answer->stopped && idx.size() > 1) {
+    std::vector<std::string> names;
+    for (const ElementRef& ref : faces)
+      names.push_back(ref.name);
+    culprits = fit::StoppingElements(
+        names, answer->fails,
+        [&](size_t k) { return buildsAt({idx[k]}, answer->fails); },
+        [&] { return budget.Spent(); }, 16, {}, 0,
+        {.kind = "face",
+         .unit = "°",
+         .apart = "draft them in separate "
+                  "drafts"});
+  }
+  SetError("draft angle " + fit::Mm(angleDeg) +
+               "° does not build: " + WithoutAdvice(built.error) +
+               fit::LargestClause(*answer, "angle", "°", sign) + culprits,
+           fit::HintOf(*answer, "angle_deg", "deg", "at_most", sign));
+  LOG_ERROR("DraftFeature '{}': {}", m_name, GetError());
+  return false;
 }

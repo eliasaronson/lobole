@@ -10,6 +10,7 @@
 // number of builds that the least bound seeds, and the sentence.
 
 #include "core/Feature.h" // Body, FitHint
+#include "core/SizeFit.h" // the search, its answer and its memo
 
 #include <cstdint>
 #include <functional>
@@ -20,23 +21,6 @@
 enum class EdgeBlendOp; // core/features/FilletFeature.h
 
 namespace fit {
-
-// What a bound is about: the face's width from the edge, the width between
-// two picked edges, a face's curvature toward the round, a circle's axis
-// (a face of revolution leaning toward it from the rim ends there), two
-// blends meeting across a planar face, an edge bending in a planar face.
-enum class BoundKind { Width, Between, Curvature, Rim, Meet, Bend };
-
-// What cannot fit, for the cost of a look: nothing above `size` does, and
-// something below it may still fail. `why` is the geometric fact ("face
-// 'F' is 15 mm wide between the two picked edges, so the rounds meet at
-// 7.5 mm"), `element` the name of the face or edge it is about.
-struct Bound {
-  double size = 0.0; // mm
-  std::string why;
-  std::string element;
-  BoundKind kind = BoundKind::Width;
-};
 
 // Every bound over every picked edge (edge indices in the body's
 // element-map space), and the least of them, or none.
@@ -116,132 +100,11 @@ std::vector<Bound> RefusingBounds(const Body& body,
                                   const std::vector<int>& edges, EdgeBlendOp op,
                                   double below);
 
-// `v` rounded down to three significant digits: every candidate is one, so
-// the size reported is a size that was built. 7.4925 -> 7.49.
-double RoundDown3(double v);
-
-// The steps after the first candidate: a fixed count, so the answer does not
-// depend on how busy the machine is.
-inline constexpr int kSearchSteps = 8;
-
-// The least blend a search builds: ten times the 1e-4 mm the blend builder
-// approximates the faces it rebuilds to (ChFi3d's tolapp3d). Under it a
-// round is mostly its approximation, and the builder walks it in steps of
-// its size: a 0.6 um round along a pad's 60 mm spline built in 2 s, and
-// its faces took 24 s to weigh.
-inline constexpr double kLeastBlend = 1e-3; // mm
-
-// What the search established. `fits` is the largest candidate that built
-// (none: nothing did), `fails` the least size known to fail (the asked size,
-// or less). `bound` is set when the bound's own candidate built, so the
-// bound is why that is the limit.
-struct Answer {
-  double asked = 0.0;
-  std::optional<double> fits;
-  double fails = 0.0;
-  bool stopped = false;
-  // Set when the search went no lower because the next candidate was under
-  // SearchOptions::least: the size nothing under was tried.
-  double least = 0.0;
-  std::optional<Bound> bound;
-  // A size the search's bracket said could not build, which did: the
-  // builder is not consistent on these edges (OpenCASCADE fails a blend at
-  // scattered sizes where its ends meet free-form faces at shallow angles).
-  // The one nearest the asked size that was found (ProbeOutside).
-  std::optional<double> alsoBuilds;
-};
-
-// Thrown by a search's `builds` when its build was stopped part way (a
-// Shell's deadline ran out inside the offset): that candidate neither
-// built nor failed.
-struct Stopped {};
-
-// How a search runs: `steps` after the first candidate, and whether the
-// seed is a bound (nothing above it fits, so where its candidate builds it
-// is the answer) or only a first guess, after which the search goes on
-// between it and the least that failed (a Shell's half its thinnest wall).
-struct SearchOptions {
-  int steps = kSearchSteps;
-  bool seedIsBound = true;
-  // No candidate under it is built (a Shell's search passes 0).
-  double least = kLeastBlend;
-};
-
-// After a search that found no bound: tries a few sizes the bracket says
-// cannot build -- above the asked size when nothing built, between the
-// largest that built and the asked size otherwise -- and keeps in
-// `alsoBuilds` the one nearest the asked size that does. A builder that
-// fails at scattered sizes otherwise gets a sentence saying nothing builds,
-// or naming a largest when a larger one builds. `cap`, when set, is a size
-// past which nothing is tried (a bound that refuses). Up to three builds.
-void ProbeOutside(Answer& a, const std::function<bool(double)>& builds,
-                  const std::function<bool()>& stop, std::optional<double> cap);
-
-// The largest size that builds, given that `asked` does not. The first
-// candidate sits just under `bound` when it is below the asked size (where
-// the bound is a true limit, `seedIsBound`, this is the only build); then
-// `steps` steps between the largest that built (or zero) and the least that
-// failed. `Answer::bound` is set when the seed's candidate is the answer.
-// `builds` builds one candidate; `stop` is asked before each, and a stopped
-// search reports the bracket it has.
-Answer LargestThatBuilds(double asked, const std::optional<Bound>& bound,
-                         const std::function<bool(double)>& builds,
-                         const std::function<bool()>& stop,
-                         SearchOptions options = {});
-
-// Candidates built by every search in this process: what the test of the
-// memo below counts.
-std::uint64_t CandidatesBuilt();
-
-// The answer kept with a feature's executed state (copied with it by
-// CopyDerivedState), keyed on the input body, the elements (a blend's edges,
-// a Shell's open faces) and the operation (an EdgeBlendOp, or kShellOp): a
-// feature that stays broken is regenerated again and again, and a size
-// dragged further past the limit searches once.
-inline constexpr int kShellOp = 100;
-// A Shell's search: an offset costs seconds where a blend costs
-// milliseconds, so four steps after its first guess.
-inline constexpr int kShellSearchSteps = 4;
-struct Memo {
-  CADShape body;
-  std::vector<int> edges;
-  int op = -1;
-  Answer answer;
-  // The answer for `asked`, when this one holds for it: the same input and
-  // a size at or above the one known to fail.
-  [[nodiscard]] std::optional<Answer> For(const CADShape& input,
-                                          const std::vector<int>& elements,
-                                          int operation, double asked) const;
-};
-
 // The feature's error: "fillet radius 10 mm does not fit: the largest
 // radius that fits is 7.49 mm", the places of the faulty contours appended.
 // `cause` is what the build at the asked size said, kept where nothing fits.
 std::string Sentence(EdgeBlendOp op, const Answer& a, const std::string& places,
                      const std::string& cause);
-
-// Where nothing builds on several edges, which of them stop it: each
-// edge built alone at `size` (`buildsAlone(k)` for `names[k]`, at most
-// `mostTried` of them, until `stop`), as a clause to append to Sentence --
-// "; alone at 0.002 mm, edge 'E' does not build either: leave it out", or
-// "; each edge builds alone at 0.002 mm, so it is the edges together that
-// do not". Empty when there is one edge or the search was stopped before
-// it found anything.
-//
-// With `buildsTogether` (a set of indices builds at `size`), where every
-// edge builds alone the set is narrowed to a few that do not build
-// together -- halved while a half still fails, then one edge at a time left
-// out while the rest still fail, at most `mostTogether` builds (48: a few
-// minutes on a heavy body, where the search by hand took longer) -- and named:
-// "; each edge builds alone at 0.002 mm, but 'B' and 'C' do not build
-// together: round them in separate blends". A fillet over a walled diffuser
-// named nothing, and the generator bisected two hundred edges by hand.
-std::string StoppingEdges(
-    const std::vector<std::string>& names, double size,
-    const std::function<bool(size_t)>& buildsAlone,
-    const std::function<bool()>& stop, size_t mostTried = 64,
-    const std::function<bool(const std::vector<size_t>&)>& buildsTogether = {},
-    size_t mostTogether = 48);
 
 // The FitHint for the answer: param "radius" for both operations (the
 // feature's field), basis "built".
@@ -255,9 +118,6 @@ FitHint HintOf(const Answer& a);
 std::string BoundSentence(EdgeBlendOp op, const Answer& a, const Bound& past,
                           const std::string& places);
 FitHint BoundHint(const Answer& a);
-
-// A size in mm as the sentences print it: 7.49, 10, 0.3.
-std::string Mm(double v);
 
 // How much a blend can move the volume
 // (docs/modeling/README.md#a-blend-moves-the-volume-it-can): on a convex

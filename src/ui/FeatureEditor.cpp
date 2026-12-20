@@ -4434,6 +4434,20 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
                     : std::to_string(fil->edges.size()) + " picked");
     RefListRows(state, feature, index, commit, fil->edges);
   }
+  // Every other feature whose size does not build (a Draft's angle, an
+  // Offset Face's distance, a taper, a Rib's thickness, a flange's radius
+  // or length, a Jog's height): the committed editor says why and offers
+  // the size that builds, as a blend's and a Shell's do above their picks.
+  if (commit && feature.GetFitHint() && !feature.ErrorAfterEarlierFailure() &&
+      dynamic_cast<FilletFeature*>(&feature) == nullptr &&
+      dynamic_cast<ShellFeature*>(&feature) == nullptr) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(ImVec4(0.90f, 0.40f, 0.40f, 1.0f),
+                       ICON_FA_TRIANGLE_EXCLAMATION " %s",
+                       feature.GetError().c_str());
+    ImGui::PopTextWrapPos();
+    DrawFitButton(state, feature, index, commit);
+  }
 }
 
 std::string ScanSeedNote(const AppState& state, const Feature& feature) {
@@ -4459,20 +4473,18 @@ std::string ScanSeedNote(const AppState& state, const Feature& feature) {
 
 bool DrawFitButton(AppState& state, Feature& feature, size_t index,
                    bool commit) {
-  // The field the hint is about: a blend's radius, a Shell's thickness.
-  ExprValue* field = nullptr;
-  if (auto* fil = dynamic_cast<FilletFeature*>(&feature))
-    field = &fil->radius;
-  else if (auto* sh = dynamic_cast<ShellFeature*>(&feature))
-    field = &sh->thickness;
-  if (field == nullptr || !state.document)
-    return false;
+  // The field the hint is about (Feature::FitField): a blend's radius, a
+  // Shell's thickness, a Draft's angle -- no list of feature types here.
   const auto& hint = feature.GetFitHint();
-  if (!hint || !hint->fitsMm || field->Bound())
+  if (!hint || !hint->fitsMm || !state.document)
+    return false;
+  ExprValue* field = feature.FitField(hint->param);
+  if (field == nullptr || field->Bound())
     return false;
   char label[64];
-  std::snprintf(label, sizeof(label), "Use %s mm###tw_fit",
-                fit::Mm(*hint->fitsMm).c_str());
+  std::snprintf(label, sizeof(label), "Use %s%s###tw_fit",
+                fit::Mm(*hint->fitsMm).c_str(),
+                hint->unit == "deg" ? "\u00b0" : " mm");
   if (!ImGui::Button(label))
     return false;
   const nlohmann::json before = DocumentIO::FeatureToJson(feature);
