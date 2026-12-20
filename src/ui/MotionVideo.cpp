@@ -22,13 +22,12 @@
 #include "common/Logger.h"
 #include "core/Occurrence.h"
 #include "imgui.h"
+#include "render/PngEncode.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJob.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/SequencePlayback.h"
-
-#include "thirdparty/stb_image_write.h"
 
 #include <algorithm>
 #include <array>
@@ -220,8 +219,7 @@ void EncoderLoop(Encoder* e) {
              (tail.empty() ? std::string() : ": " + tail));
         continue;
       }
-    } else if (stbi_write_png(FramePath(e->plan, f.index).c_str(), int(w),
-                              int(h), 3, rgb.data(), int(w) * 3) == 0) {
+    } else if (!png::Write(FramePath(e->plan, f.index), rgb.data(), w, h, 3)) {
       fail("could not write " + FramePath(e->plan, f.index));
       continue;
     }

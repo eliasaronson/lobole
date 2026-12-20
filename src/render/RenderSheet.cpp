@@ -4,8 +4,8 @@
 #include "render/RenderSheet.h"
 
 #include "common/Logger.h"
+#include "render/PngEncode.h"
 #include "thirdparty/stb_image.h"
-#include "thirdparty/stb_image_write.h"
 
 #include <algorithm>
 #include <cctype>
@@ -198,8 +198,8 @@ bool Composite(const Spec& spec, const std::string& outPath,
     y += lineH;
   }
 
-  if (!stbi_write_png(outPath.c_str(), sheet.w, sheet.h, 4, sheet.px.data(),
-                      sheet.w * 4))
+  if (!png::Write(outPath, sheet.px.data(), uint32_t(sheet.w),
+                  uint32_t(sheet.h), 4))
     return fail("cannot write " + outPath);
   return true;
 }

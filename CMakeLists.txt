@@ -352,6 +352,8 @@ endif()
 # Vulkan/GLFW/ImGui so it can be unit-tested and scripted headlessly.
 set(core_sources
     src/render/Camera.cpp
+    # Every PNG the app writes (render/PngEncode.h).
+    src/render/PngEncode.cpp
     src/common/BuildInfo.cpp
     # External programs fed on stdin (ffmpeg for the motion video export).
     src/common/ChildProcess.cpp

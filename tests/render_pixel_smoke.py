@@ -33,7 +33,7 @@ whatever core the runner lands on. The vector width is part of the key and is
 not a CPU property either: llvmpipe caps itself at 256 bits unless
 LP_NATIVE_VECTOR_WIDTH says otherwise.
 
-That key is what makes exact byte equality usable instead of a tolerance. A
+That key is what makes exact equality usable instead of a tolerance. A
 tolerance is a number nobody can justify, and it hides exactly the small real
 regression this is for. A driver the baseline does not cover is REFUSED as
 "no baseline for this device" rather than compared loosely -- which is the
@@ -56,6 +56,12 @@ renders it again: the two must be byte-identical, and then the baseline is
 compared as usual. A rebuild that left any renderer state behind -- a
 viewport size, a shadow-map tier, the outline mode -- changes pixels here.
 
+Equality is of the DECODED pixels, not the file: the PNG encoder may pick
+other filters and matches (it did, when stb's was replaced:
+docs/rendering/still-render.md#the-png-encoder) without a pixel moving, and a
+baseline must not need re-recording on every driver for that. Identical
+files are taken as identical pixels without decoding.
+
 CI's baseline belongs to CI's driver, so recording it on a developer GPU
 records a different file. `tools/ci-local.sh --pixel` runs this gate in a
 container matching the runner, and `--pixel-record` writes that baseline.
@@ -65,8 +71,10 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lobole.client import Client  # noqa: E402
@@ -74,6 +82,72 @@ from smoke_app import launch_app  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASELINE_DIR = os.path.join(HERE, "golden", "render")
+
+def png_pixels(data):
+    """(width, height, colour type, the unfiltered pixel bytes) of an 8-bit,
+    non-interlaced PNG -- what any reader would decode, whatever filters and
+    deflate the writer chose."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, w, h, ctype = 8, bytearray(), 0, 0, None
+    while pos < len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB",
+                                                                body)
+            if depth != 8 or interlace != 0 or ctype not in (0, 2, 4, 6):
+                raise ValueError(f"unsupported PNG ({depth} bit, colour "
+                                 f"type {ctype}, interlace {interlace})")
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    bpp = {0: 1, 2: 3, 4: 2, 6: 4}[ctype]
+    raw = zlib.decompress(bytes(idat))
+    stride = w * bpp
+    out, prev = bytearray(), bytearray(stride)
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if f == 2:
+            line = bytearray((v + b) & 255 for v, b in zip(line, prev))
+        elif f in (1, 3, 4):
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                if f == 1:
+                    line[x] = (line[x] + a) & 255
+                    continue
+                b = prev[x]
+                if f == 3:
+                    line[x] = (line[x] + ((a + b) >> 1)) & 255
+                    continue
+                c = prev[x - bpp] if x >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc
+                                      else b if pb <= pc else c)) & 255
+        elif f != 0:
+            raise ValueError(f"row {y}: filter {f}")
+        out += line
+        prev = line
+    return w, h, ctype, bytes(out)
+
+
+def same_pixels(a, b):
+    """None when the two PNGs decode to the same pixels, else why not."""
+    if a == b:
+        return None
+    wa, ha, ca, pa = png_pixels(a)
+    wb, hb, cb, pb = png_pixels(b)
+    if (wa, ha, ca) != (wb, hb, cb):
+        return f"{wa}x{ha} type {ca} vs {wb}x{hb} type {cb}"
+    if pa == pb:
+        return None
+    bpp = len(pa) // (wa * ha)
+    differ = sum(1 for i in range(0, len(pa), bpp)
+                 if pa[i:i + bpp] != pb[i:i + bpp])
+    return f"{differ} of {wa * ha} pixels differ"
+
 
 # ctest reads 77 as "skipped".
 SKIP = 77
@@ -320,15 +394,17 @@ def main():
             return SKIP
 
         expected = open(baseline, "rb").read()
-        if actual == expected:
-            print(f"  ok: {len(actual)} bytes identical to the baseline")
+        why = same_pixels(expected, actual)
+        if why is None:
+            print(f"  ok: pixels identical to the baseline "
+                  f"({len(actual)} vs {len(expected)} bytes of PNG)")
             return 0
 
         # Keep the evidence next to the baseline; a diff nobody can look at is
         # a failure nobody can act on.
         got = baseline.replace(".png", ".actual.png")
         shutil.copyfile(shot, got)
-        print(f"render_pixel_smoke: the render CHANGED for {gpu}")
+        print(f"render_pixel_smoke: the render CHANGED for {gpu}: {why}")
         print(f"  baseline {len(expected)} bytes, "
               f"sha {hashlib.sha256(expected).hexdigest()[:16]}")
         print(f"  actual   {len(actual)} bytes, "

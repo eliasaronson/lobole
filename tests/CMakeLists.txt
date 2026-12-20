@@ -104,6 +104,7 @@ add_executable(designer_tests
     test_measure_insertion.cpp
     test_print_job.cpp
     test_three_mf.cpp
+    test_png_encode.cpp
     test_serialization.cpp
     test_baked_geometry.cpp
     test_open_project.cpp

@@ -1203,7 +1203,9 @@ renderer, and by looking at the pictures.
   (`cam/simulation_plays_and_gives_it_back`), the frame-time HUD and the idle
   throttle.
 - **`tests/render_pixel_smoke.py`** — re-renders a fixed scene and compares
-  the PNG byte for byte against a baseline keyed to the exact driver
+  its decoded pixels, byte for byte, with a baseline keyed to the exact
+  driver -- the pixels and not the file, so a change of PNG encoder
+  ([still-render.md](still-render.md#the-png-encoder)) moves no baseline
   (`tests/golden/render/`); a driver with no baseline is skipped locally and
   refused in CI (`--require-baseline`). CI's baseline belongs to the runner's
   llvmpipe: `tools/ci-local.sh --pixel` checks it and `--pixel-record` writes

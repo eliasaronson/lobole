@@ -3,10 +3,13 @@
 
 #include "render/Screenshot.h"
 
+#include "render/PngEncode.h"
 #include "render/VulkanCommon.h"
 
 #include "common/Logger.h"
 
+// The ImGui test engine's capture tool writes its PNGs through stb; its copy
+// is compiled here (CMakeLists.txt). Ours go through render/PngEncode.
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "thirdparty/stb_image_write.h"
 
@@ -309,8 +312,7 @@ bool CaptureScreenshot(
   }
 
   const bool ok = outputPath.empty() ||
-                  stbi_write_png(outputPath.c_str(), (int)width, (int)height, 3,
-                                 rgb.data(), (int)width * 3) != 0;
+                  png::Write(outputPath, rgb.data(), width, height, 3);
   if (pixelsOut != nullptr)
     *pixelsOut = std::move(rgb);
 
@@ -401,12 +403,8 @@ bool DownsampleToPng(const std::vector<uint8_t>& rgb, uint32_t width,
                      kAverageShare))
     return false;
   const uint32_t w = width / factor, h = height / factor;
-  if (stbi_write_png(path.c_str(), int(w), int(h), 3, out.data(), int(w) * 3) ==
-      0) {
-    if (error)
-      *error = "could not write " + path;
+  if (!png::Write(path, out.data(), w, h, 3, error))
     return false;
-  }
   if (progress != nullptr)
     progress->store(1.0f);
   LOG_INFO("Render written to {} ({}x{}, {}x supersampled)", path, w, h,

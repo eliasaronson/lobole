@@ -341,6 +341,33 @@ The studio sweep and the HDRI as a background stay the path tracer's.
 When the sky's maps cannot be built the still fails, saying so, rather
 than come back lit by the studio.
 
+### The PNG encoder
+
+Every PNG the app writes -- a still in either mode, a screenshot, a contact
+sheet, a video's frames -- goes through `png::Encode`
+(`render/PngEncode.h`). stb_image_write's encoder was half of a quick
+still: 139 ms of a 250 ms 1280x720 `render_still` of the FS car, on one
+thread, in a deflate written to be small rather than fast (a fixed Huffman
+code, a stretchy-buffer hash chain per bucket). The replacement cuts the
+image into bands of about 256 KB of rows; each band is filtered (per row,
+the filter whose bytes sum smallest as signed, as libpng and stb choose)
+and deflated -- greedy matching over a 3-byte hash, eight candidates, a
+dynamic Huffman block -- on its own core, and ends in a sync flush (an
+empty stored block), so the bands' streams join into one zlib stream,
+written as one IDAT chunk per band. The bands' Adler-32 sums are joined
+afterwards (`AdlerCombine`).
+
+On that frame it is 13 ms on all cores (44 ms of CPU) against stb's 128,
+and the file is 19% smaller (431 KB against 532); a 1600x1000 car still
+went from 288 ms to 20 and 1.19 MB to 0.88. The quick still itself went
+from 250-370 ms to 120-140. The bands depend only on the image's size,
+never on the thread count, so the same pixels always give the same file
+(`tests/test_png_encode.cpp`, which also holds its CPU to under 0.6 of
+stb's on one core). The file is not stb's, though the pixels are: a check
+that pins a render compares decoded pixels
+(`tests/render_pixel_smoke.py`). stb_image_write stays in the build for the
+ImGui test engine's captures and the 3MF writer's deflate.
+
 ### Lines in a quick still
 
 A quick still's edges are the viewport's in **output** pixels at any k: as

@@ -11,8 +11,8 @@
 #include "core/Parallel.h"
 
 #include "render/MeshRenderer.h"
+#include "render/PngEncode.h"
 #include "render/VulkanCommon.h"
-#include "thirdparty/stb_image_write.h" // declarations only; impl lives in Screenshot.cpp
 #include <algorithm>
 #include <chrono>
 #include <climits>
@@ -1395,14 +1395,8 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
   vkFreeMemory(m_device, readMem, nullptr);
 
   const Clock::time_point tPixels = Clock::now();
-  int ok = stbi_write_png(pngPath.c_str(), static_cast<int>(m_stillWidth),
-                          static_cast<int>(m_stillHeight), 3, rgb.data(),
-                          static_cast<int>(m_stillWidth) * 3);
-  if (!ok) {
-    if (error)
-      *error = "stbi_write_png failed for " + pngPath;
+  if (!png::Write(pngPath, rgb.data(), m_stillWidth, m_stillHeight, 3, error))
     return false;
-  }
   const auto ms = [](Clock::time_point a, Clock::time_point b) {
     return std::chrono::duration<double, std::milli>(b - a).count();
   };

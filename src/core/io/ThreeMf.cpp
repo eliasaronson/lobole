@@ -9,8 +9,9 @@
 #include <limits>
 #include <stdexcept>
 
-// The deflate the screenshots use, compiled here with its functions static
-// so the two copies do not meet at link time.
+// stb's deflate (render/Screenshot.cpp compiles the other copy, for the
+// ImGui test engine's captures), here with its functions static so the two
+// copies do not meet at link time.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
