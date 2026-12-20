@@ -561,9 +561,10 @@ at 45°, a cam lobe printed standing, a draft for a moulded or cast pocket.
   when that reaches its inradius (the largest circle inside its material,
   found on its tessellated boundary by a grid and a pattern search), or,
   leaning out, a hole's inradius. A 20 mm square over 10 mm is refused at
-  45° and over: "the taper must be under 45 degrees". A profile with a
-  feature smaller than that — a cam lobe whose nose circle is narrower than
-  the taper's offset — can still fail in the kernel before it, and says so.
+  45° and over: "the taper must be under 45 degrees", with the largest
+  taper that builds ([a taper](#a-taper)). A profile with a feature smaller
+  than that — a cam lobe whose nose circle is narrower than the taper's
+  offset — can still fail in the kernel before it, and is searched below.
 - **Refused with** `two_sided`, `symmetric`, `up_to_face`, `through_all` or
   `through_all_both`, thin, or a twist (`WhyIncomplete`, so the tool window
   shows it and
@@ -2043,8 +2044,12 @@ accepted:
 
 ## The size that fits
 
-A Fillet, Chamfer or Shell that cannot be built at the size asked says the
-size that can (a Shell's [wall](#a-shells-wall) below): "fillet radius 10 mm does not fit: face '1/face0' is 15
+A feature whose size does not build says the size that does: a Fillet's or
+Chamfer's radius, a Shell's [wall](#a-shells-wall), a Draft's
+[angle](#a-drafts-angle), an Offset Face's [distance](#an-offset-faces-distance),
+an Extrude's [taper](#a-taper), a Rib's [thickness](#a-ribs-thickness), and the
+least an Edge Flange's radius or length and a Jog's height take
+([a rule's least](#a-rules-least)). "fillet radius 10 mm does not fit: face '1/face0' is 15
 mm wide between edge '1/face0;U0' and edge '1/face0;U3', so the rounds meet
 at 7.5 mm; the largest radius that fits is 7.49 mm", on an 80×15×20 box
 with both vertical edges of one end picked. The caller, a person dragging the field or an agent
@@ -2080,7 +2085,8 @@ may still fail -- and the least of them, with the face or edge it is about,
 is the blend's bound. The axis, the meet and the bend hold in OpenCASCADE:
 they refuse a size past them, and every other kind seeds the search.
 
-**The search** (`fit::LargestThatBuilds`). When the build at the asked size
+**The search** (`fit::LargestThatBuilds`, `src/core/SizeFit.h`, which every
+feature below shares with the blends). When the build at the asked size
 fails -- the builder is not done, a faulty contour, a fault in its signal
 scope, a result `Measure::InvalidReasons` calls invalid, or one whose volume
 no blend of that size reaches; not the edges'
@@ -2151,7 +2157,8 @@ is past a bound that refuses.
   out while the rest still fails, the chunks halving when none can go, at
   most 48 builds -- and named: "each edge builds alone at 0.002 mm, but
   'B' and 'C' do not build together: round them in separate blends"
-  (`fit::StoppingEdges`; `[fit]`, `A blend nothing builds on names the
+  (`fit::StoppingElements`, which names the faces of a Draft or an Offset
+  Face the same way; `[fit]`, `A blend nothing builds on names the
   edges that stop it`, `A blend whose edges each build alone names the few
   that do not build together`).
 
@@ -2197,6 +2204,154 @@ refusal's diagnostic, `fit: "reduce"` and the tool window's button read it
 as they read a blend's. `add_feature` and `modify_feature` build a Shell on
 a copy first, as they do a blend, and refuse one that does not build
 (`does_not_fit`) with the document unchanged.
+
+### What a search costs
+
+A blend's search is its fixed nine builds, measured
+([below](#bounds-that-refuse)). Every other search -- a Shell's, a Draft's,
+an Offset Face's, a taper's, a Rib's -- and a mixed Fillet's
+[two passes](#a-mixed-fillet-is-tried-in-two-passes) spend at most three
+times the CPU the failing build at the asked size cost, at least half a
+second, and nothing at all when that build cost more than 4 s: a body that
+slow to build once is refused with the size asked, unsearched (`fit::Budget`,
+`kSearchShare`, `kSearchMaxDrawS`). The budget is asked before each
+candidate, and says no once another build as costly as the failing one
+would pass it; a builder that takes a progress range (Shell's offset) is
+also handed one that stops it part way at the allowance. A search stopped
+part way reports the bracket it has. The CPU is the calling thread's, so a
+busy machine slows the answer without shrinking it; the build off the
+frame's cancel stops it too. Every search runs where the feature builds:
+a heavy feature off the frame, the rest on it under the same bound
+(`tests/test_size_fit.cpp`, `The search spends at most three times the
+failing build`).
+
+Each searched feature keeps its answer on itself (`fitMemo`, keyed on the
+input body, the elements and an op per feature: `kShellOp`, `kDraftOp`,
+`kOffsetOp`), so a size dragged further past the limit searches once. A
+taper keeps none: the prism it leans is built afresh by every evaluation,
+and an extrude that does not change is not evaluated again. Nor does a Rib:
+what builds depends on its profile sketch as much as on the body, and a
+memo keyed on the body would answer for a profile since changed. A
+signed field -- an inward offset, a draft or taper leaning out -- is
+searched on its magnitude, and the size reported keeps the sign asked. A
+failure no size cures -- an unresolved face, a face square to the pull, a
+tangent neighbour, a freeform one, the edges' own objections, a builder
+past its deadline -- runs no search and carries no hint.
+
+Nothing is applied by itself ([refuse, don't
+substitute](../conventions.md#refuse-dont-substitute)): regeneration never
+changes a stored size, and the size that builds reaches the document only
+through [`fit: "reduce"`](#reducing-on-the-call) on the call or the **Use**
+button.
+
+### A Draft's angle
+
+A draft that is not done, a caught kernel fault, an invalid result or a
+loose gap ([a reshaping feature keeps only a valid
+solid](#a-reshaping-feature-keeps-only-a-valid-solid)) is searched on
+`angle_deg`; "no effect" (an angle too small) and a face the builder will
+not take are not. The first guess is the Draft tool's default for the body
+([draft default](#draft-default)), which is not a bound: where it builds the
+search goes on above it, four steps (`fit::kShellSearchSteps`). A candidate
+is `DraftOnce` -- the same build `Execute` keeps, on a topology copy, held to
+the same checks. A 30×20×10 block whose pocket leaves 2 mm walls, its outer
+wall drafted 30° into the pocket, says "draft angle 30° does not build:
+draft left a solid that crosses itself (…); the largest angle that builds
+is …°", under atan(2/10). Where nothing builds on several faces, each is
+built alone at the least angle tried, and those that do not are named.
+
+### An Offset Face's distance
+
+Inward, the thickness under a face (`directedit::ThicknessUnder`, the least
+over the picked faces) is a bound that refuses: an offset through it
+consumes the body and is not built, the first candidate sits just under it,
+and the sentence keeps its fact -- "offsetting `F` by -25 mm consumes the
+body: it is 20 mm thick there; the largest offset that builds is -19.9 mm".
+A cells or builder failure, or the volume check's, is searched with no seed;
+a tangent or freeform neighbour, or a builder past its deadline, is not
+(`OffsetFaces`' `sizeCures`). The hint is `distance_mm`, its sign the one
+asked.
+
+### A taper
+
+The angle at which a [tapered extrude](#tapered-extrudes)'s profile closes
+up is a bound that refuses: a taper past it is not built, and its candidate
+just under it is. Where the kernel fails under it (a cam lobe's nose
+narrower than the taper's offset), or the leaned prism is not a valid
+solid, the search goes on below. A 20 mm square over 10 mm asked 50° says
+"…, so the taper must be under 45 degrees; the largest taper that builds is
+44.9°". An extrude with a taper other than 0 is tried on a copy by
+`add_feature` and `modify_feature`, as a Draft is, and refused with the
+document unchanged.
+
+### A Rib's thickness
+
+A rib whose slab does not build -- the profile's offset fails, its slab is
+not a valid solid, the trim or the fuse fails -- is searched on `thickness`
+with no seed; a profile that does not reach the body, or a rib entirely
+inside it, is not. A Rib is tried on a copy by `add_feature` and
+`modify_feature`.
+
+### A rule's least
+
+An Edge Flange's `radius` under the material's least bend radius, its
+`length` under what the bend alone takes (outside or inside lengths), and a
+Jog's `height` under what its two bends alone climb are refused with that
+least as the size that builds: side `at_least`, rounded up to three
+significant digits (a flange's length a hair over the bend's, since a wall
+of zero is refused), and built once on a copy of the bodies to confirm
+(`fit::BuildsOnACopy`; a least that does not build carries no size). A
+flange radius of 0 is the rules' own and gets no hint: the field is not
+what was asked. The sentences print their sizes with `fit::Mm`
+([sheet metal](../sheetmetal/README.md)).
+
+### A mixed Fillet is tried in two passes
+
+A Fillet whose edges include convex and concave ones goes to
+`BRepFilletAPI_MakeFillet` in one build. Where that build at the asked
+radius is not kept (it fails, or its result is refused), it is built again
+in two passes, on copies as every blend build is: the convex edges, then
+on that result the concave ones; where that is not kept either, the
+concave first. The first order kept is the feature's result, and only
+where neither is does the refusal and the size search run.
+
+- **Which kind an edge is** is read from the solid
+  (`Measure::BlendProbe::Dihedral`, under π convex, over it concave), per
+  builder's contour (`topo::EdgeBlendContours`), since a pass cannot take
+  half a tangent chain: a contour is convex when its edges are convex or
+  tangent -- a round running on across a smooth seam, as the bore's in
+  `solidcore/fillets/10876` does -- concave likewise, and one of both kinds
+  or of tangent edges only goes in the first pass of each order. Where
+  either pass would be empty no retry runs (`FilletPasses`).
+- **The second pass finds its edges** on what the first left, by place
+  (`PiecesOf`), as a Chamfer's stages do: one stage loop builds both.
+- **It is the geometry asked for**: every picked edge, rounded at the
+  stored radius, held to every check a single build is. What the order
+  decides is the corner where a convex and a concave round meet: the round
+  built first runs its full length and the other ends on it. So the order is
+  fixed by the solid and said, in the feature's own regen: "built in two
+  passes, the convex rounds first (one build of all of them fails); for the
+  other corner make two Fillets, the concave first", which reaches
+  `regen.warnings` on the mutating call and the feature row in the GUI. A
+  later edit that lets the single build succeed again drops it. A set the
+  single build keeps runs no retry.
+- **Cost**: at most four builds, under [the search's budget](#what-a-search-costs);
+  a retry the budget stops is said in the refusal ("not tried in two
+  passes: out of time"). The size search that follows builds in one pass,
+  so the size it reports is one a single build keeps. A Chamfer is
+  unchanged: its stages already put the odd edge of a corner after the two
+  alike.
+- The order logic is `TryTwoPasses`, tested apart from the builder
+  (`tests/test_size_fit.cpp`). The action matrix's `body.fillet_all` (every
+  sharp edge of a body in one Fillet, at the least of `edge.fillet`'s
+  defaults over them, on a body of at most 64 such edges) marks a row only
+  an order builds with the class `two_passes`. Over the corpus's 276
+  designs it found one: the thread-flank golden's 42 edges at 0.236 mm,
+  which build concave first and in no other way (`A fillet only two passes
+  build keeps that and says the order`). The kernel case
+  `solidcore/fillets/10876` (a convex and a concave round meeting at a
+  ledge, the concave rolling over the convex's end) stays refused: the
+  second pass fails there in either order.
 
 ### Bounds that refuse
 
@@ -2333,13 +2488,18 @@ A size past a bound that does not hold is built and searched as before.
 `add_feature` and `modify_feature` take `fit` beside `feature`: `"exact"`,
 the default, builds the size asked and refuses one that does not fit;
 `"reduce"` builds the size that fits instead and stores it. Any other value
-is refused naming the two, and `fit` on a feature that is not a Fillet,
-Chamfer or Shell naming the three. The edit is tried on a copy at the size
-asked; refused as `does_not_fit` with a size that fits, the feature's
-`radius` or `thickness` becomes that size and it is tried again, and that
-is what the document holds: the radius is 7.49, and nothing remembers 10.
-The response says so beside `regen`, `reduced: {param, asked_mm, built_mm,
-basis}`; a size that fits is built as asked and answers no `reduced`.
+is refused naming the two, and `fit` on a feature with no field a search
+answers (`Feature::FitParams`) naming those that have one
+(`fit::FitFeatureTypes`: Fillet, Chamfer, Shell, Draft, OffsetFace,
+Extrude, Rib, EdgeFlange, Jog). The edit is tried on a copy at the size
+asked; refused as `does_not_fit` with a size that builds, the field the hint
+names (`Feature::FitField`) becomes that size and it is tried again, and
+that is what the document holds: the radius is 7.49, and nothing remembers
+10. The response says so beside `regen`, `reduced: {param, asked_mm,
+built_mm, basis}`, or `asked_deg`/`built_deg` for an angle; a size that
+builds is built as asked and answers no `reduced`. An Edge Flange or Jog is
+not tried on a copy, so its least is not reached this way: it is a broken
+feature whose `regen.failed[].fits` names it.
 
 This is not the substitution "refuse, don't substitute" forbids: the caller asked for it on this call, the
 answer names both numbers, and the document holds the number that was

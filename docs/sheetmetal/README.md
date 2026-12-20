@@ -106,7 +106,11 @@ reference.
 - **Jog** `{sketch_id (one line on a panel), height, angle_deg?, flip?}` — two
   opposing bends across the whole panel; the far side is carried, never
   turned. A height under (2R + t)(1 − cos a), what the two bends alone climb,
-  is refused.
+  is refused, naming that least as the height that builds (a hint of side
+  `at_least`, rounded up and built once to confirm:
+  [a rule's least](../modeling/README.md#a-rules-least)). So is an Edge
+  Flange's radius under the material's minimum, and a length under what its
+  bend alone takes.
 - **Fold** `{sketch_id (one line on a panel), angle_deg?, radius_mm?,
   position?, side? | side_at_mm?, reverse?}` — a bend made in sheet that is
   already there; [below](#fold).

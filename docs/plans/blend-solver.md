@@ -146,9 +146,9 @@ re-drawn.
 **The cheap fixes, scored before anything is written.**
 
 - **Build in a different order.** Convex edges first and then concave, and
-  the reverse. This belongs to
-  [largest-size-that-builds.md](largest-size-that-builds.md); here it is
-  only a scoreboard column.
+  the reverse. This is built
+  ([a mixed Fillet is tried in two passes](../modeling/README.md#a-mixed-fillet-is-tried-in-two-passes));
+  here it is only a scoreboard column.
 - **Per-contour builds** (`FilletFeature::Execute`). Where the whole set
   fails, each contour that `EdgeBlendContours` reports is built in turn on
   the previous one's result, in contour order. A later stage's edges are
@@ -240,8 +240,8 @@ and passes every check, its result is kept. If it does not, the refusal is
 what it is today, and the failure row says the fallback was tried and why
 it gave up. The size search tries the fallback at a candidate where
 OpenCASCADE failed and the set is covered. That counts against the
-search's budget ([largest-size-that-builds.md](largest-size-that-builds.md)'s
-`fit::Budget`), so the size the hint names is still the largest that built.
+search's budget (`fit::Budget`,
+[what a search costs](../modeling/README.md#what-a-search-costs)), so the size the hint names is still the largest that built.
 
 OpenCASCADE stays first. A blend it builds today is built exactly as
 before, so a document that opens today opens to the same bodies. Nothing

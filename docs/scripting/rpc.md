@@ -584,12 +584,19 @@ back unchanged, changed, and to `add_feature`.
   so in its own response, never only in a later `get_state` —
   `regen_honesty_smoke`. That includes `undo` and `set_active_configuration`.
   A failed row is `{index, name, error, after_earlier_failure?,
-  kernel_fault?, fits?}`; `fits` is on a Fillet, Chamfer or Shell whose size
-  does not build, `{param: "radius" | "thickness", asked_mm, fits_mm, fails_mm, basis,
-  element?, stopped?}`: the largest size that built (`null` when none did),
-  the least known to fail, `basis` `"built"` (the size asked was built and
-  failed) or `"bound"` (it was past a bound that holds -- a circle's axis, or two
-  blends meeting across a face -- and was not built), and the face or edge whose bound decided it
+  kernel_fault?, fits?}`; `fits` is on a feature whose size does not build
+  (a Fillet's or Chamfer's `radius`, a Shell's or Rib's `thickness`, a
+  Draft's `angle_deg`, an Offset Face's `distance_mm`, an Extrude's
+  `taper_deg`, an Edge Flange's `radius` or `length`, a Jog's `height`),
+  `{param, asked_mm, fits_mm, fails_mm}` for a length or `{param, asked_deg,
+  fits_deg, fails_deg}` for an angle, with `side, basis, element?,
+  stopped?}`: the size that built (`null` when none did; the field's sign
+  kept), the nearest known to fail, `side` `"at_most"` (the sizes that build
+  lie below it) or `"at_least"` (above: a rule's least), `basis` `"built"`
+  (the size asked was built and failed) or `"bound"` (it was past a bound
+  that holds -- a circle's axis, two blends meeting across a face, the
+  thickness under an inward offset, the angle a taper closes its profile
+  at -- and was not built), and the face or edge whose bound decided it
   ([modeling](../modeling/README.md#the-size-that-fits)). A
   `set_variable` that grows a radius past its limit answers the size in its
   own response.
@@ -1577,12 +1584,16 @@ mate: see add_relation
 ```
 
 `does_not_fit` is `add_feature`'s or `modify_feature`'s refusal of a
-Fillet, Chamfer or Shell that does not build at the size asked (both build
-one on a copy first, as they do a direct edit): `path`
-`/params/feature/radius` (a Shell's `/params/feature/thickness`), `param`
-`radius` or `thickness`, `observed` the size asked, `expected` `{max_mm}`,
-and `fits`, the object a `regen.failed[]` row carries. The SDK raises it as
-`lobole.DoesNotFit`, whose `fits_mm` is the size to send instead:
+feature that does not build at the size asked -- a Fillet, Chamfer, Shell,
+Draft, Offset Face, tapered Extrude or Rib, each built on a copy first, as
+a direct edit is: `path` the feature's field (`/params/feature/radius`,
+`/params/feature/angle_deg`), `param` its name, `observed` the size asked,
+`expected` `{max_mm}`, `{max_deg}`, `{min_mm}` or `{min_deg}` by the
+hint's unit and side (`null` where nothing builds), and `fits`, the object a
+`regen.failed[]` row carries. A sketch `fillet` whose radius the corner is
+too small for is refused the same way, `path` `/params/radius`. The SDK
+raises it as `lobole.DoesNotFit`, whose `fits_mm` (or `fits_deg`) is the
+size to send instead:
 
 ```
 Fillet refused: fillet radius 10 mm does not fit: the largest radius that

@@ -103,10 +103,13 @@ For a feature preview the window shows the slot rows and parameters, then:
 - the pending feature's own **error** in red, with **Accept disabled**
   (button and Enter) — unless the failure only happened because an earlier
   feature failed, which is not this dialog's fault;
-- under a Fillet's, Chamfer's or Shell's error that names the size that
-  fits ([modeling](../modeling/README.md#the-size-that-fits)), a button
-  "**Use 7.49 mm**" (`###tw_fit`, `ui::DrawFitButton`) that types that size
-  into the radius or thickness field as the user would: the preview builds and Accept comes
+- under an error that names the size that builds
+  ([modeling](../modeling/README.md#the-size-that-fits)) -- a blend's
+  radius, a Shell's or Rib's wall, a Draft's angle, an Offset Face's
+  distance, a taper, a flange's or Jog's least -- a button "**Use 7.49
+  mm**" or "**Use 2.5°**" (`###tw_fit`, `ui::DrawFitButton`) that types that
+  size into the field the hint names (`Feature::FitField`, so the button
+  needs no list of feature types) as the user would: the preview builds and Accept comes
   back, and Accept commits one undo step. A size bound to an expression has
   no button -- the sentence is enough, and the variable is the user's to
   change. The committed feature's editor shows the same sentence and button
