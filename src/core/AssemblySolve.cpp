@@ -1538,13 +1538,27 @@ FindHoleSeat(const AssemblyDocument& asmDoc, const Occurrence& parent,
     double s;
     glm::dvec3 point, normal;
   };
+  // Only the faces whose boxes the axis passes through can be the seat or
+  // the bore (each has a circle centred on the axis): a body's faces are
+  // filtered by their boxes before any is asked what it is. Asking every
+  // face of every part in a unit put a 71,000-face vendor import beside a
+  // drilled plate through minutes of face walks for one screw
+  // (docs/parts/README.md#attached-and-mated).
+  const auto nearAxis = [&](const HoleLeaf& leaf, const Body& body) {
+    const glm::dmat4 toBody = glm::inverse(leaf.unit);
+    return body.shape.FacesNearLine(glm::dvec3(toBody * glm::dvec4(at, 1.0)),
+                                    glm::dvec3(toBody * glm::dvec4(axis, 0.0)),
+                                    kOn);
+  };
   std::optional<Face> best;
   std::vector<CADShape::FaceSnap> snaps;
   for (const HoleLeaf& leaf : leaves) {
     for (const Body& body : leaf.part->GetBodies()) {
       if (body.reference)
         continue;
-      for (const auto& [index, name] : body.elementMap.names) {
+      for (const int index : nearAxis(leaf, body)) {
+        if (body.elementMap.NameOf(index) == nullptr)
+          continue;
         glm::dvec3 c, n, u;
         if (!body.shape.FacePlane(index, c, n, u))
           continue;
@@ -1583,7 +1597,9 @@ FindHoleSeat(const AssemblyDocument& asmDoc, const Occurrence& parent,
   const Body& body = *best->body;
   int bore = -1;
   int rank = 4;
-  for (const auto& [index, name] : body.elementMap.names) {
+  for (const int index : nearAxis(leaf, body)) {
+    if (body.elementMap.NameOf(index) == nullptr)
+      continue;
     glm::dvec3 o, a, x;
     if (body.shape.FacePlane(index, o, a, x) ||
         !body.shape.FaceAxis(index, o, a, x))

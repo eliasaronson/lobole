@@ -403,6 +403,17 @@ public:
   };
   void FaceSnapPoints(int faceIndex, std::vector<FaceSnap>& out) const;
 
+  // The indices of the faces whose bounding boxes the infinite line through
+  // `point` along `direction` passes within `tolerance` of, ascending: what
+  // a search for something ON a line (a hole's seat and bore on a screw's
+  // axis) looks at, instead of every face. The boxes are a filter, never
+  // tight, so a caller still checks each face it is handed. Built once per
+  // shape with its face table, so asking again is a pass over boxes, not
+  // over the B-rep (docs/modeling/README.md#face-lookups-are-indexed).
+  [[nodiscard]] std::vector<int> FacesNearLine(const glm::dvec3& point,
+                                               const glm::dvec3& direction,
+                                               double tolerance) const;
+
   // The corners of a face (A2.5 phase 4c): every vertex where exactly two of
   // its bounding edges meet, named by BOTH of those edges.
   //
@@ -830,6 +841,10 @@ public:
     bool circleCenter = false;
   };
   void FaceSnapPoints(int, std::vector<FaceSnap>&) const {}
+  std::vector<int> FacesNearLine(const glm::dvec3&, const glm::dvec3&,
+                                 double) const {
+    return {};
+  }
   struct FaceCorner {
     int edgeA = -1, edgeB = -1;
     glm::dvec3 point{0.0};

@@ -3298,6 +3298,35 @@ says whether a volume is a memo read. The copy's numbers are the original's
 bits. The `body-measures` job is built on them
 ([long operations](../ui/long-operations.md#body-measures)).
 
+## Face lookups are indexed
+
+Faces and edges are named by index -- a face by its place in
+`TopExp_Explorer` order, an edge in `TopExp::MapShapes` order -- so every
+question about "face i" (`FacePlane`, `FaceAxis`, `FaceIsCylinder`,
+`FaceExtent`, `FaceSnapPoints`, `FaceCorners`) has to find face i first. Each
+used to walk the shape to it, and the snap and corner queries mapped every
+edge of the body besides. On a machined part that is nothing; on an import it
+is the cost: a hole-seat search beside a 71,000-face vendor assembly asked
+`FacePlane` of each face in turn, each walk half the shape, and one screw did
+not answer in five minutes.
+
+A shape's **face table** (`FaceTable` in `CADKernel.cpp`) holds its faces in
+explorer order, its edge map (built the first time an edge index is asked
+for) and each face's box (`BRepBndLib::Add` on the triangulation where there
+is one; filled the first time a box is asked for). It is keyed like the face
+frame memo, on the TShape, its location and its orientation, all three of
+which steer the explorer; a short ring (16 shapes) holds them, each holding
+its TShape, and `ForgetUnheldShapes` lets them go with the other memos.
+
+`CADShape::FacesNearLine(point, direction, tolerance)` reads the boxes: the
+indices of the faces whose boxes the line passes within the tolerance of. A
+search for something ON a line asks it before it asks any face what it is:
+a screw's hole seat and bore are faces with a circle centred on the screw's
+axis, so only faces the axis passes can be either
+(`assembly::FindHoleSeat`, [attached and
+mated](../parts/README.md#attached-and-mated)). The boxes are a filter, never
+tight, so the caller still checks every face it is handed.
+
 ## Hole cutters: compound when disjoint
 
 `HoleFeature` combines its cutters into one compound when no two holes overlap

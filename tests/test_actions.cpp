@@ -2503,6 +2503,54 @@ TEST_CASE("A placed fastener rides on the part it bears on",
   CHECK(occOf(fit.placed[3]) != nullptr); // the nut rides the OTHER plate
 }
 
+// Found on the FS car: a screw in a plate beside AMK's inverter kit, one
+// imported body of 71,000 faces, did not answer in five minutes. The hole's
+// seat was looked for on EVERY face of the part -- each asked FacePlane,
+// each walking the shape to its face -- where only the faces the screw's
+// axis passes can hold its seat or its bore
+// (docs/parts/README.md#attached-and-mated). A cost check: the faces it
+// asks about are counted, not timed.
+TEST_CASE("A hole's seat is looked for on the faces its axis passes, not on "
+          "every face beside it",
+          "[actions][parts]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  const DrilledPlate top = MakePlate(state, "Top", 12.0, 6.6, -1.0, 0.0);
+  // The kit's stand-in: two hundred blocks beside the hole, 1,200 faces.
+  Document& doc = *state.document;
+  for (int k = 0; k < 200; k++)
+    doc.AddFeature(std::make_unique<BoxFeature>(
+        "Kit " + std::to_string(k),
+        glm::vec3(60.0f + 12.0f * static_cast<float>(k % 20),
+                  12.0f * static_cast<float>(k / 20), 0.0f),
+        10.0, 10.0, 10.0));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 201);
+  const uint64_t plate = doc.GetBodies().front().createdBy;
+  ui::SetActivePart(state, ui::AddAssembly(state, "Bolted"));
+  Occurrence occ;
+  occ.partId = top.partId;
+  occ.name = "Top";
+  const uint64_t topOcc = state.assembly->AddOccurrence(occ);
+
+  // A head on the plate's top, its axis the bore's.
+  const glm::dmat4 head = glm::translate(glm::dmat4(1.0), {0.0, 0.0, 12.0});
+  const size_t before = CADShape::FaceFramesComputedOnThisThread();
+  std::string why;
+  const auto seat = assembly::FindHoleSeat(
+      *state.assembly, *state.assembly->FindById(topOcc), head,
+      ui::PartResolverFor(state), ui::AssemblyResolverFor(state), &why);
+  const size_t asked = CADShape::FaceFramesComputedOnThisThread() - before;
+  INFO(why);
+  REQUIRE(seat.has_value());
+  CHECK(seat->face.featureId == plate);
+  // The plate's top, bottom and bore, and nothing of the kit.
+  INFO(asked << " face frames computed");
+  CHECK(asked <= 6);
+}
+
 TEST_CASE("A placed fastener follows its hole when the hole moves in its part",
           "[actions][parts]") {
   // Found on the pan/tilt head: `base_t` 2 mm more moved the yoke's geometry

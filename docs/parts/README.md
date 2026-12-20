@@ -442,10 +442,16 @@ inch screw: its nut and washer toggles place the metric ones.
   computed, the nearest planar face of the parent square to the piece's
   axis, facing it, with a circular edge centred on that axis; and a coaxial
   cylinder running into the material from that plane (a counterbore's floor
-  has two), else any coaxial cylinder in it, else a cone. `ui::AddFastener`
-  seats every attached piece this way (`assembly::BindRiderToHole`); one
-  placed off any hole rides its part's frame, says why in `attach_warning`,
-  and `fit_fastener` lists it in `warnings`.
+  has two), else any coaxial cylinder in it, else a cone. Both are faces
+  the axis passes, so only the faces whose boxes the axis line crosses are
+  asked what they are (`CADShape::FacesNearLine`,
+  [face lookups are indexed](../modeling/README.md#face-lookups-are-indexed)):
+  asking every face of every part under the parent kept one screw in a plate
+  beside a 71,000-face vendor import searching for minutes, on the frame.
+  `ui::AddFastener` seats every attached piece this way
+  (`assembly::BindRiderToHole`); one placed off any hole rides its part's
+  frame, says why in `attach_warning`, and `fit_fastener` lists it in
+  `warnings`.
 - **Off a hole, on a part inside a sub-assembly** (format v292). A piece
   with no hole under it whose parent places a sub-assembly still sits on
   ONE part of it: the part whose box holds the piece's origin (the

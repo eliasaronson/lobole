@@ -120,6 +120,7 @@
 #include <TopoDS_TShape.hxx>
 #include <algorithm>
 #include <fstream>
+#include <gp_Lin.hxx>
 #include <iterator>
 #include <limits>
 
@@ -619,6 +620,123 @@ FaceFrameCache& TheFaceFrameCache() {
   return cache;
 }
 
+// A shape's faces in TopExp_Explorer order, its edges in TopExp::MapShapes
+// order, and each face's box: what every "face at index i" question used to
+// rebuild by walking the shape. One walk per question is nothing on a
+// machined part and everything on an imported one: a hole-seat search
+// beside a 71,000-face vendor assembly asked FacePlane of each face in turn,
+// each walking to its face, and spent minutes in the walks
+// (docs/modeling/README.md#face-lookups-are-indexed). Keyed like the frame
+// memo, by the TShape, its location and orientation (all three steer the
+// explorer); the edges and boxes are filled the first time they are asked
+// for. The ring is short: a table is the size of its shape's topology.
+struct FaceTable {
+  Handle(TopoDS_TShape) keepAlive;
+  std::vector<TopoDS_Face> faces;
+  std::once_flag edgesOnce;
+  TopTools_IndexedMapOfShape edges;
+  std::once_flag boxesOnce;
+  std::vector<Bnd_Box> boxes; // void where a face has none
+};
+
+struct FaceTableCache {
+  struct Key {
+    const TopoDS_TShape* tshape = nullptr;
+    std::array<double, 12> trsf{};
+    int orientation = 0;
+    bool operator==(const Key&) const = default;
+  };
+  struct KeyHash {
+    size_t operator()(const Key& k) const {
+      size_t h = std::hash<const void*>{}(k.tshape);
+      const auto mix = [&h](size_t v) { h = (h ^ v) * 1099511628211ull; };
+      for (const double v : k.trsf)
+        mix(std::hash<double>{}(v));
+      mix(static_cast<size_t>(k.orientation));
+      return h;
+    }
+  };
+  static constexpr size_t kCapacity = 16;
+  std::mutex mutex;
+  std::unordered_map<Key, std::shared_ptr<FaceTable>, KeyHash> entries;
+  std::deque<Key> order;
+
+  static Key KeyOf(const TopoDS_Shape& shape) {
+    Key k;
+    k.tshape = shape.TShape().get();
+    const gp_Trsf t = shape.Location().Transformation();
+    for (int r = 1; r <= 3; r++)
+      for (int c = 1; c <= 4; c++)
+        k.trsf[(r - 1) * 4 + (c - 1)] = t.Value(r, c);
+    k.orientation = static_cast<int>(shape.Orientation());
+    return k;
+  }
+};
+
+FaceTableCache& TheFaceTableCache() {
+  static FaceTableCache cache;
+  return cache;
+}
+
+// The table of `shape` (not null), built on the calling thread when the
+// ring does not hold it.
+std::shared_ptr<FaceTable> FaceTableOf(const TopoDS_Shape& shape) {
+  FaceTableCache& cache = TheFaceTableCache();
+  const FaceTableCache::Key key = FaceTableCache::KeyOf(shape);
+  {
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (const auto it = cache.entries.find(key); it != cache.entries.end())
+      return it->second;
+  }
+  auto table = std::make_shared<FaceTable>();
+  table->keepAlive = shape.TShape();
+  for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next())
+    table->faces.push_back(TopoDS::Face(exp.Current()));
+  std::lock_guard<std::mutex> lock(cache.mutex);
+  if (const auto it = cache.entries.find(key); it != cache.entries.end())
+    return it->second; // another thread built it meanwhile
+  cache.entries.emplace(key, table);
+  cache.order.push_back(key);
+  while (cache.order.size() > FaceTableCache::kCapacity) {
+    cache.entries.erase(cache.order.front());
+    cache.order.pop_front();
+  }
+  return table;
+}
+
+// The face at `index` of `shape`, null when out of range.
+TopoDS_Face FaceAtIndex(const TopoDS_Shape& shape, int index) {
+  const std::shared_ptr<FaceTable> table = FaceTableOf(shape);
+  if (index < 0 || index >= static_cast<int>(table->faces.size()))
+    return TopoDS_Face();
+  return table->faces[static_cast<size_t>(index)];
+}
+
+const TopTools_IndexedMapOfShape& EdgesOf(const TopoDS_Shape& shape,
+                                          FaceTable& table) {
+  std::call_once(table.edgesOnce,
+                 [&] { TopExp::MapShapes(shape, TopAbs_EDGE, table.edges); });
+  return table.edges;
+}
+
+const std::vector<Bnd_Box>& FaceBoxesOf(FaceTable& table) {
+  std::call_once(table.boxesOnce, [&] {
+    table.boxes.resize(table.faces.size());
+    for (size_t i = 0; i < table.faces.size(); i++) {
+      try {
+        // The triangulation's nodes when the face has one (a displayed
+        // part), else its curves and surface: a box that holds the face,
+        // which is all a filter needs.
+        BRepBndLib::Add(table.faces[i], table.boxes[i],
+                        /*useTriangulation=*/Standard_True);
+      } catch (const Standard_Failure&) {
+        table.boxes[i].SetWhole(); // unknown: never filtered out
+      }
+    }
+  });
+  return table.boxes;
+}
+
 thread_local size_t t_faceFramesComputed = 0;
 
 // The frame `compute` makes, from the memo when it has it.
@@ -729,6 +847,12 @@ CADShape::HeldCounts CADShape::MemoHeldShapes() {
     for (const auto& [key, entry] : r.entries)
       n[key.tshape]++;
   }
+  {
+    FaceTableCache& t = TheFaceTableCache();
+    std::lock_guard<std::mutex> lock(t.mutex);
+    for (const auto& [key, entry] : t.entries)
+      n[key.tshape]++;
+  }
   FaceBoxCache& f = TheFaceBoxCache();
   std::lock_guard<std::mutex> lock(f.mutex);
   for (const auto& [key, entry] : f.entries)
@@ -741,8 +865,9 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   LocatedBoxCache& b = TheLocatedBoxCache();
   FaceBoxCache& f = TheFaceBoxCache();
   FaceFrameCache& r = TheFaceFrameCache();
-  std::scoped_lock lock(v.mutex, b.mutex, f.mutex, r.mutex);
-  // How many handles the three memos hold on each TShape: an entry goes
+  FaceTableCache& t = TheFaceTableCache();
+  std::scoped_lock lock(v.mutex, b.mutex, f.mutex, r.mutex, t.mutex);
+  // How many handles the memos hold on each TShape: an entry goes
   // when those, and what `alsoHeld` counts, are all the handles there are.
   std::unordered_map<const TopoDS_TShape*, size_t> ours;
   for (const auto& [key, entry] : v.entries)
@@ -752,6 +877,8 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   for (const auto& [key, entry] : f.entries)
     ours[entry.keepAlive.TShape().get()]++;
   for (const auto& [key, entry] : r.entries)
+    ours[key.tshape]++;
+  for (const auto& [key, entry] : t.entries)
     ours[key.tshape]++;
   std::unordered_set<const TopoDS_TShape*> gone;
   for (const auto& [t, n] : ours) {
@@ -781,6 +908,10 @@ size_t CADShape::ForgetUnheldShapes(const HeldCounts& alsoHeld) {
   std::erase_if(r.entries,
                 [&](const auto& e) { return gone.contains(e.first.tshape); });
   std::erase_if(r.order,
+                [&](const auto& k) { return gone.contains(k.tshape); });
+  std::erase_if(t.entries,
+                [&](const auto& e) { return gone.contains(e.first.tshape); });
+  std::erase_if(t.order,
                 [&](const auto& k) { return gone.contains(k.tshape); });
   return gone.size();
 }
@@ -1522,15 +1653,8 @@ bool CADShape::FacePlaneComputed(int faceIndex, glm::dvec3& center,
   if (!IsValid() || faceIndex < 0)
     return false;
 
-  // Walk to the face in the same order GenerateMesh / the ElementMap use.
-  int i = 0;
-  TopoDS_Face face;
-  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++) {
-    if (i == faceIndex) {
-      face = TopoDS::Face(exp.Current());
-      break;
-    }
-  }
+  // The same order GenerateMesh / the ElementMap / picking use.
+  const TopoDS_Face face = FaceAtIndex(m_shape, faceIndex);
   if (face.IsNull())
     return false;
 
@@ -1591,14 +1715,8 @@ bool CADShape::FaceExtent(int faceIndex, const glm::dvec3& origin,
                           glm::dvec2& lo, glm::dvec2& hi) const {
   if (!IsValid() || faceIndex < 0)
     return false;
-  int i = 0;
-  TopoDS_Face face;
-  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++) {
-    if (i == faceIndex) {
-      face = TopoDS::Face(exp.Current());
-      break;
-    }
-  }
+  // The same order GenerateMesh / the ElementMap / picking use.
+  const TopoDS_Face face = FaceAtIndex(m_shape, faceIndex);
   if (face.IsNull())
     return false;
   lo = glm::dvec2(std::numeric_limits<double>::max());
@@ -1635,12 +1753,9 @@ bool CADShape::FaceAxis(int faceIndex, glm::dvec3& origin, glm::dvec3& axis,
 bool CADShape::FaceIsCylinder(int faceIndex) const {
   if (!IsValid() || faceIndex < 0)
     return false;
-  int i = 0;
-  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++)
-    if (i == faceIndex)
-      return BRepAdaptor_Surface(TopoDS::Face(exp.Current())).GetType() ==
-             GeomAbs_Cylinder;
-  return false;
+  const TopoDS_Face face = FaceAtIndex(m_shape, faceIndex);
+  return !face.IsNull() &&
+         BRepAdaptor_Surface(face).GetType() == GeomAbs_Cylinder;
 }
 
 bool CADShape::FaceAxisComputed(int faceIndex, glm::dvec3& origin,
@@ -1648,15 +1763,8 @@ bool CADShape::FaceAxisComputed(int faceIndex, glm::dvec3& origin,
   if (!IsValid() || faceIndex < 0)
     return false;
 
-  // Walk to the face in the same order FacePlane / GenerateMesh / picking use.
-  int i = 0;
-  TopoDS_Face face;
-  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++) {
-    if (i == faceIndex) {
-      face = TopoDS::Face(exp.Current());
-      break;
-    }
-  }
+  // The same order GenerateMesh / the ElementMap / picking use.
+  const TopoDS_Face face = FaceAtIndex(m_shape, faceIndex);
   if (face.IsNull())
     return false;
 
@@ -1725,22 +1833,17 @@ void CADShape::FaceSnapPoints(int faceIndex, std::vector<FaceSnap>& out) const {
   out.clear();
   if (!IsValid() || faceIndex < 0)
     return;
-  int i = 0;
-  TopoDS_Face face;
-  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++) {
-    if (i == faceIndex) {
-      face = TopoDS::Face(exp.Current());
-      break;
-    }
-  }
+  // The same order GenerateMesh / the ElementMap / picking use.
+  const TopoDS_Face face = FaceAtIndex(m_shape, faceIndex);
   if (face.IsNull())
     return;
 
-  // ONCE. This map is the whole reason this function exists: it used to be
-  // rebuilt for every edge of the face, from the caller's loop.
-  // Global edge order (0-based) matches ElementMap::edgeNames / edge picking.
-  TopTools_IndexedMapOfShape edges;
-  TopExp::MapShapes(m_shape, TopAbs_EDGE, edges);
+  // The shape's edge map, built once per shape (FaceTable): it used to be
+  // rebuilt for every edge of the face, from the caller's loop, then once
+  // per call. Global edge order (0-based) matches ElementMap::edgeNames /
+  // edge picking.
+  const std::shared_ptr<FaceTable> table = FaceTableOf(m_shape);
+  const TopTools_IndexedMapOfShape& edges = EdgesOf(m_shape, *table);
   for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
     const TopoDS_Edge& edge = TopoDS::Edge(ex.Current());
     if (BRep_Tool::Degenerated(edge))
@@ -1763,6 +1866,27 @@ void CADShape::FaceSnapPoints(int faceIndex, std::vector<FaceSnap>& out) const {
     }
     out.push_back(snap);
   }
+}
+
+std::vector<int> CADShape::FacesNearLine(const glm::dvec3& point,
+                                         const glm::dvec3& direction,
+                                         double tolerance) const {
+  std::vector<int> out;
+  if (!IsValid() || glm::length(direction) < 1e-12)
+    return out;
+  const glm::dvec3 d = glm::normalize(direction);
+  const gp_Lin line(gp_Pnt(point.x, point.y, point.z), gp_Dir(d.x, d.y, d.z));
+  const std::shared_ptr<FaceTable> table = FaceTableOf(m_shape);
+  const std::vector<Bnd_Box>& boxes = FaceBoxesOf(*table);
+  for (size_t i = 0; i < boxes.size(); i++) {
+    if (boxes[i].IsVoid())
+      continue;
+    Bnd_Box box = boxes[i];
+    box.Enlarge(tolerance);
+    if (!box.IsOut(line))
+      out.push_back(static_cast<int>(i));
+  }
+  return out;
 }
 
 bool TryCircleEdge(const TopoDS_Edge& edge, gp_Circ& out, double* spanRad) {
@@ -1843,21 +1967,15 @@ void CADShape::FaceCorners(int faceIndex, std::vector<FaceCorner>& out) const {
   out.clear();
   if (!IsValid() || faceIndex < 0)
     return;
-  int i = 0;
-  TopoDS_Face face;
-  for (TopExp_Explorer exp(m_shape, TopAbs_FACE); exp.More(); exp.Next(), i++) {
-    if (i == faceIndex) {
-      face = TopoDS::Face(exp.Current());
-      break;
-    }
-  }
+  // The same order GenerateMesh / the ElementMap / picking use.
+  const TopoDS_Face face = FaceAtIndex(m_shape, faceIndex);
   if (face.IsNull())
     return;
 
   // One map for the global edge order, one ancestor pass for the face's
   // vertex -> incident-edge relation. O(edges of the face), not O(pairs).
-  TopTools_IndexedMapOfShape edges;
-  TopExp::MapShapes(m_shape, TopAbs_EDGE, edges);
+  const std::shared_ptr<FaceTable> table = FaceTableOf(m_shape);
+  const TopTools_IndexedMapOfShape& edges = EdgesOf(m_shape, *table);
   TopTools_IndexedDataMapOfShapeListOfShape vertexToEdges;
   TopExp::MapShapesAndAncestors(face, TopAbs_VERTEX, TopAbs_EDGE,
                                 vertexToEdges);
