@@ -121,6 +121,7 @@
 #include <atomic>
 #include <cfloat>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -532,6 +533,61 @@ TEST_CASE("the shapes an edit replaced are let go by the memos as it goes",
   CHECK(held() < before + 8);
   CHECK(held() > before); // the premise: the live body is remembered
 }
+
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+namespace {
+double ResidentMb() {
+  std::ifstream statm("/proc/self/statm");
+  size_t pages = 0, resident = 0;
+  statm >> pages >> resident;
+  return static_cast<double>(resident) *
+         static_cast<double>(sysconf(_SC_PAGESIZE)) / 1048576.0;
+}
+} // namespace
+
+// glibc keeps freed heap in its arenas, and the heap an edit and its draw
+// churn is freed between blocks that live on: it stayed resident, and the
+// FS car's rack set to 200 new values grew 3.0 MB a value where 2.0 MB is
+// held. The memo round after an edit hands it back, off the frame
+// (docs/architecture.md#a-closed-project-is-let-go).
+TEST_CASE("the heap an edit freed goes back to the system after it",
+          "[actions][memory]") {
+  ui::AppState state = MakeHeadlessState();
+  Document& doc = *state.document;
+  AddBox(doc, glm::vec3(0.0f), 10.0, 8.0, 3.0);
+  doc.Regenerate();
+  ui::TrimShapeMemos(state, /*minIntervalS=*/0.0);
+  ui::WaitFreedHeapReturned();
+  // 64 MB in 4 KB blocks, every sixteenth kept: what is freed lies between
+  // live blocks, where only a trim gives it back.
+  constexpr size_t kBlocks = 16384, kBlock = 4096;
+  std::vector<char*> blocks(kBlocks);
+  for (char*& b : blocks) {
+    b = static_cast<char*>(std::malloc(kBlock));
+    REQUIRE(b != nullptr);
+    std::memset(b, 1, kBlock);
+  }
+  for (size_t i = 0; i < kBlocks; i++)
+    if (i % 16 != 0) {
+      std::free(blocks[i]);
+      blocks[i] = nullptr;
+    }
+  const double churned = ResidentMb();
+  // An edit: the project's stamp moves, so the round runs.
+  auto* box = dynamic_cast<BoxFeature*>(doc.GetFeature(0));
+  REQUIRE(box != nullptr);
+  box->width = ExprValue(12.0);
+  doc.Regenerate();
+  ui::TrimShapeMemos(state, /*minIntervalS=*/0.0);
+  ui::WaitFreedHeapReturned();
+  const double after = ResidentMb();
+  INFO("resident " << churned << " MB after the churn, " << after
+                   << " MB after the round");
+  CHECK(churned - after > 32.0);
+  for (char* b : blocks)
+    std::free(b);
+}
+#endif
 
 TEST_CASE("a headless open leaves the exact camera fit to the first look",
           "[actions][camera][assembly]") {

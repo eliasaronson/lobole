@@ -111,7 +111,7 @@ void MeshRenderer::Shutdown() {
     }
   }
   m_assets.clear();
-  m_instances.clear();
+  m_instances.Clear();
   m_bufferPool.Destroy();
   m_stagingArena.Destroy(m_device);
 
@@ -148,8 +148,15 @@ MeshAsset* MeshRenderer::GetAsset(uint32_t assetId) {
 }
 
 MeshInstance* MeshRenderer::GetInstance(uint32_t instanceId) {
-  const size_t slot = SlotOf(instanceId, m_instances.size());
-  return slot == SIZE_MAX ? nullptr : m_instances[slot].get();
+  return FindInstance(instanceId);
+}
+
+MeshInstance* MeshRenderer::FindInstance(uint32_t id) const {
+  if (id <= m_idBase) {
+    (void)SlotOf(id, 0); // logs one from before a device rebuild
+    return nullptr;
+  }
+  return m_instances.Find(id);
 }
 
 size_t MeshRenderer::AssetBytes(uint32_t assetId) const {
@@ -198,9 +205,9 @@ uint32_t MeshRenderer::AddInstance(uint32_t assetId,
   instance->transform = transform;
   asset->refCount++;
 
-  m_instances.push_back(std::move(instance));
-  m_instancesIssued = m_instances.size();
-  return m_idBase + static_cast<uint32_t>(m_instances.size());
+  const uint32_t id = m_idBase + static_cast<uint32_t>(++m_instancesIssued);
+  m_instances.Add(id, std::move(instance));
+  return id;
 }
 
 void MeshRenderer::BeginAssetBatch() {
@@ -249,7 +256,7 @@ void MeshRenderer::RemoveInstance(uint32_t instanceId) {
     DestroyAssetBuffers(asset);
     m_assets[SlotOf(instance->assetId, m_assets.size())].reset();
   }
-  m_instances[SlotOf(instanceId, m_instances.size())].reset();
+  m_instances.Remove(instanceId);
 }
 
 void MeshRenderer::SetInstanceAsset(uint32_t instanceId, uint32_t assetId) {
@@ -276,20 +283,12 @@ void MeshRenderer::SetInstanceTransform(uint32_t instanceId,
 
 std::optional<glm::mat4>
 MeshRenderer::GetInstanceTransform(uint32_t instanceId) const {
-  // Same indexing as GetInstance: ids are 1-based slots, and a removed
-  // instance leaves a null.
-  const size_t slot = SlotOf(instanceId, m_instances.size());
-  if (slot == SIZE_MAX)
-    return std::nullopt;
-  const MeshInstance* inst = m_instances[slot].get();
+  const MeshInstance* inst = FindInstance(instanceId);
   return inst ? std::optional<glm::mat4>(inst->transform) : std::nullopt;
 }
 
 bool MeshRenderer::IsInstanceGhost(uint32_t instanceId) const {
-  const size_t slot = SlotOf(instanceId, m_instances.size());
-  if (slot == SIZE_MAX)
-    return false;
-  const auto& instance = m_instances[slot];
+  const MeshInstance* instance = FindInstance(instanceId);
   return instance && instance->ghost;
 }
 
@@ -343,10 +342,8 @@ void MeshRenderer::SetInstanceLookRuns(uint32_t instanceId,
 
 std::vector<MeshLookRun>
 MeshRenderer::InstanceLookRuns(uint32_t instanceId) const {
-  const size_t slot = SlotOf(instanceId, m_instances.size());
-  if (slot == SIZE_MAX || !m_instances[slot])
-    return {};
-  return m_instances[slot]->runs;
+  const MeshInstance* instance = FindInstance(instanceId);
+  return instance ? instance->runs : std::vector<MeshLookRun>{};
 }
 
 void MeshRenderer::SetInstanceGlass(uint32_t instanceId, float alpha) {
@@ -673,10 +670,8 @@ void MeshRenderer::SetFaceHighlight(uint32_t instanceId, uint32_t firstVertex,
 
 std::vector<glm::uvec2>
 MeshRenderer::InstanceHighlightRanges(uint32_t instanceId) const {
-  const size_t slot = SlotOf(instanceId, m_instances.size());
-  if (slot == SIZE_MAX || !m_instances[slot])
-    return {};
-  return m_instances[slot]->selRanges;
+  const MeshInstance* instance = FindInstance(instanceId);
+  return instance ? instance->selRanges : std::vector<glm::uvec2>{};
 }
 
 void MeshRenderer::SetFaceHover(uint32_t instanceId, uint32_t firstVertex,

@@ -313,6 +313,7 @@ add_executable(designer_tests
     test_world_up.cpp
     test_light_rig.cpp
     test_outline_edges.cpp
+    test_id_slots.cpp
     test_still_outlines.cpp
     test_watchdog.cpp
     test_ibl.cpp

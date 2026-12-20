@@ -176,6 +176,9 @@ void TrimShapeMemos(AppState& state, double minIntervalS) {
               std::chrono::duration<double, std::milli>(
                   std::chrono::steady_clock::now() - now)
                   .count());
+  // And the heap the replaced shapes, their tessellations and the draw
+  // freed goes back to the system, off the frame.
+  ReturnFreedHeap();
 }
 
 bool BackgroundJobRunning(const AppState& state, const std::string& kind) {

@@ -8,6 +8,7 @@
 #include "cad/CADMaterials.h" // SurfacePattern (per-instance procParams)
 #include "core/LightRig.h"
 #include "render/ClipPlanes.h"
+#include "render/IdSlots.h"
 #include "render/SceneRenderer.h"
 #include "render/VulkanCommon.h" // vkutil::StagingBatch (asset upload batching)
 
@@ -468,10 +469,13 @@ private:
   VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
   std::vector<VkDescriptorSet> m_descriptorSets;
 
-  // Assets + instances. Ids are m_idBase + a 1-based slot index; removal
-  // leaves a null hole so later ids stay stable.
+  // Assets: ids are m_idBase + a 1-based slot index; removal leaves a null
+  // hole so later ids stay stable. Instances: m_idBase + the count issued,
+  // their holes squeezed out as they pile up (render/IdSlots.h).
   std::vector<std::unique_ptr<MeshAsset>> m_assets;
-  std::vector<std::unique_ptr<MeshInstance>> m_instances;
+  render::IdSlots<MeshInstance> m_instances;
+  // The instance `id` names (null when gone), a stale id logged once.
+  MeshInstance* FindInstance(uint32_t id) const;
   // Above every id an earlier renderer in this process handed out
   // (docs/rendering/README.md#rebuilding-the-device): a rebuilt device's
   // renderer cannot mistake an id kept from the last one for its own, and

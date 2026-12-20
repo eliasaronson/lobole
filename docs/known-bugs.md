@@ -344,13 +344,6 @@ pay it: a display pose draws the routes it moves carried by their nodes
 or solved off the frame, without writing them
 (docs/assemblies/README.md#routes-at-a-display-pose).
 
-Each new pose, drawn, still grows the process about 7 MB (thirty poses
-with a capture after each); undrawn, about 1 MB. It was 15 MB while the
-shape memos kept the replaced route bodies
-(docs/architecture.md#a-closed-project-is-let-go); the tessellation cache
-moved 0.2 MB a pose, so the rest is elsewhere in drawing -- a heap profile
-(heaptrack) of thirty poses against five would name it.
-
 ## Rendering
 
 ### GPU pass times read zero on a virtualised Mac

@@ -700,12 +700,28 @@ thousands of poses the rings hold. So `PollBackgroundJobs` lets them go
 while it runs (`ui::TrimShapeMemos`, the same round as a close,
 `ui::ForgetUnheldShapeMemos`): only when the project's stamp moved, and at
 most every 5 s, since a round on the car is 17-33 ms of the frame. Each
-pose lets 28 shapes go, and the same thirty poses grow 7 MB a pose; what
-the rest is has not been found (undrawn, a pose grows about 1 MB). The
-volume cache and the digest memo hold 16384 each, past
+pose lets 28 shapes go. The volume cache and the digest memo hold 16384
+each, past
 the 4096 bodies of a part imported from the whole car, which an open's
 digest and a save read whole; what bounds their memory is this, not the
 ring. `[memory]` in `tests/test_actions.cpp`.
+
+What the memos let go, and what the regeneration, the routes' re-solve and
+the draw after them freed, glibc kept: freed between blocks that live on,
+it stays resident in the arenas, and the process grew by what an edit
+churned rather than by what it kept. So the round ends handing the freed
+heap back (`ui::ReturnFreedHeap`, `malloc_trim(0)`) on a thread of its own,
+since a trim on the car takes 17-160 ms; one asked while another runs is
+dropped. The FS car's rack set to new values with `set_mate`, a quick still
+after each: 200 values grew the process 3.0 MB a value (3288 MB after 25,
+3815 MB after 200) and now grow it 2.0 MB a value (3116 and 3469 MB), what
+is held -- each value is an undo step, a snapshot of the whole car assembly
+(1.4 MB, with the route runs it holds), and the undo history has no depth
+limit. A [display pose](assemblies/README.md#display-poses) is no undo step
+and grows next to nothing (0.06 MB a pose over 200 of a film's shape, each
+with a still), so a film poses that way. The renderers' instance slots,
+which grew with every full resync, are bounded too ([instance
+ids](rendering/README.md#instance-ids)).
 
 Then, on the next frame, `malloc_trim(0)` (`ui::TrimHeapAfterClose`, from
 `PollBackgroundJobs`, after the reap has let go of what the old project's

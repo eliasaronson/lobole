@@ -6,6 +6,7 @@
 #include "render/FramesInFlight.h"
 
 #include "render/ClipPlanes.h"
+#include "render/IdSlots.h"
 #include "render/SceneRenderer.h"
 
 #include "render/OutlineEdges.h"
@@ -261,18 +262,21 @@ private:
   std::vector<VkDeviceMemory> m_wireframeUniformBuffersMemory;
 
   // Mesh data
-  std::vector<std::unique_ptr<OutlineMesh>> m_meshes;
+  render::IdSlots<OutlineMesh> m_meshes; // their holes squeezed out
   std::vector<std::unique_ptr<OutlineAsset>> m_assets;
   // Both counters start above every id an earlier renderer in this process
   // handed out (docs/rendering/README.md#rebuilding-the-device), so an id kept
   // across a device rebuild names nothing here: a lookup misses, a no-op.
   static uint32_t s_idFloor;
-  // Ids are m_idBase + a 1-based slot in m_assets / m_meshes.
+  // Asset ids are m_idBase + a 1-based slot in m_assets; mesh ids count up
+  // from the same base (render/IdSlots.h).
   uint32_t m_idBase = 0;
   uint32_t m_nextAssetId = 1;
   size_t SlotOf(uint32_t id, size_t count) const;
   size_t AssetSlot(uint32_t id) const { return SlotOf(id, m_assets.size()); }
-  size_t MeshSlot(uint32_t id) const { return SlotOf(id, m_meshes.size()); }
+  OutlineMesh* MeshOf(uint32_t id) const {
+    return id <= m_idBase ? nullptr : m_meshes.Find(id);
+  }
   // Open only between BeginAssetBatch/EndAssetBatch (see MeshRenderer).
   std::unique_ptr<vkutil::StagingBatch> m_assetBatch;
   vkutil::StagingArena m_stagingArena; // as MeshRenderer's

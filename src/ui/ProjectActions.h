@@ -295,6 +295,17 @@ size_t ForgetUnheldShapeMemos();
 // made every frame (a drag) pays it every few seconds, not every frame.
 // PollBackgroundJobs calls it.
 void TrimShapeMemos(AppState& state, double minIntervalS = 5.0);
+// Hands the heap freed since back to the system (malloc_trim), on a thread
+// of its own: glibc keeps what a regeneration, a route's re-solve and the
+// draw after them freed in its arenas, fragmented, so an edit made again and
+// again grew the process by what it churned, not by what it kept -- the FS
+// car's rack set to 200 new values, each drawn, grew 3.0 MB a value where
+// 2.0 MB is held (docs/architecture.md#a-closed-project-is-let-go). On the
+// car a trim takes 17-160 ms, so it never runs on the frame; one asked while
+// another runs is dropped. TrimShapeMemos calls it after its round.
+void ReturnFreedHeap();
+// Waits for a ReturnFreedHeap still running (tests).
+void WaitFreedHeapReturned();
 
 // After loading a recovery sidecar: the document belongs at `path` but is
 // deliberately dirty (unsaved recovered changes), so autosave keeps running

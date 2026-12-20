@@ -538,6 +538,23 @@ pass through a pipeline with alpha blending and depth writes off, at the
 instance's alpha. Ghosts are not sorted, and they are excluded from the
 shadow-caster and SSAO-prepass sets.
 
+### Instance ids
+
+An instance's id (a `MeshRenderer` instance, an `OutlineRenderer` mesh)
+counts up from the renderer's base ([rebuilding the
+device](#rebuilding-the-device)) and is never handed out twice, so an id
+kept past its instance's removal names nothing. The instances sit in a
+`render::IdSlots` (`src/render/IdSlots.h`) in the order they were added,
+which is the order they draw: a removal leaves a hole, and once the holes
+outnumber the instances (past 4096) they are squeezed out, the order
+kept; an id is found by a binary search over the ids. Before, every hole
+stayed for the process's life -- a full resync removes every placement
+and adds it again, so each new value of the FS car's steering rack left
+4,000 mesh and 8,000 outline slots behind, which every frame's loops and
+the draw cache's key walked (830,000 and 1.7 million after 200 values).
+`tests/test_id_slots.cpp` holds it. Assets keep the plain slot scheme: a
+sync replaces few.
+
 ### Buffer memory
 
 Every mesh and outline asset is a vertex and an index buffer, and every

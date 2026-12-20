@@ -763,7 +763,7 @@ uint32_t OutlineRenderer::AddInstance(uint32_t assetId,
   // Ids stay dense and 1-based: a removed instance leaves a null hole rather
   // than shifting everyone after it.
   const uint32_t meshId = m_nextMeshId++;
-  m_meshes.push_back(std::move(mesh));
+  m_meshes.Add(meshId, std::move(mesh));
   return meshId;
 }
 
@@ -973,9 +973,7 @@ void OutlineRenderer::ReleaseAsset(uint32_t assetId) {
 }
 
 void OutlineRenderer::RemoveMesh(uint32_t meshId) {
-  if (MeshSlot(meshId) == SIZE_MAX)
-    return;
-  OutlineMesh* mesh = m_meshes[MeshSlot(meshId)].get();
+  OutlineMesh* mesh = MeshOf(meshId);
   if (!mesh)
     return;
 
@@ -996,14 +994,14 @@ void OutlineRenderer::RemoveMesh(uint32_t meshId) {
                                mesh->edgeIndexBufferMemory[f]);
     mesh->edgeIndexMapped[f] = nullptr;
   }
-  m_meshes[MeshSlot(meshId)].reset();
+  m_meshes.Remove(meshId);
 }
 
 void OutlineRenderer::SetMeshTransform(uint32_t meshId,
                                        const glm::mat4& transform) {
-  if (MeshSlot(meshId) != SIZE_MAX && m_meshes[MeshSlot(meshId)]) {
-    if (m_meshes[MeshSlot(meshId)]->transform != transform) {
-      m_meshes[MeshSlot(meshId)]->transform = transform;
+  if (OutlineMesh* mesh = MeshOf(meshId)) {
+    if (mesh->transform != transform) {
+      mesh->transform = transform;
       // Silhouettes are classified in mesh-local space against a transformed
       // camera, so a moved occurrence needs a fresh pass.
       m_silhouettesDirty = true;
@@ -1012,8 +1010,8 @@ void OutlineRenderer::SetMeshTransform(uint32_t meshId,
 }
 
 void OutlineRenderer::SetMeshVisible(uint32_t meshId, bool visible) {
-  if (MeshSlot(meshId) != SIZE_MAX && m_meshes[MeshSlot(meshId)])
-    m_meshes[MeshSlot(meshId)]->visible = visible;
+  if (OutlineMesh* mesh = MeshOf(meshId))
+    mesh->visible = visible;
 }
 
 void OutlineRenderer::EnsureEdgeBuffer(OutlineMesh& mesh, uint32_t slot) {

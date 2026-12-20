@@ -129,6 +129,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -2444,6 +2445,35 @@ static void ReleaseClosedProject() {
   heavy::ForgetAll();
   (void)ForgetUnheldShapeMemos();
   g_trimPending.store(true);
+}
+
+namespace {
+std::mutex g_heapReturnMutex;
+std::thread g_heapReturn; // joined by the next, by the waiter, or at exit
+std::atomic<bool> g_heapReturning{false};
+struct JoinHeapReturnAtExit {
+  ~JoinHeapReturnAtExit() { WaitFreedHeapReturned(); }
+} g_joinHeapReturnAtExit;
+} // namespace
+
+void ReturnFreedHeap() {
+#if defined(__GLIBC__)
+  if (g_heapReturning.exchange(true))
+    return; // one is running: it returns this too
+  std::lock_guard<std::mutex> lock(g_heapReturnMutex);
+  if (g_heapReturn.joinable())
+    g_heapReturn.join(); // finished: g_heapReturning was false
+  g_heapReturn = std::thread([] {
+    malloc_trim(0);
+    g_heapReturning.store(false);
+  });
+#endif
+}
+
+void WaitFreedHeapReturned() {
+  std::lock_guard<std::mutex> lock(g_heapReturnMutex);
+  if (g_heapReturn.joinable())
+    g_heapReturn.join();
 }
 
 void TrimHeapAfterClose() {
