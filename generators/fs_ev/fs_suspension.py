@@ -1609,6 +1609,11 @@ def build_parts(B, axle, g, J):
         for hmm in DY.ARM_HOLES_MM:
             if abs(hmm - H.ARB_ARM) < 1e-6:
                 continue
+            if hmm < H.ARB_ARM - 12.5:
+                # (the holes inboard of 48 are drilled through the arm's
+                # rod itself, its 12 mm: no eye; an eye's ears there stood
+                # against the front chassis by the bar's journal)
+                continue
             jh = dict(je, c=m("ARBC") + ua * hmm)
             row_h = dict(je["row"], B_mm=je["gap_mm"])
             top_h = jh["c"] - ua * (je["row"]["d2_mm"] / 2 + 3.0)

@@ -5553,8 +5553,11 @@ the 36 mm springs the TTX25 FSAE takes; 150-450 lbf/in; OD and solid
 height from the retailers' tables, the wire estimated from the rate:
 `vendor/hyperco/`); Öhlins' 18077 series is 120-130 mm free, longer than
 the body's thread can take at this damper's length. Solid 4130 bars 6-12.7
-mm with journal sleeves in the 61802s, three drop-link holes an arm (48 /
-60 / 72 mm). The adjusters in clicks from closed (low speed, 0-25) and
+mm with journal sleeves in the 61802s, five drop-link holes an arm (30 /
+39 / 48 / 60 / 72 mm from the bar's axis: the two inboard ones drilled
+through the arm's 12 mm rod, no eye (an eye's ears there stood against
+the front chassis by the bar's journal); a hole past 72 put the arm's eye
+into the front chassis at 3.8 deg of the wishbone's droop). The adjusters in clicks from closed (low speed, 0-25) and
 turns from open (high speed, 0-4.3).
 
 **The setup** (`SETUP`, what `--solve` chooses on the car as built):
@@ -5564,7 +5567,7 @@ turns from open (high speed, 0-4.3).
 | spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | Hyperco 18FS300 (52.5 N/mm, 300 lbf/in) |
 | preload collar, from the frame eye | 35.5 mm (1.7 mm of thread to spare) | 41.0 mm (6.8) |
 | spring installed / at full bump / solid | 100.3 / 74.2 / 48.5 mm | 95.2 / 69.1 / 46.2 |
-| bar (solid 4130), its arm's hole | 10.5 mm, 60 mm hole | 10.0 mm, 48 mm hole (the stiffest) |
+| bar (solid 4130), its arm's hole | 10.0 mm, 60 mm hole | 10.0 mm, 48 mm hole |
 | low-speed compression / rebound (clicks from closed) | 4 / 4 | 4 / 4 |
 | high-speed compression / rebound (turns from open) | 4.0 / 4.0 | 4.3 / 4.0 |
 
@@ -5573,7 +5576,7 @@ rebound and 0.49 compression: on that spring the Öhlins' clicks step
 the ratio ~0.1 a click around the band and none lands in it. The solve
 now prices each spring by how near its dampers can come to their targets
 (`_damping_cost`) and the roll's damping ratio of the bars with them;
-the 18FS300 holds both bands. The rear arm's link went to its stiffest
+the 18FS300 holds both bands. The rear arm's link went to its 48 mm
 hole (the solve keeps `SETUP`'s holes): in the middle one no bar held the
 roll's damping ratio, the balance at the limit and the front's share of
 the transfer at once on these springs (each pair in the catalogue failed
@@ -5591,7 +5594,7 @@ app's):
 | front wing's clearance in that case | 10.3 mm (static 44.0; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
 | roll gradient at the suspension | 0.45 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.2 % | 50.2 +- 1.5 | pass |
-| its span over the arms' holes | **49.3 - 53.7 %** | reaches 46 and 54 | **fail** |
+| its span over the arms' holes (round 23: five a bar) | 44.9 - 57.0 % | reaches 46 and 54 | pass |
 | low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.84 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
 | high-speed damping, past the knee | 0.31-0.40 | 0.35 +- 0.05 | pass |
 | wheel hop's damping (15 Hz) | 0.29 / 0.34 | >= 0.25 | pass |
@@ -5641,11 +5644,15 @@ case reads the front wing's own lowest point,
 `ground_clearance.front_wing_lowest_mm`.)
 
 **What fails, and why** (a failing row, the target unmoved):
-- **The bars' span, 49.3-53.7 % against reaching 46 and 54**: bars as
-  small as the gradient and the distribution want (the springs carry 585
-  / 469 N m/deg of the axles' roll stiffness, the bars ~200 / 170) cannot
-  move the distribution far from any hole; stiffer bars run softer would,
-  at the gradient's cost.
+- **The bars' span** (round 23: passes): bars as small as the gradient
+  and the distribution want (the springs carry ~585 / 469 N m/deg of the
+  axles' roll stiffness, the bars ~200 / 170) moved the distribution only
+  48.9-53.0 % over the three holes of +-12 mm. The bar's rate goes as the
+  square of 60 over the hole, so the span is the arm's: two more holes
+  inboard on the arm's rod, 39 and 30 (4x the middle's rate), take it to
+  44.9-57.0 %. Outboard the arm could not grow: a hole at 86 put its eye
+  into the front chassis at 3.8 deg of droop (the suspension stage's
+  range check refused it).
 
 **Readers**: `fs_tilt` takes its spring rates and bars from `SETUP`
 (`fs_dynamics.bar_roll_stiffness`); `fs_laptime` scales its MU in the

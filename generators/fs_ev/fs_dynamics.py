@@ -85,7 +85,7 @@ TARGETS = {
                        "of their load (neutral_lltd: from the axles' "
                        "loads with the aero at 20 m/s), two points over "
                        "keeps the limit front-first"),
-    "arb_span_front_pct": ((46.0, 54.0), None, "the bars' three arm holes "
+    "arb_span_front_pct": ((46.0, 54.0), None, "the bars' five arm holes "
                            "an axle reach this band either way"),
     "zeta_ls_rebound": (0.85, 0.05, "low speed, at the knee, of the sprung "
                         "corner's critical damping, at the wheel"),
@@ -159,10 +159,16 @@ DAMPER_BUMP = 182.0 - 30.75 * 0.85   # full bump: on the packer under the
 BAR_DIAMETERS_MM = (6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0, 10.5, 11.0, 12.0,
                     12.7)
 STEEL_G_MPA = 80000.0         # 4130's shear modulus
-# Three holes in each bar's arm for the drop link: the middle at the
-# arm's design length (fs_hardpoints.ARB_ARM, 60), the others +-12. The
-# bar's twist per degree of roll goes as the design length over the hole's.
-ARM_HOLES_MM = (48.0, 60.0, 72.0)
+# Five holes in each bar's arm for the drop link: the middle at the arm's
+# design length (fs_hardpoints.ARB_ARM, 60), 48 and 72 either side, and two
+# more inboard on the arm's rod, 39 and 30. The bar's twist per degree of
+# roll goes as the design length over the hole's, its rate as the square:
+# 30 gives 4x the middle's, 72 0.69x. The three of +-12 moved the front's
+# share of the transfer only 48.9-53.0 % (the bars are ~25 % of each
+# axle's roll stiffness); a hole past 72 put the arm's eye into the front
+# chassis at -3.8 deg of the wishbone's droop, so the span is taken
+# inboard: 30-72 reaches both ends of the band (arb_span_front_pct).
+ARM_HOLES_MM = (30.0, 39.0, 48.0, 60.0, 72.0)
 
 # The adjusters (Öhlins' naming: low speed in clicks from fully closed,
 # high speed in turns from fully open; the plots go to 25 clicks and 4.3
@@ -782,9 +788,9 @@ def cost(judged):
 # suspension stage builds the springs and the bars from it.
 SETUP = {
     "front": {"spring": "Hyperco 18FS350", "collar_mm": 35.5,
-              "bar_mm": 10.5, "hole_mm": 60.0,
+              "bar_mm": 10.0, "hole_mm": 60.0,
               "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
-    # (the rear arm's link in its stiffest hole: in the middle one no bar
+    # (the rear arm's link in its 48 mm hole: in the middle one no bar
     # held the roll's damping ratio, the balance at the limit and the
     # front's share of the transfer at once on these springs)
     "rear": {"spring": "Hyperco 18FS300", "collar_mm": 41.0,
