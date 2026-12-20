@@ -372,7 +372,8 @@ RULES = [
          {"min_mm": 2.0}, "geo", "fs_cov2"),
     Rule("T 4.6.2", "no part the driver can touch over 60 C: 25 mm of air "
          "or insulation", {"air_mm": 25.0}, "geo", "fs_cov2"),
-    Rule("T 11.10.1", "status lights (the brake light) >= 15 cm2 lit",
+    Rule("T 11.10.1", "status lights (the brake light, the ASSIs) >= 15 "
+         "cm2 lit",
          {"cm2": 15.0}, "calc", "fs_cov2"),
     Rule("T 7.2.3", "plain-water cooling covered from the tallest driver "
          "below 100 mm over the helmet's bottom (not the wheel motors' "
@@ -805,10 +806,42 @@ RULES = [
          "geo", "fs_systems", note="not checked: no plan holds it"),
     Rule("T 11.12.4", "passive antennas < 100 mm may leave the surface "
          "envelope, not their mounts", {}, "n/a", "fs_systems",
-         note="an exemption: the car carries no antenna outside the "
-         "envelope (T 11.12.3's rows)"),
+         note="an exemption: the car's one antenna (the RES's) is inside "
+         "the envelope (T 11.12.3's rows)"),
     Rule("T 12.1.2", "car numbers front and both sides, >= 150 mm", {
         "h_mm": 150.0}, "geo", "fs_markings"),
+    # --- T 14, T 15: the autonomous system and its brake (fs_dv) -----------
+    # The car races driverless (Formula Agent season one), so T 14.1.1's
+    # full AS is on it; each clause read plainly.
+    Rule("T 14.3.1", "a standard RES (the Event Handbook's), its vehicle "
+         "module on the car", {}, "geo", "fs_dv"),
+    Rule("T 14.3.6", "the RES antenna unobstructed, nothing interfering "
+         "near it", {}, "geo", "fs_dv", note="not checked: no row reads "
+         "what stands round the antenna"),
+    Rule("T 14.5.1", "an ASMS (T 11.2) beside the other master switches",
+         {}, "geo", "fs_dv", note="not checked: no ASMS is built yet (the "
+         "master switch panel holds the TSMS and the LVMS)"),
+    Rule("T 14.6.2", "manual steering without manual release steps while "
+         "the ASMS is off", {}, "geo", "fs_dv", note="not checked: no "
+         "steering actuator is built yet"),
+    Rule("T 14.9.1", "three ASSIs showing the AS's status", {"n": 3}, "geo",
+         "fs_dv"),
+    Rule("T 14.9.2", "an ASSI each side behind the driver's compartment "
+         "and one at the rear on the centreline: from 600 mm (the rear's "
+         "from 100 mm over the brake light) up to 160 mm under the main "
+         "hoop's top", {"side_z_min_mm": 600.0, "below_top_mm": 160.0,
+                        "over_brake_light_mm": 100.0}, "koz",
+         "stage_systems"),
+    Rule("T 14.9.3", "one ASSI's whole lit surface seen from 1.6 m within "
+         "3 m of the main hoop's top, any direction", {}, "geo", "fs_dv",
+         note="not checked: no row casts the ASSIs' rays yet (the TSAL's "
+         "kind, fs_sight, would)"),
+    Rule("T 15.1.2", "every ASB part and its mounting inside the RPE (the "
+         "brake system and the release points excepted)", {}, "geo",
+         "fs_dv", note="not checked: no EBS is built yet"),
+    Rule("T 15.2.1", "the EBS stores its energy passively; losing power "
+         "brakes", {}, "geo", "fs_dv", note="not checked: no EBS is built "
+         "yet"),
     Rule("T 12.3.2", "the university's name both sides ahead of the main "
          "hoop, >= 50 mm", {"h_mm": 50.0}, "geo", "fs_markings"),
     # --- EV 2-EV 9: the rest of the tractive system --------------------------

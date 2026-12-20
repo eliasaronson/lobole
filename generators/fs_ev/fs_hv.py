@@ -1296,7 +1296,8 @@ GROUND_PATHS = [
      "brackets: bolted on welded tabs"),
     (r"^Ground strap|^LVS ground lead|^IMD chassis line|^Ground stud|"
      r"^GND measuring", "is a ground conductor"),
-    (r"^Dash|^Display|switch panel", "bolted on welded tabs (metal to "
+    (r"^Dash|^Display|switch panel|^AS .*(bracket|arm)", "bolted on "
+     "welded tabs (metal to "
      "metal)"),
     (r"^TS junction box", "strap to its tab (EV 3.1.1)"),
     (r"^Inverter enclosure|^TS bay (lid|front plate) \(aluminium\)",

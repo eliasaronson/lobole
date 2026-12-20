@@ -47,6 +47,18 @@ VIEWS = {
                            ("Bodywork (car)",)),
     "cooling_tanks": ((900.0, 800.0, 650.0), (1100.0, 340.0, 300.0),
                       ("Bodywork (car)",)),
+    # the driverless hardware (fs_dv): the camera ahead of the main
+    # hoop's top bar, a side ASSI on its brace, the rear ASSI over the
+    # brake light, the RES module behind the hoop
+    "dv_camera": ((700.0, 520.0, 1250.0), (1110.0, 45.0, 1060.0),
+                  ("Bodywork (car)",)),
+    "dv_assi_side": ((1050.0, 900.0, 1050.0), (1330.0, 140.0, 820.0),
+                     ("Bodywork (car)",)),
+    "dv_assi_rear": ((2350.0, 450.0, 800.0), (1640.0, 0.0, 420.0),
+                     ("Bodywork (car)",)),
+    "dv_res": ((1600.0, 700.0, 1100.0), (1190.0, 110.0, 850.0),
+               ("Bodywork (car)",)),
+    "dv_overview": ((2600.0, 1900.0, 1700.0), (900.0, 0.0, 600.0), ()),
     "ts_bay": ((700.0, -700.0, 800.0), (1000.0, 0.0, 250.0),
                ("Bodywork (car)", "Cockpit (car)")),
     "rear_wing_mount": ((2300.0, 900.0, 800.0), (1700.0, 0.0, 600.0),

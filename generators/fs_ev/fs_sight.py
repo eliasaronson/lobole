@@ -151,8 +151,11 @@ CONTAINED = [
      "the tee) inside the surface envelope"),
     ("T 11.12.3", SURFACE_PART, lambda p: p.startswith((
         "APPS sensor", "Brake pressure sensor", "BSPD current sensor",
-        "Inertia switch", "BOTS")),
-     "every sensor and its housing inside the surface envelope"),
+        "Inertia switch", "BOTS", "AS camera", "AS status indicator",
+        "RES ")),
+     "every sensor, camera and component and its housing and mounting "
+     "inside the surface envelope (the AS's camera, ASSIs and RES module "
+     "with their brackets and tabs among them)"),
 ]
 
 

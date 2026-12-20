@@ -409,6 +409,7 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_joints.py` | the frame's bolted joints as rows (T 3.16.1's 30 kN in any direction as `fs_lugs`' capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts, the pedal pivots, the clevis pins, the wing-stay turnbuckles and the accumulator's pre-drilled brackets/rivnuts/inserts stay direct `add_fastener` / point fits where pattern mates do not apply (mechanisms, blind inserts or pre-drilled parts shared across stage documents). Every pattern-compatible bolted joint across the bodywork panels/shells, cockpit (tabs and master cylinders), aero mounts, brakes, HV, loom, cooling and systems uses hole patterns: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` / `pattern_batch` draws each joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into each mating/spacer part (`facing: same`), mates them by `add_mate {patterns}` in the lowest assembly holding both and fills every hole there (the body panels' own patterns are `fs_bodywork`'s). Those pattern joints have no coordinate fallback: a refusal stops the build |
 | `fs_critical.py` | T 10 from the screws as placed (no app): which are critical (T 10.1.1, by the parts they join), their grade and type, their locking (lock nuts, or the declared safety wire where tapped: `LOCKS`), the thread past every lock nut, the rod ends and spherical bearings, what touches the ground first; each check with its negative control ([critical fasteners](#the-systems)) |
+| `fs_dv.py` | the driverless hardware (T 14, T 15): the stereo camera on the main hoop, the three ASSIs, the RES vehicle module, their brackets and tabs; fs_systems data, and the rows the layout answers (T 14.3.1, T 14.9.1) ([the driverless hardware](#the-driverless-hardware)) |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the hoops' plates; stage_systems reports them (the TSAL's visibility, the envelopes' contents and the plain water's lines are `fs_sight`'s) |
 | `fs_sight.py` | the rules the app answers on the built car by lines of sight and convex hulls: the RPE (T 1.1.16) and the surface envelope (T 1.1.18) as `ConvexHull`s of a Derived copy of the frame's primary tubes in reference parts, a `contained_in` row per part a rule keeps inside one, EV 4.10.8's eyes, T 4.8.2's and T 7.2.3's lines to the driver (`line_of_sight` requirements; a firewall's and a cover's own fasteners picked by the occurrence each rides, `riding`; the tubes the firewall is cut round, `firewall_members`; a cover's rating read from its part, `rated_covers`), T 2.3.1's rays from inside the cockpit (`ray_cast`); stage_systems adds and checks them ([lines of sight and envelopes](#lines-of-sight-and-envelopes)) |
 | `fs_seen.py` | what is seen of the car and from it, and where its outside may stand: the lamps' and the numbers' lines of sight, the driver's field of vision (T 4.10.1), the wheels in side view and the zones round them on the whole car (T 2.1.3), the bodywork's side sections (T 2.3.2) ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
@@ -2296,6 +2297,56 @@ the accumulator put them.
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
 A rain light is not an FS rule (it is FSAE's); none is fitted.
+
+### The driverless hardware
+
+The car races driverless, so it carries the autonomous system T 14.1.1
+asks of a car in autonomous mode (FS Rules 2027, each clause read
+plainly). `fs_dv.design` adds it to the systems as the group `Driverless
+system` (folder `driverless (AS)`); `fs_dv.report` answers what the
+layout settles, the app the rest.
+
+| part | what | where | rule, checked as |
+|---|---|---|---|
+| camera | Stereolabs ZED 2i (stereo, 120 mm baseline, 110 x 70 deg; 175 x 30 x 43 mm, 166 g, the datasheet's), on a 6061 angle on a tab welded to the main hoop's top bar | ahead of the top bar, centre y +45 (clear of the TSAL's line to the front-left eyes), its underside z 1038 | T 11.12.3: `contained_in` the surface envelope |
+| side ASSIs | printed PETG foot and cap, a 56 mm polycarbonate tube lens 40 tall (blue and yellow LEDs inside), on a 6061 angle hung from a tab on each main hoop brace's outboard side | behind the hoop, under the brace (x 1330, shelf z 800, the cap's top 849): the brace runs just under the surface envelope's top, so a lamp standing on it is outside (T 11.12.3), and further back it stood in the rear wing's main element | T 14.9.1 (three, `fs_dv.report`); T 14.9.2: zone requirement (behind the hoop, z 600 to the hoop's top -160); T 11.10.1: 22.4 cm2 lit each (diameter x height) |
+| rear ASSI | the same lamp with a 30 mm lens (16.8 cm2: the surface envelope falls towards the rear, and at 40 its cap stood 15 mm out) on a 4 mm plate on two tabs on the rear top cross, between the harness V's feet | the centreline behind the rear axle, 80 mm ahead of the frame's rear, standing up through an opening in the TS cover (the systems' snapshot asks it of the bodywork), shelf z 381 (the lens 102 mm over the brake light's top): on the rear top itself it stood outside the surface envelope, which ends at that member's height | T 14.9.2: zone requirement (centreline, within 250 mm of the frame's rear, from the brake light +100 up); T 11.10.1 |
+| RES vehicle module | the Event Handbook's standard RES, bought; envelope 40 x 120 x 80 and 350 g ESTIMATED (the handbook gives none), a passive 868 MHz whip 90 mm | on the main hoop's left V behind the hoop, z 790-870 (under the roll bar padding on the V, from z 912), the antenna up to z 960 | T 14.3.1: fitted (`fs_dv.report`); T 11.12.3: `contained_in`; T 11.12.4: the antenna inside the envelope, no exemption used |
+
+Every part is on a weld-on tab (`fs_systems.tab`) or a part that is, has
+its source, and is in `check_attachment`'s graph; T 14.9.3 (an ASSI seen
+from 1.6 m) is not checked yet: the TSAL's rays (`fs_sight`) would answer
+it the same way.
+
+No lidar: the nose's tip stands 15 mm behind the front wing's leading edge
+with the impact attenuator under it, so in T 8.2.1a's box (the one other
+place T 11.12.3 allows a sensor ahead of the front bulkhead) a lidar sits
+under the nose with its upper beams on the shell, and on the nose's top it
+is outside both regions. The camera also reads the cones' colours, which a
+lidar reads only from their stripes' intensity.
+
+**Not built, and why** (their rows say "not checked: ...", none passes):
+
+- **Steering actuator** (T 14.6). The space is there: a motor and gearhead
+  of 44 x 135 mm (maxon EC-i 40 with a GP 42 C, about 0.75 kg) parallel to
+  the pinion's axis 65 mm ahead of it, its foot on the rack's strip, clashes
+  with nothing and stands 51 mm from the driver (a probe in `Car with
+  driver`, `interference` both ways). What it would drive is not: the
+  pinion shaft runs inside its housing from the lower U-joint to the
+  rack, so there is no shaft for a belt's pulley. Beside the upper column
+  it meets the display or the driver; beside the intermediate shaft it
+  stands 1 mm from the driver's shins. Building it is a change to the
+  pinion's housing (a pulley stage under the lower U-joint) in
+  `stage_controls`, not a part added beside it.
+- **EBS** (T 15). Two air tanks of 60 x 220 mm fit behind the main hoop
+  over the accumulator (axes along x at y +-70, z 580, x 1180-1400: no
+  clash, 170 mm from the driver, under the main hoop's braces, so inside
+  the RPE as T 15.1.2 asks), but the actuator is a change to the brake
+  system (a cylinder on the brake pedal, which T 15.3.4 lets stand outside
+  the RPE, or a pneumatic-to-hydraulic unit in both circuits), and tanks
+  without it would only add mass.
+- **ASMS** (T 14.5): it belongs on the master switch panel beside the
+  TSMS and LVMS (T 11.2); the panel holds two.
 
 ### Dash and driver controls
 

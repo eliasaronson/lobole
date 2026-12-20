@@ -1458,6 +1458,27 @@ def zones(g, info):
          "of Percy's shoulder circle, T 4.3's 95th percentile template); "
          "secure: the can's bracket on its welded tab, two M5"),
     ]
+    dv = (info or {}).get("dv")
+    if dv:
+        bl_top = info["safety"]["brake_light"]["z"][1]
+        out += [
+            ("Zone T 14.9.2 side ASSIs", "T 14.9.2",
+             {"x": (L["x_mh"] + 15.0, L["x_rear"]), "y": (-800.0, 800.0),
+              "z": (600.0, mh_top - 160.0)},
+             ["AS status indicator (side)"],
+             "behind the driver's compartment (behind the main hoop's rear "
+             f"face), from 600 mm up to 160 mm under the hoop's top "
+             f"({mh_top:.0f}); one each side (the right the left's mirror)"),
+            ("Zone T 14.9.2 rear ASSI", "T 14.9.2",
+             {"x": (L["x_rear"] - 250.0, L["x_rear"] + 400.0),
+              "y": (-40.0, 40.0), "z": (bl_top + 100.0, mh_top - 160.0)},
+             ["AS status indicator (rear)"],
+             "at the rear (reading: within 250 mm ahead of the frame's "
+             "rear end, behind the rear axle), on the centreline (the "
+             "lamp centred on it, "
+             f"within +-40 mm), from 100 mm over the brake light's top "
+             f"({bl_top:.0f}) up to 160 mm under the hoop's top"),
+        ]
     return out
 
 
@@ -2580,6 +2601,9 @@ def main():
         cv, cv_rows = CV.report(D, g, D["info"], loom_w, data["sight"])
     data["cov2"] = cv
     data["rules"] += cv_rows + seen_rows
+    # the driverless hardware's rows the layout answers (fs_dv)
+    import fs_dv as DV
+    data["rules"] += DV.report(D)
     data["rules"].append(V.cockpit_row(data["cockpit_rays"]))
     # EV 4.4.3: where a broken motor lead can reach (ray_cast from its
     # holds), and the HV DC runs' bends against the cable maker's minimum

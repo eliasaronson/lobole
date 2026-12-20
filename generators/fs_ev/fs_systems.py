@@ -5673,6 +5673,11 @@ def design(g=None):
     plumbing(D, g)
     D.group = "Shutdown circuit and lights"
     info["safety"] = safety(D, g)
+    # the autonomous system's hardware (T 14, T 15: fs_dv); the rear ASSI
+    # reads the brake light's place
+    import fs_dv
+    D.group = "Driverless system"
+    info["dv"] = fs_dv.design(D, g, info)
     D.group = "Dash and driver controls"
     info["dash"] = dash(D, g, st)
     info["accelerator"] = accelerator(D, g, pd)
@@ -5734,6 +5739,7 @@ def design(g=None):
             "front_poly": D._front_poly, "front_x": D._front["x"],
             "enc": D._enc, "skirt": getattr(D, "_skirt", None),
             "hv_passes": getattr(D, "_hv_passes", []),
+            "dv_passes": getattr(D, "_dv_passes", []),
             "coolant_covers": getattr(D, "_coolant_covers", []),
             "trim_seals": getattr(D, "_trim_seals", []),
             "motor_clamp_bodies": getattr(D, "_motor_clamp_bodies", [])}
@@ -5754,7 +5760,7 @@ def design(g=None):
 GROUPS = ["TS bay and inverters", "LV system", "Cooling",
           "Shutdown circuit and lights", "Dash and driver controls",
           "Harness", "Driver safety, IA and jacking", "Brake lines",
-          "Markings"]
+          "Markings", "Driverless system"]
 FOLDER_GROUP = {
     "TS bay and inverters": "inverters",
     "LV system": "LV and shutdown",
@@ -5765,6 +5771,7 @@ FOLDER_GROUP = {
     "Driver safety, IA and jacking": "safety (IA, AIP, harness, jacking)",
     "Brake lines": "brake lines",
     "Markings": "LV and shutdown",
+    "Driverless system": "driverless (AS)",
 }
 
 # the systems' parts by name, for those placed outside their folder (a
@@ -5797,6 +5804,7 @@ PART_GROUPS = [
                  "Motor lead gland")),
     ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee",
                      "Spacer 10 (brake")),
+    ("driverless (AS)", ("AS camera", "AS status indicator", "RES ")),
     ("safety (IA, AIP, harness, jacking)", ("AIP", "Impact attenuator",
                                             "Driver harness", "Harness ",
                                             "Rear jacking bar",
@@ -5833,6 +5841,8 @@ def write_bodywork_snapshot(D):
         passes += r.get("body_passes", [])     # the LV loom's (fs_loom)
     # the TS junction box's glands and spacers through the TS cover (fs_hv)
     passes += D.get("hv_passes", [])
+    # the rear ASSI's bracket up through the TS cover (fs_dv)
+    passes += D.get("dv_passes", [])
     # the front brake hoses through the footwell's sides, at every pose
     # of fs_brakes.hose_poses (the suspension's travel by the rack's lock)
     import fs_brakes
