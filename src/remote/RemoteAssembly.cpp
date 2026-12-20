@@ -201,6 +201,12 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "solves) or \"kept\" (its last run). `stale_routes` names each with "
      "moved_mm, drawn (kept|carried|solved), solving and end_gap_mm; no "
      "check is run on a drawn run (route_report reads the document's). "
+     "A spring or damper whose ends the pose moves is drawn stretched "
+     "along its axis between them, its part scaled from the length it is "
+     "built at (a torsion spring's coil turned with its hinge); `springs` "
+     "names each with length_mm, built_length_mm, drawn "
+     "(stretched|turned|kept) and error (why kept, or solid or past its "
+     "maximum at the pose). "
      "The pose lasts until the next set_display_pose, {clear: "
      "true}, a tab switch or any edit; each call replaces it whole. "
      "Refused, changing nothing: an unknown path, mate or part, a DOF the "
@@ -2290,7 +2296,7 @@ DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
         p.contains("spins") || p.contains("routes"))
       throw std::runtime_error("clear: true takes nothing beside it");
     ui::ClearDisplayPose(state);
-    return DisplayPoseShown{false, 0, {}, {}, 0.0};
+    return DisplayPoseShown{false, 0, {}, {}, {}, 0.0};
   }
   const ui::DisplayPoseRequest req = ReadDisplayPose(p);
   const ui::DisplayPoseOutcome done = ui::SetDisplayPose(state, req);
@@ -2309,7 +2315,18 @@ namespace {
 // solve that landed since says "solved").
 DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
                                     const ui::DisplayPoseOutcome& done) {
-  DisplayPoseShown out{true, done.leaves, {}, {}, done.seconds};
+  DisplayPoseShown out{true, done.leaves, {}, {}, {}, done.seconds};
+  for (const auto& sp : done.springs) {
+    DisplayPoseSpring row{sp.path,      sp.id,    sp.name,     std::nullopt,
+                          std::nullopt, sp.drawn, std::nullopt};
+    if (std::isfinite(sp.lengthMm))
+      row.length_mm = sp.lengthMm;
+    if (std::isfinite(sp.builtLengthMm))
+      row.built_length_mm = sp.builtLengthMm;
+    if (!sp.error.empty())
+      row.error = sp.error;
+    out.springs.push_back(std::move(row));
+  }
   for (const auto& s : done.solved) {
     DisplayPoseSolvedRow row{s.path, s.name, s.erroredMates, std::nullopt};
     if (!s.errors.empty())

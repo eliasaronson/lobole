@@ -696,6 +696,30 @@ bool SpringPlaybackWorld(const AppState& state, const Occurrence& o,
   return true;
 }
 
+double SpringPartLength(const Document& part, const Spring& s) {
+  constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+  if (s.kind == SpringKind::Spring) {
+    // SpecsAt: a helix of `turns` at pitch (length - wire) / turns.
+    const auto* cv = part.FeatureCount() == 2
+                         ? dynamic_cast<const CurveFeature*>(part.GetFeature(0))
+                         : nullptr;
+    if (cv == nullptr || cv->kind != Curve3DKind::Helix)
+      return kNone;
+    return cv->pitch * cv->turns + s.wireDMm;
+  }
+  if (s.kind == SpringKind::Damper) {
+    // SpecsAt: the rod's axis ends at the length.
+    const auto* rod =
+        part.FeatureCount() == 4
+            ? dynamic_cast<const CurveFeature*>(part.GetFeature(2))
+            : nullptr;
+    if (rod == nullptr || rod->points.size() != 2)
+      return kNone;
+    return rod->points[1].z;
+  }
+  return kNone;
+}
+
 namespace {
 
 AssemblyDocument& SettleTarget(AppState& state) {

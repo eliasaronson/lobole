@@ -12,10 +12,12 @@
 #include "ui/AssemblyActions.h"
 #include "ui/RendererSync.h"
 #include "ui/RouteLive.h"
+#include "ui/SpringActions.h"
 
 #include "cad/FaceSelector.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
+#include "core/Spring.h"
 #include "render/MeshRenderer.h"
 #include "render/OutlineEdges.h"
 #include "render/OutlineRenderer.h"
@@ -165,6 +167,139 @@ double EndGap(const DrawnRoute& d, bool kept) {
     }
   }
   return gap;
+}
+
+// Springs at the pose (docs/assemblies/README.md#springs-at-a-display-pose):
+// each spring's or damper's part, fixed in the assembly holding it, drawn
+// stretched along its axis between where the pose puts its two ends -- the
+// placement SyncSprings would give it, scaled along Z from the length its
+// part is built at, as motion playback draws it (SpringPlaybackWorld). A
+// torsion spring's coil turns with its hinge's a side. Nothing is written:
+// the leaf's matrix in `pose` is all that changes. Rows for each spring
+// whose drawing changed, and each that could not be (kept, saying why).
+void StretchSprings(AppState& state, const AssemblyDocument& top,
+                    const std::vector<assembly::FlatInstance>& flat,
+                    DisplayPose& pose, const assembly::PartResolver& parts,
+                    const assembly::AssemblyResolver& asms,
+                    std::vector<DisplayPoseOutcome::DrawnSpring>& rows) {
+  // The assemblies holding springs, by slot (0: the active one, posed).
+  std::map<uint64_t, const AssemblyDocument*> holders;
+  if (!top.GetSprings().empty())
+    holders[0] = &top;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].kind == DocKind::Assembly &&
+        static_cast<int>(i) != state.activePart)
+      if (const AssemblyDocument* a = SlotAssembly(state, i);
+          a != nullptr && !a->GetSprings().empty())
+        holders[state.parts[i].id] = a;
+  if (holders.empty())
+    return;
+  // Every occurrence's world at the pose, leaves and sub-assembly
+  // placements alike, by its key; and whether a mirror is above it.
+  struct At {
+    glm::dmat4 world{1.0};
+    bool mirrored = false;
+  };
+  std::map<std::vector<uint64_t>, At> at;
+  for (const assembly::FlatInstance& inst : flat) {
+    std::vector<uint64_t> key{inst.rootOccurrenceId};
+    glm::dmat4 w(1.0);
+    for (size_t l = 0; l < inst.levels.size(); l++) {
+      if (l > 0)
+        key.push_back(inst.levels[l].occurrenceId);
+      w = w * inst.levels[l].local;
+      at.try_emplace(key, At{w, inst.levels[l].mirrored});
+    }
+    std::vector<uint64_t> leaf{inst.rootOccurrenceId};
+    leaf.insert(leaf.end(), inst.innerIds.begin(), inst.innerIds.end());
+    at.try_emplace(leaf, At{inst.world, inst.mirrored});
+  }
+  for (const assembly::FlatInstance& inst : flat) {
+    const uint64_t slot =
+        inst.levels.empty() ? 0 : inst.levels.back().assemblyId;
+    const auto holder = holders.find(slot);
+    if (holder == holders.end())
+      continue;
+    const AssemblyDocument& doc = *holder->second;
+    const Spring* s = nullptr;
+    for (const Spring& x : doc.GetSprings())
+      if (x.occurrenceId == inst.occurrenceId)
+        s = &x;
+    if (s == nullptr || inst.part == nullptr)
+      continue;
+    std::vector<uint64_t> key{inst.rootOccurrenceId};
+    key.insert(key.end(), inst.innerIds.begin(), inst.innerIds.end());
+    DisplayPoseOutcome::DrawnSpring row;
+    row.path.assign(key.begin(), key.end() - 1);
+    row.id = s->id;
+    row.name = s->name;
+    row.drawn = "kept";
+    const auto keep = [&](std::string why) {
+      row.error = std::move(why);
+      rows.push_back(row);
+    };
+    if (inst.mirrored ||
+        (!inst.levels.empty() && inst.levels.back().mirrored)) {
+      keep("it is placed under a mirrored sub-assembly, whose spring is not "
+           "stretched at a pose");
+      continue;
+    }
+    std::string why;
+    const auto ends = spring::ResolveEnds(doc, *s, parts, asms, &why);
+    if (!ends) {
+      keep(why);
+      continue;
+    }
+    const auto worldOf = [&](uint64_t occ) -> std::optional<glm::dmat4> {
+      std::vector<uint64_t> k = row.path;
+      k.push_back(occ);
+      const auto it = at.find(k);
+      if (it == at.end())
+        return std::nullopt;
+      return it->second.world;
+    };
+    const auto wa = worldOf(ends->occA), wb = worldOf(ends->occB);
+    if (!wa || !wb) {
+      keep("an end's placement is not drawn (suppressed, hidden or empty)");
+      continue;
+    }
+    // The assembly holding it, where the pose puts it.
+    const glm::dmat4 level = inst.world * glm::inverse(inst.local);
+    const glm::dmat4 toLevel = glm::inverse(level);
+    glm::dmat4 drawnAt;
+    if (s->kind == SpringKind::Torsion) {
+      drawnAt =
+          level * spring::TorsionPlacement(*s, toLevel * *wa * ends->frameA);
+      row.drawn = "turned";
+    } else {
+      const glm::dvec3 a(toLevel * *wa * glm::dvec4(ends->localA, 1.0));
+      const glm::dvec3 b(toLevel * *wb * glm::dvec4(ends->localB, 1.0));
+      const double L = glm::length(b - a);
+      const double built = SpringPartLength(*inst.part, *s);
+      row.lengthMm = L;
+      if (!(built > 0.0) || L < 1e-9) {
+        keep(L < 1e-9 ? "its ends meet at the pose"
+                      : "its part is not in the shape the spring writes");
+        continue;
+      }
+      row.builtLengthMm = built;
+      row.drawn = "stretched";
+      row.error = spring::StateWhy(*s, L);
+      drawnAt =
+          glm::scale(spring::Placement(a, b), glm::dvec3(1.0, 1.0, L / built));
+      drawnAt = level * drawnAt;
+    }
+    // A row only for one whose drawing changed.
+    double moved = 0.0;
+    for (int c = 0; c < 4; c++)
+      for (int r = 0; r < 3; r++)
+        moved = std::max(moved, std::abs(drawnAt[c][r] - inst.world[c][r]));
+    pose.leaves[key] = drawnAt;
+    if (key.size() == 1)
+      pose.tops[key.front()] = drawnAt;
+    if (moved > 1e-6)
+      rows.push_back(row);
+  }
 }
 
 glm::dmat4 Spin(const glm::dmat4& about, int axis, double angle) {
@@ -418,6 +553,7 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
     key.insert(key.end(), inst.innerIds.begin(), inst.innerIds.end());
     pose->leaves[key] = inst.world;
   }
+  StretchSprings(state, top, *flat, *pose, parts, posed, out.springs);
   // Which spin turned each leaf: one leaf turned twice (named twice, or
   // named and riding another that is) is refused, not composed.
   std::map<std::vector<uint64_t>, std::vector<uint64_t>> turnedBy;

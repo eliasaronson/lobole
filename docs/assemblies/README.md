@@ -1578,6 +1578,9 @@ set_display_pose {
   ([below](#routes-at-a-display-pose)). The answer's `stale_routes` names
   each route whose nodes the pose moved against the assembly holding it,
   how far (`moved_mm`), and how it is drawn.
+- **Springs follow it.** A spring or damper whose ends the pose moves is
+  drawn stretched between them ([below](#springs-at-a-display-pose)); the
+  answer's `springs` names each.
 - **How long it lasts**: until the next `set_display_pose` (each replaces
   the pose whole), `{clear: true}`, a tab switch, or any document's version
   moving (`DropStaleDisplayPose`, called by every renderer sync): an edit is
@@ -1635,7 +1638,8 @@ Each row of `stale_routes` says `drawn` (`kept`, `carried` or `solved`),
 stop of the run as drawn stands from where the pose puts it. A route
 without a run (in error) is drawn as kept and has no gap. Not carried: a
 node on a part a [spin](#display-poses) turns (the spin comes after the
-solve); and a spring's or damper's part, which keeps its last length.
+solve). A spring's or damper's part is not a route: it is
+[stretched](#springs-at-a-display-pose).
 
 On the FS car, posed as a race video poses it (the car placed, the rack
 and four lower arms set), 18 routes move up to 83 mm. Kept, their stops
@@ -1656,6 +1660,42 @@ the 18 do not build at the pose (a fold) and stay carried.
 `tests/test_display_pose_routes.cpp` a hose's moved end on its stop,
 carried and solved, with the document untouched, and a solve overtaken by
 another pose never drawn; `tests/display_pose_smoke.py` the same over RPC.
+
+### Springs at a display pose
+
+A [spring](#springs) writes its part at the length its ends stand at in
+the document, and the part's occurrence is fixed in the assembly holding
+it. A pose that moves the ends -- a suspension's travel moving a coilover's
+rocker -- draws the part stretched instead, as motion playback does: placed
+at end a with Z toward end b where the pose puts them, and scaled along Z
+by the length there over the length the part is built at (read off its
+features, `ui::SpringPartLength`). `StretchSprings` in
+`src/ui/DisplayPose.cpp` does it after the flatten, for every spring of
+every assembly the pose draws -- the active one and each sub-assembly,
+flexible or rigid -- from the posed leaves' and placements' worlds; only
+the leaf's matrix changes, so the next pose pushes matrices as before and
+nothing is written: the spring, its part and its placement stay as the
+document has them. The coil's wire is scaled with it (thinner along the
+axis when stretched, as in playback), and a damper's body stretches with
+its rod.
+
+The answer's `springs` names each spring whose drawing changed: `path`
+(the assembly holding it), `id`, `name`, `length_mm` at the pose,
+`built_length_mm`, `drawn` (`stretched`; a torsion spring's coil
+`turned` with its hinge's a side) and `error` when it stands solid or past
+its maximum there -- it is drawn at that length all the same. Kept, as the
+document has it, with `error` saying why: one under a mirrored
+sub-assembly, one whose end does not resolve or is not drawn. Not
+followed: an end on a part a [spin](#display-poses) turns (the spin comes
+after).
+
+On the FS car (four coilovers in the two suspensions, posed through the
+car's flexible placements of them) the stretch takes 1.5 ms of a pose
+(3.2 ms at most, over sixty poses of a film's shape at 0.33 s each), and
+the still after it costs the same.
+`tests/test_display_pose_springs.cpp` holds a spring stretched at the
+active assembly and inside a flexible sub-assembly, the document, the
+part and its placement untouched.
 
 ## Swept volumes
 
@@ -1969,7 +2009,8 @@ solid or past its maximum -- keeps its part at its last good length and
 says why in `list_springs`' `error`. Motion playback stretches the drawn
 part along its axis between the two ends' played positions
 (`ui::SpringPlaybackWorld`, in `DisplayMatrix`), so it follows a run with
-no rebuild; a scrub or `leave_at` solves and rewrites it. A clash sweep
+no rebuild, and a [display pose](#springs-at-a-display-pose) draws it the
+same way; a scrub or `leave_at` solves and rewrites it. A clash sweep
 and a range search leave the part out (they check copies of the
 documents, which keep whose output the part is), and `check_attachment`
 credits it as held by the parts its ends are on. A mate to the part, an edit of it, drilling it,

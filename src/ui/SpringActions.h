@@ -108,4 +108,9 @@ SettleSpringsOver(AppState& state, const reactions::Request& request,
 bool SpringPlaybackWorld(const AppState& state, const Occurrence& o,
                          glm::dmat4& out);
 
+// The length end to end that spring `s`'s part (`part`, as WriteSpringPart
+// wrote it) is built at, read off its features; NaN for a torsion spring or
+// a part not in the spring's shape. What a drawn stretch scales from.
+double SpringPartLength(const Document& part, const Spring& s);
+
 } // namespace ui

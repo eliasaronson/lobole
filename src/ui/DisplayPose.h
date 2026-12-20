@@ -113,6 +113,22 @@ struct DisplayPoseOutcome {
     double endGapMm = std::numeric_limits<double>::quiet_NaN();
   };
   std::vector<StaleRoute> staleRoutes;
+  // A spring or damper whose ends the pose moved apart or together: its part
+  // drawn stretched along its axis between them
+  // (docs/assemblies/README.md#springs-at-a-display-pose); "kept", its part
+  // as the document has it, when it cannot be, saying why.
+  struct DrawnSpring {
+    std::vector<uint64_t> path; // the assembly holding it
+    uint64_t id = 0;
+    std::string name;
+    double lengthMm = std::numeric_limits<double>::quiet_NaN(); // at the pose
+    double builtLengthMm = std::numeric_limits<double>::quiet_NaN();
+    std::string drawn; // "stretched" or "kept"
+    // Why it is kept, or what the spring says at that length (solid, past
+    // its maximum); empty when neither.
+    std::string error;
+  };
+  std::vector<DrawnSpring> springs;
   size_t leaves = 0;
   double seconds = 0.0;
   uint64_t serial = 0; // DisplayPoseRoutes::serial of the pose shown

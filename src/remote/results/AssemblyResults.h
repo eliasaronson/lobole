@@ -1509,14 +1509,33 @@ struct DisplayPoseStaleRoute {
 };
 LOBOLE_RESULT(DisplayPoseStaleRoute, path, id, name, moved_mm, drawn, solving,
               end_gap_mm)
+// A spring or damper the pose moved the ends of
+// (docs/assemblies/README.md#springs-at-a-display-pose): `drawn` "stretched"
+// (its part along its axis between them) or "kept" (as the document has it,
+// `error` saying why); `length_mm` between its ends at the pose,
+// `built_length_mm` its part's; `error` too when the spring stands solid or
+// past its maximum there.
+struct DisplayPoseSpring {
+  std::vector<uint64_t> path;
+  uint64_t id;
+  std::string name;
+  std::optional<double> length_mm;
+  std::optional<double> built_length_mm;
+  std::string drawn;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(DisplayPoseSpring, path, id, name, length_mm, built_length_mm,
+              drawn, error)
 struct DisplayPoseShown {
   bool shown;
   uint64_t leaves;
   std::vector<DisplayPoseSolvedRow> solved;
   std::vector<DisplayPoseStaleRoute> stale_routes;
+  std::vector<DisplayPoseSpring> springs;
   double seconds;
 };
-LOBOLE_RESULT(DisplayPoseShown, shown, leaves, solved, stale_routes, seconds)
+LOBOLE_RESULT(DisplayPoseShown, shown, leaves, solved, stale_routes, springs,
+              seconds)
 
 // add_relation, set_relation: the relation as the file writes it, with its
 // error and held member; an epicyclic with stepped planets lists the
