@@ -23,11 +23,11 @@ command or parameter Loböle has no counterpart for.
 | sweeps | 98 | 37 | 13 | 48 |
 | solids | 11 | 3 | 0 | 8 |
 | threads | 31 | 14 | 17 | 0 |
-| import | 35 | 21 | 5 | 9 |
+| import | 35 | 22 | 4 | 9 |
 | tessellation | 14 | 11 | 1 | 2 |
 | crashes | 12 | 3 | 0 | 9 |
 | hull | 33 | 33 | 0 | 0 |
-| **all** | 910 | 433 | 153 | 324 |
+| **all** | 910 | 434 | 152 | 324 |
 
 ## Known failures
 
@@ -127,8 +127,7 @@ command or parameter Loböle has no counterpart for.
 | solidcraft/fillets/every-l-bracket-inside-bend-r35-uses-both-faces | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/fillets/every-pocket-rim-edges-r5-as-deep-as-pocket | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/import/3352-vertex-off-its-edge-curve | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
-| solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome | refused | [docs/known-bugs.md#an-iges-box-whose-faces-miss-by-more-than-110000-of-its-size-comes-in-open](../known-bugs.md#an-iges-box-whose-faces-miss-by-more-than-110000-of-its-size-comes-in-open) |
-| solidcraft/import/3845-iges-trim-pieces-miss-by-a-gap | invalid | [docs/known-bugs.md#an-iges-box-whose-faces-miss-by-more-than-110000-of-its-size-comes-in-open](../known-bugs.md#an-iges-box-whose-faces-miss-by-more-than-110000-of-its-size-comes-in-open) |
+| solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome | refused | [docs/known-bugs.md#an-iges-dome-over-a-disc-comes-in-with-one-free-edge](../known-bugs.md#an-iges-dome-over-a-disc-comes-in-with-one-free-edge) |
 | solidcraft/import/3912-iges-hole-trim-first-piece-reversed | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/import/3963-closed-spline-edge-vertex-past-start | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/ladder/04-spline-profiles/004-sweep-square-along-bezier | volume | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |

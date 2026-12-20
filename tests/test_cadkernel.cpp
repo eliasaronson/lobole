@@ -1285,8 +1285,10 @@ TEST_CASE("FacePlane's normal points out of the solid on a revolve's ends",
 #include "core/io/ImportUpAxis.h"
 
 #include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRep_Builder.hxx>
+#include <GProp_GProps.hxx>
 #include <IGESCAFControl_Writer.hxx>
 #include <IGESControl_Controller.hxx>
 #include <IGESControl_Writer.hxx>
@@ -1779,6 +1781,60 @@ TEST_CASE("IGES reads names and colours as STEP does, and sews surfaces",
   CHECK(box.SolidCount() == 1);
   CHECK_THAT(box.Volume(), WithinRel(6000.0, 1e-6));
   std::filesystem::remove(six);
+}
+
+// A box of six trimmed planes whose edge stops 0.01 mm short of its corner
+// in both faces that use it (solidcraft#3845): past the file's resolution
+// and past 1/10000 of the 37 mm box, so it came in as an open shell. Sewn
+// wider in steps up to 1/1000 of its size, it closes at 1/5000 and the note
+// says so; a gap wider than that stays open, and the note names how far it
+// was tried (docs/interchange/README.md#iges).
+TEST_CASE("an IGES box whose faces miss by a small gap is sewn shut, and "
+          "says at what",
+          "[kernel][import][iges]") {
+  CADKernel& k = CADKernel::Instance();
+  CADKernel::ImportedModel gap;
+  REQUIRE(
+      k.LoadIGESStructured(std::string(TestSourceDir()) +
+                               "/tests/kernel_cases/solidcraft/import/"
+                               "3845-iges-trim-pieces-miss-by-a-gap/input.igs",
+                           gap));
+  REQUIRE(gap.instances.size() == 1);
+  const CADShape& box = gap.products[gap.instances[0].product].shape;
+  CHECK(box.SolidCount() == 1);
+  CHECK_THAT(box.Volume(), WithinRel(6000.0, 1e-4));
+  REQUIRE(gap.notes.size() == 1);
+  INFO(gap.notes[0]);
+  CHECK(gap.notes[0].find("sewn into 1 solid") != std::string::npos);
+  CHECK(gap.notes[0].find("1/5000 of its size") != std::string::npos);
+
+  // The top face lifted 1 mm: 1/37 of the box, not a gap sewing closes.
+  const auto lifted =
+      std::filesystem::temp_directory_path() / "lobole_lifted.igs";
+  {
+    IGESControl_Controller::Init();
+    IGESControl_Writer writer("MM", 0);
+    gp_Trsf up;
+    up.SetTranslation(gp_Vec(0, 0, 1.0));
+    for (TopExp_Explorer ex(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(),
+                            TopAbs_FACE);
+         ex.More(); ex.Next()) {
+      GProp_GProps props;
+      BRepGProp::SurfaceProperties(ex.Current(), props);
+      const bool top = std::abs(props.CentreOfMass().Z() - 30.0) < 1e-9;
+      writer.AddShape(top ? ex.Current().Moved(TopLoc_Location(up))
+                          : ex.Current());
+    }
+    writer.ComputeModel();
+    REQUIRE(writer.Write(lifted.string().c_str()));
+  }
+  CADKernel::ImportedModel open;
+  REQUIRE(k.LoadIGESStructured(lifted.string(), open));
+  REQUIRE(open.notes.size() == 1);
+  INFO(open.notes[0]);
+  CHECK(open.notes[0].find("open shell") != std::string::npos);
+  CHECK(open.notes[0].find("1/1000 of its size") != std::string::npos);
+  std::filesystem::remove(lifted);
 }
 
 TEST_CASE("an imported solid that is open or inside out comes in, named",

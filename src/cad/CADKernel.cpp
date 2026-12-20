@@ -38,6 +38,7 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepCheck_Shell.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepGProp.hxx>
@@ -2920,10 +2921,14 @@ void MergeLooseSurfaces(CADKernel::ImportedModel& out) {
 
 // Surfaces become bodies, or are counted (docs/interchange/README.md#iges):
 // a product with faces but no solid is sewn at `resolution`, the tolerance
-// the file itself declares. When that leaves it open, it is sewn again at a
-// tolerance taken from the part's size (1/10000 of its box's diagonal) —
-// real files' gaps are wider than the resolution they claim — and the note
-// says which closed it. A shell that stays open stays a shell.
+// the file itself declares. When that leaves it open, it is sewn again at
+// tolerances taken from the part's size -- 1/10000 of its box's diagonal,
+// then wider in steps up to 1/1000 -- since real files' gaps are wider than
+// the resolution they claim; the first that closes it is kept, and the note
+// says which. A tolerance is taken only while it keeps every face and gives
+// a valid shell, so a gap is never closed by losing a face. A shell that
+// stays open at 1/1000 of its size stays a shell, and the note names the
+// widest tolerance tried.
 void SewProduct(CADKernel::ImportedShape& product, double resolution,
                 std::vector<std::string>& notes) {
   const TopoDS_Shape& shape = product.shape.GetShape();
@@ -2945,15 +2950,31 @@ void SewProduct(CADKernel::ImportedShape& product, double resolution,
     Bnd_Box box;
     BRepBndLib::Add(shape, box);
     const double diagonal = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
-    const double sized = diagonal * 1e-4;
-    if (sized > resolution) {
+    const auto keepsEveryFace = [&](const Sewn& s) {
+      int n = 0;
+      for (TopExp_Explorer ex(s.shape, TopAbs_FACE); ex.More(); ex.Next())
+        n++;
+      return n == faces && BRepCheck_Analyzer(s.shape).IsValid();
+    };
+    for (const int fraction : {10000, 5000, 2000, 1000}) {
+      const double sized = diagonal / fraction;
+      if (sized <= resolution)
+        continue;
       Sewn wider = SewAt(shape, sized);
-      if (wider.openShells < sewn.openShells) {
+      const std::string here =
+          FormatMm(sized) + " mm (1/" + std::to_string(fraction) +
+          " of its size; the file's " + FormatMm(resolution) +
+          " mm resolution left it open)";
+      if (wider.openShells < sewn.openShells && keepsEveryFace(wider)) {
         sewn = std::move(wider);
         widened = true;
-        at = FormatMm(sized) + " mm (1/10000 of its size; the file's " +
-             FormatMm(resolution) + " mm resolution left it open)";
+        at = here;
+      } else if (!widened && sewn.openShells > 0) {
+        at = FormatMm(resolution) + " mm to " + FormatMm(sized) + " mm (1/" +
+             std::to_string(fraction) + " of its size)";
       }
+      if (sewn.openShells == 0)
+        break;
     }
   }
   product.shape = CADShape(sewn.shape);

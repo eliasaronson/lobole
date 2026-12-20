@@ -271,24 +271,24 @@ strip cannot give to a sphere of R262.
 
 ## Interchange
 
-### An IGES box whose faces miss by more than 1/10000 of its size comes in open
+### An IGES dome over a disc comes in with one free edge
 
-- **Symptom:** a box of six trimmed planes whose edge stops 0.01 mm short
-  of its corner in both faces that use it comes in as a shell with free
-  edges (named by the import's check), not the closed 6000 mm³ box; an
-  IGES surface of revolution trimmed at its rim over a flat disc (a dome)
-  comes in with one free edge and is skipped as a surface.
-- **Cause:** the faces are sewn at the file's resolution and then at
-  1/10000 of the part's diagonal (`SewProduct`); a 0.01 mm gap on a 37 mm
-  box is past both. The dome's one free edge is not traced yet: its rim
-  and the disc's circle are not sewn into one, or the revolved face's seam
-  is used once.
-- **Where:** `SewProduct`, `src/cad/CADKernel.cpp`.
-- **Likely fix:** a third sewing at the gap the open shell's free edges
-  actually leave, when every free edge can close at it and that is still
-  small against the part; the dome first needs its free edge named.
-- **Cases:** `solidcraft/import/3845-iges-trim-pieces-miss-by-a-gap`,
-  `solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome`.
+- **Symptom:** an IGES surface of revolution (120) of a 60-to-90 degree arc
+  of radius 50, trimmed by a circle at its rim, over a flat base disc (a
+  spherical cap 50 mm across and 6.7 mm tall) comes in with one free edge
+  and is skipped as a surface, not the 6733.85 mm³ cap.
+- **Cause:** not traced, and not a gap: sewing at every tolerance the import
+  tries, up to 1/1000 of the part's size, leaves the same one free edge.
+  The translated dome's wire holds its rim circle and a B-spline edge of
+  the full turn, and no seam edge; the disc's, one circle. The free edge is
+  most likely that B-spline -- the pole, or the seam used once -- but it is
+  not named yet.
+- **Where:** OpenCASCADE's IGES translation of the trimmed surface of
+  revolution, before `SewProduct` (`src/cad/CADKernel.cpp`).
+- **Likely fix:** name the free edge (which face, which curve) first; then
+  rebuild the revolved face's wire with its seam, or sew the rim to the
+  disc's circle.
+- **Case:** `solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome`.
 
 ## Kernel
 
