@@ -5,6 +5,7 @@
 #include "cad/BoundedRead.h"
 #include "cad/Integrate.h"
 #include "cad/LineFaces.h"
+#include "cad/StepRead.h"
 #include "common/DesignerVersion.h"
 #include "core/Parallel.h"
 #include "core/mesh/Segment.h"
@@ -2554,6 +2555,7 @@ bool CADKernel::LoadSTEP(const std::string& filename,
           return;
         // A part of several bodies is one product of several named solids:
         // one shape a body, as ModelFromXcaf reads it.
+        cad::NearLineOrigins(shape);
         const std::vector<ProductBody> bodies =
             ProductBodies(tool, def, shape, "");
         if (bodies.empty())
@@ -2955,6 +2957,8 @@ bool CADKernel::LoadSTEPStructured(const std::string& filename,
   // (interchange::DecideUpAxis).
   out.origin = StepHeader(reader.Reader().StepModel());
   ModelFromXcaf(doc, out);
+  for (const ImportedShape& product : out.products)
+    cad::NearLineOrigins(product.shape.GetShape());
   return !out.instances.empty();
 }
 

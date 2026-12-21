@@ -257,21 +257,17 @@ strip cannot give to a sphere of R262.
   edge's tolerance, or write the pcurves beside the curves
   (`write.surfacecurve.mode`), and measure the corpus again.
 
-### Two of NIST's files come in invalid
+### One of NIST's files comes in loose
 
-- **Symptom:** `check_geometry` finds `nist_stc_07_asme1_ap242-e3` an
-  "unorientable shape" with three bad faces, and `nist_ctc_02_asme1_ap203`
-  loose: a vertex's 0.0074 mm tolerance reaches an edge 8.7e-5 mm away that
-  it does not bound. Both enclose the right volume.
-- **Cause:** the second is the file's own geometry, its edges up to 0.035 mm
-  off their faces, so the vertex that joins them needs that tolerance. Of
-  the first only this is known: written with `export_step` and read again
-  it is valid, so what is wrong is in how the reader put the shell's faces
-  together, not in the surfaces.
+- **Symptom:** `check_geometry` finds `nist_ctc_02_asme1_ap203` loose: a
+  vertex's 0.0074 mm tolerance reaches an edge 8.7e-5 mm away that it does
+  not bound. It encloses the right volume.
+- **Cause:** the file's own geometry: its edges lie up to 0.035 mm off their
+  faces, so the vertex that joins them needs that tolerance.
 - **Where:** the STEP import, `src/cad/CADKernel.cpp`.
-- **Likely fix:** for `stc_07`, find which shared edge the three faces
-  disagree on, and orient the shell again after reading
-  (`ShapeFix_Shell`) where the check says "unorientable".
+- **Likely fix:** none in the reader short of moving the file's edges; the
+  same rebuild as [the entry above](#a-step-files-edges-that-miss-their-faces-read-back-elsewhere)
+  would.
 
 ### A tessellated STEP solid comes in as faces without surfaces
 

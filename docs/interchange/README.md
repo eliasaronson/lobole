@@ -211,6 +211,22 @@ tessellated) and 0.6 s a picture after it. `Every shape a STEP places comes
 in, past 500 of them` (`tests/test_import_store.cpp`) imports 512 placed
 cubes.
 
+### What the reader does to a STEP
+
+After OpenCASCADE has made a file's shapes, and its own repair has run
+([below](#what-a-step-read-costs)), the reader does this to them
+(`src/cad/StepRead.{h,cpp}`):
+
+- **A line from far away starts at its edge** (`NearLineOrigins`). A system
+  may write a cone's or a round's generator from its far end, 2500 km out
+  (`nist_stc_07_asme1_ap242-e3`), so the edge runs from t = -2499830.7 to
+  -2499828.4. A point of it is then a sum of numbers that large, and comes
+  out up to 1.3e-7 mm elsewhere when the same line is evaluated another
+  way, which is the edge's own tolerance: the body was valid in the pose it
+  was read in and "unorientable" in every other, the import's own placement
+  included. Such an edge gets a line from its own start, its p-curves
+  counted from there too. The geometry and the tolerances stay the file's.
+
 ### What a STEP read costs
 
 A STEP read is three steps: parsing the file, transferring its entities
@@ -1891,8 +1907,8 @@ that moves from them by more than 1e-9 fails as `DRIFT`. A known file that
 passes, or fails otherwise, fails the run. `bless` writes the numbers that
 moved and the `pass` rows, and refuses while a failing file has no row.
 `step_corpus_selftest` (headless suite, no app, no files) grades planted
-results and checks that every file has a row. Of the 33 files 26 pass and
-seven are known. The PMI in the AP242 files is not graded: the import does
+results and checks that every file has a row. Of the 33 files 27 pass and
+six are known. The PMI in the AP242 files is not graded: the import does
 not read it ([not done](#not-done)).
 
 ## RPCs
@@ -1918,6 +1934,7 @@ not read it ([not done](#not-done)).
 |---|---|
 | `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies, each a named, coloured solid; an assembly read back is one part per product placed per instance (the plan, the tabs, the BOM); a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, an STL of a fuse the kernel got wrong holds the bodies, and bodies that do not meet are not fused |
 | `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences, a reflecting instance placed as the other hand); a several-body part read back body for body, a body of two solids one body, a one-body part of two solids not split; a face along its seam line read back whole (`tests/fixtures/occ/step-mirrored-sphere-seam.brep`); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named, a box whose faces miss by 0.01 mm sewn shut at 1/5000 of its size and said, a face lifted 1 mm left open naming the tolerances tried; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
+| `tests/test_step_read.cpp` `[kernel][import]` | what the reader does to a STEP after OpenCASCADE: a line from 2500 km away, valid in every pose |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |
 | `tests/test_import_align.cpp` `[align]` | a placement's angles read back; composing an alignment is the matrix product; a mesh body and a B-Rep placed (moved vertices, volume, face names kept); the keys written, read and refused; floor on a tilted box as a mesh and as facets, then scaled by a known edge with the floor kept; three points; principal axes; the rim of an open scan on z = 0 with the figure standing; each refusal |

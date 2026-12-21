@@ -380,6 +380,7 @@ set(core_sources
     src/cad/MeshExport.cpp
     src/cad/MeshRebuild.cpp
     src/cad/MeshShape.cpp
+    src/cad/StepRead.cpp
     src/render/IBL.cpp
     src/cad/SketchPlane.cpp
     src/cad/FaceSelector.cpp

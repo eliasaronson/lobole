@@ -58,6 +58,7 @@ add_executable(designer_tests
     test_route_deferral.cpp
     test_harness_drawing.cpp
     test_step_export.cpp
+    test_step_read.cpp
     test_sim_export.cpp
     test_face_appearance.cpp
     test_cam_workholding.cpp
