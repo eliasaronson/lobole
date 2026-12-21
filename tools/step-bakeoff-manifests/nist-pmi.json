@@ -5,7 +5,7 @@
   "url": "https://www.nist.gov/system/files/documents/noindex/2024/06/19/NIST-PMI-STEP-Files.zip",
   "sha256": "8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911"
  },
- "note": "Written by several CAD systems, their names removed by NIST. A reference is a volume the file itself states (a validation property), never one our reader measured. nist_stc_09's states 8.3276 in millimetres, the cubic-inch volume of the same part's nist_ftc_09 file: a unit the writer got wrong, so it is not pinned. Not reference files: NIST says some carry syntax errors.",
+ "note": "Written by several CAD systems, their names removed by NIST. A reference is the volume, the surface area and the centroid the file itself states (its geometric validation properties), never one our reader measured; the files in inches are converted. nist_stc_09's states 8.3276 in millimetres, the cubic-inch volume of the same part's nist_ftc_09 file: a unit the writer got wrong, so it is not pinned. nist_ctc_05_asme1_rd states an area of 1337.43 in2 where the AP203 file with PMI of the same part, from another system, states 1334.93, which both files measure: not pinned either. Not reference files: NIST says some carry syntax errors.",
  "files": [
   {
    "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_01_asme1_rd.stp",
@@ -18,6 +18,12 @@
    "bytes": 1154600,
    "reference": {
     "volume_mm3": 47101527.47498,
+    "surface_area_mm2": 2486265.124614,
+    "centroid_mm": [
+     -0.000876966,
+     358.634944454,
+     -178.158802116
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -37,6 +43,11 @@
    "bytes": 326817,
    "reference": {
     "volume_mm3": 12694914.686922,
+    "centroid_mm": [
+     -0.00444233,
+     -1.010608271,
+     99.723601391
+    ],
     "source": "the file's own validation property, written by the originating system in cubic inches (774.6912251592 in3)"
    }
   },
@@ -61,6 +72,12 @@
    "bytes": 263916,
    "reference": {
     "volume_mm3": 136445.104811,
+    "surface_area_mm2": 96614.233807,
+    "centroid_mm": [
+     2.185934719,
+     1.515035239,
+     4.554269753
+    ],
     "source": "the file's own validation property, written by the originating system in cubic inches (8.326391158987 in3)"
    }
   },
@@ -77,7 +94,17 @@
   {
    "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_01_asme1_ap203.stp",
    "sha256": "a3058f47323c7e0e24249eeaa19939867e66b243058805f67cd1b93c41f6c806",
-   "bytes": 1190836
+   "bytes": 1190836,
+   "reference": {
+    "volume_mm3": 14642797.518687,
+    "surface_area_mm2": 807968.623429,
+    "centroid_mm": [
+     -2.347594519,
+     -1.353682496,
+     -32.298500368
+    ],
+    "source": "the file's own validation property, written by the originating system"
+   }
   },
   {
    "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_02_asme1_ap203.stp",
@@ -87,7 +114,17 @@
   {
    "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_03_asme1_ap203.stp",
    "sha256": "294444aadbe1b427013250cd07ece07d9e6b6c718ebd570622deccf5702178de",
-   "bytes": 2020297
+   "bytes": 2020297,
+   "reference": {
+    "volume_mm3": 331938.259175,
+    "surface_area_mm2": 354978.605369,
+    "centroid_mm": [
+     -118.203669335,
+     242.701622776,
+     69.362457848
+    ],
+    "source": "the file's own validation property, written by the originating system in cubic inches (20.256115383153 in3)"
+   }
   },
   {
    "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_04_asme1_ap203.stp",
@@ -97,7 +134,17 @@
   {
    "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_05_asme1_ap203.stp",
    "sha256": "9df8bf141d5e5b50856021b7c209dea93393dd5406bf0e85ccc70bb15f7d70a2",
-   "bytes": 1069563
+   "bytes": 1069563,
+   "reference": {
+    "volume_mm3": 12694920.724252,
+    "surface_area_mm2": 861243.01763,
+    "centroid_mm": [
+     -0.004448176,
+     -1.010650608,
+     99.723630769
+    ],
+    "source": "the file's own validation property, written by the originating system in cubic inches (774.691593579675 in3)"
+   }
   },
   {
    "member": "NIST-PMI-STEP-Files/nist_ctc_01_asme1_ap242-e1.stp",
@@ -105,6 +152,12 @@
    "bytes": 396445,
    "reference": {
     "volume_mm3": 14644822.636114,
+    "surface_area_mm2": 807080.8022,
+    "centroid_mm": [
+     -2.292643951,
+     -1.363451686,
+     -32.297441986
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -114,6 +167,12 @@
    "bytes": 1981342,
    "reference": {
     "volume_mm3": 47106788.03218,
+    "surface_area_mm2": 2480624.479131,
+    "centroid_mm": [
+     -0.004155678,
+     358.620787545,
+     -178.169662486
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -123,6 +182,12 @@
    "bytes": 673846,
    "reference": {
     "volume_mm3": 332122.907626,
+    "surface_area_mm2": 354787.650175,
+    "centroid_mm": [
+     -118.329746933,
+     242.864228203,
+     69.316857765
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -132,6 +197,12 @@
    "bytes": 1287291,
    "reference": {
     "volume_mm3": 17519780.220394,
+    "surface_area_mm2": 1022497.095954,
+    "centroid_mm": [
+     -0.007980363,
+     360.945856187,
+     -7.876744129
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -146,6 +217,12 @@
    "bytes": 1971192,
    "reference": {
     "volume_mm3": 3323556.505261,
+    "surface_area_mm2": 283413.01109,
+    "centroid_mm": [
+     8.4467e-05,
+     29.008906494,
+     -109.600480952
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -155,6 +232,12 @@
    "bytes": 1478375,
    "reference": {
     "volume_mm3": 1726247.570724,
+    "surface_area_mm2": 391371.39403,
+    "centroid_mm": [
+     0.767530383,
+     -64.556288225,
+     0.035132518
+    ],
     "source": "the file's own validation property, written by the originating system in cubic inches (105.34209 in3)"
    }
   },
@@ -199,6 +282,12 @@
    "bytes": 2251152,
    "reference": {
     "volume_mm3": 503592.17524,
+    "surface_area_mm2": 191687.873142,
+    "centroid_mm": [
+     2.531093074,
+     -0.059184731,
+     25.378916707
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   },
@@ -213,6 +302,12 @@
    "bytes": 4875056,
    "reference": {
     "volume_mm3": 188312.244641,
+    "surface_area_mm2": 48486.274467,
+    "centroid_mm": [
+     84.007680512,
+     14.608729304,
+     37.499036413
+    ],
     "source": "the file's own validation property, written by the originating system"
    }
   }

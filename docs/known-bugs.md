@@ -233,6 +233,78 @@ strip cannot give to a sphere of R262.
   disc's circle.
 - **Case:** `solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome`.
 
+### A STEP file's edges that miss their faces read back elsewhere
+
+- **Symptom:** NIST's `nist_ctc_02_asme1_rc` and `nist_ftc_07_asme1_ap242-e2`
+  imported, exported with `export_step` and imported again are 6.1e-6 and
+  3.8e-6 of their volume away from the first import (289 and 6.5 mm³), where
+  a file of our own comes back to 1e-9. `nist_ctc_02_asme1_rc` also misses
+  the volume it states by 2.0e-5, and its stated area by 1.8e-3.
+- **Cause:** the files' edge curves lie up to 0.1 mm off the surfaces they
+  bound (the import's `max_tolerance_mm` is 0.108 and 0.104 mm), so where a
+  face ends is only known to that. A STEP file carries the 3D curves; the
+  reader projects them onto the surfaces, and projecting our export's again
+  puts the ends of the fillets' and the cylinders' faces a little
+  elsewhere: single faces move by up to 1 mm². The stated area is the
+  writer's: the same system's `nist_ctc_05_asme1_rd` states 0.19 % over
+  what another system's file of the same part states and both measure, and
+  `nist_ctc_02_asme1_ap203`, from another system again, measures 2481837
+  mm² where this file measures 2481842 and states 2486265.
+- **Where:** `STEPCAFControl_Reader`'s projection, and `StepReady`
+  (`src/cad/CADKernel.cpp`), which writes the edges as they were read.
+- **Likely fix:** write such an edge as the intersection of its two faces
+  rather than the file's curve, where that intersection is within the
+  edge's tolerance, or write the pcurves beside the curves
+  (`write.surfacecurve.mode`), and measure the corpus again.
+
+### Two of NIST's files come in invalid
+
+- **Symptom:** `check_geometry` finds `nist_stc_07_asme1_ap242-e3` an
+  "unorientable shape" with three bad faces, and `nist_ctc_02_asme1_ap203`
+  loose: a vertex's 0.0074 mm tolerance reaches an edge 8.7e-5 mm away that
+  it does not bound. Both enclose the right volume.
+- **Cause:** the second is the file's own geometry, its edges up to 0.035 mm
+  off their faces, so the vertex that joins them needs that tolerance. Of
+  the first only this is known: written with `export_step` and read again
+  it is valid, so what is wrong is in how the reader put the shell's faces
+  together, not in the surfaces.
+- **Where:** the STEP import, `src/cad/CADKernel.cpp`.
+- **Likely fix:** for `stc_07`, find which shared edge the three faces
+  disagree on, and orient the shell again after reading
+  (`ShapeFix_Shell`) where the check says "unorientable".
+
+### A tessellated STEP solid comes in as faces without surfaces
+
+- **Symptom:** `nist_ftc_08_asme1_ap242-e1-tg`, an AP242 tessellated solid,
+  imports as a body of 272 faces that have triangles and no surface: an
+  empty bounding box, "face has no surface; not connected", and a negative
+  volume (-503281 mm³, the part's own size the wrong way round). The import
+  warns of it.
+- **Cause:** OpenCASCADE reads a tessellated face as a `TopoDS_Face` with a
+  triangulation alone, and the import takes it as a B-Rep solid.
+- **Where:** `CADKernel::LoadSTEPStructured` and
+  `src/core/features/ImportFeature.cpp`.
+- **Likely fix:** collect such a shape's triangulations into a mesh and hand
+  it to the mesh import, as a [mesh
+  body](interchange/README.md#mesh-bodies), turned the right way out.
+
+### A STEP file's loose surfaces come in as an open body
+
+- **Symptom:** `nist_ftc_09_asme1_ap242-e1` and `nist_ftc_10_asme1_ap242-e2`
+  hold the part's solid and, beside it, open surfaces (supplemental geometry).
+  The solid comes in right, and the surfaces as a second body that is open,
+  so `mass_properties` refuses the part. Exported and read back, the two are
+  one body.
+- **Cause:** the import leaves out "a surface, not a solid" by its volume,
+  and an open sheet's is whatever the divergence theorem gives a face away
+  from the origin, not zero. Other files' sheets come out at zero and are
+  left out.
+- **Where:** `ImportFeature`'s `std::abs(volume) <= 1e-6`,
+  `src/core/features/ImportFeature.cpp`.
+- **Likely fix:** leave a shape out by what it is, one with no solid in it
+  beside a product that has one, and name it in the warning. A file of
+  nothing but surfaces must still come in.
+
 ## Performance
 
 ### The bench's big mesh rows are priced as faceted imports

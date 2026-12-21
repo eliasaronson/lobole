@@ -119,7 +119,8 @@ cost, measured on a loaded machine (2026-11):
 | random designs | `tools/fuzz.py run --count 200` (docs/modeling/README.md#random-designs; background past 600 s) | ~1 min |
 | the action matrix | `tools/ctest -C action_matrix -L action_matrix -j4` (docs/modeling/README.md#action-matrix; `tools/action_matrix.py run --profile` says where the time goes) | ~36 min loaded (`--deep` doubles it) |
 | the kernel case corpus | `tools/ctest -C kernel_cases -L kernel_cases -j4` (docs/modeling/README.md#kernel-cases; before a release and after a change to the kernel layer, its ladder is in the headless suite) | ~10 min |
-| the FEM reference cases | `tools/ctest -C fem_reference -L fem_reference` (docs/simulation/README.md#reference-cases; a merge runs it only in `--full` when FEM code changed, and in `--release`) | ~1 min |
+| the FEM reference cases | `tools/ctest -C fem_reference -L fem_reference` (docs/simulation/README.md#reference-cases; a result that moves inside its tolerance fails too, `tools/fem_reference.py bless` accepts it; a merge runs it only in `--full` when FEM code changed, and in `--release`) | ~5 min |
+| NIST's STEP files | `tools/ctest -C step_corpus -L step_corpus -j4` (docs/interchange/README.md#the-step-corpus-as-a-test; nightly, and on a merge that touches the STEP reader or writer; skips until `tools/step-bakeoff.py fetch`) | ~1 min |
 | damaged files at every reader, another seed | `tools/reader-fuzz.py run --seed S` (docs/versioning/README.md#reader-fuzzing) | slow; the sample is in the headless suite |
 
 `gui_smoke` is the SAME tests `gui-tests-xvfb.sh` runs, only serial and
@@ -142,7 +143,7 @@ list kept elsewhere drifts. `heavy_fem`/`heavy_photo` are the few half-minute
 tests a merge runs only when the branch touches their area
 (docs/ui/testing.md#the-area-suites). No merge runs `[slow]`: the last item of each night's queue,
 `tools/nightly-suites.sh`, runs the headless suite with `[slow]`, the GUI
-suite and `pygui` — not the configured suites in the table (`--status` says
+suite, `pygui` and the STEP corpus — not the other configured suites in the table (`--status` says
 how the last run went; docs/ui/testing.md#every-suite-runs-nightly).
 
 While iterating, run the area's tags (`tools/ctest -L <tag>`); before

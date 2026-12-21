@@ -64,6 +64,13 @@ ground (and always by `release`):
                    simulation RPC (src/remote/RemoteSimulation*) and the
                    page it writes; only its own ground, as reader_fuzz_all
 
+The STEP corpus (step_corpus): NIST's files read, graded and sent round
+through `export_step` (`-C step_corpus`, under a minute at four workers), in
+every mode, when a path is in its ground: the STEP reader and writer
+(src/cad/CADKernel*, the integrator that measures them, the Import feature,
+src/ui/StepExport*), the kernel and its patches (shell.nix, nix/**), its
+tool, manifests and rows; and always by --release.
+
 The matrix's body actions (matrix_body): a plain merge runs the action
 matrix's mirror, linear and circular pattern and split on every design
 (`-C action_matrix -L body_actions`, about 70 s at four workers) when a
@@ -142,6 +149,12 @@ FEM_REFERENCE_GROUND = ["src/core/fem/*", "src/femgpu/*", "src/cad/CADMaterials*
                         "tools/fem_reference.py",
                         "src/remote/RemoteSimulation*",
                         "docs/simulation/reference-cases.md"]
+STEP_CORPUS_GROUND = ["src/cad/CADKernel*", "src/cad/XcafDocument*",
+                      "src/cad/Occ*", "src/cad/Integrate*",
+                      "src/core/features/ImportFeature*",
+                      "src/core/io/ImportCheck*", "src/ui/StepExport*",
+                      "shell.nix", "nix/*", "tools/step-bakeoff.py",
+                      "tools/step-bakeoff-manifests/*", "tests/step_corpus/*"]
 # The area suites (see the docstring): label -> the paths that can change
 # their verdict, beside the area's own test sources (area_sources).
 AREAS = {
@@ -642,6 +655,20 @@ def classify(mode, no_skip, changed):
         "matrix_body", v, r, "; the mirror, the patterns and the split on "
         "every design, against the baseline" if v == "yes" else ""))
 
+    # The STEP corpus: cheap enough for any merge that touches its ground.
+    if mode == "release":
+        v, r = "yes", "--release"
+    elif no_skip:
+        v, r = "yes", "--no-skip"
+    elif not changed:
+        v, r = "yes", "no changed paths to judge by"
+    else:
+        hit = [p for p in changed if match(p, STEP_CORPUS_GROUND)]
+        v, r = ("yes", touches(hit)) if hit else (
+            "no", "nothing it covers changed")
+    out["step_corpus"] = v
+    why.append("%-15s %-3s %s" % ("step_corpus", v, r))
+
     for label in AREAS:
         if mode != "fast" and out["headless"] == "all":
             v, r = "no", "the whole headless suite runs it"
@@ -840,6 +867,7 @@ STAMP_KEYS = {
                     ["-C", "action_matrix", "-L", "action_matrix"]],
     "reader_fuzz_all": [["-C", "reader_fuzz", "-L", "reader_fuzz_all"]],
     "fem_reference": [["-C", "fem_reference", "-L", "fem_reference"]],
+    "step_corpus": [["-C", "step_corpus", "-L", "step_corpus"]],
 }
 for _label in AREAS:
     STAMP_KEYS[_label] = [["-L", _label], ["-LE", "gui|slow"], ["-LE", "gui"]]
@@ -901,8 +929,8 @@ def reuse(mode, stamps, build, tree, delta_path, gui_cats=None):
     out, why = {}, []
     diffs = {}
     for suite in ("headless", "gui", "generators", "action_matrix",
-                  "matrix_body", "reader_fuzz_all",
-                  "fem_reference") + tuple(AREAS):
+                  "matrix_body", "reader_fuzz_all", "fem_reference",
+                  "step_corpus") + tuple(AREAS):
         keys = STAMP_KEYS[suite]
         if isinstance(keys, dict):
             keys = keys[mode]

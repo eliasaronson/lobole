@@ -2552,6 +2552,31 @@ set_tests_properties(fem_reference_planted PROPERTIES
                      LABELS "fem_reference;slow" TIMEOUT 900)
 add_test(NAME fem_reference_table
          COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/fem_reference.py check)
+# The accepted runs judged with a planted drift, another solver and a miss.
+add_test(NAME fem_reference_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/fem_reference.py check
+                 --self-test)
+set_tests_properties(fem_reference_selftest PROPERTIES TIMEOUT 60)
+
+# NIST's STEP files (docs/interchange/README.md#the-step-corpus-as-a-test),
+# each read, graded and sent round through export_step in an instance of its
+# own, against tests/step_corpus/. The files are fetched by a person
+# (tools/step-bakeoff.py fetch); without them every shard skips. Only under
+# a configuration, sharded by a stable hash of each file's name:
+#   tools/ctest -C step_corpus -L step_corpus -j4
+add_test(NAME step_corpus_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/step-bakeoff.py self-test)
+set_tests_properties(step_corpus_selftest PROPERTIES TIMEOUT 60)
+foreach(k RANGE 3)
+  add_test(NAME step_corpus_${k} CONFIGURATIONS step_corpus
+           COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/step-bakeoff.py check
+                   $<TARGET_FILE:designer>
+                   ${CMAKE_SOURCE_DIR}/tools/step-bakeoff-manifests/nist-pmi.json
+                   --shard ${k}/4)
+  set_tests_properties(step_corpus_${k} PROPERTIES
+                       LABELS "step_corpus;slow" TIMEOUT 900
+                       SKIP_RETURN_CODE 77)
+endforeach()
 
 # The README's table of those tests is made from the same files
 # (tools/generator_tests.py); this fails when it was not remade.

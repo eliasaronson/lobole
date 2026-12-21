@@ -489,6 +489,14 @@ only when the branch reaches what they cover, and always on `--release`:
 | every reader-fuzz case (`-C reader_fuzz`) | `src/core/io/**`, the goldens and reader cases, `tests/mutate/`, the fuzz's own files, the kernel (`shell.nix`, `nix/**`) |
 | the FEM reference cases (`-C fem_reference`, [reference cases](../simulation/README.md#reference-cases)) | `src/core/fem/**`, `src/femgpu/**`, the material library, the simulation RPC, the cases and their tool, the page they write, the kernel |
 
+The STEP corpus (`-C step_corpus`,
+[NIST's files](../interchange/README.md#the-step-corpus-as-a-test)) takes
+under a minute at four workers, so a merge of any mode runs it when it
+touches its ground: the STEP reader and writer (`src/cad/CADKernel*`,
+`src/ui/StepExport*`, the Import feature, the integrator), the kernel
+(`shell.nix`, `nix/**`), and the tool, its manifests and its rows. Where
+nobody has fetched the files it skips, and the merge says so.
+
 They ran on every `--full` merge before: an hour of six to twelve busy cores,
 the main source of the load every other agent's suites ran under.
 
@@ -614,20 +622,21 @@ more; the whole of it once a night blocks no merge.
 
 So the last item of every night's work queue, after its last merge, is
 `tools/nightly-suites.sh`: it builds main's checkout as it stands and runs
-the headless suite (`-LE gui`, the slow tests included), the GUI suite and
-the python GUI smokes (`-L pygui`) -- those three, not the configured
-suites (the big generators, the action matrix, every reader-fuzz case, the
+the headless suite (`-LE gui`, the slow tests included), the GUI suite, the
+python GUI smokes (`-L pygui`) and the STEP corpus (`-C step_corpus`) --
+those four, not the other configured suites (the big generators, the action matrix, every reader-fuzz case, the
 kernel cases, the FEM reference cases), which a merge runs when its paths
 reach them and a release always. It runs only on main's own checkout, and
 holds `build/.merge.lock` for the whole run, so no merge lands between its
 build and its suites and the commit it records is the one it tested. It
 keeps the whole log under
 `<state>/lobole/nightly/`, appends one line (date, commit, verdict,
-passed/total over all three, wall time, uncommitted file count, skipped
+passed/total over all four, wall time, uncommitted file count, skipped
 tests, the failing tests' names, GUI ones marked `gui:`) to `history.tsv`
 there and rewrites `latest.txt`; a run that is not green raises a desktop
 notification. A run that passed without running what it is for -- the
-MuJoCo checks skipped for want of mujoco, or main moved under it -- is
+MuJoCo checks skipped for want of mujoco, the STEP corpus for want of its
+files, or main moved under it -- is
 `incomplete`, not green. `tools/nightly-suites.sh --status` prints the last
 line; any other argument but `--help` is refused. A red line is read
 first thing and bisected across that night's merges the same morning, so a

@@ -124,7 +124,7 @@ areas="$(echo "$plan" | sed -n 's/^\(heavy_[a-z0-9_]*\)=.*/\1/p')"
 if [ "$dry" = 1 ]; then
   echo "merge-branch: --dry-run: $(wc -l < "$changed_file") path(s) in" \
        "$(echo "${pending:-}" | sed '/^$/d' | wc -l) commit(s); would run:"
-  for k in build headless $areas gui generators matrix_body action_matrix reader_fuzz_all fem_reference; do
+  for k in build headless $areas gui generators matrix_body action_matrix reader_fuzz_all fem_reference step_corpus; do
     v="$(plan_get "$k")"
     [ "$k" != gui ] || [ -z "$gui_cats" ] || v="$v: $gui_cats"
     printf '  %-16s %s\n' "$k" "$v"
@@ -452,10 +452,23 @@ elif [ "$(plan_get fem_reference)" = yes ]; then
   # one instance; the planted Gauss weight must be caught.
   "$root/tools/ctest" -C fem_reference -L fem_reference -j1 \
     --output-on-failure 2>&1 | tee -a "$suite_log" |
-    grep -E 'tests passed|\(Failed\)|\(Timeout\)|^fem-reference: (FAIL|PASSING|planted)'
+    grep -E 'tests passed|\(Failed\)|\(Timeout\)|^fem-reference: (FAIL|PASSING|DRIFT|planted)'
   ran+=("FEM reference cases")
 else
   skipped+=("FEM reference cases: $(echo "$plan" | sed -n 's/^merge-plan: fem_reference *no *//p')")
+fi
+if [ "$(plan_get step_corpus)" = yes ] && stamped step_corpus; then
+  :
+elif [ "$(plan_get step_corpus)" = yes ]; then
+  # NIST's STEP files (docs/interchange/README.md#the-step-corpus-as-a-test):
+  # read, graded and sent round through export_step. Skipped, saying so,
+  # where nobody has fetched them.
+  "$root/tools/ctest" -C step_corpus -L step_corpus -j4 \
+    --output-on-failure 2>&1 | tee -a "$suite_log" |
+    grep -E 'tests passed|\(Failed\)|\(Timeout\)|\(Skipped\)|STEP-CORPUS'
+  ran+=("the STEP corpus")
+else
+  skipped+=("the STEP corpus: $(echo "$plan" | sed -n 's/^merge-plan: step_corpus *no *//p')")
 fi
 echo "merge-branch: ran: $(IFS=,; echo "${ran[*]:-nothing}" | sed 's/,/, /g')"
 for k in "${skipped[@]}"; do echo "merge-branch: skipped $k"; done

@@ -1853,10 +1853,47 @@ The pinned corpus is `tools/step-bakeoff-manifests/nist-pmi.json`: the 33
 STEP files of NIST's MBE PMI test models (AP203 geometry only, AP203 and
 AP242 with PMI, one tessellated), written by several CAD systems whose
 names NIST removed, read out of NIST's own archive, which is pinned by its
-SHA-256 as each file is. A reference volume is pinned only where the file
-states one itself (a validation property its writer computed): eleven do,
-three of them in cubic inches. `nist_stc_09`'s states the cubic-inch volume
-of the same part labelled as millimetres, and is not pinned.
+SHA-256 as each file is. A reference is pinned only where the file states
+one itself (the validation properties its writer computed): fourteen state
+their volume, surface area and centroid, five of them in inches, converted.
+Two statements are wrong and not pinned: `nist_stc_09`'s cubic-inch volume
+labelled as millimetres, and `nist_ctc_05_asme1_rd`'s area, 0.19 % over what
+another system's file of the same part states and both files measure.
+
+### The STEP corpus as a test
+
+    tools/step-bakeoff.py fetch tools/step-bakeoff-manifests/nist-pmi.json
+    tools/ctest -C step_corpus -L step_corpus -j4
+    tools/step-bakeoff.py bless build/lobole tools/step-bakeoff-manifests/nist-pmi.json
+
+`check` (four shards, `step_corpus_<k>`, by a hash of the file's name) holds
+each file to its row of `tests/step_corpus/nist-pmi.json`. It runs in the
+nightly suites and on a merge that touches the reader or the writer
+([what a merge runs](../ui/testing.md#what-a-merge-runs)). A run never
+downloads: with a file missing from the cache every shard is skipped, naming
+the `fetch` command. A file is graded on
+
+- opening, every body valid and closed (class `open`, `invalid`);
+- the volume and the area it states, within 1e-5, and the centroid, within
+  1e-5 of the bounding box's diagonal (`reference`). Another program
+  integrated them over its own B-rep, so the limits sit just above the
+  spread of the files that pass (3.7e-6 at the most);
+- `export_step` and a second import giving the same bodies, solids and whole
+  faces (counted as the [kernel cases](../modeling/README.md#kernel-cases)
+  count them; a face the writer splits may come back as two), the volume and
+  area within 1e-6, the centroid within 1e-6 of the diagonal, and a valid
+  body where the first was (`export`, `roundtrip`).
+
+A row is `pass`, or `known: <class>[+<class>] (<entry>)` with every class
+the file fails in and its [known-bugs](../known-bugs.md) entry, never a
+wider limit; beside it are the accepted numbers of the import, and a file
+that moves from them by more than 1e-9 fails as `DRIFT`. A known file that
+passes, or fails otherwise, fails the run. `bless` writes the numbers that
+moved and the `pass` rows, and refuses while a failing file has no row.
+`step_corpus_selftest` (headless suite, no app, no files) grades planted
+results and checks that every file has a row. Of the 33 files 26 pass and
+seven are known. The PMI in the AP242 files is not graded: the import does
+not read it ([not done](#not-done)).
 
 ## RPCs
 

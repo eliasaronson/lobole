@@ -120,7 +120,8 @@ def expect(name, got, want, paths=None, want_paths=None, log=""):
 
 
 ALL = ("headless", "gui", "generators", "action_matrix", "matrix_body",
-       "reader_fuzz_all", "fem_reference", "heavy_fem", "heavy_photo")
+       "reader_fuzz_all", "fem_reference", "step_corpus", "heavy_fem",
+       "heavy_photo")
 
 
 def classify_cases():
@@ -167,6 +168,12 @@ def classify_cases():
          {"heavy_fem": "yes", "heavy_photo": "yes"})
 
     # The action matrix's body actions, on the matrix's ground.
+    case("the STEP reader runs the STEP corpus", "fast",
+         ["src/cad/CADKernel.cpp"], {"step_corpus": "yes"})
+    case("the corpus's own rows run it", "fast",
+         ["tests/step_corpus/nist-pmi.json"], {"step_corpus": "yes"})
+    case("other code does not run the STEP corpus", "full",
+         ["src/core/cam/CamSetup.cpp"], {"step_corpus": "no"})
     case("a feature's code runs the body actions", "fast",
          ["src/core/features/PatternFeature.cpp"],
          {"matrix_body": "yes", "action_matrix": "no"})
@@ -289,7 +296,8 @@ def main():
                     ["-C", "action_matrix", "-L", "action_matrix"],
                     ["-C", "action_matrix", "-L", "body_actions"],
                     ["-C", "reader_fuzz", "-L", "reader_fuzz_all"],
-                    ["-C", "fem_reference", "-L", "fem_reference"]):
+                    ["-C", "fem_reference", "-L", "fem_reference"],
+                    ["-C", "step_corpus", "-L", "step_corpus"]):
             stamp(wt, s, *key)
 
         got, _, log = reuse(repo, "fast", wt, main, s)
@@ -332,6 +340,11 @@ def main():
                {"reader_fuzz_all": "no", "fem_reference": "yes",
                 "heavy_fem": "yes"}, log=log)
 
+        t = commit(repo, {"src/cad/CADKernel.cpp": "2"})
+        got, _, log = reuse(repo, "fast", wt, main, t)
+        expect("the STEP reader since: the STEP corpus runs", got,
+               {"step_corpus": "no", "fem_reference": "yes"}, log=log)
+
         t = commit(repo, {"src/core/fem/FemSolver.cpp": "2"})
         got, _, log = reuse(repo, "fast", wt, main, t)
         expect("the FEM since: heavy_fem runs, heavy_photo is reused", got,
@@ -344,7 +357,8 @@ def main():
                {"heavy_photo": "no"}, log=log)
 
         # Undone on main: the bytes the suite saw are back.
-        for gone_path in ("src/core/fem/FemSolver.cpp",
+        for gone_path in ("src/cad/CADKernel.cpp",
+                          "src/core/fem/FemSolver.cpp",
                           "python/lobole/photo/hull.py"):
             run(["git", "rm", "-q", gone_path], repo)
         t = commit(repo, base)

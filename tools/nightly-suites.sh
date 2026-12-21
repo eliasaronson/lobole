@@ -6,15 +6,15 @@
 # night's queue (docs/ui/testing.md#every-suite-runs-nightly). A merge runs
 # only what its paths reach and never the `[slow]` tests, so this is the one
 # place the whole of it runs between releases: it builds main, runs the
-# headless suite (`-LE gui`, the slow tests included), the GUI suite and the
-# python GUI smokes (`-L pygui`), and writes what it found where the
-# morning reads it.
+# headless suite (`-LE gui`, the slow tests included), the GUI suite, the
+# python GUI smokes (`-L pygui`) and the STEP corpus (`-C step_corpus`), and
+# writes what it found where the morning reads it.
 #
 #   tools/nightly-suites.sh            # the night's last queue item
 #   tools/nightly-suites.sh --status   # the last run's one line
 #   tools/nightly-suites.sh --help     # this text
 #
-# Not the configured suites (the big generators, the action matrix, every
+# Not the other configured suites (the big generators, the action matrix, every
 # reader-fuzz case, the kernel cases, the FEM reference cases): those run
 # on a merge whose paths reach them, and on --release.
 #
@@ -23,8 +23,8 @@
 # date, commit, verdict (green, red, incomplete, build_failed),
 # passed/total, wall seconds, uncommitted files, skipped tests, and the
 # failing tests' names. `incomplete` is a run that passed but did not run
-# everything it is for: the MuJoCo checks skipped for want of mujoco, or
-# main moved under it. A run that is not green raises a desktop
+# everything it is for: the MuJoCo checks skipped for want of mujoco, the
+# STEP corpus for want of its files, or main moved under it. A run that is not green raises a desktop
 # notification where one can be shown. Exit status: 0 green, 1 otherwise,
 # 2 for a refused argument or checkout.
 #
@@ -94,14 +94,15 @@ verdict=green passed=0 total=0 failed=""
   tools/ctest -LE gui -j"$(nproc)" --output-on-failure 2>&1 || true
   ./tools/gui-tests-xvfb.sh 2>&1 || true
   tools/ctest -L pygui -j1 --output-on-failure 2>&1 || true
+  tools/ctest -C step_corpus -L step_corpus -j4 --output-on-failure 2>&1 || true
 ) > "$log" 2>&1 || verdict=build_failed
 
 if [[ "$verdict" == green ]]; then
-  # Two ctest summaries ("N% tests passed, F tests failed out of T") and the
+  # Three ctest summaries ("N% tests passed, F tests failed out of T") and the
   # GUI runner's "GUI tests: P/T passed"; a suite that printed none is red.
   nsum="$(grep -cE 'tests passed.* out of [0-9]+' "$log" || true)"
   gui="$(grep -E '^GUI tests: [0-9]+/[0-9]+ passed' "$log" | tail -1 || true)"
-  if ((nsum < 2)) || [[ -z "$gui" ]]; then
+  if ((nsum < 3)) || [[ -z "$gui" ]]; then
     verdict=red
   fi
   while read -r line; do
@@ -126,6 +127,11 @@ skipped="$(grep -cE '^\s+[0-9]+ - .*\(Skipped\)' "$log" || true)"
 # Passed is not green when it did not run what it is for.
 if [[ "$verdict" == green ]] && grep -q '^nightly-suites: NO MUJOCO' "$log"; then
   verdict=incomplete failed="mujoco missing: the MuJoCo checks skipped"
+fi
+if [[ "$verdict" =~ ^(green|incomplete)$ ]] &&
+   grep -qE '^\s+[0-9]+ - step_corpus_[0-9]+ \(Skipped\)' "$log"; then
+  verdict=incomplete
+  failed="${failed:+$failed;}the STEP corpus is not fetched: its files skipped"
 fi
 now="$(git rev-parse --short HEAD)"
 if [[ "$now" != "$sha" ]]; then

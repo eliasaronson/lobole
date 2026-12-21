@@ -105,7 +105,7 @@ of their bounds. The scoreboard reads three sources:
    - each pair of edges that share a vertex, the first filleted at r and the
      second as a second Fillet at 2r, then the other way round. These are
      two features, as a user builds them.
-3. **The NIST STEP corpus** of [verification-corpora.md](verification-corpora.md),
+3. **The [NIST STEP corpus](../interchange/README.md#the-step-corpus-as-a-test)**,
    exported to BREP by a new `tools/step-bakeoff.py export-breps` and read
    from its cache. It never downloads. Each solid is swept in two ways:
    - every sharp edge alone, as above;
@@ -137,7 +137,7 @@ The summary prints these numbers per source and per class:
 
 Its rows are committed as `tests/blend_scoreboard/accepted.json`, one
 sorted line per (source, edge set, size). They follow the accepted-results
-form of [verification-corpora.md](verification-corpora.md): a row that
+form of the [kernel cases](../modeling/README.md#kernel-cases): a row that
 moves fails, `bless` rewrites them and refuses an unexplained regression.
 Each row is assigned to `tune` or `held_out` by a stable hash of its key,
 one in three held out. The assignment is fixed in the file and never
