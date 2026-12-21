@@ -74,6 +74,52 @@ strip cannot give to a sphere of R262.
   walls that cannot build. Whether the two shells above are among them was
   not established: the generator's names do not map onto the fixture's.
 
+### A Shell that opens a panel beside a bend builds at some radii only
+
+- **Symptom:** opening the inside of a flange's wall, which runs on
+  tangent from its bend, is refused "shell had no effect: OpenCASCADE handed
+  the body back unchanged" at most bend radii and builds at a few. On
+  `tests/golden/v110-flat-pattern.json` (1.5 mm sheet), Shell 0.1 mm open at
+  `3/f0/face1` builds at a bend radius of 2.25, 2.9 and 4 mm and is refused
+  at 1.5, 2, 2.3, 2.5, 2.75, 2.8, 2.884, 3 and 3.5. The outside of the wall
+  (`3/f0/face3`) is refused at every one; the wall's end (`3/f0/face2`)
+  builds at every one. `v113-closed-corner`'s `3/f0/face2` and `3/f1/face2`
+  go the same way (built at 2.25, refused at 2.884). Set the radius with
+  `set_sheet_metal_rules {bend_radius_mm}`.
+- **Cause:** the kernel's arc join, not the shape: at 2.884 mm the same
+  shell of the same body builds in 3 of 10 poses, and with
+  `GeomAbs_Intersection` joins in 10 of 10 (1568.91 mm³ of wall, on the
+  line of the radii that build). The opened face meets the bend at a
+  tangent, so the wall's rim there is not where two offset faces cross;
+  which comparison turns on the last digit was not traced.
+- **Where:** `BRepOffset_MakeOffset` under `ShellOnce`
+  (`src/core/features/ShellFeature.cpp`).
+- **Likely fix:** the offset's rim at a tangent edge, upstream. A second
+  try with the intersection joins is not one yet: the offset builder's other
+  mode was tried as a second try before and left a body the next cut could
+  not cut (the comment in `ShellFeature::Execute`), so it would first have
+  to be judged over the whole action matrix.
+
+### Deleting half a corner relief's round is refused between two radii
+
+- **Symptom:** on `tests/golden/v113-closed-corner.json` (1.5 mm sheet, a
+  round corner relief of radius 1 mm), Delete Face of the relief's larger
+  half (`2/cap0;M3;M3;G4,…;L`) builds at bend radii of 1.5 to 2.5 mm and at
+  4, and is refused at 2.75, 2.884, 3 and 3.5: "left a solid that crosses
+  itself (a tolerance of 0.000335 mm at (0, -1, 0) reaches a face it does
+  not bound)".
+- **Cause:** the neighbours grown over the hole meet along curves the kernel
+  approximates to 2e-4 to 6e-4 mm, and at (0, -1, 0), the relief's
+  quarter point, where that vertex's tolerance reaches a face it does not
+  bound the check refuses the solid. The solid itself is possible: the volume
+  the radii that build gain runs on evenly past the gap (2.227 mm³ at 2 mm,
+  2.208 at 2.5, 2.179 at 4).
+- **Where:** the direct edit's rebuild in OpenCASCADE, and the check in
+  `Measure::LooseGapLeft`, which is right to refuse a gap it cannot tell
+  from a crossing.
+- **Likely fix:** intersect the grown faces again at a tighter tolerance
+  where the first result is refused for one.
+
 ### A blend along a curved edge is off its rolling-ball volume
 
 - **Symptom:** a Fillet or Chamfer whose edge is an intersection curve or
