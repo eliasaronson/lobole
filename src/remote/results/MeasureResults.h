@@ -768,8 +768,11 @@ struct FrameAnswer {
   std::string source;
   std::array<double, 16> matrix;
   std::optional<std::string> occurrence;
+  // {displayed}: true, and the frame is where the display pose draws it
+  std::optional<bool> displayed;
 };
-LOBOLE_RESULT(FrameAnswer, origin, x, y, z, space, source, matrix, occurrence)
+LOBOLE_RESULT(FrameAnswer, origin, x, y, z, space, source, matrix, occurrence,
+              displayed)
 
 // clear_geometry_delta.
 struct GeometryDeltaCleared {

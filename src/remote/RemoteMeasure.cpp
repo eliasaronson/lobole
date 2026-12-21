@@ -60,6 +60,7 @@
 
 #include "ui/AssemblyActions.h"
 #include "ui/DerivedActions.h"
+#include "ui/DisplayPose.h"
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/JobActions.h"
@@ -98,6 +99,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -714,9 +716,12 @@ static constexpr MethodDoc MeasureMethods[] = {
      "placement, and with frame / feature_id+element = that anchor placed "
      "in the world. Nothing = the part origin. This is exactly the frame a "
      "mate connector with the same spec uses, so a script positions "
-     "against it and never transcribes a coordinate.",
+     "against it and never transcribes a coordinate. {occurrence, displayed: "
+     "true} answers where the display pose shown (set_display_pose) draws it "
+     "instead of where the document has it: a top-level occurrence, or a "
+     "part at any depth; refused when no pose is shown.",
      "part?:string|int, frame?:string|int|object, feature_id?:int>=0, "
-     "element?:string, occurrence?:string|int",
+     "element?:string, occurrence?:string|int, displayed?:bool",
      remote::ReadOnly, remote::Returns<FrameAnswer>()},
     {"geometry_snapshot",
      "Immutable, bounded edge measurements in part coordinates. Requires a "
@@ -3877,7 +3882,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       glm::dmat4 world(1.0);
       std::string label;
       bool placed = false;
-      bool mirrored = false; // the hand, the parity down a path
+      bool mirrored = false;       // the hand, the parity down a path
+      std::vector<uint64_t> chain; // its ids from the active assembly
       if (v.is_number_unsigned() || v.is_number_integer()) {
         occ = state.assembly->FindById(v.get<uint64_t>());
         if (!occ)
@@ -3903,6 +3909,9 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           label = name;
           placed = true;
           mirrored = hit->mirrored;
+          std::istringstream ids(hit->path); // canonical: "2/28"
+          for (std::string id; std::getline(ids, id, '/');)
+            chain.push_back(std::stoull(id));
         }
         if (!occ)
           throw std::runtime_error(
@@ -3923,6 +3932,21 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           }
         if (!placed)
           world = ui::OccurrenceMatrix(*occ);
+        chain = {occ->id};
+      }
+      const bool displayed = p.value("displayed", false);
+      if (displayed) {
+        ui::DropStaleDisplayPose(state); // one an edit this tick ended
+        const std::vector<uint64_t> inner(chain.begin() + 1, chain.end());
+        if (!ui::DisplayPoseLeaf(state, chain.front(), inner, world) &&
+            !(inner.empty() && ui::DisplayPoseTop(state, chain.front(), world)))
+          throw std::runtime_error(
+              state.displayPose
+                  ? "frame: a display pose places the active assembly's own "
+                    "occurrences and the parts inside them, and '" +
+                        label + "' is neither"
+                  : "frame: no display pose is shown (set_display_pose; an "
+                    "edit or a tab switch ends one)");
       }
       std::string source = "placement of " + label;
       glm::dmat4 local(1.0);
@@ -3948,8 +3972,13 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       }
       FrameAnswer out = frameJson(world * local, "world", source);
       out.occurrence = label;
+      if (displayed)
+        out.displayed = true;
       return remote::Answer(out);
     }
+    if (p.value("displayed", false))
+      throw std::runtime_error("frame: `displayed` asks where a display pose "
+                               "draws an `occurrence`: name one");
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "frame");

@@ -1583,6 +1583,10 @@ set_display_pose {
 - **Springs follow it.** A spring or damper whose ends the pose moves is
   drawn stretched between them ([below](#springs-at-a-display-pose)); the
   answer's `springs` names each.
+- **Where it draws a thing** is `frame {occurrence, displayed: true}`: the
+  frame of a top-level occurrence, or of a part at any depth by its path
+  (with `frame` or an element, that anchor's), where the pose draws it. With
+  no pose shown it is refused rather than answered from the document.
 - **How long it lasts**: until the next `set_display_pose` (each replaces
   the pose whole), `{clear: true}`, a tab switch, or any document's version
   moving (`DropStaleDisplayPose`, called by every renderer sync): an edit is

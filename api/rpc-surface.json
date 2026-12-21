@@ -174,7 +174,7 @@
   "fit_rod_end": ["designation", "dry_run", "expect_revision", "name", "series", "thread"],
   "fit_view": ["height", "width"],
   "focus_panel": ["name"],
-  "frame": ["element", "feature_id", "frame", "occurrence", "part"],
+  "frame": ["displayed", "element", "feature_id", "frame", "occurrence", "part"],
   "frame_stats": ["hud", "renders", "reset", "window"],
   "geometry_snapshot": ["body", "circular", "fields", "max_elements", "part_id"],
   "get_assembly_sequence": [],

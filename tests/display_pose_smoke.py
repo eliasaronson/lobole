@@ -136,10 +136,26 @@ def main():
                "a value inside the rigid machine is solved in the machine")
         scene_posed = still("scene-posed.png")
         expect(scene_posed != scene_plain, "the scene shows the pose")
+        # ...and `frame {displayed}` says where it is drawn, a part inside the
+        # machine too, while `frame` alone answers the document's placement.
+        crank_path = f"{mo.id}/{unit.id}/{co.id}"
+        block = app.call("frame", occurrence=bo.id, displayed=True)
+        expect(block["origin"] == [30, 60, 0] and block["displayed"],
+               f"the block where the pose draws it: {block}")
+        expect(app.call("frame", occurrence=bo.id)["origin"] != [30, 60, 0],
+               "the document has the block where it was")
+        still_x = app.call("frame", occurrence=crank_path)["x"]
+        drawn_x = app.call("frame", occurrence=crank_path,
+                           displayed=True)["x"]
+        turn = sum(p * q for p, q in zip(still_x, drawn_x))
+        expect(abs(turn - 0.5) < 1e-6, f"the crank drawn turned 60: {turn}")
         # An edit drops it: the document is drawn again.
         app.call("rename_occurrence", id=bo.id, name="block!")
         expect(still("scene-edited.png") == scene_plain,
                "an edit drops the display pose")
+
+        refused(lambda: app.call("frame", occurrence=bo.id, displayed=True),
+                "no display pose is shown", "where a pose that ended drew")
 
         # ---- A spin turns a part about its own axis ----------------------
         app.call("set_display_pose", spins=[
