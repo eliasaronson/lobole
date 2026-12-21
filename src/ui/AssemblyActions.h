@@ -644,6 +644,11 @@ struct FastenerRequest {
   // the far-side hardware still depend on what is in there
   // (docs/parts/README.md#deriving-a-fastener-from-a-hole, the second pick).
   RimPick farEnd;
+  // The same end as a point on the axis (assembly mm), for a joint whose far
+  // layer has no hole to pick a rim of yet: where the axis leaves the last
+  // layer, or anywhere in the gap past it. Exclusive with `farEnd`; for
+  // {rim} and {through}, refused by {pattern} and {along}.
+  std::optional<glm::dvec3> farAtMm;
   bool dryRun = false; // derive and explain without placing
 };
 

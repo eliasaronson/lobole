@@ -312,7 +312,12 @@ inch screw: its nut and washer toggles place the metric ones.
 - **Second pick** (`far_end`): where the joint ends when the axis carries on
   into material the fastener does not clamp. It truncates; everything between
   the two picks is still traversed. A pick on the head's side of the rim or off
-  the axis is refused.
+  the axis is refused. It is a hole's rim, or a point (`far_end: {at_mm}`,
+  assembly frame) for a last layer with no hole yet: the point where the axis
+  leaves that layer, or one in the gap past it. A coordinate rounded off a
+  face is that face (within 1 mm, and a quarter of the layer); one inside a
+  layer is refused naming where the layer ends. `{pattern}` and `{along}`
+  have many axes and take neither.
 - `dry_run` derives without placing. `FastenerFit::plan` lists every piece
   (screw, washers, nut) with its position and orientation on both paths; the
   commit walks it.
@@ -328,7 +333,10 @@ inch screw: its nut and washer toggles place the metric ones.
   it, and `fit` is refused: it sizes holes, and nothing is drilled. With
   `holes: "drill"`, `dry_run` returns every layer (`layers`) as `drill`,
   `has_hole`, or `refused` without mutating. Otherwise every layer is checked
-  before committing (`ExecuteFeatureBatch`): bought/standard/route layers are
+  before committing (`ExecuteFeatureBatch`), and nothing is left out of the
+  joint because it cannot be bolted: a pedal's pivot whose line runs on into
+  another part's smaller bore is refused, and the refusal of a layer past the
+  first names the `far_end` that would end the joint before it. Bought/standard/route layers are
   refused naming the part, layers across a pattern mate refuse naming the
   pattern mate, and sheet-metal bends refuse while flat panels are cut
   square. Single-wall plates take a through `Hole` feature (`through: true`

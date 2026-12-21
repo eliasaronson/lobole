@@ -542,10 +542,71 @@ bool ValidateFastenerRequest(AppState& state, const FastenerRequest& request,
   return true;
 }
 
+std::string PointText(const glm::dvec3& p) {
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "[%.2f, %.2f, %.2f]", p.x + 0.0, p.y + 0.0,
+                p.z + 0.0);
+  return buf;
+}
+
+// The far end stated as a point (FastenerRequest::farAtMm): how far along the
+// axis it is, on the face of a layer when it is given at one. Inside a layer
+// it is refused, saying where that layer ends: a joint does not stop in the
+// middle of a plate, and cutting the plate's hole short there would.
+bool FarEndAtPoint(const glm::dvec3& at,
+                   const std::vector<parts::StackSegment>& stack,
+                   const glm::dvec3& centre, const glm::dvec3& into,
+                   double& truncate, std::string& why) {
+  if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z)) {
+    why = "far_end.at_mm must hold finite numbers";
+    return false;
+  }
+  const double along = glm::dot(at - centre, into);
+  const glm::dvec3 onAxis = centre + into * along;
+  if (const double off = glm::length(at - onAxis); off > 1.0) {
+    why = "far_end.at_mm is " + Mm(off) +
+          " off this fastener's axis: it says where the joint ENDS, on that "
+          "line (the nearest point of it is " +
+          PointText(onAxis) + ")";
+    return false;
+  }
+  if (along <= 1e-3) {
+    why = "far_end.at_mm is on the head's side of where the fastener starts: "
+          "it says where the joint ends, which has to be past that";
+    return false;
+  }
+  truncate = along;
+  for (const parts::StackSegment& seg : stack) {
+    if (truncate <= seg.enter || truncate >= seg.exit)
+      continue;
+    // a coordinate read off a face and rounded is that face
+    const double snap = std::min(1.0, 0.25 * seg.thickness());
+    if (seg.exit - truncate <= snap) {
+      truncate = seg.exit;
+    } else if (truncate - seg.enter <= snap && seg.enter > 1e-3) {
+      truncate = seg.enter;
+      break;
+    } else {
+      why = "far_end.at_mm is inside " + seg.part + ", " +
+            Mm(seg.exit - truncate) +
+            " before the axis leaves it: a joint ends at a layer's far face, "
+            "here " +
+            PointText(centre + into * seg.exit);
+      return false;
+    }
+  }
+  return true;
+}
+
 bool ResolveFarEnd(const std::vector<assembly::FlatInstance>& flat,
-                   const RimPick& farEnd, const glm::dvec3& centre,
-                   const glm::dvec3& into, double& truncate, std::string& why) {
+                   const FastenerRequest& request,
+                   const std::vector<parts::StackSegment>& stack,
+                   const glm::dvec3& centre, const glm::dvec3& into,
+                   double& truncate, std::string& why) {
   truncate = 0.0;
+  if (request.farAtMm)
+    return FarEndAtPoint(*request.farAtMm, stack, centre, into, truncate, why);
+  const RimPick& farEnd = request.farEnd;
   if (!farEnd.element.IsSet())
     return true;
   std::vector<const assembly::FlatInstance*> carry;
@@ -1057,7 +1118,7 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
   // sizing the screw to its shadow.
   double truncate = 0.0; // 0 = span everything on the axis
   if (std::string farWhy;
-      !ResolveFarEnd(flat, request.farEnd, centre, -axis, truncate, farWhy))
+      !ResolveFarEnd(flat, request, stack, centre, -axis, truncate, farWhy))
     return fail(farWhy);
 
   // The bundle above measured PLATE THICKNESS. What stops the screw is a
@@ -1566,7 +1627,7 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
   if (state.assembly == nullptr)
     return fail("a fastener goes in an ASSEMBLY — switch to the assembly tab "
                 "and name the pattern there");
-  if (request.farEnd.element.IsSet())
+  if (request.farEnd.element.IsSet() || request.farAtMm)
     return fail("a far end says where ONE hole's joint ends, on its axis, "
                 "and a pattern's holes stand on as many axes: fill the "
                 "pattern without one, or fit that hole from its rim");
@@ -2088,7 +2149,7 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
                 startLeaf->path + "'");
 
   double truncate = 0.0;
-  if (!ResolveFarEnd(flat, request.farEnd, origin, dir, truncate, why))
+  if (!ResolveFarEnd(flat, request, stack, origin, dir, truncate, why))
     return fail(why);
 
   const std::string threadName =
@@ -2212,6 +2273,18 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
   const auto recordRefusal = [&](const std::string& r) {
     if (firstRefusal.empty())
       firstRefusal = r;
+  };
+
+  // What a refusal of a layer past the first adds: the axis may only have
+  // carried on into a part this joint does not clamp, and where the layers
+  // before it end is what a call has to say to stop there.
+  const auto endsBefore = [&](size_t gi) {
+    if (gi == 0 || truncate > 0.0)
+      return std::string();
+    const LayerGroup& last = groups[gi - 1];
+    return " -- if the joint ends before it, at " + last.inst->path +
+           ", say so: far_end {at_mm: " + PointText(origin + dir * last.exit) +
+           "}";
   };
 
   const std::string screwDesignation = [&] {
@@ -2370,6 +2443,7 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
     }
 
     if (!layerError.empty()) {
+      layerError += endsBefore(gi);
       lr.status = "refused";
       lr.reason = layerError;
       if (existingDia > 0.0)
@@ -2404,8 +2478,8 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
     if (const std::string nonDrill = NonDrillableReason(liveDoc, g.inst->path);
         !nonDrill.empty()) {
       lr.status = "refused";
-      lr.reason = nonDrill;
-      recordRefusal(nonDrill);
+      lr.reason = nonDrill + endsBefore(gi);
+      recordRefusal(lr.reason);
       fit.layers.push_back(std::move(lr));
       continue;
     }

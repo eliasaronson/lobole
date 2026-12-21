@@ -4899,6 +4899,89 @@ TEST_CASE("fit_fastener through round tube, tapped end, and too-small bore",
   }
 }
 
+// A pedal's pivot: clevis, pedal, clevis, all undrilled, and on the same line
+// further on another part's own bore, too small for the bolt. The far clevis
+// has no rim to pick until the call has drilled it.
+TEST_CASE("fit_fastener through ends at a point before the far layer is "
+          "drilled",
+          "[actions][parts]") {
+  ui::AppState state = MakeHeadlessState();
+  const uint64_t plateId = AddPlainPlatePart(state, "Plate", 60.0, 60.0, 8.0);
+  const DrilledPlate small = MakePlate(state, "Brake", 10.0, 5.5, -1.0, 0.0);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Pedals"));
+  const auto placeAt = [&](uint64_t partId, const char* name, glm::vec3 pos) {
+    Occurrence occ;
+    occ.partId = partId;
+    occ.name = name;
+    occ.fixed = true;
+    occ.position = pos;
+    return state.assembly->AddOccurrence(occ);
+  };
+  // on the line x 15, y 0, down from z 50: 50..42, 40..32, 30..22, then the
+  // small bore from 0 to -10
+  const uint64_t near =
+      placeAt(plateId, "Near", glm::vec3(-15.0f, -30.0f, 42.0f));
+  placeAt(plateId, "Pedal", glm::vec3(-15.0f, -30.0f, 32.0f));
+  placeAt(plateId, "Far", glm::vec3(-15.0f, -30.0f, 22.0f));
+  placeAt(small.partId, "Brake", glm::vec3(15.0f, 0.0f, -10.0f));
+
+  ui::ThroughPick pick;
+  pick.occurrence = near;
+  pick.atMm = glm::dvec3(15.0, 0.0, 50.0);
+  pick.holes = "drill";
+  ui::FastenerRequest req;
+  req.size = "M8";
+  req.nut = "iso4032";
+  const auto holes = [&] {
+    return CountFeaturesOfType(*FindPartDoc(state, plateId), "Hole");
+  };
+
+  // Without an end the call refuses, and says which one would stop it short.
+  ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+  INFO(fit.why);
+  CHECK_FALSE(fit.ok);
+  CHECK(fit.why.find("too small for M8") != std::string::npos);
+  CHECK(fit.why.find("far_end {at_mm: [15.00, 0.00, 22.00]}") !=
+        std::string::npos);
+  CHECK(holes() == 0);
+
+  // A point off the axis, behind the head, or in the middle of a layer is
+  // refused; the last says where that layer ends.
+  const auto refused = [&](glm::dvec3 at, const char* says) {
+    req.farAtMm = at;
+    const ui::FastenerFit f = ui::FitFastenerThrough(state, pick, req);
+    INFO(f.why);
+    CHECK_FALSE(f.ok);
+    CHECK(f.why.find(says) != std::string::npos);
+    CHECK(holes() == 0);
+  };
+  refused({25.0, 0.0, 22.0}, "off this fastener's axis");
+  refused({15.0, 0.0, 60.0}, "head's side");
+  refused({15.0, 0.0, 26.0}, "[15.00, 0.00, 22.00]");
+
+  // The far face, a rounded reading of it, and a point in the gap past it are
+  // the same end.
+  req.dryRun = true;
+  for (const double z : {22.0, 22.4, 21.6, 10.0}) {
+    req.farAtMm = glm::dvec3(15.0, 0.0, z);
+    fit = ui::FitFastenerThrough(state, pick, req);
+    INFO(z << ": " << fit.why);
+    REQUIRE(fit.ok);
+    REQUIRE(fit.layers.size() == 3);
+    CHECK_THAT(fit.layers[2].thicknessMm, WithinAbs(8.0, 1e-3));
+  }
+
+  req.dryRun = false;
+  req.farAtMm = glm::dvec3(15.0, 0.0, 22.0);
+  fit = ui::FitFastenerThrough(state, pick, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  CHECK(holes() == 1); // one part, placed three times on the axis
+  CHECK(fit.mates.size() == 2);
+  CHECK(fit.length < 50.0); // it stops short of the brake's bore
+  CHECK(ui::CheckFasteners(state).findings.empty());
+}
+
 TEST_CASE("fit_fastener through refusals, sheet metal, and shared part",
           "[actions][parts]") {
   ui::AppState state = MakeHeadlessState();

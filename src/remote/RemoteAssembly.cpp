@@ -946,6 +946,11 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "than replaces: everything between the two picks is still traversed, so "
      "the washers and the nut are still found. It takes an occurrence for the "
      "same reason the rim does, and refuses the same way without one. "
+     "Or {at_mm: [x,y,z]}, a point on the axis (assembly frame) where the "
+     "last layer ends, or in the gap past it: what `through` with holes "
+     "\"drill\" takes when that layer has no hole yet. One inside a layer is "
+     "refused naming the point where the layer ends, and a layer refused past "
+     "the first names the `far_end` that would stop before it. "
      "Placing also MATES the parts the bolt clamps (returned as `mates`), so "
      "dragging one carries the rest instead of tearing the joint in half. One "
      "per INTERFACE it spans — a bolt through three parts makes two, chained, "
@@ -5665,12 +5670,31 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     request.washerUnderNut = p.value("washer_under_nut", false);
     if (p.contains("far_end")) {
       const auto& e = p.at("far_end");
-      request.farEnd.element.featureId = e.at("feature_id").get<uint64_t>();
-      request.farEnd.element.name = e.at("element").get<std::string>();
-      request.farEnd.occurrence = e.value("occurrence", uint64_t{0});
-      if (e.contains("inner_path"))
-        request.farEnd.innerPath =
-            e.at("inner_path").get<std::vector<uint64_t>>();
+      if (!e.is_object())
+        throw std::runtime_error("fit_fastener `far_end` is {feature_id, "
+                                 "element, occurrence?} or {at_mm}, not " +
+                                 e.dump());
+      if (e.contains("at_mm")) {
+        for (auto it = e.begin(); it != e.end(); ++it)
+          if (it.key() != "at_mm")
+            throw std::runtime_error(
+                "fit_fastener `far_end` is a rim {feature_id, element, "
+                "occurrence?} or a point {at_mm}, not both: it has `" +
+                it.key() + "` beside `at_mm`");
+        request.farAtMm = remote::Vec3Param(e.at("at_mm"), "far_end.at_mm");
+      } else {
+        if (!e.contains("feature_id") || !e.contains("element"))
+          throw std::runtime_error(
+              "fit_fastener `far_end` needs `feature_id` and `element` (a "
+              "hole's rim), or `at_mm` (a point on the axis, for a layer with "
+              "no hole yet)");
+        request.farEnd.element.featureId = e.at("feature_id").get<uint64_t>();
+        request.farEnd.element.name = e.at("element").get<std::string>();
+        request.farEnd.occurrence = e.value("occurrence", uint64_t{0});
+        if (e.contains("inner_path"))
+          request.farEnd.innerPath =
+              e.at("inner_path").get<std::vector<uint64_t>>();
+      }
     }
     request.dryRun = p.value("dry_run", false);
     const auto resolveOcc = [&](const json& oj) -> uint64_t {
