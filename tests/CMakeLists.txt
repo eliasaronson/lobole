@@ -2793,7 +2793,7 @@ set_tests_properties(fuzz_seeds_smoke PROPERTIES
 add_test(NAME fuzz_corpus_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(fuzz_corpus_smoke PROPERTIES TIMEOUT 180)
+set_tests_properties(fuzz_corpus_smoke PROPERTIES PROCESSORS 4 TIMEOUT 180)
 # The conditions a minimised case is written with: a blend's picks asked of
 # query_geometry where the design stood (tools/fuzz.py extract_conditions).
 add_test(NAME fuzz_conditions_smoke

@@ -27,6 +27,7 @@ import glob
 import json
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
@@ -38,34 +39,45 @@ from smoke_app import launch  # noqa: E402
 CASES = os.path.join(HERE, "fuzz", "cases")
 
 
+JOBS = 4  # cases at once, each in an instance of its own; PROCESSORS in ctest
+
+
+def run_case(binary, path):
+    """What is wrong with one case, as lines; none when it replays clean.
+    An instance of its own per case: a known bug (docs/known-bugs.md, what
+    the kernel builds depends on what the process built before) lets one
+    case's run move the next one's result."""
+    name = os.path.basename(path)
+    with open(path) as f:
+        header = json.loads(f.readline()).get("fuzz")
+    if not header or "design" not in header:
+        return [f"{name}: no {{\"fuzz\": {{..., design}}}} header"]
+    bad = []
+    with launch(binary) as app:
+        d = app.client
+        d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
+        # The checks first, on the fresh instance; then the literal
+        # session, after a new_project.
+        meta = header.get("class") in fd.METAMORPHIC_CLASSES
+        outcome = fd.run_design(d, header["design"], metamorphic=meta,
+                                seed=header.get("seed", 0))
+        if outcome["class"] != "clean":
+            bad.append(f"{name} (found as {header['class']}: "
+                       f"{header['gist']}): {outcome['class']} at step "
+                       f"{outcome['step']}: {outcome['message']}")
+        d.call("new_project")
+        if replay(app.port, path) != 0:
+            bad.append(f"{name}: the recorded session no longer replays")
+    return bad
+
+
 def main():
     cases = sorted(glob.glob(os.path.join(CASES, "*.jsonl")))
+    binary = os.path.abspath(sys.argv[1])
     bad = []
-    # An instance of its own per case: a known bug (docs/known-bugs.md, what
-    # the kernel builds depends on what the process built before) lets one
-    # case's run move the next one's result.
-    for path in cases:
-        name = os.path.basename(path)
-        with open(path) as f:
-            header = json.loads(f.readline()).get("fuzz")
-        if not header or "design" not in header:
-            bad.append(f"{name}: no {{\"fuzz\": {{..., design}}}} header")
-            continue
-        with launch(os.path.abspath(sys.argv[1])) as app:
-            d = app.client
-            d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
-            # The checks first, on the fresh instance; then the literal
-            # session, after a new_project.
-            meta = header.get("class") in fd.METAMORPHIC_CLASSES
-            outcome = fd.run_design(d, header["design"], metamorphic=meta,
-                                    seed=header.get("seed", 0))
-            if outcome["class"] != "clean":
-                bad.append(f"{name} (found as {header['class']}: "
-                           f"{header['gist']}): {outcome['class']} at step "
-                           f"{outcome['step']}: {outcome['message']}")
-            d.call("new_project")
-            if replay(app.port, path) != 0:
-                bad.append(f"{name}: the recorded session no longer replays")
+    with ProcessPoolExecutor(JOBS) as pool:
+        for lines in pool.map(run_case, [binary] * len(cases), cases):
+            bad.extend(lines)
     if bad:
         print("fuzz_corpus_smoke: FAILED")
         for b in bad:
