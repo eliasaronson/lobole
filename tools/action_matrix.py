@@ -263,9 +263,15 @@ def prepare(inst, row, work):
             raise PrepareError(f"does not open: {e}")
         st = inst.call("get_state")
         if not st["regen"]["ok"]:
-            raise PrepareError("regen not clean: " + "; ".join(
-                f"{f.get('name')}: {f.get('error')}"
-                for f in st["regen"]["failed"])[:300])
+            # Every reason regen gives, so the message is never empty: a
+            # failed feature's error, a feature not built (building,
+            # waiting, cancelled), or the regen itself when it names none.
+            why = [f"{f.get('name')}: {f.get('error')}"
+                   for f in st["regen"].get("failed", [])]
+            why += [f"{f.get('name')}: not built ({f.get('state')})"
+                    for f in st["regen"].get("unbuilt", [])]
+            raise PrepareError("regen not clean: " + (
+                "; ".join(why) or json.dumps(st["regen"]))[:300])
         if not st["bodies"]:
             raise PrepareError("no body")
         return [None]

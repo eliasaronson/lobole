@@ -1012,6 +1012,14 @@ public:
     case ui::OpenJob::Outcome::Opened:
       break;
     }
+    // The part in front stopped at a heavy feature: answered when its build
+    // lands, with the part as built, as the synchronous open's answer was
+    // held (BuildWait). A cancelled build leaves no request and answers with
+    // the feature not built, which `regen` says. Other parts' builds go on
+    // after the answer (building_features).
+    if (const Document* doc = state.document.get();
+        doc != nullptr && doc->PendingBuild() != nullptr)
+      return Next::Wait;
     // A part of many bodies: their volumes and boxes, which the digest
     // reads, are measured off the frame first, as a deferred digest is
     // (docs/ui/long-operations.md#body-measures).
@@ -1031,6 +1039,9 @@ public:
       return ui::OpenRunning(state) ? "another open of a project" : "an import";
     if (m_job->outcome == ui::OpenJob::Outcome::Running)
       return "the read of '" + m_path + "' (the `open` job)";
+    if (state.document && state.document->PendingBuild() != nullptr)
+      return "the heavy features of the part in front, building off the "
+             "frame";
     return "the bodies' volumes and boxes, measured off the frame";
   }
 

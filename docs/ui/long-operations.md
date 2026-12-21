@@ -479,8 +479,10 @@ never flashes it. The modal blocks input while it is up.
 `src/remote/RemoteProject.cpp`) and starts the `open` job itself, after any
 open or import already running, with no quiet wait and its failure kept for
 the caller rather than the modal (`OpenJobOptions::forCaller`); it answers
-once the job's finish has adopted the project, with what the synchronous
-open answered. Cancelled (`cancel_background_job {kind: "open"}`, or the
+once the job's finish has adopted the project and the part in front has
+built any heavy feature its read stopped at, with what the synchronous
+open answered (that wait was `BuildWait`'s; the other parts' builds go on
+after the answer, listed in `building_features`). Cancelled (`cancel_background_job {kind: "open"}`, or the
 modal), it is refused and the open project is as it was. While an open
 runs, a call from another connection that waits for builds waits for it too
 (`BuildGate`, [below](#calls-while-features-build)): queued behind the

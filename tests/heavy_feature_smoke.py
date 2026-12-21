@@ -283,6 +283,7 @@ def main():
         reads_while_building(binary, tmp)
         tail_builds_off_the_frame(binary, tmp)
         open_off_the_frame(binary, tmp)
+        open_answers_the_part_as_built(binary, tmp)
     print("heavy_feature_smoke: OK")
 
 
@@ -627,6 +628,33 @@ def open_off_the_frame(binary, tmp):
         expect(abs(volume(d) - 125.0) < 1e-6,
                "the part open before the cancelled open changed")
         other.close()
+
+
+def open_answers_the_part_as_built(binary, tmp):
+    """open_project answers with the part in front as built: when its read
+    stopped at a heavy feature, the answer waits for that build to land, as
+    it did when the open ran on the frame (BuildWait). Read off the frame,
+    it answered at once with the feature `building`, and the action matrix
+    found two golden designs "not clean" on open."""
+    project = os.path.join(tmp, "front.lob")
+    with launch(binary, env=env(0)) as app:
+        d = app.client
+        blk, bore = drilled(d)
+        d.call("add_feature", feature=delete_face(blk, bore))
+        d.call("save_project", path=project)
+    for root, dirs, _ in os.walk(project):
+        for g in [x for x in dirs if x == "geometry"]:
+            shutil.rmtree(os.path.join(root, g))
+    with launch(binary, env=env(1500)) as app:
+        d = app.client
+        o = d.call("open_project", path=project)
+        expect(o["regen"]["ok"] and "unbuilt" not in o["regen"],
+               f"open_project answered the part before its build: "
+               f"{o['regen']}")
+        expect(not o.get("building_features"),
+               f"open_project answered with the part in front building: {o}")
+        st = d.call("get_state")["regen"]
+        expect(st["ok"] and "unbuilt" not in st, f"after the open: {st}")
 
 
 if __name__ == "__main__":
