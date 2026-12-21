@@ -18,6 +18,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -35,27 +36,35 @@ bool Finish(AppState& state, const std::shared_ptr<OpenJob>& job,
   if (bg.cancel.load()) {
     LOG_INFO("Opening '{}' cancelled; the open project is unchanged",
              job->path);
+    job->outcome = OpenJob::Outcome::Cancelled;
     KeepDiscardedWork(state); // it is still the open project
     return true;
   }
-  if (!job->result) {
-    state.openError =
-        "Could not open " + job->path + ": " + job->result.error();
-    LOG_ERROR("{}", state.openError);
+  // A failure is said where the open was asked: in the modal for a person,
+  // in the refusal for a caller.
+  const auto failed = [&](const std::string& why) {
+    job->outcome = OpenJob::Outcome::Failed;
+    job->error = why;
+    if (!job->forCaller)
+      state.openError = "Could not open " + job->path + ": " + why;
+    LOG_ERROR("Could not open {}: {}", job->path, why);
     KeepDiscardedWork(state);
     return true;
-  }
+  };
+  if (!job->result)
+    return failed(job->result.error());
   std::string error;
-  // A route whose saved run is stale is solved off the frame, the saved run
-  // drawn until it lands (docs/assemblies/routing.md#solving-off-the-frame).
-  RouteSolvesOffFrame routesOffFrame;
-  if (!AdoptProject(state, std::move(*job->result), &error)) {
-    state.openError = "Could not open " + job->path + ": " + error;
-    LOG_ERROR("{}", state.openError);
-    KeepDiscardedWork(state);
-    return true;
-  }
+  // A person's open: a route whose saved run is stale is solved off the
+  // frame, the saved run drawn until it lands
+  // (docs/assemblies/routing.md#solving-off-the-frame). A caller's solves
+  // them in the adopt, as the synchronous open did.
+  std::optional<RouteSolvesOffFrame> routesOffFrame;
+  if (!job->forCaller)
+    routesOffFrame.emplace();
+  if (!AdoptProject(state, std::move(*job->result), &error))
+    return failed(error);
   MarkProjectOpened(state, job->path);
+  job->outcome = OpenJob::Outcome::Opened;
   return true;
 }
 
@@ -63,6 +72,10 @@ bool Finish(AppState& state, const std::shared_ptr<OpenJob>& job,
 
 bool OpenRunning(const AppState& state) {
   return BackgroundJobRunning(state, kKind);
+}
+
+std::shared_ptr<OpenJob> RunningOpen(const AppState& state) {
+  return OpenRunning(state) ? state.openJob : nullptr;
 }
 
 bool StartOpenProject(AppState& state, const std::string& path,
@@ -76,6 +89,7 @@ bool StartOpenProject(AppState& state, const std::string& path,
   state.openError.clear();
   auto job = std::make_shared<OpenJob>();
   job->path = path;
+  job->forCaller = options.forCaller;
   job->name = std::filesystem::path(path).filename().string();
   if (job->name.empty())
     job->name = path;

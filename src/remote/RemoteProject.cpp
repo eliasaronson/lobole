@@ -54,6 +54,7 @@
 #include "ui/HistoryPanel.h"
 #include "ui/ImportActions.h"
 #include "ui/ImportJob.h"
+#include "ui/OpenJob.h"
 #include "ui/ProjectActions.h"
 #include "ui/SimRunActions.h"
 #include "ui/VariableActions.h"
@@ -62,6 +63,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -106,7 +108,13 @@ static constexpr MethodDoc ProjectMethods[] = {
      "building_features[] {part, feature, feature_id}, when present: "
      "features still building off the frame (get_state's `build`); a "
      "call that reads geometry waits for them (describe's "
-     "answers_while_building). A part of many bodies answers once their "
+     "answers_while_building). The project is read off the frame, as an "
+     "`open` job (background_jobs lists it; another open or an import "
+     "running is waited for first), and the call answers once it is in: "
+     "cancel_background_job {kind: \"open\"} refuses it with the open "
+     "project unchanged, and a call from another connection that reads "
+     "geometry waits for it (docs/ui/long-operations.md#opening-a-project). "
+     "A part of many bodies answers once their "
      "volumes and exact boxes, which its `digest` reads, are measured off "
      "the frame (docs/ui/long-operations.md#body-measures).",
      "path:string", remote::NotInBatch | remote::BuildAware,
@@ -916,6 +924,124 @@ ImportStepAnswer ImportAssemblyReply(ui::AppState& state,
   return out;
 }
 
+// The `before` of a call that replaced the document: nothing.
+const json& NothingBefore() {
+  static const json none = json::array();
+  return none;
+}
+
+// What open_project answers about the project just adopted, synchronous or
+// parked (OpenWait).
+OpenProjectAnswer OpenProjectAnswerOf(ui::AppState& state,
+                                      bool autosaveAvailable) {
+  // Loading is where a broken model most often ARRIVES: a project saved
+  // against an older kernel, or one whose feature no longer builds, used to
+  // open with a silent success and nothing to poll.
+  // Where it autosaves NOW: an unsaved slot opens untitled
+  // (state.projectPath ""), into this instance's own slot.
+  OpenProjectAnswer out;
+  out.autosave_available = autosaveAvailable;
+  out.autosave_path = Autosaver::SidecarPath(state.projectPath);
+  if (state.projectPath.empty())
+    out.unsaved_work = true;
+  out.rebuilt_parts = state.openRebuiltParts;
+  if (!state.openRebuildReason.empty())
+    out.rebuild_reason = state.openRebuildReason;
+  for (const readctx::Drop& d : state.openDrops.drops)
+    out.dropped.push_back({d.path, d.pointer, d.reason, d.derived});
+  std::vector<OpenBuildingFeature> building;
+  ui::EnsureParts(state);
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    const Document* d = ui::SlotDoc(state, i);
+    if (d == nullptr)
+      continue;
+    for (const auto& f : d->GetFeatures()) {
+      if (!f->GetError().empty())
+        out.failed_features.push_back(
+            {state.parts[i].name, f->GetName(), f->GetId(), f->GetError()});
+      if (d->BuildStateOf(f->GetId()) == Document::BuildState::Building)
+        building.push_back({state.parts[i].name, f->GetName(), f->GetId()});
+    }
+  }
+  if (!building.empty())
+    out.building_features = std::move(building);
+  if (const auto& failed = out.failed_features; !failed.empty())
+    out.warning =
+        std::to_string(failed.size()) +
+        " feature(s) failed to build: " + failed[0].part + " / " +
+        failed[0].feature + ": " + failed[0].error +
+        (failed.size() > 1 ? " (failed_features lists every one)" : "");
+  SetRegen(out, state.document.get(), NothingBefore());
+  return out;
+}
+
+// A parked open_project (ParkImportRequest): the project is read on the
+// `open` job, as a person's open is, and adopted in its finish; answered
+// then. An open or an import already running is waited for first, as the
+// synchronous open queued behind it. Cancelled, or a read that fails,
+// refuses it with the open project unchanged: nothing in AppState moves
+// until the adopt (docs/ui/long-operations.md#opening-a-project).
+class OpenWait : public Parking {
+public:
+  OpenWait(std::string path, bool autosaveAvailable)
+      : m_path(std::move(path)), m_autosaveAvailable(autosaveAvailable) {}
+  Next Poll(ui::AppState& state, const RpcParams& p, json& answer) override {
+    (void)p.at("path");
+    if (!m_job) {
+      if (ui::OpenRunning(state) || ui::ImportRunning(state))
+        return Next::Wait;
+      std::string error;
+      ui::OpenJobOptions options;
+      options.quietWaitMs = 0;
+      options.forCaller = true;
+      if (!ui::StartOpenProject(state, m_path, &error, options))
+        throw std::runtime_error(error);
+      m_job = state.openJob;
+      if (!m_job)
+        throw std::runtime_error("the open of '" + m_path + "' did not start");
+    }
+    switch (m_job->outcome) {
+    case ui::OpenJob::Outcome::Running:
+      return Next::Wait;
+    case ui::OpenJob::Outcome::Cancelled:
+      throw std::runtime_error("open_project: opening '" + m_path +
+                               "' was cancelled; the open project is "
+                               "unchanged");
+    case ui::OpenJob::Outcome::Failed:
+      throw std::runtime_error(m_job->error);
+    case ui::OpenJob::Outcome::Opened:
+      break;
+    }
+    // A part of many bodies: their volumes and boxes, which the digest
+    // reads, are measured off the frame first, as a deferred digest is
+    // (docs/ui/long-operations.md#body-measures).
+    if (!m_measured) {
+      m_measured = true;
+      if (const Document* doc = state.document.get())
+        m_landed = ui::StartBodyMeasures(
+            state, *doc, ui::kMeasureTightBox | ui::kMeasureVolume);
+    }
+    if (m_landed && !m_landed->load())
+      return Next::Wait;
+    answer = remote::Answer(OpenProjectAnswerOf(state, m_autosaveAvailable));
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState& state) const override {
+    if (!m_job)
+      return ui::OpenRunning(state) ? "another open of a project" : "an import";
+    if (m_job->outcome == ui::OpenJob::Outcome::Running)
+      return "the read of '" + m_path + "' (the `open` job)";
+    return "the bodies' volumes and boxes, measured off the frame";
+  }
+
+private:
+  std::string m_path;
+  bool m_autosaveAvailable = false;
+  std::shared_ptr<ui::OpenJob> m_job;
+  bool m_measured = false;
+  std::shared_ptr<const std::atomic<bool>> m_landed;
+};
+
 // A parked import_step: answered when its job lands, refused when it is
 // cancelled or fails (the part is unchanged either way).
 class ImportWait : public Parking {
@@ -1020,6 +1146,15 @@ std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
   if (m == "save_project")
     return SaveNeedsDigests(state) ? std::make_unique<SaveDigestsWait>()
                                    : nullptr;
+  if (m == "open_project") {
+    // A path that is not a string is refused by the handler, as ever.
+    if (!p.raw_view().is_object() || !p.raw_view().contains("path") ||
+        !p.raw_view().at("path").is_string())
+      return nullptr;
+    const std::string path = p.raw_view().at("path").get<std::string>();
+    // Asked now, before the open replaces what it compares against.
+    return std::make_unique<OpenWait>(path, Autosaver::HasNewerAutosave(path));
+  }
   if (m != "import_step" || !state.document)
     return nullptr; // without a part, the ordinary gate refuses it
   OffFrameImport slot;
@@ -1241,12 +1376,6 @@ std::string AssemblyRecipeHash(const AssemblyDocument& assembly) {
   for (const auto& study : assembly.GetMotionStudies())
     recipe.push_back(DocumentIO::MotionStudyToJson(study));
   return catalog::Sha256(recipe.dump());
-}
-
-// The `before` of a call that replaced the document: nothing.
-const json& NothingBefore() {
-  static const json none = json::array();
-  return none;
 }
 
 // What a merge that would not finish broke, for its refusal: `: [...]`.
@@ -1598,45 +1727,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (!ui::OpenProject(state, path, &error)) // multi-part aware (A1)
       throw std::runtime_error(error);
     ui::MarkProjectOpened(state, path);
-    // Loading is where a broken model most often ARRIVES: a project saved
-    // against an older kernel, or one whose feature no longer builds, used to
-    // open with a silent success and nothing to poll.
-    // Where it autosaves NOW: an unsaved slot opens untitled
-    // (state.projectPath ""), into this instance's own slot.
-    OpenProjectAnswer out;
-    out.autosave_available = autosaveAvailable;
-    out.autosave_path = Autosaver::SidecarPath(state.projectPath);
-    if (state.projectPath.empty())
-      out.unsaved_work = true;
-    out.rebuilt_parts = state.openRebuiltParts;
-    if (!state.openRebuildReason.empty())
-      out.rebuild_reason = state.openRebuildReason;
-    for (const readctx::Drop& d : state.openDrops.drops)
-      out.dropped.push_back({d.path, d.pointer, d.reason, d.derived});
-    std::vector<OpenBuildingFeature> building;
-    ui::EnsureParts(state);
-    for (size_t i = 0; i < state.parts.size(); i++) {
-      const Document* d = ui::SlotDoc(state, i);
-      if (d == nullptr)
-        continue;
-      for (const auto& f : d->GetFeatures()) {
-        if (!f->GetError().empty())
-          out.failed_features.push_back(
-              {state.parts[i].name, f->GetName(), f->GetId(), f->GetError()});
-        if (d->BuildStateOf(f->GetId()) == Document::BuildState::Building)
-          building.push_back({state.parts[i].name, f->GetName(), f->GetId()});
-      }
-    }
-    if (!building.empty())
-      out.building_features = std::move(building);
-    if (const auto& failed = out.failed_features; !failed.empty())
-      out.warning =
-          std::to_string(failed.size()) +
-          " feature(s) failed to build: " + failed[0].part + " / " +
-          failed[0].feature + ": " + failed[0].error +
-          (failed.size() > 1 ? " (failed_features lists every one)" : "");
-    SetRegen(out, state.document.get(), NothingBefore());
-    return remote::Answer(out);
+    return remote::Answer(OpenProjectAnswerOf(state, autosaveAvailable));
   }
   if (m == "import_parts") {
     const std::string path = p.at("path").get<std::string>();

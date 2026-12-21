@@ -62,6 +62,7 @@
 #include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/FeatureBuildJob.h"
+#include "ui/OpenJob.h"
 #include "ui/OpeningActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/ProjectActions.h"
@@ -929,12 +930,17 @@ bool RemoteServer::ConnectionOpen(uint64_t connection) {
 
 namespace {
 
-// What a geometry read waits for: the parts building a heavy feature off the
-// frame -- the active one alone (`activeOnly`), or every part of the project
-// -- and, for the latter, the assembly solves left for when they land
-// (ui::PendingAssemblySolves), which the poll runs after the landing.
+// What a geometry read waits for: a project being opened off the frame,
+// which replaces every part it could read when it lands
+// (docs/ui/long-operations.md#opening-a-project); the parts building a heavy
+// feature off the frame -- the active one alone (`activeOnly`), or every
+// part of the project -- and, for the latter, the assembly solves left for
+// when they land (ui::PendingAssemblySolves), which the poll runs after the
+// landing.
 std::vector<std::string> PartsBuilding(ui::AppState& state, bool activeOnly) {
   std::vector<std::string> names;
+  if (const std::shared_ptr<ui::OpenJob> open = ui::RunningOpen(state))
+    names.push_back("the open of " + open->name);
   if (activeOnly) {
     if (state.document && state.document->PendingBuild() != nullptr) {
       const uint64_t active = ui::ActiveSlotId(state);

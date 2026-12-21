@@ -6,6 +6,7 @@
 #include "ui/ProjectActions.h" // LoadedProject, OpenProgress
 
 #include <expected>
+#include <memory>
 #include <string>
 
 namespace ui {
@@ -23,9 +24,10 @@ struct AppState;
 // Cancel drops the half-read project, and the one that was open stays open,
 // because nothing in AppState is touched until the adopt.
 //
-// The opens a PERSON starts come here: File > Open and Open Recent. Every
-// caller that needs the answer before it returns (the RPC, restore, merge,
-// sync, tests) keeps the synchronous OpenProject.
+// The opens a PERSON starts come here: File > Open and Open Recent; so does
+// the RPC's open_project, which waits parked for the finish
+// (remote/RemoteProject.cpp). Every caller that needs the answer before it
+// returns (restore, merge, sync, tests) keeps the synchronous OpenProject.
 struct OpenJob {
   std::string path;
   std::string name; // the project's folder name, for the modal's title
@@ -33,11 +35,18 @@ struct OpenJob {
   // Written by the worker before `done`, read by the finish after the join.
   std::expected<LoadedProject, std::string> result =
       std::unexpected(std::string("not started"));
+  // An open a caller waits on (OpenJobOptions::forCaller): how it ended, set
+  // by the finish. A failure is the caller's to report, not the modal's.
+  enum class Outcome { Running, Opened, Failed, Cancelled };
+  bool forCaller = false;
+  Outcome outcome = Outcome::Running;
+  std::string error;
 };
 
 struct OpenJobOptions {
-  int quietWaitMs = 300; // how long to wait before putting the modal up
-  int delayEachMs = 0;   // OpenProgress::delayEachMs -- tests only
+  int quietWaitMs = 300;  // how long to wait before putting the modal up
+  int delayEachMs = 0;    // OpenProgress::delayEachMs -- tests only
+  bool forCaller = false; // OpenJob::forCaller
 };
 
 // Starts opening `path`. A project that loads quickly (a baked open is tens of
@@ -48,6 +57,9 @@ struct OpenJobOptions {
 bool StartOpenProject(AppState& state, const std::string& path,
                       std::string* error = nullptr,
                       const OpenJobOptions& options = {});
+
+// The open in flight, or null.
+[[nodiscard]] std::shared_ptr<OpenJob> RunningOpen(const AppState& state);
 
 // Is an open in flight?
 [[nodiscard]] bool OpenRunning(const AppState& state);

@@ -26,7 +26,12 @@ twice for an add_feature. Now, over the RPC:
   for no longer than a frame's budget, where it once executed every
   feature after it on the frame (the FS car: 4-30 s a landing);
 - a save while it builds bakes the part's geometry when it lands, unless
-  an edit came between.
+  an edit came between;
+- open_project reads the project off the frame (the `open` job) and answers
+  when it is adopted: a part rebuilt slowly holds the instance for no
+  longer than a frame's budget (the FS car's read held it 26-34 s), a
+  geometry read from another connection waits and answers the opened
+  project, and a cancelled open is refused with the open project as it was.
 
 LOBOLE_TEST_HEAVY_FORCE sends every Delete Face to a job (a bore is two
 faces, far under the estimate) and LOBOLE_TEST_HEAVY_DELAY_MS holds the
@@ -277,6 +282,7 @@ def main():
         placed_while_building(binary, tmp)
         reads_while_building(binary, tmp)
         tail_builds_off_the_frame(binary, tmp)
+        open_off_the_frame(binary, tmp)
     print("heavy_feature_smoke: OK")
 
 
@@ -550,6 +556,77 @@ def tail_builds_off_the_frame(binary, tmp):
         expect(regen["ok"] and "unbuilt" not in regen, f"after: {regen}")
         expect(not has_geometry(saved),
                "baked over a save an edit came after")
+
+
+def open_off_the_frame(binary, tmp):
+    """open_project reads off the frame
+    (docs/ui/long-operations.md#opening-a-project). The RPC's open read
+    every part on the main thread: the FS car (534 parts) held it 4.5 s
+    with its saved geometry and 34 s without. A part of six features whose
+    geometry is gone, each executed feature sleeping 400 ms, is a 2.4 s
+    read: the instance answers a second connection's pings throughout, a
+    mass_properties sent while it reads answers the opened part, and a
+    cancelled open is refused and leaves the project that was open."""
+    project = os.path.join(tmp, "slow-open.lob")
+    with launch(binary, env=env(0)) as app:
+        d = app.client
+        for k in range(6):
+            box(d, [15 * k, 0, 0], [10, 10, 10], name=f"Lug {k}")
+        v0 = volume(d)
+        d.call("save_project", path=project)
+    for root, dirs, _ in os.walk(project):
+        for g in [x for x in dirs if x == "geometry"]:
+            shutil.rmtree(os.path.join(root, g))
+
+    def open_jobs(c):
+        return [j for j in c.call("background_jobs")["jobs"]
+                if j["kind"] == "open"]
+
+    with launch(binary, env=tail_env()) as app:
+        d = app.client
+        other = Client.wait_for(app.port)
+        with host_load.Window(app.pid) as busy, Pinger(app.port) as pings:
+            call = Call(d, "open_project", {"path": project})
+            wait_for(lambda: open_jobs(other), "the open job")
+            mass = Call(other, "mass_properties", {})
+            call.join()
+            mass.join()
+        expect(call.error is None, f"open_project failed: {call.error}")
+        expect(call.result.get("rebuilt_parts") == 1,
+               f"the part was not rebuilt: {call.result}")
+        expect(mass.error is None, f"mass_properties failed: {mass.error}")
+        got = mass.result["total"]["volume_mm3"]
+        expect(abs(got - v0) < 1e-6 * v0,
+               f"mass_properties sent while the project was read answered "
+               f"{got} mm^3, not the opened part's {v0}")
+        worst = max(pings.gaps)
+        print(f"heavy_feature_smoke: the longest hold while a part was read "
+              f"in 2.4 s: {1000 * worst:.0f} ms", flush=True)
+        host_load.judge(busy, worst < OFF_FRAME_S,
+                        f"a ping waited {worst:.2f} s while open_project "
+                        f"read the project (budget {OFF_FRAME_S} s)",
+                        expect, "heavy_feature_smoke")
+        other.close()
+
+    # Cancelled: refused, and the project that was open is still open.
+    with launch(binary, env=tail_env()) as app:
+        d = app.client
+        other = Client.wait_for(app.port)
+        box(d, [0, 0, 0], [5, 5, 5], name="Before")
+        before = d.call("ping")
+        call = Call(d, "open_project", {"path": project})
+        wait_for(lambda: open_jobs(other), "the open job")
+        other.call("cancel_background_job", kind="open")
+        call.join()
+        expect(call.error is not None and "cancelled" in call.error,
+               f"a cancelled open answered: {call.result or call.error}")
+        after = d.call("ping")
+        expect(after.get("project") == before.get("project") and
+               after.get("dirty") == before.get("dirty"),
+               f"the cancelled open moved the project: {before} -> {after}")
+        expect(abs(volume(d) - 125.0) < 1e-6,
+               "the part open before the cancelled open changed")
+        other.close()
 
 
 if __name__ == "__main__":
