@@ -5,6 +5,7 @@
 #include "core/io/ReadContext.h"
 
 #include "core/InputHash.h"
+#include "core/MateReactions.h"
 #include "core/MotionValue.h"
 #include "core/PartMeasures.h"
 
@@ -528,8 +529,16 @@ void ValidateValues(const std::string& kind, const json& m) {
       throw std::runtime_error("route's `clearance_to` is a list of "
                                "occurrence paths");
   } else if (kind == "mate_reaction") {
-    oneOf("quantity",
-          {"force", "shear", "axial", "moment", "bending", "torque", "hold"});
+    // The words a worst reaction case takes too: one parser.
+    if (m.contains("quantity")) {
+      const json& q = m.at("quantity");
+      try {
+        (void)reactions::ParseQuantity(q.is_string() ? q.get<std::string>()
+                                                     : q.dump());
+      } catch (const std::exception& e) {
+        throw std::runtime_error(kind + ": " + e.what());
+      }
+    }
     if (m.contains("case") == m.contains("cases"))
       throw std::runtime_error(
           "mate_reaction reads one reaction case (`case`, its id) or the "

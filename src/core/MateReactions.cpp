@@ -7,6 +7,7 @@
 
 #include "core/ContactFollower.h"
 
+#include "core/Angles.h"
 #include "core/Conventions.h"
 #include "core/Handedness.h"
 #include "core/io/Serialization.h"
@@ -196,7 +197,95 @@ Request ParseRequest(const json& j) {
       r.hold.push_back({h.at("mate").get<uint64_t>()});
     }
   }
+  if (j.contains("speed_rpm") && j.contains("speed_mm_s"))
+    Refuse("a case has one driver speed: speed_rpm (a rotation study's "
+           "driver) or speed_mm_s (an offset study's), not both");
+  for (const char* key : {"speed_rpm", "speed_mm_s"}) {
+    if (!j.contains(key))
+      continue;
+    const json& v = j.at(key);
+    if (!v.is_number() || !std::isfinite(v.get<double>()) ||
+        v.get<double>() <= 0.0)
+      Refuse(
+          std::string(key) + " is the motion study driver's steady " +
+          (std::string(key) == "speed_rpm" ? "speed in rpm" : "speed in mm/s") +
+          ", a number above 0; got " + v.dump());
+    (std::string(key) == "speed_rpm" ? r.speedRpm : r.speedMmS) =
+        v.get<double>();
+  }
   return r;
+}
+
+const char* QuantityName(Quantity q) {
+  switch (q) {
+  case Quantity::Force:
+    return "force";
+  case Quantity::Shear:
+    return "shear";
+  case Quantity::Axial:
+    return "axial";
+  case Quantity::Moment:
+    return "moment";
+  case Quantity::Bending:
+    return "bending";
+  case Quantity::Torque:
+    return "torque";
+  case Quantity::Hold:
+    return "hold";
+  }
+  return "force";
+}
+
+Quantity ParseQuantity(const std::string& word) {
+  for (const Quantity q :
+       {Quantity::Force, Quantity::Shear, Quantity::Axial, Quantity::Moment,
+        Quantity::Bending, Quantity::Torque, Quantity::Hold})
+    if (word == QuantityName(q))
+      return q;
+  Refuse("unknown quantity '" + word +
+         "' (accepted: force, shear, axial, moment, bending, torque, hold)");
+}
+
+bool QuantityIsMoment(Quantity q) {
+  return q == Quantity::Moment || q == Quantity::Bending ||
+         q == Quantity::Torque;
+}
+
+void CheckSpeed(const Request& r, const AssemblyDocument& asmDoc,
+                const MotionStudy* study) {
+  if (!r.speedRpm && !r.speedMmS)
+    return;
+  const char* key = r.speedRpm ? "speed_rpm" : "speed_mm_s";
+  if (study == nullptr)
+    Refuse(std::string(key) +
+           " is a motion study driver's speed: the inertia it puts on the "
+           "parts is read from the study's samples, so it stands at a "
+           "motion study (where the assembly stands nothing moves)");
+  const bool turns = study->driverDof == MateDof::Rotation;
+  // The inertia does work on the driver: what holds it is what drives the
+  // mechanism at that speed.
+  const bool held =
+      study->driverPath.empty() &&
+      std::any_of(r.hold.begin(), r.hold.end(), [&](const HoldSpec& h) {
+        return h.mate == study->driverMate;
+      });
+  if (!held)
+    Refuse("at a driver speed the parts' inertia does work on the driver, "
+           "mate " +
+           (asmDoc.FindMateById(study->driverMate) != nullptr
+                ? "'" + asmDoc.FindMateById(study->driverMate)->name + "' "
+                : std::string()) +
+           "(id " + std::to_string(study->driverMate) + ") of motion study '" +
+           study->name +
+           "': hold it (hold: [{mate: " + std::to_string(study->driverMate) +
+           "}]), and its `held` is the torque or force that drives the "
+           "mechanism at that speed");
+  if (turns && r.speedMmS)
+    Refuse("motion study '" + study->name +
+           "' turns its driver: its speed is speed_rpm, not speed_mm_s");
+  if (!turns && r.speedRpm)
+    Refuse("motion study '" + study->name +
+           "' slides its driver: its speed is speed_mm_s, not speed_rpm");
 }
 
 json RequestJson(const Request& r) {
@@ -231,6 +320,10 @@ json RequestJson(const Request& r) {
       hs.push_back({{"mate", h.mate}});
     j["hold"] = std::move(hs);
   }
+  if (r.speedRpm)
+    j["speed_rpm"] = *r.speedRpm;
+  if (r.speedMmS)
+    j["speed_mm_s"] = *r.speedMmS;
   return j;
 }
 
@@ -727,6 +820,10 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
   Prepared out;
   out.gravity = request.gravity;
   out.accelerationG = request.accelerationG;
+  if (request.speedRpm)
+    out.speed = *request.speedRpm * angles::kTwoPi / 60.0;
+  else if (request.speedMmS)
+    out.speed = *request.speedMmS;
 
   std::unordered_map<uint64_t, size_t> bodyOf;
   bool anyFixed = false;
@@ -743,6 +840,7 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
     b.name = o.name;
     b.ground = o.fixed;
     b.mirrored = o.mirror;
+    b.standing = o.Rigid();
     anyFixed = anyFixed || o.fixed;
     bodyOf[o.id] = out.bodies.size();
     out.bodies.push_back(std::move(b));
@@ -952,31 +1050,36 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
     out.springs.push_back(std::move(ps));
   }
 
-  if (request.gravity || request.accelerationG != glm::dvec3(0.0)) {
+  if (NeedsMass(request)) {
     if (mass == nullptr)
-      Refuse("internal: gravity or an acceleration needs the assembly's "
-             "masses");
+      Refuse("internal: gravity, an acceleration or a speed needs the "
+             "assembly's masses");
     const auto bodyAt = [&](uint64_t occ) -> Prepared::PBody* {
       const auto it = bodyOf.find(occ);
       return it == bodyOf.end() ? nullptr : &out.bodies[it->second];
     };
     std::map<uint64_t, glm::dvec3> moment; // world, g*mm
+    // What each body is made of, for its inertia about its centre.
+    std::map<uint64_t, std::vector<assembly::PointInertia>> pieces;
     const auto add = [&](uint64_t occ, double g, const glm::dvec3& com,
-                         const std::string& what, bool known) {
+                         const glm::dmat3& inertia, const std::string& what,
+                         bool known) {
       Prepared::PBody* b = bodyAt(occ);
       if (b == nullptr || b->ground)
         return;
       if (!known)
         Refuse("occurrence '" + b->name + "' moves and its mass is unknown (" +
                what +
-               "): give its part a material or a mass, or leave gravity and "
-               "acceleration_g out");
+               "): give its part a material or a mass, or leave gravity, "
+               "acceleration_g and the speed out");
       b->massG += g;
       moment[occ] += g * com;
+      pieces[occ].push_back({g, com, inertia});
     };
     for (const assembly::OccurrenceMass& om : mass->occurrences)
       if (!om.chain.empty())
-        add(om.chain.front(), om.massG, om.centerOfMass, om.name, om.massKnown);
+        add(om.chain.front(), om.massG, om.centerOfMass, om.inertiaGmm2,
+            om.name, om.massKnown);
     for (const assembly::ItemMass& im : mass->items) {
       if (im.hidden)
         continue;
@@ -991,14 +1094,17 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
         continue; // weighed in what it is spread over
       if (!im.resolved)
         Refuse("mass item '" + im.name + "' does not resolve (" + im.why + ")");
-      add(occ, im.massG, im.centerOfMass, im.name, true);
+      add(occ, im.massG, im.centerOfMass, im.inertiaGmm2, im.name, true);
     }
     for (Prepared::PBody& b : out.bodies) {
       if (b.ground || b.massG <= 0.0)
         continue;
-      const Occurrence* o = asmDoc.FindById(b.occurrence);
       const glm::dvec3 com = moment[b.occurrence] / b.massG;
-      b.comLocal = glm::dvec3(glm::inverse(o->Rigid()) * glm::dvec4(com, 1.0));
+      b.comLocal = glm::dvec3(glm::inverse(b.standing) * glm::dvec4(com, 1.0));
+      // Into the placement's axes, to be turned with it at each pose.
+      const glm::dmat3 rot(b.standing);
+      b.inertiaLocal = glm::transpose(rot) *
+                       assembly::InertiaAbout(pieces[b.occurrence], com) * rot;
     }
   }
   return out;
@@ -1177,6 +1283,278 @@ Problem At(const Prepared& prepared,
   return p;
 }
 
+namespace {
+
+// The weights of three samples' values at driver values `x` for the first
+// and the second derivative at `at`: the quadratic through them (Lagrange),
+// so the spacing need not be even.
+struct Weights {
+  std::array<double, 3> d1{}, d2{};
+};
+Weights QuadraticWeights(const std::array<double, 3>& x, double at) {
+  Weights w;
+  for (int i = 0; i < 3; i++) {
+    const int j = (i + 1) % 3, k = (i + 2) % 3;
+    const double den = (x[i] - x[j]) * (x[i] - x[k]);
+    w.d1[i] = ((at - x[j]) + (at - x[k])) / den;
+    w.d2[i] = 2.0 / den;
+  }
+  return w;
+}
+
+glm::dvec3 Vee(const glm::dmat3& m) {
+  // The axial vector of m's skew part (glm is column-major: m[col][row]).
+  return 0.5 *
+         glm::dvec3(m[1][2] - m[2][1], m[2][0] - m[0][2], m[0][1] - m[1][0]);
+}
+
+// The rotation vector of a proper rotation (axis times angle, radians).
+glm::dvec3 RotationVector(const glm::dmat3& r) {
+  const double c =
+      std::clamp((r[0][0] + r[1][1] + r[2][2] - 1.0) * 0.5, -1.0, 1.0);
+  const double angle = std::acos(c);
+  const glm::dvec3 v = Vee(r); // sin(angle) * axis
+  const double s = std::sin(angle);
+  if (s < 1e-6)
+    return v * (1.0 + angle * angle / 6.0); // angle/sin(angle), small
+  return v * (angle / s);
+}
+
+const glm::dmat4* WorldIn(const motion::Sample& s, uint64_t occ) {
+  for (const auto& [id, w] : s.worlds)
+    if (id == occ)
+      return &w;
+  return nullptr;
+}
+
+// Whether the run ends in the pose it started in, a whole number of turns
+// of a rotation's driver on: its ends are then one pose, and a derivative
+// there reads across them.
+bool Wraps(const motion::Result& run) {
+  const size_t n = run.samples.size();
+  if (n < 4)
+    return false;
+  const motion::Sample &first = run.samples.front(), &last = run.samples.back();
+  const double turns = std::abs(last.value - first.value) / angles::kTwoPi;
+  if (turns < 0.5 || std::abs(turns - std::round(turns)) > 1e-9)
+    return false;
+  if (first.worlds.size() != last.worlds.size())
+    return false;
+  for (const auto& [occ, w] : first.worlds) {
+    const glm::dmat4* o = WorldIn(last, occ);
+    if (o == nullptr)
+      return false;
+    for (int c = 0; c < 4; c++)
+      for (int r = 0; r < 4; r++)
+        if (std::abs(w[c][r] - (*o)[c][r]) > (c == 3 ? 1e-6 : 1e-9))
+          return false;
+  }
+  return true;
+}
+
+} // namespace
+
+Problem AtSample(const Prepared& prepared, const motion::Result& run,
+                 size_t i) {
+  const size_t n = run.samples.size();
+  if (i >= n)
+    Refuse("sample " + std::to_string(i) + " is outside the run, which has " +
+           std::to_string(n));
+  const motion::Sample& smp = run.samples[i];
+  if (!smp.solved)
+    Refuse("sample " + std::to_string(i) +
+           " did not solve, so it has no pose to load");
+  const auto worldAt = [&](const motion::Sample& s, uint64_t occ) {
+    if (const glm::dmat4* w = WorldIn(s, occ))
+      return *w;
+    for (const Prepared::PBody& b : prepared.bodies)
+      if (b.occurrence == occ)
+        return b.standing;
+    return glm::dmat4(1.0);
+  };
+  Problem p = At(
+      prepared, [&](uint64_t occ) { return worldAt(smp, occ); },
+      SampleMateValues(smp));
+  if (prepared.speed <= 0.0)
+    return p;
+
+  // The three samples a derivative at i reads, and their driver values.
+  if (n < 3)
+    Refuse("a speed's inertia is read from neighbouring samples, and the "
+           "run has " +
+           std::to_string(n) + ": run the study with three or more");
+  const bool wraps = Wraps(run);
+  const double span = run.samples.back().value - run.samples.front().value;
+  std::array<size_t, 3> at{};
+  std::array<double, 3> x{};
+  if (i > 0 && i + 1 < n) {
+    at = {i - 1, i, i + 1};
+    x = {run.samples[i - 1].value, smp.value, run.samples[i + 1].value};
+  } else if (wraps) {
+    // The ends are one pose: across them, a whole turn away.
+    if (i == 0) {
+      at = {n - 2, 0, 1};
+      x = {run.samples[n - 2].value - span, smp.value, run.samples[1].value};
+    } else {
+      at = {n - 2, n - 1, 1};
+      x = {run.samples[n - 2].value, smp.value, run.samples[1].value + span};
+    }
+  } else if (i == 0) {
+    at = {0, 1, 2};
+    x = {smp.value, run.samples[1].value, run.samples[2].value};
+  } else {
+    at = {n - 3, n - 2, n - 1};
+    x = {run.samples[n - 3].value, run.samples[n - 2].value, smp.value};
+  }
+  // Each step the difference spans: a neighbour that did not solve, or a
+  // step across a branch jump, is no acceleration. (A step merely
+  // re-solved finer, `refined`, kept its branch: the run's first step
+  // always is.)
+  for (const size_t k : at) {
+    const motion::Sample& s = run.samples[k];
+    if (!s.solved)
+      Refuse("sample " + std::to_string(i) +
+             ": its inertia at speed reads neighbouring sample " +
+             std::to_string(k) + ", which did not solve");
+  }
+  std::vector<size_t> steps; // the sample each step ends at
+  for (int k = 0; k < 2; k++) {
+    const size_t a = at[k], b = at[k + 1];
+    // Across the ends, n-2 -> 0 is the step to n-1, and n-1 -> 1 the
+    // step to 1.
+    steps.push_back(b == a + 1 ? b : b == 0 ? n - 1 : b);
+  }
+  for (const size_t k : steps) {
+    const motion::Sample& s = run.samples[k];
+    if (s.branchJump)
+      Refuse("sample " + std::to_string(i) +
+             ": its inertia at speed reads the step to sample " +
+             std::to_string(k) +
+             ", where the linkage jumped branch "
+             "(mate '" +
+             s.branchJump->name +
+             "'): a difference across a jump is not an acceleration");
+  }
+  const Weights wts = QuadraticWeights(x, smp.value);
+  const double w = prepared.speed;
+  for (const Prepared::PBody& b : prepared.bodies) {
+    if (b.ground || b.massG <= 0.0)
+      continue;
+    const glm::dmat4 here = worldAt(smp, b.occurrence);
+    const glm::dmat3 rot(here);
+    const glm::dmat3 rt = glm::transpose(rot);
+    // The centre's path, and the turn from here to each neighbour as a
+    // rotation vector phi (world): at the sample phi' is omega_q, per unit
+    // of the driver, and phi'' its rate (the log map's second-order term,
+    // phi' x phi' / 2, is zero). Differencing the turn itself, not the
+    // matrix, is exact for a steady turn about one axis.
+    glm::dvec3 c2(0.0), p1(0.0), p2(0.0);
+    for (int k = 0; k < 3; k++) {
+      const glm::dmat4 wk = worldAt(run.samples[at[k]], b.occurrence);
+      const glm::dvec3 ck(wk * glm::dvec4(b.comLocal, 1.0));
+      c2 += wts.d2[k] * ck;
+      const glm::dvec3 phi = RotationVector(glm::dmat3(wk) * rt);
+      p1 += wts.d1[k] * phi;
+      p2 += wts.d2[k] * phi;
+    }
+    const glm::dvec3 omega = p1 * w;
+    const glm::dvec3 alpha = p2 * (w * w);
+    const glm::dvec3 accel = c2 * (w * w);          // mm/s^2
+    const glm::dmat3 I = rot * b.inertiaLocal * rt; // g mm^2, world
+    Inertial in;
+    in.occurrence = b.occurrence;
+    in.name = b.name;
+    in.pointMm = glm::dvec3(here * glm::dvec4(b.comLocal, 1.0));
+    // g * mm/s^2 = 1e-6 N; g mm^2 / s^2 = 1e-9 N*m = 1e-6 N*mm.
+    in.forceN = -b.massG * 1e-6 * accel;
+    in.momentNmm = -(I * alpha + glm::cross(omega, I * omega)) * 1e-6;
+    p.loads.push_back({b.occurrence, "inertia at speed", in.pointMm, in.forceN,
+                       in.momentNmm});
+    p.inertia.push_back(std::move(in));
+  }
+  return p;
+}
+
+RunSolve SolveRun(const Prepared& prepared, const motion::Result& run) {
+  RunSolve out;
+  for (size_t i = 0; i < run.samples.size(); i++)
+    if (!run.samples[i].solved)
+      Refuse("sample " + std::to_string(i) +
+             " of the run did not solve, and the worst of the run could be "
+             "there: fix the motion or run it where it solves");
+  for (size_t i = 0; i < run.samples.size(); i++) {
+    try {
+      out.problems.push_back(AtSample(prepared, run, i));
+      out.solutions.push_back(Solve(out.problems.back()));
+    } catch (const std::exception& e) {
+      const std::string what = e.what();
+      Refuse(what.rfind("sample ", 0) == 0
+                 ? what
+                 : "sample " + std::to_string(i) + ": " + what);
+    }
+  }
+  return out;
+}
+
+double QuantityOf(const Joint& j, const JointReaction& r, Quantity q) {
+  const glm::dvec3 z = j.axes[2];
+  const double axial = glm::dot(r.forceN, z);
+  const double torque = glm::dot(r.momentNmm, z);
+  switch (q) {
+  case Quantity::Force:
+    return glm::length(r.forceN);
+  case Quantity::Shear:
+    return glm::length(r.forceN - axial * z);
+  case Quantity::Axial:
+    return std::abs(axial);
+  case Quantity::Moment:
+    return glm::length(r.momentNmm);
+  case Quantity::Bending:
+    return glm::length(r.momentNmm - torque * z);
+  case Quantity::Torque:
+    return std::abs(torque);
+  case Quantity::Hold:
+    if (!j.held)
+      Refuse("mate '" + j.name +
+             "' is not held in the case: `hold` reads what a held mate "
+             "carries along its free DOFs");
+    return glm::length(r.heldForceN);
+  }
+  return 0.0;
+}
+
+WorstAt PickWorst(const RunSolve& solved, uint64_t mate, Quantity q) {
+  WorstAt best;
+  bool any = false;
+  for (size_t i = 0; i < solved.problems.size(); i++) {
+    const Problem& p = solved.problems[i];
+    for (size_t k = 0; k < p.joints.size(); k++) {
+      if (p.joints[k].mate != mate)
+        continue;
+      const double v =
+          QuantityOf(p.joints[k], solved.solutions[i].joints[k], q);
+      // The first of equal samples: a later one wins only by more than
+      // the solve's own noise.
+      if (!any || v > best.value + 1e-9 * std::max(1.0, std::abs(best.value))) {
+        best = {i, v};
+        any = true;
+      }
+    }
+  }
+  if (!any)
+    Refuse(solved.problems.empty()
+               ? std::string("the run has no samples")
+               : "mate " + std::to_string(mate) +
+                     " carries nothing the statics can know (not a mate "
+                     "here, suppressed, or between two fixed occurrences)");
+  return best;
+}
+
+WorstAt WorstSample(const Prepared& prepared, const motion::Result& run,
+                    uint64_t mate, Quantity q) {
+  return PickWorst(SolveRun(prepared, run), mate, q);
+}
+
 InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
               const glm::dvec3& force, const glm::dvec3& moment) {
   const glm::dmat4 inv = glm::inverse(world);
@@ -1195,48 +1573,58 @@ InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
 }
 
 bool NeedsMass(const Request& r) {
-  return r.gravity || r.accelerationG != glm::dvec3(0.0);
+  return r.gravity || r.accelerationG != glm::dvec3(0.0) || r.speedRpm ||
+         r.speedMmS;
 }
 
 SolvedCase SolveCase(const AssemblyDocument& asmDoc,
                      const assembly::PartResolver& parts,
                      const assembly::AssemblyResolver& asms,
                      const ReactionCase& c, const assembly::AssemblyMass* mass,
-                     const motion::Result* run) {
+                     const motion::Result* run, const RunSolve* shared) {
   SolvedCase out;
-  out.prepared = Prepare(asmDoc, parts, asms, c.request, mass);
-  const motion::Sample* sample = nullptr;
+  const MotionStudy* study = nullptr;
   if (c.motionStudy != 0) {
-    const MotionStudy* study = asmDoc.FindMotionStudyById(c.motionStudy);
+    study = asmDoc.FindMotionStudyById(c.motionStudy);
     if (study == nullptr)
       Refuse("the case stands at motion study " +
              std::to_string(c.motionStudy) +
              ", which the assembly no longer has");
-    if (run == nullptr)
-      Refuse("the case stands at a sample of motion study '" + study->name +
-             "', which has no current run: run_motion_study first");
-    if (c.sample >= run->samples.size())
-      Refuse("the case stands at sample " + std::to_string(c.sample) +
-             " of motion study '" + study->name + "', whose run has " +
-             std::to_string(run->samples.size()));
-    sample = &run->samples[c.sample];
-    if (!sample->solved)
-      Refuse("sample " + std::to_string(c.sample) + " of motion study '" +
-             study->name + "' did not solve, so it has no pose to load");
   }
-  out.problem = At(
-      out.prepared,
-      [&](uint64_t id) {
-        if (sample != nullptr)
-          for (const auto& [occ, w] : sample->worlds)
-            if (occ == id)
-              return w;
-        return asmDoc.FindById(id)->Rigid();
-      },
-      sample != nullptr
-          ? SampleMateValues(*sample)
-          : std::function<std::optional<double>(uint64_t, MateDof)>{});
+  CheckSpeed(c.request, asmDoc, study);
+  out.prepared = Prepare(asmDoc, parts, asms, c.request, mass);
+  if (study == nullptr) {
+    out.problem = At(out.prepared,
+                     [&](uint64_t id) { return asmDoc.FindById(id)->Rigid(); });
+    out.solution = Solve(out.problem);
+    return out;
+  }
+  if (run == nullptr)
+    Refuse("the case stands at a sample of motion study '" + study->name +
+           "', which has no current run: run_motion_study first");
+  if (c.worst) {
+    std::optional<RunSolve> own;
+    if (shared == nullptr)
+      own = SolveRun(out.prepared, *run);
+    const RunSolve& all = shared != nullptr ? *shared : *own;
+    const WorstAt w = PickWorst(all, c.worst->mate, c.worst->quantity);
+    out.problem = all.problems[w.sample];
+    out.solution = all.solutions[w.sample];
+    out.sample = w.sample;
+    out.driver = run->samples[w.sample].value;
+    return out;
+  }
+  if (c.sample >= run->samples.size())
+    Refuse("the case stands at sample " + std::to_string(c.sample) +
+           " of motion study '" + study->name + "', whose run has " +
+           std::to_string(run->samples.size()));
+  if (!run->samples[c.sample].solved)
+    Refuse("sample " + std::to_string(c.sample) + " of motion study '" +
+           study->name + "' did not solve, so it has no pose to load");
+  out.problem = AtSample(out.prepared, *run, c.sample);
   out.solution = Solve(out.problem);
+  out.sample = c.sample;
+  out.driver = run->samples[c.sample].value;
   return out;
 }
 

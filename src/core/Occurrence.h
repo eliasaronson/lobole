@@ -1244,8 +1244,18 @@ struct Request {
   bool gravity = false;          // each moving body's weight, -Z
   glm::dvec3 accelerationG{0.0}; // the assembly accelerating, in g
   std::vector<HoldSpec> hold;
+  // vNEXT: a steady speed of a motion study's driver, at most one of them
+  // (rpm for a rotation's, mm/s for an offset's): each moving body's
+  // inertia at that speed, read from its neighbouring samples
+  // (docs/assemblies/README.md#inertia-at-a-driver-speed).
+  std::optional<double> speedRpm, speedMmS;
   bool operator==(const Request&) const = default;
 };
+
+// What a mate carries, as one number (the mate_reaction requirement's
+// words): |force|, the force across a's connector Z and along it, |moment|,
+// the moment across Z and about it, and the force holding a held mate.
+enum class Quantity { Force, Shear, Axial, Moment, Bending, Torque, Hold };
 
 } // namespace reactions
 
@@ -1259,6 +1269,15 @@ struct ReactionCase {
   reactions::Request request;
   uint64_t motionStudy = 0; // 0: where the assembly stands
   size_t sample = 0;        // with motionStudy: the run's sample
+  // vNEXT: with motionStudy, instead of `sample`: the sample of the run
+  // where `mate`'s `quantity` is largest, chosen when the case is solved
+  // (docs/assemblies/README.md#worst-cases).
+  struct Worst {
+    uint64_t mate = 0;
+    reactions::Quantity quantity = reactions::Quantity::Force;
+    bool operator==(const Worst&) const = default;
+  };
+  std::optional<Worst> worst;
   bool operator==(const ReactionCase&) const = default;
 };
 

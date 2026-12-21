@@ -40,12 +40,27 @@ namespace reactions {
 // LoadSpec, HoldSpec and Request: core/Occurrence.h, which keeps them as an
 // assembly's reaction cases.
 
-// Reads {loads?, gravity?, acceleration_g?, hold?} out of `j`, refusing an
-// unknown key inside a load or a hold and a malformed value, naming what is
-// accepted. Keys of `j` other than these four are not looked at.
+// Reads {loads?, gravity?, acceleration_g?, hold?, speed_rpm? |
+// speed_mm_s?} out of `j`, refusing an unknown key inside a load or a hold,
+// a malformed value and both speeds, naming what is accepted. Keys of `j`
+// other than these are not looked at.
 Request ParseRequest(const nlohmann::json& j);
 // The request as ParseRequest reads it.
 nlohmann::json RequestJson(const Request& r);
+
+// A quantity's word, and the word read back: one of force, shear, axial,
+// moment, bending, torque, hold; anything else is refused naming them.
+const char* QuantityName(Quantity q);
+Quantity ParseQuantity(const std::string& word);
+// Whether the quantity is a moment (N*mm) rather than a force (N).
+bool QuantityIsMoment(Quantity q);
+
+// A speed stands at a motion study's sample, in the study driver's unit,
+// with the driver held: refuses a speed with no study (`study` null), rpm
+// on an offset study's driver and mm/s on a rotation's, and a driver the
+// request does not hold.
+void CheckSpeed(const Request& r, const AssemblyDocument& asmDoc,
+                const MotionStudy* study);
 
 // ---- the problem ------------------------------------------------------------
 
@@ -114,6 +129,16 @@ struct Coupling {
   std::array<int, 2> inTerm{-1, -1};
 };
 
+// A moving body's inertia at a driver speed, at the pose, world: -m a at
+// its centre of mass and -(I alpha + omega x I omega) about it.
+struct Inertial {
+  uint64_t occurrence = 0;
+  std::string name;
+  glm::dvec3 pointMm{0.0};
+  glm::dvec3 forceN{0.0};
+  glm::dvec3 momentNmm{0.0};
+};
+
 // A load at the pose, world.
 struct Load {
   uint64_t occurrence = 0;
@@ -147,6 +172,8 @@ struct Problem {
   std::vector<Coupling> couplings;
   std::vector<Load> loads;
   std::vector<SpringLoad> springs;
+  // Each moving body's inertia at the request's speed (also in `loads`).
+  std::vector<Inertial> inertia;
 };
 
 // ---- the answer -------------------------------------------------------------
@@ -204,6 +231,10 @@ struct Prepared {
     bool mirrored = false;
     double massG = 0.0;
     glm::dvec3 comLocal{0.0}; // placement coordinates
+    // About the centre of mass, in the placement's axes, g mm^2.
+    glm::dmat3 inertiaLocal{0.0};
+    // Where the document stands: the pose of a sample that has none.
+    glm::dmat4 standing{1.0};
   };
   struct PJoint {
     Joint joint; // without the pose
@@ -232,6 +263,8 @@ struct Prepared {
   std::vector<PSpring> springs;
   bool gravity = false;
   glm::dvec3 accelerationG{0.0};
+  // The driver's speed per second in its own unit (rad/s or mm/s); 0: none.
+  double speed = 0.0;
 };
 
 // Refuses an assembly it cannot answer for (nothing fixed, a flexible
@@ -257,6 +290,40 @@ Problem At(const Prepared& prepared,
 std::function<std::optional<double>(uint64_t, MateDof)>
 SampleMateValues(const motion::Sample& sample);
 
+// The problem at sample `i` of a stored run: its poses and mate values and,
+// with a speed, each moving body's inertia there
+// (docs/assemblies/README.md#inertia-at-a-driver-speed), its placement
+// differentiated in the driver from the neighbouring samples (central
+// inside the run, one-sided at its ends, across them where the run ends
+// in the pose it started in). Refuses an unsolved sample and, with a
+// speed, a run of fewer than three samples and a neighbour that did not
+// solve or whose step was re-solved finer or jumped branch.
+Problem AtSample(const Prepared& prepared, const motion::Result& run, size_t i);
+
+// Every sample of a run solved (`problems`/`solutions` by sample).
+// Refuses an unsolved sample, naming it, and a sample's own refusal
+// prefixed with its index.
+struct RunSolve {
+  std::vector<Problem> problems;
+  std::vector<Solution> solutions;
+};
+RunSolve SolveRun(const Prepared& prepared, const motion::Result& run);
+
+// A mate's quantity in a solved pose. Refuses `hold` on a mate the case
+// does not hold.
+double QuantityOf(const Joint& j, const JointReaction& r, Quantity q);
+
+// The sample where `mate`'s `quantity` is largest, the first of equal ones,
+// and its value. Refuses a mate the statics does not solve for (gone,
+// suppressed, between two fixed occurrences) and as QuantityOf does.
+struct WorstAt {
+  size_t sample = 0;
+  double value = 0.0;
+};
+WorstAt PickWorst(const RunSolve& solved, uint64_t mate, Quantity q);
+WorstAt WorstSample(const Prepared& prepared, const motion::Result& run,
+                    uint64_t mate, Quantity q);
+
 // A world point, force and moment carried into an occurrence's part
 // coordinates -- the part as modelled, so a mirrored placement's are
 // reflected back (a moment, an axial vector, changes sign under it).
@@ -274,17 +341,27 @@ InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
 // (null: refused, naming the study). `mass` as Prepare takes it. Refuses
 // as Prepare and Solve do, and a sample the run does not have or did not
 // solve.
+// A worst case (ReactionCase::worst) is solved at every sample of the run
+// and stands at the one PickWorst chooses; `shared` is that run already
+// solved for the case's request (null: solved here). A speed is refused
+// as CheckSpeed refuses it.
 struct SolvedCase {
   Prepared prepared;
   Problem problem;
   Solution solution;
+  // On a motion study: the sample it stands at and the driver's value
+  // there (rad or mm).
+  std::optional<size_t> sample;
+  double driver = 0.0;
 };
 SolvedCase SolveCase(const AssemblyDocument& asmDoc,
                      const assembly::PartResolver& parts,
                      const assembly::AssemblyResolver& asms,
                      const ReactionCase& c, const assembly::AssemblyMass* mass,
-                     const motion::Result* run);
-// Whether solving `c` needs the assembly's mass properties.
+                     const motion::Result* run,
+                     const RunSolve* shared = nullptr);
+// Whether solving `c` needs the assembly's mass properties (gravity, an
+// acceleration or a speed).
 bool NeedsMass(const Request& r);
 
 // What joint `k` of a solved case puts on its b side (or, `onA`, its a

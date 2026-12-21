@@ -1926,8 +1926,61 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   every sample) answers at a stored, current run's poses (a stale or
   missing run is refused, as `motion_value` refuses one): a load on a
   moving part moves with it, each pose carries its `sample` and `driver`
-  (deg or mm, `driver_unit`), and `worst` names per mate the sample where
-  its force is largest.
+  (deg or mm, `driver_unit`), and `worst` names per mate and quantity the
+  sample where it is largest, the first of equal ones, with its `value`
+  (`quantities`, default `force`; the words a
+  [`mate_reaction` requirement](../requirements/README.md#mate-reactions)
+  takes, `hold` only for the mates held). It is the sample a
+  [worst case](#worst-cases) chooses: both read `reactions::PickWorst`.
+
+#### Inertia at a driver speed
+
+A motion study is kinematic: a driver value per sample, no time. A request
+on a study's samples may say how fast the driver turns, `speed_rpm` for a
+rotation study's driver or `speed_mm_s` for an offset study's, a steady
+speed w; the inertia of the moving parts at that speed is then part of the
+loads (`reactions::AtSample`, `src/core/MateReactions.cpp`). At each
+sample, each moving body's placement is differentiated in the driver value
+from its neighbours in the run, by the quadratic through three samples at
+their own driver values (so the spacing need not be even): centred inside
+the run, one-sided at its ends, and across them when the run ends in the
+pose it started in a whole number of turns on (a crank's full turn). With
+c′, c″ the centre of mass's derivatives and R′, R″ the rotation's, per
+unit of driver:
+
+- the centre of mass accelerates at `a = c″ w²`;
+- the body turns at `ω = ω_q w` and accelerates at `α = ω_q′ w²`, `ω_q`
+  read off the skew part of `R′ Rᵀ` and `ω_q′` off that of `R″ Rᵀ`;
+- the load is `−m a` at the centre of mass and the moment
+  `−(I α + ω × I ω)` about it. `I` is the body's inertia from
+  [mass properties](#mass-items) (its parts' and the mass items riding on
+  it, about its centre), carried into its placement's axes once in
+  `Prepare` and turned with it at each sample.
+
+These are loads like gravity, so the driver's mate must be held: the
+inertia does work on it, and the refusal of a free DOF under load names
+it. Its `held` is then the torque or force that drives the mechanism at
+that speed (the rate of change of the parts' kinetic energy over w). Each
+pose answers `inertia`, every moving body's `inertial_n` and
+`inertial_n_mm` at its centre of mass, so that share can be seen. Refused:
+a speed where the assembly stands (nothing moves there), the unit that is
+not the study driver's, both speeds, a run of fewer than three samples,
+and a sample whose difference reads a neighbour that did not solve, or a
+step the run re-solved finer or across a
+[branch jump](#branch-jumps) -- a difference across a jump is not an
+acceleration. Starting and stopping (the driver's own acceleration) are
+not modelled, nor is a part's elasticity: the bodies are rigid.
+
+Tests: `tests/test_mate_reactions.cpp` -- a slider-crank at 3000 rpm, its
+piston's force against m x″ w² from the closed form (and the textbook m r
+w² (cos θ + (r/l) cos 2θ) to its next term) and the crank's holding torque
+against the rate of the parts' kinetic energy at every sample, across the
+run's ends too; a disc on a revolute that carries nothing balanced, m e w²
+turning with it off-centre and w² (I_a − I_d) sin β cos β tilted by β;
+the refusals. `tests/test_follower_check.cpp`: on a cam and its follower at
+60 rpm the contact relation's reaction is check_followers' contact force
+at every sample ([contact forces](relations.md#contact-forces)), the same
+derivatives read two ways.
 
 ### Reaction cases
 
@@ -1936,8 +1989,8 @@ cases** (`ReactionCase` in `src/core/Occurrence.h`), each a `mate_reactions`
 request -- `loads`, `gravity`, `acceleration_g`, `hold` -- with a name and
 an optional pose, `motion_study` with `sample` (that sample of the study's
 stored run; omitted, where the assembly stands). `add_reaction_case`,
-`set_reaction_case`, `remove_reaction_case` and `list_reaction_cases` edit
-and list them, each edit one undo step, and `mate_reactions {case}` answers
+`set_reaction_case`, `remove_reaction_case`, `list_reaction_cases` and
+[`add_worst_reaction_cases`](#worst-cases) edit and list them, each edit one undo step, and `mate_reactions {case}` answers
 one (beside the request's own keys it is refused: that would be a second
 request). A case is solved when something reads it and never stored: the
 solve is memoised in the app on the project's content
@@ -1955,7 +2008,62 @@ They are what a part study's [`mate_reaction` load](../simulation/README.md#a-lo
 and a [`mate_reaction` requirement](../requirements/README.md#mate-reactions)
 read. Saved in the assembly's index as `reaction_cases` (format v285;
 `src/core/io/SerializeAssembly.cpp`), a key it does not know refused
-naming those it does.
+naming those it does. A case's request carries a
+[speed](#inertia-at-a-driver-speed) as `speed_rpm` or `speed_mm_s`, and a
+case on a motion study stands at its `sample` or at its `worst` (format
+vNEXT); `sample` beside `worst`, both speeds, a speed with no motion study
+and an unknown quantity are refused.
+
+#### Worst cases
+
+A case at a fixed sample answers for that instant after an edit has moved
+the peak somewhere else: it still solves, and the study and the
+requirement that read it stay current about the wrong instant. So a case
+on a motion study may stand at the run's worst instant instead:
+`worst: {mate, quantity}` in place of `sample`, `quantity` one of the
+`mate_reaction` requirement's words (`force`, `shear`, `axial`, `moment`,
+`bending`, `torque`, `hold`; `reactions::ParseQuantity` is the one parser
+for both). Each time it is solved, the case is solved at every sample of
+the study's current run and stands at the sample where that mate's
+quantity is largest, the first of equal ones (`reactions::PickWorst`, the
+same function `mate_reactions {study}`'s `worst` reads). The whole run is
+solved once for every case on the same request (`ui::SolvedReactionCase`
+shares it). What it chose is answered: `sample` and `driver_deg` |
+`driver_mm` in `add_reaction_case`'s and `mate_reactions {case}`'s pose
+and in `list_reaction_cases`' row, and the panel's row tail and tooltip.
+A run with an unsolved sample refuses the case, naming the sample, since
+the peak could be there; `hold` on a mate the case does not hold is
+refused. A study load and a requirement read a worst case as any other:
+they key on the wrench read, so when a moved pickup or a longer crank
+moves the peak, the wrench changes and both go stale -- the case a fixed
+sample misses.
+
+`add_worst_reaction_cases {motion_study, occurrence, quantities?, name?,
+loads?, gravity?, acceleration_g?, hold?, speed_rpm? | speed_mm_s?}` makes
+a part's cases from a motion: for every mate of the occurrence (the mates
+`load_cases_from_reactions` loads: one side on it) and each quantity
+(default `force` and `moment`), one worst case named
+`<name>: <quantity> at <mate>` (`name` the occurrence's by default), each
+with the same request. Every case is solved before any is added: one that
+does not solve, or a name the assembly has, refuses the call and adds
+none, and the whole call is one undo step. A mate between two fixed
+occurrences, a suppressed one and `hold` on a mate not held are listed in
+`skipped`. The reply gives each case's sample, driver and value, and
+`shared_instants`, the cases standing at one sample: all are kept,
+because a later edit can move them apart. `load_cases_from_reactions`
+then makes a load case per case, so all the part's interfaces in one load
+case come from one balanced instant.
+
+Tests: `tests/test_mate_reactions.cpp` -- a worst case stands at the
+sample a sweep of every sample names, per quantity, and a longer crank
+moves it; its refusals and the golden (`vNEXT-reaction-case-worst`).
+`tests/reaction_loads_smoke.py` -- a slider-crank's rod loaded by its
+worst cases at 3000 rpm answers the stress of remote loads typed in from
+`mate_reactions` at that sample, goes stale and grows by w² when the speed
+doubles, chooses another instant when the crank grows, its pin's
+requirement with it, and stays current when a mate is renamed.
+`tests/mate_reactions_smoke.py` -- the cases added, undone and redone as
+one step, saved and reopened, and refused calls that add none.
 
 ### Reaction cases in the GUI
 
@@ -1974,7 +2082,8 @@ is never assumed, so `add_reaction_case` states them.
 
 A [spring](#springs) puts its force on its two ends; a damper carries
 none in statics (a held DOF stands in for it). Not here: friction,
-dynamics beyond a stated acceleration, and reactions inside a flexible
+dynamics beyond a stated acceleration and a steady
+[driver speed](#inertia-at-a-driver-speed), and reactions inside a flexible
 placement (ask in its own assembly).
 
 Tests: `tests/test_mate_reactions.cpp` -- a lever on a pin and a strut

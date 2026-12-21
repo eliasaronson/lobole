@@ -107,7 +107,7 @@ struct Rig {
   }
 
   reactions::Prepared Prepare(const reactions::Request& r) const {
-    const bool needMass = r.gravity || r.accelerationG != glm::dvec3(0.0);
+    const bool needMass = reactions::NeedsMass(r);
     const assembly::AssemblyMass mass =
         assembly::MassProperties(asmDoc, Parts());
     return reactions::Prepare(asmDoc, Parts(), nullptr, r,
@@ -869,4 +869,406 @@ TEST_CASE("A study's reaction and spread loads refuse what they do not take",
                                   "face": {"feature_id": 1,
                                            "element": "f"}})"),
              ContainsSubstring("beam"));
+}
+
+// ---------------------------------------------------------------------------
+// Inertia at a driver speed and the run's worst instant
+// (docs/assemblies/README.md#inertia-at-a-driver-speed, #worst-cases).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// A mass item riding on an occurrence at a point of its part, with its own
+// inertia about that point (part axes), or none: a point mass.
+void Weigh(Rig& r, const std::string& on, double g, glm::dvec3 at,
+           std::optional<glm::dmat3> inertia = std::nullopt) {
+  MassItem item;
+  item.name = on + " mass";
+  item.massG = g;
+  item.basis = MassBasis::Measured;
+  item.place = MassItem::Place::On;
+  item.occurrence = {r.occ.at(on)};
+  item.positionMm = at;
+  item.inertiaGmm2 = inertia;
+  REQUIRE(MassItemRefusal(item).empty());
+  r.asmDoc.AddMassItem(item);
+}
+
+// A slider-crank, crank r and rod l, its slide along X through the crank's
+// axis: drawn at top dead centre (the crank along +X).
+struct SliderCrank {
+  double r, l;
+  double piston = 500.0, rod = 300.0; // g
+  double rodInertia = 0.0;            // g mm^2 about its centre, Z
+  Rig rig;
+  explicit SliderCrank(double r_ = 40.0, double l_ = 160.0) : r(r_), l(l_) {
+    const glm::dvec3 O(0, 0, 0), A(r, 0, 0), P(r + l, 0, 0);
+    rodInertia = rod * l * l / 12.0;
+    rig.Body("ground", {{"O", O}, {"rail", P, {1, 0, 0}}}, true);
+    rig.Body("crank", {{"O", O}, {"A", A}});
+    rig.Body("rod", {{"A", A}, {"P", P}});
+    rig.Body("piston", {{"P", P}, {"rail", P, {1, 0, 0}}});
+    rig.Join("crank pivot", MateType::Revolute, "ground", "O", "crank", "O");
+    rig.Join("crank pin", MateType::Revolute, "crank", "A", "rod", "A");
+    rig.Join("wrist pin", MateType::Revolute, "rod", "P", "piston", "P");
+    rig.Join("rail", MateType::Slider, "ground", "rail", "piston", "rail");
+    Weigh(rig, "piston", piston, P);
+    Weigh(rig, "rod", rod, (A + P) * 0.5,
+          glm::dmat3(rodInertia, 0, 0, 0, rodInertia, 0, 0, 0, rodInertia));
+    rig.SolveOk();
+  }
+  // The closed form at crank angle t: the piston's x, the rod's centre and
+  // its angle.
+  double X(double t) const {
+    return r * std::cos(t) +
+           std::sqrt(l * l - r * r * std::sin(t) * std::sin(t));
+  }
+  glm::dvec2 RodCentre(double t) const {
+    return 0.5 * (glm::dvec2(r * std::cos(t), r * std::sin(t)) +
+                  glm::dvec2(X(t), 0.0));
+  }
+  double RodAngle(double t) const {
+    return std::atan2(-r * std::sin(t), X(t) - r * std::cos(t));
+  }
+  // A full turn at `n` samples, the run ending where it started.
+  motion::Result Turn(int n, uint64_t* studyId = nullptr) {
+    MotionStudy study;
+    study.name = "turn";
+    study.driverMate = rig.mate["crank pivot"];
+    study.driverDof = MateDof::Rotation;
+    study.from = 0.0;
+    study.to = 2.0 * M_PI;
+    study.samples = n;
+    study.checkClash = false;
+    const uint64_t id = rig.asmDoc.AddMotionStudy(study);
+    if (studyId != nullptr)
+      *studyId = id;
+    motion::Result run = motion::Run(rig.asmDoc, rig.Parts(), nullptr,
+                                     *rig.asmDoc.FindMotionStudyById(id));
+    REQUIRE(run.error.empty());
+    REQUIRE(run.samples.size() == static_cast<size_t>(n));
+    for (const motion::Sample& s : run.samples)
+      REQUIRE(s.solved);
+    return run;
+  }
+};
+
+// A first and a second derivative of the closed form, by a fine central
+// difference (the closed form is smooth; this is not what is under test).
+template <class F> auto D1(F f, double t, double h = 1e-4) {
+  return (f(t + h) - f(t - h)) / (2.0 * h);
+}
+template <class F> auto D2(F f, double t, double h = 1e-4) {
+  return (f(t + h) - 2.0 * f(t) + f(t - h)) / (h * h);
+}
+
+} // namespace
+
+TEST_CASE("A slider-crank at speed: the piston's inertia against the closed "
+          "form and the crank's torque against the rate of kinetic energy",
+          "[assembly][reactions][motion]") {
+  SliderCrank sc;
+  const motion::Result run = sc.Turn(145);
+  const double rpm = 3000.0, w = rpm * 2.0 * M_PI / 60.0;
+  reactions::Request req;
+  req.speedRpm = rpm;
+  req.hold.push_back({sc.rig.mate["crank pivot"]});
+  const reactions::Prepared prep = sc.rig.Prepare(req);
+  CHECK_THAT(prep.speed, WithinAbs(w, 1e-12));
+
+  // m r w^2, the scale of everything here, in N.
+  const double peak = sc.piston * 1e-6 * sc.r * w * w;
+  const double peakT = peak * sc.r * 2.0;
+  for (size_t i = 0; i < run.samples.size(); i++) {
+    const double t = run.samples[i].value;
+    INFO("sample " << i << " at " << glm::degrees(t) << " deg");
+    const reactions::Problem pr = reactions::AtSample(prep, run, i);
+    const reactions::Solution s = reactions::Solve(pr);
+    CHECK(s.residualN < 1e-6 * peak);
+    // The rod pushes the piston with what accelerates it: m x'' w^2 along
+    // the slide, the slide carrying none along itself.
+    const auto x = [&](double u) { return sc.X(u); };
+    const double want = sc.piston * 1e-6 * D2(x, t) * w * w;
+    const glm::dvec3 onPiston = s.joints[sc.rig.Row(pr, "wrist pin")].forceN +
+                                s.joints[sc.rig.Row(pr, "rail")].forceN;
+    CHECK_THAT(onPiston.x, WithinAbs(want, 2e-3 * peak));
+    // ...which is the textbook m r w^2 (cos t + (r/l) cos 2t), short of the
+    // series' later terms ((r/l)^3 of it).
+    const double series =
+        -peak * (std::cos(t) + sc.r / sc.l * std::cos(2.0 * t));
+    CHECK_THAT(onPiston.x, WithinAbs(series, 0.02 * peak));
+    // The hold puts in what the parts' kinetic energy gains:
+    // tau = sum m c' . c'' w^2 + I phi' phi'' w^2 (N*mm).
+    const auto rc = [&](double u) { return sc.RodCentre(u); };
+    const auto phi = [&](double u) { return sc.RodAngle(u); };
+    const double tau = (sc.piston * D1(x, t) * D2(x, t) +
+                        sc.rod * glm::dot(D1(rc, t), D2(rc, t)) +
+                        sc.rodInertia * D1(phi, t) * D2(phi, t)) *
+                       w * w * 1e-6;
+    CHECK_THAT(s.joints[sc.rig.Row(pr, "crank pivot")].heldMomentNmm.z,
+               WithinAbs(tau, 3e-3 * peakT));
+    // Each moving body's share is answered: the piston's is -m a.
+    for (const reactions::Inertial& in : pr.inertia)
+      if (in.occurrence == sc.rig.occ["piston"])
+        CHECK_THAT(in.forceN.x, WithinAbs(-want, 2e-3 * peak));
+  }
+
+  // Unheld, the inertia turns the linkage: the statics refuses it (a case
+  // refuses it sooner, naming the driver: CheckSpeed).
+  reactions::Request free = req;
+  free.hold.clear();
+  const reactions::Prepared freePrep = sc.rig.Prepare(free);
+  CHECK_THROWS_WITH(reactions::Solve(reactions::AtSample(freePrep, run, 10)),
+                    ContainsSubstring("free degree of freedom"));
+}
+
+TEST_CASE("A disc spinning on a revolute: balanced it carries nothing, "
+          "off-centre m e w^2 turning with it, tilted its gyroscopic moment",
+          "[assembly][reactions][motion]") {
+  const double m = 1000.0, Id = 2.0e5, Ia = 4.0e5; // g, g mm^2
+  const double rpm = 600.0, w = rpm * 2.0 * M_PI / 60.0;
+  const auto spin = [&](double e, double tilt) {
+    Rig r;
+    r.Body("ground", {{"shaft", {0, 0, 0}}}, true);
+    r.Body("disc", {{"shaft", {0, 0, 0}}});
+    r.Join("shaft", MateType::Revolute, "ground", "shaft", "disc", "shaft");
+    const glm::dmat3 rot(glm::rotate(glm::dmat4(1.0), tilt, {1, 0, 0}));
+    Weigh(r, "disc", m, {e, 0, 0},
+          rot * glm::dmat3(Id, 0, 0, 0, Id, 0, 0, 0, Ia) * glm::transpose(rot));
+    r.SolveOk();
+    MotionStudy study;
+    study.driverMate = r.mate["shaft"];
+    study.from = 0.0;
+    study.to = 2.0 * M_PI;
+    study.samples = 73;
+    study.checkClash = false;
+    const motion::Result run = motion::Run(r.asmDoc, r.Parts(), nullptr, study);
+    REQUIRE(run.error.empty());
+    reactions::Request req;
+    req.speedRpm = rpm;
+    req.hold.push_back({r.mate["shaft"]});
+    const reactions::Prepared prep = r.Prepare(req);
+    std::vector<std::pair<double, reactions::JointReaction>> out;
+    for (size_t i = 0; i < run.samples.size(); i++) {
+      const reactions::Problem pr = reactions::AtSample(prep, run, i);
+      out.push_back({run.samples[i].value,
+                     reactions::Solve(pr).joints[r.Row(pr, "shaft")]});
+    }
+    return out;
+  };
+  for (const auto& [t, j] : spin(0.0, 0.0)) {
+    CHECK(glm::length(j.forceN) < 1e-9);
+    CHECK(glm::length(j.momentNmm) < 1e-6);
+    CHECK(std::abs(j.heldMomentNmm.z) < 1e-6);
+  }
+  // Off-centre by e: the shaft pulls it in, m e w^2 toward the axis.
+  const double e = 2.0, pull = m * 1e-6 * e * w * w;
+  for (const auto& [t, j] : spin(e, 0.0)) {
+    INFO("at " << glm::degrees(t) << " deg");
+    CheckVec(j.forceN, -pull * glm::dvec3(std::cos(t), std::sin(t), 0.0),
+             2e-3 * pull);
+    CHECK(std::abs(j.heldMomentNmm.z) < 1e-3 * pull);
+  }
+  // Tilted by b on its shaft: w^2 (Ia - Id) sin b cos b about an axis
+  // across it, turning with it.
+  const double b = glm::radians(10.0);
+  const double gyro = w * w * (Ia - Id) * std::sin(b) * std::cos(b) * 1e-6;
+  for (const auto& [t, j] : spin(0.0, b)) {
+    INFO("at " << glm::degrees(t) << " deg");
+    CHECK(glm::length(j.forceN) < 1e-9);
+    CHECK_THAT(glm::length(j.momentNmm), WithinAbs(gyro, 2e-3 * gyro));
+    CHECK(std::abs(j.momentNmm.z) < 1e-6 * gyro);
+  }
+}
+
+TEST_CASE("A worst case stands where the run's worst is, per quantity, and "
+          "moves when the mechanism does",
+          "[assembly][reactions][motion]") {
+  const auto chosen = [](SliderCrank& sc, reactions::Quantity q,
+                         const char* mate = "rail") {
+    uint64_t studyId = 0;
+    const motion::Result run = sc.Turn(145, &studyId);
+    ReactionCase c;
+    c.name = "worst";
+    c.request.speedRpm = 3000.0;
+    c.request.hold.push_back({sc.rig.mate["crank pivot"]});
+    c.motionStudy = studyId;
+    c.worst = ReactionCase::Worst{sc.rig.mate[mate], q};
+    const assembly::AssemblyMass mass =
+        assembly::MassProperties(sc.rig.asmDoc, sc.rig.Parts());
+    const reactions::SolvedCase solved = reactions::SolveCase(
+        sc.rig.asmDoc, sc.rig.Parts(), nullptr, c, &mass, &run);
+    // What mate_reactions {study} reads: every sample, the largest.
+    const reactions::Prepared prep = sc.rig.Prepare(c.request);
+    size_t best = 0;
+    double most = -1.0;
+    for (size_t i = 0; i < run.samples.size(); i++) {
+      const reactions::Problem pr = reactions::AtSample(prep, run, i);
+      const reactions::Solution s = reactions::Solve(pr);
+      const size_t k = sc.rig.Row(pr, mate);
+      const double v = reactions::QuantityOf(pr.joints[k], s.joints[k], q);
+      if (v > most * (1.0 + 1e-9) + 1e-12) {
+        most = v;
+        best = i;
+      }
+    }
+    REQUIRE(solved.sample.has_value());
+    CHECK(*solved.sample == best);
+    CHECK(solved.driver == run.samples[best].value);
+    const reactions::WorstAt at =
+        reactions::WorstSample(prep, run, sc.rig.mate[mate], q);
+    CHECK(at.sample == best);
+    CHECK_THAT(at.value, WithinAbs(most, 1e-9 * most));
+    return best;
+  };
+  // The piston's side thrust peaks where the rod leans most against the
+  // piston's inertia; its moment about the rail elsewhere.
+  SliderCrank shortCrank(40.0, 160.0);
+  const size_t side = chosen(shortCrank, reactions::Quantity::Force);
+  CHECK(side != 0);
+  // A longer crank on the same rod moves the instant.
+  SliderCrank longCrank(60.0, 160.0);
+  CHECK(chosen(longCrank, reactions::Quantity::Force) != side);
+  // At the wrist pin the force and the shear (across the pin's Z) are the
+  // same push, so they peak at the same instant: top dead centre.
+  SliderCrank pin(40.0, 160.0);
+  CHECK(chosen(pin, reactions::Quantity::Shear, "wrist pin") ==
+        chosen(pin, reactions::Quantity::Force, "wrist pin"));
+}
+
+TEST_CASE("Inertia at speed and worst cases refuse what they cannot answer",
+          "[assembly][reactions][motion]") {
+  SliderCrank sc;
+  uint64_t studyId = 0;
+  motion::Result run = sc.Turn(73, &studyId);
+  ReactionCase c;
+  c.name = "at speed";
+  c.request.speedRpm = 3000.0;
+  c.request.hold.push_back({sc.rig.mate["crank pivot"]});
+  const auto mass = assembly::MassProperties(sc.rig.asmDoc, sc.rig.Parts());
+  const auto solveMass = [&](const ReactionCase& rc, const motion::Result* rn) {
+    return reactions::SolveCase(sc.rig.asmDoc, sc.rig.Parts(), nullptr, rc,
+                                &mass, rn);
+  };
+  // A speed where the assembly stands: nothing moves.
+  CHECK_THROWS_WITH(solveMass(c, &run), ContainsSubstring("stands at a motion "
+                                                          "study"));
+  c.motionStudy = studyId;
+  c.sample = 5;
+  CHECK_NOTHROW(solveMass(c, &run));
+  // The unit the study's driver is not in.
+  ReactionCase wrong = c;
+  wrong.request.speedRpm.reset();
+  wrong.request.speedMmS = 100.0;
+  CHECK_THROWS_WITH(solveMass(wrong, &run),
+                    ContainsSubstring("speed_rpm, not speed_mm_s"));
+  // An unheld driver: the inertia turns it.
+  ReactionCase unheld = c;
+  unheld.request.hold.clear();
+  CHECK_THROWS_WITH(solveMass(unheld, &run),
+                    ContainsSubstring("mate 'crank pivot'") &&
+                        ContainsSubstring("hold: [{mate:"));
+  // A neighbour across a branch jump, a neighbour the run did not solve.
+  motion::Result jumped = run;
+  jumped.samples[6].branchJump = motion::Sample::BranchJump{};
+  jumped.samples[6].branchJump->name = "crank pin";
+  CHECK_THROWS_WITH(solveMass(c, &jumped), ContainsSubstring("jumped branch") &&
+                                               ContainsSubstring("sample 6"));
+  motion::Result unsolved = run;
+  unsolved.samples[4].solved = false;
+  CHECK_THROWS_WITH(solveMass(c, &unsolved),
+                    ContainsSubstring("neighbouring sample 4"));
+  // A worst case reads every sample: an unsolved one anywhere refuses it.
+  ReactionCase worst = c;
+  worst.worst =
+      ReactionCase::Worst{sc.rig.mate["wrist pin"], reactions::Quantity::Force};
+  CHECK_NOTHROW(solveMass(worst, &run));
+  unsolved.samples[4].solved = true;
+  unsolved.samples[40].solved = false;
+  CHECK_THROWS_WITH(solveMass(worst, &unsolved),
+                    ContainsSubstring("sample 40") &&
+                        ContainsSubstring("worst of the run could be there"));
+  // `hold` on a mate not held; a mate the statics does not have.
+  worst.worst->quantity = reactions::Quantity::Hold;
+  CHECK_THROWS_WITH(solveMass(worst, &run), ContainsSubstring("not held"));
+  worst.worst = ReactionCase::Worst{999, reactions::Quantity::Force};
+  CHECK_THROWS_WITH(solveMass(worst, &run),
+                    ContainsSubstring("carries nothing the statics"));
+  // An unknown quantity, named against the words there are.
+  CHECK_THROWS_WITH(reactions::ParseQuantity("torq"),
+                    ContainsSubstring("force, shear, axial, moment, bending, "
+                                      "torque, hold") &&
+                        ContainsSubstring("'torq'"));
+  CHECK(reactions::ParseQuantity("bending") == reactions::Quantity::Bending);
+  // Both speeds; a speed of nothing.
+  CHECK_THROWS_WITH(reactions::ParseRequest(nlohmann::json::parse(
+                        R"({"speed_rpm": 10, "speed_mm_s": 5})")),
+                    ContainsSubstring("not both"));
+  CHECK_THROWS_WITH(
+      reactions::ParseRequest(nlohmann::json::parse(R"({"speed_rpm": 0})")),
+      ContainsSubstring("above 0"));
+}
+
+TEST_CASE("A worst case and a speed read back as written",
+          "[assembly][reactions][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-reaction-case-worst.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  const std::vector<ReactionCase>& cases = (*loaded)->GetReactionCases();
+  REQUIRE(cases.size() == expect.at("reaction_cases").size());
+  for (size_t i = 0; i < cases.size(); i++) {
+    const nlohmann::json& e = expect.at("reaction_cases").at(i);
+    const ReactionCase& c = cases[i];
+    CHECK(c.id == e.at("id").get<uint64_t>());
+    CHECK(c.name == e.at("name").get<std::string>());
+    CHECK(c.request.gravity == e.at("gravity").get<bool>());
+    CHECK(c.motionStudy == e.at("motion_study").get<uint64_t>());
+    if (e.contains("worst_mate")) {
+      REQUIRE(c.worst.has_value());
+      CHECK(c.worst->mate == e.at("worst_mate").get<uint64_t>());
+      CHECK(reactions::QuantityName(c.worst->quantity) ==
+            e.at("worst_quantity").get<std::string>());
+    } else {
+      CHECK(!c.worst);
+      CHECK(c.sample == e.at("sample").get<size_t>());
+    }
+    CHECK(c.request.speedRpm ==
+          (e.contains("speed_rpm")
+               ? std::optional<double>(e.at("speed_rpm").get<double>())
+               : std::nullopt));
+    CHECK(c.request.speedMmS ==
+          (e.contains("speed_mm_s")
+               ? std::optional<double>(e.at("speed_mm_s").get<double>())
+               : std::nullopt));
+    CHECK(DocumentIO::ReactionCaseFromJson(DocumentIO::ReactionCaseToJson(c)) ==
+          c);
+  }
+  const auto refusal = [](const char* text) {
+    try {
+      (void)DocumentIO::ReactionCaseFromJson(nlohmann::json::parse(text));
+    } catch (const std::exception& e) {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "motion_study": 2, "sample": 3,
+                        "worst": {"mate": 4, "quantity": "force"}})"),
+             ContainsSubstring("not both"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "motion_study": 2,
+                        "worst": {"mate": 4, "quantity": "push"}})"),
+             ContainsSubstring("'push'") && ContainsSubstring("bending"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "speed_rpm": 10,
+                        "speed_mm_s": 5, "motion_study": 2, "sample": 0})"),
+             ContainsSubstring("not both"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "speed_rpm": 10})"),
+             ContainsSubstring("has none"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a",
+                        "worst": {"mate": 4, "quantity": "force"}})"),
+             ContainsSubstring("go together"));
 }

@@ -175,13 +175,25 @@ load for every mate of the part (the placement named by `occurrence` when
 there are several); a mate between two fixed occurrences is left out and
 listed in `skipped`. The supports stay the study's own.
 
+A load case is one instant: every interface of the part in it comes from
+one balanced pose. A part loaded where its mechanism loads it hardest
+takes [worst cases](../assemblies/README.md#worst-cases) --
+`add_worst_reaction_cases` makes one per mate and quantity, at the run's
+worst instant for each -- and this then makes a load case of each; the
+largest stress is in whichever case it is. At a
+[driver speed](../assemblies/README.md#inertia-at-a-driver-speed) the
+neighbours' wrenches include what the parts' inertia does to them, but the
+part's own inertia is not a body load in its study: like its weight, its
+supports take it.
+
 Saved as `mate_reaction` with `assembly`, `reaction_case`, `mate`, `side`
 and `face` when given (format v285). Tests:
 `tests/reaction_loads_smoke.py` (a bar held at its tip and loaded by its
 root mate answers the same stress as a remote load typed in with that
 wrench, its support carries the press, it goes stale when the case moves
 and not when the mate is renamed, the rerun balances; the same on a beam
-study; load cases from reactions), and the readers' refusals in
+study; load cases from reactions; a slider-crank's rod from its worst
+cases at speed), and the readers' refusals in
 `tests/test_mate_reactions.cpp`.
 
 ### Bearing loads

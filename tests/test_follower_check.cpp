@@ -14,9 +14,12 @@
 #include "core/Angles.h"
 #include "core/AssemblySolve.h"
 #include "core/ContactFollower.h"
+#include "core/Conventions.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/FollowerCheck.h"
+#include "core/MateReactions.h"
+#include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/CamProfileFeature.h"
@@ -490,4 +493,98 @@ TEST_CASE("follower check: across the width it sees what the middle cut "
       CHECK_FALSE(off.ok);
     }
   }
+}
+
+TEST_CASE("follower check: a reaction case at speed reads the contact force "
+          "check_followers does",
+          "[follower][contact][reactions]") {
+  // The same derivatives read two ways: check_followers takes q'' off the
+  // contact model at the sample's own angle, a reaction case at speed_rpm
+  // off the neighbouring samples of the stored run. The follower is pushed
+  // onto its cam by 1 g along its slide (acceleration_g, the assembly
+  // accelerating away from the cam), its weight in check_followers' terms;
+  // at 60 cam rpm it never lifts off.
+  Rig t = MakeRig(Lobe(), 3.0);
+  t.parts[2]->GetFeature(1)->SetMaterial("steel");
+  t.parts[3]->GetFeature(0)->SetMaterial("steel");
+  t.parts[2]->Regenerate();
+  t.parts[3]->Regenerate();
+  assembly::Solve(t.asmDoc, t.Resolver());
+  const assembly::AssemblyMass mass =
+      assembly::MassProperties(t.asmDoc, t.Resolver());
+  double m = 0.0; // kg
+  for (const assembly::OccurrenceMass& om : mass.occurrences)
+    if (om.occurrenceId == t.folOcc) {
+      REQUIRE(om.massKnown);
+      m = om.massG / 1000.0;
+    }
+  REQUIRE(m > 0.0);
+  const double g = glm::length(conv::kGravity);
+
+  MotionStudy study;
+  study.name = "turn";
+  study.driverMate = t.axle;
+  study.from = 0.0;
+  study.to = 2.0 * M_PI;
+  study.samples = 361;
+  study.checkClash = false;
+  const uint64_t studyId = t.asmDoc.AddMotionStudy(study);
+  const motion::Result run = motion::Run(
+      t.asmDoc, t.Resolver(), nullptr, *t.asmDoc.FindMotionStudyById(studyId));
+  REQUIRE(run.error.empty());
+
+  const double rpm = 60.0;
+  ReactionCase c;
+  c.name = "at speed";
+  c.request.speedRpm = rpm;
+  c.request.accelerationG = {1.0, 0.0, 0.0};
+  c.request.hold.push_back({t.axle});
+  c.motionStudy = studyId;
+  const reactions::Prepared prep =
+      reactions::Prepare(t.asmDoc, t.Resolver(), nullptr, c.request, &mass);
+
+  // check_followers over the same samples, the follower's mass and the
+  // 1 g along its slide (+X, the slide's +q) as its gravity.
+  follower::Input in;
+  in.model = &t.Model();
+  for (size_t i = 0; i + 1 < run.samples.size(); i++) {
+    const motion::Sample& s = run.samples[i];
+    double a = 0.0, b = 0.0;
+    for (const motion::Sample::MateValue& mv : s.mates) {
+      if (mv.mate == t.axle)
+        a = mv.rotation;
+      if (mv.mate == t.slide)
+        b = mv.offset;
+    }
+    in.samples.push_back({i, s.value, a, b});
+  }
+  in.mass = [&](double) { return follower::MassAt{m, -m * g, 0.0}; };
+  in.speedRpm = rpm;
+  const follower::Report r = follower::Check(in);
+  REQUIRE(r.error.empty());
+  REQUIRE(r.maxForceAt >= 0);
+  double peak = 0.0;
+  for (const follower::SampleOut& o : r.samples)
+    if (o.forceKnown)
+      peak = std::max(peak, std::abs(o.forceB));
+  REQUIRE(peak > m * g);
+  size_t compared = 0;
+  for (const follower::SampleOut& o : r.samples) {
+    if (!o.forceKnown)
+      continue;
+    const reactions::Problem pr = reactions::AtSample(prep, run, o.index);
+    const reactions::Solution s = reactions::Solve(pr);
+    int k = -1;
+    for (size_t j = 0; j < pr.joints.size(); j++)
+      if (pr.joints[j].mate == t.slide)
+        k = static_cast<int>(j);
+    REQUIRE(k >= 0);
+    // What the relation passes along the slide is what holds the follower
+    // against its inertia and the 1 g: the cam's push on it, the force
+    // check_followers names. The slide's +q is its connector's Z.
+    INFO("cam " << o.camDeg << " deg");
+    CHECK_THAT(s.joints[k].relationForceN.z, WithinAbs(o.forceB, 5e-3 * peak));
+    compared++;
+  }
+  CHECK(compared > 300);
 }

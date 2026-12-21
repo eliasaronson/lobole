@@ -769,6 +769,15 @@ cam_deg}), and the reply's `driver_torque` sums every relation's at each
 sample they all have one: what the hand on the crank feels, and its `max`.
 Without a speed there is no force (`forces.checked: false`).
 
+The same derivatives are read the other way by a
+[reaction case at a driver speed](README.md#inertia-at-a-driver-speed):
+there each part's acceleration comes from the neighbouring samples of the
+stored run, and a contact relation carries the follower's inertia as it
+carries any load. On a cam and follower at 60 rpm pushed on by 1 g, the
+relation's reaction along the slide is this F at every sample
+(`tests/test_follower_check.cpp`, "a reaction case at speed reads the
+contact force check_followers does").
+
 Not modelled: friction (in the guide and at the contact), the follower's
 landing after a drop (an impact), and the cam's own inertia. Test:
 `tests/test_follower_check.cpp`, "the contact force holds the follower's

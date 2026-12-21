@@ -445,6 +445,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A reaction case may stand at its motion study run's worst instant: `worst: {mate, quantity}` (one of force, shear, axial, moment, bending, torque, hold) in place of `sample` ([worst cases](../assemblies/README.md#worst-cases)), and its request may carry a steady driver speed, `speed_rpm` or `speed_mm_s` ([inertia at a driver speed](../assemblies/README.md#inertia-at-a-driver-speed)). `sample` beside `worst`, both speeds, a speed on a case with no motion study and an unknown quantity are refused. Golden `assembly/vNEXT-reaction-case-worst` |
 
 ## Paths in a project
 

@@ -1,0 +1,62 @@
+{
+  "format": "designer-document",
+  "version": 306,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Ground",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Crank",
+      "part_id": 3,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": false
+    }
+  ],
+  "mates": [],
+  "reaction_cases": [
+    {
+      "id": 3,
+      "name": "Rod: force at pin",
+      "gravity": true,
+      "hold": [{"mate": 9}],
+      "speed_rpm": 3000.0,
+      "motion_study": 8,
+      "worst": {"mate": 10, "quantity": "force"}
+    },
+    {
+      "id": 4,
+      "name": "Slide at speed",
+      "speed_mm_s": 250.0,
+      "motion_study": 11,
+      "sample": 6
+    },
+    {
+      "id": 5,
+      "name": "Rod: bending at pin",
+      "motion_study": 8,
+      "worst": {"mate": 10, "quantity": "bending"}
+    }
+  ]
+}

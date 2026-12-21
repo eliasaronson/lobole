@@ -424,9 +424,17 @@ The input hash is the mate's solved wrench in each case (its force,
 moment, held components and axis), so the evidence goes stale exactly when
 what the mate carries moves -- a moved pickup, a heavier part, a changed
 case -- and a renamed mate or an edit elsewhere leaves it current. A case
-or mate that is gone leaves it unresolved. Tests:
+or mate that is gone leaves it unresolved. A
+[worst case](../assemblies/README.md#worst-cases) is read as any other: it
+chooses its instant each time it is solved, so when an edit moves the
+peak the wrench read moves and the evidence goes stale, where a case at a
+fixed sample would stay current about an instant that is no longer the
+worst. `quantity` is read by `reactions::ParseQuantity`, which worst cases
+use too. Tests:
 `tests/reaction_loads_smoke.py` (the worst of two cases, its unit, stale
-when a case moves and not when the mate is renamed, the refusals).
+when a case moves and not when the mate is renamed, the refusals; a
+slider-crank's pin on its worst case, stale when a longer crank moves the
+instant).
 
 ### Edge radius
 

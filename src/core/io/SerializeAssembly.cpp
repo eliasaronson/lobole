@@ -895,7 +895,11 @@ json ReactionCaseToJson(const ReactionCase& c) {
   j["name"] = c.name;
   if (c.motionStudy != 0) {
     j["motion_study"] = c.motionStudy;
-    j["sample"] = c.sample;
+    if (c.worst) // vNEXT
+      j["worst"] = {{"mate", c.worst->mate},
+                    {"quantity", reactions::QuantityName(c.worst->quantity)}};
+    else
+      j["sample"] = c.sample;
   }
   return j;
 }
@@ -903,16 +907,16 @@ json ReactionCaseToJson(const ReactionCase& c) {
 ReactionCase ReactionCaseFromJson(const json& j) {
   if (!j.is_object())
     throw std::runtime_error("a reaction case is an object");
-  static const char* kKeys[] = {"id",           "name",           "loads",
-                                "gravity",      "acceleration_g", "hold",
-                                "motion_study", "sample"};
+  static const char* kKeys[] = {
+      "id",           "name",   "loads", "gravity",   "acceleration_g", "hold",
+      "motion_study", "sample", "worst", "speed_rpm", "speed_mm_s"};
   for (auto it = j.begin(); it != j.end(); ++it)
     if (std::none_of(std::begin(kKeys), std::end(kKeys),
                      [&](const char* k) { return it.key() == k; }))
       throw std::runtime_error(
           "unknown reaction case key '" + it.key() +
           "' (accepted: id, name, loads, gravity, acceleration_g, hold, "
-          "motion_study, sample)");
+          "speed_rpm, speed_mm_s, motion_study, sample, worst)");
   ReactionCase c;
   c.id = j.at("id").get<uint64_t>();
   c.name = j.at("name").get<std::string>();
@@ -924,16 +928,47 @@ ReactionCase ReactionCaseFromJson(const json& j) {
   } catch (const std::exception& e) {
     throw std::runtime_error("reaction case '" + c.name + "': " + e.what());
   }
-  if (j.contains("motion_study") != j.contains("sample"))
+  if (j.contains("sample") && j.contains("worst"))
     throw std::runtime_error("reaction case '" + c.name +
-                             "': motion_study and sample go together");
+                             "': it stands at one `sample` or at the run's "
+                             "`worst`, not both");
+  const bool pose = j.contains("sample") || j.contains("worst");
+  if (j.contains("motion_study") != pose)
+    throw std::runtime_error("reaction case '" + c.name +
+                             "': motion_study and sample (or worst) go "
+                             "together");
   if (j.contains("motion_study")) {
     c.motionStudy = j.at("motion_study").get<uint64_t>();
-    c.sample = j.at("sample").get<size_t>();
     if (c.motionStudy == 0)
       throw std::runtime_error("reaction case '" + c.name +
                                "': motion_study is a study id, not 0");
+    if (j.contains("sample"))
+      c.sample = j.at("sample").get<size_t>();
   }
+  if (j.contains("worst")) {
+    const json& w = j.at("worst");
+    if (!w.is_object() || !w.contains("mate") ||
+        !w.at("mate").is_number_unsigned() || !w.contains("quantity") ||
+        !w.at("quantity").is_string() || w.size() != 2)
+      throw std::runtime_error("reaction case '" + c.name +
+                               "': worst is {mate: a mate id, quantity}; "
+                               "got " +
+                               w.dump());
+    ReactionCase::Worst worst;
+    worst.mate = w.at("mate").get<uint64_t>();
+    try {
+      worst.quantity =
+          reactions::ParseQuantity(w.at("quantity").get<std::string>());
+    } catch (const std::exception& e) {
+      throw std::runtime_error("reaction case '" + c.name +
+                               "': worst: " + e.what());
+    }
+    c.worst = worst;
+  }
+  if ((c.request.speedRpm || c.request.speedMmS) && c.motionStudy == 0)
+    throw std::runtime_error("reaction case '" + c.name +
+                             "': a driver speed stands at a motion study, "
+                             "and the case has none");
   return c;
 }
 

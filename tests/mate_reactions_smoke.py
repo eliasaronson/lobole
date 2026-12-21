@@ -195,8 +195,53 @@ def main():
                 loads=[load], hold=[{"mate": pin}], motion_study=study,
                 sample=7)
         refused(d, "mate_reactions", "beside it", case=case, gravity=True)
-        refused(d, "mate_reactions", "no reaction case with id", case=999)
+        refused(d, "mate_reactions", "beside it", case=case, speed_rpm=10.0)
+        refused(d, "mate_reactions", "stands at a motion study",
+                loads=[load], hold=[{"mate": pin}], speed_rpm=10.0)
+        refused(d, "add_reaction_case", "not both", name="x", loads=[load],
+                hold=[{"mate": pin}], motion_study=study, sample=1,
+                worst={"mate": pin, "quantity": "force"})
+        refused(d, "add_reaction_case", "unknown quantity 'push'", name="x",
+                loads=[load], hold=[{"mate": pin}], motion_study=study,
+                worst={"mate": pin, "quantity": "push"})
+        refused(d, "add_reaction_case", "speed_rpm, not speed_mm_s",
+                name="x", loads=[load], hold=[{"mate": pin}],
+                motion_study=study, sample=1, speed_mm_s=10.0)
+        # The worst instants of the lever's mates, kept as cases in one
+        # undo step: the held torque is largest where the lever is level.
+        worst = d.call("add_worst_reaction_cases", motion_study=study,
+                       occurrence="lever", quantities=["force", "hold"],
+                       loads=[load], hold=[{"mate": pin}])
+        names = [c["name"] for c in worst["cases"]]
+        expect(names == ["lever: force at pin", "lever: hold at pin",
+                         "lever: force at end"] and
+               [s["mate"] for s in worst["skipped"]] == [end],
+               f"a case per mate and quantity, the unheld end skipped: "
+               f"{worst}")
+        expect(worst["cases"][0]["sample"] == 0 and
+               worst["cases"][0]["driver_deg"] == 0,
+               f"level, at the run's first sample: {worst['cases'][0]}")
+        expect(len(d.call("list_reaction_cases")["cases"]) == 5,
+               "three cases added")
+        d.call("undo")
         expect(len(d.call("list_reaction_cases")["cases"]) == 2,
+               "one undo step takes all three back")
+        d.call("redo")
+        listed = d.call("list_reaction_cases")["cases"]
+        expect(len(listed) == 5, "redone")
+        refused(d, "add_worst_reaction_cases", "already",
+                motion_study=study, occurrence="lever",
+                quantities=["force"], loads=[load], hold=[{"mate": pin}])
+        refused(d, "add_worst_reaction_cases", "no occurrence",
+                motion_study=study, occurrence="nope", loads=[load],
+                hold=[{"mate": pin}])
+        refused(d, "add_worst_reaction_cases", "mate 'pin'",
+                motion_study=study, occurrence="lever", name="free",
+                loads=[load])
+        expect(len(d.call("list_reaction_cases")["cases"]) == 5,
+               "a refused call adds none")
+        refused(d, "mate_reactions", "no reaction case with id", case=999)
+        expect(len(d.call("list_reaction_cases")["cases"]) == 5,
                "a refused add keeps nothing")
         # Saved and opened again, the cases read back as they were.
         path = os.path.join(tmp, "cases.lob")
@@ -208,8 +253,11 @@ def main():
                f"reopened: {back} against {listed}")
         d.call("remove_reaction_case", id=case)
         expect([c["case"]["name"]
-                for c in d.call("list_reaction_cases")["cases"]] == ["at 60"],
+                for c in d.call("list_reaction_cases")["cases"]][0] == "at 60",
                "removed")
+        expect(back[2]["case"]["worst"] == {"mate": pin,
+                                            "quantity": "force"} and
+               back[2]["sample"] == 0, f"a worst case reopened: {back[2]}")
         print("mate_reactions_smoke: ok")
     finally:
         app.terminate()

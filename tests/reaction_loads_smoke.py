@@ -17,6 +17,14 @@ through a tube on a beam study, and a spread load whose supports carry its
 force. A mate_reaction requirement reads the worst of two cases and goes
 stale when a case moves. Refused calls name what is accepted.
 
+A slider-crank at speed (docs/assemblies/README.md#worst-cases): its rod's
+worst cases from add_worst_reaction_cases load a study of the rod, whose
+stress in the worst case is the one a remote load typed in with
+mate_reactions' wrench at that sample gives. A faster crank makes it stale
+and the rerun's stress grows by w^2; a longer crank moves the worst instant,
+and a requirement on the rod's pin goes stale with it; a renamed mate does
+not.
+
 Skips (exit 77) on a build without Netgen.
 
 Usage: reaction_loads_smoke.py <path-to-designer-binary>
@@ -83,6 +91,8 @@ def main():
         d.call("new_project")
         solid(d)
         beam(d)
+        d.call("new_project")
+        crank(d)
     print("reaction_loads_smoke: ok")
     return 0
 
@@ -295,6 +305,216 @@ def beam(d):
     # About the support: 90 N down at x = 250 and the 900 N*mm.
     expect(abs(held["moment_nmm"][1] - (-(250 * 90) - 900)) < 1e-6 * 250 * 90,
            f"and its moment: {held}")
+
+
+def zframe(d, name, origin, origin_expr=None):
+    f = {"type": "Frame", "name": name, "kind": "explicit", "origin": origin,
+         "z_axis": [0, 0, 1], "x_axis": [1, 0, 0]}
+    if origin_expr:
+        f["origin_expr"] = origin_expr
+    d.call("add_feature", feature=f)
+
+
+def hole(d, x):
+    """The rod's bore at x: its cylindrical face."""
+    els = d.call("list_elements")["bodies"][0]
+    name = [f["name"] for f in els["faces"]
+            if f.get("kind") == "cylinder"
+            and abs(f["centroid"][0] - x) < 1e-6][0]
+    return {"feature_id": els["created_by"], "element": name}
+
+
+def worst_stress(res, names):
+    rows = {c["name"]: c["max_von_mises_mpa"]["value"] for c in res["cases"]}
+    return max((rows[n], n) for n in names)
+
+
+def crank(d):
+    R, L, G = 40.0, 160.0, 800.0
+    d.call("add_part", name="bed")
+    zframe(d, "O", [0, 0, 0])
+    frame(d, "rail", [R + L, 0, 0])
+    d.call("add_part", name="crank")
+    d.call("set_variable", name="crank_r", expression=str(R))
+    zframe(d, "O", [0, 0, 0])
+    zframe(d, "A", [R, 0, 0], ["crank_r", "0", "0"])
+    d.call("add_part", name="rod")
+    shapes.box(d, (-10, -8, 0), (L + 20, 16, 8), "Rod", material="steel")
+    shapes.cylinder(d, (0, 0, 0), "z", 4, 8, "Big bore", mode="cut")
+    shapes.cylinder(d, (L, 0, 0), "z", 4, 8, "Small bore", mode="cut")
+    big, small = hole(d, 0.0), hole(d, L)
+    end = face(d, 0, -10.0)
+    d.call("add_part", name="piston")
+    shapes.box(d, (R + L - 15, -15, -15), (30, 30, 30), "Piston",
+               material="steel")
+    zframe(d, "P", [R + L, 0, 0])
+    frame(d, "rail", [R + L, 0, 0])
+    d.call("add_assembly", name="crank rig")
+    bed = d.call("add_occurrence", part="bed", fixed=True)["id"]
+    cr = d.call("add_occurrence", part="crank")["id"]
+    rod = d.call("add_occurrence", part="rod")["id"]
+    pis = d.call("add_occurrence", part="piston")["id"]
+
+    def mate(name, kind, a, b):
+        return d.call("add_mate", type=kind, name=name, a=a, b=b,
+                      flipped=False)["id"]
+    pivot = mate("pivot", "revolute", {"occurrence": bed, "frame": "O"},
+                 {"occurrence": cr, "frame": "O"})
+    big_end = mate("big end", "revolute", {"occurrence": cr, "frame": "A"},
+                   {"occurrence": rod, "face": big})
+    small_end = mate("small end", "revolute",
+                     {"occurrence": rod, "face": small},
+                     {"occurrence": pis, "frame": "P"})
+    mate("rail", "slider", {"occurrence": bed, "frame": "rail"},
+         {"occurrence": pis, "frame": "rail"})
+    study = d.call("add_motion_study", driver=pivot, **{"from": 0, "to": 360},
+                   samples=73, check_clash=False)["id"]
+    d.call("run_motion_study", study=study)
+
+    # The gas pushing the piston back, and the parts' inertia at speed.
+    gas = [{"occurrence": pis, "point_mm": [R + L, 0, 0],
+            "force_n": [-G, 0, 0], "name": "gas"}]
+    request = {"loads": gas, "hold": [{"mate": pivot}], "speed_rpm": 3000.0}
+    count = len(d.call("list_reaction_cases")["cases"])
+    refused(d, "add_worst_reaction_cases", "unknown quantity 'push'",
+            motion_study=study, occurrence="rod", quantities=["push"],
+            **request)
+    refused(d, "add_worst_reaction_cases", "speed_rpm, not speed_mm_s",
+            motion_study=study, occurrence="rod", loads=gas,
+            hold=[{"mate": pivot}], speed_mm_s=10.0)
+    refused(d, "add_worst_reaction_cases", "mate 'pivot'",
+            motion_study=study, occurrence="rod", loads=gas,
+            speed_rpm=3000.0)
+    out = d.call("add_worst_reaction_cases", motion_study=study,
+                 occurrence="rod", quantities=["force", "shear"], **request)
+    names = [c["name"] for c in out["cases"]]
+    expect(names == ["rod: force at big end", "rod: shear at big end",
+                     "rod: force at small end", "rod: shear at small end"],
+           f"a case per mate and quantity: {names}")
+    # A pin's force and its shear are one push: one instant each pin.
+    expect(len(out["shared_instants"]) >= 2, f"shared: {out}")
+    refused(d, "add_worst_reaction_cases", "already",
+            motion_study=study, occurrence="rod", quantities=["force"],
+            **request)
+    expect(len(d.call("list_reaction_cases")["cases"]) == count + 4,
+           "a refused call adds none")
+    force = {c["mate"]: c for c in out["cases"] if c["quantity"] == "force"}
+    over = d.call("mate_reactions", study=study, **request)
+    for w in over["worst"]:
+        if w["mate"] in force:
+            expect(w["sample"] == force[w["mate"]]["sample"] and
+                   abs(w["value"] - force[w["mate"]]["value"]) <=
+                   1e-9 * w["value"],
+                   f"the case stands where mate_reactions' worst is: {w} "
+                   f"{force[w['mate']]}")
+    listed = {c["case"]["name"]: c for c in
+              d.call("list_reaction_cases")["cases"]}
+    first = listed["rod: force at big end"]
+    expect(first["case"]["worst"] == {"mate": big_end, "quantity": "force"}
+           and first["sample"] == force[big_end]["sample"]
+           and "driver_deg" in first and first["case"]["speed_rpm"] == 3000,
+           f"listed with the instant it chose: {first}")
+    # The rod's pin bound by a requirement on the worst case.
+    rig = [p for p in d.call("list_parts")["parts"]
+           if p["name"] == "crank rig"][0]
+    rid = d.call("add_requirement", name="small end", measure={
+        "kind": "mate_reaction", "document": rig["id"],
+        "case": force[small_end]["id"], "mate": small_end,
+        "quantity": "force"}, bound={"kind": "at_most", "value": 1e6})["id"]
+    req = d.call("check_requirements", ids=[rid])["requirements"][0]
+    expect(req["state"] == "pass" and
+           abs(req["value"] - force[small_end]["value"]) <=
+           1e-9 * req["value"], f"the requirement reads the case: {req}")
+
+    # ---- the rod's study from its worst cases ----------------------------
+    worst = ["rod: force at big end", "rod: force at small end"]
+    d.call("set_active_part", part="rod")
+    # One mesh for both studies, not refined round each one's own peaks:
+    # the comparison is of loads.
+    sid = d.call("add_study", name="Worst")["id"]
+    d.call("set_study", id=sid, mesh_size=4.0, converge="never")
+    d.call("add_load", study=sid, type="fixed", face=end)
+    made = d.call("load_cases_from_reactions", study=sid,
+                  assembly="crank rig", cases=worst)
+    expect(made["cases"] == worst and len(made["loads"]) == 4,
+           f"two load cases, both pins in each: {made}")
+    res = d.call("run_study", id=sid)
+    vm, at = worst_stress(res, worst)
+    # By hand: the wrench at that case's sample, typed in as remote loads.
+    pick = [c for c in out["cases"] if c["name"] == at][0]["sample"]
+    d.call("set_active_part", part="crank rig")
+    pose = d.call("mate_reactions", study=study, sample=pick,
+                  **request)["poses"][0]
+    d.call("set_active_part", part="rod")
+    rows = {m["mate"]: m for m in pose["mates"]}
+    hid = d.call("add_study", name="By hand")["id"]
+    d.call("set_study", id=hid, mesh_size=4.0, converge="never")
+    d.call("add_load", study=hid, type="fixed", face=end)
+    for mid, side, f in [(big_end, "on_b", big), (small_end, "on_a", small)]:
+        w = rows[mid][side]
+        fn = math.sqrt(sum(x * x for x in w["force_n"]))
+        d.call("add_load", study=hid, type="remote", face=f, force_n=fn,
+               direction=[x / fn for x in w["force_n"]],
+               point_mm=w["point_mm"], moment_n_mm=w["moment_n_mm"])
+    hand = d.call("run_study", id=hid)["max_von_mises_mpa"]["value"]
+    expect(vm > 0 and abs(vm - hand) <= 1e-6 * hand,
+           f"the worst case's stress is the one by hand: {vm} vs {hand}")
+
+    # A renamed mate moves nothing the rod carries. (The motion run keys on
+    # the mates as written, names too, so it is run again first.)
+    d.call("set_active_part", part="crank rig")
+    d.call("set_mate", id=big_end, name="crank pin")
+    d.call("run_motion_study", study=study)
+    d.call("set_active_part", part="rod")
+    expect(not study_row(d, sid)["stale"], "a name is not a load")
+
+    # Twice the speed: stale, and four times the inertia. The gas stays,
+    # so the stress grows by less than w^2 and more than w.
+    d.call("set_active_part", part="crank rig")
+    for c in out["cases"]:
+        d.call("set_reaction_case", id=c["id"], speed_rpm=6000.0)
+    d.call("set_active_part", part="rod")
+    expect(study_row(d, sid)["stale"], "a faster crank: stale")
+    vm2, _ = worst_stress(d.call("run_study", id=sid), worst)
+    expect(2.0 * vm < vm2 < 4.0 * vm, f"faster: {vm} -> {vm2}")
+    # With the gas gone, all of it is inertia: exactly w^2.
+    d.call("set_active_part", part="crank rig")
+    for c in out["cases"]:
+        d.call("set_reaction_case", id=c["id"], loads=[], speed_rpm=3000.0)
+    d.call("set_active_part", part="rod")
+    slow, _ = worst_stress(d.call("run_study", id=sid), worst)
+    d.call("set_active_part", part="crank rig")
+    for c in out["cases"]:
+        d.call("set_reaction_case", id=c["id"], speed_rpm=6000.0)
+    d.call("set_active_part", part="rod")
+    fast, _ = worst_stress(d.call("run_study", id=sid), worst)
+    expect(abs(fast / slow - 4.0) < 1e-6, f"w^2: {slow} -> {fast}")
+    d.call("set_active_part", part="crank rig")
+    for c in out["cases"]:
+        d.call("set_reaction_case", id=c["id"], loads=gas, speed_rpm=3000.0)
+
+    # A longer crank moves the worst instant: the gas against the inertia,
+    # which grows with the crank.
+    before = d.call("mate_reactions", case=force[small_end]["id"])
+    d.call("set_active_part", part="crank")
+    d.call("set_variable", name="crank_r", expression="60")
+    d.call("set_active_part", part="crank rig")
+    req = d.call("list_requirements")["requirements"]
+    expect([r for r in req if r["id"] == rid][0]["state"] in
+           ("stale", "unresolved"), f"the requirement moved: {req}")
+    d.call("run_motion_study", study=study)
+    after = d.call("mate_reactions", case=force[small_end]["id"])
+    expect(after["poses"][0]["sample"] != before["poses"][0]["sample"],
+           f"another instant: {before['poses'][0]['sample']} -> "
+           f"{after['poses'][0]['sample']}")
+    req = d.call("check_requirements", ids=[rid])["requirements"][0]
+    rows = {m["mate"]: m for m in after["poses"][0]["mates"]}
+    expect(abs(req["value"] - rows[small_end]["force_magnitude_n"]) <=
+           1e-9 * req["value"], f"the requirement at the new instant: {req}")
+    d.call("set_active_part", part="rod")
+    expect(study_row(d, sid)["stale"], "a longer crank: stale")
+    vm3, _ = worst_stress(d.call("run_study", id=sid), worst)
+    expect(abs(vm3 - vm) > 1e-3 * vm, f"rerun at the new instant: {vm3}")
 
 
 if __name__ == "__main__":

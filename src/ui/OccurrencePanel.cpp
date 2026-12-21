@@ -2702,9 +2702,33 @@ void DrawReactionCasesSection(AppState& state) {
                       : std::string("Some mates share a load the statics "
                                     "cannot split: their shares are the "
                                     "least-norm one");
-    if (c.motionStudy != 0)
-      row.tooltip += "\nAt sample " + std::to_string(c.sample) +
-                     " of motion study " + std::to_string(c.motionStudy);
+    if (c.motionStudy != 0) {
+      const MotionStudy* st = asmDoc.FindMotionStudyById(c.motionStudy);
+      const std::string study =
+          st != nullptr ? "'" + st->name + "'" : std::to_string(c.motionStudy);
+      if (c.worst) {
+        const Mate* mt = asmDoc.FindMateById(c.worst->mate);
+        row.tooltip += std::string("\nAt the largest ") +
+                       reactions::QuantityName(c.worst->quantity) + " at " +
+                       (mt != nullptr ? "'" + mt->name + "'"
+                                      : std::to_string(c.worst->mate)) +
+                       " over motion study " + study;
+        if (solved && solved->sample)
+          row.tooltip += ": sample " + std::to_string(*solved->sample);
+        if (solved && solved->sample)
+          row.tail += "  @" + std::to_string(*solved->sample);
+      } else {
+        row.tooltip += "\nAt sample " + std::to_string(c.sample) +
+                       " of motion study " + study;
+      }
+      if (c.request.speedRpm || c.request.speedMmS) {
+        char speed[64];
+        snprintf(speed, sizeof speed, "\nWith the inertia at %g %s",
+                 c.request.speedRpm ? *c.request.speedRpm : *c.request.speedMmS,
+                 c.request.speedRpm ? "rpm" : "mm/s");
+        row.tooltip += speed;
+      }
+    }
     const ListRowResult res = ListRow(row);
     if (res.clicked)
       ShowReactionCase(state, open == c.id ? 0 : c.id);

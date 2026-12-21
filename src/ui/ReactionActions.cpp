@@ -31,6 +31,12 @@ struct CaseMemo {
   std::map<Key, std::variant<std::shared_ptr<const reactions::SolvedCase>,
                              std::string>>
       solved;
+  // A request's whole run solved, which every worst case on it reads: by
+  // the assembly and what the request and the run are.
+  using RunKey = std::pair<const AssemblyDocument*, uint64_t>;
+  std::map<RunKey, std::variant<std::shared_ptr<const reactions::RunSolve>,
+                                std::string>>
+      runs;
 };
 
 CaseMemo& Memo(AppState& state) {
@@ -39,8 +45,43 @@ CaseMemo& Memo(AppState& state) {
   if (memo.stamp != now) {
     memo.stamp = now;
     memo.solved.clear();
+    memo.runs.clear();
   }
   return memo;
+}
+
+// The run `run` of the case's study solved for its request, shared by the
+// cases that ask the same: null with `why` when it is refused.
+std::shared_ptr<const reactions::RunSolve>
+SolvedRun(AppState& state, const AssemblyDocument& asmDoc,
+          const ReactionCase& c, const motion::Result& run,
+          const assembly::AssemblyMass* mass, std::string* why) {
+  inputhash::Hasher which;
+  which.Json(reactions::RequestJson(c.request));
+  which.U64(c.motionStudy);
+  which.U64(run.inputHash);
+  CaseMemo& memo = Memo(state);
+  const CaseMemo::RunKey key{&asmDoc, which.Digest()};
+  auto it = memo.runs.find(key);
+  if (it == memo.runs.end()) {
+    try {
+      const reactions::Prepared prep =
+          reactions::Prepare(asmDoc, PartResolverFor(state),
+                             AssemblyResolverFor(state), c.request, mass);
+      it = memo.runs
+               .emplace(key, std::make_shared<const reactions::RunSolve>(
+                                 reactions::SolveRun(prep, run)))
+               .first;
+    } catch (const std::exception& e) {
+      it = memo.runs.emplace(key, std::string(e.what())).first;
+    }
+  }
+  if (const auto* s =
+          std::get_if<std::shared_ptr<const reactions::RunSolve>>(&it->second))
+    return *s;
+  if (why != nullptr)
+    *why = std::get<std::string>(it->second);
+  return nullptr;
 }
 
 } // namespace
@@ -78,10 +119,22 @@ SolvedReactionCase(AppState& state, const AssemblyDocument& asmDoc,
         mass = assembly::MassProperties(asmDoc, PartResolverFor(state),
                                         AssemblyResolverFor(state),
                                         LaidUpResolverFor(state));
+      // A worst case reads the whole run, solved once for every case on
+      // the same request; the case itself still refuses what it refuses.
+      std::shared_ptr<const reactions::RunSolve> all;
+      if (c.worst && run != nullptr &&
+          asmDoc.FindMotionStudyById(c.motionStudy) != nullptr) {
+        reactions::CheckSpeed(c.request, asmDoc,
+                              asmDoc.FindMotionStudyById(c.motionStudy));
+        std::string err;
+        all = SolvedRun(state, asmDoc, c, *run, mass ? &*mass : nullptr, &err);
+        if (!all)
+          throw std::runtime_error(err);
+      }
       auto solved =
           std::make_shared<const reactions::SolvedCase>(reactions::SolveCase(
               asmDoc, PartResolverFor(state), AssemblyResolverFor(state), c,
-              mass ? &*mass : nullptr, run));
+              mass ? &*mass : nullptr, run, all.get()));
       it = memo.solved.emplace(key, std::move(solved)).first;
     } catch (const std::exception& e) {
       it = memo.solved.emplace(key, std::string(e.what())).first;

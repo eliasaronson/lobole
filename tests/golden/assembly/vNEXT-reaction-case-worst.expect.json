@@ -1,0 +1,11 @@
+{
+  "reaction_cases": [
+    {"id": 3, "name": "Rod: force at pin", "gravity": true, "hold": [9],
+     "motion_study": 8, "worst_mate": 10, "worst_quantity": "force",
+     "speed_rpm": 3000.0},
+    {"id": 4, "name": "Slide at speed", "gravity": false, "hold": [],
+     "motion_study": 11, "sample": 6, "speed_mm_s": 250.0},
+    {"id": 5, "name": "Rod: bending at pin", "gravity": false, "hold": [],
+     "motion_study": 8, "worst_mate": 10, "worst_quantity": "bending"}
+  ]
+}
