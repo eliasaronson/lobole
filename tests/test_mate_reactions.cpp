@@ -10,6 +10,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "CostCheck.h"
 #include "TestPaths.h"
 #include "core/AssemblySolve.h"
 #include "core/Conventions.h"
@@ -28,10 +29,12 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -515,6 +518,220 @@ TEST_CASE("A plate on four fastened mates is indeterminate: the four are "
   }
   CheckVec(sum, -F, 1e-9 * glm::length(F));
   CheckBalance(s, glm::length(F));
+}
+
+namespace {
+
+// The least-norm answer of the WHOLE system in one matrix, by a different
+// factorization than Solve's: what solving it block by block has to equal.
+// Moments are weighed at `scale` about `centre`, as Solve weighs them.
+std::vector<Eigen::VectorXd> WholeLeastNorm(const reactions::Problem& p) {
+  glm::dvec3 centre(0.0);
+  for (const reactions::Joint& j : p.joints)
+    centre += j.pointMm;
+  for (const reactions::Load& l : p.loads)
+    centre += l.pointMm;
+  centre /= static_cast<double>(p.joints.size() + p.loads.size());
+  double scale = 1.0;
+  for (const reactions::Joint& j : p.joints)
+    scale = std::max(scale, glm::length(j.pointMm - centre));
+  for (const reactions::Load& l : p.loads)
+    scale = std::max(scale, glm::length(l.pointMm - centre));
+  std::map<uint64_t, int> row;
+  for (const reactions::Body& b : p.bodies)
+    if (!b.ground)
+      row.emplace(b.occurrence, static_cast<int>(row.size()));
+  const int rows = 6 * static_cast<int>(row.size());
+  const auto wrench = [&](Eigen::VectorXd& col, uint64_t occ, double sign,
+                          glm::dvec3 f, glm::dvec3 m, glm::dvec3 at) {
+    if (!row.count(occ))
+      return;
+    m += glm::cross(at - centre, f);
+    for (int k = 0; k < 3; k++) {
+      col(6 * row[occ] + k) += sign * f[k];
+      col(6 * row[occ] + 3 + k) += sign * m[k] / scale;
+    }
+  };
+  // Free: a revolute's turn, a ball's three; everything else fastened.
+  const auto carries = [](const reactions::Joint& j, int c) {
+    return !(j.type == MateType::Revolute && c == 5) &&
+           !(j.type == MateType::Ball && c >= 3);
+  };
+  Eigen::MatrixXd A = Eigen::MatrixXd::Zero(rows, 6 * p.joints.size());
+  for (size_t k = 0; k < p.joints.size(); k++)
+    for (int c = 0; c < 6; c++) {
+      const reactions::Joint& j = p.joints[k];
+      if (!carries(j, c))
+        continue;
+      const glm::dvec3 axis = j.axes[c % 3];
+      const glm::dvec3 f = c < 3 ? axis : glm::dvec3(0.0);
+      const glm::dvec3 m = c < 3 ? glm::dvec3(0.0) : axis * scale;
+      Eigen::VectorXd col = Eigen::VectorXd::Zero(rows);
+      wrench(col, j.b, 1.0, f, m, j.pointMm);
+      wrench(col, j.a, -1.0, f, m, j.pointMm);
+      A.col(6 * k + c) = col;
+    }
+  Eigen::VectorXd rhs = Eigen::VectorXd::Zero(rows);
+  for (const reactions::Load& l : p.loads)
+    wrench(rhs, l.occurrence, -1.0, l.forceN, l.momentNmm, l.pointMm);
+  Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> cod(A);
+  cod.setThreshold(1e-9);
+  const Eigen::VectorXd x = cod.solve(rhs);
+  std::vector<Eigen::VectorXd> out;
+  for (size_t k = 0; k < p.joints.size(); k++) {
+    const glm::dmat3& axes = p.joints[k].axes;
+    glm::dvec3 f(0.0), m(0.0);
+    for (int c = 0; c < 3; c++) {
+      f += axes[c] * x(6 * k + c);
+      m += axes[c] * x(6 * k + 3 + c) * scale;
+    }
+    Eigen::VectorXd both(6);
+    both << f.x, f.y, f.z, m.x, m.y, m.z;
+    out.push_back(both);
+  }
+  return out;
+}
+
+// A statics problem written straight down: body 0 is the ground.
+struct Graph {
+  reactions::Problem p;
+  std::mt19937 rng{7};
+  double Uniform(double lo, double hi) {
+    return std::uniform_real_distribution<double>(lo, hi)(rng);
+  }
+  glm::dvec3 Point() {
+    return {Uniform(-500, 500), Uniform(-500, 500), Uniform(-500, 500)};
+  }
+  void Bodies(int n) {
+    for (int i = 0; i < n; i++) {
+      reactions::Body b;
+      b.occurrence = static_cast<uint64_t>(i) + 1;
+      b.name = "body " + std::to_string(i);
+      b.ground = i == 0;
+      p.bodies.push_back(b);
+    }
+  }
+  void Join(int a, int b, MateType type = MateType::Fastened) {
+    reactions::Joint j;
+    j.mate = p.joints.size() + 1;
+    j.name = "mate " + std::to_string(j.mate);
+    j.type = type;
+    j.a = static_cast<uint64_t>(a) + 1;
+    j.b = static_cast<uint64_t>(b) + 1;
+    j.pointMm = Point();
+    const glm::dvec3 z = glm::normalize(Point());
+    const glm::dvec3 x = glm::normalize(glm::cross(z, Point()));
+    j.axes = glm::dmat3(x, glm::cross(z, x), z);
+    p.joints.push_back(j);
+  }
+  void Load(int body) {
+    reactions::Load l;
+    l.occurrence = static_cast<uint64_t>(body) + 1;
+    l.pointMm = Point();
+    l.forceN = Point();
+    l.momentNmm = 100.0 * Point();
+    p.loads.push_back(l);
+  }
+};
+
+} // namespace
+
+TEST_CASE("Solved block by block, the reactions are the whole system's "
+          "least-norm ones",
+          "[assembly][reactions]") {
+  Graph g;
+  g.Bodies(12);
+  // A plate on four mates; from it a tree, a closed loop of revolutes and
+  // welds, a loop on that loop's far body, and a second way to the ground.
+  for (int i = 0; i < 4; i++)
+    g.Join(0, 1);
+  g.Join(1, 2);
+  g.Join(3, 2); // against the walk: a is the far side
+  g.Join(2, 4, MateType::Revolute);
+  g.Join(4, 5);
+  g.Join(5, 2);
+  g.Join(5, 6);
+  g.Join(6, 7, MateType::Ball);
+  g.Join(7, 5);
+  g.Join(7, 5);
+  g.Join(1, 8);
+  g.Join(8, 9, MateType::Revolute);
+  g.Join(9, 0);
+  // Apart from all that, on the ground by one mate, and one no load reaches.
+  g.Join(0, 10);
+  g.Join(11, 0);
+  for (const int b : {3, 4, 6, 7, 8, 10})
+    g.Load(b);
+  const reactions::Solution s = reactions::Solve(g.p);
+  const std::vector<Eigen::VectorXd> whole = WholeLeastNorm(g.p);
+  double size = 0.0;
+  for (const Eigen::VectorXd& w : whole)
+    size = std::max(size, w.norm());
+  for (size_t k = 0; k < g.p.joints.size(); k++) {
+    INFO(g.p.joints[k].name);
+    const glm::dvec3 f(whole[k](0), whole[k](1), whole[k](2));
+    const glm::dvec3 m(whole[k](3), whole[k](4), whole[k](5));
+    CHECK(glm::length(s.joints[k].forceN - f) < 1e-9 * size);
+    CHECK(glm::length(s.joints[k].momentNmm - m) < 1e-9 * size);
+  }
+  // Which are shared: every loop's, and neither the tree's nor the single
+  // mates between.
+  const auto shared = [&](size_t mate) {
+    return s.joints[mate - 1].indeterminate;
+  };
+  for (const size_t mate : {1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+    CHECK(shared(mate));
+  for (const size_t mate : {5, 6, 17, 18})
+    CHECK_FALSE(shared(mate));
+  CHECK(s.joints[17].unloaded);
+  CHECK(s.residualN < 1e-9 * size);
+}
+
+TEST_CASE("A free mate past a loop is refused by its name and its own load",
+          "[assembly][reactions]") {
+  Graph g;
+  g.Bodies(5);
+  g.Join(0, 1);
+  g.Join(1, 2);
+  g.Join(2, 0);
+  g.Join(2, 3, MateType::Revolute); // free, and loaded beyond it
+  g.Join(3, 4);
+  g.Load(4);
+  const reactions::Joint& pin = g.p.joints[3];
+  const reactions::Load& l = g.p.loads[0];
+  const double torque = std::abs(
+      glm::dot(pin.axes[2],
+               l.momentNmm + glm::cross(l.pointMm - pin.pointMm, l.forceN)));
+  char want[64];
+  std::snprintf(want, sizeof want, "with %.6g N*mm", torque);
+  REQUIRE_THROWS_WITH(
+      reactions::Solve(g.p),
+      ContainsSubstring("mate 'mate 4' (revolute, id 4) turns") &&
+          ContainsSubstring(want));
+}
+
+// A frame with ninety parts bolted and welded to it at several points each
+// held run_study 3-4 s on the main thread: every mate is six unknowns, and
+// one matrix of them all was factored whole
+// (docs/assemblies/README.md#mate-reactions).
+TEST_CASE("The reactions of a frame with a hundred parts on it cost "
+          "milliseconds",
+          "[assembly][reactions]") {
+  Graph g;
+  g.Bodies(100);
+  g.Join(0, 1);
+  for (int b = 2; b < 100; b++) {
+    for (int k = 0; k < 5; k++)
+      g.Join(b % 9 == 0 ? b - 1 : 1, b);
+    g.Load(b);
+  }
+  REQUIRE(g.p.joints.size() == 491);
+  const std::clock_t t0 = std::clock();
+  const reactions::Solution s = reactions::Solve(g.p);
+  const double cpu = double(std::clock() - t0) / CLOCKS_PER_SEC;
+  INFO("CPU seconds: " << cpu);
+  CHECK_COST(cpu < 0.5);
+  CheckBalance(s, 1e5);
 }
 
 namespace {

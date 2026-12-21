@@ -1915,7 +1915,15 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   and joints' centre, divided by their spread so every row is in newtons),
   the unknowns the mates' components and one per relation, solved by SVD;
   parts of the assembly the ground separates are solved apart, and one no
-  load reaches is not solved (its rows are `unloaded`, zero). Where the
+  load reaches is not solved (its rows are `unloaded`, zero). Each is
+  solved block by block: the graph of bodies and mates (the ground one
+  node, the mates of a relation tied together) falls into parts that meet
+  in one body, all the load beyond that body crosses it, so a block is
+  solved with it held and hands it the sum of its loads. The answer is the
+  whole system's, the least-norm one included, and the cost is the largest
+  closed loop's, not the assembly's: 99 parts on 491 mates take 1 ms of CPU
+  where one matrix took 2.3 s, on the main thread at every `run_study` that
+  reads a case. Where the
   mates over-constrain the bodies -- two revolutes on one axis, a plate on
   four bolts, any planar loop in 3D (its out-of-plane rows) -- rigid
   statics cannot split the load: the answer is the least-norm one (moments
@@ -2064,7 +2072,9 @@ every case it makes and skips the mates it takes out, and
 `set_reaction_case {configuration: null}` unsets it. Saved as
 `configuration` (format v307).
 
-Tests: `tests/test_mate_reactions.cpp` -- a lever on a pin and a strut,
+Tests: `tests/test_mate_reactions.cpp` -- the blocks' answer against the whole
+system's in one matrix, the cost of a frame with 99 parts on it, a lever
+on a pin and a strut,
 braced to the ground besides: indeterminate under the base, the closed
 form's 40 N and 60 N under the configuration that takes the brace out,
 whichever is active; a case at a sample of a study run under another

@@ -412,6 +412,82 @@ struct DisjointSet {
   void Join(int a, int b) { parent[Find(a)] = Find(b); }
 };
 
+// One closed part of the graph of bodies and mates, solved on its own.
+struct Block {
+  int root = -1;           // the body it hangs from; -1: the ground, or nothing
+  std::vector<int> bodies; // the root left out
+  std::vector<size_t> joints, couplings;
+};
+
+struct GraphEdge {
+  int a = 0, b = 0;
+  int joint = -1; // -1: only says its two ends belong to one block
+};
+
+// The biconnected parts of the graph `edges` draw over `nodes` nodes that
+// reach `start`, each after every part that hangs from it. A part meets the
+// rest of the graph on its way to `start` in one node, its root; the edges
+// of block i are the ones with blockOf[edge] == i.
+std::vector<Block> BlocksFrom(int start, int nodes,
+                              const std::vector<GraphEdge>& edges,
+                              std::vector<int>& blockOf) {
+  std::vector<std::vector<int>> at(nodes);
+  for (size_t e = 0; e < edges.size(); e++) {
+    at[edges[e].a].push_back(static_cast<int>(e));
+    at[edges[e].b].push_back(static_cast<int>(e));
+  }
+  std::vector<Block> out;
+  blockOf.assign(edges.size(), -1);
+  std::vector<int> seen(nodes, 0), low(nodes, 0), open;
+  struct Visit {
+    int node, by; // the edge it was reached by
+    size_t next = 0;
+  };
+  // Tarjan's walk, its stack ours: a chain of mates is as deep as it is long.
+  std::vector<Visit> walk{{start, -1}};
+  int clock = 0;
+  seen[start] = low[start] = ++clock;
+  while (!walk.empty()) {
+    Visit& v = walk.back();
+    if (v.next < at[v.node].size()) {
+      const int e = at[v.node][v.next++];
+      if (e == v.by)
+        continue;
+      const int w = edges[e].a == v.node ? edges[e].b : edges[e].a;
+      if (seen[w] == 0) {
+        open.push_back(e);
+        seen[w] = low[w] = ++clock;
+        walk.push_back({w, e});
+      } else if (seen[w] < seen[v.node]) {
+        open.push_back(e);
+        low[v.node] = std::min(low[v.node], seen[w]);
+      }
+      continue;
+    }
+    const Visit done = v;
+    walk.pop_back();
+    if (walk.empty())
+      break;
+    const int up = walk.back().node;
+    low[up] = std::min(low[up], low[done.node]);
+    if (low[done.node] < seen[up])
+      continue;
+    Block b;
+    b.root = up;
+    std::set<int> in;
+    for (int e = -1; e != done.by;) {
+      e = open.back();
+      open.pop_back();
+      blockOf[e] = static_cast<int>(out.size());
+      in.insert({edges[e].a, edges[e].b});
+    }
+    in.erase(up);
+    b.bodies.assign(in.begin(), in.end());
+    out.push_back(std::move(b));
+  }
+  return out;
+}
+
 } // namespace
 
 Solution Solve(const Problem& problem) {
@@ -517,23 +593,94 @@ Solution Solve(const Problem& problem) {
     return a >= 0 ? sets.Find(a) : b >= 0 ? sets.Find(b) : -1;
   };
 
-  for (const auto& [root, bodies] : components) {
-    std::vector<size_t> joints;
+  // Each of them is solved block by block (docs/assemblies/README.md
+  // #mate-reactions, "The solve"): the graph of its bodies and mates, the
+  // ground one node, falls into parts that meet in one body each. All the
+  // load beyond that body crosses it, so a block is solved with the body it
+  // hangs from held, and hands it the sum of its loads. A mate's column is
+  // opposite on its two bodies, so the held body's rows say nothing the
+  // others do not: the blocks' answers are the whole system's, the
+  // least-norm one included, at a cost of the largest loop instead of the
+  // whole assembly's.
+  std::map<int, std::vector<Block>> blocksOf; // by component
+  {
+    const int groundNode = static_cast<int>(nb);
+    const auto node = [&](uint64_t occ) {
+      const int i = indexOf(occ);
+      return i < 0 ? groundNode : i;
+    };
+    std::vector<GraphEdge> edges;
     for (size_t k = 0; k < problem.joints.size(); k++)
-      if (componentOfJoint(problem.joints[k]) == root)
-        joints.push_back(k);
-    std::vector<size_t> couplings;
+      if (const int a = node(problem.joints[k].a),
+          b = node(problem.joints[k].b);
+          a != b)
+        edges.push_back({a, b, static_cast<int>(k)});
+    // A relation's mates are solved together: a ring through their bodies,
+    // each once (a ring that passes the ground twice ties nothing).
+    for (const Coupling& c : problem.couplings) {
+      std::set<int> through;
+      for (const Coupling::Term& t : c.terms)
+        through.insert(
+            {node(problem.joints[t.joint].a), node(problem.joints[t.joint].b)});
+      const std::vector<int> ring(through.begin(), through.end());
+      for (size_t i = 0; i < ring.size() && ring.size() > 1; i++)
+        edges.push_back({ring[i], ring[(i + 1) % ring.size()]});
+    }
+    std::vector<int> blockOf;
+    std::vector<Block> blocks =
+        BlocksFrom(groundNode, groundNode + 1, edges, blockOf);
+    std::vector<int> ofJoint(problem.joints.size(), -1);
+    for (size_t e = 0; e < edges.size(); e++)
+      if (edges[e].joint >= 0 && blockOf[e] >= 0) {
+        ofJoint[edges[e].joint] = blockOf[e];
+        blocks[blockOf[e]].joints.push_back(edges[e].joint);
+      }
     for (size_t k = 0; k < problem.couplings.size(); k++) {
       const Coupling& c = problem.couplings[k];
-      if (!c.terms.empty() &&
-          componentOfJoint(problem.joints[c.terms[0].joint]) == root)
-        couplings.push_back(k);
+      if (!c.terms.empty() && ofJoint[c.terms[0].joint] >= 0)
+        blocks[ofJoint[c.terms[0].joint]].couplings.push_back(k);
     }
-    if (componentLoad[root] == 0.0) {
-      for (const size_t k : joints)
-        out.joints[k].unloaded = true;
-      continue;
+    for (Block& b : blocks) {
+      if (b.root == groundNode)
+        b.root = -1;
+      blocksOf[sets.Find(b.bodies.front())].push_back(std::move(b));
     }
+    // What no mate ties to the ground has no body to hang from: whole.
+    for (const auto& [root, bodies] : components) {
+      if (blocksOf.count(root))
+        continue;
+      Block whole;
+      whole.bodies = bodies;
+      for (size_t k = 0; k < problem.joints.size(); k++)
+        if (componentOfJoint(problem.joints[k]) == root)
+          whole.joints.push_back(k);
+      for (size_t k = 0; k < problem.couplings.size(); k++) {
+        const Coupling& c = problem.couplings[k];
+        if (!c.terms.empty() &&
+            componentOfJoint(problem.joints[c.terms[0].joint]) == root)
+          whole.couplings.push_back(k);
+      }
+      blocksOf[root].push_back(std::move(whole));
+    }
+  }
+
+  // The load on each body, and what the blocks solved so far hand it.
+  Eigen::VectorXd onBody = Eigen::VectorXd::Zero(6 * static_cast<int>(nb));
+  for (const Load& l : problem.loads)
+    AddWrench(onBody, indexOf(l.occurrence), 1.0, l.forceN, l.momentNmm,
+              l.pointMm, fr);
+  std::map<int, double> loadNorm; // by component, of the loads as given
+  for (const auto& [root, bodies] : components) {
+    double sum = 0.0;
+    for (const int b : bodies)
+      sum += onBody.segment(6 * b, 6).squaredNorm();
+    loadNorm[root] = std::sqrt(sum);
+  }
+
+  const auto solveBlock = [&](const Block& block, double componentNorm) {
+    const std::vector<int>& bodies = block.bodies;
+    const std::vector<size_t>& joints = block.joints;
+    const std::vector<size_t>& couplings = block.couplings;
 
     // Local row numbering.
     std::unordered_map<int, int> local;
@@ -541,7 +688,7 @@ Solution Solve(const Problem& problem) {
       local[bodies[i]] = static_cast<int>(i);
     const auto row = [&](uint64_t occ) {
       const int g = indexOf(occ);
-      return g < 0 ? -1 : local.at(g);
+      return g < 0 || g == block.root ? -1 : local.at(g);
     };
     const int rows = 6 * static_cast<int>(bodies.size());
 
@@ -584,16 +731,22 @@ Solution Solve(const Problem& problem) {
       }
 
     Eigen::VectorXd loads = Eigen::VectorXd::Zero(rows);
-    for (const Load& l : problem.loads) {
-      const int g = indexOf(l.occurrence);
-      if (g >= 0 && local.count(g))
-        AddWrench(loads, local.at(g), 1.0, l.forceN, l.momentNmm, l.pointMm,
-                  fr);
+    for (size_t i = 0; i < bodies.size(); i++) {
+      const int r = 6 * static_cast<int>(i);
+      loads.segment(r, 6) = onBody.segment(6 * bodies[i], 6);
+      if (block.root >= 0)
+        onBody.segment(6 * block.root, 6) += loads.segment(r, 6);
     }
     const Eigen::VectorXd rhs = -loads;
+    // What rounding is measured against: the component's loads, since a
+    // block whose own cancel is left with their noise.
+    const double loadScale = std::max(rhs.norm(), componentNorm);
 
-    Eigen::BDCSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeFullU |
-                                              Eigen::ComputeFullV);
+    // Thin: the null spaces are read off what the range leaves. Two bodies
+    // welded at eighty points are 480 unknowns in 6 equations, and the full
+    // V of a frame of them was seconds.
+    Eigen::BDCSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeThinU |
+                                              Eigen::ComputeThinV);
     const Eigen::VectorXd& sv = svd.singularValues();
     const double smax = sv.size() > 0 ? sv(0) : 0.0;
     int rank = 0;
@@ -605,10 +758,9 @@ Solution Solve(const Problem& problem) {
     // A free motion the loads do work on: the part of the loads no
     // combination of mate reactions can answer.
     const Eigen::MatrixXd& U = svd.matrixU();
-    Eigen::VectorXd unbalanced = Eigen::VectorXd::Zero(rows);
-    for (int i = rank; i < rows; i++)
-      unbalanced += U.col(i) * U.col(i).dot(rhs);
-    if (unbalanced.norm() > 1e-9 * std::max(rhs.norm(), 1e-12)) {
+    Eigen::VectorXd unbalanced = rhs;
+    unbalanced -= U.leftCols(rank) * (U.leftCols(rank).transpose() * rhs);
+    if (unbalanced.norm() > 1e-9 * std::max(loadScale, 1e-12)) {
       // The motion: u. The loads' work along it, N*mm, and what each free
       // DOF moves by along it (mm, or rad).
       const Eigen::VectorXd& u = unbalanced;
@@ -676,9 +828,11 @@ Solution Solve(const Problem& problem) {
     // Which unknowns the least norm chose among: the null space of A.
     std::vector<bool> shared(cols, false);
     if (rank < cols) {
+      // The rows of a whole V are unit vectors: what the range's columns
+      // leave of one is its share of the null space (squared, > 1e-6²).
       const Eigen::MatrixXd& V = svd.matrixV();
       for (int u = 0; u < cols; u++)
-        if (V.row(u).tail(cols - rank).norm() > 1e-6)
+        if (1.0 - V.row(u).head(rank).squaredNorm() > 1e-12)
           shared[u] = true;
     }
 
@@ -699,7 +853,7 @@ Solution Solve(const Problem& problem) {
         const Coupling& c = problem.couplings[un.index];
         // b's term is -1: what the contact puts on b's DOF is -amount.
         const double onB = -amount;
-        if (c.push != 0 && c.push * onB < -1e-9 * std::max(rhs.norm(), 1.0))
+        if (c.push != 0 && c.push * onB < -1e-9 * std::max(loadScale, 1.0))
           Refuse("relation '" + c.name +
                  "' (contact): under these loads the follower lifts off its "
                  "cam -- holding it there would take " +
@@ -740,6 +894,17 @@ Solution Solve(const Problem& problem) {
             out.joints[t.joint].indeterminate = true;
         }
       }
+    }
+  };
+  for (const auto& [root, bodies] : components) {
+    const std::vector<Block>& blocks = blocksOf.at(root);
+    for (const Block& block : blocks) {
+      if (componentLoad[root] != 0.0) {
+        solveBlock(block, loadNorm[root]);
+        continue;
+      }
+      for (const size_t k : block.joints)
+        out.joints[k].unloaded = true;
     }
   }
 
