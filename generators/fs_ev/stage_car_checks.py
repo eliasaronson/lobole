@@ -202,9 +202,12 @@ def bom(d, data, out_dir):
         "combined_order_codes": len(cb["combined"]),
         "negative_controls_found": cb["negative_controls_found"]},
         "the cost BOM one purchase a row, sorted made then bought, by "
-        "part: no bought row counts more than one item in its name or "
-        "order code (a run by the metre is one purchase); the negative "
-        "controls ('the pair', 'two a motor', '(x 3)') are found",
+        "part: a model part that holds several purchases (a bearing pair, "
+        "a set of clips, a pack's cells) written as its purchases, each "
+        "its order code and count (ccbom_rows); no bought row counts more "
+        "than one item in its name or order code (a run by the metre is "
+        "one purchase); the negative controls ('the pair', 'two a motor', "
+        "'(x 3)') are found",
         by="stage_car (BOM)"))
 
 
@@ -253,6 +256,80 @@ PURCHASE_CONTROLS = (
 )
 
 
+# S 3.4.1: a model part that stands for more than one purchase (a bearing
+# pair, a set of clips, a pack's cells) is written to the cost BOM as its
+# purchases: each its order code and how many one model part holds, or a
+# run by the metre. Keyed by the part's name less its hand; the counts are
+# the generator's (a set's from its mass and the one item's, as the
+# generator weighs it).
+def _set_of(per_g):
+    return lambda r: max(1, round(float(r["unit_mass_g"] or 0.0) / per_g))
+
+
+def _ccbom_purchases():
+    import fs_systems as SY
+    import fs_systems_calc as SC
+    return {
+        "bearings_FL": [("SKF 71816 CDGB/P4", 1), ("SKF 61814-2RS1", 1)],
+        "bearings_RL": [("SKF 71816 CDGB/P4", 1), ("SKF 61814-2RS1", 1)],
+        "Motor coolant fittings (3/8 in x G 1/8), front": [
+            ("3/8 in hose tail, G 1/8 male, 90 deg elbow (6061, anodised)",
+             2)],
+        "Motor coolant fittings (3/8 in x G 1/8), rear": [
+            ("3/8 in hose tail, G 1/8 male, 90 deg elbow (6061, anodised)",
+             2)],
+        "TSAC maintenance plug (Amphenol SurLok Plus)": [
+            ("SLPPA08BSR (SurLok Plus 8 mm plug)", 1),
+            ("SLPRA08BSR (SurLok Plus 8 mm receptacle)", 1)],
+        "Rear wing stay rod ends (SKF SAKAC 6 M)": [
+            ("SAKAC 6 M (right-hand thread)", 2),
+            ("SALKAC 6 M (left-hand thread)", 2)],
+        "LV battery cells (A123 ANR26650M1B, 8s5p)": [
+            ("ANR26650M1B (300832-001)", 40)],
+        "Hose clamps (worm drive)": [
+            ("worm-drive hose clamp, 9 mm W4 band, sized to its hose",
+             _set_of(SY.CLAMP_G))],
+        # the leads' bodies inside the frame: three cores by the metre
+        "Phase cables (LAPP OLFLEX HV EV T6, orange)": [
+            ("OLFLEX HV EV T6 FHLR2GCB2G 1x4 mm2 (550000000806)",
+             lambda r: 1, lambda r: round(3.0 * float(r["unit_mass_g"]) /
+                                          SC.CABLE["hv_phase"]["kg_m"], 0))],
+    }
+
+
+def ccbom_rows(rows):
+    """The cost BOM's rows: each BOM row, or its purchases
+    (_ccbom_purchases; a P-clip set by its clips' mass, as fs_systems.clip
+    weighs one)."""
+    import re as re_
+    table = _ccbom_purchases()
+    out = []
+    for r in rows:
+        name = re_.sub(r" \(mirrored\)$", "", r["part"])
+        spec = table.get(name)
+        mc = re_.match(r"^P-clip (\d+) mm$", name)
+        if spec is None and mc:
+            per = 8.4 if int(mc.group(1)) < 18 else 12.0
+            spec = [(f"HellermannTyton ALU series P-clip, {mc.group(1)} mm",
+                     _set_of(per))]
+        if spec is None or r.get("source") != "bought":
+            out.append(r)
+            continue
+        q = float(r.get("quantity") or 1)
+        for k, item in enumerate(spec):
+            code, n = item[0], item[1]
+            n = n(r) if callable(n) else n
+            # (the model part's mass is the BOM's; a purchase's own is not
+            # split from it here)
+            row = dict(r, part=f"{r['part']} [{k + 1}]", part_number=code,
+                       quantity=str(int(round(q * n))), unit_mass_g="")
+            if len(item) > 2:
+                row["length_mm"] = str(item[2](r))
+                row["quantity"] = "1"
+            out.append(row)
+    return out
+
+
 def cost_bom(path, out_path):
     """S 3.4.1: the cost BOM as one purchase a row, sorted (made, then
     bought; by part within each): `fs_ev_cost_bom.csv` written from the
@@ -263,6 +340,7 @@ def cost_bom(path, out_path):
         rows = list(csv.DictReader(fh))
     rows = [r for r in rows if (r.get("part") or "").strip() and
             r.get("part") != "total"]
+    rows = ccbom_rows(rows)
     key = (lambda r: ({"made": 0, "bought": 1}.get(r.get("source"), 2),
                       r["part"].casefold(), r.get("hand") or ""))
     rows_sorted = sorted(rows, key=key)
