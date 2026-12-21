@@ -213,6 +213,19 @@ def main():
                <= 1e-5 * fitted["distance"],
                f"distance {looked['distance']} against {fitted['distance']}")
 
+        phase("a closed project is let go of by the renderers")
+        # With no window nothing draws again until something looks: what was
+        # drawn last stayed in the renderers -- 1 GB of the FS car -- however
+        # long the instance then served projects nobody looked at.
+        let_go = lambda: app.log().count(  # noqa: E731
+            "of the closed project let go")
+        before, drawn = let_go(), syncs()
+        d.call("new_project")
+        expect(let_go() == before + 1, "the drawn meshes went with it")
+        d.call("new_project")
+        expect(let_go() == before + 1, "and there were none left to go")
+        expect(syncs() == drawn, "nothing was projected for it")
+
     phase("COST: the lazy mode costs what a mode that cannot render costs")
     # Pairs, alternating, so a machine getting busier mid-run loads both.
     lazy, none = [], []

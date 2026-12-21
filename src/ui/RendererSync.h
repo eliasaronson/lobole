@@ -136,6 +136,12 @@ void FinishTessellationJobs(AppState& state);
 // RenderMeshesCurrent() rather than assuming.
 void SyncRenderersToDocument(AppState& state);
 
+// Takes the document drawn last out of the renderers, for a project that
+// closes: headless, nothing draws again until something looks, and the
+// closed project's meshes, outlines and pick meshes stayed until then (the
+// FS car's: 1 GB; docs/architecture.md#a-closed-project-is-let-go).
+void LetGoOfDrawnProject(AppState& state);
+
 // Are `documentMeshes` (and the picking data beside them) the projection of
 // the CURRENT tab at its CURRENT version? False when nothing has been
 // projected yet, when an edit has landed since, and always without a

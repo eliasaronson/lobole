@@ -691,6 +691,14 @@ its turn in the same round now (`inputhash::ForgetUnheldShapeDigests`,
 counting the other two memos' handles and counted by them): 4 MB in use
 and 107 MB RSS after each frame open, 20 MB and 298 MB after the car.
 
+**What was drawn goes too** (`ui::LetGoOfDrawnProject`): a renderer holds
+the meshes, outlines and pick meshes of the document drawn last until the
+next projection takes them out, and [headless](rendering/README.md#headless-mode-and-lazy-projection)
+that is when something looks. A project drawn once and closed stayed in
+memory however long the instance then served others -- 1.09 GB in use and
+1.75 GB RSS after the car was drawn and closed, 38 MB and 259 MB when it was
+opened, edited and closed undrawn. `lazy_renderer_smoke` counts it.
+
 **And as the session goes.** The same entries pile up while a project is
 open: an edit or a solve replaces shapes, and the memos are then the last
 to hold the old ones -- with the triangulation a draw wrote into them --

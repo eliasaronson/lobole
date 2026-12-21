@@ -267,6 +267,44 @@ bool RenderMeshesCurrent(AppState& state) {
   return active && *active == state.gpu.syncedDocumentVersion;
 }
 
+// Everything of the document drawn last, out of the renderers.
+static void RemoveDrawnDocument(AppState& state) {
+  for (const auto& m : state.gpu.documentMeshes) {
+    state.meshRenderer->RemoveMesh(m.meshId);
+    if (state.outlineRenderer)
+      state.outlineRenderer->RemoveMesh(m.outlineId);
+    if (state.faceSelector)
+      state.faceSelector->RemoveMesh(m.meshId);
+  }
+  state.gpu.documentMeshes.clear();
+  // Section caps live outside documentMeshes (no outline/pick, and they must
+  // not disturb the body↔index alignment); remove them on every resync.
+  for (const AppState::GpuProjection::SectionCapMesh& cap :
+       state.gpu.sectionCapMeshes)
+    state.meshRenderer->RemoveMesh(cap.meshId);
+  state.gpu.sectionCapMeshes.clear();
+  state.gpu.sectionCapLeaves.clear();
+  // So are a job's fixtures.
+  for (const uint32_t id : state.gpu.fixtureInstances)
+    state.meshRenderer->RemoveInstance(id);
+  state.gpu.fixtureInstances.clear();
+  // The topology shape-guide ghost is likewise rebuilt each resync.
+  if (state.gpu.topoGhostInstance) {
+    state.meshRenderer->RemoveMesh(state.gpu.topoGhostInstance);
+    state.gpu.topoGhostInstance = 0;
+  }
+}
+
+void LetGoOfDrawnProject(AppState& state) {
+  if (!state.meshRenderer || state.renderer.lost)
+    return;
+  if (!state.gpu.documentMeshes.empty())
+    LOG_INFO("Rendering: {} mesh(es) of the closed project let go",
+             state.gpu.documentMeshes.size());
+  RemoveDrawnDocument(state);
+  state.gpu.syncedDocumentVersion = UINT64_MAX;
+}
+
 void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
   // The section cuts reach the PICK from here, every frame and ahead of both
   // gates below: the cut is a fragment discard, so without them a pick lands
@@ -332,30 +370,7 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
   if (!state.assembly)
     CancelTessellationJobs(state);
 
-  for (const auto& m : state.gpu.documentMeshes) {
-    state.meshRenderer->RemoveMesh(m.meshId);
-    if (state.outlineRenderer)
-      state.outlineRenderer->RemoveMesh(m.outlineId);
-    if (state.faceSelector)
-      state.faceSelector->RemoveMesh(m.meshId);
-  }
-  state.gpu.documentMeshes.clear();
-  // Section caps live outside documentMeshes (no outline/pick, and they must
-  // not disturb the body↔index alignment); remove them on every resync.
-  for (const AppState::GpuProjection::SectionCapMesh& cap :
-       state.gpu.sectionCapMeshes)
-    state.meshRenderer->RemoveMesh(cap.meshId);
-  state.gpu.sectionCapMeshes.clear();
-  state.gpu.sectionCapLeaves.clear();
-  // So are a job's fixtures.
-  for (const uint32_t id : state.gpu.fixtureInstances)
-    state.meshRenderer->RemoveInstance(id);
-  state.gpu.fixtureInstances.clear();
-  // The topology shape-guide ghost is likewise rebuilt each resync.
-  if (state.gpu.topoGhostInstance) {
-    state.meshRenderer->RemoveMesh(state.gpu.topoGhostInstance);
-    state.gpu.topoGhostInstance = 0;
-  }
+  RemoveDrawnDocument(state);
 
   // A drawing tab has no 3D geometry — the meshes were just cleared and the
   // sheet renders through the 2D viewport overlay (DrawSheet). Nothing more.
