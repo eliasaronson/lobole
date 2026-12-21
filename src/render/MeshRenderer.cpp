@@ -554,8 +554,8 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
 
       // One look over [firstIndex, firstIndex + count): the main draw, then
       // the additional selected ranges (multi-select on one instance) —
-      // re-drawn with only that range highlighted: an equal depth passes, which
-      // lets the identical geometry pass, and the 0xFFFFFFFF hover-slot
+      // re-drawn with only that range highlighted: an equal depth passes, so
+      // the identical geometry does, and the 0xFFFFFFFF hover-slot sentinel
       // sentinel makes the fragment stage DISCARD everything outside the range
       // (a plain redraw would overwrite the other ranges' tint). Selection
       // counts are small, so the extra draws are cheap. The highlight ranges
