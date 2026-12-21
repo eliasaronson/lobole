@@ -1141,20 +1141,27 @@ bool SaveNeedsDigests(ui::AppState& state) {
 }
 } // namespace
 
+namespace {
+// open_project waits off the frame (OpenWait); a path that is not a string
+// is refused by the handler, as ever.
+std::unique_ptr<Parking> ParkOpenRequest(const std::string& m,
+                                         const RpcParams& p) {
+  if (m != "open_project" || !p.raw_view().is_object() ||
+      !p.raw_view().contains("path") || !p.raw_view().at("path").is_string())
+    return nullptr;
+  const std::string path = p.raw_view().at("path").get<std::string>();
+  // Asked now, before the open replaces what it compares against.
+  return std::make_unique<OpenWait>(path, Autosaver::HasNewerAutosave(path));
+}
+} // namespace
+
 std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
                                            const std::string& m, RpcParams& p) {
   if (m == "save_project")
     return SaveNeedsDigests(state) ? std::make_unique<SaveDigestsWait>()
                                    : nullptr;
-  if (m == "open_project") {
-    // A path that is not a string is refused by the handler, as ever.
-    if (!p.raw_view().is_object() || !p.raw_view().contains("path") ||
-        !p.raw_view().at("path").is_string())
-      return nullptr;
-    const std::string path = p.raw_view().at("path").get<std::string>();
-    // Asked now, before the open replaces what it compares against.
-    return std::make_unique<OpenWait>(path, Autosaver::HasNewerAutosave(path));
-  }
+  if (std::unique_ptr<Parking> open = ParkOpenRequest(m, p))
+    return open;
   if (m != "import_step" || !state.document)
     return nullptr; // without a part, the ordinary gate refuses it
   OffFrameImport slot;

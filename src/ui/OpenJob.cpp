@@ -104,7 +104,16 @@ bool StartOpenProject(AppState& state, const std::string& path,
     // OCC's signal handler is per thread: without it a fault in a rebuild is
     // a raw SIGSEGV instead of the Standard_Failure the loader catches.
     ArmOccSignalHandlers();
-    job->result = ReadProject(job->path, &job->progress);
+    // What escapes the read is its failure, as it was on the main thread:
+    // a path the filesystem refuses (a name too long) throws from
+    // std::filesystem, and uncaught here it ended the process.
+    try {
+      job->result = ReadProject(job->path, &job->progress);
+    } catch (const std::exception& e) {
+      job->result = std::unexpected(std::string(e.what()));
+    } catch (...) {
+      job->result = std::unexpected(std::string("the read failed"));
+    }
     raw->done.store(true); // last: the result is visible before this
   });
   bg->finish = [job, raw](AppState& s) { return Finish(s, job, *raw); };
