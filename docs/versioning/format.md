@@ -439,6 +439,7 @@ here; the golden corpus and git history cover them.
 | 306 | A reaction case may stand at its motion study run's worst instant: `worst: {mate, quantity}` (one of force, shear, axial, moment, bending, torque, hold) in place of `sample` ([worst cases](../assemblies/README.md#worst-cases)), and its request may carry a steady driver speed, `speed_rpm` or `speed_mm_s` ([inertia at a driver speed](../assemblies/README.md#inertia-at-a-driver-speed)). `sample` beside `worst`, both speeds, a speed on a case with no motion study and an unknown quantity are refused. Golden `assembly/v306-reaction-case-worst` |
 | 307 | A reaction case may name the `configuration` it is solved under, an id or 0 for the base: the mates, relations and occurrences that carry its loads ([a case's configuration](../assemblies/README.md#a-cases-configuration)). Absent, a case on a motion study is solved under the study's configuration, one where the assembly stands under the active one. A value that is not an id is refused. Golden `assembly/v307-reaction-case-configuration` |
 | 308 | A part may carry `datum_features` [{`id`, `letter`, `ref`}] and `geometric_tolerances` [{`id`, `refs` [faces], `symbol`, `tolerance_mm`, `diameter?`, `modifier?`, `datums?`}], each written only when the part has any ([geometric tolerances](../tolerances/README.md#geometric-tolerances)); a drawing's datum or fcf note may carry `gdt`, the id of the part's datum feature or frame it draws ([a note on a model frame](../drawings/README.md#a-note-on-a-model-frame)). A letter ISO 5459 leaves out or used twice, a frame ISO 1101 cannot write or naming a letter the part has no datum feature for, and `gdt` on any other note are refused; an older build refuses the keys. Goldens `v308-geometric-tolerances`, `drawing/v308-gdt-note` |
+| 309 | **A thermal load that is a field of position** ([the thermal load](../simulation/README.md#the-thermal-load-on-a-static-study)): a static study's `thermal_load` may be `{field_c, stress_free_c}`, `field_c` the text of an expression of `x_mm`, `y_mm` and `z_mm` (a node's coordinates in the part's frame) and the document's variables. Exactly one of `from_study`, `uniform_c` and `field_c` is there. Golden `v309-thermal-field`. |
 
 ## Pending changes
 
@@ -448,7 +449,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | **A thermal load that is a field of position** ([the thermal load](../simulation/README.md#the-thermal-load-on-a-static-study)): a static study's `thermal_load` may be `{field_c, stress_free_c}`, `field_c` the text of an expression of `x_mm`, `y_mm` and `z_mm` (a node's coordinates in the part's frame) and the document's variables. Exactly one of `from_study`, `uniform_c` and `field_c` is there. Golden `vNEXT-thermal-field`. |
 
 ## Paths in a project
 

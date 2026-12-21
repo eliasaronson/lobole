@@ -2511,7 +2511,7 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             for (int k = 0; k < 3; ++k)
               CHECK(l->point[k] == row[2][k].get<double>());
           }
-        // vNEXT: a thermal load that is a field, [study, text, stress-free].
+        // v309: a thermal load that is a field, [study, text, stress-free].
         if (expect.contains("thermal_fields"))
           for (const nlohmann::json& row : expect.at("thermal_fields")) {
             const fem::Study* st = sim.FindStudy(row[0].get<uint64_t>());

@@ -3095,7 +3095,7 @@ same strain.
   it, and the input hash takes the thermal study's definition, never its
   result, so there is no digest to go stale. The thermal study must load
   the same bodies, refused otherwise, naming both sets.
-- **`field_c` is a temperature that depends on where you are** (vNEXT): the
+- **`field_c` is a temperature that depends on where you are** (v309): the
   text of an expression of `x_mm`, `y_mm` and `z_mm`, a node's coordinates
   in the part's frame, and of the document's variables, in degrees C
   (`20 + 0.5*z_mm`). It is read at every node of the mesh

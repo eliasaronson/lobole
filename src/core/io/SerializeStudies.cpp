@@ -264,7 +264,7 @@ json StudyToJson(const fem::Study& s) {
     json t = json::object();
     if (tl.kind == fem::ThermalLoad::Kind::FromStudy)
       t["from_study"] = tl.fromStudy;
-    else if (tl.kind == fem::ThermalLoad::Kind::Field) // vNEXT
+    else if (tl.kind == fem::ThermalLoad::Kind::Field) // v309
       t["field_c"] = tl.fieldC;
     else
       t["uniform_c"] = tl.uniformC;
@@ -726,7 +726,7 @@ fem::Study StudyFromJson(const json& j) {
     if (t.contains("from_study")) {
       tl.kind = fem::ThermalLoad::Kind::FromStudy;
       tl.fromStudy = t.at("from_study").get<uint64_t>();
-    } else if (t.contains("field_c")) { // vNEXT
+    } else if (t.contains("field_c")) { // v309
       if (!t.at("field_c").is_string())
         throw std::runtime_error("study thermal_load field_c is the text of "
                                  "an expression");
