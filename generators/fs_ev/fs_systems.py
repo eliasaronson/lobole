@@ -4993,14 +4993,15 @@ def harness(D, g, info):
             # the steering moves the gland along it could only be taken by
             # folding (30.8 mm against 43.2); leaving forward it hangs in a
             # loop ahead of the motor that the lock and the travel open and
-            # close (the app's route over the motion: README "The harness")
-            G2 = G + dg * GL_ELBOW[0] + GL_FWD * GL_ELBOW[1]
+            # close (the app's route over the motion: README "The harness").
+            # (GL_CLOCK_DEG would turn it down in the port: see there)
+            G2 = G + dg * GL_ELBOW[0] + GL_OUT * GL_ELBOW[1]
             D.body(GL, {"k": "pipe", "name": f"{ax} gland elbow",
                         "pts": [[float(v) for v in q] for q in (
                             G + dg * 5.0, G + dg * GL_ELBOW[0], G2)],
                         "od": 20.0, "wall": 20.0 / 2.0 - rc, "rb": 10.0,
                         "look": SH.ZINC})
-            G_, dg_ = G2, GL_FWD
+            G_, dg_ = G2, GL_OUT
         else:
             G_, dg_ = G + dg * 5.0, dg
         D.body(GL, SH.rev(f"{ax} gland dome", G_, dg_,
@@ -5024,27 +5025,29 @@ def harness(D, g, info):
     else:
         lead_r = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0)]
         land_r = (lead_r[0], (1, 0, 0), ("plane", None))
+    # inside the frame, a body out through the rear bay's side ahead of
+    # its third post and aft along the post's outboard face to the P-clip
+    # there (REAR_LEAD_CLIP: a tab on the post's outboard face, the clip's
+    # ear on it under the lead, its nut clear of the tube); from that clip
+    # to the motor's gland, where it moves with the corner, the car's cable
+    # route (PHASE_REAR)
+    P_, c_ = (np.asarray(REAR_LEAD_CLIP[0], float),
+              unit(REAR_LEAD_CLIP[1]))
     pts = lead_r + [
            (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
-           # (out through the rear bay's side between its third post and
-           # the diagonal behind it: on the panel widened to |y| 295 the
-           # cable crossed it at the post)
-           (1445.0, 262.0, 118.0), (1475.0, 322.0, 136.0),
-           (1478.0, 380.0, 160.0), (1492.0, 388.0, 126.0),
-           (1552.0, 385.0, 130.0), (1564.0, 385.0, 175.0),
-           (gl_end["rear"][0], gl_end["rear"][1] - 18.0, gl_end["rear"][2]),
-           tuple(gl_end["rear"])]
+           # (out between the bay's third diagonal, x 1365 at this height,
+           # and its third post, x 1430)
+           (1390.0, 262.0, 110.0), (1395.0, float(P_[1]), float(P_[2])),
+           tuple(P_ - c_ * 1.0)]
     D.route("phase cable rear L", "hv", pts, ph["od_mm"],
             part=PHASE_PART, mirror=True, source=PHASE_SOURCE,
             material="copper", kg_m=ph["kg_m"])
+    D._rear_lead_clip = (P_, c_)
     qw = _cross_x(pts, ENC["x"][1] - ENC["wall"] / 2.0)
     D._enc_wall_holes["rear"].append((qw[1], qw[2], ph["od_mm"] + 4.0))
     D._enc_wall_holes["rear"].append((-qw[1], qw[2], ph["od_mm"] + 4.0))
     PC = PHASE_PART
-    D.joint("clamp", (PC, pts[-1], None, None, None),
-            (gl_part["rear"], pts[-1], None, None, None),
-            "the rear phase cable through its gland", mirror=True)
     if not inv_step_available():
         # (on AMK's kit: no joint on its studs, below at the front lead's)
         D.joint("clamp", (PC, land_r[0]) + land_r[2] + (None,),
@@ -5077,7 +5080,7 @@ def harness(D, g, info):
            # the right duct there, 2 mm off it)
            (252.0, 223.0, 331.0), (195.0, 210.0, 298.0),
            (190.0, 208.0, 200.0), (130.0, 199.0, 182.0),
-           (30.0, 199.0, 180.0), (12.0, 212.0, 180.0),
+           DUCT_TURN, DUCT_END,
            (0.0, 250.0, 183.0),
            (28.0, 320.0, 188.0),
            (gl_end["front"][0] - 25.0, gl_end["front"][1],
@@ -5088,12 +5091,12 @@ def harness(D, g, info):
     # with the corner, the car's cable route (its section the trefoil's,
     # its bend the moving one, its cut length checked over the travel and
     # the lock by stage_systems.routes_over_motion)
-    k_end = pts.index((30.0, 199.0, 180.0)) + 1
+    k_end = pts.index(DUCT_TURN) + 1
     # (its corners on the duct's 30 mm former: the trefoil on the duct's
     # axis)
     D.route("phase cable front L", "hv",
-            pts[:k_end] + [tuple(np.add(PHASE_FRONT_OUT,
-                                        (0.83, -0.55, 0.0)))],
+            pts[:k_end] + [tuple(np.subtract(PHASE_FRONT_OUT,
+                                             DUCT_OUT_DIR))],
             ph["od_mm"], part=PHASE_PART, mirror=True,
             material="copper", kg_m=ph["kg_m"], bend_r=30.0)
     qw = _cross_y(pts, ENC["y"] - ENC["wall"] / 2.0)
@@ -5128,12 +5131,12 @@ def harness(D, g, info):
     # conduit's end to the gland)
     tail = [PHASE_FRONT_OUT] + PHASE_FRONT_LAY + [pts[-1]]
     CO = HV.DUCT_AL
-    zo = unit((-0.83, 0.55, 0.0))       # out of the duct, along it
+    zo = DUCT_OUT_DIR                   # out of the duct, along it
     for tag, o, z in (("", tail[0], zo), (" (R)", mir(tail[0]), mir(zo))):
         D.frame(CO, f"phase cable out{tag}", o, z, ph["od_mm"] + 1.0,
                 stub_mm=0.01)
     ge = np.asarray(gl_end["front"], float)
-    dgf = GL_FWD                        # out of the gland's elbow
+    dgf = GL_OUT                        # out of the gland's elbow
     # (on the gland, which moves with its motor: the right run ends on the
     # right gland's mirrored frame)
     GL = gl_part["front"]
@@ -5146,18 +5149,48 @@ def harness(D, g, info):
                  "kg/km a core (LAPP's data sheet); its bend 8 x the "
                  "core's OD where it moves (Coroplast's FHLR2GCB2G "
                  "sheets' unfixed laying; LAPP gives 4 x fixed only)")
-    D.app_route(PHASE_FRONT, "cable", PHASE_TYPE,
-                [{"stop": (CO, "phase cable out"),
-                  "r": (CO, "phase cable out (R)"), "name": "duct end"}]
-                + [{"via": tuple(map(float, v))} for v in PHASE_FRONT_VIAS]
-                + [{"stop": (GL, "front lead"), "name": "gland"}],
-                tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
-                fixed_length_mm=PHASE_FRONT_LEN)
+    motor_lead_types(D, ph)
+    r_ = D.app_route(PHASE_FRONT, "cable", None,
+                     [{"stop": (CO, "phase cable out"),
+                       "r": (CO, "phase cable out (R)"), "name": "duct end"}]
+                     + [{"via": tuple(map(float, v))}
+                        for v in PHASE_FRONT_VIAS]
+                     + [{"stop": (GL, "front lead"), "name": "gland"}],
+                     tail, ph["od_mm"], PHASE_SOURCE, mirror=True,
+                     fixed_length_mm=PHASE_FRONT_LEN)
+    motor_lead_wires(r_, "duct end", "gland")
     # --- the LV loom: two routes, trees with their wire lists, through a
     # bulkhead connector in the firewall (fs_loom) ------------------------
     import fs_loom
     fs_loom.loom(D, g, info)
     clips(D, g)
+    # the rear motor leads: the car's route from the P-clip on the rear
+    # bay's third post (clips) to the gland, as the front ones
+    P_, c_ = D._rear_lead_clip
+    CP = f"P-clip {REAR_LEAD_CLIP_D:.0f} mm"
+    # (the lead's body ends inside the clip's loop, whose liner grips it)
+    rc = ph["od_mm"] / 2.0
+    D.joint("clamp", (PHASE_PART, tuple(P_ - c_ * 3.0), "cylinder", rc,
+                      None),
+            (CP, tuple(P_ - c_ * 3.0), "cylinder", rc, None),
+            "the rear phase cables in their P-clip on the rear bay's "
+            "third post", mirror=True)
+    # (the route from the loop's far end: the body is in the loop)
+    Pe = P_ + c_ * 6.6
+    for tag, o, z in (("", Pe, c_), (" (R)", mir(Pe), mir(c_))):
+        D.frame(CP, f"rear lead out{tag}", o, z, ph["od_mm"] + 1.0,
+                stub_mm=0.01)
+    GR = gl_part["rear"]
+    ger = np.asarray(gl_end["rear"], float)
+    dgr = unit(D._motor_ports["rear"]["gland"][1])
+    D.frame(GR, "rear lead", ger, dgr, ph["od_mm"] + 1.0, stub_mm=0.01)
+    r_ = D.app_route(PHASE_REAR, "cable", None,
+                     [{"stop": (CP, "rear lead out"),
+                       "r": (CP, "rear lead out (R)"), "name": "clip"},
+                      {"stop": (GR, "rear lead"), "name": "gland"}],
+                     [tuple(Pe), tuple(ger)], ph["od_mm"], PHASE_SOURCE,
+                     mirror=True, fixed_length_mm=PHASE_REAR_LEN)
+    motor_lead_wires(r_, "clip", "gland")
     return {}
 
 
@@ -5180,7 +5213,11 @@ PHASE_FRONT_OUT = (8.0, 215.0, 180.0)       # where the lead leaves
 # and low under the upper wishbone's front pivot tab: on the frame the
 # dynamics round settled, that diagonal ran through the cover's rear end
 # and touched the duct)
+# (its last leg forward and outboard, the lead leaving it along
+# DUCT_OUT_DIR)
+DUCT_OUT_DIR = unit((-0.83, 0.55, 0.0))
 DUCT_END = (12.0, 212.0, 180.0)
+DUCT_TURN = (30.0, 199.0, 180.0)
 # The points it is laid through (vias): out of the duct forward and
 # outboard through the cover's open side behind the footwell's second post,
 # aft, and down behind the pushrod to the gland (laid free, its slack
@@ -5191,23 +5228,88 @@ DUCT_END = (12.0, 212.0, 180.0)
 # forward of the upper wishbone's front tab, round to the gland. Laid
 # through the old two points it bent on 12-22 mm)
 PHASE_FRONT_VIAS = [(-36.5, 260.0, 181.0)]
-# the front gland's elbow (along the port, then forward) and where its
-# outlet points
+# the front gland's elbow (along the port, then out) and where its outlet
+# points: forward, GL_CLOCK_DEG (0) down from it in its port. Turned 40
+# deg down the lead passed over the lock (its shortest run 229.5-298 mm,
+# its tightest bend 46.4 mm, 15 mm off the brake hose), but its dome stood
+# in the pushrod at static (97.8 mm3; forward it is 4.5 mm off it); turned
+# up, the upper wishbone was in the way (README "The harness")
 GL_ELBOW = (18.0, 13.0)
-GL_FWD = np.array([-1.0, 0.0, 0.0])
+GL_CLOCK_DEG = 0.0
+GL_OUT = np.array([-math.cos(math.radians(GL_CLOCK_DEG)), 0.0,
+                   -math.sin(math.radians(GL_CLOCK_DEG))])
 # (the generator's copy of its path, for the side panel's opening and EV
 # 4.4.3's length: both read it from `points`)
 PHASE_FRONT_LAY = list(PHASE_FRONT_VIAS)
+# the rear ones from the P-clip where they leave the rear bay's side to
+# the gland: the car's route
+PHASE_REAR = "Phase cables rear (motor lead)"
+# the clip: on the bay's third post's outboard face (x 1430.1, |y| 295.1,
+# 16 mm), the loop's centre 18.2 mm out from the post's axis (its radius,
+# the weld's 0.08, the 3 mm tab and the clip's own 7.0) and 20 mm aft of it
+# (a hole nearer its line than 13.1 mm puts the nut in the tube), the lead
+# through it aft. Over the travel the shortest run from its centre to the
+# gland is 167-182 mm and the free run keeps its bend cut to 186-195; held
+# outboard through a clip on the post's aft face it ran straight at the
+# gland and folded at any length from 205 (its shortest 189-201)
+REAR_LEAD_CLIP = ((1450.0, 313.3, 118.0), (1.0, 0.0, 0.0))
+# the clip's size: its liner's bore on the trefoil's 11.6 (the clip() loop
+# is 0.6 over its size), so the clip grips the lead it holds
+REAR_LEAD_CLIP_D = 10.4
+# its cut length, from the clip's far end: over the shortest run keeping
+# its bend over the travel (routes_over_motion: 181.7 mm from the clip's
+# centre, ~175 from its end) by 2 % and more
+PHASE_REAR_LEN = 184.0
 # its cut length: over the travel and the lock (routes_over_motion) the
-# shortest run keeping its 43 mm bend is 299-307.6 mm with the gland's
-# elbow forward: cut to 2 % over that (at 300 it did not reach at the
-# lock; at 320 its slack bent it on 42.0). (Straight out of the rear
-# cover it folded on 30.8 at any length from 250.) At the round-24 lock
-# (29.5 / 23.0 deg) the shortest run is 315.3-326 mm, 12 mm past it at
-# the lock; cut to 333 its static loop ran through the footwell cover's
-# wall (228 mm3) and touched the frame: the lead wants a new path (and a
-# shorter one for EV 4.4.3), not a length
+# shortest run keeping its 43 mm bend was 299-307.6 mm with the gland's
+# elbow forward: cut to 2 % over that. (Straight out of the rear cover it
+# folded on 30.8 at any length from 250.) At the round-24 lock (29.5 /
+# 23.0 deg) the shortest run is 315.3-326 mm, 12 mm past it at the lock;
+# cut to 334 it folds on 37 mm straight ahead (its slack), and cut to 333
+# its static loop ran through the footwell cover's wall: it wants a new
+# path, not a length (README "The harness")
 PHASE_FRONT_LEN = 314.0
+
+
+# A motor lead outside the frame is one bundle: its three cores and the
+# pair of EV 4.4.3's interlock along the TS wiring (FLRY-B 0.5, the SDC
+# through a DT 2-way bridged at the gland end), in an expandable braid.
+# Laid as a route of its own beside the lead, the pair crossed it and left
+# its path (round 23); as wires of the lead's route it lies in the lead
+# and is cut to its length. (The pair opening first when the lead is torn
+# off is its connector's: not modelled.)
+LEAD_CORE = "lapp_hv_ev_t6_1x4"
+LEAD_SLEEVE = "hv_lead_braid"
+LEAD_INTERLOCK = "flry_b_0_5"
+
+
+def motor_lead_types(D, ph):
+    """The motor leads' wire and sleeve types (add_route_type)."""
+    D.route_type(name=LEAD_CORE, kind="wire", od_mm=5.4, gauge_mm2=4.0,
+                 kg_per_m=0.085, min_bend_radius_mm=ph["bend_moving_mm"],
+                 colour="#e8761b",
+                 source="LAPP OLFLEX HV EV T6 FHLR2GCB2G 1x4 (550000000806): "
+                 "OD 5.4 mm, 85 kg/km (LAPP's data sheet); its bend 8 x its "
+                 "OD where it moves (Coroplast's FHLR2GCB2G sheets' unfixed "
+                 "laying)")
+    D.route_type(name=LEAD_SLEEVE, kind="sleeve", wall_mm=0.5,
+                 min_bend_ratio=3.0, od_mm=12.0, kg_per_m=0.012,
+                 colour="#e8761b",      # (TS wiring is orange: EV 4.5.8)
+                 source="expandable PET braid over the lead (ESTIMATED: "
+                 "a 0.5 mm wall and 12 g/m at 12 mm; a braid does not "
+                 "stiffen the bundle, its 3 x is under the cores' own "
+                 "43.2 mm)")
+
+
+def motor_lead_wires(r, a, b):
+    """A motor lead's wires: U, V, W and the interlock pair, end to end."""
+    r["wires"] = [{"name": f"phase {p}", "from": a, "to": b,
+                   "type": LEAD_CORE} for p in "UVW"] + [
+        {"name": f"interlock {k}", "from": a, "to": b,
+         "type": LEAD_INTERLOCK} for k in (1, 2)]
+    r["sleeve"] = LEAD_SLEEVE
+    r["fill"] = 0.75
+    r["type"] = None
 
 
 def on_route(pts, x):
@@ -5252,6 +5354,19 @@ def clips(D, g):
                          name=f"clip tab {rn} x {x:.0f} {mm[-1]}")
                 rows.append({"route": rn, "member": mm,
                              "at": [round(float(v), 1) for v in PP]})
+    # the rear motor lead where it leaves the rear bay's side: a tab on the
+    # third post's outboard face, the clip's ear on it, its hole under the
+    # loop, the lead through the loop aft (REAR_LEAD_CLIP)
+    P, c = D._rear_lead_clip
+    mname = "Rear bay post 3 L"
+    n = np.array([0.0, 1.0, 0.0])
+    for PP, nn, cc, mm, sd in ((P, n, c, mname, 1.0),
+                               (mir(P), mir(n), mir(c), mname[:-1] + "R",
+                                -1.0)):
+        clip(D, g, mm, PP, REAR_LEAD_CLIP_D, nn, cc, side=sd,
+             name=f"clip tab rear motor lead {mm[-1]}")
+        rows.append({"route": PHASE_REAR, "member": mm,
+                     "at": [round(float(v), 1) for v in PP]})
     D._clips = rows
 
 
@@ -6003,14 +6118,26 @@ def motion_hoses(D):
     import fs_systems_calc as SC
     # (out of the gland on its elbow, forward)
     ge = np.asarray(D["motor_ports"]["front"]["gland"][0], float) + unit(
-        D["motor_ports"]["front"]["gland"][1]) * GL_ELBOW[0] + GL_FWD * (
+        D["motor_ports"]["front"]["gland"][1]) * GL_ELBOW[0] + GL_OUT * (
         GL_ELBOW[1] + 17.0)
     out.append({"route": PHASE_FRONT, "axle": "front", "type": PHASE_TYPE,
                 "od": SC.CABLE["hv_phase"]["od_mm"], "kind": "phase",
-                "fixed": {"o": list(PHASE_FRONT_OUT), "z": [-1.0, 0, 0]},
+                "fixed": {"o": list(PHASE_FRONT_OUT),
+                          "z": [float(v) for v in DUCT_OUT_DIR]},
                 "toward_end": True,
                 "end": {"o": [float(v) for v in ge],
-                        "z": [float(v) for v in GL_FWD],
+                        "z": [float(v) for v in GL_OUT],
+                        "stub": 0.01}})
+    # the rear ones from their clip on the bay's third post to the gland
+    gr = D["motor_ports"]["rear"]["gland"]
+    out.append({"route": PHASE_REAR, "axle": "rear", "type": PHASE_TYPE,
+                "od": SC.CABLE["hv_phase"]["od_mm"], "kind": "phase",
+                "fixed": {"o": list(REAR_LEAD_CLIP[0]),
+                          "z": list(REAR_LEAD_CLIP[1])},
+                "toward_end": True,
+                "end": {"o": [float(v) for v in np.asarray(gr[0], float)
+                              + unit(gr[1]) * 22.0],
+                        "z": [float(v) for v in unit(gr[1])],
                         "stub": 0.01}})
     for axle, h in D["info"]["brakes"]["hoses"].items():
         import fs_brakes

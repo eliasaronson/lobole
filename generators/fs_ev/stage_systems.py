@@ -1593,35 +1593,28 @@ def gland_poses(axle, P):
 
 def phase_holds(D):
     """Each motor lead outside the RPE as (cable, hold, points, free
-    length): held at the chassis (the rear's last P-clip on the lower rail,
-    the front's at the duct's end) and at its gland on the motor (where
-    the upright carries it: gland_poses); its free length between them
-    its length along the run."""
+    length): held at the chassis (the rear's P-clip where it leaves the
+    rear bay's side, the front's at the duct's end) and at its gland on
+    the motor (where the upright carries it: gland_poses); its free length
+    between them its cut length (both are the car's routes)."""
     R = {r["name"]: r for r in D["routes"]}
     out = []
     mir = np.diag([1.0, -1.0, 1.0])
-    rear = np.asarray(R["phase cable rear L"]["points"], float)
-    x_clip = 1272.0         # fs_systems.clips: its clip on the rear rail
-    q, _ = SY.on_route(rear, x_clip)
-    i0 = int(np.argmax(rear[:, 0] > x_clip))
-    tail = np.vstack([q, rear[i0:]])
-    L_r = SY.route_length(tail)
-    front = R.get(SY.PHASE_FRONT)
-    fp = np.asarray(front["points"], float)
-    L_f = float(SY.PHASE_FRONT_LEN)
-    gl = {"rear": gland_poses("rear", rear[-1]),
-          "front": gland_poses("front", fp[-1])}
+    lead = {}
+    for ax, rn, L, hold in (
+            ("rear", SY.PHASE_REAR, SY.PHASE_REAR_LEN,
+             "clip on the rear bay's third post"),
+            ("front", SY.PHASE_FRONT, SY.PHASE_FRONT_LEN, "the duct's end")):
+        fp = np.asarray(R[rn]["points"], float)
+        lead[ax] = (fp[0], gland_poses(ax, fp[-1]), float(L), hold)
     for right in (False, True):
         M = mir if right else np.eye(3)
         tag = " (R)" if right else ""
-        out.append((f"phase cable rear{tag}", "clip on the rear lower rail",
-                    [M @ q], L_r))
-        out.append((f"phase cable rear{tag}", "gland on the motor",
-                    [M @ p for p in gl["rear"]], L_r))
-        out.append((f"phase cable front{tag}", "the duct's end",
-                    [M @ fp[0]], L_f))
-        out.append((f"phase cable front{tag}", "gland on the motor",
-                    [M @ p for p in gl["front"]], L_f))
+        for ax in ("rear", "front"):
+            q, gl, L, hold = lead[ax]
+            out.append((f"phase cable {ax}{tag}", hold, [M @ q], L))
+            out.append((f"phase cable {ax}{tag}", "gland on the motor",
+                        [M @ p for p in gl], L))
     return out
 
 
@@ -1820,7 +1813,6 @@ TIRE_CLEAR_MM = 10.0     # a run off the wheel (the tire), at worst
 # the car's own clearance between a run and a body (ROUTE_CLEAR_DEFAULT_MM)
 SUSP_CLEAR_MM = ROUTE_CLEAR_DEFAULT_MM
 MOTION_SAMPLES = 9       # each study's samples over the travel
-MARKERS = "Motion check markers"
 # A motor lead flexing with the suspension: the trefoil of LAPP's 1x4
 # cores bends no tighter than 8 x a core where it moves
 # (fs_systems_calc.CABLE['hv_phase'])
@@ -1910,11 +1902,10 @@ def routes_over_motion(d, D, restore=True):
     the suspension's assembly, fastened to the end cap), so each run ends
     on its fitting at every pose; a run whose end stood still in the car
     would be re-anchored first on a Frame of the upright where its
-    fitting is, the run unchanged at static (said in the row). The phase
-    cables are the generator's bodies, not routes: each is checked as a
-    temporary cable route from where it leaves the chassis (its last clip,
-    the conduit's end) to its gland on the motor's end cap, cut to the
-    generator's length between."""
+    fitting is, the run unchanged at static (said in the row). The motor
+    leads are the car's cable routes from where they leave the chassis (the
+    rear's P-clip on the bay's third post, the front's duct end) to the
+    gland, checked as the hoses are."""
     hp = S.load_json(os.path.join(HERE, "fs_hardpoints.json"))
     lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
     M = np.diag([1.0, -1.0, 1.0])
@@ -2015,67 +2006,6 @@ def routes_over_motion(d, D, restore=True):
                         "end_on": "its fitting, carried by the motor"
                         if on_motor else "a frame on the upright at its "
                         "fitting"}
-    # --- the phase cables, as temporary routes ---------------------------
-    d.call("add_part", name=MARKERS)
-    d.call("set_active_part", part="Car")
-    mo = d.call("add_occurrence", part=MARKERS, fixed=True)["id"]
-    temp = []
-    R_ = {r["name"]: r for r in D["routes"]}
-    od = SC.CABLE["hv_phase"]["od_mm"]
-    # (the front ones are the car's routes, checked above with the hoses)
-    for ax in ("rear",):
-        pts = np.asarray(R_[f"phase cable {ax} L"]["points"], float)
-        if ax == "rear":
-            # its last clip on the rear lower rail (fs_systems.clips)
-            q, _ = SY.on_route(pts, 1262.0)
-            i0 = int(np.argmax(pts[:, 0] > 1262.0))
-        else:
-            # out of the conduit's end along the footwell (fs_systems)
-            q = np.array([65.0, 205.0, 186.5])
-            i0 = int(np.argmax(pts[:, 0] < 65.0))
-        tail = np.vstack([q, pts[i0:]])
-        L = float(np.sum(np.linalg.norm(np.diff(tail, axis=0), axis=1)))
-        G, dg = D["motor_ports"][ax]["gland"]
-        dg = SY.unit(dg)
-        for right in (False, True):
-            rn = f"phase cable {ax}{' (R)' if right else ''} (check)"
-            Mx = M if right else np.eye(3)
-            qa = Mx @ q
-            za = SY.unit(Mx @ (tail[1] - tail[0]))
-            d.call("set_active_part", part=MARKERS)
-            f0 = add(d, {"type": "Frame", "name": rn + " clip",
-                         "kind": "explicit",
-                         "origin": [float(v) for v in qa],
-                         "z_axis": [float(v) for v in za],
-                         "x_axis": [float(v) for v in SY.perp(
-                             (0, 0, 1.0) if abs(za[2]) < 0.9 else (1.0, 0, 0),
-                             za)],
-                         "route": {"bore_mm": od + 1.0, "stub_mm": 0.01}},
-                     rn)
-            ge = Mx @ (np.asarray(G, float) + dg * 22.0)
-            cap = [f"susp_{ax}",
-                   f"motor end cap {ax[0].upper()}{'R' if right else 'L'}"]
-            # the run arrives along the frame's -Z: into the gland, -dg
-            ids = _frame_on(d, "Car", cap, f"route end {rn}", ge,
-                            Mx @ dg, od + 1.0, 0.01)
-            d.call("set_active_part", part="Car")
-            nodes = [{"stop": {"occurrence": mo, "frame": rn + " clip"},
-                      "name": "chassis"},
-                     {"stop": {"occurrence": ids[0], "inner_path": ids[1:],
-                               "frame": f"route end {rn}"}, "name": "gland"}]
-            try:
-                d.request("add_route", {
-                    "kind": "cable", "name": rn, "nodes": nodes,
-                    "od_mm": od, "min_bend_radius_mm": PHASE_BEND_MM,
-                    "fixed_length_mm": round(L, 2),
-                    "clearance_mm": TIRE_CLEAR_MM}, timeout=300)
-                temp.append(rn)
-                runs[rn] = {"axle": ax, "kind": "phase", "length_mm":
-                            round(L, 2), "from": "its " + (
-                                "last clip" if ax == "rear"
-                                else "conduit's end") + " to its gland"}
-            except Exception as e:      # noqa: BLE001 - the row says
-                out["runs"][rn] = {"pass": False, "error": str(e)[:400]}
     # --- the studies: the suspension flexible, the rack held -------------
     reps = {}        # route name -> its report over its axle's studies
     susp = {}        # a coolant hose's, its clearance to the suspension
@@ -2221,11 +2151,6 @@ def routes_over_motion(d, D, restore=True):
             args.pop("clearance_mm")
         a = d.request("set_route", args, timeout=300)
         out["restored"][rn] = round(a["length_mm"] - r["length_mm"], 3)
-    # the temporary cables and their markers go
-    for nm in temp:
-        d.request("remove_route", {"route": nm})
-    d.call("remove_occurrence", id=mo)
-    d.call("delete_part", part=MARKERS)
     out["restore_s"] = round(time.time() - t1, 1)
     return out
 
@@ -2444,7 +2369,7 @@ def main():
     with st.step("runs over the travel and the lock (route_report study)"):
         # checked on a model this stage then drops: the car saved first and
         # opened again after, where putting 28 runs back as built (each a
-        # solve), the temporary cables and their markers took 30-45 s
+        # solve) took 30-45 s
         ok(d.call("save_project", path=dst), "save before the motion")
         rom = routes_over_motion(d, D, restore=False)
         ok(d.call("open_project", path=dst), "open again")
@@ -2536,9 +2461,9 @@ def main():
             "length_mm", "min_radius_mm", "bend_limit_mm", "reach_max_mm",
             "margin", "tire_clear_mm", "failing", "error", "pass")}
             for k, v in pc.items()},
-        "how": "the front: the car's cable routes from the conduit's end "
-        "to the gland; the rear: temporary cable routes on the generator's "
-        "phase cable bodies' ends, free between them "
+        "how": "the car's cable routes from where each lead leaves the "
+        "chassis (the front's duct end, the rear's P-clip on the bay's "
+        "third post) to the gland, free between them "
         "(stage_systems.routes_over_motion)"})
     # the dash packaged (fs_cockpit): the sightline over the hoop, the
     # screen over the wheel, the cockpit shutdown button beside it
