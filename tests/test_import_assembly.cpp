@@ -14,6 +14,7 @@
 #include "core/Feature.h"
 #include "core/Occurrence.h"
 #include "core/Requirements.h"
+#include "core/RouteSolve.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/io/Autosaver.h"
@@ -103,7 +104,8 @@ void Show(ui::AppState& s, const std::string& name) {
 void AddFrame(Document& d, const char* name, glm::dvec3 at, glm::dvec3 z,
               bool port = false) {
   auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
-  f->origin = at;
+  for (int k = 0; k < 3; k++)
+    f->origin[k] = at[k];
   f->zAxis = z;
   f->xAxis = std::abs(z.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
   if (port)
@@ -167,7 +169,7 @@ void SaveRig(const std::string& lob, double halfLen = 60.0) {
     b->width.expr = widthExpr;
     s.document->AddFeature(std::move(b));
   };
-  box("Bar", 1, 10, 10, {0, 0, -40}, "rail_len");
+  box("Bar", 1, 10, 10, {0, -45, -25}, "rail_len"); // under the hose
   AddFrame(*s.document, "way", {0, 0, 0}, {1, 0, 0});
   AddFrame(*s.document, "axle1", {0, 50, 0}, {0, 0, 1});
   AddFrame(*s.document, "axle2", {0, 100, 0}, {0, 0, 1});
@@ -185,7 +187,7 @@ void SaveRig(const std::string& lob, double halfLen = 60.0) {
     s.document->AddFeature(std::move(d));
   }
   AddFrame(*s.document, "way", {0, 0, 0}, {1, 0, 0});
-  AddFrame(*s.document, "inlet", {150, -60, 0}, {-1, 0, 0}, true);
+  AddFrame(*s.document, "inlet", {150, -20, 10}, {-1, 0, 0}, true);
   REQUIRE(s.document->Regenerate());
   ui::AddPart(s, "Wheel");
   box("Rim", 8, 8, 4, {0, 0, 0});
@@ -288,10 +290,11 @@ void SaveRig(const std::string& lob, double halfLen = 60.0) {
   ui::SolveActiveAssembly(s);
 
   ui::AddDrawing(s, "Sheet");
-  req::Requirement need;
-  need.id = s.nextRequirementId++;
-  need.name = "stays light";
-  need.measure = {{"kind", "expression"}, {"expression", "unread"}};
+  req::Requirement need = req::FromJson(
+      {{"id", s.nextRequirementId++},
+       {"name", "stays light"},
+       {"measure", {{"kind", "expression"}, {"expression", "unread"}}},
+       {"bound", {{"kind", "at_most"}, {"value", 5.0}}}});
   s.requirements.push_back(need);
 
   std::string err;
@@ -336,8 +339,8 @@ nlohmann::json World(ui::AppState& s) {
 void CheckRig(ui::AppState& s, const std::string& suffix,
               const std::string& varSuffix, double halfLen = 60.0) {
   INFO("the rig" << suffix);
-  Show(s, "Rig" + suffix);
   const uint64_t built = route::BuildCount();
+  Show(s, "Rig" + suffix);
   ui::SolveActiveAssembly(s);
   AssemblyDocument& a = *s.assembly;
   for (const Mate& m : a.GetMates()) {
@@ -495,14 +498,14 @@ TEST_CASE("One assembly imported three times is three machines",
   ui::DisplayPoseRequest pose;
   for (size_t i = 0; i < occs.size(); i++)
     pose.mates.push_back(
-        {{occs[i]}, slide, MateDof::Offset, 10.0 * static_cast<double>(i + 1)});
+        {{occs[i]}, slide, MateDof::Offset, 10.0 * static_cast<double>(i + 2)});
   const auto out = ui::SetDisplayPose(*s, pose);
   CHECK(out.solved.size() >= 3);
   REQUIRE(s->displayPose);
   for (size_t i = 0; i < occs.size(); i++) {
     const auto it = s->displayPose->leaves.find({occs[i], carriage});
     REQUIRE(it != s->displayPose->leaves.end());
-    CHECK(it->second[3].x == Approx(10.0 * static_cast<double>(i + 1)));
+    CHECK(it->second[3].x == Approx(10.0 * static_cast<double>(i + 2)));
     CHECK(it->second[3].y == Approx(500.0 * static_cast<double>(i)));
   }
   // Each spring drawn at its own copy's length, each hose on its ends.
@@ -510,7 +513,7 @@ TEST_CASE("One assembly imported three times is three machines",
   std::set<int> lengths;
   for (const auto& sp : out.springs)
     lengths.insert(static_cast<int>(std::lround(sp.lengthMm)));
-  CHECK(lengths == std::set<int>{70, 80, 90});
+  CHECK(lengths == std::set<int>{80, 90, 100});
   for (const auto& route : out.staleRoutes)
     CHECK(route.endGapMm < 1e-3);
 }
@@ -729,6 +732,8 @@ TEST_CASE("Every field that holds a document's id is visited",
       "Occurrence.h: profilePart", "DerivedFeature.h: sourcePart",
       "HolePatternFeature.h: sourcePart", "OpeningFeature.h: assembly",
       "SweptVolumeFeature.h: assembly", "Document.h: assembly",
+      // A session's cache, by the document's instance.
+      "Occurrence.h: seatCacheDoc",
       // An occurrence of the same assembly, not a document.
       "OpeningCut.h: part",
       // Stamped on a CAM job's body list, never stored.

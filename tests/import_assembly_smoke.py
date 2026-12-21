@@ -63,7 +63,7 @@ def save_source(app, path):
     co = unit.place(crank, name="crank")
     mate = unit.revolute(ho, co, name="turn")
     app.call("save_project", path=path)
-    return mate["id"], co.id
+    return mate["id"]
 
 
 def cancel_import(d, port, src):
@@ -115,9 +115,9 @@ def main():
     scene_path = os.path.join(tmp, "scene.lob")
     proc = launch(binary, tmp)
     try:
-        app = sdk.App(Client.wait_for(proc.port))
-        d = app.client
-        mate, crank = save_source(app, src)
+        d = Client.wait_for(proc.port)
+        app = sdk.App(d)
+        mate = save_source(app, src)
 
         app.new()
         refused("its assemblies are 'crank unit'",
@@ -144,18 +144,8 @@ def main():
         ids = tabs(d)
         expect(len(set(ids.values())) == len(ids) == 7, f"the tabs: {ids}")
 
-        # One copy's variable is that copy's.
-        def reach(part):
-            d.call("set_active_part", part=part)
-            box = d.call("get_state")["bodies"][0]["bbox"]
-            return box["max"][0] - box["min"][0]
-        d.call("set_variable", name="reach_2", expression="40")
-        expect(math.isclose(reach("crank"), 28, abs_tol=1e-6) and
-               math.isclose(reach("crank 2"), 40, abs_tol=1e-6),
-               "set_variable on the second leaves the first")
-
         # Placed side by side and posed apart.
-        scene = app.assembly("scene")
+        app.assembly("scene")
         placed = [d.call("add_occurrence", part=a["assembly"]["id"],
                          name=f"unit {k}", fixed=True,
                          transform={"position": [0, 100.0 * k, 0]})["id"]
@@ -167,12 +157,8 @@ def main():
             r["errored_mates"] == 0 for r in shown["solved"]),
             f"both are posed: {shown}")
         d.call("set_display_pose", clear=True)
-        del scene, crank
 
         # Undo from another tab: refused while the scene places it.
-        d.call("set_variable", name="reach_2", expression="28")
-        d.call("undo")  # the set
-        d.call("undo")  # the one before it
         d.call("set_active_part", part="housing")
         refused("occurrence 'unit 1' in 'scene'", lambda: d.call("undo"))
         d.call("set_active_part", part="scene")
@@ -190,6 +176,15 @@ def main():
         d.call("save_project", path=scene_path)
         opened = d.call("open_project", path=scene_path)
         expect(opened["rebuilt_parts"] == 0, "the reopen builds nothing")
+
+        # One copy's variable is that copy's.
+        def reach(part):
+            d.call("set_active_part", part=part)
+            return d.call("get_state")["bodies"][0]["volume_mm3"] / 16.0
+        d.call("set_variable", name="reach_2", expression="40")
+        expect(math.isclose(reach("crank"), 28, abs_tol=1e-6) and
+               math.isclose(reach("crank 2"), 40, abs_tol=1e-6),
+               "set_variable on the second leaves the first")
     finally:
         proc.terminate()
 

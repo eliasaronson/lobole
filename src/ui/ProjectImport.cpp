@@ -665,10 +665,12 @@ namespace {
 std::expected<ProjectImportRead, std::string>
 Finish(Source& src, std::vector<Incoming>&& in, const Names& names,
        ProjectImportRead&& read, bool assembly) {
-  // In the source's order, so the tabs read as they do there.
-  std::sort(in.begin(), in.end(), [](const Incoming& a, const Incoming& b) {
-    return a.index < b.index;
-  });
+  // An assembly's in the source's order, so the tabs read as they do there;
+  // parts in the order they were asked for.
+  if (assembly)
+    std::sort(in.begin(), in.end(), [](const Incoming& a, const Incoming& b) {
+      return a.index < b.index;
+    });
   const ImportTarget& target = read.target;
   const std::map<uint64_t, uint64_t> ids =
       ChooseIds(in, target.nextId, &read.nextId);
@@ -919,13 +921,6 @@ ReadParts(const ProjectImportRequest& request, ImportTarget&& target,
   auto done = Finish(src, std::move(in), Names{}, std::move(read), false);
   if (!done)
     return std::unexpected(done.error());
-  // The answer in the order asked.
-  std::vector<ImportedDocument> rows;
-  for (const std::string& n : names)
-    for (const ImportedDocument& d : done->report.documents)
-      if (d.fromName == n)
-        rows.push_back(d);
-  done->report.documents = std::move(rows);
   return done;
 }
 
