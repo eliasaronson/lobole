@@ -74,6 +74,7 @@ inline constexpr const char* kMeasureKinds[] = {
     "bbox",              // a part's measured box along one axis, mm
     "motion_value",      // a reading over a motion study: at, slope, span
     "min_radius",        // a part's sharpest convex turn, mm (0: sharp)
+    "stack_up",          // stack_up: one method's min/max, mm, or its ppm out
     "contained_in",      // how far a lies outside the volume b, mm
     "line_of_sight",     // assembly straight-line visibility / shielding check
     "route",             // route_report: a route's checks (over a study)

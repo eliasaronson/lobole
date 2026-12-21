@@ -867,6 +867,45 @@ void AssertTolerances(const Document& doc, const nlohmann::json& expect) {
   }
 }
 
+// Datum features and geometric tolerances (vNEXT): the letter on its face,
+// the frame on its faces with its zone, Ø, modifier and datums in order. A
+// frame reloaded against other datums is a different requirement on the
+// part, and the STEP file would carry it.
+void AssertGdt(const Document& doc, const nlohmann::json& expect) {
+  if (!expect.contains("gdt")) {
+    CHECK(doc.GetDatumFeatures().empty());
+    CHECK(doc.GetGeometricTolerances().empty());
+    return;
+  }
+  const nlohmann::json& want = expect.at("gdt");
+  const nlohmann::json& datums = want.at("datum_features");
+  REQUIRE(doc.GetDatumFeatures().size() == datums.size());
+  for (size_t i = 0; i < datums.size(); i++) {
+    const DatumFeature& got = doc.GetDatumFeatures()[i];
+    CHECK(got.letter == datums[i].at("letter").get<std::string>());
+    CHECK(got.ref.featureId == datums[i].at("feature_id").get<uint64_t>());
+    CHECK(got.ref.name == datums[i].at("element").get<std::string>());
+  }
+  const nlohmann::json& frames = want.at("geometric_tolerances");
+  REQUIRE(doc.GetGeometricTolerances().size() == frames.size());
+  for (size_t i = 0; i < frames.size(); i++) {
+    const GeometricTolerance& got = doc.GetGeometricTolerances()[i];
+    CHECK(std::string(GeoSymbolToString(got.fcf.symbol)) ==
+          frames[i].at("symbol").get<std::string>());
+    CHECK_THAT(got.fcf.tolerance.value,
+               Catch::Matchers::WithinAbs(
+                   frames[i].at("tolerance_mm").get<double>(), 1e-12));
+    CHECK(got.fcf.diameterZone == frames[i].value("diameter", false));
+    CHECK(std::string(MaterialModifierToString(got.fcf.modifier)) ==
+          frames[i].value("modifier", std::string("none")));
+    CHECK(got.fcf.datums ==
+          frames[i].value("datums", std::vector<std::string>{}));
+    REQUIRE(got.refs.size() == frames[i].at("faces").size());
+    for (size_t k = 0; k < got.refs.size(); k++)
+      CHECK(got.refs[k].name == frames[i].at("faces")[k].get<std::string>());
+  }
+}
+
 // The sheet-metal rules, and — the half a stored field cannot show — the
 // numbers they RESOLVE to. A golden that reloads its gauge but derives a
 // different K bends the same part to a different flat length, and the
@@ -953,6 +992,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     CHECK(got == expect.at("template_frames"));
   }
   AssertTolerances(doc, expect);
+  AssertGdt(doc, expect);
   AssertSheetMetal(doc, expect);
   // v222: every expression text the part holds, with its owner, in walk
   // order -- the rules', the tolerances' and the feature gaps' among them.

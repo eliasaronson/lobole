@@ -352,33 +352,88 @@ static constexpr MethodDoc PrintFitMethods[] = {
     {"list_tolerances",
      "Every tolerance on this part, each tagged `kind: size|distance`, with "
      "the limits it implies at the measured nominal — the face's diameter, "
-     "or the distance between the two faces. A ref whose element no longer "
+     "or the distance between the two faces; and its `datum_features` and "
+     "`geometric_tolerances` (a frame's `tolerance_mm` is its zone in mm, "
+     "its `diameter` true when that zone is a Ø). A ref whose element no "
+     "longer "
      "resolves is listed `resolved: false` rather than dropped: the intent "
      "outlives the topology that carried it.",
      "part?:int|string", remote::ReadOnly, remote::Returns<ToleranceList>()},
     {"clear_tolerance",
-     "Remove one tolerance by {id}, from the active part or `part` (name, "
-     "stable id or slot index).",
+     "Remove one tolerance, datum feature or geometric tolerance by {id} "
+     "(one id counter: an id names one of them), from the active part or "
+     "`part` (name, stable id or slot index). A datum feature a frame names "
+     "is refused, naming the frame: clear the frame first.",
      "id:int, part?:int|string", remote::NoFlags,
      remote::Returns<ToleranceCleared>()},
+    {"set_datum_feature",
+     "Make a face of the part a datum feature (ISO 5459): {feature_id, "
+     "element, letter} -- one capital letter, not I, O or Q, once per part "
+     "(a letter already on another face is refused, naming it). Setting a "
+     "face that already carries one replaces its letter (refused while a "
+     "frame names the old letter). Design intent outside the regeneration, "
+     "like a tolerance: nothing is rebuilt. A STEP export writes it as a "
+     "semantic datum (docs/interchange/README.md#pmi); a drawing's datum "
+     "note may draw it (`gdt`). Listed by list_tolerances, removed by "
+     "clear_tolerance {id}.",
+     "element:string, feature_id:int, letter:string, part?:int|string",
+     remote::NoFlags, remote::Returns<DatumFeatureSet>()},
+    {"set_geometric_tolerance",
+     "A feature control frame (ISO 1101) on one or more faces of the part: "
+     "{faces: [{feature_id, element}], symbol, tolerance_mm, diameter?, "
+     "modifier?, datums?} -- a position on a pattern of bores is one frame "
+     "on all of them. `symbol` is one of straightness, flatness, "
+     "circularity, cylindricity, profile_line, profile_surface, parallelism, "
+     "perpendicularity, angularity, position, coaxiality, symmetry, "
+     "circular_runout, total_runout; `tolerance_mm` the zone's width in mm "
+     "(its diameter with `diameter: true`, Ø, where the symbol has a "
+     "cylindrical zone); `modifier` none, mmc or lmc where the symbol's "
+     "feature is a "
+     "size; `datums` the part's datum feature letters, primary first, at "
+     "most three -- required for orientation, location and runout, refused "
+     "for form. A letter the part has no datum feature for is refused, "
+     "naming the ones it has. `id` replaces that frame. Rebuilds nothing; a "
+     "STEP export writes it as a semantic geometric tolerance, a drawing's "
+     "fcf note may draw it (`gdt`).",
+     "datums?:string[], diameter?:bool, faces:object[], id?:int, "
+     "modifier?:string, part?:int|string, symbol:string, tolerance_mm:number",
+     remote::NoFlags, remote::Returns<GeometricToleranceSet>()},
     {"stack_up",
-     "Worst case along a STATED chain: {terms: [{tolerance: id, subtract?}]} "
-     "gives the summed nominal and the min/max the bands allow. The chain is "
-     "stated and not inferred — a mate names the two faces that TOUCH, but a "
-     "stack alternates a contact and a length inside a part, and nothing says "
-     "which of a part's distances lies along the axis. What it does NOT "
-     "account for is correlation: two lengths driven by one variable cancel "
-     "rather than add, and a tolerance's nominal is measured, so there is no "
-     "path back to the variable that drove it. The terms must be independent, "
-     "and the answer says so. A term may also be a bare tolerance id when it "
-     "adds. Refused: fewer than two terms (one tolerance is a tolerance, and "
-     "summing it would dress a lookup up as an analysis), an unknown id, and "
-     "a term whose geometry no longer resolves — rather than counting that "
-     "one as zero and silently shortening the chain. Each answered term "
-     "names its `tolerance` (the id) and its nominal, lower and upper in mm; "
-     "the sum's nominal, min and max are mm.",
-     "part?:int|string, terms:any[]", remote::NeedsPart | remote::ReadOnly,
-     remote::Returns<StackUpAnswer>()},
+     "Worst case, RSS and Monte Carlo along a STATED chain: {terms: "
+     "[{tolerance: id, subtract?, distribution?}]} gives the summed nominal "
+     "and, from the same resolved terms, `worst_case` (the min/max the bands "
+     "allow), `rss` and `monte_carlo`. The chain is stated and not inferred "
+     "— a mate names the two faces that TOUCH, but a stack alternates a "
+     "contact and a length inside a part, and nothing says which of a part's "
+     "distances lies along the axis. The statistical convention: a term's "
+     "band is the ±3σ range of a process centred in it (Cp = 1), so its mean "
+     "is the band's centre and σ a sixth of the band; `distribution: "
+     "\"uniform\"` takes every size in the band as equally likely (σ = half "
+     "band / √3), the honest choice when nothing is known of the process; "
+     "anything but normal or uniform is refused. `rss` is the signed sum of "
+     "the term means ∓ 3·√Σσ². `monte_carlo` draws each term `trials` times "
+     "(default 100000, at most 10000000) from `seed` (default 1, always "
+     "answered so a run replays), a normal term truncated at its band — a "
+     "part outside its tolerance is rejected, not assembled — and answers "
+     "the sample mean, sigma, the 0.135th and 99.865th percentiles (p0_135, "
+     "p99_865: ±3σ's equivalents) and the extremes sampled. `limits_mm: "
+     "{min?, max?}` states what the stack must stay within (a gap ≥ 0); each "
+     "method then says `within` (worst case and RSS by their min/max, Monte "
+     "Carlo by its percentiles), and Monte Carlo answers `outside_fraction` "
+     "and `outside_ppm`. What it does NOT account for is correlation: two "
+     "lengths driven by one variable cancel rather than add, and a "
+     "tolerance's nominal is measured, so there is no path back to the "
+     "variable that drove it. The terms must be independent, and the answer "
+     "says so. A term may also be a bare tolerance id when it adds. Refused: "
+     "fewer than two terms (one tolerance is a tolerance, and summing it "
+     "would dress a lookup up as an analysis), an unknown id, a term whose "
+     "geometry no longer resolves — rather than counting that one as zero "
+     "and silently shortening the chain — trials outside 1..10000000, and "
+     "limits whose min is above their max. Every length in the answer is "
+     "mm.",
+     "limits_mm?:object, part?:int|string, seed?:int, terms:any[], "
+     "trials?:int",
+     remote::NeedsPart | remote::ReadOnly, remote::Returns<StackUpAnswer>()},
     {"check_fits",
      "Every fit this assembly declares, checked. A round mate already names "
      "the two faces that mate, so nothing has to pair them up: where both "
@@ -1733,11 +1788,117 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     }
     return remote::Answer(out);
   }
+  if (m == "set_datum_feature") {
+    Document& part = PartToEdit(state, doc, p, "set_datum_feature");
+    DatumFeature d;
+    d.ref = ElementRef{p.at("feature_id").get<uint64_t>(),
+                       p.at("element").get<std::string>()};
+    d.letter = p.at("letter").get<std::string>();
+    const auto el = Measure::Describe(part.GetBodies(), d.ref);
+    if (!el || el->kind != "face")
+      throw std::runtime_error("set_datum_feature: element '" + d.ref.name +
+                               "' is not a face of the part (list_elements)");
+    if (const std::string why = part.CheckDatumFeature(d); !why.empty())
+      throw std::runtime_error("set_datum_feature: " + why);
+    auto cmd = std::make_unique<SetDatumFeatureCommand>(std::move(d));
+    SetDatumFeatureCommand* raw = cmd.get();
+    CommandsFor(state, part).Execute(std::move(cmd), part);
+    const DatumFeature* stored = part.FindDatumFeature(raw->DatumId());
+    return remote::Answer(DatumFeatureSet{.id = stored->id,
+                                          .letter = stored->letter,
+                                          .feature_id = stored->ref.featureId,
+                                          .element = stored->ref.name,
+                                          .requirements = {}});
+  }
+  if (m == "set_geometric_tolerance") {
+    Document& part = PartToEdit(state, doc, p, "set_geometric_tolerance");
+    GeometricTolerance g;
+    const json& faces = p.at("faces");
+    if (faces.empty())
+      throw std::runtime_error("set_geometric_tolerance: `faces` names one "
+                               "or more faces, {feature_id, element}");
+    for (const json& f : faces) {
+      if (!f.contains("feature_id") || !f.contains("element"))
+        throw std::runtime_error("set_geometric_tolerance: a face is "
+                                 "{feature_id, element}, not " +
+                                 f.dump());
+      const ElementRef ref{f.at("feature_id").get<uint64_t>(),
+                           f.at("element").get<std::string>()};
+      const auto el = Measure::Describe(part.GetBodies(), ref);
+      if (!el || el->kind != "face")
+        throw std::runtime_error("set_geometric_tolerance: element '" +
+                                 ref.name +
+                                 "' is not a face of the part (list_elements)");
+      g.refs.push_back(ref);
+    }
+    const std::string symbol = p.at("symbol").get<std::string>();
+    if (!GeoSymbolFromString(symbol, g.fcf.symbol))
+      throw std::runtime_error("set_geometric_tolerance: " +
+                               UnknownGeoSymbol(symbol));
+    g.fcf.tolerance = p.at("tolerance_mm").get<double>();
+    g.fcf.diameterZone = p.value("diameter", false);
+    const std::string modifier = p.value("modifier", std::string("none"));
+    if (!MaterialModifierFromString(modifier, g.fcf.modifier))
+      throw std::runtime_error("set_geometric_tolerance: " +
+                               UnknownMaterialModifier(modifier));
+    if (p.contains("datums"))
+      g.fcf.datums = p.at("datums").get<std::vector<std::string>>();
+    if (p.contains("id")) {
+      g.id = p.at("id").get<uint64_t>();
+      if (part.FindGeometricTolerance(g.id) == nullptr)
+        throw std::runtime_error("set_geometric_tolerance: no geometric "
+                                 "tolerance with id " +
+                                 std::to_string(g.id) +
+                                 " to replace (list_tolerances)");
+    }
+    if (const std::string why = part.CheckGeometricTolerance(g); !why.empty())
+      throw std::runtime_error("set_geometric_tolerance: " + why);
+    auto cmd = std::make_unique<SetGeometricToleranceCommand>(std::move(g));
+    SetGeometricToleranceCommand* raw = cmd.get();
+    CommandsFor(state, part).Execute(std::move(cmd), part);
+    const GeometricTolerance* stored =
+        part.FindGeometricTolerance(raw->FrameId());
+    GeometricToleranceSet out{
+        .id = stored->id,
+        .symbol = GeoSymbolToString(stored->fcf.symbol),
+        .tolerance_mm = stored->fcf.tolerance.value,
+        .diameter = stored->fcf.diameterZone,
+        .modifier = MaterialModifierToString(stored->fcf.modifier),
+        .datums = stored->fcf.datums,
+        .faces = {},
+        .requirements = {}};
+    for (const ElementRef& r : stored->refs)
+      out.faces.push_back({r.featureId, r.name});
+    return remote::Answer(out);
+  }
   if (m == "list_tolerances") {
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "list_tolerances");
     ToleranceList list;
+    const auto resolves = [&](const ElementRef& r) {
+      return Measure::Describe(part.GetBodies(), r).has_value();
+    };
+    for (const DatumFeature& d : part.GetDatumFeatures())
+      list.datum_features.push_back({.id = d.id,
+                                     .letter = d.letter,
+                                     .feature_id = d.ref.featureId,
+                                     .element = d.ref.name,
+                                     .resolved = resolves(d.ref)});
+    for (const GeometricTolerance& g : part.GetGeometricTolerances()) {
+      GeometricToleranceRow& row = list.geometric_tolerances.emplace_back();
+      row.id = g.id;
+      row.symbol = GeoSymbolToString(g.fcf.symbol);
+      row.tolerance_mm = g.fcf.tolerance.value;
+      row.diameter = g.fcf.diameterZone;
+      row.modifier = MaterialModifierToString(g.fcf.modifier);
+      row.datums = g.fcf.datums;
+      row.resolved = true;
+      for (const ElementRef& r : g.refs) {
+        row.faces.push_back({r.featureId, r.name});
+        row.resolved = row.resolved && resolves(r);
+      }
+    }
     for (const Tolerance& t : part.GetTolerances()) {
       ToleranceRow& e = list.tolerances.emplace_back();
       e.id = t.id;
@@ -1805,10 +1966,14 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
   if (m == "clear_tolerance") {
     Document& part = PartToEdit(state, doc, p, "clear_tolerance");
     const uint64_t id = p.at("id").get<uint64_t>();
-    if (!part.FindTolerance(id))
-      throw std::runtime_error("clear_tolerance: no tolerance with id " +
+    if (!part.FindTolerance(id) && !part.FindDatumFeature(id) &&
+        !part.FindGeometricTolerance(id))
+      throw std::runtime_error("clear_tolerance: no tolerance, datum feature "
+                               "or geometric tolerance with id " +
                                std::to_string(id) +
                                " (list_tolerances shows them)");
+    if (const std::string why = part.CheckRemoveGdt(id); !why.empty())
+      throw std::runtime_error("clear_tolerance: " + why);
     CommandsFor(state, part)
         .Execute(std::make_unique<ClearToleranceCommand>(id), part);
     return remote::Answer(
@@ -1818,6 +1983,7 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "stack_up");
+    // Every parameter is read and checked before anything is computed.
     // The row's contract refuses `terms` missing or not an array.
     std::vector<tolstack::Term> terms;
     for (const json& tj : p.at("terms")) {
@@ -1825,35 +1991,118 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
       if (tj.is_number_unsigned() || tj.is_number_integer()) {
         t.toleranceId = tj.get<uint64_t>();
       } else {
-        if (!tj.contains("tolerance"))
+        if (!tj.is_object() || !tj.contains("tolerance"))
           throw std::runtime_error(
               "stack_up: each term needs a `tolerance` id");
         t.toleranceId = tj.at("tolerance").get<uint64_t>();
         t.subtract = tj.value("subtract", false);
+        if (tj.contains("distribution")) {
+          std::string why;
+          if (!tj.at("distribution").is_string() ||
+              !tolstack::ParseDistribution(
+                  tj.at("distribution").get<std::string>(), t.distribution,
+                  &why))
+            throw std::runtime_error(
+                "stack_up: " +
+                (why.empty() ? "a term's distribution is normal or uniform, "
+                               "not " +
+                                   tj.at("distribution").dump()
+                             : why));
+        }
       }
       terms.push_back(t);
+    }
+    tolstack::MonteCarloOptions mc;
+    if (p.contains("trials"))
+      mc.trials = p.at("trials").get<int64_t>();
+    if (p.contains("seed")) {
+      if (p.at("seed").get<int64_t>() < 0)
+        throw std::runtime_error("stack_up: seed is a whole number from 0, "
+                                 "not " +
+                                 p.at("seed").dump());
+      mc.seed = p.at("seed").get<uint64_t>();
+    }
+    tolstack::Limits limits;
+    if (p.contains("limits_mm")) {
+      const json& l = p.at("limits_mm");
+      if (!l.is_object())
+        throw std::runtime_error("stack_up: limits_mm is {min?, max?} in mm");
+      for (const auto& [key, v] : l.items()) {
+        if (key != "min" && key != "max")
+          throw std::runtime_error("stack_up: limits_mm takes min and max, "
+                                   "not '" +
+                                   key + "'");
+        if (!v.is_number())
+          throw std::runtime_error("stack_up: limits_mm." + key +
+                                   " is a number of mm, not " + v.dump());
+        (key == "min" ? limits.min : limits.max) = v.get<double>();
+      }
+      if (!limits.Any())
+        throw std::runtime_error(
+            "stack_up: limits_mm names neither min nor max");
     }
     std::string why;
     const auto sum = tolstack::Sum(part, terms, &why);
     if (!sum)
       throw std::runtime_error("stack_up: " + why);
+    const auto sim = tolstack::Simulate(*sum, mc, limits, &why);
+    if (!sim)
+      throw std::runtime_error("stack_up: " + why);
+    const auto within = [&](double lo, double hi) -> std::optional<bool> {
+      if (!limits.Any())
+        return std::nullopt;
+      return !(limits.min && lo < *limits.min) &&
+             !(limits.max && hi > *limits.max);
+    };
     StackUpAnswer out{
         .terms = {},
         .nominal = sum->nominal,
-        .min = sum->min,
-        .max = sum->max,
+        .worst_case = {.min = sum->min,
+                       .max = sum->max,
+                       .within = within(sum->min, sum->max)},
+        .rss = {.mean = sum->rss.mean,
+                .sigma = sum->rss.sigma,
+                .min = sum->rss.min,
+                .max = sum->rss.max,
+                .within = within(sum->rss.min, sum->rss.max)},
+        .monte_carlo = {.trials = sim->trials,
+                        .seed = sim->seed,
+                        .mean = sim->mean,
+                        .sigma = sim->sigma,
+                        .p0_135 = sim->low,
+                        .p99_865 = sim->high,
+                        .sampled_min = sim->sampledMin,
+                        .sampled_max = sim->sampledMax,
+                        .within = within(sim->low, sim->high),
+                        .outside_fraction = std::nullopt,
+                        .outside_ppm = std::nullopt},
+        .limits_mm = std::nullopt,
         .note =
-            "worst case over the stated terms, assumed INDEPENDENT. Two "
-            "lengths driven by one variable cancel rather than add, and this "
-            "cannot tell — a nominal is measured, so nothing links it back to "
-            "what drove it. No distribution, and no form or position error."};
+            "the terms are assumed INDEPENDENT. Two lengths driven by one "
+            "variable cancel rather than add, and this cannot tell — a "
+            "nominal is measured, so nothing links it back to what drove it. "
+            "RSS and Monte Carlo take each band as the ±3σ range of a process "
+            "centred in it (Cp = 1) unless a term says uniform; a normal "
+            "term is sampled truncated at its band. No form or position "
+            "error."};
+    if (limits.Any()) {
+      const double f =
+          static_cast<double>(sim->outside) / static_cast<double>(sim->trials);
+      out.monte_carlo.outside_fraction = f;
+      out.monte_carlo.outside_ppm = f * 1e6;
+      out.limits_mm = StackLimits{.min = limits.min, .max = limits.max};
+    }
     for (const tolstack::TermResult& r : sum->terms)
-      out.terms.push_back({.tolerance = r.toleranceId,
-                           .what = r.what,
-                           .subtract = r.subtract,
-                           .nominal = r.nominal,
-                           .lower = r.lower,
-                           .upper = r.upper});
+      out.terms.push_back(
+          {.tolerance = r.toleranceId,
+           .what = r.what,
+           .subtract = r.subtract,
+           .distribution = tolstack::DistributionName(r.distribution),
+           .nominal = r.nominal,
+           .lower = r.lower,
+           .upper = r.upper,
+           .mean = r.mean,
+           .sigma = r.sigma});
     return remote::Answer(out);
   }
   if (m == "check_fits") {

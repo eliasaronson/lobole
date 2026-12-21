@@ -206,7 +206,178 @@ void DrawPrintedPreview(const Document& doc, double modelled,
 
 } // namespace
 
+namespace {
+void DrawSizePick(AppState& state);
+void DrawGeometricPick(AppState& state);
+} // namespace
+
 void DrawTolerancePick(AppState& state) {
+  DrawSizePick(state);
+  DrawGeometricPick(state);
+}
+
+namespace {
+
+// The picks as faces of this part, or empty with nothing drawn: a whole
+// body, an occurrence or a job-side pick has no face of the part.
+std::vector<ElementRef> PickedPartFaces(const AppState& state) {
+  std::vector<ElementRef> out;
+  for (const auto& e : state.measure.picked) {
+    if (e.Whole() || e.occurrenceId != 0 || e.jobPartId != 0 || !e.ref.IsSet())
+      return {};
+    const auto el = Measure::Describe(state.document->GetBodies(), e.ref);
+    if (!el || el->kind != "face")
+      return {};
+    out.push_back(e.ref);
+  }
+  return out;
+}
+
+// Datum features and feature control frames on the picked faces
+// (docs/tolerances/README.md#geometric-tolerances): one face may be made a
+// datum feature; one or more carry a frame. The same checks the RPC makes,
+// in the same words (Document::CheckDatumFeature, CheckGeometricTolerance).
+void DrawGeometricPick(AppState& state) {
+  if (state.document == nullptr || state.commands == nullptr)
+    return;
+  const std::vector<ElementRef> faces = PickedPartFaces(state);
+  if (faces.empty())
+    return;
+  Document& doc = *state.document;
+  std::string why;
+
+  if (faces.size() == 1) {
+    ImGui::SeparatorText("Datum feature");
+    if (const DatumFeature* have = doc.DatumFeatureOn(faces[0])) {
+      ImGui::Text("Datum %s", have->letter.c_str());
+      ImGui::SameLine();
+      if (ImGui::Button("Clear###gdt_datum_clear")) {
+        why = doc.CheckRemoveGdt(have->id);
+        if (why.empty()) {
+          state.commands->Execute(
+              std::make_unique<ClearToleranceCommand>(have->id), doc);
+          state.gdtMsg.clear();
+          return; // `have` is dangling
+        }
+        state.gdtMsg = why;
+      }
+    }
+    ImGui::SetNextItemWidth(50.0f);
+    if (ImGui::BeginCombo("###gdt_letter", state.gdtLetter)) {
+      for (char c = 'A'; c <= 'Z'; c++) {
+        const std::string l(1, c);
+        if (!ValidateDatumLetter(l).empty())
+          continue; // I, O and Q are left out
+        if (ImGui::Selectable((l + "###gdt_letter_" + l).c_str(),
+                              l == state.gdtLetter))
+          std::snprintf(state.gdtLetter, sizeof state.gdtLetter, "%s",
+                        l.c_str());
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Set datum###gdt_datum_set")) {
+      DatumFeature d;
+      d.letter = state.gdtLetter;
+      d.ref = faces[0];
+      why = doc.CheckDatumFeature(d);
+      if (why.empty()) {
+        state.commands->Execute(
+            std::make_unique<SetDatumFeatureCommand>(std::move(d)), doc);
+        state.gdtMsg.clear();
+      } else {
+        state.gdtMsg = why;
+      }
+    }
+  }
+
+  ImGui::SeparatorText("Geometric tolerance");
+  const GeoSymbol symbol = static_cast<GeoSymbol>(state.gdtSymbol);
+  const GeoSymbolRule rule = GeoSymbolRules(symbol);
+  ImGui::SetNextItemWidth(150.0f);
+  if (ImGui::BeginCombo("###gdt_symbol", GeoSymbolToString(symbol))) {
+    for (int k = 0; k <= static_cast<int>(GeoSymbol::TotalRunout); k++) {
+      const char* name = GeoSymbolToString(static_cast<GeoSymbol>(k));
+      if (ImGui::Selectable(
+              (std::string(name) + "###gdt_symbol_" + name).c_str(),
+              k == state.gdtSymbol))
+        state.gdtSymbol = k;
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SetNextItemWidth(90.0f);
+  ExprDragDouble(state, "###gdt_zone", &state.gdtZone, 0.001f, 0.0, 0.0,
+                 "%.4f");
+  ImGui::SetItemTooltip("The zone's width in mm (its diameter with Ø). Not "
+                        "seeded: say what the feature may vary by.");
+  if (rule.diameterZone) {
+    ImGui::SameLine();
+    ImGui::Checkbox("\xC3\x98###gdt_dia", &state.gdtDiameter);
+  }
+  if (rule.modifier) {
+    ImGui::SetNextItemWidth(90.0f);
+    const MaterialModifier mod =
+        static_cast<MaterialModifier>(state.gdtModifier);
+    if (ImGui::BeginCombo("###gdt_mod", MaterialModifierToString(mod))) {
+      for (int k = 0; k <= static_cast<int>(MaterialModifier::Lmc); k++) {
+        const char* name =
+            MaterialModifierToString(static_cast<MaterialModifier>(k));
+        if (ImGui::Selectable(
+                (std::string(name) + "###gdt_mod_" + name).c_str(),
+                k == state.gdtModifier))
+          state.gdtModifier = k;
+      }
+      ImGui::EndCombo();
+    }
+  }
+  if (rule.datums != GeoSymbolRule::Datums::None) {
+    for (int k = 0; k < 3; k++) {
+      if (k > 0)
+        ImGui::SameLine();
+      ImGui::SetNextItemWidth(44.0f);
+      const std::string id = "###gdt_datum" + std::to_string(k);
+      std::string& cur = state.gdtDatums[k];
+      if (ImGui::BeginCombo(id.c_str(), cur.empty() ? "-" : cur.c_str())) {
+        if (ImGui::Selectable(("-" + id + "_none").c_str(), cur.empty()))
+          cur.clear();
+        for (const DatumFeature& d : doc.GetDatumFeatures())
+          if (ImGui::Selectable((d.letter + id + "_" + d.letter).c_str(),
+                                cur == d.letter))
+            cur = d.letter;
+        ImGui::EndCombo();
+      }
+    }
+  }
+  if (ImGui::Button("Add frame###gdt_set")) {
+    GeometricTolerance g;
+    g.refs = faces;
+    g.fcf.symbol = symbol;
+    g.fcf.tolerance = state.gdtZone;
+    g.fcf.diameterZone = rule.diameterZone && state.gdtDiameter;
+    g.fcf.modifier = rule.modifier
+                         ? static_cast<MaterialModifier>(state.gdtModifier)
+                         : MaterialModifier::None;
+    if (rule.datums != GeoSymbolRule::Datums::None)
+      for (const std::string& l : state.gdtDatums)
+        if (!l.empty())
+          g.fcf.datums.push_back(l);
+    why = doc.CheckGeometricTolerance(g);
+    if (why.empty()) {
+      state.commands->Execute(
+          std::make_unique<SetGeometricToleranceCommand>(std::move(g)), doc);
+      state.gdtMsg.clear();
+    } else {
+      state.gdtMsg = why;
+    }
+  }
+  if (!state.gdtMsg.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.35f, 1.0f));
+    ImGui::TextWrapped("%s", state.gdtMsg.c_str());
+    ImGui::PopStyleColor();
+  }
+}
+
+void DrawSizePick(AppState& state) {
   // Part tabs only: a tolerance is stored on the Document, and `commands` is
   // null anywhere there is no Document to undo against.
   if (state.document == nullptr || state.commands == nullptr)
@@ -335,6 +506,8 @@ void DrawTolerancePick(AppState& state) {
   }
 }
 
+} // namespace
+
 void DrawTolerancesSection(AppState& state) {
   if (!SectionHeader("Tolerances"))
     return;
@@ -343,7 +516,8 @@ void DrawTolerancesSection(AppState& state) {
     return;
   }
   Document& doc = *state.document;
-  if (doc.GetTolerances().empty()) {
+  if (doc.GetTolerances().empty() && doc.GetDatumFeatures().empty() &&
+      doc.GetGeometricTolerances().empty()) {
     ImGui::TextDisabled(
         "None yet. Measure a face and say what it may vary by.");
     return;
@@ -418,8 +592,40 @@ void DrawTolerancesSection(AppState& state) {
     if (!t.comment.empty())
       ImGui::TextDisabled("   %s", t.comment.c_str());
   }
-  if (drop != 0 && state.commands != nullptr)
-    state.commands->Execute(std::make_unique<ClearToleranceCommand>(drop), doc);
+  // Datum features and frames (docs/tolerances/README.md
+  // #geometric-tolerances), each with its own remove button; a datum
+  // feature a frame names is refused saying which, as the RPC refuses it.
+  for (const DatumFeature& d : doc.GetDatumFeatures()) {
+    if (ImGui::SmallButton(("x###gdt_del_" + std::to_string(d.id)).c_str()))
+      drop = d.id;
+    ImGui::SameLine();
+    std::string on = Measure::HumanName(bodies, d.ref, sys);
+    ImGui::TextWrapped("Datum %s  -  %s", d.letter.c_str(),
+                       (on.empty() ? d.ref.name : on).c_str());
+  }
+  for (const GeometricTolerance& g : doc.GetGeometricTolerances()) {
+    if (ImGui::SmallButton(("x###gdt_del_" + std::to_string(g.id)).c_str()))
+      drop = g.id;
+    ImGui::SameLine();
+    std::string frame = std::string(GeoSymbolToString(g.fcf.symbol)) + " " +
+                        (g.fcf.diameterZone ? "\xC3\x98" : "") +
+                        units::FormatLength(g.fcf.tolerance.value, sys);
+    if (g.fcf.modifier != MaterialModifier::None)
+      frame += g.fcf.modifier == MaterialModifier::Mmc ? " (M)" : " (L)";
+    for (const std::string& l : g.fcf.datums)
+      frame += " | " + l;
+    ImGui::TextWrapped("%s  -  %zu face%s", frame.c_str(), g.refs.size(),
+                       g.refs.size() == 1 ? "" : "s");
+  }
+  if (drop != 0 && state.commands != nullptr) {
+    if (const std::string why = doc.CheckRemoveGdt(drop); !why.empty())
+      state.gdtMsg = why;
+    else
+      state.commands->Execute(std::make_unique<ClearToleranceCommand>(drop),
+                              doc);
+  }
+  if (!state.gdtMsg.empty())
+    ImGui::TextWrapped("%s", state.gdtMsg.c_str());
 }
 
 } // namespace ui

@@ -162,6 +162,54 @@ def main():
         refused(d, "remove_drawing_note", f"frame {perp['id']}",
                 id=datum_a["id"])
 
+        # A frame and a datum the PART holds, drawn from it
+        # (docs/drawings/README.md#a-note-on-a-model-frame): an edit of the
+        # part's frame redraws the note.
+        d.call("set_active_part", name="plate")
+        planes = [f for b in d.call("list_elements")["bodies"]
+                  for f in b.get("faces", []) if f.get("kind") == "plane"]
+        top_face = next(f for f in planes if f["normal"][2] > 0.99)
+        model_c = d.call("set_datum_feature", feature_id=box["id"],
+                         element=top_face["name"], letter="C")
+        model_flat = d.call("set_geometric_tolerance",
+                            faces=[{"feature_id": box["id"],
+                                    "element": top_face["name"]}],
+                            symbol="flatness", tolerance_mm=0.05)
+        d.call("set_active_part", name="plate-dwg")
+        refused(d, "add_drawing_note", "drop `fcf`", view=sec, style="fcf",
+                gdt=model_flat["id"], position=[220, 140],
+                ref=ref(bottom[0], end=1),
+                fcf={"symbol": "flatness", "tolerance_mm": 0.05})
+        refused(d, "add_drawing_note", "no geometric tolerance", view=sec,
+                style="fcf", gdt=model_c["id"], position=[220, 140],
+                ref=ref(bottom[0], end=1))
+        drawn_c = d.call("add_drawing_note", view=sec, style="datum",
+                         gdt=model_c["id"], position=[100, 140],
+                         ref=ref(bottom[0], extreme="right"))
+        drawn = d.call("add_drawing_note", view=sec, style="fcf",
+                       gdt=model_flat["id"], position=[220, 140],
+                       ref=ref(bottom[0], end=1))
+
+        def note(nid):
+            return next(n for n in d.call("list_drawing_notes")["notes"]
+                        if n["id"] == nid)
+        expect(note(drawn_c["id"])["resolved_text"] == "C",
+               f"the part's letter: {note(drawn_c['id'])}")
+        row = note(drawn["id"])
+        expect(row["resolved"] and row["gdt"] == model_flat["id"]
+               and abs(row["fcf"]["tolerance_mm"] - 0.05) < 1e-12,
+               f"the part's frame: {row}")
+        d.call("set_active_part", name="plate")
+        d.call("set_geometric_tolerance", id=model_flat["id"],
+               faces=[{"feature_id": box["id"],
+                       "element": top_face["name"]}],
+               symbol="flatness", tolerance_mm=0.08)
+        d.call("set_active_part", name="plate-dwg")
+        again = note(drawn["id"])
+        expect(abs(again["fcf"]["tolerance_mm"] - 0.08) < 1e-12
+               and again["resolved_text"] != row["resolved_text"],
+               f"the zone edited on the part redraws the note: {again}")
+
         # A detail of the section's corner at 5:1.
         refused(d, "add_drawing_view", "parent view's",
                 detail={"view": sec, "center": [4, 0, 10], "radius_mm": 3},
@@ -223,7 +271,7 @@ def main():
         d.call("set_active_part", name="plate-dwg")
         notes = d.call("list_drawing_notes")["notes"]
         frames = [n for n in notes if n["style"] == "fcf"]
-        expect(len(frames) == 2 and all(n["resolved"] for n in frames),
+        expect(len(frames) == 3 and all(n["resolved"] for n in frames),
                f"the frames reopen and resolve: {frames}")
         views = d.call("list_drawing_views")["views"]
         expect(any(v.get("detail", {}).get("label") == "B" for v in views),

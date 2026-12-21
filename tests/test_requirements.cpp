@@ -1503,3 +1503,31 @@ TEST_CASE("requirement rows leave a line of sight's points out unless asked "
             .at("detail")
             .contains("points"));
 }
+
+TEST_CASE("a stack_up requirement names its method and quantity",
+          "[requirements][tolerances]") {
+  const json terms = json::array({1, 2});
+  const json atLeast = {{"kind", "at_least"}, {"value", 0}};
+  json m = {{"kind", "stack_up"},
+            {"document", 1},
+            {"terms", terms},
+            {"method", "rss"},
+            {"quantity", "min"}};
+  CHECK(Refusal(m, atLeast).empty());
+  m["method"] = "six_sigma";
+  CHECK_THAT(Refusal(m, atLeast),
+             ContainsSubstring("worst_case, rss, monte_carlo"));
+  m["method"] = "monte_carlo";
+  m["quantity"] = "outside_ppm";
+  CHECK_THAT(Refusal(m, {{"kind", "at_most"}, {"value", 100}}),
+             ContainsSubstring("needs limits_mm"));
+  m["limits_mm"] = {{"min", 0.0}};
+  CHECK(Refusal(m, {{"kind", "at_most"}, {"value", 100}}).empty());
+  m["method"] = "rss";
+  CHECK_THAT(Refusal(m, {{"kind", "at_most"}, {"value", 100}}),
+             ContainsSubstring("Monte Carlo's"));
+  m["method"] = "worst_case";
+  m["quantity"] = "min";
+  m["terms"] = json::array({1});
+  CHECK_THAT(Refusal(m, atLeast), ContainsSubstring("two or more"));
+}

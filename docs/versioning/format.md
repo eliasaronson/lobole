@@ -447,6 +447,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A part may carry `datum_features` [{`id`, `letter`, `ref`}] and `geometric_tolerances` [{`id`, `refs` [faces], `symbol`, `tolerance_mm`, `diameter?`, `modifier?`, `datums?`}], each written only when the part has any ([geometric tolerances](../tolerances/README.md#geometric-tolerances)); a drawing's datum or fcf note may carry `gdt`, the id of the part's datum feature or frame it draws ([a note on a model frame](../drawings/README.md#a-note-on-a-model-frame)). A letter ISO 5459 leaves out or used twice, a frame ISO 1101 cannot write or naming a letter the part has no datum feature for, and `gdt` on any other note are refused; an older build refuses the keys. Goldens `vNEXT-geometric-tolerances`, `drawing/vNEXT-gdt-note` |
 
 ## Paths in a project
 

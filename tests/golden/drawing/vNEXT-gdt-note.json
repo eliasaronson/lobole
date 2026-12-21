@@ -1,0 +1,80 @@
+{
+  "format": "designer-document",
+  "version": 308,
+  "kind": "drawing",
+  "sheets": [
+    {
+      "id": 1,
+      "name": "Sheet 1",
+      "size": "a3",
+      "landscape": true
+    }
+  ],
+  "views": [
+    {
+      "id": 2,
+      "name": "Front",
+      "sheet": 1,
+      "source": 3,
+      "orientation": "front",
+      "scale": 2.0,
+      "position": [
+        150.0,
+        100.0
+      ],
+      "show_hidden": false,
+      "quality": "exact",
+      "hidden": []
+    }
+  ],
+  "dims": [],
+  "notes": [
+    {
+      "id": 4,
+      "text": "A",
+      "pos": [
+        70.0,
+        54.0
+      ],
+      "view": 2,
+      "leader": {
+        "view": 2,
+        "end": 0,
+        "sil_face": {
+          "feature_id": 2,
+          "element": "2/face0"
+        }
+      },
+      "style": "datum",
+      "gdt": 4
+    },
+    {
+      "id": 5,
+      "text": "",
+      "pos": [
+        240.0,
+        110.0
+      ],
+      "view": 2,
+      "leader": {
+        "view": 2,
+        "end": 1,
+        "sil_face": {
+          "feature_id": 1,
+          "element": "1/face0"
+        }
+      },
+      "style": "fcf",
+      "fcf": {
+        "symbol": "position",
+        "tolerance_mm": 0.1,
+        "diameter": true,
+        "modifier": "mmc",
+        "datums": [
+          "A"
+        ]
+      },
+      "gdt": 7
+    }
+  ]
+}

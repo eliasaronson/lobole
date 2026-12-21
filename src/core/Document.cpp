@@ -538,7 +538,8 @@ bool Document::LandBuild(heavy::Request& job) {
 // that same diff over BOTH copy forms.
 Document::Document(const Document& other, CopyKind kind)
     : m_assets(other.m_assets), m_parameters(other.m_parameters),
-      m_tolerances(other.m_tolerances),
+      m_tolerances(other.m_tolerances), m_datumFeatures(other.m_datumFeatures),
+      m_geometricTolerances(other.m_geometricTolerances),
       m_configurations(other.m_configurations), m_units(other.m_units),
       m_activeConfiguration(other.m_activeConfiguration),
       m_symbols(other.m_symbols),
@@ -2036,6 +2037,12 @@ const Tolerance* Document::ToleranceForSubject(const ElementRef& ref,
 
 const Tolerance& Document::SetTolerance(Tolerance t) {
   MarkEdited();
+  // A band edited on the same subject is the same tolerance: it keeps its
+  // id, so a stack or a requirement that names it follows the edit rather
+  // than losing its term.
+  if (t.id == 0)
+    if (const Tolerance* same = ToleranceForSubject(t.ref, t.ref2))
+      t.id = same->id;
   if (t.id == 0)
     t.id = m_nextId++;
   else
@@ -2079,6 +2086,167 @@ void Document::RestoreTolerance(Tolerance t) {
   m_tolerances.push_back(std::move(t));
   MarkEdited();
   fitband::Stamp(*this, m_bodies);
+}
+
+// ---- Geometric tolerancing ------------------------------------------------
+
+namespace {
+
+bool SameFace(const ElementRef& a, const ElementRef& b) {
+  return a.featureId == b.featureId && a.name == b.name;
+}
+
+std::string LettersOf(const std::vector<DatumFeature>& all) {
+  std::string out;
+  for (const DatumFeature& d : all)
+    out += (out.empty() ? "" : ", ") + d.letter;
+  return out.empty() ? std::string("none") : out;
+}
+
+} // namespace
+
+const DatumFeature* Document::FindDatumFeature(uint64_t id) const {
+  for (const DatumFeature& d : m_datumFeatures)
+    if (d.id == id)
+      return &d;
+  return nullptr;
+}
+
+const DatumFeature*
+Document::DatumFeatureWithLetter(const std::string& letter) const {
+  for (const DatumFeature& d : m_datumFeatures)
+    if (d.letter == letter)
+      return &d;
+  return nullptr;
+}
+
+const DatumFeature* Document::DatumFeatureOn(const ElementRef& face) const {
+  for (const DatumFeature& d : m_datumFeatures)
+    if (SameFace(d.ref, face))
+      return &d;
+  return nullptr;
+}
+
+const GeometricTolerance* Document::FindGeometricTolerance(uint64_t id) const {
+  for (const GeometricTolerance& g : m_geometricTolerances)
+    if (g.id == id)
+      return &g;
+  return nullptr;
+}
+
+std::string Document::CheckDatumFeature(const DatumFeature& d) const {
+  if (const std::string why = ValidateDatumLetter(d.letter); !why.empty())
+    return why;
+  if (!d.ref.IsSet())
+    return "a datum feature is a face of the part: name one";
+  // The one it replaces: by id, else the one already on this face.
+  const DatumFeature* replaced =
+      d.id != 0 ? FindDatumFeature(d.id) : DatumFeatureOn(d.ref);
+  if (const DatumFeature* other = DatumFeatureWithLetter(d.letter);
+      other != nullptr && other != replaced)
+    return "datum " + d.letter + " is already on face '" + other->ref.name +
+           "' (id " + std::to_string(other->id) +
+           "): a letter names one datum feature of the part";
+  if (replaced != nullptr && replaced->letter != d.letter)
+    for (const GeometricTolerance& g : m_geometricTolerances)
+      for (const std::string& l : g.fcf.datums)
+        if (l == replaced->letter)
+          return "datum " + replaced->letter + " is named by the " +
+                 GeoSymbolToString(g.fcf.symbol) + " frame " +
+                 std::to_string(g.id) + ": clear or change the frame first";
+  return {};
+}
+
+std::string
+Document::CheckGeometricTolerance(const GeometricTolerance& g) const {
+  if (const std::string why = ValidateFcf(g.fcf); !why.empty())
+    return why;
+  if (g.refs.empty())
+    return "a geometric tolerance is on one or more faces of the part: name "
+           "them";
+  for (size_t i = 0; i < g.refs.size(); i++) {
+    if (!g.refs[i].IsSet())
+      return "a geometric tolerance's face names no feature";
+    for (size_t j = 0; j < i; j++)
+      if (SameFace(g.refs[i], g.refs[j]))
+        return "face '" + g.refs[i].name + "' is named twice";
+  }
+  for (const std::string& l : g.fcf.datums)
+    if (DatumFeatureWithLetter(l) == nullptr)
+      return "the part has no datum " + l +
+             " (its datum features: " + LettersOf(m_datumFeatures) +
+             "; set_datum_feature makes one)";
+  return {};
+}
+
+std::string Document::CheckRemoveGdt(uint64_t id) const {
+  const DatumFeature* d = FindDatumFeature(id);
+  if (d == nullptr)
+    return {};
+  for (const GeometricTolerance& g : m_geometricTolerances)
+    for (const std::string& l : g.fcf.datums)
+      if (l == d->letter)
+        return "datum " + d->letter + " is named by the " +
+               GeoSymbolToString(g.fcf.symbol) + " frame " +
+               std::to_string(g.id) + ": clear the frame first";
+  return {};
+}
+
+const DatumFeature& Document::SetDatumFeature(DatumFeature d) {
+  MarkEdited();
+  DatumFeature* replaced = nullptr;
+  for (DatumFeature& e : m_datumFeatures)
+    if (d.id != 0 ? e.id == d.id : SameFace(e.ref, d.ref))
+      replaced = &e;
+  if (replaced != nullptr && d.id == 0)
+    d.id = replaced->id;
+  if (d.id == 0)
+    d.id = m_nextId++;
+  else
+    EnsureNextIdAtLeast(d.id + 1);
+  if (replaced != nullptr) {
+    *replaced = std::move(d);
+    return *replaced;
+  }
+  m_datumFeatures.push_back(std::move(d));
+  return m_datumFeatures.back();
+}
+
+const GeometricTolerance&
+Document::SetGeometricTolerance(GeometricTolerance g) {
+  MarkEdited();
+  if (g.id == 0)
+    g.id = m_nextId++;
+  else
+    EnsureNextIdAtLeast(g.id + 1);
+  for (GeometricTolerance& e : m_geometricTolerances)
+    if (e.id == g.id) {
+      e = std::move(g);
+      return e;
+    }
+  m_geometricTolerances.push_back(std::move(g));
+  return m_geometricTolerances.back();
+}
+
+bool Document::RemoveDatumFeature(uint64_t id) {
+  for (auto it = m_datumFeatures.begin(); it != m_datumFeatures.end(); ++it)
+    if (it->id == id) {
+      m_datumFeatures.erase(it);
+      MarkEdited();
+      return true;
+    }
+  return false;
+}
+
+bool Document::RemoveGeometricTolerance(uint64_t id) {
+  for (auto it = m_geometricTolerances.begin();
+       it != m_geometricTolerances.end(); ++it)
+    if (it->id == id) {
+      m_geometricTolerances.erase(it);
+      MarkEdited();
+      return true;
+    }
+  return false;
 }
 
 // ---- Configurations -------------------------------------------------------

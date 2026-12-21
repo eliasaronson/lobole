@@ -16,6 +16,7 @@ earlier version of that walk stopped at the first one.
 
 Usage: tolerances_smoke.py <path-to-designer-binary>
 """
+import math
 import os
 import sys
 import tempfile
@@ -293,8 +294,12 @@ def main():
         expect(len(r["terms"]) == 2, f"two terms: {r}")
         expect(abs(r["nominal"] - (40.0 + third["nominal"])) < 1e-9,
                f"nominals add: {r}")
-        expect(abs(r["min"] - (r["nominal"] - 0.15)) < 1e-9, f"worst low: {r}")
-        expect(abs(r["max"] - (r["nominal"] + 0.15)) < 1e-9, f"worst high: {r}")
+        wc = r["worst_case"]
+        expect(abs(wc["min"] - (r["nominal"] - 0.15)) < 1e-9,
+               f"worst low: {r}")
+        expect(abs(wc["max"] - (r["nominal"] + 0.15)) < 1e-9,
+               f"worst high: {r}")
+        expect("within" not in wc, f"no limits, nothing judged: {r}")
         expect("INDEPENDENT" in r["note"],
                f"and it says what it does not account for: {r}")
 
@@ -304,14 +309,175 @@ def main():
                                          "subtract": True}])
         expect(abs(sub["nominal"] - (40.0 - third["nominal"])) < 1e-9,
                f"nominals subtract: {sub}")
-        expect(abs(sub["min"] - (sub["nominal"] - 0.15)) < 1e-9,
+        expect(abs(sub["worst_case"]["min"] - (sub["nominal"] - 0.15)) < 1e-9,
                f"a subtracted term gives its UPPER to the minimum: {sub}")
+
+        # --- Statistical stacks: all three methods every time ------------
+        # ±0.1 and ±0.05, normal: RSS is ±√(0.1² + 0.05²).
+        half = math.sqrt(0.1 ** 2 + 0.05 ** 2)
+        rss = r["rss"]
+        expect(abs(rss["mean"] - r["nominal"]) < 1e-9, f"rss mean: {r}")
+        expect(abs(rss["max"] - (r["nominal"] + half)) < 1e-9,
+               f"rss high: {r}")
+        expect(abs(rss["min"] - (r["nominal"] - half)) < 1e-9,
+               f"rss low: {r}")
+        mc = r["monte_carlo"]
+        expect(mc["trials"] == 100000 and mc["seed"] == 1,
+               f"the defaults are answered, so a run replays: {mc}")
+        expect(wc["min"] <= mc["sampled_min"] < mc["p0_135"] < mc["mean"]
+               < mc["p99_865"] < mc["sampled_max"] <= wc["max"],
+               f"every sample within worst case: {r}")
+        expect("outside_ppm" not in mc, f"no limits, no fraction: {mc}")
+        expect(all(t["distribution"] == "normal" for t in r["terms"]),
+               f"normal unless a term says: {r}")
+        uni = d.call("stack_up", terms=[
+            {"tolerance": first["id"], "distribution": "uniform"},
+            {"tolerance": third["id"], "distribution": "uniform"}],
+            trials=2000, seed=5)
+        expect(abs(uni["rss"]["max"] - uni["nominal"]
+                   - 3 * math.sqrt((0.1 ** 2 + 0.05 ** 2) / 3)) < 1e-9,
+               f"uniform: σ = half band / √3: {uni}")
+        expect(uni["monte_carlo"]["trials"] == 2000
+               and uni["monte_carlo"]["seed"] == 5, uni)
+        again = d.call("stack_up", terms=[
+            {"tolerance": first["id"], "distribution": "uniform"},
+            {"tolerance": third["id"], "distribution": "uniform"}],
+            trials=2000, seed=5)
+        expect(again["monte_carlo"] == uni["monte_carlo"],
+               "the same seed replays the same run")
+
+        # Limits: wide enough for worst case, then tighter than RSS.
+        n = r["nominal"]
+        terms = [{"tolerance": first["id"]}, {"tolerance": third["id"]}]
+        ok = d.call("stack_up", terms=terms,
+                    limits_mm={"min": n - 0.2, "max": n + 0.2})
+        expect(ok["worst_case"]["within"] and ok["rss"]["within"]
+               and ok["monte_carlo"]["within"], f"all within: {ok}")
+        expect(ok["monte_carlo"]["outside_ppm"] == 0, ok)
+        expect(ok["limits_mm"] == {"min": n - 0.2, "max": n + 0.2}, ok)
+        tight = d.call("stack_up", terms=terms, limits_mm={"max": n + 0.1})
+        expect(not tight["worst_case"]["within"]
+               and not tight["rss"]["within"], f"0.1 is under both: {tight}")
+        # The 99.865th percentile is past +0.1, so more than 1350 ppm are;
+        # the truncated stack's σ (0.0369) puts it near 3500.
+        ppm = tight["monte_carlo"]["outside_ppm"]
+        expect(tight["monte_carlo"]["p99_865"] > n + 0.1
+               and 1350 < ppm < 10000, f"the samples past +0.1: {tight}")
+        expect(abs(tight["monte_carlo"]["outside_fraction"] * 1e6 - ppm)
+               < 1e-6, tight)
+
+        before = d.call("list_tolerances")
+        refused(d, "stack_up", "normal, uniform", terms=[
+            {"tolerance": first["id"], "distribution": "gaussian"},
+            {"tolerance": third["id"]}])
+        refused(d, "stack_up", "trials", terms=terms, trials=0)
+        refused(d, "stack_up", "takes min and max", terms=terms,
+                limits_mm={"low": 0})
+        refused(d, "stack_up", "wrong way round", terms=terms,
+                limits_mm={"min": 1, "max": 0})
+        expect(d.call("list_tolerances") == before,
+               "a refused stack changes nothing")
+
+        # --- A requirement on a stack ------------------------------------
+        plate = next(p["id"] for p in d.call("list_parts")["parts"]
+                     if p["name"] == "Plate")
+        rid = d.call("add_requirement", name="stack gap", measure={
+            "kind": "stack_up", "document": plate, "terms": terms,
+            "method": "rss", "quantity": "max"},
+            bound={"kind": "at_most", "value": n + 0.12})["id"]
+        ppm_id = d.call("add_requirement", name="stack ppm", measure={
+            "kind": "stack_up", "document": plate, "terms": terms,
+            "method": "monte_carlo", "quantity": "outside_ppm",
+            "trials": 20000, "limits_mm": {"max": n + 0.2}},
+            bound={"kind": "at_most", "value": 0})["id"]
+        refused(d, "add_requirement", "needs limits_mm", name="x", measure={
+            "kind": "stack_up", "document": plate, "terms": terms,
+            "method": "monte_carlo", "quantity": "outside_ppm"},
+            bound={"kind": "at_most", "value": 0})
+
+        def req_rows(*ids):
+            return {x["id"]: x for x in d.call(
+                "check_requirements", ids=list(ids))["requirements"]}
+
+        got = req_rows(rid, ppm_id)
+        expect(got[rid]["state"] == "pass", got[rid])
+        expect(abs(got[rid]["value"] - (n + half)) < 1e-9, got[rid])
+        expect(got[rid]["detail"]["rss"]["max"] == got[rid]["value"],
+               f"the detail is stack_up's answer: {got[rid]}")
+        expect(got[ppm_id]["state"] == "pass" and got[ppm_id]["value"] == 0,
+               got[ppm_id])
+        expect(got[ppm_id]["unit"] == "ppm", got[ppm_id])
+
+        # A band widened: both go stale, then fail.
+        d.call("set_tolerance", feature_id=pid, element=faces[0],
+               b={"feature_id": pid, "element": faces[1]},
+               lower=-0.3, upper=0.3)
+        listed = {x["id"]: x for x in
+                  d.call("list_requirements")["requirements"]}
+        expect(listed[rid]["state"] == "stale", listed[rid])
+        expect(listed[ppm_id]["state"] == "stale", listed[ppm_id])
+        got = req_rows(rid, ppm_id)
+        expect(got[rid]["state"] == "fail", got[rid])
+        expect(got[ppm_id]["state"] == "fail" and got[ppm_id]["value"] > 0,
+               got[ppm_id])
 
         # One term is a tolerance, not a stack.
         refused(d, "stack_up", "at least two",
                 terms=[{"tolerance": first["id"]}])
         refused(d, "stack_up", "list_tolerances",
                 terms=[{"tolerance": first["id"]}, {"tolerance": 99999}])
+
+        # --- Datum features and geometric tolerances ---------------------
+        d.call("set_active_part", name="Plate")
+        refused(d, "set_datum_feature", "I, O and Q", feature_id=pid,
+                element=faces[4], letter="O")
+        a = d.call("set_datum_feature", feature_id=pid, element=faces[4],
+                   letter="A")
+        expect(a["letter"] == "A" and a["element"] == faces[4], a)
+        refused(d, "set_datum_feature", "already on face", feature_id=pid,
+                element=faces[0], letter="A")
+        d.call("set_datum_feature", feature_id=pid, element=faces[0],
+               letter="B")
+        flat = d.call("set_geometric_tolerance",
+                      faces=[{"feature_id": pid, "element": faces[4]}],
+                      symbol="flatness", tolerance_mm=0.05)
+        before = d.call("list_tolerances")
+        refused(d, "set_geometric_tolerance",
+                "no datum C (its datum features: A, B",
+                faces=[{"feature_id": pid, "element": faces[5]}],
+                symbol="parallelism", tolerance_mm=0.1, datums=["C"])
+        refused(d, "set_geometric_tolerance", "form tolerance",
+                faces=[{"feature_id": pid, "element": faces[5]}],
+                symbol="flatness", tolerance_mm=0.1, datums=["A"])
+        refused(d, "set_geometric_tolerance", "unknown tolerance symbol",
+                faces=[{"feature_id": pid, "element": faces[5]}],
+                symbol="flatnes", tolerance_mm=0.1)
+        refused(d, "set_geometric_tolerance", "not a face",
+                faces=[{"feature_id": pid, "element": "nope"}],
+                symbol="flatness", tolerance_mm=0.1)
+        expect(d.call("list_tolerances") == before,
+               "a refused frame changes nothing")
+        par = d.call("set_geometric_tolerance",
+                     faces=[{"feature_id": pid, "element": faces[5]}],
+                     symbol="parallelism", tolerance_mm=0.1, datums=["A"])
+        listed = d.call("list_tolerances")
+        expect([x["letter"] for x in listed["datum_features"]] == ["A", "B"],
+               listed)
+        frames = {x["id"]: x for x in listed["geometric_tolerances"]}
+        expect(frames[par["id"]]["datums"] == ["A"]
+               and frames[flat["id"]]["symbol"] == "flatness"
+               and all(x["resolved"] for x in frames.values()), frames)
+        refused(d, "clear_tolerance", f"frame {par['id']}", id=a["id"])
+        wider = d.call("set_geometric_tolerance", id=par["id"],
+                       faces=[{"feature_id": pid, "element": faces[5]}],
+                       symbol="parallelism", tolerance_mm=0.2, datums=["A"])
+        expect(wider["id"] == par["id"] and wider["tolerance_mm"] == 0.2,
+               f"replaced by its id: {wider}")
+        d.call("clear_tolerance", id=par["id"])
+        d.call("clear_tolerance", id=a["id"])
+        listed = d.call("list_tolerances")
+        expect([x["letter"] for x in listed["datum_features"]] == ["B"],
+               listed)
 
         print("tolerances_smoke: all checks passed")
         return 0

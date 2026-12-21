@@ -94,6 +94,15 @@ const std::vector<KindSpec>& Specs() {
       {"volume", true, "part|assembly", {"document"}, {"document"}},
       {"body_count", true, "part", {"document"}, {"document"}},
       {"bbox", true, "part", {"document", "axis"}, {"document", "axis"}},
+      // A stated stack of the part's tolerances: one method's min or max,
+      // or Monte Carlo's samples outside limits_mm in ppm
+      // (docs/requirements/README.md#tolerance-stacks).
+      {"stack_up",
+       true,
+       "part",
+       {"document", "terms", "method", "quantity", "trials", "seed",
+        "limits_mm"},
+       {"document", "terms", "method", "quantity"}},
       {"fit_class",
        false,
        "assembly",
@@ -436,6 +445,29 @@ void ValidateValues(const std::string& kind, const json& m) {
         (void)OccurrenceChain(pr[1], "except");
       }
     }
+  }
+  if (kind == "stack_up") {
+    oneOf("method", {"worst_case", "rss", "monte_carlo"});
+    oneOf("quantity", {"min", "max", "outside_ppm"});
+    const json& terms = m.at("terms");
+    if (!terms.is_array() || terms.size() < 2)
+      throw std::runtime_error("stack_up terms is a list of two or more "
+                               "terms, as the stack_up RPC takes them");
+    if (m.at("quantity") == "outside_ppm") {
+      if (m.at("method") != "monte_carlo")
+        throw std::runtime_error("stack_up quantity outside_ppm is Monte "
+                                 "Carlo's; worst case and RSS say min and "
+                                 "max");
+      if (!m.contains("limits_mm"))
+        throw std::runtime_error("stack_up quantity outside_ppm needs "
+                                 "limits_mm {min?, max?}: outside of what");
+    }
+    for (const char* key : {"trials", "seed"})
+      if (m.contains(key) && !m.at(key).is_number_unsigned())
+        throw std::runtime_error(std::string("stack_up ") + key +
+                                 " is a whole number, not " + m.at(key).dump());
+    if (m.contains("limits_mm") && !m.at("limits_mm").is_object())
+      throw std::runtime_error("stack_up limits_mm is {min?, max?} in mm");
   }
   if (kind == "bbox" || kind == "centre_of_mass")
     oneOf("axis", {"x", "y", "z"});

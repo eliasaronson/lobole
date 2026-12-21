@@ -117,19 +117,98 @@ A class and a printed press store no numbers, so they take none.
   band and says which side it is, so the other side may carry a class or
   explicit deviations; such a fit is `reported`, not judged
   ([../parts/README.md](../parts/README.md#fits-and-seats)).
-- **`stack_up`** (`tolstack::Sum`, `src/core/ToleranceStack.{h,cpp}`) — worst
-  case along a **stated** ordered chain `{terms: [{tolerance, subtract?}]}`:
-  the summed nominal and the min/max the bands allow. A subtracted term
-  contributes its upper deviation to the minimum. The chain is stated, not
-  inferred: a mate names the faces that touch, but a stack alternates a contact
-  and a length inside a part, and nothing says which of a part's distances lies
-  along the axis. Correlation is not accounted for — a tolerance's nominal is
-  measured, so there is no path back to a variable that drives two lengths —
-  and the answer says its terms are assumed independent. Fewer than two terms,
-  an unknown id, or a term that no longer resolves is refused rather than
-  counted as zero.
+- **`stack_up`** (`tolstack::Sum`, `src/core/ToleranceStack.{h,cpp}`) —
+  worst case, RSS and Monte Carlo along a **stated** ordered chain
+  `{terms: [{tolerance, subtract?, distribution?}]}`: the summed nominal
+  and the three methods, every time, from the same resolved terms
+  ([statistical stack-ups](#statistical-stack-ups)). Worst case is the
+  min/max the bands allow; a subtracted term contributes its upper
+  deviation to the minimum. The chain is stated, not inferred: a mate names
+  the faces that touch, but a stack alternates a contact and a length
+  inside a part, and nothing says which of a part's distances lies along
+  the axis. Correlation is not accounted for — a tolerance's nominal is
+  measured, so there is no path back to a variable that drives two lengths
+  — and the answer says its terms are assumed independent. Fewer than two
+  terms, an unknown id, or a term that no longer resolves is refused rather
+  than counted as zero. A term names its tolerance by id, and a band edited
+  on the same face or pair keeps that id, so a stack (and a
+  [requirement](../requirements/README.md#tolerance-stacks) on one) follows
+  the edit.
 
-Worst case only: no statistical stack-up, no form or position tolerances.
+### Statistical stack-ups
+
+Worst case on a chain of five or more terms overstates the spread a shop
+sees, so `stack_up` answers two estimates beside it.
+
+- **The convention.** A term's band `[lower, upper]` is the ±3σ range of a
+  process centred in it (Cp = 1): its mean is `nominal + (lower + upper)/2`
+  and σ = `(upper − lower)/6`. It is derived from the band itself, so it
+  carries no literal in mm, and the answer's note says it. A term may say
+  `distribution: "uniform"` instead (σ = half band / √3), the honest choice
+  when nothing is known of the process — a printed press, a bought part's
+  catalogue band. Anything else is refused naming `normal` and `uniform`.
+  The distribution is the call's, not the tolerance's: nothing is saved.
+- **`rss`**: the signed sum of the term means (a subtracted term subtracts
+  its mean, so an asymmetric band shifts the stack the right way), and
+  `min`/`max` = mean ∓ 3·√Σσᵢ². With every term normal this is the familiar
+  √Σhᵢ² on the half bands.
+- **`monte_carlo`**: `trials` (default 100 000, at most 10 000 000: the
+  standard error of a 1 % tail fraction is then 0.03 %) and `seed` (default
+  1, always answered so a run replays). Each term is drawn from its
+  distribution, a normal one **truncated at its band** (drawn again past
+  ±3σ) — a part outside its tolerance is rejected at inspection, not
+  assembled — so no sample lies outside worst case. It answers the sample
+  mean and σ, the 0.135th and 99.865th percentiles (`p0_135`, `p99_865`,
+  the ±3σ equivalents) and the extremes sampled.
+- **Deterministic everywhere.** `std::normal_distribution` and
+  `uniform_real_distribution` are implementation-defined, so libstdc++ and
+  the macOS build's libc++ would draw different samples from one seed. The
+  sampler is splitmix64 with its own uniform-from-bits and Box–Muller
+  (`src/core/Rng.h`, which the mesh fit's RANSAC draws from too).
+  Bit-identical on one platform; across platforms libm's last ulp may
+  differ.
+- **Limits.** `limits_mm: {min?, max?}` states what the stack must stay
+  within (a gap ≥ 0). Each method then says `within` — worst case and RSS
+  by their min/max, Monte Carlo by its percentiles — and Monte Carlo
+  answers `outside_fraction` and `outside_ppm`. Without it nothing is
+  judged. Limits whose min is above their max are refused.
+
+A [`stack_up` requirement](../requirements/README.md#tolerance-stacks)
+bounds one method's min or max, or Monte Carlo's `outside_ppm`.
+
+## Geometric tolerances
+
+A part may carry **datum features** and **feature control frames** (ISO
+1101, ISO 5459) on its own faces, beside its size and distance tolerances
+and like them outside the regeneration: a GD&T edit rebuilds nothing.
+`GeoSymbol`, `MaterialModifier`, `FeatureControlFrame`, `GeoSymbolRules`,
+`ValidateFcf` and `ValidateDatumLetter` are `src/core/GeometricTolerance.h`'s,
+shared with a drawing's `datum` and `fcf` notes
+([feature control frames](../drawings/README.md#feature-control-frames)),
+so the part and the sheet refuse the same things in the same words.
+
+- **`DatumFeature {id, letter, ref}`**: one face, a letter once per part
+  (one capital, not I, O or Q). Setting one on a face that has one
+  replaces its letter and keeps its id. Called a datum *feature*
+  throughout, since "datum" already names the reference planes and axes.
+- **`GeometricTolerance {id, refs, fcf}`**: a frame on one or more faces (a
+  position on a pattern of bores is one frame on all of them). Every datum
+  letter it names must be one of the part's datum features, refused naming
+  the ones it has; a datum feature a frame names cannot be cleared or
+  re-lettered, refused naming the frame. A face that no longer resolves is
+  kept and listed `resolved: false`, as a tolerance's is.
+- `Document::CheckDatumFeature`, `CheckGeometricTolerance` and
+  `CheckRemoveGdt` are the one place these are decided: the RPCs, the
+  panel and the file loader ask them. Undoable commands
+  (`SetDatumFeatureCommand`, `SetGeometricToleranceCommand`, and
+  `ClearToleranceCommand` for all three kinds, one id counter) restore
+  ids.
+- Saved as `datum_features` and `geometric_tolerances` on the part (format
+  vNEXT, golden `vNEXT-geometric-tolerances`), each only when present.
+- A STEP export writes them, with the size and distance tolerances, as
+  semantic PMI ([PMI](../interchange/README.md#pmi)); a drawing's datum or
+  fcf note may draw one (`gdt`,
+  [a note on a model frame](../drawings/README.md#a-note-on-a-model-frame)).
 
 ## Press fits
 
@@ -1126,9 +1205,22 @@ until then.
   class. A distance's deviations are not seeded either. The band is previewed
   at this size before it is set, and the distance line says it is the closest
   approach. The editor makes the same refusals as the RPC, in the same words.
+- **Geometric tolerances in the same editor** (`DrawGeometricPick`), on
+  the picked faces of the part: with one face, *Datum feature* — a letter
+  (`###gdt_letter`, I, O and Q left out) and `Set datum`
+  (`###gdt_datum_set`), or the face's letter and `Clear`
+  (`###gdt_datum_clear`); with one or more, *Geometric tolerance* — the
+  symbol (`###gdt_symbol`), the zone (`###gdt_zone`, not seeded: a zone
+  nobody chose is the plausible-and-wrong default), Ø (`###gdt_dia`) and the
+  modifier (`###gdt_mod`) only where `GeoSymbolRules` allows them, up to
+  three datums from the part's letters (`###gdt_datum0..2`), and `Add
+  frame` (`###gdt_set`). Refusals are the Document's checks, in the RPC's
+  words.
 - **List** as a section of the Variables panel (`DrawTolerancesSection`):
   wrapped rows with limits recomputed against current geometry, `unresolved`
-  for a dangling ref, and a delete button per row.
+  for a dangling ref, and a delete button per row; then the datum features
+  and frames, each with its delete button (`###gdt_del_<id>`), a datum a
+  frame names refused saying which.
 - **Check fits** (`###bom_check_fits`) beside Check fasteners in the Occurrence
   panel; run on demand, with a summary counting each status apart.
 - **Print process** as a section of the Variables panel
@@ -1162,8 +1254,12 @@ until then.
 ## RPCs
 
 `set_tolerance {feature_id, element, class | lower+upper, b?, comment?,
-part?}`, `list_tolerances {part?}`, `clear_tolerance {id, part?}`,
-`check_fit`, `check_fits`, `stack_up`, `set_print_process {process, material
+part?}`, `list_tolerances {part?}` (with `datum_features` and
+`geometric_tolerances`), `clear_tolerance {id, part?}`, `set_datum_feature
+{feature_id, element, letter, part?}`, `set_geometric_tolerance {faces,
+symbol, tolerance_mm, diameter?, modifier?, datums?, id?, part?}`,
+`check_fit`, `check_fits`, `stack_up {terms, trials?, seed?, limits_mm?}`,
+`set_print_process {process, material
 | profile | clear, part?}`, `get_print_process {part?}`, `print_allowance`,
 `list_print_profiles`, `save_print_profile {profile | from_part, part?}`,
 `delete_print_profile {name}`, `check_print {part?, bodies?, direction?,
@@ -1186,7 +1282,12 @@ slot's own stack), so it undoes on its own tab like an edit made there.
 `tests/test_fits.cpp` (the tables, J and j cell for cell and their
 refusals), `tests/test_tolerances.cpp` (storage,
 replace-per-subject, zero rebuilds, undo, round-trip, sizes and distances
-coexisting, stack signs and refusals), `tests/test_press_fits.cpp` (a dowel
+coexisting, a band edit keeping its id, stack signs and refusals, RSS by
+hand, Monte Carlo against its closed forms — two uniform terms' triangle
+tail at 1/8, a truncated normal's σ at 0.98658·h/3 — inside worst case,
+replayed from its seed; datum features and frames stored, replaced,
+undone, refused and round-tripped, rebuilding nothing),
+`tests/test_press_fits.cpp` (a dowel
 pin at the top of H7/p6 relieved by exactly its annulus, 0.01 mm past it a
 clash naming the excess, no band, one band, a clearance fit, a band on the
 wrong side and a micrometre off-axis each a clash saying so, a collar's
@@ -1198,7 +1299,11 @@ and golden `assembly/v159-press-fit` run as an exact motion study),
 the exact sweep, `contact_report` and an exact motion study, the mesh modes
 saying they relieve nothing, and an H7 seat a clash in each, the stored
 motion run invalidated by the tolerance edit), `tests/tolerances_smoke.py` (RPC:
-set/list/clear/undo, `check_fits` off mates including the sub-assembly walk),
+set/list/clear/undo, `check_fits` off mates including the sub-assembly walk,
+`stack_up`'s three methods with and without limits, its refusals changing
+nothing, and a `stack_up` requirement passing, going stale on a widened
+band and failing; datum features and frames set, listed, replaced by id,
+refused changing nothing, a named datum's clear refused),
 `tests/drawing_smoke.py` (callouts), `tests/test_print_allowance.cpp` (the
 table, its inverse, refusals, storage, the fit and thread sentences; a
 profile through its file, each refusal, a part reading its embedded copy and
@@ -1282,7 +1387,11 @@ every item too, on K5 with its measured air.
   slicer's per-object modifiers (a region of a part at another infill).
 - An inferred stack-up chain, and correlation between terms (needs tracking
   from measured geometry back to the variables that drove it).
-- Statistical stack-up; geometric (form/position) tolerances.
+- A geometric tolerance's effect on a check: `check_fit`, `stack_up` and
+  the contact checks read sizes and distances only, not form or position.
+- A stack that is not a signed sum of lengths along one direction (an
+  angle, a product of terms), and a check that a chain's distances are
+  parallel: `stack_up` adds every term at its full length.
 - A thread tolerance class driving modelled geometry: `Thread.thread_class`
   aims the thread mill and sets the verifier's band
   ([pitch-diameter bands](../modeling/holes-and-threads.md#pitch-diameter-bands)),

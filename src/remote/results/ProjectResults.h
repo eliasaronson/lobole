@@ -504,6 +504,26 @@ LOBOLE_RESULT(AutosaveStatus, documents, single_file, unsaved_offer,
 
 // export_step: the products (distinct part, configuration and material) and
 // placed instances written; a part's `bodies`, an assembly's `shapes`.
+// One item of the model's GD&T a STEP export did not write, and why.
+struct StepPmiNotWritten {
+  uint64_t id;
+  std::string why;
+};
+LOBOLE_RESULT(StepPmiNotWritten, id, why)
+
+// What semantic PMI a STEP export wrote (docs/interchange/README.md#pmi):
+// the schema, the datums, dimensions and geometric tolerances written, and
+// every item that was not.
+struct StepPmiAnswer {
+  std::string schema;
+  size_t datums;
+  size_t dimensions;
+  size_t tolerances;
+  std::vector<StepPmiNotWritten> not_written;
+};
+LOBOLE_RESULT(StepPmiAnswer, schema, datums, dimensions, tolerances,
+              not_written)
+
 struct StepExportAnswer {
   std::string path;
   size_t products;
@@ -513,9 +533,10 @@ struct StepExportAnswer {
   // Faces written as two halves (a face along its seam line), when any: the
   // file reads back with this many faces more than the part has.
   std::optional<size_t> faces_split;
+  StepPmiAnswer pmi;
 };
 LOBOLE_RESULT(StepExportAnswer, path, products, instances, bodies, shapes,
-              faces_split)
+              faces_split, pmi)
 
 struct BrepExportAnswer {
   std::string path;

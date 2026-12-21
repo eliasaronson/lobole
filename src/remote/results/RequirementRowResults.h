@@ -9,6 +9,7 @@
 #include "remote/results/ContactResults.h"
 #include "remote/results/MeasureResults.h"
 #include "remote/results/MotionResults.h"
+#include "remote/results/PrintFitResults.h"
 #include "remote/results/RequirementsResults.h"
 #include "remote/results/SourcesResults.h"
 
@@ -246,6 +247,19 @@ struct ReqSectionArea {
 };
 LOBOLE_RESULT(ReqSectionArea, material_area, note)
 
+// stack_up: the stack_up answer the value was read from, all three methods,
+// less its terms (the requirement's measure states them).
+struct ReqStackUp {
+  double nominal;
+  StackWorstCase worst_case;
+  StackRss rss;
+  StackMonteCarlo monte_carlo;
+  std::optional<StackLimits> limits_mm;
+  std::string note;
+};
+LOBOLE_RESULT(ReqStackUp, nominal, worst_case, rss, monte_carlo, limits_mm,
+              note)
+
 // check_fasteners: what was examined, and the findings not allowed (and
 // those the requirement's `allow` let through).
 struct ReqCheckFasteners {
@@ -456,7 +470,7 @@ struct RequirementRow {
       ReqCheckLiterals, FollowerRelationCore, ReqMotionValue, MinRadiusRow,
       ReqContainedIn, LineOfSightAnswer, ReqLineOfSightOverStudy, ReqRoute,
       ReqMotionClean, ReqCamVerify, ReqMateReaction, ReqExpression, ReqReported,
-      MotionClearanceAnswer>>
+      MotionClearanceAnswer, ReqStackUp>>
       detail;
   std::optional<int> evidence_revision;
   std::optional<std::string> input_hash;

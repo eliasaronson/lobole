@@ -2095,6 +2095,18 @@ struct AppState {
   // expression stays bound to once set.
   std::string toleranceLowerExpr, toleranceUpperExpr;
   std::string toleranceMsg; // the refusal or confirmation, shown in-window
+  // The geometric half of the same editor
+  // (docs/tolerances/README.md#geometric-tolerances): a datum feature's
+  // letter, and a frame's symbol, zone (not seeded: a zone nobody chose is
+  // the plausible-and-wrong default), Ø, modifier and up to three datums
+  // ("" = none), primary first.
+  char gdtLetter[2] = "A";
+  int gdtSymbol = 1; // GeoSymbol, as an int
+  double gdtZone = 0.0;
+  bool gdtDiameter = false;
+  int gdtModifier = 0; // MaterialModifier, as an int
+  std::string gdtDatums[3];
+  std::string gdtMsg;
 
   Selection selection; // U1: the one selection set (see SelectionItem)
   // U1b: transient pick-pipeline state (SelectionPipeline.cpp). The hover

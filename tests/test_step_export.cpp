@@ -45,8 +45,15 @@
 #include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
+#include <XCAFDimTolObjects_DatumObject.hxx>
+#include <XCAFDimTolObjects_DimensionObject.hxx>
+#include <XCAFDimTolObjects_GeomToleranceObject.hxx>
 #include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_Datum.hxx>
+#include <XCAFDoc_DimTolTool.hxx>
+#include <XCAFDoc_Dimension.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_GeomTolerance.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 
 #include <glm/gtc/quaternion.hpp>
@@ -57,6 +64,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <set>
 #include <sstream>
 #include <string>
@@ -858,5 +866,366 @@ TEST_CASE("An STL export fuses no bodies that do not meet", "[export][stl]") {
   REQUIRE(fused);
   CHECK(fused->warning.empty());
   CHECK(fused->shells.shells == 1);
+  std::filesystem::remove(path);
+}
+
+// ---- Semantic PMI (docs/interchange/README.md#pmi) -------------------------
+namespace {
+
+// A 60 x 40 x 20 block with a Ø20 bore down Z through its middle: the
+// fixture the PMI cases write and read back.
+struct PmiBlock {
+  uint64_t slot = 0;
+  ElementRef bore, left, right, bottom, top;
+};
+
+ElementRef FaceRefCentredAt(const Document& doc, glm::dvec3 at) {
+  const Body& body = doc.GetBodies().at(0);
+  const auto [name, index] = FaceCentredAt(body, at);
+  (void)index;
+  return ElementRef{body.createdBy, name};
+}
+
+PmiBlock AddPmiBlock(ui::AppState& state, const std::string& name) {
+  PmiBlock out;
+  ui::AddPart(state, name);
+  Document& doc = *state.document;
+  doc.AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::dvec3(0, 0, 0), 60, 40, 20));
+  const uint64_t block = doc.GetFeature(0)->GetId();
+  doc.AddFeature(std::make_unique<CylinderFeature>(
+      "Bore", glm::dvec3(30, 20, -5), glm::dvec3(0, 0, 1), 10.0, 30.0));
+  const uint64_t bore = doc.GetFeature(1)->GetId();
+  doc.AddFeature(std::make_unique<BooleanFeature>("Drilled", block, bore,
+                                                  BooleanOp::Subtract));
+  doc.Regenerate();
+  REQUIRE(doc.GetBodies().size() == 1);
+  out.slot = state.parts[state.activePart].id;
+  out.bore = FaceRefCentredAt(doc, {30, 20, 10});
+  out.left = FaceRefCentredAt(doc, {0, 20, 10});
+  out.right = FaceRefCentredAt(doc, {60, 20, 10});
+  out.bottom = FaceRefCentredAt(doc, {30, 20, 0});
+  out.top = FaceRefCentredAt(doc, {30, 20, 20});
+  return out;
+}
+
+// The GD&T the plan names: a Ø20 H7 bore, the 60 mm length +0.05/-0.02,
+// datum features A (bottom) and B (left), flatness 0.05 on A's face and a
+// Ø0.1 (M) position on the bore to A|B.
+void AddPmi(Document& doc, const PmiBlock& b) {
+  Tolerance h7;
+  h7.ref = b.bore;
+  h7.isoClass = "H7";
+  doc.SetTolerance(h7);
+  Tolerance length;
+  length.ref = b.left;
+  length.ref2 = b.right;
+  length.lower = -0.02;
+  length.upper = 0.05;
+  doc.SetTolerance(length);
+  DatumFeature a{0, "A", b.bottom};
+  REQUIRE(doc.CheckDatumFeature(a).empty());
+  doc.SetDatumFeature(a);
+  DatumFeature bb{0, "B", b.left};
+  doc.SetDatumFeature(bb);
+  GeometricTolerance flat;
+  flat.refs = {b.bottom};
+  flat.fcf.symbol = GeoSymbol::Flatness;
+  flat.fcf.tolerance = 0.05;
+  REQUIRE(doc.CheckGeometricTolerance(flat).empty());
+  doc.SetGeometricTolerance(flat);
+  GeometricTolerance pos;
+  pos.refs = {b.bore};
+  pos.fcf.symbol = GeoSymbol::Position;
+  pos.fcf.tolerance = 0.1;
+  pos.fcf.diameterZone = true;
+  pos.fcf.modifier = MaterialModifier::Mmc;
+  pos.fcf.datums = {"A", "B"};
+  REQUIRE(doc.CheckGeometricTolerance(pos).empty());
+  doc.SetGeometricTolerance(pos);
+}
+
+// A face read back, by its centre and area.
+struct FaceSeen {
+  glm::dvec3 centre{0.0};
+  double area = 0.0;
+};
+FaceSeen Seen(const TopoDS_Shape& s) {
+  GProp_GProps props;
+  BRepGProp::SurfaceProperties(s, props);
+  const gp_Pnt c = props.CentreOfMass();
+  return {{c.X(), c.Y(), c.Z()}, props.Mass()};
+}
+
+std::vector<FaceSeen> RefFaces(const TDF_Label& object, bool second = false) {
+  TDF_LabelSequence first, other;
+  std::vector<FaceSeen> out;
+  if (!XCAFDoc_DimTolTool::GetRefShapeLabel(object, first, other))
+    return out;
+  for (const TDF_Label& l : second ? other : first)
+    out.push_back(Seen(XCAFDoc_ShapeTool::GetShape(l)));
+  return out;
+}
+
+bool IsFace(const std::vector<FaceSeen>& faces, glm::dvec3 centre,
+            double area) {
+  return faces.size() == 1 && glm::length(faces[0].centre - centre) < 1e-6 &&
+         std::abs(faces[0].area - area) < 1e-6 * area;
+}
+
+// The header's FILE_SCHEMA entry, which runs over several lines.
+std::string HeaderSchema(const std::string& path) {
+  std::ifstream in(path);
+  const std::string text((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+  const size_t at = text.find("FILE_SCHEMA");
+  if (at == std::string::npos)
+    return {};
+  return text.substr(at, text.find(';', at) - at);
+}
+
+} // namespace
+
+TEST_CASE("a part's GD&T exports as semantic PMI on its faces",
+          "[step][export][pmi]") {
+  ui::AppState state = MakeHeadlessState();
+  const PmiBlock b = AddPmiBlock(state, "Block");
+  Document& doc = *state.document;
+  AddPmi(doc, b);
+  const uint64_t version = doc.Version();
+
+  const std::string path = TempPath("designer_step_pmi.step");
+  const auto counts = ui::ExportStep(state, &doc, -1, path);
+  REQUIRE(counts);
+  CHECK(counts->schema == "AP242");
+  CHECK(counts->datums == 2);
+  CHECK(counts->dimensions == 2);
+  CHECK(counts->tolerances == 2);
+  CHECK(counts->notWritten.empty());
+  CHECK_THAT(HeaderSchema(path), ContainsSubstring("AP242"));
+  CHECK(doc.Version() == version);
+  // The class as the file states it: H, a hole, grade 7 -- not the "9"
+  // OpenCASCADE's writer puts there for XCAF's IT7 (CADKernel.cpp,
+  // XcafGrade).
+  CHECK_THAT(Slurp(path), ContainsSubstring("LIMITS_AND_FITS('H','hole','7'"));
+
+  // Read back the way another OCC-based system would, with GD&T on.
+  std::scoped_lock exchange(DataExchangeMutex());
+  XcafDocument xdoc;
+  STEPCAFControl_Reader reader;
+  reader.SetGDTMode(Standard_True);
+  REQUIRE(reader.ReadFile(path.c_str()) == IFSelect_RetDone);
+  REQUIRE(reader.Transfer(xdoc));
+  Handle(XCAFDoc_DimTolTool) dimTol =
+      XCAFDoc_DocumentTool::DimTolTool(xdoc->Main());
+
+  // Faces by centre and area: the bore Ø20 x 20 deep, the bottom 60 x 40
+  // less the bore, the two ends 40 x 20.
+  const double boreArea = std::numbers::pi * 20.0 * 20.0;
+  const double bottomArea = 60.0 * 40.0 - std::numbers::pi * 100.0;
+  const double endArea = 40.0 * 20.0;
+  const glm::dvec3 boreCentre{30, 20, 10};
+
+  TDF_LabelSequence dims;
+  dimTol->GetDimensionLabels(dims);
+  REQUIRE(dims.Length() == 2);
+  int diameters = 0, distances = 0;
+  for (const TDF_Label& l : dims) {
+    Handle(XCAFDoc_Dimension) attr;
+    REQUIRE(l.FindAttribute(XCAFDoc_Dimension::GetID(), attr));
+    const Handle(XCAFDimTolObjects_DimensionObject) obj = attr->GetObject();
+    REQUIRE_FALSE(obj.IsNull());
+    if (obj->GetType() == XCAFDimTolObjects_DimensionType_Size_Diameter) {
+      diameters++;
+      CHECK_THAT(obj->GetValue(), WithinAbs(20.0, 1e-9));
+      Standard_Boolean hole = Standard_False;
+      XCAFDimTolObjects_DimensionFormVariance variance;
+      XCAFDimTolObjects_DimensionGrade grade;
+      REQUIRE(obj->GetClassOfTolerance(hole, variance, grade));
+      CHECK(hole);
+      CHECK(variance == XCAFDimTolObjects_DimensionFormVariance_H);
+      CHECK(grade == XCAFDimTolObjects_DimensionGrade_IT7);
+      CHECK(IsFace(RefFaces(l), boreCentre, boreArea));
+    } else {
+      distances++;
+      CHECK(obj->GetType() ==
+            XCAFDimTolObjects_DimensionType_Location_LinearDistance);
+      CHECK_THAT(obj->GetValue(), WithinAbs(60.0, 1e-9));
+      REQUIRE(obj->IsDimWithPlusMinusTolerance());
+      CHECK_THAT(obj->GetUpperTolValue(), WithinAbs(0.05, 1e-9));
+      CHECK_THAT(obj->GetLowerTolValue(), WithinAbs(0.02, 1e-9));
+      CHECK(IsFace(RefFaces(l), {0, 20, 10}, endArea));
+      CHECK(IsFace(RefFaces(l, true), {60, 20, 10}, endArea));
+    }
+  }
+  CHECK(diameters == 1);
+  CHECK(distances == 1);
+
+  // Datums A and B, each on its face.
+  TDF_LabelSequence datums;
+  dimTol->GetDatumLabels(datums);
+  std::map<std::string, std::vector<FaceSeen>> datumFaces;
+  for (const TDF_Label& l : datums) {
+    Handle(XCAFDoc_Datum) attr;
+    REQUIRE(l.FindAttribute(XCAFDoc_Datum::GetID(), attr));
+    const std::string name = attr->GetObject()->GetName()->ToCString();
+    const auto faces = RefFaces(l);
+    if (!faces.empty())
+      datumFaces[name] = faces;
+  }
+  REQUIRE(datumFaces.size() == 2);
+  CHECK(IsFace(datumFaces["A"], {30, 20, 0}, bottomArea));
+  CHECK(IsFace(datumFaces["B"], {0, 20, 10}, endArea));
+
+  // Flatness 0.05 on A's face; a Ø0.1 (M) position on the bore to A|B.
+  TDF_LabelSequence tols;
+  dimTol->GetGeomToleranceLabels(tols);
+  REQUIRE(tols.Length() == 2);
+  int flat = 0, pos = 0;
+  for (const TDF_Label& l : tols) {
+    Handle(XCAFDoc_GeomTolerance) attr;
+    REQUIRE(l.FindAttribute(XCAFDoc_GeomTolerance::GetID(), attr));
+    const Handle(XCAFDimTolObjects_GeomToleranceObject) obj = attr->GetObject();
+    if (obj->GetType() == XCAFDimTolObjects_GeomToleranceType_Flatness) {
+      flat++;
+      CHECK_THAT(obj->GetValue(), WithinAbs(0.05, 1e-9));
+      CHECK(IsFace(RefFaces(l), {30, 20, 0}, bottomArea));
+      TDF_LabelSequence on;
+      XCAFDoc_DimTolTool::GetDatumWithObjectOfTolerLabels(l, on);
+      CHECK(on.IsEmpty());
+    } else {
+      pos++;
+      CHECK(obj->GetType() == XCAFDimTolObjects_GeomToleranceType_Position);
+      CHECK_THAT(obj->GetValue(), WithinAbs(0.1, 1e-9));
+      CHECK(obj->GetTypeOfValue() ==
+            XCAFDimTolObjects_GeomToleranceTypeValue_Diameter);
+      CHECK(obj->GetMaterialRequirementModifier() ==
+            XCAFDimTolObjects_GeomToleranceMatReqModif_M);
+      CHECK(IsFace(RefFaces(l), boreCentre, boreArea));
+      // Its datums in order, primary first.
+      TDF_LabelSequence on;
+      XCAFDoc_DimTolTool::GetDatumWithObjectOfTolerLabels(l, on);
+      std::map<int, std::string> byPosition;
+      for (const TDF_Label& d : on) {
+        Handle(XCAFDoc_Datum) da;
+        REQUIRE(d.FindAttribute(XCAFDoc_Datum::GetID(), da));
+        byPosition[da->GetObject()->GetPosition()] =
+            da->GetObject()->GetName()->ToCString();
+      }
+      CHECK(byPosition == std::map<int, std::string>{{1, "A"}, {2, "B"}});
+    }
+  }
+  CHECK(flat == 1);
+  CHECK(pos == 1);
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("a STEP export with no PMI, or pmi off, is the file it was",
+          "[step][export][pmi]") {
+  ui::AppState state = MakeHeadlessState();
+  const PmiBlock b = AddPmiBlock(state, "Block");
+  Document& doc = *state.document;
+
+  const std::string plain = TempPath("designer_step_pmi_none.step");
+  auto counts = ui::ExportStep(state, &doc, -1, plain);
+  REQUIRE(counts);
+  CHECK(counts->schema == "AP214");
+  CHECK(counts->datums + counts->dimensions + counts->tolerances == 0);
+  CHECK_THAT(HeaderSchema(plain), !ContainsSubstring("AP242"));
+
+  AddPmi(doc, b);
+  const std::string off = TempPath("designer_step_pmi_off.step");
+  counts = ui::ExportStep(state, &doc, -1, off, /*pmi=*/false);
+  REQUIRE(counts);
+  CHECK(counts->schema == "AP214");
+  CHECK(counts->datums + counts->dimensions + counts->tolerances == 0);
+  CHECK(counts->notWritten.empty());
+  CHECK(HeaderSchema(off) == HeaderSchema(plain));
+  {
+    std::scoped_lock exchange(DataExchangeMutex());
+    XcafDocument xdoc;
+    STEPCAFControl_Reader reader;
+    reader.SetGDTMode(Standard_True);
+    REQUIRE(reader.ReadFile(off.c_str()) == IFSelect_RetDone);
+    REQUIRE(reader.Transfer(xdoc));
+    TDF_LabelSequence any;
+    XCAFDoc_DocumentTool::DimTolTool(xdoc->Main())->GetDimensionLabels(any);
+    CHECK(any.IsEmpty());
+  }
+  std::filesystem::remove(plain);
+  std::filesystem::remove(off);
+}
+
+TEST_CASE("an assembly writes PMI once per part product, and says what it "
+          "left out",
+          "[step][export][pmi][assembly]") {
+  ui::AppState state = MakeHeadlessState();
+  const PmiBlock b = AddPmiBlock(state, "Block");
+  Document& doc = *state.document;
+  AddPmi(doc, b);
+  // A printed press, and a tolerance whose face is gone.
+  Tolerance press;
+  press.ref = b.top;
+  press.printedPress = true;
+  const uint64_t pressId = doc.SetTolerance(press).id;
+  Tolerance dangling;
+  dangling.ref = ElementRef{b.bore.featureId, "no-such-face"};
+  dangling.lower = -0.1;
+  dangling.upper = 0.1;
+  const uint64_t danglingId = doc.SetTolerance(dangling).id;
+
+  ui::AddAssembly(state, "Pair");
+  state.assembly->AddOccurrence(
+      Place("One", b.slot, OccurrenceRef::Part, {0, 0, 0}));
+  state.assembly->AddOccurrence(
+      Place("Two", b.slot, OccurrenceRef::Part, {100, 0, 0}));
+
+  const std::string path = TempPath("designer_step_pmi_pair.step");
+  auto counts = ui::ExportStep(state, nullptr, -1, path);
+  REQUIRE(counts);
+  CHECK(counts->products == 1);
+  CHECK(counts->instances == 2);
+  // One set of objects, on the part product, placed twice.
+  CHECK(counts->datums == 2);
+  CHECK(counts->dimensions == 2);
+  CHECK(counts->tolerances == 2);
+  std::map<uint64_t, std::string> why;
+  for (const auto& nw : counts->notWritten)
+    why[nw.id] = nw.why;
+  REQUIRE(why.size() == 2);
+  CHECK_THAT(why[pressId], ContainsSubstring("printed press"));
+  CHECK_THAT(why[danglingId], ContainsSubstring("no longer resolves"));
+  {
+    std::scoped_lock exchange(DataExchangeMutex());
+    XcafDocument xdoc;
+    STEPCAFControl_Reader reader;
+    reader.SetGDTMode(Standard_True);
+    REQUIRE(reader.ReadFile(path.c_str()) == IFSelect_RetDone);
+    REQUIRE(reader.Transfer(xdoc));
+    Handle(XCAFDoc_DimTolTool) dimTol =
+        XCAFDoc_DocumentTool::DimTolTool(xdoc->Main());
+    TDF_LabelSequence dims, tols;
+    dimTol->GetDimensionLabels(dims);
+    dimTol->GetGeomToleranceLabels(tols);
+    CHECK(dims.Length() == 2);
+    CHECK(tols.Length() == 2);
+  }
+
+  // A mirrored placement is a product of its own whose faces were remade:
+  // its PMI is listed, not written; the as-modelled product keeps its own.
+  Occurrence mirrored =
+      Place("Three", b.slot, OccurrenceRef::Part, {0, 100, 0});
+  mirrored.mirror = true;
+  state.assembly->AddOccurrence(mirrored);
+  counts = ui::ExportStep(state, nullptr, -1, path);
+  REQUIRE(counts);
+  CHECK(counts->products == 2);
+  CHECK(counts->datums == 2);
+  CHECK(counts->tolerances == 2);
+  size_t mirroredRows = 0;
+  for (const auto& nw : counts->notWritten)
+    if (nw.why.find("a mirrored placement") != std::string::npos)
+      mirroredRows++;
+  CHECK(mirroredRows == 6); // its two datums, two dimensions, two frames
   std::filesystem::remove(path);
 }

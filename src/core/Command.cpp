@@ -443,6 +443,11 @@ ClearToleranceCommand::ClearToleranceCommand(uint64_t toleranceId)
     : m_id(toleranceId) {}
 
 std::string ClearToleranceCommand::Description() const {
+  if (m_datum)
+    return "Clear datum feature " + m_datum->letter;
+  if (m_frame)
+    return std::string("Clear ") + GeoSymbolToString(m_frame->fcf.symbol) +
+           " tolerance";
   return "Clear tolerance";
 }
 
@@ -450,13 +455,73 @@ bool ClearToleranceCommand::Execute(Document& doc) {
   if (const Tolerance* t = doc.FindTolerance(m_id)) {
     m_removed = *t;
     m_had = true;
+    return doc.RemoveTolerance(m_id);
   }
-  return doc.RemoveTolerance(m_id);
+  if (const DatumFeature* d = doc.FindDatumFeature(m_id)) {
+    m_datum = *d;
+    return doc.RemoveDatumFeature(m_id);
+  }
+  if (const GeometricTolerance* g = doc.FindGeometricTolerance(m_id)) {
+    m_frame = *g;
+    return doc.RemoveGeometricTolerance(m_id);
+  }
+  return false;
 }
 
 void ClearToleranceCommand::Undo(Document& doc) {
   if (m_had)
     doc.SetTolerance(m_removed);
+  if (m_datum)
+    doc.SetDatumFeature(*m_datum);
+  if (m_frame)
+    doc.SetGeometricTolerance(*m_frame);
+}
+
+SetDatumFeatureCommand::SetDatumFeatureCommand(DatumFeature datum)
+    : m_after(std::move(datum)) {}
+
+std::string SetDatumFeatureCommand::Description() const {
+  return "Set datum feature " + m_after.letter;
+}
+
+bool SetDatumFeatureCommand::Execute(Document& doc) {
+  const DatumFeature* prev = m_after.id != 0 ? doc.FindDatumFeature(m_after.id)
+                                             : doc.DatumFeatureOn(m_after.ref);
+  m_before.reset();
+  if (prev != nullptr)
+    m_before = *prev;
+  m_after.id = doc.SetDatumFeature(m_after).id;
+  return true;
+}
+
+void SetDatumFeatureCommand::Undo(Document& doc) {
+  doc.RemoveDatumFeature(m_after.id);
+  if (m_before)
+    doc.SetDatumFeature(*m_before);
+}
+
+SetGeometricToleranceCommand::SetGeometricToleranceCommand(
+    GeometricTolerance frame)
+    : m_after(std::move(frame)) {}
+
+std::string SetGeometricToleranceCommand::Description() const {
+  return std::string("Set ") + GeoSymbolToString(m_after.fcf.symbol) +
+         " tolerance";
+}
+
+bool SetGeometricToleranceCommand::Execute(Document& doc) {
+  m_before.reset();
+  if (m_after.id != 0)
+    if (const GeometricTolerance* prev = doc.FindGeometricTolerance(m_after.id))
+      m_before = *prev;
+  m_after.id = doc.SetGeometricTolerance(m_after).id;
+  return true;
+}
+
+void SetGeometricToleranceCommand::Undo(Document& doc) {
+  doc.RemoveGeometricTolerance(m_after.id);
+  if (m_before)
+    doc.SetGeometricTolerance(*m_before);
 }
 
 // ---- Configurations -------------------------------------------------------

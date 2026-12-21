@@ -26,6 +26,8 @@
 #include <TopoDS.hxx>
 #include <gp_Ax2.hxx>
 
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -315,6 +317,49 @@ TEST_CASE("Drawing golden loads and round-trips (v297 sheets)",
   REQUIRE(back != nullptr);
   check(*back);
   fs::remove_all(tmp);
+}
+
+// vNEXT: a datum and an fcf note drawing the part's own datum feature and
+// frame (docs/drawings/README.md#a-note-on-a-model-frame) keep the id they
+// draw through a save; a `gdt` on any other note is refused.
+TEST_CASE("Drawing golden loads and round-trips (vNEXT gdt notes)",
+          "[drawing][serialization][golden]") {
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "drawing" / "vNEXT-gdt-note.json";
+  REQUIRE(fs::exists(golden));
+  const auto check = [](const DrawingDocument& dwg) {
+    REQUIRE(dwg.NoteCount() == 2);
+    CHECK(dwg.GetNotes()[0].style == NoteStyle::Datum);
+    CHECK(dwg.GetNotes()[0].gdt == 4);
+    CHECK(dwg.GetNotes()[1].style == NoteStyle::Fcf);
+    CHECK(dwg.GetNotes()[1].gdt == 7);
+    CHECK(dwg.GetNotes()[1].fcf.symbol == GeoSymbol::Position);
+  };
+  auto dwg = testio::LoadDrawing(golden.string());
+  REQUIRE(dwg != nullptr);
+  check(*dwg);
+  const fs::path tmp = fs::temp_directory_path() / "dwg_gdt_golden.lob";
+  fs::remove_all(tmp);
+  REQUIRE(testio::SaveDrawing(*dwg, tmp.string()));
+  auto back = testio::LoadDrawing(tmp.string());
+  REQUIRE(back != nullptr);
+  check(*back);
+  fs::remove_all(tmp);
+
+  std::ifstream in(golden);
+  nlohmann::json j;
+  in >> j;
+  j["notes"].push_back({{"id", 9},
+                        {"text", "NOTE"},
+                        {"pos", {10.0, 10.0}},
+                        {"sheet", 1},
+                        {"gdt", 4}});
+  const fs::path bad = fs::temp_directory_path() / "dwg_gdt_bad.json";
+  std::ofstream(bad) << j.dump();
+  const auto refused = DocumentIO::LoadDrawing(bad.string());
+  REQUIRE_FALSE(refused.has_value());
+  CHECK(refused.error().find("`gdt` names the part's") != std::string::npos);
+  fs::remove(bad);
 }
 
 TEST_CASE("Each sheet is checked against its own paper",

@@ -9,6 +9,7 @@
 #include "core/Configuration.h"
 #include "core/Expression.h"
 #include "core/Feature.h"
+#include "core/GeometricTolerance.h"
 #include "core/LookupTable.h"
 #include "core/PartSource.h"
 #include "core/PrintAllowance.h"
@@ -491,8 +492,10 @@ public:
 
   // Adds or REPLACES the tolerance on the same SUBJECT — `t.ref` for a size,
   // the ordered pair (`t.ref`, `t.ref2`) for a distance, so a face can carry
-  // its own size and any number of distances measured from it. Assigns a
-  // fresh id when `t.id` is 0 and keeps list position when it replaces.
+  // its own size and any number of distances measured from it. When `t.id`
+  // is 0 it keeps the replaced one's id (a band edited is the same
+  // tolerance) or assigns a fresh one, and keeps list position when it
+  // replaces.
   // Returns the stored tolerance.
   const Tolerance& SetTolerance(Tolerance t);
   // Removes the tolerance with `id`; false if absent.
@@ -500,6 +503,42 @@ public:
   // Appends a fully-formed tolerance keeping its id, raising the id
   // high-water mark past it. For deserialization and redo.
   void RestoreTolerance(Tolerance t);
+
+  // ---- Geometric tolerancing
+  // (docs/tolerances/README.md#geometric-tolerances) --------------------------
+  // Datum features and feature control frames on the part's faces. Outside
+  // the regeneration hash like the tolerances: a GD&T edit rebuilds nothing.
+  // A face that no longer resolves is kept and listed, as a tolerance's is.
+  const std::vector<DatumFeature>& GetDatumFeatures() const {
+    return m_datumFeatures;
+  }
+  const std::vector<GeometricTolerance>& GetGeometricTolerances() const {
+    return m_geometricTolerances;
+  }
+  const DatumFeature* FindDatumFeature(uint64_t id) const;
+  const DatumFeature* DatumFeatureWithLetter(const std::string& letter) const;
+  const DatumFeature* DatumFeatureOn(const ElementRef& face) const;
+  const GeometricTolerance* FindGeometricTolerance(uint64_t id) const;
+  // Empty when `d` may be stored; else why not. Its letter is one ISO 5459
+  // allows and no other face of the part carries; a datum feature whose
+  // letter a frame names keeps it. (Set replaces the one on the same face,
+  // or the one with `d.id`.)
+  [[nodiscard]] std::string CheckDatumFeature(const DatumFeature& d) const;
+  // Empty when `g` may be stored: a frame ISO 1101 can write, on one or
+  // more faces, every datum it names one of the part's datum features
+  // (refused naming the ones it has).
+  [[nodiscard]] std::string
+  CheckGeometricTolerance(const GeometricTolerance& g) const;
+  // Empty when the datum feature or frame `id` may be removed: a datum
+  // feature a frame names is refused, naming the frame.
+  [[nodiscard]] std::string CheckRemoveGdt(uint64_t id) const;
+  // Adds, or replaces the datum feature with `d.id` or on the same face
+  // (keeping its id). Returns the stored one.
+  const DatumFeature& SetDatumFeature(DatumFeature d);
+  // Adds (`g.id` 0, or an id not held) or replaces the frame with `g.id`.
+  const GeometricTolerance& SetGeometricTolerance(GeometricTolerance g);
+  bool RemoveDatumFeature(uint64_t id);
+  bool RemoveGeometricTolerance(uint64_t id);
 
   // ---- Units ------------------------------------------------------------
   // The units this document is READ in. Presentation only: storage stays
@@ -1098,6 +1137,8 @@ private:
   std::vector<tmpl::Template> m_templates;
   std::vector<Parameter> m_parameters;
   std::vector<Tolerance> m_tolerances;
+  std::vector<DatumFeature> m_datumFeatures;
+  std::vector<GeometricTolerance> m_geometricTolerances;
   std::shared_ptr<fem::OldStudies> m_oldStudies; // TakeOldStudies
   static uint64_t NextInstanceId();
 

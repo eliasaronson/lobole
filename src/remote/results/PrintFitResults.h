@@ -588,10 +588,64 @@ LOBOLE_RESULT(ToleranceRow, class_, element, feature_id, id, kind, max, min,
               upper_expr, printed, press_mm, tolerance_mm, side, press_from,
               error)
 
+// A datum feature of the part: a letter on one face
+// (docs/tolerances/README.md#geometric-tolerances). `resolved` false: its
+// face no longer resolves, kept as a tolerance is.
+struct DatumFeatureRow {
+  uint64_t id;
+  std::string letter;
+  uint64_t feature_id;
+  std::string element;
+  bool resolved;
+};
+LOBOLE_RESULT(DatumFeatureRow, id, letter, feature_id, element, resolved)
+
+// A feature control frame on faces of the part: its symbol, its zone (mm),
+// Ø, the material modifier (none, mmc, lmc) and its datum letters, primary
+// first. `resolved` false when a face no longer resolves.
+struct GeometricToleranceRow {
+  uint64_t id;
+  std::string symbol;
+  double tolerance_mm;
+  bool diameter;
+  std::string modifier;
+  std::vector<std::string> datums;
+  std::vector<ToleranceFaceRef> faces;
+  bool resolved;
+};
+LOBOLE_RESULT(GeometricToleranceRow, id, symbol, tolerance_mm, diameter,
+              modifier, datums, faces, resolved)
+
 struct ToleranceList {
   std::vector<ToleranceRow> tolerances;
+  std::vector<DatumFeatureRow> datum_features;
+  std::vector<GeometricToleranceRow> geometric_tolerances;
 };
-LOBOLE_RESULT(ToleranceList, tolerances)
+LOBOLE_RESULT(ToleranceList, tolerances, datum_features, geometric_tolerances)
+
+// set_datum_feature: the datum feature stored.
+struct DatumFeatureSet {
+  uint64_t id;
+  std::string letter;
+  uint64_t feature_id;
+  std::string element;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(DatumFeatureSet, id, letter, feature_id, element, requirements)
+
+// set_geometric_tolerance: the frame stored, as list_tolerances lists it.
+struct GeometricToleranceSet {
+  uint64_t id;
+  std::string symbol;
+  double tolerance_mm;
+  bool diameter;
+  std::string modifier;
+  std::vector<std::string> datums;
+  std::vector<ToleranceFaceRef> faces;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(GeometricToleranceSet, id, symbol, tolerance_mm, diameter,
+              modifier, datums, faces, requirements)
 
 // set_tolerance: the tolerance stored, with the limits it implies at the
 // measured nominal (mm) -- a class's, a pair's, or a printed press's band
@@ -629,26 +683,76 @@ struct ToleranceCleared {
 };
 LOBOLE_RESULT(ToleranceCleared, ok, id, requirements)
 
-// One term of a stack: its nominal and signed deviations, mm.
+// One term of a stack: its nominal and signed deviations, and the mean
+// and σ the statistical methods take from its band, mm.
 struct StackTerm {
   uint64_t tolerance;
   std::string what;
   bool subtract;
+  std::string distribution;
   double nominal;
   double lower;
   double upper;
+  double mean;
+  double sigma;
 };
-LOBOLE_RESULT(StackTerm, tolerance, what, subtract, nominal, lower, upper)
+LOBOLE_RESULT(StackTerm, tolerance, what, subtract, distribution, nominal,
+              lower, upper, mean, sigma)
 
-// stack_up: the worst case over the stated terms, mm.
+// Worst case: every term at the band end its sign chooses, mm.
+struct StackWorstCase {
+  double min;
+  double max;
+  std::optional<bool> within;
+};
+LOBOLE_RESULT(StackWorstCase, min, max, within)
+
+// RSS: the signed sum of the means ∓ 3·√Σσ², mm.
+struct StackRss {
+  double mean;
+  double sigma;
+  double min;
+  double max;
+  std::optional<bool> within;
+};
+LOBOLE_RESULT(StackRss, mean, sigma, min, max, within)
+
+// Monte Carlo: the sampled stack, mm; the fractions only with limits.
+struct StackMonteCarlo {
+  int64_t trials;
+  uint64_t seed;
+  double mean;
+  double sigma;
+  double p0_135;
+  double p99_865;
+  double sampled_min;
+  double sampled_max;
+  std::optional<bool> within;
+  std::optional<double> outside_fraction;
+  std::optional<double> outside_ppm;
+};
+LOBOLE_RESULT(StackMonteCarlo, trials, seed, mean, sigma, p0_135, p99_865,
+              sampled_min, sampled_max, within, outside_fraction, outside_ppm)
+
+// The limits the stack was judged against, mm.
+struct StackLimits {
+  std::optional<double> min;
+  std::optional<double> max;
+};
+LOBOLE_RESULT(StackLimits, min, max)
+
+// stack_up: worst case, RSS and Monte Carlo over the stated terms, mm.
 struct StackUpAnswer {
   std::vector<StackTerm> terms;
   double nominal;
-  double min;
-  double max;
+  StackWorstCase worst_case;
+  StackRss rss;
+  StackMonteCarlo monte_carlo;
+  std::optional<StackLimits> limits_mm;
   std::string note;
 };
-LOBOLE_RESULT(StackUpAnswer, terms, nominal, min, max, note)
+LOBOLE_RESULT(StackUpAnswer, terms, nominal, worst_case, rss, monte_carlo,
+              limits_mm, note)
 
 // delete_print_profile: the profile's name.
 struct PrintProfileDeleted {

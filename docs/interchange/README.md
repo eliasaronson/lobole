@@ -1442,14 +1442,61 @@ file carries the same structure whichever way it was asked for.
   name and colour one level away from the solid.
 - A transform `gp_Trsf` cannot represent is refused, naming it.
 
-`export_step {path, part?, body?}` works from any tab (`part` names another
-part) and replies `bodies` (part) or `shapes` (assembly) — placed body
-shapes — plus `products` and `instances`. The tube shop's `export_members`
+`export_step {path, part?, body?, pmi?}` works from any tab (`part` names
+another part) and replies `bodies` (part) or `shapes` (assembly) — placed
+body shapes — plus `products`, `instances` and `pmi` ([PMI](#pmi)). The tube shop's `export_members`
 writes one STEP per member, each one product named after the member.
 
 `CADKernel::SaveSTEP` (a flat list of anonymous shapes) remains for callers
 that write raw shapes, and `SaveSTEPStructured` writes a flat `ImportedModel`
 through `SaveSTEPModel` for the import tests' fixtures.
+
+### PMI
+
+A part's tolerances, datum features and geometric tolerances
+([tolerances](../tolerances/README.md#the-stored-tolerance),
+[geometric tolerances](../tolerances/README.md#geometric-tolerances)) are
+written as **semantic PMI**: objects a CAM, CMM or PLM system reads as
+GD&T on the faces they name, not text. `ui::AddPartPmi` fills
+`CADKernel::StepPart`'s plain structs (no core types) from the part, each
+face named as (body, face) in `TopExp_Explorer` order, the index
+`faceColors` uses, and `SaveSTEPModel` turns them into XCAF through
+`XCAFDoc_DimTolTool` on the sub-shape labels of those faces:
+
+- a **size tolerance** is a `Size_Diameter` dimension on the round face,
+  its measured nominal the value, a class as its class of tolerance (the
+  letters as the form variance, the grade, uppercase the hole), explicit
+  deviations as its plus-minus values, expressions as their values;
+- a **distance tolerance** is a `Location_LinearDistance` between its two
+  faces;
+- a **datum feature** is a datum named by its letter on its face;
+- a **frame** is a geometric tolerance of the matching type (the fourteen
+  symbols map one to one; circularity is XCAF's `CircularityOrRoundness`),
+  the zone its value, Ø as a diameter zone, Ⓜ/Ⓛ as its material
+  requirement, and each datum it names bound to it with its position,
+  primary first.
+
+A face `StepReady` splits in two ([round trip](#step-round-trip)) carries
+its PMI, and its colour, on both halves. PMI and a mesh body both need
+AP242, so `ui::ExportStep` makes one decision for both and sets
+`write.step.schema` 5 for the write under `DataExchangeMutex`, putting it
+back after; a file with neither is written as before (AP214). In an
+assembly the PMI is written once per part product, on the product, so a
+part placed twice carries one set.
+
+Nothing is dropped without a row: the reply's `pmi` is `{schema, datums,
+dimensions, tolerances, not_written: [{id, why}]}`, and `not_written`
+names a printed press (its band is the print profile's allowance, not a
+specification a supplier can hold), a face that no longer resolves or is
+on a mesh body or a body not written, a mirrored or assembly-cut product
+(its faces were remade), a frame naming a datum that was not written, and
+a datum letter another product of the file already wrote: OpenCASCADE's
+writer keys datums by their name across the whole file, so a second part's
+datum A would be written as the first's. `pmi: false` writes the geometry
+alone, the file a part with no GD&T writes, for a reader that wants AP214.
+
+The importer reads none of it back: turning a file's GD&T into tolerances
+on an imported body's own element names is a mapping of its own.
 
 ### STEP round trip
 
@@ -1846,7 +1893,8 @@ of the same part labelled as millimetres, and is not pinned.
 | `tests/scan_align_smoke.py` | a noisy scan of a modelled box, turned and moved, laid onto the box by `best_fit` through the RPC (its bounding box the box's, the note, the B-Rep's chord), a datum on it, the placement and the datum read back after save and reopen; `cancel_align`: the `align` job listed, cancelled from another connection, the call refused and the document unchanged |
 | `tests/test_assembly_flatten.cpp` | `Flatten`'s levels compose to exactly its world placement |
 | [the kernel cases](../modeling/README.md#kernel-cases) `import` area | exporters' quirks (B-spline edges over tiny knot spans, a vertex off its edge, a cylinder written as a near-zero cone, a void shell oriented `.F.`, IGES trims end to start or with gaps) and our own STEP round trips, each held to its hand-worked answer |
-| `tests/step_roundtrip_smoke.py` | [the STEP round trip](#step-round-trip): a hemisphere cut, a cut tangent to a wall and a body of two disjoint solids read back with their volume, solids and faces, valid |
+| `tests/step_roundtrip_smoke.py` | [the STEP round trip](#step-round-trip): a hemisphere cut, a cut tangent to a wall and a body of two disjoint solids read back with their volume, solids and faces, valid; [PMI](#pmi): `export_step`'s `pmi` answer with and without GD&T, AP242 named in the file, `pmi: false` the data a part with none writes, the AP242 file read back as the part |
+| `tests/test_step_export.cpp` `[pmi]` | [PMI](#pmi) written and read back with `STEPCAFControl_Reader`'s GD&T mode: a block's Ø20 H7 bore (Size_Diameter, 20, H, IT7, hole), its 60 mm +0.05/−0.02 length, datums A and B, flatness 0.05 on A's face and a Ø0.1 Ⓜ position on the bore to A then B, every object on its face found by centre and area, an AP242 header; no PMI, or `pmi` off, an AP214 file with none; a part placed twice one set of objects on its product, a printed press and a dangling face each in `not_written` with why, a mirrored placement's every item listed |
 | `tests/headless_smoke.py` | STEP / STL / BREP round trips, `keep_origin`, `as_assembly`; every import fixture through `import_step` / `import_sketch` with its reply read |
 | `tests/refused_calls_smoke.py` | an unknown `up_axis`, `units` on IGES, a drawing given to `import_step`, a scale of -1 and an unknown placement key; `align_import`'s unknown mode, a parameter of another mode, a point off the import, three points in a line, a missing distance; best_fit without `onto`, onto no feature or the import itself, with a `scale`, pairs in a line or two of them, a region of a third body or off the import, `onto` on a floor; each changing nothing |
 | GUI `import/solidworks_part_stands_up_and_lies_down` | the pill, the editor's axis combo, undo |
@@ -1868,6 +1916,9 @@ benchmark's `reference.py`, `negative_controls.py` and `villain.py` too
 
 ## Not done
 
+- Reading PMI from a STEP import into tolerances on the imported body's
+  faces; a datum letter shared by two products of one assembly file (the
+  writer keys datums by letter, so the second is listed, not written).
 - A convex decomposition for collision (CoACD, V-HACD): `hull` collides a
   concave part as its hull, and `hull_excess` says where that is coarse.
 - Running MuJoCo in the app: a `simulate` RPC bringing a trajectory back as

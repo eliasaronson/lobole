@@ -46,6 +46,29 @@ void HashPartExtras(inputhash::Hasher& h, const Document& doc) {
     if (t.printedPress) // v179; only when set, so others keep their hash
       h.Str("printed_press");
   }
+  // Datum features and frames (vNEXT): only when there are any, so a part
+  // without GD&T keeps its hash.
+  if (!doc.GetDatumFeatures().empty() ||
+      !doc.GetGeometricTolerances().empty()) {
+    h.Str("gdt");
+    for (const DatumFeature& d : doc.GetDatumFeatures()) {
+      h.Str(d.letter);
+      h.U64(d.ref.featureId);
+      h.Str(d.ref.name);
+    }
+    for (const GeometricTolerance& g : doc.GetGeometricTolerances()) {
+      h.Str(GeoSymbolToString(g.fcf.symbol));
+      h.F64(g.fcf.tolerance);
+      h.U64(g.fcf.diameterZone ? 1 : 0);
+      h.Str(MaterialModifierToString(g.fcf.modifier));
+      for (const std::string& l : g.fcf.datums)
+        h.Str(l);
+      for (const ElementRef& r : g.refs) {
+        h.U64(r.featureId);
+        h.Str(r.name);
+      }
+    }
+  }
   // What the whole part weighs (set_part_mass): it moves no body, so the
   // bodies' digest cannot see it; from its source, the catalogue mass it
   // reads. Only when set, so other parts keep their hash.

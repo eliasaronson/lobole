@@ -6,7 +6,10 @@
 #include "core/FitBands.h"
 #include "core/FitStandards.h"
 #include "core/Measure.h"
+#include "core/Rng.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace tolstack {
@@ -32,7 +35,43 @@ std::optional<double> NominalOf(const Document& doc, const Tolerance& t) {
   return std::nullopt;
 }
 
+// Half the band and its centre, and σ by the term's convention.
+void Spread(TermResult& r) {
+  const double half = 0.5 * (r.upper - r.lower);
+  r.mean = r.nominal + 0.5 * (r.lower + r.upper);
+  r.sigma = r.distribution == Distribution::Uniform ? half / std::sqrt(3.0)
+                                                    : half / 3.0;
+}
+
+// The q-quantile of sorted samples, interpolated between neighbours.
+double Quantile(const std::vector<double>& sorted, double q) {
+  const double at = q * static_cast<double>(sorted.size() - 1);
+  const size_t i = static_cast<size_t>(std::floor(at));
+  if (i + 1 >= sorted.size())
+    return sorted.back();
+  const double f = at - static_cast<double>(i);
+  return sorted[i] + f * (sorted[i + 1] - sorted[i]);
+}
+
 } // namespace
+
+const char* DistributionName(Distribution d) {
+  return d == Distribution::Uniform ? "uniform" : "normal";
+}
+
+bool ParseDistribution(const std::string& text, Distribution& out,
+                       std::string* error) {
+  if (text == "normal") {
+    out = Distribution::Normal;
+    return true;
+  }
+  if (text == "uniform") {
+    out = Distribution::Uniform;
+    return true;
+  }
+  Fail(error, "unknown distribution '" + text + "' (normal, uniform)");
+  return false;
+}
 
 std::optional<Result> Sum(const Document& doc, const std::vector<Term>& terms,
                           std::string* error) {
@@ -62,6 +101,7 @@ std::optional<Result> Sum(const Document& doc, const std::vector<Term>& terms,
     TermResult r;
     r.toleranceId = t->id;
     r.subtract = term.subtract;
+    r.distribution = term.distribution;
     r.nominal = *nominal;
     r.what = t->ref.name;
     if (t->IsDistance())
@@ -108,8 +148,77 @@ std::optional<Result> Sum(const Document& doc, const std::vector<Term>& terms,
       out.min += r.nominal + r.lower;
       out.max += r.nominal + r.upper;
     }
+    // RSS: a subtracted term subtracts its MEAN, so an asymmetric band
+    // shifts the stack the right way; the variances add regardless of sign.
+    Spread(r);
+    out.rss.mean += term.subtract ? -r.mean : r.mean;
+    out.rss.sigma += r.sigma * r.sigma;
     out.terms.push_back(std::move(r));
   }
+  out.rss.sigma = std::sqrt(out.rss.sigma);
+  out.rss.min = out.rss.mean - 3.0 * out.rss.sigma;
+  out.rss.max = out.rss.mean + 3.0 * out.rss.sigma;
+  return out;
+}
+
+std::optional<MonteCarlo> Simulate(const Result& stack,
+                                   const MonteCarloOptions& options,
+                                   const Limits& limits, std::string* error) {
+  if (error)
+    error->clear();
+  if (options.trials < 1 || options.trials > kMaxTrials) {
+    Fail(error, "trials must be from 1 to " + std::to_string(kMaxTrials) +
+                    ", not " + std::to_string(options.trials));
+    return std::nullopt;
+  }
+  if (limits.min && limits.max && *limits.min > *limits.max) {
+    Fail(error, "the limits are the wrong way round: min " +
+                    std::to_string(*limits.min) + " is above max " +
+                    std::to_string(*limits.max));
+    return std::nullopt;
+  }
+  rng::Normal gauss{rng::SplitMix64{options.seed}};
+  const size_t n = static_cast<size_t>(options.trials);
+  std::vector<double> samples(n);
+  double sum = 0.0;
+  for (size_t k = 0; k < n; k++) {
+    double v = 0.0;
+    for (const TermResult& t : stack.terms) {
+      const double centre = t.nominal + 0.5 * (t.lower + t.upper);
+      const double half = 0.5 * (t.upper - t.lower);
+      double x;
+      if (t.distribution == Distribution::Uniform) {
+        x = centre + half * (2.0 * gauss.bits.Unit() - 1.0);
+      } else {
+        // Truncated at ±3σ, the band's ends: a deviate beyond is drawn
+        // again (0.27 % of them), never clamped onto the end.
+        double z;
+        do
+          z = gauss.Next();
+        while (std::abs(z) > 3.0);
+        x = centre + half * (z / 3.0);
+      }
+      v += t.subtract ? -x : x;
+    }
+    samples[k] = v;
+    sum += v;
+  }
+  MonteCarlo out;
+  out.trials = options.trials;
+  out.seed = options.seed;
+  out.mean = sum / static_cast<double>(n);
+  double ss = 0.0;
+  for (const double v : samples) {
+    ss += (v - out.mean) * (v - out.mean);
+    if (limits.Outside(v))
+      out.outside++;
+  }
+  out.sigma = n > 1 ? std::sqrt(ss / static_cast<double>(n - 1)) : 0.0;
+  std::sort(samples.begin(), samples.end());
+  out.sampledMin = samples.front();
+  out.sampledMax = samples.back();
+  out.low = Quantile(samples, 0.00135);
+  out.high = Quantile(samples, 0.99865);
   return out;
 }
 

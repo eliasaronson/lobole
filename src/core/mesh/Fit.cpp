@@ -4,6 +4,7 @@
 #include "core/mesh/Fit.h"
 
 #include "core/Angles.h"
+#include "core/Rng.h"
 
 #include <algorithm>
 #include <array>
@@ -814,18 +815,8 @@ FitResult TorusFromNormals(const std::vector<glm::dvec3>& points,
 
 namespace {
 
-// splitmix64: a generator whose sequence is the same on every platform,
-// unlike std::uniform_int_distribution's.
-struct Rng {
-  uint64_t state;
-  uint64_t Next() {
-    uint64_t x = (state += 0x9e3779b97f4a7c15ull);
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
-    return x ^ (x >> 31);
-  }
-  size_t Below(size_t n) { return static_cast<size_t>(Next() % n); }
-};
+// The same sequence on every platform (core/Rng.h).
+using Rng = rng::SplitMix64;
 
 // FNV-1a over the points' bits: the seed, so the input decides the samples.
 uint64_t SeedOf(Kind kind, const std::vector<glm::dvec3>& points) {

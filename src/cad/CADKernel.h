@@ -692,9 +692,56 @@ public:
   // and coloured as its body on its own sub-shape: a body is not a part,
   // and a receiving system that read body products counted every body as a
   // part.
+  // Semantic PMI on a part's product (docs/interchange/README.md#pmi).
+  // Plain structs: each names its faces as (body, face), the body's index
+  // in StepPart::bodies and the face's in TopExp_Explorer order -- the
+  // convention faceColors relies on. `id` is the caller's, handed back with
+  // the reason when an item cannot be written.
+  struct StepFace {
+    size_t body = 0;
+    int face = 0;
+  };
+  struct StepDatum {
+    uint64_t id = 0;
+    std::string letter;
+    StepFace face;
+  };
+  struct StepDimension {
+    uint64_t id = 0;
+    bool distance = false;        // a linear distance between faces; else a Ø
+    std::vector<StepFace> faces;  // the round face, or a distance's first
+    std::vector<StepFace> faces2; // a distance's second
+    double nominal = 0.0;         // mm, as measured
+    // An ISO 286 class ("H", 7, hole = uppercase), else the explicit
+    // signed deviations, mm.
+    std::string classLetters;
+    int grade = -1; // IT2 .. IT18; -1 = no class (the deviations below)
+    bool hole = false;
+    double lower = 0.0, upper = 0.0;
+  };
+  struct StepGeomTolerance {
+    uint64_t id = 0;
+    std::string symbol; // ISO 1101, as core's GeoSymbolToString names it
+    double zone = 0.0;  // mm
+    bool diameter = false;
+    char modifier = 0;               // 'M', 'L' or 0
+    std::vector<std::string> datums; // letters, primary first
+    std::vector<StepFace> faces;
+  };
   struct StepPart {
     std::string name;
     std::vector<StepBody> bodies;
+    std::vector<StepDatum> datums;
+    std::vector<StepDimension> dimensions;
+    std::vector<StepGeomTolerance> tolerances;
+    bool HasPmi() const {
+      return !datums.empty() || !dimensions.empty() || !tolerances.empty();
+    }
+  };
+  // A PMI item the writer could not place, by the caller's id.
+  struct StepPmiSkipped {
+    uint64_t id = 0;
+    std::string why;
   };
   struct StepComponent {
     bool isAssembly = false; // `index` into assemblies, else into parts
@@ -717,9 +764,12 @@ public:
   // invalid shape or a reference past the end; `error` says which.
   // `facesSplit` counts the faces written as two halves, each one more face
   // in the file than in the part (docs/interchange/README.md#step-round-trip).
+  // PMI is written with the write.step.schema the caller set: AP242 (5)
+  // writes it semantically; the caller sets it (ui::ExportStep).
+  // `pmiSkipped` lists the items it could not place.
   bool SaveSTEPModel(const std::string& filename, const StepExportModel& model,
-                     std::string* error = nullptr,
-                     size_t* facesSplit = nullptr);
+                     std::string* error = nullptr, size_t* facesSplit = nullptr,
+                     std::vector<StepPmiSkipped>* pmiSkipped = nullptr);
   // The flat form: products + one assembly of placed instances. Kept for the
   // import tests that author their fixtures with it; it writes through
   // SaveSTEPModel.

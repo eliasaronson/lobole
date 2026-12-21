@@ -6684,6 +6684,84 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
   };
 
+  // A datum feature and a frame naming it, set by clicking in the Measure
+  // tool's tolerance editor (docs/tolerances/README.md#geometric-tolerances):
+  // the zone is not seeded, so the first Add is refused by name.
+  t = IM_REGISTER_TEST(engine, "tolerance", "a_frame_from_the_panel");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    AddFixtureBox(ctx);
+    const Body& body = Doc()->GetBodies()[0];
+    std::vector<std::pair<std::string, double>> planes; // name, normal z
+    for (const auto& [index, name] : body.elementMap.names) {
+      const auto face = Measure::DescribeFaceAt(body, index);
+      if (face && face->kind == "plane")
+        planes.emplace_back(name, face->normal.z);
+    }
+    std::string bottom, top;
+    for (const auto& [name, z] : planes) {
+      if (z < -0.99)
+        bottom = name;
+      if (z > 0.99)
+        top = name;
+    }
+    IM_CHECK(!bottom.empty() && !top.empty());
+    const uint64_t version = Doc()->Version();
+
+    s_App->measure.active = true;
+    ctx->Yield(2);
+    ui::MeasureElementClicked(*s_App, ui::MeasureState::Element::OfFace(
+                                          ElementRef{body.createdBy, bottom}));
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###gdt_letter/###gdt_letter_A");
+    ctx->Yield();
+    ctx->ItemClick("//###ToolWindow/###gdt_datum_set");
+    ctx->Yield(2);
+    IM_CHECK_EQ(Doc()->GetDatumFeatures().size(), (size_t)1);
+    IM_CHECK_STR_EQ(Doc()->GetDatumFeatures()[0].letter.c_str(), "A");
+    IM_CHECK_STR_EQ(Doc()->GetDatumFeatures()[0].ref.name.c_str(),
+                    bottom.c_str());
+
+    s_App->measure = ui::MeasureState{};
+    s_App->measure.active = true;
+    ctx->Yield(2);
+    ui::MeasureElementClicked(*s_App, ui::MeasureState::Element::OfFace(
+                                          ElementRef{body.createdBy, top}));
+    ctx->Yield(2);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###gdt_symbol/###gdt_symbol_parallelism");
+    ctx->Yield();
+    ctx->ComboClick("###gdt_datum0/###gdt_datum0_A");
+    ctx->Yield();
+    s_App->gdtZone = 0.0;
+    ctx->ItemClick("//###ToolWindow/###gdt_set");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->GetGeometricTolerances().empty());
+    IM_CHECK(s_App->gdtMsg.find("wider than zero") != std::string::npos);
+
+    s_App->gdtZone = 0.05;
+    ctx->ItemClick("//###ToolWindow/###gdt_set");
+    ctx->Yield(2);
+    IM_CHECK_EQ(Doc()->GetGeometricTolerances().size(), (size_t)1);
+    const GeometricTolerance& g = Doc()->GetGeometricTolerances()[0];
+    IM_CHECK(g.fcf.symbol == GeoSymbol::Parallelism);
+    IM_CHECK_EQ(g.fcf.datums.size(), (size_t)1);
+    IM_CHECK_STR_EQ(g.fcf.datums[0].c_str(), "A");
+    IM_CHECK_STR_EQ(g.refs.at(0).name.c_str(), top.c_str());
+    // Design intent: nothing rebuilt, and it undoes.
+    IM_CHECK_EQ(Doc()->Version(), version);
+    s_App->commands->Undo(*Doc());
+    ctx->Yield();
+    IM_CHECK(Doc()->GetGeometricTolerances().empty());
+    IM_CHECK_EQ(Doc()->GetDatumFeatures().size(), (size_t)1);
+
+    s_App->measure = ui::MeasureState{};
+    s_App->gdtMsg.clear();
+    s_App->gdtZone = 0.0;
+    s_App->gdtDatums[0].clear();
+    s_App->gdtSymbol = 1;
+  };
+
   // The print process is picked in the Variables panel beside the
   // tolerances it qualifies (docs/tolerances/README.md#printed-parts): only
   // the carried pairs are offered, choosing one rebuilds nothing, and "Not

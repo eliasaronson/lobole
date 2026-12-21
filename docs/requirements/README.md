@@ -72,6 +72,7 @@ and the call a person would make agree by construction.
 | `mate_reaction` | assembly | `mate_reactions {case}` (`run_motion_study` first for a case at a sample) | N or N·mm, the largest over the cases | `case` \| `cases` (reaction case ids), `mate`, `quantity`: force \| shear \| axial \| moment \| bending \| torque \| hold ([mate reactions](#mate-reactions)) |
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, their ratio for a slope, or as `unit` says | `study`, `reading` (or `readings`, `expression`, `unit?`), `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
+| `stack_up` | part | `stack_up` | mm, one method's `min` or `max`; or ppm, Monte Carlo's samples outside `limits_mm` | `terms` (as `stack_up` takes them), `method`: worst_case \| rss \| monte_carlo, `quantity`: min \| max \| outside_ppm, `trials?`, `seed?`, `limits_mm?` ([tolerance stacks](#tolerance-stacks)) |
 | `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` or `studies?` (the worst sample) ([inside a volume](#inside-a-volume)) |
 | `motion_clearance` | assembly | `motion_clearance` | mm, the nearest any pair comes over the motion (`within_mm` when none comes within it) | `study` \| `studies`, `within_mm`, `of?`, `against?`, `except?`, `mode?`, `limit?` ([nearest approach](#nearest-approach-over-a-motion)) |
 | `line_of_sight` | assembly | `line_of_sight` | failing lines/groups count (default `at_most` 0; `detail` carries the RPC answer) | `from`, `to`, `expect`, `by`?, `ignore`?, `spacing_mm`?, `motion_study`? |
@@ -455,6 +456,20 @@ v251). Nothing convex facing that way
 reads the largest number there is (no edge there is too sharp), with
 `detail.none`. `bodies` names some bodies, as `section_area`'s does. A
 sweep measures it at every point.
+
+### Tolerance stacks
+
+"The gap stays open" over a stated chain of the part's tolerances is a
+`stack_up` requirement: `{terms, method, quantity}` reads one number of
+the `stack_up` answer ([statistical stack-ups](../tolerances/README.md#statistical-stack-ups)),
+`min` or `max` of `worst_case` or `rss`, or of `monte_carlo`, where they
+are its 0.135th and 99.865th percentiles (`p0_135`, `p99_865`: the ±3σ
+equivalents, as RSS's are); or Monte Carlo's `outside_ppm`, which needs
+`limits_mm` and Monte Carlo and is refused otherwise. `at_least {value: 0}` on a gap's `min` is the usual
+bound. Its input hash is the part's (which hashes every tolerance, so a band
+edited makes it stale) and the measure itself (the terms, the method, the
+trials and the seed). The detail is the `stack_up` answer less its terms. A design
+sweep lists it in `not_swept`.
 
 ### Attached
 
@@ -1150,6 +1165,7 @@ functions the check calls; the study requirements, solved
 listed once in `not_swept` with why: `follower`, `route {study}`,
 `cam_verify` (a CAM verification per point is minutes), `check_literals`
 (it reads how features are written, which a sweep does not change),
+`stack_up` (a stack's statistics are checked at the point chosen),
 `reported`, a study requirement a sweep does not solve, one on a part or
 assembly no swept variable reaches, and one that reads a part following a
 link (a Derived feature) to a rebuilt part -- the copies carry no links

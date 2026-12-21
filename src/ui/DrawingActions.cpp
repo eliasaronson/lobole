@@ -1616,6 +1616,42 @@ std::string BomTableText(AppState& state, const BomTable& bom,
 
 drawing::ResolvedNote ResolveDrawingNote(AppState& state,
                                          const DrawingNote& note) {
+  if (note.gdt != 0 &&
+      (note.style == NoteStyle::Datum || note.style == NoteStyle::Fcf)) {
+    // The part's own datum feature or frame, read now: an edit on the part
+    // redraws it (docs/drawings/README.md#a-note-on-a-model-frame).
+    const DrawingView* view = state.drawing->FindView(note.viewId);
+    std::string why = "a note drawing the part's GD&T stands on a view of "
+                      "that part";
+    const Document* part =
+        view ? DrawingViewDocument(state, *view, &why) : nullptr;
+    DrawingNote shown = note;
+    shown.gdt = 0;
+    if (part != nullptr && note.style == NoteStyle::Datum) {
+      if (const DatumFeature* d = part->FindDatumFeature(note.gdt))
+        shown.text = d->letter;
+      else
+        why = "datum feature " + std::to_string(note.gdt) +
+              " is gone from the part this view draws";
+    } else if (part != nullptr) {
+      if (const GeometricTolerance* g = part->FindGeometricTolerance(note.gdt))
+        shown.fcf = g->fcf;
+      else
+        why = "geometric tolerance " + std::to_string(note.gdt) +
+              " is gone from the part this view draws";
+    }
+    const bool found =
+        part != nullptr &&
+        (note.style == NoteStyle::Datum
+             ? part->FindDatumFeature(note.gdt) != nullptr
+             : part->FindGeometricTolerance(note.gdt) != nullptr);
+    drawing::ResolvedNote rn = ResolveDrawingNote(state, shown);
+    if (!found) {
+      rn.resolved = false;
+      rn.error = why;
+    }
+    return rn;
+  }
   SymbolTable symbols = state.projectSymbols;
   const DrawingView* view = state.drawing->FindView(note.viewId);
   if (view) {
@@ -1804,7 +1840,8 @@ drawing::ResolvedNote ResolveDrawingNote(AppState& state,
     std::vector<std::string> have;
     for (const DrawingNote& other : state.drawing->GetNotes())
       if (other.style == NoteStyle::Datum)
-        have.push_back(other.text);
+        have.push_back(other.gdt != 0 ? ResolveDrawingNote(state, other).text
+                                      : other.text);
     drawing::ResolvedNote rn = drawing::ResolveNote(note, sheetView, symbols,
                                                     ActiveDrawingUnits(state));
     for (const std::string& d : note.fcf.datums)

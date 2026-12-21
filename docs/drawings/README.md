@@ -861,7 +861,8 @@ kinds (braze, bond, press, clamp, clip) draw no symbol.
 
 A `style: "fcf"` note is a feature control frame (ISO 1101; ASME Y14.5
 draws the same symbols): `fcf` {`symbol`, `tolerance_mm`, `diameter`,
-`modifier`, `datums`} (`FeatureControlFrame`, `DrawingDocument.h`). The
+`modifier`, `datums`} (`FeatureControlFrame`, `src/core/GeometricTolerance.h`,
+which the part's own frames share). The
 fourteen symbols — straightness, flatness, circularity, cylindricity,
 profile of a line and of a surface, parallelism, perpendicularity,
 angularity, position, coaxiality, symmetry, circular and total runout —
@@ -889,6 +890,21 @@ over a value written along its line -- which is how a tolerance on a
 feature of size (a hole pattern's position, a seat's perpendicularity) is
 written. A frame's tolerance is written in the source's
 units to a deviation's decimals (`0.02`).
+
+### A note on a model frame
+
+The part itself may hold datum features and feature control frames
+([geometric tolerances](../tolerances/README.md#geometric-tolerances)), and
+a `datum` or `fcf` note on a view of that part may draw one of them:
+`add_drawing_note {style, view, gdt}`, `gdt` its id (list_tolerances).
+Its letter or frame is then the part's, read again whenever the note is
+drawn (`ui::ResolveDrawingNote`), so a zone edited on the part redraws the
+note, and the note's own `text`/`fcf` are kept only as what it showed last
+(a different `text` or any `fcf` beside `gdt` is refused). A note whose id
+is gone from the part does not resolve, saying so. The sheet's own rules
+still hold: a frame drawn from the part names datums the sheet must carry
+as `datum` notes. A note without `gdt` is drawn as before (format vNEXT;
+golden `drawing/vNEXT-gdt-note`).
 
 `check_drawing` (`src/core/drawing/DrawingValidate.cpp`) reports stale
 views, dangling dimensions, views off the border or over the title block,
@@ -1032,7 +1048,8 @@ older).
   reordered, renamed, removed with what is on them and refused by name; a
   view moved with its folded family; both file forms; a one-sheet file read
   into "Sheet 1"; files naming a missing sheet refused; the
-  `v297-sheets` golden; overlaps only within a sheet; the title block's
+  `v297-sheets` and `vNEXT-gdt-note` goldens (a `gdt` on a plain note
+  refused); overlaps only within a sheet; the title block's
   SHEET n / N; a three-sheet PDF as three pages at three sizes; and a
   projected rounded plate's DXF read back by the sketch importer
   (`dxfimport::Read`) as four `LINE`s, four quarter `ARC`s and a `CIRCLE`
@@ -1062,7 +1079,8 @@ older).
   refused), a frame under a Ø, a detail of a section, a vertical value
   turned, balloons laid out with none crossing and laid out again, an
   ASME B18.3 screw BOUGHT and a 6082-T6 grade in the list and the title
-  block, and a reopen.
+  block, a datum and a frame drawn from the part's own (`gdt`) redrawn when
+  the part's zone is edited, and a reopen.
 - `tests/weld_notes_smoke.py`: two uprights welded to a plate, a weld
   note on each from the front with its leader on the toe and its words the
   joint's, a `set_mate {joint}` read with no new layout, one hidden and kept

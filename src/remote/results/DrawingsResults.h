@@ -303,9 +303,13 @@ struct DrawingNoteRow {
   std::optional<DrawingFcf> fcf;
   std::optional<uint64_t> dim;
   std::optional<std::vector<uint64_t>> joint;
+  // The part's datum feature or frame the note draws (its `fcf` is then the
+  // part's, as drawn now).
+  std::optional<uint64_t> gdt;
 };
 LOBOLE_RESULT(DrawingNoteRow, error, id, leader_resolved, pos, resolved,
-              resolved_text, style, table, text, view, sheet, fcf, dim, joint)
+              resolved_text, style, table, text, view, sheet, fcf, dim, joint,
+              gdt)
 
 struct DrawingNotesAnswer {
   std::vector<DrawingNoteRow> notes;

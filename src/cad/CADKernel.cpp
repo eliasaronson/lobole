@@ -138,8 +138,15 @@
 #include <TCollection_HAsciiString.hxx>
 #include <TopoDS_Shell.hxx>
 #include <XCAFApp_Application.hxx>
+#include <XCAFDimTolObjects_DatumObject.hxx>
+#include <XCAFDimTolObjects_DimensionObject.hxx>
+#include <XCAFDimTolObjects_GeomToleranceObject.hxx>
 #include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_Datum.hxx>
+#include <XCAFDoc_DimTolTool.hxx>
+#include <XCAFDoc_Dimension.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_GeomTolerance.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XCAFDoc_VisMaterial.hxx>
 #include <XCAFDoc_VisMaterialTool.hxx>
@@ -3445,8 +3452,19 @@ bool HasEdgeOnSeamLine(const TopoDS_Face& f) {
 // so every other face keeps its count through a round trip. `copied`: the
 // shape is the writer's own already; otherwise it shares faces with the
 // document's body and is copied before anything is split.
-TopoDS_Shape SplitAtSeamLine(const TopoDS_Shape& in, bool copied,
-                             size_t* split) {
+//
+// `pieces`, when given, is set to how many faces each face of `in` became,
+// in TopExp_Explorer order: 1, or the halves of a split one. The faces
+// come out in the same order, so face i of `in` is faces
+// [sum(pieces[0..i)), + pieces[i]) of the result (StepPart's PMI and
+// colours name faces by that index).
+TopoDS_Shape SplitAtSeamLine(const TopoDS_Shape& in, bool copied, size_t* split,
+                             std::vector<int>* pieces = nullptr) {
+  if (pieces != nullptr) {
+    pieces->clear();
+    for (TopExp_Explorer fx(in, TopAbs_FACE); fx.More(); fx.Next())
+      pieces->push_back(1);
+  }
   std::vector<TopoDS_Face> faces;
   for (TopExp_Explorer fx(in, TopAbs_FACE); fx.More(); fx.Next())
     if (HasEdgeOnSeamLine(TopoDS::Face(fx.Current())))
@@ -3474,6 +3492,17 @@ TopoDS_Shape SplitAtSeamLine(const TopoDS_Shape& in, bool copied,
   }
   if (split != nullptr)
     *split += n;
+  if (pieces != nullptr && n > 0) {
+    size_t i = 0;
+    for (TopExp_Explorer fx(s, TopAbs_FACE); fx.More(); fx.Next(), i++)
+      if (i < pieces->size() && context->IsRecorded(fx.Current())) {
+        int k = 0;
+        for (TopExp_Explorer px(context->Value(fx.Current()), TopAbs_FACE);
+             px.More(); px.Next())
+          k++;
+        (*pieces)[i] = std::max(k, 1);
+      }
+  }
   return n > 0 ? context->Apply(s) : s;
 }
 
@@ -3498,7 +3527,10 @@ TopoDS_Shape SplitAtSeamLine(const TopoDS_Shape& in, bool copied,
 // on its seam line is split in two (SplitAtSeamLine), and the writer runs
 // no shape processing of its own. Sharing a vertex between loops is valid
 // STEP, and the reader takes it as it is.
-TopoDS_Shape StepReady(const TopoDS_Shape& in, size_t* split = nullptr) {
+TopoDS_Shape StepReady(const TopoDS_Shape& in, size_t* split = nullptr,
+                       std::vector<int>* pieces = nullptr) {
+  if (pieces != nullptr)
+    pieces->clear();
   if (in.IsNull())
     return in;
   // A mesh body's faces carry triangles and no surface: nothing to do.
@@ -3558,7 +3590,7 @@ TopoDS_Shape StepReady(const TopoDS_Shape& in, size_t* split = nullptr) {
     for (const OnSurface& g : group(s))
       any = any || shiftOf(g).SquareMagnitude() > 0.0;
     if (!any)
-      return SplitAtSeamLine(s, /*copied=*/false, split);
+      return SplitAtSeamLine(s, /*copied=*/false, split, pieces);
     // The pcurves are written in place, so on a copy: DirectFaces shares
     // every face it did not turn with the document's own body.
     s = BRepBuilderAPI_Copy(s, /*copyGeom=*/Standard_True).Shape();
@@ -3595,9 +3627,11 @@ TopoDS_Shape StepReady(const TopoDS_Shape& in, size_t* split = nullptr) {
           builder.Range(edge, face, first, last);
         }
     }
-    return SplitAtSeamLine(s, /*copied=*/true, split);
+    return SplitAtSeamLine(s, /*copied=*/true, split, pieces);
   } catch (const Standard_Failure&) {
-    return in; // as before: the writer gets the body as it is
+    if (pieces != nullptr)
+      pieces->clear(); // unknown: the caller maps one face to one
+    return in;         // as before: the writer gets the body as it is
   }
 }
 
@@ -3786,9 +3820,102 @@ std::optional<gp_Trsf> RigidTrsf(const glm::dmat4& m) {
 }
 } // namespace
 
+namespace {
+
+// ISO 1101's symbols as XCAF's geometric tolerance types: the fourteen map
+// one to one (circularity is XCAF's CircularityOrRoundness).
+std::optional<XCAFDimTolObjects_GeomToleranceType>
+XcafToleranceType(const std::string& symbol) {
+  static const std::pair<const char*, XCAFDimTolObjects_GeomToleranceType>
+      kTypes[] = {
+          {"straightness", XCAFDimTolObjects_GeomToleranceType_Straightness},
+          {"flatness", XCAFDimTolObjects_GeomToleranceType_Flatness},
+          {"circularity",
+           XCAFDimTolObjects_GeomToleranceType_CircularityOrRoundness},
+          {"cylindricity", XCAFDimTolObjects_GeomToleranceType_Cylindricity},
+          {"profile_line", XCAFDimTolObjects_GeomToleranceType_ProfileOfLine},
+          {"profile_surface",
+           XCAFDimTolObjects_GeomToleranceType_ProfileOfSurface},
+          {"parallelism", XCAFDimTolObjects_GeomToleranceType_Parallelism},
+          {"perpendicularity",
+           XCAFDimTolObjects_GeomToleranceType_Perpendicularity},
+          {"angularity", XCAFDimTolObjects_GeomToleranceType_Angularity},
+          {"position", XCAFDimTolObjects_GeomToleranceType_Position},
+          {"coaxiality", XCAFDimTolObjects_GeomToleranceType_Coaxiality},
+          {"symmetry", XCAFDimTolObjects_GeomToleranceType_Symmetry},
+          {"circular_runout",
+           XCAFDimTolObjects_GeomToleranceType_CircularRunout},
+          {"total_runout", XCAFDimTolObjects_GeomToleranceType_TotalRunout},
+      };
+  for (const auto& [name, type] : kTypes)
+    if (symbol == name)
+      return type;
+  return std::nullopt;
+}
+
+// An ISO 286 fundamental deviation's letters as XCAF's form variance; the
+// case says hole or shaft, which XCAF holds apart.
+std::optional<XCAFDimTolObjects_DimensionFormVariance>
+XcafFormVariance(std::string letters) {
+  for (char& c : letters)
+    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  static const std::pair<const char*, XCAFDimTolObjects_DimensionFormVariance>
+      kLetters[] = {
+          {"A", XCAFDimTolObjects_DimensionFormVariance_A},
+          {"B", XCAFDimTolObjects_DimensionFormVariance_B},
+          {"C", XCAFDimTolObjects_DimensionFormVariance_C},
+          {"CD", XCAFDimTolObjects_DimensionFormVariance_CD},
+          {"D", XCAFDimTolObjects_DimensionFormVariance_D},
+          {"E", XCAFDimTolObjects_DimensionFormVariance_E},
+          {"EF", XCAFDimTolObjects_DimensionFormVariance_EF},
+          {"F", XCAFDimTolObjects_DimensionFormVariance_F},
+          {"FG", XCAFDimTolObjects_DimensionFormVariance_FG},
+          {"G", XCAFDimTolObjects_DimensionFormVariance_G},
+          {"H", XCAFDimTolObjects_DimensionFormVariance_H},
+          {"JS", XCAFDimTolObjects_DimensionFormVariance_JS},
+          {"J", XCAFDimTolObjects_DimensionFormVariance_J},
+          {"K", XCAFDimTolObjects_DimensionFormVariance_K},
+          {"M", XCAFDimTolObjects_DimensionFormVariance_M},
+          {"N", XCAFDimTolObjects_DimensionFormVariance_N},
+          {"P", XCAFDimTolObjects_DimensionFormVariance_P},
+          {"R", XCAFDimTolObjects_DimensionFormVariance_R},
+          {"S", XCAFDimTolObjects_DimensionFormVariance_S},
+          {"T", XCAFDimTolObjects_DimensionFormVariance_T},
+          {"U", XCAFDimTolObjects_DimensionFormVariance_U},
+          {"V", XCAFDimTolObjects_DimensionFormVariance_V},
+          {"X", XCAFDimTolObjects_DimensionFormVariance_X},
+          {"Y", XCAFDimTolObjects_DimensionFormVariance_Y},
+          {"Z", XCAFDimTolObjects_DimensionFormVariance_Z},
+          {"ZA", XCAFDimTolObjects_DimensionFormVariance_ZA},
+          {"ZB", XCAFDimTolObjects_DimensionFormVariance_ZB},
+          {"ZC", XCAFDimTolObjects_DimensionFormVariance_ZC},
+      };
+  for (const auto& [name, v] : kLetters)
+    if (letters == name)
+      return v;
+  return std::nullopt;
+}
+
+// The XCAF grade that makes OpenCASCADE's writer put IT`grade` in the
+// file. Its writer (STEPCAFControl_GDTProperty::GetLimitsAndFits, 7.9)
+// writes the enum's value PLUS one, where IT<n> is the value n + 1: IT7
+// went out as "9", a hole twice as loose, while its reader reads "7" back
+// as IT7. So the grade is passed one lower than it is, which the writer
+// writes as it is; the PMI test reads the file back and fails if a fixed
+// writer ever writes it two lower. IT01, IT0 and IT1 have no value that
+// writes them, so ui::AddPartPmi writes those classes as their limits.
+std::optional<XCAFDimTolObjects_DimensionGrade> XcafGrade(int grade) {
+  if (grade < 2 || grade > 18)
+    return std::nullopt;
+  return static_cast<XCAFDimTolObjects_DimensionGrade>(grade - 1);
+}
+
+} // namespace
+
 bool CADKernel::SaveSTEPModel(const std::string& filename,
                               const StepExportModel& model, std::string* error,
-                              size_t* facesSplit) {
+                              size_t* facesSplit,
+                              std::vector<StepPmiSkipped>* pmiSkipped) {
   const auto fail = [&](std::string why) {
     if (error != nullptr)
       *error = std::move(why);
@@ -3828,7 +3955,10 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
   // location is where it sits in its part, which is exactly what the product
   // must hold: bake it into the geometry.
   size_t split = 0;
-  const auto ready = [&split](const StepBody& b) {
+  // What each face of the body became in the file, by index: one face, or
+  // the halves StepReady split it into.
+  std::vector<int> pieces;
+  const auto ready = [&split, &pieces](const StepBody& b) {
     TopoDS_Shape shape = b.shape.GetShape();
     if (!shape.Location().IsIdentity()) {
       BRepBuilderAPI_Transform bake(shape.Located(TopLoc_Location()),
@@ -3837,26 +3967,190 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
       if (bake.IsDone())
         shape = bake.Shape();
     }
-    return StepReady(shape, &split);
+    return StepReady(shape, &split, &pieces);
+  };
+  // A body's faces as written: for face i of the body, the faces of the
+  // written shape it became (StepReady's `pieces`, read right after it).
+  const auto facesOf = [&pieces](const TopoDS_Shape& written) {
+    std::vector<TopoDS_Shape> all;
+    for (TopExp_Explorer ex(written, TopAbs_FACE); ex.More(); ex.Next())
+      all.push_back(ex.Current());
+    std::vector<std::vector<TopoDS_Shape>> out;
+    if (pieces.empty()) {
+      for (const TopoDS_Shape& f : all)
+        out.push_back({f});
+      return out;
+    }
+    size_t at = 0;
+    for (const int n : pieces) {
+      std::vector<TopoDS_Shape> one;
+      for (int k = 0; k < n && at < all.size(); k++)
+        one.push_back(all[at++]);
+      out.push_back(std::move(one));
+    }
+    if (at != all.size())
+      out.clear(); // the count does not add up: name no face rather than
+                   // the wrong one
+    return out;
   };
   // Faces painted apart (v164): a colour on the face's sub-shape label,
   // which a reader lays over the body's. The bake above copies the shape but
   // keeps its face order, so the explorer index still names the face.
-  const auto paintFaces = [&](const TDF_Label& label, const TopoDS_Shape& body,
+  // A face StepReady split is painted on both halves.
+  const auto paintFaces = [&](const TDF_Label& label,
+                              const std::vector<std::vector<TopoDS_Shape>>& at,
                               const StepBody& b) {
-    if (b.faceColors.empty())
-      return;
-    std::map<int, glm::vec3> byIndex(b.faceColors.begin(), b.faceColors.end());
-    int i = 0;
-    for (TopExp_Explorer ex(body, TopAbs_FACE); ex.More(); ex.Next(), ++i) {
-      const auto it = byIndex.find(i);
-      if (it == byIndex.end())
+    for (const auto& [index, colour] : b.faceColors) {
+      if (index < 0 || static_cast<size_t>(index) >= at.size())
         continue;
-      const TDF_Label sub = shapes->AddSubShape(label, ex.Current());
-      if (!sub.IsNull())
-        paint(sub, it->second);
+      for (const TopoDS_Shape& f : at[static_cast<size_t>(index)]) {
+        const TDF_Label sub = shapes->AddSubShape(label, f);
+        if (!sub.IsNull())
+          paint(sub, colour);
+      }
     }
   };
+
+  // Semantic PMI (docs/interchange/README.md#pmi), on the part's product:
+  // each object on the sub-shape labels of its faces. What cannot be placed
+  // is handed back by id with the reason, never dropped unsaid.
+  Handle(XCAFDoc_DimTolTool) dimTol =
+      XCAFDoc_DocumentTool::DimTolTool(doc->Main());
+  const auto skip = [&](uint64_t id, std::string why) {
+    if (pmiSkipped != nullptr)
+      pmiSkipped->push_back({id, std::move(why)});
+  };
+  const auto writePmi =
+      [&](const TDF_Label& label, const StepPart& part,
+          const std::vector<std::vector<std::vector<TopoDS_Shape>>>& faces) {
+        // The labels of the faces `refs` names; empty with `why` when one
+        // is not in the written shape.
+        const auto labelsOf = [&](const std::vector<StepFace>& refs,
+                                  std::string& why) {
+          TDF_LabelSequence out;
+          for (const StepFace& r : refs) {
+            if (r.body >= faces.size() || r.face < 0 ||
+                static_cast<size_t>(r.face) >= faces[r.body].size() ||
+                faces[r.body][static_cast<size_t>(r.face)].empty()) {
+              why = "its face is not in the written shape";
+              return TDF_LabelSequence();
+            }
+            for (const TopoDS_Shape& f :
+                 faces[r.body][static_cast<size_t>(r.face)]) {
+              const TDF_Label sub = shapes->AddSubShape(label, f);
+              if (sub.IsNull()) {
+                why = "its face could not be labelled";
+                return TDF_LabelSequence();
+              }
+              out.Append(sub);
+            }
+          }
+          return out;
+        };
+        // A datum feature's labels by its letter, for the frames.
+        std::map<std::string, TDF_LabelSequence> datumFaces;
+        for (const StepDatum& d : part.datums) {
+          std::string why;
+          const TDF_LabelSequence on = labelsOf({d.face}, why);
+          if (on.IsEmpty()) {
+            skip(d.id, why);
+            continue;
+          }
+          const TDF_Label dl = dimTol->AddDatum();
+          Handle(XCAFDimTolObjects_DatumObject) obj =
+              new XCAFDimTolObjects_DatumObject();
+          obj->SetName(new TCollection_HAsciiString(d.letter.c_str()));
+          XCAFDoc_Datum::Set(dl)->SetObject(obj);
+          dimTol->SetDatum(on, dl);
+          datumFaces[d.letter] = on;
+        }
+        for (const StepDimension& dim : part.dimensions) {
+          std::string why;
+          const TDF_LabelSequence first = labelsOf(dim.faces, why);
+          const TDF_LabelSequence second =
+              dim.distance ? labelsOf(dim.faces2, why) : TDF_LabelSequence();
+          if (first.IsEmpty() || (dim.distance && second.IsEmpty())) {
+            skip(dim.id, why);
+            continue;
+          }
+          Handle(XCAFDimTolObjects_DimensionObject) obj =
+              new XCAFDimTolObjects_DimensionObject();
+          obj->SetType(
+              dim.distance
+                  ? XCAFDimTolObjects_DimensionType_Location_LinearDistance
+                  : XCAFDimTolObjects_DimensionType_Size_Diameter);
+          obj->SetValue(dim.nominal);
+          if (dim.grade != -1) {
+            const auto variance = XcafFormVariance(dim.classLetters);
+            const auto grade = XcafGrade(dim.grade);
+            if (!variance || !grade) {
+              skip(dim.id, "class " + dim.classLetters +
+                               std::to_string(dim.grade) +
+                               " has no STEP form variance and grade");
+              continue;
+            }
+            obj->SetClassOfTolerance(dim.hole, *variance, *grade);
+          } else {
+            // XCAF holds the lower deviation as its size below nominal; the
+            // writer writes it back as the signed lower bound.
+            obj->SetLowerTolValue(-dim.lower);
+            obj->SetUpperTolValue(dim.upper);
+          }
+          const TDF_Label dl = dimTol->AddDimension();
+          XCAFDoc_Dimension::Set(dl)->SetObject(obj);
+          dimTol->SetDimension(first, second, dl);
+        }
+        for (const StepGeomTolerance& t : part.tolerances) {
+          std::string why;
+          const auto type = XcafToleranceType(t.symbol);
+          if (!type) {
+            skip(t.id, "no STEP tolerance type for '" + t.symbol + "'");
+            continue;
+          }
+          std::string missing;
+          for (const std::string& l : t.datums)
+            if (!datumFaces.contains(l))
+              missing += (missing.empty() ? "" : ", ") + l;
+          if (!missing.empty()) {
+            skip(t.id, "it names datum " + missing + ", which was not written");
+            continue;
+          }
+          const TDF_LabelSequence on = labelsOf(t.faces, why);
+          if (on.IsEmpty()) {
+            skip(t.id, why);
+            continue;
+          }
+          Handle(XCAFDimTolObjects_GeomToleranceObject) obj =
+              new XCAFDimTolObjects_GeomToleranceObject();
+          obj->SetType(*type);
+          obj->SetValue(t.zone);
+          if (t.diameter)
+            obj->SetTypeOfValue(
+                XCAFDimTolObjects_GeomToleranceTypeValue_Diameter);
+          if (t.modifier == 'M')
+            obj->SetMaterialRequirementModifier(
+                XCAFDimTolObjects_GeomToleranceMatReqModif_M);
+          else if (t.modifier == 'L')
+            obj->SetMaterialRequirementModifier(
+                XCAFDimTolObjects_GeomToleranceMatReqModif_L);
+          const TDF_Label tl = dimTol->AddGeomTolerance();
+          XCAFDoc_GeomTolerance::Set(tl)->SetObject(obj);
+          dimTol->SetGeomTolerance(on, tl);
+          // Each datum the frame names, primary first: a datum label of its
+          // own carrying the position, on the datum feature's faces. The
+          // writer keys datums by letter, so this is the same datum.
+          for (size_t k = 0; k < t.datums.size(); k++) {
+            const TDF_Label dl = dimTol->AddDatum();
+            Handle(XCAFDimTolObjects_DatumObject) d =
+                new XCAFDimTolObjects_DatumObject();
+            d->SetName(new TCollection_HAsciiString(t.datums[k].c_str()));
+            d->SetPosition(static_cast<Standard_Integer>(k + 1));
+            XCAFDoc_Datum::Set(dl)->SetObject(d);
+            dimTol->SetDatum(datumFaces.at(t.datums[k]), dl);
+            dimTol->SetDatumToGeomTol(dl, tl);
+          }
+        }
+      };
 
   // Parts first: every placement below refers to one of these labels. A
   // part is ONE product: several bodies are one shape of several solids, each
@@ -3871,13 +4165,16 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
       if (!b.shape.IsValid())
         return fail("part \"" + part.name + "\" has an invalid body");
     std::vector<TopoDS_Shape> bodies;
-    for (const StepBody& b : part.bodies)
+    std::vector<std::vector<std::vector<TopoDS_Shape>>> faces;
+    for (const StepBody& b : part.bodies) {
       bodies.push_back(ready(b));
+      faces.push_back(facesOf(bodies.back()));
+    }
     TDF_Label label;
     if (bodies.size() == 1) {
       label = shapes->AddShape(bodies.front(), /*makeAssembly=*/Standard_False);
       paint(label, part.bodies.front().color);
-      paintFaces(label, bodies.front(), part.bodies.front());
+      paintFaces(label, faces.front(), part.bodies.front());
     } else {
       // Each body as its solids, flat: a STEP name or colour attaches to a
       // solid, not to a compound inside the product's shape (a body a
@@ -3912,11 +4209,12 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
           name(sub, part.bodies[i].name);
           paint(sub, part.bodies[i].color);
         }
-        paintFaces(label, bodies[i], part.bodies[i]);
+        paintFaces(label, faces[i], part.bodies[i]);
       }
     }
     name(label, part.name);
     partLabels.push_back(label);
+    writePmi(label, part, faces);
   }
 
   // Assemblies on demand, children before parents; a model built from a tree
@@ -3967,6 +4265,10 @@ bool CADKernel::SaveSTEPModel(const std::string& filename,
 
   STEPCAFControl_Writer writer;
   NoShapeProcessing(writer);
+  // The GD&T above, which the writer writes semantically under AP242
+  // (write.step.schema 5, the caller's choice) and as AP214's older
+  // entities otherwise; a model with none writes none.
+  writer.SetDimTolMode(Standard_True);
   // A body's name is its sub-shape's: written on the solid.
   Interface_Static::SetIVal("write.stepcaf.subshapes.name", 1);
   try {

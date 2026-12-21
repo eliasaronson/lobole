@@ -87,6 +87,7 @@ constexpr DetailKind kDetailKinds[] = {
     {"route", ReadDetail<ReqRoute>, Shapes<ReqRoute>},
     {"motion_value", ReadDetail<ReqMotionValue>, Shapes<ReqMotionValue>},
     {"min_radius", ReadDetail<MinRadiusRow>, Shapes<MinRadiusRow>},
+    {"stack_up", ReadDetail<ReqStackUp>, Shapes<ReqStackUp>},
     {"contained_in", ReadDetail<ReqContainedIn>, Shapes<ReqContainedIn>},
     {"motion_clearance", ReadDetail<MotionClearanceAnswer>,
      Shapes<MotionClearanceAnswer>},

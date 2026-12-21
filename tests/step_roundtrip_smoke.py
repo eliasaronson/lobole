@@ -100,6 +100,81 @@ def faces(d):
             for b in els.get("bodies", [])]
 
 
+def data_section(path):
+    """The file past its header, which carries the time it was written."""
+    text = open(path).read()
+    return text[text.index("DATA;"):]
+
+
+def pmi(d, tmp):
+    """A part's GD&T goes in as semantic PMI (docs/interchange/README.md#pmi),
+    the reply says so, and `pmi: false` writes the file a part without any
+    writes."""
+    d.call("new_project")
+    box = d.call("add_feature", feature={
+        "type": "Box", "name": "Block", "on": "Top", "width": 60.0,
+        "depth": 40.0, "height": 20.0})["id"]
+    planar = [f for b in d.call("list_elements")["bodies"]
+              for f in b.get("faces", []) if f.get("kind") == "plane"]
+
+    def by_normal(f):
+        n = f["normal"]
+        axis = max(range(3), key=lambda k: abs(n[k]))
+        return 2 * axis + (1 if n[axis] > 0 else 0)
+    faces = [f["name"] for f in sorted(planar, key=by_normal)]
+    plain = os.path.join(tmp, "pmi_none.step")
+    first = d.call("export_step", path=plain)
+    expect(first["pmi"] == {"schema": "AP214", "datums": 0, "dimensions": 0,
+                            "tolerances": 0, "not_written": []},
+           f"no GD&T, no PMI: {first}")
+
+    a = d.call("set_datum_feature", feature_id=box, element=faces[4],
+               letter="A")
+    d.call("set_geometric_tolerance",
+           faces=[{"feature_id": box, "element": faces[4]}],
+           symbol="flatness", tolerance_mm=0.05)
+    d.call("set_geometric_tolerance",
+           faces=[{"feature_id": box, "element": faces[5]}],
+           symbol="parallelism", tolerance_mm=0.1, datums=["A"])
+    d.call("set_tolerance", feature_id=box, element=faces[0],
+           b={"feature_id": box, "element": faces[1]},
+           lower=-0.02, upper=0.05)
+    path = os.path.join(tmp, "pmi.step")
+    r = d.call("export_step", path=path)
+    expect(r["pmi"] == {"schema": "AP242", "datums": 1, "dimensions": 1,
+                        "tolerances": 2, "not_written": []},
+           f"the part's GD&T written: {r}")
+    head = open(path).read(4000)
+    expect("AP242" in head, "the file names AP242")
+    off = os.path.join(tmp, "pmi_off.step")
+    r = d.call("export_step", path=off, pmi=False)
+    expect(r["pmi"]["schema"] == "AP214" and r["pmi"]["tolerances"] == 0,
+           f"pmi off: {r}")
+    expect(data_section(off) == data_section(plain),
+           "pmi: false writes the file the part wrote with no GD&T")
+
+    # The AP242 file still reads back as the part.
+    d.call("add_part", name="Back")
+    d.call("set_active_part", name="Back")
+    back = d.call("import_step", path=path,
+                  keep_origin=True)["digest"]["bodies"]
+    expect(len(back) == 1 and abs(back[0]["volume_mm3"] - 48000.0) < 1e-6,
+           f"the block reads back: {back}")
+    refused_call(d, "export_step", "pmi", path=off,
+                 pmi="yes")
+    expect(a["letter"] == "A", a)
+
+
+def refused_call(d, method, needle, **kw):
+    try:
+        d.call(method, **kw)
+    except RuntimeError as e:
+        expect(needle in str(e), f"{method} refused, but not with {needle}: "
+               f"{e}")
+        return
+    raise AssertionError(f"{method} was accepted: {kw}")
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -146,6 +221,7 @@ def main():
             print(f"{name}: {built[0]['volume_mm3']:.3f} mm3, "
                   f"{built[0]['solids']} solid(s), {built_faces} faces: "
                   f"read back the same")
+        pmi(d, tmp)
         print("step_roundtrip_smoke: OK")
     finally:
         app.terminate()

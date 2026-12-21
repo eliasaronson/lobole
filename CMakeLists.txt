@@ -452,6 +452,7 @@ set(core_sources
     src/core/tube/Frame.cpp
     src/core/io/ExportDxf.cpp
     src/core/ToleranceStack.cpp
+    src/core/GeometricTolerance.cpp
     src/core/MassProps.cpp
     src/core/Feature.cpp
     src/core/features/ImportFeature.cpp

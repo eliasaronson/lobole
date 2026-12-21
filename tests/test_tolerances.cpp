@@ -10,9 +10,12 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 
 using Catch::Approx;
 
@@ -65,8 +68,8 @@ TEST_CASE("A tolerance is stored per element and replaces in place",
   auto doc = ShaftDoc();
   const uint64_t id = doc->GetFeature(0)->GetId();
 
-  const Tolerance& first = doc->SetTolerance(G6(id));
-  CHECK(first.id != 0);
+  const uint64_t firstId = doc->SetTolerance(G6(id)).id;
+  CHECK(firstId != 0);
   CHECK(doc->GetTolerances().size() == 1);
 
   // The same face cannot be two sizes at once, so a second set REPLACES the
@@ -77,7 +80,8 @@ TEST_CASE("A tolerance is stored per element and replaces in place",
   const uint64_t replacedId = doc->SetTolerance(tighter).id;
   REQUIRE(doc->GetTolerances().size() == 1);
   CHECK(doc->GetTolerances()[0].isoClass == "h6");
-  CHECK(replacedId != 0);
+  // ...and it is the same tolerance, edited: a stack naming it follows.
+  CHECK(replacedId == firstId);
 
   // A different face is a different tolerance.
   Tolerance other = G6(id);
@@ -430,4 +434,345 @@ TEST_CASE("A stack reads each class at its own size", "[tolerances]") {
   CHECK(sum->nominal == Approx(60.0));
   CHECK(sum->max == Approx(60.0 - 0.007));
   CHECK(sum->min == Approx(60.0 - 0.020));
+}
+
+// ---- Statistical stack-ups (docs/tolerances/README.md#statistical-stack-ups)
+namespace {
+
+// The shaft's Ø20 face and its 40 mm length, each with its own band: the
+// nominals are exact, so every number below is worked by hand.
+struct TwoTerms {
+  std::unique_ptr<Document> doc;
+  uint64_t dia = 0, len = 0;
+};
+
+TwoTerms ShaftTerms(double diaLower, double diaUpper, double lenLower,
+                    double lenUpper) {
+  TwoTerms t{ShaftDoc()};
+  const uint64_t id = t.doc->GetFeature(0)->GetId();
+  Tolerance dia;
+  dia.ref = ElementRef{id, RoundFace(*t.doc)};
+  dia.lower = diaLower;
+  dia.upper = diaUpper;
+  t.dia = t.doc->SetTolerance(dia).id;
+  const auto ends = EndFaces(*t.doc);
+  Tolerance len;
+  len.ref = ElementRef{id, ends.first};
+  len.ref2 = ElementRef{id, ends.second};
+  len.lower = lenLower;
+  len.upper = lenUpper;
+  t.len = t.doc->SetTolerance(len).id;
+  return t;
+}
+
+tolstack::Result SumOf(const TwoTerms& t,
+                       const std::vector<tolstack::Term>& terms) {
+  std::string why;
+  auto sum = tolstack::Sum(*t.doc, terms, &why);
+  INFO(why);
+  REQUIRE(sum.has_value());
+  return *sum;
+}
+
+tolstack::MonteCarlo Run(const tolstack::Result& sum, int64_t trials,
+                         uint64_t seed, const tolstack::Limits& limits = {}) {
+  std::string why;
+  const auto mc = tolstack::Simulate(sum, {trials, seed}, limits, &why);
+  INFO(why);
+  REQUIRE(mc.has_value());
+  return *mc;
+}
+
+constexpr auto kNormal = tolstack::Distribution::Normal;
+constexpr auto kUniform = tolstack::Distribution::Uniform;
+
+} // namespace
+
+TEST_CASE("RSS adds the bands' sigmas in quadrature", "[tolerances]") {
+  // ±0.1 and ±0.2, both normal: ±√(0.1² + 0.2²) = ±√0.05 about 60.
+  {
+    const TwoTerms t = ShaftTerms(-0.1, 0.1, -0.2, 0.2);
+    const auto sum = SumOf(t, {{t.dia, false}, {t.len, false}});
+    CHECK(sum.rss.mean == Approx(60.0));
+    CHECK(sum.rss.sigma == Approx(std::sqrt(0.05) / 3.0));
+    CHECK(sum.rss.max - sum.rss.mean == Approx(0.2236068).epsilon(1e-6));
+    CHECK(sum.rss.mean - sum.rss.min == Approx(0.2236068).epsilon(1e-6));
+    // Worst case is unchanged: the bands simply add.
+    CHECK(sum.max == Approx(60.3));
+    CHECK(sum.min == Approx(59.7));
+  }
+  // An asymmetric band shifts the mean to its centre, and a subtracted term
+  // shifts it the other way.
+  {
+    const TwoTerms t = ShaftTerms(-0.1, 0.2, 0.0, 0.0);
+    auto sum = SumOf(t, {{t.dia, false}, {t.len, false}});
+    CHECK(sum.terms[0].mean == Approx(20.05));
+    CHECK(sum.rss.mean == Approx(60.05));
+    CHECK(sum.rss.max - sum.rss.mean == Approx(0.15));
+    sum = SumOf(t, {{t.len, false}, {t.dia, true}});
+    CHECK(sum.rss.mean == Approx(40.0 - 20.05)); // 19.95
+    CHECK(sum.rss.max - sum.rss.mean == Approx(0.15));
+  }
+  // Two uniform ±0.1: σ = 0.1/√3 each, ±3·√(2·0.01/3).
+  {
+    const TwoTerms t = ShaftTerms(-0.1, 0.1, -0.1, 0.1);
+    const auto sum =
+        SumOf(t, {{t.dia, false, kUniform}, {t.len, false, kUniform}});
+    CHECK(sum.terms[0].sigma == Approx(0.1 / std::sqrt(3.0)));
+    CHECK(sum.rss.max - sum.rss.mean ==
+          Approx(3.0 * std::sqrt(2.0 * 0.01 / 3.0)));
+    CHECK(sum.rss.max - sum.rss.mean == Approx(0.244949).epsilon(1e-5));
+  }
+}
+
+TEST_CASE("Monte Carlo matches the closed forms", "[tolerances]") {
+  // Two uniform ±h sum to a triangle on [-2h, 2h]: the fraction above +h is
+  // exactly 1/8. The standard error at 10^5 trials is √(1/8·7/8/10^5) =
+  // 0.00105; allow four.
+  {
+    const double h = 0.1;
+    const TwoTerms t = ShaftTerms(-h, h, -h, h);
+    const auto sum =
+        SumOf(t, {{t.dia, false, kUniform}, {t.len, false, kUniform}});
+    tolstack::Limits above;
+    above.max = 60.0 + h;
+    const auto mc = Run(sum, 100000, 1, above);
+    const double fraction = static_cast<double>(mc.outside) / 100000.0;
+    CHECK(std::abs(fraction - 0.125) < 0.0042);
+    CHECK(mc.mean == Approx(60.0).margin(0.002));
+  }
+  // A normal term truncated at its band (±3σ) has σ = 0.98658·h/3
+  // (1 − 6φ(3)/(2Φ(3) − 1) under the root); the stack's sampled σ is within
+  // 1 % of the root sum of those.
+  {
+    const TwoTerms t = ShaftTerms(-0.1, 0.1, -0.2, 0.2);
+    const auto sum = SumOf(t, {{t.dia, false}, {t.len, false}});
+    const auto mc = Run(sum, 100000, 1);
+    const double phi3 = std::exp(-4.5) / std::sqrt(2.0 * std::numbers::pi);
+    const double bigPhi3 = 0.5 * std::erfc(-3.0 / std::sqrt(2.0));
+    const double shrink = std::sqrt(1.0 - 6.0 * phi3 / (2.0 * bigPhi3 - 1.0));
+    CHECK(shrink == Approx(0.98658).epsilon(1e-5));
+    const double expected = shrink * std::sqrt(0.05) / 3.0;
+    CHECK(std::abs(mc.sigma - expected) < 0.01 * expected);
+    // No sample lies outside worst case: a part outside its band is
+    // rejected, not assembled.
+    CHECK(mc.sampledMin >= sum.min - 1e-12);
+    CHECK(mc.sampledMax <= sum.max + 1e-12);
+    CHECK(mc.low < mc.mean);
+    CHECK(mc.high > mc.mean);
+    CHECK(mc.low >= mc.sampledMin);
+    CHECK(mc.high <= mc.sampledMax);
+    // Without limits nothing is judged.
+    CHECK(mc.outside == 0);
+  }
+}
+
+TEST_CASE("A Monte Carlo run replays from its seed", "[tolerances]") {
+  const TwoTerms t = ShaftTerms(-0.1, 0.2, -0.05, 0.05);
+  const auto sum = SumOf(
+      t, {{t.len, false}, {t.dia, true, tolstack::Distribution::Uniform}});
+  const auto a = Run(sum, 20000, 7);
+  const auto b = Run(sum, 20000, 7);
+  CHECK(a.mean == b.mean);
+  CHECK(a.sigma == b.sigma);
+  CHECK(a.low == b.low);
+  CHECK(a.high == b.high);
+  CHECK(a.sampledMin == b.sampledMin);
+  CHECK(a.sampledMax == b.sampledMax);
+  CHECK(a.seed == 7);
+  const auto c = Run(sum, 20000, 8);
+  CHECK(c.mean != a.mean);
+  // Another seed, another sample of the same stack: inside the error.
+  CHECK(std::abs(c.mean - a.mean) < 8.0 * a.sigma / std::sqrt(20000.0));
+  CHECK(c.mean ==
+        Approx(sum.rss.mean).margin(5.0 * a.sigma / std::sqrt(20000.0)));
+}
+
+TEST_CASE("A statistical stack refuses rather than guessing", "[tolerances]") {
+  tolstack::Distribution d = kNormal;
+  std::string why;
+  CHECK_FALSE(tolstack::ParseDistribution("gaussian", d, &why));
+  CHECK(why.find("normal, uniform") != std::string::npos);
+  CHECK(d == kNormal);
+  CHECK(tolstack::ParseDistribution("uniform", d, &why));
+  CHECK(d == kUniform);
+
+  const TwoTerms t = ShaftTerms(-0.1, 0.1, -0.2, 0.2);
+  const auto sum = SumOf(t, {{t.dia, false}, {t.len, false}});
+  CHECK_FALSE(tolstack::Simulate(sum, {0, 1}, {}, &why).has_value());
+  CHECK(why.find("trials") != std::string::npos);
+  CHECK_FALSE(tolstack::Simulate(sum, {tolstack::kMaxTrials + 1, 1}, {}, &why)
+                  .has_value());
+  tolstack::Limits backwards;
+  backwards.min = 61.0;
+  backwards.max = 59.0;
+  CHECK_FALSE(tolstack::Simulate(sum, {100, 1}, backwards, &why).has_value());
+  CHECK(why.find("wrong way round") != std::string::npos);
+}
+
+// ---- Geometric tolerances on the part
+// (docs/tolerances/README.md#geometric-tolerances)
+namespace {
+
+GeometricTolerance Frame(GeoSymbol symbol, double zone, ElementRef on,
+                         std::vector<std::string> datums = {}) {
+  GeometricTolerance g;
+  g.refs = {std::move(on)};
+  g.fcf.symbol = symbol;
+  g.fcf.tolerance = zone;
+  g.fcf.datums = std::move(datums);
+  return g;
+}
+
+} // namespace
+
+TEST_CASE("Datum features and frames are stored, replaced and undone",
+          "[tolerances][gdt]") {
+  auto doc = ShaftDoc();
+  const uint64_t id = doc->GetFeature(0)->GetId();
+  const auto ends = EndFaces(*doc);
+  const ElementRef a{id, ends.first}, b{id, ends.second};
+  const ElementRef round{id, RoundFace(*doc)};
+  const uint64_t version = doc->Version();
+  CommandStack stack;
+
+  auto setA = std::make_unique<SetDatumFeatureCommand>(DatumFeature{0, "A", a});
+  SetDatumFeatureCommand* rawA = setA.get();
+  stack.Execute(std::move(setA), *doc);
+  const uint64_t aId = rawA->DatumId();
+  REQUIRE(doc->GetDatumFeatures().size() == 1);
+  CHECK(doc->DatumFeatureWithLetter("A")->ref.name == a.name);
+  stack.Execute(
+      std::make_unique<SetDatumFeatureCommand>(DatumFeature{0, "B", b}), *doc);
+
+  auto pos = Frame(GeoSymbol::Position, 0.1, round, {"A", "B"});
+  pos.fcf.diameterZone = true;
+  pos.fcf.modifier = MaterialModifier::Mmc;
+  REQUIRE(doc->CheckGeometricTolerance(pos).empty());
+  auto setPos = std::make_unique<SetGeometricToleranceCommand>(pos);
+  SetGeometricToleranceCommand* rawPos = setPos.get();
+  stack.Execute(std::move(setPos), *doc);
+  const uint64_t posId = rawPos->FrameId();
+  REQUIRE(doc->GetGeometricTolerances().size() == 1);
+
+  // A GD&T edit is design intent: it rebuilds nothing.
+  CHECK(doc->Version() == version);
+
+  // The face that carries A takes another letter: the same datum feature,
+  // its id kept -- refused while a frame names A.
+  CHECK(doc->CheckDatumFeature({0, "C", a})
+            .find("named by the position "
+                  "frame") != std::string::npos);
+
+  // A frame replaced by its id, then undone back.
+  GeometricTolerance wider = *doc->FindGeometricTolerance(posId);
+  wider.fcf.tolerance = 0.2;
+  stack.Execute(std::make_unique<SetGeometricToleranceCommand>(wider), *doc);
+  REQUIRE(doc->GetGeometricTolerances().size() == 1);
+  CHECK(doc->FindGeometricTolerance(posId)->fcf.tolerance.value == Approx(0.2));
+  stack.Undo(*doc);
+  CHECK(doc->FindGeometricTolerance(posId)->fcf.tolerance.value == Approx(0.1));
+
+  // Cleared and restored with their ids.
+  stack.Execute(std::make_unique<ClearToleranceCommand>(posId), *doc);
+  CHECK(doc->GetGeometricTolerances().empty());
+  REQUIRE(doc->CheckRemoveGdt(aId).empty()); // no frame names A now
+  stack.Execute(std::make_unique<ClearToleranceCommand>(aId), *doc);
+  CHECK(doc->FindDatumFeature(aId) == nullptr);
+  stack.Undo(*doc);
+  stack.Undo(*doc);
+  CHECK(doc->FindDatumFeature(aId) != nullptr);
+  REQUIRE(doc->FindGeometricTolerance(posId) != nullptr);
+  CHECK(doc->FindGeometricTolerance(posId)->fcf.datums ==
+        std::vector<std::string>{"A", "B"});
+  CHECK(doc->Version() == version);
+}
+
+TEST_CASE("Datum features and frames refuse rather than guess",
+          "[tolerances][gdt]") {
+  auto doc = ShaftDoc();
+  const uint64_t id = doc->GetFeature(0)->GetId();
+  const auto ends = EndFaces(*doc);
+  const ElementRef a{id, ends.first}, b{id, ends.second};
+  const ElementRef round{id, RoundFace(*doc)};
+  doc->SetDatumFeature({0, "A", a});
+
+  // A letter once per part, and one ISO 5459 allows.
+  CHECK(doc->CheckDatumFeature({0, "A", b}).find("already on face") !=
+        std::string::npos);
+  CHECK(doc->CheckDatumFeature({0, "O", b}).find("I, O and Q") !=
+        std::string::npos);
+  CHECK(doc->CheckDatumFeature({0, "AB", b}).find("one capital letter") !=
+        std::string::npos);
+  // A frame naming a letter the part has no datum feature for, naming the
+  // ones it has.
+  CHECK(doc->CheckGeometricTolerance(
+               Frame(GeoSymbol::Perpendicularity, 0.02, round, {"B"}))
+            .find("no datum B (its datum features: A") != std::string::npos);
+  // The drawing's rules, from the same function: a form tolerance takes no
+  // datum, an orientation one needs one, a zone is wider than zero.
+  CHECK(doc->CheckGeometricTolerance(Frame(GeoSymbol::Flatness, 0.05, a, {"A"}))
+            .find("form tolerance") != std::string::npos);
+  CHECK(doc->CheckGeometricTolerance(Frame(GeoSymbol::Parallelism, 0.05, b))
+            .find("measured from a datum") != std::string::npos);
+  CHECK(doc->CheckGeometricTolerance(Frame(GeoSymbol::Flatness, 0.0, a))
+            .find("wider than zero") != std::string::npos);
+  GeometricTolerance none = Frame(GeoSymbol::Flatness, 0.05, a);
+  none.refs.clear();
+  CHECK(doc->CheckGeometricTolerance(none).find("one or more faces") !=
+        std::string::npos);
+
+  // A datum feature a frame names cannot be cleared out from under it.
+  const uint64_t frame =
+      doc->SetGeometricTolerance(Frame(GeoSymbol::Parallelism, 0.05, b, {"A"}))
+          .id;
+  const uint64_t aId = doc->DatumFeatureWithLetter("A")->id;
+  CHECK(doc->CheckRemoveGdt(aId).find("frame " + std::to_string(frame)) !=
+        std::string::npos);
+  CHECK(doc->CheckRemoveGdt(frame).empty());
+}
+
+TEST_CASE("Datum features and frames round-trip through a save",
+          "[tolerances][gdt]") {
+  auto doc = ShaftDoc();
+  const uint64_t id = doc->GetFeature(0)->GetId();
+  const auto ends = EndFaces(*doc);
+  const ElementRef a{id, ends.first};
+  const ElementRef round{id, RoundFace(*doc)};
+  doc->SetDatumFeature({0, "A", a});
+  auto pos = Frame(GeoSymbol::Position, 0.1, round, {"A"});
+  pos.fcf.diameterZone = true;
+  pos.fcf.modifier = MaterialModifier::Lmc;
+  doc->SetGeometricTolerance(pos);
+
+  const auto path =
+      std::filesystem::temp_directory_path() / "designer_gdt_roundtrip.json";
+  REQUIRE(DocumentIO::Save(*doc, path.string()).has_value());
+  auto back = DocumentIO::Load(path.string());
+  REQUIRE(back.has_value());
+  const Document& got = **back;
+  REQUIRE(got.GetDatumFeatures().size() == 1);
+  CHECK(got.GetDatumFeatures()[0].letter == "A");
+  CHECK(got.GetDatumFeatures()[0].ref.name == a.name);
+  REQUIRE(got.GetGeometricTolerances().size() == 1);
+  const GeometricTolerance& g = got.GetGeometricTolerances()[0];
+  CHECK(g.fcf.symbol == GeoSymbol::Position);
+  CHECK(g.fcf.tolerance.value == Approx(0.1));
+  CHECK(g.fcf.diameterZone);
+  CHECK(g.fcf.modifier == MaterialModifier::Lmc);
+  CHECK(g.fcf.datums == std::vector<std::string>{"A"});
+  REQUIRE(g.refs.size() == 1);
+  CHECK(g.refs[0].name == round.name);
+
+  // A file whose frame names a letter the part lacks is refused, naming it.
+  std::ifstream in(path);
+  nlohmann::json j;
+  in >> j;
+  in.close();
+  j["geometric_tolerances"][0]["datums"] = {"B"};
+  std::ofstream(path) << j.dump();
+  const auto refused = DocumentIO::Load(path.string());
+  REQUIRE_FALSE(refused.has_value());
+  CHECK(refused.error().find("no datum B") != std::string::npos);
+  std::filesystem::remove(path);
 }

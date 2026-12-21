@@ -5,6 +5,7 @@
 
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
+#include "core/GeometricTolerance.h"
 
 #include <glm/glm.hpp>
 
@@ -263,37 +264,8 @@ enum class NoteTable { None, Bends, Bom, Wires, Spools };
 // it changes with the model (docs/drawings/README.md#weld-notes).
 enum class NoteStyle { Text, Balloon, Datum, Fcf, Weld };
 
-// The ISO 1101 geometric characteristics (ASME Y14.5 draws the same
-// symbols). Which take a datum, a Ø zone or a material modifier is
-// GeoSymbolRules' answer.
-enum class GeoSymbol {
-  Straightness,
-  Flatness,
-  Circularity,
-  Cylindricity,
-  ProfileLine,
-  ProfileSurface,
-  Parallelism,
-  Perpendicularity,
-  Angularity,
-  Position,
-  Coaxiality,
-  Symmetry,
-  CircularRunout,
-  TotalRunout
-};
-
-// A material condition on the tolerance: maximum (M) or least (L).
-enum class MaterialModifier { None, Mmc, Lmc };
-
-struct FeatureControlFrame {
-  GeoSymbol symbol = GeoSymbol::Position;
-  ExprValue tolerance{0.0};  // model mm, the zone's width or diameter
-  bool diameterZone = false; // Ø: a cylindrical zone
-  MaterialModifier modifier = MaterialModifier::None;
-  // Datum letters, primary first; each names a `datum` note on the sheet.
-  std::vector<std::string> datums;
-};
+// GeoSymbol, MaterialModifier and FeatureControlFrame are
+// core/GeometricTolerance.h's: the part holds frames too.
 
 struct DrawingNote {
   uint64_t id = 0;
@@ -315,6 +287,11 @@ struct DrawingNote {
   // holds it, then the mate's id -- [id] for one of the assembly's own.
   // `pos` is the middle of its reference line.
   std::vector<uint64_t> joint;
+  // Style Datum or Fcf only (vNEXT): the id of the part's datum feature or
+  // geometric tolerance this note draws (docs/drawings/README.md
+  // #a-note-on-a-model-frame). Resolved, its letter or frame is the part's
+  // and `text`/`fcf` are not read; 0 = the note's own, as before.
+  uint64_t gdt = 0;
 };
 
 // An owner whose expressions do not stand after an evaluation: its label
@@ -535,30 +512,6 @@ const char* NoteTableToString(NoteTable t);
 const char* NoteStyleToString(NoteStyle s);
 [[nodiscard]] bool NoteStyleFromString(const std::string& s, NoteStyle& out);
 [[nodiscard]] std::string UnknownNoteStyle(const std::string& given);
-const char* GeoSymbolToString(GeoSymbol s);
-[[nodiscard]] bool GeoSymbolFromString(const std::string& s, GeoSymbol& out);
-[[nodiscard]] std::string UnknownGeoSymbol(const std::string& given);
-const char* MaterialModifierToString(MaterialModifier m);
-[[nodiscard]] bool MaterialModifierFromString(const std::string& s,
-                                              MaterialModifier& out);
-[[nodiscard]] std::string UnknownMaterialModifier(const std::string& given);
-// What a frame may carry, by its symbol (ISO 1101): whether a datum is
-// required, allowed or refused, and whether a Ø zone or a material modifier
-// means anything for it.
-struct GeoSymbolRule {
-  enum class Datums { None, Optional, Required } datums = Datums::Optional;
-  bool diameterZone = false;
-  bool modifier = false;
-};
-[[nodiscard]] GeoSymbolRule GeoSymbolRules(GeoSymbol s);
-// Empty when `fcf` is a frame ISO 1101 can write; else why not, naming
-// what the symbol does take. Datum letters are checked for shape here
-// (one capital, not I, O or Q); whether the sheet HAS them is the
-// drawing's question.
-[[nodiscard]] std::string ValidateFcf(const FeatureControlFrame& fcf);
-// Empty when `letter` can name a datum feature: one capital letter, not I,
-// O or Q (ISO 5459 leaves those out: they read as 1, 0 and 0).
-[[nodiscard]] std::string ValidateDatumLetter(const std::string& letter);
 const char* DrawingDimKindToString(DrawingDimKind k);
 [[nodiscard]] bool DrawingDimKindFromString(const std::string& s,
                                             DrawingDimKind& out);

@@ -968,6 +968,11 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       h.U64(fem::SimStudyInputKey(ui::SimContextFor(state, *sim), sid));
     } else if (kind == "check_literals") {
       HashLiteralsInputs(h, state, *doc);
+    } else if (kind == "stack_up") {
+      // PartKey hashes every tolerance, so a band edited makes it stale;
+      // the measure holds the terms, method, trials and seed.
+      h.U64(PartKey(*doc));
+      h.Json(m);
     } else if ((kind == "section_area" || kind == "min_radius") &&
                m.contains("bodies")) {
       // A wall renamed or deleted is a reference gone, not a smaller area.
@@ -3208,6 +3213,39 @@ Taken MeasureSectionArea(ui::AppState& state, const json& m) {
   return t;
 }
 
+// stack_up: one method's min or max, or Monte Carlo's samples outside the
+// limits in ppm, through the stack_up RPC
+// (docs/requirements/README.md#tolerance-stacks).
+Taken MeasureStackUp(ui::AppState& state, const json& m) {
+  Taken t;
+  json params = {{"terms", m.at("terms")}};
+  for (const char* key : {"trials", "seed", "limits_mm"})
+    if (m.contains(key))
+      params[key] = m.at(key);
+  const json r = Call(state, "stack_up", params);
+  const std::string method = m.at("method").get<std::string>();
+  const std::string quantity = m.at("quantity").get<std::string>();
+  const json& answer = r.at(method);
+  if (quantity == "outside_ppm") {
+    t.value = answer.at("outside_ppm").get<double>();
+    t.unit = "ppm";
+  } else {
+    // Monte Carlo's min and max are its ±3σ equivalents, as RSS's are.
+    const char* key = method != "monte_carlo" ? quantity.c_str()
+                      : quantity == "min"     ? "p0_135"
+                                              : "p99_865";
+    t.value = answer.at(key).get<double>();
+    t.unit = "mm";
+  }
+  // The answer, less its terms: the measure states them.
+  t.detail = json::object();
+  for (const char* key :
+       {"nominal", "worst_case", "rss", "monte_carlo", "limits_mm", "note"})
+    if (r.contains(key))
+      t.detail[key] = r.at(key);
+  return t;
+}
+
 Taken MeasureCheckFasteners(ui::AppState& state, const json& m) {
   Taken t;
   const json r = Call(state, "check_fasteners", json::object());
@@ -4177,6 +4215,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureBearingBore(state, m);
   if (kind == "section_area")
     return MeasureSectionArea(state, m);
+  if (kind == "stack_up")
+    return MeasureStackUp(state, m);
   if (kind == "check_fasteners")
     return MeasureCheckFasteners(state, m);
   if (kind == "sourced")
@@ -5583,6 +5623,9 @@ PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
                (kind == "route" && (r.measure.contains("study") ||
                                     r.measure.contains("studies")))) {
       why = "a " + kind + " requirement is not swept";
+    } else if (kind == "stack_up") {
+      why = "a stack's statistics per point are not swept; check the "
+            "requirement at the point chosen";
     } else if (kind == "cam_verify") {
       why = "a CAM job's verification per point is minutes";
     } else if (kind == "check_literals") {

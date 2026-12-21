@@ -1,0 +1,93 @@
+{
+  "format": "designer-document",
+  "version": 308,
+  "features": [
+    {
+      "type": "Cylinder",
+      "name": "Shaft",
+      "id": 1,
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "radius": 10,
+      "height": 40
+    },
+    {
+      "type": "Box",
+      "name": "Plate",
+      "position": [
+        50,
+        0,
+        0
+      ],
+      "width": 40,
+      "height": 40,
+      "depth": 10
+    }
+  ],
+  "tolerances": [
+    {
+      "id": 3,
+      "ref": {
+        "feature_id": 1,
+        "element": "1/face0"
+      },
+      "class": "g6"
+    }
+  ],
+  "datum_features": [
+    {
+      "id": 4,
+      "letter": "A",
+      "ref": {
+        "feature_id": 2,
+        "element": "2/face0"
+      }
+    },
+    {
+      "id": 5,
+      "letter": "B",
+      "ref": {
+        "feature_id": 2,
+        "element": "2/face1"
+      }
+    }
+  ],
+  "geometric_tolerances": [
+    {
+      "id": 6,
+      "refs": [
+        {
+          "feature_id": 2,
+          "element": "2/face0"
+        }
+      ],
+      "symbol": "flatness",
+      "tolerance_mm": 0.05
+    },
+    {
+      "id": 7,
+      "refs": [
+        {
+          "feature_id": 1,
+          "element": "1/face0"
+        }
+      ],
+      "symbol": "position",
+      "tolerance_mm": 0.1,
+      "diameter": true,
+      "modifier": "mmc",
+      "datums": [
+        "A",
+        "B"
+      ]
+    }
+  ]
+}

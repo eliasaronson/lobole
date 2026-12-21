@@ -243,8 +243,10 @@ private:
   bool m_hadBefore = false;
 };
 
-// Clears the tolerance on an element, snapshotting it for Undo (which
-// restores it with its original id, so references survive undo/redo).
+// Clears a tolerance, a datum feature or a geometric tolerance by its id
+// (one id counter: one id names one of them), snapshotting it for Undo
+// (which restores it with its original id, so references survive
+// undo/redo). The caller checks Document::CheckRemoveGdt first.
 class ClearToleranceCommand : public Command {
 public:
   explicit ClearToleranceCommand(uint64_t toleranceId);
@@ -257,6 +259,44 @@ private:
   uint64_t m_id;
   Tolerance m_removed;
   bool m_had = false;
+  std::optional<DatumFeature> m_datum;
+  std::optional<GeometricTolerance> m_frame;
+};
+
+// Sets a datum feature (docs/tolerances/README.md#geometric-tolerances):
+// adds one, or replaces the one with its id or on its face, snapshotting
+// what it replaced. Redo lands the id the first Execute assigned. The
+// caller checks Document::CheckDatumFeature first.
+class SetDatumFeatureCommand : public Command {
+public:
+  explicit SetDatumFeatureCommand(DatumFeature datum);
+
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+  uint64_t DatumId() const { return m_after.id; }
+
+private:
+  DatumFeature m_after;
+  std::optional<DatumFeature> m_before;
+};
+
+// Sets a geometric tolerance: adds one, or replaces the one with its id.
+// The caller checks Document::CheckGeometricTolerance first.
+class SetGeometricToleranceCommand : public Command {
+public:
+  explicit SetGeometricToleranceCommand(GeometricTolerance frame);
+
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+  uint64_t FrameId() const { return m_after.id; }
+
+private:
+  GeometricTolerance m_after;
+  std::optional<GeometricTolerance> m_before;
 };
 
 // ---- Sheet metal (docs/sheetmetal/README.md) --------------------------------

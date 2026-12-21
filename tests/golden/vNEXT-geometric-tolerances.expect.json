@@ -1,0 +1,51 @@
+{
+  "features": 2,
+  "bodies": 2,
+  "volumes": [
+    12566.370614359,
+    16000.0
+  ],
+  "tolerances": [
+    {
+      "feature_id": 1,
+      "element": "1/face0",
+      "class": "g6"
+    }
+  ],
+  "gdt": {
+    "datum_features": [
+      {
+        "letter": "A",
+        "feature_id": 2,
+        "element": "2/face0"
+      },
+      {
+        "letter": "B",
+        "feature_id": 2,
+        "element": "2/face1"
+      }
+    ],
+    "geometric_tolerances": [
+      {
+        "symbol": "flatness",
+        "tolerance_mm": 0.05,
+        "faces": [
+          "2/face0"
+        ]
+      },
+      {
+        "symbol": "position",
+        "tolerance_mm": 0.1,
+        "diameter": true,
+        "modifier": "mmc",
+        "datums": [
+          "A",
+          "B"
+        ],
+        "faces": [
+          "1/face0"
+        ]
+      }
+    ]
+  }
+}

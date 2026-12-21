@@ -346,12 +346,17 @@ static constexpr MethodDoc DrawingMethods[] = {
      "must be a `datum` note on this sheet. It stands at `position` with a "
      "leader to `ref`, or with `dim` (a dimension id) stacked with that "
      "dimension's value (under a callout's, over a linear one's) with no "
-     "leader and `position` ignored."
+     "leader and `position` ignored. `gdt` (a datum feature's or "
+     "geometric tolerance's id, list_tolerances) on a datum or fcf note on a "
+     "view of a part draws the PART's letter or frame instead of its own "
+     "`text`/`fcf` (refused beside a different `text` or any `fcf`), read "
+     "again whenever the note is drawn, so a zone edited on the part redraws "
+     "it (docs/drawings/README.md#a-note-on-a-model-frame)."
      " `dry_run: true` answers what the call would "
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "dim?:int, dry_run?:bool, fcf?:object, position?:number[2], "
+     "dim?:int, dry_run?:bool, fcf?:object, gdt?:int, position?:number[2], "
      "ref?:object, sheet?:int|string, style?:string, table?:string, "
      "text?:string, view?:int",
      remote::NoFlags, remote::Returns<DrawingNoteAdded>()},
@@ -2024,7 +2029,51 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
           "a weld note is a joint's: layout_weld_notes places them, "
           "set_weld_note {view, joint, shown: true} places one "
           "(docs/drawings/README.md#weld-notes)");
-    const std::string text = p.value("text", std::string{});
+    std::string text = p.value("text", std::string{});
+    // A datum or a frame the PART holds, drawn from it (vNEXT,
+    // docs/drawings/README.md#a-note-on-a-model-frame): its letter or frame
+    // is the part's, read again each time the note is drawn.
+    uint64_t gdt = 0;
+    std::optional<FeatureControlFrame> modelFcf;
+    if (p.contains("gdt")) {
+      gdt = p.at("gdt").get<uint64_t>();
+      if (style != NoteStyle::Datum && style != NoteStyle::Fcf)
+        throw std::runtime_error(
+            "`gdt` draws the part's datum feature (style \"datum\") or "
+            "geometric tolerance (style \"fcf\")");
+      if (!p.contains("view"))
+        throw std::runtime_error("a note drawing the part's GD&T needs "
+                                 "`view`, a view of that part");
+      const DrawingView* v =
+          state.drawing->FindView(p.at("view").get<uint64_t>());
+      std::string why = "no such view";
+      const Document* part =
+          v ? ui::DrawingViewDocument(state, *v, &why) : nullptr;
+      if (part == nullptr)
+        throw std::runtime_error(why);
+      if (style == NoteStyle::Datum) {
+        const DatumFeature* d = part->FindDatumFeature(gdt);
+        if (d == nullptr)
+          throw std::runtime_error("the part this view draws has no datum "
+                                   "feature " +
+                                   std::to_string(gdt) + " (list_tolerances)");
+        if (p.contains("text") && text != d->letter)
+          throw std::runtime_error("datum feature " + std::to_string(gdt) +
+                                   " is " + d->letter + ", not '" + text +
+                                   "': drop `text`");
+        text = d->letter;
+      } else {
+        const GeometricTolerance* g = part->FindGeometricTolerance(gdt);
+        if (g == nullptr)
+          throw std::runtime_error("the part this view draws has no "
+                                   "geometric tolerance " +
+                                   std::to_string(gdt) + " (list_tolerances)");
+        if (p.contains("fcf"))
+          throw std::runtime_error("a frame drawn from the part is the "
+                                   "part's: drop `fcf`");
+        modelFcf = g->fcf;
+      }
+    }
     if (style != NoteStyle::Fcf && (p.contains("fcf") || p.contains("dim")))
       throw std::runtime_error("`fcf` and `dim` belong to a feature control "
                                "frame: give it style \"fcf\"");
@@ -2034,12 +2083,17 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     FeatureControlFrame fcf;
     uint64_t attachDim = 0;
     if (style == NoteStyle::Fcf) {
-      if (!p.contains("fcf"))
-        throw std::runtime_error(
-            "a feature control frame carries `fcf: {symbol, tolerance_mm, "
-            "diameter?, modifier?, datums?}`");
-      fcf = ParseFcf(p.at("fcf"));
-      ex.Bind("fcf/tolerance_mm", fcf.tolerance.expr);
+      if (modelFcf) {
+        fcf = *modelFcf;
+      } else {
+        if (!p.contains("fcf"))
+          throw std::runtime_error(
+              "a feature control frame carries `fcf: {symbol, tolerance_mm, "
+              "diameter?, modifier?, datums?}`, or draws the part's with "
+              "`gdt`");
+        fcf = ParseFcf(p.at("fcf"));
+        ex.Bind("fcf/tolerance_mm", fcf.tolerance.expr);
+      }
       if (p.contains("dim")) {
         attachDim = p.at("dim").get<uint64_t>();
         if (!state.drawing->FindDim(attachDim))
@@ -2082,6 +2136,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     n.style = style;
     n.fcf = fcf;
     n.attachDim = attachDim;
+    n.gdt = gdt;
     n.pos = {pos.at(0).get<double>(), pos.at(1).get<double>()};
     if (p.contains("view")) {
       n.viewId = p.at("view").get<uint64_t>();
@@ -2163,8 +2218,10 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       row.table = NoteTableToString(n.table);
       row.style = NoteStyleToString(n.style);
       row.leader_resolved = rn.hasLeader;
+      if (n.gdt != 0)
+        row.gdt = n.gdt;
       if (n.style == NoteStyle::Fcf) {
-        row.fcf = DrawingFcfOf(n.fcf);
+        row.fcf = DrawingFcfOf(n.gdt != 0 ? rn.fcf : n.fcf);
         if (n.attachDim != 0)
           row.dim = n.attachDim;
         row.pos = {rn.pos.x, rn.pos.y}; // where it stands

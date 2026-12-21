@@ -420,6 +420,33 @@ json DocumentEnvelope(const Document& doc) {
       j["tolerances"].push_back(std::move(tj));
     }
   }
+  // Datum features and geometric tolerances (vNEXT), each omitted when
+  // empty, so a part without GD&T re-saves byte-identically.
+  if (!doc.GetDatumFeatures().empty()) {
+    j["datum_features"] = json::array();
+    for (const DatumFeature& d : doc.GetDatumFeatures())
+      j["datum_features"].push_back(
+          {{"id", d.id}, {"letter", d.letter}, {"ref", ElementRefJson(d.ref)}});
+  }
+  if (!doc.GetGeometricTolerances().empty()) {
+    j["geometric_tolerances"] = json::array();
+    for (const GeometricTolerance& g : doc.GetGeometricTolerances()) {
+      json refs = json::array();
+      for (const ElementRef& r : g.refs)
+        refs.push_back(ElementRefJson(r));
+      json gj = {{"id", g.id},
+                 {"refs", std::move(refs)},
+                 {"symbol", GeoSymbolToString(g.fcf.symbol)},
+                 {"tolerance_mm", g.fcf.tolerance.value}};
+      if (g.fcf.diameterZone)
+        gj["diameter"] = true;
+      if (g.fcf.modifier != MaterialModifier::None)
+        gj["modifier"] = MaterialModifierToString(g.fcf.modifier);
+      if (!g.fcf.datums.empty())
+        gj["datums"] = g.fcf.datums;
+      j["geometric_tolerances"].push_back(std::move(gj));
+    }
+  }
   // The active configuration (v31), omitted at base (0) so pre-v31 documents
   // re-save byte-identically. The configurations themselves are written per
   // save path (inline / configurations/ dir), like studies.
@@ -1224,6 +1251,8 @@ constexpr std::initializer_list<std::string_view> kPartEnvelopeKeys = {
     "commit_geometry",
     "parameters",
     "tolerances",
+    "datum_features",
+    "geometric_tolerances",
     "active_configuration",
     "units",
     "sheet_metal",
@@ -1301,6 +1330,46 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     t.printedPress = TolerancePrintedFromJson(tj);
     t.comment = tj.value("comment", std::string{});
     doc.RestoreTolerance(std::move(t));
+  }
+  // Datum features and geometric tolerances (vNEXT): what the RPC refuses,
+  // the file refuses too, naming the entry -- a frame naming a letter the
+  // part does not have would otherwise be written to STEP against nothing.
+  for (const auto& dj : j.value("datum_features", json::array())) {
+    readctx::RefuseUnknownKeys(dj, {"id", "letter", "ref"}, "datum feature");
+    DatumFeature d;
+    d.id = dj.at("id").get<uint64_t>();
+    d.letter = dj.at("letter").get<std::string>();
+    d.ref = ElementRefFromJson(dj.at("ref"));
+    if (const std::string why = doc.CheckDatumFeature(d); !why.empty())
+      throw std::runtime_error("datum feature " + std::to_string(d.id) + ": " +
+                               why);
+    doc.SetDatumFeature(std::move(d));
+  }
+  for (const auto& gj : j.value("geometric_tolerances", json::array())) {
+    readctx::RefuseUnknownKeys(gj,
+                               {"id", "refs", "symbol", "tolerance_mm",
+                                "diameter", "modifier", "datums"},
+                               "geometric tolerance");
+    GeometricTolerance g;
+    g.id = gj.at("id").get<uint64_t>();
+    const std::string where = "geometric tolerance " + std::to_string(g.id);
+    if (!gj.at("refs").is_array())
+      throw std::runtime_error(where + ": refs is a list of faces");
+    for (const json& r : gj.at("refs"))
+      g.refs.push_back(ElementRefFromJson(r));
+    const std::string symbol = gj.at("symbol").get<std::string>();
+    if (!GeoSymbolFromString(symbol, g.fcf.symbol))
+      throw std::runtime_error(where + ": " + UnknownGeoSymbol(symbol));
+    g.fcf.tolerance = gj.at("tolerance_mm").get<double>();
+    g.fcf.diameterZone = gj.value("diameter", false);
+    const std::string modifier = gj.value("modifier", std::string("none"));
+    if (!MaterialModifierFromString(modifier, g.fcf.modifier))
+      throw std::runtime_error(where + ": " +
+                               UnknownMaterialModifier(modifier));
+    g.fcf.datums = gj.value("datums", std::vector<std::string>{});
+    if (const std::string why = doc.CheckGeometricTolerance(g); !why.empty())
+      throw std::runtime_error(where + ": " + why);
+    doc.SetGeometricTolerance(std::move(g));
   }
   // Sheet-metal rules (v108) BEFORE the features: a flange reads the
   // gauge during Execute, and AddFeature regenerates.
@@ -2928,6 +2997,8 @@ json DrawingNoteToJson(const DrawingNote& n) {
     j["dim"] = n.attachDim;
   if (n.style == NoteStyle::Weld) // v254
     j["joint"] = n.joint;
+  if (n.gdt != 0) // vNEXT: the part's datum feature or frame it draws
+    j["gdt"] = n.gdt;
   drawing::VisitNoteExprs(
       const_cast<DrawingNote&>(n),
       [&](const ExprSlot& slot) { WriteSlotText(j, slot); });
@@ -2937,7 +3008,7 @@ json DrawingNoteToJson(const DrawingNote& n) {
 DrawingNote DrawingNoteFromJson(const json& j) {
   readctx::RefuseUnknownKeys(j,
                              {"id", "text", "pos", "view", "sheet", "leader",
-                              "table", "style", "fcf", "dim", "joint"},
+                              "table", "style", "fcf", "dim", "joint", "gdt"},
                              "drawing note");
   DrawingNote n;
   n.id = j.value("id", uint64_t{0});
@@ -3004,6 +3075,18 @@ DrawingNote DrawingNoteFromJson(const json& j) {
     if (n.viewId == 0)
       throw std::runtime_error("a weld note stands on a view (`view`)");
     n.joint = JointPathFromJson(j.at("joint"), "a weld note's joint");
+  }
+  if (j.contains("gdt")) {
+    if (n.style != NoteStyle::Datum && n.style != NoteStyle::Fcf)
+      throw std::runtime_error("`gdt` names the part's datum feature or "
+                               "geometric tolerance a datum or fcf note "
+                               "draws; this note's style is " +
+                               std::string(NoteStyleToString(n.style)));
+    if (!j.at("gdt").is_number_unsigned() || j.at("gdt").get<uint64_t>() == 0)
+      throw std::runtime_error("a note's `gdt` is a datum feature's or a "
+                               "geometric tolerance's id, not " +
+                               j.at("gdt").dump());
+    n.gdt = j.at("gdt").get<uint64_t>();
   }
   drawing::VisitNoteExprs(n,
                           [&](const ExprSlot& slot) { ReadSlotText(j, slot); });

@@ -289,8 +289,18 @@ static constexpr MethodDoc ProjectMethods[] = {
      "and {faces_split} when a face along its seam line was written as two "
      "halves (the file then reads back with that many faces more; "
      "docs/interchange/README.md#step-round-trip). "
+     "The part's tolerances, datum features and geometric tolerances go in "
+     "as semantic PMI (AP242), on the faces they name, once per part "
+     "product; `pmi: false` writes the geometry alone, as an AP214 reader "
+     "wants it. The reply's `pmi` {schema, datums, dimensions, tolerances, "
+     "not_written: [{id, why}]} says what went in and lists every item that "
+     "did not: a printed press (its band is the print profile's allowance), "
+     "a face that no longer resolves, a mirrored or assembly-cut product "
+     "(its faces were remade), a datum letter another product already "
+     "wrote, a frame naming a datum that was not written "
+     "(docs/interchange/README.md#pmi). "
      "No `deflection`: STEP is exact, so it is refused.",
-     "path:string, part?:string|int, body?:int", remote::NotInBatch,
+     "path:string, part?:string|int, body?:int, pmi?:bool", remote::NotInBatch,
      remote::Returns<remote::StepExportAnswer>(), 1, "io"},
     {"export_stl",
      "Export to STL {path, stl_deflection_mm?, body?}. On an ASSEMBLY tab "
@@ -2515,8 +2525,11 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       if (!onAssembly && target == nullptr)
         throw std::runtime_error(
             "no part to export: switch to a part tab or pass `part`");
-      const auto counts =
-          ui::ExportStep(state, onAssembly ? nullptr : target, bodyIndex, path);
+      if (p.contains("pmi") && !p.at("pmi").is_boolean())
+        throw std::runtime_error("export_step: pmi is true or false, not " +
+                                 p.at("pmi").dump());
+      const auto counts = ui::ExportStep(state, onAssembly ? nullptr : target,
+                                         bodyIndex, path, p.value("pmi", true));
       if (!counts)
         throw std::runtime_error(counts.error());
       StepExportAnswer out;
@@ -2528,6 +2541,13 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       (onAssembly ? out.shapes : out.bodies) = counts->bodies;
       if (counts->facesSplit > 0)
         out.faces_split = counts->facesSplit;
+      out.pmi = {.schema = counts->schema,
+                 .datums = counts->datums,
+                 .dimensions = counts->dimensions,
+                 .tolerances = counts->tolerances,
+                 .not_written = {}};
+      for (const auto& nw : counts->notWritten)
+        out.pmi.not_written.push_back({nw.id, nw.why});
       return remote::Answer(out);
     }
     // STL: the one helper File > Export calls too
