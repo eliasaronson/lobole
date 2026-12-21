@@ -5699,7 +5699,7 @@ app's):
 |---|---|---|---|
 | ride frequency | 3.64 Hz front, 3.09 rear | 3.5 / 3.25 +- 0.2 | pass |
 | front jounce, 1.5 g braking at top speed with its downforce | 14.1 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.5 mm (static 44.5, the wing 0.5 mm higher for AMK's kit's 0.4 kg in round 24; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
+| front wing's clearance in that case | 10.1 mm (static 44.1, the wing 0.1 mm higher for AMK's kit's 0.4 kg in round 24: higher, it comes inside T 3.19.4's 10 mm under the AIP; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
 | roll gradient at the suspension | 0.45 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.2 % | 50.2 +- 1.5 | pass |
 | its span over the arms' holes (round 23: five a bar) | 44.9 - 57.0 % | reaches 46 and 54 | pass |
@@ -5780,17 +5780,18 @@ suspension stage's `mate_range`): the rocker search now holds the tie rod
 as it holds the wishbones' legs (`WISHBONE_LEGS`, and `choose_res` over
 the travel, not at rest alone); with the rack ahead the reservoir stays
 at 240 deg, 10.6 mm off it. Stage B holds the leg's rim gap and the rack's end off the
-pivot's bracket too. The outer front tire sweeps **8.31 m**, the wing's
-endplate **8.97 m**.
+pivot's bracket too. The outer front tire sweeps **8.32 m**, the wing's
+endplate **8.98 m**.
 
 **The front wing's clearance under braking** is held by the wing's
 height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
 spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
 36 mm springs do not fit the body's thread at this damper's length; the
 18FS400 that would hold it puts the front's ride at 3.82 Hz. The wing
-stands at `fs_aero.GROUND_MIN` 54.0 (53.5 left 9.99 mm with AMK's
-inverter kit from its STEP): its lowest point is 44.5 mm at static and
-10.5 mm over the road at 1.5 g from top speed. (The braking
+stands at `fs_aero.GROUND_MIN` 53.6 (53.5 left 9.99 mm with AMK's
+inverter kit from its STEP; at 54.0 the main element came 9.7 mm under
+the AIP, inside T 3.19.4's 10): its lowest point is 44.1 mm at static
+and 10.1 mm over the road at 1.5 g from top speed, 10.1 under the AIP. (The braking
 case reads the front wing's own lowest point,
 `ground_clearance.front_wing_lowest_mm`.)
 
