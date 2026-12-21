@@ -1640,7 +1640,10 @@ builds and checks them (`controls.json`), the car builds the same.
   4.5 m hairpin. A 24-tooth pinion (36 mm, 113 mm of rack a turn) holds
   the first round's 111 deg (222 lock to lock, 4.8:1) for 20 % more wheel
   torque per rack force; its housing grows to 48 mm, inside T 4.2's 50 mm
-  band. The wheel sits 30 mm under the shoulder now (seat back 50 deg):
+  band. The hairpin round's lock (29.5 / 23.0 deg) takes the rack 37.7 mm:
+  on 24 teeth 120.1 deg of wheel, past the hands' 120, so the pinion has
+  25 (37.5 mm, 117.8 mm of rack a turn): 115 deg, 4.4:1 to the mean road
+  wheel, its tip circle 40.5 mm in the same housing. The wheel sits 30 mm under the shoulder now (seat back 50 deg):
   the two U-joints run at 30.7 deg (limit 35).
 - **The rack's mount**: two 6061 clamps on the housing (a saddle to its
   axis and a 2 mm strap over it), 25 mm in from its ends, on a 4 mm strip
@@ -2799,8 +2802,13 @@ pair tied to its lead is one bundle, which two free routes are not.
   the driver's knees at 299-321 mm, through the openings the side panels
   are cut with round the suspension; from where the gland actually goes,
   out to the lead's length, none did at 265 mm. **With the gland on its
-  elbow the lead is 314 mm, and 26 of 18 000 rays from the gland meet the
-  driver** (round 23), and EV 4.4.3 fails on the front leads. Tried in round
+  elbow the lead is 314 mm, and 26 of 18 000 rays from the gland met the
+  driver** (round 23), and EV 4.4.3 fails on the front leads. **At the
+  round-24 lock it does not reach**: the shortest run keeping its bend is
+  315-326 mm over the lock and the travel, 12 mm past the 314 at the lock
+  (the design row `phase cables over the motion`); cut to 333 its static
+  loop ran through the footwell cover's wall and touched the frame. It
+  wants a new path out of the footwell, and a shorter one for EV 4.4.3. Tried in round
   24: a P-clip holding the lead where it leaves the footwell (its via),
   so each piece swings on its own length; no tube there runs along the
   lead, and a clip's ear lies along the tube it is on (on the second post
@@ -5707,31 +5715,72 @@ Roll stiffness at the suspension 781 N m/deg front (springs 585, bar
 196) and 634 rear (469, 166). The limit's 2.96 % at 30 m/s is 0.04 under
 its band's end: a kilogram on the rear could tip it.
 
-**The hairpin: not met** (round 20, `stage_car_dynamics.turning_circle`,
-the design row `dyn turning_circle_mm`). D 6.1.3's hairpins are 9 m
-outside diameter, read here at the car's outermost point: the car turning
-at walking pace about a point on the rear axle's line, the front axle at
-the mean of its wheels' angles at the rack's stop (23.3 deg: 24.99 inner,
-21.60 outer), the centre 3577 mm off the centreline. The outer front
-tire sweeps **9.16 m**, the front wing's outer endplate **9.75 m**, the
-rear tire 8.56 and the rear wing 8.59. 9 m at the wing needs a mean lock
-of 26.1 deg (the centre 3138 mm off the centreline, the endplate's front
-corner 2441 mm ahead of the rear axle and 642 out); at today's 23.3 the
-wing could be no wider than 205 mm a side, which is no front wing. The
-lock is what the corner clears: at the outer lock in droop the tie rod
-passes the motor's rear cover by 3.15 mm, at the inner in bump the lower
-wishbone's rear leg the rim by 4.8, against the 3 mm the hardpoints keep
-(`MOTOR_GAP`). Stage B alone at 26 / 27 / 28 deg leaves those 2.0 / 1.2 /
-0.4 mm and 3.5 / 2.1 / 0.7 mm. Freeing the ball joints too (stage A with
-the frame's pivots held as built, then stage B) gains ~1.5 mm: 2.4 / 3.6
-mm at 26, 1.96 / 2.06 at 28 (mean 25.9), 0.41 / 1.39 at 29. The tie rod's
-outer point above the wheel centre (35-60 mm, as at the rear) leaves 0.2
-mm at 28, and anywhere 40-140 mm behind it 1.2. The rack's travel is not
-the limit (its housing meets the chassis at +-38.8 mm). So the row fails
-and says by how much; one more degree of lock already takes the tie rod
-inside its 3 mm, and the wing needs three. What would move it is a corner
-with more room inside the rim at the motor's rear cover (or the steering
-arm ahead of the axle), not a steering number.
+**The hairpin** (round 24, `stage_car_dynamics.turning_circle`, the
+design row `dyn turning_circle_mm`). D 6.1.3's hairpins are 9 m outside
+diameter, read here at the car's outermost point: the car turning at
+walking pace about a point on the rear axle's line, the front axle at the
+mean of its wheels' angles at the rack's stop. Until round 24 the stop
+was 25 deg inner / 21.6 outer (a mean of 23.3): the outer front tire swept
+9.16 m and the front wing's outer endplate 9.75 m. The wing's widest
+point is its endplate's front corner (x -898, 642 out: the bounding box's
+corner is a real point), so 9 m needs a mean of 26.13 deg; at 23.3 the
+wing could have been no wider than 205 mm a side.
+
+The lock is what the corner clears inside the rim, and **each wheel is
+held by other parts**: the outer (toe-in) by the tie rod against the
+motor's rear cover in droop (3.15 mm at 21.6 against the 3 the hardpoints
+keep, `MOTOR_GAP`), the inner (toe-out) by the lower wishbone's rear leg
+against the rim in bump (4.8 at 25, 0.7 at 28). Searched in
+`fs_hardpoints`' model of the corner (`motor_clearance`, the rim and the
+tire with it), what each lever gives:
+
+| lever | what it did |
+|---|---|
+| stage B alone at 26 / 27 / 28 deg | tie rod 2.0 / 1.2 / 0.4 mm, leg 3.5 / 2.1 / 0.7 |
+| the ball joints free (stage A, the frame held) | ~1.5 mm: mean 25.9 at 28 |
+| the tie rod's outer point lower, under the motor | it crosses the lower wishbone's rear leg before it clears the cover |
+| Ackermann down to 10-25 % (the outer turned further) | the outer meets the cover, the sleeve and (the pushrod) the brake union at 25-26 deg |
+| the arm's end inboard of the rim's lip | the Ackermann it makes wants the rack 100 mm forward, which swings the tie rod onto the cover |
+| front steer (the arm ahead of the axle) | not taken: the motor's inboard end swings forward on the toe-out wheel, the one Ackermann turns furthest, and the front lead's gland leaves forward there |
+| **the lower wishbone's rear pivot slid forward along its own axis** | the leg less swept where it passes the rim: 2.6 mm at 29.5 deg 31 mm forward (8.2 at 76 mm; no kinematic number moves) |
+| **Ackermann 70 %** (`TARGETS`, was 50) | the inner, which now has the room, turns further for the same outer, and the arm's end moves in from the kingpin, where the tie rod passes the cover further off it |
+| **the rack 10 mm ahead of the steering arm's end and 5 mm lower** (B's sixth parameter: the inner point's fore-aft place) | the bump steer and the Ackermann held, the tie rod clear of the cover, the rack's end 43 mm ahead of the slid pivot (20 mm behind the steering arm's end, the rack's end bolt's nut stood on the pivot's bearing at 1.9 mm of the rack's travel) |
+
+The pivot could not go further forward: a post of its own beside it
+stood between the leg and the tie rod's sweep over the lock (the 25.4 mm
+post the frame's sizing gave it met the leg in droop, the tie rod at the
+lock), a tab reaching outboard to the side panel lies along the leg, a
+post more in the footwell's bay (re-triangulated so a diagonal came within
+a tab's reach) put that diagonal through the front lead's duct and its
+cover, and the rack's end, at its stop, ran into the pivot's bracket.
+
+**Built**: the inner lock **29.5 deg, the outer 23.0, a mean of 26.25**
+(`fs_hardpoints.STEER_LOCK_DEG`; the rack's travel to it 37.7 mm, was
+36.1). The lower wishbone's rear pivot slid 31 mm forward (`slides` LIR
+-25, x 146 -> 115), still on the front hoop: 53 mm off it, on a box
+bracket whose base reaches back along the bolt to the hoop
+(`fs_frame.REACH`, `BOX_BRACKETS`); the frame is otherwise as it was (no
+post moved), its sizes re-run (the same members, 0.07 kg lighter in
+their centrelines). The frame's links are checked with the tie rod at
+both stops and both ends of the travel (`fs_frame._tie_rod_sweep`), and
+`fs_frame.settle_posts` adds a post a panel where it added one in all.
+The rack's centre at x 72.6, z 122.8 (was 85, 127.7): 10 mm ahead of the
+steering arm's end, 43 mm ahead of the slid pivot (20 mm behind the
+arm's end, the rack's end bolt's nut stood on the pivot's bearing at 1.9
+mm of the rack's travel: the suspension stage's `mate_range`); the tie
+rod's outer point 82.6 mm behind the wheel centre and 47.0 under it. In
+the search's model the tie rod 2.9 mm off the motor's rear cover at the
+outer lock in droop, the leg 2.6 off the rim at the inner in bump (the
+rim credited as before; `LEG_RIM_GAP`), every other link 3.7 or more;
+bump steer 0.004 deg, Ackermann 69.5 %; KPI, scrub, caster and trail
+unmoved (the ball joints did not move). With the rack behind the arm's
+end the tie rod rose to the damper's reservoir at full bump (the
+suspension stage's `mate_range`): the rocker search now holds the tie rod
+as it holds the wishbones' legs (`WISHBONE_LEGS`, and `choose_res` over
+the travel, not at rest alone); with the rack ahead the reservoir stays
+at 240 deg, 10.6 mm off it. Stage B holds the leg's rim gap and the rack's end off the
+pivot's bracket too. The outer front tire sweeps **8.31 m**, the wing's
+endplate **8.97 m**.
 
 **The front wing's clearance under braking** is held by the wing's
 height, not the springs: it wanted the front's wheel rate ~62 N/mm (a

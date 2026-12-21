@@ -47,11 +47,21 @@ MATERIAL = "steel_4130_normalized"   # T 3.2.2: an alloyed steel (T 3.4.3
 # its pin tapped into a 12 mm face, the box closed on the tube), not a
 # sheet tab: it reaches further
 REACH = {"rocker_pivot": 45.0,
+         # the front lower wishbone's rear pivot slid forward along its
+         # axis for the steering's lock (fs_hardpoints.STEER_LOCK_DEG)
+         # stands 53 mm off the front hoop: a post of its own there stood
+         # between the leg and the tie rod's sweep, and the bay's extra post
+         # put its diagonal through the front lead's duct and cover
+         "lca_rear": 55.0,
          # the front ARB's journal housing hangs 49 mm under the upper
          # bulkhead support's front tube: its bar crosses the footwell's
          # first bay between that tube and the bay's diagonal, which no
          # tube may cross nearer (fs_frame._design, "first_bay_down")
          "arb_bearing": 50.0}
+# the pickups carried by a box bracket from a tube beyond their ears
+# along the bolt (fs_suspension.u_bracket: its base reaches along the bolt
+# to the tube), not by ears reaching the tube in their own planes
+BOX_BRACKETS = {("front", "lca_rear")}
 TAB_REACH = 40.0              # a pickup on a tab: its bolt no further than
 #                               this from the tube's surface (a double-shear
 #                               clevis tab of 4 mm plate; FS tabs run 25-45)
@@ -830,9 +840,36 @@ def load_links():
             elif name in ("tie_rod_inner", "toe_link_inner"):
                 rows.append((name, q, o["tie_rod_outer"],
                              SU.TIE_ROD_TUBE[0] / 2))
+                # the front tie rod over the steering: at either lock (the
+                # rack's stop) and either end of the travel it sweeps the
+                # side panel's plane far from where it stands at rest (the
+                # rack behind the steering arm's end: ~30 mm along x), and
+                # a post put beside a pickup there took it at the lock
+                if name == "tie_rod_inner":
+                    rows += [(name, a, b, SU.TIE_ROD_TUBE[0] / 2)
+                             for a, b in _tie_rod_sweep(H)]
         out["front" if axle.startswith("f") else "rear"] = [
             (n, tuple(map(float, a)), tuple(map(float, b)), r)
             for n, a, b, r in rows]
+    return out
+
+
+def _tie_rod_sweep(H):
+    """The left front tie rod at the rack's stops (the lock + 1 mm) and
+    the travel's ends, as (inner, outer) points: fs_hardpoints'
+    kinematics."""
+    import numpy as np
+    hp = H.load()
+    g = H.corner("front", hp["solution"]["front"])
+    lock = hp["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"] + 1.0
+    out = []
+    for rk in (-lock, lock):
+        for tz in (-H.DROOP_MM, 0.0, H.JOUNCE_MM):
+            x = H.solve_pose(g, tz, rk)
+            f = H.pose_points(g, x)[1]
+            a = tuple(float(v) for v in np.asarray(g["TRI"], float)
+                      + np.array([0.0, rk, 0.0]))
+            out.append((a, tuple(float(v) for v in f(g["TRO"]))))
     return out
 
 
@@ -926,11 +963,13 @@ def _fit_violation(g, links):
             if name not in POST_PICKUPS:
                 continue
             d, mem = _reach(g, q)
-            v += max(0.0, STANDOFF_MIN - d) + max(0.0, d - TAB_REACH)
+            v += max(0.0, STANDOFF_MIN - d) + max(0.0, d - REACH.get(
+                name, TAB_REACH))
             if name in PIVOT_PAIR and PIVOT_PAIR[name] in pts and mem:
                 v += _bolt_line_violation(q, pts[PIVOT_PAIR[name]], mem)
-                v += _ear_plane_miss(q, pts[PIVOT_PAIR[name]], mem,
-                                     links.get(corner, []), name)
+                if (corner, name) not in BOX_BRACKETS:
+                    v += _ear_plane_miss(q, pts[PIVOT_PAIR[name]], mem,
+                                         links.get(corner, []), name)
         for _, a, b, r in links.get(corner, []):
             lo = [min(a[i], b[i]) - 60.0 for i in range(3)]
             hi = [max(a[i], b[i]) + 60.0 for i in range(3)]
@@ -999,10 +1038,15 @@ def settle_posts(g):
     # least violation wins, then the widest spacing (two posts 43 mm apart
     # put the diagonal between them through the upper pivot's tab).
     g.extra_posts = {}
-    if best > 0.5:
+    # (one more post a panel at most: the footwell's, once the front lower
+    # wishbone's rear pivot slid forward onto its diagonal, and the rear
+    # bay's want one each)
+    while best > 0.5 and len(g.extra_posts) < len(posts):
         settled = {k: list(v) for k, v in posts.items()}
         found = (best - 0.5, 0.0, None)
         for pn in settled:
+            if pn in g.extra_posts:
+                continue
             (lo_a, lo_b), _ = _panel_lines(g, pn)
             for x in range(int(lo_a[0] + 60.0), int(lo_b[0] - 60.0), 10):
                 if any(abs(x - o) < 40.0 for o in settled[pn]):
@@ -1016,12 +1060,13 @@ def settle_posts(g):
                     gap = min(abs(x - o) for o in cand[pn] if o != x)
                     if (round(v, 1), -gap) < (round(found[0], 1),
                                                -found[1]):
-                        found = (v, gap, cand)
-                        g.extra_posts = {pn: float(x)}
+                        found = (v, gap, cand, pn, float(x))
                     if v < 0.05:
                         break
-        if found[2] is not None:
-            best, posts = found[0], found[2]
+        if found[2] is None:
+            break
+        best, posts = found[0], found[2]
+        g.extra_posts[found[3]] = found[4]
     g.fit_violation_mm = round(best, 1)
     g.posts = {k: sorted(v) for k, v in posts.items()}
     g.members = base
@@ -1045,7 +1090,8 @@ def route_pickups(g, pickups):
         panel = "footwell" if corner == "front" else "rear"
         (lo_a, lo_b), (up_a, up_b) = _panel_lines(g, panel)
         for name, q in sorted(pts.items(), key=lambda kv: kv[1][0]):
-            if name not in POST_PICKUPS or _reach(g, q)[0] <= TAB_REACH:
+            if name not in POST_PICKUPS or _reach(g, q)[0] <= REACH.get(
+                    name, TAB_REACH):
                 continue
             if not (lo_a[0] + 60.0 < q[0] < lo_b[0] - 60.0):
                 continue      # outside the panel: a conflict, below

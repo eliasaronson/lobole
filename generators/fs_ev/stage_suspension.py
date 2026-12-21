@@ -534,7 +534,8 @@ def mate_ranges(d, asm, mates, cf, front, need=None):
             stop = lock + 1.0
             if lim[0] > -stop or lim[1] < stop:
                 raise SystemExit(
-                    f"the rack meets the chassis at {lo:.2f} / {hi:.2f} mm, "
+                    f"the rack meets the chassis at {lo:.2f} / {hi:.2f} mm "
+                    f"({row['min']['text']}; {row['max']['text']}), "
                     f"inside its stop at +-{stop:.2f} mm")
             lim = [-stop, stop]
         d.call("set_mate", id=mates[mn], **{

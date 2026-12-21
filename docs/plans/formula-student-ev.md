@@ -63,11 +63,14 @@ fixed by its owner.
    them: a pair laid as a free route of its own beside its lead crosses
    it and leaves its path (README "The harness"), so it wants the lead's
    own bundle (a route of two cables) or vias that hold it to the lead.
-   And the front leads' reach (EV 4.4.3): on the gland's elbow the lead
-   is 314 mm, and from the gland 26 of 18 000 rays meet the driver's legs (README "Where a broken motor lead can reach"). A
-   clip where it leaves the footwell finds no tube along the lead (a
-   clip's ear lies along its tube); the lead wants to be shorter, from a
-   duct end further outboard.
+   And the front leads (EV 4.4.3 and the motion): on the gland's elbow
+   the lead is 314 mm and from the gland 26 of 18 000 rays meet the
+   driver's legs (README "Where a broken motor lead can reach"); at the
+   round-24 lock it is 12 mm short (its shortest run 315-326 mm), and cut
+   to 333 its loop runs through the footwell cover's wall. A clip where
+   it leaves the footwell finds no tube along the lead (a clip's ear lies
+   along its tube). It wants a new path: a duct end further outboard and
+   forward, a shorter lead that still reaches at the lock.
 10. **The TSAL**: two answers from outside the model decide it. Where the
     SES puts the main hoop's load: spread to the top's corners, an open
     portal top may hold, and a lamp centred in it hides nothing. And
@@ -89,17 +92,6 @@ fixed by its owner.
     (CalculiX) is the other way to carry the clamped stack. The rear
     wing's pylons thinner once the shell study takes a 4 mm pylon (a skin
     face merged with its top read a 17.4 mm wall).
-
-13. **The hairpin** (D 6.1.3, README "Dynamics": the design row `dyn
-    turning_circle_mm`): at the rack's stop the outer front tire sweeps
-    9.16 m and the front wing's endplate 9.75 m against 9. The wing
-    needs a mean lock of 26.1 deg (23.3 now); at 23.3 it could be no
-    wider than 205 mm a side. The lock (25 deg inner) is what the corner
-    clears inside the rim: the tie rod 3.15 mm off the motor's rear
-    cover against the 3 the hardpoints keep, and 26 deg already takes it
-    to 2.4 with the ball joints free too (README "Dynamics"). It needs a
-    corner with more room at the motor's rear cover, or the steering arm
-    ahead of the axle.
 
 ## Verification
 

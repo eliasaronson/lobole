@@ -147,7 +147,13 @@ TARGETS = {
         "trail_mm": (18.0, 4.0),              # light steering, some feel
         "anti_pct": (20.0, 5.0),              # anti-dive at 1.5 g braking
         "bump_steer_deg": (0.0, 0.03),        # toe change over the travel
-        "ackermann_pct": (50.0, 8.0),         # at 20 deg inner wheel
+        # at 20 deg inner wheel. 70: the lock is what the corner clears,
+        # the inner held by the lower wishbone's rear leg against the rim,
+        # the outer by the tie rod against the motor's rear cover; more
+        # Ackermann turns the inner (the leg's pivot slid forward gave it
+        # the room) further for the same outer, for D 6.1.3's hairpin
+        # (STEER_LOCK_DEG)
+        "ackermann_pct": (70.0, 8.0),
         "motion_ratio": (0.85, 0.02),         # damper / wheel, static
     },
     "rear": {
@@ -268,15 +274,37 @@ AXLE = {
              # (damper_plate_side; README "Mate ranges")
              "damper_arm": "outside"},
 }
-# Steering lock at the inner wheel: 25 deg (the rack's stops, T 2.8.3),
-# 21.6 at the outer. It is what the corner clears: at the outer lock in
-# droop the tie rod passes the motor's rear cover by ~3 mm (MOTOR_GAP), at
-# the inner in bump the lower wishbone's rear leg the rim by 4.8; stage B
-# searched again for 26 / 27 / 28 deg leaves 2.0 / 1.2 / 0.4 mm and 3.5 /
-# 2.1 / 0.7. D 6.1.3's 9 m hairpin read at the car's outermost point is
-# not met at this lock: stage_car_dynamics.turning_circle (the outer
-# front tire 9.14 m, the front wing's endplate 9.8 m).
-STEER_LOCK_DEG = 25.0
+# Steering lock at the inner wheel: 29.5 deg (the rack's stops, T 2.8.3),
+# 23.0 at the outer: a mean of 26.25, which D 6.1.3's 9 m hairpin read at
+# the car's outermost point (the front wing's endplate's front corner)
+# needs 26.13 of (stage_car_dynamics.turning_circle). It is what the
+# corner clears, and each wheel is held by other parts. The outer
+# (toe-in) by the tie rod at the motor's rear cover, in droop: 3.15 mm at
+# 25 / 21.6 with Ackermann at 50 %. The inner (toe-out) by the lower
+# wishbone's rear leg against the rim, in bump: 4.8 at 25, 0.7 at 28.
+# Three moves, together:
+# - the lower wishbone's rear pivot slid 31 mm forward along its own axis
+#   (`slides` LIR, no kinematic number changes): the leg less swept where
+#   it passes the rim, 2.6 at 29.5 (LEG_RIM_GAP). It stays on the front
+#   hoop, 53 mm off it, on a box bracket reaching back along its bolt
+#   (fs_frame.REACH, BOX_BRACKETS). A post of its own beside the pivot
+#   stood in the tie rod's sweep or the leg's path, and a post more in the
+#   bay put its diagonal through the front lead's duct;
+# - Ackermann 70 % (TARGETS, was 50): the inner, which has the room now,
+#   turns further for the same outer, and the arm's end sits further in
+#   from the kingpin, where the tie rod passes the cover further off it
+#   at the outer's lock;
+# - the rack 10 mm ahead of the steering arm's end (B's sixth): the bump
+#   steer and the Ackermann held with the tie rod clear of the cover and
+#   the rack's end clear of the slid pivot (20 mm behind the arm's end,
+#   the rack's end bolt's nut met the pivot's bearing at 1.9 mm of the
+#   rack's travel: rack_end_tab_clear holds the end off the pivot's
+#   bracket, the suspension stage's mate_range the rest).
+# Front steer (the arm ahead of the axle) was not taken: the motor's
+# inboard end swings forward toward a tie rod ahead of the axle on the
+# toe-out wheel, which with Ackermann is the one turned furthest, and the
+# front lead's gland leaves forward there.
+STEER_LOCK_DEG = 29.5
 # The rack's housing ends short of the rack's ends by the travel to its
 # stop and a margin: the rack end's clevis (its inboard face 20 mm inside
 # the tie rod's inner point, fs_suspension) must not reach the housing's
@@ -358,18 +386,23 @@ def build_corner(axle, p):
 
 
 def add_steer(axle, g, q):
-    """Tie rod / toe link: q = (yTRI, zTRI, dyTRO[, dzTRO])."""
+    """Tie rod / toe link: q = (yTRI, zTRI, dyTRO[, dzTRO[, dxTRO[,
+    dxTRI]]]): the inner point's width and height, the outer point's
+    offset in from the kingpin, its height off the wheel centre and its
+    distance behind it, and the inner point's distance behind the outer
+    (the rack behind the steering arm's end, the tie rod swept back)."""
     L = AXLE[axle]
     yI, zI, dyO = q[:3]
     dz = q[3] if len(q) > 3 else L["tro_dz"]
     dx = q[4] if len(q) > 4 else L["tro_dx"]
+    dxi = q[5] if len(q) > 5 else 0.0
     # outer point on the upright, behind the axle, offset from the kingpin
     # line's lateral position at that height
     zO = g["WC"][2] + dz
     t = (zO - g["LBJ"][2]) / (g["UBJ"][2] - g["LBJ"][2])
     ykp = g["LBJ"][1] + t * (g["UBJ"][1] - g["LBJ"][1])
     g["TRO"] = np.array([g["WC"][0] + dx, ykp - dyO, zO])
-    g["TRI"] = np.array([g["TRO"][0], yI, zI])
+    g["TRI"] = np.array([g["TRO"][0] + dxi, yI, zI])
     return g
 
 
@@ -1574,7 +1607,11 @@ PART_PAIRS = tuple(
 # pushrods' mounts moved inboard): every moving part but the pushrod (which
 # lands on the LCA) keeps PART_GAP from each leg.
 WISHBONE_LEGS = (("lca f", "LIF", "LBJ"), ("lca r", "LIR", "LBJ"),
-                 ("uca f", "UIF", "UBJ"), ("uca r", "UIR", "UBJ"))
+                 ("uca f", "UIF", "UBJ"), ("uca r", "UIR", "UBJ"),
+                 # the tie rod / toe link (read at the legs' radius): the
+                 # front's swept back under the damper put the reservoir
+                 # on it at full bump (mate_range on the suspension)
+                 ("tie rod", "TRI", "TRO"))
 LEG_R = 15.88 / 2
 PIVOT_R = 22.0
 LEG_SWING = 8.0
@@ -1649,7 +1686,14 @@ def choose_res(g):
     best = None
     for a in RES_GRID:
         gg = dict(g, RES_DEG=float(a))
-        cl = part_clearance(gg, only=("damper reservoir",))
+        # over the travel, not at rest alone: the front tie rod, swept
+        # back under the damper, rises to the reservoir at full bump
+        cl = {}
+        for tz in TRAVEL_POSES:
+            gp = gg if tz == 0.0 else posed(gg, tz)
+            for k, v in part_clearance(gp, only=("damper reservoir",)
+                                       ).items():
+                cl[k] = min(cl.get(k, 1e9), v)
         v = sum(max(0.0, PART_GAP - c) for c in cl.values())
         lo = min(cl.values())
         if best is None or (round(v, 1), -lo) < (round(best[1], 1),
@@ -1692,6 +1736,11 @@ TRO_DZ_RANGE = {"front": (-45.0, -35.0), "rear": (35.0, 60.0)}
 # fixed choice: a stage B variable since the motor's rear end is an
 # obstacle it must pass)
 TRO_DX_RANGE = {"front": (70.0, 110.0), "rear": (60.0, 80.0)}
+# the tie rod's inner point behind its outer (mm; ahead where negative):
+# the front's rack's fore-aft place against its steering arm's end, which
+# moves the tie rod's line past the motor's rear cover and the rack's end
+# past the lower wishbone's rear pivot; the rear's toe link stays square
+TRI_DX_RANGE = {"front": (-20.0, 40.0), "rear": (0.0, 0.0)}
 TRO_R_MAX = 95.0      # the outer point's radius from the wheel's axis (the old
 #                       front sat at 92; at 100 and more the machined
 #                       upright's tie rod clevis did not build)
@@ -1791,8 +1840,11 @@ def stage_b(axle, pa, starts=4, seed=11):
     # envelope it is what can still zero the bump steer
     dz = TRO_DZ_RANGE[axle]
     dxr = TRO_DX_RANGE[axle]
-    lo = np.array([150.0, 60.0, -10.0, dz[0], dxr[0]])
-    hi = np.array([340.0, 360.0, 60.0, dz[1], dxr[1]])
+    # (sixth: the inner point behind the outer, the front's rack behind
+    # its steering arm's end; the rear's toe link square to the car)
+    dxi = TRI_DX_RANGE[axle]
+    lo = np.array([150.0, 60.0, -10.0, dz[0], dxr[0], dxi[0]])
+    hi = np.array([340.0, 360.0, 60.0, dz[1], dxr[1], dxi[1]])
     # the rack's ends (front) and the toe link's inner end (rear) are
     # frame pickups too (fs_frame mounts the rack there): inside the
     # envelope
@@ -1827,6 +1879,15 @@ def stage_b(axle, pa, starts=4, seed=11):
         # stage's "tierod clears lca" over the steering at droop and bump)
         ps = motor_poses(axle, g, 3, 5)
         r.append(max(0.0, 3.0 - tierod_lca_clear(g, ps)) / 0.5)
+        if front:
+            # the lower wishbone's rear leg off the rim at the inner lock
+            # in bump (the rim's reading credited, as the tie rod's), and
+            # the rack's end, at its stop, off that leg's pivot tab
+            lc = motor_clearance(axle, g, links=[MOTOR_LINKS[4]],
+                                 poses=motor_poses(axle, g, 3, 7),
+                                 wheel=True)
+            r.append(max(0.0, LEG_RIM_GAP - lc["lca r"][0]) / 0.5)
+            r.append(max(0.0, 3.0 - rack_end_tab_clear(g)) / 0.5)
         # the outer point inside the upright's reach and the rim's room:
         # at r 115 the machined upright's arm met its own rim clearance
         r.append(max(0.0, math.hypot(q[3], q[4]) - TRO_R_MAX) / 0.5)
@@ -1836,8 +1897,8 @@ def stage_b(axle, pa, starts=4, seed=11):
     q_prev = None
     if os.path.exists(JSON):
         q_prev = list(load()["solution"][axle]["B"])
-        q_prev = (q_prev + [AXLE[axle]["tro_dz"],
-                            AXLE[axle]["tro_dx"]][len(q_prev) - 3:])[:5]
+        q_prev = (q_prev + [AXLE[axle]["tro_dz"], AXLE[axle]["tro_dx"],
+                            0.0][len(q_prev) - 3:])[:6]
         q_prev = np.clip(np.asarray(q_prev, float), lo, hi)
     for k in range(starts + (q_prev is not None)):
         if q_prev is not None and k == 0:
@@ -1852,6 +1913,30 @@ def stage_b(axle, pa, starts=4, seed=11):
             continue
         if best is None or c < best[1]:
             best = (q, c)
+    return best
+
+
+# the lower wishbone's rear leg off the rim's model at the inner lock in
+# bump: the app's corner check reads ~2.6 more (7.4 where this read 4.8)
+# and holds a wheel 5 mm off everything (T 2.6.4)
+LEG_RIM_GAP = 2.5
+RACK_END_R = 12.0    # the rack end's rod end and clevis round its point
+
+
+def rack_end_tab_clear(g):
+    """mm between the rack's end (its last 20 mm, RACK_END_R round the tie
+    rod's inner point) over the rack's travel to the stop and the lower
+    wishbone's rear pivot's frame tab (pivot_tab_rods)."""
+    hp_lock = abs(rack_for_inner(g, STEER_LOCK_DEG)) + 1.0
+    tab = pivot_tab_rods(g, "LIR")
+    tri0 = np.asarray(g["TRI"], float)
+    best = 1e9
+    for rk in np.linspace(-hp_lock, hp_lock, 21):
+        b = tri0 + np.array([0.0, rk, 0.0])
+        a = b - np.array([0.0, 20.0, 0.0])
+        for _, p, q, rr in tab:
+            best = min(best, _pair_clear(a, b, RACK_END_R, np.asarray(p),
+                                         np.asarray(q), rr))
     return best
 
 

@@ -89,8 +89,13 @@ def brake_line_bar():
 
 # --- steering ------------------------------------------------------------------
 PINION_MODULE = 1.5          # a design choice: a common FS rack module
-PINION_TEETH = 24            # -> 36 mm pitch diameter, 113.1 mm of rack a
-#                              turn. The rack's lock travel grew 29.2 ->
+PINION_TEETH = 25            # -> 37.5 mm pitch diameter, 117.8 mm of rack
+#                              a turn (24 until the hairpin round: its
+#                              lock travel 37.7 mm took the wheel to 120.1
+#                              deg, past the hands' 120; 25 take it to
+#                              115, 4.4:1 to the mean road wheel, its 40.5
+#                              mm tip circle still in the 48 mm housing).
+#                              The rack's lock travel grew 29.2 ->
 #                              34.8 mm when it moved to x 85 (the corner
 #                              round): the 20-tooth pinion took the wheel
 #                              to 133 deg at lock (ratio 5.7:1 to the mean
@@ -125,7 +130,7 @@ BEARING_D, BEARING_LEN = 42.0, 22.0   # the column's support bearing
 #                                       housing (a 6003-2RS, 17 x 35 x 10,
 #                                       in a 3.5 mm wall)
 PINION_HOUSING_D = 48.0      # inside T 4.2's 50 mm steering band (the
-#                              36 mm pinion's 39 mm tip circle in it)
+#                              37.5 mm pinion's 40.5 mm tip circle in it)
 QR_D, QR_LEN = 64.0, 57.7    # quick release: XAP ME0001 (3-point, 7075,
 #                              dia 64 x 57.7, 115 g; store.xap.fr), T 2.8.5
 QR_PCD, QR_BOLT_HOLE = 50.8, 6.6          # its 3 x M6 into the wheel's plate

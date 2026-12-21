@@ -5084,7 +5084,11 @@ PHASE_FRONT_LAY = list(PHASE_FRONT_VIAS)
 # shortest run keeping its 43 mm bend is 299-307.6 mm with the gland's
 # elbow forward: cut to 2 % over that (at 300 it did not reach at the
 # lock; at 320 its slack bent it on 42.0). (Straight out of the rear
-# cover it folded on 30.8 at any length from 250.)
+# cover it folded on 30.8 at any length from 250.) At the round-24 lock
+# (29.5 / 23.0 deg) the shortest run is 315.3-326 mm, 12 mm past it at
+# the lock; cut to 333 its static loop ran through the footwell cover's
+# wall (228 mm3) and touched the frame: the lead wants a new path (and a
+# shorter one for EV 4.4.3), not a length
 PHASE_FRONT_LEN = 314.0
 
 
