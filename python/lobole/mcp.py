@@ -2986,16 +2986,16 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
 
 @_tool("A rendered still of the model, as an image; part AND "
        "assembly tabs. Frame with view/fit_view first. mode='quick' (the "
-       "default) is the model as the viewport draws it, in a second; "
-       "mode='path' is the offline path tracer (a ray-tracing GPU; the "
-       "app is busy until done). "
-       "help('render_still') has the options.",
+       "default) is as the viewport draws it, in a second; "
+       "mode='path' is path traced (a ray-tracing GPU; busy until "
+       "done). help('render_still') has the options.",
        more="mode='quick': materials, lights, shadows, ambient "
        "occlusion, outlines, without sketches, gizmos or selection, "
        "supersampled `supersample` (1-4) times; outlines=False drops the "
        "edge lines and line_weight (0.25-4 px of the output image) "
        "thickens them (quick only). mode='path': samples=64 is a fast "
-       "preview, 512+ presentation quality, ground adds a "
+       "preview, 512+ presentation quality, bounces (0-16) how many times "
+       "light passes between surfaces (0 the quickest), ground adds a "
        "shadow-catcher plane. backdrop: 'sky' (both modes: an outdoor "
        "sky that also lights the model, its sun the key light; "
        "sun_azimuth_deg CCW from +X and sun_elevation_deg place the sun, "
@@ -3005,7 +3005,8 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
        "'viewport' (its default). Optional path keeps the PNG.")
 def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  supersample: int = 2, samples: int = 512, seed: int = 1,
-                 ground: bool | None = None, outlines: bool = True,
+                 bounces: int = 3, ground: bool | None = None,
+                 outlines: bool = True,
                  line_weight: float = 0.0, path: str = "",
                  backdrop: str | None = None,
                  sun_azimuth_deg: float | None = None,
@@ -3020,12 +3021,15 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                    ground=ground)
     if mode == "quick":
         extra = {"line_weight": line_weight} if line_weight else {}
+        if bounces != 3:  # asked for: the app says it is the path tracer's
+            extra["bounces"] = bounces
         r = _call("render_still", width=width, height=height, mode="quick",
                   supersample=supersample, outlines=outlines, path=out,
                   **extra, **given)
     else:
         r = _call("render_still", width=width, height=height, mode=mode,
-                  samples=samples, seed=seed, outlines=outlines,
+                  samples=samples, seed=seed, bounces=bounces,
+                  outlines=outlines,
                   path=out, **given)
     if not r.get("ok"):
         raise RuntimeError("render failed: " + str(r.get("error", "unknown")))

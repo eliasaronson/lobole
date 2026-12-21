@@ -103,7 +103,7 @@ def announced_tools(m):
 # In characters, which needs no tokenizer and measures the same anywhere;
 # the summary prints the estimate in tokens beside it (characters / 4).
 # Trimmed, never raised: a new text pays for itself by cutting another.
-BUDGET_TOTAL = 24400  # 24381 measured: about 6.1k tokens
+BUDGET_TOTAL = 24400  # 24365 measured: about 6.1k tokens
 BUDGET_TOOL = 2700  # add_feature, 2551 measured
 
 
