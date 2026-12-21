@@ -6,6 +6,7 @@
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_GOOGLE_include_directive : require
 
+#include "brdf.glsl"   // the reflectance model, shared with mesh.frag
 #include "grain.glsl"  // procedural wood/plywood grain, shared with mesh.frag
 
 // Radiance + RNG state, plus the primary-hit G-buffer the outline pass reads.
@@ -97,7 +98,8 @@ struct Material {
     // y = patternScale, z = patternContrast, w = pattern-axis index (0/1/2).
     // Matches RTMaterial.
     vec4 procParams;
-    // Glass (transmission > 0): x = index of refraction.
+    // x = glass's index of refraction (transmission > 0), y = a dielectric's
+    // reflectance at normal incidence.
     vec4 optics;
 };
 layout(binding = 4, set = 0, std430) readonly buffer Materials {
@@ -267,25 +269,6 @@ vec3 glassSurface(vec3 worldPos, vec3 Nsurf, Material mat) {
     return ubo.lightColor.rgb * ubo.lightDir.w * glint * F * 4.0;
 }
 
-// Blinn-Phong direct term (mirrors mesh.frag's analytic key light).
-vec3 directLight(vec3 N, vec3 V, vec3 L, vec3 lightColor, Material mat,
-                 float roughness) {
-    float NdotL = max(dot(N, L), 0.0);
-    vec3 diffuse = mat.baseColor * lightColor * NdotL;
-
-    vec3 H = normalize(L + V);
-    float NdotH = max(dot(N, H), 0.0);
-    float shininess = mix(16.0, 256.0, 1.0 - roughness);
-    float spec = pow(NdotH, shininess);
-
-    float VdotH = max(dot(V, H), 0.0);
-    vec3 F0 = mix(vec3(0.04), mat.baseColor, mat.metallic);
-    vec3 fresnel = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
-    vec3 specular = lightColor * spec * fresnel * mat.specular;
-
-    return mix(diffuse, vec3(0.0), mat.metallic) + specular;
-}
-
 void main() {
     GeometryInfo g = geoms[gl_InstanceCustomIndexEXT];
     uint prim = gl_PrimitiveID;
@@ -379,26 +362,26 @@ void main() {
     // KEY is shadowed; fill and rim are the soft fill that keeps shadows from
     // going black (mesh.frag's rule, and the reason the still used to read
     // flat -- it ran the key alone). ----
+    float NdotV = max(dot(N, V), 0.0);
+    vec2 envBRDF = textureLod(uBrdfLut, vec2(NdotV, roughness), 0.0).rg;
+    BrdfSurface surf = brdf_surface(N, V, mat.baseColor, mat.metallic,
+                                    roughness, mat.optics.y, envBRDF);
     vec3 L = normalize(-ubo.lightDir.xyz);
-    vec3 lightColor = ubo.lightColor.rgb * ubo.lightDir.w;
     // Jitter the shadow ray in a small cone -> penumbrae as samples accumulate.
     vec3 Ls = coneSample(L, kSunCos, payload.rngState);
     vec3 shadow = traceVisibility(worldPos + N * 0.001, Ls, ubo.params.y);
-    vec3 direct = directLight(N, V, L, lightColor, mat, roughness) * shadow;
-    direct += directLight(N, V, normalize(-ubo.fillDir.xyz),
-                          ubo.fillColor.rgb * ubo.fillDir.w, mat, roughness);
-    direct += directLight(N, V, normalize(-ubo.rimDir.xyz),
-                          ubo.rimColor.rgb * ubo.rimDir.w, mat, roughness);
+    vec3 direct = ubo.lightColor.rgb * ubo.lightDir.w * shadow *
+                  brdf_light(surf, L, BRDF_KEY_ANGLE, mat.specular);
+    direct += ubo.fillColor.rgb * ubo.fillDir.w *
+              brdf_light(surf, normalize(-ubo.fillDir.xyz), BRDF_SOFT_ANGLE,
+                         mat.specular);
+    direct += ubo.rimColor.rgb * ubo.rimDir.w *
+              brdf_light(surf, normalize(-ubo.rimDir.xyz), BRDF_SOFT_ANGLE,
+                         mat.specular);
 
     // ---- IBL ambient (split-sum, shared with the raster viewport) ----
     vec3 R = reflect(-V, N);
-    float NdotV = max(dot(N, V), 0.0);
-    vec3 F0 = mix(vec3(0.04), mat.baseColor, mat.metallic);
-    vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
-    vec3 kD = (1.0 - F) * (1.0 - mat.metallic);
-
     vec3 irradiance = texture(uIrradiance, dirToUV(N)).rgb;
-    vec3 diffuseIBL = irradiance * mat.baseColor;
 
     float maxLod = max(ubo.params.x - 1.0, 0.0);
     vec3 prefiltered = textureLod(uPrefilter, dirToUV(R), roughness * maxLod).rgb;
@@ -408,14 +391,13 @@ void main() {
     if (sharp > 0.0)
         prefiltered = mix(prefiltered,
                           textureLod(uEnvironment, dirToUV(R), 0.0).rgb, sharp);
-    vec2 envBRDF = texture(uBrdfLut, vec2(NdotV, roughness)).rg;
-    vec3 specularIBL = prefiltered * (F * envBRDF.x + envBRDF.y);
 
     // ---- Ambient occlusion: one cosine-hemisphere ray, local radius ----
     vec3 aoDir = cosineSample(N, payload.rngState);
     vec3 ao = traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z);
 
-    vec3 ambient = (kD * diffuseIBL + specularIBL) * ao;
+    vec3 ambient =
+        (surf.diffuse * irradiance + surf.specAlbedo * prefiltered) * ao;
 
     // Direct dialed back (IBL supplies the environment fill), matching mesh.frag.
     payload.radiance = ambient + 0.5 * direct + mat.emissive;

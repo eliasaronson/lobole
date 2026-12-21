@@ -103,11 +103,13 @@ struct RTMaterial {
   // x = CADMaterials::SurfacePattern, y = patternScale, z = patternContrast,
   // w = the pattern axis. std430: lands at offset 48.
   glm::vec4 procParams{0.0f};
-  // Glass (transmission > 0): x = index of refraction; yzw unused. Offset 64,
+  // x = glass's index of refraction (transmission > 0), y = a dielectric's
+  // reflectance at normal incidence (MaterialProperties::reflectance); zw
+  // unused. Offset 64,
   // making the struct 80 bytes — the SSBO upload is still a blind memcpy of
   // sizeof(RTMaterial), mirrored by `Material` in closesthit.rchit and
   // section.rahit.
-  glm::vec4 optics{0.0f};
+  glm::vec4 optics{0.0f, 0.04f, 0.0f, 0.0f};
 };
 static_assert(sizeof(RTMaterial) == 80,
               "RTMaterial must match the shaders' std430 Material");

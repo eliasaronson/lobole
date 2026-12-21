@@ -904,7 +904,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
       // Glass: closesthit.rchit refracts through it, and section.rahit lets
       // a shadow ray through it tinted (docs/rendering/materials.md#glass).
       rtm.transmission = m.transmission;
-      rtm.optics = glm::vec4(m.ior, 0.0f, 0.0f, 0.0f);
+      rtm.optics = glm::vec4(m.ior, m.reflectance, 0.0f, 0.0f);
       if (m.pattern != CADMaterials::SurfacePattern::Flat) {
         // One rule, shared with the raster path (MeshRenderer's draw loop).
         // Each body gets its own material here, so the axis rides in it.
@@ -1022,7 +1022,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
           crm.specular = glm::vec3(cmat.specular);
           // A cut glass body's cap is glass too, not an opaque lid over it.
           crm.transmission = cmat.transmission; // procParams 0: no cap figure
-          crm.optics = glm::vec4(cmat.ior, 0.0f, 0.0f, 0.0f);
+          crm.optics = glm::vec4(cmat.ior, cmat.reflectance, 0.0f, 0.0f);
           state.rayTracer->AddGeometry(cv, cm.indices,
                                        state.rayTracer->AddMaterial(crm));
           capCount++;

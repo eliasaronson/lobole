@@ -1690,6 +1690,8 @@ endfunction()
 # Shared shader include (procedural grain), a dependency of every shader that
 # #includes it.
 set(GRAIN_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/grain.glsl")
+# The reflectance model, mesh.frag's and closesthit.rchit's.
+set(BRDF_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/brdf.glsl")
 # The display transform (render/ToneCurve.h's GPU copy), mesh.frag's.
 set(TONECURVE_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/tonecurve.glsl")
 
@@ -1701,7 +1703,7 @@ compile_shader(mesh_vert_shader ${VERTEX_SHADER_SOURCE} ${VERTEX_SHADER_OUTPUT})
 # Compile fragment shader
 set(FRAGMENT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/mesh.frag")
 set(FRAGMENT_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/mesh_frag.spv")
-compile_shader(mesh_frag_shader ${FRAGMENT_SHADER_SOURCE} ${FRAGMENT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${TONECURVE_INCLUDE})
+compile_shader(mesh_frag_shader ${FRAGMENT_SHADER_SOURCE} ${FRAGMENT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${TONECURVE_INCLUDE})
 
 # Compile ray tracing shaders
 set(RAYGEN_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/raygen.rgen")
@@ -1714,7 +1716,7 @@ compile_rt_shader(miss_shader ${MISS_SHADER_SOURCE} ${MISS_SHADER_OUTPUT})
 
 set(CLOSESTHIT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/closesthit.rchit")
 set(CLOSESTHIT_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/closesthit.spv")
-compile_rt_shader(closesthit_shader ${CLOSESTHIT_SHADER_SOURCE} ${CLOSESTHIT_SHADER_OUTPUT} ${GRAIN_INCLUDE})
+compile_rt_shader(closesthit_shader ${CLOSESTHIT_SHADER_SOURCE} ${CLOSESTHIT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE})
 
 set(SHADOW_MISS_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/shadow.rmiss")
 set(SHADOW_MISS_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/shadow.spv")

@@ -5,6 +5,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "grain.glsl"  // procedural wood/plywood grain, shared with the ray tracer
+#include "brdf.glsl"  // the reflectance model, shared with the ray tracer
 #include "tonecurve.glsl"  // the display transform, shared with the still
 
 struct Light {
@@ -101,31 +102,11 @@ float primaryShadow() {
     return 1.0 - fragShadowParams.x * (1.0 - lit / 9.0);
 }
 
-// Enhanced PBR lighting calculation
-vec3 calculateLight(Light light, vec3 normal, vec3 viewDir, vec3 albedo, float metallic, float roughness, float specularScale, float reflectance) {
-    vec3 lightDir = normalize(light.direction.xyz);
-    float lightIntensity = light.direction.w;
-    vec3 lightColor = light.color.rgb;
-    
-    // Diffuse
-    float NdotL = max(dot(normal, lightDir), 0.0);
-    vec3 diffuse = lightColor * lightIntensity * NdotL * albedo;
-    
-    // Specular (Blinn-Phong)
-    vec3 halfwayDir = normalize(lightDir + viewDir);
-    float NdotH = max(dot(normal, halfwayDir), 0.0);
-    float shininess = mix(16.0, 256.0, 1.0 - roughness);
-    float spec = pow(NdotH, shininess);
-    
-    // Fresnel effect (dielectric F0 from the material's reflectance)
-    float VdotH = max(dot(viewDir, halfwayDir), 0.0);
-    vec3 F0 = mix(vec3(reflectance), albedo, metallic);
-    vec3 fresnel = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
-
-    vec3 specular = lightColor * lightIntensity * spec * fresnel * specularScale;
-    
-    // Combine diffuse and specular based on metallicness
-    return mix(diffuse, vec3(0.0), metallic) + specular;
+// One of the rig's lights on the surface (brdf.glsl).
+vec3 rigLight(BrdfSurface surf, Light light, float sourceAngle, float specularScale) {
+    return light.color.rgb * light.direction.w *
+           brdf_light(surf, normalize(light.direction.xyz), sourceAngle,
+                      vec3(specularScale));
 }
 
 void main() {
@@ -166,24 +147,19 @@ void main() {
     // prefiltered map + BRDF LUT.
     vec3 R = reflect(-viewDir, normal);
     float NdotV = max(dot(normal, viewDir), 0.0);
-    vec3 F0 = mix(vec3(reflectance), albedo, metallic);
-    // Roughness-aware Fresnel (Fdez-Aguera) so grazing angles don't over-brighten.
-    vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
-    vec3 kD = (1.0 - F) * (1.0 - metallic);
+    vec2 envBRDF = texture(uBrdfLut, vec2(NdotV, roughness)).rg;
+    BrdfSurface surf = brdf_surface(normal, viewDir, albedo, metallic,
+                                    roughness, reflectance, envBRDF);
 
     vec3 irradiance = texture(uIrradiance, dirToUV(normal)).rgb;
-    vec3 diffuseIBL = irradiance * albedo;
 
     const float kMaxReflectionLod = 4.0; // kPrefilterMips - 1
     vec3 prefiltered =
         textureLod(uPrefilter, dirToUV(R), roughness * kMaxReflectionLod).rgb;
-    vec2 envBRDF = texture(uBrdfLut, vec2(NdotV, roughness)).rg;
-    // Split-sum reconstruction uses F0, NOT the grazing-boosted F: the LUT's
-    // B term already integrates the Fresnel-grazing response, so multiplying
-    // by F double-counted it — rough dark dielectrics (plastic_black) washed
-    // out to near-palette grey from the inflated, albedo-independent env
-    // specular (S3 dark-dielectric fix). F stays correct for the kD split.
-    vec3 specularIBL = prefiltered * (F0 * envBRDF.x + envBRDF.y);
+    // The split sum takes F0 (inside specAlbedo), never a grazing-boosted F:
+    // the table's bias already integrates the Fresnel rise, and multiplying
+    // by it again washed rough dark dielectrics out to grey.
+    vec3 specularIBL = prefiltered * surf.specAlbedo;
 
     // SSAO attenuates only the ambient/IBL terms — direct light occlusion is
     // the shadow map's job. gl_FragCoord * (1/framebufferSize) lands on the
@@ -205,13 +181,13 @@ void main() {
     float so = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao,
                      0.0, 1.0);
 
-    vec3 ambient = ao * kD * diffuseIBL + so * specularIBL;
+    vec3 ambient = ao * surf.diffuse * irradiance + so * specularIBL;
 
     // Direct analytic lights add crisp key/fill/rim highlights on top of IBL.
     // Dialed back since IBL now supplies the environment fill.
-    vec3 primaryLighting = calculateLight(fragPrimaryLight, normal, viewDir, albedo, metallic, roughness, specularScale, reflectance);
-    vec3 fillLighting = calculateLight(fragFillLight, normal, viewDir, albedo, metallic, roughness, specularScale, reflectance);
-    vec3 rimLighting = calculateLight(fragRimLight, normal, viewDir, albedo, metallic, roughness, specularScale, reflectance);
+    vec3 primaryLighting = rigLight(surf, fragPrimaryLight, BRDF_KEY_ANGLE, specularScale);
+    vec3 fillLighting = rigLight(surf, fragFillLight, BRDF_SOFT_ANGLE, specularScale);
+    vec3 rimLighting = rigLight(surf, fragRimLight, BRDF_SOFT_ANGLE, specularScale);
 
     // Combine IBL ambient + direct lights (direct scaled down to avoid
     // double-lighting now that IBL carries the environment). Only the primary

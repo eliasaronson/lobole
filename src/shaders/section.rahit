@@ -69,7 +69,7 @@ struct Material {
     vec3 specular;
     float transmission;
     vec4 procParams;
-    vec4 optics; // x = index of refraction
+    vec4 optics; // x = index of refraction, y = reflectance
 };
 layout(binding = 4, set = 0, std430) readonly buffer Materials {
     Material materials[];

@@ -30,7 +30,8 @@ constexpr float kPI = 3.14159265358979323846f;
 // Cache format version — bump when sizes/params/math below change so stale
 // caches are rejected and recomputed.
 constexpr uint32_t kCacheMagic = 0x49424C31; // "IBL1"
-constexpr uint32_t kCacheVersion = 1;
+// 2: the BRDF table integrates the shaders' own lobe (brdf.glsl).
+constexpr uint32_t kCacheVersion = 2;
 
 // Map sizes (small: IBL inputs are low-frequency). Prefilter is a mip chain.
 constexpr int kIrradW = 64, kIrradH = 32;
@@ -113,12 +114,13 @@ glm::vec3 ImportanceSampleGGX(const glm::vec2& Xi, const glm::vec3& N,
   return glm::normalize(tangent * H.x + bitangent * H.y + N * H.z);
 }
 
-float GeometrySchlickGGX(float NdotV, float k) {
-  return NdotV / (NdotV * (1.0f - k) + k);
-}
-float GeometrySmith(float NdotV, float NdotL, float roughness) {
-  float k = (roughness * roughness) / 2.0f; // IBL variant
-  return GeometrySchlickGGX(NdotV, k) * GeometrySchlickGGX(NdotL, k);
+// Height-correlated Smith visibility, G / (4 NdotL NdotV): brdf_visGGX in
+// src/shaders/brdf.glsl, so the table holds what that lobe reflects.
+float VisibilitySmithGGX(float NdotV, float NdotL, float a) {
+  const float a2 = a * a;
+  const float gv = NdotL * std::sqrt(NdotV * NdotV * (1.0f - a2) + a2);
+  const float gl = NdotV * std::sqrt(NdotL * NdotL * (1.0f - a2) + a2);
+  return 0.5f / (gv + gl);
 }
 
 // Runs `fn(row)` for row in [0,height) across hardware threads.
@@ -245,8 +247,9 @@ void IBLPrecompute::ComputeBRDF() {
         float NdotH = std::max(H.z, 0.0f);
         float VdotH = std::max(glm::dot(V, H), 0.0f);
         if (NdotL > 0.0f) {
-          float G = GeometrySmith(NdotV, NdotL, roughness);
-          float Gvis = G * VdotH / (NdotH * NdotV);
+          const float vis =
+              VisibilitySmithGGX(NdotV, NdotL, roughness * roughness);
+          float Gvis = 4.0f * vis * NdotL * VdotH / NdotH;
           float Fc = std::pow(1.0f - VdotH, 5.0f);
           A += (1.0f - Fc) * Gvis;
           B += Fc * Gvis;
