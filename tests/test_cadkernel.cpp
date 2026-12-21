@@ -1718,8 +1718,8 @@ TEST_CASE("IGES reads names and colours as STEP does, and sews surfaces",
   REQUIRE(k.LoadIGESStructured(ImportFixture("box-solid.igs"), solid));
   CHECK_THAT(solid.products[0].shape.Volume(), WithinRel(6000.0, 1e-6));
 
-  // An open surface stays a shell, and says so; a lone face has no volume
-  // and is skipped, named, rather than dropped without a word.
+  // An open surface stays a shell, and says so; a lone face comes in too,
+  // though it lies in a plane through the origin and so measures no volume.
   const auto open = std::filesystem::temp_directory_path() / "lobole_open.igs";
   {
     const TopoDS_Shape box = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape();
@@ -1754,11 +1754,10 @@ TEST_CASE("IGES reads names and colours as STEP does, and sews surfaces",
     REQUIRE(writer.Write(lone.string().c_str()));
   }
   const auto doc3 = ImportOne(lone.string());
-  CHECK(doc3->GetBodies().empty());
-  const std::string why = doc3->GetFeature(0)->GetError();
+  CHECK(doc3->GetBodies().size() == 1);
+  const std::string why = doc3->GetFeature(0)->GetWarning();
   INFO(why);
-  CHECK(why.find("skipped 1 of 1") != std::string::npos);
-  CHECK(why.find("a surface, not a solid") != std::string::npos);
+  CHECK(why.find("leave 1 open shell") != std::string::npos);
   std::filesystem::remove(lone);
 
   // Each face an entity of its own, unnamed: six products in XCAF, one

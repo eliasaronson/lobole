@@ -2572,6 +2572,16 @@ bool CADKernel::LoadSTEP(const std::string& filename,
 
 namespace {
 
+// The shape's type, which a translator puts for the name of a shape the file
+// did not name: not a name anyone gave it.
+bool IsShapeTypeName(const std::string& name) {
+  static const char* kTypeNames[] = {"COMPOUND", "COMPSOLID", "SOLID",
+                                     "SHELL",    "FACE",      "WIRE",
+                                     "EDGE",     "VERTEX"};
+  return std::any_of(std::begin(kTypeNames), std::end(kTypeNames),
+                     [&](const char* t) { return name == t; });
+}
+
 std::string XcafLabelName(const TDF_Label& label) {
   Handle(TDataStd_Name) name;
   if (!label.IsNull() && label.FindAttribute(TDataStd_Name::GetID(), name)) {
@@ -2840,9 +2850,10 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
   };
 
   // Walk the instance tree, composing locations down to leaf products.
-  std::function<void(const TDF_Label&, const gp_Trsf&, const std::string&)>
+  std::function<void(const TDF_Label&, const gp_Trsf&, const std::string&,
+                     bool)>
       visit = [&](const TDF_Label& label, const gp_Trsf& parent,
-                  const std::string& instName) {
+                  const std::string& instName, bool inAssembly) {
         TDF_Label def = label;
         XCAFDoc_ShapeTool::GetReferredShape(label, def); // no-op if plain
         const gp_Trsf here =
@@ -2857,7 +2868,7 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
               XCAFDoc_ShapeTool::GetReferredShape(comps.Value(i), childDef);
               childName = XcafLabelName(childDef);
             }
-            visit(comps.Value(i), here, childName);
+            visit(comps.Value(i), here, childName, true);
           }
         } else {
           const auto [first, count] = productOf(def);
@@ -2871,6 +2882,10 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
                         : count > 1       ? product.partName
                                           : product.name;
             inst.placement = placement;
+            const std::string& own =
+                count > 1 ? product.partName : product.name;
+            inst.component =
+                inAssembly && !own.empty() && !IsShapeTypeName(own);
             out.instances.push_back(std::move(inst));
           }
         }
@@ -2879,7 +2894,7 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
   TDF_LabelSequence roots;
   shapes->GetFreeShapes(roots);
   for (Standard_Integer i = 1; i <= roots.Length(); i++)
-    visit(roots.Value(i), gp_Trsf(), XcafLabelName(roots.Value(i)));
+    visit(roots.Value(i), gp_Trsf(), XcafLabelName(roots.Value(i)), false);
 }
 
 std::string HString(const Handle(TCollection_HAsciiString) & h) {
@@ -2959,6 +2974,7 @@ bool CADKernel::LoadSTEPStructured(const std::string& filename,
   ModelFromXcaf(doc, out);
   for (const ImportedShape& product : out.products)
     cad::NearLineOrigins(product.shape.GetShape());
+  cad::SetAsideLooseGeometry(out);
   return !out.instances.empty();
 }
 
@@ -3218,17 +3234,14 @@ bool CADKernel::LoadIGESStructured(const std::string& filename,
   }
   ModelFromXcaf(doc, out);
   for (ImportedShape& product : out.products) {
-    // The IGES translator names an unnamed entity by its shape type; that
-    // is not a name anyone gave it.
-    static const char* kTypeNames[] = {"COMPOUND", "COMPSOLID", "SOLID",
-                                       "SHELL", "FACE"};
-    for (const char* t : kTypeNames)
-      if (product.name == t)
-        product.name.clear();
+    // The IGES translator names an unnamed entity by its shape type.
+    if (IsShapeTypeName(product.name))
+      product.name.clear();
   }
   MergeLooseSurfaces(out);
   for (ImportedShape& product : out.products)
     SewProduct(product, resolution, out.notes);
+  cad::SetAsideLooseGeometry(out, /*surfaces=*/false);
   return !out.instances.empty();
 }
 

@@ -7,23 +7,38 @@
 
 #include "cad/CADKernel.h"
 #include "cad/StepRead.h"
+#include "cad/XcafDocument.h"
+#include "core/Document.h"
+#include "core/features/ImportFeature.h"
+#include "core/io/ImportAssembly.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrim_Cylinder.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Geom_Line.hxx>
 #include <Interface_Static.hxx>
+#include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
+#include <TDataStd_Name.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
 
 #include <gp_Ax2.hxx>
 #include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -126,4 +141,136 @@ TEST_CASE("a STEP edge on a line from far away is valid wherever the body is "
       invalid++;
   }
   CHECK(invalid == 0);
+}
+
+namespace {
+
+// One Import of `path` in a fresh part, regenerated.
+std::unique_ptr<Document> ImportOne(const std::string& path,
+                                    bool splitShells = false) {
+  auto doc = std::make_unique<Document>();
+  auto f = std::make_unique<ImportFeature>("imp", path);
+  f->keepOrigin = true;
+  f->splitShells = splitShells;
+  doc->AddFeature(std::move(f));
+  return doc;
+}
+
+// A half round, open: the divergence theorem gives it a volume it does not
+// have, where a flat sheet's comes out at none.
+TopoDS_Shape HalfRound() {
+  return BRepPrimAPI_MakeCylinder(4.0, 12.0, 3.14159265358979)
+      .Cylinder()
+      .LateralFace();
+}
+
+// A flat square 20 mm across at `z`.
+TopoDS_Shape Sheet(double z) {
+  return BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), 5.0,
+                                 25.0, 5.0, 25.0)
+      .Shape();
+}
+
+struct Named {
+  std::string name;
+  TopoDS_Shape shape;
+};
+
+// `shapes` as products of their own: beside each other, or the components of
+// one assembly.
+void WriteProducts(const std::vector<Named>& shapes, bool assembly,
+                   const std::string& path) {
+  XcafDocument doc;
+  Handle(XCAFDoc_ShapeTool) tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+  const TDF_Label top = assembly ? tool->NewShape() : TDF_Label();
+  if (assembly)
+    TDataStd_Name::Set(top, "Top");
+  for (const Named& n : shapes) {
+    const TDF_Label label = tool->AddShape(n.shape, Standard_False);
+    TDataStd_Name::Set(label, n.name.c_str());
+    if (assembly)
+      TDataStd_Name::Set(tool->AddComponent(top, label, TopLoc_Location()),
+                         n.name.c_str());
+  }
+  tool->UpdateAssemblies();
+  STEPCAFControl_Writer writer;
+  REQUIRE(writer.Transfer(doc.Get(), STEPControl_AsIs));
+  REQUIRE(writer.Write(path.c_str()) == IFSelect_RetDone);
+}
+
+} // namespace
+
+// nist_ftc_09 and nist_ftc_10: the solid, and beside it the surfaces it was
+// made from. They came in as an open body wherever the divergence theorem
+// gave them a volume, and mass_properties refused the part.
+TEST_CASE("a STEP's surfaces beside its solid are left out by what they are, "
+          "and named",
+          "[kernel][import]") {
+  const TopoDS_Shape box = BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape();
+  const std::string path = TempFile("loose.step");
+  WriteProducts({{"Block", box},
+                 {"Datum round", HalfRound()},
+                 {"Flat plane", Sheet(0.0)}},
+                /*assembly=*/false, path);
+
+  const auto doc = ImportOne(path);
+  const Feature& imp = *doc->GetFeature(0);
+  INFO(imp.GetError() << imp.GetWarning());
+  REQUIRE(doc->GetBodies().size() == 1);
+  CHECK_THAT(doc->GetBodies()[0].shape.Volume(), WithinRel(6000.0, 1e-9));
+  CHECK(imp.GetWarning().find("skipped 2 of 3") != std::string::npos);
+  CHECK(imp.GetWarning().find("\"Datum round\" (a surface, not a solid)") !=
+        std::string::npos);
+  // Asked for, they come.
+  CHECK(ImportOne(path, /*splitShells=*/true)->GetBodies().size() == 3);
+
+  // As an assembly: one part, and the same words. One placement, so an
+  // import that chooses for itself makes a part of it.
+  CADKernel::ImportedModel model;
+  REQUIRE(CADKernel::Instance().LoadSTEPStructured(path, model));
+  CHECK(model.Placements() == 1);
+  const std::string dir = TempFile("loose_plan");
+  const auto plan = interchange::BuildAssemblyImportPlan(
+      model, path, dir, nullptr, interchange::UpAxis::None);
+  CHECK(plan.error.empty());
+  CHECK(plan.parts.size() == 1);
+  CHECK(plan.occurrences.size() == 1);
+  CHECK(plan.leftOut.find("skipped 2 of 3") != std::string::npos);
+  CHECK(plan.leftOut.find("\"Flat plane\"") != std::string::npos);
+  std::filesystem::remove_all(dir);
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("a STEP of nothing but surfaces comes in, and a surface an assembly "
+          "places is a part",
+          "[kernel][import]") {
+  const std::string path = TempFile("sheets.step");
+  // One that measures a volume and one that measures none alike.
+  for (const TopoDS_Shape& skin : {Sheet(0.0), HalfRound()}) {
+    WriteProducts({{"Skin", skin}}, /*assembly=*/false, path);
+    const auto doc = ImportOne(path);
+    INFO(doc->GetFeature(0)->GetError());
+    REQUIRE(doc->GetBodies().size() == 1);
+    CHECK(doc->GetFeature(0)->GetWarning().find("came in open") !=
+          std::string::npos);
+  }
+  // A damper that is only skins, in a car of solids: its own component.
+  WriteProducts({{"Block", BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()},
+                 {"Damper", Sheet(7.0)}},
+                /*assembly=*/true, path);
+  CHECK(ImportOne(path)->GetBodies().size() == 2);
+  CADKernel::ImportedModel model;
+  REQUIRE(CADKernel::Instance().LoadSTEPStructured(path, model));
+  CHECK(model.Placements() == 2);
+  // Points and curves are no part anywhere.
+  WriteProducts(
+      {{"Block", BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()},
+       {"Axis",
+        BRepBuilderAPI_MakeEdge(gp_Pnt(0, 0, 0), gp_Pnt(0, 0, 50)).Shape()}},
+      /*assembly=*/true, path);
+  const auto wired = ImportOne(path);
+  CHECK(wired->GetBodies().size() == 1);
+  CHECK(wired->GetFeature(0)->GetWarning().find("points and curves only") !=
+        std::string::npos);
+  std::filesystem::remove(path);
 }

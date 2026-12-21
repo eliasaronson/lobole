@@ -549,7 +549,8 @@ std::vector<MeshExport::Item> BuildVisualExportItems(AppState& state) {
 
 bool ImportStepAsAssembly(AppState& state, const std::string& stepPath,
                           std::string* error, interchange::UpAxis up,
-                          double turnDeg, interchange::UpDecision* decided) {
+                          double turnDeg, interchange::UpDecision* decided,
+                          std::string* leftOut) {
   CADKernel::ImportedModel model;
   if (!interchange::LoadStructured(stepPath, model)) {
     if (error)
@@ -558,14 +559,15 @@ bool ImportStepAsAssembly(AppState& state, const std::string& stepPath,
     return false;
   }
   return ImportStepAsAssembly(state, model, stepPath, error, up, turnDeg,
-                              decided);
+                              decided, leftOut);
 }
 
 bool ImportStepAsAssembly(AppState& state,
                           const CADKernel::ImportedModel& model,
                           const std::string& stepPath, std::string* error,
                           interchange::UpAxis up, double turnDeg,
-                          interchange::UpDecision* decided) {
+                          interchange::UpDecision* decided,
+                          std::string* leftOut) {
   const auto fail = [&](const std::string& msg) {
     if (error)
       *error = msg;
@@ -594,6 +596,8 @@ bool ImportStepAsAssembly(AppState& state,
     return fail(plan.error);
   if (decided != nullptr)
     *decided = plan.up;
+  if (leftOut != nullptr)
+    *leftOut = plan.leftOut;
 
   // Materialize: one part tab per product, then the assembly. Split into the
   // two steps below so the BACKGROUND import (ui/ImportJob.cpp) can run them a

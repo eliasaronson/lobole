@@ -590,6 +590,13 @@ public:
     // share this: the index of the first of them. SIZE_MAX: a placement of
     // its own.
     size_t placement = SIZE_MAX;
+    // Placed by an assembly as a product the file names: a part in its own
+    // right, whatever its shape is.
+    bool component = false;
+    // Why no body is made of it, for the warning that names it: "a surface,
+    // not a solid", "points and curves only"; empty when one is
+    // (cad::SetAsideLooseGeometry).
+    std::string setAside;
   };
   // What a file says about who wrote it, for deciding which axis is up
   // (interchange::DecideUpAxis, docs/interchange/README.md#up-axis). Each
@@ -613,11 +620,13 @@ public:
     std::string representation;
     std::string representationWhy;
     // How many placements of parts `instances` holds: a several-body part
-    // placed once is one, however many bodies it has.
+    // placed once is one, however many bodies it has, and geometry set aside
+    // is none.
     size_t Placements() const {
       size_t n = 0;
       for (size_t i = 0; i < instances.size(); i++)
-        if (instances[i].placement == SIZE_MAX || instances[i].placement == i)
+        if (instances[i].setAside.empty() &&
+            (instances[i].placement == SIZE_MAX || instances[i].placement == i))
           n++;
       return n;
     }

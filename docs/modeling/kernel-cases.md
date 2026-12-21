@@ -123,10 +123,10 @@ command or parameter Loböle has no counterpart for.
 | solidcraft/fillets/every-l-bracket-front-inner-outline-after-bend-round-r1 | topology | [docs/known-bugs.md#a-blend-that-builds-beside-a-split-builds-a-patch-more](../known-bugs.md#a-blend-that-builds-beside-a-split-builds-a-patch-more) |
 | solidcraft/fillets/every-l-bracket-inside-bend-r35-uses-both-faces | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/fillets/every-pocket-rim-edges-r5-as-deep-as-pocket | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
-| solidcraft/import/3352-vertex-off-its-edge-curve | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
-| solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome | refused | [docs/known-bugs.md#an-iges-dome-over-a-disc-comes-in-with-one-free-edge](../known-bugs.md#an-iges-dome-over-a-disc-comes-in-with-one-free-edge) |
-| solidcraft/import/3912-iges-hole-trim-first-piece-reversed | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
-| solidcraft/import/3963-closed-spline-edge-vertex-past-start | refused | [docs/modeling/README.md#not-built](README.md#not-built) |
+| solidcraft/import/3352-vertex-off-its-edge-curve | volume | [docs/modeling/README.md#not-built](README.md#not-built) |
+| solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome | invalid | [docs/known-bugs.md#an-iges-dome-over-a-disc-comes-in-with-one-free-edge](../known-bugs.md#an-iges-dome-over-a-disc-comes-in-with-one-free-edge) |
+| solidcraft/import/3912-iges-hole-trim-first-piece-reversed | volume | [docs/modeling/README.md#not-built](README.md#not-built) |
+| solidcraft/import/3963-closed-spline-edge-vertex-past-start | volume | [docs/modeling/README.md#not-built](README.md#not-built) |
 | solidcraft/ladder/04-spline-profiles/004-sweep-square-along-bezier | volume | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcraft/ladder/04-spline-profiles/008-loft-square-to-circle | volume | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcraft/ladder/05-holes-and-taps/015-tapped-1-4-28-unf-blind | volume | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |

@@ -14,6 +14,7 @@
 #include <Precision.hxx>
 #include <TColStd_Array1OfReal.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -125,6 +126,24 @@ int NearLineOrigins(const TopoDS_Shape& shape) {
     moved++;
   }
   return moved;
+}
+
+void SetAsideLooseGeometry(CADKernel::ImportedModel& model, bool surfaces) {
+  const auto has = [&](const CADKernel::ImportedInstance& inst,
+                       TopAbs_ShapeEnum type) {
+    const TopoDS_Shape& s = model.products[inst.product].shape.GetShape();
+    return !s.IsNull() && TopExp_Explorer(s, type).More();
+  };
+  const bool anySolid =
+      std::any_of(model.instances.begin(), model.instances.end(),
+                  [&](const auto& inst) { return has(inst, TopAbs_SOLID); });
+  for (CADKernel::ImportedInstance& inst : model.instances) {
+    if (!has(inst, TopAbs_FACE))
+      inst.setAside = "points and curves only";
+    else if (surfaces && anySolid && !inst.component &&
+             inst.placement == SIZE_MAX && !has(inst, TopAbs_SOLID))
+      inst.setAside = "a surface, not a solid";
+  }
 }
 
 } // namespace cad

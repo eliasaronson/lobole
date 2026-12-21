@@ -4403,9 +4403,11 @@ reference case.
     tangent neighbour without it ([Offset Face](#offset-face));
   - a Sweep along a closed path, a Pattern of a Loft or a Sweep that adds
     to a body, and a Loft to a section the first cannot see whole (a comb);
-  - an Import of a lone surface (a trimmed patch, a face with a hole):
-    a body is a solid, and a placed shape with no volume is skipped,
-    named ([interchange](../interchange/README.md#importing-into-a-part));
+  - a measure of an imported lone surface (a trimmed patch, a face with a
+    hole): it comes in, as an open body
+    ([interchange](../interchange/README.md#importing-into-a-part)), and
+    `mass_properties` refuses one, so the case has no solid to count and no
+    area to read;
   - a thread outside the tables: a metric size with a pitch of its own
     (M44x1), trapezoidal (Tr20x4) and pipe threads (Rp, Rc, NPT), on a
     Thread and on a tapped Hole; a modelled thread in a hole as wide as

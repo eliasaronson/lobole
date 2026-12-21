@@ -830,6 +830,12 @@ bool ImportFeature::Execute(RegenContext& ctx) {
       skipped.push_back(who + " (no geometry)");
       continue;
     }
+    // What the reader set aside, by what it is: curves, and the surfaces
+    // beside a solid. `split_shells` asks for the surfaces.
+    if (!inst.setAside.empty() && !(splitShells && src.OpenPieces() > 0)) {
+      skipped.push_back(who + " (" + inst.setAside + ")");
+      continue;
+    }
     CADShape moved = src.Transformed(turn * inst.transform);
     if (!moved.IsValid()) {
       skipped.push_back(who + " (could not be placed)");
@@ -850,8 +856,10 @@ bool ImportFeature::Execute(RegenContext& ctx) {
     // placement keeps a volume, and a 100k-face mesh is seconds to measure.
     CADKernel::ImportedShape& product = model.products[inst.product];
     const double volume = product.volume ? *product.volume : moved.Volume();
-    if (std::abs(volume) <= 1e-6) {
-      skipped.push_back(who + " (a surface, not a solid)");
+    // A surface comes in, whatever the divergence theorem makes of an open
+    // sheet: its volume is no measure of it, only of where it lies.
+    if (src.OpenPieces() == 0 && std::abs(volume) <= 1e-6) {
+      skipped.push_back(who + " (it encloses no volume)");
       continue;
     }
     // Checked once a product, where it is made: an open, invalid or

@@ -84,9 +84,33 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
     const size_t k = model.products[product].part;
     return k == SIZE_MAX ? product : k;
   };
+  // Points, curves and the surfaces beside a solid make no part
+  // (cad::SetAsideLooseGeometry): named, as the import into a part names
+  // them, rather than made a tab that cannot build.
+  std::vector<bool> wanted(model.products.size(), false);
+  std::string skipped;
+  size_t skippedCount = 0;
+  for (const auto& inst : model.instances) {
+    if (inst.product >= model.products.size())
+      continue;
+    if (inst.setAside.empty()) {
+      wanted[inst.product] = true;
+      continue;
+    }
+    skippedCount++;
+    const std::string& name = !model.products[inst.product].name.empty()
+                                  ? model.products[inst.product].name
+                                  : inst.name;
+    skipped += (skipped.empty() ? "" : ", ") +
+               (name.empty() ? "a shape" : "\"" + name + "\"") + " (" +
+               inst.setAside + ")";
+  }
+  if (skippedCount > 0)
+    plan.leftOut = "skipped " + std::to_string(skippedCount) + " of " +
+                   std::to_string(model.instances.size()) + ": " + skipped;
   std::vector<std::vector<size_t>> bodiesOf(model.products.size());
   for (size_t i = 0; i < model.products.size(); i++)
-    if (model.products[i].shape.IsValid())
+    if (wanted[i] && model.products[i].shape.IsValid())
       bodiesOf[partKey(i)].push_back(i);
   size_t partsTotal = 0;
   for (const auto& b : bodiesOf)
@@ -149,7 +173,8 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
     }
   }
   if (plan.parts.empty()) {
-    plan.error = "no valid product geometry in '" + stepPath + "'";
+    plan.error = "no valid product geometry in '" + stepPath + "'" +
+                 (plan.leftOut.empty() ? "" : ": " + plan.leftOut);
     return plan;
   }
 
@@ -161,7 +186,7 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
     // The bodies of one several-body part placed once are one occurrence.
     if (inst.placement != SIZE_MAX && inst.placement != i)
       continue;
-    if (inst.product >= model.products.size())
+    if (inst.product >= model.products.size() || !inst.setAside.empty())
       continue;
     const size_t key = partKey(inst.product);
     if (partOf[key] == SIZE_MAX)

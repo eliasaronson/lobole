@@ -6,6 +6,8 @@
 // What the STEP reader does to a file's shapes after OpenCASCADE has made
 // them (docs/interchange/README.md#what-the-reader-does-to-a-step).
 
+#include "cad/CADKernel.h"
+
 class TopoDS_Shape;
 
 namespace cad {
@@ -23,5 +25,17 @@ namespace cad {
 // reader's tolerances fit the pose it read, so the body was valid there and
 // invalid in every other.
 int NearLineOrigins(const TopoDS_Shape& shape);
+
+// Marks what a STEP carries beside its parts, by what it is
+// (ImportedInstance::setAside): points and curves always, and a surface when
+// the file places a solid as well. A system writes its construction planes
+// and extracted faces beside the solid they were made for (AP242's
+// supplemental geometry), as shapes of the same product or as products
+// beside it. A surface is a part, and stays, when it is a named component of
+// an assembly (a damper that is only skins), a named body of a part that has
+// several, or when the file holds no solid at all. `surfaces` false marks the
+// points and curves alone: an IGES's surfaces are its parts.
+void SetAsideLooseGeometry(CADKernel::ImportedModel& model,
+                           bool surfaces = true);
 
 } // namespace cad

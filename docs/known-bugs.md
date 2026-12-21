@@ -28,6 +28,19 @@ What would fix it: finding which comparison in `mesh::GrowFrom` turns on the
 last digit, on a Mac, and a ranking of the offered surfaces that a 65 degree
 strip cannot give to a sphere of R262.
 
+### A face bounded by one kinked spline measures its area wrong
+
+- **Symptom:** `list_elements` gives a 20 mm square 432.97 mm², not 400,
+  when the file bounds it by one closed B-spline of degree 1 whose vertex
+  sits at parameter 2e-7
+  (`solidcraft/import/3963-closed-spline-edge-vertex-past-start`).
+- **Cause:** not traced; the area integral over an edge with corners inside
+  it is the likely one.
+- **Where:** the face measures behind `list_elements`
+  (`src/core/Measure.cpp`).
+- **Likely fix:** try `cad::Integrate`, which `mass_properties` checks its
+  integrals with, on such a face.
+
 ## Modeling
 
 ### Sheet metal: 6061-T6's bend radius is unsourced
@@ -218,8 +231,8 @@ strip cannot give to a sphere of R262.
 
 - **Symptom:** an IGES surface of revolution (120) of a 60-to-90 degree arc
   of radius 50, trimmed by a circle at its rim, over a flat base disc (a
-  spherical cap 50 mm across and 6.7 mm tall) comes in with one free edge
-  and is skipped as a surface, not the 6733.85 mm³ cap.
+  spherical cap 50 mm across and 6.7 mm tall) comes in as an open body
+  with one free edge, not the 6733.85 mm³ cap.
 - **Cause:** not traced, and not a gap: sewing at every tolerance the import
   tries, up to 1/1000 of the part's size, leaves the same one free edge.
   The translated dome's wire holds its rim circle and a B-spline edge of
@@ -283,23 +296,6 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** collect such a shape's triangulations into a mesh and hand
   it to the mesh import, as a [mesh
   body](interchange/README.md#mesh-bodies), turned the right way out.
-
-### A STEP file's loose surfaces come in as an open body
-
-- **Symptom:** `nist_ftc_09_asme1_ap242-e1` and `nist_ftc_10_asme1_ap242-e2`
-  hold the part's solid and, beside it, open surfaces (supplemental geometry).
-  The solid comes in right, and the surfaces as a second body that is open,
-  so `mass_properties` refuses the part. Exported and read back, the two are
-  one body.
-- **Cause:** the import leaves out "a surface, not a solid" by its volume,
-  and an open sheet's is whatever the divergence theorem gives a face away
-  from the origin, not zero. Other files' sheets come out at zero and are
-  left out.
-- **Where:** `ImportFeature`'s `std::abs(volume) <= 1e-6`,
-  `src/core/features/ImportFeature.cpp`.
-- **Likely fix:** leave a shape out by what it is, one with no solid in it
-  beside a product that has one, and name it in the warning. A file of
-  nothing but surfaces must still come in.
 
 ## Performance
 

@@ -472,12 +472,14 @@ void ApplyExplodeTransforms(AppState& state);
 // documents, like Open).
 //
 // `up`/`turnDeg` stand the whole import up (interchange::DecideUpAxis);
-// `decided`, when given, receives what was applied and why.
+// `decided`, when given, receives what was applied and why, and `leftOut`
+// what the file holds that is no part (AssemblyImportPlan::leftOut).
 bool ImportStepAsAssembly(AppState& state, const std::string& stepPath,
                           std::string* error,
                           interchange::UpAxis up = interchange::UpAxis::Auto,
                           double turnDeg = 0.0,
-                          interchange::UpDecision* decided = nullptr);
+                          interchange::UpDecision* decided = nullptr,
+                          std::string* leftOut = nullptr);
 
 // Same, for a caller that already parsed the file (the GUI import worker in
 // ui/ImportJob.cpp probes the structure to choose this path). `stepPath` names
@@ -489,7 +491,8 @@ bool ImportStepAsAssembly(AppState& state,
                           const std::string& stepPath, std::string* error,
                           interchange::UpAxis up = interchange::UpAxis::Auto,
                           double turnDeg = 0.0,
-                          interchange::UpDecision* decided = nullptr);
+                          interchange::UpDecision* decided = nullptr,
+                          std::string* leftOut = nullptr);
 
 // The two halves of materializing a plan, in order: a part tab per planned
 // part, then the assembly that places them. Split out of ImportStepAsAssembly
