@@ -97,6 +97,11 @@ uint64_t StudyInputKey(const Document& doc, const Study& studyIn,
   HashThermal(h, study, doc.GetBodies());
   // A static study under a thermal study's temperature reads that study's
   // definition -- never its result, which it re-solves on its own mesh.
+  if (study.thermalLoad.kind == ThermalLoad::Kind::Field)
+    for (const auto& [name, value] : study.thermalLoad.fieldVariables) {
+      h.Str(name);
+      h.F64(value);
+    }
   if (study.thermalLoad.kind == ThermalLoad::Kind::FromStudy) {
     const uint64_t from = study.thermalLoad.fromStudy;
     const Study* src =

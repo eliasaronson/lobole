@@ -2511,6 +2511,16 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             for (int k = 0; k < 3; ++k)
               CHECK(l->point[k] == row[2][k].get<double>());
           }
+        // vNEXT: a thermal load that is a field, [study, text, stress-free].
+        if (expect.contains("thermal_fields"))
+          for (const nlohmann::json& row : expect.at("thermal_fields")) {
+            const fem::Study* st = sim.FindStudy(row[0].get<uint64_t>());
+            REQUIRE(st != nullptr);
+            CHECK(st->thermalLoad.kind == fem::ThermalLoad::Kind::Field);
+            CHECK(st->thermalLoad.fieldC == row[1].get<std::string>());
+            CHECK(st->thermalLoad.hasStressFree);
+            CHECK(st->thermalLoad.stressFreeC == row[2].get<double>());
+          }
         // v290: a shell region's fill meshed as tets, [region, fill].
         if (expect.contains("shell_fill"))
           for (const nlohmann::json& row : expect.at("shell_fill")) {

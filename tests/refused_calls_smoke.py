@@ -1596,6 +1596,25 @@ def main():
             check("a uniform thermal_load without stress_free_c", "set_study",
                   {"id": stat, "thermal_load": {"uniform_c": 50.0}},
                   needle="stress_free_c", tab=part["name"])
+            check("a thermal field without stress_free_c", "set_study",
+                  {"id": stat, "thermal_load": {"field_c": "20 + z_mm"}},
+                  needle="stress_free_c", tab=part["name"])
+            check("a thermal field that does not parse", "set_study",
+                  {"id": stat, "thermal_load": {"field_c": "20 + (z_mm",
+                                                "stress_free_c": 20.0}},
+                  needle="field_c '20 + (z_mm'", tab=part["name"])
+            check("a thermal field of a name that is nothing", "set_study",
+                  {"id": stat, "thermal_load": {"field_c": "20 + r_mm",
+                                                "stress_free_c": 20.0}},
+                  needle="unknown variable 'r_mm'", tab=part["name"])
+            check("a thermal field beside a uniform temperature", "set_study",
+                  {"id": stat, "thermal_load": {"field_c": "20 + z_mm",
+                                                "uniform_c": 50.0,
+                                                "stress_free_c": 20.0}},
+                  needle="EITHER", tab=part["name"])
+            check("a surface a shell does not have", "sample_study",
+                  {"id": stat, "at_mm": [0, 0, 0], "surface": "outer"},
+                  needle="worst, top, mid or bottom", tab=part["name"])
             check("thermal_load from a study that is not thermal",
                   "set_study", {"id": stat, "thermal_load": {"from_study": stat}},
                   needle="not a thermal study", tab=part["name"])
@@ -1630,6 +1649,10 @@ def main():
             check("thermal_load from_study on an assembly", "set_study",
                   {"id": ast, "thermal_load": {"from_study": ast}},
                   needle="uniform", tab="Asm")
+            check("a thermal field on an assembly", "set_study",
+                  {"id": ast, "thermal_load": {"field_c": "20 + z_mm",
+                                               "stress_free_c": 20.0}},
+                  needle="one part's frame", tab="Asm")
             check("probe_study on an assembly without its occurrence",
                   "probe_study", {"id": ast, "face": "1/face0"},
                   needle="needs `occurrence`", tab="Asm")

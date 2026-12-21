@@ -667,6 +667,8 @@ void DrawStudyChildren(AppState& state, const StudyHost& host,
                     "C",
                     s.thermalLoad.uniformC);
       row.tail = buf;
+    } else if (s.thermalLoad.kind == fem::ThermalLoad::Kind::Field) {
+      row.tail = "field";
     } else if (const fem::Study* from = host.Find(s.thermalLoad.fromStudy)) {
       row.tail = "from " + from->name;
     }

@@ -25,7 +25,8 @@
 #include "ui/BackgroundJobs.h" // FindBackgroundJob // OccurrenceSubtreeBodies, PartDocById
 #include "ui/DockLayout.h"     // PanelHeading
 #include "ui/DocumentSlots.h"
-#include "ui/ExprInput.h" // expression-capable numeric fields
+#include "ui/ExprComplete.h" // ExprCompletingInput (a field's text)
+#include "ui/ExprInput.h"    // expression-capable numeric fields
 #include "ui/FileDialogs.h"
 #include "ui/FloatingWindow.h" // RecordViewportObstacle
 #include "ui/Icons.h"
@@ -1758,21 +1759,49 @@ void DrawThermalLoad(AppState& state, const fem::Study& s) {
   for (const fem::Study& o : host.Studies())
     if (o.type == fem::AnalysisType::Thermal)
       thermals.push_back(&o);
-  const fem::ThermalLoad& tl = s.thermalLoad;
+  // A choice whose stress-free temperature is not typed yet: shown here, so
+  // it can be, and in the study only once it is. Dropped when the study's
+  // own changed, or the panel was not drawn: another project's study may
+  // have the id.
+  static struct {
+    uint64_t study = 0;
+    int frame = 0;
+    fem::ThermalLoad base, load;
+  } pending;
+  const int frame = ImGui::GetFrameCount();
+  if (pending.study != s.id || pending.frame < frame - 1 ||
+      !(pending.base == s.thermalLoad))
+    pending = {};
+  pending.frame = frame;
+  const fem::ThermalLoad tl =
+      pending.study == s.id ? pending.load : s.thermalLoad;
   std::string current = "None";
   if (tl.kind == fem::ThermalLoad::Kind::Uniform)
     current = "Uniform";
+  if (tl.kind == fem::ThermalLoad::Kind::Field)
+    current = "Field";
   for (const fem::Study* t : thermals)
     if (tl.kind == fem::ThermalLoad::Kind::FromStudy && tl.fromStudy == t->id)
       current = t->name;
   static std::string refusal;
   const auto apply = [&](fem::ThermalLoad next) {
+    next.fieldVariables.clear(); // a run's own copy holds them
     fem::Study with = s;
     with.thermalLoad = next;
     refusal = fem::ThermalRefusal(with);
+    if (std::string why;
+        refusal.empty() && next.kind == fem::ThermalLoad::Kind::Field &&
+        !fem::ResolveThermalField(with.thermalLoad,
+                                  host.symbols ? *host.symbols : SymbolTable{},
+                                  &why))
+      refusal = "Field: " + why;
     if (refusal.empty())
       ModifyStudy(state, s.id, "Set thermal load",
                   [&](fem::Study& cs) { cs.thermalLoad = next; });
+    if (refusal.empty())
+      pending = {};
+    else if (!next.hasStressFree)
+      pending = {s.id, frame, s.thermalLoad, next};
   };
   LeftLabel("Thermal load");
   if (ImGui::BeginCombo("###study_thermal_load", current.c_str())) {
@@ -1785,6 +1814,23 @@ void DrawThermalLoad(AppState& state, const fem::Study& s) {
       next.uniformC = tl.uniformC;
       next.stressFreeC = tl.stressFreeC;
       next.hasStressFree = tl.hasStressFree;
+      apply(next);
+    }
+    // One temperature everywhere until its text is typed, which is what the
+    // study already solved, or its stress-free temperature.
+    if (!host.OnAssembly() &&
+        ImGui::Selectable("Field###thermal_field",
+                          tl.kind == fem::ThermalLoad::Kind::Field) &&
+        tl.kind != fem::ThermalLoad::Kind::Field) {
+      fem::ThermalLoad next = tl;
+      next.kind = fem::ThermalLoad::Kind::Field;
+      next.fromStudy = 0;
+      char text[48];
+      std::snprintf(text, sizeof text, "%.17g",
+                    tl.kind == fem::ThermalLoad::Kind::Uniform
+                        ? tl.uniformC
+                        : tl.stressFreeC);
+      next.fieldC = text;
       apply(next);
     }
     for (const fem::Study* t : thermals) {
@@ -1815,6 +1861,29 @@ void DrawThermalLoad(AppState& state, const fem::Study& s) {
           next.uniformC = t;
           apply(next);
         }
+    }
+    if (tl.kind == fem::ThermalLoad::Kind::Field) {
+      static uint64_t of = 0;
+      static std::string from;
+      static char text[512];
+      if (of != s.id || from != tl.fieldC) {
+        of = s.id;
+        from = tl.fieldC;
+        std::snprintf(text, sizeof text, "%s", from.c_str());
+      }
+      LeftLabel("Field (\xC2\xB0"
+                "C)");
+      if (ExprCompletingInput(state, "###thermal_field_c", text, sizeof text)
+              .left &&
+          text != tl.fieldC) {
+        fem::ThermalLoad next = tl;
+        next.fieldC = text;
+        apply(next);
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("degrees C at a point, from x_mm, y_mm and z_mm "
+                          "(its coordinates in the part's frame) and the "
+                          "variables: 20 + 0.5*z_mm");
     }
     double t0 = tl.hasStressFree ? tl.stressFreeC
                                  : std::numeric_limits<double>::quiet_NaN();

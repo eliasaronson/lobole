@@ -340,7 +340,7 @@
   "rt_build": [],
   "run_motion_study": ["async", "include_poses", "leave_at", "leave_at_deg", "leave_at_mm", "outlive_client", "recompute", "study", "trace"],
   "run_study": ["async", "converge", "id", "layer_normal", "outlive_client", "recompute", "simulation", "study", "timeout_s"],
-  "sample_study": ["at_mm", "case", "id", "simulation", "study"],
+  "sample_study": ["at_mm", "case", "id", "simulation", "study", "surface"],
   "save_machine": ["machine"],
   "save_print_profile": ["from_part", "part", "profile"],
   "save_project": ["force", "message", "overwrite_lossy", "path"],

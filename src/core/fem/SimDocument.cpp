@@ -339,6 +339,9 @@ bool SimDocument::RenameReferences(const std::string& from,
                                    const std::string& to) {
   bool changed = false;
   VisitExprs([&](const std::string&, const ExprSlot& slot) {
+    // A field's x_mm is the coordinate, whatever a variable is called.
+    if (slot.Path() == kThermalFieldPath && IsFieldCoordinate(from))
+      return;
     changed |= RenameInSlot(slot, from, to);
   });
   if (changed)
@@ -350,6 +353,8 @@ std::vector<std::string>
 SimDocument::FindParameterReferences(const std::string& name) {
   std::vector<std::string> owners;
   VisitExprs([&](const std::string& owner, const ExprSlot& slot) {
+    if (slot.Path() == kThermalFieldPath && IsFieldCoordinate(name))
+      return;
     if (SlotReads(slot, name) &&
         std::find(owners.begin(), owners.end(), owner) == owners.end())
       owners.push_back(owner);

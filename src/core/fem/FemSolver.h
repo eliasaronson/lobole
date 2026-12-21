@@ -1377,6 +1377,10 @@ struct StudyJobBody {
   // where they were picked, and nothing above but the name is read.
   std::shared_ptr<const ShellJob> shell;
 };
+// The temperature a Uniform or a Field thermal load gives every node of
+// `mesh`. False, naming the node, where a field is not a temperature.
+bool ThermalLoadAtNodes(const ThermalLoad& load, const FemMesh& mesh,
+                        std::vector<double>& temperature, std::string* error);
 struct StudyJobInput {
   // Meshes MeshPlannedStudy made for a keyed body (StudyBodyPlan::meshKey),
   // as the mesher returned them: the caller stores them on the simulation.

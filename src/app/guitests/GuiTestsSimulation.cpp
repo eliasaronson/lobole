@@ -1849,6 +1849,40 @@ void RegisterSimulationGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
   };
 
+  // A thermal load as a field, from None: its stress-free temperature is
+  // asked for before it is taken, its expression is typed, and one that
+  // names nothing is refused and changes nothing
+  // (docs/simulation/README.md#the-thermal-load-on-a-static-study).
+  t = IM_REGISTER_TEST(engine, "sim", "a_thermal_field_is_typed");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureCylinder(ctx);
+    ToolbarClick(ctx, "###tb_simulation");
+    ctx->Yield(2);
+    const uint64_t sid = s_App->simulation.activeStudyId;
+    using Kind = fem::ThermalLoad::Kind;
+    const auto load = [&] { return Sim()->FindStudy(sid)->thermalLoad; };
+    ctx->ItemClick("//###ToolWindow/###study_thermal_load");
+    ctx->Yield();
+    IM_CHECK_SILENT(ctx->UiContext->OpenPopupStack.Size > 0);
+    ctx->ItemClick((std::string("//") +
+                    ctx->UiContext->OpenPopupStack.back().Window->Name +
+                    "/**/###thermal_field")
+                       .c_str());
+    ctx->Yield(2);
+    IM_CHECK(!load().On());
+    ctx->ItemInputValue("//###ToolWindow/###thermal_stress_free_c", "20");
+    ctx->Yield(2);
+    IM_CHECK(load().kind == Kind::Field);
+    IM_CHECK_EQ(load().stressFreeC, 20.0);
+    ctx->ItemInputValue("//###ToolWindow/###thermal_field_c", "20 + 2*z_mm");
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(load().fieldC.c_str(), "20 + 2*z_mm");
+    ctx->ItemInputValue("//###ToolWindow/###thermal_field_c", "20 + nosuch");
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(load().fieldC.c_str(), "20 + 2*z_mm");
+  };
+
   // A thermal study, clicked (docs/simulation/README.md#thermal): the
   // analysis combo makes it thermal and its tools replace the structural
   // ones; each refuses the click, visibly and placing nothing, until its

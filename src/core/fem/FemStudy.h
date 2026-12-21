@@ -456,15 +456,22 @@ inline constexpr int kNonlinearIncrements = 10;
 // #the-thermal-load-on-a-static-study): thermal expansion from a
 // temperature field, against the temperature the part is stress-free at.
 // FromStudy re-solves the heat of thermal study `fromStudy` on the static
-// study's own mesh; Uniform takes `uniformC` everywhere. `stressFreeC` is
-// required for Uniform; with FromStudy it may be left out (`hasStressFree`
-// false) when every convection of the thermal study has one ambient, which
-// it then is.
+// study's own mesh; Uniform takes `uniformC` everywhere; Field takes the
+// expression `fieldC` of the coordinates x_mm, y_mm and z_mm (the part's
+// frame) and the document's variables, at every node. `stressFreeC` is
+// required for Uniform and Field; with FromStudy it may be left out
+// (`hasStressFree` false) when every convection of the thermal study has one
+// ambient, which it then is.
 struct ThermalLoad {
-  enum class Kind { None, FromStudy, Uniform };
+  enum class Kind { None, FromStudy, Uniform, Field };
   Kind kind = Kind::None;
   uint64_t fromStudy = 0;
   double uniformC = 0.0;
+  std::string fieldC;
+  // The variables `fieldC` reads, by value: filled by EvaluateStudyExprs on
+  // the copy a run plans, never stored.
+  std::vector<std::pair<std::string, double>> fieldVariables;
+  double fieldUnused = 0.0; // the number Study::VisitExprs' slot needs
   double stressFreeC = 0.0;
   bool hasStressFree = false;
   bool On() const { return kind != Kind::None; }
@@ -700,6 +707,18 @@ std::string AssemblyThermalRefusal(const Study& study);
 // One thermal load's own refusal (its quantities), for add_load before it
 // is added; empty when it can be applied. `type` must be thermal.
 std::string ThermalLoadRefusal(const Load& load);
+// Study::VisitExprs' path of a thermal load's field, whose text is read at
+// each node rather than evaluated once.
+inline constexpr const char* kThermalFieldPath = "thermal_load/field_c";
+// Whether `name` is one of a field's coordinates: x_mm, y_mm or z_mm.
+[[nodiscard]] bool IsFieldCoordinate(const std::string& name);
+// Reads the variables `load`'s field names out of `symbols` into
+// `fieldVariables`. False, with why, when it does not parse, names something
+// that is neither a coordinate nor a variable, or a variable has a
+// coordinate's name.
+[[nodiscard]] bool ResolveThermalField(ThermalLoad& load,
+                                       const SymbolTable& symbols,
+                                       std::string* why);
 // The stress-free temperature a from_study thermal load derives: the
 // ambient every convection of `thermal` shares. nullopt when it has none,
 // or several.

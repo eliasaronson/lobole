@@ -378,14 +378,16 @@ struct StudyMaterialRow {
 LOBOLE_RESULT(StudyMaterialRow, young_gpa, poisson, density_kg_m3, yield_mpa,
               conductivity_w_mk, expansion_per_k)
 
-// A thermal load on a structural study: a thermal study's field, or a
-// uniform temperature.
+// A thermal load on a structural study: a thermal study's field, a uniform
+// temperature, or an expression of the coordinates.
 struct StudyThermalLoadRow {
   std::optional<uint64_t> from_study;
   std::optional<double> uniform_c;
+  std::optional<std::string> field_c;
   std::optional<double> stress_free_c;
 };
-LOBOLE_RESULT(StudyThermalLoadRow, from_study, uniform_c, stress_free_c)
+LOBOLE_RESULT(StudyThermalLoadRow, from_study, uniform_c, field_c,
+              stress_free_c)
 
 struct StudyRow {
   std::optional<std::string> converge;

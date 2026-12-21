@@ -26,6 +26,7 @@
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "core/fem/FemThermal.h"
+#include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
 #include "study_fixtures.h"
 #include "topo_testmesh.h"
@@ -355,6 +356,126 @@ TEST_CASE("a free bar under a gradient through its depth bends without "
   };
   const double bend = (ux(kL, kW) - ux(kL, 0)) - (ux(0, kW) - ux(0, 0));
   CHECK_THAT(bend, WithinRel(12e-6 * dT / kW * kL * kW, 1e-9));
+}
+
+TEST_CASE("a free bar under a field linear along it expands by its integral, "
+          "without stress",
+          "[fem][thermal]") {
+  MEMORY_CEILING(0.15, 6200, 960);
+  const fem::FemMesh mesh = Bar();
+  // Held statically determinately, as the bar bent by a gradient.
+  fem::Supports sup;
+  for (size_t n = 0; n < mesh.nodes.size(); ++n) {
+    const glm::dvec3 p = mesh.nodes[n];
+    fem::HeldNode h;
+    h.node = static_cast<int>(n);
+    if (glm::length(p) < 1e-9)
+      h.held = {true, true, true};
+    else if (glm::length(p - glm::dvec3(kL, 0, 0)) < 1e-9)
+      h.held = {false, true, true};
+    else if (glm::length(p - glm::dvec3(0, kW, 0)) < 1e-9)
+      h.held = {false, false, true};
+    else
+      continue;
+    sup.held.push_back(h);
+  }
+  fem::ThermalLoad load;
+  load.kind = fem::ThermalLoad::Kind::Field;
+  load.fieldC = "base + 0.5*x_mm";
+  std::string err;
+  REQUIRE(fem::ResolveThermalField(load, {{"base", 30.0}}, &err));
+  auto field = std::make_shared<fem::NodalTemperature>();
+  field->stressFreeC = 20.0;
+  REQUIRE(fem::ThermalLoadAtNodes(load, mesh, field->temperature, &err));
+  const fem::FemResults r = Static(mesh, sup, field);
+  for (const double vm : r.vonMises)
+    CHECK(vm < 1e-6);
+  // u_x = alpha ((30 - 20) x + 0.5 x^2 / 2) on the axis.
+  double tip = 0.0;
+  for (size_t n = 0; n < mesh.nodes.size(); ++n)
+    if (glm::length(mesh.nodes[n] - glm::dvec3(kL, 0, 0)) < 1e-9)
+      tip = r.displacement[n].x;
+  CHECK_THAT(tip, WithinRel(12e-6 * (10.0 * kL + 0.25 * kL * kL), 1e-9));
+}
+
+TEST_CASE("a thermal field that is one number is the uniform load",
+          "[fem][thermal]") {
+  const fem::FemMesh mesh = GenerateBoxMesh(3, 3, 3, 30, 30, 30);
+  fem::Supports sup;
+  for (int n : NodesAtPlane(mesh, 0, 0.0, 1e-9))
+    sup.fixedNodes.push_back(n);
+  fem::ThermalLoad load;
+  load.kind = fem::ThermalLoad::Kind::Field;
+  load.fieldC = "60 + 10";
+  std::string err;
+  REQUIRE(fem::ResolveThermalField(load, {}, &err));
+  auto field = std::make_shared<fem::NodalTemperature>();
+  field->stressFreeC = 20.0;
+  REQUIRE(fem::ThermalLoadAtNodes(load, mesh, field->temperature, &err));
+  const fem::FemResults a = Static(mesh, sup, field);
+  const fem::FemResults b = Static(mesh, sup, Uniform(mesh, 70.0, 20.0));
+  for (size_t n = 0; n < mesh.nodes.size(); ++n)
+    CHECK_THAT(a.vonMises[n], WithinRel(b.vonMises[n], 1e-12));
+}
+
+TEST_CASE("a thermal field is refused where it is not a temperature",
+          "[fem][thermal]") {
+  const fem::FemMesh mesh = GenerateBoxMesh(1, 1, 1, 10, 10, 10);
+  fem::ThermalLoad load;
+  load.kind = fem::ThermalLoad::Kind::Field;
+  std::vector<double> t;
+  std::string err;
+  const auto at = [&](const char* text) {
+    load.fieldC = text;
+    INFO(text);
+    REQUIRE(fem::ResolveThermalField(load, {}, &err));
+    REQUIRE_FALSE(fem::ThermalLoadAtNodes(load, mesh, t, &err));
+    return err;
+  };
+  CHECK_THAT(at("1/x_mm"), ContainsSubstring("at node") &&
+                               ContainsSubstring("division by zero"));
+  CHECK_THAT(at("20 - 100*z_mm"), ContainsSubstring("not a temperature"));
+  const auto names = [&](const char* text, const SymbolTable& symbols) {
+    load.fieldC = text;
+    err.clear();
+    CHECK_FALSE(fem::ResolveThermalField(load, symbols, &err));
+    return err;
+  };
+  CHECK_THAT(names("20 + (", {}), !ContainsSubstring("unknown"));
+  CHECK_THAT(names("20 + r_mm", {}),
+             ContainsSubstring("unknown variable 'r_mm'") &&
+                 ContainsSubstring("z_mm"));
+  CHECK_THAT(names("20 + z_mm", {{"z_mm", 4.0}}),
+             ContainsSubstring("rename the variable"));
+}
+
+TEST_CASE("a study's thermal field follows the document's variables",
+          "[fem][thermal]") {
+  Document doc;
+  REQUIRE(doc.SetParameter("base", "30"));
+  fem::Study s = NewStudy(doc);
+  s.thermalLoad.kind = fem::ThermalLoad::Kind::Field;
+  s.thermalLoad.fieldC = "base + z_mm";
+  s.thermalLoad.hasStressFree = true;
+  const uint64_t before = fem::StudyInputKey(doc, s);
+  REQUIRE(before != 0);
+  CHECK(fem::StudyInputKey(doc, s) == before);
+  // The variable's value and the text are inputs.
+  REQUIRE(doc.SetParameter("base", "31"));
+  CHECK(fem::StudyInputKey(doc, s) != before);
+  REQUIRE(doc.SetParameter("base", "30"));
+  CHECK(fem::StudyInputKey(doc, s) == before);
+  s.thermalLoad.fieldC = "base + 2*z_mm";
+  CHECK(fem::StudyInputKey(doc, s) != before);
+  // It is renamed and found as every number is; a coordinate never is.
+  fem::SimDocument sim;
+  const uint64_t id = sim.AddStudy().id;
+  sim.StudyForRun(id)->thermalLoad = s.thermalLoad;
+  CHECK(sim.FindParameterReferences("base").size() == 1);
+  CHECK(sim.FindParameterReferences("z_mm").empty());
+  CHECK(sim.RenameReferences("base", "ambient"));
+  CHECK_FALSE(sim.RenameReferences("z_mm", "height"));
+  CHECK(sim.FindStudy(id)->thermalLoad.fieldC == "ambient + 2*z_mm");
 }
 
 // ---- A bimetal strip

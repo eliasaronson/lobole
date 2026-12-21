@@ -812,6 +812,14 @@ std::string ThermalRefusal(const Study& study) {
       return "thermal_load uniform_c is a temperature, not below absolute "
              "zero";
   }
+  if (tl.kind == ThermalLoad::Kind::Field) {
+    if (!tl.hasStressFree)
+      return "a thermal_load field needs stress_free_c, the temperature the "
+             "part is stress-free at: it is not derivable from the part";
+    if (tl.fieldC.empty())
+      return "thermal_load field_c is an expression of x_mm, y_mm and z_mm, "
+             "degrees C";
+  }
   if (tl.kind == ThermalLoad::Kind::FromStudy && tl.fromStudy == 0)
     return "thermal_load from_study names the thermal study whose "
            "temperature it takes";
@@ -849,6 +857,9 @@ std::string AssemblyThermalRefusal(const Study& study) {
     return "thermal_load from_study re-solves a thermal study's heat, and an "
            "assembly study does not solve heat yet: on an assembly the "
            "thermal load is uniform, {uniform_c, stress_free_c}";
+  if (study.thermalLoad.kind == ThermalLoad::Kind::Field)
+    return "thermal_load field_c is a field in one part's frame: on an "
+           "assembly the thermal load is uniform, {uniform_c, stress_free_c}";
   return {};
 }
 
@@ -1001,6 +1012,10 @@ void Study::VisitExprs(const ExprVisitor& visit) {
              at + "/buckling_safety_factor"});
     }
   }
+  // A thermal load's field: the text alone, read at each node.
+  if (thermalLoad.kind == ThermalLoad::Kind::Field)
+    visit({thermalLoad.fieldC, thermalLoad.fieldUnused, ExprQuantity::Other,
+           kThermalFieldPath});
   if (type == AnalysisType::Topology) {
     visit({volumeFraction, ExprQuantity::Other, "volume_fraction"});
     visit({filterRadius, ExprQuantity::Length, "filter_radius"});
@@ -1013,6 +1028,8 @@ namespace {
 std::string StudyFieldWords(const Study& study, const std::string& path) {
   const size_t slash = path.find('/');
   const std::string head = path.substr(0, slash);
+  if (path == kThermalFieldPath)
+    return "thermal_load field_c";
   if (head == "refinements")
     return "refinement size";
   if (head == "loads")
@@ -1044,7 +1061,10 @@ bool EvaluateStudyExprs(Study& study, const SymbolTable& symbols,
   // is left with its last good value.
   study.VisitExprs([&](const ExprSlot& slot) {
     std::string why;
-    if (EvaluateSlot(slot, symbols, &why) || !ok)
+    const bool field = slot.Path() == kThermalFieldPath;
+    if ((field ? ResolveThermalField(study.thermalLoad, symbols, &why)
+               : EvaluateSlot(slot, symbols, &why)) ||
+        !ok)
       return;
     ok = false;
     if (error)
@@ -1052,6 +1072,87 @@ bool EvaluateStudyExprs(Study& study, const SymbolTable& symbols,
                slot.Expr() + "': " + why;
   });
   return ok;
+}
+
+namespace {
+constexpr std::array<const char*, 3> kFieldCoordinates = {"x_mm", "y_mm",
+                                                          "z_mm"};
+}
+
+bool IsFieldCoordinate(const std::string& name) {
+  return std::find(kFieldCoordinates.begin(), kFieldCoordinates.end(), name) !=
+         kFieldCoordinates.end();
+}
+
+bool ResolveThermalField(ThermalLoad& load, const SymbolTable& symbols,
+                         std::string* why) {
+  load.fieldVariables.clear();
+  const auto fail = [&](const std::string& m) {
+    if (why)
+      *why = m;
+    return false;
+  };
+  const auto compiled = ExpressionEngine::Default().Compile(load.fieldC);
+  if (!compiled)
+    return fail(compiled.error().message);
+  for (const std::string& name : (*compiled)->Dependencies()) {
+    const auto it = symbols.find(name);
+    if (IsFieldCoordinate(name)) {
+      // Either reading would be plausible, so neither is taken.
+      if (it != symbols.end())
+        return fail("'" + name +
+                    "' is a node's coordinate here and also a variable of "
+                    "this document: rename the variable");
+      continue;
+    }
+    if (it == symbols.end())
+      return fail("unknown variable '" + name +
+                  "': a field reads x_mm, y_mm and z_mm (a node's "
+                  "coordinates in the part's frame) and the document's "
+                  "variables");
+    load.fieldVariables.emplace_back(name, it->second);
+  }
+  return true;
+}
+
+bool ThermalLoadAtNodes(const ThermalLoad& load, const FemMesh& mesh,
+                        std::vector<double>& temperature, std::string* error) {
+  if (load.kind != ThermalLoad::Kind::Field) {
+    temperature.assign(mesh.nodes.size(), load.uniformC);
+    return true;
+  }
+  const auto fail = [&](const std::string& m) {
+    if (error)
+      *error = "field_c '" + load.fieldC + "': " + m;
+    return false;
+  };
+  const auto compiled = ExpressionEngine::Default().Compile(load.fieldC);
+  if (!compiled)
+    return fail(compiled.error().message);
+  SymbolTable symbols(load.fieldVariables.begin(), load.fieldVariables.end());
+  temperature.clear();
+  temperature.reserve(mesh.nodes.size());
+  for (size_t n = 0; n < mesh.nodes.size(); ++n) {
+    const glm::dvec3& p = mesh.nodes[n];
+    for (int k = 0; k < 3; ++k)
+      symbols[kFieldCoordinates[k]] = p[k];
+    const auto t = (*compiled)->Evaluate(symbols);
+    if (t && std::isfinite(*t) && *t >= kAbsoluteZeroC) {
+      temperature.push_back(*t);
+      continue;
+    }
+    char at[160];
+    std::snprintf(at, sizeof at, "at node %zu (%.6g, %.6g, %.6g) mm ", n + 1,
+                  p.x, p.y, p.z);
+    if (!t)
+      return fail(at + ("it has no value: " + t.error().message));
+    char value[64];
+    std::snprintf(value, sizeof value, "it is %.6g C", *t);
+    return fail(at + (std::string(value) +
+                      ", not a temperature (finite, not below absolute "
+                      "zero)"));
+  }
+  return true;
 }
 
 bool LoadRegion::Contains(const glm::dvec3& p) const {
@@ -4456,9 +4557,10 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
       if (jb.thermalLoad.On()) {
         field = std::make_shared<NodalTemperature>();
         field->stressFreeC = jb.thermalLoad.stressFreeC;
-        if (jb.thermalLoad.kind == ThermalLoad::Kind::Uniform) {
-          field->temperature.assign(jb.mesh.nodes.size(),
-                                    jb.thermalLoad.uniformC);
+        if (jb.thermalLoad.kind != ThermalLoad::Kind::FromStudy) {
+          if (!ThermalLoadAtNodes(jb.thermalLoad, jb.mesh, field->temperature,
+                                  &err))
+            return fail("body '" + jb.bodyName + "': the thermal load: " + err);
         } else {
           HeatSolution hs;
           if (opts.solving)

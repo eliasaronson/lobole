@@ -525,27 +525,35 @@ std::optional<fem::StudyMaterial> StudyMaterialOf(const json& v) {
 }
 
 // set_study's thermal_load: {from_study, stress_free_c?}, {uniform_c,
-// stress_free_c}, or null. A from_study that names no thermal study of the
-// part is refused here, naming those it has; on an assembly (no `doc`) a
-// from_study is refused outright, since an assembly solves no heat.
+// stress_free_c}, {field_c, stress_free_c}, or null. A field is read against
+// `symbols` here, so one that does not parse or names nothing is refused. A
+// from_study that names no thermal study of the part is refused here, naming
+// those it has; on an assembly (no `doc`) a from_study is refused outright,
+// since an assembly solves no heat.
 fem::ThermalLoad ThermalLoadOf(const json& v, const fem::SimDocument* doc,
-                               uint64_t self) {
+                               uint64_t self, const SymbolTable& symbols) {
   fem::ThermalLoad tl;
   if (v.is_null())
     return tl;
   if (!v.is_object())
     throw std::runtime_error(
         "thermal_load is {from_study, stress_free_c?} (a thermal study's "
-        "temperature), {uniform_c, stress_free_c}, or null for none");
+        "temperature), {uniform_c, stress_free_c}, {field_c, "
+        "stress_free_c}, or null for none");
   for (const auto& [key, _] : v.items())
-    if (key != "from_study" && key != "uniform_c" && key != "stress_free_c")
+    if (key != "from_study" && key != "uniform_c" && key != "field_c" &&
+        key != "stress_free_c")
       throw std::runtime_error("thermal_load does not take `" + key +
-                               "`; it takes from_study, uniform_c and "
-                               "stress_free_c");
-  if (v.contains("from_study") == v.contains("uniform_c"))
+                               "`; it takes from_study, uniform_c, field_c "
+                               "and stress_free_c");
+  if (v.contains("from_study") + v.contains("uniform_c") +
+          v.contains("field_c") !=
+      1)
     throw std::runtime_error("thermal_load is EITHER {from_study} (a thermal "
                              "study's temperature) OR {uniform_c, "
-                             "stress_free_c} (one temperature everywhere)");
+                             "stress_free_c} (one temperature everywhere) OR "
+                             "{field_c, stress_free_c} (an expression of "
+                             "x_mm, y_mm and z_mm)");
   const auto number = [&](const char* key) {
     if (!v.at(key).is_number())
       throw std::runtime_error(std::string("thermal_load ") + key +
@@ -573,6 +581,18 @@ fem::ThermalLoad ThermalLoadOf(const json& v, const fem::SimDocument* doc,
           " is not a thermal study of this part (it has: " +
           (names.empty() ? "none" : names) + ")");
     }
+  } else if (v.contains("field_c")) {
+    if (!v.at("field_c").is_string())
+      throw std::runtime_error(
+          "thermal_load field_c is the text of an expression of x_mm, y_mm "
+          "and z_mm, degrees C (one temperature everywhere is uniform_c)");
+    tl.kind = fem::ThermalLoad::Kind::Field;
+    tl.fieldC = v.at("field_c").get<std::string>();
+    std::string why;
+    if (!fem::ResolveThermalField(tl, symbols, &why))
+      throw std::runtime_error("thermal_load field_c '" + tl.fieldC +
+                               "': " + why);
+    tl.fieldVariables.clear(); // read again at each run
   } else {
     tl.kind = fem::ThermalLoad::Kind::Uniform;
     tl.uniformC = number("uniform_c");
@@ -1520,6 +1540,8 @@ StudyRow StudyRowOf(Host& host, const fem::Study& s) {
     StudyThermalLoadRow t;
     if (s.thermalLoad.kind == fem::ThermalLoad::Kind::FromStudy)
       t.from_study = s.thermalLoad.fromStudy;
+    else if (s.thermalLoad.kind == fem::ThermalLoad::Kind::Field)
+      t.field_c = s.thermalLoad.fieldC;
     else
       t.uniform_c = s.thermalLoad.uniformC;
     if (s.thermalLoad.hasStressFree)
@@ -1836,8 +1858,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "in mm). A load's `magnitude` is N for a force, remote or bearing load "
      "and MPa for a pressure (a torque's is `torque_nmm`); `fix_rotation` is "
      "a pin's flag, no unit; `thermal_load` is a structural study's "
-     "temperature field, `uniform_c` and `stress_free_c` in degrees C or "
-     "`from_study`, the thermal study whose field it takes.",
+     "temperature field, `uniform_c` and `stress_free_c` in degrees C, "
+     "`field_c` the expression that gives degrees C from x_mm, y_mm and "
+     "z_mm, or `from_study`, the thermal study whose field it takes.",
      "simulation?:int|string", remote::ReadOnly, remote::Returns<StudyList>()},
     {"set_study",
      "Edit study settings (mesh size, materials, solver options). mesh_size "
@@ -1941,7 +1964,11 @@ static constexpr MethodDoc SimulationMethods[] = {
      "the same bodies; stress_free_c, degrees C, defaults to its one "
      "convection ambient and is required when it has none or several), or "
      "{uniform_c, stress_free_c} (degrees C, one temperature everywhere), "
-     "or null for none. The thermal strain is alpha (T - T0) with the "
+     "or {field_c, stress_free_c}, field_c the text of an expression giving "
+     "degrees C at a point from x_mm, y_mm and z_mm (its coordinates in the "
+     "part's frame) and the document's variables, read at every node "
+     "(\"20 + 0.5*z_mm\"), or null for none. The thermal strain is alpha (T - "
+     "T0) with the "
      "material's expansion coefficient (one without is refused, naming the "
      "materials that have one); every load case carries it, as gravity is. "
      "Refused on any other study (thermal buckling is not solved yet), with "
@@ -1950,7 +1977,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(docs/simulation/README.md#the-thermal-load-on-a-static-study). On an "
      "ASSEMBLY study only the uniform form is taken: each meshed or bonded "
      "member expands by its own material's coefficient (a bimetal), and "
-     "from_study is refused, since an assembly solves no heat "
+     "from_study is refused, since an assembly solves no heat, and "
+     "field_c, which is one part's "
      "(docs/simulation/README.md#a-thermal-load-on-an-assembly). A "
      "THERMAL study takes converge (on its peak temperature rise) and "
      "solver (calculix solves it with *HEAT TRANSFER as a cross-check), and "
@@ -2862,9 +2890,11 @@ static constexpr MethodDoc SimulationMethods[] = {
      "at -- a stress component at a named point "
      "(docs/simulation/reference-cases.md). Refused on a stale or unrun "
      "study, a modal or topology one, and an at_mm that is not three "
-     "finite numbers.",
+     "finite numbers. `surface` says which of a shell's surfaces the "
+     "stresses are of, as set_result_display's does: worst (default), top, "
+     "mid or bottom; refused where the body was solved as tets.",
      "at_mm?:number[3], case?:int|string, id?:int, study?:int, "
-     "simulation?:int|string",
+     "surface?:string, simulation?:int|string",
      remote::ReadOnly, remote::Returns<StudySample>()},
     {"set_topo_ghost", "Toggle the topology-optimization ghost overlay.",
      "on?:bool, study:int, simulation?:int|string", remote::NoFlags,
@@ -2902,6 +2932,23 @@ std::span<const MethodDoc> SimulationMethodDocs() { return SimulationMethods; }
 
 namespace {
 
+// Which of a shell's surfaces `surface` names (docs/simulation/README.md
+// #shell-studies).
+fem::ShellSurface ShellSurfaceOf(const json& v) {
+  const std::string w = v.is_string() ? v.get<std::string>() : "";
+  if (w == "worst")
+    return fem::ShellSurface::Worst;
+  if (w == "top")
+    return fem::ShellSurface::Top;
+  if (w == "mid")
+    return fem::ShellSurface::Mid;
+  if (w == "bottom")
+    return fem::ShellSurface::Bottom;
+  throw std::runtime_error("surface is worst, top, mid or bottom (a "
+                           "shell result's); got " +
+                           v.dump());
+}
+
 // sample_study: the fields at the solved surface's node nearest a point.
 StudySample SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
   ui::ReapBackgroundJobs(state);
@@ -2921,6 +2968,9 @@ StudySample SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
   const glm::dvec3 at = remote::Vec3Param(p.at("at_mm"), "at_mm");
   if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z))
     throw std::runtime_error("at_mm is three finite numbers");
+  const fem::ShellSurface surface = p.contains("surface")
+                                        ? ShellSurfaceOf(p.at("surface"))
+                                        : fem::ShellSurface::Worst;
   const fem::StudyRuntime* rt = host.Results(id);
   if (!rt)
     throw std::runtime_error("study has not been run");
@@ -2955,6 +3005,10 @@ StudySample SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
                                           {0, 3}, {1, 3}, {2, 3}};
       for (int k = 0; k < 6; ++k)
         N[4 + k] = 4.0 * L[kEdge[k][0]] * L[kEdge[k][1]];
+      if (surface != fem::ShellSurface::Worst)
+        throw std::runtime_error(
+            "surface is a shell's; the point is in body '" + b.bodyName +
+            "', solved as tets");
       const fem::FemResults& r = b.Case(caseIdx);
       const size_t n = mesh.nodes.size();
       StudySample out;
@@ -3018,6 +3072,19 @@ StudySample SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
     out.stress_mpa = r.stress[node];
   if (static_cast<size_t>(node) < r.vonMises.size())
     out.von_mises_mpa = r.vonMises[node];
+  if (surface != fem::ShellSurface::Worst) {
+    const size_t n = static_cast<size_t>(node);
+    if (n >= r.stressTop.size() || n >= r.stressBottom.size())
+      throw std::runtime_error("surface is a shell's; body '" + best->bodyName +
+                               "' was solved as tets");
+    fem::Stress st =
+        surface == fem::ShellSurface::Top ? r.stressTop[n] : r.stressBottom[n];
+    if (surface == fem::ShellSurface::Mid)
+      for (int k = 0; k < 6; ++k)
+        st[k] = 0.5 * (r.stressTop[n][k] + r.stressBottom[n][k]);
+    out.stress_mpa = st;
+    out.von_mises_mpa = fem::shell::VonMises(st);
+  }
   if (static_cast<size_t>(node) < r.temperature.size())
     out.temperature_c = r.temperature[node];
   if (static_cast<size_t>(node) < r.plasticStrain.size())
@@ -5690,8 +5757,9 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       // Thermal expansion under a temperature field
       // (docs/simulation/README.md#the-thermal-load-on-a-static-study).
       if (p.contains("thermal_load"))
-        s.thermalLoad = ThermalLoadOf(
-            p.at("thermal_load"), host.IsAssembly() ? nullptr : host.sim, s.id);
+        s.thermalLoad = ThermalLoadOf(p.at("thermal_load"),
+                                      host.IsAssembly() ? nullptr : host.sim,
+                                      s.id, host.Symbols());
       // The study's own material
       // (docs/simulation/README.md#a-study-states-its-own-material).
       if (p.contains("material"))
@@ -5814,7 +5882,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     return remote::Answer(ExportStudyInp(state, host, p));
   }
   if (m == "sample_study") {
-    // rpc-params: id, study, at_mm, case
+    // rpc-params: id, study, at_mm, case, surface
     return remote::Answer(SampleStudy(state, host, p));
   }
   // A face a feature suppressed for the analysis made is not in the shape
@@ -7448,22 +7516,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     }
     // A shell result's surface (docs/simulation/README.md#shell-studies).
     std::optional<fem::ShellSurface> surface;
-    if (p.contains("surface")) {
-      const json& v = p.at("surface");
-      const std::string w = v.is_string() ? v.get<std::string>() : "";
-      if (w == "worst")
-        surface = fem::ShellSurface::Worst;
-      else if (w == "top")
-        surface = fem::ShellSurface::Top;
-      else if (w == "mid")
-        surface = fem::ShellSurface::Mid;
-      else if (w == "bottom")
-        surface = fem::ShellSurface::Bottom;
-      else
-        throw std::runtime_error("surface is worst, top, mid or bottom (a "
-                                 "shell result's); got " +
-                                 v.dump());
-    }
+    if (p.contains("surface"))
+      surface = ShellSurfaceOf(p.at("surface"));
     std::optional<float> deformScale, threshold;
     std::optional<int> mode, caseIndex;
     // Float on the display side: a scale past its range would be infinity,

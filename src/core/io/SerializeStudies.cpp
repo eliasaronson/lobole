@@ -264,6 +264,8 @@ json StudyToJson(const fem::Study& s) {
     json t = json::object();
     if (tl.kind == fem::ThermalLoad::Kind::FromStudy)
       t["from_study"] = tl.fromStudy;
+    else if (tl.kind == fem::ThermalLoad::Kind::Field) // vNEXT
+      t["field_c"] = tl.fieldC;
     else
       t["uniform_c"] = tl.uniformC;
     if (tl.hasStressFree)
@@ -704,13 +706,17 @@ fem::Study StudyFromJson(const json& j) {
   }
   if (j.contains("thermal_load")) { // v212
     const json& t = j.at("thermal_load");
-    readctx::RefuseUnknownKeys(t, {"from_study", "uniform_c", "stress_free_c"},
-                               "study thermal_load");
+    readctx::RefuseUnknownKeys(
+        t, {"from_study", "uniform_c", "field_c", "stress_free_c"},
+        "study thermal_load");
     fem::ThermalLoad& tl = s.thermalLoad;
-    if (t.contains("from_study") == t.contains("uniform_c"))
+    if (t.contains("from_study") + t.contains("uniform_c") +
+            t.contains("field_c") !=
+        1)
       throw std::runtime_error("study " + std::to_string(s.id) +
-                               ": thermal_load is {from_study} or "
-                               "{uniform_c, stress_free_c}");
+                               ": thermal_load is {from_study}, "
+                               "{uniform_c, stress_free_c} or "
+                               "{field_c, stress_free_c}");
     const auto number = [&](const char* key) {
       if (!t.at(key).is_number())
         throw std::runtime_error("study thermal_load " + std::string(key) +
@@ -720,6 +726,12 @@ fem::Study StudyFromJson(const json& j) {
     if (t.contains("from_study")) {
       tl.kind = fem::ThermalLoad::Kind::FromStudy;
       tl.fromStudy = t.at("from_study").get<uint64_t>();
+    } else if (t.contains("field_c")) { // vNEXT
+      if (!t.at("field_c").is_string())
+        throw std::runtime_error("study thermal_load field_c is the text of "
+                                 "an expression");
+      tl.kind = fem::ThermalLoad::Kind::Field;
+      tl.fieldC = t.at("field_c").get<std::string>();
     } else {
       tl.kind = fem::ThermalLoad::Kind::Uniform;
       tl.uniformC = number("uniform_c");

@@ -1,0 +1,7 @@
+{
+  "subject": {"kind": "part", "document": 2,
+              "name": "Cylinder, taper and sphere"},
+  "studies": [[3, "Hotter with the radius and the height", true]],
+  "thermal_fields": [[3, "(sqrt(x_mm^2 + y_mm^2) + z_mm) / 1000", 0.0]],
+  "next_id_above": 4
+}

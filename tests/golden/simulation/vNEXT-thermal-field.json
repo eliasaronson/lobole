@@ -1,0 +1,36 @@
+{
+  "format": "designer-document",
+  "version": 309,
+  "kind": "simulation",
+  "subject": {
+    "kind": "part",
+    "document": 2,
+    "name": "Cylinder, taper and sphere"
+  },
+  "mesh": {
+    "size": 4.0
+  },
+  "studies": [
+    {
+      "id": 3,
+      "loads": [
+        {
+          "face": {
+            "element": "1/face1",
+            "feature_id": 1
+          },
+          "id": 4,
+          "magnitude": 0.0,
+          "type": "fixed"
+        }
+      ],
+      "mesh_size": 0.0,
+      "name": "Hotter with the radius and the height",
+      "thermal_load": {
+        "field_c": "(sqrt(x_mm^2 + y_mm^2) + z_mm) / 1000",
+        "stress_free_c": 0.0
+      },
+      "type": "Study"
+    }
+  ]
+}

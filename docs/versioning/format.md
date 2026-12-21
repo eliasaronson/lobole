@@ -448,6 +448,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | **A thermal load that is a field of position** ([the thermal load](../simulation/README.md#the-thermal-load-on-a-static-study)): a static study's `thermal_load` may be `{field_c, stress_free_c}`, `field_c` the text of an expression of `x_mm`, `y_mm` and `z_mm` (a node's coordinates in the part's frame) and the document's variables. Exactly one of `from_study`, `uniform_c` and `field_c` is there. Golden `vNEXT-thermal-field`. |
 
 ## Paths in a project
 

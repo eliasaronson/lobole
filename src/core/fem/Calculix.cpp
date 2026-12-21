@@ -1778,8 +1778,10 @@ bool WriteStudyDeck(const StudyJobInput& in, size_t body, size_t caseIndex,
   if (jb.thermalLoad.On()) {
     auto field = std::make_shared<NodalTemperature>();
     field->stressFreeC = jb.thermalLoad.stressFreeC;
-    if (jb.thermalLoad.kind == ThermalLoad::Kind::Uniform) {
-      field->temperature.assign(jb.mesh.nodes.size(), jb.thermalLoad.uniformC);
+    if (jb.thermalLoad.kind != ThermalLoad::Kind::FromStudy) {
+      if (!ThermalLoadAtNodes(jb.thermalLoad, jb.mesh, field->temperature,
+                              &err))
+        return fail("the thermal load: " + err);
     } else {
       HeatSolution hs;
       if (!SolveHeat(jb.mesh, mats, jb.heat, SolveOptions{}, hs, &err))
