@@ -80,6 +80,9 @@ public:
   void Stop();
   bool IsRunning() const { return m_running; }
 
+  // Whether a request answered later holds marks into the undo histories
+  // (EditMarks): they are not trimmed meanwhile (ui::TrimUndoHistory).
+  bool HoldsUndoMarks() const { return !m_parked.empty(); }
   // Main-thread pump: executes queued requests against the app state.
   // Returns the tick's remote activity: requests executed, plus one while an
   // async job (ui action / screenshot / sheet render) is still in flight —

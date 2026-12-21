@@ -217,7 +217,7 @@ struct RouteSession {
   // another.
   struct LiveOwner {
     uint64_t project = 0, slot = 0;
-    size_t undo = 0, redo = 0;
+    uint64_t undo = 0, redo = 0; // the top steps' stamps
     bool operator==(const LiveOwner&) const = default;
   } liveOwner;
   // The workers, made at the first solve asked. They end with the session:

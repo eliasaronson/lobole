@@ -106,6 +106,23 @@ def main():
         expect(len(occs) == 4 and mates == 1,
                f"redo puts the joint back: {occs}, {mates} mate(s)")
         del lo
+
+        # The history is held to `undo_memory_mb`
+        # (docs/ui/README.md#how-far-undo-goes): a session of many steps
+        # keeps the newest, and `undo` says when there are no more.
+        a.call("set_settings", undo_memory_mb=0.1)
+        a.call("new_project")
+        a.call("add_part", name="moved")
+        a.call("add_assembly", name="session")
+        block = a.call("add_occurrence", part="moved", name="block")["id"]
+        for x in range(1, 201):
+            a.call("set_occurrence_transform", id=block,
+                   transform={"position": [x, 0, 0]})
+        steps = 0
+        while a.undo()["can_undo"]:
+            steps += 1
+        expect(5 < steps < 150,
+               f"the newest steps of 200 are held, not all: {steps}")
         print("placement_undo_smoke: ok")
     finally:
         app.terminate()

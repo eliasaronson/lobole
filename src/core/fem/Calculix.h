@@ -115,6 +115,12 @@ uint64_t AvailableMemoryBytes();
 // test's fake tree; /proc/self/cgroup is read from `procRoot`/self/cgroup).
 uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
                                    const std::string& cgroupRoot);
+// The most this instance may ever use: the machine's memory, or the lowest
+// memory.max (or memory.high) of a cgroup it is in. 0 when the platform does
+// not say.
+uint64_t MemoryCeilingBytes();
+uint64_t MemoryCeilingBytesUnder(const std::string& procRoot,
+                                 const std::string& cgroupRoot);
 
 // The forces SolveCases applies for one case, at every node in x, y, z
 // (N): the gravity body force (`gravityAccel` mm/s^2) and the face

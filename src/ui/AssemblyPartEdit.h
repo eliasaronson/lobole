@@ -11,6 +11,7 @@
 // step (AssemblyHistory::partSteps), and undo or redo of that step replays
 // them on each part's own stack.
 
+#include "core/AssemblySnapshot.h"
 #include "core/Command.h"
 #include "core/Occurrence.h" // AssemblyDocument
 
@@ -84,7 +85,7 @@ private:
   };
   AppState& m_state;
   size_t m_asmUndo;
-  std::vector<AssemblyDocument> m_asmRedo;
+  std::vector<AssemblySnapshot> m_asmRedo;
   std::vector<uint64_t> m_asmRedoStamps;
   std::vector<Part> m_parts;
 };

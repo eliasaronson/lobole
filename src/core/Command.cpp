@@ -9,10 +9,11 @@
 #include <algorithm>
 #include <set>
 
-uint64_t NextActionStamp() {
-  static uint64_t clock = 0;
-  return ++clock;
+namespace {
+uint64_t g_actionClock = 0;
 }
+uint64_t NextActionStamp() { return ++g_actionClock; }
+uint64_t LastActionStamp() { return g_actionClock; }
 
 AddFeatureCommand::AddFeatureCommand(std::unique_ptr<Feature> feature)
     : m_feature(std::move(feature)) {
@@ -713,6 +714,67 @@ std::string CommandStack::UndoDescription() const {
 
 std::string CommandStack::RedoDescription() const {
   return m_redo.empty() ? std::string() : m_redo.back()->Description();
+}
+
+size_t HeapBytes(const nlohmann::json& j) {
+  constexpr size_t kMapNode = 48; // what a std::map keeps beside each entry
+  size_t n = sizeof(j);
+  if (j.is_object())
+    for (const auto& [key, value] : j.items())
+      n += kMapNode + sizeof(std::string) + key.size() + HeapBytes(value);
+  else if (j.is_array())
+    for (const auto& value : j)
+      n += HeapBytes(value);
+  else if (j.is_string())
+    n += sizeof(std::string) + j.get_ref<const std::string&>().size();
+  return n;
+}
+
+size_t HeapBytes(const Feature* feature) {
+  return feature != nullptr ? HeapBytes(DocumentIO::FeatureToJson(*feature))
+                            : 0;
+}
+
+size_t HeapBytes(const std::vector<Body>& bodies) {
+  constexpr size_t kFaceBytes = 4096;
+  size_t n = 0;
+  for (const Body& b : bodies)
+    n += sizeof(Body) + b.elementMap.names.size() * kFaceBytes;
+  return n;
+}
+
+size_t AddFeatureCommand::HeldBytes() const {
+  return HeapBytes(m_feature.get());
+}
+size_t RemoveFeatureCommand::HeldBytes() const {
+  return HeapBytes(m_removed.get());
+}
+size_t RemoveFeaturesCommand::HeldBytes() const {
+  size_t n = 0;
+  for (const auto& f : m_removed)
+    n += HeapBytes(f.get());
+  return n;
+}
+size_t ModifyFeatureCommand::HeldBytes() const {
+  return HeapBytes(m_before) + HeapBytes(m_after);
+}
+size_t RemoveConfigurationCommand::HeldBytes() const {
+  return HeapBytes(m_snapshot);
+}
+size_t ModifyConfigurationCommand::HeldBytes() const {
+  return HeapBytes(m_before) + HeapBytes(m_after);
+}
+size_t CompositeCommand::HeldBytes() const {
+  size_t n = 0;
+  for (const auto& part : m_parts)
+    n += sizeof(Command) + part->HeldBytes();
+  return n;
+}
+
+void CommandStack::DropOldest(size_t n) {
+  m_undo.erase(m_undo.begin(),
+               m_undo.begin() +
+                   static_cast<std::ptrdiff_t>(std::min(n, m_undo.size())));
 }
 
 // --- CompositeCommand --------------------------------------------------------

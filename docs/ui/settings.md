@@ -120,6 +120,7 @@ rebuilds the device in place ([the GPU choice](#the-gpu-choice)), and
 | Sharing | `git_user_name`, `git_user_email` | Next time | who a commit is by; empty = git's own configuration |
 | General | `terminal_panel` | Live | off by default ([terminal.md](terminal.md)) |
 | General | `autosave_interval` | Next time | seconds, 0 disables; the windowed app only (`--headless` and `--hidden` autosave only with `--autosave`, [autosave](../versioning/README.md#autosave-and-recovery)) |
+| General | `undo_memory_mb` | Live | MB the undo steps of all tabs may hold together, 0 (default) for a sixteenth of the memory the app may use ([how far undo goes](README.md#how-far-undo-goes)) |
 | Import | `mesh_representation` | Next time | `auto` (default), `mesh`, `recognize` or `facets`: what a new STL, OBJ, PLY or glTF import becomes when it names no `representation` ([mesh bodies](../interchange/README.md#mesh-bodies), [recognising a faceted mesh](../interchange/README.md#recognising-a-faceted-mesh)); a saved import keeps its own |
 
 Render quality and font size are not in the View menu: one control per

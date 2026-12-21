@@ -484,8 +484,9 @@ RouteSession::LiveOwner LiveOwnerNow(const AppState& state) {
   if (state.activePart >= 0 &&
       static_cast<size_t>(state.activePart) < state.parts.size())
     o.slot = state.parts[static_cast<size_t>(state.activePart)].id;
-  o.undo = state.assemblyHistory.undo.size();
-  o.redo = state.assemblyHistory.redo.size();
+  const AssemblyHistory& h = state.assemblyHistory;
+  o.undo = h.undoStamps.empty() ? 0 : h.undoStamps.back();
+  o.redo = h.redoStamps.empty() ? 0 : h.redoStamps.back();
   return o;
 }
 

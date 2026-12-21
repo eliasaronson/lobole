@@ -79,6 +79,7 @@
 #include "ui/TerminalPanel.h"
 #include "ui/Theme.h"
 #include "ui/UI.h"
+#include "ui/UndoMemory.h"
 #include "ui/UnsavedPrompt.h"
 #include "ui/ViewActions.h"
 #include <algorithm>
@@ -1846,6 +1847,8 @@ static int RunHeadless(const CommandLineArgs& args) {
     }
 
     ui::AutosaveProject(g_App, autosaver, now, /*slice=*/true);
+    if (!server.HoldsUndoMarks())
+      ui::TrimUndoHistory(g_App);
     // Up to 2 ms for jobs and autosave; a request ends it at once.
     server.WaitForRequest(std::chrono::milliseconds(2));
   }
@@ -3210,6 +3213,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       ui::PollBackgroundJobs(g_App);
       ui::AutosaveProject(g_App, autosaver, glfwGetTime(),
                           /*slice=*/true);
+      if (!remoteServer.HoldsUndoMarks())
+        ui::TrimUndoHistory(g_App);
       if (lossQuestion) {
         const startup::Question::Answer answer = lossQuestion->Poll();
         if (answer == startup::Question::Answer::Restart) {
@@ -3315,6 +3320,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       ui::PollBackgroundJobs(g_App);
       ui::AutosaveProject(g_App, autosaver, glfwGetTime(),
                           /*slice=*/true);
+      if (!remoteServer.HoldsUndoMarks())
+        ui::TrimUndoHistory(g_App);
       glfwWaitEventsTimeout(0.05);
       continue;
     }
@@ -3341,6 +3348,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     // nothing at all.
     ui::AutosaveProject(g_App, autosaver, glfwGetTime(),
                         /*slice=*/true);
+    if (!remoteServer.HoldsUndoMarks())
+      ui::TrimUndoHistory(g_App);
     // Preferences: debounced so dragging a control is one write, and never
     // during GUI tests (they run on defaults and must not touch the
     // developer's config).

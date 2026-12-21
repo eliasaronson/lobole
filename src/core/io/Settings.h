@@ -103,6 +103,9 @@ struct Settings {
 
   // General
   double autosaveInterval = 60.0; // seconds; 0 disables
+  // What the undo steps of every tab may hold together, MB; 0 is a sixteenth
+  // of the memory the app may use (ui::UndoMemoryLimit).
+  double undoMemoryMb = 0.0;
   // Off by default: a CAD app should not open with a shell in it, and the
   // panel costs a process the moment it is used (docs/ui/terminal.md).
   bool terminalPanel = false;

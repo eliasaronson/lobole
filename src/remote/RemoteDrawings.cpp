@@ -1549,7 +1549,7 @@ DrawingSheetSet EditDrawingSheet(ui::AppState& state, const RpcParams& p,
     sheet.name = p.value("name", std::string{});
     ApplySheetJson(sheet, SheetEditOf(p));
     if (const std::string why = dwg.AddSheet(sheet, index, &id); !why.empty()) {
-      state.drawingHistory.undo.pop_back(); // nothing changed
+      ui::DropDrawingSnapshot(state); // nothing changed
       throw std::runtime_error(why);
     }
     dwg.SetActiveSheet(id);
@@ -1891,8 +1891,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("the active document is not a drawing");
     ui::SnapshotDrawing(state);
     if (!state.drawing->RemoveView(p.at("id").get<uint64_t>())) {
-      state.drawingHistory.undo
-          .pop_back(); // nothing changed; drop the snapshot
+      ui::DropDrawingSnapshot(state); // nothing changed
       throw std::runtime_error("no such view");
     }
     ui::ReassembleDrawingViews(state); // drop the removed view's geometry
@@ -2587,7 +2586,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("the active document is not a drawing");
     ui::SnapshotDrawing(state);
     if (!state.drawing->RemoveDim(p.at("id").get<uint64_t>())) {
-      state.drawingHistory.undo.pop_back();
+      ui::DropDrawingSnapshot(state);
       throw std::runtime_error("no such dimension");
     }
     return remote::Answer(ProjectEdit{});

@@ -671,7 +671,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "part?:string|int", remote::ReadOnly | remote::BuildAware,
      remote::Returns<remote::GetStateAnswer>()},
     {"undo",
-     "Undo one step (assembly snapshot history on an assembly tab). On a "
+     "Undo one step (assembly snapshot history on an assembly tab). The "
+     "history is bounded by memory (setting `undo_memory_mb`): the oldest "
+     "steps go first, and `can_undo` is false once none is left. On a "
      "part tab the answer carries the bodies' `digest` (as add_feature's: "
      "each body's volume and bbox, and the delta), `feature_count` and the "
      "part's `revision`, so what the step gave back needs no get_state.",

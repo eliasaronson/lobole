@@ -594,6 +594,7 @@ struct SettingsValues {
   std::string ssao;
   bool terminal_panel;
   double ui_font_scale;
+  double undo_memory_mb;
   SettingsWindow window;
   bool zoom_to_cursor;
 };
@@ -603,7 +604,7 @@ LOBOLE_RESULT(SettingsValues, autosave_interval, calculix_path, converge_auto_s,
               nav_orbit, nav_orbit_centre, nav_orbit_speed, nav_pan,
               nav_pan_speed, nav_preset, nav_roll, nav_zoom, nav_zoom_speed,
               settings_format, shadow_map, shadows, ssao, terminal_panel,
-              ui_font_scale, window, zoom_to_cursor)
+              ui_font_scale, undo_memory_mb, window, zoom_to_cursor)
 
 // get_settings: the values, where they are saved, and the GPUs gpu_device
 // may name.

@@ -17,6 +17,8 @@
 // top-of-stack stamps lets the global Undo route to whichever source the user
 // most recently touched, without merging their separate stacks (Phase V).
 uint64_t NextActionStamp();
+// The last one drawn.
+uint64_t LastActionStamp();
 
 // A reversible edit of the Document. Every model modification — from the
 // GUI, scripts, or an AI assistant — goes through a Command so that undo,
@@ -41,6 +43,11 @@ public:
   uint64_t CausedBuild() const { return m_causedBuild; }
   void SetCausedBuild(uint64_t serial) { m_causedBuild = serial; }
 
+  // About how much memory it holds beyond itself: a feature taken out of the
+  // document, an edit's before and after. 0 for the few numbers of most
+  // (docs/ui/README.md#how-far-undo-goes).
+  virtual size_t HeldBytes() const { return 0; }
+
   // A feature was put into the document at index `at` (`delta` +1), or the
   // one there taken out (-1), by something that is not on this stack: an
   // assembly's write of a part's Opening feature
@@ -64,6 +71,13 @@ private:
   uint64_t m_causedBuild = 0;
 };
 
+// About what a JSON value, or a feature no document holds, takes on the heap.
+size_t HeapBytes(const nlohmann::json& j);
+size_t HeapBytes(const Feature* feature);
+// Bodies nothing else holds: B-Reps, a few kB a face with the edges and
+// curves round it.
+size_t HeapBytes(const std::vector<Body>& bodies);
+
 class AddFeatureCommand : public Command {
 public:
   explicit AddFeatureCommand(std::unique_ptr<Feature> feature);
@@ -71,6 +85,7 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override;
   void ShiftFeatureIndices(size_t at, int delta) override {
     ShiftIndex(m_index, at, delta);
   }
@@ -90,6 +105,7 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override;
   void ShiftFeatureIndices(size_t at, int delta) override {
     ShiftIndex(m_index, at, delta);
   }
@@ -113,6 +129,7 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override;
   void ShiftFeatureIndices(size_t at, int delta) override {
     for (size_t& i : m_indices)
       ShiftIndex(i, at, delta);
@@ -162,6 +179,7 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override;
   void ShiftFeatureIndices(size_t at, int delta) override {
     ShiftIndex(m_index, at, delta);
   }
@@ -492,6 +510,7 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override;
 
 private:
   uint64_t m_id;
@@ -509,6 +528,7 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override;
 
 private:
   std::string m_description;
@@ -546,6 +566,7 @@ public:
   }
 
   size_t Size() const { return m_parts.size(); }
+  size_t HeldBytes() const override;
 
 private:
   std::vector<std::unique_ptr<Command>> m_parts;
@@ -618,6 +639,19 @@ public:
 
   std::string UndoDescription() const;
   std::string RedoDescription() const;
+
+  // Its steps, oldest action first, each with its stamp and about what it
+  // holds; and dropping the oldest `n` undo steps, or every redo step
+  // (ui::TrimUndoHistory). Nothing may hold a depth or a RedoMark across a
+  // drop.
+  const std::vector<std::unique_ptr<Command>>& UndoSteps() const {
+    return m_undo;
+  }
+  const std::vector<std::unique_ptr<Command>>& RedoSteps() const {
+    return m_redo;
+  }
+  void DropOldest(size_t n);
+  void DropRedo() { m_redo.clear(); }
 
   // Command::ShiftFeatureIndices over every command it holds, undo and redo.
   void ShiftFeatureIndices(size_t at, int delta);

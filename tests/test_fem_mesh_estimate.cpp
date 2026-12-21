@@ -385,6 +385,11 @@ TEST_CASE("The instance's memory is its cgroup's when it runs under one",
         "2000000000\n");
   CHECK(fem::AvailableMemoryBytesUnder(proc.string(), cg.string()) ==
         1000000000ull);
+  // The most it may ever use: the tightest limit, whatever is used of it.
+  CHECK(fem::MemoryCeilingBytesUnder(proc.string(), cg.string()) ==
+        3000000000ull);
+  CHECK(fem::MemoryCeilingBytesUnder(proc.string(), root.string()) ==
+        32000000ull * 1024);
   // And the machine's when it has less than any cgroup leaves.
   write(proc / "meminfo", "MemAvailable:     500000 kB\n");
   CHECK(fem::AvailableMemoryBytesUnder(proc.string(), cg.string()) ==

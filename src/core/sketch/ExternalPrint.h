@@ -31,6 +31,7 @@ struct ElementPrint {
   std::string shape;
   double size = 0.0;        // an edge's length (mm), a face's area (mm²)
   glm::dvec3 centroid{0.0}; // its centre of mass (mm): a circle's centre
+  bool operator==(const ElementPrint&) const = default;
 };
 
 // Whether `name` is an imported file's own element, unchanged since: the

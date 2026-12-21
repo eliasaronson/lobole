@@ -64,6 +64,9 @@ public:
         if (!f->GetWarning().empty())
           warnings[f->GetId()] = f->GetWarning();
     }
+    size_t HeldBytes() const {
+      return HeapBytes(recipe) + HeapBytes(stamp) + HeapBytes(bodies);
+    }
   };
   UpdateCommand(const Document& before, const Document& after, Json stamp)
       : before_(before), after_(after) {
@@ -82,6 +85,9 @@ public:
     return true;
   }
   void Undo(Document& doc) override { Apply(doc, before_); }
+  size_t HeldBytes() const override {
+    return before_.HeldBytes() + after_.HeldBytes();
+  }
 
 private:
   Snapshot before_, after_;

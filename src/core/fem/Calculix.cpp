@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -35,6 +36,12 @@
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <sys/sysctl.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -242,27 +249,27 @@ uint64_t CgroupReclaimable(const std::filesystem::path& dir) {
 
 } // namespace
 
-uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
-                                   const std::string& cgroupRoot) {
-  namespace fs = std::filesystem;
-  uint64_t best = 0;
-  {
-    std::ifstream in(fs::path(procRoot) / "meminfo");
-    std::string key;
-    uint64_t kb = 0;
-    std::string unit;
-    while (in >> key >> kb) {
-      std::getline(in, unit);
-      if (key == "MemAvailable:") {
-        best = kb * 1024;
-        break;
-      }
-    }
+namespace {
+
+// A line of /proc/meminfo ("MemTotal:"), bytes; 0 when it is not there.
+uint64_t MeminfoBytes(const std::string& procRoot, const std::string& line) {
+  std::ifstream in(fs::path(procRoot) / "meminfo");
+  std::string key;
+  uint64_t kb = 0;
+  std::string unit;
+  while (in >> key >> kb) {
+    std::getline(in, unit);
+    if (key == line)
+      return kb * 1024;
   }
-  // The unified hierarchy's line, "0::/user.slice/.../run-r1.scope": every
-  // cgroup from it up to the root limits the process, and the tightest
-  // headroom of any of them is what it has (an agent's instance under
-  // systemd-run -p MemoryMax=8G sees 8 GB, not the machine's).
+  return 0;
+}
+
+// `f(dir, limit)` for every cgroup that limits the process: the unified
+// hierarchy's line, "0::/user.slice/.../run-r1.scope", from it up to the
+// root, with its memory.max or the lower memory.high.
+void EachMemoryLimit(const std::string& procRoot, const std::string& cgroupRoot,
+                     const std::function<void(const fs::path&, uint64_t)>& f) {
   std::ifstream cg(fs::path(procRoot) / "self" / "cgroup");
   std::string line;
   std::string path;
@@ -270,27 +277,64 @@ uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
     if (line.rfind("0::", 0) == 0)
       path = line.substr(3);
   if (path.empty())
-    return best;
+    return;
   fs::path rel = fs::path(path).relative_path();
   for (;;) {
     const fs::path dir = fs::path(cgroupRoot) / rel;
     std::optional<uint64_t> limit = CgroupNumber(dir / "memory.max");
     if (const auto high = CgroupNumber(dir / "memory.high"))
       limit = limit ? std::min(*limit, *high) : *high;
-    if (limit) {
-      const uint64_t current = CgroupNumber(dir / "memory.current").value_or(0);
-      const uint64_t reclaimable = std::min(current, CgroupReclaimable(dir));
-      const uint64_t used = current - reclaimable;
-      const uint64_t headroom = *limit > used ? *limit - used : 0;
-      best = best == 0 ? headroom : std::min(best, headroom);
-      if (headroom == 0)
-        return 1; // known, and none: not "unknown"
-    }
+    if (limit)
+      f(dir, *limit);
     if (rel.empty() || rel == rel.root_path())
-      break;
+      return;
     rel = rel.parent_path();
   }
+}
+
+} // namespace
+
+uint64_t AvailableMemoryBytesUnder(const std::string& procRoot,
+                                   const std::string& cgroupRoot) {
+  uint64_t best = MeminfoBytes(procRoot, "MemAvailable:");
+  // The tightest headroom of any of them is what it has (an agent's instance
+  // under systemd-run -p MemoryMax=8G sees 8 GB, not the machine's).
+  EachMemoryLimit(procRoot, cgroupRoot,
+                  [&](const fs::path& dir, uint64_t limit) {
+                    const uint64_t current =
+                        CgroupNumber(dir / "memory.current").value_or(0);
+                    const uint64_t used =
+                        current - std::min(current, CgroupReclaimable(dir));
+                    // known, and none: not "unknown"
+                    const uint64_t headroom = limit > used ? limit - used : 1;
+                    best = best == 0 ? headroom : std::min(best, headroom);
+                  });
   return best;
+}
+
+uint64_t MemoryCeilingBytesUnder(const std::string& procRoot,
+                                 const std::string& cgroupRoot) {
+  uint64_t best = MeminfoBytes(procRoot, "MemTotal:");
+  EachMemoryLimit(procRoot, cgroupRoot, [&](const fs::path&, uint64_t limit) {
+    best = best == 0 ? limit : std::min(best, limit);
+  });
+  return best;
+}
+
+uint64_t MemoryCeilingBytes() {
+#if defined(__linux__)
+  return MemoryCeilingBytesUnder("/proc", "/sys/fs/cgroup");
+#elif defined(__APPLE__)
+  uint64_t bytes = 0;
+  size_t size = sizeof(bytes);
+  return sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0 ? bytes : 0;
+#elif defined(_WIN32)
+  MEMORYSTATUSEX status{};
+  status.dwLength = sizeof(status);
+  return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys : 0;
+#else
+  return 0;
+#endif
 }
 
 uint64_t AvailableMemoryBytes() {

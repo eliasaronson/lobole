@@ -900,6 +900,13 @@ void SnapshotDrawing(AppState& state) {
   state.drawingHistory.redoStamps.clear();
 }
 
+void DropDrawingSnapshot(AppState& state) {
+  if (state.drawingHistory.undo.empty())
+    return;
+  state.drawingHistory.undo.pop_back();
+  state.drawingHistory.undoStamps.pop_back();
+}
+
 namespace {
 // A snapshot keeps the version it was taken at, which an edit since may have
 // passed and a save may have stamped: restored as it is, an undo can land on

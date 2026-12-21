@@ -467,8 +467,7 @@ void CancelMateTool(AppState& state) {
   auto& tool = state.mateTool;
   if (tool.previewMateId && state.assembly) {
     state.assembly->RemoveMate(tool.previewMateId);
-    if (!state.assemblyHistory.undo.empty())
-      state.assemblyHistory.undo.pop_back(); // drop the snapshot we pushed
+    DropAssemblySnapshot(state); // the one the preview pushed
     SolveActiveAssembly(state);
   }
   tool = AppState::MateToolState{};

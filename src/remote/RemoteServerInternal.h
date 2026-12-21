@@ -172,7 +172,7 @@ struct EditMarks {
   uint64_t assemblyRevision = 0;
   uint64_t jobRevision = 0;
   size_t assemblyUndo = 0;
-  std::vector<AssemblyDocument> assemblyRedo;
+  std::vector<AssemblySnapshot> assemblyRedo;
   std::vector<uint64_t> assemblyRedoStamps;
   const void* drawing = nullptr;
   size_t drawingUndo = 0;

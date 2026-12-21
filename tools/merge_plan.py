@@ -219,7 +219,7 @@ GUI_AREAS = [
                       "src/core/Element*", "src/core/Pick*",
                       "src/core/Receipt*",
                       "src/core/Conventions*", "src/core/ModelSpace*",
-                      "src/ui/UndoGuard*"],
+                      "src/ui/Undo*"],
      MODELING + ["history", "selection", "tree"]),
     ("worm gears", ["src/core/WormGear*", "src/core/features/Worm*"],
      ["worm"]),

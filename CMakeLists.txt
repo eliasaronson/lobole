@@ -459,6 +459,7 @@ set(core_sources
     src/core/Document.cpp
     src/core/Units.cpp
     src/core/Occurrence.cpp
+    src/core/AssemblySnapshot.cpp
     src/core/BentPath.cpp
     src/core/Route.cpp
     src/core/RouteSolve.cpp
@@ -1184,6 +1185,7 @@ set(app_sources
     src/ui/SketchOverlay.cpp
     src/ui/ImportActions.cpp
     src/ui/AssemblyActions.cpp
+    src/ui/UndoMemory.cpp
     src/ui/BodyAppearance.cpp
     src/ui/StepExport.cpp
     src/ui/StlExport.cpp

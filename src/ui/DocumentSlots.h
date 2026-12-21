@@ -177,6 +177,8 @@ uint64_t PartIdByName(const AppState& state, const std::string& name);
 // Drawing-edit undo (snapshot-based, the assembly pattern; workstream 13).
 // Call SnapshotDrawing before mutating the active drawing's sheet/views/dims.
 void SnapshotDrawing(AppState& state);
+// Takes the last one back, for an edit that then changed nothing.
+void DropDrawingSnapshot(AppState& state);
 
 bool UndoDrawing(AppState& state);
 

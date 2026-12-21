@@ -98,13 +98,20 @@
 
 namespace ui {
 
+namespace {
+void PushSnapshot(std::vector<AssemblySnapshot>& steps, AssemblyDocument& doc) {
+  steps.push_back(
+      AssemblySnapshot(doc, steps.empty() ? nullptr : &steps.back()));
+}
+} // namespace
+
 void SnapshotAssembly(AppState& state) {
   if (!state.assembly)
     return;
   // One log line per undo step: the session's activity journal
   // (docs/architecture.md#crashes-and-stalls).
   LOG_INFO("edit: assembly");
-  state.assemblyHistory.undo.push_back(*state.assembly); // full-state copy
+  PushSnapshot(state.assemblyHistory.undo, *state.assembly);
   state.assemblyHistory.undoStamps.push_back(NextActionStamp());
   state.assemblyHistory.redo.clear();
   state.assemblyHistory.redoStamps.clear();
@@ -210,12 +217,12 @@ bool UndoAssembly(AppState& state) {
   if (!state.assembly || state.assemblyHistory.undo.empty())
     return false;
   LOG_INFO("undo: assembly");
-  state.assemblyHistory.redo.push_back(*state.assembly);
+  PushSnapshot(state.assemblyHistory.redo, *state.assembly);
   StepPartEdits(state, state.assemblyHistory.undoStamps.back(), true);
   state.assemblyHistory.redoStamps.push_back(
       state.assemblyHistory.undoStamps.back());
   state.assemblyHistory.undoStamps.pop_back();
-  RestoreAssembly(state, std::move(state.assemblyHistory.undo.back()));
+  RestoreAssembly(state, state.assemblyHistory.undo.back().Restore());
   state.assemblyHistory.undo.pop_back();
   state.gpu.syncedDocumentVersion =
       UINT64_MAX; // restored state may share a version
@@ -226,12 +233,12 @@ bool RedoAssembly(AppState& state) {
   if (!state.assembly || state.assemblyHistory.redo.empty())
     return false;
   LOG_INFO("redo: assembly");
-  state.assemblyHistory.undo.push_back(*state.assembly);
+  PushSnapshot(state.assemblyHistory.undo, *state.assembly);
   StepPartEdits(state, state.assemblyHistory.redoStamps.back(), false);
   state.assemblyHistory.undoStamps.push_back(
       state.assemblyHistory.redoStamps.back());
   state.assemblyHistory.redoStamps.pop_back();
-  RestoreAssembly(state, std::move(state.assemblyHistory.redo.back()));
+  RestoreAssembly(state, state.assemblyHistory.redo.back().Restore());
   state.assemblyHistory.redo.pop_back();
   state.gpu.syncedDocumentVersion = UINT64_MAX;
   return true;

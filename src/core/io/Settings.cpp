@@ -394,6 +394,20 @@ const Field kFields[] = {
      {},
      0.0f,
      3600.0f},
+    {"undo_memory_mb",
+     "General",
+     "Undo history up to",
+     "Memory the undo steps of all tabs may hold together; past it the "
+     "oldest are dropped, never the last one made. 0 is a sixteenth of the "
+     "memory the app may use.",
+     Tier::Live,
+     &Settings::undoMemoryMb,
+     {},
+     {},
+     0.0f,
+     1048576.0f,
+     1.0f,
+     "MB"},
     // What a new STL, OBJ, PLY or glTF import becomes
     // (docs/interchange/README.md#mesh-bodies); an Import that names its
     // own representation keeps it.
@@ -596,6 +610,7 @@ bool Settings::operator==(const Settings& other) const {
          ssao == other.ssao && shadowMap == other.shadowMap &&
          idleThrottle == other.idleThrottle &&
          autosaveInterval == other.autosaveInterval &&
+         undoMemoryMb == other.undoMemoryMb &&
          convergeAutoS == other.convergeAutoS &&
          terminalPanel == other.terminalPanel &&
          meshRepresentation == other.meshRepresentation &&

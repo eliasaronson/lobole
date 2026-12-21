@@ -352,6 +352,37 @@ ImGui does, and knows whose the focus is by whose input came last:
 `tests/test_scripted_focus.cpp` is the person's side, `ui_typing_smoke` the
 script's.
 
+## How far undo goes
+
+As far as its memory lets it. The undo and redo steps of every tab and of
+the project may together hold `undo_memory_mb`
+([settings](settings.md)), by default a sixteenth of the memory the app may
+use: the machine's, or the lowest cgroup limit it runs under
+(`fem::MemoryCeilingBytes`), so 2 GB on a 32 GB machine and 500 MB for an
+instance held to 8 GB. A small project keeps every step of a long session; a
+car's assembly keeps some thousands.
+
+- **The oldest action goes first**, whichever tab it was made in
+  (`ui::TrimUndoHistory`, by the action clock). A step made in two tabs at
+  once -- a fastener and the holes it drilled -- goes whole. **The newest
+  never goes**, whatever it holds. A tenth more than the limit asks is
+  dropped, so a history at its limit is not cut at every edit, and the log
+  says how many went.
+- **Nothing claims what is gone**: Undo in the menu, `can_undo` and
+  `get_state` read the histories themselves.
+- It runs once a tick, between requests, and not while a request answered
+  later holds marks into the histories (`RemoteServer::HoldsUndoMarks`): a
+  rollback counts steps from the front.
+- **What a step holds is estimated**, not measured: a command by the JSON of
+  the features it keeps (`Command::HeldBytes`), a snapshot by its objects.
+- **An assembly's steps share what an edit left alone**
+  (`AssemblySnapshot`): each occurrence and mate equal to the one in the step
+  before is held once between them. The rest of the document is copied; a
+  route's run is shared until it solves again.
+
+`tests/test_undo_memory.cpp`; `placement_undo_smoke` holds a running app to
+a limit.
+
 ## Undo of tabs and folders
 
 Every edit of saved state is an undo step, the project's own settings

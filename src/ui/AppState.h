@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/AssemblySnapshot.h"
 #include "core/AxisRef.h"
 #include "core/Command.h"
 #include "core/Document.h"
@@ -1115,12 +1116,13 @@ enum class DocKind { Part, Assembly, Drawing, Job, Simulation };
 // document/assembly/commands live in AppState (so all existing single-document
 // code is unchanged); an inactive tab stashes them here. Exactly one of
 // `doc`/`assembly` is populated, per `kind`.
-// Snapshot-based undo for an assembly tab's occurrence edits. The assembly is
-// small (a list of occurrences), so each edit pushes a full copy — simpler than
-// generalizing Command/CommandStack, which are Document-only.
+// Snapshot-based undo for an assembly tab's occurrence edits: each edit pushes
+// the document as it was, sharing what the step before it holds the same
+// (core/AssemblySnapshot.h) — simpler than generalizing Command/CommandStack,
+// which are Document-only.
 struct AssemblyHistory {
-  std::vector<AssemblyDocument> undo;
-  std::vector<AssemblyDocument> redo;
+  std::vector<AssemblySnapshot> undo;
+  std::vector<AssemblySnapshot> redo;
   // Action-clock stamps parallel to undo/redo (Phase V), so the global Undo
   // can compare this tab's most recent edit against a project-variable edit.
   std::vector<uint64_t> undoStamps;
@@ -1705,6 +1707,10 @@ struct AppState {
   // (docs/assemblies/routing.md#route-types); saved in project.json.
   std::vector<route::RouteType> projectRouteTypes;
   SymbolTable projectSymbols;
+  // TrimUndoHistory's (ui/UndoMemory.h): each step's size by its stamp, and
+  // the action clock and limit it last looked at.
+  std::unordered_map<uint64_t, size_t> undoStepBytes;
+  std::pair<uint64_t, uint64_t> undoTrimmed{0, 0};
   ProjectVarHistory projectVarHistory; // cross-tab undo for project-var edits
 
   // ImGui::IsAnyItemActive() sampled once per frame by the frame loop, right

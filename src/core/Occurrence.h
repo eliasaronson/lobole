@@ -54,6 +54,7 @@ struct InnerPose {
     return glm::translate(glm::dmat4(1.0), position) *
            glm::mat4_cast(orientation);
   }
+  bool operator==(const InnerPose&) const = default;
 };
 
 // What the last solve left broken INSIDE a flexible placement
@@ -66,6 +67,7 @@ struct InnerError {
   uint64_t id = 0;
   std::string name;
   std::string error;
+  bool operator==(const InnerError&) const = default;
 };
 
 // A mate of a flexible placement's sub-assembly as THIS placement has it
@@ -79,6 +81,7 @@ struct InnerMateDof {
   double dx = 0.0;
   double dy = 0.0;
   glm::dquat ballRotation{1.0, 0.0, 0.0, 0.0};
+  bool operator==(const InnerMateDof&) const = default;
 };
 
 // Where an attached occurrence is SEATED on its parent, by name: the planar
@@ -96,6 +99,7 @@ struct AttachSeat {
   ElementRef axis;
   std::vector<uint64_t> innerPath;
   bool IsSet() const { return face.IsSet() && axis.IsSet(); }
+  bool operator==(const AttachSeat&) const = default;
 };
 
 // How a screw's occurrence is tightened (v281,
@@ -246,6 +250,9 @@ struct Occurrence {
         return &d;
     return nullptr;
   }
+  // Every field, the transient ones too: what lets two undo steps hold one
+  // copy (core/AssemblySnapshot.h).
+  bool operator==(const Occurrence&) const = default;
 };
 
 // Where on its part a connector frame is anchored
@@ -293,6 +300,7 @@ struct ConnectorAnchor {
   // connector made now, false for one read from a file older than prints,
   // whose face may already have slipped -- printing it would bless that.
   bool takePrints = true;
+  bool operator==(const ConnectorAnchor&) const = default;
 };
 
 // One side of a mate: a frame on some occurrence of this assembly.
@@ -312,6 +320,7 @@ struct Connector {
   // FLEXIBLE unit (v129) a path that enters at a moving part mates that part
   // (ExpandFlexible re-points it).
   std::vector<uint64_t> innerPath;
+  bool operator==(const Connector&) const = default;
 };
 
 // The DOF a mate leaves open between its two connector frames. The classical
@@ -464,6 +473,7 @@ struct Mate {
   // worst hole's distance in mm (0 otherwise; docs/assemblies/solver.md
   // #pattern-mates), which its `error` quotes.
   double misalignedMm = 0.0;
+  bool operator==(const Mate&) const = default; // as Occurrence's
 };
 
 // Whether a mate's last solve left it in error. A joint held apart carries

@@ -335,7 +335,8 @@ part from it to the end on a worker, which the part adopts when it lands
 - **Undo** is a `CommandStack` of `Command`s on a part document; assembly tabs
   use snapshot undo of their occurrence list, and project-scope edits
   (variables, tables, the tabs' names and folders) a cross-tab history
-  ([ui](ui/README.md#undo-of-tabs-and-folders)).
+  ([ui](ui/README.md#undo-of-tabs-and-folders)), all of them together
+  bounded by memory ([how far undo goes](ui/README.md#how-far-undo-goes)).
 - Regeneration never crosses a document boundary. A part that needs another
   part's geometry takes a `Derived` feature: a baked snapshot of the source,
   stale when the source's version moves, refreshed only on request.
@@ -714,10 +715,11 @@ heap back (`ui::ReturnFreedHeap`, `malloc_trim(0)`) on a thread of its own,
 since a trim on the car takes 17-160 ms; one asked while another runs is
 dropped. The FS car's rack set to new values with `set_mate`, a quick still
 after each: 200 values grew the process 3.0 MB a value (3288 MB after 25,
-3815 MB after 200) and now grow it 2.0 MB a value (3116 and 3469 MB), what
-is held -- each value is an undo step, a snapshot of the whole car assembly
-(1.4 MB, with the route runs it holds), and the undo history has no depth
-limit. A [display pose](assemblies/README.md#display-poses) is no undo step
+3815 MB after 200) and then grew it 2.0 MB a value (3116 and 3469 MB), what
+was held -- each value is an undo step, then a snapshot of the whole car
+assembly. A step now shares what the edit left alone with the one before it
+(225 kB for a step of the car's assembly), and the history is
+[bounded by memory](ui/README.md#how-far-undo-goes). A [display pose](assemblies/README.md#display-poses) is no undo step
 and grows next to nothing (0.06 MB a pose over 200 of a film's shape, each
 with a still), so a film poses that way. The renderers' instance slots,
 which grew with every full resync, are bounded too ([instance

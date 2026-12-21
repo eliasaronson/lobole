@@ -6743,8 +6743,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             "''s part: remove_route {route: " + std::to_string(r.id) +
             "} removes the route and its part");
     if (!state.assembly->RemoveOccurrence(gone)) {
-      state.assemblyHistory.undo
-          .pop_back(); // nothing changed; drop the snapshot
+      ui::DropAssemblySnapshot(state); // nothing changed
       throw std::runtime_error(
           "no occurrence with id " + std::to_string(gone) +
           ". Occurrences: " + OccurrenceCandidates(*state.assembly));
@@ -7747,7 +7746,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "set_active_part (see list_parts)");
     ui::SnapshotAssembly(state);
     if (!state.assembly->RemoveMate(p.at("id").get<uint64_t>())) {
-      state.assemblyHistory.undo.pop_back(); // nothing changed; drop snapshot
+      ui::DropAssemblySnapshot(state); // nothing changed
       throw std::runtime_error("no such mate");
     }
     ui::SolveActiveAssembly(state); // freed occurrences keep their last pose
@@ -9017,7 +9016,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "set_active_part (see list_parts)");
     ui::SnapshotAssembly(state);
     if (!state.assembly->RemoveRelation(p.at("id").get<uint64_t>())) {
-      state.assemblyHistory.undo.pop_back(); // nothing changed; drop snapshot
+      ui::DropAssemblySnapshot(state); // nothing changed
       throw std::runtime_error("no such relation");
     }
     ui::SolveActiveAssembly(state);

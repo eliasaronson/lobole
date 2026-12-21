@@ -24,6 +24,9 @@ struct ElementRef {
   // what it resolves to (docs/modeling/toponaming.md#pick-counts).
   uint32_t pieces = 0;
   [[nodiscard]] bool IsSet() const { return featureId != 0; }
+  // Every field, `pieces` too: whether two are the same record, not whether
+  // they name the same element.
+  bool operator==(const ElementRef&) const = default;
 };
 
 // Stable element names ↔ volatile face indices for one body (topological
