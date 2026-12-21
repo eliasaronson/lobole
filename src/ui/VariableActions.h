@@ -46,6 +46,15 @@ struct LinkUpdate; // ui/DerivedActions.h
 // Call after any project-var edit or structural change (open/new/add part).
 void SyncProjectScope(AppState& state);
 
+// The same after an open's read, whose parts were regenerated against
+// `readWith` -- the project table as the read evaluated it: a part
+// regenerates only when it reads a value that evaluates differently now,
+// rather than every part once more
+// (docs/ui/long-operations.md#opening-a-project). The rest is
+// SyncProjectScope's: the assemblies, jobs, drawings and simulations
+// follow.
+void SyncProjectScopeAfterRead(AppState& state, const SymbolTable& readWith);
+
 // Solves again every assembly that places, directly or through a
 // sub-assembly, a part whose slot id is in `changed`
 // (docs/assemblies/README.md#assemblies-follow-their-parts), deepest first,

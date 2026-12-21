@@ -463,17 +463,53 @@ assembly's does (`fit-warm`, below). `tests/body_measures_smoke.py`.
   otherwise do: 2 s for the chess set's undersides job, sixteen
   configurations of one piece.
 
-`OpenProject` is their composition and stays synchronous for the RPC
-(`open_project`), restore, merge, branch switch and sync. The opens a person
-starts — File > Open Project, File > Open File, Open Recent, recovering
-unsaved work, and the recovery prompt's "Open saved file" — call
-`StartOpenProject` (`src/ui/OpenJob.{h,cpp}`), which runs
-`ReadProject` as an `open` job under a modal: parts done over parts to load,
-the names of the parts being built, and why they are being rebuilt. Cancel
-discards the half-read project and leaves the open one untouched, since
-nothing in `AppState` changes until the adopt. `StartOpenProject` waits up to
-300 ms (`OpenJobOptions::quietWaitMs`) before showing the modal, so a baked
-open never flashes it. The modal blocks input while it is up.
+`OpenProject` is their composition and stays synchronous for restore,
+merge, branch switch and sync. The opens a person starts — File > Open
+Project, File > Open File, Open Recent, recovering unsaved work, and the
+recovery prompt's "Open saved file" — call `StartOpenProject`
+(`src/ui/OpenJob.{h,cpp}`), which runs `ReadProject` as an `open` job under
+a modal: parts done over parts to load, the names of the parts being built,
+and why they are being rebuilt. Cancel discards the half-read project and
+leaves the open one untouched, since nothing in `AppState` changes until the
+adopt. `StartOpenProject` waits up to 300 ms
+(`OpenJobOptions::quietWaitMs`) before showing the modal, so a baked open
+never flashes it. The modal blocks input while it is up.
+
+**The RPC opens the same way.** `open_project` parks (`OpenWait`,
+`src/remote/RemoteProject.cpp`) and starts the `open` job itself, after any
+open or import already running, with no quiet wait and its failure kept for
+the caller rather than the modal (`OpenJobOptions::forCaller`); it answers
+once the job's finish has adopted the project, with what the synchronous
+open answered. Cancelled (`cancel_background_job {kind: "open"}`, or the
+modal), it is refused and the open project is as it was. While an open
+runs, a call from another connection that waits for builds waits for it too
+(`BuildGate`, [below](#calls-while-features-build)): queued behind the
+synchronous open, it answered the opened project, and it still does. On
+the FS car (`scratch/fs_ev/car.lob`, 534 parts) the RPC's open held the main
+thread for the whole read: 4.5 s with its baked geometry, 34 s with every
+part's `geometry/` removed.
+
+**The adopt is made cheap by the read.** What the adopt and the open's first
+solve asked of every part, the read now takes on its worker, which owns the
+documents until the adopt: each body's conservative box (`route::Leaves`
+bounds every body near a route), a panel's bodies before its Opening feature
+(rebuilt from the history of a part opened baked: 3.9 s of the car's adopt),
+every mate's and rider's connector frame and each mirrored part's opposite
+hand (`WarmMateFrames`: memos kept by the face's shape and on the part), the
+folder's disk stamp (`LoadedProject::diskStamp`, walked twice on the frame
+before), and each document's content hash for the saved stamp
+(`LoadedProject::readContent`, kept while the document's stamp has not
+moved). The adopt syncs the project scope without regenerating the parts
+again (`ui::SyncProjectScopeAfterRead`): only a part that reads a variable
+that evaluates differently from what the read used regenerates, where every
+part regenerated once more (all hits, 0.1-0.18 s on the car). An opening whose solve writes nothing leaves
+its gaps to be measured when asked
+([openings](../assemblies/routing.md#the-opening-feature)). On the car the
+open's longest hold is now the adopt and its stamps, 0.16-0.25 s on a busy
+machine with its baked geometry and 0.16-0.2 s without (a second connection
+pinging every 20 ms; the landings of its heavy features after it, below).
+`heavy_feature_smoke.py::open_off_the_frame` holds a 2.4 s read under a
+frame's budget, and checks the cancel and the waiting read.
 
 When parts were rebuilt because their saved geometry was refused (an older
 geometry format, a stale hash, none on disk), a menu-bar item
@@ -828,7 +864,8 @@ answer until the last build landed was 0.27 s -- the solve of the
 assembly placing those parts, after the last landing -- and it settled in
 69 s (`open/settled/fs_ev`,
 [the workloads](../performance/README.md#the-workloads)). The open's own
-read of the parts still holds the main thread for most of its 26-28 s. GUI:
+read of the parts is off the frame too
+([opening a project](#opening-a-project)). GUI:
 `direct/a_heavy_delete_face_builds_off_the_frame` (frames keep
 coming, none held), `direct/cancelling_a_heavy_delete_undoes_it`,
 `direct/cancelling_a_rebuild_leaves_it_not_built`; core:

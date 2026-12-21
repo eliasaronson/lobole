@@ -174,6 +174,16 @@ struct LoadedProject {
   // What the load kept going past (docs/versioning/README.md#a-lossy-load):
   // a file the index does not list, a saved result that does not read.
   readctx::LoadReport drops;
+  // Taken by the read, off the frame, so the adopt need not
+  // (docs/ui/long-operations.md#opening-a-project):
+  // the project variables the parts were regenerated against (container),
+  SymbolTable scopeSymbols;
+  // the folder's stamp and git head as read (F8; StampDiskState),
+  DocumentIO::ProjectStamp diskStamp;
+  std::string diskStampHead;
+  // and each part's content hash, by parts[i]: {its SaveStamp then, the
+  // hash}, {0, 0} where it was not taken (StampAllSaved).
+  std::vector<std::pair<uint64_t, uint64_t>> readContent;
 };
 
 // What the read publishes while it runs, for the progress bar. Written by

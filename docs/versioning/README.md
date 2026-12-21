@@ -810,10 +810,14 @@ What it cannot catch: a write in the same mtime tick that preserves the exact
 byte count. Coarse mtimes or clock skew on a network filesystem widen that
 window; the check degrades to "usually notices", never to "wrong".
 
-The stamp is taken in `ui::OpenProject` itself (both of its success paths:
-a single-part `.lob` returns early), in `SaveProject` after the write, and
+The stamp is taken by the open itself (both of its success paths: a
+single-part `.lob` returns early), in `SaveProject` after the write, and
 in `MarkProjectSaved` after the git commit so the app's own commit is not
-mistaken for an external write.
+mistaken for an external write. A project of several documents is stamped
+by its read, off the frame, once its documents are read, and the adopt
+installs that stamp (`LoadedProject::diskStamp`): walking the FS car's
+3400 files twice on the frame was a tenth of a second of its open
+([opening a project](../ui/long-operations.md#opening-a-project)).
 
 - **The guard.** Every save goes through `ui::SaveProject` — Ctrl+S, Save As,
   naming a version, `save_project`. When the target is the opened path and

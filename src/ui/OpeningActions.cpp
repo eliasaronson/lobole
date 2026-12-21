@@ -1381,11 +1381,18 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
       if (!o.error.empty())
         report.errored++;
     }
+    // Nothing written: the panel is as it was, and what is left between it
+    // and what passes is measured when it is asked for
+    // (EnsureOpeningReport), as a current opening's is. Measured here it
+    // was a Boolean a crossing, 0.1 s of the FS car's open on the frame,
+    // for a report nobody had asked for.
+    bool unchanged = false;
     if (g.complete) {
       std::vector<opening::Cut> cuts = g.merged.cuts;
       const bool differs = existing == nullptr
                                ? !cuts.empty()
                                : !opening::SameCuts(existing->cuts, cuts);
+      unchanged = !differs;
       if (differs) {
         if (WriteFeature(state, *live, asmSlotId, asmName, bodyId, cuts,
                          groupKey)) {
@@ -1406,7 +1413,7 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
     const uint64_t builtKey = BuiltKey(*live, bodyId);
     for (size_t k = 0; k < members.size(); k++) {
       opening::Report& rep = *g.reports[k];
-      if (built != nullptr && g.errors[k].empty())
+      if (built != nullptr && g.errors[k].empty() && !unchanged)
         MeasureGapsKept(*members[k], g.keys[k], builtKey, g.sources[k],
                         built->shape, rep);
       Opening& o = *members[k]->o;
@@ -1416,6 +1423,8 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
           o.report->crossings.size() == 1 &&
           SeatGrommet(asmDoc, *members[k], o.report->crossings.front()))
         seated++;
+      if (unchanged && o.error.empty())
+        o.report = nullptr; // its gaps unmeasured: made when asked for
     }
   }
   if (g_trial != nullptr)

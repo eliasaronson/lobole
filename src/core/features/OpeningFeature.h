@@ -66,7 +66,9 @@ class Document;
 // installed from its saved geometry does not, and its history up to there is
 // rebuilt on a copy, once: the result is kept by the chain hash of that
 // history (the regeneration cache's own key, so identical inputs, identical
-// bodies), the last few histories. Main thread. The pointer keeps a rebuilt
+// bodies), the last few histories. Any thread, on a document no other
+// thread touches meanwhile (the frame, or an open's read warming its
+// parts: ui::ReadProject). The pointer keeps a rebuilt
 // list alive; one from the cache or the document lives as long as they do.
 std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
                                                       size_t index);

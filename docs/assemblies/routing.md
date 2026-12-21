@@ -1189,6 +1189,10 @@ opens, exports and draws without the assembly.
 - On open, a feature whose `key` matches what the solve would read is
   taken as current without solving; its report is made when
   `list_openings` asks, with those of every other opening of that body.
+  So is the report of a solve that writes nothing (the same outlines from
+  other inputs: the feature keeps its key, and each open solves it once
+  more): its gaps are a Boolean a crossing, 0.1 s of the FS car's open on
+  the frame, for a report nothing had asked for.
 - Its content is the assembly's: an RPC that changes it is rolled back and
   refused naming the opening and the assembly (`ui::OpeningEditRefusal`,
   after every call and every call of a batch, beside the route part's

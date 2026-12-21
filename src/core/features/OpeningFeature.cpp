@@ -152,20 +152,26 @@ std::shared_ptr<const std::vector<Body>> BodiesBefore(const Document& doc,
     if (const std::vector<Body>* b = doc.CachedBodiesAfter(index - 1))
       return borrow(*b);
   const size_t hash = index > 0 ? doc.ChainHashAt(index - 1) : 0;
-  std::lock_guard lock(g_beforeMutex);
-  if (hash != 0)
-    for (const auto& [h, bodies] : g_before)
-      if (h == hash)
-        return bodies;
-  g_beforeRebuilds++;
+  {
+    std::lock_guard lock(g_beforeMutex);
+    if (hash != 0)
+      for (const auto& [h, bodies] : g_before)
+        if (h == hash)
+          return bodies;
+  }
+  // Rebuilt outside the lock: an open's read warms these on its workers
+  // (ui::ReadProject), and the frame's own lookup must not wait on one.
   // The document's own bodies, adopted (nothing executes), then the
   // history up to the feature: a plain copy rebuilt the whole of it first,
   // the feature and all after it included.
   const std::unique_ptr<Document> copy = Document::CopyWithGeometry(doc);
-  g_beforeExecuted += copy->LastRegenStats().executed;
+  size_t executed = copy->LastRegenStats().executed;
   copy->SetRollback(static_cast<int>(index));
-  g_beforeExecuted += copy->LastRegenStats().executed;
+  executed += copy->LastRegenStats().executed;
   auto bodies = std::make_shared<const std::vector<Body>>(copy->GetBodies());
+  std::lock_guard lock(g_beforeMutex);
+  g_beforeRebuilds++;
+  g_beforeExecuted += executed;
   if (hash != 0) {
     g_before.emplace_back(hash, bodies);
     if (g_before.size() > 8)

@@ -5,6 +5,7 @@
 #include "core/features/DerivedFeature.h"
 #include "core/features/HolePatternFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/features/OpeningFeature.h"
 #include "render/ClipPlanes.h" // kMaxClipPlanes: the sections a project holds
 #include "ui/DerivedActions.h" // RefreshLinks (the open and save gates)
 #include "ui/DocumentSlots.h"
@@ -1027,6 +1028,106 @@ void EvaluateIndexScope(const nlohmann::json& index,
   EvaluateParameterTable(params, symbols, &cells, {});
 }
 
+// A panel's bodies before its Opening feature, which the first solve of an
+// assembly that routes through it reads for every route near it
+// (route::Leaves, docs/assemblies/routing.md#a-route-through-its-opening).
+// A part opened from its saved geometry holds only its tip, so that history
+// was rebuilt in the adopt, on the frame: 3.9 s for the FS car's undertray
+// and side skirts. Rebuilt here instead, on the read's worker, which owns the
+// part's shapes; BodiesBefore keeps it by that history's chain hash.
+void WarmOpeningInputs(const Document& doc) {
+  if (doc.PendingBuild() != nullptr)
+    return; // stopped at a heavy feature: no chain hash past it yet
+  for (size_t k = 1; k < doc.FeatureCount(); k++)
+    if (dynamic_cast<const OpeningFeature*>(doc.GetFeature(k))) {
+      if (doc.CachedBodiesAfter(k - 1) == nullptr &&
+          doc.ChainHashAt(k - 1) != 0)
+        (void)BodiesBefore(doc, k);
+      return; // Leaves reads the first one only
+    }
+}
+
+// A document's fingerprint as SlotContentHash hashes it: 0 says "not known".
+uint64_t ContentHashOf(const std::string& fingerprint) {
+  const uint64_t h = std::hash<std::string>{}(fingerprint);
+  return h == 0 ? 1 : h;
+}
+
+// Every body's conservative box, which the first solve of an assembly
+// placing the part reads (route::Leaves bounds every body near a route):
+// 0.14 s of the FS car's adopt, on the frame. Taken here, on the read's
+// worker, which owns the part's shapes; the memo travels with the body
+// (and with the regeneration cache's, which the adopt's regeneration
+// copies) into the adopted part.
+void WarmBodyBoxes(const Document& doc) {
+  const auto warm = [](const std::vector<Body>& bodies) {
+    glm::dvec3 lo, hi;
+    for (const Body& b : bodies)
+      if (!b.reference && b.shape.IsValid())
+        b.shape.GetBoundingBox(lo, hi);
+  };
+  warm(doc.GetBodies());
+  // The adopt's regeneration copies the tip's bodies from the cache.
+  for (size_t k = doc.FeatureCount(); k-- > 0;)
+    if (const std::vector<Body>* cached = doc.CachedBodiesAfter(k)) {
+      warm(*cached);
+      break;
+    }
+}
+
+// What the first solve of each assembly asks of the parts it places: every
+// mate's and every rider's seat's connector frame (a face's centroid or
+// axis, an area integral) and each mirrored part's opposite hand
+// (Document::Mirrored). Both are kept -- the frames by the face's shape, the
+// hand on its part at its version -- and on the FS car they were most of the
+// adopt's solve, on the frame. Asked here, on the read's worker, of the parts
+// it owns; a configured placement is the adopt's (its copy is made from the
+// app's state).
+void WarmMateFrames(const std::vector<PartSlot>& slots) {
+  std::map<uint64_t, const Document*> parts;
+  std::map<uint64_t, const AssemblyDocument*> assemblies;
+  for (const PartSlot& s : slots) {
+    if (s.kind == DocKind::Part && s.doc)
+      parts[s.id] = s.doc.get();
+    if (s.kind == DocKind::Assembly && s.assembly)
+      assemblies[s.id] = s.assembly.get();
+  }
+  const assembly::PartResolver part = [&](uint64_t id, uint64_t configuration) {
+    const auto it = parts.find(id);
+    return configuration == 0 && it != parts.end() ? it->second : nullptr;
+  };
+  const assembly::AssemblyResolver sub =
+      [&](uint64_t id) -> const AssemblyDocument* {
+    const auto it = assemblies.find(id);
+    return it != assemblies.end() ? it->second : nullptr;
+  };
+  for (const auto& [id, a] : assemblies) {
+    for (const Occurrence& o : a->GetOccurrences())
+      if (o.mirror && o.refKind == OccurrenceRef::Part &&
+          o.configurationId == 0)
+        if (const Document* d = part(o.partId, 0))
+          try {
+            WarmBodyBoxes(d->Mirrored());
+          } catch (...) {
+            // the adopt's solve meets it again
+          }
+    for (const Mate& m : a->GetMates())
+      try {
+        (void)assembly::MateConnectorFrame(m, false, *a, part, nullptr, sub);
+        (void)assembly::MateConnectorFrame(m, true, *a, part, nullptr, sub);
+      } catch (...) {
+        // the adopt's solve says what is wrong with it
+      }
+    // The riders' seats (a screw in its hole): on a copy, whose poses and
+    // seat caches go; the frames stay in the memo.
+    try {
+      AssemblyDocument copy = *a;
+      (void)assembly::ApplyAttachments(copy, part, sub);
+    } catch (...) {
+    }
+  }
+}
+
 } // namespace
 
 static std::expected<LoadedProject, std::string>
@@ -1176,6 +1277,7 @@ ReadProjectFolder(const std::string& path, OpenProgress* progress) {
       slots.emplace_back(std::unexpected(std::string("cancelled")));
     std::vector<std::string> reasons(n);
     std::vector<readctx::LoadReport> drops(n);
+    std::vector<std::pair<uint64_t, uint64_t>> content(n, {0, 0});
     parallel::For(n, [&](size_t i) {
       if (progress && progress->cancel && progress->cancel->load())
         return;
@@ -1197,9 +1299,26 @@ ReadProjectFolder(const std::string& path, OpenProgress* progress) {
       // A part that rebuilds a heavy feature stops at it and builds it as a
       // `feature` job once adopted, cancellable on its own, rather than
       // inside the read (docs/ui/long-operations.md#heavy-features).
-      Document::BuildOffFrameScope offFrame;
       try {
-        slots[i] = ReadSlot(docs[i], i, fs::path(path), &reasons[i], scope);
+        {
+          Document::BuildOffFrameScope offFrame;
+          slots[i] = ReadSlot(docs[i], i, fs::path(path), &reasons[i], scope);
+        }
+        if (slots[i] && slots[i]->doc) {
+          WarmOpeningInputs(*slots[i]->doc);
+          WarmBodyBoxes(*slots[i]->doc);
+          content[i] = {
+              slots[i]->doc->SaveStamp(),
+              ContentHashOf(DocumentIO::DocumentFingerprint(*slots[i]->doc))};
+        } else if (slots[i] && slots[i]->assembly) {
+          content[i] = {slots[i]->assembly->SaveStamp(),
+                        ContentHashOf(DocumentIO::AssemblyFingerprint(
+                            *slots[i]->assembly))};
+        } else if (slots[i] && slots[i]->drawing) {
+          content[i] = {slots[i]->drawing->Version(),
+                        ContentHashOf(DocumentIO::DrawingFingerprint(
+                            *slots[i]->drawing))};
+        }
       } catch (const std::exception& e) {
         slots[i] = std::unexpected(std::string(e.what()));
       }
@@ -1216,6 +1335,14 @@ ReadProjectFolder(const std::string& path, OpenProgress* progress) {
     });
     if (progress && progress->cancel && progress->cancel->load())
       return std::unexpected(std::string("cancelled"));
+    out.scopeSymbols = projectSymbols;
+    out.readContent = std::move(content);
+    // The folder as read: memory and disk agree as of now (F8). Taken here
+    // rather than in the adopt, where walking the FS car's 3400 files held
+    // the frame twice (StampDiskState).
+    out.diskStamp = DocumentIO::StampProject(path);
+    if (GitVault::IsRepo(path))
+      out.diskStampHead = GitVault::HeadHash(path);
     std::set<std::string> distinctReasons;
     for (size_t i = 0; i < n; i++) {
       if (!slots[i])
@@ -1229,11 +1356,16 @@ ReadProjectFolder(const std::string& path, OpenProgress* progress) {
     }
     if (distinctReasons.size() == 1)
       out.rebuildReason = *distinctReasons.begin();
+    WarmMateFrames(out.parts);
     return out;
   } catch (const std::exception& e) {
     return std::unexpected(std::string(e.what()));
   }
 }
+
+static void StampDiskStateAs(AppState& state, const std::string& path,
+                             const DocumentIO::ProjectStamp& stamp,
+                             const std::string& head);
 
 namespace {
 // The parts the open gate brought up to date, and the project it opened:
@@ -1241,6 +1373,20 @@ namespace {
 std::pair<std::string, std::vector<uint64_t>>& TakenAtOpen() {
   static std::pair<std::string, std::vector<uint64_t>> taken;
   return taken;
+}
+// What the read took of each part and of the folder, for the stamps
+// MarkProjectOpened writes: a part's content hash, kept while its SaveStamp
+// is still the one it was taken at, and whether the adopt's disk stamp is
+// still the last one (diskGeneration).
+struct ReadAtOpen {
+  std::string path;
+  std::map<uint64_t, std::pair<uint64_t, uint64_t>> content; // slot id
+  uint64_t diskGeneration = 0;
+  bool stamped = false;
+};
+ReadAtOpen& TakenByRead() {
+  static ReadAtOpen read;
+  return read;
 }
 } // namespace
 
@@ -1254,6 +1400,7 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
   state.openDrops = loaded.drops;
   state.openDropsPath = path;
   state.lossySaveBlocked = false;
+  TakenByRead() = {}; // the container branch takes what this read took
   // The previous project's cuts are not this one's. Cleared for BOTH branches
   // here; the container branch refills them from the index below.
   ClearSections(state);
@@ -1310,6 +1457,11 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     state.assembly = nullptr;
     state.drawing = nullptr;
     state.commands = nullptr;
+    TakenByRead() = {path, {}, 0, false};
+    for (size_t i = 0; i < loaded.parts.size() && i < loaded.readContent.size();
+         i++)
+      if (loaded.readContent[i].second != 0)
+        TakenByRead().content[loaded.parts[i].id] = loaded.readContent[i];
     state.parts = std::move(loaded.parts);
     uint64_t maxId = 0;
     for (const PartSlot& slot : state.parts)
@@ -1383,7 +1535,7 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
                                          pj.value("comment", std::string{}),
                                          0.0,
                                          {}});
-    SyncProjectScope(state);
+    SyncProjectScopeAfterRead(state, loaded.scopeSymbols);
     // The open gate (docs/modeling/derived.md#copies-that-keep-up): before
     // anything reads a part -- the assembly's solve below, the results'
     // inputs -- a copy its source moved past while on disk is taken. The
@@ -1439,7 +1591,13 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     // "changed on disk" banner's own Reload — clear the flag without having
     // to remember to. BOTH success paths need it: a single-part project
     // returns from the branch above without ever reaching this one.
-    StampDiskState(state, path);
+    if (loaded.diskStamp.valid) {
+      StampDiskStateAs(state, path, loaded.diskStamp, loaded.diskStampHead);
+      TakenByRead().diskGeneration = state.diskGeneration;
+      TakenByRead().stamped = true;
+    } else {
+      StampDiskState(state, path);
+    }
     return true;
   } catch (const std::exception& e) {
     if (error)
@@ -2161,9 +2319,19 @@ void StampAllSaved(AppState& state) {
     if (AssemblyDocument* a = SlotAssembly(state, i))
       a->SettlePoses();
     // What it holds as saved: autosave writes no copy of a document whose
-    // content is this again (AutosaveProject).
-    state.parts[i].savedContent = SlotContentHash(state, i);
+    // content is this again (AutosaveProject). A document an open just read
+    // was hashed by the read, off the frame, and is still that while its
+    // stamp has not moved.
     const uint64_t v = SlotVersion(state, i);
+    const bool opened = SamePath(TakenByRead().path, state.projectPath);
+    const auto& read = TakenByRead().content;
+    const auto known = opened ? read.find(state.parts[i].id) : read.end();
+    state.parts[i].savedContent =
+        known != read.end() && known->second.first == v &&
+                (SlotDoc(state, i) || SlotAssembly(state, i) ||
+                 SlotDrawing(state, i))
+            ? known->second.second
+            : SlotContentHash(state, i);
     if (static_cast<int>(i) == state.activePart)
       state.lastSavedVersion = v;
     else
@@ -2504,8 +2672,17 @@ void MarkProjectOpened(AppState& state, const std::string& path) {
   state.projectPath = path;
   state.projectGeneration++;      // the autosaver's tracking no longer applies
   RecentProjects::Remember(path); // ignores "" (the unsaved slot)
+  const bool readThis = SamePath(TakenByRead().path, path);
+  if (!readThis)
+    TakenByRead() = {};
   StampAllSaved(state);
-  StampDiskState(state, path); // F8: memory and disk agree as of now
+  // F8: memory and disk agree as of now -- as of the read when the adopt
+  // stamped what the read took, and nothing stamped since.
+  if (!readThis || !TakenByRead().stamped ||
+      TakenByRead().diskGeneration != state.diskGeneration ||
+      !SamePath(state.diskStampPath, path))
+    StampDiskState(state, path);
+  TakenByRead() = {};
   // What the open gate took is not what is on disk: those parts read
   // unsaved, as an edit would leave them
   // (docs/modeling/derived.md#copies-that-keep-up).
@@ -3010,12 +3187,20 @@ bool AddProjectRemote(AppState& state, const std::string& name,
 }
 
 void StampDiskState(AppState& state, const std::string& path) {
-  state.diskStampPath = path;
-  state.diskStamp = DocumentIO::StampProject(path);
-  state.diskStampHead.clear();
   // Read the way the poll reads it (no `git`), so the two always agree.
-  if (GitVault::IsRepo(path))
-    state.diskStampHead = GitVault::HeadHash(path);
+  StampDiskStateAs(state, path, DocumentIO::StampProject(path),
+                   GitVault::IsRepo(path) ? GitVault::HeadHash(path)
+                                          : std::string());
+}
+
+// StampDiskState with the stamp already taken: an open's read takes it off
+// the frame (LoadedProject::diskStamp).
+static void StampDiskStateAs(AppState& state, const std::string& path,
+                             const DocumentIO::ProjectStamp& stamp,
+                             const std::string& head) {
+  state.diskStampPath = path;
+  state.diskStamp = stamp;
+  state.diskStampHead = head;
   state.diskGeneration++; // a poll asked before this compared the old stamp
   state.diskChanged = false;
   state.diskCheckStamp = -1.0; // let the poll re-answer from the new baseline
