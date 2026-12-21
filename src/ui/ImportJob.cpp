@@ -388,9 +388,9 @@ bool Finish(AppState& state, const std::shared_ptr<ImportJob>& jobPtr) {
   MaterializeImportedAssembly(state, job->plan, job->assemblyName,
                               job->partIds);
   job->decided = job->plan.up;
-  job->leftOut = job->plan.leftOut;
-  if (!job->leftOut.empty()) {
-    state.importNote = "Imported with a warning: " + job->leftOut;
+  job->warning = job->plan.warning;
+  if (!job->warning.empty()) {
+    state.importNote = "Imported with a warning: " + job->warning;
     state.importNoteWarn = true;
     state.importNoteUntil = -1.0;
   }
@@ -401,8 +401,8 @@ bool Finish(AppState& state, const std::shared_ptr<ImportJob>& jobPtr) {
         std::string(interchange::ToString(job->plan.up.applied)) +
         " was up in the file): " + job->plan.up.because +
         ". Re-import with another up axis to change it." +
-        (job->leftOut.empty() ? "" : " Warning: " + job->leftOut);
-    state.importNoteWarn = !job->leftOut.empty();
+        (job->warning.empty() ? "" : " Warning: " + job->warning);
+    state.importNoteWarn = !job->warning.empty();
     state.importNoteUntil = -1.0;
   }
   LOG_INFO("Imported '{}' as assembly: {} parts, {} occurrences", job->stepPath,

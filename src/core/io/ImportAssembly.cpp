@@ -3,7 +3,9 @@
 
 #include "core/io/ImportAssembly.h"
 
+#include "cad/MeshShape.h"
 #include "common/Logger.h"
+#include "core/mesh/TriMesh.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -105,12 +107,17 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
                (name.empty() ? "a shape" : "\"" + name + "\"") + " (" +
                inst.setAside + ")";
   }
+  for (const std::string& note : model.notes)
+    plan.warning += (plan.warning.empty() ? "" : "; ") + note;
   if (skippedCount > 0)
-    plan.leftOut = "skipped " + std::to_string(skippedCount) + " of " +
-                   std::to_string(model.instances.size()) + ": " + skipped;
+    plan.warning += (plan.warning.empty() ? "" : "; ") +
+                    std::string("skipped ") + std::to_string(skippedCount) +
+                    " of " + std::to_string(model.instances.size()) + ": " +
+                    skipped;
   std::vector<std::vector<size_t>> bodiesOf(model.products.size());
   for (size_t i = 0; i < model.products.size(); i++)
-    if (wanted[i] && model.products[i].shape.IsValid())
+    if (wanted[i] &&
+        (model.products[i].shape.IsValid() || model.products[i].mesh))
       bodiesOf[partKey(i)].push_back(i);
   size_t partsTotal = 0;
   for (const auto& b : bodiesOf)
@@ -127,7 +134,11 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
     glm::dvec3 lo(0.0), hi(0.0);
     for (size_t b = 0; b < bodies.size(); b++) {
       glm::dvec3 min(0.0), max(0.0);
-      model.products[bodies[b]].shape.GetBoundingBox(min, max);
+      const auto& body = model.products[bodies[b]];
+      if (body.mesh)
+        body.mesh->Bounds(min, max);
+      else
+        body.shape.GetBoundingBox(min, max);
       lo = b == 0 ? min : glm::min(lo, min);
       hi = b == 0 ? max : glm::max(hi, max);
     }
@@ -151,8 +162,16 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
         name, {}, plan.up.applied, turnDeg, turned || bodies.size() > 1};
     for (size_t b : bodies) {
       const auto& body = model.products[b];
-      CADShape centered = body.shape.Transformed(glm::dmat4(1.0));
-      centered.Translate(-centers[key]);
+      // A mesh body's .brep holds its triangles alone, which the Import
+      // reads back as a mesh body.
+      CADShape centered;
+      if (body.mesh) {
+        centered = cad::TriangulationShape(mesh::Transformed(
+            *body.mesh, glm::translate(glm::dmat4(1.0), -centers[key])));
+      } else {
+        centered = body.shape.Transformed(glm::dmat4(1.0));
+        centered.Translate(-centers[key]);
+      }
       const std::string bodyName =
           bodies.size() > 1 && !body.name.empty() ? body.name : name;
       const std::string brep =
@@ -174,7 +193,7 @@ BuildAssemblyImportPlan(const CADKernel::ImportedModel& model,
   }
   if (plan.parts.empty()) {
     plan.error = "no valid product geometry in '" + stepPath + "'" +
-                 (plan.leftOut.empty() ? "" : ": " + plan.leftOut);
+                 (plan.warning.empty() ? "" : ": " + plan.warning);
     return plan;
   }
 

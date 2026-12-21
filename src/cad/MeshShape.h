@@ -17,6 +17,8 @@
 #include <array>
 #include <vector>
 
+class TopoDS_Shape;
+
 namespace cad {
 
 CADShape TriangulationShape(const mesh::TriMesh& m);
@@ -26,6 +28,13 @@ CADShape TriangulationShape(const std::vector<glm::dvec3>& positions,
 // Is `shape` one TriangulationShape made: faces with a triangulation and no
 // surface?
 bool IsTriangulationShape(const CADShape& shape);
+
+// The other way: the triangles of a shape that has only those, as a mesh in
+// its coordinates, each face wound as it is oriented, welded at what a
+// float32 of them could say, and turned the right way out when it closes on
+// a negative volume. What a STEP's tessellated solid and a mesh body's .brep
+// are read with.
+mesh::TriMesh TriMeshOf(const TopoDS_Shape& shape);
 
 // Can this build write a mesh body to STEP? OpenCASCADE 7.6's writer crashed
 // on a triangulation-only face, so there it is refused by name.

@@ -59,9 +59,10 @@ struct AssemblyImportPlan {
   std::vector<PlannedOccurrence> occurrences;
   std::string error; // non-empty = the plan failed; nothing was extracted
   UpDecision up;     // what the whole import was turned by, and why
-  // What the file places that is no part, named: "skipped 2 of 5: \"Lid\" (a
-  // surface, not a solid), ..."; empty when everything came in.
-  std::string leftOut;
+  // What the reader made of the file (ImportedModel::notes) and what the
+  // file places that is no part, named: "skipped 2 of 5: \"Lid\" (a surface,
+  // not a solid), ..."; empty when everything came in as it is.
+  std::string warning;
 };
 
 // Extracts one centered .brep per body of each unique product of an

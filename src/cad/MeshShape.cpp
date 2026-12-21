@@ -11,6 +11,9 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shell.hxx>
+#include <gp_Trsf.hxx>
+
+#include <utility>
 
 namespace cad {
 
@@ -56,6 +59,39 @@ bool IsTriangulationShape(const CADShape& shape) {
     any = true;
   }
   return any;
+}
+
+mesh::TriMesh TriMeshOf(const TopoDS_Shape& shape) {
+  std::vector<glm::dvec3> soup;
+  for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+    const TopoDS_Face& f = TopoDS::Face(ex.Current());
+    TopLoc_Location loc;
+    const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(f, loc);
+    if (tri.IsNull())
+      continue;
+    const gp_Trsf place = loc.Transformation();
+    // A mirroring placement turns the triangles over as a reversed face does.
+    const bool turned =
+        (f.Orientation() == TopAbs_REVERSED) != place.IsNegative();
+    const auto at = [&](int node) {
+      const gp_Pnt p = tri->Node(node).Transformed(place);
+      return glm::dvec3(p.X(), p.Y(), p.Z());
+    };
+    for (int t = 1; t <= tri->NbTriangles(); t++) {
+      int a = 0, b = 0, c = 0;
+      tri->Triangle(t).Get(a, b, c);
+      if (turned)
+        std::swap(b, c);
+      soup.insert(soup.end(), {at(a), at(b), at(c)});
+    }
+  }
+  mesh::TriMesh m = mesh::FromSoup(soup, mesh::Float32Quantum(soup));
+  if (m.Closed() && m.Volume() < 0.0) {
+    for (auto& t : m.triangles)
+      std::swap(t[1], t[2]);
+    mesh::BuildAdjacency(m);
+  }
+  return m;
 }
 
 bool StepWritesTessellation() { return OCC_VERSION_HEX >= 0x070700; }

@@ -325,8 +325,8 @@ def measure(d, digest):
             raise
         bad.append(str(e).split(":")[0])
     out["invalid"] = "; ".join(bad)
-    triangles = sum(b.get("triangles", 0) for b in g.get("bodies", [])
-                    if b.get("mesh"))
+    triangles = sum((b.get("mesh") or {}).get("triangles", 0)
+                    for b in g.get("bodies", []))
     if triangles:
         out["triangles"] = triangles
     else:

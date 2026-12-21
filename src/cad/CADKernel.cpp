@@ -2572,16 +2572,6 @@ bool CADKernel::LoadSTEP(const std::string& filename,
 
 namespace {
 
-// The shape's type, which a translator puts for the name of a shape the file
-// did not name: not a name anyone gave it.
-bool IsShapeTypeName(const std::string& name) {
-  static const char* kTypeNames[] = {"COMPOUND", "COMPSOLID", "SOLID",
-                                     "SHELL",    "FACE",      "WIRE",
-                                     "EDGE",     "VERTEX"};
-  return std::any_of(std::begin(kTypeNames), std::end(kTypeNames),
-                     [&](const char* t) { return name == t; });
-}
-
 std::string XcafLabelName(const TDF_Label& label) {
   Handle(TDataStd_Name) name;
   if (!label.IsNull() && label.FindAttribute(TDataStd_Name::GetID(), name)) {
@@ -2885,7 +2875,7 @@ void ModelFromXcaf(XcafDocument& docGuard, CADKernel::ImportedModel& out) {
             const std::string& own =
                 count > 1 ? product.partName : product.name;
             inst.component =
-                inAssembly && !own.empty() && !IsShapeTypeName(own);
+                inAssembly && !own.empty() && !cad::IsShapeTypeName(own);
             out.instances.push_back(std::move(inst));
           }
         }
@@ -2975,6 +2965,7 @@ bool CADKernel::LoadSTEPStructured(const std::string& filename,
   for (const ImportedShape& product : out.products)
     cad::NearLineOrigins(product.shape.GetShape());
   cad::SetAsideLooseGeometry(out);
+  cad::MeshBodiesOfTessellation(out);
   return !out.instances.empty();
 }
 
@@ -3235,7 +3226,7 @@ bool CADKernel::LoadIGESStructured(const std::string& filename,
   ModelFromXcaf(doc, out);
   for (ImportedShape& product : out.products) {
     // The IGES translator names an unnamed entity by its shape type.
-    if (IsShapeTypeName(product.name))
+    if (cad::IsShapeTypeName(product.name))
       product.name.clear();
   }
   MergeLooseSurfaces(out);

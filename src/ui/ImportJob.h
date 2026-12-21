@@ -120,7 +120,7 @@ struct ImportJob {
   size_t materializedParts = 0;
   std::vector<uint64_t> partIds;
   interchange::UpDecision decided; // an assembly's up axis, as applied
-  std::string leftOut; // what an assembly import made no part of, or empty
+  std::string warning;             // AssemblyImportPlan::warning
 
   // How it ended, written by the finish on the main thread (an RPC waiting
   // on the import reads it there too). `landedError` is why it failed.

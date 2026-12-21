@@ -929,10 +929,10 @@ ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
 ImportStepAnswer ImportAssemblyReply(ui::AppState& state,
                                      const std::vector<uint64_t>& partSlots,
                                      const interchange::UpDecision& decided,
-                                     const std::string& leftOut) {
+                                     const std::string& warning) {
   ImportStepAnswer out;
-  if (!leftOut.empty())
-    out.warning = leftOut;
+  if (!warning.empty())
+    out.warning = warning;
   std::vector<ImportOccurrence>& occs = out.occurrences.emplace();
   if (state.assembly)
     for (const Occurrence& o : state.assembly->GetOccurrences())
@@ -1286,7 +1286,7 @@ public:
       return Next::Wait;
     if (job.kind == ui::ImportJob::Kind::Assembly) {
       answer = remote::Answer(
-          ImportAssemblyReply(state, job.partIds, job.decided, job.leftOut));
+          ImportAssemblyReply(state, job.partIds, job.decided, job.warning));
       return Next::Answer;
     }
     // Where it landed, the live part: no occurrence, no configuration.
@@ -3152,15 +3152,15 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       const size_t tabsBefore = state.parts.size();
       std::string error;
       interchange::UpDecision decided;
-      std::string leftOut;
+      std::string warning;
       if (!ui::ImportStepAsAssembly(state, path, &error, up, turnDeg, &decided,
-                                    &leftOut)) {
+                                    &warning)) {
         throw std::runtime_error(error);
       }
       std::vector<uint64_t> made; // synchronous: every tab past the count
       for (size_t i = tabsBefore; i < state.parts.size(); i++)
         made.push_back(state.parts[i].id);
-      return remote::Answer(ImportAssemblyReply(state, made, decided, leftOut));
+      return remote::Answer(ImportAssemblyReply(state, made, decided, warning));
     }
     const size_t before = doc->GetBodies().size();
     const auto preDigest = BodyDigestJson(*doc);

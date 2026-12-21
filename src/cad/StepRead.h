@@ -8,6 +8,8 @@
 
 #include "cad/CADKernel.h"
 
+#include <string>
+
 class TopoDS_Shape;
 
 namespace cad {
@@ -26,6 +28,10 @@ namespace cad {
 // invalid in every other.
 int NearLineOrigins(const TopoDS_Shape& shape);
 
+// The shape's type, which a translator puts for the name of a shape the file
+// did not name: not a name anyone gave it.
+bool IsShapeTypeName(const std::string& name);
+
 // Marks what a STEP carries beside its parts, by what it is
 // (ImportedInstance::setAside): points and curves always, and a surface when
 // the file places a solid as well. A system writes its construction planes
@@ -37,5 +43,12 @@ int NearLineOrigins(const TopoDS_Shape& shape);
 // points and curves alone: an IGES's surfaces are its parts.
 void SetAsideLooseGeometry(CADKernel::ImportedModel& model,
                            bool surfaces = true);
+
+// Makes a mesh body of what a STEP gives as triangles alone (AP242's
+// tessellated solids and shells): OpenCASCADE reads one as faces with a
+// triangulation and no surface, which no B-Rep operation can answer about.
+// A product that holds exact solids too becomes a part of both. `notes` says
+// what was made.
+void MeshBodiesOfTessellation(CADKernel::ImportedModel& model);
 
 } // namespace cad

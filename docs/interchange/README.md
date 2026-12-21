@@ -67,7 +67,7 @@ session's read of it rather than reading it again (both below).
   triangle is a face, so organic meshes are heavy: what that costs, and the
   limit past which an import asks first, are under
   [what a mesh costs](#what-a-mesh-costs).
-- **BREP** is read as is.
+- **BREP** is read as is; one that holds triangles alone comes in as a mesh body.
 - **What is skipped is named.** Points and curves are no body, and neither
   are a STEP's [surfaces beside its solid](#what-the-reader-does-to-a-step);
   the feature's warning names each one ("skipped 1 of 3: \"Datum plane\" (a
@@ -243,6 +243,16 @@ After OpenCASCADE has made a file's shapes, and its own repair has run
   aside. Both imports read this: neither makes a part of what is set aside,
   both name it, and it does not count as a placement when an import chooses
   between a part and an assembly.
+- **A tessellated solid is a mesh body** (`MeshBodiesOfTessellation`).
+  AP242 can give a solid or a shell as triangles alone
+  (`nist_ftc_08_asme1_ap242-e1-tg`), which OpenCASCADE reads as faces with a
+  triangulation and no surface. Its triangles become a
+  [mesh body](#mesh-bodies), welded across its faces and turned the right
+  way out when they close on a negative volume, and the warning says so. A
+  product that holds exact solids as well is one part of both, placed
+  together. An assembly import writes such a part's `.brep` as the triangles
+  alone, and an Import reads a `.brep` like that (`export_brep` of a mesh
+  body writes one) as the mesh body it was.
 
 ### What a STEP read costs
 
@@ -1925,8 +1935,8 @@ that moves from them by more than 1e-9 fails as `DRIFT`. A known file that
 passes, or fails otherwise, fails the run. `bless` writes the numbers that
 moved and the `pass` rows, and refuses while a failing file has no row.
 `step_corpus_selftest` (headless suite, no app, no files) grades planted
-results and checks that every file has a row. Of the 33 files 29 pass and
-four are known. The PMI in the AP242 files is not graded: the import does
+results and checks that every file has a row. Of the 33 files 30 pass and
+three are known. The PMI in the AP242 files is not graded: the import does
 not read it ([not done](#not-done)).
 
 ## RPCs
@@ -1952,7 +1962,7 @@ not read it ([not done](#not-done)).
 |---|---|
 | `tests/test_step_export.cpp` | an assembly exports as its tree (each part once per configuration and material, placed by reference, sub-assemblies nested, hidden occurrences left out); a part is one named product of its bodies, each a named, coloured solid; an assembly read back is one part per product placed per instance (the plan, the tabs, the BOM); a one-solid compound keeps its name and colour; a face painted apart is a colour on that face in the STEP and its own primitive and material in glTF; visual export colours every occurrence as the screen does; an assembly tab writes STEP and STL and refuses BREP by name; a BREP holds every body as it is and names one that is not valid, an STL of a fuse the kernel got wrong holds the bodies, and bodies that do not meet are not fused |
 | `tests/test_cadkernel.cpp` `[kernel]` | structured STEP import (names, colours, instances); our own glTF and PLY read back where they were written; STL units; the assembly import plan (centred parts, placed occurrences, a reflecting instance placed as the other hand); a several-body part read back body for body, a body of two solids one body, a one-body part of two solids not split; a face along its seam line read back whole (`tests/fixtures/occ/step-mirrored-sphere-seam.brep`); no XCAF document left open; each `auto` decision and its reason; each axis puts the 30 mm along Z and SolidWorks' front on −Y; a sketch on an imported face follows an axis change; R·P·R⁻¹; an older Import reloads unmoved; IGES names and colours as STEP's, surfaces sewn, a skipped one named, a box whose faces miss by 0.01 mm sewn shut at 1/5000 of its size and said, a face lifted 1 mm left open naming the tolerances tried; an open, an inside-out and a too-large imported solid named by the check; OBJ objects, colours and units; our STEP names Loböle |
-| `tests/test_step_read.cpp` `[kernel][import]` | what the reader does to a STEP after OpenCASCADE: a line from 2500 km away, valid in every pose; surfaces beside a solid left out and named, a file of surfaces and a surface component brought in |
+| `tests/test_step_read.cpp` `[kernel][import]` | what the reader does to a STEP after OpenCASCADE: a line from 2500 km away, valid in every pose; surfaces beside a solid left out and named, a file of surfaces and a surface component brought in; a tessellated solid as a mesh body, into a part and as an assembly |
 | `tests/fixtures/import/` | the fixtures and `make_fixtures.py` / `make_iges.cpp`, which wrote them: our box under real SolidWorks 2024 and Autodesk headers, the box with a face taken out of its shell (`box-open.step`), IGES as a solid, as surfaces and with a SolidWorks system ID, ezdxf DXFs, SVGs, an OBJ |
 | `tests/golden/v190-import-up-axis.json` | `up_axis` and `turn_deg` round-trip; v97 and v103 reload as `none` |
 | `tests/test_import_align.cpp` `[align]` | a placement's angles read back; composing an alignment is the matrix product; a mesh body and a B-Rep placed (moved vertices, volume, face names kept); the keys written, read and refused; floor on a tilted box as a mesh and as facets, then scaled by a known edge with the floor kept; three points; principal axes; the rim of an open scan on z = 0 with the figure standing; each refusal |

@@ -4,6 +4,7 @@
 #include "core/features/ImportFeature.h"
 
 #include "cad/MeshRebuild.h"
+#include "cad/MeshShape.h"
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
 #include "core/ModelSpace.h"
@@ -478,6 +479,12 @@ bool ImportFeature::ReadModel(const std::string& path,
       error = "failed to read '" + path + "' as BREP";
       return false;
     }
+    // Triangles and no surface: a mesh body's file (an assembly import's, or
+    // export_brep's), read back as one.
+    if (cad::IsTriangulationShape(shape)) {
+      PushMeshProduct(model, cad::TriMeshOf(shape.GetShape()), scale, "BREP");
+      return true;
+    }
     if (scale != 1.0)
       shape.Scale(scale);
     model.products.push_back({std::move(shape), "", false, glm::vec3(0.0f)});
@@ -792,6 +799,22 @@ bool ImportFeature::Execute(RegenContext& ctx) {
   std::vector<std::string> openNotes;
   std::vector<size_t> checkedNotes; // products whose problem is said
   for (const auto& inst : model.instances) {
+    const CADShape& src = model.products[inst.product].shape;
+    const std::string& label = !model.products[inst.product].name.empty()
+                                   ? model.products[inst.product].name
+                                   : inst.name;
+    const std::string who =
+        label.empty()
+            ? "shape " + std::to_string(skipped.size() + placed.size() + 1)
+            : "\"" + label + "\"";
+    // What the reader set aside, by what it is: curves, and the surfaces
+    // beside a solid. `split_shells` asks for the surfaces.
+    const bool surface =
+        src.OpenPieces() > 0 || model.products[inst.product].mesh;
+    if (!inst.setAside.empty() && !(splitShells && surface)) {
+      skipped.push_back(who + " (" + inst.setAside + ")");
+      continue;
+    }
     // A mesh body: kept whether or not it closes. An open scan is the
     // normal case (the table it stood on), so it is reported, not skipped.
     if (const auto& m = model.products[inst.product].mesh) {
@@ -818,22 +841,8 @@ bool ImportFeature::Execute(RegenContext& ctx) {
                         turn * inst.transform, std::move(moved)});
       continue;
     }
-    const CADShape& src = model.products[inst.product].shape;
-    const std::string& label = !model.products[inst.product].name.empty()
-                                   ? model.products[inst.product].name
-                                   : inst.name;
-    const std::string who =
-        label.empty()
-            ? "shape " + std::to_string(skipped.size() + placed.size() + 1)
-            : "\"" + label + "\"";
     if (!src.IsValid()) {
       skipped.push_back(who + " (no geometry)");
-      continue;
-    }
-    // What the reader set aside, by what it is: curves, and the surfaces
-    // beside a solid. `split_shells` asks for the surfaces.
-    if (!inst.setAside.empty() && !(splitShells && src.OpenPieces() > 0)) {
-      skipped.push_back(who + " (" + inst.setAside + ")");
       continue;
     }
     CADShape moved = src.Transformed(turn * inst.transform);

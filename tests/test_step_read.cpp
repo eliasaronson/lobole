@@ -6,11 +6,13 @@
 // written here, so none of these needs the corpus fetched.
 
 #include "cad/CADKernel.h"
+#include "cad/MeshShape.h"
 #include "cad/StepRead.h"
 #include "cad/XcafDocument.h"
 #include "core/Document.h"
 #include "core/features/ImportFeature.h"
 #include "core/io/ImportAssembly.h"
+#include "core/mesh/TriMesh.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -18,6 +20,7 @@
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -26,13 +29,17 @@
 #include <BRep_Tool.hxx>
 #include <Geom_Line.hxx>
 #include <Interface_Static.hxx>
+#include <Poly_Triangulation.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
 #include <TDataStd_Name.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 
@@ -179,7 +186,7 @@ struct Named {
 // `shapes` as products of their own: beside each other, or the components of
 // one assembly.
 void WriteProducts(const std::vector<Named>& shapes, bool assembly,
-                   const std::string& path) {
+                   const std::string& path, double secondAtX = 0.0) {
   XcafDocument doc;
   Handle(XCAFDoc_ShapeTool) tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
   const TDF_Label top = assembly ? tool->NewShape() : TDF_Label();
@@ -188,9 +195,14 @@ void WriteProducts(const std::vector<Named>& shapes, bool assembly,
   for (const Named& n : shapes) {
     const TDF_Label label = tool->AddShape(n.shape, Standard_False);
     TDataStd_Name::Set(label, n.name.c_str());
-    if (assembly)
-      TDataStd_Name::Set(tool->AddComponent(top, label, TopLoc_Location()),
-                         n.name.c_str());
+    if (!assembly)
+      continue;
+    // The first where it is; the others along X.
+    gp_Trsf along;
+    if (&n != &shapes.front())
+      along.SetTranslation(gp_Vec(secondAtX, 0.0, 0.0));
+    TDataStd_Name::Set(tool->AddComponent(top, label, TopLoc_Location(along)),
+                       n.name.c_str());
   }
   tool->UpdateAssemblies();
   STEPCAFControl_Writer writer;
@@ -235,8 +247,8 @@ TEST_CASE("a STEP's surfaces beside its solid are left out by what they are, "
   CHECK(plan.error.empty());
   CHECK(plan.parts.size() == 1);
   CHECK(plan.occurrences.size() == 1);
-  CHECK(plan.leftOut.find("skipped 2 of 3") != std::string::npos);
-  CHECK(plan.leftOut.find("\"Flat plane\"") != std::string::npos);
+  CHECK(plan.warning.find("skipped 2 of 3") != std::string::npos);
+  CHECK(plan.warning.find("\"Flat plane\"") != std::string::npos);
   std::filesystem::remove_all(dir);
   std::filesystem::remove(path);
 }
@@ -272,5 +284,136 @@ TEST_CASE("a STEP of nothing but surfaces comes in, and a surface an assembly "
   CHECK(wired->GetBodies().size() == 1);
   CHECK(wired->GetFeature(0)->GetWarning().find("points and curves only") !=
         std::string::npos);
+  std::filesystem::remove(path);
+}
+
+namespace {
+
+// A box as AP242's tessellated solid: a solid of six faces that hold their
+// triangles and no surface, wound inward as nist_ftc_08's come out.
+TopoDS_Shape InsideOutTessellatedBox(double x, double y, double z) {
+  const TopoDS_Shape box = BRepPrimAPI_MakeBox(x, y, z).Shape();
+  BRepMesh_IncrementalMesh(box, 1.0);
+  BRep_Builder builder;
+  TopoDS_Shell shell;
+  builder.MakeShell(shell);
+  for (TopExp_Explorer ex(box, TopAbs_FACE); ex.More(); ex.Next()) {
+    const TopoDS_Face& from = TopoDS::Face(ex.Current());
+    TopLoc_Location loc;
+    const Handle(Poly_Triangulation) tri =
+        BRep_Tool::Triangulation(from, loc)->Copy();
+    if (from.Orientation() != TopAbs_REVERSED)
+      for (int t = 1; t <= tri->NbTriangles(); t++) {
+        int a = 0, b = 0, c = 0;
+        tri->Triangle(t).Get(a, b, c);
+        tri->SetTriangle(t, Poly_Triangle(a, c, b));
+      }
+    TopoDS_Face face;
+    builder.MakeFace(face, tri);
+    builder.Add(shell, face);
+  }
+  TopoDS_Solid solid;
+  builder.MakeSolid(solid);
+  builder.Add(solid, shell);
+  return solid;
+}
+
+} // namespace
+
+// nist_ftc_08's tessellated file: a solid of 272 faces with triangles and no
+// surface, which came in as a B-Rep solid with an empty box and minus its
+// volume.
+TEST_CASE("a tessellated STEP solid is a mesh body, the right way out, on "
+          "both imports",
+          "[kernel][import][mesh]") {
+  if (!cad::StepWritesTessellation())
+    SKIP("this OpenCASCADE writes no tessellated STEP");
+  STEPControl_Writer init; // makes the parameters below exist
+  const StaticValue schema("write.step.schema", 5); // AP242
+  const StaticValue tess("write.step.tessellated", 1);
+  const std::string path = TempFile("tessellated.step");
+  // Alone: one mesh body, of the box's volume and at its place.
+  WriteProducts({{"Shell", InsideOutTessellatedBox(10, 20, 30)}},
+                /*assembly=*/false, path);
+  {
+    const auto doc = ImportOne(path);
+    const Feature& imp = *doc->GetFeature(0);
+    INFO(imp.GetError() << imp.GetWarning());
+    REQUIRE(doc->GetBodies().size() == 1);
+    REQUIRE(doc->GetBodies()[0].IsMesh());
+    const mesh::TriMesh& m = *doc->GetBodies()[0].mesh;
+    CHECK(m.Closed());
+    CHECK(m.TriangleCount() == 12);
+    CHECK_THAT(m.Volume(), WithinRel(6000.0, 1e-9));
+    CHECK(imp.GetWarning().find("kept as a mesh body (12 triangles)") !=
+          std::string::npos);
+  }
+
+  // Beside an exact part, each placed by an assembly.
+  WriteProducts({{"Block", BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()},
+                 {"Scan", InsideOutTessellatedBox(4, 5, 6)}},
+                /*assembly=*/true, path, /*secondAtX=*/50.0);
+  const auto check = [](const Document& doc) {
+    REQUIRE(doc.GetBodies().size() == 2);
+    CHECK_FALSE(doc.GetBodies()[0].IsMesh());
+    CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(6000.0, 1e-9));
+    REQUIRE(doc.GetBodies()[1].IsMesh());
+    CHECK_THAT(doc.GetBodies()[1].mesh->Volume(), WithinRel(120.0, 1e-9));
+  };
+  {
+    const auto doc = ImportOne(path);
+    check(*doc);
+    glm::dvec3 lo, hi;
+    doc->GetBodies()[1].mesh->Bounds(lo, hi);
+    CHECK_THAT(lo.x, WithinAbs(50.0, 1e-9));
+    CHECK_THAT(hi.x, WithinAbs(54.0, 1e-9));
+  }
+  const std::string dir = TempFile("tessellated_plan");
+  {
+    CADKernel::ImportedModel model;
+    REQUIRE(CADKernel::Instance().LoadSTEPStructured(path, model));
+    const auto plan = interchange::BuildAssemblyImportPlan(
+        model, path, dir, nullptr, interchange::UpAxis::None);
+    INFO(plan.error << plan.warning);
+    REQUIRE(plan.parts.size() == 2);
+    REQUIRE(plan.occurrences.size() == 2);
+    CHECK(plan.warning.find("\"Scan\" is triangles in the file") !=
+          std::string::npos);
+    // The part's own file reads back as the mesh body, and the occurrence
+    // puts its centre where the file did.
+    const auto part = ImportOne(plan.parts[1].bodies.at(0).brepPath);
+    INFO(part->GetFeature(0)->GetError());
+    REQUIRE(part->GetBodies().size() == 1);
+    REQUIRE(part->GetBodies()[0].IsMesh());
+    CHECK_THAT(part->GetBodies()[0].mesh->Volume(), WithinRel(120.0, 1e-9));
+    CHECK_THAT(
+        glm::length(plan.occurrences[1].position - glm::dvec3(52.0, 2.5, 3.0)),
+        WithinAbs(0.0, 1e-9));
+  }
+
+  // One product of both: one part of two bodies, placed once.
+  {
+    BRep_Builder builder;
+    TopoDS_Compound both;
+    builder.MakeCompound(both);
+    builder.Add(both, BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape());
+    builder.Add(both, InsideOutTessellatedBox(4, 5, 6));
+    CADKernel::ImportedModel model;
+    model.products.push_back({CADShape(both), "Mixed", false, glm::vec3(0)});
+    model.instances.push_back({0, glm::dmat4(1.0), "Mixed"});
+    cad::MeshBodiesOfTessellation(model);
+    CHECK(model.products.size() == 2);
+    CHECK(model.instances.size() == 2);
+    CHECK(model.Placements() == 1);
+    CHECK_THAT(model.products[0].shape.Volume(), WithinRel(6000.0, 1e-9));
+    REQUIRE(model.products[1].mesh);
+    CHECK_THAT(model.products[1].mesh->Volume(), WithinRel(120.0, 1e-9));
+    const auto plan = interchange::BuildAssemblyImportPlan(
+        model, path, dir, nullptr, interchange::UpAxis::None);
+    REQUIRE(plan.parts.size() == 1);
+    CHECK(plan.parts[0].bodies.size() == 2);
+    CHECK(plan.occurrences.size() == 1);
+  }
+  std::filesystem::remove_all(dir);
   std::filesystem::remove(path);
 }

@@ -3,6 +3,9 @@
 
 #include "cad/StepRead.h"
 
+#include "cad/MeshShape.h"
+#include "core/mesh/TriMesh.h"
+
 #include <BRep_Builder.hxx>
 #include <BRep_GCurve.hxx>
 #include <BRep_ListIteratorOfListOfCurveRepresentation.hxx>
@@ -17,7 +20,9 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Iterator.hxx>
 
 #include <gp_Lin.hxx>
@@ -25,6 +30,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -63,7 +72,7 @@ int NearLineOrigins(const TopoDS_Shape& shape) {
   if (shape.IsNull())
     return moved;
   // Where the noise reaches a tenth of the confusion distance.
-  const double far = 0.1 * Precision::Confusion() / kFarLineNoise;
+  const double farMm = 0.1 * Precision::Confusion() / kFarLineNoise;
   TopTools_IndexedMapOfShape edges;
   TopExp::MapShapes(shape, TopAbs_EDGE, edges);
   BRep_Builder builder;
@@ -75,7 +84,7 @@ int NearLineOrigins(const TopoDS_Shape& shape) {
     double first = 0.0, last = 0.0;
     const auto line = Handle(Geom_Line)::DownCast(
         BRep_Tool::Curve(edge, location, first, last));
-    if (line.IsNull() || std::max(std::abs(first), std::abs(last)) < far)
+    if (line.IsNull() || std::max(std::abs(first), std::abs(last)) < farMm)
       continue;
     // Only its two ends: a vertex inside the edge keeps a parameter of its
     // own.
@@ -128,6 +137,14 @@ int NearLineOrigins(const TopoDS_Shape& shape) {
   return moved;
 }
 
+bool IsShapeTypeName(const std::string& name) {
+  static const char* kTypeNames[] = {"COMPOUND", "COMPSOLID", "SOLID",
+                                     "SHELL",    "FACE",      "WIRE",
+                                     "EDGE",     "VERTEX"};
+  return std::any_of(std::begin(kTypeNames), std::end(kTypeNames),
+                     [&](const char* t) { return name == t; });
+}
+
 void SetAsideLooseGeometry(CADKernel::ImportedModel& model, bool surfaces) {
   const auto has = [&](const CADKernel::ImportedInstance& inst,
                        TopAbs_ShapeEnum type) {
@@ -143,6 +160,109 @@ void SetAsideLooseGeometry(CADKernel::ImportedModel& model, bool surfaces) {
     else if (surfaces && anySolid && !inst.component &&
              inst.placement == SIZE_MAX && !has(inst, TopAbs_SOLID))
       inst.setAside = "a surface, not a solid";
+  }
+}
+
+namespace {
+
+struct FaceKinds {
+  int exact = 0;     // with a surface
+  int triangles = 0; // with a triangulation and no surface
+  int bare = 0;      // with a surface and no triangulation
+};
+
+FaceKinds KindsOf(const TopoDS_Shape& shape) {
+  FaceKinds out;
+  for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+    const TopoDS_Face& f = TopoDS::Face(ex.Current());
+    TopLoc_Location loc;
+    const bool meshed = !BRep_Tool::Triangulation(f, loc).IsNull();
+    if (!BRep_Tool::Surface(f).IsNull()) {
+      out.exact++;
+      out.bare += meshed ? 0 : 1;
+    } else if (meshed) {
+      out.triangles++;
+    }
+  }
+  return out;
+}
+
+} // namespace
+
+void MeshBodiesOfTessellation(CADKernel::ImportedModel& model) {
+  const size_t count = model.products.size();
+  for (size_t i = 0; i < count; i++) {
+    const TopoDS_Shape shape = model.products[i].shape.GetShape();
+    if (shape.IsNull() || KindsOf(shape).triangles == 0)
+      continue;
+    // What is triangles, and what is exact, by solid or shell. One that has
+    // both kinds of face is triangles when every face of it carries some.
+    BRep_Builder builder;
+    TopoDS_Compound exact, triangles;
+    builder.MakeCompound(exact);
+    builder.MakeCompound(triangles);
+    int exactParts = 0;
+    TopoDS_Shape lastExact;
+    std::function<void(const TopoDS_Shape&)> sort = [&](const TopoDS_Shape& s) {
+      if (s.ShapeType() == TopAbs_COMPOUND ||
+          s.ShapeType() == TopAbs_COMPSOLID) {
+        for (TopoDS_Iterator it(s); it.More(); it.Next())
+          sort(it.Value());
+        return;
+      }
+      const FaceKinds kinds = KindsOf(s);
+      if (kinds.triangles > 0 && kinds.bare == 0) {
+        builder.Add(triangles, s);
+      } else {
+        builder.Add(exact, s);
+        lastExact = s;
+        exactParts++;
+      }
+    };
+    sort(shape);
+    mesh::TriMesh m = TriMeshOf(triangles);
+    if (m.triangles.empty())
+      continue;
+    const std::string& name = model.products[i].name;
+    // Said of a body that is made, not of one set aside.
+    if (std::any_of(model.instances.begin(), model.instances.end(),
+                    [&](const auto& inst) {
+                      return inst.product == i && inst.setAside.empty();
+                    }))
+      model.notes.push_back(
+          (name.empty() || IsShapeTypeName(name) ? std::string("a body")
+                                                 : "\"" + name + "\"") +
+          " is triangles in the file, with no surfaces: kept as a mesh body (" +
+          std::to_string(m.triangles.size()) + " triangles)");
+    auto mesh = std::make_shared<const mesh::TriMesh>(std::move(m));
+    if (exactParts == 0) {
+      model.products[i].shape = CADShape();
+      model.products[i].mesh = std::move(mesh);
+      continue;
+    }
+    // One part of two bodies, placed together wherever it is placed.
+    CADKernel::ImportedShape body = model.products[i];
+    body.shape = CADShape();
+    body.mesh = std::move(mesh);
+    CADKernel::ImportedShape& kept = model.products[i];
+    kept.shape = CADShape(exactParts == 1 ? lastExact : TopoDS_Shape(exact));
+    if (kept.part == SIZE_MAX) {
+      kept.part = body.part = i;
+      kept.partName = body.partName = kept.name;
+    }
+    if (!body.name.empty())
+      body.name += " (mesh)";
+    model.products.push_back(std::move(body));
+    const size_t instances = model.instances.size();
+    for (size_t k = 0; k < instances; k++) {
+      if (model.instances[k].product != i)
+        continue;
+      if (model.instances[k].placement == SIZE_MAX)
+        model.instances[k].placement = k;
+      CADKernel::ImportedInstance also = model.instances[k];
+      also.product = model.products.size() - 1;
+      model.instances.push_back(std::move(also));
+    }
   }
 }
 

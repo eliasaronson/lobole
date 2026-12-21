@@ -281,21 +281,6 @@ strip cannot give to a sphere of R262.
   same rebuild as [the entry above](#a-step-files-edges-that-miss-their-faces-read-back-elsewhere)
   would.
 
-### A tessellated STEP solid comes in as faces without surfaces
-
-- **Symptom:** `nist_ftc_08_asme1_ap242-e1-tg`, an AP242 tessellated solid,
-  imports as a body of 272 faces that have triangles and no surface: an
-  empty bounding box, "face has no surface; not connected", and a negative
-  volume (-503281 mm³, the part's own size the wrong way round). The import
-  warns of it.
-- **Cause:** OpenCASCADE reads a tessellated face as a `TopoDS_Face` with a
-  triangulation alone, and the import takes it as a B-Rep solid.
-- **Where:** `CADKernel::LoadSTEPStructured` and
-  `src/core/features/ImportFeature.cpp`.
-- **Likely fix:** collect such a shape's triangulations into a mesh and hand
-  it to the mesh import, as a [mesh
-  body](interchange/README.md#mesh-bodies), turned the right way out.
-
 ## Performance
 
 ### The bench's big mesh rows are priced as faceted imports
