@@ -901,7 +901,7 @@ json ReactionCaseToJson(const ReactionCase& c) {
     else
       j["sample"] = c.sample;
   }
-  if (c.configuration) // vNEXT
+  if (c.configuration) // v307
     j["configuration"] = *c.configuration;
   return j;
 }

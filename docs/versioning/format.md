@@ -437,6 +437,7 @@ here; the golden corpus and git history cover them.
 | 304 | An Extrude may carry `bodies` [ids], the creating-feature ids of the bodies its cut cuts, every other left whole; absent = every body ([a cut limited to bodies](../modeling/README.md#a-cut-limited-to-bodies)). On a new body or an add, empty, or naming no body before it, it is refused; an older build refuses the key. Golden `v304-extrude-cut-bodies` |
 | 305 | A picked ref a feature checks the count of (a Fillet's, Chamfer's, Edge Flange's or Hem's `edges`, a Draft's, Delete, Move or Offset Face's `faces`, a Shell's `open_faces`, a Thread's `face`) carries `pieces`, how many elements its stem was when picked, written only above 1; a sketch entity a split added carries `from`, the entity it was cut from (docs/modeling/toponaming.md#pick-counts). A `pieces` below 1, or a `from` naming no entity of the sketch, is refused. A ref read from an older file has no count: its first regeneration records what it resolves to, and the next save writes it. Golden `v305-pick-counts` |
 | 306 | A reaction case may stand at its motion study run's worst instant: `worst: {mate, quantity}` (one of force, shear, axial, moment, bending, torque, hold) in place of `sample` ([worst cases](../assemblies/README.md#worst-cases)), and its request may carry a steady driver speed, `speed_rpm` or `speed_mm_s` ([inertia at a driver speed](../assemblies/README.md#inertia-at-a-driver-speed)). `sample` beside `worst`, both speeds, a speed on a case with no motion study and an unknown quantity are refused. Golden `assembly/v306-reaction-case-worst` |
+| 307 | A reaction case may name the `configuration` it is solved under, an id or 0 for the base: the mates, relations and occurrences that carry its loads ([a case's configuration](../assemblies/README.md#a-cases-configuration)). Absent, a case on a motion study is solved under the study's configuration, one where the assembly stands under the active one. A value that is not an id is refused. Golden `assembly/v307-reaction-case-configuration` |
 
 ## Pending changes
 
@@ -446,7 +447,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A reaction case may name the `configuration` it is solved under, an id or 0 for the base: the mates, relations and occurrences that carry its loads ([a case's configuration](../assemblies/README.md#a-cases-configuration)). Absent, a case on a motion study is solved under the study's configuration, one where the assembly stands under the active one. A value that is not an id is refused. Golden `assembly/vNEXT-reaction-case-configuration` |
 
 ## Paths in a project
 

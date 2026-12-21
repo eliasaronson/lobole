@@ -2058,14 +2058,14 @@ when the switch moves what it reads. `mate_reactions` takes
 `configuration` beside a request, `add_worst_reaction_cases` gives it to
 every case it makes and skips the mates it takes out, and
 `set_reaction_case {configuration: null}` unsets it. Saved as
-`configuration` (format vNEXT).
+`configuration` (format v307).
 
 Tests: `tests/test_mate_reactions.cpp` -- a lever on a pin and a strut,
 braced to the ground besides: indeterminate under the base, the closed
 form's 40 N and 60 N under the configuration that takes the brace out,
 whichever is active; a case at a sample of a study run under another
 configuration held at its run's torque; the refusals and the golden
-(`vNEXT-reaction-case-configuration`). `tests/reaction_loads_smoke.py` --
+(`v307-reaction-case-configuration`). `tests/reaction_loads_smoke.py` --
 a frame under two axles: the front arm bolted to it and on a kinematic
 revolute to a stand-in, its case under the configuration that takes the
 revolute out putting the whole load on the bolt, both axles' cases in one
