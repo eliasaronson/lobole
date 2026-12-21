@@ -67,6 +67,14 @@ strip cannot give to a sphere of R262.
   toss, and a second fixed order (the reverse of the binding order) would
   cost a second build of every honest refusal. The fix belongs upstream, in
   the offset's intersections, not in the order.
+- **Seen since:** on the screw's fixture (`tests/fixtures/occ/shell-arc-bind-order.brep`),
+  five of the eleven faces refuse a 0.05 mm shell before any intersection:
+  `BRepOffset_MakeOffset::CheckInputData` answers `BRepOffset_NotConnectedShell`
+  for the washer's rim, its two annuli, the shank and the head's cylinder,
+  each a neck whose removal leaves the other faces in two pieces. The
+  Shell reports those as "wall too thick for the geometry?" and searches
+  walls that cannot build. Whether the two shells above are among them was
+  not established: the generator's names do not map onto the fixture's.
 
 ### A blend along a curved edge is off its rolling-ball volume
 
