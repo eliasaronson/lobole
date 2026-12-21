@@ -30,6 +30,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from generator_runs import fast_cores  # noqa: E402
 from smoke_app import launch, check_cost  # noqa: E402
 from smoke_shapes import box  # noqa: E402
 
@@ -72,9 +73,9 @@ def proc_cost(pid):
     return cpu, rss
 
 
-def launch_cost(binary, renderer):
+def launch_cost(binary, renderer, cpus=None):
     with launch(binary, extra_args=["--autosave", "0"],
-                env=env_with(renderer)) as app:
+                env=env_with(renderer), cpus=cpus) as app:
         app.client.call("ping")
         return proc_cost(app.pid)
 
@@ -227,19 +228,27 @@ def main():
         expect(syncs() == drawn, "nothing was projected for it")
 
     phase("COST: the lazy mode costs what a mode that cannot render costs")
-    # Pairs, alternating, so a machine getting busier mid-run loads both.
+    # Pairs, alternating, so a machine getting busier mid-run loads both. On
+    # the performance cores: the same launch takes about twice the CPU on an
+    # efficiency core, and with three pairs landing on either, one mode
+    # against ITSELF failed 7 % of the time on a loaded machine. Seven pairs
+    # on one kind of core: 0.1 %, and 0.1 s of real cost is caught 88 % of
+    # the time where it was 52 %.
+    cores = fast_cores()
     lazy, none = [], []
-    for _ in range(3):
-        lazy.append(launch_cost(binary, ""))
-        none.append(launch_cost(binary, "none"))
+    for _ in range(7):
+        lazy.append(launch_cost(binary, "", cores))
+        none.append(launch_cost(binary, "none", cores))
     cpu_lazy = statistics.median(c for c, _ in lazy)
     cpu_none = statistics.median(c for c, _ in none)
     rss_lazy = statistics.median(r for _, r in lazy)
     rss_none = statistics.median(r for _, r in none)
     # The noise of repeated launches of the SAME mode, which the difference
-    # between the modes must not exceed (plus a floor for a quiet machine).
-    cpu_noise = max(max(c for c, _ in none) - min(c for c, _ in none), 0.05)
-    rss_noise = max(max(r for _, r in none) - min(r for _, r in none), 8192)
+    # between the modes must not exceed (plus a floor for a quiet machine):
+    # of three, since a range only widens with more.
+    some = none[:3]
+    cpu_noise = max(max(c for c, _ in some) - min(c for c, _ in some), 0.05)
+    rss_noise = max(max(r for _, r in some) - min(r for _, r in some), 8192)
     print(f"      launch-to-ping cpu {cpu_lazy:.3f} s vs {cpu_none:.3f} s "
           f"(noise {cpu_noise:.3f}), rss {rss_lazy} kB vs {rss_none} kB "
           f"(noise {rss_noise})", flush=True)
