@@ -1800,6 +1800,24 @@ set_tests_properties(render_glass_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 
+# The path tracer's energy, in an environment that is the same from every
+# side (docs/rendering/still-render.md#light-between-surfaces).
+add_test(NAME render_furnace_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_furnace_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(render_furnace_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
+# Light bouncing between surfaces: a box's floor, a red wall's tint, a
+# sectioned cavity, and what `bounces` refuses.
+add_test(NAME render_bounce_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_bounce_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(render_bounce_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # The outdoor sky behind and over a still: blue above the horizon, ground
 # below, the sun reported, the refusals (docs/rendering/still-render.md#the-sky).
 add_test(NAME render_sky_smoke

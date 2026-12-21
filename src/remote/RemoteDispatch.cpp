@@ -563,6 +563,15 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|"
      "'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'",
      remote::BuildAware, remote::Returns<remote::DebugFaultAnswer>()},
+    {"debug_still_lighting",
+     "Light the NEXT path-traced still for a test of the path tracer's "
+     "energy: environment uniform gives every direction the radiance `value` "
+     "(0-10, linear) and turns the key, fill, rim and studio sweep off, so a "
+     "white surface that loses nothing comes back as `value`; environment "
+     "normal takes that back. One still uses it up. Refused unless the app "
+     "was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment.",
+     "environment:'uniform'|'normal', value?:number", remote::BuildAware,
+     remote::Returns<remote::DebugStillLightingAnswer>()},
     {"debug_returns",
      "Answer a key this row does not declare, on purpose, so the server's "
      "check of its own answers can be shown to catch it "
@@ -756,7 +765,10 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "well as backing it, its sun the key light; `sun_azimuth_deg` "
      "counter-clockwise from +X seen from above, default where the studio "
      "key stands for this camera, and `sun_elevation_deg` (0-90], default "
-     "40; the answer's `sun` says which it used). `outlines`: edges over "
+     "40; the answer's `sun` says which it used). `bounces` (0-16, default "
+     "3): how many times light may bounce between surfaces before it reaches "
+     "the camera; 0 traces none, costs least (a script rendering many "
+     "stills) and lights enclosed places evenly. `outlines`: edges over "
      "the image, as the viewport draws them (default true). `fit` frames the "
      "model for THIS picture's aspect "
      "first: the still projects at width/height, while a plain `fit_view` "
@@ -776,14 +788,15 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "camera does not move the light; `ground` (default true with sky) a "
      "matte floor under the scene that takes the shadows; with either the "
      "shadow map is fitted round the camera's target "
-     "(docs/rendering/still-render.md#outdoors). samples and seed are "
-     "refused in quick mode. The path tracer needs a GPU with "
+     "(docs/rendering/still-render.md#outdoors). samples, seed "
+     "and bounces are refused in quick mode. The path tracer needs a GPU with "
      "ray tracing: on a software device (ping's renderer.software) or in "
      "safe mode it answers ok: false with the reason, and mode: quick still "
      "works. A --headless instance starts its renderer for it; with none to "
      "be had both are refused as no_renderer, and once the graphics device "
      "is lost as device_lost.",
-     "backdrop?:string, fit?:bool, ground?:bool, height?:int>=1, "
+     "backdrop?:string, bounces?:int, fit?:bool, ground?:bool, "
+     "height?:int>=1, "
      "line_weight?:number, mode?:string, outlines?:bool, path?:string, "
      "samples?:int>=1, seed?:int, sun_azimuth_deg?:number, "
      "sun_elevation_deg?:number, supersample?:int>=1, width?:int>=1",
@@ -2689,6 +2702,34 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     const remote::DebugFaultAnswer out = RunDebugFault(state, p);
     return remote::Answer(out);
   }
+  if (m == "debug_still_lighting") {
+    const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
+    if (allow == nullptr || std::string(allow) != "1")
+      throw std::runtime_error(
+          "debug_still_lighting is refused: it lights a still wrongly on "
+          "purpose, so it runs only when the app was started with "
+          "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment. Nothing was done.");
+    const std::string environment = p.at("environment").get<std::string>();
+    if (environment != "uniform" && environment != "normal")
+      throw std::runtime_error("unknown environment: " + environment +
+                               "; environments: uniform, normal");
+    remote::DebugStillLightingAnswer out{environment, {}};
+    if (environment == "normal") {
+      if (p.contains("value"))
+        throw std::runtime_error(
+            "`value` is the uniform environment's radiance; environment "
+            "normal takes none");
+      state.debugStillLight.reset();
+      return remote::Answer(out);
+    }
+    const double value = p.value("value", 1.0);
+    if (!std::isfinite(value) || value < 0.0 || value > 10.0)
+      throw std::runtime_error(
+          std::format("value is a radiance, 0 to 10; got {}", value));
+    state.debugStillLight = static_cast<float>(value);
+    out.value = value;
+    return remote::Answer(out);
+  }
   if (m == "debug_returns") {
     const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
     if (allow == nullptr || std::string(allow) != "1")
@@ -2953,7 +2994,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // parameters mean nothing here, and are refused rather than dropped: a
       // caller asking for 4096 samples of a raster image has the wrong idea
       // about what came back.
-      for (const char* k : {"samples", "seed"})
+      for (const char* k : {"samples", "seed", "bounces"})
         if (p.contains(k))
           throw std::runtime_error(
               std::string("`") + k +
@@ -3125,6 +3166,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // be (docs/rendering/still-render.md#framing). Read here, applied once the
     // keys below have all passed: a refused render leaves the camera alone.
     const bool fit = p.value("fit", false);
+    // Light between surfaces (docs/rendering/still-render.md
+    // #light-between-surfaces), 0 for a script that renders thousands.
+    int bounces = kDefaultStillBounces;
+    if (p.contains("bounces"))
+      bounces =
+          remote::IntParam(p.at("bounces"), "bounces", 0, kMaxStillBounces);
     // Edges over the traced image. On by default because the viewport draws
     // them and their absence is what made butted boards render as one slab;
     // false renders the bare path-traced image.
@@ -3191,13 +3238,14 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     std::string error, warning;
     bool ok = ui::RenderStillBlocking(state, width, height, samples, path, seed,
                                       ground, &error, &warning, &background,
-                                      outlines);
+                                      outlines, bounces);
     remote::RenderStillAnswer result;
     result.ok = ok;
     result.path = path;
     result.width = width;
     result.height = height;
     result.samples = samples;
+    result.bounces = bounces;
     result.error = error;
     result.backdrop = backdrop;
     // The sun the sky was lit by, derived or not: a default the caller did

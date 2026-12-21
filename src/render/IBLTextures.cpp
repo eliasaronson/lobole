@@ -181,6 +181,54 @@ static bool UploadImage(VkDevice device, VkPhysicalDevice phys, VkQueue queue,
   return vkCreateImageView(device, &view, nullptr, &outView) == VK_SUCCESS;
 }
 
+bool IBLTextures::UploadEnvTable(const IBLPrecompute::Image& env) {
+  const std::vector<IBLPrecompute::EnvTexel> table =
+      IBLPrecompute::BuildEnvTable(env);
+  const uint32_t head[2] = {static_cast<uint32_t>(env.width),
+                            static_cast<uint32_t>(env.height)};
+  static_assert(sizeof(IBLPrecompute::EnvTexel) == 12,
+                "EnvTexel must match still.glsl's std430 struct");
+  const VkDeviceSize body = table.size() * sizeof(table[0]);
+  const VkDeviceSize size = sizeof(head) + body;
+  VkBuffer staging = VK_NULL_HANDLE;
+  VkDeviceMemory stagingMem = VK_NULL_HANDLE;
+  if (!vkutil::CreateBuffer(m_device, m_physicalDevice, size,
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            staging, stagingMem))
+    return false;
+  void* mapped = nullptr;
+  vkMapMemory(m_device, stagingMem, 0, size, 0, &mapped);
+  std::memcpy(mapped, head, sizeof(head));
+  std::memcpy(static_cast<uint8_t*>(mapped) + sizeof(head), table.data(),
+              static_cast<size_t>(body));
+  vkUnmapMemory(m_device, stagingMem);
+  const bool ok = vkutil::CreateBuffer(
+      m_device, m_physicalDevice, size,
+      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_envTable, m_envTableMemory);
+  if (ok) {
+    // The one-shot submit waits for its queue to drain, which is all the
+    // synchronization a buffer the next submit reads needs beyond the
+    // barrier below.
+    VkCommandBuffer cb =
+        vkutil::BeginSingleTimeCommands(m_device, m_commandPool);
+    const VkBufferCopy copy{0, 0, size};
+    vkCmdCopyBuffer(cb, staging, m_envTable, 1, &copy);
+    VkMemoryBarrier toRead{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &toRead, 0,
+                         nullptr, 0, nullptr);
+    vkutil::EndSingleTimeCommands(m_device, m_commandPool, m_queue, cb);
+  }
+  vkDestroyBuffer(m_device, staging, nullptr);
+  vkFreeMemory(m_device, stagingMem, nullptr);
+  return ok;
+}
+
 bool IBLTextures::Upload(VkDevice device, VkPhysicalDevice physicalDevice,
                          VkQueue queue, VkCommandPool commandPool,
                          const IBLPrecompute& ibl) {
@@ -195,7 +243,8 @@ bool IBLTextures::Upload(VkDevice device, VkPhysicalDevice physicalDevice,
                               &ibl.Environment().pixels}};
   if (!UploadImage(device, physicalDevice, queue, commandPool,
                    VK_FORMAT_R16G16B16A16_SFLOAT, 4, env, m_environment.image,
-                   m_environment.memory, m_environment.view))
+                   m_environment.memory, m_environment.view) ||
+      !UploadEnvTable(ibl.Environment()))
     return false;
 
   std::vector<MipSrc> one = {{ibl.Irradiance().width, ibl.Irradiance().height,
@@ -245,6 +294,7 @@ bool IBLTextures::MakeFallback(VkDevice device, VkPhysicalDevice physicalDevice,
       UploadImage(device, physicalDevice, queue, commandPool,
                   VK_FORMAT_R16G16B16A16_SFLOAT, 4, g, m_environment.image,
                   m_environment.memory, m_environment.view) &&
+      UploadEnvTable({1, 1, gray}) &&
       UploadImage(device, physicalDevice, queue, commandPool,
                   VK_FORMAT_R16G16B16A16_SFLOAT, 4, g, m_irradiance.image,
                   m_irradiance.memory, m_irradiance.view) &&
@@ -274,6 +324,12 @@ void IBLTextures::Shutdown(VkDevice device) {
   drop(m_irradiance);
   drop(m_prefilter);
   drop(m_brdf);
+  if (m_envTable)
+    vkDestroyBuffer(device, m_envTable, nullptr);
+  if (m_envTableMemory)
+    vkFreeMemory(device, m_envTableMemory, nullptr);
+  m_envTable = VK_NULL_HANDLE;
+  m_envTableMemory = VK_NULL_HANDLE;
   if (m_envSampler)
     vkDestroySampler(device, m_envSampler, nullptr);
   if (m_lutSampler)

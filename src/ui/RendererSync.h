@@ -228,6 +228,8 @@ std::string PathTracerRefusal(const AppState& state);
 // (with *error set) on any failure. Used by the render_still RPC; the UI modal
 // drives BeginStill/RenderBatch itself for progress. `seed` fixes the RNG so a
 // given (scene, samples, seed) is reproducible.
+// `bounces`: how far light is followed between surfaces, 0 for not at all
+// (kDefaultStillBounces, RayTracingRenderer.h).
 // `warning` (optional, out): non-empty when the still is a valid picture of
 // nothing — the scene's bounds fall entirely outside the camera's frustum.
 // Saved is not the same as good, and this is the difference.
@@ -236,7 +238,7 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                          uint32_t seed, bool groundPlane, std::string* error,
                          std::string* warning = nullptr,
                          StillBackground* background = nullptr,
-                         bool outlines = true);
+                         bool outlines = true, int bounces = 3);
 
 // Advances an active AppState::renderJob by one step per call: a path trace
 // by one sample batch (the non-blocking counterpart of RenderStillBlocking),

@@ -3,6 +3,9 @@
 
 #version 460
 #extension GL_EXT_ray_tracing : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "still.glsl"  // the payload and the uniform block
 
 layout(binding = 0, set = 0) uniform accelerationStructureEXT topLevelAS;
 layout(binding = 1, set = 0, rgba32f) uniform image2D image;
@@ -12,95 +15,27 @@ layout(binding = 1, set = 0, rgba32f) uniform image2D image;
 // stair-stepped.
 layout(binding = 9, set = 0, rgba32ui) uniform uimage2D auxImage;
 
-layout(binding = 2, set = 0) uniform UniformBufferObject {
-    mat4 viewInverse;
-    mat4 projInverse;
-    vec4 viewPos;
-    vec4 lightDir;
-    vec4 lightColor;
-    vec4 ambientColor;
-    vec4 params;      // x = prefilter mips, y = ray far, z = AO radius
-    vec4 fillDir;     // unused here; the block must match closesthit.rchit
-    vec4 fillColor;
-    vec4 rimDir;
-    vec4 rimColor;
-    // Section planes; a hit is removed where dot(n, p) > w. clipInfo.x is how
-    // many are live, so a scene with no section costs one compare per ray.
-    vec4 clipPlanes[4];
-    vec4 clipInfo;
-    // World direction -> environment-map direction (core/LightRig.h): the
-    // studio turns with the camera unless the lights are locked to the model.
-    mat4 envRotation;
-} ubo;
-
-// Per-sample RNG seed data (raygen only).
-layout(push_constant) uniform PushConstants {
-    uint sampleIndex;
-    uint frameSeed;
-    // 1 = the outline G-buffer launch: trace one unjittered ray through the
-    // pixel centre and write auxImage instead of accumulating radiance.
-    uint auxPass;
-    // The G-buffer is traced in STRIPS of rows
-    // (docs/rendering/still-render.md#outlines-on-a-traced-still): a launch
-    // covers rows [auxRow0, auxRow0 + launch height) of an image auxHeight rows
-    // tall, and writes them to the strip-sized auxImage from row 0.
-    uint auxRow0;
-    uint auxHeight;
-} pc;
-
-// Radiance + RNG state, plus the primary-hit G-buffer the outline pass reads.
-// The viewport draws crisp edges over every body and the still drew none, so a
-// row of butted deck boards came back as one continuous slab. gnormal is the
-// FACE normal, not the interpolated one: a hard edge is then an exact
-// discontinuity, while a finely tessellated cylinder is not.
-struct RayPayload {
-    vec3 radiance;
-    uint rngState;
-    vec3 gnormal;
-    float hitT;   // < 0.0 on a miss
-    uint instId;  // 0 = miss or shadow catcher, else geometry index + 1
-    // A path through glass (docs/rendering/materials.md#glass): closest-hit sets
-    // kFlagContinue and the next ray, and raygen's loop traces it, weighting
-    // what it finds by `throughput`. SHADOW rays carry this payload too, so
-    // the one hit group's any-hit can read it: then radiance is the ray's
-    // transmittance and kFlagBlocked says something opaque was in the way.
-    // Identical in raygen, closesthit, miss, shadow.rmiss and section.rahit.
-    uint flags;
-    vec3 throughput;
-    vec3 nextOrigin;
-    vec3 nextDir;
-};
-const uint kFlagContinue = 1u;
-const uint kFlagReflected = 2u; // the path has reflected: miss shows the HDRI
-const uint kFlagBlocked = 4u;
 layout(location = 0) rayPayloadEXT RayPayload payload;
 
-// Segments in one path: the camera ray plus glass continuations.
-const int kMaxBounces = 8;
-
-uint pcgHash(uint v) {
-    uint state = v * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
+// Crossings of glass in one path, which `bounces` does not count.
+const int kMaxGlass = 8;
+// The most a single sample may bring back from past the first surface, as
+// luminance: twice what a white wall square to the key shows. A path that
+// finds a light by luck through a rough reflection is otherwise a white pixel
+// that hundreds of samples do not average out.
+const float kIndirectClamp = 4.0;
 
 void main() {
-    // Seed from BOTH pixel and sample: pixel-only seeding never decorrelates and
-    // the accumulation would not converge with sample count.
     uint pixelIndex = gl_LaunchIDEXT.y * gl_LaunchSizeEXT.x + gl_LaunchIDEXT.x;
-    payload.rngState =
-        pcgHash(pixelIndex) ^ pcgHash(pc.sampleIndex ^ (pc.frameSeed * 9781u));
+    payload.seed = hashUint(pixelIndex) ^ hashUint(pc.frameSeed * 9781u);
+    payload.drawn = 0u;
 
-    // Sub-pixel jitter (uniform over the pixel) gives free anti-aliasing as
-    // samples accumulate. The G-buffer launch takes the pixel centre instead:
-    // it is a single sample and a jittered one would ripple every edge.
-    payload.rngState = payload.rngState * 747796405u + 2891336453u;
-    float jx = float((payload.rngState >> 8) & 0xFFFFu) / 65536.0;
-    payload.rngState = payload.rngState * 747796405u + 2891336453u;
-    float jy = float((payload.rngState >> 8) & 0xFFFFu) / 65536.0;
-    if (pc.auxPass != 0u) { jx = 0.5; jy = 0.5; }
+    // Where in the pixel: free anti-aliasing as samples accumulate. The
+    // G-buffer launch takes the pixel centre instead: it is a single sample
+    // and a jittered one would ripple every edge.
+    vec2 jitter = pc.auxPass != 0u ? vec2(0.5) : nextPair(payload);
 
-    vec2 pixel = vec2(gl_LaunchIDEXT.xy) + vec2(jx, jy);
+    vec2 pixel = vec2(gl_LaunchIDEXT.xy) + jitter;
     vec2 size = vec2(gl_LaunchSizeEXT.xy);
     if (pc.auxPass != 0u) {
         pixel.y += float(pc.auxRow0);
@@ -123,23 +58,48 @@ void main() {
     uint rayFlags = ubo.clipInfo.x > 0.5 ? gl_RayFlagsNoneEXT
                                          : gl_RayFlagsOpaqueEXT;
 
-    // A path: the camera ray, then as many continuations as glass asks for
-    // (closesthit.rchit's dielectric branch reflects or refracts and hands the
-    // next ray back). An opaque hit or a miss ends it. Looping HERE, not
-    // recursing from closest-hit, keeps the pipeline's recursion depth at 2
-    // however many panes a ray crosses.
+    // A path: the camera ray, then as many continuations as its surfaces ask
+    // for. Glass reflects or refracts it (closesthit.rchit's dielectric
+    // branch); an opaque surface scatters it while there are bounces left
+    // (docs/rendering/still-render.md#light-between-surfaces). Looping HERE,
+    // not recursing from closest-hit, keeps the pipeline's recursion depth at
+    // 2 however long the path is.
     vec3 rayOrigin = origin.xyz;
     vec3 rayDir = direction.xyz;
     vec3 throughput = vec3(1.0);
     vec3 radiance = vec3(0.0);
-    payload.flags = 0u;
-    for (int bounce = 0; bounce < kMaxBounces; ++bounce) {
-        payload.radiance = vec3(0.0);
-        payload.flags &= ~kFlagContinue;
-        traceRayEXT(topLevelAS, rayFlags, 0xff, 0, 0, 0, rayOrigin,
-                    0.001, rayDir, ubo.params.y, 0);
+    payload.flags = pc.auxPass != 0u ? kFlagAux : 0u;
+    payload.lastPdf = 0.0;
+    int bounces = int(ubo.path.x + 0.5);
+    int scatters = 0;
+    int glass = 0;
+    uint mask = kMaskAll;
+    // Which of the two hit shaders (RayTracingRenderer::CreateRTPipeline).
+    uint hitShader = bounces > 0 ? 1u : 0u;
+    for (;;) {
+        payload.flags &= ~(kFlagContinue | kFlagScattered);
+        // Every surface the path may light from another has been met: what is
+        // left is the environment its last surface sees along this ray, so it
+        // stops at the first thing in the way and shades nothing.
+        bool last = scatters > bounces;
+        if (last) {
+            payload.radiance = vec3(1.0);
+            payload.flags |= kFlagBlocked;
+            traceRayEXT(topLevelAS,
+                        gl_RayFlagsTerminateOnFirstHitEXT |
+                            gl_RayFlagsSkipClosestHitShaderEXT |
+                            (ubo.clipInfo.x > 0.5 || ubo.clipInfo.y > 0.5
+                                 ? 0u : gl_RayFlagsOpaqueEXT),
+                        mask, 0, 0, 0, rayOrigin, 0.001, rayDir, ubo.params.y,
+                        0);
+            if ((payload.flags & kFlagBlocked) != 0u) break;
+        } else {
+            payload.radiance = vec3(0.0);
+            traceRayEXT(topLevelAS, rayFlags, mask, hitShader, 0, 0, rayOrigin,
+                        0.001, rayDir, ubo.params.y, 0);
+        }
 
-        if (bounce == 0 && pc.auxPass != 0u) {
+        if (pc.auxPass != 0u) {
             // Face normal at half precision (ample for a 60-degree
             // threshold), hit distance, and the id that separates one body
             // from the next -- of the FIRST hit, glass or not.
@@ -151,12 +111,33 @@ void main() {
             imageStore(auxImage, ivec2(gl_LaunchIDEXT.xy), aux);
             return;
         }
-        radiance += throughput * payload.radiance;
-        if ((payload.flags & kFlagContinue) == 0u)
+        vec3 found = throughput * payload.radiance;
+        // The first surface's own light, the environment it reflects
+        // included, is never clamped: only what came by way of a second.
+        if (scatters > 1 || (scatters == 1 && payload.hitT >= 0.0)) {
+            float l = dot(found, vec3(0.2126, 0.7152, 0.0722));
+            if (l > kIndirectClamp) found *= kIndirectClamp / l;
+        }
+        radiance += found;
+        if (last || (payload.flags & kFlagContinue) == 0u)
             break;
         throughput *= payload.throughput;
         rayOrigin = payload.nextOrigin;
         rayDir = payload.nextDir;
+        if ((payload.flags & kFlagScattered) == 0u) {
+            if (++glass >= kMaxGlass) break;
+            continue;
+        }
+        ++scatters;
+        mask = kMaskModel;
+        // Russian roulette from the third surface: a path that carries little
+        // ends, and one that survives carries what the ended ones would have.
+        if (scatters > 1) {
+            float keep = min(max(throughput.r, max(throughput.g, throughput.b)),
+                             0.95);
+            if (nextPair(payload).x >= keep) break;
+            throughput /= keep;
+        }
     }
 
     // Accumulate (sum); the CPU divides by the sample count on readback.

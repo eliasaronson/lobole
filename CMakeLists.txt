@@ -1692,6 +1692,8 @@ endfunction()
 set(GRAIN_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/grain.glsl")
 # The reflectance model, mesh.frag's and closesthit.rchit's.
 set(BRDF_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/brdf.glsl")
+# The path tracer's payload, uniform block and environment, in all its stages.
+set(STILL_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/still.glsl")
 # The display transform (render/ToneCurve.h's GPU copy), mesh.frag's.
 set(TONECURVE_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/tonecurve.glsl")
 
@@ -1708,24 +1710,34 @@ compile_shader(mesh_frag_shader ${FRAGMENT_SHADER_SOURCE} ${FRAGMENT_SHADER_OUTP
 # Compile ray tracing shaders
 set(RAYGEN_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/raygen.rgen")
 set(RAYGEN_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/raygen.spv")
-compile_rt_shader(raygen_shader ${RAYGEN_SHADER_SOURCE} ${RAYGEN_SHADER_OUTPUT})
+compile_rt_shader(raygen_shader ${RAYGEN_SHADER_SOURCE} ${RAYGEN_SHADER_OUTPUT} ${STILL_INCLUDE})
 
 set(MISS_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/miss.rmiss")
 set(MISS_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/miss.spv")
-compile_rt_shader(miss_shader ${MISS_SHADER_SOURCE} ${MISS_SHADER_OUTPUT})
+compile_rt_shader(miss_shader ${MISS_SHADER_SOURCE} ${MISS_SHADER_OUTPUT} ${STILL_INCLUDE})
 
 set(CLOSESTHIT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/closesthit.rchit")
 set(CLOSESTHIT_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/closesthit.spv")
-compile_rt_shader(closesthit_shader ${CLOSESTHIT_SHADER_SOURCE} ${CLOSESTHIT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE})
+compile_rt_shader(closesthit_shader ${CLOSESTHIT_SHADER_SOURCE} ${CLOSESTHIT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${STILL_INCLUDE})
+# The same shader for a still that follows light between surfaces: a hit group
+# of its own, so a still that does not pays nothing for the code.
+set(CLOSESTHIT_PATHS_OUTPUT "${SHADER_OUTPUT_DIR}/closesthit_paths.spv")
+add_custom_command(
+    OUTPUT ${CLOSESTHIT_PATHS_OUTPUT}
+    COMMAND ${GLSLC} --target-env=vulkan1.2 -DSTILL_PATHS ${CLOSESTHIT_SHADER_SOURCE} -o ${CLOSESTHIT_PATHS_OUTPUT}
+    DEPENDS ${CLOSESTHIT_SHADER_SOURCE} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${STILL_INCLUDE}
+    COMMENT "Compiling RT shader ${CLOSESTHIT_SHADER_SOURCE} (paths)"
+)
+add_custom_target(closesthit_paths_shader DEPENDS ${CLOSESTHIT_PATHS_OUTPUT})
 
 set(SHADOW_MISS_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/shadow.rmiss")
 set(SHADOW_MISS_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/shadow.spv")
-compile_rt_shader(shadow_miss_shader ${SHADOW_MISS_SHADER_SOURCE} ${SHADOW_MISS_SHADER_OUTPUT})
+compile_rt_shader(shadow_miss_shader ${SHADOW_MISS_SHADER_SOURCE} ${SHADOW_MISS_SHADER_OUTPUT} ${STILL_INCLUDE})
 
 # Section any-hit: the clip planes, applied where a ray tracer can act on them.
 set(SECTION_AHIT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/section.rahit")
 set(SECTION_AHIT_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/section.spv")
-compile_rt_shader(section_ahit_shader ${SECTION_AHIT_SHADER_SOURCE} ${SECTION_AHIT_SHADER_OUTPUT})
+compile_rt_shader(section_ahit_shader ${SECTION_AHIT_SHADER_SOURCE} ${SECTION_AHIT_SHADER_OUTPUT} ${STILL_INCLUDE})
 
 # Compile outline shaders
 set(OUTLINE_VERT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/outline.vert")
@@ -1826,7 +1838,7 @@ set(STOCK_FRAG_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/stock_frag.spv")
 compile_shader(stock_frag_shader ${STOCK_FRAG_SHADER_SOURCE} ${STOCK_FRAG_SHADER_OUTPUT})
 
 # Create a target for all shaders
-add_custom_target(shaders ALL DEPENDS mesh_vert_shader mesh_frag_shader raygen_shader miss_shader closesthit_shader shadow_miss_shader section_ahit_shader shadowmap_vert_shader shadowmap_frag_shader ssao_prepass_vert_shader ssao_prepass_frag_shader fullscreen_vert_shader ssao_frag_shader ssao_blur_frag_shader ssao_upsample_frag_shader outline_vert_shader outline_frag_shader wireframe_vert_shader wireframe_frag_shader sketch_vert_shader sketch_frag_shader sketch_prim_vert_shader sketch_prim_frag_shader underlay_vert_shader underlay_frag_shader field_vert_shader field_frag_shader stock_vert_shader stock_frag_shader)
+add_custom_target(shaders ALL DEPENDS mesh_vert_shader mesh_frag_shader raygen_shader miss_shader closesthit_shader closesthit_paths_shader shadow_miss_shader section_ahit_shader shadowmap_vert_shader shadowmap_frag_shader ssao_prepass_vert_shader ssao_prepass_frag_shader fullscreen_vert_shader ssao_frag_shader ssao_blur_frag_shader ssao_upsample_frag_shader outline_vert_shader outline_frag_shader wireframe_vert_shader wireframe_frag_shader sketch_vert_shader sketch_frag_shader sketch_prim_vert_shader sketch_prim_frag_shader underlay_vert_shader underlay_frag_shader field_vert_shader field_frag_shader stock_vert_shader stock_frag_shader)
 
 # Make sure shaders are built before the main executable
 add_dependencies(designer shaders)

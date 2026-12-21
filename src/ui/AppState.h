@@ -1077,6 +1077,7 @@ struct RenderJob {
   uint32_t width = 1280;
   uint32_t height = 720;
   uint32_t totalSamples = 512;
+  int bounces = 3;   // light between surfaces (RTStillDesc::bounces)
   uint32_t done = 0; // samples traced so far
   uint32_t seed = 1;
   bool groundPlane = true; // shadow-catcher plane under the scene
@@ -3582,6 +3583,10 @@ struct AppState {
 
   // Offline render (Render toolbar button); pumped by main.cpp.
   RenderJob renderJob;
+  // debug_still_lighting: the next path-traced still is lit by this radiance
+  // from every direction and by nothing else (tests/render_furnace_smoke.py).
+  // Taken by the still that uses it.
+  std::optional<float> debugStillLight;
 
   // Fallback file-browser state. Compiled unconditionally: the NFD build
   // also falls back to it when native (GTK) dialogs would abort the process

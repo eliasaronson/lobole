@@ -3,9 +3,9 @@
 
 #pragma once
 
-#include <vulkan/vulkan.h>
+#include "render/IBL.h"
 
-class IBLPrecompute;
+#include <vulkan/vulkan.h>
 
 // Uploads the CPU-precomputed IBL maps (see IBLPrecompute) as sampled Vulkan
 // textures for the mesh shader: irradiance (2D), prefiltered specular (2D with
@@ -28,6 +28,9 @@ public:
   VkImageView IrradianceView() const { return m_irradiance.view; }
   VkImageView PrefilterView() const { return m_prefilter.view; }
   VkImageView BrdfLutView() const { return m_brdf.view; }
+  // What the still draws environment directions from: {uint width, height}
+  // and an IBLPrecompute::EnvTexel per texel (EnvTable in still.glsl).
+  VkBuffer EnvTable() const { return m_envTable; }
   VkSampler EnvSampler() const { return m_envSampler; }
   VkSampler LutSampler() const { return m_lutSampler; }
   uint32_t PrefilterMips() const { return m_prefilterMips; }
@@ -44,6 +47,8 @@ private:
   Tex m_irradiance;
   Tex m_prefilter;
   Tex m_brdf;
+  VkBuffer m_envTable = VK_NULL_HANDLE;
+  VkDeviceMemory m_envTableMemory = VK_NULL_HANDLE;
   uint32_t m_prefilterMips = 1;
   VkSampler m_envSampler = VK_NULL_HANDLE;
   VkSampler m_lutSampler = VK_NULL_HANDLE;
@@ -54,4 +59,5 @@ private:
   VkCommandPool m_commandPool = VK_NULL_HANDLE;
 
   bool CreateSamplers();
+  bool UploadEnvTable(const IBLPrecompute::Image& env);
 };

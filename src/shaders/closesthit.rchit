@@ -6,64 +6,21 @@
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_GOOGLE_include_directive : require
 
+// Compiled twice (CMakeLists.txt): with STILL_PATHS for a still that follows
+// light between surfaces, without it for one that does not (`bounces: 0`),
+// which so carries none of the other's state.
+
 #include "brdf.glsl"   // the reflectance model, shared with mesh.frag
+#define STILL_ENVIRONMENT
+#include "still.glsl"  // the payload, the uniform block, the environment
 #include "grain.glsl"  // procedural wood/plywood grain, shared with mesh.frag
 
-// Radiance + RNG state, plus the primary-hit G-buffer the outline pass reads.
-// The viewport draws crisp edges over every body and the still drew none, so a
-// row of butted deck boards came back as one continuous slab. gnormal is the
-// FACE normal, not the interpolated one: a hard edge is then an exact
-// discontinuity, while a finely tessellated cylinder is not.
-struct RayPayload {
-    vec3 radiance;
-    uint rngState;
-    vec3 gnormal;
-    float hitT;   // < 0.0 on a miss
-    uint instId;  // 0 = miss or shadow catcher, else geometry index + 1
-    // A path through glass (docs/rendering/materials.md#glass): closest-hit sets
-    // kFlagContinue and the next ray, and raygen's loop traces it, weighting
-    // what it finds by `throughput`. SHADOW rays carry this payload too, so
-    // the one hit group's any-hit can read it: then radiance is the ray's
-    // transmittance and kFlagBlocked says something opaque was in the way.
-    // Identical in raygen, closesthit, miss, shadow.rmiss and section.rahit.
-    uint flags;
-    vec3 throughput;
-    vec3 nextOrigin;
-    vec3 nextDir;
-};
-const uint kFlagContinue = 1u;
-const uint kFlagReflected = 2u; // the path has reflected: miss shows the HDRI
-const uint kFlagBlocked = 4u;
 layout(location = 0) rayPayloadInEXT RayPayload payload;
 layout(location = 1) rayPayloadEXT RayPayload shadowRay;
 
 hitAttributeEXT vec3 attribs;
 
 layout(binding = 0, set = 0) uniform accelerationStructureEXT topLevelAS;
-
-layout(binding = 2, set = 0) uniform UniformBufferObject {
-    mat4 viewInverse;
-    mat4 projInverse;
-    vec4 viewPos;
-    vec4 lightDir;
-    vec4 lightColor;
-    vec4 ambientColor;
-    vec4 params;      // x = prefilter mips, y = ray far, z = AO, w = backdrop
-    // The viewport's other two lights (conv::kFillLight / kRimLight). The
-    // still ran the key alone, which is why wood came out flat: the cool fill
-    // and the rim are what give a face its form and its edge separation.
-    vec4 fillDir;     // xyz = travel direction, w = intensity
-    vec4 fillColor;
-    vec4 rimDir;
-    vec4 rimColor;
-    // Section planes; a hit is removed where dot(n, p) > w. clipInfo.x is how
-    // many are live, so a scene with no section costs one compare per ray.
-    vec4 clipPlanes[4];
-    vec4 clipInfo;
-    // World direction -> environment-map direction (core/LightRig.h): the
-    // studio turns with the camera unless the lights are locked to the model.
-    mat4 envRotation;
-} ubo;
 
 // Per-body vertex/index data reached by device address. std430 float/uint
 // arrays have stride 4, matching the 6-float Vertex3D layout exactly.
@@ -110,80 +67,33 @@ layout(binding = 4, set = 0, std430) readonly buffer Materials {
 layout(binding = 5, set = 0) uniform sampler2D uIrradiance;
 layout(binding = 6, set = 0) uniform sampler2D uPrefilter;
 layout(binding = 7, set = 0) uniform sampler2D uBrdfLut;
-layout(binding = 8, set = 0) uniform sampler2D uEnvironment; // full-res HDRI
 
 struct Vertex {
     vec3 pos;
     vec3 normal;
 };
 
-const float PI = 3.14159265359;
 const float kSunCos = 0.9994; // shadow-ray cone, ~2 degree half-angle
 // Ambient-occlusion reach and the shadow rays' far limit both arrive in the
 // UBO (params.z / params.y), sized from the scene: as literals they were a
 // length in whatever unit the model happened to use.
 
-// Must match IBL.cpp DirToEquirectUV / mesh.frag dirToUV exactly (including
-// the world -> env swizzle: the HDRI is Y-polar, the world Z-up).
-vec2 dirToUV(vec3 d) {
-    d = normalize(mat3(ubo.envRotation) * d); // the rig's turn of the studio
-    d = vec3(d.x, d.z, -d.y); // world -> env
-    float u = atan(d.z, d.x) / (2.0 * PI) + 0.5;
-    float v = acos(clamp(d.y, -1.0, 1.0)) / PI;
-    return vec2(u, v);
-}
-
-// World up, matching conv::kWorldUp (core/Conventions.h).
-const vec3 kWorldUp = vec3(0.0, 0.0, 1.0);
-
-// The studio backdrop, identical to miss.rmiss — the shadow catcher has to
-// show the SAME surface the camera sees past it, or the shadow lands on one
-// backdrop and the frame shows another.
-vec3 studioBackdrop(vec3 dir) {
-    const vec3 kFloor = vec3(0.108, 0.112, 0.121);
-    const vec3 kHorizon = vec3(0.402, 0.425, 0.472);
-    const vec3 kSky = vec3(1.432, 1.528, 1.739);
-    float h = clamp(dot(normalize(dir), kWorldUp), -1.0, 1.0);
-    return h < 0.0 ? mix(kHorizon, kFloor, pow(-h, 0.35))
-                   : mix(kHorizon, kSky, pow(h, 0.55));
-}
-
-uint nextRand(inout uint s) {
-    s = s * 747796405u + 2891336453u;
-    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-    return (w >> 22u) ^ w;
-}
-float nextFloat(inout uint s) {
-    return float(nextRand(s)) * (1.0 / 4294967296.0);
-}
-
-// Frisvad orthonormal basis around n.
-void basis(vec3 n, out vec3 t, out vec3 b) {
-    float sgn = n.z >= 0.0 ? 1.0 : -1.0;
-    float a = -1.0 / (sgn + n.z);
-    float bb = n.x * n.y * a;
-    t = vec3(1.0 + sgn * n.x * n.x * a, sgn * bb, -sgn * n.x);
-    b = vec3(bb, sgn + n.y * n.y * a, -n.y);
-}
-
-vec3 cosineSample(vec3 n, inout uint s) {
-    float u1 = nextFloat(s), u2 = nextFloat(s);
-    float r = sqrt(u1);
-    float phi = 2.0 * PI * u2;
+vec3 cosineSample(vec3 n, vec2 u) {
+    float r = sqrt(u.x);
+    float phi = 2.0 * BRDF_PI * u.y;
     vec3 t, b;
-    basis(n, t, b);
+    brdf_basis(n, t, b);
     return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) +
-                     n * sqrt(max(0.0, 1.0 - u1)));
+                     n * sqrt(max(0.0, 1.0 - u.x)));
 }
 
 // Uniform direction within a cone of half-angle acos(cosMax) around dir.
-vec3 coneSample(vec3 dir, float cosMax, inout uint s) {
-    float u1 = nextFloat(s), u2 = nextFloat(s);
-    float cosT = mix(cosMax, 1.0, u1);
+vec3 coneSample(vec3 dir, float cosMax, vec2 u) {
+    float cosT = mix(cosMax, 1.0, u.x);
     float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
-    float phi = 2.0 * PI * u2;
+    float phi = 2.0 * BRDF_PI * u.y;
     vec3 t, b;
-    basis(dir, t, b);
+    brdf_basis(dir, t, b);
     return normalize(t * (sinT * cos(phi)) + b * (sinT * sin(phi)) +
                      dir * cosT);
 }
@@ -202,7 +112,7 @@ Vertex unpackVertex(GeometryInfo g, uint index) {
 // tint where only glass is — section.rahit multiplies it in and lets the ray
 // through. It was a bool, and a watch crystal blacked out the dial under it
 // twice over: in the key light's shadow and in every AO ray.
-vec3 traceVisibility(vec3 origin, vec3 dir, float tMax) {
+vec3 traceVisibility(vec3 origin, vec3 dir, float tMax, uint mask) {
     shadowRay.radiance = vec3(1.0);
     shadowRay.flags = kFlagBlocked; // shadow.rmiss clears it on a miss
     // OpaqueEXT skips any-hit, and any-hit is what removes sectioned material
@@ -218,12 +128,10 @@ vec3 traceVisibility(vec3 origin, vec3 dir, float tMax) {
                       ? 0u : gl_RayFlagsOpaqueEXT);
     // sbtRecordOffset 0 keeps the ray in the single hit region; missIndex 1 is
     // the shadow-miss shader, which clears kFlagBlocked on a miss.
-    traceRayEXT(topLevelAS, flags, 0xff, 0, 0, 1, origin, 0.001, dir, tMax, 1);
+    traceRayEXT(topLevelAS, flags, mask, 0, 0, 1, origin, 0.001, dir, tMax, 1);
     return (shadowRay.flags & kFlagBlocked) != 0u ? vec3(0.0)
                                                   : shadowRay.radiance;
 }
-
-float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 // Offset of a continuation ray off a glass surface, in model units (mm).
 const float kGlassEps = 0.002;
@@ -251,23 +159,93 @@ vec3 glassSurface(vec3 worldPos, vec3 Nsurf, Material mat) {
         F = f0 + (1.0 - f0) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0);
     }
     payload.flags |= kFlagContinue;
-    if (nextFloat(payload.rngState) < F) {
+    if (nextPair(payload).x < F) {
         payload.nextDir = reflect(D, n);
         payload.nextOrigin = worldPos + n * kGlassEps;
         payload.throughput = vec3(1.0);
         payload.flags |= kFlagReflected;
+        payload.lastPdf = 0.0; // no light sampled at a surface reaches here
     } else {
         payload.nextDir = T;
         payload.nextOrigin = worldPos - n * kGlassEps;
         payload.throughput =
             entering ? mat.baseColor * mat.transmission : vec3(1.0);
     }
-    if (!entering)
+    if (!entering || (payload.flags & kFlagIndirect) != 0u)
         return vec3(0.0);
     vec3 L = normalize(-ubo.lightDir.xyz);
     float glint = pow(max(dot(n, normalize(L - D)), 0.0), 2048.0);
     return ubo.lightColor.rgb * ubo.lightDir.w * glint * F * 4.0;
 }
+
+// A direction drawn from the environment in proportion to its light, and its
+// density per steradian. In map space, turned back through the rig's
+// rotation, so a turned studio is sampled where it is seen. The inverse of
+// dirToUV (still.glsl).
+vec3 sampleEnvironment(vec2 pick, vec2 within, out float pdf) {
+    uint n = envWidth * envHeight;
+    uint i = min(uint(pick.x * float(n)), n - 1u);
+    if (pick.y >= envTexels[i].keep) i = envTexels[i].alias;
+    vec2 uv = (vec2(i % envWidth, i / envWidth) +
+               within) /
+              vec2(envWidth, envHeight);
+    pdf = environmentPdf(envTexels[i].density, uv.y);
+    float theta = uv.y * STILL_PI, phi = (uv.x - 0.5) * 2.0 * STILL_PI;
+    vec3 e = vec3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi));
+    return normalize(vec3(e.x, -e.z, e.y) * mat3(ubo.envRotation));
+}
+
+// The rig's light on a surface, times how much of the key reaches it. Fill
+// and rim are the viewport's: soft, placed from the camera and unshadowed,
+// they stand for no light in the scene, so only the surface the camera sees
+// gets them; further along a path they would light closed rooms from nowhere.
+vec3 rigFillAndRim(BrdfSurface surf, vec3 specularScale) {
+    return ubo.fillColor.rgb * ubo.fillDir.w *
+               brdf_light(surf, normalize(-ubo.fillDir.xyz), BRDF_SOFT_ANGLE,
+                          specularScale) +
+           ubo.rimColor.rgb * ubo.rimDir.w *
+               brdf_light(surf, normalize(-ubo.rimDir.xyz), BRDF_SOFT_ANGLE,
+                          specularScale);
+}
+
+#ifdef STILL_PATHS
+// One opaque surface on a path (docs/rendering/still-render.md
+// #light-between-surfaces): the light it is given directly -- the key behind
+// a shadow ray, the environment behind another -- and the next ray, drawn
+// from the BRDF, for the light other surfaces give it. `P` is where rays
+// leave it, `Ng` the face's normal and `Ns` the interpolated one, all on the
+// viewer's side.
+vec3 pathSurface(BrdfSurface surf, vec3 P, vec3 Ng, vec3 Ns, Material mat) {
+    vec3 found = mat.emissive;
+
+    vec3 L = normalize(-ubo.lightDir.xyz);
+    vec3 key = 0.5 * ubo.lightColor.rgb * ubo.lightDir.w *
+               brdf_light(surf, L, BRDF_KEY_ANGLE, mat.specular);
+    vec3 Ls = coneSample(L, kSunCos, nextPair(payload));
+    if (brdf_luma(key) > 0.0)
+        found += key * traceVisibility(P, Ls, ubo.params.y, kMaskAll);
+    if ((payload.flags & kFlagIndirect) == 0u)
+        found += 0.5 * rigFillAndRim(surf, mat.specular);
+
+    float pdf;
+    vec3 E = sampleEnvironment(nextPair(payload), nextPair(payload), pdf);
+    vec3 f = brdf_eval(surf, E);
+    if (brdf_luma(f) > 0.0 && dot(E, Ns) > 0.0) {
+        float b = brdf_pdf(surf, E);
+        found += f * environmentRadiance(E) * (pdf / (pdf * pdf + b * b)) *
+                 traceVisibility(P, E, ubo.params.y, kMaskModel);
+    }
+
+    vec3 u = vec3(nextPair(payload), nextPair(payload).x);
+    payload.throughput = brdf_sample(surf, u, payload.nextDir, payload.lastPdf);
+    payload.nextOrigin = P;
+    // A direction a pattern's bent normal allows and the surface does not.
+    if (brdf_luma(payload.throughput) > 0.0 && dot(payload.nextDir, Ns) > 0.0)
+        payload.flags |= kFlagContinue | kFlagScattered | kFlagIndirect |
+                         kFlagReflected;
+    return found;
+}
+#endif
 
 void main() {
     GeometryInfo g = geoms[gl_InstanceCustomIndexEXT];
@@ -315,6 +293,7 @@ void main() {
                          ? 0u
                          : gl_InstanceCustomIndexEXT + 1u;
     if (payload.instId == 0u) payload.hitT = -1.0;
+    if ((payload.flags & kFlagAux) != 0u) return; // all the outlines need
 
     // ---- Shadow catcher (the ground plane): show the environment as if the
     // ray had missed, darkened by key-light shadow + contact occlusion. Keeps
@@ -323,14 +302,14 @@ void main() {
         vec3 dir = normalize(gl_WorldRayDirectionEXT);
         // Whatever the camera would have seen through this point, so the
         // plane is invisible except for what falls on it.
-        vec3 env = ubo.params.w != 0.0
+        vec3 env = ubo.params.w != 0.0 && ubo.path.y < 0.0
             ? studioBackdrop(dir)
-            : textureLod(uEnvironment, dirToUV(dir), 0.0).rgb;
+            : environmentRadiance(dir);
         vec3 Lc = normalize(-ubo.lightDir.xyz);
-        vec3 Lcs = coneSample(Lc, kSunCos, payload.rngState);
-        float sun = luma(traceVisibility(worldPos + N * 0.001, Lcs, ubo.params.y));
-        vec3 aoDir = cosineSample(N, payload.rngState);
-        float ao = luma(traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z));
+        vec3 Lcs = coneSample(Lc, kSunCos, nextPair(payload));
+        float sun = brdf_luma(traceVisibility(worldPos + N * 0.001, Lcs, ubo.params.y, kMaskAll));
+        vec3 aoDir = cosineSample(N, nextPair(payload));
+        float ao = brdf_luma(traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z, kMaskAll));
         const float kShadowStrength = 0.55; // how dark the umbra gets
         const float kAOStrength = 0.35;     // extra contact darkening
         float shade = mix(1.0, sun, kShadowStrength) * mix(1.0, ao, kAOStrength);
@@ -347,6 +326,18 @@ void main() {
     }
     float roughness = clamp(mat.roughness, 0.03, 1.0);
 
+#ifdef STILL_PATHS
+    // A path is lit from the side of the FACE it met: at a silhouette the
+    // interpolated normal can lean away from the viewer, and turning it over
+    // there would light the edge from inside the body.
+    vec3 Ng = dot(payload.gnormal, Nsurf) < 0.0 ? -payload.gnormal
+                                                : payload.gnormal;
+    nrmFlip = dot(Ng, V) < 0.0 ? -1.0 : 1.0;
+    Ng *= nrmFlip;
+    N = nrmFlip * Nsurf;
+#endif
+    const vec3 Ns = N;
+
     // Procedural surface pattern. A mesh is in its body's own frame and the
     // instance transform places it, so `pos`/`nrm` are in the frame the
     // raster path feeds as fragLocalPos, and the pattern axis is derived from
@@ -358,26 +349,57 @@ void main() {
     if (dot(dNormalObj, dNormalObj) > 0.0)
         N = normalize(N + nrmFlip * mat3(gl_ObjectToWorldEXT) * dNormalObj);
 
-    // ---- The three-light rig, exactly as the viewport draws it: only the
+#ifdef STILL_PATHS
+    float lean = dot(N, V);
+    if (lean < 1e-3) N = normalize(N + (1e-3 - lean) * V);
+    // What a path meets by way of a wide lobe is not seen sharply, and a
+    // mirror there throws rare bright samples (the key, off a polished
+    // rod, on dark carbon). Its own lobe is taken as wide as the one it
+    // was found by, up to a roughness of 0.5, past which a single
+    // reflection loses light. A surface seen directly or in a mirror
+    // keeps its polish.
+    if ((payload.flags & kFlagIndirect) != 0u && payload.lastPdf > 0.0)
+        roughness = max(roughness,
+                        min(pow(4.0 * BRDF_PI * payload.lastPdf, -0.25),
+                            0.5));
+    // Rays leave the smooth surface the normals describe, not the flat
+    // triangle under it, which would shade its own neighbours in bands
+    // (Hanika, "Hacking the shadow terminator"): out to where the
+    // vertices' tangent planes put it, never in.
+    vec3 lift = vec3(0.0);
+    Vertex v[3] = Vertex[3](v0, v1, v2);
+    for (int i = 0; i < 3; ++i) {
+        vec3 n = nrmFlip * v[i].normal;
+        lift -= bc[i] * min(dot(pos - v[i].pos, n), 0.0) * n;
+    }
+    // Then off it by more than a float's rounding at this distance from
+    // the origin.
+    vec3 far = abs(worldPos);
+    float eps = 1e-3 + 1e-6 * max(far.x, max(far.y, far.z));
+    vec3 P = worldPos + mat3(gl_ObjectToWorldEXT) * lift + eps * Ng;
+    vec2 table = textureLod(uBrdfLut,
+                            vec2(max(dot(N, V), 0.0), roughness), 0.0).rg;
+    payload.radiance = pathSurface(
+        brdf_surface(N, V, mat.baseColor, mat.metallic, roughness,
+                     mat.optics.y, table), P, Ng, Ns, mat);
+#else
+    // ---- No bounces: the picture the viewport draws, with a traced shadow
+    // and a traced AO ray (docs/rendering/still-render.md#without-bounces).
+    // The three-light rig, exactly as the viewport draws it: only the
     // KEY is shadowed; fill and rim are the soft fill that keeps shadows from
     // going black (mesh.frag's rule, and the reason the still used to read
-    // flat -- it ran the key alone). ----
+    // flat -- it ran the key alone).
     float NdotV = max(dot(N, V), 0.0);
     vec2 envBRDF = textureLod(uBrdfLut, vec2(NdotV, roughness), 0.0).rg;
     BrdfSurface surf = brdf_surface(N, V, mat.baseColor, mat.metallic,
                                     roughness, mat.optics.y, envBRDF);
     vec3 L = normalize(-ubo.lightDir.xyz);
     // Jitter the shadow ray in a small cone -> penumbrae as samples accumulate.
-    vec3 Ls = coneSample(L, kSunCos, payload.rngState);
-    vec3 shadow = traceVisibility(worldPos + N * 0.001, Ls, ubo.params.y);
+    vec3 Ls = coneSample(L, kSunCos, nextPair(payload));
+    vec3 shadow = traceVisibility(worldPos + N * 0.001, Ls, ubo.params.y, kMaskAll);
     vec3 direct = ubo.lightColor.rgb * ubo.lightDir.w * shadow *
                   brdf_light(surf, L, BRDF_KEY_ANGLE, mat.specular);
-    direct += ubo.fillColor.rgb * ubo.fillDir.w *
-              brdf_light(surf, normalize(-ubo.fillDir.xyz), BRDF_SOFT_ANGLE,
-                         mat.specular);
-    direct += ubo.rimColor.rgb * ubo.rimDir.w *
-              brdf_light(surf, normalize(-ubo.rimDir.xyz), BRDF_SOFT_ANGLE,
-                         mat.specular);
+    direct += rigFillAndRim(surf, mat.specular);
 
     // ---- IBL ambient (split-sum, shared with the raster viewport) ----
     vec3 R = reflect(-V, N);
@@ -392,13 +414,16 @@ void main() {
         prefiltered = mix(prefiltered,
                           textureLod(uEnvironment, dirToUV(R), 0.0).rgb, sharp);
 
+    if (ubo.path.y >= 0.0) irradiance = prefiltered = vec3(ubo.path.y);
+
     // ---- Ambient occlusion: one cosine-hemisphere ray, local radius ----
-    vec3 aoDir = cosineSample(N, payload.rngState);
-    vec3 ao = traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z);
+    vec3 aoDir = cosineSample(N, nextPair(payload));
+    vec3 ao = traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z, kMaskAll);
 
     vec3 ambient =
         (surf.diffuse * irradiance + surf.specAlbedo * prefiltered) * ao;
 
     // Direct dialed back (IBL supplies the environment fill), matching mesh.frag.
     payload.radiance = ambient + 0.5 * direct + mat.emissive;
+#endif
 }

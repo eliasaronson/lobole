@@ -72,6 +72,14 @@ struct DebugReturnsAnswer {
 };
 LOBOLE_RESULT(DebugReturnsAnswer, declared)
 
+// debug_still_lighting: what the next still will be lit by, or that it is
+// lit as ever.
+struct DebugStillLightingAnswer {
+  std::string environment;
+  std::optional<double> value;
+};
+LOBOLE_RESULT(DebugStillLightingAnswer, environment, value)
+
 // --- get_state ----------------------------------------------------------
 
 // A visual override (set_appearance): each part only when set.
@@ -1013,7 +1021,7 @@ LOBOLE_RESULT(StillSun, azimuth_deg, elevation_deg)
 
 // The picture written, or `error`. A quick render (what the viewport draws)
 // carries mode, supersample, outlines, seconds and the line weight it drew;
-// a traced one samples, the backdrop and the sun the sky was lit by.
+// a traced one samples, bounces, the backdrop and the sun the sky was lit by.
 struct RenderStillAnswer {
   bool ok;
   std::string path;
@@ -1026,13 +1034,14 @@ struct RenderStillAnswer {
   std::optional<double> seconds;
   std::optional<double> line_weight;
   std::optional<uint64_t> samples;
+  std::optional<int> bounces;
   std::optional<std::string> backdrop;
   std::optional<StillSun> sun;
   std::optional<std::vector<std::string>> warnings;
 };
 LOBOLE_RESULT(RenderStillAnswer, ok, path, width, height, error, mode,
-              supersample, outlines, seconds, line_weight, samples, backdrop,
-              sun, warnings)
+              supersample, outlines, seconds, line_weight, samples, bounces,
+              backdrop, sun, warnings)
 
 // --- the captures, answered by the frame loop (RemoteSession.cpp) ------------
 

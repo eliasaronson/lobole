@@ -358,6 +358,66 @@ void IBLPrecompute::Precompute(const std::string& cachePath) {
     SaveCache(cachePath);
 }
 
+// ---- drawing directions from an environment --------------------------------
+
+std::vector<IBLPrecompute::EnvTexel>
+IBLPrecompute::BuildEnvTable(const Image& env) {
+  const int w = env.width, h = env.height;
+  const size_t n = static_cast<size_t>(w) * h;
+  std::vector<EnvTexel> table(n);
+  if (n == 0)
+    return table;
+  const auto lumaAt = [&](int x, int y) {
+    x = (x + w) % w;
+    y = std::clamp(y, 0, h - 1);
+    const glm::vec4& c = env.pixels[static_cast<size_t>(y) * w + x];
+    return std::max(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0.0);
+  };
+  std::vector<double> weight(n);
+  ParallelRows(h, [&](int y) {
+    const double sinT = std::sin(kPI * (y + 0.5) / h);
+    for (int x = 0; x < w; x++) {
+      double l = 0.0;
+      for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+          l += (dx == 0 ? 2 : 1) * (dy == 0 ? 2 : 1) * lumaAt(x + dx, y + dy);
+      weight[static_cast<size_t>(y) * w + x] = l / 16.0 * sinT;
+    }
+  });
+  double sum = 0.0;
+  for (double v : weight)
+    sum += v;
+  if (!(sum > 0.0)) {
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        weight[static_cast<size_t>(y) * w + x] = std::sin(kPI * (y + 0.5) / h);
+    sum = 0.0;
+    for (double v : weight)
+      sum += v;
+  }
+  // Vose: texels short of an even share are topped up from ones with more.
+  std::vector<uint32_t> small, large;
+  std::vector<double> share(n);
+  for (size_t i = 0; i < n; i++) {
+    share[i] = weight[i] * static_cast<double>(n) / sum;
+    table[i].density = static_cast<float>(share[i]);
+    table[i].alias = static_cast<uint32_t>(i);
+    (share[i] < 1.0 ? small : large).push_back(static_cast<uint32_t>(i));
+  }
+  while (!small.empty() && !large.empty()) {
+    const uint32_t s = small.back(), l = large.back();
+    small.pop_back();
+    table[s].keep = static_cast<float>(share[s]);
+    table[s].alias = l;
+    share[l] -= 1.0 - share[s];
+    if (share[l] < 1.0) {
+      large.pop_back();
+      small.push_back(l);
+    }
+  }
+  return table; // what is left over is an even share, kept
+}
+
 // ---- procedural sky --------------------------------------------------------
 
 // Radiances are linear and chosen against the still's ACES tone map: the

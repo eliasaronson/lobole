@@ -78,6 +78,7 @@ void DrawRenderModal(AppState& state) {
   // readback and the PNG encode dominate. Noise falls as 1/sqrt(N), so this
   // is most of a stop and a half of cleanliness for nothing.
   static int samples = 512;
+  static int bounces = kDefaultStillBounces;
   static bool ground = true;
   static bool studio = true;
   // QUICK is the default: the model as the viewport draws it, at this size,
@@ -203,6 +204,15 @@ void DrawRenderModal(AppState& state) {
       ImGui::TextUnformatted("Samples");
       ImGui::SetNextItemWidth(-FLT_MIN);
       ImGui::SliderInt("##spp", &samples, 16, 1024);
+      ImGui::TextUnformatted("Bounces");
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      ImGui::SliderInt("###render_bounces", &bounces, 0, 8);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How many times light may bounce between surfaces "
+                          "before it reaches the camera: what lights the "
+                          "inside of a box, and puts a red panel's colour on "
+                          "its neighbour. 0 is the quickest and lights "
+                          "enclosed places evenly.");
       ImGui::Checkbox("Ground shadows", &ground);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Catch soft shadows on an invisible floor plane");
@@ -248,6 +258,7 @@ void DrawRenderModal(AppState& state) {
       job.width = kRes[resIdx].w;
       job.height = kRes[resIdx].h;
       job.totalSamples = static_cast<uint32_t>(samples);
+      job.bounces = bounces;
       job.seed = 1;
       job.groundPlane = ground;
       job.studioBackdrop = studio;

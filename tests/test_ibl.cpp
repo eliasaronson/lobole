@@ -3,6 +3,7 @@
 
 #include "TestPaths.h"
 #include "common/RuntimePaths.h"
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -133,4 +134,47 @@ TEST_CASE("Procedural sky: gradient, ground, sun, and it lights", "[ibl]") {
         1.1f * Luma(SkyAt(ibl.Irradiance(), {-1, 0, 0})));
   CHECK(Luma(SkyAt(ibl.Irradiance(), {0, 0, 1})) >
         Luma(SkyAt(ibl.Irradiance(), {0, 0, -1})));
+}
+
+// What the still draws environment directions from
+// (docs/rendering/still-render.md#light-between-surfaces): the table draws
+// each texel as often as its `density` says, and the density follows the
+// light and the solid angle.
+TEST_CASE("Environment table: draws a texel as often as it says", "[ibl]") {
+  IBLPrecompute::Image env;
+  env.width = 16;
+  env.height = 8;
+  env.pixels.assign(16 * 8, glm::vec4(0.1f, 0.1f, 0.1f, 1.0f));
+  env.pixels[2 * 16 + 5] = glm::vec4(40.0f, 40.0f, 40.0f, 1.0f); // a lamp
+  const auto table = IBLPrecompute::BuildEnvTable(env);
+  REQUIRE(table.size() == env.pixels.size());
+
+  // How often a texel comes out, summed over the even first pick.
+  std::vector<double> drawn(table.size(), 0.0);
+  for (size_t i = 0; i < table.size(); i++) {
+    REQUIRE(table[i].keep >= 0.0f);
+    REQUIRE(table[i].keep <= 1.0f);
+    REQUIRE(table[i].alias < table.size());
+    drawn[i] += table[i].keep;
+    drawn[table[i].alias] += 1.0 - table[i].keep;
+  }
+  double total = 0.0;
+  for (size_t i = 0; i < table.size(); i++) {
+    CHECK(drawn[i] == Catch::Approx(table[i].density).margin(1e-4));
+    total += table[i].density;
+  }
+  CHECK(total == Catch::Approx(double(table.size())).epsilon(1e-4));
+
+  // The lamp is drawn most, the texels a bilinear read finds its light in
+  // are drawn too, and the poles' slivers least.
+  const auto at = [&](int x, int y) { return table[y * 16 + x].density; };
+  CHECK(at(5, 2) > at(6, 2));
+  CHECK(at(6, 2) > 5.0f * at(9, 2));
+  CHECK(at(9, 0) < at(9, 4));
+
+  // A black map: evenly over the sphere, never a division by nothing.
+  env.pixels.assign(16 * 8, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+  const auto black = IBLPrecompute::BuildEnvTable(env);
+  CHECK(black[3 * 16].density > black[0].density);
+  CHECK(black[3 * 16].density == Catch::Approx(black[3 * 16 + 7].density));
 }

@@ -265,6 +265,12 @@ bool RayTracingRenderer::CheckRTProperties() {
   return true;
 }
 
+namespace {
+// The stages that read the push constant (PushConstants in still.glsl).
+constexpr VkShaderStageFlags kPushStages =
+    VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
+} // namespace
+
 bool RayTracingRenderer::CreateRTPipeline() {
   LOG_INFO("Ray Tracing: Creating RT pipeline...");
 
@@ -309,6 +315,12 @@ bool RayTracingRenderer::CreateRTPipeline() {
        nullptr},
       // 9: rgba32ui outline G-buffer (raygen writes it on the aux launch)
       {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+       nullptr},
+      // 10: the table environment directions are drawn from (IBLTextures).
+      //     The miss stage reads it to weigh a direction another way of
+      //     sampling found.
+      {10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+       VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR,
        nullptr}};
 
   VkDescriptorSetLayoutCreateInfo layoutInfo{};
@@ -322,10 +334,10 @@ bool RayTracingRenderer::CreateRTPipeline() {
     return false;
   }
 
-  // Create pipeline layout. Push constant carries the per-sample RNG seed data
-  // to the raygen stage (sampleIndex + frameSeed).
+  // Create pipeline layout. The push constant says which sample this is, to
+  // raygen and to the hit shader, whose random numbers are that sample's.
   VkPushConstantRange pushRange{};
-  pushRange.stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+  pushRange.stageFlags = kPushStages;
   pushRange.offset = 0;
   // {uint sampleIndex; uint frameSeed; uint auxPass; uint auxRow0;
   //  uint auxHeight;} -- the last two place an outline strip in the image.
@@ -349,17 +361,20 @@ bool RayTracingRenderer::CreateRTPipeline() {
   VkShaderModule missModule = vkutil::LoadShaderModule(m_device, "miss.spv");
   VkShaderModule closesthitModule =
       vkutil::LoadShaderModule(m_device, "closesthit.spv");
+  VkShaderModule pathsModule =
+      vkutil::LoadShaderModule(m_device, "closesthit_paths.spv");
   VkShaderModule shadowMissModule =
       vkutil::LoadShaderModule(m_device, "shadow.spv");
   VkShaderModule sectionAnyHitModule =
       vkutil::LoadShaderModule(m_device, "section.spv");
   if (raygenModule == VK_NULL_HANDLE || missModule == VK_NULL_HANDLE ||
-      closesthitModule == VK_NULL_HANDLE ||
+      closesthitModule == VK_NULL_HANDLE || pathsModule == VK_NULL_HANDLE ||
       shadowMissModule == VK_NULL_HANDLE ||
       sectionAnyHitModule == VK_NULL_HANDLE) {
     LOG_ERROR("Ray Tracing: failed to load RT shaders");
-    for (VkShaderModule m : {raygenModule, missModule, closesthitModule,
-                             shadowMissModule, sectionAnyHitModule})
+    for (VkShaderModule m :
+         {raygenModule, missModule, closesthitModule, pathsModule,
+          shadowMissModule, sectionAnyHitModule})
       vkDestroyShaderModule(m_device, m, nullptr);
     return false;
   }
@@ -375,7 +390,9 @@ bool RayTracingRenderer::CreateRTPipeline() {
       {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
        VK_SHADER_STAGE_MISS_BIT_KHR, shadowMissModule, "main", nullptr},
       {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-       VK_SHADER_STAGE_ANY_HIT_BIT_KHR, sectionAnyHitModule, "main", nullptr}};
+       VK_SHADER_STAGE_ANY_HIT_BIT_KHR, sectionAnyHitModule, "main", nullptr},
+      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+       VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, pathsModule, "main", nullptr}};
 
   // Shader groups
   std::vector<VkRayTracingShaderGroupCreateInfoKHR> shaderGroups = {
@@ -396,7 +413,13 @@ bool RayTracingRenderer::CreateRTPipeline() {
       // Shadow miss group
       {VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR, nullptr,
        VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR, 3, VK_SHADER_UNUSED_KHR,
-       VK_SHADER_UNUSED_KHR, VK_SHADER_UNUSED_KHR, nullptr}};
+       VK_SHADER_UNUSED_KHR, VK_SHADER_UNUSED_KHR, nullptr},
+      // Hit group of a still that follows light between surfaces: raygen
+      // picks it by its record offset. Shadow rays, which run no closest-hit
+      // shader, stay on the first.
+      {VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR, nullptr,
+       VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
+       VK_SHADER_UNUSED_KHR, 5, 4, VK_SHADER_UNUSED_KHR, nullptr}};
 
   // Create RT pipeline
   VkRayTracingPipelineCreateInfoKHR pipelineInfo{};
@@ -417,6 +440,7 @@ bool RayTracingRenderer::CreateRTPipeline() {
     vkDestroyShaderModule(m_device, raygenModule, nullptr);
     vkDestroyShaderModule(m_device, missModule, nullptr);
     vkDestroyShaderModule(m_device, closesthitModule, nullptr);
+    vkDestroyShaderModule(m_device, pathsModule, nullptr);
     vkDestroyShaderModule(m_device, shadowMissModule, nullptr);
     vkDestroyShaderModule(m_device, sectionAnyHitModule, nullptr);
     return false;
@@ -426,6 +450,7 @@ bool RayTracingRenderer::CreateRTPipeline() {
   vkDestroyShaderModule(m_device, raygenModule, nullptr);
   vkDestroyShaderModule(m_device, missModule, nullptr);
   vkDestroyShaderModule(m_device, closesthitModule, nullptr);
+  vkDestroyShaderModule(m_device, pathsModule, nullptr);
   vkDestroyShaderModule(m_device, shadowMissModule, nullptr);
   vkDestroyShaderModule(m_device, sectionAnyHitModule, nullptr);
 
@@ -443,7 +468,7 @@ bool RayTracingRenderer::CreateRTDescriptorSets() {
 bool RayTracingRenderer::CreateShaderBindingTable() {
   LOG_INFO("Ray Tracing: Creating shader binding table...");
 
-  uint32_t groupCount = 4; // raygen, miss, hit, shadow miss
+  uint32_t groupCount = 5; // raygen, miss, hit, shadow miss, paths' hit
   uint32_t groupHandleSize = m_rtProperties.shaderGroupHandleSize;
   uint32_t groupSizeAligned =
       (groupHandleSize + m_rtProperties.shaderGroupBaseAlignment - 1) &
@@ -463,7 +488,7 @@ bool RayTracingRenderer::CreateShaderBindingTable() {
   // Calculate SBT size
   uint32_t raygenSize = groupSizeAligned;
   uint32_t missSize = groupSizeAligned * 2; // miss + shadow miss
-  uint32_t hitSize = groupSizeAligned;
+  uint32_t hitSize = groupSizeAligned * 2;  // hit + paths' hit
   uint32_t sbtTotalSize = raygenSize + missSize + hitSize;
 
   // Create SBT buffer
@@ -501,6 +526,11 @@ bool RayTracingRenderer::CreateShaderBindingTable() {
   // Hit group
   sbtPtr += groupSizeAligned;
   handleIdx = 2; // closest hit shader
+  memcpy(sbtPtr, &shaderHandleStorage[handleIdx * groupHandleSize],
+         groupHandleSize);
+
+  sbtPtr += groupSizeAligned;
+  handleIdx = 4; // closest hit shader, following paths
   memcpy(sbtPtr, &shaderHandleStorage[handleIdx * groupHandleSize],
          groupHandleSize);
 
@@ -846,7 +876,7 @@ struct RTUniforms {
   glm::vec4 ambientColor;
   glm::vec4 params; // x = prefilter mips, y = ray far, z = AO radius
   // The viewport's fill and rim (conv::kFillLight / kRimLight). Must stay
-  // byte-identical to the block in raygen.rgen / miss.rmiss / closesthit.rchit.
+  // byte-identical to the block in still.glsl.
   glm::vec4 fillDir; // xyz = travel direction, w = intensity
   glm::vec4 fillColor;
   glm::vec4 rimDir;
@@ -862,6 +892,8 @@ struct RTUniforms {
   // World direction -> environment-map direction (core/LightRig.h): the
   // studio turns with the camera, as it does in the viewport.
   glm::mat4 envRotation;
+  // x = bounces, y = the uniform environment's radiance (under 0: none).
+  glm::vec4 path;
 };
 
 } // namespace
@@ -1010,6 +1042,10 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   u.rimDir = glm::vec4(-desc.rig.rim, conv::kRimLight.a);
   u.rimColor = glm::vec4(glm::vec3(conv::kRimLight), 1.0f);
   u.envRotation = glm::mat4(desc.rig.envRotation);
+  u.path = glm::vec4(static_cast<float>(desc.bounces),
+                     desc.uniformEnvironment.value_or(-1.0f), 0.0f, 0.0f);
+  if (desc.uniformEnvironment)
+    u.lightDir.w = u.fillDir.w = u.rimDir.w = 0.0f;
   // Section planes, compacted so the shader's count is the loop bound.
   int live = 0;
   for (const glm::vec4& pl : desc.clipPlanes)
@@ -1082,7 +1118,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
       {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
       {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2}, // accumulation + outline G-buffer
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
-      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3},
       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
   };
   VkDescriptorPoolCreateInfo poolInfo{
@@ -1120,6 +1156,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
 
   VkDescriptorBufferInfo uboInfo{m_stillUBO, 0, sizeof(RTUniforms)};
   VkDescriptorBufferInfo geomBufInfo{m_stillGeomInfo, 0, geomSize};
+  VkDescriptorBufferInfo envTableInfo{desc.envTable, 0, VK_WHOLE_SIZE};
   VkDescriptorBufferInfo matBufInfo{m_stillMaterials, 0, matSize};
 
   VkDescriptorImageInfo irr{desc.envSampler, desc.irradiance,
@@ -1136,7 +1173,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   auxInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 
   std::vector<VkWriteDescriptorSet> writes(
-      10, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET});
+      11, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET});
   for (auto& w : writes)
     w.dstSet = m_rtDescriptorSet, w.descriptorCount = 1;
   writes[0].dstBinding = 0;
@@ -1169,6 +1206,9 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   writes[9].dstBinding = 9;
   writes[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   writes[9].pImageInfo = &auxInfo;
+  writes[10].dstBinding = 10;
+  writes[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  writes[10].pBufferInfo = &envTableInfo;
   vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()),
                          writes.data(), 0, nullptr);
 
@@ -1216,8 +1256,8 @@ bool RayTracingRenderer::RenderBatch(uint32_t firstSample,
 
   for (uint32_t s = 0; s < samplesInBatch; ++s) {
     uint32_t push[5] = {firstSample + s, m_stillSeed, 0u, 0u, 0u};
-    vkCmdPushConstants(cb, m_rtPipelineLayout, VK_SHADER_STAGE_RAYGEN_BIT_KHR,
-                       0, sizeof(push), push);
+    vkCmdPushConstants(cb, m_rtPipelineLayout, kPushStages, 0, sizeof(push),
+                       push);
     m_rtFunctions.vkCmdTraceRaysKHR(cb, &m_raygenSBT, &m_missSBT, &m_hitSBT,
                                     &m_callableSBT, m_stillWidth, m_stillHeight,
                                     1);
@@ -1289,8 +1329,8 @@ std::vector<float> RayTracingRenderer::TraceOutlineCoverage() {
                             m_rtPipelineLayout, 0, 1, &m_rtDescriptorSet, 0,
                             nullptr);
     uint32_t push[5] = {0u, m_stillSeed, 1u, row0, ah};
-    vkCmdPushConstants(cb, m_rtPipelineLayout, VK_SHADER_STAGE_RAYGEN_BIT_KHR,
-                       0, sizeof(push), push);
+    vkCmdPushConstants(cb, m_rtPipelineLayout, kPushStages, 0, sizeof(push),
+                       push);
     m_rtFunctions.vkCmdTraceRaysKHR(cb, &m_raygenSBT, &m_missSBT, &m_hitSBT,
                                     &m_callableSBT, aw, rows, 1);
     TransitionImage(cb, m_auxImage, VK_IMAGE_LAYOUT_GENERAL,
@@ -1635,7 +1675,8 @@ bool RayTracingRenderer::CreateTopLevelAS() {
       for (int c = 0; c < 4; c++)
         inst.transform.matrix[r][c] = placed.transform[c][r];
     inst.instanceCustomIndex = static_cast<uint32_t>(i);
-    inst.mask = 0xFF;
+    inst.mask = (placed.flags & RT_GEOM_SHADOW_CATCHER) != 0u ? RT_MASK_GROUND
+                                                              : RT_MASK_MODEL;
     inst.instanceShaderBindingTableRecordOffset = 0;
     inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     inst.accelerationStructureReference =

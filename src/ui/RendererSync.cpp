@@ -1125,6 +1125,7 @@ RTStillDesc MakeStillDesc(AppState& state, uint32_t width, uint32_t height,
   desc.width = width;
   desc.height = height;
   desc.seed = seed;
+  desc.uniformEnvironment = std::exchange(state.debugStillLight, {});
   if (state.camera) {
     const float aspect =
         height > 0 ? static_cast<float>(width) / static_cast<float>(height)
@@ -1210,6 +1211,7 @@ RTStillDesc MakeStillDesc(AppState& state, uint32_t width, uint32_t height,
   }
   if (ibl) {
     desc.environment = ibl->EnvironmentView();
+    desc.envTable = ibl->EnvTable();
     desc.irradiance = ibl->IrradianceView();
     desc.prefilter = ibl->PrefilterView();
     desc.brdfLut = ibl->BrdfLutView();
@@ -1273,7 +1275,7 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                          uint32_t samples, const std::string& path,
                          uint32_t seed, bool groundPlane, std::string* error,
                          std::string* warning, StillBackground* background,
-                         bool outlines) {
+                         bool outlines, int bounces) {
   auto fail = [&](const std::string& m) {
     if (error)
       *error = m;
@@ -1295,6 +1297,7 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
   StillBackground studio;
   RTStillDesc desc = MakeStillDesc(state, width, height, seed,
                                    background ? *background : studio, outlines);
+  desc.bounces = bounces;
   if (warning && state.gpu.rtSceneValid &&
       !StillFramesGeometry(desc, state.gpu.rtSceneMin, state.gpu.rtSceneMax)) {
     *warning = "the camera framed no geometry — the still is the backdrop "
@@ -1326,12 +1329,12 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
     return fail(rbError.empty() ? "readback failed" : rbError);
   // Where a still's time goes, for a script rendering hundreds of them.
   const Clock::time_point tEnd = Clock::now();
-  LOG_INFO("Render: still {}x{}, {} spp, in {:.0f} ms: scene {:.0f} ({} BLAS "
-           "built, {} kept), trace {:.0f}, outlines and file {:.0f}",
-           width, height, samples, ms(t0, tEnd), ms(t0, tScene),
-           state.rayTracer->LastBuiltBlasCount(),
-           state.rayTracer->KeptMeshCount(), ms(tScene, tTrace),
-           ms(tTrace, tEnd));
+  LOG_INFO(
+      "Render: still {}x{}, {} spp, {} bounces, in {:.0f} ms: scene "
+      "{:.0f} ({} BLAS built, {} kept), trace {:.0f}, outlines and file {:.0f}",
+      width, height, samples, bounces, ms(t0, tEnd), ms(t0, tScene),
+      state.rayTracer->LastBuiltBlasCount(), state.rayTracer->KeptMeshCount(),
+      ms(tScene, tTrace), ms(tTrace, tEnd));
   return true;
 }
 
@@ -1469,6 +1472,7 @@ void PumpRenderJob(AppState& state) {
         job.studioBackdrop ? StillBackdrop::Studio : StillBackdrop::Environment;
     RTStillDesc desc = MakeStillDesc(state, job.width, job.height, job.seed,
                                      background, job.outlines);
+    desc.bounces = job.bounces;
     // Saved is not the same as good: a still whose scene is entirely outside
     // the frustum is a valid PNG of the backdrop, and the modal used to
     // report that as a plain success.

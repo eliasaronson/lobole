@@ -8,6 +8,7 @@
 
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -32,6 +33,15 @@ enum RTGeometryFlags : uint32_t {
   // buffer, not from materialIndex: a body whose faces carry their own
   // appearance (v164). Set by AddGeometry when it is handed one.
   RT_GEOM_PER_TRIANGLE_MATERIAL = 1u << 1,
+};
+
+// Which rays an instance is there for (the TLAS instance mask; kMaskAll and
+// kMaskModel in still.glsl). The ground plane catches what the camera sees
+// of the model's shadow and nothing else: it neither blocks nor returns light
+// on its way between surfaces.
+enum RTInstanceMask : uint32_t {
+  RT_MASK_MODEL = 0x01u,
+  RT_MASK_GROUND = 0x02u,
 };
 
 // A mesh: one tessellation's triangles and its BLAS, in object space. A mesh
@@ -121,6 +131,11 @@ static_assert(sizeof(RTMaterial) == 80,
 // ui/RendererSync.h, so the values are fixed and Studio is the zero.
 enum class StillBackdrop : int { Studio = 0, Environment = 1, Sky = 2 };
 
+// render_still's and the dialog's `bounces` (still-render.md#cost says what
+// each costs).
+inline constexpr int kDefaultStillBounces = 3;
+inline constexpr int kMaxStillBounces = 16;
+
 // Everything an offline still render needs from the app: output size, camera,
 // and the shared IBL maps (same environment as the raster viewport, so both
 // agree on lighting).
@@ -131,6 +146,7 @@ struct RTStillDesc {
   glm::mat4 proj{1.0f};
   glm::vec3 cameraPos{0.0f};
   VkImageView environment = VK_NULL_HANDLE; // full-res HDR (background)
+  VkBuffer envTable = VK_NULL_HANDLE; // directions drawn from it (IBLTextures)
   VkImageView irradiance = VK_NULL_HANDLE;
   VkImageView prefilter = VK_NULL_HANDLE;
   VkImageView brdfLut = VK_NULL_HANDLE;
@@ -157,6 +173,13 @@ struct RTStillDesc {
   // studio; a sky still's key is the sun, several times the sky's own light
   // (MakeStillDesc).
   float keyScale = 1.0f;
+  // How many times light may bounce between opaque surfaces before it reaches
+  // the camera (docs/rendering/still-render.md#light-between-surfaces). 0
+  // traces none of it: the split-sum ambient under one AO ray.
+  int bounces = kDefaultStillBounces;
+  // debug_still_lighting: every direction shows this radiance, and the rig's
+  // lights and the studio sweep are off.
+  std::optional<float> uniformEnvironment;
   uint32_t seed = 0; // RNG seed; fixed seed -> deterministic image
   // Edges over the traced image, the way the viewport draws them. Without
   // them a row of butted boards renders as one continuous slab -- the single
