@@ -36,6 +36,7 @@
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteServer.h"
 #include "render/Camera.h"
+#include "render/DepthState.h"
 #include "render/FieldRenderer.h"
 #include "render/FrameStream.h"
 #include "render/FramesInFlight.h"
@@ -525,7 +526,8 @@ static void CompositeSky(std::vector<uint8_t>& rgb,
         continue;
       const glm::vec2 ndc(2.0f * (x + 0.5f) / W - 1.0f,
                           2.0f * (y + 0.5f) / H - 1.0f);
-      const glm::vec4 p0 = inv * glm::vec4(ndc, 0.0f, 1.0f);
+      // From the near plane to halfway out (render/DepthConvention.h).
+      const glm::vec4 p0 = inv * glm::vec4(ndc, camdepth::kNdcNear, 1.0f);
       const glm::vec4 p1 = inv * glm::vec4(ndc, 0.5f, 1.0f);
       const glm::vec3 d =
           glm::normalize(glm::vec3(p1) / p1.w - glm::vec3(p0) / p0.w);
@@ -862,7 +864,7 @@ static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data) {
     info.renderArea.extent.height = wd->Height;
     VkClearValue clears[2];
     clears[0] = wd->ClearValue;
-    clears[1].depthStencil = {1.0f, 0};
+    clears[1].depthStencil = camdepth::ClearValue();
     info.clearValueCount = 2;
     info.pClearValues = clears;
     vkCmdBeginRenderPass(fd->CommandBuffer, &info, VK_SUBPASS_CONTENTS_INLINE);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "render/FrameStream.h"
+#include "render/DepthState.h"
 
 #include "render/VulkanCommon.h"
 
@@ -144,7 +145,7 @@ bool FrameStream::Submit(const Record& prepass, const Record& scene,
   rp.renderArea.extent = {m_cfg.width, m_cfg.height};
   VkClearValue clears[2];
   clears[0] = m_cfg.clear;
-  clears[1].depthStencil = {1.0f, 0};
+  clears[1].depthStencil = camdepth::ClearValue();
   rp.clearValueCount = 2;
   rp.pClearValues = clears;
   vkCmdBeginRenderPass(s.cb, &rp, VK_SUBPASS_CONTENTS_INLINE);

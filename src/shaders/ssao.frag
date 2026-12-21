@@ -13,10 +13,15 @@
 layout(binding = 0) uniform SSAOParams {
     mat4 proj;     // view -> clip (includes the Vulkan Y flip)
     mat4 invProj;  // clip -> view
-    // x = view-space sample radius, y = depth bias, z = strength, w = unused
+    // x = view-space sample radius (the capped one), y = depth bias as a
+    // fraction of the radius used, z = strength, w = the radius's floor per
+    // unit of view distance (a fixed fraction of the frame's height there)
     vec4 params;
     // xy = noise tiling scale (aoResolution / 4), zw = unused
     vec4 params2;
+    // Contact darkening on what faces up: xyz = world up in view space,
+    // w = reach per unit of view distance
+    vec4 contact;
 } ubo;
 
 layout(binding = 1) uniform sampler2D uDepth;   // prepass depth (full-res)
@@ -55,9 +60,44 @@ vec3 viewPosAt(vec2 uv, float depth) {
     return view.xyz / view.w;
 }
 
+// How much of the sky over an upward-facing point the scene close by hides:
+// the ground under and beside a car, whose clearance is far past the crevice
+// kernel's reach (docs/rendering/README.md#ssao). An occluder counts by its
+// REAL 3D distance and by how high it stands over the surface, so unlike a
+// wide crevice kernel it cannot ghost a silhouette onto a face behind it.
+float contactOcclusion(vec3 origin, vec3 normal, float angle) {
+    // Only where the crevice kernel is under its screen floor: in from 1x to
+    // 2x the cap, so a part on a desk looks as it always did.
+    float far = smoothstep(ubo.params.x, 2.0 * ubo.params.x,
+                           ubo.params.w * -origin.z);
+    float up = far * smoothstep(0.7, 0.9, dot(normal, ubo.contact.xyz));
+    if (up <= 0.0)
+        return 0.0;
+    float reach = ubo.contact.w * -origin.z;
+    vec2 span = 0.5 * reach *
+                abs(vec2(ubo.proj[0][0], ubo.proj[1][1])) / -origin.z;
+    const int kTaps = 16;
+    float sum = 0.0;
+    for (int i = 0; i < kTaps; i++) {
+        float r = (float(i) + 0.5) / float(kTaps);
+        float a = angle + 2.3999632 * float(i); // the golden angle
+        vec2 uv = fragUV + r * vec2(cos(a), sin(a)) * span;
+        float d = texture(uDepth, uv).r;
+        if (d <= 0.0 || uv != clamp(uv, 0.0, 1.0))
+            continue;
+        vec3 v = viewPosAt(uv, d) - origin;
+        float dist = max(length(v), 1e-6);
+        float fade = max(1.0 - dist / reach, 0.0);
+        sum += max(dot(v, normal) / dist - 0.1, 0.0) * fade;
+    }
+    // The gain: taps that land on the ground itself, or on what the floor above
+    // hides, see nothing, so the sum is a third or less of the sky really hidden.
+    return up * min(6.0 * sum / float(kTaps), 1.0);
+}
+
 void main() {
     float depth = ReadCenteredDepth(uDepth, fragUV);
-    if (depth >= 1.0) { // background: nothing to occlude
+    if (depth <= 0.0) { // background (reversed depth): nothing to occlude
         outAO = 1.0;
         return;
     }
@@ -79,8 +119,11 @@ void main() {
                   : normalize(cross(normal, vec3(0.577, 0.577, 0.577)));
     mat3 tbn = mat3(tangent, cross(normal, tangent), normal);
 
-    float radius = ubo.params.x;
-    float bias = ubo.params.y;
+    // The capped radius close up; far away a fixed share of the frame, so the
+    // kernel stays some pixels wide and a car's underside still darkens the
+    // ground at 7 m (docs/rendering/README.md#ssao).
+    float radius = max(ubo.params.x, ubo.params.w * -origin.z);
+    float bias = ubo.params.y * radius;
     float occlusion = 0.0;
     for (int i = 0; i < 16; i++) {
         vec3 samplePos = origin + tbn * (kKernel[i] * radius);
@@ -97,5 +140,6 @@ void main() {
             1.0 - smoothstep(radius, 2.0 * radius, abs(origin.z - sceneZ));
         occlusion += (sceneZ >= samplePos.z + bias ? 1.0 : 0.0) * rangeCheck;
     }
-    outAO = 1.0 - ubo.params.z * (occlusion / 16.0);
+    outAO = (1.0 - ubo.params.z * (occlusion / 16.0)) *
+            (1.0 - ubo.params.z * contactOcclusion(origin, normal, angle));
 }

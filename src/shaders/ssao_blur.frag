@@ -14,16 +14,23 @@ layout(binding = 1) uniform sampler2D uDepth;  // prepass depth (full-res)
 
 layout(push_constant) uniform PushConstants {
     // xy = AO-target texel size, z = depth sharpness (weight falloff per
-    // unit of raw [0,1] depth difference), w = unused
+    // unit of LINEAR depth difference relative to the distance), w = unused
     vec4 params;
+    // x = A, y = B of the reversed projection: distance = B / (d + A)
+    vec4 depth;
 } pc;
+
+float Linear(float d) { return pc.depth.y / (d + pc.depth.x); }
 
 layout(location = 0) in vec2 fragUV;
 
 layout(location = 0) out float outAO;
 
 void main() {
-    float centerDepth = ReadCenteredDepth(uDepth, fragUV);
+    // Linear depth, compared relative to the centre's: a step that means
+    // the same at a 20 mm part close up and at a car 40 m away.
+    float centerDepth = Linear(ReadCenteredDepth(uDepth, fragUV));
+    float invCenter = 1.0 / centerDepth;
     // Compare each neighbor against the local depth PLANE, not the center
     // value: on a sloped or curved surface the raw comparison down-weights
     // half the window, the 4x4 noise tile stops averaging out, and
@@ -32,7 +39,7 @@ void main() {
     // a silhouette's huge gradient cannot predict across the edge: past the
     // weight's own tolerance a prediction could only resurrect neighbors
     // the raw test rightly rejects.
-    vec2 grad = vec2(dFdx(centerDepth), dFdy(centerDepth));
+    vec2 grad = vec2(dFdx(centerDepth), dFdy(centerDepth)) * invCenter;
     float maxGrad = 1.6 / pc.params.z;
     grad = clamp(grad, vec2(-maxGrad), vec2(maxGrad));
     float sum = 0.0;
@@ -41,8 +48,9 @@ void main() {
         for (int y = -2; y < 2; y++) {
             vec2 off = vec2(x, y) + 0.5;
             vec2 uv = fragUV + off * pc.params.xy;
-            float predicted = centerDepth + dot(grad, off);
-            float w = exp(-abs(ReadCenteredDepth(uDepth, uv) - predicted) *
+            float predicted = 1.0 + dot(grad, off);
+            float w = exp(-abs(Linear(ReadCenteredDepth(uDepth, uv)) *
+                                   invCenter - predicted) *
                           pc.params.z);
             sum += texture(uAO, uv).r * w;
             weightSum += w;

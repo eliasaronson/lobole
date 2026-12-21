@@ -287,3 +287,52 @@ TEST_CASE("A zoom onto a surface then a re-seat leaves the pivot on it",
   CHECK_THAT(glm::dot(cam.GetTarget() - surface, cam.GetForward()),
              WithinAbs(0.0f, 1e-3f * cam.GetDistance()));
 }
+
+TEST_CASE("The camera's depth is reversed: near 1, far 0", "[camera][depth]") {
+  Camera cam;
+  cam.SetAspectRatio(1.6f);
+  // A desk-scale and a track-scale distance: the clip planes follow it.
+  for (const float distance : {60.0f, 20000.0f}) {
+    cam.SetTarget(glm::vec3(0.0f));
+    cam.SetPosition(glm::vec3(0.0f, -distance, 0.0f));
+    const glm::mat4 proj = cam.GetProjectionMatrix();
+    const auto depthAt = [&](float dist) {
+      const glm::vec4 clip = proj * glm::vec4(0.0f, 0.0f, -dist, 1.0f);
+      return clip.z / clip.w;
+    };
+    INFO("viewing distance " << distance);
+    CHECK_THAT(depthAt(cam.GetNearPlane()),
+               WithinAbs(camdepth::kNdcNear, 1e-5f));
+    CHECK_THAT(depthAt(cam.GetFarPlane()), WithinAbs(camdepth::kNdcFar, 1e-7f));
+    // What the SSAO blur computes from the sample takes it back.
+    for (const float dist : {distance * 0.1f, distance, distance * 10.0f})
+      CHECK_THAT(camdepth::LinearDepth(proj, depthAt(dist)),
+                 WithinRel(dist, 1e-4f));
+  }
+}
+
+TEST_CASE("A 0.1 mm film keeps its own depth at 40 m", "[camera][depth]") {
+  // The race films' stickers: under standard depth a step of the buffer was
+  // 5 mm at 20 m, and the bodywork showed through the numbers on it.
+  Camera cam;
+  cam.SetTarget(glm::vec3(0.0f));
+  for (const float distance : {5000.0f, 20000.0f, 40000.0f}) {
+    cam.SetPosition(glm::vec3(0.0f, -distance, 0.0f));
+    const glm::mat4 proj = cam.GetProjectionMatrix();
+    float last = 2.0f;
+    for (int film = 0; film < 50; ++film) {
+      const glm::vec4 clip =
+          proj * glm::vec4(0.0f, 0.0f, -(distance + 0.1f * film), 1.0f);
+      const float d = clip.z / clip.w;
+      INFO("film " << film << " at " << distance);
+      REQUIRE(d < last); // each layer behind the one before it
+      last = d;
+    }
+  }
+}
+
+TEST_CASE("The projection for an aspect is the viewport's", "[camera][depth]") {
+  Camera cam;
+  cam.SetAspectRatio(1.25f);
+  CHECK(cam.GetProjectionMatrixForAspect(1.25f) == cam.GetProjectionMatrix());
+}

@@ -124,6 +124,40 @@ TEST_CASE("Screen ray passes through the world point it was made from",
   }
 }
 
+TEST_CASE("A screen ray at 20 and 40 m still meets a 2 mm target",
+          "[picking]") {
+  // Both ways from the pixel a point lands on; the ray used to be the
+  // difference of two unprojected points, one of them 50 viewing distances
+  // out.
+  FaceSelector selector;
+  for (const float distance : {20000.0f, 40000.0f}) {
+    Camera camera;
+    camera.SetAspectRatio(1280.0f / 720.0f);
+    const glm::vec3 target(770.0f, 0.0f, 350.0f);
+    camera.SetTarget(target);
+    camera.SetPosition(
+        target + distance * glm::normalize(glm::vec3(0.35f, 0.92f, 0.12f)));
+    for (const glm::vec3& p :
+         {target, target + glm::vec3(900.0f, 40.0f, -300.0f),
+          target + glm::vec3(-1200.0f, -500.0f, 600.0f)}) {
+      const glm::vec4 clip =
+          camera.GetViewProjectionMatrix() * glm::vec4(p, 1.0f);
+      const float sx = (clip.x / clip.w + 1.0f) * 640.0f;
+      const float sy = (clip.y / clip.w + 1.0f) * 360.0f;
+      const Ray ray = selector.ScreenToWorldRay(sx, sy, 1280, 720, camera);
+      const float t = glm::dot(p - ray.origin, ray.direction);
+      INFO("at " << distance << " mm");
+      // Under a 10th of a pixel (15 mm of the model each at 20 m): the rest is
+      // the float's own rounding.
+      CHECK(glm::length(ray.origin + t * ray.direction - p) < 1.0f);
+      // It starts at the near plane, where the picture does.
+      CHECK_THAT(
+          glm::dot(ray.origin - camera.GetPosition(), camera.GetForward()),
+          WithinAbs(camera.GetNearPlane(), 0.02f));
+    }
+  }
+}
+
 TEST_CASE("AlignToFace to a horizontal face keeps a valid view", "[camera]") {
   Camera cam;
   cam.SetPosition(glm::vec3(8, 6, 8));

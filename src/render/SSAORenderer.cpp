@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "render/SSAORenderer.h"
+#include "core/Conventions.h"
+#include "render/DepthState.h"
 
 #include "render/VulkanCommon.h"
 
@@ -28,8 +30,11 @@ struct PrepassUBO {
 struct SSAOParamsUBO {
   glm::mat4 proj;
   glm::mat4 invProj;
-  glm::vec4 params;  // x = radius, y = bias, z = strength, w = unused
+  glm::vec4 params;  // x = radius, y = bias / radius, z = strength,
+                     // w = radius floor per unit of view distance
   glm::vec4 params2; // xy = noise tiling scale, zw = unused
+  glm::vec4 contact; // xyz = world up in view space, w = contact reach per
+                     // unit of view distance
 };
 
 // S3-tuned defaults, all single-site. AO radius scales with the scene bbox
@@ -38,13 +43,41 @@ struct SSAOParamsUBO {
 // silhouettes onto flat faces (the dogfooding halo bug). 2.5 model units
 // keeps the kernel at crevice scale. Strength was raised (0.6 -> 0.9) so
 // real creases read now that the tight range window discards the fake
-// occlusion that used to contribute. Blur depth-sharpness was raised
-// (400 -> 2000) so the bilateral blur rejects cross-silhouette smearing.
+// occlusion that used to contribute.
 constexpr float kRadiusFraction = 0.04f;
 constexpr float kRadiusMax = 2.5f;
+// Far away the cap is under a pixel (half of one for a car at 6.5 m), and
+// the ground under a car got no contact shadow. So the radius has a FLOOR
+// that is a share of the frame's height at the pixel's depth: a kernel a
+// fixed number of pixels across (12 of 720), whatever the distance. It
+// cannot reach across a whole neighbouring body the way the uncapped
+// scene-scaled radius did, because it grows with the screen, not the scene;
+// and it is under the cap for anything framed within ~150 mm, so desk-scale
+// AO is unchanged. Resolution-independent, so the viewport and a
+// supersampled still agree.
+constexpr float kRadiusScreenFraction = 1.0f / 60.0f;
+// How far the contact term looks for something standing over the ground, as a
+// share of the frame's height there: 0.6 m at 6.5 m. Seen
+// from a race camera the ground in view under a car is 0.3 m and more behind
+// the sill that hides the sky from it, and the floor right above it is in no
+// depth buffer, so a shorter reach finds nothing.
+constexpr float kContactScreenFraction = 1.0f / 6.0f;
 constexpr float kBiasFraction = 0.02f;
 constexpr float kStrength = 0.9f;
-constexpr float kBlurDepthSharpness = 2000.0f;
+// The blur and upsample weigh a neighbour by exp(-K x |dz| / z): its LINEAR
+// depth's distance from the local plane, relative to the distance. A raw
+// [0,1] depth difference meant nothing in millimetres -- at 1 m a surface
+// 100 mm behind kept ~80% of its weight. With K = 60, 1% of the distance
+// keeps 55%, 5% keeps 5%, 10% (that surface) 0.25%.
+constexpr float kBlurDepthSharpness = 60.0f;
+
+// The blur's push constants: xy = texel size, z = depth sharpness; then the
+// projection's depth coefficients, which linearize a depth sample
+// (camdepth::LinearDepth: dist = B / (d + A)).
+struct BlurPush {
+  glm::vec4 params;
+  glm::vec4 depth; // x = A, y = B, zw = unused
+};
 
 } // namespace
 
@@ -207,18 +240,24 @@ void SSAORenderer::RecordSSAOPasses(VkCommandBuffer cb, uint32_t currentFrame,
   SSAOParamsUBO ao{};
   ao.proj = proj;
   ao.invProj = glm::inverse(proj);
-  ao.params = glm::vec4(radius, kBiasFraction * radius, kStrength, 0.0f);
+  // The frame's height at unit distance is 2 / |proj[1][1]|.
+  const float framePerDistance = 2.0f / std::abs(proj[1][1]);
+  const float floorPerDistance = kRadiusScreenFraction * framePerDistance;
+  ao.params = glm::vec4(radius, kBiasFraction, kStrength, floorPerDistance);
+  const glm::vec4 linearize(proj[2][2], proj[3][2], 0.0f, 0.0f);
   ao.params2 = glm::vec4(m_aoWidth / float(kNoiseSize),
                          m_aoHeight / float(kNoiseSize), 0.0f, 0.0f);
+  ao.contact = glm::vec4(glm::normalize(glm::mat3(view) * conv::kWorldUpF),
+                         kContactScreenFraction * framePerDistance);
   memcpy(m_aoUBOMapped[frame], &ao, sizeof(ao));
 
   // 1. Depth+normal prepass (full res). Always recorded — with no geometry
-  // the cleared depth (1.0) makes the AO pass output 1 everywhere and the
-  // target layouts stay deterministic.
+  // the cleared depth (far: 0, reversed) makes the AO pass output 1 everywhere
+  // and the target layouts stay deterministic.
   {
     VkClearValue clears[2];
     clears[0].color = {{0.0f, 0.0f, 0.0f, 0.0f}};
-    clears[1].depthStencil = {1.0f, 0};
+    clears[1].depthStencil = camdepth::ClearValue();
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rp.renderPass = m_prepassRenderPass;
     rp.framebuffer = m_prepassFramebuffer;
@@ -296,8 +335,9 @@ void SSAORenderer::RecordSSAOPasses(VkCommandBuffer cb, uint32_t currentFrame,
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, m_blurPipeline);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             m_blurPipelineLayout, 0, 1, &m_blurSet, 0, nullptr);
-    const glm::vec4 blurParams(1.0f / m_aoWidth, 1.0f / m_aoHeight,
-                               kBlurDepthSharpness, 0.0f);
+    const BlurPush blurParams{
+        {1.0f / m_aoWidth, 1.0f / m_aoHeight, kBlurDepthSharpness, 0.0f},
+        linearize};
     vkCmdPushConstants(cb, m_blurPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(blurParams), &blurParams);
     vkCmdDraw(cb, 3, 1, 0, 0);
@@ -329,8 +369,9 @@ void SSAORenderer::RecordSSAOPasses(VkCommandBuffer cb, uint32_t currentFrame,
                             nullptr);
     // xy = the HALF-res texel size: the shader walks the 2x2 neighborhood of
     // AO texels around each full-res pixel. Same depth-sharpness as the blur.
-    const glm::vec4 upParams(1.0f / m_aoWidth, 1.0f / m_aoHeight,
-                             kBlurDepthSharpness, 0.0f);
+    const BlurPush upParams{
+        {1.0f / m_aoWidth, 1.0f / m_aoHeight, kBlurDepthSharpness, 0.0f},
+        linearize};
     vkCmdPushConstants(cb, m_blurPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(upParams), &upParams);
     vkCmdDraw(cb, 3, 1, 0, 0);
@@ -992,7 +1033,7 @@ bool SSAORenderer::CreatePipelines() {
         VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depthStencil.depthTestEnable = VK_TRUE;
     depthStencil.depthWriteEnable = VK_TRUE;
-    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+    depthStencil.depthCompareOp = camdepth::kNearer;
 
     VkPushConstantRange pushRange{VK_SHADER_STAGE_VERTEX_BIT, 0,
                                   sizeof(glm::mat4)};
@@ -1068,7 +1109,7 @@ bool SSAORenderer::CreatePipelines() {
     stages[1].module = modules[4];
 
     VkPushConstantRange pushRange{VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                  sizeof(glm::vec4)};
+                                  sizeof(BlurPush)};
     VkPipelineLayoutCreateInfo li{
         VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     li.setLayoutCount = 1;

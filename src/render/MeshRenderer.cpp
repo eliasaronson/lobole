@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "render/MeshRenderer.h"
+#include "render/DepthState.h"
 
 #include "render/VulkanCommon.h"
 
@@ -553,10 +554,10 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
 
       // One look over [firstIndex, firstIndex + count): the main draw, then
       // the additional selected ranges (multi-select on one instance) —
-      // re-drawn with only that range highlighted: depth LESS_OR_EQUAL lets
-      // the identical geometry pass, and the 0xFFFFFFFF hover-slot sentinel
-      // makes the fragment stage DISCARD everything outside the range (a
-      // plain redraw would overwrite the other ranges' tint). Selection
+      // re-drawn with only that range highlighted: an equal depth passes, which
+      // lets the identical geometry pass, and the 0xFFFFFFFF hover-slot
+      // sentinel makes the fragment stage DISCARD everything outside the range
+      // (a plain redraw would overwrite the other ranges' tint). Selection
       // counts are small, so the extra draws are cheap. The highlight ranges
       // are VERTEX ranges, which a sub-draw of the index buffer keeps (its
       // vertexOffset is 0), so a body drawn in looks highlights the same.
@@ -1059,9 +1060,9 @@ bool MeshRenderer::CreateGraphicsPipeline() {
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
   depthStencil.depthTestEnable = VK_TRUE;
   depthStencil.depthWriteEnable = VK_TRUE;
-  // LESS_OR_EQUAL, not LESS: multi-select highlight re-draws the same
+  // Or EQUAL, not only nearer: multi-select highlight re-draws the same
   // geometry at identical depth (see Render's extra selRanges sub-draws).
-  depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+  depthStencil.depthCompareOp = camdepth::kNearerOrEqual;
   depthStencil.depthBoundsTestEnable = VK_FALSE;
   depthStencil.stencilTestEnable = VK_FALSE;
 

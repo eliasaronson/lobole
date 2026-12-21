@@ -1102,8 +1102,8 @@ bool StillFramesGeometry(const RTStillDesc& desc, const glm::vec3& min,
     outRight += p.x > p.w;
     outBottom += p.y < -p.w;
     outTop += p.y > p.w;
-    outNear += p.z < 0.0f;
-    outFar += p.z > p.w;
+    outNear += p.z > p.w; // reversed depth: near is 1, far is 0
+    outFar += p.z < 0.0f;
   }
   return outLeft < 8 && outRight < 8 && outBottom < 8 && outTop < 8 &&
          outNear < 8 && outFar < 8;

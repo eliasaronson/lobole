@@ -422,6 +422,30 @@ pass's external dependency says so**: its `srcStageMask` includes
 `LATE_FRAGMENT_TESTS` and its `srcAccessMask` names the colour and depth
 attachment writes, so a frame waits for the previous frame's depth store.
 
+### Depth
+
+The camera's depth is REVERSED: 1 at the near plane, 0 at the far one,
+cleared to 0, nearer is greater. Float's dense range near 0 meets the
+projection's 1/z fall-off, so a step of the `D32_SFLOAT` buffer is about
+z x 2^-24 at any distance: 0.001 mm at 20 m. Standard depth, with the near
+plane at a thousandth of the viewing distance and at most 5 mm, resolved
+5 mm there and 19 mm at 40 m, and the 0.1 mm films on the race car's
+bodywork were torn through by the panels under them.
+
+`render/DepthConvention.h` holds the projection
+(`camdepth::ReversedPerspective`, which `Camera` builds both of its matrices
+with), the NDC depths of the near and far planes and the way back from a
+sample to a distance; `render/DepthState.h` the compare ops, the clear value
+and the sign of a bias toward the camera. Every pipeline, clear and
+unprojection takes them from there, and `test_conventions.cpp` refuses a raw
+one. The [shadow map](#shadows) is not the camera's depth and keeps the
+standard convention. A pick ray is built from the projection's x and y scales
+and the view, not by unprojecting two depths.
+
+Two faces of different bodies in EXACTLY the same plane have no nearer one:
+which shows is rounding, per triangle, as it was before.
+`tests/render_distance_smoke.py` looks at a film from 20 and 40 m.
+
 Frames in flight, the swapchain image count and present mode are on
 [frame-pacing.md](frame-pacing.md).
 
@@ -823,10 +847,14 @@ into 5 cm texels ([outdoors](still-render.md#outdoors)).
    normal-oriented hemisphere, rotated by per-pixel interleaved gradient
    noise (a tiled noise pattern's blur residual reads as stripes on curved
    surfaces at half resolution; the old noise texture stays bound only to
-   keep the descriptor layout);
+   keep the descriptor layout), times the
+   [contact term](#ao-at-a-distance);
 3. a **depth-aware bilateral blur** that compares neighbours against the
    locally predicted depth plane (from depth derivatives), so sloped surfaces
-   blur and silhouettes do not;
+   blur and silhouettes do not. The comparison is of LINEAR depth relative to
+   the centre's, so it is as strict on a car at 40 m as on a 20 mm part: 1% of
+   the distance keeps 55% of a neighbour's weight, 10% keeps 0.25%. On raw
+   depth a surface 100 mm behind another at 1 m kept about 80%;
 4. in the **half** tier, a **joint-bilateral upsample** (`ssao_upsample.frag`)
    into a full-resolution `R8` target, guided by the full-resolution prepass
    depth: each pixel blends the four surrounding half-res texels by bilinear
@@ -848,12 +876,32 @@ ambient/IBL term only (direct light is occluded by the shadow map). The AO
 is sampled relative to the 3D viewport sub-rect, not the whole framebuffer.
 Targets are recreated on swapchain rebuild. AO features narrower than about
 two full-resolution pixels cannot be resolved by the half tier; `full` is
-the reference. Where the kernel (capped at 2.5 model units) spans only a few
-pixels, as on a 400 mm part framed whole, each sample's depth is read at the
-nearest prepass pixel and the error puts a uniform ~3% self-occlusion on
-OPEN faces, as large as a crease's own AO there. It is faint (a few /255,
-and none on a face the lights saturate), but it is why
-`render_ao_smoke` stages a 100 mm scene, where the kernel is ~13 px.
+the reference. Where the kernel spans only a few pixels each sample's depth is
+read at the nearest prepass pixel, and the error puts a faint self-occlusion on
+OPEN faces; `render_ao_smoke` stages a 100 mm scene, where the kernel is
+~13 px.
+
+#### AO at a distance
+
+The kernel's radius is 0.04 of the scene's diagonal, at most 2.5 mm: a radius
+that grew with the scene drew neighbouring bodies' silhouettes onto the faces
+behind them. For a car at 6.5 m that cap is half a pixel, so two things take
+over with the distance:
+
+- **The radius has a floor on the screen**, 1/60 of the frame's height at the
+  pixel's depth (12 pixels of 720). It grows with the screen and not with the
+  scene, so it never spans a neighbouring body, and it is under the cap for
+  anything framed within about 150 mm.
+- **A contact term** darkens what faces up (`contactOcclusion` in
+  `ssao.frag`): 16 taps over 1/6 of the frame's height, each counting by its
+  real 3D distance and by how high it stands over the surface. A silhouette
+  far in front of a face is out of reach whatever it covers on screen, which
+  a wide crevice kernel cannot tell. It fades in as the floor passes the cap
+  (frames of 150 to 300 mm), so a part on a desk does not have it. The floor
+  above the ground is in no depth buffer; only what the camera sees of the
+  car darkens the ground, and fill and rim, which nothing occludes, still
+  light it: in the quick still the ground in a car's shadow goes from 94 to
+  82 of 255 and could not pass 72.
 
 The FEM field overlay gets no shadows or AO (it is not in the prepass).
 Ghosts receive both and cast neither.

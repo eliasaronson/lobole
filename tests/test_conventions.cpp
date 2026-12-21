@@ -3549,3 +3549,34 @@ TEST_CASE("a feature holding a B-rep detaches it for a build off the frame",
   }());
   CHECK(problems.empty());
 }
+
+// The camera's depth is reversed (render/DepthConvention.h): nearer is
+// GREATER and a cleared buffer holds 0. A pipeline that writes its own
+// VK_COMPARE_OP_LESS, or a pass that clears to 1, draws nothing or draws
+// through everything -- and one that writes the right raw value today is
+// the next one missed. Only the shadow map keeps the standard convention.
+TEST_CASE("only the shadow map names a raw depth compare, clear or bias",
+          "[convention]") {
+  const std::regex raw(
+      R"(VK_COMPARE_OP_(?:LESS|GREATER)\w*|depthStencil\s*=\s*\{[^}]*\}|depthBias(?:Constant|Slope)Factor\s*=\s*[-\d][^;]*|glm::perspective\w*)");
+  std::vector<std::string> problems;
+  for (const char* dir : {"src/render", "src/app", "src/ui", "src/cad"}) {
+    for (const char* ext : {".h", ".cpp"}) {
+      for (const SourceFile& f : SourcesUnder(dir, ext)) {
+        const std::string name = f.path.filename().string();
+        if (name == "ShadowRenderer.cpp" || name == "DepthState.h")
+          continue;
+        for (std::sregex_iterator it(f.text.begin(), f.text.end(), raw), end;
+             it != end; ++it)
+          problems.push_back(Relative(f.path) + ": " + it->str());
+      }
+    }
+  }
+  INFO([&] {
+    std::string s = "take these from render/DepthState.h (camdepth::):\n";
+    for (const std::string& p : problems)
+      s += "  " + p + "\n";
+    return s;
+  }());
+  CHECK(problems.empty());
+}

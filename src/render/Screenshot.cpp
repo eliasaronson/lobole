@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "render/Screenshot.h"
+#include "render/DepthState.h"
 
 #include "render/PngEncode.h"
 #include "render/VulkanCommon.h"
@@ -195,7 +196,7 @@ bool CaptureScreenshot(
     rp.renderArea.extent = {width, height};
     VkClearValue clears[2];
     clears[0] = clearValue;
-    clears[1].depthStencil = {1.0f, 0};
+    clears[1].depthStencil = camdepth::ClearValue();
     rp.clearValueCount = 2;
     rp.pClearValues = clears;
     vkCmdBeginRenderPass(cb, &rp, VK_SUBPASS_CONTENTS_INLINE);

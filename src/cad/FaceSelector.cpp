@@ -268,33 +268,28 @@ Ray FaceSelector::ScreenToWorldRay(float screenX, float screenY,
                                    int screenWidth, int screenHeight,
                                    const Camera& camera) const {
   // Vulkan conventions, matching Camera's projection exactly: NDC y points
-  // down (the projection carries the Y-flip) and depth runs 0 (near) to 1.
+  // down (the projection carries the Y-flip).
   float ndcX = (2.0f * screenX) / screenWidth - 1.0f;
   float ndcY = (2.0f * screenY) / screenHeight - 1.0f;
 
   LOG_TRACE("Ray: Screen({}, {}) -> NDC({}, {})", screenX, screenY, ndcX, ndcY);
 
-  // Get view and projection matrices
-  glm::mat4 view = camera.GetViewMatrix();
-  glm::mat4 proj = camera.GetProjectionMatrix();
-
-  // Create points in clip space
-  glm::vec4 rayStartClip = glm::vec4(ndcX, ndcY, 0.0f, 1.0f); // Near plane
-  glm::vec4 rayEndClip = glm::vec4(ndcX, ndcY, 1.0f, 1.0f);   // Far plane
-
-  // Transform to world space
-  glm::mat4 invViewProj = glm::inverse(proj * view);
-  glm::vec4 rayStartWorld = invViewProj * rayStartClip;
-  glm::vec4 rayEndWorld = invViewProj * rayEndClip;
-
-  // Perspective divide
-  rayStartWorld /= rayStartWorld.w;
-  rayEndWorld /= rayEndWorld.w;
+  // The ray through the pixel, from the projection's own x and y scales
+  // rather than by unprojecting two depths through inverse(proj * view):
+  // that inverse is float, and its far point lies 50 viewing distances out,
+  // so at 20-40 m the difference of two large points is what the direction
+  // was made of. The view is rigid, so its inverse is exact enough.
+  const glm::mat4& view = camera.GetViewMatrix();
+  const glm::mat4& proj = camera.GetProjectionMatrix();
+  const glm::vec3 dirView(ndcX / proj[0][0], ndcY / proj[1][1], -1.0f);
+  const glm::mat4 viewInv = glm::inverse(view);
+  const glm::vec3 eye(viewInv[3]);
+  const glm::vec3 dirWorld = glm::normalize(glm::mat3(viewInv) * dirView);
 
   Ray ray;
-  ray.origin = glm::vec3(rayStartWorld);
-  ray.direction =
-      glm::normalize(glm::vec3(rayEndWorld) - glm::vec3(rayStartWorld));
+  // From the near plane (view z = -near), where the drawn picture starts.
+  ray.origin = eye + glm::mat3(viewInv) * dirView * camera.GetNearPlane();
+  ray.direction = dirWorld;
 
   LOG_TRACE("Ray: Origin({}, {}, {}), Dir({}, {}, {})", ray.origin.x,
             ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y,

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/Conventions.h"
+#include "render/DepthConvention.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -135,14 +136,13 @@ public:
   }
 
   // Projection for an arbitrary output aspect (offline render targets aren't
-  // tied to the viewport), with the same Vulkan Y flip as
-  // UpdateProjectionMatrix.
+  // tied to the viewport), in the same convention as UpdateProjectionMatrix.
   glm::mat4 GetProjectionMatrixForAspect(float aspect) const {
-    glm::mat4 proj =
-        glm::perspective(glm::radians(m_fov), aspect, m_nearPlane, m_farPlane);
-    proj[1][1] *= -1.0f;
-    return proj;
+    return camdepth::ReversedPerspective(glm::radians(m_fov), aspect,
+                                         m_nearPlane, m_farPlane);
   }
+  float GetNearPlane() const { return m_nearPlane; }
+  float GetFarPlane() const { return m_farPlane; }
 
   // Camera vectors (derived from the orientation quaternion, always
   // orthonormal)

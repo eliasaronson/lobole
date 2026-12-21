@@ -112,8 +112,8 @@ void Camera::UpdateViewMatrix() {
 
   // Clip planes track the viewing distance: the old fixed 0.1..1000 range
   // clipped metre-scale parts entirely (an imported 1 m speaker wall
-  // vanished at its own fit distance). Scaling near with distance keeps
-  // depth precision at both desk and room scale.
+  // vanished at its own fit distance). Near can follow the
+  // distance because reversed depth's precision does not depend on it.
   const float wantFar = std::max(2000.0f, m_distance * 50.0f);
   const float wantNear = std::clamp(m_distance * 0.001f, 0.01f, 5.0f);
   if (wantFar != m_farPlane || wantNear != m_nearPlane) {
@@ -124,11 +124,11 @@ void Camera::UpdateViewMatrix() {
 }
 
 void Camera::UpdateProjectionMatrix() {
-  m_projectionMatrix = glm::perspective(glm::radians(m_fov), m_aspectRatio,
-                                        m_nearPlane, m_farPlane);
-  // glm produces OpenGL clip space; Vulkan's NDC y points down. Flipping
-  // here keeps every consumer (renderers AND the picking ray) consistent.
-  m_projectionMatrix[1][1] *= -1.0f;
+  // Vulkan clip space with its NDC y down, and reversed depth
+  // (render/DepthConvention.h): every consumer, the renderers AND the
+  // picking ray, reads the same matrix.
+  m_projectionMatrix = camdepth::ReversedPerspective(
+      glm::radians(m_fov), m_aspectRatio, m_nearPlane, m_farPlane);
 }
 
 void Camera::Orbit(double deltaX, double deltaY) {
