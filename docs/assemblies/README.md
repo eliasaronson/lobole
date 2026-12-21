@@ -2011,7 +2011,7 @@ read. Saved in the assembly's index as `reaction_cases` (format v285;
 naming those it does. A case's request carries a
 [speed](#inertia-at-a-driver-speed) as `speed_rpm` or `speed_mm_s`, and a
 case on a motion study stands at its `sample` or at its `worst` (format
-vNEXT); `sample` beside `worst`, both speeds, a speed with no motion study
+v306); `sample` beside `worst`, both speeds, a speed with no motion study
 and an unknown quantity are refused.
 
 #### Worst cases
@@ -2056,7 +2056,7 @@ case come from one balanced instant.
 
 Tests: `tests/test_mate_reactions.cpp` -- a worst case stands at the
 sample a sweep of every sample names, per quantity, and a longer crank
-moves it; its refusals and the golden (`vNEXT-reaction-case-worst`).
+moves it; its refusals and the golden (`v306-reaction-case-worst`).
 `tests/reaction_loads_smoke.py` -- a slider-crank's rod loaded by its
 worst cases at 3000 rpm answers the stress of remote loads typed in from
 `mate_reactions` at that sample, goes stale and grows by w² when the speed

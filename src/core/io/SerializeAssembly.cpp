@@ -895,7 +895,7 @@ json ReactionCaseToJson(const ReactionCase& c) {
   j["name"] = c.name;
   if (c.motionStudy != 0) {
     j["motion_study"] = c.motionStudy;
-    if (c.worst) // vNEXT
+    if (c.worst) // v306
       j["worst"] = {{"mate", c.worst->mate},
                     {"quantity", reactions::QuantityName(c.worst->quantity)}};
     else

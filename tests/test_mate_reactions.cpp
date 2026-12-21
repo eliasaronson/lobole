@@ -1213,7 +1213,7 @@ TEST_CASE("A worst case and a speed read back as written",
           "[assembly][reactions][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-reaction-case-worst.json";
+                          "assembly" / "v306-reaction-case-worst.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;
