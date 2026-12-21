@@ -91,12 +91,33 @@ uint32_t Crc32(uint32_t crc, const uint8_t* p, size_t n) {
 
 // ---------------------------------------------------------------- filtering
 
-uint8_t Paeth(int a, int b, int c) {
-  const int p = a + b - c;
-  const int pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
-  if (pa <= pb && pa <= pc)
-    return static_cast<uint8_t>(a);
-  return static_cast<uint8_t>(pb <= pc ? b : c);
+// The four filters over a row's bytes past its first pixel: `left` the row a
+// pixel back, `above` and `corner` the row over it. Free of branches and of
+// aliasing, so each is a vector loop on GCC 13 as well as on 16.
+void FilterRest(const uint8_t* __restrict row, const uint8_t* __restrict left,
+                const uint8_t* __restrict above,
+                const uint8_t* __restrict corner, size_t n,
+                uint8_t* __restrict f1, uint8_t* __restrict f2,
+                uint8_t* __restrict f3, uint8_t* __restrict f4) {
+  for (size_t i = 0; i < n; ++i)
+    f1[i] = static_cast<uint8_t>(row[i] - left[i]);
+  for (size_t i = 0; i < n; ++i)
+    f2[i] = static_cast<uint8_t>(row[i] - above[i]);
+  for (size_t i = 0; i < n; ++i)
+    f3[i] = static_cast<uint8_t>(row[i] - ((left[i] + above[i]) >> 1));
+  for (size_t i = 0; i < n; ++i) {
+    // Paeth in 16 bits, which twice as many fit a vector of.
+    const int16_t a = left[i], b = above[i], c = corner[i];
+    const int16_t db = static_cast<int16_t>(b - c),
+                  da = static_cast<int16_t>(a - c);
+    const int16_t dc = static_cast<int16_t>(da + db);
+    const int16_t pa = static_cast<int16_t>(db < 0 ? -db : db);
+    const int16_t pb = static_cast<int16_t>(da < 0 ? -da : da);
+    const int16_t pc = static_cast<int16_t>(dc < 0 ? -dc : dc);
+    const int16_t bc = pb <= pc ? b : c;
+    const int16_t least = pb <= pc ? pb : pc;
+    f4[i] = static_cast<uint8_t>(row[i] - (pa <= least ? a : bc));
+  }
 }
 
 // Filters one row into `out` (filter byte first): each of the five filters
@@ -111,15 +132,18 @@ void FilterRow(const uint8_t* row, const uint8_t* prev, size_t n, size_t bpp,
   uint8_t* f2 = scratch[2].data();
   uint8_t* f3 = scratch[3].data();
   uint8_t* f4 = scratch[4].data();
-  for (size_t i = 0; i < n; ++i) {
-    const int a = i >= bpp ? row[i - bpp] : 0;
-    const int b = prev ? prev[i] : 0;
-    const int c = (prev && i >= bpp) ? prev[i - bpp] : 0;
-    f1[i] = static_cast<uint8_t>(row[i] - a);
-    f2[i] = static_cast<uint8_t>(row[i] - b);
-    f3[i] = static_cast<uint8_t>(row[i] - ((a + b) >> 1));
-    f4[i] = static_cast<uint8_t>(row[i] - Paeth(a, b, c));
+  if (prev == nullptr) { // the first row: nothing is above it
+    std::fill(scratch[0].begin(), scratch[0].end(), uint8_t{0});
+    prev = scratch[0].data();
   }
+  const size_t head = std::min(bpp, n); // the first pixel has no left
+  for (size_t i = 0; i < head; ++i) {
+    f1[i] = row[i];
+    f2[i] = f4[i] = static_cast<uint8_t>(row[i] - prev[i]);
+    f3[i] = static_cast<uint8_t>(row[i] - (prev[i] >> 1));
+  }
+  FilterRest(row + head, row, prev + head, prev, n - head, f1 + head, f2 + head,
+             f3 + head, f4 + head);
   const auto cost = [n](const uint8_t* f) {
     uint64_t s = 0;
     for (size_t i = 0; i < n; ++i)
