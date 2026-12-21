@@ -1692,6 +1692,8 @@ endfunction()
 set(GRAIN_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/grain.glsl")
 # The reflectance model, mesh.frag's and closesthit.rchit's.
 set(BRDF_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/brdf.glsl")
+# Brushing and clear coat, mesh.frag's and closesthit.rchit's.
+set(FINISH_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/finish.glsl")
 # The path tracer's payload, uniform block and environment, in all its stages.
 set(STILL_INCLUDE "${CMAKE_SOURCE_DIR}/src/shaders/still.glsl")
 # The display transform (render/ToneCurve.h's GPU copy), mesh.frag's.
@@ -1705,7 +1707,7 @@ compile_shader(mesh_vert_shader ${VERTEX_SHADER_SOURCE} ${VERTEX_SHADER_OUTPUT})
 # Compile fragment shader
 set(FRAGMENT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/mesh.frag")
 set(FRAGMENT_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/mesh_frag.spv")
-compile_shader(mesh_frag_shader ${FRAGMENT_SHADER_SOURCE} ${FRAGMENT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${TONECURVE_INCLUDE})
+compile_shader(mesh_frag_shader ${FRAGMENT_SHADER_SOURCE} ${FRAGMENT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${FINISH_INCLUDE} ${TONECURVE_INCLUDE})
 
 # Compile ray tracing shaders
 set(RAYGEN_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/raygen.rgen")
@@ -1718,14 +1720,14 @@ compile_rt_shader(miss_shader ${MISS_SHADER_SOURCE} ${MISS_SHADER_OUTPUT} ${STIL
 
 set(CLOSESTHIT_SHADER_SOURCE "${CMAKE_SOURCE_DIR}/src/shaders/closesthit.rchit")
 set(CLOSESTHIT_SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/closesthit.spv")
-compile_rt_shader(closesthit_shader ${CLOSESTHIT_SHADER_SOURCE} ${CLOSESTHIT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${STILL_INCLUDE})
+compile_rt_shader(closesthit_shader ${CLOSESTHIT_SHADER_SOURCE} ${CLOSESTHIT_SHADER_OUTPUT} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${FINISH_INCLUDE} ${STILL_INCLUDE})
 # The same shader for a still that follows light between surfaces: a hit group
 # of its own, so a still that does not pays nothing for the code.
 set(CLOSESTHIT_PATHS_OUTPUT "${SHADER_OUTPUT_DIR}/closesthit_paths.spv")
 add_custom_command(
     OUTPUT ${CLOSESTHIT_PATHS_OUTPUT}
     COMMAND ${GLSLC} --target-env=vulkan1.2 -DSTILL_PATHS ${CLOSESTHIT_SHADER_SOURCE} -o ${CLOSESTHIT_PATHS_OUTPUT}
-    DEPENDS ${CLOSESTHIT_SHADER_SOURCE} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${STILL_INCLUDE}
+    DEPENDS ${CLOSESTHIT_SHADER_SOURCE} ${GRAIN_INCLUDE} ${BRDF_INCLUDE} ${FINISH_INCLUDE} ${STILL_INCLUDE}
     COMMENT "Compiling RT shader ${CLOSESTHIT_SHADER_SOURCE} (paths)"
 )
 add_custom_target(closesthit_paths_shader DEPENDS ${CLOSESTHIT_PATHS_OUTPUT})

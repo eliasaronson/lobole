@@ -1095,7 +1095,7 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   memcpy(gmap, geomInfos.data(), static_cast<size_t>(geomSize));
   vkUnmapMemory(m_device, m_stillGeomInfoMemory);
 
-  // --- RTMaterial[] SSBO (std430 stride == sizeof(RTMaterial) == 80) ---
+  // --- RTMaterial[] SSBO (std430 stride == sizeof(RTMaterial) == 128) ---
   std::vector<RTMaterial> mats = m_materials;
   if (mats.empty()) {
     RTMaterial def{};

@@ -13,6 +13,7 @@
 #include "brdf.glsl"   // the reflectance model, shared with mesh.frag
 #define STILL_ENVIRONMENT
 #include "still.glsl"  // the payload, the uniform block, the environment
+#include "finish.glsl" // brushing and clear coat, shared with mesh.frag
 #include "grain.glsl"  // procedural wood/plywood grain, shared with mesh.frag
 
 layout(location = 0) rayPayloadInEXT RayPayload payload;
@@ -58,6 +59,7 @@ struct Material {
     // x = glass's index of refraction (transmission > 0), y = a dielectric's
     // reflectance at normal incidence.
     vec4 optics;
+    Finish finish;
 };
 layout(binding = 4, set = 0, std430) readonly buffer Materials {
     Material materials[];
@@ -213,9 +215,8 @@ vec3 rigFillAndRim(BrdfSurface surf, vec3 specularScale) {
 // #light-between-surfaces): the light it is given directly -- the key behind
 // a shadow ray, the environment behind another -- and the next ray, drawn
 // from the BRDF, for the light other surfaces give it. `P` is where rays
-// leave it, `Ng` the face's normal and `Ns` the interpolated one, all on the
-// viewer's side.
-vec3 pathSurface(BrdfSurface surf, vec3 P, vec3 Ng, vec3 Ns, Material mat) {
+// leave it and `Ns` its interpolated normal, on the viewer's side.
+vec3 pathSurface(BrdfSurface surf, vec3 P, vec3 Ns, Material mat) {
     vec3 found = mat.emissive;
 
     vec3 L = normalize(-ubo.lightDir.xyz);
@@ -246,6 +247,34 @@ vec3 pathSurface(BrdfSurface surf, vec3 P, vec3 Ng, vec3 Ns, Material mat) {
     return found;
 }
 #endif
+
+// The body's finish on a shaded surface: `p` and `n` its object-space point
+// and normal, `toWorld` its placement, `coatN` the world normal a coat lies
+// along.
+void applyFinish(inout BrdfSurface s, Finish f, vec3 p, vec3 n, mat3 toWorld,
+                 vec3 coatN) {
+    if (f.anisotropy > 0.0)
+        brdf_brush(s, f.anisotropy * (toWorld * finish_brushing(f, p, n)));
+    if (f.coat > 0.0) {
+        float r = clamp(f.coatRoughness, 0.03, 1.0);
+        brdf_coat(s, f.coat, r, coatN,
+                  textureLod(uBrdfLut, vec2(max(dot(coatN, s.V), 0.0), r),
+                             0.0).rg);
+    }
+}
+
+// What the maps say comes back along V from a lobe of this roughness.
+vec3 prefilteredAlong(vec3 dir, float roughness) {
+    if (ubo.path.y >= 0.0) return vec3(ubo.path.y);
+    float maxLod = max(ubo.params.x - 1.0, 0.0);
+    vec3 c = textureLod(uPrefilter, dirToUV(dir), roughness * maxLod).rgb;
+    // Near-mirror surfaces reflect the full-res environment instead of the
+    // low-res prefilter base, so chrome shows a crisp room.
+    float sharp = 1.0 - smoothstep(0.0, 0.15, roughness);
+    return sharp > 0.0
+               ? mix(c, textureLod(uEnvironment, dirToUV(dir), 0.0).rgb, sharp)
+               : c;
+}
 
 void main() {
     GeometryInfo g = geoms[gl_InstanceCustomIndexEXT];
@@ -379,9 +408,10 @@ void main() {
     vec3 P = worldPos + mat3(gl_ObjectToWorldEXT) * lift + eps * Ng;
     vec2 table = textureLod(uBrdfLut,
                             vec2(max(dot(N, V), 0.0), roughness), 0.0).rg;
-    payload.radiance = pathSurface(
-        brdf_surface(N, V, mat.baseColor, mat.metallic, roughness,
-                     mat.optics.y, table), P, Ng, Ns, mat);
+    BrdfSurface surf = brdf_surface(N, V, mat.baseColor, mat.metallic,
+                                    roughness, mat.optics.y, table);
+    applyFinish(surf, mat.finish, pos, nrm, mat3(gl_ObjectToWorldEXT), Ns);
+    payload.radiance = pathSurface(surf, P, Ns, mat);
 #else
     // ---- No bounces: the picture the viewport draws, with a traced shadow
     // and a traced AO ray (docs/rendering/still-render.md#without-bounces).
@@ -393,6 +423,7 @@ void main() {
     vec2 envBRDF = textureLod(uBrdfLut, vec2(NdotV, roughness), 0.0).rg;
     BrdfSurface surf = brdf_surface(N, V, mat.baseColor, mat.metallic,
                                     roughness, mat.optics.y, envBRDF);
+    applyFinish(surf, mat.finish, pos, nrm, mat3(gl_ObjectToWorldEXT), Ns);
     vec3 L = normalize(-ubo.lightDir.xyz);
     // Jitter the shadow ray in a small cone -> penumbrae as samples accumulate.
     vec3 Ls = coneSample(L, kSunCos, nextPair(payload));
@@ -402,26 +433,30 @@ void main() {
     direct += rigFillAndRim(surf, mat.specular);
 
     // ---- IBL ambient (split-sum, shared with the raster viewport) ----
-    vec3 R = reflect(-V, N);
-    vec3 irradiance = texture(uIrradiance, dirToUV(N)).rgb;
-
-    float maxLod = max(ubo.params.x - 1.0, 0.0);
-    vec3 prefiltered = textureLod(uPrefilter, dirToUV(R), roughness * maxLod).rgb;
-    // Near-mirror surfaces reflect the full-res environment instead of the
-    // low-res prefilter base, so chrome shows a crisp room.
-    float sharp = 1.0 - smoothstep(0.0, 0.15, roughness);
-    if (sharp > 0.0)
-        prefiltered = mix(prefiltered,
-                          textureLod(uEnvironment, dirToUV(R), 0.0).rgb, sharp);
-
-    if (ubo.path.y >= 0.0) irradiance = prefiltered = vec3(ubo.path.y);
+    vec3 prefiltered = vec3(0.0);
+    if (!surf.brushed) {
+        prefiltered = prefilteredAlong(reflect(-V, N), roughness);
+    } else {
+        for (int i = 0; i < BRDF_TAPS; ++i)
+            prefiltered +=
+                prefilteredAlong(brdf_tap(surf, i), brdf_tapRoughness(surf));
+        prefiltered /= float(BRDF_TAPS);
+    }
+    vec3 irradiance = ubo.path.y >= 0.0 ? vec3(ubo.path.y)
+                                        : texture(uIrradiance, dirToUV(N)).rgb;
+    vec3 around = surf.diffuse * irradiance +
+                  surf.specAlbedo * prefiltered;
+    if (surf.coat > 0.0)
+        around = around * (1.0 - surf.coatAlbedo) +
+                 surf.coatAlbedo *
+                     prefilteredAlong(reflect(-V, surf.coatN),
+                                      sqrt(surf.coatAlpha));
 
     // ---- Ambient occlusion: one cosine-hemisphere ray, local radius ----
     vec3 aoDir = cosineSample(N, nextPair(payload));
     vec3 ao = traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z, kMaskAll);
 
-    vec3 ambient =
-        (surf.diffuse * irradiance + surf.specAlbedo * prefiltered) * ao;
+    vec3 ambient = around * ao;
 
     // Direct dialed back (IBL supplies the environment fill), matching mesh.frag.
     payload.radiance = ambient + 0.5 * direct + mat.emissive;

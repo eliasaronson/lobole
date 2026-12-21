@@ -115,6 +115,10 @@ void MeshRenderer::Shutdown() {
   m_bufferPool.Destroy();
   m_stagingArena.Destroy(m_device);
 
+  for (FinishBuffer& f : m_finishBuffers)
+    vkutil::DestroyBuffer(m_device, f.buffer, f.memory);
+  m_finishBuffers.clear();
+
   // Cleanup uniform buffers
   for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
     vkutil::DestroyBuffer(m_device, m_uniformBuffers[i],
@@ -127,6 +131,10 @@ void MeshRenderer::Shutdown() {
 
   if (m_graphicsPipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(m_device, m_graphicsPipeline, nullptr);
+  }
+
+  if (m_finishPipeline != VK_NULL_HANDLE) {
+    vkDestroyPipeline(m_device, m_finishPipeline, nullptr);
   }
 
   if (m_ghostPipeline != VK_NULL_HANDLE) {
@@ -328,6 +336,12 @@ void MeshRenderer::SetInstanceProcedural(uint32_t instanceId,
   }
 }
 
+void MeshRenderer::SetInstanceFinish(uint32_t instanceId,
+                                     const CADMaterials::Finish& finish) {
+  if (MeshInstance* instance = GetInstance(instanceId))
+    instance->finish = finish;
+}
+
 void MeshRenderer::SetInstanceVisible(uint32_t instanceId, bool visible) {
   if (MeshInstance* instance = GetInstance(instanceId)) {
     instance->visible = visible;
@@ -467,6 +481,8 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
   // this frame — everything per-instance rides in push constants
   memcpy(m_uniformBuffersMapped[frame], &ubo, sizeof(ubo));
 
+  UploadFinishes(frame);
+
   vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           m_pipelineLayout, 0, 1, &m_descriptorSets[frame], 0,
                           nullptr);
@@ -482,14 +498,16 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
     glm::uvec4 highlight;
     glm::vec4 material;  // metallic, roughness, specular, reflectance
     glm::vec4 baseColor; // per-instance albedo (a = ghost opacity)
-    // Procedural surface pattern: x = CADMaterials::SurfacePattern,
-    // y = patternScale, z = patternContrast, w = pattern-axis index (0/1/2).
+    // Procedural surface pattern: x = CADMaterials::SurfacePattern + 8 *
+    // the look's finish row, y = patternScale, z = patternContrast, w =
+    // pattern-axis index (0/1/2).
     glm::vec4 procMaterial;
   } push;
 
   for (const bool ghostPass : {false, true}) {
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                       ghostPass ? m_ghostPipeline : m_graphicsPipeline);
+    bool finishBound = false;
     uint32_t boundAssetId = 0;
     for (const auto& instance : m_instances) {
       if (!instance || !instance->visible)
@@ -508,7 +526,7 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
       push.highlight = glm::uvec4(sel0.x, sel0.y, instance->hoverRange.x,
                                   instance->hoverRange.y);
       // The pattern axis belongs to the asset, whichever look draws it.
-      const auto procFor = [&](const glm::vec4& proc) {
+      const auto procFor = [&](const glm::vec4& proc, uint32_t finishRow) {
         glm::vec4 out = proc;
         if (proc.x > 0.5f) {
           // The asset's bbox is genuinely object-local (the model matrix
@@ -519,6 +537,8 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
                   static_cast<int>(proc.x + 0.5f)),
               asset->bboxMax - asset->bboxMin));
         }
+        // Exact in a float up to two million rows.
+        out.x += 8.0f * static_cast<float>(finishRow);
         return out;
       };
 
@@ -540,35 +560,42 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
       // counts are small, so the extra draws are cheap. The highlight ranges
       // are VERTEX ranges, which a sub-draw of the index buffer keeps (its
       // vertexOffset is 0), so a body drawn in looks highlights the same.
-      const auto drawLook =
-          [&](uint32_t firstIndex, uint32_t count, const glm::vec4& baseColor,
-              const glm::vec4& material, const glm::vec4& proc) {
-            push.highlight = glm::uvec4(sel0.x, sel0.y, instance->hoverRange.x,
-                                        instance->hoverRange.y);
-            push.material = material;
-            push.baseColor = baseColor;
-            push.procMaterial = procFor(proc);
-            vkCmdPushConstants(commandBuffer, m_pipelineLayout,
-                               VK_SHADER_STAGE_VERTEX_BIT |
-                                   VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, sizeof(push), &push);
-            vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
-            for (size_t r = 1; r < instance->selRanges.size(); r++) {
-              push.highlight =
-                  glm::uvec4(instance->selRanges[r].x, instance->selRanges[r].y,
-                             0xFFFFFFFFu, 0xFFFFFFFFu);
-              vkCmdPushConstants(commandBuffer, m_pipelineLayout,
-                                 VK_SHADER_STAGE_VERTEX_BIT |
-                                     VK_SHADER_STAGE_FRAGMENT_BIT,
-                                 0, sizeof(push), &push);
-              vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
-            }
-          };
+      const auto drawLook = [&](uint32_t firstIndex, uint32_t count,
+                                const glm::vec4& baseColor,
+                                const glm::vec4& material,
+                                const glm::vec4& proc, uint32_t finishRow) {
+        if (!ghostPass && finishBound != (finishRow != 0)) {
+          finishBound = finishRow != 0;
+          vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            finishBound ? m_finishPipeline
+                                        : m_graphicsPipeline);
+        }
+        push.highlight = glm::uvec4(sel0.x, sel0.y, instance->hoverRange.x,
+                                    instance->hoverRange.y);
+        push.material = material;
+        push.baseColor = baseColor;
+        push.procMaterial = procFor(proc, finishRow);
+        vkCmdPushConstants(commandBuffer, m_pipelineLayout,
+                           VK_SHADER_STAGE_VERTEX_BIT |
+                               VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(push), &push);
+        vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
+        for (size_t r = 1; r < instance->selRanges.size(); r++) {
+          push.highlight =
+              glm::uvec4(instance->selRanges[r].x, instance->selRanges[r].y,
+                         0xFFFFFFFFu, 0xFFFFFFFFu);
+          vkCmdPushConstants(commandBuffer, m_pipelineLayout,
+                             VK_SHADER_STAGE_VERTEX_BIT |
+                                 VK_SHADER_STAGE_FRAGMENT_BIT,
+                             0, sizeof(push), &push);
+          vkCmdDrawIndexed(commandBuffer, count, 1, firstIndex, 0, 0);
+        }
+      };
 
       const uint32_t indexCount = asset->indexCount;
       if (instance->runs.empty()) {
         drawLook(0, indexCount, instance->baseColor, instance->materialParams,
-                 instance->procParams);
+                 instance->procParams, instance->finishRow);
         continue;
       }
       // Faces with looks of their own (v164): one draw per run. A run past
@@ -581,16 +608,101 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
             std::min(run.indexCount, indexCount - run.firstIndex);
         if (!run.own) {
           drawLook(run.firstIndex, count, instance->baseColor,
-                   instance->materialParams, instance->procParams);
+                   instance->materialParams, instance->procParams,
+                   instance->finishRow);
           continue;
         }
         // The instance's alpha (ghost opacity, the glass sign) stays its own.
         drawLook(run.firstIndex, count,
                  glm::vec4(run.baseColor, instance->baseColor.a),
-                 run.materialParams, run.procParams);
+                 run.materialParams, run.procParams, run.finishRow);
       }
     }
   }
+}
+
+void MeshRenderer::UploadFinishes(uint32_t frame) {
+  std::vector<CADMaterials::FinishRow> rows(1); // row 0: no finish
+  const auto rowFor = [&](const CADMaterials::Finish& finish,
+                          const MeshAsset& asset) {
+    if (!finish.Any())
+      return uint32_t{0};
+    rows.push_back(CADMaterials::RowOf(finish, asset.bboxMin, asset.bboxMax));
+    return static_cast<uint32_t>(rows.size() - 1);
+  };
+  for (const auto& instance : m_instances) {
+    if (!instance || !instance->visible || instance->ghost)
+      continue;
+    const MeshAsset* asset = GetAsset(instance->assetId);
+    if (!asset)
+      continue;
+    instance->finishRow = rowFor(instance->finish, *asset);
+    for (MeshLookRun& run : instance->runs)
+      run.finishRow = run.own ? rowFor(run.finish, *asset) : 0;
+  }
+  // The frame's own buffer, which no submitted frame reads any more: the
+  // uniform buffer beside it is written on the same promise. A buffer that
+  // cannot be had draws the finishes that fit and none of the rest.
+  FinishBuffer& mine = m_finishBuffers[frame];
+  if (rows.size() > mine.capacity)
+    CreateFinishBuffer(frame, 2 * rows.size());
+  if (rows.size() > mine.capacity) {
+    for (const auto& instance : m_instances) {
+      if (!instance)
+        continue;
+      if (instance->finishRow >= mine.capacity)
+        instance->finishRow = 0;
+      for (MeshLookRun& run : instance->runs)
+        if (run.finishRow >= mine.capacity)
+          run.finishRow = 0;
+    }
+    rows.resize(mine.capacity);
+  }
+  if (mine.rows != nullptr)
+    memcpy(mine.rows, rows.data(), rows.size() * sizeof(rows[0]));
+}
+
+bool MeshRenderer::CreateFinishBuffer(uint32_t frame, size_t rows) {
+  FinishBuffer made;
+  const VkDeviceSize size = rows * sizeof(CADMaterials::FinishRow);
+  if (!vkutil::CreateBuffer(m_device, m_physicalDevice, size,
+                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            made.buffer, made.memory)) {
+    LOG_ERROR("MeshRenderer: no buffer for {} finishes", rows);
+    return false;
+  }
+  void* mapped = nullptr;
+  if (vkMapMemory(m_device, made.memory, 0, size, 0, &mapped) != VK_SUCCESS) {
+    vkutil::DestroyBuffer(m_device, made.buffer, made.memory);
+    return false;
+  }
+  made.rows = static_cast<CADMaterials::FinishRow*>(mapped);
+  made.capacity = rows;
+  made.rows[0] = {};
+  FinishBuffer& mine = m_finishBuffers[frame];
+  vkutil::DestroyBuffer(m_device, mine.buffer, mine.memory);
+  mine = made;
+
+  const VkDescriptorBufferInfo info{mine.buffer, 0, size};
+  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  write.dstSet = m_descriptorSets[frame];
+  write.dstBinding = 6;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  write.descriptorCount = 1;
+  write.pBufferInfo = &info;
+  vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  return true;
+}
+
+// Field by field: the optional axis carries padding.
+static void HashFinish(render::FrameKey& key, const CADMaterials::Finish& f) {
+  key.Pod(f.anisotropy);
+  key.Pod(f.brush);
+  key.Pod(f.brushAxis.value_or(glm::vec3(0.0f)));
+  key.Pod(f.clearcoat);
+  key.Pod(f.clearcoatRoughness);
 }
 
 void MeshRenderer::HashContent(render::FrameKey& key) const {
@@ -623,6 +735,7 @@ void MeshRenderer::HashContent(render::FrameKey& key) const {
     key.Pod(instance->baseColor);
     key.Pod(instance->materialParams);
     key.Pod(instance->procParams);
+    HashFinish(key, instance->finish);
     key.Vector(instance->selRanges);
     key.Pod(instance->hoverRange);
     key.Pod(instance->visible);
@@ -635,6 +748,7 @@ void MeshRenderer::HashContent(render::FrameKey& key) const {
       key.Pod(run.baseColor);
       key.Pod(run.materialParams);
       key.Pod(run.procParams);
+      HashFinish(key, run.finish);
     }
   }
   // The assets by what a draw reads of them; their contents are covered by
@@ -825,8 +939,8 @@ bool MeshRenderer::CreateDescriptorSetLayout() {
   // 0: camera+lights UBO (vertex; the fragment stage reads its envRotation).
   // 1-3: IBL maps (fragment) — irradiance, prefiltered specular, BRDF LUT.
   // 4: key-light shadow map (fragment, compare sampler). 5: blurred SSAO map
-  // (fragment).
-  VkDescriptorSetLayoutBinding bindings[6]{};
+  // (fragment). 6: the finishes (fragment, UploadFinishes).
+  VkDescriptorSetLayoutBinding bindings[7]{};
   bindings[0].binding = 0;
   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   bindings[0].descriptorCount = 1;
@@ -838,10 +952,14 @@ bool MeshRenderer::CreateDescriptorSetLayout() {
     bindings[i].descriptorCount = 1;
     bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   }
+  bindings[6].binding = 6;
+  bindings[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  bindings[6].descriptorCount = 1;
+  bindings[6].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
   VkDescriptorSetLayoutCreateInfo layoutInfo{};
   layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-  layoutInfo.bindingCount = 6;
+  layoutInfo.bindingCount = 7;
   layoutInfo.pBindings = bindings;
 
   if (vkCreateDescriptorSetLayout(m_device, &layoutInfo, nullptr,
@@ -1024,6 +1142,21 @@ bool MeshRenderer::CreateGraphicsPipeline() {
     return false;
   }
 
+  // The same with FINISHED (mesh.frag), for looks that have a finish.
+  const VkBool32 finished = VK_TRUE;
+  const VkSpecializationMapEntry entry{0, 0, sizeof(finished)};
+  const VkSpecializationInfo special{1, &entry, sizeof(finished), &finished};
+  shaderStages[1].pSpecializationInfo = &special;
+  const VkResult finishResult = vkCreateGraphicsPipelines(
+      m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_finishPipeline);
+  shaderStages[1].pSpecializationInfo = nullptr;
+  if (finishResult != VK_SUCCESS) {
+    LOG_ERROR("Failed to create the finish pipeline!");
+    vkDestroyShaderModule(m_device, fragShaderModule, nullptr);
+    vkDestroyShaderModule(m_device, vertShaderModule, nullptr);
+    return false;
+  }
+
   // Ghost pipeline (A4 in-context editing): identical except alpha blending
   // on and depth writes off — translucent context geometry drawn in a
   // second pass, depth-tested against (but never occluding) the opaque
@@ -1078,17 +1211,19 @@ bool MeshRenderer::CreateUniformBuffers() {
 }
 
 bool MeshRenderer::CreateDescriptorPool() {
-  VkDescriptorPoolSize poolSizes[2]{};
+  VkDescriptorPoolSize poolSizes[3]{};
   poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   poolSizes[0].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
   // 3 IBL samplers + shadow map + AO map per frame.
   poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   poolSizes[1].descriptorCount =
       static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 5;
+  poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; // the finishes
+  poolSizes[2].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 
   VkDescriptorPoolCreateInfo poolInfo{};
   poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-  poolInfo.poolSizeCount = 2;
+  poolInfo.poolSizeCount = 3;
   poolInfo.pPoolSizes = poolSizes;
   poolInfo.maxSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 
@@ -1157,6 +1292,10 @@ bool MeshRenderer::CreateDescriptorSets() {
 
     vkUpdateDescriptorSets(m_device, 6, writes, 0, nullptr);
   }
+  m_finishBuffers.resize(MAX_FRAMES_IN_FLIGHT);
+  for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+    if (!CreateFinishBuffer(i, 64))
+      return false;
 
   return true;
 }

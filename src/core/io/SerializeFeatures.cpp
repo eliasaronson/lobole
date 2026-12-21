@@ -1406,6 +1406,16 @@ json AppearanceToJson(const Appearance& ap) {
     a["roughness"] = *ap.roughness;
   if (ap.metallic)
     a["metallic"] = *ap.metallic;
+  if (ap.anisotropy)
+    a["anisotropy"] = *ap.anisotropy;
+  if (ap.brush)
+    a["brush"] = CADMaterials::BrushModeName(*ap.brush);
+  if (ap.brushAxis)
+    a["brush_axis"] = {ap.brushAxis->x, ap.brushAxis->y, ap.brushAxis->z};
+  if (ap.clearcoat)
+    a["clearcoat"] = *ap.clearcoat;
+  if (ap.clearcoatRoughness)
+    a["clearcoat_roughness"] = *ap.clearcoatRoughness;
   return a;
 }
 Appearance AppearanceFromJson(const json& a) {
@@ -1419,8 +1429,40 @@ Appearance AppearanceFromJson(const json& a) {
     ap.roughness = a.at("roughness").get<float>();
   if (a.contains("metallic"))
     ap.metallic = a.at("metallic").get<float>();
+  // The finish (vNEXT). Out of range is refused, as set_appearance refuses
+  // it: a coat of 1.5 would give back more light than it gets.
+  const auto unit = [&](const char* key) -> std::optional<float> {
+    if (!a.contains(key))
+      return std::nullopt;
+    const double v = a.at(key).get<double>();
+    if (!(v >= 0.0 && v <= 1.0))
+      throw std::runtime_error(std::string("appearance ") + key +
+                               " is a fraction, 0 to 1; got " +
+                               a.at(key).dump());
+    return static_cast<float>(v);
+  };
+  ap.anisotropy = unit("anisotropy");
+  ap.clearcoat = unit("clearcoat");
+  ap.clearcoatRoughness = unit("clearcoat_roughness");
+  if (a.contains("brush"))
+    ap.brush =
+        CADMaterials::BrushModeFromString(a.at("brush").get<std::string>());
+  if (HasArrayOf(a, "brush_axis", 3)) {
+    const json& v = a.at("brush_axis");
+    const glm::dvec3 axis(v.at(0).get<double>(), v.at(1).get<double>(),
+                          v.at(2).get<double>());
+    if (!(glm::length(axis) > 1e-9))
+      throw std::runtime_error("appearance brush_axis is a direction in the "
+                               "body's own frame; got " +
+                               v.dump());
+    ap.brushAxis = glm::normalize(axis);
+  }
   return ap;
 }
+// The keys AppearanceFromJson reads; a face's entry adds `element`.
+constexpr const char* kLookKeys =
+    "color, roughness, metallic, anisotropy, brush, brush_axis, clearcoat, "
+    "clearcoat_roughness";
 } // namespace
 
 namespace {
@@ -2554,7 +2596,7 @@ int DocumentFormatVersion() { return kVersion; }
 // `material?` (a slug from describe.material_slugs — an unrecognised one is
 // REFUSED naming the accepted set, so it cannot arrive here through
 // add_feature or modify_feature the way it used to), `appearance?`,
-// `face_appearance?` [{element, color?, roughness?, metallic?}] (v164).
+// `face_appearance?` [{element, and an appearance's fields}] (v164).
 static constexpr FeatureTypeInfo kFeatureTypes[] = {
     {"Sketch", 1,
      "plane {origin, normal, uAxis} (in-plane V = normal x uAxis!), entities "
@@ -5948,23 +5990,30 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     out->SetMassOverride(
         MassOverrideFromJson(j.at("mass_override"), "mass_override"));
   if (j.contains("appearance")) { // absent (pre-v54) = pure material
-    readctx::RefuseUnknownKeys(
-        j.at("appearance"), {"color", "roughness", "metallic"}, "appearance");
+    readctx::RefuseUnknownKeys(j.at("appearance"),
+                               {"color", "roughness", "metallic", "anisotropy",
+                                "brush", "brush_axis", "clearcoat",
+                                "clearcoat_roughness"},
+                               "appearance");
     out->SetAppearance(AppearanceFromJson(j.at("appearance")));
   }
   if (j.contains("face_appearance")) { // absent (pre-v164) = none
     std::vector<FaceAppearance> faces;
     for (const json& a : j.at("face_appearance")) {
-      readctx::RefuseUnknownKeys(
-          a, {"element", "color", "roughness", "metallic"}, "face_appearance");
+      readctx::RefuseUnknownKeys(a,
+                                 {"element", "color", "roughness", "metallic",
+                                  "anisotropy", "brush", "brush_axis",
+                                  "clearcoat", "clearcoat_roughness"},
+                                 "face_appearance");
       FaceAppearance fa{a.at("element").get<std::string>(),
                         AppearanceFromJson(a)};
       // An entry that sets nothing would be an override that is not one;
       // refused rather than carried, as set_appearance never writes one.
       if (fa.element.empty() || !fa.look.Any())
         throw std::runtime_error(
-            "face_appearance entry needs an `element` and at least one of "
-            "color, roughness, metallic");
+            std::string("face_appearance entry needs an `element` and at "
+                        "least one of ") +
+            kLookKeys);
       faces.push_back(std::move(fa));
     }
     out->SetFaceAppearances(std::move(faces));

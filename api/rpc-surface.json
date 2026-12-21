@@ -358,7 +358,7 @@
   "select_occurrence": ["id", "occurrence"],
   "set_active_configuration": ["id"],
   "set_active_part": ["index", "name", "part"],
-  "set_appearance": ["body", "body_name", "color", "element", "feature_id", "metallic", "roughness"],
+  "set_appearance": ["anisotropy", "body", "body_name", "brush", "brush_axis", "clearcoat", "clearcoat_roughness", "color", "element", "feature_id", "metallic", "roughness"],
   "set_assembly_cut": ["both_sides", "depth_mm", "diameter_mm", "expect_revision", "face", "fit", "id", "kind", "name", "on", "plane", "points_mm", "profile", "targets", "through_all"],
   "set_assembly_sequence": ["allowance_mm", "allowance_mm_expr", "steps"],
   "set_cam_op": ["bottom_z", "bottom_z_expr", "climb", "corner_relief", "cut_angle_deg", "cut_angle_deg_expr", "cutter_comp", "depth_mm", "depth_mm_expr", "drilled_bores", "drilled_bores_expr", "edge_size", "edge_size_expr", "enabled", "expect_revision", "finish_stock", "finish_stock_expr", "finish_tool", "id", "index_a_deg", "index_a_deg_expr", "job", "lead_arcs", "lead_mm", "lead_mm_expr", "name", "passes", "passes_expr", "peck", "peck_expr", "rest_from_tool", "rotary_pattern", "sample_step_mm", "sample_step_mm_expr", "side", "stepdown", "stepdown_expr", "stepover", "stepover_expr", "stock_to_leave", "stock_to_leave_expr", "tabs", "target", "targets", "tool", "top_z", "top_z_expr", "type", "use_outline", "width_mm", "width_mm_expr", "z_step_mm", "z_step_mm_expr"],

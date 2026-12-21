@@ -35,6 +35,7 @@ struct Material {
     float transmission;
     vec4 procParams;
     vec4 optics; // x = index of refraction, y = reflectance
+    vec4 finish[3]; // unread here: closesthit.rchit's Finish
 };
 layout(binding = 4, set = 0, std430) readonly buffer Materials {
     Material materials[];

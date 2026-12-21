@@ -29,6 +29,20 @@ struct BrdfSurface {
     vec3 F0;
     float alpha;      // roughness squared
     vec3 specAlbedo;  // the share of light from all round the lobe reflects
+    // Brushed (brdf_brush): the lobe's widths along the brushing T and across
+    // it. A surface that is not brushed takes the round lobe and reads none of
+    // this; a flag says so, which a compiler can fold where it is constant.
+    bool brushed;
+    vec2 alphaTB;
+    vec3 T;
+    vec3 B;
+    // Under a clear coat (brdf_coat): its weight, its own GGX width, and the
+    // normal it lies along, which is the surface's before a pattern bent it.
+    float coat;
+    float coatAlpha;
+    vec3 coatN;
+    float coatNdotV;
+    float coatAlbedo; // the coat's own specAlbedo, times its weight
 };
 
 // `envBRDF` is the split-sum table's (scale, bias) at (NdotV, roughness).
@@ -44,7 +58,36 @@ BrdfSurface brdf_surface(vec3 N, vec3 V, vec3 baseColor, float metallic,
     s.alpha = roughness * roughness;
     s.specAlbedo = min(s.F0 * envBRDF.x + envBRDF.y, vec3(1.0));
     s.diffuse = baseColor * (1.0 - metallic) * (1.0 - s.specAlbedo);
+    s.brushed = false;
+    s.alphaTB = vec2(s.alpha);
+    s.T = s.B = s.coatN = N;
+    s.coat = s.coatAlpha = s.coatAlbedo = 0.0;
+    s.coatNdotV = s.NdotV;
     return s;
+}
+
+// Brushed along `t` (in the surface, its length how strongly, 0 to 1). The
+// grooves leave the surface as smooth along them and rough across, so the
+// highlight is drawn out ACROSS the brushing: Kulla and Conty's widths.
+void brdf_brush(inout BrdfSurface s, vec3 t) {
+    float strength = length(t);
+    if (strength < 1e-3) return;
+    s.T = normalize(t - s.N * dot(s.N, t));
+    s.B = cross(s.N, s.T);
+    s.brushed = true;
+    s.alphaTB = max(s.alpha * vec2(1.0 - strength, 1.0 + strength), 1e-3);
+}
+
+// Under a clear coat of refractive index 1.5 lying along `n`. `envBRDF` is
+// the table's at the coat's roughness and angle.
+const float BRDF_COAT_F0 = 0.04;
+void brdf_coat(inout BrdfSurface s, float weight, float roughness, vec3 n,
+               vec2 envBRDF) {
+    s.coat = weight;
+    s.coatAlpha = roughness * roughness;
+    s.coatN = n;
+    s.coatNdotV = max(dot(n, s.V), 1e-4);
+    s.coatAlbedo = weight * min(BRDF_COAT_F0 * envBRDF.x + envBRDF.y, 1.0);
 }
 
 vec3 brdf_fresnel(vec3 F0, float cosT) {
@@ -71,6 +114,40 @@ float brdf_visGGX(float NdotV, float NdotL, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
+// The two together where the lobe is not round (Burley's GGX, Heitz's
+// Smith), and the round pair everywhere else. `wide` is added to both widths.
+float brdf_lobe(BrdfSurface s, vec3 L, vec3 H, float NdotL, float wide) {
+    if (!s.brushed) {
+        float a = min(s.alpha + wide, 1.0);
+        return brdf_distGGX(s.N, H, a) * brdf_visGGX(s.NdotV, NdotL, a);
+    }
+    vec2 a = min(s.alphaTB + wide, vec2(1.0));
+    vec3 h = vec3(dot(s.T, H) / a.x, dot(s.B, H) / a.y, dot(s.N, H));
+    float d = dot(h, h);
+    float gv = NdotL * length(vec3(a * vec2(dot(s.T, s.V), dot(s.B, s.V)),
+                                   s.NdotV));
+    float gl = s.NdotV * length(vec3(a * vec2(dot(s.T, L), dot(s.B, L)),
+                                     NdotL));
+    return 0.5 / (max(gv + gl, 1e-7) * BRDF_PI * a.x * a.y * d * d);
+}
+
+// What the coat leaves of `base`, light that went in along L and came out
+// toward the viewer, and what it reflects itself (times the cosine, as the
+// base is): the same share is taken each way, so the whole is reciprocal and
+// never more than came in.
+vec3 brdf_underCoat(BrdfSurface s, vec3 L, vec3 H, float wide, float scale,
+                    vec3 base) {
+    float NdotL = max(dot(s.coatN, L), 0.0);
+    float Fl = brdf_fresnel(vec3(BRDF_COAT_F0), NdotL).x;
+    float Fv = brdf_fresnel(vec3(BRDF_COAT_F0), s.coatNdotV).x;
+    base *= (1.0 - s.coat * Fl) * (1.0 - s.coat * Fv);
+    if (NdotL <= 0.0) return base;
+    float a = min(s.coatAlpha + wide, 1.0);
+    float Fh = brdf_fresnel(vec3(BRDF_COAT_F0), max(dot(s.V, H), 0.0)).x;
+    return base + scale * s.coat * NdotL * Fh * brdf_distGGX(s.coatN, H, a) *
+                      brdf_visGGX(s.coatNdotV, NdotL, a);
+}
+
 // What one of the rig's lights gives the eye, per unit of its colour times
 // intensity. That intensity is the radiance a white matte surface square to
 // the light shows, so the BRDF is times pi here. `specularScale` is the
@@ -79,10 +156,26 @@ vec3 brdf_light(BrdfSurface s, vec3 L, float sourceAngle, vec3 specularScale) {
     float NdotL = dot(s.N, L);
     if (NdotL <= 0.0) return vec3(0.0);
     vec3 H = normalize(L + s.V);
-    float a = min(s.alpha + 0.5 * sourceAngle, 1.0);
     vec3 spec = brdf_fresnel(s.F0, max(dot(s.V, H), 0.0)) *
-                (brdf_distGGX(s.N, H, a) * brdf_visGGX(s.NdotV, NdotL, a));
-    return NdotL * (s.diffuse + BRDF_PI * spec * specularScale);
+                brdf_lobe(s, L, H, NdotL, 0.5 * sourceAngle);
+    vec3 base = NdotL * (s.diffuse + BRDF_PI * spec * specularScale);
+    if (s.coat <= 0.0) return base;
+    return brdf_underCoat(s, L, H, 0.5 * sourceAngle, BRDF_PI, base);
+}
+
+// Reading a map filtered for a round lobe on a brushed surface: this many
+// directions spread across the strokes, each as likely as the next, whose
+// mean stands for the drawn-out lobe. The i-th; read each at the roughness
+// brdf_tapRoughness, wide enough that the steps between them do not show.
+const int BRDF_TAPS = 7;
+vec3 brdf_tap(BrdfSurface s, int i) {
+    float x = (2.0 * float(i) + 1.0) / float(BRDF_TAPS) - 1.0;
+    // The slope below which that share of a GGX surface's facets lie.
+    float slope = s.alphaTB.y * x / sqrt(1.0 - x * x);
+    return reflect(-s.V, normalize(s.N + slope * s.B));
+}
+float brdf_tapRoughness(BrdfSurface s) {
+    return sqrt(max(s.alphaTB.x, 0.4 * s.alphaTB.y));
 }
 
 // ---- What a path tracer needs of the same model ------------------------
@@ -103,8 +196,16 @@ void brdf_basis(vec3 n, out vec3 t, out vec3 b) {
 
 float brdf_luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-// How often the specular lobe is drawn: its share of what the surface
-// reflects, and never so seldom that a dim lobe is found only by luck.
+// How often the coat's lobe is drawn: as the specular share below.
+float brdf_coatShare(BrdfSurface s) {
+    if (s.coat <= 0.0) return 0.0;
+    float rest = brdf_luma(s.specAlbedo + s.diffuse);
+    return clamp(s.coatAlbedo / (s.coatAlbedo + rest), 0.15, 0.85);
+}
+
+// How often the specular lobe is drawn of the rest: its share of what the
+// surface reflects, and never so seldom that a dim lobe is found only by
+// luck.
 float brdf_specularShare(BrdfSurface s) {
     float spec = brdf_luma(s.specAlbedo), diff = brdf_luma(s.diffuse);
     if (diff <= 0.0) return 1.0;
@@ -116,24 +217,44 @@ vec3 brdf_eval(BrdfSurface s, vec3 L) {
     if (NdotL <= 0.0) return vec3(0.0);
     vec3 H = normalize(L + s.V);
     vec3 spec = brdf_fresnel(s.F0, max(dot(s.V, H), 0.0)) *
-                (brdf_distGGX(s.N, H, s.alpha) *
-                 brdf_visGGX(s.NdotV, NdotL, s.alpha));
-    return NdotL * (s.diffuse / BRDF_PI + spec);
+                brdf_lobe(s, L, H, NdotL, 0.0);
+    vec3 base = NdotL * (s.diffuse / BRDF_PI + spec);
+    return s.coat > 0.0 ? brdf_underCoat(s, L, H, 0.0, 1.0, base) : base;
+}
+
+// The visible normals' density (Heitz 2018), through the reflection.
+float brdf_pdfGGX(vec3 N, vec3 H, float NdotV, float a) {
+    float a2 = a * a;
+    return brdf_distGGX(N, H, a) /
+           (2.0 * (NdotV + sqrt(NdotV * NdotV * (1.0 - a2) + a2)));
 }
 
 float brdf_pdf(BrdfSurface s, vec3 L) {
     float NdotL = dot(s.N, L);
     if (NdotL <= 0.0) return 0.0;
     vec3 H = normalize(L + s.V);
-    float a2 = s.alpha * s.alpha;
-    // The visible normals' density (Heitz 2018), through the reflection.
-    float spec = brdf_distGGX(s.N, H, s.alpha) /
-                 (2.0 * (s.NdotV + sqrt(s.NdotV * s.NdotV * (1.0 - a2) + a2)));
-    return mix(NdotL / BRDF_PI, spec, brdf_specularShare(s));
+    float spec;
+    if (!s.brushed) {
+        spec = brdf_pdfGGX(s.N, H, s.NdotV, s.alpha);
+    } else {
+        vec3 h = vec3(dot(s.T, H) / s.alphaTB.x, dot(s.B, H) / s.alphaTB.y,
+                      dot(s.N, H));
+        float d = dot(h, h);
+        float v = length(vec3(s.alphaTB * vec2(dot(s.T, s.V), dot(s.B, s.V)),
+                              s.NdotV));
+        spec = 1.0 / (2.0 * (s.NdotV + v) * BRDF_PI * s.alphaTB.x *
+                      s.alphaTB.y * d * d);
+    }
+    float base = mix(NdotL / BRDF_PI, spec, brdf_specularShare(s));
+    if (s.coat <= 0.0) return base;
+    float coat = dot(s.coatN, L) > 0.0
+                     ? brdf_pdfGGX(s.coatN, H, s.coatNdotV, s.coatAlpha)
+                     : 0.0;
+    return mix(base, coat, brdf_coatShare(s));
 }
 
 // A GGX normal among those the viewer sees (Heitz 2018); V in the frame.
-vec3 brdf_sampleVisibleNormal(vec3 V, float a, vec2 u) {
+vec3 brdf_sampleVisibleNormal(vec3 V, vec2 a, vec2 u) {
     vec3 Vh = normalize(vec3(a * V.xy, V.z));
     float lensq = dot(Vh.xy, Vh.xy);
     vec3 T1 = lensq > 0.0 ? vec3(-Vh.y, Vh.x, 0.0) * inversesqrt(lensq)
@@ -150,17 +271,26 @@ vec3 brdf_sampleVisibleNormal(vec3 V, float a, vec2 u) {
 // Returns brdf_eval / pdf for the L it drew, or 0 when that L is under the
 // surface: the share of a rough lobe that one reflection loses.
 vec3 brdf_sample(BrdfSurface s, vec3 u, out vec3 L, out float pdf) {
-    vec3 T, B;
-    brdf_basis(s.N, T, B);
+    vec3 N = s.N, T, B;
     vec3 l;
-    if (u.z < brdf_specularShare(s)) {
+    float coat = brdf_coatShare(s);
+    if (u.z < coat) {
+        N = s.coatN;
+        brdf_basis(N, T, B);
+        vec3 V = vec3(dot(s.V, T), dot(s.V, B), s.coatNdotV);
+        l = reflect(-V, brdf_sampleVisibleNormal(V, vec2(s.coatAlpha), u.xy));
+    } else if ((u.z - coat) < (1.0 - coat) * brdf_specularShare(s)) {
+        T = s.T;
+        B = s.B;
+        if (!s.brushed) brdf_basis(N, T, B);
         vec3 V = vec3(dot(s.V, T), dot(s.V, B), s.NdotV);
-        l = reflect(-V, brdf_sampleVisibleNormal(V, s.alpha, u.xy));
+        l = reflect(-V, brdf_sampleVisibleNormal(V, s.alphaTB, u.xy));
     } else {
+        brdf_basis(N, T, B);
         float r = sqrt(u.x), phi = 2.0 * BRDF_PI * u.y;
         l = vec3(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u.x)));
     }
-    L = normalize(l.x * T + l.y * B + l.z * s.N);
+    L = normalize(l.x * T + l.y * B + l.z * N);
     pdf = brdf_pdf(s, L);
     return pdf > 0.0 ? brdf_eval(s, L) / pdf : vec3(0.0);
 }

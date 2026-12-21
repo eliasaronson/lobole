@@ -6,6 +6,7 @@
 
 #include "grain.glsl"  // procedural wood/plywood grain, shared with the ray tracer
 #include "brdf.glsl"  // the reflectance model, shared with the ray tracer
+#include "finish.glsl"  // brushing and clear coat, shared with the ray tracer
 #include "tonecurve.glsl"  // the display transform, shared with the still
 
 struct Light {
@@ -36,8 +37,8 @@ layout(push_constant) uniform PushConstants {
     uvec4 highlight;   // used in the vertex stage
     vec4 material;      // x=metallic, y=roughness, z=specular, w=reflectance
     vec4 baseColor;     // per-instance albedo (used in the vertex stage)
-    // Procedural surface pattern: x=GRAIN_PATTERN_* (see grain.glsl),
-    // y=patternScale, z=patternContrast, w=pattern-axis index (0/1/2).
+    // Procedural surface pattern: x=GRAIN_PATTERN_* (see grain.glsl) + 8 *
+    // the look's row in the finish buffer below, y=patternScale, z=patternContrast, w=pattern-axis index (0/1/2).
     // See the grain helpers below.
     vec4 procMaterial;
 } pc;
@@ -72,6 +73,16 @@ layout(set = 0, binding = 3) uniform sampler2D uBrdfLut;     // env BRDF (RG)
 layout(set = 0, binding = 4) uniform sampler2DShadow uShadowMap;
 // Blurred SSAO (SSAORenderer, S2): half-res, sampled by framebuffer position.
 layout(set = 0, binding = 5) uniform sampler2D uAO;
+
+// Finishes (docs/rendering/materials.md#finishes), one row to a look that
+// has one. A look's row rides above its pattern id in procMaterial.x
+// (pattern + 8 * row), because the push constant is full; row 0 is no finish.
+// FINISHED is set in the pipeline such looks are drawn with, so every other
+// body's shader has none of this in it.
+layout(constant_id = 0) const bool FINISHED = false;
+layout(set = 0, binding = 6, std430) readonly buffer Finishes {
+    Finish finishes[];
+};
 
 const float PI = 3.14159265359;
 // Must match IBL.cpp DirToEquirectUV exactly. The HDRI format is Y-polar;
@@ -133,11 +144,16 @@ void main() {
     // with the ray tracer via grain.glsl). facing = how parallel the surface
     // is to the pattern axis — the plywood layup, or a weave's sheet normal.
     // Taken against the geometric normal, BEFORE the weave's relief bends it.
-    vec3 patternAxis = grain_axisUnit(int(pc.procMaterial.w + 0.5));
+    vec4 proc = pc.procMaterial;
+    uint packed = uint(proc.x + 0.5);
+    proc.x = float(packed & 7u);
+    uint finishRow = packed >> 3;
+    vec3 faceNormal = normal;
+    vec3 patternAxis = grain_axisUnit(int(proc.w + 0.5));
     float patternFacing =
         abs(dot(normal, normalize(mat3(pc.model) * patternAxis)));
     vec3 dNormalObj;
-    grain_apply(albedo, roughness, dNormalObj, pc.procMaterial, fragLocalPos,
+    grain_apply(albedo, roughness, dNormalObj, proc, fragLocalPos,
                 patternFacing);
     if (dot(dNormalObj, dNormalObj) > 0.0)
         normal = normalize(normal + mat3(pc.model) * dNormalObj);
@@ -150,16 +166,50 @@ void main() {
     vec2 envBRDF = texture(uBrdfLut, vec2(NdotV, roughness)).rg;
     BrdfSurface surf = brdf_surface(normal, viewDir, albedo, metallic,
                                     roughness, reflectance, envBRDF);
+    if (FINISHED) {
+        Finish f = finishes[finishRow];
+        if (f.anisotropy > 0.0) {
+            // The mesh normal is turned by the inverse transpose, which for
+            // the rigid placements bodies have is this, back to front.
+            vec3 n = normalize(faceNormal * mat3(pc.model));
+            brdf_brush(surf, f.anisotropy * (mat3(pc.model) *
+                                 finish_brushing(f, fragLocalPos, n)));
+        }
+        if (f.coat > 0.0) {
+            float r = clamp(f.coatRoughness, 0.03, 1.0);
+            brdf_coat(surf, f.coat, r, faceNormal,
+                      textureLod(uBrdfLut,
+                                 vec2(max(dot(faceNormal, viewDir), 0.0), r),
+                                 0.0).rg);
+        }
+    }
 
     vec3 irradiance = texture(uIrradiance, dirToUV(normal)).rgb;
 
     const float kMaxReflectionLod = 4.0; // kPrefilterMips - 1
     vec3 prefiltered =
         textureLod(uPrefilter, dirToUV(R), roughness * kMaxReflectionLod).rgb;
+    if (surf.brushed) {
+        float lod = brdf_tapRoughness(surf) * kMaxReflectionLod;
+        prefiltered = vec3(0.0);
+        for (int i = 0; i < BRDF_TAPS; ++i)
+            prefiltered +=
+                textureLod(uPrefilter, dirToUV(brdf_tap(surf, i)), lod).rgb;
+        prefiltered /= float(BRDF_TAPS);
+    }
     // The split sum takes F0 (inside specAlbedo), never a grazing-boosted F:
     // the table's bias already integrates the Fresnel rise, and multiplying
     // by it again washed rough dark dielectrics out to grey.
     vec3 specularIBL = prefiltered * surf.specAlbedo;
+    vec3 diffuseIBL = surf.diffuse * irradiance;
+    if (surf.coat > 0.0) {
+        // The coat takes its share first and reflects the room itself.
+        vec3 room = textureLod(uPrefilter, dirToUV(reflect(-viewDir, surf.coatN)),
+                               sqrt(surf.coatAlpha) * kMaxReflectionLod).rgb;
+        diffuseIBL *= 1.0 - surf.coatAlbedo;
+        specularIBL = specularIBL * (1.0 - surf.coatAlbedo) +
+                      room * surf.coatAlbedo;
+    }
 
     // SSAO attenuates only the ambient/IBL terms — direct light occlusion is
     // the shadow map's job. gl_FragCoord * (1/framebufferSize) lands on the
@@ -181,7 +231,7 @@ void main() {
     float so = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao,
                      0.0, 1.0);
 
-    vec3 ambient = ao * surf.diffuse * irradiance + so * specularIBL;
+    vec3 ambient = ao * diffuseIBL + so * specularIBL;
 
     // Direct analytic lights add crisp key/fill/rim highlights on top of IBL.
     // Dialed back since IBL now supplies the environment fill.

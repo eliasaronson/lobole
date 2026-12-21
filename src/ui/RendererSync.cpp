@@ -142,6 +142,7 @@ MeshLookRunsFor(const Body& body, const BodyLook& look,
       m.procParams =
           glm::vec4(static_cast<float>(static_cast<int>(mat.pattern)),
                     mat.patternScale, mat.patternContrast, 0.0f);
+      m.finish = mat.finish;
     }
     out.push_back(m);
   }
@@ -445,6 +446,7 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
       // stained wood, and a painted carbon plate, the desired reading.
       state.meshRenderer->SetMeshProcedural(
           meshId, mat.pattern, mat.patternScale, mat.patternContrast);
+      state.meshRenderer->SetInstanceFinish(meshId, mat.finish);
       // Glass is drawn see-through, in the ghost pass (after the material:
       // setting one resets the alpha).
       if (mat.transmission > 0.0f)
@@ -885,13 +887,13 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
     // The mesh is in the body's own frame and the instance places it: the
     // frame PatternAxis wants, and the one the raster path measures in (an
     // asset bbox, with the model matrix in a push constant).
-    const auto localExtent = [&vertices] {
+    const auto localBox = [&vertices] {
       glm::vec3 localLo(FLT_MAX), localHi(-FLT_MAX);
       for (const Vertex3D& v : vertices) {
         localLo = glm::min(localLo, v.position);
         localHi = glm::max(localHi, v.position);
       }
-      return localHi - localLo;
+      return std::pair(localLo, localHi);
     };
 
     const auto rtMaterialOf = [&](const CADMaterials::MaterialProperties& m) {
@@ -908,11 +910,16 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
       if (m.pattern != CADMaterials::SurfacePattern::Flat) {
         // One rule, shared with the raster path (MeshRenderer's draw loop).
         // Each body gets its own material here, so the axis rides in it.
+        const auto [localLo, localHi] = localBox();
         rtm.procParams =
             glm::vec4(static_cast<float>(static_cast<int>(m.pattern)),
                       m.patternScale, m.patternContrast,
-                      static_cast<float>(
-                          CADMaterials::PatternAxis(m.pattern, localExtent())));
+                      static_cast<float>(CADMaterials::PatternAxis(
+                          m.pattern, localHi - localLo)));
+      }
+      if (m.finish.Any()) {
+        const auto [localLo, localHi] = localBox();
+        rtm.finish = CADMaterials::RowOf(m.finish, localLo, localHi);
       }
       return rtm;
     };
@@ -1796,6 +1803,7 @@ PartRenderCacheEntry BuildPartEntry(AppState& state,
       sb.pattern = mat.pattern;
       sb.patternScale = mat.patternScale;
       sb.patternContrast = mat.patternContrast;
+      sb.finish = mat.finish;
       sb.alpha = CADMaterials::ViewportAlpha(mat);
     }
     shared.push_back(std::move(sb));
@@ -1864,6 +1872,7 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
       state.meshRenderer->SetInstanceMaterial(meshId, sb.albedo, sb.pbr);
       state.meshRenderer->SetInstanceProcedural(
           meshId, sb.pattern, sb.patternScale, sb.patternContrast);
+      state.meshRenderer->SetInstanceFinish(meshId, sb.finish);
       if (sb.alpha < 1.0f) // glass: see-through, after the material
         state.meshRenderer->SetInstanceGlass(meshId, sb.alpha);
     } else {

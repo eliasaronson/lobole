@@ -450,6 +450,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An appearance (`appearance`, and each `face_appearance`) may carry a finish: `anisotropy`, `brush` (`linear`/`circular`), `brush_axis`, `clearcoat`, `clearcoat_roughness` ([finishes](../rendering/materials.md#finishes)); absent = the material's. Golden `vNEXT-appearance-finish` |
 
 ## Paths in a project
 

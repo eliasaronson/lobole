@@ -118,7 +118,9 @@ struct MeshLookRun {
   bool own = false;
   glm::vec3 baseColor{0.8f};
   glm::vec4 materialParams{0.0f, 0.5f, 0.5f, 0.04f};
-  glm::vec4 procParams{0.0f}; // as MeshInstance::procParams
+  glm::vec4 procParams{0.0f};  // as MeshInstance::procParams
+  CADMaterials::Finish finish; // as MeshInstance::finish
+  uint32_t finishRow = 0;      // as MeshInstance::finishRow
 };
 
 // One drawn occurrence of an asset: everything that may vary between
@@ -143,6 +145,12 @@ struct MeshInstance {
   // it belongs to the asset rather than to the instance. Default x = 0
   // (Flat) leaves every existing material unchanged.
   glm::vec4 procParams = glm::vec4(0.0f);
+
+  // Brushing and clear coat (docs/rendering/materials.md#finishes). A look
+  // that has one takes a row of the frame's finish buffer, whose index
+  // Render finds for every look before it draws the first; 0 is none.
+  CADMaterials::Finish finish;
+  uint32_t finishRow = 0;
 
   // Face-highlight vertex ranges [start, end). Any number of selected
   // ranges (Ctrl+multi-select, measure pairs — the first rides in the main
@@ -252,6 +260,9 @@ public:
                              CADMaterials::SurfacePattern pattern,
                              float patternScale, float patternContrast);
   void SetInstanceVisible(uint32_t instanceId, bool visible);
+  // Brushing and clear coat. Call after SetInstanceMaterial.
+  void SetInstanceFinish(uint32_t instanceId,
+                         const CADMaterials::Finish& finish);
   // Per-face looks (MeshLookRun): runs that tile the asset's index buffer.
   // Empty restores the single whole-asset draw.
   void SetInstanceLookRuns(uint32_t instanceId, std::vector<MeshLookRun> runs);
@@ -459,6 +470,10 @@ private:
   // The renderer's first transparency (A4 ghosts): same shaders/layout,
   // alpha blend on, depth test on / depth write off.
   VkPipeline m_ghostPipeline = VK_NULL_HANDLE;
+  // The opaque one with the finish code in its fragment shader (FINISHED in
+  // mesh.frag): what a look with a finish row is drawn with. Ghosts and glass
+  // have none.
+  VkPipeline m_finishPipeline = VK_NULL_HANDLE;
 
   // Uniform buffers
   std::vector<VkBuffer> m_uniformBuffers;
@@ -488,6 +503,16 @@ private:
   size_t SlotOf(uint32_t id, size_t count) const;
 
   std::optional<StillLighting> m_still;
+  // One storage buffer of CADMaterials::FinishRow per frame in flight
+  // (binding 6), mapped for good; row 0 is no finish.
+  struct FinishBuffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    CADMaterials::FinishRow* rows = nullptr;
+    size_t capacity = 0;
+  };
+  std::vector<FinishBuffer> m_finishBuffers;
+
   // IBL texture handles (owned by IBLTextures; bound into descriptor sets).
   VkImageView m_iblIrradiance = VK_NULL_HANDLE;
   VkImageView m_iblPrefilter = VK_NULL_HANDLE;
@@ -521,6 +546,10 @@ private:
   bool CreateGraphicsPipeline();
   bool CreateUniformBuffers();
   bool CreateDescriptorPool();
+  // The finish rows every visible look needs this frame, written to `frame`'s
+  // buffer (grown, and bound again, when it is too small).
+  void UploadFinishes(uint32_t frame);
+  bool CreateFinishBuffer(uint32_t frame, size_t rows);
   bool CreateDescriptorSets();
 
   MeshAsset* GetAsset(uint32_t assetId);

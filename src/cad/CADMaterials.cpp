@@ -184,7 +184,8 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::CARBON_FIBRE] = {
       glm::vec3(0.032f, 0.032f, 0.035f), // Near-black, barely cool
       0.0f,                              // Non-metallic
-      0.30f,                             // Glossy epoxy surface
+      0.45f,                             // The laminate; its gloss is the
+                                         // resin's, the clear coat below
       0.5f,                              // ... and quite specular
       0.05f,                             // Epoxy reflectance
       "Carbon Fibre"};
@@ -791,6 +792,14 @@ void MaterialLibrary::InitializeMaterials() {
   pattern(MaterialType::CARBON_FIBRE, SP::Weave, 0.5f, 0.45f);
   // MDF: Flat — a wood product, but genuinely near-uniform.
 
+  // Finishes, on the two rows whose usual look IS one; numbers tuned against
+  // a render, not measured. Stainless sheet and tube are sold brushed (No. 4,
+  // 240 grit along the length); carbon laminate cures under a gloss of clear
+  // resin, which the row's roughness alone used to stand in for.
+  materials[MaterialType::STAINLESS_STEEL].finish.anisotropy = 0.5f;
+  materials[MaterialType::CARBON_FIBRE].finish.clearcoat = 1.0f;
+  materials[MaterialType::CARBON_FIBRE].finish.clearcoatRoughness = 0.05f;
+
   // RUBBER, ROOFING_FELT, SOIL and DEFAULT intentionally left at 0
   // (near-incompressible / unassigned): a linear-static study on them errors
   // rather than guessing.
@@ -1018,6 +1027,53 @@ int PatternAxis(SurfacePattern pattern, const glm::vec3& localExtent) {
       axis = a;
   }
   return axis;
+}
+
+BrushMode BrushModeFromString(const std::string& name) {
+  if (name == "linear")
+    return BrushMode::Linear;
+  if (name == "circular")
+    return BrushMode::Circular;
+  throw std::runtime_error("unknown brush '" + name +
+                           "': linear (strokes along the axis) or circular "
+                           "(round it)");
+}
+
+const char* BrushModeName(BrushMode mode) {
+  return mode == BrushMode::Circular ? "circular" : "linear";
+}
+
+int BrushAxis(BrushMode mode, const glm::vec3& e) {
+  if (mode == BrushMode::Linear)
+    return e.x >= e.y && e.x >= e.z ? 0 : e.y >= e.z ? 1 : 2;
+  const float median =
+      std::max(std::min(e.x, e.y), std::min(std::max(e.x, e.y), e.z));
+  int axis = 2; // a cube's, and any tie
+  for (int a = 1; a >= 0; --a)
+    if (std::abs(e[a] - median) >
+        std::abs(e[axis] - median) + 1e-4f * std::abs(median))
+      axis = a;
+  return axis;
+}
+
+FinishRow RowOf(const Finish& finish, const glm::vec3& localMin,
+                const glm::vec3& localMax) {
+  FinishRow row;
+  if (!finish.Any())
+    return row;
+  row.params = glm::vec4(finish.anisotropy,
+                         finish.brush == BrushMode::Circular ? 1.0f : 0.0f,
+                         finish.clearcoat, finish.clearcoatRoughness);
+  const glm::vec3 extent = localMax - localMin;
+  glm::vec3 axis(0.0f);
+  axis[BrushAxis(finish.brush, extent)] = 1.0f;
+  if (finish.brushAxis && glm::length(*finish.brushAxis) > 1e-6f)
+    axis = glm::normalize(*finish.brushAxis);
+  const float reach =
+      0.5f * glm::length(extent - axis * glm::dot(extent, axis));
+  row.axis = glm::vec4(axis, std::max(0.02f * reach, 1e-6f));
+  row.centre = glm::vec4(0.5f * (localMin + localMax), 0.0f);
+  return row;
 }
 
 const std::vector<std::string>& MaterialLibrary::AllSlugs() {

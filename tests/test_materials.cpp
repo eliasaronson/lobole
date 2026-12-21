@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "cad/CADMaterials.h"
 #ifdef HAVE_CAM
@@ -20,6 +22,7 @@ using CADMaterials::MaterialProperties;
 using CADMaterials::MaterialType;
 using CADMaterials::PatternAxis;
 using CADMaterials::SurfacePattern;
+using Catch::Matchers::ContainsSubstring;
 
 // Which materials carry which procedural figure. Everything not named here is
 // Flat — every metal, plastic and ceramic, and MDF, which is a wood product
@@ -226,6 +229,64 @@ TEST_CASE("A pattern's axis comes from the part's local extent",
   // A cube is degenerate but must still be deterministic, not uninitialised.
   CHECK(PatternAxis(SurfacePattern::Wood, glm::vec3(10.0f)) == 0);
   CHECK(PatternAxis(SurfacePattern::Weave, glm::vec3(10.0f)) == 0);
+}
+
+TEST_CASE("A brushing's axis comes from the part's local extent",
+          "[materials]") {
+  using CADMaterials::BrushAxis;
+  using CADMaterials::BrushMode;
+  const glm::vec3 plate(400.0f, 80.0f, 2.0f), shaft(20.0f, 20.0f, 300.0f),
+      disc(5.0f, 200.0f, 200.0f), cube(10.0f);
+  // Strokes run the length of a sheet or a bar.
+  CHECK(BrushAxis(BrushMode::Linear, plate) == 0);
+  CHECK(BrushAxis(BrushMode::Linear, shaft) == 2);
+  // Turning runs round a shaft's length and a disc's thickness; a cube's is
+  // Z, and a mesh's rounding does not change that.
+  CHECK(BrushAxis(BrushMode::Circular, shaft) == 2);
+  CHECK(BrushAxis(BrushMode::Circular, disc) == 0);
+  CHECK(BrushAxis(BrushMode::Circular, cube) == 2);
+  CHECK(BrushAxis(BrushMode::Circular, {10.00001f, 10.0f, 9.99999f}) == 2);
+
+  CHECK(CADMaterials::BrushModeFromString("linear") == BrushMode::Linear);
+  CHECK(CADMaterials::BrushModeFromString("circular") == BrushMode::Circular);
+  CHECK_THROWS_WITH(CADMaterials::BrushModeFromString("radial"),
+                    ContainsSubstring("linear") &&
+                        ContainsSubstring("circular"));
+}
+
+TEST_CASE("A finish becomes one row for the shaders", "[materials]") {
+  CADMaterials::Finish f;
+  const glm::vec3 lo(-10.0f, -10.0f, 0.0f), hi(10.0f, 10.0f, 100.0f);
+  // Nothing set is row zero, whatever the axis says.
+  f.brushAxis = glm::vec3(1, 0, 0);
+  CHECK(CADMaterials::RowOf(f, lo, hi).params == glm::vec4(0.0f));
+  CHECK(CADMaterials::RowOf(f, lo, hi).axis == glm::vec4(0.0f));
+
+  f.brushAxis.reset();
+  f.anisotropy = 0.5f;
+  f.brush = CADMaterials::BrushMode::Circular;
+  CADMaterials::FinishRow row = CADMaterials::RowOf(f, lo, hi);
+  CHECK(row.params == glm::vec4(0.5f, 1.0f, 0.0f, 0.0f));
+  CHECK(glm::vec3(row.axis) == glm::vec3(0, 0, 1));
+  CHECK(glm::vec3(row.centre) == glm::vec3(0, 0, 50));
+  // It fades out well inside the shaft's radius.
+  CHECK(row.axis.w > 0.0f);
+  CHECK(row.axis.w < 1.0f);
+  // An axis given is used, as a direction.
+  f.brushAxis = glm::vec3(0, 3, 0);
+  CHECK(glm::vec3(CADMaterials::RowOf(f, lo, hi).axis) == glm::vec3(0, 1, 0));
+}
+
+TEST_CASE("Two materials have a finish of their own, and no other",
+          "[materials]") {
+  // Brushing and lacquer are what is done to a part, so a row carries one
+  // only where the stock comes that way.
+  for (const MaterialType t : MaterialLibrary::AllTypes()) {
+    const MaterialProperties& m = MaterialLibrary::GetMaterial(t);
+    INFO(MaterialLibrary::Slug(t));
+    CHECK((m.finish.anisotropy > 0.0f) == (t == MaterialType::STAINLESS_STEEL));
+    CHECK((m.finish.clearcoat > 0.0f) == (t == MaterialType::CARBON_FIBRE));
+  }
 }
 
 TEST_CASE("Wood materials are physically usable", "[materials]") {

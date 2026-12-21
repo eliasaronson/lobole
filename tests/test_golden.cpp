@@ -1222,6 +1222,34 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     for (const auto& f : doc.GetFeatures())
       CHECK(f->UnresolvedFaceLooks().empty());
   }
+  // vNEXT: brushing and a clear coat, on a body and on a face. Cosmetic too:
+  // each [body, appearance] must come back as it was written.
+  if (expect.contains("appearance_finish")) {
+    for (const auto& want : expect.at("appearance_finish")) {
+      const std::string name = want.at(0).get<std::string>();
+      INFO("finish of " << name);
+      bool found = false;
+      for (const auto& f : doc.GetFeatures())
+        if (f->GetName() == name) {
+          found = true;
+          const nlohmann::json out = DocumentIO::FeatureToJson(*f);
+          const nlohmann::json& got =
+              out.contains(want.at(1).get<std::string>())
+                  ? out.at(want.at(1).get<std::string>())
+                  : out;
+          for (const auto& [key, value] : want.at(2).items()) {
+            const nlohmann::json& field = got.is_array() ? got.at(0) : got;
+            REQUIRE(field.contains(key));
+            if (value.is_number())
+              CHECK_THAT(field.at(key).get<double>(),
+                         WithinRel(value.get<double>(), 1e-6));
+            else
+              CHECK(field.at(key) == value);
+          }
+        }
+      CHECK(found);
+    }
+  }
   // v166: an underlay that shows outside sketch edit. Cosmetic, so the
   // volumes say nothing about it; dropped on the way through the envelope,
   // the plan reloads drawing only in sketch edit and nothing says so. Each

@@ -1818,6 +1818,15 @@ set_tests_properties(render_bounce_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 
+# Brushing and clear coat, in the viewport and in a traced still
+# (docs/rendering/materials.md#finishes).
+add_test(NAME render_finish_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_finish_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(render_finish_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # The outdoor sky behind and over a still: blue above the horizon, ground
 # below, the sun reported, the refusals (docs/rendering/still-render.md#the-sky).
 add_test(NAME render_sky_smoke

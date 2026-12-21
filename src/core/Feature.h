@@ -4,6 +4,7 @@
 #pragma once
 
 #include "cad/CADKernel.h"
+#include "cad/CADMaterials.h" // BrushMode
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
 #include "core/Expression.h"
@@ -38,8 +39,18 @@ struct Appearance {
   std::optional<glm::vec3> color;
   std::optional<float> roughness; // 0..1
   std::optional<float> metallic;  // 0..1
+  // The finish (vNEXT, CADMaterials::Finish says what each is): brushing...
+  std::optional<float> anisotropy; // 0..1
+  std::optional<CADMaterials::BrushMode> brush;
+  std::optional<glm::dvec3> brushAxis; // unit, in the body's own frame
+  // ... and a clear coat.
+  std::optional<float> clearcoat;          // 0..1
+  std::optional<float> clearcoatRoughness; // 0..1
   bool Any() const {
-    return color.has_value() || roughness.has_value() || metallic.has_value();
+    return color.has_value() || roughness.has_value() || metallic.has_value() ||
+           anisotropy.has_value() || brush.has_value() ||
+           brushAxis.has_value() || clearcoat.has_value() ||
+           clearcoatRoughness.has_value();
   }
 };
 

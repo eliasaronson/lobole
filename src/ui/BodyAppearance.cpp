@@ -21,6 +21,7 @@ CADMaterials::MaterialProperties NeutralWith(CADMaterials::MaterialProperties m,
   m.specular = 0.5f;
   m.reflectance = 0.04f;
   m.pattern = CADMaterials::SurfacePattern::Flat;
+  m.finish = {};
   return m;
 }
 
@@ -31,6 +32,16 @@ void Apply(CADMaterials::MaterialProperties& mat, const Appearance& a) {
     mat.roughness = *a.roughness;
   if (a.metallic)
     mat.metallic = *a.metallic;
+  if (a.anisotropy)
+    mat.finish.anisotropy = *a.anisotropy;
+  if (a.brush)
+    mat.finish.brush = *a.brush;
+  if (a.brushAxis)
+    mat.finish.brushAxis = glm::vec3(*a.brushAxis);
+  if (a.clearcoat)
+    mat.finish.clearcoat = *a.clearcoat;
+  if (a.clearcoatRoughness)
+    mat.finish.clearcoatRoughness = *a.clearcoatRoughness;
 }
 } // namespace
 

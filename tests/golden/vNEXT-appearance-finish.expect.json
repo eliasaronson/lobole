@@ -1,0 +1,40 @@
+{
+  "features": 2,
+  "bodies": 2,
+  "volumes": [
+    1600.0,
+    2120.5750412
+  ],
+  "appearance_finish": [
+    [
+      "Brushed plate",
+      "appearance",
+      {
+        "anisotropy": 0.7,
+        "brush": "linear",
+        "brush_axis": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      }
+    ],
+    [
+      "Brushed plate",
+      "face_appearance",
+      {
+        "element": "1/face5",
+        "clearcoat": 1.0,
+        "clearcoat_roughness": 0.05
+      }
+    ],
+    [
+      "Spun disc",
+      "appearance",
+      {
+        "anisotropy": 0.6,
+        "brush": "circular"
+      }
+    ]
+  ]
+}

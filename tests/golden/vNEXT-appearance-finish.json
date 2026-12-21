@@ -1,0 +1,64 @@
+{
+  "format": "designer-document",
+  "version": 311,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Brushed plate",
+      "id": 1,
+      "material": "aluminum_6082_t6",
+      "appearance": {
+        "anisotropy": 0.7,
+        "brush": "linear",
+        "brush_axis": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "face_appearance": [
+        {
+          "element": "1/face5",
+          "color": [
+            0.6,
+            0.02,
+            0.02
+          ],
+          "metallic": 0.0,
+          "clearcoat": 1.0,
+          "clearcoat_roughness": 0.05
+        }
+      ],
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 40.0,
+      "height": 20.0,
+      "depth": 2.0
+    },
+    {
+      "type": "Cylinder",
+      "name": "Spun disc",
+      "id": 2,
+      "material": "brass",
+      "appearance": {
+        "anisotropy": 0.6,
+        "brush": "circular"
+      },
+      "center": [
+        80.0,
+        0.0,
+        0.0
+      ],
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "radius": 15.0,
+      "height": 3.0
+    }
+  ]
+}

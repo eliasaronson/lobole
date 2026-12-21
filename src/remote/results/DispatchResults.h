@@ -87,8 +87,14 @@ struct StateLook {
   std::optional<std::array<double, 3>> color;
   std::optional<double> roughness;
   std::optional<double> metallic;
+  std::optional<double> anisotropy;
+  std::optional<std::string> brush;
+  std::optional<std::array<double, 3>> brush_axis;
+  std::optional<double> clearcoat;
+  std::optional<double> clearcoat_roughness;
 };
-LOBOLE_RESULT(StateLook, color, roughness, metallic)
+LOBOLE_RESULT(StateLook, color, roughness, metallic, anisotropy, brush,
+              brush_axis, clearcoat, clearcoat_roughness)
 
 // A painted face of a body, at the face index this regeneration resolved.
 struct StateBodyFaceLook {
@@ -97,8 +103,14 @@ struct StateBodyFaceLook {
   std::optional<std::array<double, 3>> color;
   std::optional<double> roughness;
   std::optional<double> metallic;
+  std::optional<double> anisotropy;
+  std::optional<std::string> brush;
+  std::optional<std::array<double, 3>> brush_axis;
+  std::optional<double> clearcoat;
+  std::optional<double> clearcoat_roughness;
 };
-LOBOLE_RESULT(StateBodyFaceLook, element, face, color, roughness, metallic)
+LOBOLE_RESULT(StateBodyFaceLook, element, face, color, roughness, metallic,
+              anisotropy, brush, brush_axis, clearcoat, clearcoat_roughness)
 
 // A mesh body's triangles.
 struct StateMeshBody {
@@ -154,9 +166,15 @@ struct StateFeatureFaceLook {
   std::optional<std::array<double, 3>> color;
   std::optional<double> roughness;
   std::optional<double> metallic;
+  std::optional<double> anisotropy;
+  std::optional<std::string> brush;
+  std::optional<std::array<double, 3>> brush_axis;
+  std::optional<double> clearcoat;
+  std::optional<double> clearcoat_roughness;
   std::string element;
 };
-LOBOLE_RESULT(StateFeatureFaceLook, color, roughness, metallic, element)
+LOBOLE_RESULT(StateFeatureFaceLook, color, roughness, metallic, anisotropy,
+              brush, brush_axis, clearcoat, clearcoat_roughness, element)
 
 // A feature a template instance expanded into.
 struct StateExpandedRow {

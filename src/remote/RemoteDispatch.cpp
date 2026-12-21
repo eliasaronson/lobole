@@ -1862,6 +1862,16 @@ StateLook StateLookOf(const Appearance& look) {
     out.roughness = *look.roughness;
   if (look.metallic)
     out.metallic = *look.metallic;
+  if (look.anisotropy)
+    out.anisotropy = *look.anisotropy;
+  if (look.brush)
+    out.brush = CADMaterials::BrushModeName(*look.brush);
+  if (look.brushAxis)
+    out.brush_axis = Xyz(*look.brushAxis);
+  if (look.clearcoat)
+    out.clearcoat = *look.clearcoat;
+  if (look.clearcoatRoughness)
+    out.clearcoat_roughness = *look.clearcoatRoughness;
   return out;
 }
 
@@ -2851,7 +2861,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                            .face = index,
                            .color = look.color,
                            .roughness = look.roughness,
-                           .metallic = look.metallic});
+                           .metallic = look.metallic,
+                           .anisotropy = look.anisotropy,
+                           .brush = look.brush,
+                           .brush_axis = look.brush_axis,
+                           .clearcoat = look.clearcoat,
+                           .clearcoat_roughness = look.clearcoat_roughness});
         }
       }
       // Render/picking mesh id (used by select_face); ids change on

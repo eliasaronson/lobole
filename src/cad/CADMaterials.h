@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 #include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -166,6 +167,49 @@ enum class SurfacePattern : int {
 // in a still.
 int PatternAxis(SurfacePattern pattern, const glm::vec3& localExtent);
 
+// How a surface is brushed: in straight strokes along the brushing axis (a
+// sheet, a tube off the belt), or round it (a turned shaft, a spun disc).
+enum class BrushMode : int { Linear = 0, Circular = 1 };
+// Throws on any other word, naming both.
+BrushMode BrushModeFromString(const std::string& name);
+const char* BrushModeName(BrushMode mode);
+
+// How a surface was worked and coated, over its colour and roughness
+// (docs/rendering/materials.md#finishes).
+struct Finish {
+  // How far the highlight is drawn out across the brushing, 0..1; 0 is a
+  // surface that is not brushed, whatever the rest says.
+  float anisotropy = 0.0f;
+  BrushMode brush = BrushMode::Linear;
+  // The brushing's axis in the body's own frame; unset takes BrushAxis.
+  std::optional<glm::vec3> brushAxis;
+  // A clear coat's weight and roughness, 0..1: lacquer, or the resin over a
+  // laminate. The coat reflects as a smooth dielectric of its own, over
+  // whatever roughness the surface under it has.
+  float clearcoat = 0.0f;
+  float clearcoatRoughness = 0.0f;
+  bool Any() const { return anisotropy > 0.0f || clearcoat > 0.0f; }
+};
+
+// Which object-local axis a body of this extent is brushed along or round,
+// when nobody said. Linear strokes run the way a sheet or a bar is brushed,
+// along the LONGEST extent. Circular ones run round the axis the body was
+// turned about: the extent farthest from the median of the three, a shaft's
+// length and a disc's thickness, and Z for a cube.
+int BrushAxis(BrushMode mode, const glm::vec3& localExtent);
+
+// A finish as the shaders read it, for one body: `Finish` in
+// src/shaders/finish.glsl. Zero is no finish.
+struct FinishRow {
+  glm::vec4 params{0.0f}; // anisotropy, circular (0/1), coat, coat roughness
+  glm::vec4 axis{0.0f};   // xyz unit; w = the radius a circular brushing
+                          // fades out in round the axis, a fiftieth of the
+                          // body's reach from it
+  glm::vec4 centre{0.0f}; // xyz = the body's local centre, on the axis
+};
+FinishRow RowOf(const Finish& finish, const glm::vec3& localMin,
+                const glm::vec3& localMax);
+
 struct MaterialProperties {
   glm::vec3 baseColor;
   float metallic;
@@ -247,6 +291,10 @@ struct MaterialProperties {
   // see-through at ViewportAlpha. docs/rendering/materials.md#glass.
   float transmission = 0.0f;
   float ior = 0.0f; // index of refraction; meaningful only with transmission
+
+  // Its usual finish; none for nearly every row, since a grade is what a
+  // shop orders and a finish is what is done to it (an appearance override).
+  Finish finish;
 
   // What a drawing's parts list and title block write for it (v151): the
   // grade a shop orders ("6061-T6", "PETG"), or the material's name in

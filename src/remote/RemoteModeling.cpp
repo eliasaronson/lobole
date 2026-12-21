@@ -1532,7 +1532,13 @@ static constexpr MethodDoc ModelingMethods[] = {
      "of 0.5 comes out near 0.73 — convert with c^2.2, e.g. 0.2 for a mid "
      "grey; lit, a colour renders about as its sRGB encode, so a photo's "
      "colour converted that way needs no darkening), roughness?: 0..1, "
-     "metallic?: 0..1}. Unset fields inherit from the "
+     "metallic?: 0..1, and a finish: anisotropy? 0..1 (brushed: how far the "
+     "highlight is drawn out across the strokes), brush? linear (default) or "
+     "circular (turned, spun), brush_axis? [x,y,z] in the body's own frame "
+     "(default: a sheet's length, a turned part's axis), clearcoat? 0..1 and "
+     "clearcoat_roughness? 0..1 (lacquer or resin over the surface; car "
+     "paint is a colour with clearcoat 1, clearcoat_roughness 0.05)}. Unset "
+     "fields inherit from the "
      "material; passing NO "
      "optional fields clears the override. Never affects mass/FEM/BOM, and "
      "recoloring rebuilds no geometry. Add `element` (a face name from "
@@ -1542,7 +1548,9 @@ static constexpr MethodDoc ModelingMethods[] = {
      "resolving is reported in every regen summary's warnings and in "
      "get_state, never dropped. {feature_id|body, element} with no optional "
      "field clears that face, even a stale one.",
-     "body?:int, body_name?:string, color?:number[3], element?:string, "
+     "anisotropy?:number, body?:int, body_name?:string, brush?:string, "
+     "brush_axis?:number[3], clearcoat?:number, clearcoat_roughness?:number, "
+     "color?:number[3], element?:string, "
      "feature_id?:int, metallic?:number, roughness?:number",
      remote::NeedsPart, remote::Returns<AppearanceSet>()},
     {"set_rollback",
@@ -3850,6 +3858,25 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       ap.roughness = unit("roughness");
     if (p.contains("metallic"))
       ap.metallic = unit("metallic");
+    if (p.contains("anisotropy"))
+      ap.anisotropy = unit("anisotropy");
+    if (p.contains("clearcoat"))
+      ap.clearcoat = unit("clearcoat");
+    if (p.contains("clearcoat_roughness"))
+      ap.clearcoatRoughness = unit("clearcoat_roughness");
+    if (p.contains("brush"))
+      ap.brush =
+          CADMaterials::BrushModeFromString(p.at("brush").get<std::string>());
+    if (p.contains("brush_axis")) {
+      const json& v = p.at("brush_axis");
+      const glm::dvec3 axis(v.at(0).get<double>(), v.at(1).get<double>(),
+                            v.at(2).get<double>());
+      if (!(glm::length(axis) > 1e-9))
+        throw std::runtime_error("brush_axis is a direction in the body's own "
+                                 "frame; got " +
+                                 v.dump());
+      ap.brushAxis = glm::normalize(axis);
+    }
     // A FACE of the body (v164): `element` names it, as list_elements does,
     // on the body `f` created — a face a later cut made included. Checked
     // before anything changes.

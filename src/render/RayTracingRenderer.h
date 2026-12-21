@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "cad/CADMaterials.h" // FinishRow
 #include "core/LightRig.h"
 #include "render/ClipPlanes.h"
 
@@ -115,13 +116,15 @@ struct RTMaterial {
   glm::vec4 procParams{0.0f};
   // x = glass's index of refraction (transmission > 0), y = a dielectric's
   // reflectance at normal incidence (MaterialProperties::reflectance); zw
-  // unused. Offset 64,
-  // making the struct 80 bytes — the SSBO upload is still a blind memcpy of
+  // unused. Offset 64.
+  glm::vec4 optics{0.0f, 0.04f, 0.0f, 0.0f};
+  // Brushing and clear coat (CADMaterials::RowOf). Offset 80, making the
+  // struct 128 bytes: the SSBO upload is a blind memcpy of
   // sizeof(RTMaterial), mirrored by `Material` in closesthit.rchit and
   // section.rahit.
-  glm::vec4 optics{0.0f, 0.04f, 0.0f, 0.0f};
+  CADMaterials::FinishRow finish;
 };
-static_assert(sizeof(RTMaterial) == 80,
+static_assert(sizeof(RTMaterial) == 128,
               "RTMaterial must match the shaders' std430 Material");
 
 // What stands behind a still where it sees no geometry, and what lights it
