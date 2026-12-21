@@ -1367,9 +1367,9 @@
       "source": "tests/golden/v308-geometric-tolerances.json"
     },
     {
-      "design": "golden/vNEXT-material-5052-h32",
+      "design": "golden/v310-material-5052-h32",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-material-5052-h32.json"
+      "source": "tests/golden/v310-material-5052-h32.json"
     },
     {
       "design": "generator/gear",
