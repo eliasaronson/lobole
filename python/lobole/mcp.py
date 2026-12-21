@@ -2584,17 +2584,20 @@ def save_project(path: str, message: str = "save",
                  **_given(force=force, overwrite_lossy=overwrite_lossy))
 
 
-@_tool("Export to STEP, the exact B-Rep other CAD opens. "
-          "The active part (or `part`, from any tab), or the active "
-          "assembly at its solved placements. The file keeps names, "
-          "colours and structure: each (part, configuration, material) is "
-          "one product, named \"part (configuration) material\", placed once "
-          "per occurrence in its configuration; sub-assemblies nest. `body` "
-          "exports one body of a "
-          "part by index.")
+@_tool("Export to STEP, the exact B-Rep other CAD opens: the active part "
+       "(or `part`, from any tab), or the active assembly at its solved "
+       "placements, with names, colours and structure. `body` exports one "
+       "body of a part by index; `pmi=False` leaves out the GD&T.",
+       "Each (part, configuration, material) is one product, named "
+       "\"part (configuration) material\", placed once per occurrence in "
+       "its configuration; sub-assemblies nest. A part's tolerances, datum "
+       "features and geometric tolerances go in as semantic PMI (AP242), "
+       "once per part product; the reply's `pmi` counts them and lists each "
+       "item not written, with why (docs/interchange/README.md#pmi).")
 def export_step(path: str, body: int | None = None,
-                part: str | None = None) -> dict:
-    return _call("export_step", path=path, **_given(body=body, part=part))
+                part: str | None = None, pmi: bool | None = None) -> dict:
+    return _call("export_step", path=path,
+                 **_given(body=body, part=part, pmi=pmi))
 
 
 @_tool("Export to binary STL (re-meshed at "

@@ -1219,7 +1219,8 @@ until then.
 - **List** as a section of the Variables panel (`DrawTolerancesSection`):
   wrapped rows with limits recomputed against current geometry, `unresolved`
   for a dangling ref, and a delete button per row; then the datum features
-  and frames, each with its delete button (`###gdt_del_<id>`), a datum a
+  and frames, each with its delete button (`###gdt_datum_del_<id>`,
+  `###gdt_frame_del_<id>`), a datum a
   frame names refused saying which.
 - **Check fits** (`###bom_check_fits`) beside Check fasteners in the Occurrence
   panel; run on demand, with a summary counting each status apart.

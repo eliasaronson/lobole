@@ -596,7 +596,8 @@ void DrawTolerancesSection(AppState& state) {
   // #geometric-tolerances), each with its own remove button; a datum
   // feature a frame names is refused saying which, as the RPC refuses it.
   for (const DatumFeature& d : doc.GetDatumFeatures()) {
-    if (ImGui::SmallButton(("x###gdt_del_" + std::to_string(d.id)).c_str()))
+    if (ImGui::SmallButton(
+            ("x###gdt_datum_del_" + std::to_string(d.id)).c_str()))
       drop = d.id;
     ImGui::SameLine();
     std::string on = Measure::HumanName(bodies, d.ref, sys);
@@ -604,7 +605,8 @@ void DrawTolerancesSection(AppState& state) {
                        (on.empty() ? d.ref.name : on).c_str());
   }
   for (const GeometricTolerance& g : doc.GetGeometricTolerances()) {
-    if (ImGui::SmallButton(("x###gdt_del_" + std::to_string(g.id)).c_str()))
+    if (ImGui::SmallButton(
+            ("x###gdt_frame_del_" + std::to_string(g.id)).c_str()))
       drop = g.id;
     ImGui::SameLine();
     std::string frame = std::string(GeoSymbolToString(g.fcf.symbol)) + " " +

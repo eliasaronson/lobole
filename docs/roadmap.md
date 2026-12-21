@@ -189,7 +189,8 @@ them:
   - A truly parametric rebuild (a strut skeleton as editable sweeps) is the
     far end, for machining and hand-editing.
 - **Tolerances:** an inferred stack-up chain (`stack_up` sums a chain the
-  caller states), and general-tolerance tables (ISO 2768).
+  caller states), a stack that is not a sum (an angle, a product) with a
+  proved bound, and general-tolerance tables (ISO 2768).
 - **Shell studies, further** ([shell studies](simulation/README.md#shell-studies)):
   laminates, zones of different walls, a shell tied to a solid body or
   its own fill, a thick wall tied over its foot, a CalculiX S6 run
@@ -226,7 +227,9 @@ them:
 
 ## 5. Interchange
 
-- **PMI in STEP** (AP242 GD&T and tolerances); tolerances stay in the app.
+- **PMI read from a STEP import** onto the imported body's faces (export
+  writes it: [PMI](interchange/README.md#pmi)), and the export checked by
+  NIST's STEP File Analyzer against the CAx-IF practices.
 - **IGES export**, and **3MF import** (3MF is written:
   [exporting 3MF](interchange/README.md#exporting-3mf)).
 - **A faster read-time repair of a STEP, product by product.**

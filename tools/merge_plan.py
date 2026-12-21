@@ -256,6 +256,7 @@ GUI_AREAS = [
      ["routes", "assembly", "defaults"]),
     ("tolerances and printing", [
         "src/core/Tolerance*", "src/core/Fit*", "src/core/ThreadStandards*",
+        "src/core/GeometricTolerance*", "src/core/Rng.h",
         "src/core/Print*", "src/ui/Tolerance*", "src/ui/FitTool*",
         "src/ui/Print*", "src/ui/MachineActions*"],
      ["tolerance", "fit", "thread"]),
