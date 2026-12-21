@@ -29,8 +29,10 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "flange reads. `material` + `gauge` fix the thickness (a gauge is a "
      "stocked designation - '16ga' or '1.5mm' - and differs BY MATERIAL: "
      "16ga steel is 1.519 mm and 16ga aluminum 1.291 mm). Everything else is "
-     "derived from those two unless given: bend radius = the material's "
-     "minimum, K = the R/t band of the bend chart, relief = 1.5t wide by "
+     "derived from those two unless given: bend radius = what the "
+     "material is recommended (6061-T6 1 t to 4 t, growing with the "
+     "thickness; aluminum_5052_h32, the alloy for bent sheet, 1 t to "
+     "1.5 t), K = the R/t band of the bend chart, relief = 1.5t wide by "
      "R+t deep. Omit them and a correction to the tables reaches this part; "
      "set them and they stay put. Each of those four takes `<key>_expr`, an "
      "expression of the part's variables (evaluated now, refused naming the "
@@ -106,8 +108,11 @@ SheetRules RulesOf(const sheet::SheetMetalRules& r) {
   out.gauge = r.gauge;
   out.thickness_mm = r.thickness;
   out.bend_radius_mm = radius;
-  out.bend_radius_source = r.bendRadius > 0.0 ? "set" : "table:minimum";
   out.min_bend_radius_mm = sheet::MinBendRadius(r.material, r.thickness);
+  out.bend_radius_source = r.bendRadius > 0.0 ? "set"
+                           : radius > out.min_bend_radius_mm
+                               ? "table:recommended"
+                               : "table:minimum";
   out.k_factor = r.EffectiveKFactor(radius);
   out.k_factor_source = r.KSource(radius);
   out.relief = sheet::ReliefStyleName(r.reliefStyle);
@@ -152,12 +157,13 @@ SheetStock StockOf() {
   SheetStock out;
   for (const sheet::Gauge& g : sheet::GaugeTable()) {
     std::vector<SheetGauge>* rows =
-        g.material == "aluminum_6061_t6"  ? &out.aluminum_6061_t6
-        : g.material == "steel"           ? &out.steel
-        : g.material == "stainless_steel" ? &out.stainless_steel
-        : g.material == "brass"           ? &out.brass
-        : g.material == "copper"          ? &out.copper
-                                          : nullptr;
+        g.material == "aluminum_6061_t6"    ? &out.aluminum_6061_t6
+        : g.material == "aluminum_5052_h32" ? &out.aluminum_5052_h32
+        : g.material == "steel"             ? &out.steel
+        : g.material == "stainless_steel"   ? &out.stainless_steel
+        : g.material == "brass"             ? &out.brass
+        : g.material == "copper"            ? &out.copper
+                                            : nullptr;
     if (rows == nullptr)
       throw std::logic_error("sheet material '" + g.material +
                              "' has no member in SheetStock "

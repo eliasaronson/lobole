@@ -6073,11 +6073,11 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!rules.material.empty());
     IM_CHECK(rules.thickness > 0.0);
     // Stored unset, shown DERIVED: the radius a flange will use is the
-    // material's own minimum, not a zero and not a literal.
+    // material's own, not a zero and not a literal.
     IM_CHECK(rules.bendRadius == 0.0);
     IM_CHECK(std::abs(rules.EffectiveBendRadius() -
-                      sheet::MinBendRadius(rules.material, rules.thickness)) <
-             1e-9);
+                      sheet::DefaultBendRadius(rules.material,
+                                               rules.thickness)) < 1e-9);
     // One undoable step, like every other document-level statement.
     IM_CHECK(s_App->commands->CanUndo());
     s_App->commands->Undo(*Doc());
@@ -6211,7 +6211,8 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(fold->side == FoldSide::Left); // +y of a line running +x: the tab
     IM_CHECK_EQ(fold->zones.size(), (size_t)1);
     IM_CHECK_EQ(fold->radius.value, 0.0); // the rules'
-    IM_CHECK(std::abs(fold->effectiveRadius - 1.5 * t) < 1e-9);
+    IM_CHECK(std::abs(fold->effectiveRadius -
+                      sheet::DefaultBendRadius("aluminum_6061_t6", t)) < 1e-9);
 
     // A click on the plate below the line turns the plate instead; one on
     // the tab turns the tab again.

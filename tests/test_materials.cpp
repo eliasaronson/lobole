@@ -346,6 +346,17 @@ TEST_CASE("Building materials have a density, a look and a cut class",
   CHECK(MaterialLibrary::GetMaterial(MT::ROOFING_FELT).baseColor.r < 0.05f);
 }
 
+TEST_CASE("5052-H32 carries MIL-HDBK-5J's numbers", "[materials]") {
+  const MaterialProperties& a =
+      MaterialLibrary::GetMaterialOrDefault("aluminum_5052_h32");
+  CHECK(MaterialLibrary::GradeOf("aluminum_5052_h32") == "5052-H32");
+  CHECK(MaterialLibrary::FamilySlug("aluminum_5052_h32") == "aluminum");
+  CHECK(std::abs(a.density - 0.097 * 27679.9) < 0.5);
+  CHECK(std::abs(a.yieldMPa - 151.7) < 0.1);
+  CHECK(std::abs(a.youngGPa - 69.6) < 0.05);
+  CHECK(ElasticDataRefusal(a).empty());
+}
+
 TEST_CASE("7075-T6, polycarbonate and FR4 carry their datasheets' numbers",
           "[materials]") {
   const MaterialProperties& a =

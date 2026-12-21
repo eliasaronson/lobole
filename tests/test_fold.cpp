@@ -48,7 +48,7 @@ using Catch::Matchers::WithinRel;
 namespace {
 
 constexpr double kT = 1.5;  // aluminum_6061_t6 "1.5mm"
-constexpr double kR = 2.25; // 1.5 t, its minimum
+constexpr double kR = 2.25; // 1.5 t, as the rules state
 const double kPi = std::numbers::pi;
 
 sheet::SheetMetalRules Alu() {
@@ -56,6 +56,7 @@ sheet::SheetMetalRules Alu() {
   r.material = "aluminum_6061_t6";
   r.gauge = "1.5mm";
   r.thickness = kT;
+  r.bendRadius = 1.5 * kT; // stated: the table's own is 1.92 t
   return r;
 }
 

@@ -3212,7 +3212,7 @@ beside it in `src/cad/CADMaterials.cpp`:
 | `titanium_6al4v` (Ti-6Al-4V, Grade 5 annealed) | 6.7 | 8.6e-6 (20–100 °C) | ASM Aerospace Specification Metals, *Titanium Ti-6Al-4V (Grade 5), Annealed* datasheet (MatWeb data) |
 | `polycarbonate` (bulk) | 0.1947 | 6.75e-5 | Covestro (Sheffield Plastics), *Makrolon GP sheet* typical properties (2011): 1.35 BTU·in/(hr·ft²·°F), ASTM C177; 3.75e-5 per °F, ASTM D696 |
 
-Copper, bronze, the other plastics and the woods have none
+Copper, bronze, 5052-H32, the other plastics and the woods have none
 until one is cited (wood conducts differently along and across the grain,
 which an isotropic study cannot hold). Specific heat is not added: it is
 transient's.
@@ -3222,9 +3222,9 @@ transient's.
 no one value is right; the graded rows say which alloy a part is. A
 document naming it is refused at load, naming the grades (no migration:
 there are no users yet). Every generator, fixture, golden and test that
-used it names `aluminum_6061_t6`; sheet metal's and the tube rules'
-aluminium row is 6061-T6 too, its sheet bend radius carried over unsourced
-([known bugs](../known-bugs.md#sheet-metal-6061-t6s-bend-radius-is-unsourced)).
+used it names `aluminum_6061_t6`; the tube rules' aluminium row is 6061-T6
+too, and sheet metal has it and 5052-H32
+([aluminium's bend radius](../sheetmetal/README.md#aluminiums-bend-radius)).
 
 **The re-cited elastic rows.** Each value is cited beside it, as the thermal
 ones are:

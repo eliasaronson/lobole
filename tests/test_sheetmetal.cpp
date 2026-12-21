@@ -136,6 +136,44 @@ TEST_CASE("unset rule fields derive from the stock", "[sheetmetal]") {
   CHECK(r.KSource(5.0) == "rules");
 }
 
+// FAA AC 43.13-1B, Table 4-6, at its own columns: 6061-T6 took 1.5 t at any
+// thickness, which is under what it is recommended from 1.6 mm up.
+TEST_CASE("aluminium's bend radius follows its grade and thickness",
+          "[sheetmetal]") {
+  struct Row {
+    double inches;
+    double tightest6061, default6061;
+    double tightest5052, default5052;
+  };
+  for (const Row& r :
+       {Row{0.016, 0.0, 1.0, 0.0, 1.0}, Row{0.032, 0.5, 1.5, 0.0, 1.0},
+        Row{0.064, 1.0, 2.0, 0.5, 1.0}, Row{0.128, 1.5, 3.0, 0.5, 1.5},
+        Row{0.182, 2.0, 4.0, 0.5, 1.5}, Row{0.258, 3.0, 4.0, 0.5, 1.5},
+        // Thinner and thicker than the table: its ends.
+        Row{0.010, 0.0, 1.0, 0.0, 1.0}, Row{0.400, 3.0, 4.0, 0.5, 1.5},
+        // Halfway between two columns, halfway between them.
+        Row{0.096, 1.25, 2.5, 0.5, 1.25}}) {
+    const double t = r.inches * 25.4;
+    INFO(r.inches);
+    CHECK_THAT(sheet::MinBendRadius("aluminum_6061_t6", t),
+               WithinAbs(r.tightest6061 * t, 1e-9));
+    CHECK_THAT(sheet::DefaultBendRadius("aluminum_6061_t6", t),
+               WithinAbs(r.default6061 * t, 1e-9));
+    CHECK_THAT(sheet::MinBendRadius("aluminum_5052_h32", t),
+               WithinAbs(r.tightest5052 * t, 1e-9));
+    CHECK_THAT(sheet::DefaultBendRadius("aluminum_5052_h32", t),
+               WithinAbs(r.default5052 * t, 1e-9));
+  }
+  // Unset, a 5 mm 6061-T6 sheet bends at 4 t; a stated 1.5 t is refused.
+  sheet::SheetMetalRules r = Rules("aluminum_6061_t6", "5mm");
+  CHECK_THAT(r.EffectiveBendRadius(), WithinAbs(20.0, 1e-9));
+  r.bendRadius = 7.5;
+  CHECK_FALSE(sheet::Validate(r).empty());
+  sheet::SheetMetalRules soft = Rules("aluminum_5052_h32", "5mm");
+  soft.bendRadius = 7.5;
+  CHECK(sheet::Validate(soft).empty());
+}
+
 TEST_CASE("a radius the material cannot take is refused", "[sheetmetal]") {
   sheet::SheetMetalRules r = Rules("stainless_steel", "16ga"); // 1.587 mm
   CHECK(sheet::Validate(r).empty());

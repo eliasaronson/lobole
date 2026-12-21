@@ -449,6 +449,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Material slug `aluminum_5052_h32`, a sheet-metal material too ([materials](../rendering/materials.md#grades)); an older build refuses a document naming it. Golden `vNEXT-material-5052-h32`. |
 
 ## Paths in a project
 

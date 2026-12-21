@@ -50,6 +50,9 @@ enum class MaterialType {
   // The high-strength plate alloy an upright, a hub or a rocker is machined
   // from: about twice 6082's yield.
   ALUMINUM_7075_T6,
+  // The sheet alloy: bends tighter than 6061-T6 and welds, at about two
+  // thirds of its yield.
+  ALUMINUM_5052_H32,
 
   // Non-metals
   PLASTIC_WHITE,

@@ -39,6 +39,7 @@ uint64_t Profile(Document& doc, const std::vector<glm::vec2>& pts) {
   r.material = "aluminum_6061_t6";
   r.gauge = "1.5mm";
   r.thickness = kT;
+  r.bendRadius = 1.5 * kT; // stated: the table's own is 1.92 t
   doc.SetSheetMetal(r);
   auto sk = std::make_unique<SketchFeature>(
       "Blank",

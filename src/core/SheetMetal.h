@@ -65,12 +65,15 @@ struct Gauge {
                                                 const std::string& designation,
                                                 std::string* error);
 
-// The tightest inside radius this material takes at this thickness without
-// cracking the outer fibre, as a multiple of `t` per material. Conservative
-// where a material has a range (304 stainless, 6061 aluminium), because the
-// cost of being wrong is a scrapped part and the cost of being careful is a
-// slightly larger radius.
+// The tightest inside radius (mm) this material takes at this thickness: a
+// tighter one is refused, because the cost of being wrong is a scrapped part.
+// Aluminium's grows with the thickness, by grade
+// (docs/sheetmetal/README.md#aluminiums-bend-radius).
 [[nodiscard]] double MinBendRadius(const std::string& material, double t);
+// The radius (mm) a bend gets when nobody states one. Aluminium's table gives
+// a range and MinBendRadius is its tight end; this is the other one, which
+// bends without care for the grain or the edge. The others have one number.
+[[nodiscard]] double DefaultBendRadius(const std::string& material, double t);
 
 // K — where the neutral axis sits, as a fraction of `t` from the INSIDE face.
 // It is not one number per material: it moves with the R/t ratio, which is why
@@ -107,7 +110,7 @@ struct SheetMetalRules {
   // The four below may each be an expression of the variables
   // (docs/sheetmetal/README.md#rules-that-are-expressions); the thickness
   // may not, because the gauge is what fixes it.
-  ExprValue bendRadius{0.0}; // 0 = MinBendRadius(material, thickness)
+  ExprValue bendRadius{0.0}; // 0 = DefaultBendRadius(material, thickness)
   ExprValue kFactor{0.0};    // 0 = KFactor(material, radius, thickness)
   ReliefStyle reliefStyle = ReliefStyle::Rectangular;
   ExprValue reliefWidth{0.0}; // 0 = max(1.5*t, 1mm)

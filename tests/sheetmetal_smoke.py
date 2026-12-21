@@ -20,7 +20,9 @@ from lobole.client import Client  # noqa: E402
 from smoke_app import launch_app  # noqa: E402
 
 THICKNESS = 1.5      # aluminum "1.5mm"
-MIN_RADIUS = 2.25    # 1.5 * t
+# What 6061-T6 is bent at when nobody says, at 1.5 mm: 1.92 t, between
+# the 0.032 and 0.064 inch columns (docs/sheetmetal/README.md).
+RADIUS = (1.5 + 0.5 * (1.5 / 25.4 - 0.032) / 0.032) * 1.5
 WIDTH = 100.0
 DEPTH = 60.0
 
@@ -385,8 +387,8 @@ def main():
                    gauge="1.5mm")
         rules = r["rules"]
         expect(abs(rules["thickness_mm"] - THICKNESS) < 1e-9, rules)
-        expect(abs(rules["bend_radius_mm"] - MIN_RADIUS) < 1e-9, rules)
-        expect(rules["bend_radius_source"] == "table:minimum", rules)
+        expect(abs(rules["bend_radius_mm"] - RADIUS) < 1e-9, rules)
+        expect(rules["bend_radius_source"] == "table:recommended", rules)
         expect(rules["k_factor_source"] == "table:aluminum_6061_t6 R/t<2", rules)
         expect(abs(rules["k_factor"] - 0.41) < 1e-9, rules)
 
@@ -423,7 +425,7 @@ def main():
         expect(r["regen"]["ok"], r["regen"])
         quarter = math.pi / 2.0
         bend_volume = 0.5 * quarter * (
-            (MIN_RADIUS + THICKNESS) ** 2 - MIN_RADIUS ** 2) * WIDTH
+            (RADIUS + THICKNESS) ** 2 - RADIUS ** 2) * WIDTH
         want = (WIDTH * DEPTH * THICKNESS + bend_volume
                 + wall * THICKNESS * WIDTH)
         bodies = d.call("get_state")["bodies"]
@@ -453,8 +455,8 @@ def main():
         cfg = d.call("add_configuration", name="Flat")["id"]
         d.call("set_configuration", id=cfg, unsuppressed_features=[flat])
         d.call("set_active_configuration", id=cfg)
-        k = 0.41  # aluminum at R/t = 1.5, from the table
-        allowance = quarter * (MIN_RADIUS + k * THICKNESS)
+        k = 0.41  # aluminium at R/t = 1.92, from the table
+        allowance = quarter * (RADIUS + k * THICKNESS)
         blank = (WIDTH * DEPTH + allowance * WIDTH
                  + wall * WIDTH) * THICKNESS
         bodies = d.call("get_state")["bodies"]

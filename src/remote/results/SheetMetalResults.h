@@ -66,13 +66,14 @@ LOBOLE_RESULT(SheetGauge, gauge, thickness_mm)
 // Every sheet material (sheet::SheetMaterials()) and its stocked gauges.
 struct SheetStock {
   std::vector<SheetGauge> aluminum_6061_t6;
+  std::vector<SheetGauge> aluminum_5052_h32;
   std::vector<SheetGauge> steel;
   std::vector<SheetGauge> stainless_steel;
   std::vector<SheetGauge> brass;
   std::vector<SheetGauge> copper;
 };
-LOBOLE_RESULT(SheetStock, aluminum_6061_t6, steel, stainless_steel, brass,
-              copper)
+LOBOLE_RESULT(SheetStock, aluminum_6061_t6, aluminum_5052_h32, steel,
+              stainless_steel, brass, copper)
 
 struct SheetRulesAnswer {
   std::vector<std::string> relief_styles;

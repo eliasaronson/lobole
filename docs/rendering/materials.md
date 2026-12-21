@@ -90,16 +90,17 @@ cache hit) still reaches every body.
 ### Grades
 
 A shop orders an alloy and a temper, not "aluminium", so aluminium is
-graded rows only: `aluminum_6061_t6`, `aluminum_6082_t6` and
-`aluminum_7075_t6`. There is no
+graded rows only: `aluminum_6061_t6`, `aluminum_6082_t6`,
+`aluminum_7075_t6` and the sheet alloy `aluminum_5052_h32`. There is no
 generic `aluminum`: across alloys the yield runs from under 100 MPa to over
 500 and the conductivity from 120 to 237 W/(m·K), so no one row is right,
 and a document naming it is refused at load, naming the grades. Each grade
 carries its specification's MINIMUM yield for plate (240 MPa: ASTM B209 for
 6061-T6/T651 at 6.3-100 mm, EN 485-2 for 6082-T6/T651 at 12.5-100 mm; 460
-MPa, EN 485-2 for 7075-T6/T651 at 3-50 mm), which
-is what a design may count on; its modulus (68.9, 70 and 72 GPa); its thermal
-numbers ([../simulation/README.md](../simulation/README.md#thermal)); and
+MPa, EN 485-2 for 7075-T6/T651 at 3-50 mm; 151.7 MPa, MIL-HDBK-5J Table
+3.5.1.0(b1) for 5052-H32 at 0.43-50.8 mm, across the grain), which
+is what a design may count on; its modulus (68.9, 70, 72 and 69.6 GPa); its
+thermal numbers, but for 5052's, which is not cited yet ([../simulation/README.md](../simulation/README.md#thermal)); and
 one density and look. Every row has a `grade`,
 what a drawing's parts list and title block print: a grade row its grade
 (`6082-T6`), a generic row its name in capitals (`STEEL`), which says
@@ -124,9 +125,9 @@ strength names `titanium_6al4v`. A row's ultimate strength, where one is cited, 
 
 `MaterialLibrary::FamilySlug` reads a grade as its family (`aluminum`) for
 a consumer that knows materials only that way: CAM's chipload classes
-(`cam::CutClassOf`). Sheet metal's bend data and the tube rules are for one
-alloy each (6061-T6 among the aluminium grades), and refuse a grade they
-do not carry.
+(`cam::CutClassOf`). Sheet metal's bend data is for 6061-T6 and 5052-H32
+among the aluminium grades and the tube rules for 6061-T6, and each refuses
+a grade it does not carry.
 
 ### Building materials
 

@@ -147,8 +147,9 @@ DOUBLER_T = 2.5        # a plate welded to the wall under each bracket: the
 #                        gussets' tips punched the 2.5 mm wall to 186-206
 #                        MPa; thin, so the front bolt's washer still clears
 #                        its weld ahead of the firewall
-SHEET_MATERIAL = "aluminum_6061_t6"   # the app's aluminium sheet (its
-#                        bend table is 5052-class: SheetMetal.cpp says so)
+SHEET_MATERIAL = "aluminum_5052_h32"
+BEND_R_T = 1.5         # inside bend radius over thickness, on every blank:
+#                        the loose end of 5052-H32's range at 3.2 mm and up
 LINER = 0.5            # Nomex 410 on every compartment wall (EV 5.5.7)
 FLOOR_LINER = 1.0      # FR4 under each segment
 GAP = 0.5              # lift-out play each side between liner and segment
@@ -1138,7 +1139,10 @@ def _new_part(d, name, stock=None):
     d.call("add_part", name=name)
     d.call("set_active_part", part=name)
     if stock:
-        d.call("set_sheet_metal_rules", material=SHEET_MATERIAL, gauge=stock)
+        t = d.call("set_sheet_metal_rules", material=SHEET_MATERIAL,
+                   gauge=stock)["rules"]["thickness_mm"]
+        d.call("set_sheet_metal_rules", material=SHEET_MATERIAL, gauge=stock,
+               bend_radius_mm=BEND_R_T * t)
 
 
 def _edge(d, pred, key, what):

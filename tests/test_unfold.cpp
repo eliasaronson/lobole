@@ -36,7 +36,7 @@ using Catch::Matchers::WithinRel;
 namespace {
 
 constexpr double kT = 1.5;   // aluminum "1.5mm"
-constexpr double kR = 2.25;  // its minimum bend radius, 1.5 * t
+constexpr double kR = 2.25;  // its rules' bend radius, 1.5 * t
 constexpr double kK = 0.41;  // its K at R/t = 1.5
 constexpr double kW = 100.0; // the blank, along X
 constexpr double kD = 60.0;  // along Y
@@ -47,6 +47,7 @@ sheet::SheetMetalRules AluRules() {
   r.material = "aluminum_6061_t6";
   r.gauge = "1.5mm";
   r.thickness = kT;
+  r.bendRadius = 1.5 * kT; // stated: the table's own is 1.92 t
   return r;
 }
 

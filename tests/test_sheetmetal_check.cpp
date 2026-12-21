@@ -32,6 +32,7 @@ sheet::SheetMetalRules AluRules() {
   r.material = "aluminum_6061_t6";
   r.gauge = "1.5mm";
   r.thickness = kT;
+  r.bendRadius = 1.5 * kT; // stated: the table's own is 1.92 t
   return r;
 }
 
@@ -224,6 +225,8 @@ TEST_CASE("a radius the material stopped taking is caught",
       r.violations.begin(), r.violations.end(), [](const sheet::Violation& x) {
         return x.kind == "bend_below_minimum_radius";
       });
-  CHECK_THAT(v.required, Catch::Matchers::WithinAbs(1.5 * kT, 1e-9));
+  CHECK_THAT(v.required,
+             Catch::Matchers::WithinAbs(
+                 sheet::MinBendRadius("aluminum_6061_t6", kT), 1e-9));
   CHECK(v.message.find("aluminum_6061_t6") != std::string::npos);
 }

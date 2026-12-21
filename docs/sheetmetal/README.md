@@ -18,13 +18,13 @@ the history) nor a configuration (it is not a variant).
 | field | unset (0) derives |
 |---|---|
 | `material` + `gauge` | required; together they fix `thickness` |
-| `bend_radius_mm` | the material's minimum: 1 × t for steel, brass, copper; 1.5 × t for 6061-T6 and stainless (6061-T6's is not yet sourced: [known-bugs](../known-bugs.md#sheet-metal-6061-t6s-bend-radius-is-unsourced)) |
+| `bend_radius_mm` | the material's: 1 × t for steel, brass, copper; 1.5 × t for stainless; aluminium's by grade and thickness ([below](#aluminiums-bend-radius)) |
 | `k_factor` | the R/t band of the material's chart (R < 2t, 2t ≤ R < 4t, R ≥ 4t) |
 | `relief` | `rectangular` (also `none`, `obround`, `tear`; anything else refused) |
 | `relief_width_mm`, `relief_depth_mm` | max(1.5 t, 1 mm) wide; R + t deep, which reaches past the tangent line |
 
 **Thickness comes from a gauge, not a literal.** The gauge table
-(`sheet::GaugeTable`) carries `aluminum_6061_t6`, `steel`, `stainless_steel`,
+(`sheet::GaugeTable`) carries `aluminum_6061_t6`, `aluminum_5052_h32`, `steel`, `stainless_steel`,
 `brass` and `copper`, each designated either as a US gauge ("16ga") or a
 metric thickness ("1.5mm"); a gauge differs by material (16ga steel is
 1.519 mm, 16ga aluminium 1.291). Aluminium's metric column also stocks
@@ -38,6 +38,27 @@ tables; a set one stays put. `sheet::Validate` refuses an unknown material,
 an unstocked gauge, a radius under the material's minimum and a K outside
 (0, 1), at the RPC and at load. Every bend records where its K came from
 ("table:steel R/t<2", "rules", "override").
+
+### Aluminium's bend radius
+
+How tight aluminium bends depends on the alloy, the temper and the
+thickness, so its radius is read from a table by all three: the FAA's
+Advisory Circular AC 43.13-1B (1998), Table 4-6, "Recommended radii for
+90-degree bends in aluminum alloys" (page 4-14), as multiples of t:
+
+| sheet | 0.41 mm | 0.81 mm | 1.63 mm | 3.25 mm | 4.62 mm | 6.55 mm |
+|---|---|---|---|---|---|---|
+| `aluminum_6061_t6` | 0 to 1 | ½ to 1½ | 1 to 2 | 1½ to 3 | 2 to 4 | 3 to 4 |
+| `aluminum_5052_h32` | 0 | 0 | ½ to 1 | ½ to 1½ | ½ to 1½ | ½ to 1½ |
+
+A radius under the range is refused (`MinBendRadius`, `min_bend_radius_mm`);
+one nobody states is the far end of it, and never under 1 t
+(`DefaultBendRadius`; `bend_radius_source` says `table:recommended`). Between
+two columns the multiple is in proportion. The table ends at 6.55 mm:
+thicker plate takes its last column, which a brake should confirm.
+
+6061-T6 at 3 mm bends at 8.5 mm where 5052-H32 bends at 4.3, which is why a
+bent part is 5052: name the alloy it is made of.
 
 ### Rules that are expressions
 

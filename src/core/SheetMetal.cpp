@@ -14,9 +14,17 @@ namespace {
 // rather than bent with a neighbour's numbers: titanium at aluminium's minimum
 // radius cracks, and the part looks fine until it is made.
 const std::vector<std::string>& SheetMaterials() {
-  static const std::vector<std::string> v = {
-      "aluminum_6061_t6", "steel", "stainless_steel", "brass", "copper"};
+  static const std::vector<std::string> v = {"aluminum_6061_t6",
+                                             "aluminum_5052_h32",
+                                             "steel",
+                                             "stainless_steel",
+                                             "brass",
+                                             "copper"};
   return v;
+}
+
+bool IsAluminium(const std::string& material) {
+  return material == "aluminum_6061_t6" || material == "aluminum_5052_h32";
 }
 
 // Metric stock. A shop outside the US orders by thickness and the gauge
@@ -32,7 +40,7 @@ const std::vector<double>& MetricThicknesses(const std::string& material) {
   static const std::vector<double> aluminium = {12.0, 10.0, 8.0, 6.0, 5.0,
                                                 4.0,  3.2,  3.0, 2.5, 2.0,
                                                 1.5,  1.2,  1.0, 0.8, 0.5};
-  return material == "aluminum_6061_t6" ? aluminium : v;
+  return IsAluminium(material) ? aluminium : v;
 }
 
 // US gauge is three different systems wearing one name, which is exactly the
@@ -41,7 +49,7 @@ const std::vector<double>& MetricThicknesses(const std::string& material) {
 //
 // steel: Manufacturers' Standard Gauge for sheet steel.
 // stainless_steel: US Standard Gauge for stainless sheet.
-// aluminum_6061_t6/brass/copper: Brown & Sharpe (AWG).
+// aluminium/brass/copper: Brown & Sharpe (AWG).
 struct GaugeRow {
   const char* designation;
   double mm;
@@ -76,7 +84,7 @@ const std::vector<GaugeRow>& GaugesForMaterial(const std::string& material) {
     return SteelGauges();
   if (material == "stainless_steel")
     return StainlessGauges();
-  return BrownSharpeGauges(); // aluminum_6061_t6, brass, copper
+  return BrownSharpeGauges(); // aluminium, brass, copper
 }
 
 std::string MetricDesignation(double mm) {
@@ -85,14 +93,54 @@ std::string MetricDesignation(double mm) {
   return s.str();
 }
 
-// How tight this material bends, as a multiple of thickness. Conservative
-// where the alloy matters: "aluminum_6061_t6" here is a 5052-class sheet, and a
-// 6061-T6 part wants 3t — which the user sets explicitly rather than
-// discovering at the brake.
-double MinRadiusMultiple(const std::string& material) {
-  if (material == "steel" || material == "brass" || material == "copper")
-    return 1.0;
-  return 1.5; // aluminum_6061_t6, stainless_steel
+// The inside radii a 90-degree bend is recommended at, as multiples of the
+// thickness: the tightest of the range, and the end of it that needs no
+// care.
+struct RadiusRange {
+  double tightest;
+  double recommended;
+};
+
+// Aluminium by thickness: FAA Advisory Circular AC 43.13-1B (8 September
+// 1998), "Acceptable Methods, Techniques, and Practices - Aircraft Inspection
+// and Repair", Table 4-6, "Recommended radii for 90-degree bends in aluminum
+// alloys", page 4-14. The columns are inches.
+struct RadiusColumn {
+  double inches;
+  RadiusRange t6061T6;
+  RadiusRange t5052H32;
+};
+constexpr RadiusColumn kAluminiumRadii[] = {
+    {0.016, {0.0, 1.0}, {0.0, 0.0}}, {0.032, {0.5, 1.5}, {0.0, 0.0}},
+    {0.064, {1.0, 2.0}, {0.5, 1.0}}, {0.128, {1.5, 3.0}, {0.5, 1.5}},
+    {0.182, {2.0, 4.0}, {0.5, 1.5}}, {0.258, {3.0, 4.0}, {0.5, 1.5}},
+};
+
+// How tight this material bends, as a multiple of thickness. Between two of
+// the aluminium table's columns the multiple is taken in proportion; past
+// its last (6.55 mm) that column's holds, for want of a thicker one.
+RadiusRange RadiusMultiples(const std::string& material, double t) {
+  if (!IsAluminium(material)) {
+    const double m = material == "stainless_steel" ? 1.5 : 1.0;
+    return {m, m};
+  }
+  const auto at = [&](const RadiusColumn& c) {
+    return material == "aluminum_6061_t6" ? c.t6061T6 : c.t5052H32;
+  };
+  const double inches = t / 25.4;
+  const RadiusColumn* below = &kAluminiumRadii[0];
+  if (inches <= below->inches)
+    return at(*below);
+  for (const RadiusColumn& c : kAluminiumRadii) {
+    if (inches <= c.inches) {
+      const double f = (inches - below->inches) / (c.inches - below->inches);
+      const RadiusRange a = at(*below), b = at(c);
+      return {std::lerp(a.tightest, b.tightest, f),
+              std::lerp(a.recommended, b.recommended, f)};
+    }
+    below = &c;
+  }
+  return at(*below);
 }
 
 // The three-band K chart, by material hardness class.
@@ -107,7 +155,7 @@ KBands BandsFor(const std::string& material) {
     return {0.35, 0.41, 0.45}; // soft
   if (material == "stainless_steel")
     return {0.45, 0.50, 0.50}; // hard
-  return {0.41, 0.46, 0.50};   // aluminum_6061_t6, steel
+  return {0.41, 0.46, 0.50};   // aluminium, steel
 }
 
 const char* BandName(double radius, double t) {
@@ -217,7 +265,13 @@ std::optional<double> LookupGauge(const std::string& material,
 }
 
 double MinBendRadius(const std::string& material, double t) {
-  return MinRadiusMultiple(material) * t;
+  return RadiusMultiples(material, t).tightest * t;
+}
+
+double DefaultBendRadius(const std::string& material, double t) {
+  // Never under 1 t: where the table lets a thin sheet be folded sharp, a
+  // punch still has a nose.
+  return std::max(RadiusMultiples(material, t).recommended, 1.0) * t;
 }
 
 double KFactor(const std::string& material, double radius, double t) {
@@ -253,7 +307,7 @@ double BendDeduction(double angleRad, double radius, double k, double t) {
 double SheetMetalRules::EffectiveBendRadius() const {
   if (bendRadius > 0.0)
     return bendRadius;
-  return MinBendRadius(material, thickness);
+  return DefaultBendRadius(material, thickness);
 }
 
 double SheetMetalRules::EffectiveKFactor(double radius) const {

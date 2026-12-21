@@ -48,6 +48,7 @@ sheet::SheetMetalRules AluRules() {
   r.material = "aluminum_6061_t6";
   r.gauge = "1.5mm";
   r.thickness = kT;
+  r.bendRadius = 1.5 * kT; // stated: the table's own is 1.92 t
   return r;
 }
 

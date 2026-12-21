@@ -126,6 +126,10 @@ void MaterialLibrary::InitializeMaterials() {
       materials[MaterialType::ALUMINUM_6061_T6];
   materials[MaterialType::ALUMINUM_7075_T6].name = "Aluminium 7075-T6";
 
+  materials[MaterialType::ALUMINUM_5052_H32] =
+      materials[MaterialType::ALUMINUM_6061_T6];
+  materials[MaterialType::ALUMINUM_5052_H32].name = "Aluminium 5052-H32";
+
   // Non-metals - Low metallic, varied roughness
   materials[MaterialType::PLASTIC_WHITE] = {
       glm::vec3(0.95f, 0.95f, 0.95f), // Pure white
@@ -376,6 +380,9 @@ void MaterialLibrary::InitializeMaterials() {
   // 7075: BIKAR-METALLE, "Aluminium ::: EN AW-7075" datasheet (rev.
   // 2025-05-23), physical properties: 2.80 g/cm^3.
   materials[MaterialType::ALUMINUM_7075_T6].density = 2800.0f;
+  // 5052: MIL-HDBK-5J (31 January 2003), Table 3.5.1.0(b1), p. 3-220:
+  // 0.097 lb/in^3 = 2685 kg/m^3.
+  materials[MaterialType::ALUMINUM_5052_H32].density = 2685.0f;
   materials[MaterialType::STEEL].density = 7850.0f;
   // AISI 4130 normalized: MatWeb, "AISI 4130 Steel, normalized at 870°C
   // (1600°F)" (ASM data; matguid e1ccebe90cf94502b35c2a4745f63593): 7.85
@@ -490,6 +497,12 @@ void MaterialLibrary::InitializeMaterials() {
   // properties; the standard itself was not read.
   elastic(MaterialType::ALUMINUM_7075_T6, 72.0, 72.0 / (2.0 * 27.1) - 1.0,
           460.0);
+  // 5052-H32 sheet and plate, 0.017-2 in: MIL-HDBK-5J, Table 3.5.1.0(b1)
+  // (above), S-basis (the specification's minimum): Fty 23 ksi along the
+  // grain and 22 across it, the lesser taken (151.7 MPa); E 10.1e3 ksi
+  // (69.6 GPa); nu 0.33.
+  elastic(MaterialType::ALUMINUM_5052_H32, 10.1e3 * 6.894757e-3, 0.33,
+          22.0 * 6.894757);
   // Polycarbonate: Makrolon GP sheet typical properties (above), ASTM D638:
   // tensile modulus 340 000 psi (2.344 GPa), tensile strength at yield
   // 9 000 psi (62.05 MPa); Poisson's ratio 0.38 (ASTM E132). Typical
@@ -792,6 +805,7 @@ void MaterialLibrary::InitializeMaterials() {
   materials[MaterialType::ALUMINUM_6061_T6].grade = "6061-T6";
   materials[MaterialType::ALUMINUM_6082_T6].grade = "6082-T6";
   materials[MaterialType::ALUMINUM_7075_T6].grade = "7075-T6";
+  materials[MaterialType::ALUMINUM_5052_H32].grade = "5052-H32";
   materials[MaterialType::TITANIUM_6AL4V].grade = "Ti-6Al-4V";
   materials[MaterialType::TITANIUM].grade = "Ti Grade 2";
   materials[MaterialType::BIMETAL_KANTHAL_94S].grade = "KANTHAL 94S";
@@ -848,6 +862,7 @@ const std::vector<std::pair<MaterialType, const char*>>& SlugTable() {
       {MaterialType::ALUMINUM_6061_T6, "aluminum_6061_t6"},
       {MaterialType::ALUMINUM_6082_T6, "aluminum_6082_t6"},
       {MaterialType::ALUMINUM_7075_T6, "aluminum_7075_t6"},
+      {MaterialType::ALUMINUM_5052_H32, "aluminum_5052_h32"},
       {MaterialType::PLASTIC_WHITE, "plastic_white"},
       {MaterialType::PLASTIC_BLACK, "plastic_black"},
       {MaterialType::PETG, "petg"},
@@ -926,7 +941,7 @@ MaterialLibrary::GetMaterialOrDefault(const std::string& slug) {
 
 std::string MaterialLibrary::FamilySlug(const std::string& slug) {
   if (slug == "aluminum_6061_t6" || slug == "aluminum_6082_t6" ||
-      slug == "aluminum_7075_t6")
+      slug == "aluminum_7075_t6" || slug == "aluminum_5052_h32")
     return "aluminum";
   if (slug == "steel_4130_normalized")
     return "steel";

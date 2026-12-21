@@ -29,7 +29,7 @@ using Catch::Matchers::WithinRel;
 namespace {
 
 constexpr double kThickness = 1.5;  // aluminum "1.5mm"
-constexpr double kMinRadius = 2.25; // 1.5 * t for aluminum
+constexpr double kMinRadius = 2.25; // the rules' own, 1.5 * t
 constexpr double kWidth = 100.0;    // along X
 constexpr double kDepth = 60.0;     // along Y
 
@@ -38,6 +38,7 @@ sheet::SheetMetalRules AluRules() {
   r.material = "aluminum_6061_t6";
   r.gauge = "1.5mm";
   r.thickness = kThickness;
+  r.bendRadius = 1.5 * kThickness; // stated: the table's own is 1.92 t
   return r;
 }
 
@@ -238,7 +239,7 @@ TEST_CASE("a flange refuses a radius the material cannot take",
       EdgeNamed(doc.GetBodies()[0], {0, 0, 0}, {kWidth, 0, 0});
   auto flange = std::make_unique<EdgeFlangeFeature>(
       "Flange", std::vector<ElementRef>{ElementRef{base, edge}}, 20.0, 90.0);
-  flange->radius = 0.5; // well under aluminium's 1.5t
+  flange->radius = 0.5; // well under 6061-T6's 0.92 t
   doc.AddFeature(std::move(flange));
   const std::string why = doc.GetFeature(2)->GetError();
   CHECK_FALSE(why.empty());
@@ -251,8 +252,9 @@ TEST_CASE("a flange refuses a radius the material cannot take",
   CHECK(h.param == "radius");
   CHECK(h.side == "at_least");
   REQUIRE(h.fitsMm.has_value());
-  CHECK(*h.fitsMm >= kMinRadius);
-  CHECK(*h.fitsMm < kMinRadius * 1.01);
+  const double least = sheet::MinBendRadius("aluminum_6061_t6", kThickness);
+  CHECK(*h.fitsMm >= least);
+  CHECK(*h.fitsMm < least * 1.01);
   f->radius = *h.fitsMm;
   REQUIRE(doc.Regenerate());
   CHECK(f->GetError().empty());

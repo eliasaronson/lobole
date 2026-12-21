@@ -1,0 +1,20 @@
+{
+  "format": "designer-document",
+  "version": 310,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Panel",
+      "id": 1,
+      "material": "aluminum_5052_h32",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 10.0,
+      "height": 5.0,
+      "depth": 4.0
+    }
+  ]
+}

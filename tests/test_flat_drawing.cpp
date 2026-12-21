@@ -75,6 +75,7 @@ uint64_t FlangedPart(Document& doc, uint64_t* flatFeatureOut = nullptr) {
   rules.material = "aluminum_6061_t6";
   rules.gauge = "1.5mm";
   rules.thickness = kT;
+  rules.bendRadius = 1.5 * kT; // stated: the table's own is 1.92 t
   doc.SetSheetMetal(rules);
   auto sk = std::make_unique<SketchFeature>(
       "Blank",
@@ -107,7 +108,7 @@ uint64_t FlangedPart(Document& doc, uint64_t* flatFeatureOut = nullptr) {
 // The bend allowance this part's one bend eats, from the same functions the
 // feature used — a literal here would agree with the code by luck.
 double Allowance() {
-  const double r = sheet::MinBendRadius("aluminum_6061_t6", kT);
+  const double r = 1.5 * kT;
   return sheet::BendAllowance(std::numbers::pi / 2.0, r,
                               sheet::KFactor("aluminum_6061_t6", r, kT), kT);
 }
@@ -306,7 +307,7 @@ TEST_CASE("a bend table lists the bends of its view's part",
   // The numbers are the PART's, not a rounding of something near them: the
   // radius the flange used and the allowance the unfolder ate, formatted the
   // way the rest of the sheet formats lengths.
-  const double radius = sheet::MinBendRadius("aluminum_6061_t6", kT);
+  const double radius = 1.5 * kT;
   CHECK(rn.text.find("R " + units::FormatLength(radius, {})) !=
         std::string::npos);
   CHECK(rn.text.find("BA " + units::FormatLength(Allowance(), {})) !=
