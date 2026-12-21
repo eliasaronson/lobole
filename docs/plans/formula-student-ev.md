@@ -60,8 +60,8 @@ fixed by its owner.
    mm at the lock that swings the elbow outboard, 12 mm past its 314, and
    at 334 its slack folds it straight ahead. Turned 40 deg down in its
    port the elbow passes the row (cut to 305) but its dome stands in the
-   pushrod; a path past the pushrod (every lead tried runs 6-8 mm into it
-   at some pose, which the row does not ask) and a route solve that takes
+   pushrod; a path past the pushrod (the lead as built runs 6.4 mm into
+   it at some pose, which the row does not ask) and a route solve that takes
    a few mm of slack without folding (the app's) would settle it. The
    interlock opening before the lead fails is its connector's, not
    modelled; the interlock along a suspension member is not modelled.

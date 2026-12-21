@@ -2636,11 +2636,12 @@ turned 40 deg down in its port and the duct's last leg pointing a little
 further forward and down passes the row (its shortest run 229.5-298 mm,
 cut to 305, its tightest bend 46.4 mm, 15 mm off the brake hose), but
 the dome then stands in the pushrod at static (97.8 mm3; forward it is
-4.5 mm off it), and at 15-30 deg down the front brake hose passes 0-9 mm
-into it; turned up, the upper wishbone is in the way; a shorter lead,
+4.5 mm off it), and at 15-30 deg down it comes between 9 mm into the
+front brake hose and 6 mm off it (10 asked); turned up, the upper wishbone is in the way; a shorter lead,
 the gland pointing inboard (170-219 mm), folds on any slack. **Asked
-against the corner's links too, every lead tried passes 6-8 mm into the
-pushrod at some pose**, round 24's included: the solve over a motion
+against the corner's links too, the lead as built passes 6.4 mm into the
+pushrod at some pose**, and each of the others asked (some twenty) 6-8 mm
+into the pushrod, a wishbone or its tab: the solve over a motion
 holds only the run's ends and does not steer the free run round the
 links (the row asks the wheel and the other routes). Both are the next
 round's: a lead that keeps its bend on a few mm of slack is the app's
