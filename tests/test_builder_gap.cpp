@@ -8,6 +8,7 @@
 // the body it acted on is the fixture, and the test holds the feature to
 // refusing it and, where a size fits, to that size's result being sound.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestPaths.h"
@@ -21,13 +22,16 @@
 
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
+#include <TopExp_Explorer.hxx>
 
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <vector>
 
 namespace fs = std::filesystem;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -87,20 +91,43 @@ void CheckSound(const Body& before, const Body& after) {
 
 } // namespace
 
-TEST_CASE("A shell that keeps an opened floor as a lid of no thickness is "
-          "refused",
+TEST_CASE("A shell that opens a floor between walls opens it into the "
+          "hollow",
           "[shell][builder_gap]") {
-  // reference/19-shell-box, its inner floor opened by a 0.2 mm wall: the
-  // offset builder kept the floor and put the hollow's ceiling on it, two
-  // faces on one plane (the floor's corners lie on the ceiling, reach 0). A
-  // STEP round trip and a box cut through the corner kept it
-  // self-intersecting.
+  // reference/19-shell-box (50 x 40 x 30, walls 2, open at the top), its
+  // inner floor opened by a 0.2 mm wall: the offset builder kept the floor
+  // and put the hollow's ceiling on it, two faces on one plane (the floor's
+  // corners lie on the ceiling, reach 0); a STEP round trip and a box cut
+  // through the corner kept it self-intersecting, and the shell was
+  // refused. The hollow is cut open through the floor
+  // (docs/modeling/README.md#a-shell-opened-where-its-cavity-ends): one
+  // shell, the box less a hollow 0.2 in from every face but the floor --
+  // the slab under the floor and the four walls -- whose skin rounds the
+  // walls' four inner vertical corners to r 0.2, the hollow reaching into
+  // each corner past the square.
   const Body box = Fixture("shell-floor-between-walls.brep");
   ShellFeature shell("Sh", 1, {ElementRef{1, FaceName(box, 10)}}, 0.2);
   const Ran ran = Run(box, shell);
-  CHECK_FALSE(ran.built);
-  CHECK_THAT(shell.GetError(), ContainsSubstring("crosses itself"));
-  CHECK(ran.body.shape.Volume() == box.shape.Volume());
+  INFO(shell.GetError());
+  REQUIRE(ran.built);
+  CheckSound(box, ran.body);
+  int shells = 0;
+  for (TopExp_Explorer ex(ran.body.shape.GetShape(), TopAbs_SHELL); ex.More();
+       ex.Next())
+    shells++;
+  CHECK(shells == 1);
+  const double slab = 49.6 * 39.6 * 1.8;
+  const double walls = (49.6 * 39.6 - 46.4 * 36.4) * 27.8;
+  const double corners = 4 * 27.8 * 0.2 * 0.2 * (1 - M_PI / 4);
+  CHECK_THAT(ran.body.shape.Volume(),
+             WithinRel(box.shape.Volume() - slab - walls - corners, 1e-6));
+  Measure::GeometryChecks deep;
+  deep.deep = true;
+  const Measure::GeometryReport report =
+      Measure::CheckGeometry(ran.body.shape, deep);
+  REQUIRE(report.deep.has_value());
+  CHECK(report.deep->checked);
+  CHECK(report.deep->reasons.empty());
 }
 
 TEST_CASE("An offset face that leaves an edge a micrometre long is refused",

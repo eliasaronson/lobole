@@ -2205,6 +2205,24 @@ as they read a blend's. `add_feature` and `modify_feature` build a Shell on
 a copy first, as they do a blend, and refuse one that does not build
 (`does_not_fit`) with the document unchanged.
 
+### A Shell opened where its cavity ends
+
+A face opened where the cavity's wall would end -- the flat floor of a
+blind hole level with the inside of the far wall -- comes back from the
+offset builder unopened: the floor kept on the outer shell, and the cavity
+a closed shell of its own whose end lies on it, two faces on each other
+with no wall between. BRepCheck passes it; the self-interference check
+(`check_geometry {deep: true}`) and every boolean on the body refuse it,
+`A n A'` of two exact copies as bad shell nesting (random design 139).
+`ShellOnce` cuts every cavity that comes within the offset's own tolerance
+of the outer shell from the solid of that shell (`OpenTouchingCavities`):
+where the two lie on each other neither is left, the cavity opens into the
+hole, and the volume is the offset's. The cut's history is merged into the
+offset's, so the faces are named as before and the opened floor is gone. A
+cut that fails, or leaves other than one solid, refuses the shell
+(`tests/test_shell.cpp`, "A shell opened at the floor of a blind hole opens
+into the cavity").
+
 ### What a search costs
 
 A blend's search is its fixed nine builds, measured
@@ -2806,7 +2824,10 @@ near:
   closes 1e-7 mm): an opened floor between walls kept as a lid of no
   thickness, the hollow's ceiling on it (`reference/19-shell-box`, the L
   and the cup, `fuzz/9`, `fuzz/10`, five of `fuzz/21`). The builder's
-  tolerance changes nothing: at 1e-7 mm it builds the same lid;
+  tolerance changes nothing: at 1e-7 mm it builds the same lid. Such a
+  lid is now cut open before the watch looks
+  ([A Shell opened where its cavity ends](#a-shell-opened-where-its-cavity-ends)),
+  and `reference/19-shell-box`'s builds;
 - four direct edits and two rounds made an edge 6e-7 to 2.7e-4 mm long
   (the shortest before was 0.15 mm or more), each within its tolerance of a
   face or edge it does not bound (Offset Face of `fuzz/19`, `fuzz/34` and

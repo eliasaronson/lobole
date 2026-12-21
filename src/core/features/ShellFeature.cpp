@@ -15,15 +15,25 @@
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
 
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepClass3d.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepLib.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepTools_History.hxx>
+#include <BRep_Builder.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Type.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +41,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -44,6 +55,97 @@ std::string Mm(double v) {
 // always had for an ordinary wall, a hundredth of one under 0.1 mm.
 double OffsetTolerance(double thickness) {
   return std::min(1.0e-3, 1.0e-2 * thickness);
+}
+
+// A solid of one closed shell, the right way out.
+TopoDS_Solid SolidOf(const TopoDS_Shell& shell) {
+  TopoDS_Solid solid = BRepBuilderAPI_MakeSolid(shell).Solid();
+  BRepLib::OrientClosedSolid(solid);
+  return solid;
+}
+
+// The offset builder's answer to a face opened where the cavity's wall
+// would end -- the flat floor of a blind hole level with the inside of the
+// wall: it keeps the floor on the outer shell and makes the cavity a closed
+// shell of its own whose end lies on it, two faces on each other with no
+// wall between. BRepCheck passes that; a self-interference check and every
+// boolean on the body refuse it. Cutting each cavity from the solid of the
+// outer shell is the shell asked for: where the two lie on each other
+// neither is left, and the cavity opens into the hole. A cavity is said to
+// touch when it comes within `touch`, the offset's own tolerance, of the
+// outer shell, which no wall the offset made does. `shape` is replaced and
+// the cut's history merged into `history`; empty, or why the cut failed.
+// Through the two, an opened face reads as modified into the rim the cut
+// leaves round the opening, and would hand it its name; the rim is made
+// from the opened face (`opened`), as an opening's rim is.
+std::string OpenTouchingCavities(TopoDS_Shape& shape, double touch,
+                                 const TopTools_ListOfShape& opened,
+                                 BRepTools_History& history) {
+  std::vector<TopoDS_Shape> solids;
+  for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next())
+    solids.push_back(ex.Current());
+  bool changed = false;
+  for (TopoDS_Shape& solidShape : solids) {
+    const TopoDS_Solid solid = TopoDS::Solid(solidShape);
+    const TopoDS_Shell outer = BRepClass3d::OuterShell(solid);
+    std::vector<TopoDS_Shell> inner;
+    bool touches = false;
+    for (TopoDS_Iterator it(solid); it.More(); it.Next()) {
+      if (it.Value().ShapeType() != TopAbs_SHELL || it.Value().IsSame(outer))
+        continue;
+      inner.push_back(TopoDS::Shell(it.Value()));
+      const BRepExtrema_DistShapeShape gap(outer, inner.back());
+      touches = touches || (gap.IsDone() && gap.Value() <= touch);
+    }
+    if (!touches)
+      continue;
+    TopTools_ListOfShape args, tools;
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    args.Append(SolidOf(outer));
+    builder.Add(all, args.First());
+    for (const TopoDS_Shell& cavity : inner) {
+      tools.Append(SolidOf(cavity));
+      builder.Add(all, tools.Last());
+    }
+    BRepAlgoAPI_Cut cut;
+    cut.SetArguments(args);
+    cut.SetTools(tools);
+    cut.Build();
+    if (!cut.IsDone() || cut.HasErrors())
+      return "shell left its cavity lying on the outside where a face was "
+             "opened, and cutting it open there failed";
+    TopoDS_Shape opened;
+    int count = 0;
+    for (TopExp_Explorer ex(cut.Shape(), TopAbs_SOLID); ex.More(); ex.Next())
+      opened = ex.Current(), count++;
+    if (count != 1)
+      return "shell left its cavity lying on the outside where a face was "
+             "opened, and cutting it open there left " +
+             std::to_string(count) + " solids";
+    history.Merge(BRepTools_History(topo::HistoryArguments(all), cut));
+    solidShape = opened;
+    changed = true;
+  }
+  if (!changed)
+    return {};
+  for (const TopoDS_Shape& face : opened) {
+    const TopTools_ListOfShape rims = history.Modified(face);
+    for (const TopoDS_Shape& rim : rims)
+      history.AddGenerated(face, rim);
+  }
+  if (solids.size() == 1) {
+    shape = solids.front();
+  } else {
+    TopoDS_Compound c;
+    BRep_Builder builder;
+    builder.MakeCompound(c);
+    for (const TopoDS_Shape& s : solids)
+      builder.Add(c, s);
+    shape = c;
+  }
+  return {};
 }
 
 // One build of the shell of `body` from `input`, a copy of the body's shape.
@@ -68,7 +170,14 @@ std::string ShellOnce(const Body& body, const TopoDS_Shape& input,
              "); a thinner wall usually builds";
     if (!maker.IsDone())
       return "shell failed (wall too thick for the geometry?)";
-    CADShape result(maker.Shape());
+    TopoDS_Shape built = maker.Shape();
+    const Handle(BRepTools_History) history =
+        new BRepTools_History(topo::HistoryArguments(input), maker);
+    if (std::string no = OpenTouchingCavities(built, OffsetTolerance(thickness),
+                                              remove, *history);
+        !no.empty())
+      return no + "; a thinner wall usually builds";
+    CADShape result(built);
     if (!result.IsValid() || result.Volume() < 1e-9)
       return "shell produced no solid (an empty result); a thinner wall "
              "usually builds";
@@ -113,9 +222,9 @@ std::string ShellOnce(const Body& body, const TopoDS_Shape& input,
     }
     // Valid to BRepCheck and wrong: a face of the shell lying on one it
     // does not bound (an opened floor between walls kept as a lid of no
-    // thickness), or an edge a micrometre long where two offset faces
-    // nearly meet; and an end the builder could not close, left open by a
-    // gap its tolerances cover
+    // thickness, where OpenTouchingCavities did not open it), or an edge a
+    // micrometre long where two offset faces nearly meet; and an end the
+    // builder could not close, left open by a gap its tolerances cover
     // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
     if (const std::string gap = Measure::LooseGapLeft(body.shape, result);
         !gap.empty())
@@ -136,16 +245,9 @@ std::string ShellOnce(const Body& body, const TopoDS_Shape& input,
     // copy's explorer order -- and with it every index-keyed name of the
     // body's map -- is the body's. (Through a history from the body to the
     // copy, every face the shell left alone read as modified, ";M<id>".)
-    // Fresh names only if no history is to be had.
-    {
-      const Handle(BRepTools_History) history =
-          new BRepTools_History(topo::HistoryArguments(input), maker);
-      if (!history.IsNull())
-        map = topo::NamesThroughHistory(CADShape(input), body.elementMap,
-                                        *history, result, featureTag);
-      else
-        topo::NamePrimitiveElements(result, std::to_string(featureTag), map);
-    }
+    // A cavity cut open (OpenTouchingCavities) is in the same history.
+    map = topo::NamesThroughHistory(CADShape(input), body.elementMap, *history,
+                                    result, featureTag);
     out = std::move(result);
     return {};
   } catch (const Standard_Failure& e) {

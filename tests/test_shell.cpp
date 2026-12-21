@@ -6,6 +6,7 @@
 
 #include "TestIO.h"
 #include "core/BlendFit.h"
+#include "core/BodyMode.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
 #include "core/Feature.h"
@@ -257,6 +258,76 @@ TEST_CASE("A shell builds the same wherever its input lives in memory",
   for (const auto& n : names)
     CHECK(n == names.front());
   CHECK(names.front().count(floor) == 0); // the opened floor is gone
+}
+
+// The floor of a blind hole 40 deep in a box 57.5 long, opened by a shell
+// of 2: the floor lies where the cavity's wall ends, and the offset builder
+// kept it on the outer shell with the cavity a closed shell of its own
+// lying on it. BRepCheck passed that; the self-interference check did not,
+// and every boolean on the body was refused as bad shell nesting (random
+// design 139, A n A'). The cavity is cut open into the hole: one shell, the
+// same volume (docs/modeling/README.md#a-shell-opened-where-its-cavity-ends).
+TEST_CASE("A shell opened at the floor of a blind hole opens into the cavity",
+          "[shell]") {
+  const TopoDS_Shape box =
+      BRepAlgoAPI_Cut(
+          BRepPrimAPI_MakeBox(gp_Pnt(-28.75, -20.0, 0.0), 57.5, 40.0, 27.5)
+              .Shape(),
+          BRepPrimAPI_MakeCylinder(
+              gp_Ax2(gp_Pnt(-28.75, 5.0, 16.25), gp_Dir(1, 0, 0)), 0.75, 40.0)
+              .Shape())
+          .Shape();
+  Body base;
+  base.name = "Base";
+  base.createdBy = 1;
+  base.shape = CADShape(box);
+  topo::NamePrimitiveElements(base.shape, "1", base.elementMap);
+  std::string floor;
+  int k = 0;
+  for (TopExp_Explorer ex(box, TopAbs_FACE); ex.More(); ex.Next(), k++) {
+    GProp_GProps p;
+    BRepGProp::SurfaceProperties(ex.Current(), p);
+    if (p.CentreOfMass().Distance(gp_Pnt(11.25, 5.0, 16.25)) < 1e-6)
+      floor = base.elementMap.names.at(k);
+  }
+  REQUIRE(!floor.empty());
+
+  std::vector<std::unique_ptr<Feature>> none;
+  std::vector<Body> bodies{base};
+  ShellFeature shell("Sh", 1, {ElementRef{1, floor}}, 2.0);
+  RegenContext ctx{bodies, none, 0};
+  REQUIRE(shell.Execute(ctx));
+  const CADShape& out = bodies[0].shape;
+  int shells = 0;
+  for (TopExp_Explorer ex(out.GetShape(), TopAbs_SHELL); ex.More(); ex.Next())
+    shells++;
+  CHECK(shells == 1);
+  // The box less the bore, less the cavity 53.5 x 36 x 23.5 less the bore's
+  // wall, r 2.75 and 38 long.
+  const double expected = 57.5 * 40.0 * 27.5 - M_PI * 0.75 * 0.75 * 40.0 -
+                          (53.5 * 36.0 * 23.5 - M_PI * 2.75 * 2.75 * 38.0);
+  CHECK_THAT(out.Volume(), WithinRel(expected, 1e-5));
+  Measure::GeometryChecks deep;
+  deep.deep = true;
+  const Measure::GeometryReport report = Measure::CheckGeometry(out, deep);
+  CHECK(report.valid);
+  REQUIRE(report.deep.has_value());
+  CHECK(report.deep->checked);
+  CHECK(report.deep->reasons.empty());
+  // Named through the cut as through the offset: the floor is gone, the
+  // box's faces the shell left alone keep their names.
+  std::set<std::string> names;
+  for (const auto& [idx, name] : bodies[0].elementMap.names)
+    names.insert(name);
+  CHECK(names.count(floor) == 0);
+  CHECK(names.size() == static_cast<size_t>(out.FaceCount()));
+  // A boolean on it is no longer refused: A n A', two exact copies.
+  const CheckedBoolean both =
+      CheckedBooleanNamed("Self", BooleanOp::Intersect, "Base", out,
+                          bodies[0].elementMap, out, bodies[0].elementMap, 9);
+  INFO(both.refusal << both.error);
+  REQUIRE(both.shape.IsValid());
+  CHECK_THAT(both.shape.Volume(), WithinRel(out.Volume(), 1e-6));
 }
 
 // The offset builder writes to its input: apt's OpenCASCADE 7.6 raised every

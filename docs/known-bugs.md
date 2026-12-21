@@ -235,27 +235,6 @@ strip cannot give to a sphere of R262.
   a hyperbola, or that trims the section curve to the faces' boxes before
   it.
 
-### A shell opened at the bottom of a blind hole crosses itself
-
-- **Symptom:** a box with a blind hole, shelled with the hole's bottom as the
-  open face, is kept as a solid of the right volume that `check_geometry`
-  passes and `check_geometry {deep: true}` fails ("self-intersecting shape").
-  Booleans on it are refused: `A n A'`, two exact copies, as `bad shell
-  nesting`, exact and fuzzy alike (random design 139, `--metamorphic`).
-- **Cause:** the hole's floor and the cavity's end lie in one plane, and the
-  shell should open there: one shell, whose rim is the cavity's end less the
-  hole. `BRepOffsetAPI_MakeThickSolid` keeps both faces whole, the cavity a
-  closed shell of its own, and the two lie on each other with no wall
-  between. The boolean is right to refuse it.
-- **Where:** `ShellOnce` (`src/core/features/ShellFeature.cpp`), which checks
-  the result's tolerances and volume and not its shells.
-- **Likely fix:** the union of the body with its own copy is the right solid
-  (one shell, 20 faces, the same volume), so the two faces can be merged there
-  with a boolean; its history has to be composed with the offset's for the
-  names. Refusing a cavity that touches the outer shell is the short way, and
-  takes a shell people can use today.
-- **Case:** `tests/fuzz/open/self-139.jsonl`.
-
 ### A ball standing on a face cannot be cut by its own copy
 
 - **Symptom:** a ball that touches a block at one point, less or united with
