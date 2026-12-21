@@ -5,18 +5,21 @@
 
 #include "cad/CADKernel.h"
 #include "cad/KernelThreads.h"
+#include "cad/LineFaces.h"
 #include "core/Measure.h"
 #include "core/Parallel.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GeomLProp_SLProps.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
 #include <gp_Cylinder.hxx>
 
@@ -28,7 +31,10 @@
 #include <optional>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <map>
@@ -37,33 +43,42 @@ namespace parts {
 
 namespace {
 
-// Where the ray crosses one body's faces, as distances along it, sorted,
-// each with how the ray passes the face: +1 into the material, -1 out of
-// it, 0 when that cannot be said (a tangent).
+// Where the LINE crosses one body's faces, as distances along it from
+// `origin` (negative behind it), sorted, each with how the line passes the
+// face: +1 into the material, -1 out of it, 0 when that cannot be said (a
+// tangent). `passed` is the body's faces the line passes
+// (CADShape::FacesNearLine): a face whose box the line misses cannot be
+// crossed, so this is what the whole shape would report.
 //
 // The intersector reports every face crossing, and a solid is entered and left
 // in pairs — so the crossings for a plate with a hole THE RAY MISSES are two,
 // and for a plate whose hole the ray goes down are zero. That is the property
 // the caller reads a misaligned hole out of, and it is why this returns the
-// crossings rather than a yes/no. `clean` is false when they do not
-// alternate in and out, a transition is unknown, or two fell together.
+// crossings rather than a yes/no.
 struct Crossing {
   double w = 0.0;
   int into = 0;
+  // On the face's boundary, not inside it: an edge or a vertex, where the
+  // line may only graze the material or lie in a face it does not cross.
+  bool boundary = false;
+  int face = -1; // its index in the body's face table
 };
-std::vector<Crossing> Transitions(const TopoDS_Shape& shape,
-                                  const gp_Pnt& origin, const gp_Dir& direction,
-                                  double maxDist, bool& clean) {
+std::vector<Crossing> LineCrossings(const CADShape& shape,
+                                    const std::vector<int>& passed,
+                                    const gp_Pnt& origin,
+                                    const gp_Dir& direction) {
   std::vector<Crossing> out;
-  clean = true;
+  const std::vector<TopoDS_Face> faces = cad::FacesAt(shape, passed);
+  BRep_Builder builder;
+  TopoDS_Compound compound;
+  builder.MakeCompound(compound);
+  for (const TopoDS_Face& f : faces)
+    builder.Add(compound, f);
   BRepIntCurveSurface_Inter inter;
   // 1e-6 is the tolerance every other geometric comparison in this codebase
   // uses for millimetres; a coarser one merges a thin washer's two faces.
-  inter.Init(shape, gp_Lin(origin, direction), 1.0e-6);
+  inter.Init(compound, gp_Lin(origin, direction), 1.0e-6);
   for (; inter.More(); inter.Next()) {
-    const double w = inter.W();
-    if (w < -1.0e-6 || w > maxDist)
-      continue; // behind the rim, or past where we agreed to look
     int into = 0;
     switch (inter.Transition()) {
     case IntCurveSurface_In:
@@ -79,19 +94,195 @@ std::vector<Crossing> Transitions(const TopoDS_Shape& shape,
     // the other way round.
     if (inter.Face().Orientation() == TopAbs_REVERSED)
       into = -into;
-    out.push_back({w, into});
+    int face = -1;
+    for (size_t j = 0; j < faces.size() && face < 0; j++)
+      if (faces[j].IsEqual(inter.Face()))
+        face = passed[j];
+    out.push_back({inter.W(), into, inter.State() == TopAbs_ON, face});
   }
   std::sort(out.begin(), out.end(),
             [](const Crossing& a, const Crossing& b) { return a.w < b.w; });
-  for (size_t i = 0; i < out.size(); i++) {
-    if (out[i].into == 0)
-      clean = false;
-    if (i > 0 &&
-        (out[i].w - out[i - 1].w < 1.0e-6 || out[i].into == out[i - 1].into))
-      clean = false;
-  }
   return out;
 }
+
+// Whether `crossings` alternate cleanly in and out: none unknown, no two
+// together, each the opposite of the one before.
+bool Alternate(const std::vector<Crossing>& crossings) {
+  for (size_t i = 0; i < crossings.size(); i++) {
+    if (crossings[i].into == 0)
+      return false;
+    if (i > 0 && (crossings[i].w - crossings[i - 1].w < 1.0e-6 ||
+                  crossings[i].into == crossings[i - 1].into))
+      return false;
+  }
+  return true;
+}
+
+// Whether the crossings of a whole LINE say what every point on it is:
+// inside after an odd number of them. They do when they go in and out in
+// turn, starting and ending outside, through the inside of every face. Two
+// solids that touch are the one exception allowed, an out and an in at one
+// point while inside: the material carries on. Anything else is for the
+// classifier: a missed crossing leaves the count odd or two neighbours
+// alike; a tangent or two entries at one point says nothing about what lies
+// between; and a crossing on a face's boundary is a line that may lie IN a
+// face (down a plate's side, crossing its top and bottom at their edges),
+// which a parity calls material and the classifier calls ON.
+bool Settled(const std::vector<Crossing>& line) {
+  int depth = 0;
+  for (size_t i = 0; i < line.size();) {
+    size_t j = i;
+    int in = 0, out = 0;
+    for (; j < line.size() && line[j].w - line[i].w < 1.0e-6; j++) {
+      if (line[j].boundary || line[j].into == 0)
+        return false;
+      (line[j].into > 0 ? in : out)++;
+    }
+    if (in + out == 1)
+      depth += in - out;
+    else if (!(in == 1 && out == 1 && depth == 1))
+      return false;
+    if (depth != 0 && depth != 1)
+      return false;
+    i = j;
+  }
+  return depth == 0; // no crossing at all: a line through no material
+}
+
+// The ray's part of the line's crossings: from its origin to `maxDist`.
+// `clean` is false when they do not alternate in and out, a transition is
+// unknown, or two fell together.
+std::vector<Crossing> Transitions(const std::vector<Crossing>& line,
+                                  double maxDist, bool& clean) {
+  std::vector<Crossing> out;
+  for (const Crossing& c : line)
+    if (c.w >= -1.0e-6 && c.w <= maxDist)
+      out.push_back(c);
+  clean = Alternate(out);
+  return out;
+}
+
+std::atomic<size_t> g_facesCast{0};
+std::atomic<size_t> g_facesClassified{0};
+
+// The solid classifiers one body has needed, built when first asked for:
+// the body's own (-1) or one solid's. Constructing one explores every face it
+// is given (BRepClass3d_SolidExplorer::InitShape was 11.5% of the engine
+// build, and 160 s on the main thread for a screw run into a 71,000-face
+// import), so it is built once for all the rays through the body, and for as
+// little of it as will answer.
+class Classifiers {
+public:
+  explicit Classifiers(const CADShape& shape) : m_shape(shape) {}
+  const cad::SolidFaces& Solids() {
+    if (!m_solids)
+      m_solids = cad::SolidsByFace(m_shape);
+    return *m_solids;
+  }
+  BRepClass3d_SolidClassifier& Of(int solid) {
+    auto it = m_made.find(solid);
+    if (it == m_made.end()) {
+      const TopoDS_Shape& of =
+          solid < 0 ? m_shape.GetShape()
+                    : Solids().solids[static_cast<size_t>(solid)];
+      size_t faces = 0;
+      for (TopExp_Explorer e(of, TopAbs_FACE); e.More(); e.Next())
+        faces++;
+      g_facesClassified += faces;
+      it = m_made.try_emplace(solid, of).first;
+    }
+    return it->second;
+  }
+
+private:
+  const CADShape& m_shape;
+  std::optional<cad::SolidFaces> m_solids;
+  std::map<int, BRepClass3d_SolidClassifier> m_made;
+};
+
+// What is material along one LINE through a body: read off the line's own
+// crossings with the faces it passes where they settle it, and otherwise by
+// a classifier, over each solid whose own crossings do not settle where the
+// body is several. One touching or overlapping another is what unsettles a
+// vendor import's line, and each solid's crossings alone usually settle it;
+// the material is then what is inside any of them. A body of one solid, or
+// with faces in no solid, is classified whole.
+class LineMaterial {
+public:
+  LineMaterial(const CADShape& shape, const std::vector<int>& passed,
+               const glm::dvec3& origin, const glm::dvec3& direction,
+               Classifiers& classifiers)
+      : m_origin(origin), m_direction(direction), m_classifiers(classifiers) {
+    g_facesCast += passed.size();
+    m_line = LineCrossings(shape, passed, gp_Pnt(origin.x, origin.y, origin.z),
+                           gp_Dir(direction.x, direction.y, direction.z));
+    m_settled = Settled(m_line);
+    if (m_settled)
+      return;
+    const cad::SolidFaces& solids = classifiers.Solids();
+    std::map<int, std::vector<Crossing>> of;
+    bool known = !solids.solids.empty();
+    for (const Crossing& x : m_line) {
+      const int k = x.face < 0 ? -1 : solids.SolidOf(x.face);
+      known = known && k >= 0;
+      of[k].push_back(x);
+    }
+    if (!known) {
+      m_parts.push_back({-1, {}, false});
+      return;
+    }
+    for (auto& [k, crossings] : of) {
+      const bool alone = Settled(crossings);
+      m_parts.push_back({k, std::move(crossings), alone});
+    }
+  }
+  // Every crossing of the whole line, sorted (negative behind the origin).
+  [[nodiscard]] const std::vector<Crossing>& Line() const { return m_line; }
+  // IN, ON (within 1e-6 of the boundary, as a classifier says) or OUT, at
+  // `t` along the line.
+  TopAbs_State StateAt(double t) {
+    if (m_settled)
+      return StateBy(m_line, t);
+    bool on = false;
+    const glm::dvec3 q = m_origin + m_direction * t;
+    for (const Part& part : m_parts) {
+      TopAbs_State state = TopAbs_OUT;
+      if (part.settled) {
+        state = StateBy(part.line, t);
+      } else {
+        BRepClass3d_SolidClassifier& k = m_classifiers.Of(part.solid);
+        k.Perform(gp_Pnt(q.x, q.y, q.z), 1e-6);
+        state = k.State();
+      }
+      if (state == TopAbs_IN)
+        return TopAbs_IN;
+      on = on || state == TopAbs_ON;
+    }
+    return on ? TopAbs_ON : TopAbs_OUT;
+  }
+
+private:
+  static TopAbs_State StateBy(const std::vector<Crossing>& line, double t) {
+    int depth = 0;
+    for (const Crossing& c : line) {
+      if (std::abs(c.w - t) <= 1e-6)
+        return TopAbs_ON;
+      if (c.w < t)
+        depth += c.into;
+    }
+    return depth == 1 ? TopAbs_IN : TopAbs_OUT;
+  }
+  struct Part {
+    int solid = -1; // -1: the whole body
+    std::vector<Crossing> line;
+    bool settled = false;
+  };
+  glm::dvec3 m_origin, m_direction;
+  Classifiers& m_classifiers;
+  std::vector<Crossing> m_line;
+  bool m_settled = false;
+  std::vector<Part> m_parts;
+};
 
 } // namespace
 
@@ -153,13 +344,15 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
     return true;
   };
 
-  // The bodies whose box the bundle can reach, in `placed` order: the box
-  // read here, single-threaded, fills its memo on the shape before any
-  // worker reads it (core/Parallel.h).
+  // The bodies whose box the bundle can reach, in `placed` order, and the
+  // faces each ray's line passes in them: the box and the face boxes read
+  // here, single-threaded, fill their memos on the shape before any worker
+  // reads them (core/Parallel.h).
   struct Candidate {
     const PlacedBody* p = nullptr;
     glm::dmat4 toLocal{1.0};
     glm::dvec3 localDir{0.0}, lo{0.0}, hi{0.0};
+    std::vector<std::vector<int>> nearOf; // by ray: the faces its line passes
   };
   std::vector<Candidate> candidates;
   for (const PlacedBody& p : placed) {
@@ -178,11 +371,20 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
     // box boundary must not be pruned.
     c.lo -= glm::dvec3(1e-3);
     c.hi += glm::dvec3(1e-3);
-    if (std::any_of(origins.begin(), origins.end(), [&](const glm::dvec3& o) {
-          return reaches(glm::dvec3(c.toLocal * glm::dvec4(o, 1.0)), c.localDir,
-                         c.lo, c.hi);
-        }))
-      candidates.push_back(c);
+    c.nearOf.resize(origins.size());
+    bool any = false;
+    for (size_t r = 0; r < origins.size(); r++) {
+      const glm::dvec3 localOrigin =
+          glm::dvec3(c.toLocal * glm::dvec4(origins[r], 1.0));
+      if (!reaches(localOrigin, c.localDir, c.lo, c.hi))
+        continue; // this ray cannot meet the body at all
+      // The face boxes hold their faces (a triangulation's box is grown by
+      // its deflection), so 1e-3 is slack for the arithmetic, not the mesh.
+      c.nearOf[r] = p.body->shape.FacesNearLine(localOrigin, c.localDir, 1e-3);
+      any = any || !c.nearOf[r].empty();
+    }
+    if (any)
+      candidates.push_back(std::move(c));
   }
 
   // One body's material along the bundle, merged.
@@ -191,8 +393,6 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
     const PlacedBody& p = *c.p;
     const glm::dmat4& toLocal = c.toLocal;
     const glm::dvec3& localDir = c.localDir;
-    const glm::dvec3& lo = c.lo;
-    const glm::dvec3& hi = c.hi;
 
     // Every interval of MATERIAL the bundle finds, not one span from the
     // first entry to the last exit. A folded part is crossed twice by one
@@ -202,20 +402,18 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
     // was called "buried in Cart side left", and a check that cries wolf on
     // a correct model is worse than no check.
     std::vector<std::pair<double, double>> spans;
-    // One classifier per BODY, not per ray: constructing it explores the
-    // whole solid (BRepClass3d_SolidExplorer::InitShape was 11.5% of the
-    // engine build), and the four rays classify against the same shape.
-    std::optional<BRepClass3d_SolidClassifier> classifier;
-    for (const glm::dvec3& rayOrigin : origins) {
+    const std::vector<std::vector<int>>& nearOf = c.nearOf;
+    Classifiers classifiers(p.body->shape);
+    for (size_t r = 0; r < origins.size(); r++) {
+      if (nearOf[r].empty())
+        continue; // the line passes no face: no crossing, no material
       const glm::dvec3 localOrigin =
-          glm::dvec3(toLocal * glm::dvec4(rayOrigin, 1.0));
-      if (!reaches(localOrigin, localDir, lo, hi))
-        continue; // this ray cannot meet the body at all
+          glm::dvec3(toLocal * glm::dvec4(origins[r], 1.0));
+      LineMaterial material(p.body->shape, nearOf[r], localOrigin, localDir,
+                            classifiers);
       bool clean = false;
-      const std::vector<Crossing> passes = Transitions(
-          p.body->shape.GetShape(),
-          gp_Pnt(localOrigin.x, localOrigin.y, localOrigin.z),
-          gp_Dir(localDir.x, localDir.y, localDir.z), maxDist, clean);
+      const std::vector<Crossing> passes =
+          Transitions(material.Line(), maxDist, clean);
       if (passes.empty())
         continue;
       // A tangent graze reports the same parameter twice and is not an
@@ -232,12 +430,8 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
       // Tangencies and coincident face boundaries need not alternate in/out.
       // Classify the intervals instead of discarding an odd crossing count:
       // discarding one hid blind floors and selected screws through them.
-      if (!classifier)
-        classifier.emplace(p.body->shape.GetShape());
       const auto inside = [&](double t) {
-        const glm::dvec3 q = localOrigin + localDir * t;
-        classifier->Perform(gp_Pnt(q.x, q.y, q.z), 1e-6);
-        return classifier->State() == TopAbs_IN;
+        return material.StateAt(t) == TopAbs_IN;
       };
       // Where the state changes between `in` (inside) and `out` (not): the
       // crossing the intersector did not report.
@@ -378,6 +572,10 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
               return a.enter < b.enter;
             });
   return out;
+}
+
+AxisWork AxisWorkSoFar() {
+  return {g_facesCast.load(), g_facesClassified.load()};
 }
 
 double ThreadEndAlong(const std::vector<PlacedBody>& placed,
@@ -550,6 +748,13 @@ struct Cyl {
 };
 std::optional<Cyl> CylinderOf(const TopoDS_Face& face) {
   try {
+    // The surface's kind first, unrestricted: restricting the adaptor to
+    // the face reads its UV bounds off every edge's p-curve, and on an
+    // import of B-spline faces that was seconds of a fit for faces that are
+    // not cylinders whatever their bounds.
+    if (BRepAdaptor_Surface(face, /*restriction=*/false).GetType() !=
+        GeomAbs_Cylinder)
+      return std::nullopt;
     const BRepAdaptor_Surface s(face);
     if (s.GetType() != GeomAbs_Cylinder)
       return std::nullopt;
@@ -606,6 +811,7 @@ std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
       const ThreadMark* threadMark = nullptr;
     };
     std::vector<Wall> walls;
+    Classifiers classifiers(p.body->shape);
     int index = 0;
     for (TopExp_Explorer ex(p.body->shape.GetShape(), TopAbs_FACE); ex.More();
          ex.Next(), index++)
@@ -659,8 +865,14 @@ std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
           }
         if (!first || turn < 2.0 * M_PI - 1e-6)
           continue;
+        // Read along the bore's own axis, at the faces that line passes:
+        // a classifier over the whole body was seconds of a fit beside a
+        // vendor import's tapped holes.
         const glm::dvec3 centre = c.point + c.axis * (0.5 * (c.v0 + c.v1));
-        if (p.body->shape.ContainsPoint(centre))
+        LineMaterial along(p.body->shape,
+                           p.body->shape.FacesNearLine(centre, c.axis, 1e-3),
+                           centre, c.axis, classifiers);
+        if (along.StateAt(0.0) != TopAbs_OUT)
           continue;
       }
       BoreOnAxis b;

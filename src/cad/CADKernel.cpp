@@ -4,6 +4,7 @@
 #include "cad/CADKernel.h"
 #include "cad/BoundedRead.h"
 #include "cad/Integrate.h"
+#include "cad/LineFaces.h"
 #include "common/DesignerVersion.h"
 #include "core/Parallel.h"
 #include "core/mesh/Segment.h"
@@ -1888,6 +1889,51 @@ std::vector<int> CADShape::FacesNearLine(const glm::dvec3& point,
   }
   return out;
 }
+
+namespace cad {
+
+std::vector<TopoDS_Face> FacesAt(const CADShape& shape,
+                                 const std::vector<int>& indices) {
+  std::vector<TopoDS_Face> out;
+  if (!shape.IsValid())
+    return out;
+  const std::shared_ptr<FaceTable> table = FaceTableOf(shape.GetShape());
+  out.reserve(indices.size());
+  for (const int i : indices)
+    if (i >= 0 && i < static_cast<int>(table->faces.size()))
+      out.push_back(table->faces[static_cast<size_t>(i)]);
+  return out;
+}
+
+int SolidFaces::SolidOf(int index) const {
+  if (index < 0 || firstFace.empty() || index < firstFace.front())
+    return -1;
+  const auto it = std::upper_bound(firstFace.begin(), firstFace.end(), index);
+  return static_cast<int>(it - firstFace.begin()) - 1;
+}
+
+SolidFaces SolidsByFace(const CADShape& shape) {
+  SolidFaces out;
+  if (!shape.IsValid())
+    return out;
+  const TopoDS_Shape& whole = shape.GetShape();
+  // The explorer walks the shape depth first, so the faces of each solid
+  // are a run of the face table, in solid order -- provided every face is
+  // in a solid, which the count checks.
+  int at = 0;
+  for (TopExp_Explorer s(whole, TopAbs_SOLID); s.More(); s.Next()) {
+    out.solids.push_back(s.Current());
+    out.firstFace.push_back(at);
+    for (TopExp_Explorer f(s.Current(), TopAbs_FACE); f.More(); f.Next())
+      at++;
+  }
+  const std::shared_ptr<FaceTable> table = FaceTableOf(whole);
+  if (out.solids.size() < 2 || at != static_cast<int>(table->faces.size()))
+    return {};
+  return out;
+}
+
+} // namespace cad
 
 bool TryCircleEdge(const TopoDS_Edge& edge, gp_Circ& out, double* spanRad) {
   if (edge.IsNull() || BRep_Tool::Degenerated(edge))

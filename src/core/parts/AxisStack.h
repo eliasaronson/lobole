@@ -77,9 +77,28 @@ struct PlacedBody {
 // The rays are transformed into each body's local frame rather than each body
 // into world space: the placements are rigid, so the distances are the same
 // either way and this copies no geometry.
+//
+// The work is bounded by the LINE, not the body
+// (docs/parts/README.md#fitting-a-fastener-what-the-axis-crosses): each ray
+// is cast at the faces its line passes (CADShape::FacesNearLine), and what is
+// material between the crossings is read off those crossings when they
+// alternate cleanly in and out along the whole line. A line they do not
+// settle (a tangent, a crossing on an edge, an odd count) is read solid by
+// solid, and a classifier is built only for a solid whose own crossings do
+// not settle it (the whole body when it is one solid).
 [[nodiscard]] std::vector<StackSegment>
 TraverseAxis(const std::vector<PlacedBody>& placed, const glm::dvec3& origin,
              const glm::dvec3& direction, double holeRadius, double maxDist);
+
+// What TraverseAxis and BoresOnAxis have done since the process started, on
+// every thread: the faces their lines were cast at, and the faces of the
+// shapes they built solid classifiers on. A test reads the difference across
+// one call.
+struct AxisWork {
+  size_t facesCast = 0;
+  size_t facesClassified = 0;
+};
+[[nodiscard]] AxisWork AxisWorkSoFar();
 
 // WHERE THE JOINT ENDS — the one answer both deriving a fastener and checking
 // one have to agree on.

@@ -3484,8 +3484,13 @@ search for something ON a line asks it before it asks any face what it is:
 a screw's hole seat and bore are faces with a circle centred on the screw's
 axis, so only faces the axis passes can be either
 (`assembly::FindHoleSeat`, [attached and
-mated](../parts/README.md#attached-and-mated)). The boxes are a filter, never
-tight, so the caller still checks every face it is handed.
+mated](../parts/README.md#attached-and-mated)), and a ray down a screw's axis
+can only cross faces its line passes, so `parts::TraverseAxis` casts at those
+alone (`cad::FacesAt`, `cad/LineFaces.h`; [what the axis
+crosses](../parts/README.md#fitting-a-fastener-what-the-axis-crosses)). The
+boxes are a filter, never tight, so the caller still checks every face it is
+handed. A box built from a triangulation is grown by its deflection, so it
+holds the face, not just the mesh.
 
 ## Hole cutters: compound when disjoint
 

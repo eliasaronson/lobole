@@ -505,12 +505,38 @@ the stack. Two prunes keep that proportional to what the bolt goes through:
 - **Axis traversal** (`parts::TraverseAxis`, `src/core/parts/AxisStack.cpp`)
   slab-tests the four-ray bundle, in each body's local frame, against the
   body's memoized bounds and skips bodies no ray can reach (the viewport hover
-  pick's prune), and builds one `BRepClass3d_SolidClassifier` per body. On
-  the axis itself (no hole radius) the four rays are one, cast once.
+  pick's prune). On the axis itself (no hole radius) the four rays are one,
+  cast once.
+- **The line, not the body.** Each ray is cast at the faces its LINE passes
+  (`CADShape::FacesNearLine`, [face lookups are
+  indexed](../modeling/README.md#face-lookups-are-indexed)): a face whose
+  box the line misses cannot be crossed, so that is the whole body as far as
+  the ray can tell. And where the line's crossings, all of them and not
+  only the ray's part, go in and out in turn through the inside of every
+  face (starting and ending outside, no tangent, none on a face's edge),
+  they say what every point on it is, with no classifier at all. Two solids
+  that touch, an out and an in at one point, are allowed: a vendor import
+  is full of them. A line they do not settle is split by solid
+  (`cad::SolidsByFace`), each solid's crossings read on their own and the
+  material taken as what is inside any of them, and a
+  `BRepClass3d_SolidClassifier` is built only for a solid whose own
+  crossings do not settle it, once for the four rays (a body of one solid,
+  or with faces in no solid, is classified whole as before). A line lying
+  IN a face is why an edge crossing unsettles it: down a plate's side it
+  crosses the top and bottom at their edges, which a parity calls material
+  and the classifier calls ON. `parts::BoresOnAxis` asks whether an
+  undrilled bore's centre is air the same way, along the bore's own axis.
+  A screw run into a 71,000-face vendor import spent 160-190 s on the main
+  thread building a classifier over the whole body to refuse "no hole on
+  this axis" (the import as one body), and 2-7 s as 104 bodies; both now
+  answer in 0.2-1 s, what is left being the exact intersections with the
+  faces on the line. `parts::AxisWorkSoFar` counts the faces cast at and
+  classified, and "Axis traversal casts at the faces its line passes"
+  (`tests/test_parts.cpp`) holds both to the line.
 - **Bodies side by side.** The bodies the bundle reaches are cast on workers
   (`parallel::For`) when there are four or more: the rays and classifiers
-  only read the shapes, and the boxes they are pruned by are filled first,
-  single-threaded. Segments go back in the bodies' order and the first
+  only read the shapes, and the boxes they are pruned by, the bodies' and
+  their faces', are filled first, single-threaded. Segments go back in the bodies' order and the first
   body's exception by that order is rethrown, so the stack is the one a
   single thread derives ("Axis traversal casts its bodies side by side",
   `tests/test_parts.cpp`, compares them).

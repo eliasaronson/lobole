@@ -14,6 +14,8 @@
 #include "core/parts/FastenerProfile.h"
 #include "core/parts/FastenerTable.h"
 
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -21,6 +23,7 @@
 #include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS_Compound.hxx>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -1244,6 +1247,116 @@ TEST_CASE("Axis traversal ignores the bodies its ray cannot reach",
   CHECK(crowded[1].part == "beyond");
   CHECK_THAT(crowded[1].enter, WithinAbs(45.0, 1e-6));
   CHECK_THAT(crowded[1].exit, WithinAbs(55.0, 1e-6));
+}
+
+TEST_CASE("Axis traversal casts at the faces its line passes",
+          "[parts][axis]") {
+  // A screw run into a vendor import -- one body, 71,000 faces -- cast its
+  // rays at every face and built a solid classifier over all of them, on
+  // the main thread: 160 s to refuse "no hole on this axis". The rays are
+  // cast at the faces their line passes, and the material is read off the
+  // line's own crossings where they alternate cleanly; a classifier is built
+  // only where they do not, over the solids the line passes
+  // (docs/parts/README.md#fitting-a-fastener-what-the-axis-crosses). The
+  // answer must not change.
+  const TopoDS_Shape plate = BRepAlgoAPI_Cut(
+      BRepPrimAPI_MakeBox(gp_Pnt(-50, -50, 0), 100, 100, 4).Shape(),
+      BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 2.75,
+                               6)
+          .Shape());
+  // A block built of two, its top and bottom each two faces meeting on a
+  // line: the line down that seam crosses two faces at once going in and
+  // again going out, which says nothing about what lies between.
+  const TopoDS_Shape seamed = BRepAlgoAPI_Fuse(
+      BRepPrimAPI_MakeBox(gp_Pnt(300, -40, -20), 10, 10, 30).Shape(),
+      BRepPrimAPI_MakeBox(gp_Pnt(310, -40, -20), 10, 10, 30).Shape());
+  // Beside them, in the SAME body, two hundred blocks the axis never meets.
+  BRep_Builder builder;
+  TopoDS_Compound heavy;
+  builder.MakeCompound(heavy);
+  builder.Add(heavy, plate);
+  builder.Add(heavy, seamed);
+  // And two blocks stacked, touching: a vendor import is full of them.
+  builder.Add(heavy,
+              BRepPrimAPI_MakeBox(gp_Pnt(400, 0, -20), 10, 10, 20).Shape());
+  builder.Add(heavy,
+              BRepPrimAPI_MakeBox(gp_Pnt(400, 0, 0), 10, 10, 10).Shape());
+  for (int i = 0; i < 200; ++i)
+    builder.Add(heavy, BRepPrimAPI_MakeBox(
+                           gp_Pnt(60.0 + 12.0 * (i % 20), 12.0 * (i / 20), -20),
+                           10, 10, 30)
+                           .Shape());
+  size_t faces = 0;
+  for (TopExp_Explorer e(heavy, TopAbs_FACE); e.More(); e.Next())
+    faces++;
+  REQUIRE(faces > 1200);
+
+  Body body;
+  body.shape = CADShape(heavy);
+  const std::vector<parts::PlacedBody> placed{{&body, glm::mat4(1), "heavy"}};
+
+  SECTION("A clean line is read off its crossings: no classifier") {
+    const parts::AxisWork before = parts::AxisWorkSoFar();
+    const auto spans =
+        parts::TraverseAxis(placed, {0, 0, 10}, {0, 0, -1}, 2.75, 100);
+    const parts::AxisWork after = parts::AxisWorkSoFar();
+    REQUIRE(spans.size() == 1);
+    CHECK_THAT(spans[0].enter, WithinAbs(6.0, 1e-6));
+    CHECK_THAT(spans[0].exit, WithinAbs(10.0, 1e-6));
+    // Four rays, each at the plate's top and bottom: not the blocks.
+    CHECK(after.facesCast - before.facesCast <= 16);
+    CHECK(after.facesClassified == before.facesClassified);
+  }
+  SECTION("Starting inside, the line still says where the material ends") {
+    const auto spans =
+        parts::TraverseAxis(placed, {20, 0, 2}, {0, 0, -1}, 0.0, 100);
+    REQUIRE(spans.size() == 1);
+    CHECK_THAT(spans[0].enter, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(spans[0].exit, WithinAbs(2.0, 1e-6));
+  }
+  SECTION("A bore no Hole drilled is judged along its own axis") {
+    // Its centre must be air, not metal: read along the bore's line, not by
+    // a classifier over the body.
+    const parts::AxisWork before = parts::AxisWorkSoFar();
+    const auto bores =
+        parts::BoresOnAxis(placed, {0, 0, 10}, {0, 0, -1}, 100, 2.5);
+    const parts::AxisWork after = parts::AxisWorkSoFar();
+    REQUIRE(bores.size() == 1);
+    CHECK_THAT(bores[0].diameter, WithinAbs(5.5, 1e-6));
+    CHECK_THAT(bores[0].enter, WithinAbs(6.0, 1e-6));
+    CHECK_THAT(bores[0].exit, WithinAbs(10.0, 1e-6));
+    CHECK(after.facesCast - before.facesCast <= 4);
+    CHECK(after.facesClassified == before.facesClassified);
+    // The same in a body that is the plate alone.
+    Body alone;
+    alone.shape = CADShape(plate);
+    const std::vector<parts::PlacedBody> one{{&alone, glm::mat4(1), "plate"}};
+    CHECK(parts::BoresOnAxis(one, {0, 0, 10}, {0, 0, -1}, 100, 2.5).size() ==
+          1);
+    CHECK(parts::AxisWorkSoFar().facesClassified == before.facesClassified);
+  }
+  SECTION("Through two solids that touch, the material carries on") {
+    const parts::AxisWork before = parts::AxisWorkSoFar();
+    const auto spans =
+        parts::TraverseAxis(placed, {405, 5, 30}, {0, 0, -1}, 0.0, 100);
+    const parts::AxisWork after = parts::AxisWorkSoFar();
+    REQUIRE(spans.size() == 1);
+    CHECK_THAT(spans[0].enter, WithinAbs(20.0, 1e-6));
+    CHECK_THAT(spans[0].exit, WithinAbs(50.0, 1e-6));
+    CHECK(after.facesClassified == before.facesClassified);
+  }
+  SECTION("An unsettled line classifies only the solids it passes") {
+    const parts::AxisWork before = parts::AxisWorkSoFar();
+    const auto spans =
+        parts::TraverseAxis(placed, {310, -35, 30}, {0, 0, -1}, 0.0, 100);
+    const parts::AxisWork after = parts::AxisWorkSoFar();
+    REQUIRE(spans.size() == 1);
+    CHECK_THAT(spans[0].enter, WithinAbs(20.0, 1e-6));
+    CHECK_THAT(spans[0].exit, WithinAbs(50.0, 1e-6));
+    // The seamed block's ten faces, not the body's twelve hundred.
+    CHECK(after.facesClassified - before.facesClassified > 0);
+    CHECK(after.facesClassified - before.facesClassified < 30);
+  }
 }
 
 // --- ASME B18.3: the inch socket head cap screw ------------------------------
