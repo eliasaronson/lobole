@@ -1861,13 +1861,22 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   are ground, and an assembly with nothing fixed is refused (nothing reacts
   the loads). A mate between two fixed occurrences carries nothing the
   statics can know and is not listed. A suppressed occurrence or mate is
-  out; a mate in error, a flexible placement and a mate of one are refused.
+  out, in the configuration the request is solved under (`configuration`;
+  by default a motion study's over its run, else the active one:
+  [a case's configuration](#a-cases-configuration)); a mate in error, a
+  flexible placement and a mate of one are refused.
 - **What a mate carries** is what its type does not leave free, in its a
   side's connector axes at b's connector origin (the joint point): a ball
   three forces, a revolute five components (no torque about Z), a slider
   five (no force along Z), a cylindrical four, a planar three (the force
   along Z, the moments about X and Y), a fastened mate or a
-  [joint](#joints-and-attachment) six.
+  [joint](#joints-and-attachment) six. A joint's (a weld's) joint point
+  is the middle of its toe lines (`attach::WeldToes`, what a drawing's
+  weld note points at), where the weld is: its connector stands where the
+  part's origin projects onto the face, which on a tube is wherever the
+  axis passes the origin, and a frame's beam study lands the load where
+  the joint point is (a side mirrored or inside a sub-assembly, or no toe
+  found, keeps the connector's origin).
 - **Loads.** `loads: [{occurrence, point_mm | anchor, force_n?,
   moment_n_mm?, frame?, name?}]`: a point in the part's coordinates (the
   part as modelled, on a mirrored placement) or a mate anchor's origin,
@@ -1988,7 +1997,8 @@ A request worth keeping is kept: the assembly holds named **reaction
 cases** (`ReactionCase` in `src/core/Occurrence.h`), each a `mate_reactions`
 request -- `loads`, `gravity`, `acceleration_g`, `hold` -- with a name and
 an optional pose, `motion_study` with `sample` (that sample of the study's
-stored run; omitted, where the assembly stands). `add_reaction_case`,
+stored run; omitted, where the assembly stands), and the
+[configuration](#a-cases-configuration) it is solved under. `add_reaction_case`,
 `set_reaction_case`, `remove_reaction_case`, `list_reaction_cases` and
 [`add_worst_reaction_cases`](#worst-cases) edit and list them, each edit one undo step, and `mate_reactions {case}` answers
 one (beside the request's own keys it is refused: that would be a second
@@ -2013,6 +2023,55 @@ naming those it does. A case's request carries a
 case on a motion study stands at its `sample` or at its `worst` (format
 v306); `sample` beside `worst`, both speeds, a speed with no motion study
 and an unknown quantity are refused.
+
+#### A case's configuration
+
+A kinematic model and a load path are often not the same mates. A
+suspension drives each wishbone on an ideal revolute to the frame, and its
+rod ends, bolted to the frame's tabs, are a second path for the same load:
+the statics share it between them by least norm, so the tabs see some
+share of it and the revolute's stand-in the rest. And a model meant to
+move carries relations (one side's travel tied to the other's) that would
+pass load across the car. So a case names the `configuration` it is
+solved under, an id or 0 for the base: that configuration's suppressed
+mates, relations and occurrences are out of its statics, whichever
+configuration the tab has active (`reactions::CaseConfiguration` and
+`UnderConfiguration`, `src/core/MateReactions.cpp`; `ui::SolvedReactionCase`
+solves the case on a copy of the assembly with it active).
+
+- **Unset**, a case on a motion study is solved under the configuration
+  the study runs under (its own, else the active one), so its statics take
+  out what the run took out; a case where the assembly stands, under the
+  active one -- where it stands is that configuration's pose.
+- **Where it stands** under another configuration, the copy is solved
+  first, from the pose the assembly has, so a configuration that only takes
+  mates out leaves it where it is; one that does not solve there is
+  refused, naming the mates in error. At a motion sample the pose is the
+  run's, whatever the case's configuration.
+- **Refused**: a configuration the assembly does not have (naming those it
+  has), a `hold` on a mate the configuration takes out.
+
+A study load and a requirement key on the wrench read, so a case that
+names its configuration stays current when the tab switches
+configurations, and one that follows the active configuration goes stale
+when the switch moves what it reads. `mate_reactions` takes
+`configuration` beside a request, `add_worst_reaction_cases` gives it to
+every case it makes and skips the mates it takes out, and
+`set_reaction_case {configuration: null}` unsets it. Saved as
+`configuration` (format vNEXT).
+
+Tests: `tests/test_mate_reactions.cpp` -- a lever on a pin and a strut,
+braced to the ground besides: indeterminate under the base, the closed
+form's 40 N and 60 N under the configuration that takes the brace out,
+whichever is active; a case at a sample of a study run under another
+configuration held at its run's torque; the refusals and the golden
+(`vNEXT-reaction-case-configuration`). `tests/reaction_loads_smoke.py` --
+a frame under two axles: the front arm bolted to it and on a kinematic
+revolute to a stand-in, its case under the configuration that takes the
+revolute out putting the whole load on the bolt, both axles' cases in one
+load case of the frame's beam study (`join`) against the same loads typed
+in, current when the tab's configuration switches, and a case following
+the active configuration stale after it.
 
 #### Worst cases
 
@@ -2093,7 +2152,8 @@ motion study at every sample; a double-wishbone corner (two-force upper
 legs, a rigid lower arm on two pivots, tie rod, push rod, rocker and a held
 damper) against the seven-unknown statics written by hand for four tyre
 forces; a plate on four bolts (`indeterminate`, the four summing to the
-load); `acceleration_g` and gravity on a steel block at its centre of
+load); a tab welded on a bar, its weld's joint point the middle of its toe
+lines, carrying a press through it with no moment; `acceleration_g` and gravity on a steel block at its centre of
 gravity; a gear relation's torque by virtual work; the request's
 refusals; a case solved where it stands and at a motion sample, and its
 refusals; the reaction cases' golden

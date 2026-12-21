@@ -1,0 +1,7 @@
+{
+  "reaction_cases": [
+    {"id": 3, "name": "Corner braking", "configuration": 7},
+    {"id": 4, "name": "Corner bump at the run's worst", "configuration": 0},
+    {"id": 5, "name": "As the study runs"}
+  ]
+}

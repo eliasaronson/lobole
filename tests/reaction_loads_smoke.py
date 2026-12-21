@@ -25,6 +25,16 @@ and the rerun's stress grows by w^2; a longer crank moves the worst instant,
 and a requirement on the rod's pin goes stale with it; a renamed mate does
 not.
 
+A frame under two axles (docs/assemblies/README.md#a-cases-configuration):
+each axle an assembly whose arm is bolted to the frame's tube, the front
+one also on a kinematic revolute to a fixed stand-in, which a configuration
+takes out. Its case, solved under that configuration whichever is active,
+puts the whole load on the bolt; the frame's beam study takes both axles'
+cases into one load case (`join`), and its support carries the two loads
+as a study loaded by hand with mate_reactions' wrenches does. Switching
+the tab's configuration leaves the study current; a case following the
+active configuration goes stale.
+
 Skips (exit 77) on a build without Netgen.
 
 Usage: reaction_loads_smoke.py <path-to-designer-binary>
@@ -93,6 +103,8 @@ def main():
         beam(d)
         d.call("new_project")
         crank(d)
+        d.call("new_project")
+        two_axles(d)
     print("reaction_loads_smoke: ok")
     return 0
 
@@ -515,6 +527,130 @@ def crank(d):
     expect(study_row(d, sid)["stale"], "a longer crank: stale")
     vm3, _ = worst_stress(d.call("run_study", id=sid), worst)
     expect(abs(vm3 - vm) > 1e-3 * vm, f"rerun at the new instant: {vm3}")
+
+
+def two_axles(d):
+    # The frame: a tube along X; the stand-in a kinematic model keeps
+    # beside it; each axle's arm, hanging below its pickup.
+    d.call("add_part", name="frame")
+    path = d.call("add_feature", feature={
+        "type": "Curve3D", "name": "CL", "kind": "bent_path", "radius": 50,
+        "points": [[0, 0, 0], [500, 0, 0]]})["id"]
+    pipe = d.call("add_feature", feature={
+        "type": "Pipe", "name": "Tube", "path_id": path,
+        "outer_diameter": 25.4, "wall_thickness": 1.65})["id"]
+    d.call("set_material", feature_id=pipe, material="steel_4130_normalized")
+    frame(d, "front pickup", [100, 0, 0])
+    frame(d, "rear pickup", [400, 0, 0])
+    d.call("add_part", name="chassis")
+    frame(d, "pivot", [100, 0, 0])
+    for name, x in (("front arm", 100), ("rear arm", 400)):
+        d.call("add_part", name=name)
+        frame(d, "pickup", [x, 0, 0])
+    tyre = {"front arm": ([100, 0, -150], [200, 0, 300]),
+            "rear arm": ([400, 0, -150], [-50, 0, 450])}
+    rows = {}
+    for axle, arm in (("front axle", "front arm"), ("rear axle", "rear arm")):
+        d.call("add_assembly", name=axle)
+        f = d.call("add_occurrence", part="frame", fixed=True)["id"]
+        a = d.call("add_occurrence", part=arm)["id"]
+        pickup = "front pickup" if arm == "front arm" else "rear pickup"
+        bolt = d.call("add_mate", type="fastened", name="bolt",
+                      a={"occurrence": f, "frame": pickup},
+                      b={"occurrence": a, "frame": "pickup"},
+                      flipped=False)["id"]
+        req = {"loads": [{"occurrence": a, "point_mm": tyre[arm][0],
+                          "force_n": tyre[arm][1]}]}
+        if arm == "front arm":
+            c = d.call("add_occurrence", part="chassis", fixed=True)["id"]
+            kin = d.call("add_mate", type="revolute", name="kinematic",
+                         a={"occurrence": c, "frame": "pivot"},
+                         b={"occurrence": a, "frame": "pickup"},
+                         flipped=False)["id"]
+            path_cfg = d.call("add_configuration", name="load path")["id"]
+            d.call("set_configuration", id=path_cfg, suppressed_mates=[kin])
+            other = d.call("add_configuration", name="kinematic")["id"]
+            # The base shares the load with the stand-in, by least norm.
+            shared = d.call("mate_reactions", **req)["poses"][0]
+            expect(not shared["determinate"],
+                   f"braced twice, the statics share: {shared}")
+            refused(d, "add_reaction_case", "0 = the base", name="x",
+                    configuration=999, **req)
+            case = d.call("add_reaction_case", name="brake",
+                          configuration=path_cfg, **req)
+            expect(case["case"]["configuration"] == path_cfg,
+                   f"the case names its configuration: {case['case']}")
+            # One that follows the active configuration, for the contrast.
+            d.call("add_reaction_case", name="brake (active)", **req)
+            pose = d.call("mate_reactions", case=case["case"]["id"])
+            pose = pose["poses"][0]
+            expect(pose["determinate"], f"the load path decides: {pose}")
+            direct = d.call("mate_reactions", configuration=path_cfg, **req)
+            expect(direct["poses"][0]["determinate"],
+                   "mate_reactions takes the configuration too")
+        else:
+            pose = d.call("add_reaction_case", name="brake", **req)["pose"]
+        row = [m for m in pose["mates"] if m["mate"] == bolt][0]
+        # The bolt carries the whole tyre force onto the frame.
+        expect(near(row["on_a"]["force_n"], tyre[arm][1], 1e-6),
+               f"{axle}: the bolt carries it all: {row}")
+        rows[axle] = row["on_a"]
+
+    d.call("set_active_part", part="frame")
+    sid = d.call("add_study", name="Both axles", model="beam")["id"]
+    d.call("add_load", study=sid, type="fixed", point_mm=[0, 0, 0])
+    made = d.call("load_cases_from_reactions", study=sid,
+                  assembly="front axle", cases=["brake"])
+    expect(made["cases"] == ["brake"] and made["joined"] == [],
+           f"front: {made}")
+    refused(d, "load_cases_from_reactions", "join: true", study=sid,
+            assembly="rear axle")
+    made = d.call("load_cases_from_reactions", study=sid,
+                  assembly="rear axle", join=True)
+    expect(made["joined"] == ["brake"], f"rear joins the case: {made}")
+    refused(d, "load_cases_from_reactions", "already", study=sid,
+            assembly="rear axle", join=True)
+    hid = d.call("add_study", name="Both by hand", model="beam")["id"]
+    d.call("add_load", study=hid, type="fixed", point_mm=[0, 0, 0])
+    for r in rows.values():
+        d.call("add_load", study=hid, type="force", point_mm=r["point_mm"],
+               force_n=r["force_n"], link=True)
+        d.call("add_load", study=hid, type="moment", point_mm=r["point_mm"],
+               moment_nmm=r["moment_n_mm"], link=True)
+    d.call("run_study", id=sid, recompute=True)
+    d.call("run_study", id=hid, recompute=True)
+    got = d.call("study_results", id=sid)["cases"][0]["reactions"][0]
+    want = d.call("study_results", id=hid)["cases"][0]["reactions"][0]
+    total = [-(a + b) for a, b in zip(tyre["front arm"][1],
+                                      tyre["rear arm"][1])]
+    expect(near(got["force_n"], total, 1e-6),
+           f"the support carries both axles: {got} vs {total}")
+    expect(near(got["force_n"], want["force_n"], 1e-9) and
+           near(got["moment_nmm"], want["moment_nmm"], 1e-6),
+           f"as by hand: {got} vs {want}")
+
+    # The tab's configuration moves nothing the case reads: still current.
+    d.call("set_active_part", part="front axle")
+    d.call("set_active_configuration", id=other)
+    d.call("set_active_part", part="frame")
+    expect(not study_row(d, sid).get("stale"),
+           f"another active configuration leaves it current: "
+           f"{study_row(d, sid)}")
+    # A case following the active configuration reads it, and goes stale.
+    d.call("set_active_part", part="front axle")
+    d.call("set_active_configuration", id=0)
+    d.call("set_active_part", part="frame")
+    fid = d.call("add_study", name="Follows the tab", model="beam")["id"]
+    d.call("add_load", study=fid, type="fixed", point_mm=[0, 0, 0])
+    d.call("load_cases_from_reactions", study=fid, assembly="front axle",
+           cases=["brake (active)"])
+    d.call("run_study", id=fid, recompute=True)
+    d.call("set_active_part", part="front axle")
+    d.call("set_active_configuration", id=path_cfg)
+    d.call("set_active_part", part="frame")
+    expect(study_row(d, fid).get("stale"),
+           f"the active configuration moved what it reads: "
+           f"{study_row(d, fid)}")
 
 
 if __name__ == "__main__":

@@ -239,6 +239,11 @@ struct Prepared {
   struct PJoint {
     Joint joint; // without the pose
     glm::dmat4 localA{1.0}, localB{1.0};
+    // A joint mate (a weld): the middle of its toe lines in b's placement,
+    // where the joint point stands instead of b's connector origin (which
+    // a joint puts at the part origin's projection onto the face, possibly
+    // far from the weld). Unset: no toe found, or a mirrored side.
+    std::optional<glm::dvec3> weldLocalB;
   };
   struct PLoad {
     LoadSpec spec;
@@ -335,7 +340,26 @@ InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
 
 // ---- a reaction case --------------------------------------------------------
 
-// A reaction case solved (docs/assemblies/README.md#reaction-cases): where
+// The configuration a reaction case is solved under
+// (docs/assemblies/README.md#a-cases-configuration): its own; else, on a
+// motion study, the one the study runs under (its own, else the active
+// one); else the active one. 0 is the base.
+uint64_t CaseConfiguration(const AssemblyDocument& asmDoc,
+                           const ReactionCase& c);
+// The assembly as a request is solved under `configuration`: null when that
+// is the active one (the document as it stands), else a copy with it
+// active. With `solvePose` (a request where the assembly stands) the copy
+// is solved, so it stands where that configuration puts it; at a motion
+// sample the pose is the run's. Refused: a configuration the assembly does
+// not have (naming those it has), a pose that does not solve under it.
+std::unique_ptr<AssemblyDocument>
+UnderConfiguration(const AssemblyDocument& asmDoc, uint64_t configuration,
+                   const assembly::PartResolver& parts,
+                   const assembly::AssemblyResolver& asms, bool solvePose);
+
+// A reaction case solved (docs/assemblies/README.md#reaction-cases), in
+// `asmDoc` as its configuration has it (UnderConfiguration: the caller
+// passes the copy, and `mass` read on it): where
 // the assembly stands, or, for a case on a motion study, at its sample of
 // `run` -- that study's stored run, which the caller has found current
 // (null: refused, naming the study). `mass` as Prepare takes it. Refuses

@@ -877,7 +877,6 @@ BRANCH_ALIASES: list[tuple[str, str, str | None]] = [
     ("sweep", "swept-volumes", None),
     ("cutout", "pass-through-cutouts", None),
     ("attach", "auto-attachment", None),
-    ("react", "linkage-reactions", None),
     ("kin", "kinematic-points-and-optimize", None),
     ("snap", "snap-fits", None),
     ("mac", "macos-release", None),

@@ -169,9 +169,11 @@ struct ReactionCaseDef {
   std::optional<uint64_t> motion_study;
   std::optional<size_t> sample;
   std::optional<ReactionCaseWorst> worst;
+  // The configuration it is solved under, when it names one (0 = the base).
+  std::optional<uint64_t> configuration;
 };
 LOBOLE_RESULT(ReactionCaseDef, id, name, loads, gravity, acceleration_g, hold,
-              speed_rpm, speed_mm_s, motion_study, sample, worst)
+              speed_rpm, speed_mm_s, motion_study, sample, worst, configuration)
 
 // add_reaction_case and set_reaction_case: the case, solved.
 struct ReactionCaseAnswer {

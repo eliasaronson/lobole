@@ -1,0 +1,73 @@
+{
+  "format": "designer-document",
+  "version": 307,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Ground",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Crank",
+      "part_id": 3,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": false
+    }
+  ],
+  "mates": [],
+  "reaction_cases": [
+    {
+      "id": 3,
+      "name": "Corner braking",
+      "loads": [
+        {"occurrence": 2, "point_mm": [0.0, 615.0, 0.0],
+         "force_n": [1509.5, 0.0, 1006.3]}
+      ],
+      "hold": [{"mate": 9}],
+      "configuration": 7
+    },
+    {
+      "id": 4,
+      "name": "Corner bump at the run's worst",
+      "motion_study": 8,
+      "worst": {"mate": 10, "quantity": "force"},
+      "configuration": 0
+    },
+    {
+      "id": 5,
+      "name": "As the study runs",
+      "motion_study": 8,
+      "sample": 2
+    }
+  ],
+  "configurations": [
+    {
+      "type": "Configuration",
+      "id": 7,
+      "name": "Load path",
+      "suppressed_mates": [],
+      "suppressed_relations": [],
+      "mate_overrides": []
+    }
+  ]
+}

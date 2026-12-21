@@ -2177,12 +2177,15 @@ static constexpr MethodDoc SimulationMethods[] = {
      "assembly, cases? (names or ids; omitted, all), occurrence? (when the "
      "part is placed twice)}: a load case per reaction case, named after "
      "it, with a `mate_reaction` load for each mate of the part; `skipped` "
-     "names mates between two fixed occurrences. A case that does not "
-     "solve, a case name the study has, a Frame-anchored mate on a solid "
-     "study or a load in no case refuses it "
+     "names mates between two fixed occurrences. `join`: a load case of "
+     "that name the study has takes these loads beside its own (another "
+     "assembly's at the same instant: a frame under both axles), answered "
+     "in `joined`; without it the name is refused. A case that does not "
+     "solve, a mate a load of the case reads already, a Frame-anchored "
+     "mate on a solid study or a load in no case refuses it "
      "(docs/simulation/README.md#a-load-from-a-reaction-case).",
-     "assembly:int|string, cases?:any[], occurrence?:int|string, "
-     "study:int, simulation?:int|string",
+     "assembly:int|string, cases?:any[], join?:bool, "
+     "occurrence?:int|string, study:int, simulation?:int|string",
      remote::NoFlags, remote::Returns<LoadCasesFromReactions>()},
     {"remove_load",
      "Remove a load from a study {study, id}. `load` is accepted for the "
@@ -5922,6 +5925,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     const ReactionSource src =
         ReactionSourceOf(state, p.at("assembly"), nullptr);
     const AssemblyDocument& asmDoc = *src.asmDoc;
+    const bool join = p.contains("join") && p.at("join").get<bool>();
     // Which cases: every one, or those named.
     std::vector<const ReactionCase*> cases;
     if (p.contains("cases")) {
@@ -5992,12 +5996,17 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     std::vector<fem::LoadCase> newCases;
     std::vector<fem::Load> loads;
     for (const ReactionCase* rc : cases) {
-      if (st.FindLoadCase(rc->name) >= 0)
-        throw std::runtime_error("the study has a load case '" + rc->name +
-                                 "' already");
-      fem::LoadCase lc;
-      lc.name = rc->name;
-      newCases.push_back(lc);
+      if (st.FindLoadCase(rc->name) >= 0) {
+        if (!join)
+          throw std::runtime_error(
+              "the study has a load case '" + rc->name +
+              "' already (join: true adds these loads to it)");
+        out.joined.push_back(rc->name);
+      } else {
+        fem::LoadCase lc;
+        lc.name = rc->name;
+        newCases.push_back(lc);
+      }
       std::string why;
       const auto solved = ui::SolvedReactionCase(state, asmDoc, *rc, &why);
       if (!solved)
@@ -6017,6 +6026,16 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         l.type = fem::LoadType::MateReaction;
         l.reaction = {src.assembly, rc->id, mateId, side};
         l.loadCase = rc->name;
+        // A load reading this already would count the mate twice.
+        for (const fem::Load& have : st.loads)
+          if (have.type == fem::LoadType::MateReaction &&
+              have.reaction.assembly == src.assembly &&
+              have.reaction.reactionCase == rc->id &&
+              have.reaction.mate == mateId && have.loadCase == rc->name)
+            throw std::runtime_error(
+                "load " + std::to_string(have.id) + " of case '" + rc->name +
+                "' reads mate '" + asmDoc.FindMateById(mateId)->name +
+                "' of this reaction case already");
         const fem::ReactionOnPart r =
             ui::ReactionOnPartFor(state, l.reaction, partId);
         if (!r.error.empty())

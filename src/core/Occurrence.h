@@ -1278,6 +1278,11 @@ struct ReactionCase {
     bool operator==(const Worst&) const = default;
   };
   std::optional<Worst> worst;
+  // vNEXT: the configuration the case is solved under -- the mates,
+  // relations and occurrences that carry its loads (0 = the base). Unset:
+  // on a motion study the study's, where the assembly stands the active one
+  // (docs/assemblies/README.md#a-cases-configuration).
+  std::optional<uint64_t> configuration;
   bool operator==(const ReactionCase&) const = default;
 };
 

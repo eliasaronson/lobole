@@ -54,11 +54,13 @@ CaseMemo& Memo(AppState& state) {
 // cases that ask the same: null with `why` when it is refused.
 std::shared_ptr<const reactions::RunSolve>
 SolvedRun(AppState& state, const AssemblyDocument& asmDoc,
-          const ReactionCase& c, const motion::Result& run,
-          const assembly::AssemblyMass* mass, std::string* why) {
+          const AssemblyDocument& under, const ReactionCase& c,
+          const motion::Result& run, const assembly::AssemblyMass* mass,
+          std::string* why) {
   inputhash::Hasher which;
   which.Json(reactions::RequestJson(c.request));
   which.U64(c.motionStudy);
+  which.U64(reactions::CaseConfiguration(asmDoc, c));
   which.U64(run.inputHash);
   CaseMemo& memo = Memo(state);
   const CaseMemo::RunKey key{&asmDoc, which.Digest()};
@@ -66,7 +68,7 @@ SolvedRun(AppState& state, const AssemblyDocument& asmDoc,
   if (it == memo.runs.end()) {
     try {
       const reactions::Prepared prep =
-          reactions::Prepare(asmDoc, PartResolverFor(state),
+          reactions::Prepare(under, PartResolverFor(state),
                              AssemblyResolverFor(state), c.request, mass);
       it = memo.runs
                .emplace(key, std::make_shared<const reactions::RunSolve>(
@@ -108,15 +110,25 @@ SolvedReactionCase(AppState& state, const AssemblyDocument& asmDoc,
                          : nullptr;
   inputhash::Hasher which;
   which.Json(DocumentIO::ReactionCaseToJson(c));
+  which.U64(reactions::CaseConfiguration(asmDoc, c));
   which.U64(run != nullptr ? run->inputHash : 0);
   CaseMemo& memo = Memo(state);
   const CaseMemo::Key key{&asmDoc, c.id, which.Digest()};
   auto it = memo.solved.find(key);
   if (it == memo.solved.end()) {
     try {
+      // The assembly as the case's configuration has it: the document
+      // itself when that is the active one
+      // (docs/assemblies/README.md#a-cases-configuration).
+      const std::unique_ptr<AssemblyDocument> copy =
+          reactions::UnderConfiguration(
+              asmDoc, reactions::CaseConfiguration(asmDoc, c),
+              PartResolverFor(state), AssemblyResolverFor(state),
+              c.motionStudy == 0);
+      const AssemblyDocument& under = copy ? *copy : asmDoc;
       std::optional<assembly::AssemblyMass> mass;
       if (reactions::NeedsMass(c.request))
-        mass = assembly::MassProperties(asmDoc, PartResolverFor(state),
+        mass = assembly::MassProperties(under, PartResolverFor(state),
                                         AssemblyResolverFor(state),
                                         LaidUpResolverFor(state));
       // A worst case reads the whole run, solved once for every case on
@@ -127,13 +139,14 @@ SolvedReactionCase(AppState& state, const AssemblyDocument& asmDoc,
         reactions::CheckSpeed(c.request, asmDoc,
                               asmDoc.FindMotionStudyById(c.motionStudy));
         std::string err;
-        all = SolvedRun(state, asmDoc, c, *run, mass ? &*mass : nullptr, &err);
+        all = SolvedRun(state, asmDoc, under, c, *run, mass ? &*mass : nullptr,
+                        &err);
         if (!all)
           throw std::runtime_error(err);
       }
       auto solved =
           std::make_shared<const reactions::SolvedCase>(reactions::SolveCase(
-              asmDoc, PartResolverFor(state), AssemblyResolverFor(state), c,
+              under, PartResolverFor(state), AssemblyResolverFor(state), c,
               mass ? &*mass : nullptr, run, all.get()));
       it = memo.solved.emplace(key, std::move(solved)).first;
     } catch (const std::exception& e) {

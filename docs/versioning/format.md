@@ -446,6 +446,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A reaction case may name the `configuration` it is solved under, an id or 0 for the base: the mates, relations and occurrences that carry its loads ([a case's configuration](../assemblies/README.md#a-cases-configuration)). Absent, a case on a motion study is solved under the study's configuration, one where the assembly stands under the active one. A value that is not an id is refused. Golden `assembly/vNEXT-reaction-case-configuration` |
 
 ## Paths in a project
 

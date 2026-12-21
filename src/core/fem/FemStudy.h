@@ -293,6 +293,11 @@ struct Load {
   std::vector<std::array<ExprValue, 3>> pointsMm;
   std::array<std::string, 2> joint;
   bool link = false;
+  // A beam load expanded from a mate_reaction whose mate is anchored on a
+  // face: the creating feature of the body that face is on, whose member
+  // the load lands on rather than the nearest path's. Never saved: the
+  // expansion sets it at every run (ExpandReactionLoads).
+  uint64_t onBody = 0;
   // A spread load's point (`pointsMm` are the points it is carried to),
   // each coordinate value+expr, and its force (N); its moment is
   // `momentNmm`.

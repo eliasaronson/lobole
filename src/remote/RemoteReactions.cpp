@@ -63,11 +63,16 @@ constexpr MethodDoc ReactionsMethods[] = {
      "`ground` (about the origin) balance. Over a study `worst` names per "
      "mate and quantity the sample where it is largest (the first of equal "
      "ones), `value` in N or N*mm: `quantities` (default ['force']) from "
-     "force, shear, axial, moment, bending, torque, hold. Changes nothing.",
+     "force, shear, axial, moment, bending, torque, hold. `configuration` "
+     "(an id, 0 = the base) is the one whose mates, relations and "
+     "occurrences carry the loads: by default the study's over a run, else "
+     "the active one; where the assembly stands under another, it is solved "
+     "in it first (docs/assemblies/README.md#a-cases-configuration). "
+     "Changes nothing.",
      "loads?:object[], gravity?:bool, acceleration_g?:number[3], "
      "hold?:object[], speed_rpm?:number>0, speed_mm_s?:number>0, "
      "study?:int>=0, sample?:int>=0, samples?:int[], quantities?:string[], "
-     "case?:int>=0",
+     "case?:int>=0, configuration?:int>=0",
      remote::ReadOnly, remote::Returns<MateReactionsAnswer>()},
     {"add_reaction_case",
      "Keep a mate_reactions request as a named reaction case. It is what "
@@ -82,13 +87,17 @@ constexpr MethodDoc ReactionsMethods[] = {
      "that mate's quantity is largest, chosen at every solve: force, "
      "shear, axial, moment, bending, torque or hold; "
      "docs/assemblies/README.md#worst-cases); with neither, where the "
-     "assembly stands. Solved now and answered as mate_reactions answers a "
+     "assembly stands. configuration? (an id, 0 = the base): the "
+     "configuration it is solved under, whose mates, relations and "
+     "occurrences carry the loads; unset, the motion study's, else the "
+     "active one (docs/assemblies/README.md#a-cases-configuration). "
+     "Solved now and answered as mate_reactions answers a "
      "pose, with the sample and driver_deg | driver_mm it stands at; a "
      "case that does not solve is refused, naming why. One undo step.",
      "name:string, loads?:object[], gravity?:bool, "
      "acceleration_g?:number[3], hold?:object[], speed_rpm?:number>=0, "
      "speed_mm_s?:number>=0, motion_study?:int>=0, sample?:int>=0, "
-     "worst?:object",
+     "worst?:object, configuration?:int|null",
      remote::NoFlags, remote::Returns<ReactionCaseAnswer>()},
     {"set_reaction_case",
      "Change a reaction case of the active assembly. {id, and any of "
@@ -96,12 +105,13 @@ constexpr MethodDoc ReactionsMethods[] = {
      "hold whole; `gravity` each moving part's weight, 9.81 m/s^2 down -Z); "
      "motion_study 0 stands the case where the assembly "
      "stands; `sample` replaces a `worst` and `worst` a sample; speed_rpm "
-     "(rpm) or speed_mm_s (mm/s) replaces either speed, 0 none. Refused as "
+     "(rpm) or speed_mm_s (mm/s) replaces either speed, 0 none; "
+     "configuration null unsets it. Refused as "
      "add_reaction_case is, and an id that is not a case. One undo step.",
      "id:int>=0, name?:string, loads?:object[], gravity?:bool, "
      "acceleration_g?:number[3], hold?:object[], speed_rpm?:number>=0, "
      "speed_mm_s?:number>=0, motion_study?:int>=0, sample?:int>=0, "
-     "worst?:object",
+     "worst?:object, configuration?:int|null",
      remote::NoFlags, remote::Returns<ReactionCaseAnswer>()},
     {"add_worst_reaction_cases",
      "A part's reaction cases from a motion: for every mate of `occurrence` "
@@ -110,8 +120,8 @@ constexpr MethodDoc ReactionsMethods[] = {
      "moment, bending, torque, hold), one worst case on `motion_study` "
      "named '<name>: <quantity> at <mate>' (`name` defaults to the "
      "occurrence's), each with the same request: loads?, gravity?, "
-     "acceleration_g? (g), hold?, speed_rpm? (rpm) or speed_mm_s? (mm/s) "
-     "as add_reaction_case takes them "
+     "acceleration_g? (g), hold?, speed_rpm? (rpm) or speed_mm_s? (mm/s), "
+     "configuration? as add_reaction_case takes them "
      "(docs/assemblies/README.md#worst-cases). Every case is solved before "
      "any is added: one that does not solve, or a name the assembly has, "
      "refuses the call and adds none. Answers each case with the sample it "
@@ -122,7 +132,7 @@ constexpr MethodDoc ReactionsMethods[] = {
      "motion_study:int>=0, occurrence:int|string, quantities?:string[], "
      "name?:string, loads?:object[], gravity?:bool, "
      "acceleration_g?:number[3], hold?:object[], speed_rpm?:number>0, "
-     "speed_mm_s?:number>0",
+     "speed_mm_s?:number>0, configuration?:int>=0",
      remote::NoFlags, remote::Returns<WorstReactionCases>()},
     {"remove_reaction_case",
      "Remove a reaction case of the active assembly: {id}. One undo step. "
@@ -284,7 +294,8 @@ ReactionCaseDef DefOf(const ReactionCase& c) {
                     .speed_mm_s = c.request.speedMmS,
                     .motion_study = {},
                     .sample = {},
-                    .worst = {}};
+                    .worst = {},
+                    .configuration = c.configuration};
   const json wire = reactions::RequestJson(c.request);
   for (size_t i = 0; i < c.request.loads.size(); i++) {
     const reactions::LoadSpec& l = c.request.loads[i];
@@ -322,6 +333,30 @@ std::string MateNames(const AssemblyDocument& asmDoc) {
     have +=
         (have.empty() ? "" : ", ") + std::to_string(m.id) + " (" + m.name + ")";
   return have.empty() ? "none" : have;
+}
+
+// A `configuration` param: an id the assembly has, or 0 for the base;
+// null is none (the default the case's pose gives).
+std::optional<uint64_t> ReadConfiguration(const json& v,
+                                          const AssemblyDocument& asmDoc) {
+  if (v.is_null())
+    return std::nullopt;
+  if (!v.is_number_unsigned())
+    throw std::runtime_error("configuration is a configuration's id (0 = "
+                             "the base, null = the default); got " +
+                             v.dump());
+  const uint64_t c = v.get<uint64_t>();
+  if (c != 0 && asmDoc.FindConfiguration(c) == nullptr) {
+    std::string have;
+    for (const Configuration& k : asmDoc.GetConfigurations())
+      have += (have.empty() ? "" : ", ") + std::to_string(k.id) + " (" +
+              k.name + ")";
+    throw std::runtime_error(
+        "configuration: no configuration " + std::to_string(c) +
+        "; configurations: " + (have.empty() ? std::string("none") : have) +
+        " (0 = the base)");
+  }
+  return c;
 }
 
 // A worst case's {mate, quantity}, the mate one of the assembly's.
@@ -378,7 +413,7 @@ reactions::Request RequestOf(const RpcParams& p) {
 void ReadCase(const RpcParams& p, const AssemblyDocument& asmDoc,
               ReactionCase& c, const std::optional<std::string>& name) {
   // rpc-params: loads, gravity, acceleration_g, hold, motion_study, sample
-  // rpc-params: worst, speed_rpm, speed_mm_s
+  // rpc-params: worst, speed_rpm, speed_mm_s, configuration
   if (name) {
     c.name = *name;
     if (c.name.empty())
@@ -439,6 +474,8 @@ void ReadCase(const RpcParams& p, const AssemblyDocument& asmDoc,
     c.worst = ReadWorst(p.at("worst"), asmDoc);
     c.sample = 0;
   }
+  if (p.contains("configuration"))
+    c.configuration = ReadConfiguration(p.at("configuration"), asmDoc);
 }
 
 // The case solved now, or refused with its own words.
@@ -484,9 +521,9 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
   if (m == "mate_reactions" && p.contains("case")) {
     // rpc-params: case
     AssemblyDocument& asmDoc = NeedAssembly(state, m);
-    for (const char* k :
-         {"loads", "gravity", "acceleration_g", "hold", "speed_rpm",
-          "speed_mm_s", "study", "sample", "samples", "quantities"})
+    for (const char* k : {"loads", "gravity", "acceleration_g", "hold",
+                          "speed_rpm", "speed_mm_s", "study", "sample",
+                          "samples", "quantities", "configuration"})
       if (p.contains(k))
         throw std::runtime_error(
             std::string("`case` is the request and its pose: `") + k +
@@ -504,7 +541,7 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
     return remote::Answer(out);
   }
   if (m == "add_reaction_case") {
-    // rpc-params: loads, gravity, acceleration_g
+    // rpc-params: loads, gravity, acceleration_g, configuration
     // rpc-params: hold, motion_study, sample, worst, speed_rpm, speed_mm_s
     AssemblyDocument& asmDoc = NeedAssembly(state, m);
     ReactionCase c;
@@ -516,7 +553,7 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
         ReactionCaseAnswer{DefOf(c), CasePose(asmDoc, c, *solved)});
   }
   if (m == "set_reaction_case") {
-    // rpc-params: loads, gravity, acceleration_g
+    // rpc-params: loads, gravity, acceleration_g, configuration
     // rpc-params: hold, motion_study, sample, worst, speed_rpm, speed_mm_s
     AssemblyDocument& asmDoc = NeedAssembly(state, m);
     const uint64_t id = p.at("id").get<uint64_t>();
@@ -540,7 +577,7 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
         ReactionCaseAnswer{DefOf(c), CasePose(asmDoc, c, *solved)});
   }
   if (m == "add_worst_reaction_cases") {
-    // rpc-params: loads, gravity, acceleration_g, hold
+    // rpc-params: loads, gravity, acceleration_g, hold, configuration
     AssemblyDocument& asmDoc = NeedAssembly(state, m);
     const uint64_t studyId = p.at("motion_study").get<uint64_t>();
     const MotionStudy* study = asmDoc.FindMotionStudyById(studyId);
@@ -596,6 +633,18 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
                                "give one, or omit it for the occurrence's");
     const reactions::Request request = RequestOf(p);
     reactions::CheckSpeed(request, asmDoc, study);
+    // The configuration every case is solved under, and the assembly as it
+    // has it: what says which mates are out.
+    ReactionCase probe;
+    probe.motionStudy = studyId;
+    if (p.contains("configuration"))
+      probe.configuration = ReadConfiguration(p.at("configuration"), asmDoc);
+    const uint64_t configuration = reactions::CaseConfiguration(asmDoc, probe);
+    const std::unique_ptr<AssemblyDocument> copy =
+        reactions::UnderConfiguration(asmDoc, configuration,
+                                      ui::PartResolverFor(state),
+                                      ui::AssemblyResolverFor(state), false);
+    const AssemblyDocument& under = copy ? *copy : asmDoc;
     std::set<uint64_t> held;
     for (const reactions::HoldSpec& h : request.hold)
       held.insert(h.mate);
@@ -612,9 +661,10 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
         continue;
       const Occurrence* other =
           asmDoc.FindById(onA ? mt.b.occurrenceId : mt.a.occurrenceId);
-      if (asmDoc.MateSuppressed(mt.id)) {
-        out.skipped.push_back(
-            {mt.id, mt.name, "suppressed in the active configuration"});
+      if (under.MateSuppressed(mt.id)) {
+        out.skipped.push_back({mt.id, mt.name,
+                               "suppressed in the configuration the cases "
+                               "are solved under"});
         continue;
       }
       if (occ->fixed && other != nullptr && other->fixed) {
@@ -633,6 +683,7 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
         c.name = base + ": " + reactions::QuantityName(q) + " at " + mt.name;
         c.request = request;
         c.motionStudy = studyId;
+        c.configuration = probe.configuration;
         c.worst = ReactionCase::Worst{mt.id, q};
         for (const ReactionCase& have : asmDoc.GetReactionCases())
           if (have.name == c.name)
@@ -740,13 +791,16 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
   }
   if (m == "mate_reactions") {
     // rpc-params: loads, gravity, acceleration_g, hold, speed_rpm
-    // rpc-params: speed_mm_s
+    // rpc-params: speed_mm_s, configuration
     AssemblyDocument& asmDoc = NeedAssembly(state, m);
     for (const char* k : {"loads", "gravity", "acceleration_g", "hold",
                           "speed_rpm", "speed_mm_s"})
       if (p.contains(k))
         (void)p.at(k);
     const reactions::Request request = reactions::ParseRequest(p.raw_view());
+    std::optional<uint64_t> named;
+    if (p.contains("configuration"))
+      named = ReadConfiguration(p.at("configuration"), asmDoc);
     // Which quantities `worst` names: force unless asked.
     std::vector<reactions::Quantity> quantities;
     if (p.contains("quantities")) {
@@ -827,20 +881,31 @@ std::optional<json> HandleReactionsRpc(ui::AppState& state,
     }
 
     reactions::CheckSpeed(request, asmDoc, study);
+    // Solved under the configuration named, else the study's, else the
+    // active one -- as a reaction case is.
+    ReactionCase probe;
+    probe.motionStudy = study != nullptr ? study->id : 0;
+    probe.configuration = named;
+    const std::unique_ptr<AssemblyDocument> copy =
+        reactions::UnderConfiguration(
+            asmDoc, reactions::CaseConfiguration(asmDoc, probe),
+            ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+            study == nullptr);
+    const AssemblyDocument& under = copy ? *copy : asmDoc;
     const bool needMass = reactions::NeedsMass(request);
     std::optional<assembly::AssemblyMass> mass;
     if (needMass)
-      mass = assembly::MassProperties(asmDoc, ui::PartResolverFor(state),
+      mass = assembly::MassProperties(under, ui::PartResolverFor(state),
                                       ui::AssemblyResolverFor(state),
                                       ui::LaidUpResolverFor(state));
     const reactions::Prepared prep = reactions::Prepare(
-        asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+        under, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
         request, mass ? &*mass : nullptr);
 
     MateReactionsAnswer out;
     if (study == nullptr) {
       const reactions::Problem pr = reactions::At(
-          prep, [&](uint64_t id) { return asmDoc.FindById(id)->Rigid(); });
+          prep, [&](uint64_t id) { return under.FindById(id)->Rigid(); });
       out.poses.push_back(PoseOf(prep, pr, reactions::Solve(pr)));
       return remote::Answer(out);
     }

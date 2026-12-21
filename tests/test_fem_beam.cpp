@@ -296,6 +296,46 @@ TEST_CASE("Beam: the model is built from the design", "[fem][beam]") {
   CHECK(m.nodes[m.anchorNodes[0]].member == -1);
 }
 
+TEST_CASE("Beam: a point named on a body lands on that body's member, not "
+          "the nearest path",
+          "[fem][beam]") {
+  // A rail held at both ends and a brace standing off it at 45 degrees
+  // from x = 500, free at its top. A tab welded on the rail just past the
+  // node lies 30 mm from the rail's path and 7 mm from the brace's: the
+  // nearest path is the brace's, which carries a load put there; named on
+  // the rail's body, the rail carries it and the brace nothing.
+  std::vector<MemberInput> frame = {
+      Member("Rail", {{0, 0, 0}, {1000, 0, 0}}, 25.4, 1.65, 4),
+      Member("Brace", {{500, 0, 0}, {800, 0, 300}})};
+  frame[0].createdBy = 11;
+  frame[1].createdBy = 12;
+  const glm::dvec3 tab{540, 0, 30};
+  const auto braceLoad = [&](uint64_t onBody) {
+    Anchor a = At(tab, true);
+    a.onBody = onBody;
+    const FrameModel m = Build(frame, {a, At({0, 0, 0}), At({1000, 0, 0})});
+    const CaseResult r =
+        SolveOne(m, {Fixed(m.anchorNodes[1], 1), Fixed(m.anchorNodes[2], 2)},
+                 {{m.anchorNodes[0], {0, 0, -1000, 0, 0, 0}}});
+    double carried = 0.0;
+    for (size_t e = 0; e < m.elements.size(); e++)
+      if (m.members[m.elements[e].member].body == "Brace")
+        for (const EndForces& f : r.ends[e])
+          carried = std::max({carried, f.axial, f.shear, f.moment});
+    return carried;
+  };
+  CHECK(braceLoad(0) > 100.0); // the nearest path: the brace's
+  CHECK(braceLoad(11) < 1e-6); // the rail's body: the rail's
+  // A body no member is: refused, naming it.
+  Anchor stray = At(tab, true);
+  stray.onBody = 99;
+  FrameModel m;
+  std::string err;
+  CHECK_FALSE(BuildFrameModel(frame, {stray}, m, &err));
+  CHECK(err.find("feature 99") != std::string::npos);
+  CHECK(err.find("its tubes only") != std::string::npos);
+}
+
 TEST_CASE("Beam: a frame held on a line is refused, naming the axis",
           "[fem][beam]") {
   // Pinned at three points on one line, the frame turns about it.

@@ -172,6 +172,7 @@ bool Prepare(const StudyInputs& in, Prepared& out, std::string* error,
       Anchor a;
       a.point = glm::dvec3(p[0].value, p[1].value, p[2].value);
       a.link = l.link;
+      a.onBody = l.onBody;
       anchors.push_back(a);
     }
     range.push_back({first, anchors.size()});

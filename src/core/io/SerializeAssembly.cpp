@@ -901,6 +901,8 @@ json ReactionCaseToJson(const ReactionCase& c) {
     else
       j["sample"] = c.sample;
   }
+  if (c.configuration) // vNEXT
+    j["configuration"] = *c.configuration;
   return j;
 }
 
@@ -908,15 +910,17 @@ ReactionCase ReactionCaseFromJson(const json& j) {
   if (!j.is_object())
     throw std::runtime_error("a reaction case is an object");
   static const char* kKeys[] = {
-      "id",           "name",   "loads", "gravity",   "acceleration_g", "hold",
-      "motion_study", "sample", "worst", "speed_rpm", "speed_mm_s"};
+      "id",         "name",         "loads",  "gravity", "acceleration_g",
+      "hold",       "motion_study", "sample", "worst",   "speed_rpm",
+      "speed_mm_s", "configuration"};
   for (auto it = j.begin(); it != j.end(); ++it)
     if (std::none_of(std::begin(kKeys), std::end(kKeys),
                      [&](const char* k) { return it.key() == k; }))
       throw std::runtime_error(
           "unknown reaction case key '" + it.key() +
           "' (accepted: id, name, loads, gravity, acceleration_g, hold, "
-          "speed_rpm, speed_mm_s, motion_study, sample, worst)");
+          "speed_rpm, speed_mm_s, motion_study, sample, worst, "
+          "configuration)");
   ReactionCase c;
   c.id = j.at("id").get<uint64_t>();
   c.name = j.at("name").get<std::string>();
@@ -964,6 +968,14 @@ ReactionCase ReactionCaseFromJson(const json& j) {
                                "': worst: " + e.what());
     }
     c.worst = worst;
+  }
+  if (j.contains("configuration")) {
+    if (!j.at("configuration").is_number_unsigned())
+      throw std::runtime_error("reaction case '" + c.name +
+                               "': configuration is a configuration's id "
+                               "(0 = the base); got " +
+                               j.at("configuration").dump());
+    c.configuration = j.at("configuration").get<uint64_t>();
   }
   if ((c.request.speedRpm || c.request.speedMmS) && c.motionStudy == 0)
     throw std::runtime_error("reaction case '" + c.name +

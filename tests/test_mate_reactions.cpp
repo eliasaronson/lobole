@@ -14,6 +14,7 @@
 #include "core/AssemblySolve.h"
 #include "core/Conventions.h"
 #include "core/Document.h"
+#include "core/Feature.h"
 #include "core/MateReactions.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
@@ -741,6 +742,172 @@ TEST_CASE("A reaction case solves as its request does, where the assembly "
       ContainsSubstring("no longer has"));
 }
 
+TEST_CASE("A weld's joint point is where the weld is, not where its "
+          "connector stands",
+          "[assembly][reactions]") {
+  // A tab welded on top of a fixed bar and pressed at the middle of its
+  // top. A joint's connector stands on the face where the part's origin
+  // projects onto it -- the tab's corner -- but the weld runs round the
+  // tab's foot: its joint point is the middle of those toe lines, so the
+  // press passes straight through it, with no moment.
+  Rig r;
+  auto bar = std::make_unique<Document>();
+  bar->AddFeature(
+      std::make_unique<BoxFeature>("Bar", glm::dvec3(0.0), 100.0, 20.0, 20.0));
+  auto tab = std::make_unique<Document>();
+  tab->AddFeature(
+      std::make_unique<BoxFeature>("Tab", glm::dvec3(0.0), 20.0, 20.0, 5.0));
+  r.Body("bar", {}, true, std::move(bar));
+  r.Body("tab", {}, false, std::move(tab));
+  r.asmDoc.FindById(r.occ["tab"])->position = {40, 0, 20};
+  const auto facing = [](const Document& doc, const glm::dvec3& dir) {
+    const Body& b = doc.GetBodies().front();
+    for (const auto& [index, name] : b.elementMap.names) {
+      glm::dvec3 c(0.0), n(0.0), u(0.0);
+      if (b.shape.FacePlane(index, c, n, u) && glm::dot(n, dir) > 0.999)
+        return ElementRef{b.createdBy, name};
+    }
+    return ElementRef{};
+  };
+  Mate weld;
+  weld.name = "weld";
+  weld.joint = MateJoint{JointKind::Weld, std::nullopt};
+  weld.a.occurrenceId = r.occ["bar"];
+  weld.a.anchor.face = facing(*r.parts[0], {0, 0, 1});
+  weld.b.occurrenceId = r.occ["tab"];
+  weld.b.anchor.face = facing(*r.parts[1], {0, 0, -1});
+  REQUIRE(!weld.a.anchor.face.name.empty());
+  REQUIRE(!weld.b.anchor.face.name.empty());
+  r.mate["weld"] = r.asmDoc.AddMate(weld);
+
+  reactions::Request req;
+  req.loads.push_back(PointLoad(r.occ["tab"], {10, 10, 5}, {0, 0, -100}));
+  const auto [p, s] = r.React(req);
+  const size_t k = r.Row(p, "weld");
+  CheckVec(p.joints[k].pointMm, {50, 10, 20}, 1e-6);
+  CheckVec(s.joints[k].forceN, {0, 0, 100}, 1e-9);
+  CheckVec(s.joints[k].momentNmm, {0, 0, 0}, 1e-6);
+  CheckBalance(s, 100.0);
+}
+
+namespace {
+// A case solved the way the app solves it: under its configuration
+// (UnderConfiguration's copy when that is not the active one).
+reactions::SolvedCase SolveUnder(const Rig& r, const ReactionCase& c,
+                                 const motion::Result* run) {
+  const std::unique_ptr<AssemblyDocument> copy = reactions::UnderConfiguration(
+      r.asmDoc, reactions::CaseConfiguration(r.asmDoc, c), r.Parts(), nullptr,
+      c.motionStudy == 0);
+  return reactions::SolveCase(copy ? *copy : r.asmDoc, r.Parts(), nullptr, c,
+                              nullptr, run);
+}
+} // namespace
+
+TEST_CASE("A reaction case is solved under its configuration: the mates it "
+          "takes out carry nothing, whichever is active",
+          "[assembly][reactions][motion]") {
+  // The lever on its pin and strut (40 N and 60 N under 100 N at x = 60),
+  // and a brace fastening its end to the ground beside them: the
+  // idealisation a kinematic model keeps beside the hardware. With the
+  // brace in, the statics share the load by least norm; the case's
+  // configuration takes it out, and the closed form is back.
+  Rig r;
+  r.Body("ground",
+         {{"pin", {0, 0, 0}}, {"foot", {100, -50, 0}}, {"end", {100, 0, 0}}},
+         true);
+  r.Body("lever", {{"pin", {0, 0, 0}}, {"end", {100, 0, 0}}});
+  r.Body("strut", {{"top", {100, 0, 0}}, {"bottom", {100, -50, 0}}});
+  r.Join("pin", MateType::Revolute, "ground", "pin", "lever", "pin");
+  r.Join("end", MateType::Ball, "lever", "end", "strut", "top");
+  r.Join("foot", MateType::Ball, "ground", "foot", "strut", "bottom");
+  r.Join("brace", MateType::Fastened, "ground", "end", "lever", "end");
+  r.SolveOk();
+  Configuration& path = r.asmDoc.AddConfiguration("load path");
+  path.suppressedMates = {r.mate["brace"]};
+  const uint64_t loadPath = path.id;
+  Configuration& turns = r.asmDoc.AddConfiguration("turns");
+  turns.suppressedMates = {r.mate["brace"], r.mate["end"], r.mate["foot"]};
+  const uint64_t turning = turns.id;
+
+  ReactionCase c;
+  c.name = "press";
+  c.request.loads.push_back(
+      PointLoad(r.occ["lever"], {60, 0, 0}, {0, -100, 0}));
+  const auto pinForce = [&](const reactions::SolvedCase& s) {
+    return s.solution.joints[reactions::JointOf(s, r.mate["pin"])].forceN;
+  };
+  // Unset, where it stands: the active configuration, the base, braced.
+  REQUIRE(r.asmDoc.ActiveConfiguration() == 0);
+  const reactions::SolvedCase braced = SolveUnder(r, c, nullptr);
+  CHECK_FALSE(braced.solution.determinate);
+  // Under the load path: the strut's 60 N and the pin's 40 N, determinate,
+  // and the brace is not in the statics at all.
+  c.configuration = loadPath;
+  CHECK(reactions::CaseConfiguration(r.asmDoc, c) == loadPath);
+  const reactions::SolvedCase held = SolveUnder(r, c, nullptr);
+  CHECK(held.solution.determinate);
+  CheckVec(pinForce(held), {0, 40, 0}, 1e-9);
+  CheckVec(
+      held.solution.joints[reactions::JointOf(held, r.mate["foot"])].forceN,
+      {0, 60, 0}, 1e-9);
+  CHECK(reactions::JointOf(held, r.mate["brace"]) == -1);
+  // The same whichever configuration the tab has active.
+  r.asmDoc.SetActiveConfigurationRaw(turning);
+  CheckVec(pinForce(SolveUnder(r, c, nullptr)), {0, 40, 0}, 1e-9);
+  // ...and the base named is the base, braced, though another is active.
+  c.configuration = 0;
+  CHECK_FALSE(SolveUnder(r, c, nullptr).solution.determinate);
+  r.asmDoc.SetActiveConfigurationRaw(0);
+
+  // At a motion sample the case is solved under the configuration the study
+  // ran under, not the active one: the lever turned 60 degrees on its pin
+  // alone, held there, carries half its torque (3000 N*mm). Under the
+  // active base the strut and the brace would hold it instead.
+  MotionStudy study;
+  study.driverMate = r.mate["pin"];
+  study.driverDof = MateDof::Rotation;
+  study.from = 0.0;
+  study.to = glm::radians(60.0);
+  study.samples = 3;
+  study.checkClash = false;
+  study.configuration = turning;
+  ReactionCase atRun;
+  atRun.name = "held turned";
+  atRun.request.loads.push_back(
+      PointLoad(r.occ["lever"], {60, 0, 0}, {0, -100, 0}));
+  atRun.request.hold.push_back({r.mate["pin"]});
+  atRun.motionStudy = r.asmDoc.AddMotionStudy(study);
+  atRun.sample = 2;
+  const motion::Result run =
+      motion::Run(r.asmDoc, r.Parts(), nullptr,
+                  *r.asmDoc.FindMotionStudyById(atRun.motionStudy));
+  REQUIRE(run.error.empty());
+  CHECK(reactions::CaseConfiguration(r.asmDoc, atRun) == turning);
+  const reactions::SolvedCase turned = SolveUnder(r, atRun, &run);
+  CHECK_THAT(turned.solution.joints[reactions::JointOf(turned, r.mate["pin"])]
+                 .heldMomentNmm.z,
+             WithinAbs(3000.0, 1e-6));
+  CHECK(reactions::JointOf(turned, r.mate["end"]) == -1);
+
+  // Refused: a configuration the assembly does not have, naming those it
+  // has; a hold on a mate the configuration takes out.
+  c.configuration = 999;
+  CHECK_THROWS_WITH(SolveUnder(r, c, nullptr),
+                    ContainsSubstring("does not have") &&
+                        ContainsSubstring("load path") &&
+                        ContainsSubstring("0 = the base"));
+  c.configuration = loadPath;
+  c.request.hold.push_back({r.mate["brace"]});
+  CHECK_THROWS_WITH(SolveUnder(r, c, nullptr),
+                    ContainsSubstring("has no free degree"));
+  c.request.hold = {{r.mate["pin"]}};
+  c.configuration = turning;
+  c.request.hold.push_back({r.mate["foot"]});
+  CHECK_THROWS_WITH(SolveUnder(r, c, nullptr),
+                    ContainsSubstring("suppressed in the configuration it is "
+                                      "solved under"));
+}
+
 TEST_CASE("A reaction case reads back as written and refuses what it does "
           "not know",
           "[assembly][reactions][golden]") {
@@ -1207,6 +1374,45 @@ TEST_CASE("Inertia at speed and worst cases refuse what they cannot answer",
   CHECK_THROWS_WITH(
       reactions::ParseRequest(nlohmann::json::parse(R"({"speed_rpm": 0})")),
       ContainsSubstring("above 0"));
+}
+
+TEST_CASE("A case's configuration reads back as written",
+          "[assembly][reactions][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-reaction-case-configuration.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  const std::vector<ReactionCase>& cases = (*loaded)->GetReactionCases();
+  REQUIRE(cases.size() == expect.at("reaction_cases").size());
+  for (size_t i = 0; i < cases.size(); i++) {
+    const nlohmann::json& e = expect.at("reaction_cases").at(i);
+    const ReactionCase& c = cases[i];
+    CHECK(c.id == e.at("id").get<uint64_t>());
+    CHECK(c.name == e.at("name").get<std::string>());
+    CHECK(c.configuration ==
+          (e.contains("configuration")
+               ? std::optional<uint64_t>(e.at("configuration").get<uint64_t>())
+               : std::nullopt));
+    CHECK(DocumentIO::ReactionCaseFromJson(DocumentIO::ReactionCaseToJson(c)) ==
+          c);
+  }
+  // Unset, at a sample of a study this file does not hold: the active one;
+  // named, its own.
+  CHECK(reactions::CaseConfiguration(**loaded, cases[2]) ==
+        (*loaded)->ActiveConfiguration());
+  CHECK(reactions::CaseConfiguration(**loaded, cases[0]) == 7);
+  try {
+    (void)DocumentIO::ReactionCaseFromJson(nlohmann::json::parse(
+        R"({"id": 1, "name": "a", "configuration": "load path"})"));
+    FAIL("a configuration by name was read");
+  } catch (const std::exception& e) {
+    CHECK_THAT(std::string(e.what()), ContainsSubstring("configuration's id"));
+  }
 }
 
 TEST_CASE("A worst case and a speed read back as written",

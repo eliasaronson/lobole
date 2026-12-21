@@ -329,6 +329,8 @@ bool BuildFrameModel(const std::vector<MemberInput>& members,
     Foot best;
     int who = -1;
     for (size_t k = 0; k < members.size(); k++) {
+      if (a.onBody != 0 && members[k].createdBy != a.onBody)
+        continue;
       const ModelMember& m = out.members[k];
       const Foot f = FootOn(m.path, m.span[0], m.span[1], a.point);
       if (f.d < best.d) {
@@ -336,6 +338,12 @@ bool BuildFrameModel(const std::vector<MemberInput>& members,
         who = static_cast<int>(k);
       }
     }
+    if (who < 0 && a.onBody != 0)
+      return fail("the point " + At(a.point) +
+                  " is on a face of the body feature " +
+                  std::to_string(a.onBody) +
+                  " made, and no member of the frame is that body: a beam "
+                  "study models its tubes only");
     if (who < 0)
       return fail("no member to anchor " + At(a.point) + " on");
     const double od = out.members[who].section.od;
@@ -539,6 +547,7 @@ PartMembers MembersOfPart(const Document& doc) {
     MemberInput in;
     in.body = one.body;
     in.solid = mb.body->name;
+    in.createdBy = mb.body->createdBy;
     in.pipe = mb.pipe->GetId();
     in.pipeName = mb.pipe->GetName();
     in.frame.name = perPipe[in.pipe] > 1 ? one.body : in.pipeName;

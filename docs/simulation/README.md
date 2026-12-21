@@ -149,8 +149,13 @@ becomes:
   mate's connector face (the face its anchor names on that part; `face`
   when the anchor is a Frame, the origin or a pattern, which name none):
   the force at the joint point with its moment;
-- on a **beam** study, a force and a moment at the joint point linked to
-  the nearest member, as `link: true` does.
+- on a **beam** study, a force and a moment at the joint point, linked as
+  `link: true` links a point: to the member whose body holds the mate's
+  face on the part -- a tab welded to one tube lands on that tube even
+  near a node where another member's path passes closer (`Anchor::onBody`,
+  `src/core/fem/FemBeam.cpp`) -- or, for a mate anchored by a Frame, the
+  nearest member. A face on a body that is no member (a plate, a gusset)
+  is refused at the run, naming the body's feature.
 
 `side` is needed only when the mate joins two placements of the part.
 Everything the run will read is read by `add_load`: a case that does not
@@ -173,7 +178,13 @@ leaves it current, where keying on the whole assembly would cry wolf.
 one load case per reaction case, named after it, with a `mate_reaction`
 load for every mate of the part (the placement named by `occurrence` when
 there are several); a mate between two fixed occurrences is left out and
-listed in `skipped`. The supports stay the study's own.
+listed in `skipped`. The supports stay the study's own. A load case of
+that name the study has already is refused, unless `join: true`: then it
+takes these loads beside its own, answered in `joined` -- one instant
+read from two assemblies, a frame's braking from the front axle's case
+and the rear's, each assembly placing the frame (fixed) and named alike.
+A mate a load of that case already reads is refused, since it would count
+twice.
 
 A load case is one instant: every interface of the part in it comes from
 one balanced pose. A part loaded where its mechanism loads it hardest
@@ -193,8 +204,11 @@ root mate answers the same stress as a remote load typed in with that
 wrench, its support carries the press, it goes stale when the case moves
 and not when the mate is renamed, the rerun balances; the same on a beam
 study; load cases from reactions; a slider-crank's rod from its worst
-cases at speed), and the readers' refusals in
-`tests/test_mate_reactions.cpp`.
+cases at speed; a frame under two axles' cases joined into one load case
+against the same loads typed in), the readers' refusals in
+`tests/test_mate_reactions.cpp`, and in `tests/test_fem_beam.cpp` a tab
+by a node landing on the member its body names, the brace whose path is
+nearer carrying nothing.
 
 ### Bearing loads
 

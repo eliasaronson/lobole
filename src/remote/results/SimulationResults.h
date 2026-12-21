@@ -628,9 +628,12 @@ struct LoadCasesFromReactions : SimEdit {
   // Its mates left out: each between two fixed occurrences, carrying what
   // the statics cannot know.
   std::vector<std::string> skipped;
+  // With `join`: the cases of `cases` the study had already, which took
+  // these loads beside their own.
+  std::vector<std::string> joined;
 };
 LOBOLE_RESULT_EXTENDS(LoadCasesFromReactions, SimEdit, cases, loads, occurrence,
-                      skipped)
+                      skipped, joined)
 
 // add_keep_out: the new keep-out's index in the study's list.
 struct StudyKeepOutAdded : SimEdit {

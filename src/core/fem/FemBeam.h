@@ -62,6 +62,10 @@ struct MemberInput {
   // length of a body that is two copies fused at an angle is "<body> #2".
   std::string body;
   std::string solid; // the Body's own name
+  // The body's creating feature: what a face on it names it by
+  // (ElementRef::featureId), so a load read off a mate on that face lands
+  // on this member.
+  uint64_t createdBy = 0;
   double wall = 0.0;
   Material material;
   // What sizing it needs (docs/simulation/README.md#sizing-the-members):
@@ -82,6 +86,10 @@ struct MemberInput {
 struct Anchor {
   glm::dvec3 point{0.0};
   bool link = false;
+  // Non-zero: the point lands on the member (or nearest of the members)
+  // of the body this feature created, not the nearest of all -- a tab
+  // welded to one tube near a node where another's path passes closer.
+  uint64_t onBody = 0;
   std::array<std::string, 2> joint; // both empty: a point anchor
   bool IsJoint() const { return !joint[0].empty(); }
 };

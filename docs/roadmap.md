@@ -207,12 +207,15 @@ them:
 
 - **Mate reactions, further** ([mate reactions](assemblies/README.md#mate-reactions)):
   reaction cases, the study load and requirement read from them, the
-  beam study's spread load, a case at a motion run's worst instant and the
-  parts' inertia at a steady driver speed are built; the FS car still types its loads in
-  by hand (generators/fs_ev's `corner_loads`, `joint_loads`,
-  `mount_loads` and `bolt_group` are to become reaction cases,
-  `load_cases_from_reactions`, `mate_reaction` requirements and `spread`
-  loads, [plans/linkage-reactions.md](plans/linkage-reactions.md));
+  beam study's spread load, a case at a motion run's worst instant, the
+  parts' inertia at a steady driver speed, a case's own
+  [configuration](assemblies/README.md#a-cases-configuration) (the load
+  path beside a kinematic model), a weld's joint point where the weld is
+  and a frame's load case joined from two assemblies are built; the FS car
+  still types its loads in by hand (generators/fs_ev's `corner_loads`,
+  `joint_loads`, `mount_loads` and `bolt_group` are to become reaction
+  cases on suspension assemblies that place the frame, a frame study's
+  joined load cases, `mate_reaction` requirements and `spread` loads);
   reactions inside a flexible placement, through a cam, the driver's own
   acceleration (starting and stopping), and a gear mesh's separating force
   on its bearings are not.

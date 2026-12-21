@@ -155,7 +155,8 @@ bool SymmetryOf(const SimContext& ctx, const Route& route, CutPlane& out,
 // (docs/simulation/README.md#a-load-from-a-reaction-case): on a solid study
 // a remote load on its face, the wrench's force at the joint point with its
 // moment; on a beam study a force and a moment at the joint point, linked
-// to the nearest member. `partId` is the part the study stands on.
+// to the member the mate's face is on (the nearest member when the mate is
+// anchored by a Frame). `partId` is the part the study stands on.
 bool ExpandReactionLoads(const SimContext& ctx, uint64_t partId, Study& study,
                          std::string* error) {
   uint64_t nextId = 0;
@@ -179,6 +180,9 @@ bool ExpandReactionLoads(const SimContext& ctx, uint64_t partId, Study& study,
       Load base = l;
       base.reaction = {};
       base.face = {};
+      // A mate on a face of the part: its member takes the load, not the
+      // nearest path (a tab near a node lies closer to another tube's).
+      base.onBody = r.face.name.empty() ? 0 : r.face.featureId;
       base.pointsMm = {{ExprValue(r.pointMm.x), ExprValue(r.pointMm.y),
                         ExprValue(r.pointMm.z)}};
       base.link = true;

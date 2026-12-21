@@ -3,6 +3,7 @@
 
 #include "core/MateReactions.h"
 
+#include "core/Attachment.h"
 #include "core/Spring.h"
 
 #include "core/ContactFollower.h"
@@ -803,6 +804,46 @@ std::string MateList(const AssemblyDocument& asmDoc) {
   return out.empty() ? "none" : out;
 }
 
+// Where a joint mate's weld is, in b's placement: the middle of the toe
+// lines its two faces share (attach::WeldToes, which a drawing's weld note
+// points at), at the pose the assembly stands in. nullopt when a side is
+// mirrored or inside a sub-assembly, or no toe is found: the joint point
+// is then b's connector origin.
+std::optional<glm::dvec3> WeldMiddle(const AssemblyDocument& asmDoc,
+                                     const Mate& m,
+                                     const assembly::PartResolver& parts) {
+  if (!parts || !m.a.innerPath.empty() || !m.b.innerPath.empty())
+    return std::nullopt;
+  const Occurrence* oa = asmDoc.FindById(m.a.occurrenceId);
+  const Occurrence* ob = asmDoc.FindById(m.b.occurrenceId);
+  if (oa == nullptr || ob == nullptr || oa->mirror || ob->mirror ||
+      oa->refKind != OccurrenceRef::Part || ob->refKind != OccurrenceRef::Part)
+    return std::nullopt;
+  const auto leaf = [&](const Occurrence& o) {
+    assembly::FlatInstance f;
+    f.partId = o.partId;
+    f.configurationId = o.configurationId;
+    f.part = parts(o.partId, o.configurationId);
+    f.world = o.Rigid();
+    f.rootOccurrenceId = o.id;
+    return f;
+  };
+  const assembly::FlatInstance la = leaf(*oa), lb = leaf(*ob);
+  if (la.part == nullptr || lb.part == nullptr)
+    return std::nullopt;
+  glm::dvec3 sum(0.0);
+  size_t n = 0;
+  for (const std::vector<glm::dvec3>& toe : attach::WeldToes(
+           la, m.a.anchor.face, lb, m.b.anchor.face, attach::kJointTouchMm))
+    for (const glm::dvec3& p : toe) {
+      sum += p;
+      n++;
+    }
+  if (n == 0)
+    return std::nullopt;
+  return glm::dvec3(glm::inverse(lb.world) * glm::dvec4(sum / double(n), 1.0));
+}
+
 std::string OccurrenceList(const AssemblyDocument& asmDoc) {
   std::string out;
   for (const Occurrence& o : asmDoc.GetOccurrences())
@@ -861,8 +902,8 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
              ") has no free degree of freedom to hold");
     if (asmDoc.MateSuppressed(m->id))
       Refuse("hold: mate '" + m->name +
-             "' is suppressed in the active "
-             "configuration");
+             "' is suppressed in the configuration it is solved "
+             "under");
     held.insert(h.mate);
   }
 
@@ -902,6 +943,8 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
              (why.empty() ? std::string() : ": " + why));
     pj.localA = *fa;
     pj.localB = *fb;
+    if (m.joint)
+      pj.weldLocalB = WeldMiddle(asmDoc, m, parts);
     jointOf[m.id] = out.joints.size();
     out.joints.push_back(std::move(pj));
   }
@@ -994,7 +1037,7 @@ Prepared Prepare(const AssemblyDocument& asmDoc,
     if (it == bodyOf.end()) {
       const Occurrence* o = asmDoc.FindById(s.occurrence);
       Refuse(o ? "a load on occurrence '" + o->name +
-                     "', which the active configuration suppresses"
+                     "', which the configuration it is solved under suppresses"
                : "a load names occurrence " + std::to_string(s.occurrence) +
                      ", which is not a top-level occurrence here: " +
                      OccurrenceList(asmDoc));
@@ -1142,7 +1185,10 @@ Problem At(const Prepared& prepared,
     Joint j = pj.joint;
     const glm::dmat4 wa = world.at(j.a) * pj.localA;
     const glm::dmat4 wb = world.at(j.b) * pj.localB;
-    j.pointMm = glm::dvec3(wb[3]);
+    j.pointMm =
+        pj.weldLocalB
+            ? glm::dvec3(world.at(j.b) * glm::dvec4(*pj.weldLocalB, 1.0))
+            : glm::dvec3(wb[3]);
     j.axes = glm::dmat3(glm::normalize(glm::dvec3(wa[0])),
                         glm::normalize(glm::dvec3(wa[1])),
                         glm::normalize(glm::dvec3(wa[2])));
@@ -1575,6 +1621,60 @@ InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
 bool NeedsMass(const Request& r) {
   return r.gravity || r.accelerationG != glm::dvec3(0.0) || r.speedRpm ||
          r.speedMmS;
+}
+
+uint64_t CaseConfiguration(const AssemblyDocument& asmDoc,
+                           const ReactionCase& c) {
+  if (c.configuration)
+    return *c.configuration;
+  if (c.motionStudy != 0)
+    if (const MotionStudy* s = asmDoc.FindMotionStudyById(c.motionStudy))
+      if (s->configuration)
+        return *s->configuration;
+  return asmDoc.ActiveConfiguration();
+}
+
+std::unique_ptr<AssemblyDocument>
+UnderConfiguration(const AssemblyDocument& asmDoc, uint64_t configuration,
+                   const assembly::PartResolver& parts,
+                   const assembly::AssemblyResolver& asms, bool solvePose) {
+  if (configuration == asmDoc.ActiveConfiguration())
+    return nullptr;
+  const Configuration* named = nullptr;
+  if (configuration != 0) {
+    named = asmDoc.FindConfiguration(configuration);
+    if (named == nullptr) {
+      std::string have;
+      for (const Configuration& k : asmDoc.GetConfigurations())
+        have += (have.empty() ? "" : ", ") + std::to_string(k.id) + " (" +
+                k.name + ")";
+      Refuse("the case is solved under configuration " +
+             std::to_string(configuration) +
+             ", which the assembly does not have; configurations: " +
+             (have.empty() ? std::string("none") : have) + " (0 = the base)");
+    }
+  }
+  auto under = std::make_unique<AssemblyDocument>(asmDoc);
+  under->SetActiveConfigurationRaw(configuration);
+  if (solvePose) {
+    // Where the assembly stands under it: the solve starts from the pose
+    // it has now, so a configuration that only takes mates out stays put.
+    const assembly::SolveReport r = assembly::Solve(*under, parts, asms);
+    if (r.erroredMates > 0 || !r.loopsClosed) {
+      std::string which;
+      for (const Mate& m : under->GetMates())
+        if (MateErrored(m) && !under->MateSuppressed(m.id))
+          which += (which.empty() ? "" : ", ") + ("'" + m.name + "'");
+      Refuse(
+          "the assembly does not solve under configuration '" +
+          (named ? named->name : std::string("base")) + "'" +
+          (which.empty() ? std::string() : " (mates in error: " + which + ")") +
+          (r.loopsClosed
+               ? std::string()
+               : ", a loop left " + std::to_string(r.residualMm) + " mm open"));
+    }
+  }
+  return under;
 }
 
 SolvedCase SolveCase(const AssemblyDocument& asmDoc,
