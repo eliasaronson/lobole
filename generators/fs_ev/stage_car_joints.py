@@ -106,6 +106,7 @@ def main():
         d.call("set_active_part", part="Car")
     with st.step("systems: the accelerator's pivot"):
         s["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
+    with st.step("systems: the joints"):
         s["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)
         jr = SS.make_joints(d, D_sys, ids, "Car", systems)
         s["joints"] = len([r for r in jr if r.get("gap_mm") is not None])

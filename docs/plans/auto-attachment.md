@@ -28,6 +28,13 @@ rivnuts and heat-set inserts stay modelled bodies with tapped holes (a
 `through` joint ends at a `tapped` layer). `fs_bodywork.fasteners`
 becomes `fit_fastener {along}` on each panel's edge.
 
+The accelerator's pivot (`stage_systems.accelerator_pivot`, one drill
+and one bolt, 11.3 s) cannot move yet: `fit_fastener {through, holes:
+"drill"}` walks on past the far clevis into the brake pedal's 12 mm bore
+on the same axis and refuses it, and `far_end` is a hole's rim, which an
+undrilled clevis has none of. A far end the through path takes before
+drilling (a point or a grip) is the app's to add first.
+
 ## Files
 
 generators/fs_ev/fs_mount.py (`bolt`, `screw_length`, `drill`, `tap`,
