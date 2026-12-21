@@ -4,6 +4,7 @@
 #include "ui/UndoMemory.h"
 
 #include "common/Logger.h"
+#include "core/SolvedSketches.h"
 #include "core/fem/Calculix.h"
 #include "core/io/Serialization.h"
 #include "ui/AppState.h"
@@ -63,6 +64,8 @@ size_t StepBytes(const std::vector<ProjectVarSnapshot>& steps, size_t i) {
     n += sizeof(f) + HeapBytes(f.json);
   for (const auto& p : s.partParams)
     n += sizeof(p) + p.params.size() * sizeof(Parameter);
+  for (const auto& [part, sketches] : s.solved)
+    n += sketches->HeldBytes();
   // An import undone holds the documents it brought.
   if (s.imported)
     for (const PartSlot& held : s.imported->held)

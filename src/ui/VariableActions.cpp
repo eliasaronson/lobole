@@ -11,6 +11,7 @@
 #include "ui/RendererSync.h"
 #include "ui/RouteActions.h"
 
+#include "core/SolvedSketches.h"
 #include "core/Units.h"
 #include "ui/AppActionsInternal.h" // SharedBody / PartRenderCacheStore
 #include "ui/CamPanel.h"           // RefreshCamToolpaths (job undo)
@@ -811,6 +812,9 @@ void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
   // feature reading a variable this entry restores never sees the old table.
   std::vector<std::unique_ptr<Document::BulkEdit>> guards;
   std::set<Document*> guarded;
+  for (const auto& [part, sketches] : s.solved)
+    if (Document* d = PartDocById(state, part)) // the live part's sketches
+      sketches->PutBack(*d, /*lastEdit=*/false);
   for (const ProjectVarSnapshot::FeatureState& f : s.features) {
     // the live part: its authored features, not a placement of it
     Document* d = PartDocById(state, f.partId);
@@ -861,11 +865,32 @@ void PushProjectVarUndo(AppState& state, std::vector<Parameter> preEdit,
   s.stamp = NextActionStamp();
   s.docRefFrom = std::move(undoRefFrom);
   s.docRefTo = std::move(undoRefTo);
+  // Not a part in a BulkEdit (a batch): its sketches move once that ends.
+  for (const PartSlot& slot : state.parts)
+    if (const Document* d = PartDocById(state, slot.id);
+        d != nullptr && !d->InBulkEdit())
+      if (SolvedSketches at = SolvedSketches::Before(*d); !at.sketches.empty())
+        s.solved[slot.id] = std::make_shared<SolvedSketches>(std::move(at));
   state.projectVarHistory.undo.push_back(std::move(s));
   state.projectVarHistory.redo.clear();
   // The project's own content, saved in no document: a variable nothing
   // reads regenerates no part, so no stamp said it was unsaved.
   state.projectMetaDirty = true;
+}
+
+// The edit the last entry undoes has regenerated the parts: the entry keeps
+// the sketches it moved.
+void SettleUndoSketches(AppState& state) {
+  auto& solved = state.projectVarHistory.undo.back().solved;
+  std::erase_if(solved, [&](auto& entry) {
+    const Document* d = PartDocById(state, entry.first);
+    if (d == nullptr || d->InBulkEdit())
+      return true;
+    SolvedSketches now = *entry.second;
+    now.Settle(*d);
+    entry.second = std::make_shared<SolvedSketches>(std::move(now));
+    return entry.second->sketches.empty();
+  });
 }
 
 bool ApplyProjectVarUpdates(AppState& state,
@@ -890,6 +915,7 @@ bool ApplyProjectVarUpdates(AppState& state,
     }
   }
   SyncProjectScopeFor(state, ProjectScopeParts::Readers);
+  SettleUndoSketches(state);
   return true;
 }
 } // namespace
@@ -898,6 +924,8 @@ void PushProjectVarUndoWithFeatures(
     AppState& state, std::vector<ProjectVarSnapshot::FeatureState> features) {
   PushProjectVarUndo(state, state.projectParameters, {}, {});
   state.projectVarHistory.undo.back().features = std::move(features);
+  // Nothing settles this entry's sketches: the features it names hold them.
+  state.projectVarHistory.undo.back().solved.clear();
 }
 
 bool SetProjectVariable(AppState& state, const std::string& name,
@@ -931,6 +959,7 @@ bool RemoveProjectVariable(AppState& state, const std::string& name,
   // Refused above while anything reads it, so only a part reading it
   // through a same-named variable of its own (which shadows it) could.
   SyncProjectScopeFor(state, ProjectScopeParts::Readers);
+  SettleUndoSketches(state);
   return true;
 }
 
@@ -956,6 +985,7 @@ bool RenameProjectVariable(AppState& state, const std::string& oldName,
   RewriteAssemblyRefs(state, oldName, newName);
   RewriteRequirements(state, oldName, newName, 0);
   SyncProjectScope(state);
+  SettleUndoSketches(state);
   return true;
 }
 
@@ -971,6 +1001,7 @@ std::string SetProjectTable(AppState& state, lookuptable::Table table) {
   else
     state.projectTables.push_back(std::move(table));
   SyncProjectScope(state);
+  SettleUndoSketches(state);
   return {};
 }
 
@@ -1072,6 +1103,7 @@ std::string RemoveProjectTable(AppState& state, const std::string& name) {
   PushProjectVarUndo(state, state.projectParameters, {}, {});
   state.projectTables.erase(it);
   SyncProjectScope(state);
+  SettleUndoSketches(state);
   return {};
 }
 
@@ -1094,6 +1126,8 @@ ProjectVarSnapshot InvertProjectSnapshot(AppState& state,
   inv.docRefTo = entry.docRefFrom;
   inv.features = CurrentFeatureStates(state, entry.features);
   inv.partParams = CurrentPartParamStates(state, entry.partParams);
+  for (const auto& [part, sketches] : entry.solved)
+    inv.solved[part] = std::make_shared<SolvedSketches>(sketches->Reversed());
   return inv;
 }
 } // namespace
@@ -1483,6 +1517,7 @@ bool CommitFrameVarUpdates(
       }
     }
     SyncProjectScope(state);
+    SettleUndoSketches(state);
     return true;
   }
 
@@ -1510,6 +1545,7 @@ bool CommitFrameVarUpdates(
       partDoc->SetParameter(name, expr, cur ? cur->comment : std::string{});
     }
   }
+  SettleUndoSketches(state);
   solveFollowers();
   return true;
 }
@@ -1578,6 +1614,7 @@ bool ApplyVariableEdits(AppState& state,
 
   if (!projectEdits.empty())
     SyncProjectScope(state);
+  SettleUndoSketches(state);
 
   std::set<uint64_t> changed = std::move(localSlots);
   for (const LinkUpdate& u :

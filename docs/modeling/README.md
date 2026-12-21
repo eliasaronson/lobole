@@ -120,8 +120,10 @@ Topic pages:
    rebuild body for body after each kind of upstream edit. A baked open has no evaluations
    to return to, so the
    first edit and the first set back after it each rebuild. A sketch whose
-   solve moves its entities keys on what they were before the solve, so the
-   first regeneration after such a move is a miss once. The worm wheel also
+   solve moves its entities is solved until they hold still and then keyed
+   on where they ended (`Feature::RecordsWhatItIsKeyedOn`), which is what a
+   save writes, so the next regeneration hits and a saved part opens on its
+   bodies ([baked geometry](../versioning/README.md#baked-geometry)). The worm wheel also
    keeps its last few results by their exact inputs
    ([worm-gears.md](worm-gears.md#how-the-teeth-are-cut)).
 4. **Continue past failure.** A feature that fails records its error, adds

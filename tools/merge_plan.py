@@ -234,7 +234,8 @@ GUI_AREAS = [
     ("expressions and variables", [
         "src/core/Expression*", "src/core/ExprValue*", "src/core/Literals*",
         "src/core/LookupTable*", "src/core/Units*", "src/core/Angles*",
-        "src/core/AssemblyExprs*", "src/ui/Variable*", "src/ui/Literal*",
+        "src/core/AssemblyExprs*", "src/core/SolvedSketches*",
+        "src/ui/Variable*", "src/ui/Literal*",
         "src/ui/Expr*", "src/ui/LengthText*", "src/ui/TablesPanel*"],
      ["variables", "properties", "document"]),
     ("configurations", ["src/core/Configuration*",

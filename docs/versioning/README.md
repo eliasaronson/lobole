@@ -376,6 +376,13 @@ Consequences:
 - **A different OCC version loads the blob anyway**, with a log line.
   Rebuilding could reorder faces and move the element names that dimensions
   and mates reference; the geometry the author saw is the geometry loaded.
+- **The hash is of what the save writes.** A feature whose evaluation writes
+  into its own recipe is hashed after it: a sketch with a dimension on a
+  variable holds the solved positions, and hashed on the ones its solve
+  started from, a part saved after `set_variable`, or after that and an
+  undo, opened by rebuilding ("the recipe changed").
+  `tests/test_baked_geometry.cpp` ("A variable set and set back opens on
+  its baked geometry").
 - **Only the tip is stored.** The regeneration cache is seeded with
   hash-only placeholder entries (`RegenCacheEntry::bodiesValid == false`)
   plus the tip, none holding a clone of its feature, so a later regeneration

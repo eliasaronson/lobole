@@ -521,6 +521,7 @@ set(core_sources
     src/core/drawing/HarnessLayout.cpp
     src/core/io/Format.cpp
     src/core/Command.cpp
+    src/core/SolvedSketches.cpp
     src/core/Expression.cpp
     src/core/ExprValue.cpp
     src/core/LookupTable.cpp

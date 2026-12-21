@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/Document.h"
+#include "core/SolvedSketches.h"
 
 #include <nlohmann/json.hpp>
 
@@ -199,12 +200,14 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  size_t HeldBytes() const override { return m_oldSketches.HeldBytes(); }
 
 private:
   std::string m_name, m_expression, m_comment;
   // Prior definition, captured on Execute for Undo.
   bool m_existed = false;
   std::string m_oldExpression, m_oldComment;
+  SolvedSketches m_oldSketches; // where the ones it moved stood
 };
 
 // Deletes a parameter. Fails (see References()) if any expression still

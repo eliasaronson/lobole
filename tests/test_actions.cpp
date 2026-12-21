@@ -764,6 +764,74 @@ TEST_CASE("a tab's first visit bounds nothing exactly; its first look does",
   CHECK_FALSE(ui::CameraFitPending(state));
 }
 
+#ifdef HAVE_PLANEGCS
+// A project variable's undo puts back the sketches it moved, not only its
+// value, so a part set, undone, saved and opened is not built again.
+TEST_CASE("undoing a project variable leaves every part as it was",
+          "[actions][variables][baked]") {
+  namespace fs = std::filesystem;
+  ui::AppState state = MakeHeadlessState();
+  REQUIRE(ui::SetProjectVariable(state, "rise", "12", ""));
+  // A triangle with one dimension and no place of its own.
+  auto sk = std::make_unique<SketchFeature>("S", SketchPlane(PlaneType::XY));
+  using K = sketch::ConstraintKind;
+  const uint32_t a = sk->AddEntity(sketch::Line{{0, 0}, {40, 0}});
+  const uint32_t b = sk->AddEntity(sketch::Line{{40, 0}, {40, 10}});
+  const uint32_t c = sk->AddEntity(sketch::Line{{40, 10}, {0, 0}});
+  sk->constraints.push_back({K::Coincident, {b, 0}, {a, 1}});
+  sk->constraints.push_back({K::Coincident, {c, 0}, {b, 1}});
+  sk->constraints.push_back({K::Coincident, {c, 1}, {a, 0}});
+  sk->constraints.push_back({K::Horizontal, {a, 0}});
+  sk->constraints.push_back({K::Vertical, {b, 0}});
+  sketch::Constraint rise{K::Distance, {b, 0}, {b, 1}, 10.0};
+  rise.valueExpr = "rise";
+  sk->constraints.push_back(rise);
+  state.document->AddFeature(std::move(sk));
+  const uint64_t sketchId = state.document->GetFeature(0)->GetId();
+  state.document->AddFeature(std::make_unique<ExtrudeFeature>(
+      "Pad", sketchId, 5.0, ExtrudeMode::NewBody));
+  const auto recipe = [&] {
+    return DocumentIO::FeatureToJson(*state.document->GetFeature(0));
+  };
+  const nlohmann::json was = recipe();
+  REQUIRE(ui::SetProjectVariable(state, "rise", "31.7", ""));
+  const nlohmann::json set = recipe();
+  REQUIRE(set != was);
+  REQUIRE(ui::UndoProjectVars(state));
+  CHECK(recipe() == was);
+  CHECK(state.document->LastRegenStats().executed == 0);
+  REQUIRE(ui::RedoProjectVars(state));
+  CHECK(recipe() == set);
+  REQUIRE(ui::UndoProjectVars(state));
+  CHECK(recipe() == was);
+
+  const fs::path dir = fs::temp_directory_path() /
+                       ("designer_var_undo_" + std::to_string(::getpid())) /
+                       "undo.lob";
+  std::string error;
+  REQUIRE(ui::SaveProject(state, dir.string(), &error));
+  {
+    ui::AppState again = MakeHeadlessState();
+    REQUIRE(ui::OpenProject(again, dir.string(), &error));
+    CHECK(again.document->LastRegenStats().executed == 0);
+  }
+  fs::remove_all(dir.parent_path());
+
+  // A sketch edited since keeps the edit.
+  REQUIRE(ui::SetProjectVariable(state, "rise", "20", ""));
+  auto* sketch = dynamic_cast<SketchFeature*>(state.document->GetFeature(0));
+  REQUIRE(sketch != nullptr);
+  for (sketch::Entity& e : sketch->entities) {
+    auto& line = std::get<sketch::Line>(e);
+    line.a.x += 100.0;
+    line.b.x += 100.0;
+  }
+  state.document->Regenerate();
+  REQUIRE(ui::UndoProjectVars(state));
+  CHECK(std::get<sketch::Line>(sketch->entities[0]).a.x > 50.0);
+}
+#endif
+
 // What a listing without `bounds` must not do, counted: a box is kept once
 // it is computed, so after the first bounded listing both take the same time
 // and no clock tells them apart.

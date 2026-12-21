@@ -532,6 +532,15 @@ and folder edits ([ui](../ui/README.md#undo-of-tabs-and-folders)). Global
 undo routes to whichever of the two histories changed most recently (see
 `VariableActions.cpp`).
 
+Both put back where the sketches the edit moved stood, with the value
+(`SolvedSketches`, `src/core/SolvedSketches.h`). A sketch is solved from
+where it stands, so what its dimensions leave free does not come back with
+the value: a triangle with no place of its own stood 0.02 µm away after a
+set and an undo, and its part was built again. Put back, the part is the one
+it was, bit for bit, and the undo is served from the regeneration cache. A
+sketch edited since (from another tab, whose own steps a project undo passes
+over) keeps what it has.
+
 ## RPCs
 
 The RPCs are handled in `src/remote/RemoteProject.cpp`.

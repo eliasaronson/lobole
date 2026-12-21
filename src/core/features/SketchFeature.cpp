@@ -2751,6 +2751,7 @@ std::string OutsideModelSpace(const SketchPlane& plane,
 } // namespace
 
 bool SketchFeature::Execute(RegenContext& ctx) {
+  m_settled = false;
   if (faceRef.IsSet()) {
     const auto p = ResolveFacePlane(ctx, faceRef);
     if (!p) {
@@ -2905,6 +2906,11 @@ bool SketchFeature::Execute(RegenContext& ctx) {
   // With external geometry we always re-solve, so geometry constrained to the
   // (re-projected) references follows when the source moves.
   if (!exprDriven && external.empty()) {
+    // Nothing solved; a linked copy's positions are its source's.
+    m_settled = std::any_of(derived.begin(), derived.end(),
+                            [](const sketch::DerivedOp& op) {
+                              return op.kind == sketch::DerivedKind::LinkedCopy;
+                            });
     return true;
   }
   // Dimension values and expression-driven entity coordinates were already
@@ -2918,29 +2924,41 @@ bool SketchFeature::Execute(RegenContext& ctx) {
   // (docs/sketching/README.md#solving). Expression-driven coordinates are
   // already written into the entities, so they keep the one jump -- whose
   // result is still checked for a flip.
-  if (constraints.empty())
-    solver.Load(*this); // otherwise loaded above, from the same entities
-  std::vector<sketch::ValueChange> changes;
-  for (size_t k = 0; k < constraints.size(); k++) {
-    const sketch::Constraint& c = constraints[k];
-    if (!sketch::IsDimension(c.kind) || c.valueExpr.empty())
-      continue;
-    if (const auto from = sketch::MeasureDimension(entities, c))
-      if (*from != c.value)
-        changes.push_back({k, *from, c.value});
+  //
+  // Solved again until the positions hold still, as they do at once when the
+  // first solve moved nothing: a solve ends within its tolerance, and one
+  // from there may still take a last place. A sketch saved, opened and
+  // solved again is then the one that was saved.
+  constexpr int kSettlePasses = 4;
+  for (int pass = 0; pass < kSettlePasses && !m_settled; pass++) {
+    if (pass > 0 || constraints.empty())
+      solver.Load(*this); // otherwise loaded above, from the same entities
+    std::vector<sketch::ValueChange> changes;
+    for (size_t k = 0; k < constraints.size(); k++) {
+      const sketch::Constraint& c = constraints[k];
+      if (!sketch::IsDimension(c.kind) || c.valueExpr.empty())
+        continue;
+      if (const auto from = sketch::MeasureDimension(entities, c))
+        if (*from != c.value)
+          changes.push_back({k, *from, c.value});
+    }
+    const sketch::EditOutcome edit = solver.SolveValueEdit(changes);
+    if (!edit.Accepted()) {
+      if (pass > 0)
+        return true; // the first solve stands
+      // Keep the last good entity positions instead of failing the history —
+      // the conflict is the user's to resolve, downstream features can still
+      // consume the previous geometry — and say so, so the edit that caused
+      // it (set_variable's regen) names the sketch and the dimension.
+      const std::string why = edit.refusal + ", keeping the previous geometry";
+      SetWarning(GetWarning().empty() ? why : GetWarning() + "; " + why);
+      return true;
+    }
+    const std::vector<sketch::Entity> from = entities;
+    solver.WriteBack(entities);
+    RegenerateDerived();
+    m_settled = entities == from;
   }
-  const sketch::EditOutcome edit = solver.SolveValueEdit(changes);
-  if (!edit.Accepted()) {
-    // Keep the last good entity positions instead of failing the history —
-    // the conflict is the user's to resolve, downstream features can still
-    // consume the previous geometry — and say so, so the edit that caused
-    // it (set_variable's regen) names the sketch and the dimension.
-    const std::string why = edit.refusal + ", keeping the previous geometry";
-    SetWarning(GetWarning().empty() ? why : GetWarning() + "; " + why);
-    return true;
-  }
-  solver.WriteBack(entities);
-  RegenerateDerived();
   return true;
 }
 

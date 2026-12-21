@@ -652,10 +652,10 @@ public:
   // the inputs it ran on fix -- a direct edit records the fingerprint of an
   // imported face the first time it sees it. Document::Regenerate then
   // files the evaluation under the key the feature has after it, so the
-  // next regeneration hits. Not for a feature whose written value feeds its
-  // next evaluation (a sketch's solved positions solve again from where they
-  // ended): keyed afresh, that would serve the first solve where a load
-  // solves twice.
+  // next regeneration hits. A feature whose written value feeds its next
+  // evaluation (a sketch's solved positions solve again from where they
+  // ended) says so only once evaluating again changes nothing: keyed afresh
+  // before that, it would serve the first solve where a load solves twice.
   virtual bool RecordsWhatItIsKeyedOn() const { return false; }
 
   // The regeneration status `executed` was left with: error, warning and

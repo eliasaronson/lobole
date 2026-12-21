@@ -167,10 +167,15 @@ bool SetVariableCommand::Execute(Document& doc) {
   } else {
     m_existed = false;
   }
-  return doc.SetParameter(m_name, m_expression, m_comment);
+  m_oldSketches = SolvedSketches::Before(doc);
+  const bool ok = doc.SetParameter(m_name, m_expression, m_comment);
+  if (!doc.InBulkEdit()) // else they move when the bulk edit regenerates
+    m_oldSketches.Settle(doc);
+  return ok;
 }
 
 void SetVariableCommand::Undo(Document& doc) {
+  m_oldSketches.PutBack(doc, /*lastEdit=*/true);
   if (m_existed) {
     doc.SetParameter(m_name, m_oldExpression, m_oldComment);
   } else {

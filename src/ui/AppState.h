@@ -71,6 +71,7 @@ namespace fem {
 class AnalysisPartCache;
 }
 class Camera;
+struct SolvedSketches; // core/SolvedSketches.h
 class MeshRenderer;
 class OutlineRenderer;
 class RayTracingRenderer;
@@ -1232,6 +1233,9 @@ struct ProjectVarSnapshot {
     std::vector<Parameter> params;
   };
   std::vector<PartParamState> partParams;
+  // Where the sketches the edit moved stood, by part slot
+  // (docs/variables/README.md#undo).
+  std::map<uint64_t, std::shared_ptr<const SolvedSketches>> solved;
   // Set: the entry is a TAB edit (a rename, a folder verb), and applying it
   // puts back these names and folders and nothing else -- no variable is
   // touched, nothing regenerates (ui::TabLayoutUndo,

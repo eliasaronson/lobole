@@ -33,17 +33,20 @@ struct Point {
   glm::dvec2 p;
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const Point&) const = default;
 };
 struct Line {
   glm::dvec2 a, b;
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const Line&) const = default;
 };
 struct Circle {
   glm::dvec2 center;
   double radius;
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const Circle&) const = default;
 };
 // An arc runs **counter-clockwise** from `startAngle` to `endAngle` (radians,
 // measured from the +U axis) — the model is CCW-always; OCC's CW form is
@@ -56,6 +59,7 @@ struct Arc {
   double endAngle;
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const Arc&) const = default;
 };
 // A full ellipse: major axis is `rotation` radians from the +U axis, and
 // rMajor >= rMinor (a file saying otherwise is refused on load). `which` 0
@@ -70,6 +74,7 @@ struct Ellipse {
   double rotation;
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const Ellipse&) const = default;
 };
 // An elliptical arc: the ellipse (center, rMajor, rMinor, rotation) swept CCW
 // from `startParam` to `endParam` (the ellipse parameter t of the point
@@ -87,6 +92,7 @@ struct EllipseArc {
   double endParam;
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const EllipseArc&) const = default;
 };
 // A non-rational, clamped B-spline through its control `poles` (the
 // fitted-spline entity a parametric import carries; sketch phase L).
@@ -109,6 +115,7 @@ struct BSpline {
   uint32_t id = 0;
   bool construction = false;
   std::vector<double> knots; // last: positional initialisers exist
+  bool operator==(const BSpline&) const = default;
 };
 
 // A one-line text label (v137, docs/sketching/README.md#text): one entity,
@@ -132,6 +139,7 @@ struct Text {
   double spacing = 0.0; // extra tracking between characters, mm
   uint32_t id = 0;
   bool construction = false;
+  bool operator==(const Text&) const = default;
 };
 
 // UV of a text label's anchor (which 0) or box corner (which 1..4). Defined in
@@ -159,13 +167,13 @@ using Entity =
 // `widthPx`/`heightPx` are cached so sizing and calibration never need an image
 // decoder (headless builds have none).
 struct ReferenceImage {
-  uint32_t id = 0;              // stable within the sketch (1-based; 0 = none)
-  std::string asset;            // Document asset key for the pixel data
-  glm::dvec2 origin{0.0, 0.0};  // plane-UV of the image's (0,0) pixel corner
-  double rotation = 0.0;        // radians CCW about `origin`
-  double unitsPerPixel = 1.0;   // plane units per image pixel (the scale)
-  double opacity = 0.5;         // 0..1 blend over the sketch background
-  int widthPx = 0;              // cached pixel dimensions
+  uint32_t id = 0;             // stable within the sketch (1-based; 0 = none)
+  std::string asset;           // Document asset key for the pixel data
+  glm::dvec2 origin{0.0, 0.0}; // plane-UV of the image's (0,0) pixel corner
+  double rotation = 0.0;       // radians CCW about `origin`
+  double unitsPerPixel = 1.0;  // plane units per image pixel (the scale)
+  double opacity = 0.5;        // 0..1 blend over the sketch background
+  int widthPx = 0;             // cached pixel dimensions
   int heightPx = 0;
   bool hidden = false;
   // v166: drawn whenever its sketch is — not only while that sketch is being
@@ -557,7 +565,7 @@ inline glm::dvec2 ReflectPoint(glm::dvec2 p, glm::dvec2 a, glm::dvec2 b) {
   glm::dvec2 d = b - a;
   double len2 = glm::dot(d, d);
   if (len2 < 1e-12)
-    return p;                          // degenerate axis: identity
+    return p;                           // degenerate axis: identity
   double t = glm::dot(p - a, d) / len2; // projection param along the axis
   glm::dvec2 foot = a + t * d;
   return foot + (foot - p); // p mirrored through its foot on the axis
@@ -1100,6 +1108,13 @@ public:
   // good entity positions rather than failing the history.
   bool Execute(RegenContext&) override;
 
+  // The solve writes the positions it is keyed on. Solved until it holds
+  // still, the sketch solves again to the same bits, so it is keyed on what
+  // it wrote: keyed on where it started, the part's hash named a sketch no
+  // save writes, and a part whose variable had been set opened by
+  // rebuilding (docs/versioning/README.md#baked-geometry).
+  bool RecordsWhatItIsKeyedOn() const override { return m_settled; }
+
   void VisitFeatureRefs(const RefVisitor& visit) const override {
     visit(planeRef);           // a DatumPlane this sketch tracks
     VisitRefs(faceRef, visit); // ...or a body face it is attached to
@@ -1517,6 +1532,9 @@ private:
   // a tangent or curvature joined there; coincidences chained through the
   // end are kept between the others (DeleteEntity's repair).
   void DropEndRefs(uint32_t id, uint8_t which);
+
+  // The last Execute left positions that executing again would not move.
+  bool m_settled = false;
 };
 
 // Resolves a face ElementRef to a work plane (planar faces only): shared by

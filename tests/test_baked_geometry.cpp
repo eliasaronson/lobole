@@ -15,6 +15,7 @@
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/EdgeFlangeFeature.h"
+#include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
@@ -724,3 +725,93 @@ TEST_CASE("A thread-fitted Hole bakes with a matching chain hash on first save",
   CHECK(loaded->LastRegenStats().cached == 3);
   fs::remove_all(proj);
 }
+
+#ifdef HAVE_PLANEGCS
+namespace {
+
+// A plate whose outline is solved from the variables `w` and `theta`.
+std::unique_ptr<Document> MakeDrivenPlate() {
+  auto doc = std::make_unique<Document>();
+  doc->SetParameter("w", "40");
+  doc->SetParameter("theta", "30");
+  auto sk =
+      std::make_unique<SketchFeature>("Sketch1", SketchPlane(PlaneType::XY));
+  const uint32_t base = sk->AddEntity(sketch::Line{{0, 0}, {40, 0}});
+  const uint32_t leg = sk->AddEntity(sketch::Line{{0, 0}, {30, 20}});
+  const uint32_t close = sk->AddEntity(sketch::Line{{40, 0}, {30, 20}});
+  using K = sketch::ConstraintKind;
+  sk->constraints.push_back({K::Coincident, {leg, 0}, {base, 0}});
+  sk->constraints.push_back({K::Coincident, {close, 0}, {base, 1}});
+  sk->constraints.push_back({K::Coincident, {close, 1}, {leg, 1}});
+  sk->constraints.push_back({K::Horizontal, {base, 0}});
+  sk->constraints.push_back({K::Vertical, {close, 0}});
+  sketch::Constraint width{K::Distance, {base, 0}, {base, 1}, 40.0};
+  width.valueExpr = "w";
+  sk->constraints.push_back(width);
+  sketch::Constraint angle{K::Angle, {base, 0}, {leg, 0}, 0.5};
+  angle.valueExpr = "theta";
+  sk->constraints.push_back(angle);
+  doc->AddFeature(std::move(sk));
+  const uint64_t sketchId = doc->GetFeature(0)->GetId();
+  doc->AddFeature(std::make_unique<ExtrudeFeature>("Pad", sketchId, 5.0,
+                                                   ExtrudeMode::NewBody));
+  return doc;
+}
+
+} // namespace
+
+// The solve writes the sketch it is keyed on: the save wrote the solved
+// positions beside a hash of the ones the solve started from, and the open
+// rebuilt the part, "the recipe changed".
+TEST_CASE("A variable set and set back opens on its baked geometry",
+          "[baked][variables]") {
+  const fs::path proj = TempProject("baked-variable.lob");
+  const auto reopened = [&](const Document& doc) {
+    REQUIRE(testio::Save(doc, proj.string()));
+    auto loaded = testio::Load(proj.string());
+    REQUIRE(loaded != nullptr);
+    return loaded;
+  };
+  auto doc = MakeDrivenPlate();
+  REQUIRE(doc->GetBodies().size() == 1);
+  // As built, before any edit.
+  auto loaded = reopened(*doc);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  // Set.
+  loaded->SetParameter("w", "47.3");
+  loaded = reopened(*loaded);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  // Set and set back: the sketch has no place of its own, so it may stand
+  // elsewhere, and is saved as it stands.
+  loaded->SetParameter("w", "53.1");
+  loaded->SetParameter("w", "47.3");
+  loaded = reopened(*loaded);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  // Set and undone: exactly as it was.
+  const auto recipe = [&] {
+    nlohmann::json out = nlohmann::json::array();
+    for (const auto& f : loaded->GetFeatures())
+      out.push_back(DocumentIO::FeatureToJson(*f));
+    return out;
+  };
+  const nlohmann::json was = recipe();
+  const size_t tip = loaded->TipChainHash();
+  CommandStack commands;
+  REQUIRE(commands.Execute(std::make_unique<SetVariableCommand>("theta", "41"),
+                           *loaded));
+  const nlohmann::json set = recipe();
+  REQUIRE(set != was);
+  commands.Undo(*loaded);
+  CHECK(recipe() == was);
+  CHECK(loaded->TipChainHash() == tip);
+  commands.Redo(*loaded);
+  CHECK(recipe() == set);
+  CHECK(loaded->LastRegenStats().executed == 0); // both seen before
+  commands.Undo(*loaded);
+  CHECK(recipe() == was);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  loaded = reopened(*loaded);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  fs::remove_all(proj);
+}
+#endif
