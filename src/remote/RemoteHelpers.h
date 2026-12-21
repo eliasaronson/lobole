@@ -26,10 +26,12 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 class CommandStack;
+struct Occurrence;
 
 // Small helpers shared by the RemoteServer RPC domain modules (RemoteModeling,
 // RemoteMeasure, RemoteView, ...). Each module is
@@ -412,6 +414,9 @@ inline std::string KnownList(const std::vector<std::string>& known,
 // the first or the last -- an occurrence placed twice, a mate left "Mate",
 // two configurations given one name are all ordinary, and the one a loop
 // happened to stop at is plausible and wrong. `what` names the parameter.
+//
+// An OCCURRENCE is also named by its id as text ("4"), as a path into a
+// sub-assembly names each of its steps ("2/28"), when none has that name.
 template <class Range, class NameOf, class IdOf>
 auto UniqueNamed(Range& items, const std::string& name, const std::string& what,
                  NameOf nameOf, IdOf idOf) -> decltype(&*std::begin(items)) {
@@ -428,6 +433,13 @@ auto UniqueNamed(Range& items, const std::string& name, const std::string& what,
                              " are named '" + name + "' (ids " +
                              KnownList(ids, ids.size()) +
                              "), so the name does not say which: pass the id");
+  using Item = std::remove_cvref_t<decltype(*std::begin(items))>;
+  if constexpr (std::is_same_v<Item, Occurrence>)
+    if (!found && !name.empty() &&
+        name.find_first_not_of("0123456789") == std::string::npos)
+      for (auto& item : items)
+        if (std::to_string(idOf(item)) == name)
+          return &item;
   return found;
 }
 

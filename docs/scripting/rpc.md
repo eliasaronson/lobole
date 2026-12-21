@@ -514,7 +514,9 @@ A parameter that names an occurrence, a mate, a configuration, an exploded
 view, a frame or datum, or a body by NAME resolves to the one object called
 that, compared exactly. A JSON number is an id and a string is a name, so a
 feature named "3" is reached as `"3"` and feature 3 as `3`; a tab is the
-exception, tried as a name, then an id, then an index (above).
+exception, tried as a name, then an id, then an index (above). An
+occurrence is another: a string no occurrence is called, all digits, is its
+id, as each step of a path (`"2/28"`) is.
 
 Names are not unique: placing a part twice gives two occurrences with its
 name, every mate starts as "Mate", and nothing stops two configurations

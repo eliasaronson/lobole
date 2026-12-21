@@ -91,6 +91,33 @@ def main():
         r = d.call("measure", a={"occurrence": name},
                    b={"occurrence": "Right"}, distance_kind="minimum")
         expect(abs(r["distance"] - 30.0) < 1e-6, f"by unique names: {r}")
+
+        # An id as text is the occurrence too, as each step of a path is...
+        by_id = d.call("frame", occurrence=b)
+        expect(d.call("frame", occurrence=str(b)) == by_id,
+               "frame takes an id as text")
+        t = d.call("measure", a={"occurrence": str(a)},
+                   b={"occurrence": str(b)}, distance_kind="minimum")
+        expect(abs(t["distance"] - 30.0) < 1e-6, f"measure too: {t}")
+        t = d.call("check_insertion", a=str(a), b=str(b), entry="either",
+                   axis={"origin_mm": [0, 0, 0], "direction": [0, 0, 1]})
+        expect(t == d.call("check_insertion", a=a, b=b, entry="either",
+                           axis={"origin_mm": [0, 0, 0],
+                                 "direction": [0, 0, 1]}),
+               f"and check_insertion: {t}")
+        d.call("add_mate", a={"occurrence": str(a), "origin": True},
+               b={"occurrence": str(b), "origin": True})
+        try:
+            d.call("frame", occurrence="9999")
+            raise AssertionError("an id nothing has answered")
+        except RuntimeError as e:
+            expect("9999" in str(e), f"it is named: {e}")
+        # ...unless an occurrence is called that: the name is what was said.
+        d.call("rename_occurrence", occurrence=a, name=str(b))
+        got = d.call("frame", occurrence=str(b))
+        expect(got["origin"] == d.call("frame", occurrence=a)["origin"]
+               and got["occurrence"] == str(b),
+               f"a name comes before an id: {got}")
         print("name_ambiguity_smoke: OK")
     finally:
         app.terminate()
