@@ -903,8 +903,8 @@ note, and the note's own `text`/`fcf` are kept only as what it showed last
 (a different `text` or any `fcf` beside `gdt` is refused). A note whose id
 is gone from the part does not resolve, saying so. The sheet's own rules
 still hold: a frame drawn from the part names datums the sheet must carry
-as `datum` notes. A note without `gdt` is drawn as before (format vNEXT;
-golden `drawing/vNEXT-gdt-note`).
+as `datum` notes. A note without `gdt` is drawn as before (format v308;
+golden `drawing/v308-gdt-note`).
 
 `check_drawing` (`src/core/drawing/DrawingValidate.cpp`) reports stale
 views, dangling dimensions, views off the border or over the title block,
@@ -1048,7 +1048,7 @@ older).
   reordered, renamed, removed with what is on them and refused by name; a
   view moved with its folded family; both file forms; a one-sheet file read
   into "Sheet 1"; files naming a missing sheet refused; the
-  `v297-sheets` and `vNEXT-gdt-note` goldens (a `gdt` on a plain note
+  `v297-sheets` and `v308-gdt-note` goldens (a `gdt` on a plain note
   refused); overlaps only within a sheet; the title block's
   SHEET n / N; a three-sheet PDF as three pages at three sizes; and a
   projected rounded plate's DXF read back by the sketch importer

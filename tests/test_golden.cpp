@@ -867,7 +867,7 @@ void AssertTolerances(const Document& doc, const nlohmann::json& expect) {
   }
 }
 
-// Datum features and geometric tolerances (vNEXT): the letter on its face,
+// Datum features and geometric tolerances (v308): the letter on its face,
 // the frame on its faces with its zone, Ø, modifier and datums in order. A
 // frame reloaded against other datums is a different requirement on the
 // part, and the STEP file would carry it.

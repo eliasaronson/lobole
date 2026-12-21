@@ -46,7 +46,7 @@ void HashPartExtras(inputhash::Hasher& h, const Document& doc) {
     if (t.printedPress) // v179; only when set, so others keep their hash
       h.Str("printed_press");
   }
-  // Datum features and frames (vNEXT): only when there are any, so a part
+  // Datum features and frames (v308): only when there are any, so a part
   // without GD&T keeps its hash.
   if (!doc.GetDatumFeatures().empty() ||
       !doc.GetGeometricTolerances().empty()) {

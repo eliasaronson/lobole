@@ -287,7 +287,7 @@ struct DrawingNote {
   // holds it, then the mate's id -- [id] for one of the assembly's own.
   // `pos` is the middle of its reference line.
   std::vector<uint64_t> joint;
-  // Style Datum or Fcf only (vNEXT): the id of the part's datum feature or
+  // Style Datum or Fcf only (v308): the id of the part's datum feature or
   // geometric tolerance this note draws (docs/drawings/README.md
   // #a-note-on-a-model-frame). Resolved, its letter or frame is the part's
   // and `text`/`fcf` are not read; 0 = the note's own, as before.

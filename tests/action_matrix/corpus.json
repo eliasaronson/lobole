@@ -1362,9 +1362,9 @@
       "source": "tests/golden/v305-pick-counts.json"
     },
     {
-      "design": "golden/vNEXT-geometric-tolerances",
+      "design": "golden/v308-geometric-tolerances",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-geometric-tolerances.json"
+      "source": "tests/golden/v308-geometric-tolerances.json"
     },
     {
       "design": "generator/gear",

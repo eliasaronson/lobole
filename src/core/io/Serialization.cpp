@@ -420,7 +420,7 @@ json DocumentEnvelope(const Document& doc) {
       j["tolerances"].push_back(std::move(tj));
     }
   }
-  // Datum features and geometric tolerances (vNEXT), each omitted when
+  // Datum features and geometric tolerances (v308), each omitted when
   // empty, so a part without GD&T re-saves byte-identically.
   if (!doc.GetDatumFeatures().empty()) {
     j["datum_features"] = json::array();
@@ -1331,7 +1331,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     t.comment = tj.value("comment", std::string{});
     doc.RestoreTolerance(std::move(t));
   }
-  // Datum features and geometric tolerances (vNEXT): what the RPC refuses,
+  // Datum features and geometric tolerances (v308): what the RPC refuses,
   // the file refuses too, naming the entry -- a frame naming a letter the
   // part does not have would otherwise be written to STEP against nothing.
   for (const auto& dj : j.value("datum_features", json::array())) {
@@ -2997,7 +2997,7 @@ json DrawingNoteToJson(const DrawingNote& n) {
     j["dim"] = n.attachDim;
   if (n.style == NoteStyle::Weld) // v254
     j["joint"] = n.joint;
-  if (n.gdt != 0) // vNEXT: the part's datum feature or frame it draws
+  if (n.gdt != 0) // v308: the part's datum feature or frame it draws
     j["gdt"] = n.gdt;
   drawing::VisitNoteExprs(
       const_cast<DrawingNote&>(n),

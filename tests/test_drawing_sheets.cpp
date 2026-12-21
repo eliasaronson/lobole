@@ -319,13 +319,13 @@ TEST_CASE("Drawing golden loads and round-trips (v297 sheets)",
   fs::remove_all(tmp);
 }
 
-// vNEXT: a datum and an fcf note drawing the part's own datum feature and
+// v308: a datum and an fcf note drawing the part's own datum feature and
 // frame (docs/drawings/README.md#a-note-on-a-model-frame) keep the id they
 // draw through a save; a `gdt` on any other note is refused.
-TEST_CASE("Drawing golden loads and round-trips (vNEXT gdt notes)",
+TEST_CASE("Drawing golden loads and round-trips (v308 gdt notes)",
           "[drawing][serialization][golden]") {
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "drawing" / "vNEXT-gdt-note.json";
+                          "drawing" / "v308-gdt-note.json";
   REQUIRE(fs::exists(golden));
   const auto check = [](const DrawingDocument& dwg) {
     REQUIRE(dwg.NoteCount() == 2);

@@ -2030,7 +2030,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
           "set_weld_note {view, joint, shown: true} places one "
           "(docs/drawings/README.md#weld-notes)");
     std::string text = p.value("text", std::string{});
-    // A datum or a frame the PART holds, drawn from it (vNEXT,
+    // A datum or a frame the PART holds, drawn from it (v308,
     // docs/drawings/README.md#a-note-on-a-model-frame): its letter or frame
     // is the part's, read again each time the note is drawn.
     uint64_t gdt = 0;

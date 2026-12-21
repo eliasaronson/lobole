@@ -204,7 +204,7 @@ so the part and the sheet refuse the same things in the same words.
   `ClearToleranceCommand` for all three kinds, one id counter) restore
   ids.
 - Saved as `datum_features` and `geometric_tolerances` on the part (format
-  vNEXT, golden `vNEXT-geometric-tolerances`), each only when present.
+  v308, golden `v308-geometric-tolerances`), each only when present.
 - A STEP export writes them, with the size and distance tolerances, as
   semantic PMI ([PMI](../interchange/README.md#pmi)); a drawing's datum or
   fcf note may draw one (`gdt`,
