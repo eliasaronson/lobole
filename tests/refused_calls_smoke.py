@@ -255,7 +255,9 @@ def main():
             # import_parts' baseline reads a saved project holding a part
             # the open one does not have.
             d.call("add_part", name="Import me")
+            d.call("add_assembly", name="Import us")
             d.call("save_project", path=path("src.lob"))
+            d.call("delete_part", part="Import us")
             d.call("delete_part", part="Import me")
             d.call("set_active_part", part=part["name"])
             check("import_parts unknown part", "import_parts",
@@ -267,6 +269,16 @@ def main():
             check("import_parts missing path", "import_parts",
                   {"path": path("none.lob"), "parts": ["Import me"]},
                   needle="does not exist", tab=part["name"])
+            check("import_assembly unknown assembly", "import_assembly",
+                  {"path": path("src.lob"), "assembly": "Nope"},
+                  needle="its assemblies are", tab=part["name"])
+            check("import_assembly a part", "import_assembly",
+                  {"path": path("src.lob"), "assembly": "Import me"},
+                  needle="not an assembly", tab=part["name"])
+            check("import_assembly an empty prefix", "import_assembly",
+                  {"path": path("src.lob"), "assembly": "Import us",
+                   "prefix": ""},
+                  needle="`prefix` is empty", tab=part["name"])
             # The baselines must be the real thing, or the variants above
             # proved nothing: each one, as written, is accepted.
             for tab, method, base in baselines:

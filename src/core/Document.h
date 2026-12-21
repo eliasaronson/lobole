@@ -436,6 +436,22 @@ public:
     m_parameters = std::move(params);
   }
 
+  // Runs `rename` -- edits that only change what the recipe CALLS things: a
+  // project variable's name in its expressions, another document's id in a
+  // copy -- and files every evaluation under the keys the renamed recipe
+  // has, so nothing is built again for a new name
+  // (docs/assemblies/README.md#importing-an-assembly). The scope
+  // (SetProjectSymbols) may be changed inside `rename` too. False when the
+  // evaluations could not be kept: one of them was not this recipe's, or a
+  // value reads otherwise after it. Either way the caller regenerates, which
+  // then finds everything cached, or builds it.
+  bool RenameInPlace(const std::function<void()>& rename);
+  // Every expression text the document holds -- its variables', its
+  // features', its rules', its configurations' -- through `rewrite`. The
+  // caller regenerates.
+  void RewriteExprTexts(
+      const std::function<std::string(const std::string&)>& rewrite);
+
   // Rewrites references to `oldName` into `newName` in this document's feature
   // expressions, its local-parameter expressions and its
   // configurations' overrides (the name each overrides, and the texts),
@@ -1278,6 +1294,12 @@ private:
       m_selectiveCache;
   std::vector<SelectiveCacheKey> m_selectiveChain;
   bool RegenerateImpl(bool bumpVersionIfUnchanged);
+  // The regeneration chain (RegenerateImpl): what it starts from, feature
+  // i's link after `before` (its key text in `json`), and how many features
+  // the rollback bars let regenerate.
+  size_t ChainSeed() const;
+  size_t ChainLink(size_t before, size_t i, std::string* json) const;
+  size_t RegeneratedCount() const;
 
   uint64_t m_regenClock = 0;
   void EvictRegenCache();

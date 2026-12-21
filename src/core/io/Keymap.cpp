@@ -127,6 +127,8 @@ const Binding kDefaults[] = {
      "Ctrl+Shift+S"},
     {"file.import", Context::Global, "Import STEP / STL / BREP", "File",
      "Ctrl+I"},
+    {"file.import_assembly", Context::Global,
+     "Import an assembly from another project", "File", ""},
     {"file.export", Context::Global, "Export (STEP / STL / BREP)", "File", ""},
     // Ctrl+Shift+Z rides along as a fixed alternate: this app shipped both,
     // and dropping either would break somebody's hands.

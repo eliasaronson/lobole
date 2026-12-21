@@ -505,6 +505,8 @@ and `tests/test_sim_storage.cpp` gate it.
 way, read from their baked geometry rather than built, so each part's
 input hash here is the one it had there and a requirement checked on it
 reads current ([importing parts](../modeling/README.md#importing-parts)).
+`import_assembly {path, assembly}` copies an assembly with all it needs
+([importing an assembly](../assemblies/README.md#importing-an-assembly)).
 
 ### A name names one thing
 

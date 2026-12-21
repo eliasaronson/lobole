@@ -7,6 +7,7 @@
 #include "ui/ImportJob.h"
 #include "ui/MotionActions.h"
 #include "ui/OpenJob.h"
+#include "ui/ProjectImportJob.h"
 #include "ui/SimExport.h"
 #include "ui/SimulationView.h"
 #include "ui/StepExport.h"
@@ -1029,6 +1030,18 @@ void OpenProjectDialog(AppState& state) {
   }
 }
 
+void ImportAssemblyDialog(AppState& state) {
+  if (!NativeDialogsSafe())
+    return;
+  nfdu8char_t* outPath = nullptr;
+  if (InDialog([&] { return NFD_PickFolderU8(&outPath, nullptr); }) ==
+      NFD_OKAY) {
+    const std::string path(outPath);
+    NFD_FreePathU8(outPath);
+    OpenProjectImportWindow(state, path);
+  }
+}
+
 void OpenFileDialog(AppState& state) {
   // The single-file form Open Project's folder chooser cannot pick: a
   // document saved as one .json, a project's index.json, or unsaved work
@@ -1210,6 +1223,10 @@ void OpenFileDialog(AppState& state) {
 
 void OpenProjectDialog(AppState&) {
   LOG_WARN("Open Project requires nativefiledialog");
+}
+
+void ImportAssemblyDialog(AppState&) {
+  LOG_WARN("Import Assembly from Project requires nativefiledialog");
 }
 
 void ExportDialog(AppState&) { LOG_WARN("Export requires nativefiledialog"); }

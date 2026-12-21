@@ -1845,7 +1845,7 @@ static int RunHeadless(const CommandLineArgs& args) {
                             shotStats.hash);
     }
 
-    ui::AutosaveProject(g_App, autosaver, now);
+    ui::AutosaveProject(g_App, autosaver, now, /*slice=*/true);
     // Up to 2 ms for jobs and autosave; a request ends it at once.
     server.WaitForRequest(std::chrono::milliseconds(2));
   }
@@ -3208,7 +3208,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       if (std::string shot; remoteServer.WantsScreenshot(shot))
         remoteServer.ScreenshotDone(false, DeviceLostRefusal());
       ui::PollBackgroundJobs(g_App);
-      ui::AutosaveProject(g_App, autosaver, glfwGetTime());
+      ui::AutosaveProject(g_App, autosaver, glfwGetTime(),
+                          /*slice=*/true);
       if (lossQuestion) {
         const startup::Question::Answer answer = lossQuestion->Poll();
         if (answer == startup::Question::Answer::Restart) {
@@ -3312,7 +3313,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
             false, "the window is minimised, so nothing is drawn until it is "
                    "restored (a --headless instance draws with no window)");
       ui::PollBackgroundJobs(g_App);
-      ui::AutosaveProject(g_App, autosaver, glfwGetTime());
+      ui::AutosaveProject(g_App, autosaver, glfwGetTime(),
+                          /*slice=*/true);
       glfwWaitEventsTimeout(0.05);
       continue;
     }
@@ -3337,7 +3339,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     // g_App.document, so a multi-document project autosaved one part and an
     // assembly or drawing tab — where that pointer is null — autosaved
     // nothing at all.
-    ui::AutosaveProject(g_App, autosaver, glfwGetTime());
+    ui::AutosaveProject(g_App, autosaver, glfwGetTime(),
+                        /*slice=*/true);
     // Preferences: debounced so dragging a control is one write, and never
     // during GUI tests (they run on defaults and must not touch the
     // developer's config).

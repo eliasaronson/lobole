@@ -124,6 +124,7 @@ add_executable(designer_tests
     test_project_extension.cpp
     test_project_save_exact.cpp
     test_import_parts.cpp
+    test_import_assembly.cpp
     test_project_release.cpp
     test_projectmerge.cpp
     test_projectstamp.cpp
@@ -1602,6 +1603,15 @@ add_test(NAME import_parts_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/import_parts_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(import_parts_smoke PROPERTIES TIMEOUT 180)
+
+# import_assembly (docs/assemblies/README.md#importing-an-assembly): one
+# assembly brought twice and placed twice, each posed alone; its read runs off
+# the frame and a cancel of it changes nothing; undo is one step and is
+# refused while a copy is placed. Headless.
+add_test(NAME import_assembly_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/import_assembly_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(import_assembly_smoke PROPERTIES TIMEOUT 180)
 
 # lobole.stages (docs/scripting/sdk.md#staged-pipelines): skip-if-unchanged,
 # module traces with `rebuilt, unchanged` downstream short-circuit, param

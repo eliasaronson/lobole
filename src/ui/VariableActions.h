@@ -159,9 +159,12 @@ ProjectTableReferences(AppState& state, const std::string& name);
 void PushProjectVarUndoWithFeatures(
     AppState& state, std::vector<ProjectVarSnapshot::FeatureState> features);
 
-bool UndoProjectVars(AppState& state);
+// False, changing nothing and with `why` said, when the step is an import
+// whose documents something else has come to use
+// (docs/assemblies/README.md#undoing-an-import).
+bool UndoProjectVars(AppState& state, std::string* why = nullptr);
 
-bool RedoProjectVars(AppState& state);
+bool RedoProjectVars(AppState& state, std::string* why = nullptr);
 
 // Global Undo/Redo: route Ctrl+Z / Edit>Undo to whichever source — the active
 // tab's stack or the cross-tab project-var stack — was most recently mutated.
@@ -170,9 +173,10 @@ bool CanGlobalUndo(const AppState& state);
 
 bool CanGlobalRedo(const AppState& state);
 
-void GlobalUndo(AppState& state);
+// `why` is set when the step it would take is refused (UndoProjectVars).
+void GlobalUndo(AppState& state, std::string* why = nullptr);
 
-void GlobalRedo(AppState& state);
+void GlobalRedo(AppState& state, std::string* why = nullptr);
 
 struct ProjectVarUpdate {
   std::string name;

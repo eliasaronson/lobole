@@ -12,6 +12,7 @@
 #include "ui/DrawingActions.h"
 #include "ui/ImportActions.h" // StoreImportFiles
 #include "ui/MotionActions.h" // AdoptSavedMotionResults
+#include "ui/ProjectRead.h"
 #include "ui/RendererSync.h"
 #include "ui/SimRunActions.h"
 #include "ui/VariableActions.h"
@@ -263,6 +264,8 @@ void RemoveContainerForm(const std::filesystem::path& dir) {
   LOG_INFO("save: removed the container form's files from {}", dir.string());
 }
 
+} // namespace
+
 std::vector<req::Requirement>
 ReadRequirements(const std::filesystem::path& dir) {
   namespace fs = std::filesystem;
@@ -297,6 +300,8 @@ ReadRequirements(const std::filesystem::path& dir) {
             });
   return out;
 }
+
+namespace {
 
 // A lone part's file names no document id: it reopens with a fresh one, and
 // its requirements are re-pointed at it (AdoptProject). They fold into it
@@ -410,7 +415,6 @@ void AdoptStagedImports(AppState& state, const std::filesystem::path& dir) {
 }
 } // namespace
 
-namespace {
 bool SamePath(const std::string& a, const std::string& b) {
   if (a.empty() || b.empty())
     return false;
@@ -418,7 +422,6 @@ bool SamePath(const std::string& a, const std::string& b) {
   return std::filesystem::weakly_canonical(a, ec) ==
          std::filesystem::weakly_canonical(b, ec);
 }
-} // namespace
 
 static bool SaveProjectUnguarded(AppState& state, const std::string& path,
                                  std::string* error,
@@ -768,11 +771,9 @@ static bool WriteProject(AppState& state, const std::string& path,
   }
 }
 
-namespace {
-
 // Why a rebuilt part could not use its baked geometry, in the words the
 // progress modal and the status line show.
-std::string RebuildReason(DocumentIO::BakedGeometryOnDisk onDisk) {
+static std::string RebuildReason(DocumentIO::BakedGeometryOnDisk onDisk) {
   switch (onDisk) {
   case DocumentIO::BakedGeometryOnDisk::None:
     return "no saved geometry";
@@ -880,7 +881,7 @@ ReadSlot(const nlohmann::json& entry, size_t i,
 
 // Each document's id once, a whole number above 0: two documents with one
 // id are one document to every reference that names it.
-void RefuseDocumentIds(const nlohmann::json& docs) {
+static void RefuseDocumentIds(const nlohmann::json& docs) {
   std::set<uint64_t> seen;
   for (const auto& d : docs) {
     if (!d.is_object() || !d.contains("id"))
@@ -1048,7 +1049,7 @@ void WarmOpeningInputs(const Document& doc) {
 }
 
 // A document's fingerprint as SlotContentHash hashes it: 0 says "not known".
-uint64_t ContentHashOf(const std::string& fingerprint) {
+static uint64_t ContentHashOf(const std::string& fingerprint) {
   const uint64_t h = std::hash<std::string>{}(fingerprint);
   return h == 0 ? 1 : h;
 }
@@ -1127,8 +1128,6 @@ void WarmMateFrames(const std::vector<PartSlot>& slots) {
     }
   }
 }
-
-} // namespace
 
 static std::expected<LoadedProject, std::string>
 ReadProjectFolder(const std::string& path, OpenProgress* progress);
@@ -1871,382 +1870,6 @@ AdoptProjectResults(AppState& state, const std::string& path) {
   }
 
   return rows;
-}
-
-namespace {
-
-// "a, b and c", for a refusal that names what there is.
-std::string ListNames(const std::vector<std::string>& names) {
-  std::string out;
-  for (size_t i = 0; i < names.size(); i++) {
-    if (i != 0)
-      out += i + 1 == names.size() ? " and " : ", ";
-    out += "'" + names[i] + "'";
-  }
-  return out.empty() ? "none" : out;
-}
-
-// One part on its way in: its entry in the source, then its document.
-struct IncomingPart {
-  std::string name;
-  std::string folder;
-  uint64_t fromId = 0;
-  nlohmann::json entry; // container: its project.json entry
-  size_t index = 0;
-  std::unique_ptr<Document> doc;
-  bool rebuilt = false;
-  uint64_t id = 0; // in the open project
-};
-
-} // namespace
-
-std::expected<std::vector<ImportedPart>, std::string>
-ImportParts(AppState& state, const std::string& path,
-            const std::vector<std::string>& names) {
-  namespace fs = std::filesystem;
-  // Everything is read and checked before the open project changes: a
-  // refusal leaves it as it was
-  // (docs/scripting/rpc.md#a-refused-call-changes-nothing).
-  if (path.empty())
-    return std::unexpected("import_parts: `path` is required");
-  EnsureParts(state); // the tab in front has its slot, and its name
-  if (names.empty())
-    return std::unexpected("import_parts: `parts` names no part; list the "
-                           "name of each part to copy");
-  std::set<std::string> asked;
-  for (const std::string& n : names) {
-    if (n.empty())
-      return std::unexpected("import_parts: a name in `parts` is empty");
-    if (!asked.insert(n).second)
-      return std::unexpected("import_parts: '" + n +
-                             "' is listed twice in `parts`");
-    for (const PartSlot& slot : state.parts)
-      if (slot.name == n)
-        return std::unexpected(
-            "the open project already has a document named '" + n +
-            "'; rename it (rename_part) or delete it before importing "
-            "another under that name");
-  }
-  std::error_code ec;
-  if (!fs::exists(path, ec))
-    return std::unexpected("'" + path + "' does not exist");
-  if (!IsProjectPath(path))
-    return std::unexpected("'" + path +
-                           "' is not a Lobole project (.lob folder or .json "
-                           "file)");
-  const std::string root = NormalizeProjectPick(path);
-  if (!fs::exists(root, ec))
-    return std::unexpected("'" + path + "' does not exist");
-  if (Autosaver::IsUnsavedSlotPath(root) && fs::is_directory(root, ec))
-    return std::unexpected(
-        "unsaved work of several documents is not a project");
-
-  std::vector<IncomingPart> in;
-  std::map<uint64_t, std::string> sourceNames; // every document of the source
-  std::vector<Parameter> sourceParams;
-  SymbolTable sourceSymbols;
-  std::vector<lookuptable::Table> sourceTables;
-  const fs::path rootPath(root);
-  const bool container = fs::is_directory(rootPath, ec) &&
-                         fs::exists(rootPath / "project.json", ec);
-  try {
-    if (container) {
-      nlohmann::json index;
-      readctx::InFile("project.json", [&] {
-        std::ifstream f(rootPath / "project.json", std::ios::binary);
-        if (!f)
-          throw std::runtime_error("cannot be read");
-        index = readctx::ParseStrict(
-            std::string((std::istreambuf_iterator<char>(f)),
-                        std::istreambuf_iterator<char>()));
-        CheckProjectIndex(index);
-      });
-      nlohmann::json docs;
-      if (index.contains("documents")) {
-        docs = index.at("documents");
-      } else {
-        docs = nlohmann::json::array();
-        for (const auto& p : index.value("parts", nlohmann::json::array()))
-          docs.push_back(
-              {{"name", p.at("name")}, {"dir", p.at("dir")}, {"type", "part"}});
-      }
-      std::map<std::string, size_t> byName;
-      std::vector<std::string> partNames;
-      for (size_t i = 0; i < docs.size(); i++) {
-        const std::string name = docs[i].at("name").get<std::string>();
-        sourceNames[docs[i].value("id", static_cast<uint64_t>(i + 1))] = name;
-        byName.emplace(name, i);
-        if (docs[i].value("type", std::string("part")) == "part")
-          partNames.push_back(name);
-      }
-      for (const std::string& n : names) {
-        const auto it = byName.find(n);
-        if (it == byName.end())
-          return std::unexpected("'" + root + "' holds no part named '" + n +
-                                 "'; its parts are " + ListNames(partNames));
-        const nlohmann::json& entry = docs[it->second];
-        const std::string type = entry.value("type", std::string("part"));
-        if (type != "part")
-          return std::unexpected("'" + n + "' in '" + root + "' is " +
-                                 (type == "assembly" ? "an " : "a ") + type +
-                                 ", not a part; import_parts copies parts");
-        IncomingPart p;
-        p.name = n;
-        p.folder = entry.value("folder", std::string{});
-        p.fromId = entry.value("id", static_cast<uint64_t>(it->second + 1));
-        p.entry = entry;
-        p.index = it->second;
-        in.push_back(std::move(p));
-      }
-      EvaluateIndexScope(index, sourceParams, sourceSymbols);
-      sourceTables =
-          lookuptable::ListFromJson(index.value("tables", nlohmann::json()));
-    } else {
-      // A project of one part: named, as the open names it, after its file.
-      const std::string stem = rootPath.stem().string();
-      if (names.size() != 1 || names.front() != stem)
-        return std::unexpected(
-            "'" + root + "' is a project of one part, named '" + stem +
-            "' after its file: `parts` is [\"" + stem + "\"]");
-      IncomingPart p;
-      p.name = stem;
-      p.fromId = 1;
-      sourceNames[1] = stem;
-      in.push_back(std::move(p));
-    }
-  } catch (const std::exception& e) {
-    return std::unexpected(std::string(e.what()));
-  }
-
-  // The parts load side by side, as an open loads them, each from its baked
-  // geometry where that still matches its features.
-  std::vector<std::string> errors(in.size());
-  std::vector<readctx::LoadReport> drops(in.size());
-  const DocumentIO::ProjectScope scope{&sourceSymbols, &sourceParams};
-  parallel::For(in.size(), [&](size_t i) {
-    ArmOccSignalHandlers();
-    readctx::CollectDrops collect;
-    try {
-      if (container) {
-        std::string reason;
-        auto slot =
-            ReadSlot(in[i].entry, in[i].index, rootPath, &reason, scope);
-        if (!slot) {
-          errors[i] = slot.error();
-        } else {
-          in[i].doc = std::move(slot->doc);
-          in[i].rebuilt = !reason.empty();
-        }
-      } else {
-        auto r = DocumentIO::Load(root);
-        if (!r) {
-          errors[i] = r.error();
-        } else {
-          in[i].rebuilt = WasRebuilt(**r);
-          in[i].doc = std::move(*r);
-        }
-      }
-    } catch (const std::exception& e) {
-      errors[i] = e.what();
-    }
-    drops[i] = collect.Take();
-  });
-  for (size_t i = 0; i < in.size(); i++) {
-    if (!errors[i].empty())
-      return std::unexpected("part '" + in[i].name + "': " + errors[i]);
-    if (drops[i].Lossy())
-      return std::unexpected("part '" + in[i].name +
-                             "' does not read whole, and an import would "
-                             "lose what it drops: " +
-                             drops[i].Summary(/*lossyOnly=*/true));
-  }
-
-  // A lone part carries its project's variables, tables, templates,
-  // catalogues and requirements. Its variables stay with it as its own;
-  // its tables are checked as a project's are, below; the rest is the
-  // project's, not the part's.
-  if (!container) {
-    Document& d = *in.front().doc;
-    sourceTables = d.TakeTables();
-    (void)d.TakeTemplates();
-    (void)d.TakeCatalogs();
-    (void)d.TakeRequirementsRaw();
-  }
-
-  // What each part reads from outside itself must read the same here: a
-  // project variable the open project lacks or gives another value, a table
-  // it lacks or holds otherwise, would build a different part under the
-  // same name. Refused, naming it, never substituted.
-  const std::set<std::string> importing(names.begin(), names.end());
-  for (IncomingPart& p : in) {
-    Document& d = *p.doc;
-    for (const Parameter& v : sourceParams) {
-      if (d.FindParameter(v.name) != nullptr ||
-          d.FindParameterReferences(v.name).empty())
-        continue;
-      const double was = sourceSymbols.at(v.name);
-      const auto here = state.projectSymbols.find(v.name);
-      if (here == state.projectSymbols.end())
-        return std::unexpected(
-            "part '" + p.name + "' reads the project variable '" + v.name +
-            "' (" + v.expression +
-            "), which the open project does not have; set_variable it "
-            "first");
-      if (here->second != was)
-        return std::unexpected(
-            "part '" + p.name + "' reads the project variable '" + v.name +
-            "', which is " + std::to_string(was) + " where it comes from and " +
-            std::to_string(here->second) +
-            " in the open project; it would build another part");
-    }
-    for (const lookuptable::Table& t : sourceTables) {
-      bool reads = false;
-      for (const Parameter& v : d.GetParameters())
-        reads = reads || ExprReadsTable(v.expression, t.name);
-      d.ForEachExprText([&](const std::string&, const std::string& text) {
-        reads = reads || ExprReadsTable(text, t.name);
-      });
-      if (!reads)
-        continue;
-      const lookuptable::Table* here =
-          lookuptable::Find(state.projectTables, t.name);
-      if (here == nullptr || !(*here == t))
-        return std::unexpected(
-            "part '" + p.name + "' reads the table '" + t.name + "', which " +
-            (here == nullptr ? std::string("the open project does not have; "
-                                           "set_table it first")
-                             : std::string("the open project holds with "
-                                           "other cells")));
-    }
-    // References to other documents: a copy (Derived, a hole pattern's)
-    // names its source part, a route's output part its assembly.
-    if (d.SpringOwnerOf().IsSet()) {
-      const auto it = sourceNames.find(d.SpringOwnerOf().assembly);
-      return std::unexpected(
-          "part '" + p.name + "' is the output of a spring in assembly '" +
-          (it == sourceNames.end() ? std::string("?") : it->second) +
-          "', and is that spring's to write; import_parts copies parts");
-    }
-    if (d.RouteOwnerOf().IsSet()) {
-      const auto it = sourceNames.find(d.RouteOwnerOf().assembly);
-      return std::unexpected(
-          "part '" + p.name + "' is the output of a route in assembly '" +
-          (it == sourceNames.end() ? std::string("?") : it->second) +
-          "', and is that route's to write; import_parts copies parts");
-    }
-    for (const auto& f : d.GetFeatures()) {
-      uint64_t source = 0;
-      if (const auto* dv = dynamic_cast<const DerivedFeature*>(f.get()))
-        source = dv->sourcePart;
-      else if (const auto* hp =
-                   dynamic_cast<const HolePatternFeature*>(f.get());
-               hp && hp->copy)
-        source = hp->sourcePart;
-      if (source == 0)
-        continue;
-      const auto it = sourceNames.find(source);
-      if (it == sourceNames.end())
-        return std::unexpected("part '" + p.name + "': feature '" +
-                               f->GetName() +
-                               "' copies from a part its project no longer "
-                               "has (document " +
-                               std::to_string(source) + ")");
-      if (!importing.contains(it->second))
-        return std::unexpected("part '" + p.name + "': feature '" +
-                               f->GetName() + "' copies from '" + it->second +
-                               "', which `parts` does not list; import it "
-                               "too");
-    }
-    // One generated component per namespace and key
-    // (docs/scripting/rpc.md, claim_component).
-    if (d.Generator().is_object()) {
-      const std::string space = d.Generator().value("namespace", "");
-      const std::string key = d.Generator().value("key", "");
-      for (size_t i = 0; i < state.parts.size(); i++) {
-        const Document* other = SlotDoc(state, i);
-        if (other && other->Generator().is_object() &&
-            other->Generator().value("namespace", "") == space &&
-            other->Generator().value("key", "") == key)
-          return std::unexpected("part '" + p.name +
-                                 "' is the generated component " + space + "/" +
-                                 key + ", which '" + state.parts[i].name +
-                                 "' of the open project already is");
-      }
-    }
-  }
-
-  // Ids: each keeps its own where the open project never handed it out
-  // (at or above its allocator), else takes the next one. A lower id may
-  // still be named by a requirement or a simulation of a deleted document,
-  // which would then resolve to the import.
-  uint64_t next = state.nextPartId;
-  for (const IncomingPart& p : in)
-    if (p.fromId >= state.nextPartId)
-      next = std::max(next, p.fromId + 1);
-  std::set<uint64_t> kept;
-  std::map<uint64_t, uint64_t> moved; // source id -> new id
-  for (IncomingPart& p : in) {
-    if (p.fromId >= state.nextPartId && kept.insert(p.fromId).second) {
-      p.id = p.fromId;
-    } else {
-      p.id = next++;
-    }
-    moved[p.fromId] = p.id;
-  }
-  // The copies follow their sources to the new ids.
-  for (IncomingPart& p : in) {
-    bool remapped = false;
-    for (const auto& f : p.doc->GetFeatures()) {
-      if (auto* dv = dynamic_cast<DerivedFeature*>(f.get());
-          dv && dv->sourcePart != 0 &&
-          moved.at(dv->sourcePart) != dv->sourcePart) {
-        dv->sourcePart = moved.at(dv->sourcePart);
-        remapped = true;
-      } else if (auto* hp = dynamic_cast<HolePatternFeature*>(f.get());
-                 hp && hp->copy && hp->sourcePart != 0 &&
-                 moved.at(hp->sourcePart) != hp->sourcePart) {
-        hp->sourcePart = moved.at(hp->sourcePart);
-        remapped = true;
-      }
-    }
-    // In the open project's scope. With what it reads checked above, a part
-    // whose references did not move finds every feature cached.
-    p.doc->SetProjectSymbols(&state.projectSymbols);
-    p.doc->SetProjectParameters(&state.projectParameters);
-    const size_t tip = p.doc->TipChainHash();
-    p.doc->RegeneratePreservingUnchanged();
-    if (p.doc->TipChainHash() != tip) {
-      if (!remapped)
-        return std::unexpected(
-            "part '" + p.name +
-            "' builds differently in the open project than where it comes "
-            "from (something it reads has another value here)");
-      p.rebuilt = true;
-    }
-  }
-
-  // Nothing above changed the open project; from here it changes.
-  std::vector<ImportedPart> out;
-  for (IncomingPart& p : in) {
-    PartSlot slot;
-    slot.id = p.id;
-    slot.name = p.name;
-    slot.folder = p.folder;
-    slot.kind = DocKind::Part;
-    slot.doc = std::move(p.doc);
-    slot.commands = std::make_unique<CommandStack>();
-    slot.lastSavedVersion = 0; // never saved here
-    out.push_back({p.name, p.id, p.fromId, slot.doc->GetBodies().size(),
-                   p.rebuilt, p.folder});
-    if (!p.folder.empty() &&
-        std::find(state.tabFolders.begin(), state.tabFolders.end(), p.folder) ==
-            state.tabFolders.end())
-      state.tabFolders.push_back(p.folder);
-    state.parts.push_back(std::move(slot));
-  }
-  state.nextPartId = next;
-  state.projectMetaDirty = true;
-  return out;
 }
 
 std::string NormalizeProjectPick(const std::string& path) {
@@ -3062,7 +2685,8 @@ void SettleUnchangedDocuments(AppState& state) {
                             .string());
 }
 
-int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
+int AutosaveProject(AppState& state, Autosaver& autosaver, double now,
+                    bool slice) {
   namespace fs = std::filesystem;
   autosaver.NoteProject(state.projectPath,
                         state.projectGeneration + state.autosaveEpoch);
@@ -3091,8 +2715,20 @@ int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
   if (!autosaver.Due(now))
     return 0;
 
+  // Hundreds of documents dirty at once (an assembly just imported) are
+  // written a slice a frame by the loop: the interval stays due until every
+  // one is, and the next frame goes on with those not written yet.
+  constexpr int kSliceAtLeast = 16;
+  constexpr auto kSlice = std::chrono::milliseconds(30);
+  const auto began = std::chrono::steady_clock::now();
+  bool more = false;
   int written = 0;
   for (size_t i = 0; i < state.parts.size(); i++) {
+    if (slice && written >= kSliceAtLeast &&
+        std::chrono::steady_clock::now() - began > kSlice) {
+      more = true;
+      break;
+    }
     const uint64_t version = SlotVersion(state, i);
     const uint64_t saved = static_cast<int>(i) == state.activePart
                                ? state.lastSavedVersion
@@ -3116,7 +2752,8 @@ int AutosaveProject(AppState& state, Autosaver& autosaver, double now) {
     written++;
   }
   if (written > 0) {
-    autosaver.MarkSaved(now);
+    if (!more)
+      autosaver.MarkSaved(now);
     if (state.projectPath.empty())
       Autosaver::NoteSlotKind(); // the unsaved slot says who wrote it
     LOG_INFO("Autosaved {} document(s) to {}", written,

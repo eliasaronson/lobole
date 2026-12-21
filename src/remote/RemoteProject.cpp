@@ -56,6 +56,7 @@
 #include "ui/ImportJob.h"
 #include "ui/OpenJob.h"
 #include "ui/ProjectActions.h"
+#include "ui/ProjectImportJob.h"
 #include "ui/SimRunActions.h"
 #include "ui/VariableActions.h"
 #include "ui/ViewActions.h"
@@ -155,6 +156,26 @@ static constexpr MethodDoc ProjectMethods[] = {
      "(docs/modeling/README.md#importing-parts).",
      "path:string, parts:string[]", remote::NotInBatch,
      remote::Returns<ImportPartsAnswer>()},
+    {"import_assembly",
+     "Copy an assembly {path, assembly: name} from the saved project at "
+     "`path` into this one with all it needs: the parts and sub-assemblies "
+     "it places, the sources of their copies, its mates, relations, routes, "
+     "springs, studies and configurations, and the project variables, tables "
+     "and route types they read. Copies: nothing is shared with what is here "
+     "or with another import of the same file. When any name brought is taken "
+     "here, every one gets the same number behind it (`suffix`, variables "
+     "`variable_suffix`); `prefix` puts words before each instead, and is "
+     "refused where it does not free them. Read off the frame (the "
+     "import_project job), from saved geometry; one undo step. The tab in "
+     "front stays there: place it with add_occurrence. Returns `assembly` "
+     "{name, id}, the counts, `variables` as named here, `not_placed` (what "
+     "came for another reason than a placement, `because`), `left_behind` by "
+     "kind (drawings, jobs, simulations, requirements, unread variables...), "
+     "`unclaimed` generated parts, failed_features; {rows: true} adds "
+     "`documents`, every one with its id here and there "
+     "(docs/assemblies/README.md#importing-an-assembly).",
+     "path:string, assembly:string, prefix?:string, rows?:bool",
+     remote::NotInBatch, remote::Returns<ImportAssemblyAnswer>()},
     {"validation_revision",
      "Session revision of all model tabs, plus unresolved occurrence "
      "references. "
@@ -998,7 +1019,8 @@ public:
   Next Poll(ui::AppState& state, const RpcParams& p, json& answer) override {
     (void)p.at("path");
     if (!m_job) {
-      if (ui::OpenRunning(state) || ui::ImportRunning(state))
+      if (ui::OpenRunning(state) || ui::ImportRunning(state) ||
+          ui::ProjectImportRunning(state))
         return Next::Wait;
       std::string error;
       ui::OpenJobOptions options;
@@ -1061,6 +1083,155 @@ private:
   std::shared_ptr<ui::OpenJob> m_job;
   bool m_measured = false;
   std::shared_ptr<const std::atomic<bool>> m_landed;
+};
+
+// import_parts' and import_assembly's parameters.
+ui::ProjectImportRequest ImportRequestOf(const std::string& m,
+                                         const RpcParams& p, bool* rows) {
+  ui::ProjectImportRequest request;
+  request.path = p.at("path").get<std::string>();
+  if (m == "import_parts") {
+    request.parts = p.at("parts").get<std::vector<std::string>>();
+    return request;
+  }
+  request.assembly = p.at("assembly").get<std::string>();
+  if (request.assembly.empty())
+    throw std::runtime_error("import_assembly: `assembly` is empty; it is the "
+                             "name of an assembly in that project");
+  if (p.contains("prefix")) {
+    request.prefix = p.at("prefix").get<std::string>();
+    if (request.prefix.empty())
+      throw std::runtime_error("import_assembly: `prefix` is empty; leave it "
+                               "out to keep the names");
+  }
+  *rows = p.contains("rows") && p.at("rows").get<bool>();
+  return request;
+}
+
+json ProjectImportReply(const std::string& m,
+                        const ui::ProjectImportReport& report, bool rows) {
+  std::vector<OpenFailedFeature> failed;
+  for (const ui::ImportedFailure& f : report.failed)
+    failed.push_back({f.part, f.feature, f.id, f.error});
+  if (m == "import_parts") {
+    ImportPartsAnswer out;
+    out.path = report.path;
+    for (const ui::ImportedDocument& d : report.documents) {
+      ImportedPartRow row{d.name,   d.id,      d.fromId,
+                          d.bodies, d.rebuilt, std::nullopt};
+      if (!d.folder.empty())
+        row.folder = d.folder;
+      out.parts.push_back(std::move(row));
+    }
+    out.failed_features = std::move(failed);
+    if (const auto& f = out.failed_features; !f.empty())
+      out.warning = std::to_string(f.size()) +
+                    " feature(s) failed to build: " + f[0].part + " / " +
+                    f[0].feature + ": " + f[0].error +
+                    (f.size() > 1 ? " (failed_features lists every one)" : "");
+    return remote::Answer(out);
+  }
+  ImportAssemblyAnswer out{};
+  out.path = report.path;
+  out.assembly = {report.assembly, report.assemblyId, 0};
+  if (rows)
+    out.documents.emplace();
+  for (const ui::ImportedDocument& d : report.documents) {
+    const bool part = d.kind == ui::DocKind::Part;
+    (part ? out.parts : out.assemblies)++;
+    out.rebuilt += d.rebuilt ? 1 : 0;
+    if (d.id == report.assemblyId)
+      out.assembly.from_id = d.fromId;
+    ImportedDocumentRow row{};
+    row.name = d.name;
+    row.from_name = d.fromName;
+    row.id = d.id;
+    row.from_id = d.fromId;
+    row.type = part ? "part" : "assembly";
+    if (part) {
+      row.bodies = d.bodies;
+      row.rebuilt = d.rebuilt;
+    }
+    if (!d.folder.empty())
+      row.folder = d.folder;
+    if (!d.because.empty()) {
+      row.because = d.because;
+      out.not_placed.push_back(row);
+    }
+    if (rows)
+      out.documents->push_back(std::move(row));
+  }
+  out.prefix = report.prefix;
+  out.suffix = report.suffix;
+  out.variable_prefix = report.variablePrefix;
+  out.variable_suffix = report.variableSuffix;
+  out.variables = report.variables;
+  out.tables = report.tables;
+  out.route_types = report.routeTypes;
+  out.shared_route_types = report.sharedRouteTypes;
+  constexpr size_t kLeftNames = 20;
+  for (const auto& [kind, names] : report.leftBehind)
+    out.left_behind.push_back(
+        {kind, names.size(),
+         std::vector<std::string>(
+             names.begin(),
+             names.begin() + static_cast<std::ptrdiff_t>(
+                                 std::min(names.size(), kLeftNames)))});
+  out.unclaimed = report.unclaimed;
+  out.failed_features = std::move(failed);
+  out.warnings = report.warnings;
+  return remote::Answer(out);
+}
+
+// A parked import_parts or import_assembly: the project is read on the
+// `import_project` job and its documents land in the finish; answered then.
+// An open or another import is waited for first. Refused, changing nothing,
+// when the read refuses or the job is cancelled.
+class ProjectImportWait : public Parking {
+public:
+  ProjectImportWait(std::string method, ui::ProjectImportRequest request,
+                    bool rows)
+      : m_method(std::move(method)), m_request(std::move(request)),
+        m_rows(rows) {}
+  Next Poll(ui::AppState& state, const RpcParams& p, json& answer) override {
+    for (const char* key : {"path", "parts", "assembly", "prefix", "rows"})
+      (void)p.contains(key); // read when it parked
+    if (!m_job) {
+      if (ui::OpenRunning(state) || ui::ImportRunning(state) ||
+          ui::ProjectImportRunning(state))
+        return Next::Wait;
+      std::string error;
+      m_job = ui::StartProjectImport(state, m_request, &error);
+      if (!m_job)
+        throw std::runtime_error(m_method + ": " + error);
+    }
+    using Outcome = ui::ProjectImportJob::Outcome;
+    switch (m_job->outcome) {
+    case Outcome::Running:
+      return Next::Wait;
+    case Outcome::Cancelled:
+      throw std::runtime_error(m_method + ": the import from '" +
+                               m_request.path +
+                               "' was cancelled; nothing changed");
+    case Outcome::Failed:
+      throw std::runtime_error(m_job->error);
+    case Outcome::Landed:
+      break;
+    }
+    answer = ProjectImportReply(m_method, m_job->report, m_rows);
+    return Next::Answer;
+  }
+  std::string Waiting(const ui::AppState&) const override {
+    return m_job ? "the read of '" + m_request.path +
+                       "' (the `import_project` job)"
+                 : "an open or another import";
+  }
+
+private:
+  std::string m_method;
+  ui::ProjectImportRequest m_request;
+  bool m_rows = false;
+  std::shared_ptr<ui::ProjectImportJob> m_job;
 };
 
 // A parked import_step: answered when its job lands, refused when it is
@@ -1183,6 +1354,13 @@ std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
                                    : nullptr;
   if (std::unique_ptr<Parking> open = ParkOpenRequest(m, p))
     return open;
+  if (m == "import_parts" || m == "import_assembly") {
+    // A parameter of the wrong type throws here, and the handler, run in the
+    // frame instead, says so.
+    bool rows = false;
+    ui::ProjectImportRequest request = ImportRequestOf(m, p, &rows);
+    return std::make_unique<ProjectImportWait>(m, std::move(request), rows);
+  }
   if (m != "import_step" || !state.document)
     return nullptr; // without a part, the ordinary gate refuses it
   OffFrameImport slot;
@@ -1757,39 +1935,15 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     ui::MarkProjectOpened(state, path);
     return remote::Answer(OpenProjectAnswerOf(state, autosaveAvailable));
   }
-  if (m == "import_parts") {
-    const std::string path = p.at("path").get<std::string>();
-    const std::vector<std::string> names =
-        p.at("parts").get<std::vector<std::string>>();
-    auto imported = ui::ImportParts(state, path, names);
-    if (!imported)
-      throw std::runtime_error(imported.error());
-    ImportPartsAnswer out;
-    out.path = ui::NormalizeProjectPick(path);
-    for (const ui::ImportedPart& ip : *imported) {
-      ImportedPartRow row{ip.name,   ip.id,      ip.fromId,
-                          ip.bodies, ip.rebuilt, std::nullopt};
-      if (!ip.folder.empty())
-        row.folder = ip.folder;
-      out.parts.push_back(std::move(row));
-      for (size_t slot = 0; slot < state.parts.size(); slot++) {
-        const Document* d =
-            state.parts[slot].id == ip.id ? ui::SlotDoc(state, slot) : nullptr;
-        if (d == nullptr)
-          continue;
-        for (const auto& f : d->GetFeatures())
-          if (!f->GetError().empty())
-            out.failed_features.push_back(
-                {ip.name, f->GetName(), f->GetId(), f->GetError()});
-      }
-    }
-    if (const auto& failed = out.failed_features; !failed.empty())
-      out.warning =
-          std::to_string(failed.size()) +
-          " feature(s) failed to build: " + failed[0].part + " / " +
-          failed[0].feature + ": " + failed[0].error +
-          (failed.size() > 1 ? " (failed_features lists every one)" : "");
-    return remote::Answer(out);
+  if (m == "import_parts" || m == "import_assembly") {
+    // Synchronous only where a call cannot park (a dispatch made from a
+    // test); the queue parks it (ProjectImportWait).
+    bool rows = false;
+    const ui::ProjectImportRequest request = ImportRequestOf(m, p, &rows);
+    auto report = ui::ImportFromProject(state, request);
+    if (!report)
+      throw std::runtime_error(report.error());
+    return ProjectImportReply(m, *report, rows);
   }
   if (m == "checkpoint_create") {
     // A checkpoint is a NAMED VERSION of the whole project (F6): save, then

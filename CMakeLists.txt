@@ -524,6 +524,7 @@ set(core_sources
     src/core/LookupTable.cpp
     src/core/Literals.cpp
     src/core/Requirements.cpp
+    src/core/DocumentRefs.cpp
     src/core/PartMeasures.cpp
     src/core/DesignSweep.cpp
     src/core/Optimize.cpp
@@ -1134,6 +1135,8 @@ set(app_sources
     src/ui/ImportJob.cpp
     src/ui/FeatureBuildJob.cpp
     src/ui/OpenJob.cpp
+    src/ui/ProjectImport.cpp
+    src/ui/ProjectImportJob.cpp
     src/ui/UnsavedPrompt.cpp
     src/ui/FloatingWindow.cpp
     src/ui/SyncJob.cpp

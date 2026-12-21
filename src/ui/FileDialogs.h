@@ -16,6 +16,9 @@ namespace ui {
 // feature into the active part (ui::StartImport, which runs a STEP read
 // in the background behind a progress modal).
 void ImportFileDialog(AppState& state);
+// File > Import Assembly from Project...: a folder picker for the project,
+// then the window that asks which assembly (ui/ProjectImportJob.h).
+void ImportAssemblyDialog(AppState& state);
 void OpenReferenceImageDialog(AppState& state); // sketch underlay (v49)
 // Folder picker (projects are .lob folders): picking the project — or
 // anything inside it — opens it.

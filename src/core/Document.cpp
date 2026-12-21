@@ -853,6 +853,129 @@ size_t SuppressedDepKey(uint64_t featureId) {
 
 } // namespace
 
+size_t Document::ChainSeed() const {
+  size_t chain = 0x9e3779b97f4a7c15ull;
+  // The sheet-metal rules seed the chain rather than sitting in any one
+  // feature's JSON: every sheet feature reads the gauge, so changing it
+  // rebuilds all of them. Seeding is how "invalidate everything" is spelled
+  // in a chained cache — and the absent case must hash as absent, or a part
+  // that never was sheet metal would pick up a different tip hash and rebuild
+  // once for nothing.
+  if (m_sheetMetal) {
+    const sheet::SheetMetalRules& r = *m_sheetMetal;
+    chain = std::hash<std::string>{}(
+        std::to_string(chain) + "|sheet|" + r.material + "|" + r.gauge + "|" +
+        std::to_string(r.thickness) + "|" + std::to_string(r.bendRadius.value) +
+        "|" + std::to_string(r.kFactor.value) + "|" +
+        sheet::ReliefStyleName(r.reliefStyle) + "|" +
+        std::to_string(r.reliefWidth.value) + "|" +
+        std::to_string(r.reliefDepth.value));
+  }
+  return chain;
+}
+
+size_t Document::ChainLink(size_t before, size_t i, std::string* json) const {
+  // Fold in the active configuration's effective suppression: the feature
+  // JSON encodes only the authored `suppressed` flag, so a config that
+  // suppresses feature i (without changing any field value) must still move
+  // the cache divergence to i. Parameter overrides invalidate for free —
+  // they change the evaluated field values already baked into the JSON.
+  // What the feature contributes is KeyOf's (shared with ReplaceFeature).
+  // Reference images (v49) are cosmetic sketch underlays contributing no
+  // geometry — strip them from the hash input so toggling opacity / moving an
+  // image never invalidates the cache and rebuilds downstream features.
+  std::string text = KeyOf(*m_features[i], m_print, m_printSettings).dump();
+  const size_t h = std::hash<std::string>{}(
+      std::to_string(before) + text +
+      (EffectiveSuppressed(i) ? "|cfg-suppressed" : ""));
+  if (json != nullptr)
+    *json = std::move(text);
+  return h;
+}
+
+size_t Document::RegeneratedCount() const {
+  const int marker = EffectiveRollback();
+  return marker < 0 ? m_features.size()
+                    : std::min(m_features.size(), static_cast<size_t>(marker));
+}
+
+bool Document::RenameInPlace(const std::function<void()>& rename) {
+  const size_t upTo = RegeneratedCount();
+  const auto keys = [&] {
+    std::vector<size_t> out(upTo);
+    for (size_t i = 0; i < upTo; i++)
+      out[i] = ChainLink(i == 0 ? ChainSeed() : out[i - 1], i, nullptr);
+    return out;
+  };
+  // Every value an expression gives, in order: a rename moves none.
+  const auto values = [&] {
+    std::vector<double> out;
+    VisitDocumentExprs([&](const std::string&, const ExprSlot& slot) {
+      if (slot.Bound())
+        out.push_back(slot.Value());
+    });
+    return out;
+  };
+  const std::vector<size_t> was = keys();
+  const std::vector<double> valued = values();
+  // Only evaluations that are this recipe's: each filed under the key the
+  // recipe has now, on an object that holds it.
+  bool whole = m_unbuilt.empty() && m_bakedBodies.empty() &&
+               m_tipHash == (upTo > 0 ? was.back() : 0);
+  for (size_t i = 0; i < upTo && whole; i++)
+    whole = m_cache.contains(was[i]) && m_features[i]->DerivedFor() == was[i];
+
+  rename();
+  MarkEdited();
+  EvaluateParameters();
+  EvaluateDocumentExprs();
+  for (size_t i = 0; i < upTo; i++)
+    m_features[i]->VisitExprs(
+        [&](const ExprSlot& slot) { (void)EvaluateSlot(slot, m_symbols); });
+  if (!whole || values() != valued)
+    return false;
+
+  const std::vector<size_t> now = keys();
+  std::unordered_map<size_t, RegenCacheEntry> kept;
+  for (size_t i = 0; i < upTo; i++) {
+    RegenCacheEntry e = m_cache.at(was[i]);
+    // The clone a hit restores from says the old names.
+    // (An expression error stamped on the object since is not the
+    // evaluation's, so the clone keeps the old one's status.)
+    if (e.executed != nullptr) {
+      std::shared_ptr<Feature> renamed = m_features[i]->Clone();
+      renamed->CopyRegenStatus(*e.executed);
+      e.executed = std::move(renamed);
+    }
+    e.depKey = 0; // worked out again from the new key
+    m_features[i]->SetDerivedFor(now[i]);
+    kept.insert_or_assign(now[i], std::move(e));
+  }
+  m_cache = std::move(kept);
+  m_chain = now;
+  m_selectiveCache.clear();
+  m_selectiveChain.clear();
+  if (m_bodiesFromBlob != 0)
+    m_bodiesFromBlob = upTo > 0 ? now.back() : 0;
+  m_tipHash = upTo > 0 ? now.back() : 0;
+  return true;
+}
+
+void Document::RewriteExprTexts(
+    const std::function<std::string(const std::string&)>& rewrite) {
+  for (Parameter& p : m_parameters)
+    p.expression = rewrite(p.expression);
+  VisitDocumentExprs([&](const std::string&, const ExprSlot& slot) {
+    if (slot.Bound())
+      slot.Expr() = rewrite(slot.Expr());
+  });
+  for (Configuration& cfg : m_configurations)
+    for (auto& [name, expr] : cfg.parameterOverrides)
+      expr = rewrite(expr);
+  m_configurationsRevision++;
+  MarkEdited();
+}
+
 bool Document::Regenerate() { return RegenerateImpl(true); }
 
 bool Document::RegeneratePreservingUnchanged() { return RegenerateImpl(false); }
@@ -1181,10 +1304,7 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
 
   // Rollback bar: only the prefix regenerates; the tail keeps its params but
   // contributes nothing (and holds no stale errors).
-  const int marker = EffectiveRollback();
-  const size_t upTo =
-      marker < 0 ? m_features.size()
-                 : std::min(m_features.size(), static_cast<size_t>(marker));
+  const size_t upTo = RegeneratedCount();
   for (size_t i = upTo; i < m_features.size(); i++) {
     m_features[i]->ClearError();
     m_features[i]->ClearWarning();
@@ -1222,45 +1342,14 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
   // inputs all the way down, hence an identical evaluation, which a hit
   // restores (feature state included, Feature::CopyDerivedState).
   std::vector<size_t> hashes(upTo);
-  size_t chain = 0x9e3779b97f4a7c15ull;
-  // The sheet-metal rules seed the chain rather than sitting in any one
-  // feature's JSON: every sheet feature reads the gauge, so changing it
-  // rebuilds all of them. Seeding is how "invalidate everything" is spelled
-  // in a chained cache — and the absent case must hash as absent, or a part
-  // that never was sheet metal would pick up a different tip hash and rebuild
-  // once for nothing.
-  if (m_sheetMetal) {
-    const sheet::SheetMetalRules& r = *m_sheetMetal;
-    chain = std::hash<std::string>{}(
-        std::to_string(chain) + "|sheet|" + r.material + "|" + r.gauge + "|" +
-        std::to_string(r.thickness) + "|" + std::to_string(r.bendRadius.value) +
-        "|" + std::to_string(r.kFactor.value) + "|" +
-        sheet::ReliefStyleName(r.reliefStyle) + "|" +
-        std::to_string(r.reliefWidth.value) + "|" +
-        std::to_string(r.reliefDepth.value));
-  }
-  const size_t seed = chain;
+  const size_t seed = ChainSeed();
   std::vector<std::string> evalJson(upTo);
   // Feature i's link of the chain, from the link before it.
   const auto link = [&](size_t before, size_t i) {
-    // Fold in the active configuration's effective suppression: the feature
-    // JSON encodes only the authored `suppressed` flag, so a config that
-    // suppresses feature i (without changing any field value) must still move
-    // the cache divergence to i. Parameter overrides invalidate for free —
-    // they change the evaluated field values already baked into the JSON.
-    // What the feature contributes is KeyOf's (shared with ReplaceFeature).
-    // Reference images (v49) are cosmetic sketch underlays contributing no
-    // geometry — strip them from the hash input so toggling opacity / moving an
-    // image never invalidates the cache and rebuilds downstream features.
-    evalJson[i] = KeyOf(*m_features[i], m_print, m_printSettings).dump();
-    return std::hash<std::string>{}(
-        std::to_string(before) + evalJson[i] +
-        (EffectiveSuppressed(i) ? "|cfg-suppressed" : ""));
+    return ChainLink(before, i, &evalJson[i]);
   };
-  for (size_t i = 0; i < upTo; i++) {
-    chain = link(chain, i);
-    hashes[i] = chain;
-  }
+  for (size_t i = 0; i < upTo; i++)
+    hashes[i] = link(i == 0 ? seed : hashes[i - 1], i);
   m_tipHash = upTo > 0 ? hashes[upTo - 1] : 0;
   // A feature whose evaluation writes into what it is keyed on what its
   // inputs fix (Feature::RecordsWhatItIsKeyedOn: a direct edit records the

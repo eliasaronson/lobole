@@ -417,6 +417,8 @@ class App(_RpcSurface):
         "edit_in_context", "set_active_part", "claim_component", "update_component",
         "enter_simulation", "exit_simulation", "set_result_display",
         "set_mesh_display",
+        # Undoing an import takes its tabs away, the one in front with them.
+        "undo", "redo",
     ))
 
     def _inspection_call(self, method, params):

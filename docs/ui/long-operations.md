@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"body-measures"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"`, `"clip_route"`, `"route_edit"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"import_project"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"body-measures"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"`, `"clip_route"`, `"route_edit"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -107,6 +107,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `optimize` | best point evaluated so far, marked cancelled with `applied: false`; the model is never touched unless `apply: true` finished | `requirements/a_search_finds_the_design`, `design_sweep_smoke.py::test_optimize_cancel` |
 | `size_members` | the sizes reached so far, marked cancelled, `feasible: false`, `applied: false`; no Pipe is touched unless `apply: true` finished | `size_members_smoke.py::main` |
 | `import` | nothing: the part is unchanged and the read dropped; once it materializes it is not cancellable and lands whole | `import/a_mesh_import_runs_in_background`, `import_job_smoke.py::main` |
+| `import_project` | nothing: the open project, untouched; nothing moves in until the whole read is done and checked | `import_assembly_smoke.py::cancel_import`, `file/an_assembly_imported_from_a_project` |
 | `motion` | the leading samples whose every check landed, the result marked cancelled | `study_jobs_smoke.py::main` |
 | `motion-video` | the pose restored, no video file; the frames written stay in their folder | `motion_video_smoke.py::main` |
 | `open` | the open project, untouched: nothing in `AppState` changes until the adopt | `file/a_slow_open_shows_progress_and_cancels` |
@@ -549,6 +550,29 @@ A windowed open of a big assembly, or of a part of many bodies, starts a
 `fit-warm` job the same way (`ui::FitCameraOnOpen`): the exact boxes of its
 bodies, framed again on them when it lands
 ([assemblies](../assemblies/README.md#opening-a-big-assembly)).
+
+## Importing from a project
+
+`import_assembly`, `import_parts` and File > Import Assembly from Project...
+read another project as an `import_project` job (`src/ui/ProjectImportJob.{h,cpp}`),
+the two steps an open has:
+
+- `ReadProjectImport(request, target, progress)` is pure. `target`
+  (`TakeImportTarget`, taken on the main thread) is what the open project
+  holds: its tabs, folders, variables, tables, route types and the next id.
+  The read loads the documents side by side, wave by wave as the references
+  of one name the next, chooses names and ids, renames, evaluates and checks,
+  and warms what the first solve and the first frame would ask
+  (`src/ui/ProjectRead.h`, shared with the open).
+- `LandProjectImport(state, read)` moves the documents in, on the main thread.
+  It takes the target again and refuses when it has changed, since a name or
+  id chosen may no longer be free.
+
+The RPCs park on it (`ProjectImportWait`); a person's import shows the bar in
+the window it was started from. Cancel drops the read.
+
+A windowed app autosaves hundreds of new documents after a big import. Its
+loop writes them 30 ms a frame (`AutosaveProject`'s `slice`).
 
 ## Drawings: projection off the frame
 

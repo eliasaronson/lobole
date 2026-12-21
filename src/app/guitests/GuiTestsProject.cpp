@@ -24,6 +24,7 @@
 #include "ui/OpenJob.h"
 #include "ui/PanelTitles.h"
 #include "ui/ProjectActions.h"
+#include "ui/ProjectImportJob.h"
 #include "ui/RequirementsPanel.h"
 #include "ui/SceneOverlays.h"
 #include "ui/SelectionPipeline.h"
@@ -2607,6 +2608,97 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
         profileCircles += !c->construction && std::abs(c->radius - 4.0) < 1e-9;
     IM_CHECK_EQ(profileCircles, 1);
     s_App->editFeatureId = 0;
+  };
+
+  // File > Import Assembly from Project: the window lists the project's
+  // assemblies, a cancel while it reads brings nothing, and Import brings the
+  // chosen one with its part as one undo step
+  // (docs/assemblies/README.md#importing-an-assembly). The folder dialog is
+  // native, so the test starts where its answer arrives.
+  t = IM_REGISTER_TEST(engine, "file", "an_assembly_imported_from_a_project");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    namespace fs = std::filesystem;
+    const fs::path from =
+        fs::temp_directory_path() / "designer_import_from.lob";
+    fs::remove_all(from);
+    std::string err;
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    AddFixtureBox(ctx);
+    const uint64_t part = s_App->parts[0].id;
+    ui::AddAssembly(*s_App, "Unit A");
+    ui::AddAssembly(*s_App, "Unit B");
+    Occurrence o;
+    o.name = "Block";
+    o.partId = part;
+    s_App->assembly->AddOccurrence(o);
+    ctx->Yield();
+    IM_CHECK(ui::SaveProject(*s_App, from.string(), &err));
+
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)1);
+    const std::string window =
+        "//Import an assembly from a project###project_import/";
+    ui::OpenProjectImportWindow(*s_App, from.string());
+    IM_CHECK(WaitFor(ctx, "the import window", [&] {
+      return ctx->ItemExists((window + "###project_import_go").c_str());
+    }));
+    IM_CHECK_EQ(s_App->projectImport.assemblies.size(), (size_t)2);
+    ctx->ComboClick(
+        (window + "Assembly###project_import_assembly/**/Unit B").c_str());
+    IM_CHECK_EQ(s_App->projectImport.chosen, 1);
+
+    // Slow, then stopped: nothing came, and the window is still there.
+    ui::SetTestProjectImportHold(1000);
+    ctx->ItemClick((window + "###project_import_go").c_str());
+    IM_CHECK(WaitFor(ctx, "the stop button", [&] {
+      return ctx->ItemExists((window + "###project_import_stop").c_str());
+    }));
+    ctx->ItemClick((window + "###project_import_stop").c_str());
+    IM_CHECK(WaitFor(ctx, "the read to end",
+                     [&] { return !ui::ProjectImportRunning(*s_App); }));
+    ui::SetTestProjectImportHold(0);
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)1);
+
+    ctx->ItemInputValue((window + "###project_import_prefix").c_str(), "New ");
+    ctx->ItemClick((window + "###project_import_go").c_str());
+    IM_CHECK(WaitFor(ctx, "the import to land", [&] {
+      return s_App->parts.size() == 3 && s_App->projectImport.path.empty();
+    }));
+    IM_CHECK(ui::PartIdByName(*s_App, "New Unit B") != 0);
+    IM_CHECK(ui::PartIdByName(*s_App, "New Unit A") == 0);
+    IM_CHECK_EQ(s_App->activePart, 0);
+    ctx->Yield(2);
+    IM_CHECK(!ctx->ItemExists((window + "###project_import_go").c_str()));
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)1);
+
+    // An undo that is refused says why, and goes when it is closed.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Y);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)3);
+    ui::AddAssembly(*s_App, "Scene");
+    Occurrence used;
+    used.name = "Placed";
+    used.partId = ui::PartIdByName(*s_App, "New Unit B");
+    used.refKind = OccurrenceRef::Assembly;
+    s_App->assembly->AddOccurrence(used);
+    ui::SetActivePart(*s_App, 0);
+    ctx->Yield(2);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    const char* close = "//Not undone###undo_refused/###undo_refused_close";
+    IM_CHECK(
+        WaitFor(ctx, "the refusal", [&] { return ctx->ItemExists(close); }));
+    IM_CHECK(s_App->undoRefusal.find("'Placed'") != std::string::npos);
+    ctx->ItemClick(close);
+    ctx->Yield(2);
+    IM_CHECK(s_App->undoRefusal.empty());
+    IM_CHECK_EQ(s_App->parts.size(), (size_t)4);
+    fs::remove_all(from);
   };
 
   // Opening a project off the frame

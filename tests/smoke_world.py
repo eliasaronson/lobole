@@ -270,6 +270,9 @@ def outside_baselines(part, setup, out, cam):
         # written (a part the open project does not have).
         (part["name"], "import_parts",
          {"path": path("src.lob"), "parts": ["Import me"]}),
+        (part["name"], "import_assembly",
+         {"path": path("src.lob"), "assembly": "Import us",
+          "prefix": "Copy of "}),
         ("Asm", "export_bom", {"path": path("bom.csv")}),
         # Its one occurrence is grounded: one world body, no joint.
         ("Asm", "export_mjcf", {"path": path("a.xml")}),

@@ -4,6 +4,7 @@
 #include "ui/DockLayout.h"
 #include "ui/OpenJob.h"
 #include "ui/PanelTitles.h"
+#include "ui/ProjectImportJob.h"
 
 #include "common/Logger.h"
 
@@ -212,6 +213,8 @@ void BeginDockspace(AppState& state) {
   if (!UnsavedPromptUp(state)) {
     DrawImportModal(state);
     DrawOpenProjectModal(state);
+    DrawProjectImportWindow(state);
+    DrawUndoRefusal(state);
     DrawCamRefusalModal(state);
   }
 

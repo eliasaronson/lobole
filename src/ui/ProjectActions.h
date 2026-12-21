@@ -127,8 +127,12 @@ bool RevealItem(AppState& state, const std::string& document,
 // autosaved nothing at all, silently.
 //
 // A project that IS one document keeps the single-file sidecar unchanged.
-// Returns the number of documents written.
-int AutosaveProject(AppState& state, Autosaver& autosaver, double now);
+// Returns the number of documents written. With `slice` (the app's loops) a
+// call stops after 30 ms and the next goes on, so hundreds of documents are
+// written over several frames; without it every one is written before it
+// returns, which a flush needs.
+int AutosaveProject(AppState& state, Autosaver& autosaver, double now,
+                    bool slice = false);
 
 // Give the project a remote (F9 C2), and stop it committing built geometry
 // (F9 C4) — for one person the baked bodies make opening a load instead of a
@@ -238,27 +242,6 @@ struct AdoptedStudyRow {
 // missing or invalid `path` is refused before anything is installed.
 [[nodiscard]] std::expected<std::vector<AdoptedStudyRow>, std::string>
 AdoptProjectResults(AppState& state, const std::string& path);
-
-// One part ImportParts copied into the open project.
-struct ImportedPart {
-  std::string name;
-  uint64_t id = 0;     // its document id in the open project
-  uint64_t fromId = 0; // its document id in the project it came from
-  size_t bodies = 0;
-  // Its saved geometry could not be used (or a copied reference was
-  // renumbered), so features were built again rather than read.
-  bool rebuilt = false;
-  std::string folder;
-};
-
-// Copies the part documents named `names` from the saved project at `path`
-// into the open one (docs/modeling/README.md#importing-parts): features,
-// baked bodies, materials, mass and source, under the same names. Every
-// parameter, name and reference is checked before the open project changes,
-// so a refusal leaves it as it was. The tab in front stays in front.
-[[nodiscard]] std::expected<std::vector<ImportedPart>, std::string>
-ImportParts(AppState& state, const std::string& path,
-            const std::vector<std::string>& names);
 
 // The project root the loaders expect for any pick: the project.json inside a
 // container project, or any file or folder inside a .lob (or .dsgn),

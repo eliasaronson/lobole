@@ -417,6 +417,12 @@ const std::vector<Command>& Table() {
         "file.save_as", [](AppState&) { return FileDialogsAvailable(); },
         [](AppState& s) { SaveProjectDialog(s); });
     add("file.import", nullptr, [](AppState& s) { ImportFileDialog(s); });
+    add(
+        "file.import_assembly",
+        [](AppState& s) {
+          return FileDialogsAvailable() && !HasPendingFeature(s);
+        },
+        [](AppState& s) { ImportAssemblyDialog(s); });
     // A part with bodies, an assembly (visual export walks its occurrences),
     // or a drawing with views — and only where a system save dialog exists.
     add(
@@ -431,10 +437,10 @@ const std::vector<Command>& Table() {
 
     add(
         "edit.undo", [](AppState& s) { return CanGlobalUndo(s); },
-        [](AppState& s) { GlobalUndo(s); });
+        [](AppState& s) { GlobalUndo(s, &s.undoRefusal); });
     add(
         "edit.redo", [](AppState& s) { return CanGlobalRedo(s); },
-        [](AppState& s) { GlobalRedo(s); });
+        [](AppState& s) { GlobalRedo(s, &s.undoRefusal); });
     add("edit.preferences", nullptr,
         [](AppState& s) { s.settingsWindowOpen = true; });
     add("palette.open", nullptr,

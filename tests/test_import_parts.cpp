@@ -13,6 +13,7 @@
 #include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/ProjectActions.h"
+#include "ui/ProjectImport.h"
 #include "ui/VariableActions.h"
 
 #include <filesystem>

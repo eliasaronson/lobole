@@ -7,6 +7,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"  // RequestDrawingUpdate
 #include "ui/FeatureBuildJob.h" // FeatureBuildDoc, AnyFeatureBuildPending
+#include "ui/ProjectImport.h"   // the undo of an import
 #include "ui/RendererSync.h"
 #include "ui/RouteActions.h"
 
@@ -783,6 +784,28 @@ void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
     ApplyTabLayout(state, *s.layout);
     return;
   }
+  // An import from another project, taken out or put back whole. What it
+  // brought is read by nothing else (ImportStillUsedBy is asked first), so
+  // no other document regenerates.
+  if (s.imported) {
+    const bool here = !s.imported->here;
+    if (!here)
+      MoveImported(state, *s.imported, false);
+    state.projectParameters = s.params;
+    state.projectTables = s.tables;
+    state.projectTemplates = s.templates;
+    state.projectRouteTypes = s.routeTypes;
+    SymbolTable cells;
+    lookuptable::AddCellSymbols(state.projectTables, cells);
+    EvaluateParameterTable(state.projectParameters, state.projectSymbols,
+                           &cells, {});
+    for (size_t i = 0; i < state.parts.size(); i++)
+      if (Document* d = SlotDoc(state, i))
+        d->RefreshSymbols();
+    if (here)
+      MoveImported(state, *s.imported, true);
+    return;
+  }
   // A part whose features come back regenerates ONCE, after the project
   // table is evaluated: the guards defer it past SyncProjectScope, so a
   // feature reading a variable this entry restores never sees the old table.
@@ -1061,6 +1084,7 @@ ProjectVarSnapshot InvertProjectSnapshot(AppState& state,
     inv.layout = CaptureTabLayout(state);
     return inv;
   }
+  inv.imported = entry.imported;
   inv.params = state.projectParameters;
   inv.tables = state.projectTables;
   inv.templates = state.projectTemplates;
@@ -1074,9 +1098,28 @@ ProjectVarSnapshot InvertProjectSnapshot(AppState& state,
 }
 } // namespace
 
-bool UndoProjectVars(AppState& state) {
+bool UndoProjectVars(AppState& state, std::string* why) {
   if (state.projectVarHistory.undo.empty())
     return false;
+  // An import something else has come to use stays, its entry with it: taken
+  // out, it would leave an assembly placing nothing.
+  if (const ProjectVarSnapshot& top = state.projectVarHistory.undo.back();
+      top.imported)
+    if (const std::vector<std::string> used =
+            ImportStillUsedBy(state, *top.imported, top);
+        !used.empty()) {
+      std::string list;
+      for (size_t i = 0; i < used.size() && i < 3; i++)
+        list += (list.empty() ? "" : ", ") + used[i];
+      if (used.size() > 3)
+        list += " and " + std::to_string(used.size() - 3) + " more";
+      LOG_WARN("undo refused: the import is used by {}", list);
+      if (why != nullptr)
+        *why = "the last change is an import from another project, and " +
+               list + (used.size() == 1 ? " uses" : " use") +
+               " what it brought; remove that first";
+      return false;
+    }
   ProjectVarSnapshot entry = std::move(state.projectVarHistory.undo.back());
   state.projectVarHistory.undo.pop_back();
   state.projectVarHistory.redo.push_back(InvertProjectSnapshot(state, entry));
@@ -1085,9 +1128,21 @@ bool UndoProjectVars(AppState& state) {
   return true;
 }
 
-bool RedoProjectVars(AppState& state) {
+bool RedoProjectVars(AppState& state, std::string* why) {
   if (state.projectVarHistory.redo.empty())
     return false;
+  // A tab made since (add_part is no undo step) may have taken a name the
+  // import would bring back.
+  if (const ProjectVarSnapshot& top = state.projectVarHistory.redo.back();
+      top.imported && !top.imported->here)
+    for (const PartSlot& held : top.imported->held)
+      if (PartIdByName(state, held.name) != 0) {
+        LOG_WARN("redo refused: '{}' is another tab's name now", held.name);
+        if (why != nullptr)
+          *why = "it would bring back the document '" + held.name +
+                 "', and another has that name now; rename that one first";
+        return false;
+      }
   ProjectVarSnapshot entry = std::move(state.projectVarHistory.redo.back());
   state.projectVarHistory.redo.pop_back();
   state.projectVarHistory.undo.push_back(InvertProjectSnapshot(state, entry));
@@ -1179,7 +1234,7 @@ bool CanGlobalRedo(const AppState& state) {
          !state.projectVarHistory.redo.empty() ||
          ActiveTabTopRedoStamp(state) != 0;
 }
-void GlobalUndo(AppState& state) {
+void GlobalUndo(AppState& state, std::string* why) {
   const uint64_t proj = state.projectVarHistory.undo.empty()
                             ? 0
                             : state.projectVarHistory.undo.back().stamp;
@@ -1192,11 +1247,11 @@ void GlobalUndo(AppState& state) {
   }
   // Undo the most recent action: the larger stamp wins (stamps are unique).
   if (proj != 0 && proj > ActiveTabTopUndoStamp(state))
-    UndoProjectVars(state);
+    UndoProjectVars(state, why);
   else
     ActiveTabUndo(state);
 }
-void GlobalRedo(AppState& state) {
+void GlobalRedo(AppState& state, std::string* why) {
   uint64_t proj = state.projectVarHistory.redo.empty()
                       ? UINT64_MAX
                       : state.projectVarHistory.redo.back().stamp;
@@ -1214,7 +1269,7 @@ void GlobalRedo(AppState& state) {
     return;
   // Redo the action undone most recently: the SMALLER redo-top stamp wins.
   if (proj < tab)
-    RedoProjectVars(state);
+    RedoProjectVars(state, why);
   else
     ActiveTabRedo(state);
 }

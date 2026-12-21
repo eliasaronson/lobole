@@ -84,6 +84,7 @@ struct GLFWwindow;
 namespace ui {
 
 struct OpenJob;            // ui/OpenJob.h
+struct ProjectImportJob;   // ui/ProjectImportJob.h
 struct TopoJob;            // ui/TopoJob.h
 struct StudyJob;           // ui/TopoJob.h
 struct MeshJob;            // ui/TopoJob.h
@@ -1194,6 +1195,8 @@ struct TabLayout {
   bool operator==(const TabLayout&) const = default;
 };
 
+struct ImportedDocuments; // ui/ProjectImport.h
+
 struct ProjectVarSnapshot {
   std::vector<Parameter> params; // the project table to restore when applied
   // The project tables, restored with the variables: a table edit is a
@@ -1231,6 +1234,11 @@ struct ProjectVarSnapshot {
   // touched, nothing regenerates (ui::TabLayoutUndo,
   // docs/ui/README.md#undo-of-tabs-and-folders).
   std::optional<TabLayout> layout;
+  // Set: the entry is an import from another project, and applying it takes
+  // the documents it brought out of the project or puts them back, with the
+  // variables, tables and route types above (ui/ProjectImport.h). Shared by
+  // the entry and its inverse: the documents are in one place.
+  std::shared_ptr<ImportedDocuments> imported;
 };
 struct ProjectVarHistory {
   std::vector<ProjectVarSnapshot> undo;
@@ -2912,6 +2920,19 @@ struct AppState {
   // the modal shows until it is closed.
   std::shared_ptr<OpenJob> openJob;
   std::string openError;
+  // File > Import Assembly from Project (ui/ProjectImportJob.h): the project
+  // picked, what it holds, and the import running for it.
+  struct ProjectImportWindow {
+    std::string path; // empty: closed
+    std::vector<std::string> assemblies;
+    int chosen = 0;
+    std::string prefix;
+    std::string error; // the last try's, shown until the next
+  } projectImport;
+  std::shared_ptr<ProjectImportJob> projectImportJob;
+  // Why the last undo or redo a person asked for was refused, shown until
+  // it is closed.
+  std::string undoRefusal;
   // How many parts the last open had to REBUILD because their baked geometry
   // could not be used, and why. Kept until the project is saved -- a save
   // re-bakes -- so the menu bar can say that saving makes the next open a

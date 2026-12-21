@@ -432,6 +432,63 @@ struct ImportPartsAnswer {
 };
 LOBOLE_RESULT(ImportPartsAnswer, path, parts, failed_features, warning)
 
+// import_assembly: the assembly here, how many documents came with it, what
+// their names were given, the project's own things they read (each by its
+// name here), and what stayed, by kind.
+struct ImportedAssemblyRow {
+  std::string name;
+  uint64_t id;
+  uint64_t from_id;
+};
+LOBOLE_RESULT(ImportedAssemblyRow, name, id, from_id)
+
+struct ImportedDocumentRow {
+  std::string name;
+  std::string from_name;
+  uint64_t id;
+  uint64_t from_id;
+  std::string type; // "part" or "assembly"
+  std::optional<uint64_t> bodies;
+  std::optional<bool> rebuilt;
+  std::optional<std::string> folder;
+  std::optional<std::string> because;
+};
+LOBOLE_RESULT(ImportedDocumentRow, name, from_name, id, from_id, type, bodies,
+              rebuilt, folder, because)
+
+struct ImportLeftRow {
+  std::string kind;
+  uint64_t count;
+  std::vector<std::string> names; // the first of them
+};
+LOBOLE_RESULT(ImportLeftRow, kind, count, names)
+
+struct ImportAssemblyAnswer {
+  std::string path;
+  ImportedAssemblyRow assembly;
+  uint64_t parts;
+  uint64_t assemblies;
+  uint64_t rebuilt;
+  std::string prefix;
+  std::string suffix;
+  std::string variable_prefix;
+  std::string variable_suffix;
+  std::vector<std::string> variables;
+  std::vector<std::string> tables;
+  std::vector<std::string> route_types;
+  std::vector<std::string> shared_route_types;
+  std::vector<ImportedDocumentRow> not_placed;
+  std::optional<std::vector<ImportedDocumentRow>> documents;
+  std::vector<ImportLeftRow> left_behind;
+  std::vector<std::string> unclaimed;
+  std::vector<OpenFailedFeature> failed_features;
+  std::vector<std::string> warnings;
+};
+LOBOLE_RESULT(ImportAssemblyAnswer, path, assembly, parts, assemblies, rebuilt,
+              prefix, suffix, variable_prefix, variable_suffix, variables,
+              tables, route_types, shared_route_types, not_placed, documents,
+              left_behind, unclaimed, failed_features, warnings)
+
 // checkpoint_create: a named version (`ref`, the project in git) or, with
 // no git, a snapshot of the active part (`path`, `part_only`).
 struct CheckpointCreated {

@@ -583,7 +583,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "(reading what a setup's earlier setups left before its playback opens, "
      "for the panel's Simulate or a waiting cam_simulate), `sync` (git "
      "fetch/push/clone), `topo`, `study` (a FEM solve), `mesh`, `import`, "
-     "`motion`, `motion-video` (export_motion_video), `open` (a "
+     "`import_project` (import_parts, import_assembly), `motion`, "
+     "`motion-video` (export_motion_video), `open` (a "
      "project opening), `requirements` (check_requirements, async or "
      "what a synchronous one is waiting for), `check` "
      "(check_topology), `job-warm` (framing the job tabs after an open), "
@@ -3245,7 +3246,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // gave back, in the call that gave it, so a caller checking an undo
     // (tools/action_matrix.py) needs no get_state after it.
     const auto pre = remote::BodyDigestOf(state.document.get());
-    ui::GlobalUndo(state);
+    std::string refused;
+    ui::GlobalUndo(state, &refused);
+    if (!refused.empty())
+      throw std::runtime_error("undo: " + refused);
     remote::UndoAnswer out;
     out.can_undo = ui::CanGlobalUndo(state);
     remote::StepOf(state, out, pre);
@@ -3253,7 +3257,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   }
   if (m == "redo") {
     const auto pre = remote::BodyDigestOf(state.document.get());
-    ui::GlobalRedo(state);
+    std::string refused;
+    ui::GlobalRedo(state, &refused);
+    if (!refused.empty())
+      throw std::runtime_error("redo: " + refused);
     remote::RedoAnswer out;
     out.can_redo = ui::CanGlobalRedo(state);
     remote::StepOf(state, out, pre);

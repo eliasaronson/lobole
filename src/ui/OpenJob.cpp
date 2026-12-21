@@ -8,6 +8,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/ImportJob.h" // ImportRunning
 #include "ui/ProjectActions.h"
+#include "ui/ProjectImportJob.h" // ProjectImportRunning
 #include "ui/RouteActions.h"
 #include "ui/Widgets.h" // DrawJobProgress
 
@@ -80,7 +81,8 @@ std::shared_ptr<OpenJob> RunningOpen(const AppState& state) {
 
 bool StartOpenProject(AppState& state, const std::string& path,
                       std::string* error, const OpenJobOptions& options) {
-  if (OpenRunning(state) || ImportRunning(state)) {
+  if (OpenRunning(state) || ImportRunning(state) ||
+      ProjectImportRunning(state)) {
     if (error)
       *error = OpenRunning(state) ? "a project is already being opened"
                                   : "an import is running";

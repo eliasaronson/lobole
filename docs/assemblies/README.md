@@ -3597,6 +3597,111 @@ drives the job on a small assembly (threshold one body): the starting frame
 draws nothing, later frames place the same instances a whole sync makes, a
 reader's sync finishes it, and leaving the tab lets it go.
 
+## Importing an assembly
+
+`import_assembly {path, assembly, prefix?, rows?}`, and File > Import Assembly
+from Project... (`file.import_assembly`), copy an assembly out of another
+saved project into the open one, with everything it needs to work as it did
+there. [`import_parts`](../modeling/README.md#importing-parts) is the same
+code for parts on their own (`src/ui/ProjectImport.{h,cpp}`). (A STEP file's
+assembly is [another import](../interchange/README.md#importing-an-assembly).)
+What comes is a copy: it keeps no link to the file, and shares nothing with
+what is here or with another import of the same file. Three imports of one
+car are three cars, each with its own variables and its own pose.
+
+The tab in front stays in front. Place the assembly with `add_occurrence`
+(in the SDK, `app.assembly(r["assembly"]["id"])` opens it),
+and move it, its mates and what is inside it with
+[display poses](#display-poses) or [flexible placements](#flexible-sub-assemblies).
+
+**What comes** is every document the assembly reaches by a document id:
+
+| from | to |
+|---|---|
+| an occurrence, a route, a spring | the part or sub-assembly it places or writes |
+| a relation | the part whose thread or cam profile it reads |
+| a Derived copy, a hole pattern's copy | its source part, placed or not |
+| an Opening feature, a swept volume, a route's or spring's part | the assembly that writes it or that it reads |
+
+`docrefs::Visit` (`src/core/DocumentRefs.h`) is the one walk over those ids;
+a new field that holds one is added there, and
+`tests/test_import_assembly.cpp` scans the headers for one that was not. A
+document that came for another reason than a placement is in the answer's
+`not_placed`, with `because`: importing a panel whose opening the car's
+assembly cuts brings the car. Each document comes whole: features, baked
+bodies, materials, looks, assets, configurations, mates with their values
+and limits, relations, routes with their solved runs, springs, motion
+studies and their results, exploded views, mass items, reaction cases, cuts,
+the assembly sequence. An imported file is kept in the part
+([the file is kept in the document](../interchange/README.md#the-file-is-kept-in-the-document)),
+so the source may move or go.
+
+With them come the project's own things they read: its variables, and those
+these read; its tables; its route types. **What stays** is answered by kind in
+`left_behind`: the other parts and assemblies, drawings, CAM jobs,
+simulations, requirements (clearance assertions of an older file with them),
+studies of an older file, unread variables, templates and catalogs.
+
+**Names never merge.** When any tab, variable, table or route type brought
+has a name that is taken here, every name brought gets one number behind it,
+the lowest that frees them all: `rim 2`, `rail_len_2`. The answer's `suffix`
+and `variable_suffix` say which, so a name there is found here without a
+table. `prefix` puts words before every name instead (`"Car A: "`, and
+`Car_A_` for a variable), and is refused when a name is still taken.
+Expressions, configurations' overrides and lookups follow. Two things may be
+shared, and neither carries a machine's state: a tab folder, which is only a
+grouping, and a route type that is here already with the same content, which
+is a stock item's datasheet (`shared_route_types`). A generated part whose
+component (`claim_component`) a part here already is comes without its
+stamp, listed in `unclaimed`: the generator goes on finding its own.
+
+**Ids** are renumbered as [`import_parts`](../modeling/README.md#importing-parts)
+renumbers them. A motion result that was current reads stale where the ids
+moved, since its input hash names them; run the study again.
+
+**A rename builds nothing.** A feature's chain hash holds the variable names
+and document ids in its recipe, so a renamed part would miss its saved
+geometry. `Document::RenameInPlace` makes the edits and files each evaluation
+under the key the recipe now has, provided every expression still gives the
+value it gave. A route's saved run is re-keyed the same way when it read
+current where it came from. `rebuilt` counts the parts built all the same: no
+usable saved geometry. An Opening feature's own key is not re-keyed, so the
+first solve of an assembly with openings solves them once and, finding the
+same outlines, writes nothing.
+
+**Refused, changing nothing:**
+
+- a path that is not a project, and an assembly it does not hold (naming those
+  it does);
+- a document in it that does not read whole
+  ([a lossy load](../versioning/README.md#a-lossy-load)) or is of a newer
+  format. An older one is migrated as an open migrates it;
+- a reference to a document its project no longer has;
+- a name one of its expressions reads that its own project does not define and
+  this one does: it would take a value nobody gave it;
+- a feature that builds there and would not here;
+- a project whose tabs, variables, tables or route types change here while the
+  file is read.
+
+A feature that was broken there comes broken, in `failed_features`. Work
+autosaved and never saved in the source, or unsaved changes when the source is
+the open project itself, does not come, and `warnings` says so.
+
+**Off the frame.** The read, the renames and every check run on the
+`import_project` job
+([long operations](../ui/long-operations.md#importing-from-a-project)).
+
+### Undoing an import
+
+An import is one step on the project's history, beside the
+[project variables](../variables/README.md#undo): undo takes its tabs,
+variables, tables, route types and folders out together, and redo puts them
+back under the same ids, with any edit made in them meanwhile. While
+something outside still uses one of them -- an occurrence, a copy, a drawing,
+a simulation, an expression, a requirement -- the undo is refused, naming it
+(`undo`'s error; a window in the GUI), and the redo while another tab has
+taken one of its names.
+
 ## Clash sweeps: what a check costs
 
 - `Measure::ContactBetween(..., wantDistance)` runs an exact boolean (overlap
@@ -3899,7 +4004,9 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
 `describe` rows there are the reference for parameters.
 
 - Tabs: `add_assembly`, `add_part`, `list_parts`, `set_active_part`,
-  `delete_part`.
+  `delete_part`; `import_assembly` and `import_parts` bring them from another
+  project ([importing an assembly](#importing-an-assembly)), in
+  `src/remote/RemoteProject.cpp`.
 - Occurrences: `add_occurrence`, `remove_occurrence`, `list_occurrences`
   (`bounds: true` adds world bboxes), `set_occurrence_transform` (orientation
   as a quaternion or `rotate {axis, angle_deg}`), `set_occurrence_visible`,
@@ -3969,6 +4076,7 @@ one.
 |---|---|
 | `src/core/Occurrence.{h,cpp}` | the model: occurrences, connectors, mates, relations, views, studies, the clearance assertions an old file carries; `CamLift` |
 | `src/core/AssemblySolve.{h,cpp}` | connector frames, relation propagation, the placement pass, attachments, `Flatten`, `ResolvePath`, `WouldCycle`, `SubtreeVersions`, `MassProperties` |
+| `src/core/DocumentRefs.{h,cpp}`, `src/ui/ProjectImport.{h,cpp}`, `src/ui/ProjectImportJob.{h,cpp}` | [importing an assembly](#importing-an-assembly): every document id a part or an assembly stores; the read, the landing and the undo; the job and its window |
 | `src/core/PatternMate.{h,cpp}` | [pattern mates](#pattern-mates): a pattern connector resolved (`ResolveConnectorPattern`), two layouts compared (`ComparePatterns`, `kPatternAlignMm`), the check after write-back (`CheckPatternMates`) |
 | `src/core/AssemblyFlexible.cpp` | flexible sub-assemblies: `ExpandFlexible`, `CollapseFlexible`, `FlexibleRefusal`, mates named `{path, mate}` |
 | `src/core/AssemblyLoopSolve.{h,cpp}` | the loop solve (its bounded step); `MateAdjustFor`, `DeriveMateDofs` |
@@ -4156,6 +4264,10 @@ one.
 
 ## Not built
 
+- An imported assembly that keeps a link to the file it came from, or is
+  updated from it: import it again.
+- The rest of an assembly's project with it: its drawings, simulations, jobs
+  and requirements.
 - A joint on EDGES (a fillet weld named by its toe line), and several faces
   a side; a joint names one face on each part. A weld's strength from its
   size; the U and J butts.

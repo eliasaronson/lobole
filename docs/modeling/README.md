@@ -3543,10 +3543,11 @@ pieces interfere fails outright.
 ## Importing parts
 
 `import_parts {path, parts: [name]}` (`ui::ImportParts`,
-`src/ui/ProjectActions.cpp`; the row in `src/remote/RemoteProject.cpp`,
+`src/ui/ProjectImport.cpp`; the row in `src/remote/RemoteProject.cpp`,
 `NotInBatch` because it reads a file) copies part documents from a saved
 project into the open one: a bracket drawn once, taken into every project
-that needs it. Each part comes whole -- its features with their parameters
+that needs it. An assembly, with its parts and the variables they read, is
+[`import_assembly`](../assemblies/README.md#importing-an-assembly)'s. Each part comes whole -- its features with their parameters
 and expressions, its own variables and configurations, its baked bodies,
 materials and appearances, mass overrides, part mass and source -- under its
 name, and the tab in front stays in front. A source of one document (a lone
@@ -3578,8 +3579,9 @@ changes ([a refused call changes nothing](../scripting/rpc.md#a-refused-call-cha
   parts it holds), an assembly or other document named as a part;
 - a name the open project already has, or a name listed twice: names
   address tabs, and two are never merged;
-- a copy whose source part `parts` does not list, naming it, and a part
-  that is a route's output (its assembly writes it);
+- a copy whose source part `parts` does not list, naming it, a part that is
+  a route's or a spring's output (its assembly writes it), and one with an
+  Opening feature or a swept volume, which an assembly writes or feeds;
 - a project variable the part reads that the open project lacks or gives
   another value, and a table it reads that is missing here or holds other
   cells: the part would build as another part under the same name;
@@ -3588,7 +3590,10 @@ changes ([a refused call changes nothing](../scripting/rpc.md#a-refused-call-cha
   load](../versioning/README.md#a-lossy-load)).
 
 Its drawings, simulations, assemblies and requirements stay in the project
-it came from. `tests/test_import_parts.cpp` and `tests/import_parts_smoke.py`
+it came from. The read runs off the frame
+([long operations](../ui/long-operations.md#importing-from-a-project)), and
+the import is one undo step
+([undoing an import](../assemblies/README.md#undoing-an-import)). `tests/test_import_parts.cpp` and `tests/import_parts_smoke.py`
 hold it to this, and `refused_calls_smoke` to its refusals.
 
 ## Code map

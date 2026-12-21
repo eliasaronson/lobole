@@ -364,6 +364,10 @@ included, each on a history that already holds its kind of edit:
   Roll to end, `set_rollback`) and its hand names (`SetHandNamesCommand`,
   on the named part's own history). One that changes nothing is no step.
   An assembly's units are a snapshot on its history (`ui::SetAssemblyUnits`).
+- **An import from another project is one entry on the project history**: its
+  tabs, variables, tables, route types and folders go and come back together
+  ([undoing an import](../assemblies/README.md#undoing-an-import)). Undo and
+  redo can refuse it, and say why (`AppState::undoRefusal`).
 - **A tab's name and folder are entries on the project history**, the
   cross-tab one the project variables use (`ProjectVarHistory`). An entry
   with a `TabLayout` (the folder registry, and each tab's name and folder by

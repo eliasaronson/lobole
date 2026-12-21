@@ -211,6 +211,12 @@ void DrawFileMenu(AppState& state) {
   // parts mix freely); anything else lands as a feature in the active part.
   if (ImGui::MenuItem("Import...", Hint(state, "file.import").c_str()))
     RunCommand(state, "file.import");
+  // An assembly out of another saved project, with its parts
+  // (docs/assemblies/README.md#importing-an-assembly).
+  if (ImGui::MenuItem("Import Assembly from Project...###file_import_assembly",
+                      Hint(state, "file.import_assembly").c_str(), false,
+                      CommandEnabled(state, "file.import_assembly")))
+    RunCommand(state, "file.import_assembly");
   // Greyed out where there is nothing to export, or where no system save
   // dialog exists, rather than letting the click vanish (FileDialogs.h). The
   // gate is the command's own, so the palette and the menu agree.
