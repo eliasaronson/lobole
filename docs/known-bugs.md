@@ -238,22 +238,36 @@ strip cannot give to a sphere of R262.
   3.8e-6 of their volume away from the first import (289 and 6.5 mm³), where
   a file of our own comes back to 1e-9. `nist_ctc_02_asme1_rc` also misses
   the volume it states by 2.0e-5, and its stated area by 1.8e-3.
-- **Cause:** the files' edge curves lie up to 0.1 mm off the surfaces they
-  bound (the import's `max_tolerance_mm` is 0.108 and 0.104 mm), so where a
-  face ends is only known to that. A STEP file carries the 3D curves; the
-  reader projects them onto the surfaces, and projecting our export's again
-  puts the ends of the fillets' and the cylinders' faces a little
-  elsewhere: single faces move by up to 1 mm². The stated area is the
+- **Cause:** the first import, not the export. The import's
+  `max_tolerance_mm` is 0.108 and 0.104 mm, and on the widest edges it is
+  the p-curve that is that far off: the 3D curve lies on its surface to
+  under 1e-6 mm (so do 162 of the 512 edge uses in `ftc_07` that are off by
+  more than 1e-5 mm, and 110 of 411 in `ctc_02`). The reader's repair (`ShapeFix_Edge::FixSameParameter`, by way
+  of `BRepLib::SameParameter`) rewrites a p-curve to run at its 3D curve's
+  parameter and keeps the result with a tolerance as wide as it missed by.
+  A face ends where its p-curves say. Read again from our export those
+  edges come out within 1e-6 mm, so the second import is the better one:
+  projecting the off p-curves again on the first import gives `ctc_02`'s
+  second volume and area to under 1e-7 of them. The stated area is the
   writer's: the same system's `nist_ctc_05_asme1_rd` states 0.19 % over
   what another system's file of the same part states and both measure, and
   `nist_ctc_02_asme1_ap203`, from another system again, measures 2481837
   mm² where this file measures 2481842 and states 2486265.
-- **Where:** `STEPCAFControl_Reader`'s projection, and `StepReady`
-  (`src/cad/CADKernel.cpp`), which writes the edges as they were read.
-- **Likely fix:** write such an edge as the intersection of its two faces
-  rather than the file's curve, where that intersection is within the
-  edge's tolerance, or write the pcurves beside the curves
-  (`write.surfacecurve.mode`), and measure the corpus again.
+- **Where:** `STEPCAFControl_Reader`'s repair, before `LoadSTEPStructured`
+  (`src/cad/CADKernel.cpp`) has the shape.
+- **What does not help:** writing the p-curves beside the curves: the export
+  already does (`write.surfacecurve.mode` is on by default), and reading it
+  with any `read.surfacecurve.mode` gives the same volume, but for the one
+  that ignores them (3), which is 0.2 mm³ nearer of 6.5.
+- **Likely fix:** project again, on import, each p-curve that misses while
+  its 3D curve lies on the surface. Tried over the corpus on 1e-5 mm and up,
+  every body stayed valid and `ftc_07`'s volume and area came from 2.0e-6
+  and 4.0e-7 of the stated ones to 5.4e-7 and 3.7e-8. It is not in, because
+  it does not move every file towards what it states (`nist_ctc_02`'s AP242
+  volume goes from 6e-9 to 2.7e-7 away, `nist_ctc_05`'s AP203 one from
+  8.4e-7 to 9.1e-7, `ctc_02_asme1_rc`'s from 2.1e-5 to 2.7e-5), and it moves
+  twelve files' accepted numbers. The edges left are those whose 3D curve
+  misses the surface too: they need the intersection of their two faces.
 
 ### One of NIST's files comes in loose
 
