@@ -2616,45 +2616,70 @@ takes the motor lead from the duct's mouth to the side panel's grommeted
 opening, the footwell's second post and diagonal through its top and
 bottom in grommeted holes, clamped round the post: the lead's first 80 mm
 are inside the RPE and were in the open. From the duct's end each motor's
-trefoil is **the car's cable route**
-("Phase cables front (motor lead)", type `fs_hv_phase_trefoil_3x4`) to
+lead is **the car's cable route** ("Phase cables front (motor lead)") to
 its gland on the motor, free between them (through the footwell's side
-panel in a 40 mm grommeted opening), cut to PHASE_FRONT_LEN. **The gland
-stands on a 90 deg M16 x 1.5 elbow and leaves forward**
+panel in a 40 mm grommeted opening), cut to PHASE_FRONT_LEN (314 mm).
+**The gland stands on a 90 deg M16 x 1.5 elbow and leaves forward**
 (`fs_systems.GL_ELBOW`): straight out of the rear cover (inboard) it
-pointed along its chord to the duct's end, and the 55 mm the steering
-moves it along that chord (the reach 201-207 mm, 259 at the outer lock)
-could only be taken by folding back (30.8 mm against 43.2 at every cut
-length from 250 up: the app's `bend_radius` row said so, with its fold).
-Leaving forward the lead hangs in a loop ahead of the motor that the lock
-and the travel open and close; laid at static through one point outboard
-of the footwell cover's wall (its loop through the cover otherwise) it
-bends on ~45 mm. Over the travel and the lock
-(`stage_systems.routes_over_motion`, `systems.json`
-`phase_cables_over_motion`) see the round's numbers below. The rear
-phase cables run from the kit's rear studs through the enclosure's rear
-wall and the firewall along the rear bay's lower rails, out between its
-posts, still the generator's bodies: checked as temporary routes on
-their ends. **Made the car's routes, they had no hold where they leave
-the frame**: there the run stands 57 mm off the rear lower rail (past an
-M5 P-clip's reach), a clip on the bay's third post puts its nut in the
-post (its ear lies along the post), and the run lowered to the rail for
-a clip passed through the rear lower wishbone (round 23, the car's clash
-sweep). P-clips (HellermannTyton ALU
-series) on weld-on tabs and spacers hold the duct to the SIS uppers and
-the rear runs to the lower rails. EV 4.4.3: the length of each phase
-cable outboard of the frame against the straight line from where it
-leaves (`systems.json` `ev_4_4_3`), and where each can reach when it
-breaks (below).
+pointed along its chord to the duct's end and folded (30.8 mm against
+43.2 at every cut length from 250). Leaving forward the lead hangs in a
+loop ahead of the motor that the lock and the travel open and close; laid
+at static through one point outboard of the footwell cover's wall it
+bends on ~45 mm. **At the round-24 lock it does not reach**: the lock
+that swings the elbow's outlet outboard makes the lead come round it
+(its shortest run keeping its bend 315-326 mm there, 229-237 at the other
+poses), so at 314 it is 12 mm short and at 334 its slack straight ahead
+folds it on 37 mm. Probed this round on the saved car (`route_report`
+over the front heave with the rack held at either lock and straight
+ahead, a clock angle and a duct direction a few minutes each): the elbow
+turned 40 deg down in its port and the duct's last leg pointing a little
+further forward and down passes the row (its shortest run 229.5-298 mm,
+cut to 305, its tightest bend 46.4 mm, 15 mm off the brake hose), but
+the dome then stands in the pushrod at static (97.8 mm3; forward it is
+4.5 mm off it), and at 15-30 deg down the front brake hose passes 0-9 mm
+into it; turned up, the upper wishbone is in the way; a shorter lead,
+the gland pointing inboard (170-219 mm), folds on any slack. **Asked
+against the corner's links too, every lead tried passes 6-8 mm into the
+pushrod at some pose**, round 24's included: the solve over a motion
+holds only the run's ends and does not steer the free run round the
+links (the row asks the wheel and the other routes). Both are the next
+round's: a lead that keeps its bend on a few mm of slack is the app's
+(its route solve folds a span whose ends point near its chord however
+small the slack), and the path past the pushrod is the corner's.
 
-**EV 4.4.3's interlocks are not modelled yet.** Tried (round 23): each
-front lead's SDC pair (2 x FLRY-B 0.5 mm2, OD 4) as a car route of its
-own from over the duct's end to a Deutsch DT 2-way on the gland, 10 mm
-shorter than its lead, so a corner torn off pulls it apart first. Laid
-free beside the lead at its own length, the pair crossed the lead (1180
-mm3 of the one in the other) and, its start 8 mm over the lead's, ran
-through the footwell cover's wall where the lead passes its opening; a
-pair tied to its lead is one bundle, which two free routes are not.
+**The rear motor leads are the car's routes too** ("Phase cables rear
+(motor lead)"). Inside the frame the lead is still a body, from the kit's
+rear studs through the enclosure's rear wall and the firewall along the
+rear bay's lower rail (its P-clip there), out through the bay's side
+between its third diagonal and its third post and aft along the post's
+outboard face into **a P-clip on a tab on that face**
+(`fs_systems.REAR_LEAD_CLIP`): the tab's normal across the car, so the
+clip's ear lies under the lead and its nut 20 mm aft of the post's axis,
+clear of the tube (on a tab on the post's aft face the lead left the clip
+straight at the gland and folded at any cut from 205). The clip is a
+10 mm one whose liner grips the 11.6 mm trefoil, the body clamped in it.
+From the clip's far end the route runs free to the gland, cut to
+PHASE_REAR_LEN (184 mm: its shortest run ~175 over the travel). Each lead, front and
+rear, is checked over the motion by `stage_systems.routes_over_motion` as
+the hoses are (`systems.json` `phase_cables_over_motion`).
+
+**EV 4.4.3's interlock along the TS wiring is in the lead's own bundle.**
+Each lead outside the frame is a route of five wires: its three LAPP 1x4
+cores (`lapp_hv_ev_t6_1x4`, 5.4 mm, its bend 8 x its OD) and the SDC pair
+(FLRY-B 0.5) in an expandable braid (`hv_lead_braid`, ESTIMATED: 0.5 mm
+wall, a ratio under the cores' own bend), so the app sizes the bundle
+(12.1 mm), weighs its copper and cuts each wire to the lead's length.
+Laid as a route of its own beside the lead (round 23) the pair crossed it
+and left its path. That it opens before the lead or its gland fails (a
+DT 2-way bridged at the gland end pulling apart first) is the
+connector's and is not modelled; the interlock along a suspension member
+is not modelled.
+
+P-clips (HellermannTyton ALU series) on weld-on tabs and spacers hold the
+duct to the SIS uppers and the rear runs to the lower rails. EV 4.4.3: the
+length of each lead outboard of the frame against the straight line from
+where it leaves (`systems.json` `ev_4_4_3`), and where each can reach when
+it breaks (below).
 
 ### The tractive system outside the TSAC
 
@@ -2785,36 +2810,28 @@ pair tied to its lead is one bundle, which two free routes are not.
   breaks. **Reading:** a broken lead's free end swings about the hold on
   its side of the break, no further than the lead's length from that hold
   to the next, and not through anything solid (a cable does not pass a
-  panel or a tube). So each hold of each lead -- the rear's last P-clip
-  on the lower rail and its gland on the motor (495.5 mm between them),
-  the front's duct end and its gland (265 mm, its cut length) -- casts
-  2000 rays over the sphere out to that length (`ray_cast` on the car
-  with its driver, the lead, its glands and its clips ignored), the
-  gland's from where the upright carries it at each end of the travel
+  panel or a tube). So each hold of each lead -- the rear's P-clip where
+  it leaves the frame, the front's duct end, and each one's gland on the
+  motor, its free length its cut length (both leads are the car's routes)
+  -- casts 2000 rays over the sphere out to that length (`ray_cast` on
+  the car with its driver, the lead, its glands and its clips ignored),
+  the gland's from where the upright carries it at each end of the travel
   and, at the front, with the rack at either lock and straight ahead
   (`stage_systems.gland_poses`, the corner's kinematics: 9 places in
   front, 3 at the rear). A ray fails where the first thing it meets is
   the driver, or where it passes into the cockpit opening's template (T
   4.1.1, swept down to its place: `fs_templates.opening_template`) before
   anything (`stage_systems.ev_4_4_3_reach`; `systems.json`
-  `ev_4_4_3_reach`). Cast from the front gland's static place out to its
-  length plus a 60 mm allowance for its excursion, 6-7 rays of 2000 met
-  the driver's knees at 299-321 mm, through the openings the side panels
-  are cut with round the suspension; from where the gland actually goes,
-  out to the lead's length, none did at 265 mm. **With the gland on its
-  elbow the lead is 314 mm, and 26 of 18 000 rays from the gland met the
-  driver** (round 23), and EV 4.4.3 fails on the front leads. **At the
-  round-24 lock it does not reach**: the shortest run keeping its bend is
-  315-326 mm over the lock and the travel, 12 mm past the 314 at the lock
-  (the design row `phase cables over the motion`); cut to 333 its static
-  loop ran through the footwell cover's wall and touched the frame. It
-  wants a new path out of the footwell, and a shorter one for EV 4.4.3. Tried in round
-  24: a P-clip holding the lead where it leaves the footwell (its via),
-  so each piece swings on its own length; no tube there runs along the
-  lead, and a clip's ear lies along the tube it is on (on the second post
-  and on the third diagonal its nut stood in the tube). Left: a shorter
-  lead from a duct end further outboard. The interlocks along the TS
-  wiring and a suspension member (EV 4.4.3b) are not checked.
+  `ev_4_4_3_reach`). The rear's 184 mm lead reaches neither. The front's
+  314 mm one (round 24's, its loop forward of the motor) met the driver's
+  knees with 18 of its gland's 18 000 rays, 290-313 mm out, through the
+  side panel's opening round the rocker, the damper and the anti-roll
+  bar. Shorter leads that keep off the driver do not work over the lock
+  (README "The harness"), so **the footwell's side shields** (T 5.9, above)
+  are the guard: a solid 1 mm sheet between the opening and the legs,
+  which a cable cannot pass, and the front's rays meet it or something
+  outboard of it (the first sheet, z 250-338, let one of the right gland's
+  rays past its edge; it reaches 5-10 mm further each way now).
 - **The HV DC runs' bends** (`HV DC cables' bends (design)`): the cable
   maker's sheet (Coroflex technical
   information 9-2611 / 16 mm2, index A13 of 2020-04-01, page 2/5) gives
@@ -2907,6 +2924,19 @@ pair tied to its lead is one bundle, which two free routes are not.
 - **Footwell covers (T 5.9)**: a 1 mm 5052 tunnel over the rack and its
   tie rods' inner ends on the rack's strip, a channel over the lower
   U-joint and the shaft to the front hoop, both on Dzus quarter-turns.
+  **The footwell's sides** (round 25, `fs_systems.leg_shields`): the
+  front rockers, dampers and the anti-roll bar's journals work in and
+  against the side truss beside the driver's shins, and the anti-roll
+  bar itself crosses the footwell at z 319, and neither was covered. A 1
+  mm 5052 sheet a side, its outer face at |y| 200 (inboard of all the
+  truss carries: the bar's journal sleeve reaches in to 202.5, its tab to
+  206, the rocker's tab to 209.5), x -100 to 118, z 240 to 343, on two M5
+  a side through spacers to tabs welded to the footwell's second post and
+  under the bulkhead's upper support (two nuts take it off, T 5.9.2); a 6061 tube (18 x 2) over the
+  bar between them, its ends in their holes. The rear trunk of the brake
+  lines runs 16 mm higher beside the support (`fs_brakes`), so its clips'
+  spacers pass over the sheet's top. They are also EV 4.4.3's guard for
+  the front motor leads (below).
 - **Padding (T 5.8.1)**: SFI 45.1 foam (19 mm wall) on the main hoop V's
   legs above the head restraint, the stretch within 300 mm of the
   helmet's centre not behind its plate.
@@ -2989,7 +3019,16 @@ pair tied to its lead is one bundle, which two free routes are not.
   bought row more than one purchase (`stage_car_checks.purchases`: a name
   or an order code counting items, "the pair", "two a motor", "(x 3)",
   with those three as its negative controls; a run bought by the metre
-  is one purchase). The TS measuring points are one socket part placed
+  is one purchase). **A model part that holds several purchases is
+  written as its purchases** (round 25, `stage_car_checks.ccbom_rows`):
+  each its order code and count, the hand kept -- a corner's bearings as
+  the 71816 and the 61814, the motors' coolant elbows two a motor, the
+  maintenance plug's plug and receptacle, the rear wing's rod ends two
+  right-hand SAKAC 6 M and two left-hand SALKAC 6 M, the LV pack's 40
+  cells, a set of clips or hose clamps by its mass over one's (as the
+  generator weighs it), the leads' cores inside the frame by the metre
+  (their mass over the trefoil's kg/m, times three); a split row leaves
+  its mass to the BOM's part. The TS measuring points are one socket part placed
   twice and the GND socket its own (another order code), the brake
   pressure sensors one part placed twice. Rows joining order codes into
   one assembled item ("M22-PV + M22-A + M22-K01") are listed apart

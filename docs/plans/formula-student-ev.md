@@ -11,11 +11,12 @@ reviews asked for that is not built yet.
   envelope from its STEP (README "The bought parts from their vendors'
   CAD"); of the envelopes the datasheets corrected, four are still drawn
   at the old size (listed there).
-- **The interlocks along the TS wiring and a suspension member (EV
-  4.4.3) are not checked.** (The front phase cables' run inside the
-  cockpit is a firewalled duct now: README "The tractive system outside
-  the TSAC".) Where they leave the frame the front motor leads are the
-  car's cable routes, checked over the motion (README "The harness").
+- **The interlock along a suspension member (EV 4.4.3) is not
+  modelled**, and the one along the TS wiring is a pair in each motor
+  lead's bundle whose opening first is its connector's, not checked.
+  Where they leave the frame the motor leads are the car's cable routes,
+  checked over the motion (README "The harness"); the front one does not
+  pass at the round-24 lock (item 9).
 - **The TSAL is not seen from everywhere (EV 4.10.8)**: the one lamp (EV
   4.10.1), just behind the main hoop's top bar, is hidden in 74 of 360
   directions, by the hoop, the plane V and the braces and by nothing else
@@ -53,24 +54,17 @@ fixed by its owner.
    docs/assemblies/routing.md#over-a-motion), the phase cables with the
    hoses, each held 10 mm off the wheel at every sample (the route's
    clearance to the rest of the corner is the app's to measure too, not
-   asked yet), the front motor leads likewise. Left: the rear motor
-   leads made the car's routes like the front ones (they are still
-   checked as temporary routes on the generator's bodies' ends): where
-   they leave the frame no tube is within a P-clip's reach, and the run
-   lowered to the rear lower rail passes through the rear lower wishbone
-   (README "The harness"): a bracket off the rear bay's third post, or
-   the run out of the bay further aft. And the interlock wires along
-   them: a pair laid as a free route of its own beside its lead crosses
-   it and leaves its path (README "The harness"), so it wants the lead's
-   own bundle (a route of two cables) or vias that hold it to the lead.
-   And the front leads (EV 4.4.3 and the motion): on the gland's elbow
-   the lead is 314 mm and from the gland 26 of 18 000 rays meet the
-   driver's legs (README "Where a broken motor lead can reach"); at the
-   round-24 lock it is 12 mm short (its shortest run 315-326 mm), and cut
-   to 333 its loop runs through the footwell cover's wall. A clip where
-   it leaves the footwell finds no tube along the lead (a clip's ear lies
-   along its tube). It wants a new path: a duct end further outboard and
-   forward, a shorter lead that still reaches at the lock.
+   asked yet), the front and rear motor leads likewise (each a route of
+   its three cores and EV 4.4.3's interlock pair). Left: the front lead
+   at the round-24 lock (README "The harness"): its shortest run 315-326
+   mm at the lock that swings the elbow outboard, 12 mm past its 314, and
+   at 334 its slack folds it straight ahead. Turned 40 deg down in its
+   port the elbow passes the row (cut to 305) but its dome stands in the
+   pushrod; a path past the pushrod (every lead tried runs 6-8 mm into it
+   at some pose, which the row does not ask) and a route solve that takes
+   a few mm of slack without folding (the app's) would settle it. The
+   interlock opening before the lead fails is its connector's, not
+   modelled; the interlock along a suspension member is not modelled.
 10. **The TSAL**: two answers from outside the model decide it. Where the
     SES puts the main hoop's load: spread to the top's corners, an open
     portal top may hold, and a lamp centred in it hides nothing. And
