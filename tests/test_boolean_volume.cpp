@@ -31,15 +31,26 @@
 #include <Geom_Plane.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp_Ax2.hxx>
 
 #include <nlohmann/json.hpp>
 
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -1045,4 +1056,114 @@ TEST_CASE("A union kept through the fuzzy retry is not short", "[boolean]") {
     CHECK_THAT(out.shape.Volume(), WithinAbs(1988.3, 2.0));
   else
     CHECK_FALSE(out.refusal.empty());
+}
+
+namespace {
+
+// The pieces of a binary STL connected through its edges, its vertices
+// within 1e-4 mm taken as one: what tools/kernel_cases.py counts as shells.
+int StlPieces(const std::string& path) {
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  REQUIRE(f != nullptr);
+  char header[80];
+  uint32_t n = 0;
+  REQUIRE(std::fread(header, 1, 80, f) == 80);
+  REQUIRE(std::fread(&n, 4, 1, f) == 1);
+  std::vector<std::array<float, 3>> points;
+  std::map<std::array<long long, 3>, std::vector<int>> cells;
+  const double weld = 1e-4;
+  const auto vertex = [&](const float* p) {
+    std::array<long long, 3> key;
+    for (int k = 0; k < 3; k++)
+      key[k] = static_cast<long long>(std::floor(p[k] / weld));
+    for (int dx = -1; dx <= 1; dx++)
+      for (int dy = -1; dy <= 1; dy++)
+        for (int dz = -1; dz <= 1; dz++) {
+          const auto it = cells.find({key[0] + dx, key[1] + dy, key[2] + dz});
+          if (it == cells.end())
+            continue;
+          for (const int i : it->second)
+            if (std::hypot(points[i][0] - p[0], points[i][1] - p[1],
+                           points[i][2] - p[2]) <= weld)
+              return i;
+        }
+    points.push_back({p[0], p[1], p[2]});
+    cells[key].push_back(static_cast<int>(points.size()) - 1);
+    return static_cast<int>(points.size()) - 1;
+  };
+  std::vector<int> parent;
+  const std::function<int(int)> find = [&](int a) {
+    return parent[a] == a ? a : parent[a] = find(parent[a]);
+  };
+  std::map<std::pair<int, int>, int> firstOf; // edge -> a triangle on it
+  uint32_t read = 0;
+  for (; read < n; read++) {
+    float data[12];
+    uint16_t attr = 0;
+    if (std::fread(data, 4, 12, f) != 12 || std::fread(&attr, 2, 1, f) != 1)
+      break;
+    const int tri[3] = {vertex(data + 3), vertex(data + 6), vertex(data + 9)};
+    if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
+      continue;
+    const int me = static_cast<int>(parent.size());
+    parent.push_back(me);
+    for (int k = 0; k < 3; k++) {
+      const std::pair<int, int> edge = std::minmax(tri[k], tri[(k + 1) % 3]);
+      const auto [it, fresh] = firstOf.emplace(edge, me);
+      if (!fresh)
+        parent[find(me)] = find(it->second);
+    }
+  }
+  std::fclose(f);
+  REQUIRE(read == n);
+  std::set<int> roots;
+  for (int i = 0; i < static_cast<int>(parent.size()); i++)
+    roots.insert(find(i));
+  return static_cast<int>(roots.size());
+}
+
+} // namespace
+
+// A box 20 x 30 x 22.5 less a whole cylinder r 2.5, 10 long, lying inside it
+// against a wall (and against two, and lying along X on the floor): the
+// cavity is a shell of its own, and the boolean left its line of touch in
+// the wall's face, where the wall's triangles ended on it as the cavity's
+// did, so the exported mesh was one piece
+// (solidcore/booleans/17439-cylinder-cavity-*, the kernel cases).
+TEST_CASE("A cavity touching the outer skin along a line meshes apart from it",
+          "[boolean][mesh]") {
+  const CADShape box = Box(25, 5, 12.5, 20, 30, 22.5);
+  const auto cylinder = [](gp_Pnt base, gp_Dir axis) {
+    return CADShape(
+        BRepPrimAPI_MakeCylinder(gp_Ax2(base, axis), 2.5, 10.0).Shape());
+  };
+  const double volume = 13500.0 - M_PI * 2.5 * 2.5 * 10.0;
+  const std::string path =
+      (std::filesystem::temp_directory_path() /
+       ("cavity-touch-" + std::to_string(::getpid()) + ".stl"))
+          .string();
+  for (const auto& [what, tool] :
+       {std::pair{"against a wall",
+                  cylinder(gp_Pnt(30, 7.5, 22.5), gp_Dir(0, 0, 1))},
+        std::pair{"along X on the floor",
+                  cylinder(gp_Pnt(30, 20, 15), gp_Dir(1, 0, 0))},
+        std::pair{"against two walls",
+                  cylinder(gp_Pnt(27.5, 7.5, 22.5), gp_Dir(0, 0, 1))}}) {
+    INFO(what);
+    const CheckedBoolean cut =
+        CheckedBooleanNamed("Cavity", BooleanOp::Subtract, "Box", box,
+                            ElementMap{}, tool, ElementMap{}, 9);
+    INFO(cut.refusal << cut.error);
+    REQUIRE(cut.shape.IsValid());
+    CHECK_THAT(cut.shape.Volume(), WithinRel(volume, 1e-9));
+    int shells = 0;
+    for (TopExp_Explorer ex(cut.shape.GetShape(), TopAbs_SHELL); ex.More();
+         ex.Next())
+      shells++;
+    CHECK(shells == 2);
+    CHECK(Measure::CheckGeometry(cut.shape).valid);
+    REQUIRE(CADKernel::Instance().SaveSTL(path, cut.shape, 0.01, 0.5));
+    CHECK(StlPieces(path) == 2);
+  }
+  std::filesystem::remove(path);
 }

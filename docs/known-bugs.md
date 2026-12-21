@@ -166,27 +166,6 @@ strip cannot give to a sphere of R262.
   the name.
 - **Case:** `solidcraft/fillets/every-l-bracket-front-inner-outline-after-bend-round-r1`.
 
-### A cavity touching the outer skin along a line is one shell with it
-
-- **Symptom:** a box less a cylinder that lies inside it and touches a wall
-  along a line (a cavity) has the right volume and passes
-  `check_geometry`, and its mesh is one connected piece where the case
-  counts two shells: the cavity's wall and the box's share the line's
-  edge.
-- **Cause:** the boolean keeps the tangent line as an edge both shells
-  use; nothing splits the result into an outer shell and a void that only
-  touch.
-- **Where:** `ApplyBodyMode`, `src/core/BodyMode.cpp`.
-- **Likely fix:** none needed for volume; a consumer that needs manifold
-  shells (a mesh export, a print check) has to split at such an edge. A
-  split has to do two things to count as two shells here: give the cavity
-  a shell of its own, and take the tangent line out of the outer wall's
-  face, where it is an edge the wall's triangles end on, so the wall's mesh
-  and the cavity's no longer share it.
-- **Cases:** `solidcore/booleans/17439-cylinder-cavity-touching-a-wall-along-a-line`,
-  `17439-cylinder-cavity-along-x-touching-the-floor`,
-  `17439-cylinder-cavity-touching-two-walls-along-lines`.
-
 ### A sphere placed on a face of a turned part cuts or adds another volume
 
 - **Symptom:** under `--metamorphic`'s `moved` transform (the design

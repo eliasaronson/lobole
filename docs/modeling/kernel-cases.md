@@ -17,7 +17,7 @@ command or parameter Loböle has no counterpart for.
 | area | cases | pass | known | untranslated |
 |---|---|---|---|---|
 | ladder | 170 | 101 | 14 | 55 |
-| booleans | 142 | 74 | 10 | 58 |
+| booleans | 142 | 77 | 7 | 58 |
 | fillets | 321 | 125 | 82 | 114 |
 | shell | 43 | 11 | 11 | 21 |
 | sweeps | 98 | 37 | 13 | 48 |
@@ -27,15 +27,12 @@ command or parameter Loböle has no counterpart for.
 | tessellation | 14 | 11 | 1 | 2 |
 | crashes | 12 | 3 | 0 | 9 |
 | hull | 33 | 33 | 0 | 0 |
-| **all** | 910 | 434 | 152 | 324 |
+| **all** | 910 | 437 | 149 | 324 |
 
 ## Known failures
 
 | case | class | entry |
 |---|---|---|
-| solidcore/booleans/17439-cylinder-cavity-along-x-touching-the-floor | topology | [docs/known-bugs.md#a-cavity-touching-the-outer-skin-along-a-line-is-one-shell-with-it](../known-bugs.md#a-cavity-touching-the-outer-skin-along-a-line-is-one-shell-with-it) |
-| solidcore/booleans/17439-cylinder-cavity-touching-a-wall-along-a-line | topology | [docs/known-bugs.md#a-cavity-touching-the-outer-skin-along-a-line-is-one-shell-with-it](../known-bugs.md#a-cavity-touching-the-outer-skin-along-a-line-is-one-shell-with-it) |
-| solidcore/booleans/17439-cylinder-cavity-touching-two-walls-along-lines | topology | [docs/known-bugs.md#a-cavity-touching-the-outer-skin-along-a-line-is-one-shell-with-it](../known-bugs.md#a-cavity-touching-the-outer-skin-along-a-line-is-one-shell-with-it) |
 | solidcore/booleans/3012-filleted-boxes-1e-4-apart-cut | topology | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcore/booleans/3012-filleted-boxes-1e-4-apart-cut-reversed | topology | [docs/modeling/README.md#known-rows-that-are-not-kernel-defects](README.md#known-rows-that-are-not-kernel-defects) |
 | solidcore/fillets/10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5 | refused | [docs/modeling/README.md#not-built](README.md#not-built) |

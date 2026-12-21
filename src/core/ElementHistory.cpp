@@ -22,6 +22,7 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepLib.hxx>
 #include <BRepTools_History.hxx>
+#include <BRepTools_ReShape.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
@@ -36,6 +37,7 @@
 #include <TopTools_MapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pnt2d.hxx>
@@ -553,6 +555,98 @@ void FinishNames(const TopoDS_Shape& shape, ElementMap& map) {
 // All faces and edges of `shape`, as the explicit argument list
 // BRepTools_History's template constructor requires (it queries each argument
 // directly — handing it the solid yields a silently empty history).
+// A cavity whose wall touches the outer skin along a line or at a point (a
+// box less a cylinder lying inside it against a wall): the boolean gives
+// the cavity a shell of its own, but leaves the line in the wall's face as
+// an INTERNAL edge, where the wall's triangles end on it as the cavity's
+// do, so the body's mesh is one piece and its void is not one (a print
+// check, a mesh export). A face's internal edge or vertex that bounds a
+// face of ANOTHER shell of the same solid is that touch, and nothing of the
+// face's own: the face is rebuilt without it. Null when there is none; the
+// rebuild's history otherwise goes into `history`.
+TopoDS_Shape DropCavityTouches(const TopoDS_Shape& shape,
+                               BRepTools_History& history) {
+  const auto internal = [](const TopoDS_Shape& s) {
+    return s.Orientation() == TopAbs_INTERNAL ||
+           s.Orientation() == TopAbs_EXTERNAL;
+  };
+  Handle(BRepTools_ReShape) reshape;
+  BRep_Builder builder;
+  for (TopExp_Explorer solids(shape, TopAbs_SOLID); solids.More();
+       solids.Next()) {
+    std::vector<TopoDS_Shape> shells;
+    for (TopoDS_Iterator it(solids.Current()); it.More(); it.Next())
+      if (it.Value().ShapeType() == TopAbs_SHELL)
+        shells.push_back(it.Value());
+    if (shells.size() < 2)
+      continue;
+    // What each shell's faces are bounded by: their edges and vertices, the
+    // internal ones aside.
+    std::vector<TopTools_IndexedMapOfShape> bounds(shells.size());
+    for (size_t i = 0; i < shells.size(); i++)
+      for (TopExp_Explorer e(shells[i], TopAbs_EDGE); e.More(); e.Next())
+        if (!internal(e.Current())) {
+          bounds[i].Add(e.Current());
+          for (TopExp_Explorer v(e.Current(), TopAbs_VERTEX); v.More();
+               v.Next())
+            bounds[i].Add(v.Current());
+        }
+    const auto another = [&](size_t i, const TopoDS_Shape& s) {
+      for (size_t j = 0; j < shells.size(); j++)
+        if (j != i && bounds[j].Contains(s))
+          return true;
+      return false;
+    };
+    for (size_t i = 0; i < shells.size(); i++)
+      for (TopExp_Explorer f(shells[i], TopAbs_FACE); f.More(); f.Next()) {
+        const TopoDS_Shape& face = f.Current();
+        // Built FORWARD from the face's children as they sit in it.
+        TopoDS_Shape rebuilt = face.Oriented(TopAbs_FORWARD).EmptyCopied();
+        bool dropped = false;
+        for (TopoDS_Iterator c(face, false, false); c.More(); c.Next()) {
+          const TopoDS_Shape& child = c.Value();
+          if (child.ShapeType() != TopAbs_WIRE) {
+            if (internal(child) && another(i, child))
+              dropped = true;
+            else
+              builder.Add(rebuilt, child);
+            continue;
+          }
+          TopoDS_Shape wire = child.Oriented(TopAbs_FORWARD).EmptyCopied();
+          int kept = 0;
+          bool cut = false;
+          for (TopoDS_Iterator e(child, false, false); e.More(); e.Next()) {
+            if (internal(e.Value()) && another(i, e.Value())) {
+              cut = true;
+              continue;
+            }
+            builder.Add(wire, e.Value());
+            kept++;
+          }
+          if (!cut) {
+            builder.Add(rebuilt, child);
+            continue;
+          }
+          dropped = true;
+          if (kept > 0) {
+            wire.Closed(child.Closed());
+            builder.Add(rebuilt, wire.Oriented(child.Orientation()));
+          }
+        }
+        if (!dropped)
+          continue;
+        if (reshape.IsNull())
+          reshape = new BRepTools_ReShape;
+        reshape->Replace(face, rebuilt.Oriented(face.Orientation()));
+      }
+  }
+  if (reshape.IsNull())
+    return {};
+  const TopoDS_Shape out = reshape->Apply(shape);
+  history.Merge(reshape->History());
+  return out;
+}
+
 void AppendSubshapeArgs(const TopoDS_Shape& shape, TopTools_ListOfShape& args) {
   TopTools_IndexedMapOfShape faces, edges;
   MapSubshapes(shape, faces, edges);
@@ -651,6 +745,10 @@ CADShape BooleanNamed(BooleanOp op, const CADShape& target,
     AppendSubshapeArgs(targetIn, args);
     AppendSubshapeArgs(toolIn, args);
     BRepTools_History hist(args, *mk);
+    // A cavity touching the outer skin keeps no line of it in the skin.
+    if (const TopoDS_Shape apart = DropCavityTouches(result, hist);
+        !apart.IsNull())
+      result = apart;
     // The clean-up, composed onto the boolean's history: inputs -> result.
     if (refine) {
       BRepTools_History after;
