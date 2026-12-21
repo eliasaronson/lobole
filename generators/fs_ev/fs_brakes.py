@@ -267,10 +267,13 @@ def line_plan(pd, UF, UR, tee, g):
             # (back over the tray to the footwell's first post, up beside
             # it to the bulkhead's support: since the bulkhead rose, the
             # first diagonal it ran up came down across it)
+            # (over the footwell's side shield: 16 mm up off the support's
+            # axis, beside it, so the clips' spacers pass over the shield's
+            # top; fs_systems.LEG_SHIELD)
             "vias": [(-130.0, 194.0, 150.0),
-                     (-125.0, 197.0, 300.0),
-                     sis("Bulkhead support upper L", -60.0, -24.0),
-                     sis("Bulkhead support upper L", 140.0, -24.0),
+                     (-125.0, 197.0, 350.0),
+                     sis("Bulkhead support upper L", -60.0, -24.0, 16.0),
+                     sis("Bulkhead support upper L", 140.0, -24.0, 16.0),
                      sis("SIS upper L", 190.0, -24.0, -4.0),
                      sis("SIS upper L", 1040.0, -24.0, -4.0),
                      (1100.0, tee["in"][1], tee["in"][2])]},

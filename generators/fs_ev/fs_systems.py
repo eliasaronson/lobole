@@ -3350,6 +3350,124 @@ def leg_cover(D, g, st, rm):
             "zone_x": [C_pedal_x(st) + 100.0, xf]}
 
 
+# The footwell's sides (T 5.9.1): the front rockers, dampers and the anti-roll
+# bar's journals work in and against the side truss between the footwell's
+# second post and the front hoop, open to the driver's shins; and EV 4.4.3: a
+# front motor lead broken at its duct's end swings through the side panel's
+# opening round them into the footwell (round 24: 18 of 18 000 rays from its
+# gland met the driver's knees, at 290-313 mm, through the side at z 254-302;
+# past a sheet to z 250-338 one of the right gland's still got by its edge, so
+# it reaches 5-10 mm further each way). A 1 mm 5052 sheet a side closes it,
+# inboard of everything the truss carries (the anti-roll bar's journal sleeve
+# reaches in to |y| 202.5, its tab to 206, the rocker's tab to 209.5): its
+# outer face at |y| LEG_SHIELD["y"], from ahead of the knees' rays to the
+# front hoop's diagonal, from over the footwell cover to under the bulkhead's
+# upper support. Held on two M5 a side through spacers to tabs welded to the
+# footwell's second post and under that support (T 5.9.2: it comes off with
+# two nuts). The anti-roll bar crosses it in a hole, and between the two a
+# tube covers the bar.
+LEG_SHIELD = {"y": 200.0, "x": (-100.0, 118.0), "z": (240.0, 343.0),
+              "t": 1.0, "bar_gap": 4.0,
+              # the tabs (member, x, z of the hole; None: hole_below_mm
+              # under the member's axis): on the footwell's second post
+              # under the anti-roll bar's and the rocker's tabs, and under
+              # the bulkhead's upper support aft of the rocker's
+              "tabs": (("Footwell post 2", -24.0, 270.0),
+                       ("Bulkhead support upper", 70.0, None)),
+              "hole_below_mm": 20.0}
+LEG_SHIELD_PART = "Leg shield, footwell side (5052 1 mm)"
+
+
+def leg_shields(D, g):
+    """The footwell sides' shields (LEG_SHIELD): a flat sheet a side, its
+    outer face at |y| LEG_SHIELD["y"]; on each, two M5 through an
+    aluminium spacer into a steel tab welded to the frame (LEG_SHIELD
+    ["tabs"]; the pattern a P-clip's ear uses); the anti-roll bar's
+    crossing holed and covered by a tube between the sheets."""
+    import fs_dynamics as DY
+    import fs_hardpoints as H
+    L = LEG_SHIELD
+    y0, t = L["y"], L["t"]
+    (x0, x1), (z0, z1) = L["x"], L["z"]
+    hp = H.load()
+    gc = H.corner("front", hp["solution"]["front"])
+    C = np.asarray(gc["ARBC"], float)
+    bar_r = DY.SETUP["front"]["bar_mm"] / 2.0 + L["bar_gap"]
+    D.part(LEG_SHIELD_PART, "aluminum_6061_t6", made(
+        "sheet", "1 mm 5052, cut and its edges folded; two M5 a side "
+        "(T 5.9.2: removable)"),
+        sheet={"material": "aluminum_6061_t6", "gauge": "1mm"})
+    TB = "Leg shield tabs (frame weld-on)"
+    D.part(TB, "steel", made("sheet", "3 mm steel, welded on"),
+           sheet={"material": "steel", "gauge": "3mm"})
+    SP = "Leg shield spacers"
+    D.part(SP, "aluminum_6061_t6", made("turned", "6061 bar, drilled 5.5, "
+           "cut to length; drawing"), drawing=True)
+    holes = []
+    for mn, x, z in L["tabs"]:
+        if z is None:
+            Q, _ = closest_on(member(g, mn + " L"), (x, y0, 330.0))
+            z = float(Q[2]) - L["hole_below_mm"]
+        holes.append((mn, x, z))
+    spacers = []
+    for hand in (1.0, -1.0):
+        nm = "L" if hand > 0 else "R"
+        ys = hand * y0
+        # the sheet: its outer face at y0, 1 mm inboard of it, holed
+        # for the anti-roll bar's cover
+        if hand > 0:
+            o_, v_ = (x0, y0, z0), (0.0, 0.0, 1.0)
+            hb_ = float(C[2]) - z0
+        else:
+            o_, v_ = (x0, -y0, z1), (0.0, 0.0, -1.0)
+            hb_ = z1 - float(C[2])
+        D.body(LEG_SHIELD_PART, plate(f"sheet {nm}", o_, (1.0, 0.0, 0.0),
+                                      v_, rect(0.0, x1 - x0, 0.0, z1 - z0),
+                                      t, [(float(C[0]) - x0, hb_,
+                                           2.0 * bar_r)]))
+        nn = np.array([0.0, -hand, 0.0])          # off the tube, inboard
+        for k, (mn, x, zh) in enumerate(holes):
+            mname = f"{mn} {nm}"
+            near = np.array([x, ys, zh])
+            base, u, b, _, _ = frame_of(g, mname, near, nn)
+            ha, hb = float((near - base) @ u), float((near - base) @ b)
+            tb = tab(D, g, TB, mname, near, nn, [hb], hole_a=(ha,),
+                     name=f"leg shield tab {nm} {k + 1}", drilled=False)
+            hc = np.asarray(tb["holes"][0], float)   # on its inboard face
+            gap = float(abs(hc[1]) - y0)              # its face to the sheet
+            spacers.append(round(gap, 1))
+            P_sheet = np.array([float(hc[0]), ys, float(hc[2])])
+            D.body(SP, cyl(f"spacer {nm} {k + 1}", P_sheet, hc, 5.0))
+            # (the bolt from inside the cockpit: its head on the sheet, its
+            # nut on the tab's far face; the joint's frame on the sheet's
+            # face against the spacer, Z into the stack, as clip()'s ear)
+            D.pattern("group", {
+                "name": f"leg shield {nm} {k + 1}", "owner": LEG_SHIELD_PART,
+                "between": ((SP, "normal", gap + 0.5),), "mate": TB,
+                "origin": P_sheet, "z": -nn, "x": [1.0, 0.0, 0.0],
+                "points": [(0.0, 0.0)], "size": "M5", "std": "iso4762",
+                "nut_std": "iso7042", "washer_under_nut": True,
+                "owner_depth": t + 0.5, "mate_depth": gap + TAB_T + 0.5,
+                "head": "owner"})
+    SL = "ARB bar cover, front (6061 tube)"
+    D.part(SL, "aluminum_6061_t6", made(
+        "tube", f"6061 tube {2.0 * bar_r:.0f} x {L['bar_gap'] / 2.0:g} cut "
+        "to length, its ends in the footwell shields' holes"))
+    D.body(SL, cyl("tube", (C[0], -y0, C[2]), (C[0], y0, C[2]),
+                   bar_r, bar_r - L["bar_gap"] / 2.0))
+    # (its ends through the sheets' holes, which hold it)
+    q = (float(C[0]), y0 - t / 2.0, float(C[2]) + bar_r)
+    D.joint("clip", (SL, q, "cylinder", bar_r, None),
+            (LEG_SHIELD_PART, q, "cylinder", bar_r, None),
+            "the anti-roll bar's cover in the footwell shields' holes")
+    return {"y": y0, "x": [x0, x1], "z": [z0, z1],
+            "tabs": [list(h) for h in holes],
+            "spacers_mm": spacers,
+            "bar_cover_od_mm": round(2.0 * bar_r, 1),
+            "bar_at": [round(float(C[0]), 1), round(float(C[2]), 1)],
+            "bar_cover": SL}
+
+
 def C_pedal_x(st):
     import fs_spec as S
     return S.PEDAL_FACE_X
@@ -5952,6 +6070,7 @@ def design(g=None):
     # the footwell's steering covers (T 5.9) and the roll bar padding
     # (T 5.8): the cov2 round
     info["leg_cover"] = leg_cover(D, g, st, rm)
+    info["leg_shields"] = leg_shields(D, g)
     info["padding"] = roll_bar_padding(D, g, hr)
     D.group = "Harness"
     harness(D, g, info)

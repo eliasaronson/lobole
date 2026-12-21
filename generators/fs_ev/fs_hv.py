@@ -1301,6 +1301,9 @@ GROUND_PATHS = [
     (r"^Dash|^Display|switch panel|^AS .*(bracket|arm)", "bolted on "
      "welded tabs (metal to "
      "metal)"),
+    (r"^Leg shield|^ARB bar cover", "the footwell's side shields: bolted "
+     "through aluminium spacers to tabs welded to the frame, the bar's "
+     "cover in their holes (metal to metal)"),
     (r"^TS junction box", "strap to its tab (EV 3.1.1)"),
     (r"^Inverter enclosure|^TS bay (lid|front plate) \(aluminium\)",
      "strap to the left lower rail's stud (the lid and front plate bolted "
