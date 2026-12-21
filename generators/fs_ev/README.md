@@ -5759,7 +5759,8 @@ cover, and the rack's end, at its stop, ran into the pivot's bracket.
 36.1). The lower wishbone's rear pivot slid 31 mm forward (`slides` LIR
 -25, x 146 -> 115), still on the front hoop: 53 mm off it, on a box
 bracket whose base reaches back along the bolt to the hoop
-(`fs_frame.REACH`, `BOX_BRACKETS`); the frame is otherwise as it was (no
+(`fs_frame.REACH`, `BOX_BRACKETS`; the pivot's bolt threaded into the
+bracket's near ear and safety-wired, `fs_critical.LOCKS`, T 10.2.1); the frame is otherwise as it was (no
 post moved), its sizes re-run (the same members, 0.07 kg lighter in
 their centrelines). The frame's links are checked with the tie rod at
 both stops and both ends of the travel (`fs_frame._tie_rod_sweep`), and

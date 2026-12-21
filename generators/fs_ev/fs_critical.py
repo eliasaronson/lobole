@@ -161,11 +161,12 @@ LOCK_NUTS = ("ISO 7040", "ISO 7042", "ISO 10512", "DIN 980",
 # tab beside it. Matched on the parts the screw joins (its last layer, the
 # one it threads into); a tapped critical screw no row matches fails.
 LOCKS = (
-    (re.compile(r"/(upright_mach|tab_dmf|tab_rka)_"),
+    (re.compile(r"/(upright_mach|tab_dmf|tab_rka|tab_lca_r_F)"),
      "safety wire (drilled head)",
      "the bearing bolts threaded into the upright's and the damper "
-     "mount's far ear, and the rocker pivots into their tabs: wired in "
-     "pairs across the clevis"),
+     "mount's far ear, the rocker pivots into their tabs and the front "
+     "lower wishbone's rear pivot into its box bracket's near ear: wired "
+     "in pairs across the clevis"),
     (re.compile(r"/rocker_[FR][LR]$"), "safety wire (drilled head)",
      "the damper eye's screw threaded into the rocker's eye plate's "
      "boss: wired to the rocker pivot's screw beside it"),
