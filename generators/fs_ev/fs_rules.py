@@ -269,6 +269,8 @@ RULES = [
     Rule("EV 6.3.6", "the IMD's two chassis lines: one to the grounded "
          "TSAC, one to the main hoop, separate conductors rated for the "
          "TS voltage", {}, "geo", "fs_hv"),
+    Rule("T 11.1.6", "no orange wire in the low-voltage loom", {}, "geo",
+         "fs_cov2"),
     Rule("T 11.1.7", "the LVS grounded to the chassis", {}, "geo", "fs_hv"),
     Rule("T 11.6.9", "the BSPD's sensors not inside the TSAC (and a DC "
          "current sensor, T 11.6.6)", {}, "geo", "fs_hv"),

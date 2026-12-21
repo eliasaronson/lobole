@@ -2011,11 +2011,11 @@ panel `src/ui/RoutePanel.cpp`).
   from copies and solves 46 routes on a worker: 5.6 s and 3.4 s windowed
   while the tessellation job shares the cores, against 9-19 s of frame it
   used to hold. A call made meanwhile waits for it.
-- **The car's LV loom does not state a clearance yet**: its hoses and
-  cables do (5 mm by default, named exceptions); the loom is held off its
-  neighbours by hand-placed vias and clips
-  ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md),
-  step 6).
+- **The car's LV loom states its clearance (5 mm, as its hoses and cables)
+  and does not hold it everywhere**: laid by its soft vias and pinned by its
+  clips, it passes nearer than that where the design leaves less room than
+  its steering can find
+  ([../plans/route-clearance-solve.md](../plans/route-clearance-solve.md)).
 - **Over a motion a via point holds its place** (a soft one relaxes again
   at each pose, within its ball): a hard via between a clip and a moving
   end is a place the run is held at every pose, which a real hose is not.

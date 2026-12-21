@@ -78,10 +78,11 @@ SLEEVE_BEND_RATIO = 6.0
 SOFT_MAX = 80.0
 SOFT_K = 1.5
 SOFT_LEG = 2.0
-# and no nearer a frame tube than this, every point of the ball (a soft via
-# at the TSAC branch's corner moved into the side panel's tube: the route
-# knows nothing of what is around it, docs/assemblies/routing.md
-# #known-limits)
+# and no nearer a frame tube than this, every point of the ball: a soft via
+# moves to where the run bends least, whatever stands there (one at the TSAC
+# branch's corner moved into the side panel's tube). The route's own 5 mm
+# (stage_systems.ROUTE_CLEAR_DEFAULT_MM) steers the run clear of the bodies
+# round it after that, by as much as its steering reaches
 SOFT_TUBE_GAP = 3.0
 # the runs whose points are where the run must pass, not corners
 HARD_RUNS = ()
@@ -168,53 +169,84 @@ def bulkhead_connector(D, g):
             "receptacle": ((x0 + BH_REAR, y, z), (1.0, 0.0, 0.0))}
 
 
+# Each wire's colour, base/stripe in DIN 72551's letters (sw black, br brown,
+# rt red, ge yellow, gn green, bl blue, vi violet, gr grey, ws white, rs
+# pink). The base says what a wire is: red a battery supply (12 or 24 V),
+# brown a ground (DIN 72551's use of both), pink a sensor's 5 V, white a
+# sensor's signal, yellow CAN high and green CAN low (SAE J1939-11), violet
+# the shutdown circuit, blue a status line, black a lamp's line. The stripe
+# says which: a ground carries its supply's. No two wires share one, and none
+# is orange (T 11.1.6: the LVS must not use orange wiring; the shutdown
+# circuit's were until round 26).
+COLOUR = {
+    "LVMS IN": "rt", "LVMS OUT": "rt/ws",
+    "DASH 12V": "rt/ge", "DASH GND": "br/ge",
+    "TSAC 24V": "rt/bl", "TSAC GND": "br/bl",
+    "TSAL 24V": "rt/gr", "TSAL GND": "br/gr",
+    "BL 24V SW": "rt/sw", "BL GND": "br/sw",
+    "DL 24V": "rt/gn", "DL GND": "br/gn", "TSAL BOARD 24V": "rt/vi",
+    "APPS1 5V": "rs/ws", "APPS1 SIG": "ws", "APPS1 GND": "br/ws",
+    "APPS2 5V": "rs/sw", "APPS2 SIG": "ws/sw", "APPS2 GND": "br/rs",
+    "BSPD I 5V": "rs/vi", "BSPD I SIG": "ws/vi", "BSPD I GND": "br/vi",
+    "CAN1 H": "ge", "CAN1 L": "gn",
+    "CAN2 H": "ge/sw", "CAN2 L": "gn/sw",
+    "DL CAN H": "ge/bl", "DL CAN L": "gn/bl",
+    "SDC TSAC IN": "vi", "SDC TSAC OUT": "vi/ws",
+    "SDC TSMS IN": "vi/sw", "SDC TSMS OUT": "vi/ge",
+    "SDC HVIL IN": "vi/bl", "SDC HVIL OUT": "vi/gn",
+    "SDC BOTS IN": "vi/rt", "SDC BOTS OUT": "vi/br",
+    "DISCH COIL": "vi/gr",
+    "IMD OK": "bl", "AMS OK": "bl/ws",
+    "TSAL RED": "sw/rt", "TSAL GREEN": "sw/gn",
+}
+
+
 def wires():
     """(circuit, from end, to end, wire type, colour): every circuit the
-    loom carries, from the plate's end it starts at."""
+    loom carries, from the plate's end it starts at, each its own colour
+    (COLOUR). A circuit across the firewall is one colour either side of
+    the connector."""
     W = []
 
-    def add(names, a, b, t, colour):
+    def add(names, a, b, t):
         for n in names:
-            W.append((n, a, b, t, colour))
+            W.append((n, a, b, t, COLOUR[n]))
     # dash: the AiM's CAN and its 12 V (through the DC-DC on the plate)
-    add(["CAN1 H", "CAN1 L"], "VCU B", "Display", "flry_b_0_5", "ye/gn")
-    add(["DASH 12V", "DASH GND"], "Fuse block", "Display", "flry_b_0_75",
-        "rt/br")
+    add(["CAN1 H", "CAN1 L"], "VCU B", "Display", "flry_b_0_5")
+    add(["DASH 12V", "DASH GND"], "Fuse block", "Display", "flry_b_0_75")
     # pedals: two APPS (5 V, signal, ground each: T 11.8, two sensors)
     for k in (1, 2):
         add([f"APPS{k} 5V", f"APPS{k} SIG", f"APPS{k} GND"], "VCU B",
-            "APPS", "flry_b_0_35", "ws")
+            "APPS", "flry_b_0_35")
     # TSAC: its electronics' and fans' 24 V (~10 A), the AMS CAN, the IMD
     # and AMS status, the shutdown circuit through it (to the AIRs)
     # (1.5 mm2 since cov2: the fans' 10 A; 2.5 left the fuse block's leg
     # no bend for the BSPD's and the BOTS's lines)
-    add(["TSAC 24V", "TSAC GND"], "Fuse block", "TSAC", "flry_b_1_5",
-        "rt/br")
+    add(["TSAC 24V", "TSAC GND"], "Fuse block", "TSAC", "flry_b_1_5")
     add(["CAN2 H", "CAN2 L", "IMD OK", "AMS OK"], "VCU A", "TSAC",
-        "flry_b_0_5", "ye/gn")
+        "flry_b_0_5")
     # (the shutdown circuit's loop and the lamps' lines 0.5 mm2 since cov2:
     # ~1 A in the loop, under 0.5 A a lamp; the fuse block's leg had no
     # bend left for the BOTS's two)
     add(["SDC TSAC IN", "SDC TSAC OUT"], "Fuse block", "TSAC",
-        "flry_b_0_5", "or")
+        "flry_b_0_5")
     # the master switches: the LVMS breaks the whole LV current (~19 A at
     # 26 V driving), the TSMS is in the shutdown circuit
     add(["LVMS IN", "LVMS OUT"], "Fuse block", "Master switches",
-        "flry_b_2_5", "rt")
+        "flry_b_2_5")
     add(["SDC TSMS IN", "SDC TSMS OUT"], "Fuse block", "Master switches",
-        "flry_b_0_5", "or")
+        "flry_b_0_5")
     # TSAL (EV 4.10.7) and the brake light (T 6.3): 24 V, ground, and the
     # VCU's switched line
-    add(["TSAL 24V", "TSAL GND"], "Fuse block", "TSAL", "flry_b_0_5",
-        "rt/br")
+    add(["TSAL 24V", "TSAL GND"], "Fuse block", "TSAL", "flry_b_0_5")
     # the lamp's red from the red detection board in the junction box
     # (EV 4.10.2, 4.10.4), its green from the AMS master in the TSAC (EV
     # 4.10.3): hard-wired, no software (EV 4.10.9). (It took a VCU output,
     # "TSAL HV ACTIVE", until the junction box's LV side was wired.)
-    add(["TSAL RED"], "Junction box", "TSAL", "flry_b_0_5", "rt")
-    add(["TSAL GREEN"], "TSAC", "TSAL", "flry_b_0_5", "gn")
-    add(["BL 24V SW"], "VCU A", "Brake light", "flry_b_0_75", "rt/sw")
-    add(["BL GND"], "Fuse block", "Brake light", "flry_b_0_5", "br")
+    add(["TSAL RED"], "Junction box", "TSAL", "flry_b_0_5")
+    add(["TSAL GREEN"], "TSAC", "TSAL", "flry_b_0_5")
+    add(["BL 24V SW"], "VCU A", "Brake light", "flry_b_0_75")
+    add(["BL GND"], "Fuse block", "Brake light", "flry_b_0_5")
     # the TS junction box's LV side (fs_hv.JB_LV), from the master switch
     # panel: the HVD's interlock in the shutdown circuit after the TSMS (EV
     # 4.8.5), the discharge relay's coil on the circuit there (EV 4.9.2: it
@@ -227,18 +259,21 @@ def wires():
     # from the plate (the BSPD board's jumper across it is the plate's
     # own, not modelled)
     add(["SDC HVIL IN", "SDC HVIL OUT"], "Master switches", "Junction box",
-        "flry_b_0_5", "or")
-    add(["DISCH COIL"], "Master switches", "Junction box", "flry_b_0_5",
-        "or/sw")              # (its return on DL GND: 12 ways)
+        "flry_b_0_5")
+    add(["DISCH COIL"], "Master switches", "Junction box", "flry_b_0_5")
+    # (its return on DL GND: 12 ways)
     add(["DL 24V", "DL GND", "TSAL BOARD 24V"], "Master switches",
-        "Junction box", "flry_b_0_75", "rt/br")
-    add(["DL CAN H", "DL CAN L"], "TSAC", "Junction box", "flry_b_0_5",
-        "ye/gn")              # (the AMS CAN, spliced at the breakout)
+        "Junction box", "flry_b_0_75")
+    add(["DL CAN H", "DL CAN L"], "TSAC", "Junction box", "flry_b_0_5")
+    # (the AMS CAN, spliced at the breakout)
     add(["BSPD I 5V", "BSPD I GND", "BSPD I SIG"], "Fuse block",
-        "Junction box", "flry_b_0_35", "ws")
+        "Junction box", "flry_b_0_35")
     # the BOTS (T 6.2.1): its NC contact in the shutdown circuit
     add(["SDC BOTS IN", "SDC BOTS OUT"], "Fuse block", "BOTS",
-        "flry_b_0_5", "or")
+        "flry_b_0_5")
+    if len({c for *_, c in W}) != len(W) or len(W) != len(COLOUR):
+        raise ValueError("a loom wire without a colour of its own: "
+                         f"{sorted(c for *_, c in W)}")
     return W
 
 

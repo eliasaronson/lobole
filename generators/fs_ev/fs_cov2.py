@@ -39,6 +39,13 @@ def report(D, g, info, loom_wires, sight=None):
         "lamps": len(lamps), "where": info["safety"]["tsal"]["centre"]},
         "one lamp (its housing: one red and one green LED board), "
         "nothing else in it"))
+    # --- the LV loom's colours (fs_loom.COLOUR) ----------------------------
+    orange = sorted({w["name"] for w in loom_wires
+                     if "or" in w["colour"].split("/")})
+    rows.append(R.report("T 11.1.6", not orange, {
+        "wires": len({w["name"] for w in loom_wires}), "orange": orange},
+        "the loom's wire list, each wire's colour by DIN 72551's letters; "
+        "its sleeve is black (DR-25)"))
     red = [w for w in loom_wires if w["to"] == "TSAL" or w["from"] == "TSAL"]
     # (a line through the firewall's bulkhead connector is the same wire
     # spliced through a pin: traced back to where it starts)

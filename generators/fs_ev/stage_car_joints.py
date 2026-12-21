@@ -68,6 +68,18 @@ def recheck(d):
                              for r in chk.get("needs_script") or []]}
 
 
+def loom_cut_lists(d, out):
+    """The LV loom's two cut lists (each wire's colour, gauge and cut
+    length), as its clips left it: {route: file}."""
+    import fs_loom
+    files = {fs_loom.ROUTE: "lv_loom_cut_list.csv",
+             fs_loom.ROUTE_TS: "lv_loom_ts_cut_list.csv"}
+    for route, fn in files.items():
+        d.call("export_route_cut_list", route=route,
+               path=os.path.join(str(out), fn))
+    return files
+
+
 def main():
     st = CS.context("car_joints")
     d = CS.client(st)
@@ -86,6 +98,8 @@ def main():
     with st.step("systems: the clips, where the app finds them"):
         s["clips"] = CL.place_routes(d, D_sys)
         d.call("set_active_part", part="Car")
+    with st.step("systems: the loom's cut lists"):
+        s["loom_cut_lists"] = loom_cut_lists(d, st.out)
     with st.step("systems: the firewall's grommets and openings"):
         s["firewall_openings"] = SS.firewall_openings(d, "Car")
         for r in s["firewall_openings"]:

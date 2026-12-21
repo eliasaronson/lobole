@@ -2490,12 +2490,18 @@ Its wire list is the car's circuits, a gauge per circuit
 the lamps (0.75 until cov2: the plate's legs had no bend left for the
 BOTS's and the junction box's lines), 0.75 the display's and the junction
 box's supplies, 1.5 the TSAC's 24 V (its fans' 10 A; 2.5 until cov2),
-2.5 the LV master switch's run), in a
+2.5 the LV master switch's run), each its own colour (`fs_loom.COLOUR`,
+base/stripe in DIN 72551's letters: red a battery supply, brown a ground
+with its supply's stripe, pink a sensor's 5 V, white a sensor's signal,
+yellow CAN high and green CAN low as SAE J1939-11 has them, violet the
+shutdown circuit, blue a status line, black a lamp's; none orange, T
+11.1.6, which the shutdown circuit's were until round 26), in a
 DR-25-TW sleeve; the app sizes each branch as the bundle of the wires
 through it, holds it to the sleeve's 6 x bend, weighs its copper and
 sleeve, and cuts each wire to its path plus the length inside its
-connectors (`car.json` `systems.routes`, the route's `wires`;
-`scratch/fs_ev/lv_loom.json` and `lv_loom_cut_list.csv`). Its polyline's
+connectors (`car.json` `systems.routes`, the route's `wires`; the app's
+`export_route_cut_list` in `car_joints`: `scratch/fs_ev/lv_loom_cut_list.csv`
+and `lv_loom_ts_cut_list.csv`). Its polyline's
 corners are SOFT via points (docs/assemblies/routing.md#soft-via-points,
 `fs_loom.SOFT_*`).
 

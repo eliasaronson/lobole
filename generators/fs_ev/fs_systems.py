@@ -5304,9 +5304,11 @@ def motor_lead_types(D, ph):
 def motor_lead_wires(r, a, b):
     """A motor lead's wires: U, V, W and the interlock pair, end to end."""
     r["wires"] = [{"name": f"phase {p}", "from": a, "to": b,
-                   "type": LEAD_CORE} for p in "UVW"] + [
+                   "type": LEAD_CORE, "colour": "or"} for p in "UVW"] + [
+        # (the shutdown circuit's violet, as the loom's: fs_loom.COLOUR)
         {"name": f"interlock {k}", "from": a, "to": b,
-         "type": LEAD_INTERLOCK} for k in (1, 2)]
+         "type": LEAD_INTERLOCK, "colour": c}
+        for k, c in ((1, "vi/rs"), (2, "vi/ge"))]
     r["sleeve"] = LEAD_SLEEVE
     r["fill"] = 0.75
     r["type"] = None
