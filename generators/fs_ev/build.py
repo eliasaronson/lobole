@@ -62,6 +62,16 @@ def _thermal_inputs():
     return {"thermal": _digest(LT.external_inputs())}
 
 
+def _laptime_inputs():
+    """What fs_laptime reads besides its code, less the scoring
+    assumptions it writes itself (laptime.json's own, which would key it
+    on its last run)."""
+    import fs_laptime as LT
+    ins = LT.external_inputs()
+    ins.pop("scoring_assumptions", None)
+    return {"inputs": _digest(ins)}
+
+
 def build_pipeline(out_dir=None):
     """Build and return the fs_ev ``Pipeline``."""
     out = out_dir or S.out_dir()
@@ -121,6 +131,13 @@ def build_pipeline(out_dir=None):
     p.stage("equipment", script="stage_equipment.py",
             after=("car_mass", "aero", "accumulator"),
             saves="equipment.lob", cap_s=900)
+    # the lap-time model on the car as weighed: laptime.json reruns when
+    # what it reads moves (the car's mass and CoG, the lateral grip, the
+    # CFD's and the hand estimate's aero), never stands on an older car
+    # (its receipt is lap_model.json: laptime.json is the model's own)
+    p.stage("lap_model", script="stage_laptime.py",
+            after=("car_mass", "car_dynamics", "aero"), app=False,
+            params=_laptime_inputs, cap_s=900)
     # the systems are built in the car (fs_car.build_systems); this stage
     # checks them there: sources, attachment, the rules' zones, the TSAL
     p.stage("systems", script="stage_systems.py", after=("car_joints",),

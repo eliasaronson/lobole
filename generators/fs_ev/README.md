@@ -479,7 +479,13 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   it).
 - `laptime.json`: `fs_laptime.py`'s events, endurance sweep (power limit x
   braking strategy x cooling), points and sensitivities, and the price of
-  a kg in points against a held yardstick (`mass_price`).
+  a kg in points against a held yardstick (`mass_price`). Written by the
+  `lap_model` stage (`stage_laptime.py`, no app, after `car_mass`,
+  `car_dynamics` and `aero`), keyed on what the model reads
+  (`fs_laptime.external_inputs` less the scoring it writes itself), so it
+  reruns when the car's mass, CoG, lateral grip or aero moves: its `car`
+  block is the car the build last weighed, not an older one (round 23's
+  said 256.3 kg and ClA 1.55 against a car of 268.2 and 1.61).
 - `accumulator_thermal.json`: `fs_acc_thermal.py`'s operating point, the
   cells' conductance, the fan arrangements compared, endurance lap by lap
   (the accumulator stage runs it, memoized on its modules and on what
@@ -4448,8 +4454,9 @@ kg lighter) 8.0 mm; at 45 deg it would be ~274. The car stage measures it.
 
 ## Power and the cells
 
-`fs_laptime.py` (generator model, not the app; run it with
-`tools/nix-run "python3 generators/fs_ev/fs_laptime.py"`, ~40 s, writes
+`fs_laptime.py` (generator model, not the app; the build's `lap_model`
+stage runs it whenever what it reads of the car moves, or by hand
+`tools/nix-run "python3 generators/fs_ev/fs_laptime.py"`, ~40 s; writes
 `scratch/fs_ev/laptime.json`). A point mass on a curvature track: grip
 with downforce on a friction circle, 4WD traction per axle with load
 transfer, the AMK motors' 21 Nm through 12.43:1, the pack as an OCV curve

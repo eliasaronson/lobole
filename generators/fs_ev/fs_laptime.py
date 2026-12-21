@@ -940,6 +940,7 @@ def main():
     print(out["car"])
     for r in out["sensitivity"]:
         print(r)
+    return out
 
 
 if __name__ == "__main__":
