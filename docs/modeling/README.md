@@ -2227,8 +2227,7 @@ into the cavity").
 
 A blend's search is its fixed nine builds, measured
 ([below](#bounds-that-refuse)). Every other search -- a Shell's, a Draft's,
-an Offset Face's, a taper's, a Rib's -- and a mixed Fillet's
-[two passes](#a-mixed-fillet-is-tried-in-two-passes) spend at most three
+an Offset Face's, a taper's, a Rib's -- spends at most three
 times the CPU the failing build at the asked size cost, at least half a
 second, and nothing at all when that build cost more than 4 s: a body that
 slow to build once is refused with the size asked, unsearched (`fit::Budget`,
@@ -2353,9 +2352,10 @@ where neither is does the refusal and the size search run.
   `regen.warnings` on the mutating call and the feature row in the GUI. A
   later edit that lets the single build succeed again drops it. A set the
   single build keeps runs no retry.
-- **Cost**: at most four builds, under [the search's budget](#what-a-search-costs);
-  a retry the budget stops is said in the refusal ("not tried in two
-  passes: out of time"). The size search that follows builds in one pass,
+- **Cost**: at most four builds, stopped early only by a cancel. It is not
+  under [the search's budget](#what-a-search-costs): a search decides what a
+  refusal says, this decides the body, and under a clock the same document
+  built on one run and was refused on the next. The size search that follows builds in one pass,
   so the size it reports is one a single build keeps. A Chamfer is
   unchanged: its stages already put the odd edge of a corner after the two
   alike.

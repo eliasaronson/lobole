@@ -828,12 +828,9 @@ bool FilletFeature::Execute(RegenContext& ctx) {
   // left a later feature on the other cap's name with nothing to find).
   const bool merges = !base.shape.GetShape().IsSame(body->shape.GetShape());
   std::string cause;
-  // Said in the refusal when the two passes below ran out of time.
-  std::string passesNote;
   if (past) {
     cause = past->why;
   } else {
-    const double singleStart = fit::ThreadCpuS();
     result = blendAt(false, map, error, failure);
     if (result.IsValid())
       cause = unkept(result, asked);
@@ -873,14 +870,14 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     // Not kept in one build, its edges convex and concave: in two passes,
     // the convex rounds first, then the concave first, before any size
     // (docs/modeling/README.md#a-mixed-fillet-is-tried-in-two-passes). The
-    // same edges at the same radius, held to the same checks; at most four
-    // builds, inside three times what the one build cost.
+    // same edges at the same radius, held to the same checks. Bounded by its
+    // count of builds, at most four, and never by a clock: what is kept
+    // here is the body, and a body must not depend on how fast it was built.
     if (op == EdgeBlendOp::Fillet)
       if (const auto passes = FilletPasses(*body, indices)) {
         LOG_INFO("FilletFeature '{}': one build not kept; in two passes, "
                  "{} convex and {} concave edges",
                  m_name, (*passes)[0][0].size(), (*passes)[0][1].size());
-        fit::Budget budget(fit::ThreadCpuS() - singleStart);
         CADShape out;
         ElementMap named;
         std::string err;
@@ -911,7 +908,7 @@ bool FilletFeature::Execute(RegenContext& ctx) {
                          first, no);
               return no.empty();
             },
-            [&] { return budget.Spent(); });
+            [] { return heavy::Cancelled(); });
         if (tried.kept) {
           body->shape = std::move(out);
           body->elementMap = std::move(named);
@@ -925,8 +922,6 @@ bool FilletFeature::Execute(RegenContext& ctx) {
                            "Fillets, the convex first");
           return true;
         }
-        if (tried.stopped)
-          passesNote = "; not tried in two passes: out of time";
       }
   }
 
@@ -1024,8 +1019,7 @@ bool FilletFeature::Execute(RegenContext& ctx) {
              // nothing about it: a gap the blend left open.
              : cause.find("close a gap") != std::string::npos
                  ? "; at " + fit::Mm(asked) + " mm the " + cause
-                 : std::string()) +
-            passesNote,
+                 : std::string()),
         fit::HintOf(*answer));
   LOG_ERROR("FilletFeature '{}': {}", m_name, GetError());
   return false;

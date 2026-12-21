@@ -341,32 +341,17 @@ TEST_CASE("A mixed fillet tries two passes before any size", "[fillet][fit]") {
     CHECK_FALSE(got.stopped);
     CHECK(got.passes == 2);
   }
-  // The four builds stop at the budget: each as costly as the one build.
+  // A cancelled build stops between passes.
   {
-    double now = 0.0;
-    fit::Budget budget(1.0, [&] { return now; });
-    const TwoPasses got = TryTwoPasses(
-        [&](PassOrder, int) {
-          now += 1.0;
-          return false;
-        },
-        [&] { return budget.Spent(); });
-    CHECK_FALSE(got.kept.has_value());
-    CHECK(got.passes <= 3);
-    CHECK(budget.SpentS() <= 3.0);
-  }
-  {
-    double now = 0.0;
-    fit::Budget budget(1.0, [&] { return now; });
     int n = 0;
     const TwoPasses got = TryTwoPasses(
         [&](PassOrder, int k) {
-          now += 1.0;
           ++n;
           return k == 0;
         },
-        [&] { return budget.Spent(); });
+        [&] { return n == 3; });
     CHECK(got.stopped);
+    CHECK_FALSE(got.kept.has_value());
     CHECK(n == 3);
   }
 }

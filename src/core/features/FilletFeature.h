@@ -112,10 +112,11 @@ FilletPasses(const Body& body, const std::vector<int>& indices);
 
 // The order logic, apart from the builder: `pass(order, k)` builds pass k
 // (0, then 1 on its result) and says whether it built -- pass 1 whether the
-// result is kept. `stop` is asked before each pass (fit::Budget::Spent).
+// result is kept. `stop` is asked before each pass: a cancelled build, never
+// a clock, since the answer is the body.
 struct TwoPasses {
   std::optional<PassOrder> kept;
-  bool stopped = false; // the budget ran out before an order was kept
+  bool stopped = false; // `stop` said so before an order was kept
   int passes = 0;       // builds run
 };
 TwoPasses TryTwoPasses(const std::function<bool(PassOrder, int)>& pass,
