@@ -170,6 +170,7 @@ modules:
         occt-offset-arc-bind-order.patch occt-offset-inter3d-progress.patch
         occt-error-handler-thread-local.patch occt-inttools-fclass2d-leak.patch
         occt-fillet-orientation-probe.patch occt-pcurve-bounded-newton.patch
+        occt-findvalidrange-branch-step.patch
         > /app/share/lobole/occt-patches
     cleanup:
       - /bin
@@ -198,6 +199,8 @@ modules:
         path: ../../nix/patches/occt-fillet-orientation-probe.patch
       - type: patch
         path: ../../nix/patches/occt-pcurve-bounded-newton.patch
+      - type: patch
+        path: ../../nix/patches/occt-findvalidrange-branch-step.patch
 
   # ---- Netgen (FEM tet mesher; nglib/ngcore, LGPL) -------------------------
   # MPI/GUI/Python all off — we only link nglib + ngcore against OCC. Matches

@@ -64,6 +64,13 @@
 #   B-spline face of 607 knots (Öhlins' damper). It now runs the same
 #   Newton held inside the range first
 #   (nix/patches/upstream/pcurve-bounded-newton.md).
+# - occt-findvalidrange-branch-step.patch: BRepLib::FindValidRange walked a
+#   section edge away from each vertex in steps of a hundredth of the
+#   vertex's tolerance in parameter, and a hyperbola's parameter is not
+#   length: two drill-point cones a micron apart (a body united with its
+#   own copy moved 1e-6 mm) meet in one, and each call took 1e8 steps, a
+#   minute a boolean. On a hyperbola or a parabola the step now doubles
+#   (nix/patches/upstream/findvalidrange-branch-step.md).
 #
 # And no IPA-CP clones: GCC 16 at -O3 miscompiles BRepClass3d_SClassifier.cxx,
 # so every point-in-solid test could call through a garbage vtable and every
@@ -87,6 +94,7 @@ let
     ./patches/occt-inttools-fclass2d-leak.patch
     ./patches/occt-fillet-orientation-probe.patch
     ./patches/occt-pcurve-bounded-newton.patch
+    ./patches/occt-findvalidrange-branch-step.patch
   ];
 in
 {

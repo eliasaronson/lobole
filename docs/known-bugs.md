@@ -174,26 +174,26 @@ strip cannot give to a sphere of R262.
   the name.
 - **Case:** `solidcraft/fillets/every-l-bracket-front-inner-outline-after-bend-round-r1`.
 
-### A union with a copy 1e-6 mm away can take a minute
+### A union with a copy 1e-6 mm away can take 20 s
 
-- **Symptom:** random design 3 united with itself moved 1e-6 mm (`A u A''`
-  of `--metamorphic`) spends 50-95 s in the exact boolean, which then fails;
-  the fuzzy retry builds the right solid in 0.3 s. On a loaded machine the
-  seed runs past `tools/fuzz.py`'s 90 s `--timeout` and is reported as a
-  `hang`, as seed 93 is; seeds 43, 52 and 110 take 25-70 s.
-- **Cause:** two cones of a drilled hole's tip, 1e-6 mm apart, meet in a
-  hyperbola of a huge parameter range. `BRepLib::FindValidRange`, asked by
-  `BOPAlgo_PaveFiller::MakeBlocks` and by every shrunk range after it, walks
-  it in tiny steps (`Geom_Hyperbola::D0`, `sinh`). Traced on seed 3 only.
-- **Where:** `BRepLib::FindValidRange` in OpenCASCADE, reached from
+- **Symptom:** random design 43 united with itself moved 1e-6 mm (`A u
+  A''` of `--metamorphic`) spends 20 s in the one Boolean; seed 52's whole
+  run takes 32 s. The exact boolean fails or comes back wrong (8 mm³ of a
+  53 431 mm³ union) and is refused, and the fuzzy retry builds the right
+  solid; each costs about 5 s of CPU.
+- **Cause:** two cylinders 1e-6 mm apart meet along lines the pave filler
+  approximates point by point: most of the time is
+  `GeomInt_ParLeastSquareOfMyGradientOfTheComputeLineBezierOfWLApprox`
+  (`MakeTAA`, `Error`) under the face/face intersection. Traced on seed 43
+  only. The minute seeds 3 and 93 took, walking the hyperbola where two
+  drill points meet, is gone (`nix/patches/occt-findvalidrange-branch-step.patch`;
+  both now finish in 6.5 s).
+- **Where:** OpenCASCADE's `GeomInt_WLApprox`, reached from
   `topo::BooleanNamed`.
-- **Not done here:** a limit on the exact boolean's time would make the
-  result depend on the machine's load, and running the fuzzy one first
-  wherever two faces nearly coincide would use it on results nothing has
-  shown wrong, where it can close a real gap.
-- **Likely fix:** a kernel patch that steps `FindValidRange` by arc length on
-  a hyperbola, or that trims the section curve to the faces' boxes before
-  it.
+- **Not done here:** as before, a limit on the exact boolean's time would
+  make the result depend on the machine's load, and running the fuzzy one
+  first wherever two faces nearly coincide would use it on results nothing
+  has shown wrong.
 
 ### A ball cannot be cut by its own copy less a cylinder
 

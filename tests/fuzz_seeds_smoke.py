@@ -52,7 +52,14 @@ SEEDS = list(range(40))
 # seed that seems to pass in one run and fail in the next is a run that did
 # not reach it (tools/fuzz.py's report names those as not run).
 OPEN_METAMORPHIC = {
-    3: "self",  # passes after a minute in the exact boolean, near the timeout
+}
+
+# Seeds whose metamorphic checks finish in time only on a kernel carrying a
+# patch (nix/patches/): elsewhere -- CI's stock Ubuntu jobs, apt's OCC --
+# they run as OPEN_METAMORPHIC's do. 3 united with itself moved 1e-6 mm
+# spends a minute walking a hyperbola in BRepLib::FindValidRange unpatched.
+NEEDS_PATCH = {
+    3: "occt-findvalidrange-branch-step",
 }
 
 # OpenCASCADE version prefix -> {seed: the class that kernel fails it as}.
@@ -168,10 +175,14 @@ def run_seed(binary, seed):
     the next one's names."""
     with launch(binary) as app:
         d = app.client
-        occ = d.request("ping", {}).get("occ", "")
+        ping = d.request("ping", {})
+        occ = ping.get("occ", "")
+        patches = [p.removesuffix(".patch")
+                   for p in (ping.get("occ_patches") or "").split(",")]
         d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
         expected = kernel_expects(occ).get(seed, "clean")
-        run_meta = (seed not in OPEN_METAMORPHIC) and (expected == "clean")
+        run_meta = (seed not in OPEN_METAMORPHIC) and (expected == "clean") \
+            and NEEDS_PATCH.get(seed, "") in patches + [""]
         outcome, design = fd.generate_and_run(d, seed, metamorphic=run_meta)
     return outcome, design, expected, run_meta, occ
 

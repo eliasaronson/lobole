@@ -18,6 +18,7 @@
 #include "cad/CADKernel.h"
 #include "cad/OccPatches.h"
 #include "cad/OccSignals.h"
+#include "core/BodyMode.h"
 #include "core/DirectEdit.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
@@ -26,22 +27,33 @@
 #include "core/features/FilletFeature.h"
 #include "core/features/ShellFeature.h"
 
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
+#include <BRepLib.hxx>
 #include <BRepLib_CheckCurveOnSurface.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_Hyperbola.hxx>
 #include <Message_ProgressIndicator.hxx>
+#include <Precision.hxx>
 #include <STEPControl_Writer.hxx>
 #include <Standard_ErrorHandler.hxx>
 #include <Standard_Failure.hxx>
@@ -620,4 +632,118 @@ TEST_CASE("A STEP's p-curves past a B-spline face's boundary are found "
   CHECK(edges == 22);
   CHECK(onBoundary == 20);
   CHECK(worst < 2e-3);
+}
+
+namespace {
+
+// A block 40 x 17.5 x 37.5 drilled 10 deep, d 2.5, from its front face: a
+// cylinder ending in a 118° drill point, as a Hole is.
+TopoDS_Shape DrilledBlock() {
+  const double r = 1.25, depth = 10.0;
+  const double tip = r / std::tan(59.0 * M_PI / 180.0);
+  const TopoDS_Shape box =
+      BRepPrimAPI_MakeBox(gp_Pnt(-20, -8.75, 0), 40, 17.5, 37.5).Shape();
+  const TopoDS_Shape bore =
+      BRepPrimAPI_MakeCylinder(
+          gp_Ax2(gp_Pnt(10, -8.75, 18.75), gp_Dir(0, 1, 0)), r, depth)
+          .Shape();
+  const TopoDS_Shape point =
+      BRepPrimAPI_MakeCone(
+          gp_Ax2(gp_Pnt(10, -8.75 + depth, 18.75), gp_Dir(0, 1, 0)), r, 0.0,
+          tip)
+          .Shape();
+  return BRepAlgoAPI_Cut(box, BRepAlgoAPI_Fuse(bore, point).Shape()).Shape();
+}
+
+} // namespace
+
+// occt-findvalidrange-branch-step.patch: two drill points a micron apart
+// meet in a hyperbola whose parameter runs over about 30, and
+// BRepLib::FindValidRange walked it from each vertex in steps of a hundredth
+// of the vertex's tolerance in parameter, 1e8 steps a call where the curve
+// is slow: the exact fuse of the block with its copy moved 1e-6 mm took 24 s
+// of CPU unpatched (a minute for random design 3, which has two holes), and
+// fails in 0.1 s patched. The fuzzy retry then builds the block.
+//
+// COST (CPU time; docs/ui/testing.md#tests-that-time-things): the exact fuse
+// against 3 s, 30 times the patched cost and an eighth of the unpatched.
+TEST_CASE("A body fused with its copy a micron away does not walk the "
+          "hyperbola where their drill points meet",
+          "[occ][boolean]") {
+  REQUIRE_PATCH("occt-findvalidrange-branch-step");
+  const TopoDS_Shape block = DrilledBlock();
+  gp_Trsf nudge;
+  nudge.SetTranslation(gp_Vec(-6.283513814512867e-07, -1.7925765511976e-07,
+                              -7.569948708605792e-07));
+  const TopoDS_Shape moved = BRepBuilderAPI_Transform(block, nudge, true);
+
+  BRepAlgoAPI_Fuse exact;
+  TopTools_ListOfShape args, tools;
+  args.Append(block);
+  tools.Append(moved);
+  exact.SetArguments(args);
+  exact.SetTools(tools);
+  exact.SetNonDestructive(true);
+  const std::clock_t t0 = std::clock();
+  exact.Build();
+  const double cpu = double(std::clock() - t0) / CLOCKS_PER_SEC;
+  INFO("the exact fuse took " << cpu << " s of CPU");
+  CHECK_COST(cpu < 3.0);
+
+  // What a body boolean makes of it: the block, to the nudge.
+  const CADShape a(block), b(moved);
+  const CheckedBoolean both = CheckedBooleanNamed(
+      "Self", BooleanOp::Union, "Block", a, ElementMap{}, b, ElementMap{}, 9);
+  INFO(both.refusal << both.error);
+  REQUIRE(both.shape.IsValid());
+  CHECK(both.shape.SolidCount() == 1);
+  CHECK(both.shape.Volume() > a.Volume() * (1 - 1e-9));
+  GProp_GProps skin;
+  BRepGProp::SurfaceProperties(block, skin);
+  CHECK(both.shape.Volume() < a.Volume() * (1 + 1e-9) + skin.Mass() * 1e-6);
+}
+
+// The range it finds is the one the walk found: on a hyperbola edge whose
+// vertices carry a tolerance, each end of the valid range lies on its
+// vertex's sphere, and nothing between them inside either sphere.
+TEST_CASE("The valid range of a hyperbola edge starts where it leaves its "
+          "vertices",
+          "[occ][boolean]") {
+  REQUIRE_PATCH("occt-findvalidrange-branch-step");
+  for (const auto& [major, minor] :
+       {std::pair{4e-7, 3e-7}, std::pair{1.0, 1e-6}, std::pair{2.0, 5.0}}) {
+    INFO("radii " << major << " " << minor);
+    const Handle(Geom_Hyperbola) h = new Geom_Hyperbola(
+        gp_Ax2(gp_Pnt(1, 2, 3), gp_Dir(0, 0, 1)), major, minor);
+    const double first = -15.0, last = 12.0;
+    const TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(h, first, last);
+    TopoDS_Vertex v1, v2;
+    TopExp::Vertices(edge, v1, v2);
+    const double tol = 2e-4;
+    BRep_Builder builder;
+    builder.UpdateVertex(v1, tol);
+    builder.UpdateVertex(v2, tol);
+    double f = 0.0, l = 0.0;
+    REQUIRE(BRepLib::FindValidRange(edge, f, l));
+    CHECK(f > first);
+    CHECK(l < last);
+    const gp_Pnt p1 = BRep_Tool::Pnt(v1), p2 = BRep_Tool::Pnt(v2);
+    // The tolerance FindValidRange uses, the vertex's plus Confusion; and
+    // how far its binary search may leave an end, a parametric Confusion
+    // at the curve's speed there (a millimetre and more far out on a
+    // hyperbola's arm, which the walk's search left as well).
+    const double sphere = tol + Precision::Confusion();
+    const auto slack = [&](double u) {
+      return Precision::PConfusion() * h->DN(u, 1).Magnitude() + 1e-3 * sphere;
+    };
+    CHECK(std::abs(h->Value(f).Distance(p1) - sphere) < slack(f));
+    CHECK(std::abs(h->Value(l).Distance(p2) - sphere) < slack(l));
+    int inside = 0;
+    for (int i = 1; i < 1000; i++) {
+      const gp_Pnt p = h->Value(f + (l - f) * i / 1000.0);
+      inside += p.Distance(p1) < sphere - slack(f) ||
+                p.Distance(p2) < sphere - slack(l);
+    }
+    CHECK(inside == 0);
+  }
 }

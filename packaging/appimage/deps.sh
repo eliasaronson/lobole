@@ -36,7 +36,7 @@ patches="occt-shell-cap-order occt-fillet-reorder-faces-loop
          occt-offset-arc-bind-order occt-offset-inter3d-progress
          occt-error-handler-thread-local
          occt-inttools-fclass2d-leak occt-fillet-orientation-probe
-         occt-pcurve-bounded-newton"
+         occt-pcurve-bounded-newton occt-findvalidrange-branch-step"
 for patch in $patches; do
   git -C "$work/occt" apply "$repo/nix/patches/$patch.patch"
 done

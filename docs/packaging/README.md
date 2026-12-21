@@ -308,6 +308,12 @@ ninth bounds the probe a fillet makes for a non-degenerate normal, which
 ran for minutes along a spline with a spiked pole
 ([modeling](../modeling/README.md#a-caught-kernel-fault),
 `nix/patches/upstream/fillet-orientation-probe.md`).
+The tenth keeps a STEP's read-time p-curve projection local
+([interchange](../interchange/README.md),
+`nix/patches/upstream/pcurve-bounded-newton.md`), and the eleventh lets
+`BRepLib::FindValidRange` cross a hyperbola's slow stretch in doubling
+steps, where a boolean of two drill points a micron apart walked it for a
+minute (`nix/patches/upstream/findvalidrange-branch-step.md`).
 The Debian package builds against Ubuntu's own OpenCASCADE and carries
 none.
 Patching OpenCASCADE means nixpkgs' binary cache no longer has it: the first

@@ -78,7 +78,8 @@ functional but cannot generate FEM meshes.
   `occt-error-handler-thread-local.patch`, the source half of upstream's
   OCCT#980, `occt-inttools-fclass2d-leak.patch`,
   `occt-fillet-orientation-probe.patch`,
-  `occt-pcurve-bounded-newton.patch`)
+  `occt-pcurve-bounded-newton.patch`,
+  `occt-findvalidrange-branch-step.patch`)
 - **Source:** <https://github.com/Open-Cascade-SAS/OCCT>
 
 OpenCASCADE supplies B-Rep modeling, topology, tessellation, mass properties,

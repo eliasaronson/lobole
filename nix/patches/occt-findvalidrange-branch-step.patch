@@ -1,0 +1,28 @@
+--- a/src/BRepLib/BRepLib_1.cxx
++++ b/src/BRepLib/BRepLib_1.cxx
+@@ -74,6 +74,16 @@
+     aD1Mag = 1. / theCurve.Resolution(1.) * 0.01;
+     aD1Mag *= aD1Mag;
+   }
++  // A branch of a hyperbola or a parabola has no resolution of its own
++  // (Precision::Parametric(theTol) whatever its size), and a hyperbola's
++  // speed grows exponentially from its apex: two cones a micron apart meet
++  // in one whose range is 30 while the vertex's sphere is 1e-7 mm, and the
++  // walk took 1e8 steps. A branch turns through less than a half turn, so
++  // its distance from the end point grows monotonically along it: once it
++  // is twice the sphere's radius away it never comes back in. So the step
++  // doubles each time, and the binary search below finds the exit.
++  const Standard_Boolean isBranch =
++    aType == GeomAbs_Hyperbola || aType == GeomAbs_Parabola;
+   if (!isFirst)
+     aStep = -aStep;
+   Standard_Boolean isOut  = Standard_False;
+@@ -83,6 +93,8 @@
+   {
+     anUIn = anUOut;
+     anUOut += aStep;
++    if (isBranch)
++      aStep *= 2.;
+     if ((isFirst && anUOut > anEndU) || (!isFirst && anUOut < anEndU))
+     {
+       // step is too big and we go out of bounds,
