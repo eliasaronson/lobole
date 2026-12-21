@@ -3284,8 +3284,11 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
     IM_CHECK(ui::HasPendingFeature(*s_App)); // the session stays open
     IM_CHECK_EQ(s_App->commands->UndoDepth(), depth);
-    IM_CHECK(s_App->sketchEdit.actionMsg.find("Draft refused: draft "
-                                              "failed") != std::string::npos);
+    // With the angle that builds, if any does
+    // (docs/modeling/README.md#a-drafts-angle).
+    IM_CHECK(s_App->sketchEdit.actionMsg.find("Draft refused: draft angle "
+                                              "45\u00b0 does not build") !=
+             std::string::npos);
     ui::CancelPendingFeature(*s_App);
     ctx->Yield();
     IM_CHECK_EQ(Doc()->FeatureCount(), features);
