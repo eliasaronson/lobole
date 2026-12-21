@@ -1,0 +1,17 @@
+{
+ "in_house": {
+  "meshes": [
+   [6117, 2890],
+   [6117, 2890],
+   [6138, 2892]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "pull_lift": 1.0686330795288086,
+   "pull_lift_underside": 1.061710000038147,
+   "push_tip": 1.4197628498077393
+  }
+ }
+}

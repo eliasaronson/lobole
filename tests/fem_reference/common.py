@@ -45,6 +45,15 @@ def extrude(d, sketch_id, distance, name="Solid"):
         "distance": float(distance), "mode": "new_body"})["id"]
 
 
+def revolve(d, sketch_id, angle_deg, name="Solid"):
+    """`sketch_id` turned `angle_deg` about the world's z."""
+    return d.call("add_feature", feature={
+        "type": "Revolve", "name": name, "sketch_id": sketch_id,
+        "axis": {"kind": "custom", "origin": [0, 0, 0],
+                 "direction": [0, 0, 1]},
+        "angle_deg": float(angle_deg), "mode": "new_body"})["id"]
+
+
 def boolean(d, target, tool, op, name="Boolean"):
     return d.call("add_feature", feature={
         "type": "Boolean", "name": name, "target_id": target,
@@ -158,8 +167,38 @@ def solve(d, sid):
     return r
 
 
-def sample(d, sid, at):
-    return d.call("sample_study", id=sid, at_mm=[float(c) for c in at])
+def sample(d, sid, at, **kw):
+    """The fields at `at`; a shell's stresses at its `surface`."""
+    return d.call("sample_study", id=sid, at_mm=[float(c) for c in at], **kw)
+
+
+def along(stress, n):
+    """A stress [xx, yy, zz, xy, yz, zx] on the unit direction `n`: n S n."""
+    xx, yy, zz, xy, yz, zx = stress
+    x, y, z = n
+    return (xx * x * x + yy * y * y + zz * z * z +
+            2.0 * (xy * x * y + yz * y * z + zx * z * x))
+
+
+def tangent(p):
+    """The unit direction round the z axis at `p`."""
+    r = math.hypot(p[0], p[1])
+    return (-p[1] / r, p[0] / r, 0.0)
+
+
+def principal(stress):
+    """The largest principal stress."""
+    xx, yy, zz, xy, yz, zx = stress
+    q = (xx + yy + zz) / 3.0
+    a, b, c = xx - q, yy - q, zz - q
+    p = math.sqrt((a * a + b * b + c * c + 2.0 * (xy * xy + yz * yz +
+                                                  zx * zx)) / 6.0)
+    if p == 0.0:
+        return q
+    det = (a * (b * c - yz * yz) - xy * (xy * c - yz * zx) +
+           zx * (xy * yz - b * zx))
+    return q + 2.0 * p * math.cos(math.acos(
+        max(-1.0, min(1.0, det / (2.0 * p ** 3)))) / 3.0)
 
 
 def radial(u, x):

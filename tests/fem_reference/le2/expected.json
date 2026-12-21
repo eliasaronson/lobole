@@ -1,0 +1,16 @@
+{
+  "title": "NAFEMS LE2: cylindrical shell patch test",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a 30 degree panel of a cylinder of mid-surface radius 1 m, 0.5 m long and 10 mm thick, clamped along one straight edge, its curved edges on rollers, 0.6 MPa outward on it and 60 MPa pulling its other straight edge (the test's membrane load case; its bending one is an edge moment, which no load here states); E 210 GPa, nu 0.3; its outer face solved as shell elements of 12.5 mm; the tangential stress at E, on the outer surface",
+  "quantities": {
+    "sigma_t_E": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE2. Also statics: the free edge's pull is p R / t, so the panel carries it everywhere without bending",
+      "value": 60.0,
+      "unit": "MPa",
+      "tolerance": 0.02,
+      "reason": "flat facets under a pressure bend a little where the cylinder does not, and the outer surface reads it: the error falls with the element, in-house -1.0 % at 40 mm, -0.6 % at 25 and -0.25 % at 12, on CalculiX +6.1, +2.5 and +0.8 %. The published 60.0 is exact"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [8001, 3918]
+  ],
+  "values": {
+   "sigma_t_E": 60.49540950467731
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [8001, 3918]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "sigma_t_E": 59.85301493470008
+  }
+ }
+}

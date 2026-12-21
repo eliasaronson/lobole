@@ -1,0 +1,27 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [2, 1]
+  ],
+  "values": {
+   "root_stress": 232.962510246211,
+   "stretch": 0.3235419,
+   "tip_bend": 18.57424
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [2, 1]
+  ],
+  "solver": [
+   "cpu (beam, SimplicialLDLT)"
+  ],
+  "values": {
+   "root_stress": 232.9688799065987,
+   "stretch": 0.3094377263729414,
+   "tip_bend": 18.665273162058096,
+   "twist": 0.028389533546923362
+  }
+ }
+}

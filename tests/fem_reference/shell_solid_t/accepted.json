@@ -1,0 +1,13 @@
+{
+ "in_house": {
+  "meshes": [
+   [17039, 10300]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "tip": 1.204758644104004
+  }
+ }
+}

@@ -1,0 +1,16 @@
+{
+  "title": "NAFEMS LE5: Z-section cantilever in torsion",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a Z of a 2 m web and two 1 m flanges, 0.1 m thick and 10 m long, built in at one end and twisted at the other by 0.6 MN of shear on each flange's end edge, one up and one down; E 210 GPa, nu 0.3; one side of its wall solved as shell elements of 50 mm; the axial stress at A, on a flange's free edge 2.5 m from the clamp, at the mid-surface",
+  "quantities": {
+    "sigma_xx_A": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE5",
+      "value": -108.0,
+      "unit": "MPa",
+      "tolerance": 0.03,
+      "reason": "the stress falls from A to nothing across the flange, and an element's is its middle's, a third of an element in from the free edge: -104.6 at 100 mm, -107.3 at 50, -107.7 at 35. A corner node goes half a wall in along the mean of its two walls' normals, which leaves each flange 1.5 % longer than the test's. The target is quoted to three figures"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [3635, 1722]
+  ],
+  "values": {
+   "u_r_bore": 25.54187591212125
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [3635, 1722]
+  ],
+  "solver": [
+   "cpu (Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "u_r_bore": 25.541875891927397
+  }
+ }
+}

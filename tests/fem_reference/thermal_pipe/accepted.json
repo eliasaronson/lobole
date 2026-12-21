@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [17551, 10603]
+  ],
+  "values": {
+   "heat_w": 9.988193014710587
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [17551, 10603]
+  ],
+  "solver": [
+   "cpu (Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "heat_w": 9.988192998622825
+  }
+ }
+}

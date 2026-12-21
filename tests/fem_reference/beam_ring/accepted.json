@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [72, 72]
+  ],
+  "values": {
+   "pinch": 1.224742
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [72, 72]
+  ],
+  "solver": [
+   "cpu (beam, SimplicialLDLT)"
+  ],
+  "values": {
+   "pinch": 1.2587376378713417
+  }
+ }
+}

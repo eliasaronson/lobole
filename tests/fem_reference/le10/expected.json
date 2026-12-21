@@ -1,0 +1,17 @@
+{
+  "title": "NAFEMS LE10: thick plate under pressure",
+  "procedure": "static tet10",
+  "calculix": true,
+  "model": "a quarter of a plate between two ellipses (LE1's), 600 mm thick, 1 MPa on its top, on rollers at x = 0 and y = 0, its outer face held in x and y and, along a band 50 mm high at half its height, in z; steel, E 210 GPa, nu 0.3 (the benchmark's); 150 mm elements, 50 mm on the two ellipses; the stress sigma_yy at D, the inner ellipse's end on the top",
+  "planted": "fails",
+  "quantities": {
+    "sigma_yy_D": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE10",
+      "value": -5.38,
+      "unit": "MPa",
+      "tolerance": 0.03,
+      "reason": "D is on the sharpest curve of the inner ellipse and on the plate's edge, a peak that 50 mm elements (1/20 of the minor semi-axis) carry to about a percent. The benchmark's support is a line and this one a row of elements either side of it, 1.25 m from D: a band 30, 50 or 80 mm high reads -5.337, -5.388 and -5.385"
+    }
+  }
+}

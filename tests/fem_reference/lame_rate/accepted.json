@@ -1,0 +1,18 @@
+{
+ "in_house": {
+  "meshes": [
+   [296, 116],
+   [819, 357],
+   [3635, 1722],
+   [22480, 12794]
+  ],
+  "solver": [
+   "cpu (Eigen SimplicialLDLT)",
+   "cpu (PCG, incomplete Cholesky)"
+  ],
+  "values": {
+   "rate": 2.036272114509766,
+   "u_r_bore": 0.0009078620991270214
+  }
+ }
+}

@@ -4,21 +4,33 @@
 
 """The FEM reference cases (docs/simulation/reference-cases.md).
 
-  fem_reference.py check
+  fem_reference.py check [--self-test]
       no app: every tests/fem_reference/<case>/expected.json is well
       formed (a source, a value, a unit, a tolerance or a minimum and a
-      written reason for each quantity), the procedure table in
-      src/core/fem/FemReferenceCases.h names exactly the cases that say
-      they verify it, and the committed page names every case. Seconds;
-      the headless suite runs it (fem_reference_table).
+      written reason for each quantity), its accepted.json holds a value
+      inside the tolerance (or a known failure's) for each solver the case
+      runs on, the procedure table in src/core/fem/FemReferenceCases.h
+      names exactly the cases that say they verify it, and the committed
+      page names every case. Seconds; the headless suite runs it
+      (fem_reference_table). --self-test judges accepted runs with one
+      quantity moved by twice its drift band, another solver, another ccx
+      and a miss, and fails unless each is reported (fem_reference_selftest).
 
   fem_reference.py run [--binary B] [--case ID ...] [--no-ccx]
                        [--write-page] [--check-page] [--results OUT]
       runs every case (or those named) on one headless instance: in-house,
       and on CalculiX where the case asks for it and the app finds ccx.
       Exits non-zero when a quantity misses its tolerance, when a
-      known_failure passes (remove it), or with --check-page when the
-      committed page differs from this run's. --write-page writes it.
+      known_failure passes (remove it), when a value moved from its
+      accepted one by more than the solver's own noise (DRIFT), or with
+      --check-page when the committed page differs from this run's.
+      --write-page writes it.
+
+  fem_reference.py bless [--binary B] [--case ID ...]
+      runs the cases, prints every quantity that moved, old -> new, and
+      writes their accepted.json; with every case, the page too. Refuses
+      while a quantity misses its tolerance, a known failure passes, or ccx
+      is not found. The commit says why the numbers moved.
 
   fem_reference.py run --planted ...
       the same with LOBOLE_TEST_PLANT_GAUSS_WEIGHT=1 in the app (one of the
@@ -49,6 +61,19 @@ TABLE = os.path.join(ROOT, "src", "core", "fem", "FemReferenceCases.h")
 
 KINDS = ("theory", "benchmark")
 
+# How far a value may stand from its accepted one, relatively, before it is
+# drift: what the solver that made it resolves, never what the physics
+# allows. A direct factor differs by the order its sums are taken in, 5e-14
+# between two runs, but a result keeps its fields in single precision, and a
+# value that sits at a rounding boundary moves by a whole unit there (1.2e-7);
+# an iterative one by its stopping residual, carried into a stress; ccx
+# prints its answer to six or seven digits. A quantity that measures wider states
+# its own `drift` (`calculix_drift`) with its reason.
+DRIFT_DIRECT, DRIFT_ITERATIVE, DRIFT_CALCULIX = 2.5e-7, 1e-5, 2e-5
+# What a run whose answer names no solver used: the modal eigensolver, on a
+# direct factor of K - sigma M.
+UNNAMED_SOLVER = "modal (direct factor)"
+
 
 def case_ids():
     return sorted(d for d in os.listdir(CASES)
@@ -58,6 +83,25 @@ def case_ids():
 def expected(cid):
     with open(os.path.join(CASES, cid, "expected.json")) as f:
         return json.load(f)
+
+
+def accepted_path(cid):
+    return os.path.join(CASES, cid, "accepted.json")
+
+
+def accepted(cid):
+    """The last accepted run of each solver, {} when none was blessed."""
+    try:
+        with open(accepted_path(cid)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def solvers_of(e):
+    """The solvers a case runs on, ccx found."""
+    return ([] if e["calculix"] == "only" else ["in_house"]) + (
+        ["calculix"] if e["calculix"] else [])
 
 
 def table():
@@ -112,6 +156,11 @@ def check_static():
                     and not spec.get("calculix_reason"):
                 errors.append("%s: a calculix_tolerance or calculix: false "
                               "needs its calculix_reason" % w)
+            for key in ("drift", "calculix_drift"):
+                if key in spec and not spec.get(key + "_reason"):
+                    errors.append("%s: a `%s` needs its `%s_reason`" % (
+                        w, key, key))
+        errors += check_accepted(cid, e, accepted(cid))
     for cid, proc in named.items():
         if cid not in ids:
             errors.append("%s lists `%s` under `%s`, and tests/fem_reference "
@@ -124,6 +173,237 @@ def check_static():
                           "tools/fem_reference.py run --write-page" % (
                               os.path.relpath(PAGE, ROOT), cid))
     return errors
+
+
+# ---- accepted results ------------------------------------------------------
+
+def check_accepted(cid, e, acc):
+    """What is wrong with a case's accepted.json: a solver or a quantity it
+    does not hold, or a value nobody could have blessed (a miss)."""
+    where = "tests/fem_reference/%s/accepted.json" % cid
+    if not acc:
+        return ["%s: missing: tools/fem_reference.py bless --case %s" % (
+            where, cid)]
+    errors = []
+    if sorted(acc) != sorted(solvers_of(e)):
+        errors.append("%s: holds %s, and the case runs on %s" % (
+            where, sorted(acc), sorted(solvers_of(e))))
+        return errors
+    for solver, a in acc.items():
+        want = {q for q, spec in e["quantities"].items()
+                if on_solver(spec, solver)}
+        if set(a["values"]) != want:
+            errors.append("%s: %s holds %s, and the case measures %s" % (
+                where, solver, sorted(a["values"]), sorted(want)))
+            continue
+        for q in sorted(want):
+            spec = e["quantities"][q]
+            ok, _ = judge(spec, a["values"][q], solver)
+            if ok == bool(known_on(spec, solver)):
+                errors.append("%s: %s %s = %r is not acceptable against %s%s"
+                              % (where, solver, q, a["values"][q],
+                                 describe_target(spec),
+                                 " as a known failure" if ok else ""))
+    return errors
+
+
+def solver_paths(runs):
+    """The solvers a case's studies named, each once, in order. Not why the
+    GPU was passed over, which follows the name: the answer is the same
+    solver's on a machine that has none."""
+    return list(dict.fromkeys(r["solver"].split(";")[0] for r in runs))
+
+
+def drift_band(spec, solver, paths):
+    if solver == "calculix":
+        return spec.get("calculix_drift", DRIFT_CALCULIX)
+    direct = all("SimplicialLDLT" in p or p == UNNAMED_SOLVER for p in paths)
+    return spec.get("drift", DRIFT_DIRECT if direct else DRIFT_ITERATIVE)
+
+
+def moved_by(was, now):
+    if was == now:
+        return 0.0
+    return abs(now - was) / abs(was) if was else math.inf
+
+
+def record(run, e, solver, ccx):
+    """What accepted.json keeps of one solver's run."""
+    out = {"solver": solver_paths(run["runs"]),
+           "meshes": [[r["nodes"], r["elements"]] for r in run["runs"]],
+           "values": {q: run["values"][q]
+                      for q, spec in e["quantities"].items()
+                      if on_solver(spec, solver)}}
+    if solver == "calculix":
+        del out["solver"]
+        out = {"ccx": ccx, **out}
+    return out
+
+
+def drifts(cid, e, solver, run, acc, ccx):
+    """How one solver's run differs from its accepted one, a sentence each:
+    only the same solver is compared with itself."""
+    head = "DRIFT %s %s: " % (cid, solver)
+    a = acc.get(solver)
+    if a is None:
+        return [head + "no accepted run: tools/fem_reference.py bless --case "
+                + cid]
+    now = record(run, e, solver, ccx)
+    for key, what in (("solver", "solver"), ("ccx", "ccx version")):
+        if a.get(key) != now.get(key):
+            return [head + "accepted on %s %s and this run's is %s; bless "
+                    "after this change" % (what, a.get(key), now.get(key))]
+    remeshed = a["meshes"] != now["meshes"]
+    out = []
+    for q, was in a["values"].items():
+        got = now["values"].get(q)
+        if not isinstance(got, (int, float)) or not math.isfinite(got):
+            continue  # a miss, which the verdict names
+        band = drift_band(e["quantities"][q], solver,
+                          now.get("solver", []))
+        by = moved_by(was, got)
+        if by > band:
+            out.append(head + "%s moved %.2e (band %.0e): accepted %r, now "
+                       "%r%s" % (q, by, band, was, got,
+                                 "; the mesh moved with it, so the mesher is "
+                                 "the cause" if remeshed else
+                                 " on the same mesh"))
+    if remeshed:
+        out.append(head + "another mesh, [nodes, elements] %s accepted and "
+                   "now %s" % (a["meshes"], now["meshes"]))
+    return out
+
+
+def drift_failures(results):
+    out = []
+    for cid, entry in results["cases"].items():
+        e, acc = expected(cid), accepted(cid)
+        for solver, r in entry["runs"].items():
+            if not r["error"]:
+                out += drifts(cid, e, solver, r, acc, results["ccx"])
+    return out
+
+
+def write_accepted(cid, acc):
+    text = json.dumps(acc, indent=1, sort_keys=True)
+    # One mesh a line: [nodes, elements].
+    text = re.sub(r"\[\s*(\d+),\s*(\d+)\s*\]", r"[\1, \2]", text)
+    with open(accepted_path(cid), "w") as f:
+        f.write(text + "\n")
+
+
+def bless(args):
+    results = run_cases(args.binary, args.case or case_ids())
+    if not results["ccx"]:
+        print("fem-reference: bless: ccx is not found, and CalculiX's values "
+              "would be left behind; nothing was written")
+        return 1
+    failures = verdicts(results)
+    for f in failures:
+        print("fem-reference: " + f)
+    if failures:
+        print("fem-reference: bless: a miss is never accepted; nothing was "
+              "written")
+        return 1
+    moved = 0
+    for cid, entry in results["cases"].items():
+        e, acc, new = expected(cid), accepted(cid), {}
+        for solver, r in entry["runs"].items():
+            old = acc.get(solver, {})
+            if old and not drifts(cid, e, solver, r, acc, results["ccx"]):
+                new[solver] = old  # noise: the line stays as it was
+                continue
+            new[solver] = record(r, e, solver, results["ccx"])
+            for key in sorted((set(old) | set(new[solver])) - {"values"}):
+                if old and old.get(key) != new[solver].get(key):
+                    print("  %s %s %s: %s -> %s" % (
+                        cid, solver, key, old.get(key), new[solver].get(key)))
+            for q, now in new[solver]["values"].items():
+                was = old.get("values", {}).get(q)
+                if was != now:
+                    moved += 1
+                    print("  %s %s %s: %r -> %r%s" % (
+                        cid, solver, q, was, now, "" if was is None else
+                        " (%.2e)" % moved_by(was, now)))
+        write_accepted(cid, new)
+    print("fem-reference: blessed %d case(s), %d value(s) moved, %.0f s; say "
+          "in the commit why they did" % (len(results["cases"]), moved,
+                                          results["seconds"]))
+    if not args.case:
+        with open(PAGE, "w") as f:
+            f.write(render(results))
+        print("fem-reference: wrote " + os.path.relpath(PAGE, ROOT))
+    return 0
+
+
+def self_test():
+    """The accepted runs themselves, judged with something planted in each."""
+    bad = []
+
+    def expect(ok, what):
+        if not ok:
+            bad.append(what)
+            print("fem-reference: self-test: " + what)
+
+    inside = 0
+    for cid in case_ids():
+        e, acc = expected(cid), accepted(cid)
+        for solver, a in acc.items():
+            paths = a.get("solver", ["calculix " + a.get("ccx", "")])
+
+            def run_of(values, solver_names=paths, meshes=a["meshes"]):
+                runs = [{"nodes": n, "elements": t,
+                         "solver": solver_names[min(i, len(solver_names) - 1)]}
+                        for i, (n, t) in enumerate(meshes)]
+                return {"values": values, "runs": runs, "error": None}
+
+            ccx = a.get("ccx")
+            # The solvers a case names may repeat in any order over its
+            # studies; the record keeps each once, so a run with as many
+            # studies as names says the same.
+            if len(a["meshes"]) < len(paths):
+                expect(False, "%s %s: more solvers than studies" % (
+                    cid, solver))
+                continue
+            same = drifts(cid, e, solver, run_of(a["values"]), acc, ccx)
+            expect(not same, "%s %s: the accepted run itself drifts: %s" % (
+                cid, solver, same))
+            for q, was in a["values"].items():
+                spec = e["quantities"][q]
+                by = 2 * drift_band(spec, solver, paths)
+                for sign in (1, -1):
+                    now = was * (1 + sign * by)
+                    said = drifts(cid, e, solver,
+                                  run_of({**a["values"], q: now}), acc, ccx)
+                    expect(len(said) == 1 and " %s moved " % q in said[0] and
+                           said[0].endswith("on the same mesh"),
+                           "%s %s: %s moved by %.0e is not reported: %s" % (
+                               cid, solver, q, by, said))
+                    inside += judge(spec, now, solver)[0]
+            n, t = a["meshes"][0]
+            said = drifts(cid, e, solver, run_of(
+                a["values"], meshes=[[n + 1, t]] + a["meshes"][1:]), acc, ccx)
+            expect(any("another mesh" in x for x in said),
+                   "%s %s: another mesh is not reported" % (cid, solver))
+            said = drifts(cid, e, solver, run_of(
+                a["values"], solver_names=["another"]), acc,
+                "0.0" if ccx else None)
+            expect(any("bless after this change" in x for x in said),
+                   "%s %s: another solver is not reported" % (cid, solver))
+        # A value outside its tolerance cannot stand in accepted.json.
+        for solver, a in acc.items():
+            for q in a["values"]:
+                miss = {**acc, solver: {**a, "values": {
+                    **a["values"], q: math.nan}}}
+                known = known_on(e["quantities"][q], solver)
+                expect(known or check_accepted(cid, e, miss),
+                       "%s %s: a miss of %s would be accepted" % (
+                           cid, solver, q))
+    # Drift is what the tolerances cannot see: most plants pass them.
+    expect(inside > 0, "no planted move is inside its physics tolerance")
+    print("fem-reference: self-test: %d planted move(s) inside their "
+          "tolerance, %d problem(s)" % (inside, len(bad)))
+    return 1 if bad else 0
 
 
 # ---- running ---------------------------------------------------------------
@@ -166,28 +446,48 @@ def on_solver(spec, solver):
     return not (solver == "calculix" and spec.get("calculix") is False)
 
 
-def run_case(d, cid, solver):
+class Recorder:
+    """The client a case drives, keeping what each run_study answered of its
+    mesh and its solver."""
+
+    def __init__(self, d):
+        self._d = d
+        self.runs = []
+
+    def call(self, method, **params):
+        r = self._d.call(method, **params)
+        if method == "run_study":
+            self.runs.append({"nodes": r["nodes"], "elements": r["elements"],
+                              "solver": r.get("solver", UNNAMED_SOLVER)})
+        return r
+
+    def __getattr__(self, name):
+        return getattr(self._d, name)
+
+
+def run_case(client, cid, solver):
     mod = load_case(cid)
-    d.call("new_project")
+    client.call("new_project")
+    d = Recorder(client)
     t0 = time.monotonic()
     try:
         got = mod.run(d, solver)
         why = None
     except Exception as ex:  # a case that cannot run is a failure, named
         got, why = {}, "%s: %s" % (type(ex).__name__, ex)
-    return got, why, time.monotonic() - t0
+    return {"values": got, "error": why, "runs": d.runs,
+            "seconds": round(time.monotonic() - t0, 1)}
 
 
-def run(args):
+def run_cases(binary, ids, no_ccx=False, planted=False):
+    """{"cases": {id: {"runs": {solver: run}}}, "ccx", "seconds"}."""
     sys.path.insert(0, os.path.join(ROOT, "tests"))
     sys.path.insert(0, os.path.join(ROOT, "python"))
     from smoke_app import launch
-    binary = args.binary or os.path.join(ROOT, "build", "lobole")
-    ids = args.case or case_ids()
+    binary = binary or os.path.join(ROOT, "build", "lobole")
     env = dict(os.environ)
-    if args.planted:
+    if planted:
         env["LOBOLE_TEST_PLANT_GAUSS_WEIGHT"] = "1"
-        ids = [c for c in ids if expected(c).get("planted") == "fails"]
     results = {"cases": {}, "ccx": None}
     t_all = time.monotonic()
     with launch(binary, env=env, timeout=60.0) as app:
@@ -197,19 +497,22 @@ def run(args):
         for cid in ids:
             e = expected(cid)
             entry = {"runs": {}}
-            solvers = []
-            if e["calculix"] != "only":
-                solvers.append("in_house")
-            if e["calculix"] and not args.no_ccx and results["ccx"]:
-                solvers.append("calculix")
-            for solver in solvers:
-                got, why, secs = run_case(d, cid, solver)
-                entry["runs"][solver] = {"values": got, "error": why,
-                                         "seconds": round(secs, 1)}
+            for solver in solvers_of(e):
+                if solver == "calculix" and (no_ccx or not results["ccx"]):
+                    continue
+                r = entry["runs"][solver] = run_case(d, cid, solver)
                 print("fem-reference: %-14s %-9s %6.1f s %s" % (
-                    cid, solver, secs, why or ""), flush=True)
+                    cid, solver, r["seconds"], r["error"] or ""), flush=True)
             results["cases"][cid] = entry
     results["seconds"] = round(time.monotonic() - t_all, 1)
+    return results
+
+
+def run(args):
+    ids = args.case or case_ids()
+    if args.planted:
+        ids = [c for c in ids if expected(c).get("planted") == "fails"]
+    results = run_cases(args.binary, ids, args.no_ccx, args.planted)
     failures = verdicts(results)
     if args.results:
         with open(args.results, "w") as f:
@@ -223,7 +526,11 @@ def run(args):
         print("fem-reference: planted bug caught by %d of %d case(s)" % (
             len(ids) - len(missed), len(ids)))
         return 1 if missed or not ids else 0
-    page = render(results, partial=bool(args.case))
+    failures += drift_failures(results)
+    if args.no_ccx or not results["ccx"]:
+        print("fem-reference: no ccx: CalculiX's accepted values are not "
+              "compared")
+    page = render(results)
     rc = 0
     for f in failures:
         print("fem-reference: " + f)
@@ -306,7 +613,7 @@ def pct(err):
     return text + " %"
 
 
-def render(results, partial=False):
+def render(results):
     lines = [
         "# FEM reference cases",
         "",
@@ -394,14 +701,9 @@ def render(results, partial=False):
 
 # What the suite does not run, and why: printed on the page.
 LEFT_OUT = [
-    "NAFEMS LE10 (thick plate under pressure, sigma_yy at D, -5.38 MPa): "
-    "its out-of-plane support is a LINE, the outer edge's mid-plane, and a "
-    "support holds a face; holding the whole outer face, or a band of it, "
-    "is another problem",
-    "NAFEMS LE11 (solid cylinder, taper and sphere under a temperature "
-    "field T = (x^2 + y^2)^(1/2) + z): a thermal load is a thermal study's "
-    "result or one uniform temperature, and no study states a field as a "
-    "function of position",
+    "NAFEMS LE2's bending load case (a moment of 1 kNm/m along the free "
+    "edge, 60 MPa again): no load states a moment along a shell's edge. Its "
+    "membrane case runs (`le2`)",
     "MacNeal and Harder's curved beam (Finite Elements in Analysis and "
     "Design 1 (1985) 3-20, Table 3): a tet10 mesh converges to 0.08851 "
     "in-plane (1.3 % over the published 0.08734, at 0.05 and 0.025 "
@@ -419,7 +721,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check")
+    k = sub.add_parser("check")
+    k.add_argument("--self-test", action="store_true")
+    b = sub.add_parser("bless")
+    b.add_argument("--binary")
+    b.add_argument("--case", action="append")
     r = sub.add_parser("run")
     r.add_argument("--binary")
     r.add_argument("--case", action="append")
@@ -429,6 +735,10 @@ def main():
     r.add_argument("--planted", action="store_true")
     r.add_argument("--results")
     a = ap.parse_args()
+    if a.cmd == "check" and a.self_test:
+        return self_test()
+    if a.cmd == "bless":
+        return bless(a)
     if a.cmd == "check":
         errors = check_static()
         for e in errors:

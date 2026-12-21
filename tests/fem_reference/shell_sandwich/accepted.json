@@ -1,0 +1,14 @@
+{
+ "in_house": {
+  "meshes": [
+   [395, 156]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "core_shear_index": 0.12014115943151596,
+   "wrinkling_index": 0.07941578062831793
+  }
+ }
+}

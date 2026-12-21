@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [11715, 7125]
+  ],
+  "values": {
+   "kt": 3.0054833984375
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [11715, 7125]
+  ],
+  "solver": [
+   "cpu (PCG, incomplete Cholesky)"
+  ],
+  "values": {
+   "kt": 3.0054833984375
+  }
+ }
+}

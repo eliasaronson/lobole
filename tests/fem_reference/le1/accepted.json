@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [13703, 6865]
+  ],
+  "values": {
+   "sigma_yy_D": 92.76971435546875
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [13703, 6865]
+  ],
+  "solver": [
+   "cpu (PCG, incomplete Cholesky)"
+  ],
+  "values": {
+   "sigma_yy_D": 92.7692642211914
+  }
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [4, 3]
+  ],
+  "values": {
+   "sway": 88.96076
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [4, 3]
+  ],
+  "solver": [
+   "cpu (beam, SimplicialLDLT)"
+  ],
+  "values": {
+   "sway": 89.42297543274852
+  }
+ }
+}

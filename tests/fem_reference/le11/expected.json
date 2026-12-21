@@ -1,0 +1,17 @@
+{
+  "title": "NAFEMS LE11: solid cylinder, taper and sphere, heated",
+  "procedure": "static tet10",
+  "calculix": true,
+  "model": "a quarter of a body of revolution, inside a sphere of radius 1 m to 45 degrees and then a bore of 0.7071 m, outside a sphere of radius 1.4 m, a taper and a cylinder of 1 m, 1.79 m tall, under T = (x^2 + y^2)^(1/2) + z (degrees C, metres; thermal_load {field_c}), on rollers on its two cuts, its foot and its top; E 210 GPa, nu 0.3, alpha 2.3e-4 / C; 100 mm elements, 40 mm on the inner sphere; the stress sigma_zz at A, the inner sphere's foot",
+  "planted": "fails",
+  "quantities": {
+    "sigma_zz_A": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE11",
+      "value": -105.0,
+      "unit": "MPa",
+      "tolerance": 0.02,
+      "reason": "A is the peak of a stress that falls away through a 0.4 m wall, on an edge where the mesh sees it from one side: -104.5 at 100 mm, -105.1 at 70. The target is quoted to three figures"
+    }
+  }
+}

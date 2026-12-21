@@ -1,0 +1,15 @@
+{
+ "in_house": {
+  "meshes": [
+   [48044, 23684],
+   [68228, 35455]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "tip_filled": 0.23299401998519897,
+   "tip_left_out": 0.30221259593963623
+  }
+ }
+}

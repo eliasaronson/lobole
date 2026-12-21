@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [19227, 11723]
+  ],
+  "values": {
+   "sigma_zz_A": -104.47834777832031
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [19227, 11723]
+  ],
+  "solver": [
+   "cpu (PCG, incomplete Cholesky)"
+  ],
+  "values": {
+   "sigma_zz_A": -104.47837829589844
+  }
+ }
+}

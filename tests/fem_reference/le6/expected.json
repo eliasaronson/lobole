@@ -1,0 +1,16 @@
+{
+  "title": "NAFEMS LE6: skew plate under pressure",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a 1 m rhombus of 30 degrees, 10 mm thick, held across itself along its four edges and free to turn there, 0.7 kPa on it; E 210 GPa, nu 0.3; its top face solved as shell elements of 12.5 mm; the larger principal stress at its middle E, on the lower surface",
+  "quantities": {
+    "sigma_1_E": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE6. It is Morley's bending moment, 0.0191 q L^2 (Skew Plates and Structures, 1963), as 6 M / t^2",
+      "value": 0.802,
+      "unit": "MPa",
+      "tolerance": 0.03,
+      "reason": "converged from below to 0.818, 2 % over: 0.811 at 25 mm, 0.816 at 12.5, 0.818 at 8, and 0.818 on CalculiX. Morley's plate is Kirchhoff's, whose held edge cannot twist; these elements are Mindlin's, held across themselves alone and free to twist along the edge as the benchmark asks, and a 30 degree skew plate's moments, singular at its 150 degree corners, feel that at t/L = 1/100. The target itself is three figures of a series"
+    }
+  }
+}

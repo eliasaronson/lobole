@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [1311, 600]
+  ],
+  "values": {
+   "f1": 84.23637
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [1311, 600]
+  ],
+  "solver": [
+   "modal (direct factor)"
+  ],
+  "values": {
+   "f1": 84.09765051495937
+  }
+ }
+}

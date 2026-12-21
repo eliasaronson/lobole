@@ -1,0 +1,16 @@
+{
+  "title": "NAFEMS LE7: cylinder and hemisphere under pressure",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a cylinder of mid-surface radius 1 m and 1.5 m long closed by a hemisphere, 25 mm thick, 1 MPa inside; E 210 GPa, nu 0.3; a quarter of it, its cuts on rollers and its foot held up and down; its outer faces solved as shell elements of 20 mm; the axial stress at D, 96.6 mm below the joint, on the outer surface",
+  "quantities": {
+    "sigma_zz_D": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE7. It is the thin shell's closed form at the peak of the joint's bending, 25.854: p R / 2t + 6 M / t^2, M = p / (8 b^2) e^(-b x) sin(b x), b = (3 (1 - nu^2))^(1/4) / (R t)^(1/2) (Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), ch. 15, a cylindrical vessel with hemispherical ends)",
+      "value": 25.86,
+      "unit": "MPa",
+      "tolerance": 0.02,
+      "reason": "the bending the joint makes peaks at D and dies out over 1/b = 123 mm, six elements; each element's stress is its middle's, averaged to the nodes, which takes the top off a peak: 25.54 at 30 mm, 25.68 at 20, 25.75 at 15"
+    }
+  }
+}

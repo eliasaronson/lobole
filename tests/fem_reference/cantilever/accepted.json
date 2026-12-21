@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [5601, 2925]
+  ],
+  "values": {
+   "tip": 1.9035969972610474
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [5601, 2925]
+  ],
+  "solver": [
+   "cpu (Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "tip": 1.903597354888916
+  }
+ }
+}

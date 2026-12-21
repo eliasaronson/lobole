@@ -1,0 +1,24 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [19088, 10705]
+  ],
+  "values": {
+   "bearing_peak": 16.105018615722656,
+   "reaction": 400.0000097539726
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [19088, 10705]
+  ],
+  "solver": [
+   "gpu (Vulkan, mixed-precision PCG)"
+  ],
+  "values": {
+   "bearing_peak": 16.104717254638672,
+   "reaction": 400.00000018110626
+  }
+ }
+}

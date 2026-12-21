@@ -25,8 +25,8 @@ struct ReferenceProcedure {
 inline constexpr ReferenceProcedure kReferenceProcedures[] = {
     // tools/fem_reference.py reads each list as one string.
     // clang-format off
-    {"static tet10", "le1, kirsch, lame_rate, lame_tpu, bar, cantilever, mh_beam, mh_cylinder, bearing_lug"},
-    {"static shell", "shell_plate, shell_roof, shell_pinched_cylinder, shell_hemisphere, shell_laminate, shell_step, shell_solid_t, shell_sandwich, shell_pylon, shell_fill"},
+    {"static tet10", "le1, le10, le11, kirsch, lame_rate, lame_tpu, bar, cantilever, mh_beam, mh_cylinder, bearing_lug"},
+    {"static shell", "le2, le3, le5, le6, le7, shell_plate, shell_roof, shell_pinched_cylinder, shell_hemisphere, shell_laminate, shell_step, shell_solid_t, shell_sandwich, shell_pylon, shell_fill"},
     // clang-format on
     {"modal tet10", "fv32, modal_beam, free_beam"},
     {"buckling tet10", "euler_column"},

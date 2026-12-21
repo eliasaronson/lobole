@@ -1,0 +1,26 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [3009, 1454]
+  ],
+  "values": {
+   "sigma1_bottom_ply": 81.01936512528346,
+   "tsai_wu_bottom_ply": 0.07916605543098458,
+   "w_middle": 0.6805127859115601
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [3009, 1454]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "sigma1_bottom_ply": 81.82898277869751,
+   "tsai_wu_bottom_ply": 0.07989864764039115,
+   "w_middle": 0.687396764755249
+  }
+ }
+}

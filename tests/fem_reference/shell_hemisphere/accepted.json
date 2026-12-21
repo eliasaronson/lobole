@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [4315, 2100]
+  ],
+  "values": {
+   "u_load": 0.09326285123825073
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [4315, 2100]
+  ],
+  "solver": [
+   "cpu (shell, Eigen SimplicialLDLT)"
+  ],
+  "values": {
+   "u_load": 0.09333925694227219
+  }
+ }
+}

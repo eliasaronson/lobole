@@ -1,0 +1,22 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [10135, 5475]
+  ],
+  "values": {
+   "factor": 10.80213
+  }
+ },
+ "in_house": {
+  "meshes": [
+   [10135, 5475]
+  ],
+  "solver": [
+   "gpu (Vulkan, mixed-precision PCG)"
+  ],
+  "values": {
+   "factor": 10.80213279893169
+  }
+ }
+}

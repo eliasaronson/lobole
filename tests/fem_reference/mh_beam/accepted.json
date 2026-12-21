@@ -1,0 +1,19 @@
+{
+ "in_house": {
+  "meshes": [
+   [11499, 6075],
+   [11499, 6075],
+   [11499, 6075],
+   [11499, 6075]
+  ],
+  "solver": [
+   "gpu (Vulkan, mixed-precision PCG)"
+  ],
+  "values": {
+   "extension": 2.9974227781319317e-05,
+   "in_plane_shear": 0.107886494094991,
+   "out_of_plane_shear": 0.4308729459977917,
+   "twist": 0.033441023309778786
+  }
+ }
+}

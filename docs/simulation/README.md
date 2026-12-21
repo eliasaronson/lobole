@@ -2114,6 +2114,26 @@ library's material is a `scale` with its `scale_reason` (FV32's density).
   with its reason (shown n/a), and a miss with a known cause there is a
   `calculix_known_failure` ([a beam study on
   CalculiX](#a-beam-study-on-calculix)).
+- **A value is accepted once it has met its reference, and may not move
+  after that.** `accepted.json` beside each `expected.json` holds the last
+  blessed run of each solver: every quantity at full precision, the mesh of
+  each study (nodes, elements), the solver it named, and ccx's version. A
+  tolerance is what the physics allows (0.5-8 %); a value that stays inside
+  it and moves by more than its solver's own noise fails the run as `DRIFT`,
+  naming the quantity, both values and whether the mesh moved with it (the
+  mesher is then the cause). The noise is 2.5e-7 on a direct factor (two
+  runs agree to 5e-14, and a result keeps its fields in single precision,
+  where a value at a rounding boundary moves by 1.2e-7),
+  1e-5 on an iterative solve (its stopping residual, carried into a
+  stress), 2e-5 on CalculiX (it prints six or seven digits). Known failures
+  are frozen too. A run on another solver, or another ccx, than the
+  accepted one fails and says to bless after the change; without ccx its
+  column is not compared. A quantity that measures wider would state its
+  own `drift` (`calculix_drift`) with a `drift_reason`; none does.
+  `fem_reference.py bless [--case ID]` prints old -> new for what moved and
+  writes it, leaving what did not as it was, and with every case writes the
+  page; it refuses while a quantity misses its tolerance, a known failure
+  passes or ccx is not found. The commit that blesses says why the numbers moved.
 - A tolerance is never widened to pass. A miss with a known cause is a
   `known_failure`, which stays on the page; a known failure that starts
   passing fails the run until its entry is removed.
@@ -2125,8 +2145,8 @@ library's material is a `scale` with its `scale_reason` (FV32's density).
   its rate means nothing. `lame_tpu` asks the near-incompressible question
   at nu 0.48. With `LOBOLE_TEST_PLANT_GAUSS_WEIGHT` set the static solve
   weighs one of a tet10's four Gauss points 1.25 times, and
-  `fem_reference.py run --planted` passes only when both cases fail under
-  it (`"planted": "fails"`).
+  `fem_reference.py run --planted` passes only when every case that says
+  `"planted": "fails"` (those two, LE10 and LE11) fails under it.
 - MacNeal and Harder's straight beam and thick-walled cylinder
   (`mh_beam`, `mh_cylinder`) prescribe their own constants (E 1.0e7 and
   nu 0.30; E 1000 and nu up to 0.4999) in units of their own, so the
@@ -2135,6 +2155,21 @@ library's material is a `scale` with its `scale_reason` (FV32's density).
   and the case's lengths are read as mm and its E as MPa: the answers are
   the paper's numbers. The beam's twist is a known failure: the solid
   converges to Saint-Venant's torsion, 6 % over the published value.
+- NAFEMS's linear elastic set: LE1 and FV32 beside LE2 (its membrane load
+  case), LE3, LE5, LE6 and LE7 as shells, LE10 with its line support as a
+  band one element high, and LE11, whose temperature is a
+  [`field_c`](#the-thermal-load-on-a-static-study). The TNSB is not free to
+  read, so each case's geometry, constants, supports and target were
+  checked against published restatements of it (the Abaqus Benchmarks
+  Guide 4.2 for all seven, the HOOPS Solve benchmark report for all but
+  LE7, Altair's OptiStruct verification problem 0020 for LE2's membrane
+  load case) and, where one exists, against the closed form it came from:
+  LE2's 60 MPa is p R / t, LE6's 0.802 MPa Morley's 0.0191 q L², which also
+  says its pressure is 0.7 kPa where one restatement prints 7.0, and LE7's
+  25.86 MPa the thin shell's 25.854. LE7 is a benchmark of axisymmetric
+  shell elements whose pressure acts on the mid-surface, so it is solved as
+  a shell: as a solid, the pressure on the inner face of a wall 1/40 of the
+  radius thick carries 2.5 % less along the axis.
 - `free_beam` is a steel beam with no support (`free: true`): its six rigid
   modes labelled and its first bending frequency against the free-free
   beam's closed form ([free-free modes](#free-free-modes)); in-house only,
@@ -2159,8 +2194,11 @@ the cases, and `--release` always. `fem_reference.py check`
 (`fem_reference_table`, in the headless suite, seconds) checks every
 `expected.json`, and that the procedure table in
 `src/core/fem/FemReferenceCases.h` names exactly the cases that say they
-verify it: a study's receipt carries `verified_by` {`procedure`, `cases`,
-`page`} from it (`static tet10: le1, kirsch, lame_rate, lame_tpu, bar,
+verify it, and that every `accepted.json` holds a value inside its
+tolerance; `fem_reference_selftest` judges the accepted runs with one
+quantity moved by twice its noise, another mesh, another solver and a miss,
+and fails unless each is reported: a study's receipt carries `verified_by` {`procedure`, `cases`,
+`page`} from it (`static tet10: le1, le10, le11, kirsch, lame_rate, lame_tpu, bar,
 cantilever, mh_beam, mh_cylinder, bearing_lug`), so an answer says what it rests on. `sample_study` reads the
 fields at a point, which is where a benchmark's target is read.
 
@@ -3042,7 +3080,7 @@ source is then one thermal study and `temperature_margin at_least 10`.
 ### The thermal load on a static study
 
 `set_study {thermal_load: {from_study, stress_free_c?} | {uniform_c,
-stress_free_c} | null}` (`fem::ThermalLoad`). The thermal strain is
+stress_free_c} | {field_c, stress_free_c} | null}` (`fem::ThermalLoad`). The thermal strain is
 `α (T − T₀) [1 1 1 0 0 0]`, `T₀` the stress-free temperature; its load
 vector is `∫ Bᵀ D ε_th dV` at the four Gauss points with `T` interpolated by
 the tet10 shape functions (ccx does the same), and the stress is
@@ -3057,10 +3095,23 @@ same strain.
   it, and the input hash takes the thermal study's definition, never its
   result, so there is no digest to go stale. The thermal study must load
   the same bodies, refused otherwise, naming both sets.
+- **`field_c` is a temperature that depends on where you are** (vNEXT): the
+  text of an expression of `x_mm`, `y_mm` and `z_mm`, a node's coordinates
+  in the part's frame, and of the document's variables, in degrees C
+  (`20 + 0.5*z_mm`). It is read at every node of the mesh
+  (`fem::ThermalLoadAtNodes`) and interpolated as a heat solve's answer is.
+  The text is what is saved; it and the values of the variables it reads are
+  in the input hash, a rename reaches it, and a variable it reads cannot be
+  deleted. Refused, before the study changes, naming it: text that does not
+  parse, a name that is neither a coordinate nor a variable, and a document
+  variable called `x_mm`, `y_mm` or `z_mm`, which either reading would fit.
+  Refused at the run, naming the node: a value that is not finite or lies
+  below absolute zero. A part study's only: an assembly has no one frame.
+  The study panel's thermal load offers it as **Field**.
 - **`stress_free_c`** defaults, with `from_study`, to the thermal study's
   ambient when every convection in it shares one: the part was at ambient
   before it was heated. Otherwise it is required and refused without, as
-  `uniform_c` always requires it.
+  `uniform_c` and `field_c` always require it.
 - **Every case** of a study with load cases carries it, as gravity does.
   Refused on modal, topology, buckling and thermal studies, with a
   snap-through run (its seed is an in-house buckling mode), beside a
@@ -5100,7 +5151,8 @@ of the two surfaces, beside `stressTop` and `stressBottom`
 `left_out` and its note, and `surfaces` {top, mid, bottom: the peak von
 Mises and where}. `set_result_display {surface: worst|top|mid|bottom}`
 picks the surface every stress field and the factor of safety read
-(`FieldInputs::surface`). The receipt's `verified_by` names `static shell`
+(`FieldInputs::surface`), and `sample_study {surface}` the one a point's
+stress is of. The receipt's `verified_by` names `static shell`
 or `modal shell`. The convergence check refines a shell round its peak
 ([a peak that has settled](#a-peak-that-has-settled)); the peak of a force
 at a point is a singularity (a point load's moment grows as the log of the

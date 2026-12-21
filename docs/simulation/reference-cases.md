@@ -34,6 +34,13 @@ Published benchmarks and closed forms the solvers are run against, each through 
 | Lame's thick cylinder: the rate of convergence (`lame_rate`) | rate | Strang & Fix, An Analysis of the Finite Element Method (1973): a quadratic element's displacement error falls as h^3 and its energy as h^2; a mean over the facets of a curved face, weighted by their flat areas, as h^2 | 2 | 2.0363 | - | <!-- ccx -->n/a | <!-- /ccx --> | at least 1.5 |
 | Lame's thick cylinder, nearly incompressible (`lame_tpu`) | u_r_bore | Lame; Timoshenko & Goodier, Theory of Elasticity, 3rd ed. (1970), ch. 4, the thick-walled cylinder under uniform pressure, in plane strain | 25.552 mm | 25.542 | -0.04 % | <!-- ccx -->25.542 | -0.04 %<!-- /ccx --> | 0.5 % |
 | NAFEMS LE1: elliptic membrane (`le1`) | sigma_yy_D | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE1 | 92.7 MPa | 92.769 | +0.07 % | <!-- ccx -->92.77 | +0.08 %<!-- /ccx --> | 2 % |
+| NAFEMS LE10: thick plate under pressure (`le10`) | sigma_yy_D | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE10 | -5.38 MPa | -5.3879 | -0.15 % | <!-- ccx -->-5.3875 | -0.14 %<!-- /ccx --> | 3 % |
+| NAFEMS LE11: solid cylinder, taper and sphere, heated (`le11`) | sigma_zz_A | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE11 | -105 MPa | -104.48 | +0.50 % | <!-- ccx -->-104.48 | +0.50 %<!-- /ccx --> | 2 % |
+| NAFEMS LE2: cylindrical shell patch test (`le2`) | sigma_t_E | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE2. Also statics: the free edge's pull is p R / t, so the panel carries it everywhere without bending | 60 MPa | 59.853 | -0.24 % | <!-- ccx -->60.495 | +0.83 %<!-- /ccx --> | 2 % |
+| NAFEMS LE3: hemisphere pinched by point loads (`le3`) | u_x_A | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE3 | 185 mm | 184.9 | -0.05 % | <!-- ccx -->184.93 | -0.04 %<!-- /ccx --> | 2 % |
+| NAFEMS LE5: Z-section cantilever in torsion (`le5`) | sigma_xx_A | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE5 | -108 MPa | -107.3 | +0.65 % | <!-- ccx -->-107.56 | +0.41 %<!-- /ccx --> | 3 % |
+| NAFEMS LE6: skew plate under pressure (`le6`) | sigma_1_E | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE6. It is Morley's bending moment, 0.0191 q L^2 (Skew Plates and Structures, 1963), as 6 M / t^2 | 0.802 MPa | 0.81626 | +1.78 % | <!-- ccx -->0.81807 | +2.00 %<!-- /ccx --> | 3 % |
+| NAFEMS LE7: cylinder and hemisphere under pressure (`le7`) | sigma_zz_D | NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE7. It is the thin shell's closed form at the peak of the joint's bending, 25.854: p R / 2t + 6 M / t^2, M = p / (8 b^2) e^(-b x) sin(b x), b = (3 (1 - nu^2))^(1/4) / (R t)^(1/2) (Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), ch. 15, a cylindrical vessel with hemispherical ends) | 25.86 MPa | 25.682 | -0.69 % | <!-- ccx -->25.598 | -1.01 %<!-- /ccx --> | 2 % |
 | MacNeal and Harder's straight cantilever beam (`mh_beam`) | extension | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, Table 3 (straight beam, extension) | 3e-05 mm | 2.9974e-05 | -0.09 % | <!-- ccx -->n/a | <!-- /ccx --> | 1 % |
 | MacNeal and Harder's straight cantilever beam (`mh_beam`) | in_plane_shear | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, Table 3 (straight beam, in-plane shear) | 0.1081 mm | 0.10789 | -0.20 % | <!-- ccx -->n/a | <!-- /ccx --> | 1 % |
 | MacNeal and Harder's straight cantilever beam (`mh_beam`) | out_of_plane_shear | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, Table 3 (straight beam, out-of-plane shear) | 0.4321 mm | 0.43087 | -0.28 % | <!-- ccx -->n/a | <!-- /ccx --> | 1 % |
@@ -167,6 +174,48 @@ Verifies static tet10. a quarter of the membrane, 50 mm thick (half the 100 mm p
 
 - **sigma_yy_D**, benchmark: D is the peak of the hoop stress, on the inner ellipse's sharpest curve. At 25 mm elements there (1/40 of the ellipse's minor semi-axis) quadratic tets carry the gradient into D to within about a percent; the target is quoted to three figures. A solid of 1/20 of the minor semi-axis's thickness on a mid-plane roller is plane stress to well under that.
 
+### NAFEMS LE10: thick plate under pressure (`le10`)
+
+Verifies static tet10. a quarter of a plate between two ellipses (LE1's), 600 mm thick, 1 MPa on its top, on rollers at x = 0 and y = 0, its outer face held in x and y and, along a band 50 mm high at half its height, in z; steel, E 210 GPa, nu 0.3 (the benchmark's); 150 mm elements, 50 mm on the two ellipses; the stress sigma_yy at D, the inner ellipse's end on the top.
+
+- **sigma_yy_D**, benchmark: D is on the sharpest curve of the inner ellipse and on the plate's edge, a peak that 50 mm elements (1/20 of the minor semi-axis) carry to about a percent. The benchmark's support is a line and this one a row of elements either side of it, 1.25 m from D: a band 30, 50 or 80 mm high reads -5.337, -5.388 and -5.385.
+
+### NAFEMS LE11: solid cylinder, taper and sphere, heated (`le11`)
+
+Verifies static tet10. a quarter of a body of revolution, inside a sphere of radius 1 m to 45 degrees and then a bore of 0.7071 m, outside a sphere of radius 1.4 m, a taper and a cylinder of 1 m, 1.79 m tall, under T = (x^2 + y^2)^(1/2) + z (degrees C, metres; thermal_load {field_c}), on rollers on its two cuts, its foot and its top; E 210 GPa, nu 0.3, alpha 2.3e-4 / C; 100 mm elements, 40 mm on the inner sphere; the stress sigma_zz at A, the inner sphere's foot.
+
+- **sigma_zz_A**, benchmark: A is the peak of a stress that falls away through a 0.4 m wall, on an edge where the mesh sees it from one side: -104.5 at 100 mm, -105.1 at 70. The target is quoted to three figures.
+
+### NAFEMS LE2: cylindrical shell patch test (`le2`)
+
+Verifies static shell. a 30 degree panel of a cylinder of mid-surface radius 1 m, 0.5 m long and 10 mm thick, clamped along one straight edge, its curved edges on rollers, 0.6 MPa outward on it and 60 MPa pulling its other straight edge (the test's membrane load case; its bending one is an edge moment, which no load here states); E 210 GPa, nu 0.3; its outer face solved as shell elements of 12.5 mm; the tangential stress at E, on the outer surface.
+
+- **sigma_t_E**, benchmark: flat facets under a pressure bend a little where the cylinder does not, and the outer surface reads it: the error falls with the element, in-house -1.0 % at 40 mm, -0.6 % at 25 and -0.25 % at 12, on CalculiX +6.1, +2.5 and +0.8 %. The published 60.0 is exact.
+
+### NAFEMS LE3: hemisphere pinched by point loads (`le3`)
+
+Verifies static shell. a hemisphere of mid-surface radius 10 m, 40 mm thick, E 68.25 GPa, nu 0.3, pulled out by 2 kN at A and pushed in by 2 kN at C a quarter turn on, each whole on the quarter solved; the quarter's cuts on rollers, its equator free, held up and down at one point of it (the benchmark holds the pole: the loads are level, so either only sets how high the shell stands); its outer face solved as shell elements of 250 mm; the motion of A along its load.
+
+- **u_x_A**, benchmark: a nearly inextensional bending of a thin shell (R/t 250), which flat facets take from below: 184.5 at 400 mm, 184.9 at 250, 185.0 at 160. The target is quoted to three figures.
+
+### NAFEMS LE5: Z-section cantilever in torsion (`le5`)
+
+Verifies static shell. a Z of a 2 m web and two 1 m flanges, 0.1 m thick and 10 m long, built in at one end and twisted at the other by 0.6 MN of shear on each flange's end edge, one up and one down; E 210 GPa, nu 0.3; one side of its wall solved as shell elements of 50 mm; the axial stress at A, on a flange's free edge 2.5 m from the clamp, at the mid-surface.
+
+- **sigma_xx_A**, benchmark: the stress falls from A to nothing across the flange, and an element's is its middle's, a third of an element in from the free edge: -104.6 at 100 mm, -107.3 at 50, -107.7 at 35. A corner node goes half a wall in along the mean of its two walls' normals, which leaves each flange 1.5 % longer than the test's. The target is quoted to three figures.
+
+### NAFEMS LE6: skew plate under pressure (`le6`)
+
+Verifies static shell. a 1 m rhombus of 30 degrees, 10 mm thick, held across itself along its four edges and free to turn there, 0.7 kPa on it; E 210 GPa, nu 0.3; its top face solved as shell elements of 12.5 mm; the larger principal stress at its middle E, on the lower surface.
+
+- **sigma_1_E**, benchmark: converged from below to 0.818, 2 % over: 0.811 at 25 mm, 0.816 at 12.5, 0.818 at 8, and 0.818 on CalculiX. Morley's plate is Kirchhoff's, whose held edge cannot twist; these elements are Mindlin's, held across themselves alone and free to twist along the edge as the benchmark asks, and a 30 degree skew plate's moments, singular at its 150 degree corners, feel that at t/L = 1/100. The target itself is three figures of a series.
+
+### NAFEMS LE7: cylinder and hemisphere under pressure (`le7`)
+
+Verifies static shell. a cylinder of mid-surface radius 1 m and 1.5 m long closed by a hemisphere, 25 mm thick, 1 MPa inside; E 210 GPa, nu 0.3; a quarter of it, its cuts on rollers and its foot held up and down; its outer faces solved as shell elements of 20 mm; the axial stress at D, 96.6 mm below the joint, on the outer surface.
+
+- **sigma_zz_D**, benchmark: the bending the joint makes peaks at D and dies out over 1/b = 123 mm, six elements; each element's stress is its middle's, averaged to the nodes, which takes the top off a peak: 25.54 at 30 mm, 25.68 at 20, 25.75 at 15.
+
 ### MacNeal and Harder's straight cantilever beam (`mh_beam`)
 
 Verifies static tet10. a 6.0 x 0.2 x 0.1 beam, E 1.0e7 and nu 0.30 stated by the study (its units read as mm and MPa), clamped at x = 0 and loaded on its free end by a unit force along each axis and a unit moment about its length, one study each; 0.05 elements (two through the depth, against the paper's one); the free end's motion from probe_study's rigid fit of the face.
@@ -280,6 +329,5 @@ Verifies thermal tet10. a steel pipe (k 53.33 W/(m K)), bore 10 mm at 100 C, out
 
 Cases the plan asked for that the suite does not run, and why:
 
-- NAFEMS LE10 (thick plate under pressure, sigma_yy at D, -5.38 MPa): its out-of-plane support is a LINE, the outer edge's mid-plane, and a support holds a face; holding the whole outer face, or a band of it, is another problem
-- NAFEMS LE11 (solid cylinder, taper and sphere under a temperature field T = (x^2 + y^2)^(1/2) + z): a thermal load is a thermal study's result or one uniform temperature, and no study states a field as a function of position
+- NAFEMS LE2's bending load case (a moment of 1 kNm/m along the free edge, 60 MPa again): no load states a moment along a shell's edge. Its membrane case runs (`le2`)
 - MacNeal and Harder's curved beam (Finite Elements in Analysis and Design 1 (1985) 3-20, Table 3): a tet10 mesh converges to 0.08851 in-plane (1.3 % over the published 0.08734, at 0.05 and 0.025 elements alike, and on the bending-only closed form pi P R^3 / 4EI) and towards 0.4978 out-of-plane (0.9 % under 0.5022); the paper does not say how its targets were derived, so no tolerance with a reason holds them. Its twisted beam needs a part twisted 90 degrees along its length, and its plates and shells are one tet10 layer through a thickness of 1/100 to 1/1000 of the part. Its straight beam and thick-walled cylinder run (`mh_beam`, `mh_cylinder`)

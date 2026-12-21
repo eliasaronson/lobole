@@ -1,0 +1,16 @@
+{
+  "title": "NAFEMS LE3: hemisphere pinched by point loads",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a hemisphere of mid-surface radius 10 m, 40 mm thick, E 68.25 GPa, nu 0.3, pulled out by 2 kN at A and pushed in by 2 kN at C a quarter turn on, each whole on the quarter solved; the quarter's cuts on rollers, its equator free, held up and down at one point of it (the benchmark holds the pole: the loads are level, so either only sets how high the shell stands); its outer face solved as shell elements of 250 mm; the motion of A along its load",
+  "quantities": {
+    "u_x_A": {
+      "kind": "benchmark",
+      "source": "NAFEMS, The Standard NAFEMS Benchmarks, TNSB Rev. 3 (1990), test LE3",
+      "value": 185.0,
+      "unit": "mm",
+      "tolerance": 0.02,
+      "reason": "a nearly inextensional bending of a thin shell (R/t 250), which flat facets take from below: 184.5 at 400 mm, 184.9 at 250, 185.0 at 160. The target is quoted to three figures"
+    }
+  }
+}

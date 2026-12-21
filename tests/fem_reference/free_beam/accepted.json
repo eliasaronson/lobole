@@ -1,0 +1,13 @@
+{
+ "in_house": {
+  "meshes": [
+   [13427, 7587]
+  ],
+  "solver": [
+   "modal (direct factor)"
+  ],
+  "values": {
+   "f1": 1317.4360758572268
+  }
+ }
+}

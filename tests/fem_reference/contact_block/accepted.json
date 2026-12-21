@@ -1,0 +1,11 @@
+{
+ "calculix": {
+  "ccx": "2.23",
+  "meshes": [
+   [2498, 1398]
+  ],
+  "values": {
+   "peak_pressure": 14.9941
+  }
+ }
+}
