@@ -343,8 +343,9 @@ FW_PYLON_X = -500.0     # the front pylons' bolts: on a tab beside each
 # kg more on the car; 52.3 left 8.95 once the rear springs came down to
 # 300 lbf/in for the rear dampers' low-speed ratios, the car pitching
 # more; 53.5 left 9.99 with AMK's inverter kit from its STEP, 0.4 kg more;
-# fs_dynamics asks 10)
-GROUND_MIN = 54.0
+# fs_dynamics asks 10). Raised, the main element comes closer under the
+# AIP (T 3.19.4's 10 mm: 10.2 at 53.5, 9.7 at 54.0): 53.6 holds both
+GROUND_MIN = 53.6
 #                     (its endplates' bottoms 3 mm lower). 45 left the
 #                     wing's lowest point 3.5 mm over the road in
 #                     fs_dynamics' 1.5 g braking case at top speed (the
