@@ -435,6 +435,7 @@ here; the golden corpus and git history cover them.
 | 302 | An Extrude's `end_mode` may be `through_all_both`: a cut through every body both ways from its sketch plane, `distance` and `reversed` unused ([extrude](../modeling/README.md#extrude)); an older build refuses the end mode by name. Golden `v302-extrude-through-all-both` |
 | 303 | A beam study (`model: beam`), and each of its `load_cases`, may carry `allowable_mpa` and `buckling_safety_factor` (+ `_expr`), what its members are held to ([what a case allows](../simulation/README.md#what-a-case-allows)); absent on a case = the study's, absent on the study = each member's own yield and 1. Below 0, and either on a solid study, is refused. Golden `simulation/v303-beam-limits` |
 | 304 | An Extrude may carry `bodies` [ids], the creating-feature ids of the bodies its cut cuts, every other left whole; absent = every body ([a cut limited to bodies](../modeling/README.md#a-cut-limited-to-bodies)). On a new body or an add, empty, or naming no body before it, it is refused; an older build refuses the key. Golden `v304-extrude-cut-bodies` |
+| 305 | A picked ref a feature checks the count of (a Fillet's, Chamfer's, Edge Flange's or Hem's `edges`, a Draft's, Delete, Move or Offset Face's `faces`, a Shell's `open_faces`, a Thread's `face`) carries `pieces`, how many elements its stem was when picked, written only above 1; a sketch entity a split added carries `from`, the entity it was cut from (docs/modeling/toponaming.md#pick-counts). A `pieces` below 1, or a `from` naming no entity of the sketch, is refused. A ref read from an older file has no count: its first regeneration records what it resolves to, and the next save writes it. Golden `v305-pick-counts` |
 
 ## Pending changes
 
@@ -444,7 +445,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A picked ref a feature checks the count of (a Fillet's, Chamfer's, Edge Flange's or Hem's `edges`, a Draft's, Delete, Move or Offset Face's `faces`, a Shell's `open_faces`, a Thread's `face`) carries `pieces`, how many elements its stem was when picked, written only above 1; a sketch entity a split added carries `from`, the entity it was cut from (docs/modeling/toponaming.md#pick-counts). A `pieces` below 1, or a `from` naming no entity of the sketch, is refused. A ref read from an older file has no count: its first regeneration records what it resolves to, and the next save writes it. Golden `vNEXT-pick-counts` |
 
 ## Paths in a project
 

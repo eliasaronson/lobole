@@ -1432,9 +1432,8 @@ std::unique_ptr<Document> LoadDir(const std::string& dirPath,
     auto bulk = std::make_optional<Document::BulkEdit>(*doc);
     for (const auto& [id, rel] : featureFiles)
       doc->AddFeature(ReadItem(dir, id, rel, [&](const json& j) {
-        // Refs saved before pick counts carry none (vNEXT).
-        const PickCountsUnrecorded uncounted(index.value("version", 0) <
-                                             kVersionNEXT);
+        // Refs saved before pick counts carry none (v305).
+        const PickCountsUnrecorded uncounted(index.value("version", 0) < 305);
         return FeatureFromJson(
             MigratedFeatureJson(j, index.value("version", 0)));
       }));
@@ -2252,7 +2251,7 @@ static std::unique_ptr<Document> LoadImpl(const std::string& path,
             for (size_t i = 0; i < features.size(); i++)
               doc->AddFeature(AtItem("features", i, [&] {
                 const PickCountsUnrecorded uncounted(j.value("version", 0) <
-                                                     kVersionNEXT);
+                                                     305);
                 json fj =
                     MigratedFeatureJson(features[i], j.value("version", 0));
                 if (fj.is_object() && (!fj.contains("id") ||

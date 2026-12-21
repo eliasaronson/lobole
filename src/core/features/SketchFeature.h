@@ -1454,7 +1454,7 @@ public:
   // Entities traced over a section, and where from (v234).
   std::vector<sketch::TracedFrom> traced;
   // A piece SplitEntity (or Trim, through it) added -> the entity it was
-  // cut from (vNEXT, docs/sketching/README.md#split). The first piece keeps
+  // cut from (v305, docs/sketching/README.md#split). The first piece keeps
   // the id, so a face named after it is half the wall it was: a reference
   // counts its pieces through this (topo::PiecesOf). A parallel map for the
   // reason entityExprs is one. Read through SplitOrigin, which skips an

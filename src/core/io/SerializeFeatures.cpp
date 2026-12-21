@@ -1508,7 +1508,7 @@ json FeatureToJson(const Feature& feature) {
     j["entities"] = json::array();
     for (const auto& entity : sk->entities) {
       json ej = EntityToJson(entity);
-      // vNEXT: a piece a split added names the entity it was cut from.
+      // v305: a piece a split added names the entity it was cut from.
       if (const uint32_t from = sk->SplitOrigin(sketch::EntityId(entity));
           from != 0)
         ej["from"] = from;
@@ -3716,7 +3716,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   const auto refKeys = [](const json& rj, std::string_view what) {
     readctx::RefuseUnknownKeys(rj, {"feature_id", "element"}, what);
   };
-  // A picked ref whose count the feature checks (vNEXT): `pieces` too.
+  // A picked ref whose count the feature checks (v305): `pieces` too.
   const auto pickedRef = [](const json& rj, std::string_view what) {
     readctx::RefuseUnknownKeys(rj, {"feature_id", "element", "pieces"}, what);
     return ElementRef{rj.value("feature_id", uint64_t{0}),
@@ -3766,7 +3766,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         // profile every extrude of the sketch filled.
         legacyRects.push_back({c1, c2, ej.value("construction", false)});
       } else {
-        // vNEXT: what a split piece was cut from, checked below once every
+        // v305: what a split piece was cut from, checked below once every
         // entity is read.
         if (ej.contains("from")) {
           if (!readctx::IsWhole(ej.at("from")) ||

@@ -1814,7 +1814,7 @@ made construction, leaves the sketch solving clean with nothing moved
 (`split/spline_crossed_by_line_construction`).
 
 Each piece a split adds remembers the entity it was cut from
-(`SketchFeature::splitFrom`; an entity's `from` in the file, vNEXT, written
+(`SketchFeature::splitFrom`; an entity's `from` in the file, v305, written
 only while that entity is still in the sketch, and a `from` naming no entity
 of the sketch is refused). Trim, which cuts through Split's transfer, sets
 it too, and deleting an entity hands its pieces to what it was cut from.

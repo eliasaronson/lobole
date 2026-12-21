@@ -54,9 +54,9 @@ inline constexpr const char* kFormat = "designer-document";
 // (docs/versioning/format.md#a-bump-takes-its-number-when-it-lands). Keep a
 // line between the two: a landing that moves one and a branch that raises
 // the other then never conflict.
-inline constexpr int kVersionLanded = 304;
+inline constexpr int kVersionLanded = 305;
 
-inline constexpr int kVersionPending = 1;
+inline constexpr int kVersionPending = 0;
 inline constexpr int kVersion = kVersionLanded + kVersionPending;
 
 // What a branch's loader migration compares against, `if (version <
@@ -247,7 +247,7 @@ inline ElementRef ElementRefFromJson(const nlohmann::json& j) {
                     j.value("element", std::string{})};
 }
 
-// ---- A picked reference and its count (vNEXT) ----------------------------
+// ---- A picked reference and its count (v305) ----------------------------
 // The refs a feature checks the count of carry `pieces`
 // (docs/modeling/toponaming.md#pick-counts), written only when above 1: a
 // whole element's is the default. A file from before the count was kept has
