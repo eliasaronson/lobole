@@ -191,6 +191,7 @@
   "grow_faces": ["faces"],
   "history_log": ["limit"],
   "history_restore": ["commit"],
+  "import_assembly": ["assembly", "path", "prefix", "rows"],
   "import_catalog": ["expected_hash", "options", "path"],
   "import_parts": ["parts", "path"],
   "import_sketch": ["construction_layers", "keep_origin", "layers", "path", "plane", "sketch_id", "units"],

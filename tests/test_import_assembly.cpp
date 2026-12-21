@@ -598,9 +598,10 @@ TEST_CASE("An import is one undo step, and comes back whole",
   CHECK(s->parts.size() == 2);
 
   // And not brought back under a name another tab has taken.
-  ui::AddPart(*s, "Rail");
+  // (an assembly's name as much as a part's).
+  ui::AddAssembly(*s, "Machine");
   ui::GlobalRedo(*s, &why);
-  CHECK_THAT(why, ContainsSubstring("'Rail'"));
+  CHECK_THAT(why, ContainsSubstring("'Machine'"));
   CHECK(s->parts.size() == 3);
 }
 

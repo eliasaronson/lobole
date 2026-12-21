@@ -298,6 +298,8 @@ GUI_AREAS = [
      ["import", "interchange", "align", "scan_compare", "fit", "section"]),
     ("the project and its files", [
         "src/core/io/*", "src/ui/ProjectActions*", "src/ui/DocumentSlots*",
+        "src/ui/ProjectImport*", "src/ui/ProjectRead*",
+        "src/core/DocumentRefs*",
         "src/ui/DiskPoller*", "src/ui/HistoryPanel*", "src/ui/ConflictsPanel*",
         "src/ui/FileDialogs*", "src/ui/SyncJob*", "src/ui/ListSelection*",
         "src/ui/UnsavedPrompt*"],

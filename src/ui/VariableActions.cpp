@@ -1136,7 +1136,8 @@ bool RedoProjectVars(AppState& state, std::string* why) {
   if (const ProjectVarSnapshot& top = state.projectVarHistory.redo.back();
       top.imported && !top.imported->here)
     for (const PartSlot& held : top.imported->held)
-      if (PartIdByName(state, held.name) != 0) {
+      if (std::any_of(state.parts.begin(), state.parts.end(),
+                      [&](const PartSlot& s) { return s.name == held.name; })) {
         LOG_WARN("redo refused: '{}' is another tab's name now", held.name);
         if (why != nullptr)
           *why = "it would bring back the document '" + held.name +

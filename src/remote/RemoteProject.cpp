@@ -1085,15 +1085,18 @@ private:
   std::shared_ptr<const std::atomic<bool>> m_landed;
 };
 
-// import_parts' and import_assembly's parameters.
-ui::ProjectImportRequest ImportRequestOf(const std::string& m,
-                                         const RpcParams& p, bool* rows) {
+// import_parts' parameters.
+ui::ProjectImportRequest PartsImportOf(const RpcParams& p) {
   ui::ProjectImportRequest request;
   request.path = p.at("path").get<std::string>();
-  if (m == "import_parts") {
-    request.parts = p.at("parts").get<std::vector<std::string>>();
-    return request;
-  }
+  request.parts = p.at("parts").get<std::vector<std::string>>();
+  return request;
+}
+
+// import_assembly's, and whether the answer lists every document.
+ui::ProjectImportRequest AssemblyImportOf(const RpcParams& p, bool* rows) {
+  ui::ProjectImportRequest request;
+  request.path = p.at("path").get<std::string>();
   request.assembly = p.at("assembly").get<std::string>();
   if (request.assembly.empty())
     throw std::runtime_error("import_assembly: `assembly` is empty; it is the "
@@ -1108,29 +1111,35 @@ ui::ProjectImportRequest ImportRequestOf(const std::string& m,
   return request;
 }
 
-json ProjectImportReply(const std::string& m,
-                        const ui::ProjectImportReport& report, bool rows) {
+std::vector<OpenFailedFeature>
+FailedFeaturesOf(const ui::ProjectImportReport& report) {
   std::vector<OpenFailedFeature> failed;
   for (const ui::ImportedFailure& f : report.failed)
     failed.push_back({f.part, f.feature, f.id, f.error});
-  if (m == "import_parts") {
-    ImportPartsAnswer out;
-    out.path = report.path;
-    for (const ui::ImportedDocument& d : report.documents) {
-      ImportedPartRow row{d.name,   d.id,      d.fromId,
-                          d.bodies, d.rebuilt, std::nullopt};
-      if (!d.folder.empty())
-        row.folder = d.folder;
-      out.parts.push_back(std::move(row));
-    }
-    out.failed_features = std::move(failed);
-    if (const auto& f = out.failed_features; !f.empty())
-      out.warning = std::to_string(f.size()) +
-                    " feature(s) failed to build: " + f[0].part + " / " +
-                    f[0].feature + ": " + f[0].error +
-                    (f.size() > 1 ? " (failed_features lists every one)" : "");
-    return remote::Answer(out);
+  return failed;
+}
+
+ImportPartsAnswer ImportPartsAnswerOf(const ui::ProjectImportReport& report) {
+  ImportPartsAnswer out;
+  out.path = report.path;
+  for (const ui::ImportedDocument& d : report.documents) {
+    ImportedPartRow row{d.name,   d.id,      d.fromId,
+                        d.bodies, d.rebuilt, std::nullopt};
+    if (!d.folder.empty())
+      row.folder = d.folder;
+    out.parts.push_back(std::move(row));
   }
+  out.failed_features = FailedFeaturesOf(report);
+  if (const auto& f = out.failed_features; !f.empty())
+    out.warning = std::to_string(f.size()) +
+                  " feature(s) failed to build: " + f[0].part + " / " +
+                  f[0].feature + ": " + f[0].error +
+                  (f.size() > 1 ? " (failed_features lists every one)" : "");
+  return out;
+}
+
+ImportAssemblyAnswer
+ImportAssemblyAnswerOf(const ui::ProjectImportReport& report, bool rows) {
   ImportAssemblyAnswer out{};
   out.path = report.path;
   out.assembly = {report.assembly, report.assemblyId, 0};
@@ -1178,9 +1187,9 @@ json ProjectImportReply(const std::string& m,
              names.begin() + static_cast<std::ptrdiff_t>(
                                  std::min(names.size(), kLeftNames)))});
   out.unclaimed = report.unclaimed;
-  out.failed_features = std::move(failed);
+  out.failed_features = FailedFeaturesOf(report);
   out.warnings = report.warnings;
-  return remote::Answer(out);
+  return out;
 }
 
 // A parked import_parts or import_assembly: the project is read on the
@@ -1218,7 +1227,10 @@ public:
     case Outcome::Landed:
       break;
     }
-    answer = ProjectImportReply(m_method, m_job->report, m_rows);
+    answer =
+        m_request.assembly.empty()
+            ? remote::Answer(ImportPartsAnswerOf(m_job->report))
+            : remote::Answer(ImportAssemblyAnswerOf(m_job->report, m_rows));
     return Next::Answer;
   }
   std::string Waiting(const ui::AppState&) const override {
@@ -1345,6 +1357,18 @@ std::unique_ptr<Parking> ParkOpenRequest(const std::string& m,
   // Asked now, before the open replaces what it compares against.
   return std::make_unique<OpenWait>(path, Autosaver::HasNewerAutosave(path));
 }
+// import_parts and import_assembly read off the frame (ProjectImportWait).
+// A parameter of the wrong type throws here, and the handler, run in the
+// frame instead, says so.
+std::unique_ptr<Parking> ParkProjectImport(const std::string& m,
+                                           const RpcParams& p) {
+  if (m != "import_parts" && m != "import_assembly")
+    return nullptr;
+  bool rows = false;
+  ui::ProjectImportRequest request =
+      m != "import_parts" ? AssemblyImportOf(p, &rows) : PartsImportOf(p);
+  return std::make_unique<ProjectImportWait>(m, std::move(request), rows);
+}
 } // namespace
 
 std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
@@ -1354,13 +1378,8 @@ std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
                                    : nullptr;
   if (std::unique_ptr<Parking> open = ParkOpenRequest(m, p))
     return open;
-  if (m == "import_parts" || m == "import_assembly") {
-    // A parameter of the wrong type throws here, and the handler, run in the
-    // frame instead, says so.
-    bool rows = false;
-    ui::ProjectImportRequest request = ImportRequestOf(m, p, &rows);
-    return std::make_unique<ProjectImportWait>(m, std::move(request), rows);
-  }
+  if (std::unique_ptr<Parking> import = ParkProjectImport(m, p))
+    return import;
   if (m != "import_step" || !state.document)
     return nullptr; // without a part, the ordinary gate refuses it
   OffFrameImport slot;
@@ -1935,15 +1954,23 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     ui::MarkProjectOpened(state, path);
     return remote::Answer(OpenProjectAnswerOf(state, autosaveAvailable));
   }
-  if (m == "import_parts" || m == "import_assembly") {
-    // Synchronous only where a call cannot park (a dispatch made from a
-    // test); the queue parks it (ProjectImportWait).
+  // Both are parked by the queue (ProjectImportWait); in the frame only
+  // where a call cannot park, as a dispatch made from a test cannot.
+  if (m == "import_parts") {
+    // rpc-params: path, parts
+    auto report = ui::ImportFromProject(state, PartsImportOf(p));
+    if (!report)
+      throw std::runtime_error(report.error());
+    return remote::Answer(ImportPartsAnswerOf(*report));
+  }
+  if (m == "import_assembly") {
+    // rpc-params: path, assembly, prefix, rows
     bool rows = false;
-    const ui::ProjectImportRequest request = ImportRequestOf(m, p, &rows);
+    const ui::ProjectImportRequest request = AssemblyImportOf(p, &rows);
     auto report = ui::ImportFromProject(state, request);
     if (!report)
       throw std::runtime_error(report.error());
-    return ProjectImportReply(m, *report, rows);
+    return remote::Answer(ImportAssemblyAnswerOf(*report, rows));
   }
   if (m == "checkpoint_create") {
     // A checkpoint is a NAMED VERSION of the whole project (F6): save, then

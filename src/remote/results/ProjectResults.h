@@ -447,7 +447,7 @@ struct ImportedDocumentRow {
   std::string from_name;
   uint64_t id;
   uint64_t from_id;
-  std::string type; // "part" or "assembly"
+  std::string type;
   std::optional<uint64_t> bodies;
   std::optional<bool> rebuilt;
   std::optional<std::string> folder;
@@ -459,7 +459,7 @@ LOBOLE_RESULT(ImportedDocumentRow, name, from_name, id, from_id, type, bodies,
 struct ImportLeftRow {
   std::string kind;
   uint64_t count;
-  std::vector<std::string> names; // the first of them
+  std::vector<std::string> names;
 };
 LOBOLE_RESULT(ImportLeftRow, kind, count, names)
 

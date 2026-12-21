@@ -4112,6 +4112,14 @@ one.
   assembly's frame; a blind hole and a slot; the refusals; round trip and
   golden `v296-assembly-cuts`), `assembly_cut_smoke.py` (the RPCs end to
   end), and the GUI test `assembly/cut_through_a_stack`.
+- Importing an assembly (`tools/ctest -L import_assembly`):
+  `test_import_assembly.cpp` (what comes and what is named as staying; one
+  assembly three times, each posed alone, one's variable moving one; names
+  taken by other content; undo, redo and what refuses them; the refusals
+  changing nothing; saved and opened again with nothing built; the headers
+  scanned for a document id the visitor does not know),
+  `import_assembly_smoke.py` (the RPC off the frame, a cancel) and the GUI
+  test `file/an_assembly_imported_from_a_project`.
 - Attaching (`attach_occurrence_smoke.py`, the RPC end to end) and the GUI
   tests `assembly/attach_by_menu_and_picks` (each seat by the menu, the
   toolbar and picks in the viewport and the tree: parent, offset, nothing

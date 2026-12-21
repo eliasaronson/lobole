@@ -189,10 +189,10 @@ void DrawProjectImportWindow(AppState& state) {
     if (ImGui::BeginCombo("Assembly###project_import_assembly",
                           w.assemblies[w.chosen].c_str())) {
       for (int i = 0; i < static_cast<int>(w.assemblies.size()); i++) {
-        ImGui::PushID(i);
-        if (ImGui::Selectable(w.assemblies[i].c_str(), i == w.chosen))
+        const std::string row =
+            w.assemblies[i] + "###project_import_row" + std::to_string(i);
+        if (ImGui::Selectable(row.c_str(), i == w.chosen))
           w.chosen = i;
-        ImGui::PopID();
       }
       ImGui::EndCombo();
     }
