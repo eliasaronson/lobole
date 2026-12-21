@@ -28,6 +28,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace drawing {
@@ -55,7 +56,7 @@ inline constexpr const char* kFormat = "designer-document";
 // the other then never conflict.
 inline constexpr int kVersionLanded = 304;
 
-inline constexpr int kVersionPending = 0;
+inline constexpr int kVersionPending = 1;
 inline constexpr int kVersion = kVersionLanded + kVersionPending;
 
 // What a branch's loader migration compares against, `if (version <
@@ -244,6 +245,56 @@ inline ElementRef ElementRefFromJson(const nlohmann::json& j) {
                              " needs both feature_id and element");
   return ElementRef{j.value("feature_id", uint64_t{0}),
                     j.value("element", std::string{})};
+}
+
+// ---- A picked reference and its count (vNEXT) ----------------------------
+// The refs a feature checks the count of carry `pieces`
+// (docs/modeling/toponaming.md#pick-counts), written only when above 1: a
+// whole element's is the default. A file from before the count was kept has
+// none to read, so a load of one opens a PickCountsUnrecorded scope, and its
+// refs read 0 -- not recorded -- for the first regeneration to record.
+class PickCountsUnrecorded {
+public:
+  explicit PickCountsUnrecorded(bool active) : m_was(Active()) {
+    Flag() = active;
+  }
+  ~PickCountsUnrecorded() { Flag() = m_was; }
+  PickCountsUnrecorded(const PickCountsUnrecorded&) = delete;
+  PickCountsUnrecorded& operator=(const PickCountsUnrecorded&) = delete;
+  static bool Active() { return Flag(); }
+
+private:
+  static bool& Flag() {
+    static thread_local bool active = false;
+    return active;
+  }
+  bool m_was;
+};
+
+inline void WritePieces(nlohmann::json& j, const ElementRef& ref) {
+  if (ref.pieces > 1)
+    j["pieces"] = ref.pieces;
+}
+inline nlohmann::json PickedRefJson(const ElementRef& ref) {
+  nlohmann::json j{{"feature_id", ref.featureId}, {"element", ref.name}};
+  WritePieces(j, ref);
+  return j;
+}
+// `pieces` of a picked ref's JSON: a whole number of at least 1, refused
+// otherwise; absent, 1 (or 0 in a PickCountsUnrecorded scope).
+inline uint32_t ReadPieces(const nlohmann::json& j, std::string_view what) {
+  if (!j.contains("pieces"))
+    return PickCountsUnrecorded::Active() ? 0u : 1u;
+  const nlohmann::json& v = j.at("pieces");
+  if (!v.is_number_integer() || v.get<int64_t>() < 1 ||
+      v.get<int64_t>() > 1000000)
+    throw std::runtime_error(std::string(what) + " '" +
+                             j.value("element", std::string{}) +
+                             "': pieces is how many elements its stem was "
+                             "when it was picked, a whole number of at "
+                             "least 1; got " +
+                             v.dump());
+  return v.get<uint32_t>();
 }
 
 // ---- A result's numeric arrays (v154) --------------------------------------

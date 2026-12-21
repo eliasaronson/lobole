@@ -234,11 +234,17 @@ void ApplyFinishNames(const CADShape& shape, ElementMap& map);
 // longer exists". `featureLabel` names the splitting feature ("Slot (4)");
 // without one it is "feature 4". The ONE builder of that sentence:
 // tests/test_conventions.cpp fails on the literal anywhere else.
+//
+// A piece whose whole is there without any step of the feature that split
+// it -- the cut moved off the part -- is not gone: it says so with
+// PieceNowWhole's sentence, `picked` (the ref's recorded count, 0 unknown)
+// in it.
 enum class ElementKind { Face, Edge };
 std::string
 UnresolvedReason(const ElementMap& map, const std::string& name,
                  ElementKind kind, const std::string& what,
-                 const std::function<std::string(uint64_t)>& featureLabel = {});
+                 const std::function<std::string(uint64_t)>& featureLabel = {},
+                 uint32_t picked = 0);
 // The same for a reference during a regeneration: the bodies `ref.featureId`
 // created are searched, and features are named from the context.
 std::string UnresolvedReason(const RegenContext& ctx, const ElementRef& ref,
@@ -247,6 +253,74 @@ std::string UnresolvedReason(const RegenContext& ctx, const ElementRef& ref,
 std::string UnresolvedReason(const std::vector<Body>& bodies,
                              const ElementRef& ref, ElementKind kind,
                              const std::string& what);
+
+// ---- Pick counts (docs/modeling/toponaming.md#pick-counts) -----------------
+// A reference records how many pieces the element it names was one of when
+// it was picked (ElementRef::pieces); a feature whose result depends on the
+// extent of what it picked refuses one that now covers more or less.
+
+// The sketch pieces of `entity` in the sketch feature `tag` swept: the
+// entities split from it (SketchFeature::splitFrom, transitively), and the
+// sketch's label ("Sketch S (3)"). Empty when it swept none.
+struct SketchSplit {
+  std::vector<uint32_t> pieces;
+  std::string sketch;
+};
+using SketchSplits = std::function<SketchSplit(uint64_t tag, uint32_t entity)>;
+SketchSplits
+SketchSplitsOf(const std::vector<std::unique_ptr<Feature>>& features);
+SketchSplits SketchSplitsOf(const RegenContext& ctx);
+
+// The current elements of `map` that are pieces of what `name` names, in
+// index order: the pieces a feature split its stem into ("<stem>[a|b]"),
+// the stem itself when whole, and the faces a sketch split made of its
+// entity ("<tag>/g<id>" beside "<tag>/g<piece>"). Empty when none is there.
+std::vector<int> PieceIndicesOf(const ElementMap& map, const std::string& name,
+                                ElementKind kind,
+                                const SketchSplits& sketches = {});
+// Their count: what a pick records as ElementRef::pieces.
+uint32_t PiecesOf(const ElementMap& map, const std::string& name,
+                  ElementKind kind, const SketchSplits& sketches = {});
+
+// How a feature names what it picked in a pick-count error.
+struct PickCheck {
+  std::string what;  // "edge", "open face", "face to draft"
+  std::string verb;  // "re-pick it to <verb> the whole edge": "blend"
+  std::string field; // the JSON key RepickHint::field names: "edges"
+  // A blend's: whether the builder takes in `others` along with `resolved`
+  // (one tangent chain), so a count grown by them builds the same solid.
+  std::function<bool(int resolved, const std::vector<int>& others)> absorbs;
+};
+
+// The check every such feature runs after its refs resolved on `body`, and
+// before it builds: two refs on one element ("fewer"), a piece that is its
+// whole again or a whole that is a piece now ("grown"), an element that is
+// more pieces than were picked ("more"). The error, or "" -- and then every
+// unrecorded count (0) in `refs` is recorded. `hint` (may be null) receives
+// the re-pick the sentence names. The ONE builder of these sentences:
+// tests/test_conventions.cpp fails on their literals anywhere else.
+std::string PickCountChanged(const Body& body, std::vector<ElementRef>& refs,
+                             ElementKind kind, const PickCheck& check,
+                             const SketchSplits& sketches,
+                             const std::function<std::string(uint64_t)>& label,
+                             RepickHint* hint);
+std::string PickCountChanged(const RegenContext& ctx, const Body& body,
+                             std::vector<ElementRef>& refs, ElementKind kind,
+                             const PickCheck& check, RepickHint* hint);
+// The same for refs the feature resolves itself, later: on the one body
+// they all land on, or "" when they do not -- the feature's own resolution
+// then says why.
+std::string PickCountChanged(const RegenContext& ctx,
+                             std::vector<ElementRef>& refs, ElementKind kind,
+                             const PickCheck& check, RepickHint* hint);
+
+// "<what> '<name>' was 1 of <picked> pieces when picked and is the whole
+// <kind> '<whole>' now (<cause>)<measure>; re-pick it": the grown sentence,
+// for UnresolvedReason's piece whose splitting feature no longer touches it.
+std::string PieceNowWhole(const std::string& what, const std::string& name,
+                          ElementKind kind, uint32_t picked,
+                          const std::string& whole, const std::string& cause,
+                          const std::string& measure = {});
 
 // The body a reference lands on. Pattern copies and split pieces keep the
 // createdBy of the feature that made them, so an id alone does not say which

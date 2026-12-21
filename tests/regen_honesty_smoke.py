@@ -739,6 +739,37 @@ def main():
                not healed_from_part["regen"].get("assemblies"),
                f"restoring seat_x on Part 1 heals Rig: {healed_from_part}")
 
+        # 4. A cut moved so that the piece of an edge a Fillet picked is the
+        # whole edge again: the Fillet is refused -- never rounded over the
+        # half nobody picked -- in the modify_feature's own regen
+        # (docs/modeling/toponaming.md#pick-counts).
+        d.call("new_project")
+        box(d, (0, 0, 0), (40, 20, 10), "Block")
+        slot = d.call("add_feature", feature={
+            "type": "Sketch", "name": "SlotSketch",
+            "plane": {"origin": [0, 0, 6], "normal": [0, 0, 1],
+                      "uAxis": [1, 0, 0]},
+            "entities": [{"type": "rect", "c1": [12, -1], "c2": [16, 21]}]})
+        d.call("add_feature", feature={
+            "type": "Extrude", "name": "Slot", "sketch_id": slot["id"],
+            "distance": 4.0, "mode": "cut"})
+        rounded = d.call("add_feature", feature={
+            "type": "Fillet", "name": "Round", "radius": 1.0,
+            "edges": {"on_point": [28, 0, 10], "expected_count": 1}})
+        healthy(rounded, "a round on the right piece builds")
+        spec = next(f for f in d.call("get_state")["features"]
+                    if f["id"] == slot["id"])
+        spec["plane"]["origin"] = [25, 0, 6]  # the slot at x = 37..41
+        moved = d.call("modify_feature", feature_id=slot["id"], feature=spec)
+        reg = moved.get("regen", {})
+        expect(reg.get("ok") is False,
+               f"moving the slot must report the Fillet: {moved}")
+        err = next((f["error"] for f in reg.get("failed", [])
+                    if f["name"] == "Round"), "")
+        expect("was 1 of 2 pieces when picked and is the whole edge" in err
+               and "Slot (" in err and "no longer splits it" in err,
+               f"the Fillet's error names the change: {reg}")
+
         print("regen_honesty_smoke: OK")
     finally:
         app.terminate()

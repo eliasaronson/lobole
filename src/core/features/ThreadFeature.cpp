@@ -207,6 +207,27 @@ bool ThreadFeature::Execute(RegenContext& ctx) {
     SetError(why);
     return false;
   }
+  // A pick that covers more or less than it did is refused
+  // (docs/modeling/toponaming.md#pick-counts).
+  {
+    topo::PickCheck check;
+    check.what = "threaded face";
+    check.verb = "thread";
+    check.field = "face";
+    RepickHint repick;
+    std::vector<ElementRef> refs{face};
+    if (const std::string changed = topo::PickCountChanged(
+            ctx, *body, refs, topo::ElementKind::Face, check, &repick);
+        !changed.empty()) {
+      // One face, so a face that is several now is re-picked by hand.
+      if (repick.refs.size() == 1)
+        SetError(changed, std::move(repick));
+      else
+        SetError(changed);
+      return false;
+    }
+    face = refs.front();
+  }
   const auto idx = body->elementMap.Resolve(face.name);
   TopoDS_Face occFace;
   int i = 0;

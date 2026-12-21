@@ -683,7 +683,50 @@ size_t SketchFeature::DeleteEntity(uint32_t id) {
   entityExprs.erase(id); // any coordinate expressions die with the entity
   std::erase_if(traced,
                 [&](const sketch::TracedFrom& t) { return t.entity == id; });
+  // A piece cut from it now counts as cut from what it was cut from.
+  const auto origin = splitFrom.find(id);
+  const uint32_t up = origin == splitFrom.end() ? 0 : origin->second;
+  splitFrom.erase(id);
+  for (auto it = splitFrom.begin(); it != splitFrom.end();) {
+    if (it->second == id && up == 0) {
+      it = splitFrom.erase(it);
+      continue;
+    }
+    if (it->second == id)
+      it->second = up;
+    ++it;
+  }
   return droppedNonTrivial;
+}
+
+uint32_t SketchFeature::SplitOrigin(uint32_t id) const {
+  std::set<uint32_t> seen{id};
+  for (auto it = splitFrom.find(id); it != splitFrom.end();
+       it = splitFrom.find(it->second)) {
+    if (!seen.insert(it->second).second)
+      return 0; // a loop is damage: no origin
+    if (IndexOfEntity(it->second) != std::numeric_limits<size_t>::max())
+      return it->second;
+  }
+  return 0;
+}
+
+std::vector<uint32_t> SketchFeature::SplitPiecesOf(uint32_t id) const {
+  std::vector<uint32_t> out;
+  if (splitFrom.empty())
+    return out;
+  for (const auto& e : entities) {
+    const uint32_t piece = sketch::EntityId(e);
+    std::set<uint32_t> seen{piece};
+    for (uint32_t at = SplitOrigin(piece); at != 0 && seen.insert(at).second;
+         at = SplitOrigin(at))
+      if (at == id) {
+        out.push_back(piece);
+        break;
+      }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 uint32_t SketchFeature::SplitLineForTrim(uint32_t id, glm::dvec2 P) {
@@ -701,6 +744,7 @@ uint32_t SketchFeature::SplitLineForTrim(uint32_t id, glm::dvec2 P) {
   using K = sketch::ConstraintKind;
   line->b = P; // piece 1: a -> P (keeps id)
   const uint32_t newId = AddEntity(sketch::Line{P, b}); // piece 2: P -> b
+  splitFrom[newId] = id;
 
   // Move every reference to the original far endpoint (id, 1) onto piece 2.
   // This carries endpoint coincidents/point-on-line and, for a whole-edge
@@ -1018,6 +1062,7 @@ SketchFeature::SplitAt(uint32_t id, const std::vector<glm::dvec2>& at,
 
   entities[idx] = pieces[0];
   const uint32_t newId = AddEntity(pieces[1]); // may reallocate `entities`
+  splitFrom[newId] = id;
 
   std::vector<sketch::Constraint> added;
   if (!closed) {
@@ -1411,8 +1456,10 @@ SketchFeature::SplitSplineAt(uint32_t id, double u, glm::dvec2 at,
   first.id = id;
   entities[idx] = first;
   for (size_t i = lo; i < hi; i++)
-    if (i != keeper)
+    if (i != keeper) {
       ids[i] = AddEntity(cut->pieces[i].spline);
+      splitFrom[ids[i]] = id;
+    }
   const auto refOf = [&](size_t pole) -> std::optional<sketch::PointRef> {
     if (pole >= n || !where[pole])
       return std::nullopt;

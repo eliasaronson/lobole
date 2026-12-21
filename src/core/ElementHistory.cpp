@@ -1652,7 +1652,8 @@ std::optional<ElementRef> ResolveEdgeOnBody(const Body& input,
 std::string
 UnresolvedReason(const ElementMap& map, const std::string& name,
                  ElementKind kind, const std::string& what,
-                 const std::function<std::string(uint64_t)>& featureLabel) {
+                 const std::function<std::string(uint64_t)>& featureLabel,
+                 uint32_t picked) {
   const std::string gone = what + " '" + name + "' no longer exists";
   const auto& names = kind == ElementKind::Face ? map.names : map.edgeNames;
   const PieceName want = ParsePiece(name);
@@ -1679,6 +1680,25 @@ UnresolvedReason(const ElementMap& map, const std::string& name,
       if (by == 0)
         by = at;
     }
+  }
+  // A piece whose whole is there with no step of the feature that split it
+  // at all (the cut moved off the part): not gone, but the whole again
+  // (docs/modeling/toponaming.md#pick-counts).
+  if (pieces.empty() && want.piece && want.splitBy != 0) {
+    std::string whole;
+    for (const std::string& step : NameSteps(want.of))
+      if (step != "M" + std::to_string(want.splitBy))
+        whole += (whole.empty() ? "" : ";") + step;
+    if (whole != want.of)
+      for (const auto& [index, n] : names) {
+        (void)index;
+        if (n == whole)
+          return PieceNowWhole(
+              what, name, kind, picked, whole,
+              (featureLabel ? featureLabel(want.splitBy)
+                            : "feature " + std::to_string(want.splitBy)) +
+                  " no longer touches it");
+      }
   }
   if (pieces.empty())
     return gone;
@@ -1727,8 +1747,10 @@ UnresolvedReason(const std::vector<Body>& bodies, const ElementRef& ref,
     if (b.IsMesh())
       if (const std::string* n = b.elementMap.NameOf(0); n && *n == ref.name)
         return MeshBodyRefusal(b, "the " + what + " '" + ref.name + "'");
-    std::string r = UnresolvedReason(b.elementMap, ref.name, kind, what, label);
-    if (r.find("' was split by ") != std::string::npos)
+    std::string r =
+        UnresolvedReason(b.elementMap, ref.name, kind, what, label, ref.pieces);
+    // Split, or a piece whole again: more than gone, so it is the answer.
+    if (r.find("' no longer exists") == std::string::npos)
       return r;
     reason = std::move(r);
   }

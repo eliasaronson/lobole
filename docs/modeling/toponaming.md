@@ -312,7 +312,9 @@ downstream never disturb them; only editing that feature or its ancestors
 exercises name stability. A name that no longer resolves is a feature error
 naming the element — never a silent snap to a neighbouring face. Repair is
 re-picking: Reattach face… for a face-attached sketch, Pick edges… for a
-blend, Pick faces… (Pick face… on a Replace) for a direct edit. An import's
+blend, Pick faces… (Pick face… on a Replace) for a direct edit, and for a
+pick whose count changed the re-pick its error names
+([pick counts](#pick-counts)). An import's
 `<id>/face<i>` is an index into the file: a direct edit keeps the
 fingerprint of the face it was given and fails, naming both, when a changed
 file puts another face under the name
@@ -328,7 +330,9 @@ caller) look a name up in three steps:
    `<stem>` whose qualifier holds `a` and `b`: the piece the reference meant,
    whatever the other pieces now are, so it resolves silently. When `<stem>`
    names one whole face again (the cutter no longer splits it), that is the
-   piece grown to the whole, and it resolves too.
+   piece grown to the whole, and it resolves too -- for a feature that
+   checks what it picked, that resolution is a [count change](#pick-counts)
+   and refused.
 3. **a positional name** — a stored `<stem>.<i>` with no exact match, saved
    before pieces were named by their neighbours, takes the i-th piece of
    `<stem>` in result order, the rule the build that saved it used. The
@@ -350,6 +354,68 @@ naming the pieces that hold any of its old bounds. A second slot through the
 right piece is that case: the sketch on it and the fillet on its edge fail,
 where a positional name moved both onto a 2 mm sliver and reported success.
 It never picks the nearer piece.
+
+A piece whose whole is there with no step of the feature that split it at
+all -- the slot moved off the part -- is not gone: it takes the grown
+sentence of [pick counts](#pick-counts), "`… (Slot (4) no longer touches
+it)`".
+
+### Pick counts
+
+A reference names one element, but the user picked a piece of something or
+all of it, and an upstream edit can change which: the slot moved to the
+edge's end makes two picked pieces one edge, or the one piece picked the
+whole edge; a sketch split (whose first piece keeps the entity's id,
+[split](../sketching/README.md#split)) makes the picked wall half of what it
+was. Each substitute is plausible, so it is
+[refused](../conventions.md#refuse-dont-substitute).
+
+`ElementRef::pieces` records how many elements the picked element's stem was
+when it was picked: 1 for a whole element, 2 for one of two pieces.
+`topo::PiecesOf` (`src/core/PickCounts.cpp`) counts the current elements that
+are pieces of the stem -- the ones a feature named `<stem>[…]`, and the faces
+`<tag>/g<id>` of the sketch entities split from the name's entity
+(`SketchFeature::splitFrom`, written as an entity's `from`). The count is
+recorded by the app, never taken from a caller: a ref with none (0: built in
+code, picked in the GUI, sent over the RPC without `pieces`, read from a file
+older than the count) takes what it resolves to at the feature's first
+regeneration, on the input it sees, which is the input it was picked on;
+`add_feature` and `modify_feature` record it on the input before the call,
+and refuse a `pieces` that is not what the pick covers now
+([modify keeps what it does not name](../scripting/rpc.md#modify-keeps-what-it-does-not-name)).
+
+The features whose result depends on the extent of what they picked check
+every ref after resolving it and before building (`topo::PickCountChanged`,
+the one builder of these sentences: `tests/test_conventions.cpp`): Fillet
+and Chamfer, Edge Flange, Hem, Draft, Delete Face, Move Face, Offset Face,
+Shell's open faces and Thread's face. A reference that takes only a plane,
+an axis or a point from an element (a sketch's `face_ref`, a Frame, a datum)
+is not checked -- a larger face gives the same plane -- nor are markups or
+face appearances, which follow a face by design. The cases, each the
+feature's error, in the mutating call's own `regen`:
+
+- **fewer**: two refs on one element (nothing picks one element twice),
+  > edges '…[2/g3|4/g3;M4]' and '…[2/g5|4/g5;M4]' (2 picked) are one edge
+  > '2/cap1;U1;M4' now: Slot (4) no longer splits it; re-pick it to blend
+  > the whole edge
+- **grown**: a piece name that resolves by the whole-again step with a count
+  above 1, or a sketch face that is fewer pieces than were picked,
+  > edge '…[2/g3|4/g3;M4]' was 1 of 2 pieces when picked and is the whole
+  > edge '2/cap1;U1;M4' now (Slot (4) no longer splits it), 37 mm long;
+  > re-pick it
+- **more**: a whole name that is more pieces now than when picked,
+  > open face '2/g2' was one face when picked and is 2 now ('2/g2' and
+  > '2/g12', split in Base (1)); re-pick the ones you mean
+
+A blend absorbs what its builder walks: a count grown only by pieces in the
+resolved edge's tangent chain (`topo::EdgeBlendContours`) builds the same
+solid and is not an error. A piece name still told apart by its neighbours
+resolves as it did, however many pieces its stem is now.
+
+The error carries the re-pick it names (`RepickHint`): the feature editor's
+`###tw_repick` button and the tree row's `###feat_repick` item -- "Use the
+whole edge", "Use both faces" -- set the refs to exactly those elements,
+counts recorded, as one undo step.
 
 An assembly's references resolve against the part's FINAL body, so a
 feature added after them does reach them. A mate connector still fails,
@@ -405,7 +471,9 @@ shared by every incident edge and would match an arbitrary one).
 (`PickFace`) or an edge index (`PickEdge`: ray-to-polyline by angular error,
 rejecting occluded edges; ties go to the nearest edge, which matters looking
 straight down a bore where every rim is collinear with the ray). The index is
-turned into a name through the body's `ElementMap`.
+turned into a name through the body's `ElementMap`. The pick's count is left
+unrecorded (`pieces` 0) and recorded by the feature's next regeneration, on the
+same input the pick was made on ([pick counts](#pick-counts)).
 
 ## Tests
 
@@ -414,7 +482,9 @@ references, apply an upstream edit (dimension change, entity added, entity
 deleted), regenerate, and assert each reference resolves to the geometrically
 right element or fails exactly when it should -- among them a slotted block's
 pieces under a moved, resized and added slot, a base drawn from the other
-corner, and a positional name from an older file.
+corner, a positional name from an older file, and the slot moved to the
+edge's end or off the part and a sketch line split under a picked wall
+([pick counts](#pick-counts)).
 `tests/test_element_origin.cpp` decodes qualified names. `tests/test_fillet.cpp` covers
 blend naming and dangling edges; `tests/test_toponaming.cpp` also pins pattern
 instance names; `tests/test_determinism.cpp` name stability over the golden corpus.

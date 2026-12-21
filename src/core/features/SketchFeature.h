@@ -1453,6 +1453,17 @@ public:
   std::map<uint32_t, std::map<std::string, std::string>> entityExprs;
   // Entities traced over a section, and where from (v234).
   std::vector<sketch::TracedFrom> traced;
+  // A piece SplitEntity (or Trim, through it) added -> the entity it was
+  // cut from (vNEXT, docs/sketching/README.md#split). The first piece keeps
+  // the id, so a face named after it is half the wall it was: a reference
+  // counts its pieces through this (topo::PiecesOf). A parallel map for the
+  // reason entityExprs is one. Read through SplitOrigin, which skips an
+  // entity deleted since.
+  std::map<uint32_t, uint32_t> splitFrom;
+  // The nearest entity still in the sketch that `id` was split from, or 0.
+  [[nodiscard]] uint32_t SplitOrigin(uint32_t id) const;
+  // Every entity split from `id`, transitively, in id order (not `id`).
+  [[nodiscard]] std::vector<uint32_t> SplitPiecesOf(uint32_t id) const;
 
   // An id no other entity in this sketch has, and that a sketch edited
   // SEPARATELY is not going to mint either (F9).

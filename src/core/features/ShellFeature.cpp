@@ -333,6 +333,21 @@ bool ShellFeature::Execute(RegenContext& ctx) {
     SetError(why);
     return false;
   }
+  // A pick that covers more or less than it did is refused
+  // (docs/modeling/toponaming.md#pick-counts).
+  {
+    topo::PickCheck check;
+    check.what = "open face";
+    check.verb = "open";
+    check.field = "open_faces";
+    RepickHint repick;
+    if (const std::string changed = topo::PickCountChanged(
+            ctx, *body, openFaces, topo::ElementKind::Face, check, &repick);
+        !changed.empty()) {
+      SetError(changed, std::move(repick));
+      return false;
+    }
+  }
   // Collect the faces to remove by their stable names -> current indices ->
   // TopoDS_Face (TopExp_Explorer 0-based order, the ElementMap convention).
   std::vector<int> removeIdx;

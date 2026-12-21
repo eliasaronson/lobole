@@ -586,14 +586,37 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     SetError(why);
     return false;
   }
+  // An edge that is more or less than was picked is refused, never blended
+  // as it now is (docs/modeling/toponaming.md#pick-counts) -- unless the
+  // builder's tangent chain takes in the other pieces anyway, which builds
+  // the same solid.
+  topo::PickCheck check;
+  check.what = "edge";
+  check.verb = op == EdgeBlendOp::Chamfer ? "chamfer" : "blend";
+  check.field = "edges";
+  check.absorbs = [&](int resolved, const std::vector<int>& others) {
+    for (const topo::BlendContour& c :
+         topo::EdgeBlendContours(body->shape, {resolved}, op)) {
+      if (std::find(c.edges.begin(), c.edges.end(), resolved) == c.edges.end())
+        continue;
+      return std::all_of(others.begin(), others.end(), [&](int e) {
+        return std::find(c.edges.begin(), c.edges.end(), e) != c.edges.end();
+      });
+    }
+    return false;
+  };
+  RepickHint repick;
+  if (const std::string changed = topo::PickCountChanged(
+          ctx, *body, edges, topo::ElementKind::Edge, check, &repick);
+      !changed.empty()) {
+    SetError(changed, std::move(repick));
+    return false;
+  }
   std::vector<int> indices;
   std::vector<std::string> names;
   for (const ElementRef& ref : edges) {
-    const int idx = *body->elementMap.ResolveEdge(ref.name);
-    if (std::find(indices.begin(), indices.end(), idx) == indices.end()) {
-      indices.push_back(idx); // two refs can land on one edge; blend it once
-      names.push_back(ref.name);
-    }
+    indices.push_back(*body->elementMap.ResolveEdge(ref.name));
+    names.push_back(ref.name);
   }
 
   if (radius <= 1e-9) {

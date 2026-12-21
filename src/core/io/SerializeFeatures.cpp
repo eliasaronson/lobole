@@ -1225,7 +1225,7 @@ PlaneType PlaneTypeFromString(const std::string& s) {
 // when the name is an index into a file (v192).
 json DirectFaceToJson(const ElementRef& ref,
                       const directedit::Fingerprints& prints) {
-  json f = {{"feature_id", ref.featureId}, {"element", ref.name}};
+  json f = PickedRefJson(ref);
   if (const auto it = prints.find(ref.name); it != prints.end())
     f["fingerprint"] = {{"surface", it->second.surface},
                         {"area_mm2", it->second.areaMm2},
@@ -1239,13 +1239,15 @@ json DirectFaceToJson(const ElementRef& ref,
 // it never writes -- is damage: read as a default, it named some other face
 // and the next save dropped what the file held.
 ElementRef DirectFaceFromJson(const json& f, directedit::Fingerprints& prints) {
-  readctx::RefuseUnknownKeys(f, {"feature_id", "element", "fingerprint"},
+  readctx::RefuseUnknownKeys(f,
+                             {"feature_id", "element", "fingerprint", "pieces"},
                              "direct-edit face");
   const json& element = f.at("element");
   if (!element.is_string())
     throw std::runtime_error("a face's element is a name, got " +
                              element.dump().substr(0, 80));
-  ElementRef ref{IdField(f, "feature_id", true), element.get<std::string>()};
+  ElementRef ref{IdField(f, "feature_id", true), element.get<std::string>(),
+                 ReadPieces(f, "direct-edit face")};
   if (f.contains("fingerprint")) {
     const json& p = f.at("fingerprint");
     readctx::RefuseUnknownKeys(p, {"surface", "area_mm2", "centroid_mm"},
@@ -1506,6 +1508,10 @@ json FeatureToJson(const Feature& feature) {
     j["entities"] = json::array();
     for (const auto& entity : sk->entities) {
       json ej = EntityToJson(entity);
+      // vNEXT: a piece a split added names the entity it was cut from.
+      if (const uint32_t from = sk->SplitOrigin(sketch::EntityId(entity));
+          from != 0)
+        ej["from"] = from;
       // v38: expression-driven coordinate fields ride on the entity as
       // "<field>_expr" keys (omitted when absent, like constraint "expr").
       const auto it = sk->entityExprs.find(sketch::EntityId(entity));
@@ -2103,9 +2109,8 @@ json FeatureToJson(const Feature& feature) {
     // type is "Fillet"/"Chamfer" (TypeName encodes the op); v17.
     WriteExpr(j, "radius", fil->radius); // literals stay plain numbers
     json arr = json::array();
-    for (const auto& ref : fil->edges) {
-      arr.push_back({{"feature_id", ref.featureId}, {"element", ref.name}});
-    }
+    for (const auto& ref : fil->edges)
+      arr.push_back(PickedRefJson(ref));
     j["edges"] = std::move(arr);
   } else if (auto* bf = dynamic_cast<const BaseFlangeFeature*>(&feature)) {
     j["sketch_id"] = bf->sketchId;
@@ -2116,7 +2121,7 @@ json FeatureToJson(const Feature& feature) {
   } else if (auto* ef = dynamic_cast<const EdgeFlangeFeature*>(&feature)) {
     json arr = json::array();
     for (const auto& ref : ef->edges)
-      arr.push_back({{"feature_id", ref.featureId}, {"element", ref.name}});
+      arr.push_back(PickedRefJson(ref));
     j["edges"] = std::move(arr);
     WriteExpr(j, "length", ef->length);
     WriteExpr(j, "angle_deg", ef->angleDeg);
@@ -2154,7 +2159,7 @@ json FeatureToJson(const Feature& feature) {
   } else if (auto* hm = dynamic_cast<const HemFeature*>(&feature)) {
     json arr = json::array();
     for (const auto& ref : hm->edges)
-      arr.push_back({{"feature_id", ref.featureId}, {"element", ref.name}});
+      arr.push_back(PickedRefJson(ref));
     j["edges"] = std::move(arr);
     WriteExpr(j, "length", hm->length);
     if (hm->kind != HemKind::Closed)
@@ -2215,7 +2220,7 @@ json FeatureToJson(const Feature& feature) {
     WriteExpr(j, "thickness", sh->thickness);
     json arr = json::array();
     for (const auto& ref : sh->openFaces)
-      arr.push_back({{"feature_id", ref.featureId}, {"element", ref.name}});
+      arr.push_back(PickedRefJson(ref));
     j["open_faces"] = std::move(arr);
   } else if (auto* lo = dynamic_cast<const LoftFeature*>(&feature)) {
     j["sketch_ids"] = lo->sketchIds;
@@ -2249,8 +2254,7 @@ json FeatureToJson(const Feature& feature) {
     if (rb->bodyId != 0)
       j["body_id"] = rb->bodyId;
   } else if (auto* th = dynamic_cast<const ThreadFeature*>(&feature)) {
-    j["face"] = {{"feature_id", th->face.featureId},
-                 {"element", th->face.name}};
+    j["face"] = PickedRefJson(th->face);
     j["designation"] = th->designation;
     WriteExpr(j, "pitch", th->pitch);
     j["allow_engagement"] = th->allowEngagement;
@@ -2502,7 +2506,7 @@ json FeatureToJson(const Feature& feature) {
     j["neutral_plane"] = PlaneTypeToString(dr->neutralPlane);
     json arr = json::array();
     for (const auto& ref : dr->faces)
-      arr.push_back({{"feature_id", ref.featureId}, {"element", ref.name}});
+      arr.push_back(PickedRefJson(ref));
     j["faces"] = std::move(arr);
   } else if (auto* pat = dynamic_cast<const PatternFeature*>(&feature)) {
     j["kind"] = PatternKindToString(pat->kind);
@@ -3712,6 +3716,12 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   const auto refKeys = [](const json& rj, std::string_view what) {
     readctx::RefuseUnknownKeys(rj, {"feature_id", "element"}, what);
   };
+  // A picked ref whose count the feature checks (vNEXT): `pieces` too.
+  const auto pickedRef = [](const json& rj, std::string_view what) {
+    readctx::RefuseUnknownKeys(rj, {"feature_id", "element", "pieces"}, what);
+    return ElementRef{rj.value("feature_id", uint64_t{0}),
+                      rj.value("element", std::string{}), ReadPieces(rj, what)};
+  };
 
   std::unique_ptr<Feature> out;
   if (type == "Sketch") {
@@ -3738,6 +3748,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     // the exprs are re-keyed by the final stable id after that migration.
     std::vector<std::pair<size_t, std::map<std::string, std::string>>>
         pendingEntityExprs;
+    std::vector<std::pair<size_t, uint32_t>> pendingFrom; // slot, from
     for (const auto& ej : j.value("entities", json::array())) {
       if (ej.value("type", "") == "rect") {
         readctx::RefuseUnknownKeys(ej,
@@ -3755,7 +3766,24 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         // profile every extrude of the sketch filled.
         legacyRects.push_back({c1, c2, ej.value("construction", false)});
       } else {
-        sketch::Entity ent = EntityFromJson(ej);
+        // vNEXT: what a split piece was cut from, checked below once every
+        // entity is read.
+        if (ej.contains("from")) {
+          if (!readctx::IsWhole(ej.at("from")) ||
+              ej.at("from").get<int64_t>() == 0)
+            throw std::runtime_error("sketch '" + name +
+                                     "': an entity's `from` is the id of "
+                                     "the entity it was split from, got " +
+                                     ej.at("from").dump());
+          pendingFrom.emplace_back(sk->entities.size(),
+                                   ej.at("from").get<uint32_t>());
+        }
+        sketch::Entity ent = EntityFromJson(ej.contains("from") ? [&] {
+          json without = ej;
+          without.erase("from");
+          return without;
+        }()
+                                                                : ej);
         std::map<std::string, std::string> exprs;
         const std::vector<std::string> fields = sketch::EntityExprFields(ent);
         for (const std::string& field : fields) {
@@ -3851,6 +3879,21 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
               "ambiguous, so keep one and reopen");
         }
       }
+    }
+    // A split piece's origin: an entity of this sketch, not the piece
+    // itself. One naming no entity was not written by the app, which writes
+    // only an origin still in the sketch (SketchFeature::SplitOrigin).
+    for (const auto& [slot, from] : pendingFrom) {
+      const uint32_t id = sketch::EntityId(sk->entities[slot]);
+      const bool known = std::any_of(
+          sk->entities.begin(), sk->entities.end(),
+          [&](const sketch::Entity& e) { return sketch::EntityId(e) == from; });
+      if (!known || from == id)
+        throw std::runtime_error(
+            "sketch '" + name + "': entity " + std::to_string(id) +
+            " was split from entity " + std::to_string(from) +
+            (from == id ? ", itself" : ", which is not in the sketch"));
+      sk->splitFrom[id] = from;
     }
     // Re-key the collected entity exprs by final stable id (positions are
     // still valid — the rect expansion below is what reorders).
@@ -5030,11 +5073,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "Fillet" || type == "Chamfer") { // v17
     RefuseElementQuery(j, type, "edges");
     std::vector<ElementRef> refs;
-    for (const auto& ej : j.value("edges", json::array())) {
-      refKeys(ej, "edge");
-      refs.push_back(ElementRef{ej.value("feature_id", uint64_t{0}),
-                                ej.value("element", std::string{})});
-    }
+    for (const auto& ej : j.value("edges", json::array()))
+      refs.push_back(pickedRef(ej, "edge"));
     auto fil = std::make_unique<FilletFeature>(
         name, std::move(refs), j.value("radius", 0.5),
         type == "Chamfer" ? EdgeBlendOp::Chamfer : EdgeBlendOp::Fillet);
@@ -5048,11 +5088,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     out = std::move(bf);
   } else if (type == "EdgeFlange") { // v109
     std::vector<ElementRef> picked;
-    for (const auto& ej : j.value("edges", json::array())) {
-      refKeys(ej, "edge");
-      picked.push_back(ElementRef{ej.value("feature_id", uint64_t{0}),
-                                  ej.value("element", std::string{})});
-    }
+    for (const auto& ej : j.value("edges", json::array()))
+      picked.push_back(pickedRef(ej, "edge"));
     auto ef = std::make_unique<EdgeFlangeFeature>(name, std::move(picked),
                                                   j.value("length", 10.0),
                                                   j.value("angle_deg", 90.0));
@@ -5121,11 +5158,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     out = std::make_unique<RefoldFeature>(name, IdField(j, "unfold_id", true));
   } else if (type == "Hem") { // v112
     std::vector<ElementRef> picked;
-    for (const auto& ej : j.value("edges", json::array())) {
-      refKeys(ej, "edge");
-      picked.push_back(ElementRef{ej.value("feature_id", uint64_t{0}),
-                                  ej.value("element", std::string{})});
-    }
+    for (const auto& ej : j.value("edges", json::array()))
+      picked.push_back(pickedRef(ej, "edge"));
     auto hm = std::make_unique<HemFeature>(name, std::move(picked),
                                            j.value("length", 5.0));
     hm->length.expr = ReadExprText(j, "length");
@@ -5217,11 +5251,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "Shell") { // v20
     RefuseElementQuery(j, type, "open_faces");
     std::vector<ElementRef> faces;
-    for (const auto& ej : j.value("open_faces", json::array())) {
-      refKeys(ej, "open face");
-      faces.push_back(ElementRef{ej.value("feature_id", uint64_t{0}),
-                                 ej.value("element", std::string{})});
-    }
+    for (const auto& ej : j.value("open_faces", json::array()))
+      faces.push_back(pickedRef(ej, "open face"));
     auto sh = std::make_unique<ShellFeature>(name, IdField(j, "body_id", true),
                                              std::move(faces),
                                              j.value("thickness", 1.0));
@@ -5267,7 +5298,10 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     out = std::move(rb);
   } else if (type == "Thread") { // v36
     const json& fj = j.at("face");
-    refKeys(fj, "face");
+    ElementRef threadFace = pickedRef(fj, "face");
+    if (!fj.contains("feature_id") || !fj.contains("element"))
+      throw std::runtime_error("Thread '" + name +
+                               "': face needs feature_id and element");
     // An absent pitch is the table's for a table designation and NONE for a
     // custom one -- refused at regeneration, never a made-up 1.25. A given
     // one that is not the table's is refused there too, naming the row's
@@ -5281,11 +5315,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       pitch = j.at("pitch").get<double>();
     else if (const auto row = threads::Lookup(designation))
       pitch = row->pitch;
-    auto th = std::make_unique<ThreadFeature>(
-        name,
-        ElementRef{fj.at("feature_id").get<uint64_t>(),
-                   fj.at("element").get<std::string>()},
-        designation, pitch);
+    auto th = std::make_unique<ThreadFeature>(name, std::move(threadFace),
+                                              designation, pitch);
     th->threadClass = j.value("thread_class", std::string{});
     th->length = j.value("length", 0.0);
     th->length.expr = ReadExprText(j, "length");
@@ -5840,11 +5871,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "Draft") { // v22
     RefuseElementQuery(j, type, "faces");
     std::vector<ElementRef> refs;
-    for (const auto& ej : j.value("faces", json::array())) {
-      refKeys(ej, "face");
-      refs.push_back(ElementRef{ej.value("feature_id", uint64_t{0}),
-                                ej.value("element", std::string{})});
-    }
+    for (const auto& ej : j.value("faces", json::array()))
+      refs.push_back(pickedRef(ej, "face"));
     auto dr = std::make_unique<DraftFeature>(
         name, IdField(j, "body_id", true), std::move(refs),
         j.value("angle_deg", 5.0),

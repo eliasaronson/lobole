@@ -799,6 +799,15 @@ void DrawFeatureTreePanel(AppState& state) {
             state.sketchEdit.reattachSketchId = sk->GetId();
           }
         }
+        // A pick whose count changed: the re-pick its error names, as one
+        // undo step (docs/modeling/toponaming.md#pick-counts).
+        if (const auto& hint = feature->GetRepickHint()) {
+          if (ImGui::MenuItem((hint->label + "###feat_repick").c_str())) {
+            ApplyRepickHint(state, *feature, i, /*commit=*/true);
+            ImGui::EndPopup();
+            break; // the feature was replaced; redraw next frame
+          }
+        }
         // A fillet/chamfer's edges can be re-picked (e.g. after a ref went
         // dangling): arms the edge slot for this feature.
         auto* fil = dynamic_cast<FilletFeature*>(feature);

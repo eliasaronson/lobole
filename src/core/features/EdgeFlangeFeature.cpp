@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/EdgeFlangeFeature.h"
+#include "core/ElementHistory.h"
 
 #include "core/Angles.h"
 #include "core/sheet/Flange.h"
@@ -159,6 +160,21 @@ bool EdgeFlangeFeature::Execute(RegenContext& ctx) {
   // A mitred corner leaves a gap a tenth of the sheet wide: enough that the
   // two walls are two walls — touching ones fuse into one solid, and the flat
   // pattern cannot say which bend the corner belongs to.
+  // A pick that covers more or less than it did is refused
+  // (docs/modeling/toponaming.md#pick-counts).
+  {
+    topo::PickCheck check;
+    check.what = "edge";
+    check.verb = "flange";
+    check.field = "edges";
+    RepickHint repick;
+    if (const std::string changed = topo::PickCountChanged(
+            ctx, edges, topo::ElementKind::Edge, check, &repick);
+        !changed.empty()) {
+      SetError(changed, std::move(repick));
+      return false;
+    }
+  }
   const std::string why =
       sheet::ApplyFlanges(ctx.bodies, edges, spec, rules, GetId(), t / 10.0);
   if (!why.empty()) {

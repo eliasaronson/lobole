@@ -30,6 +30,7 @@ moved without a save per call.
 
 Usage: refused_calls_smoke.py <path-to-designer-binary>
 """
+import copy
 import os
 import shutil
 import sys
@@ -1192,6 +1193,24 @@ def main():
                      f"the size that fits, sent back, builds: {said}")
                 if ok:
                     d.call("undo")
+
+            # Two refs on one edge, and a count sent back that is not what
+            # the pick covers now: refused in the regeneration's own
+            # sentence, naming the counts, nothing changed
+            # (docs/modeling/toponaming.md#pick-counts).
+            check("a fillet naming one edge twice", "add_feature",
+                  {"feature": {"type": "Fillet", "name": "Twice",
+                               "radius": 0.5,
+                               "edges": [{"feature_id": plate["created_by"],
+                                          "element": sharp}] * 2}},
+                  needle="(2 picked) are one edge", tab=part["name"])
+            stale = copy.deepcopy(next(
+                f for f in d.call("get_state")["features"]
+                if f["id"] == rounded))
+            stale["edges"][0]["pieces"] = 2
+            check("a fillet sent back with a stale count", "modify_feature",
+                  {"feature_id": rounded, "feature": stale},
+                  needle="was 1 of 2 pieces when picked", tab=part["name"])
 
             # `fit` beside `feature`, refused, changing nothing, where it
             # names no mode, names a feature with no size to reduce, or could

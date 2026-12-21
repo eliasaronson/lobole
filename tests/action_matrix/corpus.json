@@ -1357,6 +1357,11 @@
       "source": "tests/golden/v304-extrude-cut-bodies.json"
     },
     {
+      "design": "golden/vNEXT-pick-counts",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-pick-counts.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

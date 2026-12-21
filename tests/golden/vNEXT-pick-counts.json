@@ -1,0 +1,437 @@
+{
+  "features": [
+    {
+      "constraints": [
+        {
+          "a": [
+            2,
+            1
+          ],
+          "b": [
+            3,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            522212056,
+            1
+          ],
+          "b": [
+            4,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4,
+            1
+          ],
+          "b": [
+            5,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            5,
+            1
+          ],
+          "b": [
+            2,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            2,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            3,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            5,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            3,
+            1
+          ],
+          "b": [
+            522212056,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            522212056,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        }
+      ],
+      "entities": [
+        {
+          "a": [
+            0.0,
+            0.0
+          ],
+          "b": [
+            40.0,
+            0.0
+          ],
+          "id": 2,
+          "type": "line"
+        },
+        {
+          "a": [
+            40.0,
+            0.0
+          ],
+          "b": [
+            40.0,
+            10.0
+          ],
+          "id": 3,
+          "type": "line"
+        },
+        {
+          "a": [
+            40.0,
+            20.0
+          ],
+          "b": [
+            0.0,
+            20.0
+          ],
+          "id": 4,
+          "type": "line"
+        },
+        {
+          "a": [
+            0.0,
+            20.0
+          ],
+          "b": [
+            0.0,
+            0.0
+          ],
+          "id": 5,
+          "type": "line"
+        },
+        {
+          "a": [
+            40.0,
+            10.0
+          ],
+          "b": [
+            40.0,
+            20.0
+          ],
+          "from": 3,
+          "id": 522212056,
+          "type": "line"
+        }
+      ],
+      "id": 1,
+      "name": "Base",
+      "plane": {
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "uAxis": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Sketch"
+    },
+    {
+      "distance": 10.0,
+      "id": 2,
+      "mode": "new_body",
+      "name": "Block",
+      "reversed": false,
+      "sketch_id": 1,
+      "type": "Extrude"
+    },
+    {
+      "constraints": [
+        {
+          "a": [
+            2,
+            1
+          ],
+          "b": [
+            3,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            3,
+            1
+          ],
+          "b": [
+            4,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4,
+            1
+          ],
+          "b": [
+            5,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            5,
+            1
+          ],
+          "b": [
+            2,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            2,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            3,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            5,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        }
+      ],
+      "entities": [
+        {
+          "a": [
+            12.0,
+            -1.0
+          ],
+          "b": [
+            16.0,
+            -1.0
+          ],
+          "id": 2,
+          "type": "line"
+        },
+        {
+          "a": [
+            16.0,
+            -1.0
+          ],
+          "b": [
+            16.0,
+            21.0
+          ],
+          "id": 3,
+          "type": "line"
+        },
+        {
+          "a": [
+            16.0,
+            21.0
+          ],
+          "b": [
+            12.0,
+            21.0
+          ],
+          "id": 4,
+          "type": "line"
+        },
+        {
+          "a": [
+            12.0,
+            21.0
+          ],
+          "b": [
+            12.0,
+            -1.0
+          ],
+          "id": 5,
+          "type": "line"
+        }
+      ],
+      "id": 3,
+      "name": "SlotSketch",
+      "plane": {
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          6.0
+        ],
+        "uAxis": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Sketch"
+    },
+    {
+      "distance": 4.0,
+      "id": 4,
+      "mode": "cut",
+      "name": "Slot",
+      "reversed": false,
+      "sketch_id": 3,
+      "type": "Extrude"
+    },
+    {
+      "edges": [
+        {
+          "element": "2/g2;U2;M4[2/g5|4/g5;M4]",
+          "feature_id": 2,
+          "pieces": 2
+        },
+        {
+          "element": "2/g2;U2;M4[2/g3|4/g3;M4]",
+          "feature_id": 2,
+          "pieces": 2
+        }
+      ],
+      "id": 5,
+      "name": "Round",
+      "radius": 1.0,
+      "type": "Fillet"
+    },
+    {
+      "body_id": 2,
+      "id": 6,
+      "name": "Hollow",
+      "open_faces": [
+        {
+          "element": "2/g3;M5",
+          "feature_id": 2,
+          "pieces": 2
+        },
+        {
+          "element": "2/g522212056",
+          "feature_id": 2
+        }
+      ],
+      "thickness": 0.5,
+      "type": "Shell"
+    }
+  ],
+  "format": "designer-document",
+  "version": 305
+}

@@ -2126,6 +2126,40 @@ TEST_CASE("a reference that does not resolve says why in one place",
   CHECK(offenders.empty());
 }
 
+TEST_CASE("a pick whose count changed says so in one place",
+          "[convention][toponaming]") {
+  // A reference that covers more or less than was picked is refused
+  // (docs/modeling/toponaming.md#pick-counts) in one sentence per case,
+  // built by topo::PickCountChanged and PieceNowWhole (core/PickCounts.cpp):
+  // a feature building its own would say it differently, or not name the
+  // re-pick its error row offers.
+  std::vector<std::string> offenders;
+  for (const std::string& ext : {".cpp", ".h"})
+    for (const SourceFile& src : SourcesUnder("src", ext)) {
+      if (src.path.filename() == "PickCounts.cpp")
+        continue;
+      std::istringstream lines(src.text);
+      std::string line;
+      int n = 0;
+      while (std::getline(lines, line)) {
+        n++;
+        if (const size_t c = line.find("//"); c != std::string::npos)
+          line.erase(c);
+        for (const char* literal : {" when picked and is ", " picked) are one ",
+                                    " no longer splits it"})
+          if (line.find(literal) != std::string::npos)
+            offenders.push_back(Relative(src.path) + ":" + std::to_string(n));
+      }
+    }
+  INFO("build the message with topo::PickCountChanged:\n" + [&] {
+    std::string s;
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
+  CHECK(offenders.empty());
+}
+
 TEST_CASE("a toolbar glyph means one thing and a feature has one glyph",
           "[convention]") {
   // docs/ui/README.md#icons. The toolbars had grown five glyphs

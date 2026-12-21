@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/HemFeature.h"
+#include "core/ElementHistory.h"
 
 #include "core/Angles.h"
 #include "core/sheet/Flange.h"
@@ -74,6 +75,21 @@ bool HemFeature::Execute(RegenContext& ctx) {
   if (offsetStart < 0.0 || offsetEnd < 0.0) {
     SetError("a hem's inset cannot be negative");
     return false;
+  }
+  // A pick that covers more or less than it did is refused
+  // (docs/modeling/toponaming.md#pick-counts).
+  {
+    topo::PickCheck check;
+    check.what = "edge";
+    check.verb = "hem";
+    check.field = "edges";
+    RepickHint repick;
+    if (const std::string changed = topo::PickCountChanged(
+            ctx, edges, topo::ElementKind::Edge, check, &repick);
+        !changed.empty()) {
+      SetError(changed, std::move(repick));
+      return false;
+    }
   }
   const std::string why =
       sheet::ApplyFlanges(ctx.bodies, edges, spec, rules, GetId(), t / 10.0);

@@ -507,6 +507,19 @@ struct FitHint {
   bool stopped = false;          // the search was cancelled part way
 };
 
+// The re-pick beside a pick-count error
+// (docs/modeling/toponaming.md#pick-counts): a reference that covers more or
+// less than was picked is refused, and the error offers exactly the elements
+// its sentence named -- "Use the whole edge", "Use both faces". `field` is
+// the feature's JSON key the refs are written under ("edges", "open_faces",
+// "face"); `refs` is what that field becomes, counts recorded. Set and
+// cleared with the error; transient like it.
+struct RepickHint {
+  std::string label;
+  std::string field;
+  std::vector<ElementRef> refs;
+};
+
 // One step in the parametric history. Features are executed in order by
 // Document::Regenerate() to rebuild the model from scratch, so they must be
 // deterministic and self-contained (all inputs are parameters, never live
@@ -637,6 +650,7 @@ public:
   void CopyRegenStatus(const Feature& executed) {
     m_error = executed.m_error;
     m_fitHint = executed.m_fitHint;
+    m_repick = executed.m_repick;
     m_warning = executed.m_warning;
     m_errorAfterEarlierFailure = executed.m_errorAfterEarlierFailure;
   }
@@ -821,11 +835,22 @@ public:
   void SetError(const std::string& error) {
     m_error = error;
     m_fitHint.reset();
+    m_repick.reset();
   }
   // An error that is a size which does not fit, and the size that does.
   void SetError(const std::string& error, FitHint fit) {
     m_error = error;
     m_fitHint = std::move(fit);
+    m_repick.reset();
+  }
+  // An error that is a pick whose count changed, and the re-pick.
+  void SetError(const std::string& error, RepickHint repick) {
+    m_error = error;
+    m_fitHint.reset();
+    m_repick = std::move(repick);
+  }
+  [[nodiscard]] const std::optional<RepickHint>& GetRepickHint() const {
+    return m_repick;
   }
   [[nodiscard]] const std::optional<FitHint>& GetFitHint() const {
     return m_fitHint;
@@ -833,6 +858,7 @@ public:
   void ClearError() {
     m_error.clear();
     m_fitHint.reset();
+    m_repick.reset();
     m_errorAfterEarlierFailure = false;
   }
 
@@ -892,7 +918,8 @@ protected:
   std::vector<std::string> m_unresolvedFaceLooks;
   uint64_t m_id = 0;
   std::string m_error;
-  std::optional<FitHint> m_fitHint; // with m_error: see FitHint
+  std::optional<FitHint> m_fitHint;   // with m_error: see FitHint
+  std::optional<RepickHint> m_repick; // with m_error: see RepickHint
   std::string m_warning;
   bool m_errorAfterEarlierFailure = false;
   bool m_suppressed = false;

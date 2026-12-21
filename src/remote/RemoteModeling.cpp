@@ -25,6 +25,7 @@
 #include "core/ImportAlign.h"
 #include "core/Literals.h"
 #include "core/MassProps.h"
+#include "core/PickedRefs.h"
 #include "core/Primitives.h"
 #include "core/PrintSplit.h"
 #include "core/Units.h"
@@ -656,7 +657,8 @@ std::vector<FollowedName> FollowModifiedNames(const Document& doc, json& fj) {
     }
     if (!j.is_object())
       return;
-    if (j.size() == 2 && j.contains("feature_id") && j.contains("element") &&
+    if ((j.size() == 2 || (j.size() == 3 && j.contains("pieces"))) &&
+        j.contains("feature_id") && j.contains("element") &&
         j.at("feature_id").is_number_unsigned() &&
         j.at("element").is_string()) {
       const uint64_t fid = j.at("feature_id").get<uint64_t>();
@@ -748,6 +750,131 @@ void RefuseOnInput(const Document& doc, const Feature& f,
   if (const std::string why = f.WhyRefusedOn(*input, doc); !why.empty())
     throw std::runtime_error(f.TypeName() + " refused: " + why +
                              ". The document is unchanged");
+}
+
+// The field of a feature type whose picks' counts it checks
+// (docs/modeling/toponaming.md#pick-counts), by the spec's key.
+struct PickedField {
+  const char* key;
+  topo::ElementKind kind;
+  const char* what;
+  const char* verb;
+  bool single; // one ref, not a list (a Thread's face)
+};
+std::optional<PickedField> PickedFieldOf(const std::string& type) {
+  using K = topo::ElementKind;
+  static const std::map<std::string, PickedField, std::less<>> kFields = {
+      {"Fillet", {"edges", K::Edge, "edge", "blend", false}},
+      {"Chamfer", {"edges", K::Edge, "edge", "chamfer", false}},
+      {"EdgeFlange", {"edges", K::Edge, "edge", "flange", false}},
+      {"Hem", {"edges", K::Edge, "edge", "hem", false}},
+      {"Draft", {"faces", K::Face, "drafted face", "draft", false}},
+      {"Shell", {"open_faces", K::Face, "open face", "open", false}},
+      {"Thread", {"face", K::Face, "threaded face", "thread", true}},
+      {"DeleteFace", {"faces", K::Face, "face to delete", "delete", false}},
+      {"MoveFace", {"faces", K::Face, "face to move", "move", false}},
+      {"OffsetFace", {"faces", K::Face, "face to offset", "offset", false}},
+  };
+  const auto it = kFields.find(type);
+  if (it == kFields.end())
+    return std::nullopt;
+  return it->second;
+}
+
+// What the app records of a pick sent over the RPC: never the caller's
+// word. A ref sent without `pieces` takes the count it has on the input the
+// feature sees, written into the spec; one sent WITH it -- a spec read from
+// get_state before an upstream change and sent back -- is refused when the
+// count it says is not what the pick covers now, and so are two refs on one
+// element, in the regeneration's own sentence. Returns the positions of the
+// refs sent without `pieces`. Where the input is not known here (a batch, a
+// feature building off the frame, an insert past the rollback bar) nothing
+// is checked: the feature's regeneration records and checks.
+std::vector<size_t> CheckPickCounts(const Document& doc, json& spec,
+                                    std::optional<size_t> at) {
+  if (!spec.is_object())
+    return {};
+  const std::string type = spec.value("type", std::string{});
+  const std::optional<PickedField> field = PickedFieldOf(type);
+  if (!field || !spec.contains(field->key))
+    return {};
+  json& value = spec.at(field->key);
+  std::vector<json*> items;
+  if (field->single && value.is_object())
+    items.push_back(&value);
+  else if (!field->single && value.is_array())
+    for (json& item : value)
+      items.push_back(&item);
+  std::vector<size_t> absent;
+  std::vector<ElementRef> refs;
+  for (size_t i = 0; i < items.size(); i++) {
+    const json& item = *items[i];
+    // Anything else is the parser's to refuse.
+    if (!item.is_object() || !item.contains("feature_id") ||
+        !item.contains("element") || !readctx::IsWhole(item.at("feature_id")) ||
+        !item.at("element").is_string())
+      return {};
+    ElementRef ref{item.at("feature_id").get<uint64_t>(),
+                   item.at("element").get<std::string>()};
+    if (item.contains("pieces")) {
+      if (!item.at("pieces").is_number_integer() ||
+          item.at("pieces").get<int64_t>() < 1)
+        return {};
+      ref.pieces = item.at("pieces").get<uint32_t>();
+    } else {
+      absent.push_back(i);
+    }
+    refs.push_back(std::move(ref));
+  }
+  if (refs.empty() || doc.InBulkEdit() || doc.HasUnbuilt())
+    return absent;
+  static const std::vector<Body> kNone;
+  const std::vector<Body>* input = nullptr;
+  if (!at) {
+    if (doc.Rollback() < 0 ||
+        static_cast<size_t>(doc.Rollback()) >= doc.FeatureCount())
+      input = &doc.GetBodies();
+  } else if (*at == 0) {
+    input = &kNone;
+  } else {
+    input = doc.CachedBodiesAfter(*at - 1);
+  }
+  if (input == nullptr)
+    return absent;
+  const Body* body = topo::FindOwningBodyOfAll(*input, refs, field->kind,
+                                               field->what, nullptr);
+  if (body == nullptr)
+    return absent; // the feature's own refusal or error says why
+  topo::PickCheck check;
+  check.what = field->what;
+  check.verb = field->verb;
+  check.field = field->key;
+  const auto label = [&doc](uint64_t id) -> std::string {
+    if (const Feature* f = doc.FindFeatureById(id))
+      return f->GetName() + " (" + std::to_string(id) + ")";
+    return "feature " + std::to_string(id);
+  };
+  if (const std::string why = topo::PickCountChanged(
+          *body, refs, field->kind, check,
+          topo::SketchSplitsOf(doc.GetFeatures()), label, nullptr);
+      !why.empty())
+    throw std::runtime_error(type + " refused: " + why +
+                             ". The document is unchanged");
+  for (const size_t i : absent)
+    if (refs[i].pieces > 1)
+      (*items[i])["pieces"] = refs[i].pieces;
+  return absent;
+}
+
+// The refs at `positions` of the feature's checked field, made unrecorded.
+void UncountPicks(Feature& f, const std::vector<size_t>& positions) {
+  const PickedRefs refs = PickedRefsOf(f);
+  if (refs.single != nullptr && !positions.empty())
+    refs.single->pieces = 0;
+  if (refs.list != nullptr)
+    for (const size_t i : positions)
+      if (i < refs.list->size())
+        (*refs.list)[i].pieces = 0;
 }
 
 // An element field given as ONE query (remote/ElementQuery.h) in place of
@@ -1077,7 +1204,13 @@ static constexpr MethodDoc ModelingMethods[] = {
      "on its rim) is followed to the ONE element it became, `followed` "
      "[{feature_id, from, to}] saying so; one a later feature split, or "
      "two claim, is refused naming them "
-     "(docs/modeling/toponaming.md#following-a-modified-name). A Cradle "
+     "(docs/modeling/toponaming.md#following-a-modified-name). A picked "
+     "element's count -- `pieces` on a Fillet's, Chamfer's, EdgeFlange's or "
+     "Hem's edge, a Draft's, Shell's, DeleteFace's, MoveFace's or "
+     "OffsetFace's face and a Thread's face: how many elements it was one "
+     "of -- is recorded by the app from the bodies; one sent that is not "
+     "what the pick covers now is refused, and so are two refs on one "
+     "element (docs/modeling/toponaming.md#pick-counts). A Cradle "
      "returns "
      "`report` {clearance_mm, clearance_from, resolution_mm, deviation_mm, "
      "cells, estimate_s, triangles}, a SweptVolume {clearance_mm, "
@@ -1224,7 +1357,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(docs/modeling/README.md#refused-on-the-bodies). An element query in "
      "place of a Fillet's, Chamfer's, Shell's or Draft's list is resolved "
      "on the bodies BEFORE the feature, as add_feature does, and answered "
-     "`resolved`.",
+     "`resolved`. A picked edge or face sent without `pieces` records the "
+     "count it covers now (a re-pick); one sent with a `pieces` that is not "
+     "that count -- a spec read before an upstream change -- is refused "
+     "naming both (docs/scripting/rpc.md#modify-keeps-what-it-does-not-name).",
      "feature:object, feature_id?:int>=0, index?:int>=0, fit?:string, "
      "expect_revision?:revision",
      remote::NeedsPart | remote::Deferrable,
@@ -2634,8 +2770,13 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     ResolveDatumPointFrames(*doc, fj);
     ResolveAnchorNames(*doc, fj);
     const std::vector<FollowedName> followed = FollowModifiedNames(*doc, fj);
+    const std::vector<size_t> uncounted =
+        CheckPickCounts(*doc, fj, std::nullopt);
     auto feature = FeatureFromJsonNamed(fj);
     RejectUnknownFeatureFields(fj, *feature);
+    // A pick sent without its count is recorded by the feature's first
+    // regeneration, on the input it sees -- this call's, also in a batch.
+    UncountPicks(*feature, uncounted);
     // The GUI refuses a tool with missing inputs; the script API used to
     // accept one and commit a feature that does nothing (a fillet with no
     // edges regenerates happily). Same rule, both surfaces.
@@ -2986,6 +3127,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     ResolveHolePatternFrame(*doc, spec);
     ResolveDatumPointFrames(*doc, spec);
     ResolveAnchorNames(*doc, spec);
+    CheckPickCounts(*doc, spec, index);
     std::optional<FitReduced> reduced;
     // Build a throwaway from the request first: validates the JSON AND lets
     // the round-trip unknown-field check run before anything is committed.

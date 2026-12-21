@@ -540,6 +540,20 @@ its material came back on the Default, and the beam study that followed was
 refused for want of the steel's stiffness. Naming the key still changes it;
 the call that set it (`set_material` with `""`) puts it back to the default. `test_body_material.cpp` holds it.
 
+A picked element's count is not a field it keeps, nor one it takes on
+trust ([pick counts](../modeling/toponaming.md#pick-counts)). A Fillet's,
+Chamfer's, Edge Flange's or Hem's edge, a Draft's, Shell's, Delete,
+Move or Offset Face's face and a Thread's face sent without `pieces` is
+recorded as what it covers on the feature's input now -- a re-pick, which
+is consent. One sent WITH `pieces` (a spec read from `get_state` before an
+upstream change and sent back) is refused when that is not what the pick
+covers now, in the regeneration's own sentence naming both counts, and so
+are two refs on one element, on `add_feature` too; the document is
+unchanged (`tests/refused_calls_smoke.py`). Inside a batch, or while a
+feature builds off the frame, the input is not known when the call is
+checked: `add_feature` leaves the count for the feature's first
+regeneration, `modify_feature` takes a ref without one as whole.
+
 ### A row sent back
 
 A feature read with `get_state`, changed and sent back to `modify_feature`

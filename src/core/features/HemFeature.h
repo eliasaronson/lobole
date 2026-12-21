@@ -34,6 +34,9 @@ public:
   void CopyDerivedState(const Feature& executed) override {
     RestoreExecuted<HemFeature>(executed);
   }
+  // The first regeneration records the count of what was picked
+  // (topo::PickCountChanged), which is part of what it is keyed on.
+  bool RecordsWhatItIsKeyedOn() const override { return true; }
 
   bool Execute(RegenContext& ctx) override;
 

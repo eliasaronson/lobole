@@ -30,6 +30,7 @@
 #include "core/Feature.h"
 #include "core/FrameMath.h"
 #include "core/Measure.h"
+#include "core/PickedRefs.h"
 #include "core/ThreadStandards.h"
 #include "core/features/BaseFlangeFeature.h"
 #include "core/features/BooleanFeature.h"
@@ -3163,6 +3164,20 @@ static void DrawSnapHookRows(AppState& state, Feature& feature, size_t index,
 
 void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
                              bool commit) {
+  // A pick that covers more or less than it did: the sentence and the
+  // re-pick it names (docs/modeling/toponaming.md#pick-counts).
+  if (feature.GetRepickHint() && !feature.ErrorAfterEarlierFailure()) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(ImVec4(0.90f, 0.40f, 0.40f, 1.0f),
+                       ICON_FA_TRIANGLE_EXCLAMATION " %s",
+                       feature.GetError().c_str());
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(
+            (feature.GetRepickHint()->label + "###tw_repick").c_str())) {
+      ApplyRepickHint(state, feature, index, commit);
+      return; // the feature list may have changed under the widgets
+    }
+  }
   // Name
   static char nameBuf[128];
   static uint64_t nameBufId = 0;
@@ -4462,6 +4477,18 @@ bool DrawFitButton(AppState& state, Feature& feature, size_t index,
     return false;
   const nlohmann::json before = DocumentIO::FeatureToJson(feature);
   *field = *hint->fitsMm;
+  CommitDiscrete(state, feature, before, index, commit);
+  return true;
+}
+
+bool ApplyRepickHint(AppState& state, Feature& feature, size_t index,
+                     bool commit) {
+  if (!state.document || !feature.GetRepickHint())
+    return false;
+  const RepickHint hint = *feature.GetRepickHint();
+  const nlohmann::json before = DocumentIO::FeatureToJson(feature);
+  if (!ApplyRepick(feature, hint))
+    return false;
   CommitDiscrete(state, feature, before, index, commit);
   return true;
 }

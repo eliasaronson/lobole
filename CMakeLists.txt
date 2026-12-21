@@ -656,6 +656,7 @@ set(core_sources
     src/core/features/SplitFeature.cpp
     src/core/features/RefineFeature.cpp
     src/core/ElementHistory.cpp
+    src/core/PickCounts.cpp
     src/core/PlanarCorners.cpp
     src/core/ElementOrigin.cpp
     src/core/features/FilletFeature.cpp

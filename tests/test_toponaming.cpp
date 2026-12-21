@@ -16,8 +16,10 @@
 #include "core/features/FilletFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/RevolveFeature.h"
+#include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
+#include "core/io/SerializationInternal.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -43,6 +45,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string>
 #include <vector>
@@ -908,6 +911,278 @@ TEST_CASE("A second slot through the piece refuses, naming both pieces",
       quotes += c == '\'' ? 1 : 0;
     CHECK(quotes >= 6);
   }
+}
+
+// ---- A reference that covers more or less than was picked is refused
+// (docs/modeling/toponaming.md#pick-counts) ----------------------------------
+
+namespace {
+
+// The slot block's front top edge on the LEFT of the slot (x < 12), on the
+// Fillet's input.
+std::string LeftEdgeName(const SlotBlock& s) {
+  size_t at = 0;
+  REQUIRE(s.doc.FindFeatureById(s.fillet, &at) != nullptr);
+  const std::vector<Body>* input = s.doc.CachedBodiesAfter(at - 1);
+  REQUIRE(input != nullptr);
+  const Body& body = input->at(0);
+  const auto polys = body.shape.GenerateEdgePolylines();
+  for (const auto& [idx, name] : body.elementMap.edgeNames) {
+    if (idx < 0 || static_cast<size_t>(idx) >= polys.size())
+      continue;
+    const auto& poly = polys[static_cast<size_t>(idx)];
+    bool front = !poly.empty();
+    double x = 0;
+    for (const glm::vec3& p : poly) {
+      front = front && std::abs(p.y) < 1e-4 && std::abs(p.z - 10) < 1e-4;
+      x += p.x;
+    }
+    if (front && x / static_cast<double>(poly.size()) < 12)
+      return name;
+  }
+  return {};
+}
+
+// The slot sketch's lines at x = 12 and x = 16 moved to `lo` and `hi`.
+void MoveSlotTo(SlotBlock& s, double lo, double hi) {
+  EditSlot(s, [&](sketch::Line& l) {
+    for (glm::dvec2* p : {&l.a, &l.b})
+      p->x = std::abs(p->x - 12) < 1e-9 ? lo : hi;
+  });
+}
+
+FilletFeature& FilletOf(SlotBlock& s) {
+  return *dynamic_cast<FilletFeature*>(s.doc.FindFeatureById(s.fillet));
+}
+
+double BodyVolume(const SlotBlock& s) {
+  return s.doc.GetBodies().at(0).shape.Volume();
+}
+
+} // namespace
+
+TEST_CASE("A pick records how many pieces it was one of", "[toponaming]") {
+  SlotBlock s = BuildSlotBlock();
+  // Recorded by the first regeneration: the right piece of two.
+  CHECK(FilletOf(s).edges.at(0).pieces == 2);
+  // A dimension edit that keeps the split compares the count recorded at
+  // the pick, not 1: still two pieces, no error.
+  MoveSlotTo(s, 20, 24);
+  s.doc.Regenerate();
+  INFO(FilletOf(s).GetError());
+  CHECK(FilletOf(s).GetError().empty());
+  CHECK(FilletOf(s).edges.at(0).pieces == 2);
+}
+
+TEST_CASE("One piece of two that is the whole edge again is refused",
+          "[toponaming]") {
+  SlotBlock s = BuildSlotBlock();
+  const std::string piece = FilletOf(s).edges.at(0).name;
+  // The slot at the edge's end: the edge is one modified edge again.
+  MoveSlotTo(s, 36, 41);
+  s.doc.Regenerate();
+  const std::string& error = FilletOf(s).GetError();
+  INFO(error);
+  CHECK(error.find("edge '" + piece +
+                   "' was 1 of 2 pieces when picked and "
+                   "is the whole edge '") != std::string::npos);
+  CHECK(error.find("Slot (" + std::to_string(s.cut) +
+                   ") no longer splits it") != std::string::npos);
+  CHECK(error.find("36 mm long") != std::string::npos);
+  // Never rounded over the half nobody picked: the body passed on is the
+  // one before the Fillet, the block less the slot.
+  CHECK_THAT(BodyVolume(s), WithinAbs(40.0 * 20 * 10 - 4.0 * 4 * 20, 1e-3));
+  REQUIRE(FilletOf(s).GetRepickHint().has_value());
+  CHECK(FilletOf(s).GetRepickHint()->label == "Use the whole edge");
+}
+
+TEST_CASE("Two pieces picked that are one edge now are refused",
+          "[toponaming]") {
+  SlotBlock s = BuildSlotBlock();
+  const std::string right = FilletOf(s).edges.at(0).name;
+  const std::string left = LeftEdgeName(s);
+  REQUIRE_FALSE(left.empty());
+  INFO("right " << right << ", left " << left);
+  FilletOf(s).edges.push_back(ElementRef{s.base, left});
+  REQUIRE(s.doc.Regenerate());
+  CHECK(FilletOf(s).edges.at(1).pieces == 2);
+  MoveSlotTo(s, 36, 41);
+  s.doc.Regenerate();
+  const std::string error = FilletOf(s).GetError();
+  INFO(error);
+  CHECK(error.find("edges '" + right + "' and '" + left +
+                   "' (2 picked) are one edge '") != std::string::npos);
+  CHECK(error.find("Slot (" + std::to_string(s.cut) +
+                   ") no longer splits it; re-pick it to blend the whole "
+                   "edge") != std::string::npos);
+  // Re-picked as the error offers, it builds the whole edge's round.
+  const auto hint = FilletOf(s).GetRepickHint();
+  REQUIRE(hint.has_value());
+  CHECK(hint->label == "Use the whole edge");
+  CHECK(hint->field == "edges");
+  REQUIRE(hint->refs.size() == 1);
+  CHECK(hint->refs[0].pieces == 1);
+  FilletOf(s).edges = hint->refs;
+  s.doc.Regenerate();
+  INFO(FilletOf(s).GetError());
+  CHECK(FilletOf(s).GetError().empty());
+  const double r = 1.0;
+  CHECK_THAT(BodyVolume(s),
+             WithinAbs(40.0 * 20 * 10 - 4.0 * 4 * 20 -
+                           36.0 * (1.0 - std::numbers::pi / 4) * r * r,
+                       1e-3));
+}
+
+TEST_CASE("A piece whose cut no longer touches its edge says so",
+          "[toponaming]") {
+  SlotBlock s = BuildSlotBlock();
+  const std::string piece = FilletOf(s).edges.at(0).name;
+  // The piece's stem without the slot's step.
+  const std::string of = topo::ParsePiece(piece).of;
+  const std::string whole = of.substr(0, of.rfind(";M"));
+  MoveSlotTo(s, 50, 54); // off the part
+  s.doc.Regenerate();
+  const std::string& error = FilletOf(s).GetError();
+  INFO(error);
+  CHECK(error.find("no longer exists") == std::string::npos);
+  CHECK(error.find("is the whole edge '" + whole + "' now (Slot (" +
+                   std::to_string(s.cut) + ") no longer touches it)") !=
+        std::string::npos);
+  CHECK(error.find("was 1 of 2 pieces when picked") != std::string::npos);
+}
+
+TEST_CASE("A piece of nothing that is there is still gone", "[toponaming]") {
+  // The sliced case keeps its sentence ("A second slot through the piece
+  // refuses"); a piece whose stem nothing holds, with or without the cut's
+  // step, keeps "no longer exists".
+  SlotBlock s = BuildSlotBlock();
+  const std::string gone =
+      std::to_string(s.base) + "/cap1;U9;M" + std::to_string(s.cut) + "[a|b]";
+  FilletOf(s).edges.at(0) = ElementRef{s.base, gone, 2};
+  s.doc.Regenerate();
+  CHECK(FilletOf(s).GetError() == "edge '" + gone + "' no longer exists");
+}
+
+namespace {
+
+// A 40 x 20 x 10 block whose right side is the line `right` of its sketch.
+struct PlainBlock {
+  Document doc;
+  uint64_t sketch = 0, base = 0;
+  uint32_t right = 0;
+};
+PlainBlock BuildPlainBlock() {
+  PlainBlock b;
+  auto sk = std::make_unique<SketchFeature>("Base", kXY);
+  b.right = sk->AddRectangle({0, 0}, {40, 20})[1];
+  b.doc.AddFeature(std::move(sk));
+  b.sketch = b.doc.GetFeature(0)->GetId();
+  b.doc.AddFeature(std::make_unique<ExtrudeFeature>("Block", b.sketch, 10.0,
+                                                    ExtrudeMode::NewBody));
+  b.base = b.doc.GetFeature(1)->GetId();
+  REQUIRE(b.doc.Regenerate());
+  return b;
+}
+
+} // namespace
+
+TEST_CASE("A face a sketch split made two is refused, naming both",
+          "[toponaming]") {
+  PlainBlock b = BuildPlainBlock();
+  const std::string wall =
+      std::to_string(b.base) + "/g" + std::to_string(b.right);
+  b.doc.AddFeature(std::make_unique<ShellFeature>(
+      "Shell", b.base, std::vector<ElementRef>{{b.base, wall}}, 1.0));
+  REQUIRE(b.doc.Regenerate());
+  auto& shell = *dynamic_cast<ShellFeature*>(b.doc.GetFeature(2));
+  CHECK(shell.openFaces.at(0).pieces == 1);
+  auto& sk = SketchById(b.doc, b.sketch);
+  const std::vector<uint32_t> ids =
+      sk.SplitEntity(b.right, {SketchFeature::SplitCut{{40, 10}, 0}});
+  REQUIRE(ids.size() == 2);
+  CHECK(sk.SplitOrigin(ids[1]) == b.right);
+  b.doc.Regenerate();
+  const std::string other =
+      std::to_string(b.base) + "/g" + std::to_string(ids[1]);
+  const std::string& error = shell.GetError();
+  INFO(error);
+  CHECK(error.find("open face '" + wall +
+                   "' was one face when picked and "
+                   "is 2 now (") != std::string::npos);
+  CHECK(error.find("'" + other + "'") != std::string::npos);
+  CHECK(error.find("split in Base (" + std::to_string(b.sketch) + ")") !=
+        std::string::npos);
+  CHECK(error.find("wall") == std::string::npos); // not a wall size
+  const auto hint = shell.GetRepickHint();
+  REQUIRE(hint.has_value());
+  CHECK(hint->label == "Use both faces");
+  REQUIRE(hint->refs.size() == 2);
+  shell.openFaces = hint->refs;
+  b.doc.Regenerate();
+  INFO(shell.GetError());
+  CHECK(shell.GetError().empty());
+}
+
+TEST_CASE("A blend's edge whose tangent chain covers a sketch split builds",
+          "[toponaming]") {
+  PlainBlock b = BuildPlainBlock();
+  const std::string edge = std::to_string(b.base) + "/cap1;U1";
+  b.doc.AddFeature(std::make_unique<FilletFeature>(
+      "Round", std::vector<ElementRef>{{b.base, edge}}, 1.0));
+  REQUIRE(b.doc.Regenerate());
+  const double before = b.doc.GetBodies().at(0).shape.Volume();
+  SketchById(b.doc, b.sketch)
+      .SplitEntity(b.right, {SketchFeature::SplitCut{{40, 10}, 0}});
+  b.doc.Regenerate();
+  const Feature* round = b.doc.GetFeature(2);
+  INFO(round->GetError());
+  CHECK(round->GetError().empty());
+  CHECK_THAT(b.doc.GetBodies().at(0).shape.Volume(), WithinAbs(before, 1e-3));
+}
+
+TEST_CASE("A count read from a file is kept, and an older file records it",
+          "[toponaming][serialization]") {
+  SlotBlock s = BuildSlotBlock();
+  const nlohmann::json j = DocumentIO::FeatureToJson(FilletOf(s));
+  REQUIRE(j.at("edges").at(0).value("pieces", 0) == 2);
+  // Read back: 2.
+  auto back = DocumentIO::FeatureFromJson(j);
+  CHECK(dynamic_cast<FilletFeature&>(*back).edges.at(0).pieces == 2);
+  // A count below 1 is refused.
+  nlohmann::json bad = j;
+  bad["edges"][0]["pieces"] = 0;
+  CHECK_THROWS(DocumentIO::FeatureFromJson(bad));
+  // From before the count: none, for the first regeneration to record.
+  nlohmann::json old = j;
+  old["edges"][0].erase("pieces");
+  {
+    const PickCountsUnrecorded uncounted(true);
+    auto read = DocumentIO::FeatureFromJson(old);
+    CHECK(dynamic_cast<FilletFeature&>(*read).edges.at(0).pieces == 0);
+  }
+  auto read = DocumentIO::FeatureFromJson(old);
+  CHECK(dynamic_cast<FilletFeature&>(*read).edges.at(0).pieces == 1);
+}
+
+TEST_CASE("An older file's piece refs regenerate clean and save their counts",
+          "[toponaming][serialization]") {
+  // v176's Fillet rounds one piece of an edge a slot split, saved before
+  // counts were kept: its first regeneration records the two, which the
+  // next save writes.
+  auto doc = testio::Load(std::string(TestSourceDir()) +
+                          "/tests/golden/v176-split-piece-names.json");
+  REQUIRE(doc != nullptr);
+  const FilletFeature* fil = nullptr;
+  for (size_t i = 0; i < doc->FeatureCount(); i++)
+    if (auto* f = dynamic_cast<const FilletFeature*>(doc->GetFeature(i)))
+      fil = f;
+  REQUIRE(fil != nullptr);
+  INFO(fil->GetError());
+  CHECK(fil->GetError().empty());
+  REQUIRE(fil->edges.size() == 1);
+  CHECK(fil->edges[0].pieces == 2);
+  CHECK(DocumentIO::FeatureToJson(*fil).at("edges").at(0).value("pieces", 0) ==
+        2);
 }
 
 TEST_CASE("A base drawn from the other corner never lands on the left piece",

@@ -29,6 +29,14 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
 bool DrawFitButton(AppState& state, Feature& feature, size_t index,
                    bool commit);
 
+// The re-pick a pick-count error offers (Feature::GetRepickHint,
+// docs/modeling/toponaming.md#pick-counts) -- "Use the whole edge", "Use
+// both faces" -- applied to the feature as one undo step (a pending tool's,
+// with `commit` false, regenerated only). False when there is none, or it
+// does not fit the feature.
+bool ApplyRepickHint(AppState& state, Feature& feature, size_t index,
+                     bool commit);
+
 // Where the pending tool's size came from when a scan under the model gave
 // it (AppState::scanSeed), as its window says it under the number: "From
 // the scan's round", "Size, pitch and hand from the scan". Empty for any

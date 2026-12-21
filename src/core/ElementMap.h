@@ -17,6 +17,12 @@
 struct ElementRef {
   uint64_t featureId = 0; // the feature whose body owns the name
   std::string name;       // a MappedName in that body's ElementMap
+  // How many elements the picked element's stem was when it was picked: 1
+  // for a whole element, 2 for one of two pieces (topo::PiecesOf). 0 is not
+  // recorded yet -- a ref built in code, or read from a file older than the
+  // count -- and the first regeneration of a feature that checks it records
+  // what it resolves to (docs/modeling/toponaming.md#pick-counts).
+  uint32_t pieces = 0;
   [[nodiscard]] bool IsSet() const { return featureId != 0; }
 };
 

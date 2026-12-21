@@ -5160,6 +5160,94 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
                       (drilled - 2.0 * hole)) < 1e-3);
   };
 
+  // A Fillet on both pieces of an edge a slot split is refused once the
+  // slot moves to the edge's end and the pieces are one edge again; its
+  // row's menu offers the whole edge (###feat_repick), which builds, and one
+  // undo puts the error back (docs/modeling/toponaming.md#pick-counts).
+  t = IM_REGISTER_TEST(engine, "fillet", "merged_pieces_offer_the_whole_edge");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    const size_t first = Doc()->FeatureCount();
+    auto baseSk =
+        std::make_unique<SketchFeature>("Base", SketchPlane(PlaneType::XY));
+    baseSk->AddRectangle({0, 0}, {40, 20});
+    Doc()->AddFeature(std::move(baseSk));
+    const uint64_t baseSkId = Doc()->GetFeature(first)->GetId();
+    Doc()->AddFeature(std::make_unique<ExtrudeFeature>("Block", baseSkId, 10.0,
+                                                       ExtrudeMode::NewBody));
+    const uint64_t block = Doc()->GetFeature(first + 1)->GetId();
+    auto slotSk = std::make_unique<SketchFeature>(
+        "SlotSketch", SketchPlane(PlaneType::XY, glm::dvec3(0, 0, 6)));
+    slotSk->AddRectangle({12, -1}, {16, 21});
+    Doc()->AddFeature(std::move(slotSk));
+    const size_t slotIndex = first + 2;
+    const uint64_t slotSkId = Doc()->GetFeature(slotIndex)->GetId();
+    Doc()->AddFeature(std::make_unique<ExtrudeFeature>("Slot", slotSkId, 4.0,
+                                                       ExtrudeMode::Cut));
+    Doc()->Regenerate();
+    ctx->Yield();
+    // Both pieces of the front top edge.
+    std::vector<ElementRef> pieces;
+    {
+      const Body& b = Doc()->GetBodies().at(0);
+      const auto polys = b.shape.GenerateEdgePolylines();
+      for (const auto& [idx, name] : b.elementMap.edgeNames) {
+        const auto& poly = polys.at(static_cast<size_t>(idx));
+        bool front = !poly.empty();
+        for (const glm::vec3& p : poly)
+          front = front && std::abs(p.y) < 1e-4f && std::abs(p.z - 10) < 1e-4f;
+        if (front)
+          pieces.push_back({block, name});
+      }
+    }
+    IM_CHECK_EQ(pieces.size(), (size_t)2);
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(
+            std::make_unique<FilletFeature>("Round", pieces, 1.0)),
+        *Doc());
+    ctx->Yield();
+    const size_t roundIndex = Doc()->FeatureCount() - 1;
+    const auto round = [&] {
+      return dynamic_cast<FilletFeature*>(Doc()->GetFeature(roundIndex));
+    };
+    IM_CHECK(round() != nullptr);
+    IM_CHECK(round()->GetError().empty());
+
+    // The slot to the edge's end, as an edit of its sketch.
+    auto* sk = dynamic_cast<SketchFeature*>(Doc()->GetFeature(slotIndex));
+    const nlohmann::json before = DocumentIO::FeatureToJson(*sk);
+    for (auto& e : sk->entities)
+      if (auto* l = std::get_if<sketch::Line>(&e))
+        for (glm::dvec2* p : {&l->a, &l->b})
+          p->x = std::abs(p->x - 12) < 1e-9 ? 37.0 : 41.0;
+    const nlohmann::json after = DocumentIO::FeatureToJson(*sk);
+    s_App->commands->Execute(
+        std::make_unique<ModifyFeatureCommand>(slotIndex, before, after),
+        *Doc());
+    ctx->Yield(2);
+    IM_CHECK(round()->GetError().find("are one edge") != std::string::npos);
+    IM_CHECK(round()->GetRepickHint().has_value());
+    const double unrounded = Doc()->GetBodies().at(0).shape.Volume();
+
+    const std::string row = "//###Model/Round##" + std::to_string(roundIndex);
+    const size_t undo = s_App->commands->UndoDepth();
+    ctx->ItemClick(row.c_str(), ImGuiMouseButton_Right);
+    // The label says what it does (DebugLabel is cut short, so its start).
+    IM_CHECK(std::string(ctx->ItemInfo("//$FOCUSED/###feat_repick").DebugLabel)
+                 .rfind("Use the whole edge###", 0) == 0);
+    ctx->ItemClick("//$FOCUSED/###feat_repick");
+    ctx->Yield(2);
+    IM_CHECK(round()->GetError().empty());
+    IM_CHECK_EQ(round()->edges.size(), (size_t)1);
+    IM_CHECK(Doc()->GetBodies().at(0).shape.Volume() < unrounded - 1.0);
+    IM_CHECK_EQ(s_App->commands->UndoDepth(), undo + 1);
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->commands->UndoDepth(), undo);
+    IM_CHECK(round()->GetError().find("are one edge") != std::string::npos);
+  };
+
   t = IM_REGISTER_TEST(engine, "fillet", "fillet_corner_via_click");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     ctx->SetRef("//##MainMenuBar");

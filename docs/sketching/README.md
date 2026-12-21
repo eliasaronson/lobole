@@ -1813,6 +1813,15 @@ The same on a traced spline, split where a line crosses it and one piece
 made construction, leaves the sketch solving clean with nothing moved
 (`split/spline_crossed_by_line_construction`).
 
+Each piece a split adds remembers the entity it was cut from
+(`SketchFeature::splitFrom`; an entity's `from` in the file, vNEXT, written
+only while that entity is still in the sketch, and a `from` naming no entity
+of the sketch is refused). Trim, which cuts through Split's transfer, sets
+it too, and deleting an entity hands its pieces to what it was cut from.
+Piece 1 keeps the id, so a face named after the entity is half the wall it
+was: a feature that picked that face counts the pieces through `from` and
+refuses the half ([pick counts](../modeling/toponaming.md#pick-counts)).
+
 ### Fillet
 
 The Fillet tool rounds the corner under a click. Where several curves end

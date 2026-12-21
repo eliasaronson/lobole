@@ -3440,7 +3440,10 @@ The part toolbar (`DrawModelToolbar`, `src/ui/Toolbar.cpp`) has one
 and Accept. The feature tree's context menu has Edit, Rename,
 Suppress/Unsuppress, Rollback to here / Roll to end, and, where they apply,
 Reattach face… (a face-attached sketch), Pick edges… (a fillet or chamfer
-with a dangling edge) and Pick faces… (a direct edit). The four direct
+with a dangling edge) and Pick faces… (a direct edit), and on a feature
+whose pick covers more or less than it did the re-pick its error names
+("Use the whole edge", `###feat_repick`,
+[pick counts](toponaming.md#pick-counts)). The four direct
 edits share one toolbar flyout, `direct` (`###tb_delete_face`,
 `###tb_offset_face`, `###tb_move_face`, `###tb_replace_face`). An errored feature is red with its message as the
 tooltip. View > Show Element Names labels the hovered face with its name.
