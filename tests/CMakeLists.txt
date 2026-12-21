@@ -1836,6 +1836,16 @@ set_tests_properties(render_sky_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 
+# A car-sized wall from 20 and 40 m: a 0.1 mm film covers it, the ground at
+# its foot is darker than open ground, and the open ground is clean
+# (docs/rendering/README.md#depth).
+add_test(NAME render_distance_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_distance_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(render_distance_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
 # An assembly tab's sync trims the tessellation cache like every other tab's
 # (docs/rendering/README.md#the-tessellation-cache).
 add_test(NAME tessellation_trim_smoke

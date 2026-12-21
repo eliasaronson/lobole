@@ -227,7 +227,9 @@ What follows from the picture this has to be:
 - **A path that has left a surface sees the lighting environment**, never the
   studio sweep, and the ground plane is not there for it
   (`RTInstanceMask`): the ground only shows the camera the shadow and the
-  contact darkening.
+  contact darkening. Its AO ray reaches eight times as far as a surface's, a
+  tenth of the scene's diagonal: a car's floor stands 40 mm over the ground,
+  about a surface's whole reach, and four rays in five missed it.
 - **Glass** does not count as a bounce; a path crosses up to eight of its
   surfaces besides. The light sampled at a surface reaches it straight through
   glass, tinted, so there are no caustics.
@@ -240,6 +242,11 @@ What follows from the picture this has to be:
   a white wall square to the key shows. Without them the key off a polished
   rod is white specks on dark carbon at 512 samples. A surface seen directly
   or in a mirror keeps its polish.
+- **Every ray leaves its surface by more than a float's rounding** at that
+  distance from the origin, 1e-3 + 1e-6 of the largest coordinate
+  (`surfaceEps`; glass twice that): the paths, the shadow and AO rays and the
+  ground's. At a fixed 0.001 mm the ground 20 m out met itself, and came out
+  speckled and 7% too dark; glass at a fixed 0.002 speckled at 40 m.
 - **Rays leave the smooth surface** the vertex normals describe, not the flat
   triangle (Hanika's shadow-terminator offset), so a coarse cylinder does not
   shade itself in bands.
@@ -538,6 +545,9 @@ The still's radiance and G-buffer readbacks use host-cached memory
   sectioned cavity is lit as the same half modelled; `bounces` refused out of
   range and in quick mode.
 - `tests/test_ibl.cpp` — the table draws each texel as often as it says.
+- `tests/render_distance_smoke.py` — a car-sized wall from 20 and 40 m: a
+  0.1 mm film covers it, the ground at its foot is darker than open ground in
+  both modes, and the open ground of a path still is clean.
 - `tests/render_sky_smoke.py` — a sky still of a block: the top of the frame
   is sky blue and the bottom ground, where the studio still of the same view
   is neither; the reply names the derived sun and an explicit one is used as

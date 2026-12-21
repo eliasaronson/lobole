@@ -135,8 +135,15 @@ vec3 traceVisibility(vec3 origin, vec3 dir, float tMax, uint mask) {
                                                   : shadowRay.radiance;
 }
 
-// Offset of a continuation ray off a glass surface, in model units (mm).
-const float kGlassEps = 0.002;
+// How far a ray leaves a surface, in model units (mm): more than a float's
+// rounding at this distance from the origin. A fixed 0.002 was one float step
+// for a surface 20 m out (a car on a track), so glass there could find
+// itself again; opaque surfaces have always scaled. Every ray that leaves a
+// surface -- glass, the shadow and AO rays, the ground's -- takes this.
+float surfaceEps(vec3 p) {
+    vec3 far = abs(p);
+    return 1e-3 + 1e-6 * max(far.x, max(far.y, far.z));
+}
 
 // A dielectric surface (Material.transmission > 0, optics.x = IOR). Reflect
 // or refract, chosen at random in proportion to Fresnel (Schlick; total
@@ -163,13 +170,13 @@ vec3 glassSurface(vec3 worldPos, vec3 Nsurf, Material mat) {
     payload.flags |= kFlagContinue;
     if (nextPair(payload).x < F) {
         payload.nextDir = reflect(D, n);
-        payload.nextOrigin = worldPos + n * kGlassEps;
+        payload.nextOrigin = worldPos + n * (2.0 * surfaceEps(worldPos));
         payload.throughput = vec3(1.0);
         payload.flags |= kFlagReflected;
         payload.lastPdf = 0.0; // no light sampled at a surface reaches here
     } else {
         payload.nextDir = T;
-        payload.nextOrigin = worldPos - n * kGlassEps;
+        payload.nextOrigin = worldPos - n * (2.0 * surfaceEps(worldPos));
         payload.throughput =
             entering ? mat.baseColor * mat.transmission : vec3(1.0);
     }
@@ -336,9 +343,14 @@ void main() {
             : environmentRadiance(dir);
         vec3 Lc = normalize(-ubo.lightDir.xyz);
         vec3 Lcs = coneSample(Lc, kSunCos, nextPair(payload));
-        float sun = brdf_luma(traceVisibility(worldPos + N * 0.001, Lcs, ubo.params.y, kMaskAll));
+        float sun = brdf_luma(traceVisibility(worldPos + N * surfaceEps(worldPos), Lcs, ubo.params.y, kMaskAll));
+        // The ground looks further for what stands over it than a surface
+        // does for its own creases: a tenth of the scene's diagonal. At a
+        // surface's reach (45 mm for a car, whose floor is 40 mm up) four
+        // rays in five missed the floor right above them.
+        const float kGroundAOReach = 8.0;
         vec3 aoDir = cosineSample(N, nextPair(payload));
-        float ao = brdf_luma(traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z, kMaskAll));
+        float ao = brdf_luma(traceVisibility(worldPos + N * surfaceEps(worldPos), aoDir, kGroundAOReach * ubo.params.z, kMaskAll));
         const float kShadowStrength = 0.55; // how dark the umbra gets
         const float kAOStrength = 0.35;     // extra contact darkening
         float shade = mix(1.0, sun, kShadowStrength) * mix(1.0, ao, kAOStrength);
@@ -403,8 +415,7 @@ void main() {
     }
     // Then off it by more than a float's rounding at this distance from
     // the origin.
-    vec3 far = abs(worldPos);
-    float eps = 1e-3 + 1e-6 * max(far.x, max(far.y, far.z));
+    float eps = surfaceEps(worldPos);
     vec3 P = worldPos + mat3(gl_ObjectToWorldEXT) * lift + eps * Ng;
     vec2 table = textureLod(uBrdfLut,
                             vec2(max(dot(N, V), 0.0), roughness), 0.0).rg;
@@ -427,7 +438,7 @@ void main() {
     vec3 L = normalize(-ubo.lightDir.xyz);
     // Jitter the shadow ray in a small cone -> penumbrae as samples accumulate.
     vec3 Ls = coneSample(L, kSunCos, nextPair(payload));
-    vec3 shadow = traceVisibility(worldPos + N * 0.001, Ls, ubo.params.y, kMaskAll);
+    vec3 shadow = traceVisibility(worldPos + N * surfaceEps(worldPos), Ls, ubo.params.y, kMaskAll);
     vec3 direct = ubo.lightColor.rgb * ubo.lightDir.w * shadow *
                   brdf_light(surf, L, BRDF_KEY_ANGLE, mat.specular);
     direct += rigFillAndRim(surf, mat.specular);
@@ -454,7 +465,7 @@ void main() {
 
     // ---- Ambient occlusion: one cosine-hemisphere ray, local radius ----
     vec3 aoDir = cosineSample(N, nextPair(payload));
-    vec3 ao = traceVisibility(worldPos + N * 0.001, aoDir, ubo.params.z, kMaskAll);
+    vec3 ao = traceVisibility(worldPos + N * surfaceEps(worldPos), aoDir, ubo.params.z, kMaskAll);
 
     vec3 ambient = around * ao;
 
