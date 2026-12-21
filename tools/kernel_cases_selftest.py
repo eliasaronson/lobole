@@ -10,8 +10,8 @@ A planted recipe per row of the command table
 beside it in tests/kernel_cases/selftest.json; an unknown command, an
 unknown parameter and an ambiguous pick must each come out untranslated,
 naming it; and planted answers (a pass, a volume off in the eighth digit, a
-refusal that changed the part, a known case that passes, an edited vendored
-file) must each be judged.
+refusal that changed the part, a known case that passes, a number that moved
+inside its tolerance, an edited vendored file) must each be judged.
 """
 import decimal
 import json
@@ -223,6 +223,41 @@ def main():
         check(what, len(bad) == 1 and word in bad[0], str(bad))
     check("a vendored case missing from status.json",
           len(kc.check_rows(rows, ["a", "b", "c", "d"])) == 1)
+
+    # 4b. Drift: a passing case's numbers moved inside its tolerance.
+    loose = {"body_count": kc._stated("1"), "volume_mm3": [
+        kc._stated("900"), kc._stated("1100")], "faces": kc._stated("6"),
+        "center_of_mass": [kc._stated("5")] * 3}
+    got = {"body_count": 1, "volume": 1000.0, "area": 600.0, "faces": 6,
+           "center_of_mass": [5.0, 5.0, 5.0]}
+
+    def passing(**changes):
+        m = {**got, **changes}
+        status, _, _ = kc.judge(loose, {"measured": m})
+        return {"a": {"status": status, "detail": "",
+                      "accepted": kc.accepted_of(loose, m)}}
+
+    held = {"a": kc.accepted_of(loose, got)}
+    check("an unmoved case", not kc.drift(held, passing()))
+    check("a move inside the floor", not kc.drift(
+        held, passing(volume=1000.0 * (1 + 0.5 * kc.REL_FLOOR))))
+    for what, changes, word in (
+        ("a volume moved by twice the floor",
+         {"volume": 1000.0 * (1 + 2 * kc.REL_FLOOR)}, "volume_mm3"),
+        ("an area moved, which the case does not state",
+         {"area": 600.0 * (1 - 2 * kc.REL_FLOOR)}, "area_mm2"),
+        ("a centre moved by twice its floor",
+         {"center_of_mass": [5.0, 5.0, 5.000002]}, "center_of_mass"),
+    ):
+        moved = passing(**changes)
+        check(what + " passes its own tolerance",
+              moved["a"]["status"] == "pass", str(moved))
+        bad = kc.drift(held, moved)
+        check(what, len(bad) == 1 and "DRIFT: " + word in bad[0], str(bad))
+    check("a pass with no accepted line",
+          len(kc.drift({}, passing())) == 1)
+    check("a built case that is refused now", len(kc.drift(
+        held, {"a": {"status": "pass", "detail": "refused: too thin"}})) == 1)
 
     # 5. An edited vendored file.
     real = (kc.CORPUS, kc.SOURCE)

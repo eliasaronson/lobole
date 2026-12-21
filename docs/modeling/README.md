@@ -3937,6 +3937,17 @@ the file. `bless` writes every row but the `known` ones, which are edited by
 hand, and refuses while a failing case has none; it also writes `slow.json`,
 the cases that took over 3 s.
 
+`tests/kernel_cases/accepted.json` holds what each passing case measured
+when it was last blessed: body count, volume, area, and the whole faces and
+centre of mass where the case states them. A passing case that moves more
+than 1e-9 relative (1e-6 mm for a coordinate) fails as `DRIFT`, naming the
+number, because an `expected.json` that gives a `[min, max]` or three digits
+passes anything inside them. The cases run single-threaded through one
+integrator, so they reproduce to that; one that does not is investigated,
+not given a band. `bless` prints what moved and writes it, leaving the lines
+that did not move as they were, and the commit says why the others did. A
+case that passes by being refused has no line.
+
 ### Hull recipes
 
 `lobole/hull/` hulls each class of shape the ladder builds: primitives,
@@ -4061,7 +4072,7 @@ slow list on one instance, checks the vendored files against `SOURCE`,
 every case for a row, and the generated page against the rows;
 `kernel_cases_selftest` feeds the translator a planted recipe per table row
 (`tests/kernel_cases/selftest.json`: the calls are written beside it) and
-the grader and the ratchet planted answers. The whole corpus is
+the grader, the ratchet and the drift check planted answers. The whole corpus is
 `tools/ctest -C kernel_cases -L kernel_cases -j4`: run it before a release
 and after a change to the kernel layer; `tools/merge-branch.sh` does not.
 

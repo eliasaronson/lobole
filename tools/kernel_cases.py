@@ -26,8 +26,11 @@ tests/kernel_cases/status.json.
 
 `run` exits non-zero when a case's outcome is not the one status.json holds:
 a pass that fails, a known failure that passes or fails another way, an
-untranslated case that now translates, a case with no row. `bless` rewrites
-every row but the `known` ones, and refuses while a failing case has none.
+untranslated case that now translates, a case with no row; and when a passing
+case's numbers moved from the ones accepted.json holds by more than 1e-9
+(drift: an expected.json's range or its few digits would hide it). `bless`
+rewrites every row but the `known` ones and accepted.json, printing what
+moved, and refuses while a failing case has no row.
 `replay` prints one case's calls and its expected values against what was
 measured. `--results` writes every outcome, each built case's with the
 `geometry` record of its bodies (check_geometry's tolerance watch, and
@@ -57,6 +60,7 @@ TESTS = os.path.join(ROOT, "tests")
 CORPUS = os.path.join(TESTS, "kernel_cases")
 SOURCE = os.path.join(CORPUS, "SOURCE")
 STATUS = os.path.join(CORPUS, "status.json")
+ACCEPTED = os.path.join(CORPUS, "accepted.json")
 SLOW = os.path.join(CORPUS, "slow.json")
 # A case that took longer than this when the rows were blessed is left to
 # the whole-corpus run: `run --quick` (the headless suite's ladder) skips it.
@@ -619,6 +623,7 @@ class Outcome:
         self.geometry = geometry
         self.status = status
         self.detail = detail
+        self.accepted = None  # what a passing case's row of ACCEPTED holds
         self.rows = list(rows)
         self.seconds = seconds
         self.calls = list(calls)
@@ -628,6 +633,8 @@ class Outcome:
                "rows": self.rows, "seconds": self.seconds}
         if self.geometry is not None:
             out["geometry"] = self.geometry
+        if self.accepted is not None:
+            out["accepted"] = self.accepted
         return out
 
 
@@ -754,8 +761,24 @@ def run_case(d, case, scratch):
     # The case's seconds are its own (slow.json is read from them), not the
     # record's, which keeps its own.
     spent = (run.get("geometry") or {}).get("seconds", 0.0)
-    return Outcome(status, detail, rows, time.time() - t0 - spent, tr.log,
-                   run.get("measured"), run.get("geometry"))
+    out = Outcome(status, detail, rows, time.time() - t0 - spent, tr.log,
+                  run.get("measured"), run.get("geometry"))
+    if status == "pass" and run.get("measured"):
+        out.accepted = accepted_of(exp, run["measured"])
+    return out
+
+
+def accepted_of(exp, got):
+    """A passing case's numbers as ACCEPTED holds them: its bodies, volume
+    and area, and what else the case states."""
+    out = {"body_count": got["body_count"]}
+    for key, mine in (("volume_mm3", "volume"), ("area_mm2", "area")):
+        if got.get(mine) is not None:
+            out[key] = got[mine]
+    for key in ("faces", "center_of_mass"):
+        if key in exp and got.get(key) is not None:
+            out[key] = got[key]
+    return out
 
 
 # ----------------------------------------------------------- the instances
@@ -927,6 +950,64 @@ def write_status(status):
              for k, v in sorted(status.items())]
     with open(STATUS, "w") as f:
         f.write("{\n" + ",\n".join(lines) + "\n}\n")
+
+
+def read_accepted():
+    try:
+        with open(ACCEPTED) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def write_accepted(accepted):
+    with open(ACCEPTED, "w") as f:
+        f.write("{\n" + ",\n".join(
+            f" {json.dumps(k)}: {json.dumps(v, sort_keys=True)}"
+            for k, v in sorted(accepted.items())) + "\n}\n")
+
+
+def moves(was, now):
+    """How a case's numbers differ from the accepted ones, a phrase each:
+    past REL_FLOOR relatively, or 1e-6 mm for a coordinate. The cases run
+    single-threaded through one integrator, so they reproduce to it."""
+    out = []
+    for key in sorted(set(was) | set(now)):
+        a, b = was.get(key), now.get(key)
+        if a == b:
+            continue
+        if a is None or b is None:
+            out.append(f"{key} {a} is now {b}")
+        elif key == "center_of_mass":
+            if max(abs(x - y) for x, y in zip(a, b)) > 1e-6:
+                out.append(f"{key} {a} is now {b}")
+        elif key in ("volume_mm3", "area_mm2"):
+            rel = abs(b - a) / max(abs(a), 1e-300)
+            if rel > REL_FLOOR:
+                out.append(f"{key} {a!r} is now {b!r} ({rel:.1e})")
+        else:
+            out.append(f"{key} {a} is now {b}")
+    return out
+
+
+def drift(accepted, results):
+    """Every passing case whose numbers are not its accepted ones."""
+    bad = []
+    for case in sorted(results):
+        r = results[case]
+        if r["status"] != "pass":
+            continue  # the ratchet names it
+        was, now = accepted.get(case), r.get("accepted")
+        if was is None and now is None:
+            continue  # refused, as the case asks: it has no numbers
+        if was is None:
+            bad.append(f"{case}: no line in accepted.json; bless")
+        elif now is None:
+            bad.append(f"{case}: DRIFT: it was built, and is refused now "
+                       f"({r['detail'][:200]})")
+        else:
+            bad += [f"{case}: DRIFT: {m}" for m in moves(was, now)]
+    return bad
 
 
 def known_row(row):
@@ -1154,9 +1235,12 @@ def cmd_run(args):
     results = run_cases(args.binary, cases, args.jobs, args.deep)
     counts = print_outcomes(results, args.verbose)
     partial = bool(args.k or args.only)
-    bad = ratchet(status, results)
+    accepted = read_accepted()
+    bad = ratchet(status, results) + drift(accepted, results)
     if not partial:
         bad += check_rows(status, all_cases())
+        bad += [f"{c}: a line in accepted.json for a case that is not a pass"
+                for c in accepted if status.get(c) != "pass"]
     for line in bad:
         print("RATCHET: " + line)
     print(f"kernel_cases: {len(results)} case(s) in {time.time() - t0:.0f} "
@@ -1198,6 +1282,17 @@ def cmd_bless(args):
               "was written.")
         return 1
     write_status(new)
+    old = read_accepted()
+    accepted = {c: results[c]["accepted"] for c in cases
+                if new[c] == "pass" and "accepted" in results[c]}
+    for case, now in sorted(accepted.items()):
+        if case in old:
+            for m in moves(old[case], now):
+                print(f"  {case}: {m}")
+        # A move inside the floor is noise: the line stays as it was.
+        if case in old and not moves(old[case], now):
+            accepted[case] = old[case]
+    write_accepted(accepted)
     slow = sorted(c for c in cases if results[c]["seconds"] > SLOW_S)
     with open(SLOW, "w") as f:
         f.write("[\n" + ",\n".join(" " + json.dumps(c) for c in slow)
