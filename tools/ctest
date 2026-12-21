@@ -68,9 +68,13 @@ selected() {
     "$root/tools/nix-run" "cd $(printf '%q' "$dir") && ctest -N --show-only=json-v1$q"
   fi
 }
+# Counted, not `grep -q`: that stops at the first match, the listing of more
+# than a pipe's worth of tests then dies of SIGPIPE, and pipefail made the
+# whole test false -- so the lock was taken for one test and never for the
+# `pygui` label. (LOBOLE_GUI_LOCK_FILE is for tests/build_lock_smoke.py.)
 if [ "${LOBOLE_GUI_LOCKED:-}" != "1" ] &&
-  selected 2>/dev/null | grep -q 'xvfb-exec\.sh'; then
-  exec 7>/tmp/designer-gui-gpu.lock
+  [ "$(selected 2>/dev/null | grep -c 'xvfb-exec\.sh')" -gt 0 ]; then
+  exec 7>"${LOBOLE_GUI_LOCK_FILE:-/tmp/designer-gui-gpu.lock}"
   if ! flock -n 7; then
     echo "ctest: waiting for the GPU lock (another GUI suite is running)" >&2
     flock 7

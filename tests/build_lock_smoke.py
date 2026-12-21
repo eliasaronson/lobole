@@ -14,6 +14,7 @@ The suite here is a scratch ctest tree whose one test sleeps; the merge is
 the exclusive lock exactly as merge-branch.sh and build.sh take it, and both
 scripts are checked to take it through that function. Headless, no app.
 """
+import os
 import pathlib
 import subprocess
 import sys
@@ -67,6 +68,21 @@ def run_suite(d: pathlib.Path):
     return subprocess.Popen([str(TOOLS / "ctest"), "--test-dir", str(d)],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True)
+
+
+def gpu_lock_taken(d: pathlib.Path, count: int):
+    """Whether a run of `count` tests that go through xvfb-exec holds the GPU
+    lock before its tests start: each fails unless tools/ctest said so."""
+    d.mkdir(parents=True)
+    (d / "CTestTestfile.cmake").write_text("".join(
+        f'add_test(t{i} "/bin/sh" "-c" [=[: tools/xvfb-exec.sh; '
+        'test "$LOBOLE_GUI_LOCKED" = 1]=])\n' for i in range(count)))
+    env = dict(os.environ, LOBOLE_GUI_LOCK_FILE=str(d / "gpu.lock"),
+               LOBOLE_CTEST_JOBS="asked")  # no wait for memory or CPUs
+    env.pop("LOBOLE_GUI_LOCKED", None)
+    r = subprocess.run([str(TOOLS / "ctest"), "--test-dir", str(d), "-j4"],
+                       capture_output=True, text=True, timeout=100, env=env)
+    return r.returncode == 0
 
 
 def merge_lock(d: pathlib.Path):
@@ -129,8 +145,15 @@ def main():
         (b / "go").touch()
         for p in (first, second):
             p.communicate(timeout=60)
+        # Waiting for the GPU lock inside a test's own time limit is how a
+        # test times out behind another worktree's GUI suite. The listing of
+        # 600 tests is larger than a pipe holds, which one test's is not.
+        for count in (1, 600):
+            if not gpu_lock_taken(pathlib.Path(tmp) / f"gpu{count}", count):
+                fail(f"a run of {count} display test(s) started without the "
+                     "GPU lock")
     print("build_lock_smoke: ok (a merge waited for the suite; "
-          "two suites ran together)")
+          "two suites ran together; the GPU lock was taken before the clock)")
 
 
 if __name__ == "__main__":
