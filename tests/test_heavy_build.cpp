@@ -274,7 +274,10 @@ TEST_CASE("A finished build is found by every document of the session",
   doc.SetBuildsOffFrame(true);
   const uint64_t body = BlockWithBore(doc);
   doc.AddFeature(FillBore(doc, body));
-  for (heavy::Built& b : Build(doc)->filed)
+  // Named: the range of `Build(doc)->filed` would die before the loop where
+  // the compiler does not extend it (P2718, GCC 15).
+  const std::shared_ptr<heavy::Request> job = Build(doc);
+  for (heavy::Built& b : job->filed)
     heavy::Put(std::move(b));
   REQUIRE(heavy::StoreSize() == 1);
 

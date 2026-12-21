@@ -32,6 +32,7 @@
 #include <Poly_Triangulation.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
+#include <Standard_Version.hxx>
 #include <TDataStd_Name.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -102,6 +103,10 @@ double FarthestLine(const TopoDS_Shape& shape) {
 TEST_CASE("a STEP edge on a line from far away is valid wherever the body is "
           "placed",
           "[kernel][import]") {
+#if OCC_VERSION_HEX < 0x070700
+  SKIP("OpenCASCADE 7.6 leaves such a body invalid wherever it is placed "
+       "(docs/packaging/README.md#opencascade-76)");
+#endif
   constexpr double kFar = 2.5e6;
   TopoDS_Shape wedge =
       BRepPrimAPI_MakeCone(6.0, 4.0, 3.0, 0.25 * 3.14159265358979).Shape();

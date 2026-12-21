@@ -39,6 +39,12 @@ from smoke_app import launch  # noqa: E402
 CASES = os.path.join(HERE, "fuzz", "cases")
 
 
+# Cases an older OpenCASCADE takes another way, by the version `ping` reports:
+# its answer differs before the step the case was found at, so the design's
+# next pick finds nothing. Each must still end so, as fuzz_seeds_smoke's
+# KERNEL has it.
+KERNEL = {"7.6.": {"crash-153.jsonl": "generator"}}
+
 JOBS = 4  # cases at once, each in an instance of its own; PROCESSORS in ctest
 
 
@@ -61,6 +67,16 @@ def run_case(binary, path):
         meta = header.get("class") in fd.METAMORPHIC_CLASSES
         outcome = fd.run_design(d, header["design"], metamorphic=meta,
                                 seed=header.get("seed", 0))
+        occ = d.call("ping").get("occ", "")
+        expected = next((cases.get(name, "clean")
+                         for v, cases in KERNEL.items() if occ.startswith(v)),
+                        "clean")
+        if expected != "clean":
+            if outcome["class"] != expected:
+                bad.append(f"{name}: {outcome['class']} on OpenCASCADE {occ}, "
+                           f"expected {expected}: if it now replays, drop it "
+                           "from KERNEL")
+            return bad
         if outcome["class"] != "clean":
             bad.append(f"{name} (found as {header['class']}: "
                        f"{header['gist']}): {outcome['class']} at step "

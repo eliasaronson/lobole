@@ -2264,6 +2264,7 @@ set_tests_properties(fem_smoke PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
 # and pass here only by saying it; a case whose ceiling the model outgrew
 # fails, naming its estimate. Catch wraps its messages at 80 columns, so a
 # phrase may break anywhere.
+if(HAVE_NETGEN) # without a mesher neither case is compiled
 add_test(NAME fem_case_refused_on_memory
          COMMAND designer_tests "a half bar on a roller is the whole bar")
 set_tests_properties(fem_case_refused_on_memory PROPERTIES TIMEOUT 120
@@ -2276,6 +2277,7 @@ set_tests_properties(fem_case_grew_on_memory PROPERTIES TIMEOUT 120
                      LABELS "fem;memory"
                      ENVIRONMENT "LOBOLE_AVAILABLE_MEMORY_MB=1"
                      PASS_REGULAR_EXPRESSION "FAILED:[^\n]*\n[^\n]*\n +refused[\n ]+on[\n ]+memory,[\n ]+and[\n ]+its[\n ]+estimate[^:]*:[\n ]+the[\n ]+model[\n ]+grew")
+endif()
 add_test(NAME memory_refusal_judge
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/memory_refusal_judge_test.py)
 set_tests_properties(memory_refusal_judge PROPERTIES TIMEOUT 30
@@ -2925,4 +2927,5 @@ set_property(TEST ${LOBOLE_ALL_TESTS} APPEND PROPERTY
 add_test(NAME body_measures_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/body_measures_smoke.py
                  $<TARGET_FILE:designer>)
-set_tests_properties(body_measures_smoke PROPERTIES TIMEOUT 120)
+set_tests_properties(body_measures_smoke PROPERTIES TIMEOUT 120
+                     ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")

@@ -60,7 +60,7 @@ Handle(Geom2d_Curve)
     for (int k = knots.Lower(); k <= knots.Upper(); k++)
       knots(k) -= t0;
     moved->SetKnots(knots);
-    return moved;
+    return Handle(Geom2d_Curve)(moved); // said: 7.6 converts no const handle
   }
   return {};
 }

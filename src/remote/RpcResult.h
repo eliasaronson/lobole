@@ -418,21 +418,22 @@ void ReadBackInto(const nlohmann::json& j, T& v, ReadMode mode,
   } else if constexpr (IsVariant<T>::value) {
     bool read = false;
     std::string tried;
+    // Named, not a lambda inside the fold: GCC 13 (Ubuntu 24.04's) finds no
+    // parameter pack in one.
+    const auto tryAs = [&]<class A>(std::type_identity<A>) {
+      if (read)
+        return;
+      try {
+        A x{};
+        ReadBackInto(j, x, ReadMode::Strict, where);
+        v = std::move(x);
+        read = true;
+      } catch (const std::logic_error& e) {
+        tried += std::string(tried.empty() ? "" : "; ") + e.what();
+      }
+    };
     [&]<class... A>(std::type_identity<std::variant<A...>>) {
-      (
-          [&] {
-            if (read)
-              return;
-            try {
-              A x{};
-              ReadBackInto(j, x, ReadMode::Strict, where);
-              v = std::move(x);
-              read = true;
-            } catch (const std::logic_error& e) {
-              tried += std::string(tried.empty() ? "" : "; ") + e.what();
-            }
-          }(),
-          ...);
+      (tryAs(std::type_identity<A>{}), ...);
     }(std::type_identity<T>{});
     if (!read)
       ReadBackFail(where, "no alternative of " + TypeText<T>() + " reads it (" +

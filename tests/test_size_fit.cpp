@@ -29,6 +29,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepTools.hxx>
+#include <Standard_Version.hxx>
 #include <gp_Pnt.hxx>
 
 #include <algorithm>
@@ -408,6 +409,10 @@ TEST_CASE("Every feature with a fit field is in the list a refusal names",
 // kept and the concave rounds first are.
 TEST_CASE("A fillet only two passes build keeps that and says the order",
           "[fillet][fit]") {
+#if OCC_VERSION_HEX < 0x070700
+  SKIP("OpenCASCADE 7.6 works on these fillets past 25 minutes "
+       "(docs/packaging/README.md#opencascade-76)");
+#endif
   auto loaded = DocumentIO::Load((std::filesystem::path(TestSourceDir()) /
                                   "tests" / "golden" / "v173-thread-flank.json")
                                      .string());

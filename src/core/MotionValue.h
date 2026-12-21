@@ -91,7 +91,10 @@ struct Point {
     std::shared_ptr<const Point> point;
     Plane plane;
   };
-  std::variant<Fixed, Intersect, InstantCentre, LowestOn, Mirror> value;
+  // Its first member, written out: GCC 13 finds no default constructor in a
+  // variant of structs nested in the class that holds it.
+  std::variant<Fixed, Intersect, InstantCentre, LowestOn, Mirror> value =
+      Fixed{};
 };
 
 // A direction: fixed in the assembly's frame (`world`), in an occurrence's
@@ -120,7 +123,8 @@ struct Direction {
     std::shared_ptr<const Direction> direction;
     Plane plane;
   };
-  std::variant<World, Occurrence, Velocity, SquareTo, Mirror> value;
+  std::variant<World, Occurrence, Velocity, SquareTo, Mirror> value =
+      World{}; // as Point's
 };
 
 enum class Quantity { Angle, Distance, Position, Mate, Extent };

@@ -72,9 +72,9 @@ KERNEL = {
     # chamfer in it now stops at a limit before the design reaches the
     # sphere, so 7.6 answers it clean, as 7.9 does. With format v216-v217's
     # edge naming 14 and 15, which had left with it, fail again, and 9 (a
-    # sphere cut leaving a face BRepCheck rejected) and 33 answer clean.
-    "7.6.": {13: "identity", 14: "identity", 15: "identity", 20: "identity",
-             29: "identity"},
+    # sphere cut leaving a face BRepCheck rejected) and 33 answer clean. 14,
+    # 15, 20 and 29 answer clean again since.
+    "7.6.": {13: "identity"},
 }
 
 

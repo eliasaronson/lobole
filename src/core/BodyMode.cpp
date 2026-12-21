@@ -168,6 +168,10 @@ thread_local OverlapWork tlOverlapWork;
 class Where {
 public:
   Where(const TopoDS_Shape& shape, double tol) : m_shape(shape), m_tol(tol) {}
+  // Moved, never copied (it owns classifiers): said, because a vector of
+  // these otherwise tries the copy where OpenCASCADE's shapes may throw on a
+  // move (7.6).
+  Where(Where&&) = default;
   TopAbs_State Of(const gp_Pnt& p) { return Of(p, m_tol); }
   TopAbs_State Of(const gp_Pnt& p, double tol) {
     if (!m_built) {

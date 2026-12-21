@@ -546,6 +546,12 @@ def main() -> int:
             expect(r2["standing"] == "unverified", r2)
             expect(r2["data"]["clean"] == "unchecked", r2)
 
+            feats = d.call("ping").get("features", {})
+            if not (feats.get("fem") and feats.get("mesher")):
+                print("stages_smoke: ok as far as it goes without FEM: from "
+                      "here every stage stands on a solved study")
+                return 0
+
             # 6. `--studies` solves FEM & motion; rebuild from nothing answers
             # `reused` with `from` naming previous saved project, and `study_status`
             # agrees; changing load solves (`solved`).

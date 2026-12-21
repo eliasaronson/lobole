@@ -29,6 +29,7 @@
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
+#include <Standard_Version.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <gp_Ax1.hxx>
@@ -112,6 +113,12 @@ TEST_CASE("A draft that reshapes the body warns with the numbers",
       "Steep", boxId, std::vector<ElementRef>{ElementRef{boxId, side}}, 25.0);
   DraftFeature* draft = steep.get();
   doc.AddFeature(std::move(steep));
+#if OCC_VERSION_HEX < 0x070700
+  // Its draft crosses the shell's inner wall here, and is refused for it.
+  if (!doc.GetFeature(2)->GetError().empty())
+    SKIP("OpenCASCADE 7.6 does not build this draft "
+         "(docs/packaging/README.md#opencascade-76)");
+#endif
   REQUIRE(doc.GetFeature(2)->GetError().empty()); // valid, just drastic
   CHECK(draft->GetWarning().find("check the angle") != std::string::npos);
   CHECK(draft->GetWarning().find("25") != std::string::npos);

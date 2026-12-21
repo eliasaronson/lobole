@@ -59,7 +59,9 @@ def main():
              "-Werror=missing-field-initializers", "-I", SRC]
     for inc in includes:
         for d in inc.split(";"):
-            if d:
+            # The compiler's own directory again would put it before the C++
+            # library's, whose <cstdlib> then finds no stdlib.h after it.
+            if d and os.path.normpath(d) != "/usr/include":
                 flags += ["-isystem", d]
     bad = []
     with tempfile.TemporaryDirectory() as tmp:

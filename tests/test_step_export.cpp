@@ -957,10 +957,12 @@ FaceSeen Seen(const TopoDS_Shape& s) {
   return {{c.X(), c.Y(), c.Z()}, props.Mass()};
 }
 
+// XCAFDoc_DimTolTool's queries read their label alone; they are asked of an
+// object because only OpenCASCADE 7.9 has them static.
 std::vector<FaceSeen> RefFaces(const TDF_Label& object, bool second = false) {
   TDF_LabelSequence first, other;
   std::vector<FaceSeen> out;
-  if (!XCAFDoc_DimTolTool::GetRefShapeLabel(object, first, other))
+  if (!XCAFDoc_DimTolTool().GetRefShapeLabel(object, first, other))
     return out;
   for (const TDF_Label& l : second ? other : first)
     out.push_back(Seen(XCAFDoc_ShapeTool::GetShape(l)));
@@ -1091,7 +1093,7 @@ TEST_CASE("a part's GD&T exports as semantic PMI on its faces",
       CHECK_THAT(obj->GetValue(), WithinAbs(0.05, 1e-9));
       CHECK(IsFace(RefFaces(l), {30, 20, 0}, bottomArea));
       TDF_LabelSequence on;
-      XCAFDoc_DimTolTool::GetDatumWithObjectOfTolerLabels(l, on);
+      XCAFDoc_DimTolTool().GetDatumWithObjectOfTolerLabels(l, on);
       CHECK(on.IsEmpty());
     } else {
       pos++;
@@ -1104,7 +1106,7 @@ TEST_CASE("a part's GD&T exports as semantic PMI on its faces",
       CHECK(IsFace(RefFaces(l), boreCentre, boreArea));
       // Its datums in order, primary first.
       TDF_LabelSequence on;
-      XCAFDoc_DimTolTool::GetDatumWithObjectOfTolerLabels(l, on);
+      XCAFDoc_DimTolTool().GetDatumWithObjectOfTolerLabels(l, on);
       std::map<int, std::string> byPosition;
       for (const TDF_Label& d : on) {
         Handle(XCAFDoc_Datum) da;

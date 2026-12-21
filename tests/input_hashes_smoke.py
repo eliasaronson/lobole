@@ -192,11 +192,13 @@ def main():
                "and not the part's: the part did not change")
         expect(loaded[("doc", sim_id)] != before[("doc", sim_id)],
                "its simulation's did")
-        d.call("run_study", study=study)
-        status = d.call("study_status", study=study)
-        expect(status.get("input_hash") == loaded[("study", study)],
-               f"the hash a run stores is the one answered: {status} vs "
-               f"{loaded[('study', study)]}")
+        feats = d.call("ping").get("features", {})
+        if feats.get("fem") and feats.get("mesher"):
+            d.call("run_study", study=study)
+            status = d.call("study_status", study=study)
+            expect(status.get("input_hash") == loaded[("study", study)],
+                   f"the hash a run stores is the one answered: {status} vs "
+                   f"{loaded[('study', study)]}")
         # A variable the load reads moves the study, the variable and the
         # project.
         d.call("set_variable", name="load_n", expression="2000")

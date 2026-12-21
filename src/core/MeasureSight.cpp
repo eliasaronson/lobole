@@ -12,6 +12,7 @@
 
 #include <BRepBuilderAPI_Copy.hxx>
 #include <Precision.hxx>
+#include <Standard_Version.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Datum3D.hxx>
 #include <TopLoc_Location.hxx>
@@ -138,7 +139,11 @@ TopoDS_Shape PrivateFace(const TopoDS_Shape& face) {
 struct FaceIntersectors::State {
   struct Hash {
     size_t operator()(const TopoDS_Face& f) const {
+#if OCC_VERSION_HEX >= 0x070800
       return std::hash<TopoDS_Shape>{}(f);
+#else // Ubuntu 24.04's 7.6 specializes no std::hash for a shape
+      return static_cast<size_t>(f.HashCode(std::numeric_limits<int>::max()));
+#endif
     }
   };
   struct Same {

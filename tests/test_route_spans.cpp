@@ -232,6 +232,11 @@ TEST_CASE("A route without spans solves bit for bit as before spans",
     r.slackPct = 3.0;
     cases.push_back({"tree, slack", r, 0xa517ba9a58657ab9ull});
   }
+  // The bits are the compiler's as much as the solver's: recorded with GCC 16
+  // (shell.nix), and other compilers round the same sums another way.
+#if !defined(__GNUC__) || defined(__clang__) || __GNUC__ < 16
+  SKIP("the fingerprints are GCC 16's");
+#endif
   for (const Case& c : cases) {
     DYNAMIC_SECTION(c.name) {
       std::string why;

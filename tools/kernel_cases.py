@@ -990,6 +990,26 @@ def moves(was, now):
     return out
 
 
+# Cases an older OpenCASCADE takes another way, by the version `ping` reports:
+# the outcome each must have there instead of status.json's, so one it starts
+# getting right says so. The accepted numbers are 7.9's and not held there.
+OLDER_KERNEL = {
+    "7.6.": {"lobole/hull/03-cone": "known: volume (docs/packaging/README.md"
+                                    "#opencascade-76)"},
+}
+
+
+def older_kernel(binary):
+    """OLDER_KERNEL's rows for the kernel `binary` runs on, or None."""
+    app = Instance(binary)
+    try:
+        occ = app.client.request("ping", {}).get("occ", "")
+    finally:
+        app.stop()
+    return next((rows for v, rows in OLDER_KERNEL.items()
+                 if occ.startswith(v)), None)
+
+
 def drift(accepted, results):
     """Every passing case whose numbers are not its accepted ones."""
     bad = []
@@ -1236,7 +1256,11 @@ def cmd_run(args):
     counts = print_outcomes(results, args.verbose)
     partial = bool(args.k or args.only)
     accepted = read_accepted()
-    bad = ratchet(status, results) + drift(accepted, results)
+    older = older_kernel(args.binary)
+    bad = ratchet({**status, **{c: r for c, r in (older or {}).items()
+                                if c in results}}, results)
+    if older is None:
+        bad += drift(accepted, results)
     if not partial:
         bad += check_rows(status, all_cases())
         bad += [f"{c}: a line in accepted.json for a case that is not a pass"

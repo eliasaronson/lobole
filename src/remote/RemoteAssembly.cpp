@@ -2891,9 +2891,9 @@ Relation TwoInputsFromRequest(ui::AppState& state, const RpcParams& p,
           (sum ? "ratio | ratio_mm_per_deg | ratio_deg_per_mm"
                : "grid_deg | grid_mm, periodic?") +
           "}, {...}] and its driven mate `b`");
-  for (const char* k :
-       sum ? std::initializer_list<const char*>{"values_deg", "values_mm"}
-           : std::initializer_list<const char*>{"phase"})
+  // (A vector: picking one of two initializer_lists leaves its array dead.)
+  for (const char* k : sum ? std::vector<const char*>{"values_deg", "values_mm"}
+                           : std::vector<const char*>{"phase"})
     if (p.contains(k))
       throw std::runtime_error(std::string(k) + " is a " +
                                (sum ? "table_2d" : "sum") + "'s, not a " +

@@ -438,7 +438,17 @@ Ubuntu 24.04 ships 7.6; development is against 7.9. CI builds a stock
   plan…`, `Shell that removes no material…`); the features work.
 - **Some booleans are wrong**, such as a sphere touching a cylinder's floor
   at one point. `fuzz_seeds_smoke` lists those seeds by the `occ` version
-  `ping` reports and expects them to keep failing.
+  `ping` reports and expects them to keep failing; `fuzz_corpus_smoke` and
+  `tools/kernel_cases.py` (`OLDER_KERNEL`: a cone's volume) do the same.
+- **A STEP edge drawn on a line from thousands of kilometres away** still
+  gives an invalid body, which 7.9 reads right, and a steep draft of a
+  shelled box is refused. Their tests skip, saying so.
+- **A Fillet of every edge round a modelled thread** (42 rounds on
+  `v173-thread-flank`), 9 s on 7.9, had not finished after 25 minutes. Its
+  test skips.
+- **The pieces a near-coincident union leaves come in another order each
+  time**, so the determinism tests leave `v305-pick-counts` out; the body is
+  the same.
 
 For full parity use Ubuntu 26.04, Nix or the Flatpak.
 
