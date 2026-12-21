@@ -132,7 +132,10 @@ def main():
 
         # Turned the right way: looking along +Y (azimuth 90), a low sun
         # placed at 90 is in the frame, its disc white; placed behind, at
-        # 270, nothing in the frame is.
+        # 270, nothing in the frame is. The block is dull and dark for it: a
+        # polished face square to a sun behind the camera reflects it.
+        d.request("set_appearance", {"body": 0, "color": [0.1, 0.1, 0.1],
+                                     "metallic": 0.0, "roughness": 1.0})
         brightest = {}
         for az in (90, 270):
             out = os.path.join(scratch, f"sun{az}.png")
