@@ -416,11 +416,11 @@ TEST_CASE("Every feature with a fit field is in the list a refusal names",
   }
 }
 
-// A Fillet only two passes build (docs/modeling/README.md#a-mixed-fillet-is-
-// tried-in-two-passes), from the action matrix's body.fillet_all: every
-// sharp edge of the thread-flank golden's body rounded 0.236079, where the
-// one build of all 42 is not a solid to keep, and neither kind builds alone
-// but the one the order puts first.
+// A Fillet only two passes build
+// (docs/modeling/README.md#a-mixed-fillet-is-tried-in-two-passes), from the
+// action matrix's body.fillet_all: every sharp edge of the thread-flank
+// golden's body rounded 0.236079, where the one build of all 42 is not
+// kept and the concave rounds first are.
 TEST_CASE("A fillet only two passes build keeps that and says the order",
           "[fillet][fit]") {
   auto loaded = DocumentIO::Load((std::filesystem::path(TestSourceDir()) /
