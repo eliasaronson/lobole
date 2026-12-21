@@ -3514,7 +3514,10 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   `GetBoundingBox(tight)` makes (it was `AddOptimal`, which bounds a
   trimmed elementary face by its UV rectangle). The GUI test
   `assembly/a_big_assembly_is_framed_off_the_open` holds the job, the
-  refit and the kept camera.
+  refit and the kept camera. The first visit to a tab is framed the same
+  way (`SetActivePart`): the first `set_active_part` to an assembly of
+  three of the cars held the main thread 5 s bounding them
+  (`assembly/a_big_assembly_is_framed_off_its_first_visit`).
 - **The first projection** tessellates each part body once, in parallel,
   and uploads it into pooled buffer memory
   ([rendering](../rendering/README.md#buffer-memory)); a device allocation

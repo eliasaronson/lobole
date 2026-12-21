@@ -1720,12 +1720,13 @@ struct AppState {
   // see ui/Overlays.h and docs/architecture.md#the-ui-actions-layer.
   bool anyWidgetActive = false;
 
-  // The exact fit an open owes the camera on a --headless instance
-  // (FitCameraOnOpen): the open frames on the cheap boxes and leaves this
-  // set, and the first look settles it (SettleCameraFit), as the projection
-  // is pulled (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
-  // What the camera was when it was set: a camera moved since is someone's
-  // framing, and the fit is dropped rather than made over it.
+  // The exact fit an open or a tab's first visit owes the camera on a
+  // --headless instance (FitCameraOnOpen): it frames on the cheap boxes and
+  // leaves this set, and the first look settles it (SettleCameraFit), as the
+  // projection is pulled
+  // (docs/rendering/README.md#the-camera-fit-waits-for-a-look). What the camera
+  // was when it was set: a camera moved since is someone's framing, and the fit
+  // is dropped rather than made over it.
   struct PendingCameraFit {
     bool pending = false;
     uint64_t slotId = 0; // the tab the open framed

@@ -1134,10 +1134,12 @@ modes.
 
 ### The camera fit waits for a look
 
-An open frames the camera on what it opened, and the exact framing bounds
-every visible body by its surfaces (`BRepBndLib::AddOptimal`, warmed on
-every core): about half a second on the OM615, which is most of its open.
-A windowed open does that off the frame
+An open, and the first visit to a tab, frames the camera on what it shows,
+and the exact framing bounds every visible body by its surfaces
+(`BRepBndLib::AddOptimal`, warmed on every core): about half a second on the
+OM615, which is most of its open, and 2.4-5 s on the main thread of a first
+`set_active_part` to the Formula Student car or to three of them in one
+assembly. A windowed one does that off the frame
 ([assemblies](../assemblies/README.md#opening-a-big-assembly)). A
 `--headless` open frames on the cheap boxes (a B-spline by its control
 points, a little generous) and leaves the exact fit owed
@@ -1152,9 +1154,9 @@ points, a little generous) and leaves the exact fit owed
   camera: `view` without `fit`, `set_camera` short of a whole placement,
   a sketch aligned to its plane, a `view.*` command.
 - **Superseded, not settled,** by any fit (`fit_view`, `view` with `fit`, a
-  tab's first visit, a still's `fit`), and by a `set_camera` that places
-  the whole camera (`target` with `eye`, or with `direction` and
-  `distance`). A camera moved since the open by anything else keeps its
+  still's `fit`), by a tab's first visit, which owes its own, and by a
+  `set_camera` that places the whole camera (`target` with `eye`, or with
+  `direction` and `distance`). A camera moved since the open by anything else keeps its
   framing, as the windowed finish keeps a moved one: the mark is dropped.
   Another tab in front, with nothing to frame, leaves the mark for the
   open's tab to come back to.
@@ -1165,13 +1167,14 @@ points, a little generous) and leaves the exact fit owed
   projection is behind; `fov_deg` and `aspect` do not depend on it. Any
   look, or `set_camera {}`, settles it.
 
-Only the open defers: a fit asked for (`fit_view`, `view`, a tab's first
-visit) is made when asked. The scene framed is the one in front at the
+Only these two defer: a fit asked for (`fit_view`, `view`) is made when
+asked. The scene framed is the one in front at the
 look, as the windowed finish frames what is there when its boxes land.
 `test_actions.cpp` ("a headless open leaves the exact camera fit to the
 first look") counts the exact boxes the open computes
 (`CADShape::TightBoxesComputedOnThisThread`: none) and holds the settled
-camera to the eager fit's within 1e-9; `lazy_renderer_smoke.py` holds the
+camera to the eager fit's within 1e-9, and "a tab's first visit bounds
+nothing exactly" does so for a visit; `lazy_renderer_smoke.py` holds the
 `get_state` report and the first screenshot's framing on a running
 instance.
 

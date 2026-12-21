@@ -126,17 +126,18 @@ float CenteredSectionOffset(AppState& state, int basePlane);
 // `render_still` at its own size projects with width/height, so a fit solved
 // for the viewport crops the still); 0 means the viewport's own.
 void FitCameraToDocument(AppState& state, float forAspect = 0.0f);
-// The fit an OPEN makes: FitCameraToDocument, except that a big assembly in
-// a window (48 or more visible bodies without an exact box) is framed at
-// once on the boxes that cost nothing and its exact boxes bounded by a
-// background job, which frames it again on them unless the camera has moved
-// (docs/assemblies/README.md#opening-a-big-assembly), and that a --headless
-// instance frames on the cheap boxes and leaves the exact fit for the first
-// look (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
+// The fit an OPEN and a tab's first visit make: FitCameraToDocument, except
+// that a big assembly in a window (48 or more visible bodies without an exact
+// box) is framed at once on the boxes that cost nothing and its exact boxes
+// bounded by a background job, which frames it again on them unless the camera
+// has moved (docs/assemblies/README.md#opening-a-big-assembly), and that a
+// --headless instance frames on the cheap boxes and leaves the exact fit for
+// the first look (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
 void FitCameraOnOpen(AppState& state);
-// The exact fit a --headless open left for the first look. Pending while
-// the open's tab is in front and the camera has not moved since; any fit
-// (FitCameraToDocument, a box, a selection) supersedes it.
+// The exact fit a --headless open, or a tab's first visit, left for the
+// first look. Pending while the tab it framed is in front and the camera has
+// not moved since; any fit (FitCameraToDocument, a box, a selection) supersedes
+// it.
 [[nodiscard]] bool CameraFitPending(const AppState& state);
 // Makes the pending fit, exactly as the open would have (the same boxes, the
 // aspect the open saw), and clears the mark; nothing when none is pending.

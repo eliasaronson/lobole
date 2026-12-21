@@ -709,7 +709,7 @@ size_t OpenSimulationFor(AppState& state, size_t subjectSlot,
   const size_t added = AddSimulation(state, name, std::move(sim), why);
   if (added != SIZE_MAX && !state.parts[added].everFramed) {
     state.parts[added].everFramed = true;
-    FitCameraToDocument(state);
+    FitCameraOnOpen(state);
   }
   return added;
 }
@@ -1323,10 +1323,11 @@ void SetActivePart(AppState& state, size_t index) {
   // First look at this tab: frame it. The camera is global, so arriving at a
   // 5 m assembly with a 20 mm part's framing puts you inside the geometry —
   // which reads as an empty scene, not as "you are too close". Only the first
-  // visit; after that the framing is the user's.
+  // visit; after that the framing is the user's. As an open frames one: a
+  // big assembly's exact boxes held this call 3-6 s on the main thread.
   if (index < state.parts.size() && !state.parts[index].everFramed) {
     state.parts[index].everFramed = true;
-    FitCameraToDocument(state);
+    FitCameraOnOpen(state);
   }
 }
 

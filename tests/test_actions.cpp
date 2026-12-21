@@ -716,6 +716,54 @@ TEST_CASE("a headless open leaves the exact camera fit to the first look",
   fs::remove_all(tmp);
 }
 
+// The first set_active_part to a big assembly bounded every body exactly on
+// the main thread, 3-6 s for the FS car and for three of them in one.
+TEST_CASE("a tab's first visit bounds nothing exactly; its first look does",
+          "[actions][camera][assembly]") {
+  Camera camera;
+  ui::AppState state = MakeHeadlessState();
+  state.camera = &camera;
+  state.viewportSize = glm::vec2(1000.0f, 700.0f);
+  camera.SetAspectRatio(1000.0f / 700.0f);
+  // A --headless instance that can draw; never called.
+  state.captureRaster = [](const ui::AppState::RasterStill&, ui::RasterFrame*,
+                           std::string*, std::string*) { return false; };
+  AddBox(*state.document, glm::vec3(0.0f), 5.0, 8.0, 3.0);
+  state.document->Regenerate();
+  const uint64_t part = state.parts[state.activePart].id;
+  // Filled while another tab is in front, as import_assembly fills one.
+  const size_t tab = ui::AddAssembly(state, "Never shown");
+  ui::SetActivePart(state, tab);
+  AssemblyDocument* asmDoc = state.assembly.get();
+  REQUIRE(asmDoc != nullptr);
+  ui::SetActivePart(state, 0);
+  for (int k = 0; k < 60; k++) {
+    Occurrence o;
+    o.partId = part;
+    o.name = "o" + std::to_string(k);
+    o.position = glm::dvec3(40.0 * k, 0.0, 0.0);
+    asmDoc->AddOccurrence(o);
+  }
+  state.parts[tab].everFramed = false;
+  REQUIRE(state.document->Regenerate());
+  CADShape::ForgetSharedTightBoxes();
+  const float before = camera.GetDistance();
+  const size_t computed = CADShape::TightBoxesComputedOnThisThread();
+  ui::SetActivePart(state, tab);
+  REQUIRE(state.assembly != nullptr);
+  CHECK(CADShape::TightBoxesComputedOnThisThread() == computed);
+  CHECK(ui::CameraFitPending(state));
+  CHECK(camera.GetDistance() > 2.0f * before); // framed all the same
+  ui::SettleCameraFit(state);
+  const float settled = camera.GetDistance();
+  ui::FitCameraToDocument(state);
+  CHECK_THAT(camera.GetDistance(), WithinAbs(settled, 1e-9));
+  // Only the first: the framing is the user's after it.
+  ui::SetActivePart(state, 0);
+  ui::SetActivePart(state, tab);
+  CHECK_FALSE(ui::CameraFitPending(state));
+}
+
 // What a listing without `bounds` must not do, counted: a box is kept once
 // it is computed, so after the first bounded listing both take the same time
 // and no clock tells them apart.

@@ -656,6 +656,54 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     std::filesystem::remove_all(dir);
   };
 
+  // The first visit to a tab is framed as an open is: set_active_part to an
+  // assembly of three cars held the main thread 5 s bounding them.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_big_assembly_is_framed_off_its_first_visit");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Rack");
+    ui::SetActivePart(*s_App, asmIdx);
+    Occurrence o;
+    o.name = "Rack 1";
+    o.partId = partId;
+    o.fixed = true;
+    s_App->assembly->AddOccurrence(o);
+    ui::SetActivePart(*s_App, 0);
+    // 60 bodies (past the job's 48), new since, so none has an exact box.
+    for (int i = 0; i < 60; ++i)
+      Doc()->AddFeature(std::make_unique<BoxFeature>(
+          "V" + std::to_string(i),
+          glm::vec3(30.0f * static_cast<float>(i % 10),
+                    30.0f * static_cast<float>(i / 10), 0.0f),
+          11.0, 13.0, 15.0 + i));
+    IM_CHECK(Doc()->Regenerate());
+    s_App->parts[asmIdx].everFramed = false;
+    const auto fitJobs = [] {
+      size_t n = 0;
+      for (const ui::BackgroundJobInfo& j : ui::ListBackgroundJobs(*s_App))
+        n += j.kind == "fit-warm";
+      return n;
+    };
+    // A COST check: the visit, the job and its landing bound nothing on this
+    // (the main) thread.
+    const size_t computed = CADShape::TightBoxesComputedOnThisThread();
+    ui::SetActivePart(*s_App, asmIdx);
+    IM_CHECK_EQ(fitJobs(), (size_t)1);
+    for (int f = 0; f < 1200 && fitJobs() > 0; ++f)
+      ctx->Yield();
+    IM_CHECK_EQ(fitJobs(), (size_t)0);
+    IM_CHECK_EQ(CADShape::TightBoxesComputedOnThisThread(), computed);
+    const glm::vec3 eye = s_App->camera->GetPosition();
+    ui::FitCameraToDocument(*s_App); // the exact framing already
+    IM_CHECK_EQ(CADShape::TightBoxesComputedOnThisThread(), computed);
+    IM_CHECK_LT(glm::length(s_App->camera->GetPosition() - eye),
+                1e-3f * (1.0f + glm::length(eye)));
+  };
+
   // Switching away from an assembly tab and back must NOT rebuild it.
   //
   // A resync removes every instance before re-adding them, and an asset used
