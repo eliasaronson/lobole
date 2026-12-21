@@ -166,33 +166,6 @@ strip cannot give to a sphere of R262.
   the name.
 - **Case:** `solidcraft/fillets/every-l-bracket-front-inner-outline-after-bend-round-r1`.
 
-### A sphere placed on a face of a turned part cuts or adds another volume
-
-- **Symptom:** under `--metamorphic`'s `moved` transform (the design
-  replayed translated `(1000, -700, 300)` mm and turned 37°), a `Sphere`
-  placed `on` a face with an `offset` -- added to a half ring
-  (`moved-38.jsonl`: 5166.67 against 5136.82 mm³) or cut from a chamfered,
-  drilled and filleted block (`moved-3.jsonl`: 20607.24 against
-  20584.71 mm³) -- leaves a volume 0.1-0.6 % away from the unturned
-  build's, far past what the two B-Reps' tolerances allow (0.02 and
-  1.5 mm³). Every earlier step agrees.
-- **Cause:** not traced. Both cases end in a sphere whose surface meets
-  the part's edges (the inner wall and the end face of the half ring; the
-  fillet and the holes of the block). `CADKernel::CreateSphere` builds the
-  sphere about the world's axes, so its poles and seam turn with the world
-  and not with the part, the shape of fault a `Hole`'s bore had; that it
-  is the cause here is not shown.
-- **Where:** `SphereFeature::Execute` (`src/core/Feature.cpp`),
-  `CADKernel::CreateSphere` (`src/cad/CADKernel.cpp`), the boolean after it.
-- **Likely fix:** first find which of the two builds is right (the volume
-  of the sphere's part outside the half ring, worked out by hand on
-  `moved-38`), then build the sphere about axes from the face it stands on.
-- **Cases:** `tests/fuzz/open/moved-38.jsonl`, `moved-3.jsonl`; also
-  `step-163.jsonl`, the same half ring and sphere, found by the `step`
-  check -- its STEP half is fixed
-  (docs/interchange/README.md#step-round-trip), and it stays here because
-  the replay trips this `moved` check first.
-
 ### A union with a copy 1e-6 mm away can take a minute
 
 - **Symptom:** random design 3 united with itself moved 1e-6 mm (`A u A''`

@@ -3704,7 +3704,12 @@ of the seven `--metamorphic` classes:
 - `moved`: replay every accepted step translated `(1000, -700, 300)` mm and
   turned `37°` about `(1, 2, 3)` (world planes mapped to a `DatumPlane` where
   supported): refusal/acceptance, volume within the two builds' slack
-  (below), solid count and face count must match.
+  (below), solid count and face count must match. A primitive placed `on` a
+  face gets a datum through the moved face's centroid, the origin its
+  `offset` is measured from, with the original face's axes carried through
+  the motion; one through the selector's `near` point, which only finds the
+  face and can lie off it, put a sphere 2.5 mm from where the first build
+  had it (`tests/fuzz/cases/moved-38.jsonl`, `moved-3.jsonl`).
 - `mirror`: a mirror `Pattern` of the final body must leave a valid copy with
   `2 * V(a)` within the slack and matching face counts by surface kind.
 - `order`: each `Fillet` or `Chamfer` of two or more edges rebuilt with its

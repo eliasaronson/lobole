@@ -1111,14 +1111,28 @@ def check_moved(run, d, design, step_records):
                         uo, vo = _face_plane_uv(n_orig)
                         moved_els = moved_els or run.elements()
                         try:
-                            resolve(on, moved_els)
+                            ref = resolve(on, moved_els)
                         except Failure as f:
                             raise Failure("moved", f"step {k}: {f.message}", k)
+                        # The face's frame is its centroid (FacePlaneComputed),
+                        # and the offset is from it: the selector's `near`
+                        # only finds the face, and can lie off it -- a datum
+                        # through it put the primitive somewhere else.
+                        # The centroid is the moved build's own; the axes the
+                        # original normal's, carried through M.
+                        at = next(f["centroid"] for b in moved_els["bodies"]
+                                 if b["created_by"] == ref["feature_id"]
+                                 for f in b["faces"]
+                                 if f["name"] == ref["element"])
                         pre_datums.append({
                             "type": "DatumPlane", "name": f"MP{dp_id}",
                             "id": dp_id, "kind": "through_points",
-                            "points": _moved_datum_points(
-                                orig_on["near"], uo, vo)})
+                            "points": [
+                                at,
+                                [at[i] + 10.0 * x
+                                 for i, x in enumerate(_rot_dir(uo))],
+                                [at[i] + 10.0 * x
+                                 for i, x in enumerate(_rot_dir(vo))]]})
                         feat["on"] = {"feature_id": dp_id}
                         dp_id += 1
                 elif ftype == "Pattern":
