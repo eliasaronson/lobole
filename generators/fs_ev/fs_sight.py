@@ -633,6 +633,9 @@ FIREWALLS = ("Firewall aluminium (TS side)", "Firewall insulator (FR4",
              "Firewall grommet",
              "TS bay front plate", "TS bay lid", "TS bay side skirt",
              "TS duct (", "TS duct footwell cover")
+# the parts screwed through the TS bay lid from the cockpit side (with the
+# fasteners seated in them): a firewall's own stack where it passes
+THROUGH_LID = ("Spacer 10 x 5 (LV plate)",)
 # T 7.2.3's covers for the plain water: the firewalls, the coolant shields
 # over the radiators' hoses, the inverters' hose shrouds, the catch cans'
 # guards and the side bodywork
@@ -764,6 +767,18 @@ def systems_sight(d, g, D):
     fw_own = riding(d, WITH_DRIVER, fw)
     out["firewall_fasteners"] = len(fw_own)
     fw = fw + fw_own
+    # and what is screwed through the TS bay lid from the other side: the
+    # LV plate's spacers on it and their screws, up through the lid's
+    # clearance holes into the enclosure's rib. A line through such a hole
+    # misses the screw only by its clearance and meets the spacer and the
+    # stack beside it (the reading trim_seals takes for the water covers);
+    # AMK's kit, its top reaching the rib, saw up the front spacer's screw
+    # through that clearance (1 and 3 lines of 12 million)
+    through_lid = [_chain(lf) for lf in
+                   leaves_named(TW, THROUGH_LID).values()]
+    lid_stack = riding(d, WITH_DRIVER, through_lid)
+    out["through_lid"] = len(through_lid) + len(lid_stack)
+    fw = fw + through_lid + lid_stack
     # and the frame's tubes where they pass through it (T 4.8.8 lets the
     # chassis through the TS firewall; T 4.8.5 seals the pass-through):
     # each member the firewall's own holes are cut round, by body, so a

@@ -1849,12 +1849,52 @@ a catalogue designation not yet confirmed with the vendor are marked so in
 
 **Choice: AMKmotion RACING KIT 4WD, i.e. two 2WD inverters (KW26-S5-FSE,
 two channels on one liquid-cooled plate each), 339 x 183 x 131 mm and 6.3
-kg each** (PDK 205481 2022/15, `vendor/amk_kw26/`; the vendor publishes no
-STEP, so each is drawn from the dimensional drawing and the product view:
-the 339 x 180 x 20 cold plate, and over it each channel's power module and
-boards on four posts under an X-braced top frame, the connection board and
-the DC link between them; its catalogue mass shared over them by
-estimate). The
+kg each** (PDK 205481 2022/15, `vendor/amk_kw26/`). **Each kit is AMK's
+own CAD**: the R25 STEP (`vendor/amk_fse_r25/`) is the 4WD kit, product
+47541, made of two uses of the 2WD kit 47540 (a 339 x 180 x 20 cold plate
+and its two inverters on one face), the second turned over under the
+plate. `vendor_step.amk_2wd_step` drops both uses from the file (so
+47540 is a root of its own, in its own frame) and writes it into the
+cache, which the systems stage imports into `AMK 2WD inverter`
+(`stage_systems.build_body`'s `step` kind, 94 solids in 5 s; drawn from
+the datasheet as before when the file is not in scratch). **Its
+electronics are their boxes**: the kit's 71 000 faces are 97 % its
+boards, modules, blocks, DC link and busbar (the components on them),
+and the app's fastener search reads every face of what it passes near
+once a face (`CADShape::FaceSnapPoints` under `assembly::FindHoleSeat`):
+with the whole kit one LV plate screw over it did not answer in five
+minutes, with the boards, modules and side blocks out still in 82 s
+(`fit_fastener`'s 60 s). So the file keeps AMK's plate, top frames,
+posts, studs, screws and plugs (~2 300 faces), and those six products
+are drawn as the boxes the file gives them (`fs_systems.INV_STEP
+["boxes"]`; each block over its module short of its U/V/W studs, where
+the leads land). It is placed turned 90 deg about z (`fs_systems.inv_car`), the
+plate's G 1/4 coolant ports forward, and the file fixes what the drawing
+had guessed: the ports at y 159.5 and 39.5 on the plate's mid-height (the
+cold plate pipes go to them), the eight M5 holes tapped 15 deep into the
+plate's free face, which the 4WD kit's second plate used (the floor's
+screws go in them, eight a kit for four), and each inverter's U/V/W studs
+at its outer end, under its boards (I1's at the front, I2's at the rear,
+the middle stud at y 77 and 122; each an M5 on a hex collar): each lead
+rests on its stud and runs on over it (the front ones forward into the
+20 mm before the front wall, along it over the coolant pipes and out of
+the left wall; the rear ones aft and down through the rear wall). **No
+joint holds a lead on its stud**: the app refuses a fastened joint
+between the leads' part and AMK's solids, "a side's face does not
+resolve to a connector frame", whether the faces in contact are the
+stud's end and the lead's end (both planes, `add_mate {dry_run}` finds
+the pair) or a ring lug's bore and the stud's shank (both cylinders),
+while the cold plate pipes' ends join the same solids' port bores; each
+lead is held by its wall gland and its clips. The cold plate pipes end in brazed G 1/4
+male ends 8 mm into the ports. The kit's HV+ / HV- leave it as 10 mm2
+pigtails (~30 cm, PDK 205481 7.1.2, from the connection board in its
+middle): our 16 mm2 DC cables meet them on a splice block screwed to the
+plate's rear end, in the 17.5 mm before the rear wall (`HV splice block
+(the kit's pigtails onto the DC cables)`, ESTIMATED), where the drawn
+kit had a DC terminal block of its own. The kit's catalogue mass by
+override, shared by volume. The right
+kit is the left one's mirror image, as every mirrored part of the car: a
+bought kit's chirality is not kept. The
 motors are AMK's DD5-14-10-POW, whose encoder and parameters the AMK
 firmware reads; the kit's older quad unit (241 x 339 x 183, 11 kg, 1.6 kg
 lighter) is no longer in AMK's 2023 kit list. The 7 kg allowance was 5.6 kg
@@ -1876,8 +1916,8 @@ the car's 270 mm target. Each unit drives the motors of its side (left unit:
 FL and RL), so its phase leads run out of its own side.
 
 **Mounting:** the enclosure's floor has four ears bolted (M6) to 4 mm tabs
-welded on the lower rails' tops at x 790 and 1105; each unit's cold plate
-to the floor by four M5 from below. **HV:** the TSAC's HV connector (left
+welded on the lower rails' tops at x 790 and 1105; each kit's cold plate
+to the floor by eight M5 from below, into the plate's own tapped holes. **HV:** the TSAC's HV connector (left
 wall, an Amphenol ePower-Lite 2-pole header with HVIL) takes its plug; two
 Coroplast 9-2611 16 mm2 orange shielded cables run up to the TS junction
 box over the TSAC (DC+ through the HVD, DC- through the officials' data
@@ -2299,7 +2339,7 @@ the accumulator put them.
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: lines of sight ([the outside](#the-outside-what-is-seen-marked-and-shaped)) |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
 | TSAL | printed PETG cap and foot, a 20 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, just behind the top bar (its axis 27 mm aft of the hoop's plane) at y -90, z 1056-1076 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
-| brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement; T 6.3.2: lines of sight |
+| brake light | HELLA 2DA 980 887-411 (24 V), 283 x 25 x 11 | rear top member's centre, z 254-284 | T 6.3.3: zone requirement (centred on the centre line, its ends within 150 mm of it: "approximately on the centreline" places the lamp and does not bound its length); T 6.3.2: lines of sight |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
 A rain light is not an FS rule (it is FSAE's); none is fitted.
@@ -2575,21 +2615,43 @@ bottom in grommeted holes, clamped round the post: the lead's first 80 mm
 are inside the RPE and were in the open. From the duct's end each motor's
 trefoil is **the car's cable route**
 ("Phase cables front (motor lead)", type `fs_hv_phase_trefoil_3x4`) to
-its gland in the motor's end cap, free between them (through the
-footwell's side panel in a 40 mm grommeted opening), cut to 300 mm. Over the travel and the lock
-(`stage_systems.routes_over_motion`) the shortest run keeping its 43.2
-mm is 284 mm at worst: it reaches with 5.5 % to spare and bends no
-tighter than 44.9 mm, 60 mm off the wheel (`systems.json`
-`phase_cables_over_motion`; at 330 its slack bent it on 30, at 260-280
-it does not reach). The rear phase cables run from the enclosure's rear
-wall through the firewall along the rear bay's lower rails, out between
-its posts, still the generator's bodies: checked as temporary routes on
-their ends (484 mm against a reach of 363, the tightest bend 73 mm, on
-the trefoil's 43.2). P-clips (HellermannTyton ALU series) on weld-on tabs
-and spacers hold the duct to the SIS uppers and the rear runs to the
-lower rails. EV 4.4.3: the length of each phase cable outboard of the
-frame against the straight line from where it leaves (`systems.json`
-`ev_4_4_3`), and where each can reach when it breaks (below).
+its gland on the motor, free between them (through the footwell's side
+panel in a 40 mm grommeted opening), cut to PHASE_FRONT_LEN. **The gland
+stands on a 90 deg M16 x 1.5 elbow and leaves forward**
+(`fs_systems.GL_ELBOW`): straight out of the rear cover (inboard) it
+pointed along its chord to the duct's end, and the 55 mm the steering
+moves it along that chord (the reach 201-207 mm, 259 at the outer lock)
+could only be taken by folding back (30.8 mm against 43.2 at every cut
+length from 250 up: the app's `bend_radius` row said so, with its fold).
+Leaving forward the lead hangs in a loop ahead of the motor that the lock
+and the travel open and close; laid at static through one point outboard
+of the footwell cover's wall (its loop through the cover otherwise) it
+bends on ~45 mm. Over the travel and the lock
+(`stage_systems.routes_over_motion`, `systems.json`
+`phase_cables_over_motion`) see the round's numbers below. The rear
+phase cables run from the kit's rear studs through the enclosure's rear
+wall and the firewall along the rear bay's lower rails, out between its
+posts, still the generator's bodies: checked as temporary routes on
+their ends. **Made the car's routes, they had no hold where they leave
+the frame**: there the run stands 57 mm off the rear lower rail (past an
+M5 P-clip's reach), a clip on the bay's third post puts its nut in the
+post (its ear lies along the post), and the run lowered to the rail for
+a clip passed through the rear lower wishbone (round 23, the car's clash
+sweep). P-clips (HellermannTyton ALU
+series) on weld-on tabs and spacers hold the duct to the SIS uppers and
+the rear runs to the lower rails. EV 4.4.3: the length of each phase
+cable outboard of the frame against the straight line from where it
+leaves (`systems.json` `ev_4_4_3`), and where each can reach when it
+breaks (below).
+
+**EV 4.4.3's interlocks are not modelled yet.** Tried (round 23): each
+front lead's SDC pair (2 x FLRY-B 0.5 mm2, OD 4) as a car route of its
+own from over the duct's end to a Deutsch DT 2-way on the gland, 10 mm
+shorter than its lead, so a corner torn off pulls it apart first. Laid
+free beside the lead at its own length, the pair crossed the lead (1180
+mm3 of the one in the other) and, its start 8 mm over the lead's, ran
+through the footwell cover's wall where the lead passes its opening; a
+pair tied to its lead is one bundle, which two free routes are not.
 
 ### The tractive system outside the TSAC
 
@@ -2665,7 +2727,13 @@ frame against the straight line from where it leaves (`systems.json`
   points' backs open behind the master switch panel: each has a silicone
   boot now, from the panel over its nut to round the lead
   (`fs_hv.TSMP_BOOT`). The contacts inside bought connectors and the
-  motors' terminals are not modelled, so not probed.
+  motors' terminals are not modelled, so not probed. **A TS cable through
+  an enclosure's wall closes its hole** (`fs_probe.ENCLOSURES` `seals`):
+  the rear motor leads leave the inverter enclosure's rear wall in
+  grommeted holes 2 mm round them, and with AMK's kit the hole stands
+  before its I2 module, which the probe reached through the lead as if
+  the lead were not there; its insulation stops the probe as the shell
+  does (an insulated cable is no live part, its conductor not probed).
 - **The TSMPs** (EV 4.7): the master switch panel now hangs inboard of the
   rear upper rail on two tabs (outboard of the hoop's leg and the rail
   its sockets' collars stood 15-25 mm outside the RPE; a tab on the
@@ -2730,7 +2798,14 @@ frame against the straight line from where it leaves (`systems.json`
   length plus a 60 mm allowance for its excursion, 6-7 rays of 2000 met
   the driver's knees at 299-321 mm, through the openings the side panels
   are cut with round the suspension; from where the gland actually goes,
-  out to the lead's length, none does. The interlocks along the TS
+  out to the lead's length, none did at 265 mm. **With the gland on its
+  elbow the lead is 314 mm, and 26 of 18 000 rays from the gland meet the
+  driver** (round 23), and EV 4.4.3 fails on the front leads. Tried in round
+  24: a P-clip holding the lead where it leaves the footwell (its via),
+  so each piece swings on its own length; no tube there runs along the
+  lead, and a clip's ear lies along the tube it is on (on the second post
+  and on the third diagonal its nut stood in the tube). Left: a shorter
+  lead from a duct end further outboard. The interlocks along the TS
   wiring and a suspension member (EV 4.4.3b) are not checked.
 - **The HV DC runs' bends** (`HV DC cables' bends (design)`): the cable
   maker's sheet (Coroflex technical
@@ -3182,7 +3257,15 @@ points sampled off its own descriptors.
     the fasteners of what is bolted to it, up to two bolted joints away
     (`BESIDE_HOPS`: the inverter enclosure's rib bolts, the LV plate's
     stand-offs; a bolt that seals a hole in the firewall is the
-    firewall's whatever it holds). The seat is neither.
+    firewall's whatever it holds). The seat is neither. **What is screwed
+    through the TS bay lid from the cockpit side** (the LV plate's
+    spacers and the screws in them, up through the lid's clearance holes
+    into the enclosure's rib: `fs_sight.THROUGH_LID`) is the lid's stack
+    too: a line through such a hole misses the screw only by its
+    clearance and meets the spacer beside it, as `trim_seals` reads a
+    water cover's bolts. With AMK's kit, its top reaching the rib, 1 and 3
+    lines of 12 million went up the front spacer's screw through that
+    clearance.
   - **the firewall's edge is sealed to the main hoop**: its outline runs
     on the hoop's centreline up to its top (`fs_controls.firewall`), so
     the hoop below that top is its edge (`fs_sight.firewall_seals`: the
@@ -4823,7 +4906,7 @@ its datasheet envelope and the stage's receipt says so.
 | tire, Hoosier 43075 | none published | drawn from Hoosier's catalogue section (its own part now) |
 | caliper, ISR 22-049 (rear) and 22-048 (front) | none (isrbrakes.se is down; HPS gives a datasheet on request only) | drawn; their lengths and widths stay ESTIMATED (80 x 46, the 22-048 108 long on an 84 mm bolt pitch): nothing public gives them. HPS adds the mounting holes' depth, 27.4 mm |
 | motor, AMK DD5-14-10-POW-18600-B5 | amk-motion.com FSE R25 documentation: step-file_motor_a2370dd_dd5.zip | the envelope taken from it by the systems round (`fs_corner.MOTOR`; [the corner in motion](#the-corner-in-motion)) |
-| inverter, AMK KW26-S5-FSE-4Q | amk-motion.com FSE R25: step-file_inverter_47541_4q_r25.zip (63 MB; the app reads it in 55 s as 208 bodies) | drawn; checked against the STEP: two units on one 339 x 180 x 20 cold plate (as drawn), one above and one below it, 341 x 186 x 244.5 over all; each unit 112.2 over the plate (drawn 111). The envelope holds it; placing the STEP is left (plan item 7) |
+| inverter, AMK KW26-S5-FSE-4Q | amk-motion.com FSE R25: step-file_inverter_47541_4q_r25.zip (63 MB; the app reads it in 55 s as 208 bodies) | **imported** (`vendor_step.amk_2wd_step`; drawn from the datasheet when the file is not in scratch): the file is the 4WD kit, two uses of the 2WD kit (product 47540: the 339 x 180 x 20 cold plate and two inverters on one face, 112.2 over it), the second turned over under the plate; the 2WD kit alone, once per side, its electronics as their boxes in the file ([inverters](#inverters-the-amk-kit-under-the-seats-back)) |
 | BSPD current sensor, LEM DHAB S/124 | lem.com 3d_drawing 90.B6.99.118.0 (STEP + IGES) | drawn (its mass corrected) |
 
 Öhlins' model: eye to eye 199.63 extended in the file (200 by the
@@ -4882,20 +4965,21 @@ aperture, 82 g; LEM publishes its STEP), the TS glands (the M12 is an MS-M,
 the BRUSH starts at M16), the sense fuse (the SPXV is 10 x 85, 1500 V; the
 10 x 38 is the SPF); redrawn to their datasheets -- the MEAN WELL
 SD-25B-12 (99 x 97 x 36, was 78 x 51 x 28) and the Blue Sea 5045 (4
-circuits in a row, 92.5 x 43.8 x 32.5, was 80 x 100 x 41) on the LV
-plate, laid out again round them (the BSPD and SDC boards and the
-inertia switch moved; the loom's stop on the fuse block follows its
-top), the HELLA battery isolator (its round dia 57 housing,
-`fs_systems.ISOLATOR`); still drawn as they were, with the datasheet's
-numbers in the source -- the HELLA brake light (283 x 25 x 11), the
-discharge relay and resistor (inside the junction box beside the HVD's
-receptacle and its studs: a layout of the box's floor), the BSPD sensor
-(LEM's 52.75 x 48.2 x 24 with a 22.5 aperture: it grows 9 mm a side
-toward DC- out beside it) and the Setrab's end tanks (~32.5, drawn 26;
-no 154 mm core in the series: either the core shortens 13 mm, which the
-cooling's margin has to take, or the radiator stands 13 mm taller in the
-sidepod). Not public: the Sensata inertia switch's outline, the ISR
-caliper's body.
+circuits, 92.5 x 43.8 x 32.5, was 80 x 100 x 41) on the LV plate, laid
+out again round them (the BSPD and SDC boards and the inertia switch
+moved; the loom's stop on the fuse block follows its top), the HELLA
+battery isolator (its round dia 57 housing, `fs_systems.ISOLATOR`), the
+HELLA brake light (283 x 25 x 11 on a 3 mm bracket behind its two screws
+on 265; its lens between the end caps, ~203 x 19 assumed lit, 38.6 cm2
+for T 11.10.1); still drawn as they were, with the datasheet's numbers in
+the source -- the discharge relay and resistor (inside the junction box
+beside the HVD's receptacle and its studs: a layout of the box's floor),
+the BSPD sensor (LEM's 52.75 x 48.2 x 24 with a 22.5 aperture: it grows
+9 mm a side toward DC- out beside it) and the Setrab's end tanks (~32.5,
+drawn 26; no 154 mm core in the series: either the core shortens 13 mm,
+which the cooling's margin has to take, or the radiator stands 13 mm
+taller in the sidepod). Not public: the Sensata inertia switch's outline,
+the ISR caliper's body.
 
 **The motor against AMK's data** (the systems round took the STEP's
 envelope: [the corner in motion](#the-corner-in-motion)): AMK's dimensional drawing (PDK 205481 2022/15 p. 19)
@@ -5607,7 +5691,7 @@ app's):
 |---|---|---|---|
 | ride frequency | 3.64 Hz front, 3.09 rear | 3.5 / 3.25 +- 0.2 | pass |
 | front jounce, 1.5 g braking at top speed with its downforce | 14.1 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.3 mm (static 44.0; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
+| front wing's clearance in that case | 10.5 mm (static 44.5, the wing 0.5 mm higher for AMK's kit's 0.4 kg in round 24; the CFD's ClA 1.61 at 51.3 % front, round 20) | >= 10 | pass |
 | roll gradient at the suspension | 0.45 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.2 % | 50.2 +- 1.5 | pass |
 | its span over the arms' holes (round 23: five a bar) | 44.9 - 57.0 % | reaches 46 and 54 | pass |
@@ -5654,8 +5738,9 @@ height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
 spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
 36 mm springs do not fit the body's thread at this damper's length; the
 18FS400 that would hold it puts the front's ride at 3.82 Hz. The wing
-stands at `fs_aero.GROUND_MIN` 53.5: its lowest point is 44.0 mm at
-static and 10.2 mm over the road at 1.5 g from top speed. (The braking
+stands at `fs_aero.GROUND_MIN` 54.0 (53.5 left 9.99 mm with AMK's
+inverter kit from its STEP): its lowest point is 44.5 mm at static and
+10.5 mm over the road at 1.5 g from top speed. (The braking
 case reads the front wing's own lowest point,
 `ground_clearance.front_wing_lowest_mm`.)
 

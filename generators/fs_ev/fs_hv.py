@@ -772,7 +772,8 @@ def _vias(which, a, b):
                   zip(p, a if i == 0 else b)) for i, p in enumerate(v)]
 
 
-def dc_runs(D, hx0, hy, hz, ends, x_inv_term, e_x1):
+def dc_runs(D, hx0, hy, hz, ends, x_inv_term, e_x1,
+            term_part="AMK 2WD inverter"):
     """Four runs: DC+ from the TSAC's plug to the HVD and on to the
     inverters, DC- from the plug to the logger and on, every corner on
     DC_BEND_R. Returns the runs' polylines by name. At the inverter each
@@ -811,7 +812,7 @@ def dc_runs(D, hx0, hy, hz, ends, x_inv_term, e_x1):
                     (GL, end, "plane", None, None),
                     f"{nm} in its gland (EV 4.5.8: held at the end)")
         D.joint("clamp", (DC_PART, pout[-1], "plane", None, None),
-                ("AMK 2WD inverter", pout[-1], "plane", None, (1, 0, 0)),
+                (term_part, pout[-1], "plane", None, (1, 0, 0)),
                 f"HV DC{pol} on the inverter's DC terminal (lug)")
         out[nm_in], out[nm_out] = pin, pout
     return out
@@ -887,8 +888,9 @@ def tsmp_leads(D, ends, sockets):
 def _samples(b, step=25.0):
     """Points over one body of the layout (its corners and along it)."""
     k = b["k"]
-    if k == "box":
-        xs, ys, zs = b["x"], b["y"], b["z"]
+    if k in ("box", "step"):
+        # (a vendor's CAD by its box in the car)
+        xs, ys, zs = (b["x"], b["y"], b["z"]) if k == "box" else b["box"]
         return [np.array([x, y, z]) for x in np.linspace(*xs, 3)
                 for y in np.linspace(*ys, 3) for z in np.linspace(*zs, 3)]
     if k in ("pipe", "cyl"):

@@ -564,6 +564,88 @@ ENC = {"x": (758.0, 1138.0), "y": 198.0, "z0": 71.75, "floor": 2.0,
        "flange": (3.0, 12.0)}
 INV_X = (780.0, 1119.0)        # the units: 20 mm at the front for the cold
 #                                plates' coolant elbows (G 1/4)
+# AMK's STEP of the 2WD kit (vendor_step.AMK_INV: product 47540, its own
+# frame: the cold plate 180 x 339 x 20 centred on x, from y 0 to 339,
+# z -10 to 10, the two inverters on its +z face) placed turned 90 deg
+# about z: car = (INV_X[1] - y, yc + x, zf + 10 + z), so its G 1/4
+# coolant ports (the file's y 339 end) face forward. What the file
+# fixes, in its frame:
+INV_STEP = {
+    # the cold plate's coolant ports (G 1/4, the file's y 339 end face)
+    "ports": ((60.0, 339.0, 0.0), (-60.0, 339.0, 0.0)),
+    "port_r": 5.72,                     # the ports' bores (G 1/4's root)
+    # the M5 holes tapped 15 deep from the plate's free (-z) face, the
+    # 4WD kit's second plate's screws: the floor's screws go in them
+    "floor_taps": ((80.5, 308.0), (80.5, 258.0), (-35.5, 258.0),
+                   (-35.5, 308.0), (-80.5, 81.0), (-80.5, 31.0),
+                   (35.5, 31.0), (35.5, 81.0)),
+    # each inverter's U, V, W studs (the nuts' tops at z 43.5), at the
+    # plate's end its unit stands at: I1 (front, y 320.7-330.7), I2 (rear,
+    # y 8.3-18.3); the middle stud's centre (each lead rests on its end,
+    # running on over it 4 mm)
+    "phase_studs": {"I1": (-22.5, 325.7, 43.52), "I2": (22.5, 13.3, 43.52)},
+    "top_mm": 122.2,                    # the units' top frames' tops
+    # what the car's copy leaves out of the file (vendor_step.AMK_INV
+    # "boxed"), drawn as the boxes the file gives them: each inverter's
+    # power module (47534) on the plate, the block over it (47501), its
+    # controller board (47982) under the top frame, its side connector
+    # block (47500); the DC link (46275-V30) and its busbar (47535)
+    "boxes": (("I1 power module", (-91.5, 199.5, 10.0), (91.5, 337.5, 40.1),
+               "module"),
+              ("I2 power module", (-91.5, 1.5, 10.0), (91.5, 139.5, 40.1),
+               "module"),
+              ("I1 controller board", (-80.1, 200.7, 89.0),
+               (80.1, 334.8, 107.1), "board"),
+              ("I2 controller board", (-80.1, 4.2, 89.0), (80.1, 138.3, 107.1),
+               "board"),
+              ("I1 side connector block", (66.9, 230.5, 33.7),
+               (92.0, 325.5, 55.4), "block"),
+              ("I2 side connector block", (-92.0, 13.5, 33.7),
+               (-66.9, 108.5, 55.4), "block"),
+              # (each inverter's block over its module, 47501, short of its
+              # U/V/W studs: its box in the file reaches over them, where
+              # the leads land)
+              ("I1 block", (-91.5, 227.5, 33.7), (65.5, 318.7, 76.5),
+               "block"),
+              ("I2 block", (-65.5, 20.3, 33.7), (91.5, 111.5, 76.5),
+               "block"),
+              ("DC link", (-46.6, 154.1, 11.8), (83.0, 185.6, 119.3),
+               "module"),
+              ("DC busbar", (-55.6, 139.9, 18.0), (-40.2, 224.8, 112.9),
+               "busbar")),
+}
+
+
+def _cross_x(pts, x):
+    """Where the polyline `pts` first crosses the plane at x."""
+    for a, b in zip(pts, pts[1:]):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        if (a[0] - x) * (b[0] - x) <= 0 and abs(b[0] - a[0]) > 1e-9:
+            return a + (b - a) * (x - a[0]) / (b[0] - a[0])
+    raise ValueError(f"the run does not cross x {x}")
+
+
+def _cross_y(pts, y):
+    """Where the polyline `pts` first crosses the plane at y."""
+    for a, b in zip(pts, pts[1:]):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        if (a[1] - y) * (b[1] - y) <= 0 and abs(b[1] - a[1]) > 1e-9:
+            return a + (b - a) * (y - a[1]) / (b[1] - a[1])
+    raise ValueError(f"the run does not cross y {y}")
+
+
+def inv_step_available():
+    """Whether AMK's kit file is in scratch (the build needs no network:
+    without it the kit is drawn from its datasheet)."""
+    import vendor_step as VS
+    return os.path.exists(VS.AMK_INV["src"])
+
+
+def inv_car(p, yc=99.5):
+    """A point of AMK's kit file (INV_STEP) where the left kit puts it."""
+    x, y, z = p
+    zf = ENC["z0"] + ENC["floor"]
+    return (INV_X[1] - y, yc + x, zf + 10.0 + z)
 LV_FRONT_SPACER = (910.0, 0.0)   # the LV plate's front spacer, on the rib
 LV_PLATE_Z = 220.2             # the LV electronics plate (cockpit side)
 
@@ -626,10 +708,17 @@ def ts_bay(D, g):
         ear_tabs.append(m)
     # floor with its ears and the units' screw holes
     holes = []
-    for yc in (99.5, -99.5):
-        for xs in (INV_X[0] + 15.0, INV_X[1] - 15.0):
-            for dy in (-80.0, 80.0):
-                holes.append((xs, yc + dy, HOLE["M5"]))
+    if inv_step_available():
+        # the kit's own tapped holes in its plate's free face (AMK's STEP)
+        for sg in (1.0, -1.0):
+            for xs_, ys_ in INV_STEP["floor_taps"]:
+                q = inv_car((xs_, ys_, 0.0))
+                holes.append((q[0], sg * q[1], HOLE["M5"]))
+    else:
+        for yc in (99.5, -99.5):
+            for xs in (INV_X[0] + 15.0, INV_X[1] - 15.0):
+                for dy in (-80.0, 80.0):
+                    holes.append((xs, yc + dy, HOLE["M5"]))
     poly = [(x0, -yo)]
     for xe, yh, _ in sorted(ears, key=lambda e: e[0]):
         poly += [(xe - 12.0, -yo), (xe - 12.0, -yh - 8.0),
@@ -669,127 +758,172 @@ def ts_bay(D, g):
         "(PDK 205481)", INV["mass_g"],
         "https://www.amk-motion.com/amk-dokucd/dokucd/en/content/resources/"
         "pdf-dateien/pdk_205481_kw26-s5-fse-4q_en_.pdf",
-        "envelope from the data sheet's dimensional drawing; AMK's STEP "
-        "of the R25 4Q unit (amk-motion.com FSE R25 documentation, "
-        "step-file_inverter_47541_4q_r25.zip, vendor/amk_fse_r25/: 208 "
-        "solids, read for the check, not placed) is two units on one 339 x "
-        "180 x 20 cold plate (as drawn), one above and one below it: 341 x "
-        "186 x 244.5, each unit 112.2 over the plate (drawn 111, 131 with "
-        "the plate): the envelope holds it; the catalogue mass by "
-        "override"),
+        ("AMK's STEP of the R25 kit (amk-motion.com FSE R25 "
+         "documentation, step-file_inverter_47541_4q_r25.zip, "
+         "vendor/amk_fse_r25/): the 4WD file's 2WD kit, product 47540 "
+         "(vendor_step.AMK_INV), placed: its plate, frames, posts, studs "
+         "and screws as AMK drew them, its electronics (modules, blocks, "
+         "boards, DC link, busbar) as their boxes in the file; the "
+         "catalogue mass by override"
+         if inv_step_available() else
+         "envelope from the data sheet's dimensional drawing (AMK's STEP "
+         "not in scratch: vendor_step.AMK_INV); the catalogue mass by "
+         "override")),
         mirror=True,
         mass_g=INV["mass_g"])
-    pl, pw, ph = INV["plate"]
-    yc = 99.5
-    # the plate's M5 threads, tapped 12 deep from its underside (the
-    # screws come up through the floor into them)
-    th = [(xs, ys) for xs, ys, d_ in holes if d_ == HOLE["M5"] and ys > 0]
-    D.body(I, plate("cold plate", (INV_X[0], yc - pw / 2, zf), (1, 0, 0),
-                    (0, 1, 0), rect(0, pl, 0, pw), ph,
-                    taps=[(xs - INV_X[0], ys - (yc - pw / 2), "M5", 12.0,
-                           "near") for xs, ys in th]))
-    D.parts[I]["bodies"][-1]["mass_g"] = 2000.0
-    D.parts[I]["bodies"][-1]["look"] = SH.ALU
-    # the two inverters on the plate, as AMK's drawing and product view
-    # show them (PDK 205481 5.1, 3.3): each a power stage (its module and
-    # board) and, on four posts, the controller card under an X-braced
-    # top frame; between them the connection board and the DC link. The
-    # 4.3 kg over the plate is shared by estimate (the stages 1.3 kg each,
-    # the cards and frames 0.45, the centre 0.8)
-    y0, y1 = yc - INV["w"] / 2 + 1.5, yc + INV["w"] / 2 - 1.5
-    zt = zf + INV["h"]
-    GREEN_PCB = {"color": [0.02, 0.12, 0.05], "roughness": 0.45,
-                 "metallic": 0.0}
-    BLUE_PCB = {"color": [0.05, 0.12, 0.3], "roughness": 0.45,
-                "metallic": 0.0}
-    for k, (xa, xb) in enumerate(((INV_X[0] + 3.0, INV_X[0] + 153.0),
-                                  (INV_X[1] - 153.0, INV_X[1] - 3.0))):
-        tag = "I1" if k == 0 else "I2"
-        D.body(I, dict(SH.rplate(f"{tag} power module", (xa + 20.0, y0 + 30.0,
-                                                          zf + ph),
+    zf_ = ENC["z0"] + ENC["floor"]
+    if inv_step_available():
+        # AMK's own kit (vendor_step.amk_2wd_step: its solids, each a body,
+        # less the boxed products), turned and placed as inv_car says
+        lo = inv_car((-92.0, 340.0, -10.0))
+        hi = inv_car((93.0, -1.0, INV_STEP["top_mm"]))
+        D.body(I, {"k": "step", "name": "AMK KW26 2WD kit (AMK's STEP)",
+                   "vendor": "amk_2wd", "rotate_deg": [0.0, 0.0, 90.0],
+                   "translate_mm": [INV_X[1], 99.5, zf_ + 10.0],
+                   "box": [(lo[0], hi[0]), (lo[1], hi[1]),
+                           (lo[2], hi[2])], "look": SH.ALU})
+        looks = {"module": SH.BLACK, "board": {"color": [0.05, 0.12, 0.3],
+                                               "roughness": 0.45,
+                                               "metallic": 0.0},
+                 "block": SH.BLACK, "busbar": SH.ZINC}
+        for nm_, a_, b_, kind_ in INV_STEP["boxes"]:
+            qa, qb = inv_car(a_), inv_car(b_)
+            D.body(I, dict(box(nm_, tuple(sorted((qa[0], qb[0]))),
+                               tuple(sorted((qa[1], qb[1]))),
+                               tuple(sorted((qa[2], qb[2])))),
+                           look=looks[kind_]))
+        # the kit's HV+ / HV- come out of it as 10 mm2 pigtails (~30 cm,
+        # PDK 205481 7.1.2): our 16 mm2 cables meet them on a splice block
+        # on the cold plate's rear end, in the 17.5 mm before the rear wall
+        # (the DC runs end on its back: fs_hv.dc_runs)
+        SB = "HV splice block (the kit's pigtails onto the DC cables)"
+        D.part(SB, "plastic_black", made(
+            "machined", "PA66-GF30 block with two M6 brass studs, the "
+            "kit's HV+ / HV- pigtails and the 16 mm2 cables crimped and "
+            "bolted on them under a cover; ESTIMATED; drawing"),
+            mirror=True, mass_g=60.0, drawing=True)
+        x_sb = (INV_X[1], INV_X[1] + 12.0)
+        D.body(SB, dict(box("block", x_sb, (168.0, 192.0),
+                            (zf_ + 0.5, zf_ + 92.0)), look=SH.BLACK))
+        D.joint("clamp", (SB, (x_sb[0], 180.0, zf_ + 10.0), "plane", None,
+                          (-1, 0, 0)),
+                (I, (x_sb[0], 180.0, zf_ + 10.0), "plane", None,
+                 (1, 0, 0)), "the HV splice block screwed to the cold "
+                "plate's rear end", mirror=True)
+        D._dc_term = (SB, x_sb[1])
+    else:
+        D._dc_term = (I, INV_X[1] - 1.5)
+        pl, pw, ph = INV["plate"]
+        yc = 99.5
+        # the plate's M5 threads, tapped 12 deep from its underside (the
+        # screws come up through the floor into them)
+        th = [(xs, ys) for xs, ys, d_ in holes if d_ == HOLE["M5"] and ys > 0]
+        D.body(I, plate("cold plate", (INV_X[0], yc - pw / 2, zf), (1, 0, 0),
+                        (0, 1, 0), rect(0, pl, 0, pw), ph,
+                        taps=[(xs - INV_X[0], ys - (yc - pw / 2), "M5", 12.0,
+                               "near") for xs, ys in th]))
+        D.parts[I]["bodies"][-1]["mass_g"] = 2000.0
+        D.parts[I]["bodies"][-1]["look"] = SH.ALU
+        # the two inverters on the plate, as AMK's drawing and product view
+        # show them (PDK 205481 5.1, 3.3): each a power stage (its module and
+        # board) and, on four posts, the controller card under an X-braced
+        # top frame; between them the connection board and the DC link. The
+        # 4.3 kg over the plate is shared by estimate (the stages 1.3 kg each,
+        # the cards and frames 0.45, the centre 0.8)
+        y0, y1 = yc - INV["w"] / 2 + 1.5, yc + INV["w"] / 2 - 1.5
+        zt = zf + INV["h"]
+        GREEN_PCB = {"color": [0.02, 0.12, 0.05], "roughness": 0.45,
+                     "metallic": 0.0}
+        BLUE_PCB = {"color": [0.05, 0.12, 0.3], "roughness": 0.45,
+                    "metallic": 0.0}
+        for k, (xa, xb) in enumerate(((INV_X[0] + 3.0, INV_X[0] + 153.0),
+                                      (INV_X[1] - 153.0, INV_X[1] - 3.0))):
+            tag = "I1" if k == 0 else "I2"
+            D.body(I, dict(SH.rplate(f"{tag} power module", (xa + 20.0, y0 + 30.0,
+                                                              zf + ph),
+                                     (1, 0, 0), (0, 1, 0),
+                                     rect(0, xb - xa - 40.0, 0, y1 - y0 - 60.0),
+                                     22.0, 4.0, look=SH.BLACK), mass_g=900.0))
+            D.body(I, dict(SH.rplate(f"{tag} power board", (xa, y0, zf + ph + 22.0),
+                                     (1, 0, 0), (0, 1, 0),
+                                     rect(0, xb - xa, 0, y1 - y0), 2.0, 3.0,
+                                     look=GREEN_PCB), mass_g=250.0))
+            D.body(I, dict(SH.rplate(f"{tag} gate board", (xa + 10.0, y0 + 10.0,
+                                                            zf + ph + 62.0),
+                                     (1, 0, 0), (0, 1, 0),
+                                     rect(0, xb - xa - 20.0, 0, y1 - y0 - 20.0),
+                                     2.0, 3.0, look=GREEN_PCB), mass_g=150.0))
+            for (px, py) in ((xa + 5.0, y0 + 5.0), (xb - 5.0, y0 + 5.0),
+                             (xa + 5.0, y1 - 5.0), (xb - 5.0, y1 - 5.0)):
+                D.body(I, dict(SH.rev(f"{tag} post {px:.0f} {py:.0f}",
+                                      (px, py, zf + ph), (0, 0, 1),
+                                      [(0.0, 0.0), (3.5, 0.0),
+                                       (3.5, zt - 4.0 - zf - ph),
+                                       (0.0, zt - 4.0 - zf - ph)],
+                                      look=SH.STEEL), mass_g=10.0))
+            D.body(I, dict(SH.rplate(f"{tag} controller card", (xa, y0,
+                                                                 zt - 6.0),
+                                     (1, 0, 0), (0, 1, 0),
+                                     rect(0, xb - xa, 0, y1 - y0), 1.6, 3.0,
+                                     look=BLUE_PCB), mass_g=120.0))
+            # the top frame: a 2 mm plate, an X left between four windows
+            w, h_ = xb - xa, y1 - y0
+            cx_, cy_ = w / 2, h_ / 2
+            win = []
+            for (ax_, ay_), (bx_, by_) in (((10.0, 10.0), (w - 10.0, 10.0)),
+                                           ((w - 10.0, 10.0), (w - 10.0,
+                                                               h_ - 10.0)),
+                                           ((w - 10.0, h_ - 10.0),
+                                            (10.0, h_ - 10.0)),
+                                           ((10.0, h_ - 10.0), (10.0, 10.0))):
+                # a triangle between the edge and the X's centre, inset 8
+                m = ((ax_ + bx_) / 2, (ay_ + by_) / 2)
+                tri = [(ax_ + (cx_ - ax_) * 0.12, ay_ + (cy_ - ay_) * 0.12),
+                       (bx_ + (cx_ - bx_) * 0.12, by_ + (cy_ - by_) * 0.12),
+                       (cx_ + (m[0] - cx_) * 0.25, cy_ + (m[1] - cy_) * 0.25)]
+                # each window shrunk about its centre: the frame's diagonals
+                # stand between them
+                tc = (sum(q[0] for q in tri) / 3, sum(q[1] for q in tri) / 3)
+                tri = [(tc[0] + 0.75 * (q[0] - tc[0]), tc[1] + 0.75 * (q[1]
+                                                                     - tc[1]))
+                       for q in tri]
+                win.append((tc[0], tc[1], 0.0, tri))
+            D.body(I, dict(SH.rplate(f"{tag} top frame", (xa, y0, zt - 4.0),
+                                     (1, 0, 0), (0, 1, 0),
+                                     rect(0, w, 0, h_), 2.0, 4.0, holes=win,
+                                     look=SH.ALU), mass_g=330.0))
+        xc0, xc1 = INV_X[0] + 153.0, INV_X[1] - 153.0
+        D.body(I, dict(SH.rplate("connection board", (xc0 + 14.0, y0 + 10.0,
+                                                       zf + ph),
                                  (1, 0, 0), (0, 1, 0),
-                                 rect(0, xb - xa - 40.0, 0, y1 - y0 - 60.0),
-                                 22.0, 4.0, look=SH.BLACK), mass_g=900.0))
-        D.body(I, dict(SH.rplate(f"{tag} power board", (xa, y0, zf + ph + 22.0),
-                                 (1, 0, 0), (0, 1, 0),
-                                 rect(0, xb - xa, 0, y1 - y0), 2.0, 3.0,
-                                 look=GREEN_PCB), mass_g=250.0))
-        D.body(I, dict(SH.rplate(f"{tag} gate board", (xa + 10.0, y0 + 10.0,
-                                                        zf + ph + 62.0),
-                                 (1, 0, 0), (0, 1, 0),
-                                 rect(0, xb - xa - 20.0, 0, y1 - y0 - 20.0),
-                                 2.0, 3.0, look=GREEN_PCB), mass_g=150.0))
-        for (px, py) in ((xa + 5.0, y0 + 5.0), (xb - 5.0, y0 + 5.0),
-                         (xa + 5.0, y1 - 5.0), (xb - 5.0, y1 - 5.0)):
-            D.body(I, dict(SH.rev(f"{tag} post {px:.0f} {py:.0f}",
-                                  (px, py, zf + ph), (0, 0, 1),
-                                  [(0.0, 0.0), (3.5, 0.0),
-                                   (3.5, zt - 4.0 - zf - ph),
-                                   (0.0, zt - 4.0 - zf - ph)],
-                                  look=SH.STEEL), mass_g=10.0))
-        D.body(I, dict(SH.rplate(f"{tag} controller card", (xa, y0,
-                                                             zt - 6.0),
-                                 (1, 0, 0), (0, 1, 0),
-                                 rect(0, xb - xa, 0, y1 - y0), 1.6, 3.0,
-                                 look=BLUE_PCB), mass_g=120.0))
-        # the top frame: a 2 mm plate, an X left between four windows
-        w, h_ = xb - xa, y1 - y0
-        cx_, cy_ = w / 2, h_ / 2
-        win = []
-        for (ax_, ay_), (bx_, by_) in (((10.0, 10.0), (w - 10.0, 10.0)),
-                                       ((w - 10.0, 10.0), (w - 10.0,
-                                                           h_ - 10.0)),
-                                       ((w - 10.0, h_ - 10.0),
-                                        (10.0, h_ - 10.0)),
-                                       ((10.0, h_ - 10.0), (10.0, 10.0))):
-            # a triangle between the edge and the X's centre, inset 8
-            m = ((ax_ + bx_) / 2, (ay_ + by_) / 2)
-            tri = [(ax_ + (cx_ - ax_) * 0.12, ay_ + (cy_ - ay_) * 0.12),
-                   (bx_ + (cx_ - bx_) * 0.12, by_ + (cy_ - by_) * 0.12),
-                   (cx_ + (m[0] - cx_) * 0.25, cy_ + (m[1] - cy_) * 0.25)]
-            # each window shrunk about its centre: the frame's diagonals
-            # stand between them
-            tc = (sum(q[0] for q in tri) / 3, sum(q[1] for q in tri) / 3)
-            tri = [(tc[0] + 0.75 * (q[0] - tc[0]), tc[1] + 0.75 * (q[1]
-                                                                 - tc[1]))
-                   for q in tri]
-            win.append((tc[0], tc[1], 0.0, tri))
-        D.body(I, dict(SH.rplate(f"{tag} top frame", (xa, y0, zt - 4.0),
-                                 (1, 0, 0), (0, 1, 0),
-                                 rect(0, w, 0, h_), 2.0, 4.0, holes=win,
-                                 look=SH.ALU), mass_g=330.0))
-    xc0, xc1 = INV_X[0] + 153.0, INV_X[1] - 153.0
-    D.body(I, dict(SH.rplate("connection board", (xc0 + 14.0, y0 + 10.0,
-                                                   zf + ph),
-                             (1, 0, 0), (0, 1, 0),
-                             rect(0, 2.0, 0, y1 - y0 - 20.0), 95.0, 1.0,
-                             look=GREEN_PCB), mass_g=150.0))
-    for k, yy in enumerate((y0 + 40.0, y0 + 90.0, y0 + 140.0)):
-        D.body(I, dict(SH.rev(f"DC link capacitor {k + 1}",
-                              ((xc0 + xc1) / 2.0 + 6.0, yy, zf + ph),
-                              (0, 0, 1), [(0.0, 0.0), (11.0, 0.0),
-                                          (11.0, 58.0, 1.5), (0.0, 58.0)],
-                              look=SH.BLUE), mass_g=150.0))
-    # the power terminals the cables land on: the DC link's (rear end,
-    # outboard), each channel's motor phases (I2's at the rear end, I1's
-    # on its outboard side)
-    for nm_, xs_, ys_, zs_ in (
-            ("DC terminal block", (INV_X[1] - 19.5, INV_X[1] - 1.5),
-             (yc + 56.0, yc + 88.0), (zf + ph + 24.0, zf + ph + 70.0)),
-            ("I2 phase terminals", (INV_X[1] - 19.5, INV_X[1] - 1.5),
-             (yc + 22.0, yc + 50.0), (zf + ph + 2.0, zf + ph + 22.0)),
-            ("I1 phase terminals", (INV_X[0] + 35.0, INV_X[0] + 65.0),
-             (yc + INV["w"] / 2 - 15.0, yc + INV["w"] / 2),
-             (zf + ph + 72.0, zf + ph + 100.0))):
-        D.body(I, dict(SH.rplate(nm_, (xs_[0], ys_[0], zs_[0]), (1, 0, 0),
-                                 (0, 1, 0), rect(0, xs_[1] - xs_[0], 0,
-                                                 ys_[1] - ys_[0]),
-                                 zs_[1] - zs_[0], 2.0, look=SH.BLACK),
-                       mass_g=20.0))
-    for b_ in SH.rect_connector("X08 logic connector",
-                                ((xc0 + xc1) / 2.0, y0 + 20.0, zt - 20.0),
-                                (0, 0, 1), 22.0, 12.0, 20.0, up=(1, 0, 0)):
-        D.body(I, dict(b_, mass_g=20.0))
+                                 rect(0, 2.0, 0, y1 - y0 - 20.0), 95.0, 1.0,
+                                 look=GREEN_PCB), mass_g=150.0))
+        for k, yy in enumerate((y0 + 40.0, y0 + 90.0, y0 + 140.0)):
+            D.body(I, dict(SH.rev(f"DC link capacitor {k + 1}",
+                                  ((xc0 + xc1) / 2.0 + 6.0, yy, zf + ph),
+                                  (0, 0, 1), [(0.0, 0.0), (11.0, 0.0),
+                                              (11.0, 58.0, 1.5), (0.0, 58.0)],
+                                  look=SH.BLUE), mass_g=150.0))
+        # the power terminals the cables land on: the DC link's (rear end,
+        # outboard), each channel's motor phases (I2's at the rear end, I1's
+        # on its outboard side)
+        for nm_, xs_, ys_, zs_ in (
+                ("DC terminal block", (INV_X[1] - 19.5, INV_X[1] - 1.5),
+                 (yc + 56.0, yc + 88.0), (zf + ph + 24.0, zf + ph + 70.0)),
+                ("I2 phase terminals", (INV_X[1] - 19.5, INV_X[1] - 1.5),
+                 (yc + 22.0, yc + 50.0), (zf + ph + 2.0, zf + ph + 22.0)),
+                ("I1 phase terminals", (INV_X[0] + 35.0, INV_X[0] + 65.0),
+                 (yc + INV["w"] / 2 - 15.0, yc + INV["w"] / 2),
+                 (zf + ph + 72.0, zf + ph + 100.0))):
+            D.body(I, dict(SH.rplate(nm_, (xs_[0], ys_[0], zs_[0]), (1, 0, 0),
+                                     (0, 1, 0), rect(0, xs_[1] - xs_[0], 0,
+                                                     ys_[1] - ys_[0]),
+                                     zs_[1] - zs_[0], 2.0, look=SH.BLACK),
+                           mass_g=20.0))
+        for b_ in SH.rect_connector("X08 logic connector",
+                                    ((xc0 + xc1) / 2.0, y0 + 20.0, zt - 20.0),
+                                    (0, 0, 1), 22.0, 12.0, 20.0, up=(1, 0, 0)):
+            D.body(I, dict(b_, mass_g=20.0))
     # --- lid (Al, TS side) and its insulator (FR4, driver side) -------------
     yl = 262.0
     lid_poly = rect(x0 - 3.0, 1171.0, -yl, yl)   # 0.5 over the front
@@ -3336,6 +3470,14 @@ def rtds_level():
             "measurement, fast weighting, at 2 m"}
 
 
+# HELLA 2DA 980 887-411 (vendor/hella_2da980887411: outline_5111,
+# holes_5110): 283 long, 25 high, 11 deep; two dia 2.8 holes on 265; the
+# lens between its end caps scaled off the outline (~203), its height
+# ASSUMED 19 (lit area not on HELLA's sheet)
+BRAKE_LAMP = {"l": 283.0, "h": 25.0, "d": 11.0, "pitch": 265.0,
+              "lens": (203.0, 19.0)}
+
+
 # HELLA 6EK 002 843-052's outline (vendor/hella_6ek002843052): the given
 # dimensions 57, 22, 66, 40, 24, 38, 8.5, M10; the rest scaled off it at
 # 2.386 px/mm: the flange and the body behind the panel, the barrel and the
@@ -3777,10 +3919,10 @@ def safety(D, g):
         "HELLA", "2DA 980 887-411", None, "https://www.hella.co.nz/ "
         "(drawings, vendor/hella_2da980887411/)", "24 V slimline LED "
         "stop lamp, ECE R7 S3. HELLA's drawing: 283 x 25 x 11, two dia 2.8 "
-        "holes on 265 (DRAWN STILL as the estimated 150 x 30 x 25: the "
-        "TSAL/brake-light round's); lit area not published (140 x 18 "
-        "assumed, not confirmed >= 15 cm2)", verified=False),
-        mass_g=120.0)
+        "holes on 265, 2 mm off the centre line, 10 from the cable's end; "
+        "the lens between the end caps ~203 long (scaled off the outline); "
+        "its lit area not published (the lens's 203 x 19 assumed)",
+        verified=False), mass_g=120.0)
     # (its own part: it is the brake light's mounting, not the TSAL's,
     # which EV 4.10.7 keeps inside the RPE)
     BT = "Brake light tab (frame weld-on)"
@@ -3793,25 +3935,45 @@ def safety(D, g):
     xp = float(tb["o"][0])
     hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]
     zb = hs[0][1]
-    D.body(BL, SH.rplate("bracket", (xp, -55.0, zb - 10.0), (0, 1, 0),
-                         (0, 0, 1), rect(0, 110.0, 0, 20.0), 3.0, 3.0,
-                         holes=[(y + 55.0, z - (zb - 10.0), HOLE["M5"])
-                                for y, z in hs], look=SH.BLACK))
-    # HELLA's slim lamp: the black body, its red lens to the rear
-    D.body(BL, SH.rplate("lamp body", (xp + 3.0, -75.0, zb - 50.0),
-                         (0, 1, 0), (0, 0, 1), rect(0, 150.0, 0, 30.0), 17.0,
-                         [10.0, 10.0, 6.0, 6.0], look=SH.BLACK))
-    D.body(BL, SH.rplate("lens", (xp + 20.0, -72.0, zb - 47.0), (0, 1, 0),
-                         (0, 0, 1), rect(0, 144.0, 0, 24.0), 8.0, 8.0,
+    # HELLA's slim lamp (283 x 25 x 11) on a 3 mm aluminium bracket: a
+    # T, its top on the tab's two M5, its foot a strip behind the lamp's
+    # two screws (dia 2.8 on 265, self-tapping into it); the lamp's back
+    # flat on the strip, its lens to the rear
+    LW, LH, LD = BRAKE_LAMP["l"], BRAKE_LAMP["h"], BRAKE_LAMP["d"]
+    zl0 = zb - 20.0 - LH                       # the lamp's bottom
+    bpoly = [(-55.0, 10.0), (55.0, 10.0), (55.0, -10.0), (20.0, -10.0),
+             (20.0, zl0 + LH - 2.0 - zb), (LW / 2.0 - 4.0, zl0 + LH - 2.0
+                                            - zb),
+             (LW / 2.0 - 4.0, zl0 + 2.0 - zb), (-LW / 2.0 + 4.0,
+                                                zl0 + 2.0 - zb),
+             (-LW / 2.0 + 4.0, zl0 + LH - 2.0 - zb), (-20.0, zl0 + LH
+                                                     - 2.0 - zb),
+             (-20.0, -10.0), (-55.0, -10.0)]
+    zs_ = zl0 + LH / 2.0 - 2.0                 # the screws' line
+    D.body(BL, SH.rplate("bracket", (xp, 0.0, zb), (0, 1, 0), (0, 0, 1),
+                         bpoly, 3.0, [3.0, 3.0, 3.0, 2.0, 2.0, 3.0, 3.0,
+                                      3.0, 3.0, 2.0, 2.0, 3.0],
+                         holes=[(y, z - zb, HOLE["M5"]) for y, z in hs]
+                         + [(s_ * BRAKE_LAMP["pitch"] / 2.0, zs_ - zb, 2.8)
+                            for s_ in (-1.0, 1.0)], look=SH.BLACK))
+    D.body(BL, SH.rplate("lamp body", (xp + 3.0, -LW / 2.0, zl0),
+                         (0, 1, 0), (0, 0, 1), rect(0, LW, 0, LH), LD - 1.0,
+                         [8.0, 8.0, 8.0, 8.0],
+                         holes=[(LW / 2.0 + s_ * BRAKE_LAMP["pitch"] / 2.0,
+                                 zs_ - zl0, 2.8) for s_ in (-1.0, 1.0)],
+                         look=SH.BLACK))
+    lw_, lh_ = BRAKE_LAMP["lens"]
+    D.body(BL, SH.rplate("lens", (xp + 3.0 + LD - 1.0, -lw_ / 2.0,
+                                  zl0 + (LH - lh_) / 2.0), (0, 1, 0),
+                         (0, 0, 1), rect(0, lw_, 0, lh_), 1.0, 3.0,
                          look=SH.LENS_RED))
-    D.body(BL, SH.rplate("lamp neck", (xp + 3.0, -20.0, zb - 20.0),
-                         (0, 1, 0), (0, 0, 1), rect(0, 40.0, 0, 10.0), 5.0,
-                         [0.0, 0.0, 2.0, 2.0], look=SH.BLACK))
     for y, z in hs:
         D.bolt((xp + 3.0, y, z), (-1, 0, 0), 3.0 + tb["t"],
                why="brake light to its tab")
-    out["brake_light"] = {"x": [xp + 3.0, xp + 28.0], "y": [-75.0, 75.0],
-                          "z": [zb - 50.0, zb - 20.0]}
+    out["brake_light"] = {"x": [xp + 3.0, xp + 3.0 + LD],
+                          "y": [-LW / 2.0, LW / 2.0],
+                          "z": [zl0, zl0 + LH],
+                          "lit_cm2": lw_ * lh_ / 100.0}
     return out
 
 
@@ -4673,8 +4835,8 @@ def harness(D, g, info):
                       A.HV_HEADER]},
              ((hx0 + hx1) / 2, hy, hz), "plane", None, (0, 1, 0)),
             "the plug latched on the TSAC's HV connector (HVIL)")
-    D._dc_runs = HV.dc_runs(D, hx0, hy, hz, D._jb_ends, INV_X[1] - 1.5,
-                            e["x1"])
+    D._dc_runs = HV.dc_runs(D, hx0, hy, hz, D._jb_ends, D._dc_term[1],
+                            e["x1"], term_part=D._dc_term[0])
     # the BSPD's current sensor (T 11.6.6, 11.6.9: outside the TSAC):
     # clamped round DC+ out where it leaves the junction box
     HV.bspd_sensor(D, D._dc_runs)
@@ -4706,16 +4868,45 @@ def harness(D, g, info):
                     "n": [float(v) for v in dg], "poly": SH.hexagon(24.0),
                     "t": 5.0, "holes": [(0.0, 0.0, 2.0 * rc)], "loops": [],
                     "look": SH.ZINC})
-        D.body(GL, SH.rev(f"{ax} gland dome", G + dg * 5.0, dg,
+        if ax == "front":
+            # the front lead leaves forward: the gland on a 90 deg M16 x 1.5
+            # elbow in the port. Straight out of the rear cover (inboard)
+            # it pointed along its chord to the duct's end, and the 55 mm
+            # the steering moves the gland along it could only be taken by
+            # folding (30.8 mm against 43.2); leaving forward it hangs in a
+            # loop ahead of the motor that the lock and the travel open and
+            # close (the app's route over the motion: README "The harness")
+            G2 = G + dg * GL_ELBOW[0] + GL_FWD * GL_ELBOW[1]
+            D.body(GL, {"k": "pipe", "name": f"{ax} gland elbow",
+                        "pts": [[float(v) for v in q] for q in (
+                            G + dg * 5.0, G + dg * GL_ELBOW[0], G2)],
+                        "od": 20.0, "wall": 20.0 / 2.0 - rc, "rb": 10.0,
+                        "look": SH.ZINC})
+            G_, dg_ = G2, GL_FWD
+        else:
+            G_, dg_ = G + dg * 5.0, dg
+        D.body(GL, SH.rev(f"{ax} gland dome", G_, dg_,
                           [(rc, 0.0), (13.0, 0.0, 1.0), (12.0, 9.0, 3.0),
                            (8.0, 17.0, 2.0), (rc, 17.0)], look=SH.ZINC))
-        gl_end[ax] = G + dg * 22.0
+        gl_end[ax] = G_ + dg_ * 17.0
         mot = {"ext": [f"susp_{ax}", f"motor_{ax[0].upper()}L"],
                "ext_r": [f"susp_{ax}", f"motor_{ax[0].upper()}R"]}
         D.joint("clamp", (GL, tuple(G), "plane", None, None),
                 (mot, tuple(G), "plane", None, tuple(dg)),
                 f"the {ax} motor's lead gland in its power port", mirror=True)
-    pts = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0),
+    if inv_step_available():
+        # from I2's middle U/V/W stud (AMK's STEP: the kit's rear end),
+        # resting on it, down aft through the rear wall
+        st_ = inv_car(INV_STEP["phase_studs"]["I2"])
+        r_c = ph["od_mm"] / 2.0
+        lead_r = [(st_[0] - 4.0, st_[1], st_[2] + r_c),
+                  (INV_X[1] + 2.0, st_[1], st_[2] + r_c),
+                  (1130.0, st_[1] + 8.0, 118.0)]
+        land_r = (st_, (0, 0, 1), ("cylinder", r_c))
+    else:
+        lead_r = [(INV_X[1] - 1.5, 140.0, 105.0), (1128.0, 140.0, 105.0)]
+        land_r = (lead_r[0], (1, 0, 0), ("plane", None))
+    pts = lead_r + [
            (1190.0, 140.0, 103.0), (1192.0, 225.0, 101.0),
            (1225.0, 258.0, 100.0), (1300.0, 262.0, 104.0),
            # (out through the rear bay's side between its third post and
@@ -4729,20 +4920,39 @@ def harness(D, g, info):
     D.route("phase cable rear L", "hv", pts, ph["od_mm"],
             part=PHASE_PART, mirror=True, source=PHASE_SOURCE,
             material="copper", kg_m=ph["kg_m"])
-    D._enc_wall_holes["rear"].append((140.0, 104.5, ph["od_mm"] + 4.0))
-    D._enc_wall_holes["rear"].append((-140.0, 104.5, ph["od_mm"] + 4.0))
+    qw = _cross_x(pts, ENC["x"][1] - ENC["wall"] / 2.0)
+    D._enc_wall_holes["rear"].append((qw[1], qw[2], ph["od_mm"] + 4.0))
+    D._enc_wall_holes["rear"].append((-qw[1], qw[2], ph["od_mm"] + 4.0))
     PC = PHASE_PART
-    D.joint("clamp", (PC, pts[0], "plane", None, None),
-            ("AMK 2WD inverter", pts[0], "plane", None, (1, 0, 0)),
-            "the rear phase cable on its inverter's terminals", mirror=True)
     D.joint("clamp", (PC, pts[-1], None, None, None),
             (gl_part["rear"], pts[-1], None, None, None),
             "the rear phase cable through its gland", mirror=True)
+    if not inv_step_available():
+        # (on AMK's kit: no joint on its studs, below at the front lead's)
+        D.joint("clamp", (PC, land_r[0]) + land_r[2] + (None,),
+                ("AMK 2WD inverter", land_r[0]) + land_r[2] + (land_r[1],),
+                "the rear phase cable on its inverter's terminals",
+                mirror=True)
     # --- front phase cables: out of the enclosure's side, through the
     # front plate into a conduit along the cockpit's side (left; mirrored)
     xf = D._front["x"]
-    pts = [(830.0, 191.0, 180.0), (830.0, e["yo"] + 14.0, 180.0),
-           (800.0, 240.0, 180.0), (xf + 10.0, 246.0, 180.0),
+    if inv_step_available():
+        # from I1's middle U/V/W stud (AMK's STEP: the kit's front end),
+        # resting on it, forward into the 20 mm between the plate's end and
+        # the front wall, along it over the coolant pipes and out through
+        # the left wall behind the front plate
+        st_ = inv_car(INV_STEP["phase_studs"]["I1"])
+        r_c = ph["od_mm"] / 2.0
+        xg_ = ENC["x"][0] + ENC["wall"] + r_c + 0.5
+        lead_f = [(st_[0] + 4.0, st_[1], st_[2] + r_c),
+                  (xg_, st_[1], st_[2] + r_c + 7.0),
+                  (xg_, 170.0, 150.0), (xf + 30.0, 246.0, 180.0)]
+        land_f = (st_, (0, 0, 1), ("cylinder", r_c))
+    else:
+        lead_f = [(830.0, 191.0, 180.0), (830.0, e["yo"] + 14.0, 180.0),
+                  (800.0, 240.0, 180.0), (xf + 10.0, 246.0, 180.0)]
+        land_f = (lead_f[0], (0, 1, 0), ("plane", None))
+    pts = lead_f + [
            (xf - 30.0, 246.0, 180.0), (690.0, 251.0, 240.0),
            (640.0, 246.0, 337.0), (300.0, 237.0, 338.0),
            # (4 mm up and out at x 250: the LV loom's trunk passes under
@@ -4752,7 +4962,8 @@ def harness(D, g, info):
            (30.0, 199.0, 180.0), (12.0, 212.0, 180.0),
            (0.0, 250.0, 183.0),
            (28.0, 320.0, 188.0),
-           (gl_end["front"][0], gl_end["front"][1] - 25.0, 194.0),
+           (gl_end["front"][0] - 25.0, gl_end["front"][1],
+            gl_end["front"][2]),
            tuple(gl_end["front"])]
     # inside the frame, through the conduit to its end in the footwell, a
     # body; from the conduit's end to the motor's gland, where it moves
@@ -4767,11 +4978,21 @@ def harness(D, g, info):
                                         (0.83, -0.55, 0.0)))],
             ph["od_mm"], part=PHASE_PART, mirror=True,
             material="copper", kg_m=ph["kg_m"], bend_r=30.0)
-    D._enc_wall_holes["left"].append((830.0, 180.0, ph["od_mm"] + 2.0))
-    D._enc_wall_holes["right"].append((830.0, 180.0, ph["od_mm"] + 2.0))
-    D.joint("clamp", (PC, pts[0], "plane", None, None),
-            ("AMK 2WD inverter", pts[0], "plane", None, (0, 1, 0)),
-            "the front phase cable on its inverter's terminals", mirror=True)
+    qw = _cross_y(pts, ENC["y"] - ENC["wall"] / 2.0)
+    # (a grommeted hole 6 over the lead: it crosses the wall 27 deg off
+    # square, on its bend)
+    D._enc_wall_holes["left"].append((qw[0], qw[2], ph["od_mm"] + 6.0))
+    D._enc_wall_holes["right"].append((qw[0], qw[2], ph["od_mm"] + 6.0))
+    if not inv_step_available():
+        D.joint("clamp", (PC, land_f[0]) + land_f[2] + (None,),
+                ("AMK 2WD inverter", land_f[0]) + land_f[2] + (land_f[1],),
+                "the front phase cable on its inverter's terminals",
+                mirror=True)
+    # (on AMK's kit the leads' ring lugs sit on its studs, but no joint
+    # holds them there: a fastened joint between the lugs and AMK's
+    # solids is refused, "a side's face does not resolve to a connector
+    # frame", for the studs' tops and their shanks alike (README
+    # "Inverters"); each lead is held by its glands and clips)
     qf, _ = on_route(pts, ENC["x"][0] - 1.75)
     D._front["pass"] += [(float(qf[1]), float(qf[2]), 20.0),
                          (-float(qf[1]), float(qf[2]), 20.0)]
@@ -4781,7 +5002,8 @@ def harness(D, g, info):
     # (fs_hv.front_duct)
     xg = ENC["x"][0] - 2.5            # the front plate's FR4 face
     q, _ = on_route(pts, xg + 1e-6)
-    cpts = [tuple(q)] + [p for p in pts[4:13]] + [DUCT_END]
+    k4 = len(lead_f)
+    cpts = [tuple(q)] + [p for p in pts[k4:k4 + 9]] + [DUCT_END]
     info["duct"] = HV.front_duct(D, cpts)
     info["footwell_cover"] = HV.footwell_cover(D, g)
     # the front phase cables' motor leads: the car's route (from the
@@ -4793,7 +5015,7 @@ def harness(D, g, info):
         D.frame(CO, f"phase cable out{tag}", o, z, ph["od_mm"] + 1.0,
                 stub_mm=0.01)
     ge = np.asarray(gl_end["front"], float)
-    dgf = unit(D._motor_ports["front"]["gland"][1])
+    dgf = GL_FWD                        # out of the gland's elbow
     # (on the gland, which moves with its motor: the right run ends on the
     # right gland's mirrored frame)
     GL = gl_part["front"]
@@ -4846,16 +5068,24 @@ DUCT_END = (12.0, 212.0, 180.0)
 # aft, and down behind the pushrod to the gland (laid free, its slack
 # crossed the pushrod, which runs down across its line to the lower
 # wishbone)
-PHASE_FRONT_VIAS = [(0.0, 300.0, 186.0), (45.0, 345.0, 191.0)]
+# (with the gland's elbow forward, PHASE_FRONT_VIAS is one point: out of
+# the footwell cover's open side, outboard of its wall, the lead's loop
+# forward of the upper wishbone's front tab, round to the gland. Laid
+# through the old two points it bent on 12-22 mm)
+PHASE_FRONT_VIAS = [(-36.5, 260.0, 181.0)]
+# the front gland's elbow (along the port, then forward) and where its
+# outlet points
+GL_ELBOW = (18.0, 13.0)
+GL_FWD = np.array([-1.0, 0.0, 0.0])
 # (the generator's copy of its path, for the side panel's opening and EV
 # 4.4.3's length: both read it from `points`)
 PHASE_FRONT_LAY = list(PHASE_FRONT_VIAS)
 # its cut length: over the travel and the lock (routes_over_motion) the
-# shortest run keeping its 43 mm bend was 284 mm at worst from x 65 (at
-# 300 it kept 44.9 mm, 5 % to spare; at 330 its slack bent it on 30). (A
-# duct ending 20 mm further aft, the lead leaving it along -x, needed
-# 283-293 mm and bent on 39-41 mm: it ends where the conduit did.)
-PHASE_FRONT_LEN = 265.0
+# shortest run keeping its 43 mm bend is 299-307.6 mm with the gland's
+# elbow forward: cut to 2 % over that (at 300 it did not reach at the
+# lock; at 320 its slack bent it on 42.0). (Straight out of the rear
+# cover it folded on 30.8 at any length from 250.)
+PHASE_FRONT_LEN = 314.0
 
 
 def on_route(pts, x):
@@ -5018,16 +5248,48 @@ def plumbing(D, g):
     D.part(PP, "aluminum_6061_t6", made("tube", "6061 tube 10 x 1, bent "
            "and brazed to G1/4 fittings"), mirror=True)
     y_in = yo - wt - 4.0 - 10.0
-    for k, pts in enumerate((
-            [(XU, y_in, ZU[1]), (XU, 120.0, ZU[1]), (XU, 120.0, 85.0),
-             (INV_X[0], 120.0, 85.0)],
-            [(XU, y_in, ZU[0]), (XU, 159.5, ZU[0]),
-             (INV_X[0], 159.5, ZU[0])])):
+    if inv_step_available():
+        # to the kit's own G 1/4 ports (AMK's STEP: its plate's front end,
+        # y 159.5 and 39.5, at the plate's mid-height): the lower union's
+        # to the near one, down 6 mm into it; the upper union's down
+        # under the front phase cable's run (fs_systems.cooling's front
+        # leads leave the kit's I1 studs into this gap) and across to the
+        # far one
+        (p_n, p_f) = sorted((inv_car(q) for q in INV_STEP["ports"]),
+                            key=lambda q: -q[1])
+        # (its run 1.5 mm aft of the unions' line: the front plate's
+        # screws' tips stand 4.5 into the gap at z 110)
+        xa_ = XU + 1.5
+        pipes = ([(XU, y_in, ZU[1]), (XU, y_in - 8.5, ZU[1]),
+                  (xa_, y_in - 18.5, 110.0), (xa_, p_f[1], 110.0),
+                  (xa_, p_f[1], p_f[2]), (INV_X[0], p_f[1], p_f[2])],
+                 [(XU, y_in, ZU[0]), (XU, p_n[1] + 6.5, ZU[0]),
+                  (XU, p_n[1], p_n[2]), (INV_X[0], p_n[1], p_n[2])])
+    else:
+        pipes = ([(XU, y_in, ZU[1]), (XU, 120.0, ZU[1]), (XU, 120.0, 85.0),
+                  (INV_X[0], 120.0, 85.0)],
+                 [(XU, y_in, ZU[0]), (XU, 159.5, ZU[0]),
+                  (INV_X[0], 159.5, ZU[0])])
+    for k, pts in enumerate(pipes):
         D.body(PP, {"k": "pipe", "name": f"pipe {k}", "pts": pts,
                     "od": 10.0, "wall": 1.0, "rb": 6.0})  # >= its 5 mm radius (the app refuses tighter)
-        D.joint("clamp", (PP, pts[-1], "plane", None, None),
-                ("AMK 2WD inverter", pts[-1], "plane", None, (-1, 0, 0)),
-                "a cold plate pipe in its G1/4 port", mirror=True)
+        if inv_step_available():
+            # its brazed G 1/4 male end in the plate's port (AMK's bore,
+            # dia 11.44 at the thread's root, 18 deep): 8 mm of it in
+            pe = np.asarray(pts[-1], float)
+            D.body(PP, cyl(f"pipe {k} G1/4 end", pe, pe + np.array(
+                [8.0, 0.0, 0.0]), INV_STEP["port_r"], INV_STEP["port_r"]
+                - 1.5))
+            q = tuple(pe + np.array([4.0, 0.0, 0.0]))
+            D.joint("clamp", (PP, q, "cylinder", INV_STEP["port_r"], None),
+                    ("AMK 2WD inverter", q, "cylinder", INV_STEP["port_r"],
+                     None), "a cold plate pipe in its G1/4 port",
+                    mirror=True)
+        else:
+            D.joint("clamp", (PP, pts[-1], "plane", None, None),
+                    ("AMK 2WD inverter", pts[-1], "plane", None,
+                     (-1, 0, 0)), "a cold plate pipe in its G1/4 port",
+                    mirror=True)
         D.joint("clamp", (PP, pts[0], "plane", None, None),
                 (BU, pts[0], "plane", None, None),
                 "a cold plate pipe in its union's compression end",
@@ -5617,15 +5879,16 @@ def motion_hoses(D):
                             "stub": stub}})
     # the front phase cables from the conduit's end to the gland
     import fs_systems_calc as SC
+    # (out of the gland on its elbow, forward)
     ge = np.asarray(D["motor_ports"]["front"]["gland"][0], float) + unit(
-        D["motor_ports"]["front"]["gland"][1]) * 22.0
+        D["motor_ports"]["front"]["gland"][1]) * GL_ELBOW[0] + GL_FWD * (
+        GL_ELBOW[1] + 17.0)
     out.append({"route": PHASE_FRONT, "axle": "front", "type": PHASE_TYPE,
                 "od": SC.CABLE["hv_phase"]["od_mm"], "kind": "phase",
                 "fixed": {"o": list(PHASE_FRONT_OUT), "z": [-1.0, 0, 0]},
                 "toward_end": True,
                 "end": {"o": [float(v) for v in ge],
-                        "z": [float(v) for v in unit(
-                            D["motor_ports"]["front"]["gland"][1])],
+                        "z": [float(v) for v in GL_FWD],
                         "stub": 0.01}})
     for axle, h in D["info"]["brakes"]["hoses"].items():
         import fs_brakes

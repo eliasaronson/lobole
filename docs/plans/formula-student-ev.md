@@ -7,15 +7,15 @@ reviews asked for that is not built yet.
 ## The problem
 
 - **Some bought parts are still envelopes**: the dampers, the rim shells
-  are the vendors' own CAD, and the motor is AMK's envelope from its STEP
-  (README "The bought parts from their vendors' CAD"); of the estimated
-  envelopes the vendors' datasheets corrected, five are still drawn at
-  the old size (listed there). AMK's inverter STEP is not used yet.
+  and the inverter kits are the vendors' own CAD, and the motor is AMK's
+  envelope from its STEP (README "The bought parts from their vendors'
+  CAD"); of the envelopes the datasheets corrected, four are still drawn
+  at the old size (listed there).
 - **The interlocks along the TS wiring and a suspension member (EV
   4.4.3) are not checked.** (The front phase cables' run inside the
   cockpit is a firewalled duct now: README "The tractive system outside
-  the TSAC".) Where they leave the frame the motor leads are the car's
-  cable routes, checked over the motion (README "The harness").
+  the TSAC".) Where they leave the frame the front motor leads are the
+  car's cable routes, checked over the motion (README "The harness").
 - **The TSAL is not seen from everywhere (EV 4.10.8)**: the one lamp (EV
   4.10.1), just behind the main hoop's top bar, is hidden in 74 of 360
   directions, by the hoop, the plane V and the braces and by nothing else
@@ -40,40 +40,34 @@ Each stage is integrated into the car as it lands (`build.py` through
 `stage_car.py` and `stage_systems.py`), not at the end, so a fault found is
 fixed by its owner.
 
-7. **Bought parts, what is left**: the inverter's STEP (AMK, public)
-   in place of its envelope; the envelopes the datasheets corrected
-   redrawn (the discharge relay and resistor, the BSPD sensor, the brake
-   light, the radiator's end tanks); the caliper's length and width,
-   which nothing public gives; what holds the motor's end cap (its ring's
-   fastening: README "The corner in motion"). Round 23 built the
-   inverter's STEP and the brake light (branch `wtcar23-wip`) and left
-   them unmerged: the file is the 4WD kit, two uses of the 2WD kit 47540,
-   whose 71 000 faces are 97 % its electronics (a fastener near it did
-   not answer in five minutes: they go in as their boxes); the leads land
-   on its studs but the app refuses a fastened joint on its solids' faces
-   ("a side's face does not resolve to a connector frame"); its new phase
-   cable hole in the rear wall lets EV 4.5.1's probe in and its outline
-   lets 1-3 of T 4.8.2's lines past the firewall; HELLA's 283 mm lamp
-   stands 21.5 mm outside T 6.3.3's zone.
+7. **Bought parts, what is left**: the envelopes the datasheets
+   corrected still drawn at the old size: the discharge relay and
+   resistor (a layout of the junction box's floor beside the HVD's
+   receptacle), the BSPD sensor (its 22.5 mm aperture and 9 mm more a
+   side beside DC- out), the radiator's end tanks (the core 13 mm shorter
+   or the radiator 13 mm taller); the caliper's length and width, which
+   nothing public gives; what holds the motor's end cap (its ring's
+   fastening: README "The corner in motion").
 9. **The systems in motion**: the runs over the suspension's travel and
    the steering's lock are the app's (`stage_systems.routes_over_motion`,
    docs/assemblies/routing.md#over-a-motion), the phase cables with the
    hoses, each held 10 mm off the wheel at every sample (the route's
    clearance to the rest of the corner is the app's to measure too, not
-   asked yet). Left: the rear motor leads made the car's routes like the
-   front ones (they are still checked as temporary routes on the
-   generator's bodies' ends); and the interlock wires along them. Found
-   in round 23: no tube is within a P-clip's reach where the rear leads
-   leave the frame (57 mm off the rear lower rail; a clip on the bay's
-   third post puts its nut in the post; the run lowered to the rail
-   passes through the rear lower wishbone), so they want a bracket; an
-   interlock pair laid as a free route of its own beside its lead
-   crosses the lead and leaves its path, so it wants the lead's own
-   bundle; and the front lead's fold (30.8 mm against 43.2 over the
-   steering) goes with its gland on a 90 deg elbow leaving forward (43.5
-   mm at 314 mm), but 314 mm from the gland reaches the driver (EV
-   4.4.3, 26 of 18 000 rays): the elbow wants a shorter lead from a duct
-   end further outboard.
+   asked yet), the front motor leads likewise. Left: the rear motor
+   leads made the car's routes like the front ones (they are still
+   checked as temporary routes on the generator's bodies' ends): where
+   they leave the frame no tube is within a P-clip's reach, and the run
+   lowered to the rear lower rail passes through the rear lower wishbone
+   (README "The harness"): a bracket off the rear bay's third post, or
+   the run out of the bay further aft. And the interlock wires along
+   them: a pair laid as a free route of its own beside its lead crosses
+   it and leaves its path (README "The harness"), so it wants the lead's
+   own bundle (a route of two cables) or vias that hold it to the lead.
+   And the front leads' reach (EV 4.4.3): on the gland's elbow the lead
+   is 314 mm, and from the gland 26 of 18 000 rays meet the driver's legs (README "Where a broken motor lead can reach"). A
+   clip where it leaves the footwell finds no tube along the lead (a
+   clip's ear lies along its tube); the lead wants to be shorter, from a
+   duct end further outboard.
 10. **The TSAL**: two answers from outside the model decide it. Where the
     SES puts the main hoop's load: spread to the top's corners, an open
     portal top may hold, and a lamp centred in it hides nothing. And

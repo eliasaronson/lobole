@@ -62,6 +62,11 @@ DESIGNED = [
     (("=Frame", "clip stand-off"), "a clip's stand-off welded on its tube, "
      "leaning with the line it holds: its foot's edge in the tube's wall, "
      "under the weld", 1.0),
+    # AMK's STEP draws its cold plate's tapped holes at the tap drill
+    # (dia 4.14): a screw in one overlaps its thread's depth
+    (("AMK 2WD inverter", "ISO 4762 M5x12"), "a floor screw in the cold "
+     "plate's M5 thread (AMK's file draws the hole at its tap drill)",
+     65.0),
 ]
 
 # the sweep's request: part of its memo's key

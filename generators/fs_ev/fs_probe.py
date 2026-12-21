@@ -12,7 +12,9 @@ standing on it makes the probe no longer); where an axis does, the probe's whole
 it (the axis and six on its radius, its place on a 0.5 mm grid). Parts of the
 car that are not the enclosure's never count as protection. Every row has its
 own negative control from the same rays: with the cover off, the probe must
-reach something live, or the row measured nothing and fails.
+reach something live, or the row measured nothing and fails. An insulated TS
+cable through an enclosure's wall (its `seals`) closes the hole round it:
+the probe stops on its insulation, as on the shell.
 
 Not modelled, so not probed: contacts inside a bought connector, the motors'
 terminals inside their housings, a cable's conductor inside its insulation.
@@ -34,6 +36,10 @@ ENCLOSURES = {
         "shell": ("Inverter enclosure", "TS bay lid", "TS bay front plate"),
         "box": ("Inverter enclosure", "TS bay lid (aluminium)"),
         "not_shell": ("Inverter enclosure tabs",),
+        # the motor leads leave through its walls in grommeted holes 2-3
+        # mm round them: their insulation closes the hole to the probe
+        # (an insulated cable is no live part, its conductor is not probed)
+        "seals": ("Phase cables (",),
         "cover": ("TS bay lid",),
         "live": {"AMK 2WD inverter": (
             "I1 power", "I1 gate", "I1 controller", "I2 power", "I2 gate",
@@ -120,7 +126,11 @@ def probe(d, TW, top):
             out[name] = {"pass": False, "error": "its shell or its live "
                          "parts are not in the car"}
             continue
-        mine = set(shell) | set(inside)
+        # what closes its openings without being its shell: protection,
+        # but not where the probe starts from
+        seals = [k for k, p in part.items()
+                 if E.get("seals") and p.startswith(E["seals"])]
+        mine = set(shell) | set(inside) | set(seals)
         lo, hi = _boxes(d, TW, inside, top)
         # (over what is live: a probe along a side's normal meets nothing
         # live beside it; from outside whatever encloses it)

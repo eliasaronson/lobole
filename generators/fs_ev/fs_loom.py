@@ -392,7 +392,10 @@ def loom(D, g, info):
         # tubes near it, not on the rail, which the TS cover lies on)
         ("brake light", "Firewall junction",
          [(1460.0, -228.0, 320.0), (1600.0, -215.0, 282.0),
-          (1675.0, -165.0, 270.0), (1738.0, -150.0, 265.0)],
+          (1675.0, -165.0, 270.0),
+          # (the lamp's end, its plug, at |y| 142.5 since it is HELLA's 283
+          # mm: the run comes into it from outboard)
+          (bl["x"][0] + 8.5, bl["y"][0] - 28.0, 262.0)],
          "Brake light"),
         # (up through the TS cover's pass)
         ("switches", "Firewall junction", [PASS],

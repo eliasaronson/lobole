@@ -75,6 +75,21 @@ def build_body(d, b):
     k = b["k"]
     if k == "box":
         return T.box(d, b["name"], {"x": b["x"], "y": b["y"], "z": b["z"]})
+    if k == "step":
+        # a bought part's vendor CAD (vendor_step: converted once to a
+        # BREP in the cache), turned and placed; the active part is
+        # switched back to after the conversion's scratch part
+        import vendor_step as VS
+        path = {"amk_2wd": VS.amk_2wd_step}[b["vendor"]](d)
+        d.call("set_active_part", part=d_part[0])
+        r = d.request("import_step", {
+            "path": path, "keep_origin": True, "up_axis": "none",
+            "placement": {"rotate_deg": b["rotate_deg"],
+                          "translate_mm": b["translate_mm"]}}, timeout=600)
+        if r.get("error") or (r.get("regen") or {}).get("failed"):
+            raise SystemExit(f"{b['name']}: import_step: {r}")
+        st = d.call("get_state")
+        return max(f["id"] for f in st["features"])
     if k == "rev":
         # the profile's plane holds the axis: u = e (r), v = w (z), so
         # its normal is e x w (V = N x U)
@@ -1419,12 +1434,18 @@ def zones(g, info):
          "than 75 mm under it, inside the hoop's width; ahead of the hoop "
          "as far as the RPE reaches at that height (the RPE itself: "
          "fs_sight's contained_in against the RPE's hull)"),
+        # "approximately on the centreline in rear view" places the lamp,
+        # it does not bound its length: a lamp centred on the centre line
+        # whose ends stay within 150 mm of it (HELLA's slim lamp is 283
+        # long; the old +-120 was a box round the 150 mm envelope it
+        # replaced). fs_systems builds it symmetric about y 0
         ("Zone T 6.3.3 brake light", "T 6.3.3",
-         {"x": (L["x_rear"], L["x_rear"] + 120.0), "y": (-120.0, 120.0),
+         {"x": (L["x_rear"], L["x_rear"] + 120.0), "y": (-150.0, 150.0),
           "z": (S.TIRE_LOADED_R_MM, pc["shoulder"][1])},
          ["Brake light (Hella 2DA 980 887-411, 24 V)"],
-         "between the wheels' centre line and the shoulder's height, about "
-         "the centre line, at the rear"),
+         "between the wheels' centre line and the shoulder's height, "
+         "centred on the centre line (its ends within 150 mm of it), at "
+         "the rear"),
         ("Zone T 11.4.3 side shutdown buttons", "T 11.4.3",
          {"x": (L["x_mh"], L["x_mh"] + 200.0), "y": (-420.0, 420.0),
           "z": (pc["head"][1] - 150.0, pc["head"][1] + 150.0)},

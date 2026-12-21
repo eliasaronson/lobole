@@ -177,7 +177,8 @@ def report(D, g, info, loom_wires, sight=None):
         "(the lid under 60 C: T 4.6.2 asks insulation only over 60 C); "
         f"the seat {gap:.0f} mm over it"))
     # --- the brake light (T 6.3.2, T 11.10.1) -------------------------------
-    lit = {"brake light": 140.0 * 18.0 / 100.0}
+    lit = {"brake light": ((info or {}).get("safety") or {}).get(
+        "brake_light", {}).get("lit_cm2", 0.0)}
     dv = (info or {}).get("dv") or {}
     for k, lamp in (("ASSI left", (dv.get("assi") or {}).get("L")),
                     ("ASSI right", (dv.get("assi") or {}).get("R")),
@@ -186,8 +187,8 @@ def report(D, g, info, loom_wires, sight=None):
             lit[k] = lamp["lit_cm2"]
     rows.append(R.report("T 11.10.1", all(v >= 15.0 for v in lit.values()),
                          {"lit_cm2": lit},
-        "HELLA 2DA 980 887-411's lit area ASSUMED 140 x 18 mm (the "
-        "lamp's envelope less its housing; not on HELLA's sheet); each "
+        "HELLA 2DA 980 887-411's lit area ASSUMED its lens's 203 x 19 mm "
+        "(the outline between its end caps; not on HELLA's sheet); each "
         "ASSI's tube lens as seen from its side (diameter x height, "
         "fs_dv.ASSI), black foot and cap"))
     # --- the junction box's LV side ---------------------------------------

@@ -211,3 +211,111 @@ def ohlins_breps(d):
             d.call("delete_part", part=tmp)
         out[half] = os.path.abspath(brep)
     return out
+
+
+# AMK's STEP of the R25 4Q inverter (amk-motion.com FSE R25 documentation,
+# step-file_inverter_47541_4q_r25.zip): the 4WD kit, product 47541, is
+# two of the 2WD kit, product 47540 (one cold plate 339 x 180 x 20 and two
+# inverters on one face of it), the second turned over under the plate.
+# The car carries a 2WD kit each side: 47540 alone, in its own frame.
+AMK_INV = {
+    "src": os.path.join(VENDOR, "amk_fse_r25", "step",
+                        "47541_KW26-S5-FSE-4Q_R25.stp"),
+    "url": "https://www.amk-motion.com/amk-dokucd/dokucd/en/content/"
+           "resources/pdf-dateien/fse/r25/"
+           "step-file_inverter_47541_4q_r25.zip",
+    "assembly": "47541", "kit": "47540",
+    # the kit's products left out of the car's copy, each drawn instead as
+    # its box in the file (fs_systems.INV_STEP["boxes"]): the controller
+    # boards (47982, ~15 000 faces each with their components), the power
+    # modules (47534, ~7 000), the blocks over them (47501, ~5 000), the
+    # side connector blocks (47500, ~4 000), the busbar (47535, ~3 400)
+    # and the DC link (46275-V30, ~2 200): 69 000 of the kit's 71 000
+    # faces. An assembly's fastener search reads every face of the parts
+    # it passes near (the app's FaceSnapPoints, once a face): on the full
+    # kit one LV plate screw did not answer in five minutes, with the
+    # blocks, busbar and DC link still in it in 82 s
+    "boxed": ("47982", "47534", "47500", "47501", "46275-V30", "47535"),
+}
+
+
+def _product_defs(ents):
+    """{product_definition id: its product's name}."""
+    prod = {k: re.match(r"PRODUCT\('([^']*)'", v).group(1)
+            for k, v in ents.items() if v.startswith("PRODUCT(")}
+    pdf = {k: _refs(v)[-1] for k, v in ents.items()
+           if v.startswith("PRODUCT_DEFINITION_FORMATION")}
+    return {k: prod.get(pdf.get(_refs(v)[0]), "?") for k, v in ents.items()
+            if v.startswith("PRODUCT_DEFINITION(")}
+
+
+def drop_usages(src, dst, uses):
+    """Write `src` to `dst` without the uses of product `child` in
+    product `parent` for each (parent, child) of `uses` (each
+    NEXT_ASSEMBLY_USAGE_OCCURRENCE, the shape definition naming it and the
+    placement naming that): a child dropped from its only parent is then a
+    root of its own, in its own frame; one dropped from the root goes.
+    Returns how many uses went."""
+    ents, order, head = _parse(src)
+    pd = _product_defs(ents)
+    gone = set()
+    for parent, child in uses:
+        g = {k for k, v in ents.items()
+             if v.startswith("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+             and [pd.get(r) for r in _refs(v)[:2]] == [parent, child]}
+        if not g:
+            raise SystemExit(f"{src}: no use of {child} in {parent}")
+        gone |= g
+    pds = {k for k, v in ents.items()
+           if v.startswith("PRODUCT_DEFINITION_SHAPE")
+           and set(_refs(v)) & gone}
+    cdsr = {k for k, v in ents.items()
+            if v.startswith("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+            and set(_refs(v)) & pds}
+    drop = gone | pds | cdsr
+    # a child dropped from every use it had would be read as a root of its
+    # own: unless it is the kit kept whole (a root on purpose), its shape
+    # goes too (its shape definition's link to its representation), so
+    # the reader finds nothing to place
+    kept_roots = {c for p_, c in uses if p_ == uses[0][0]}
+    used = {pd.get(_refs(v)[1]) for k, v in ents.items()
+            if v.startswith("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+            and k not in gone}
+    orphan = {c for _, c in uses} - kept_roots - used
+    odefs = {k for k, n in pd.items() if n in orphan}
+    opds = {k for k, v in ents.items()
+            if v.startswith("PRODUCT_DEFINITION_SHAPE")
+            and set(_refs(v)) & odefs}
+    drop |= {k for k, v in ents.items()
+             if v.startswith("SHAPE_DEFINITION_REPRESENTATION")
+             and _refs(v) and _refs(v)[0] in opds}
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + ".tmp"
+    txt = open(src, encoding="latin-1").read()
+    with open(tmp, "w", encoding="latin-1") as f:
+        i = txt.index("DATA;") + len("DATA;")
+        f.write(txt[:i] + "\n")
+        for e in order:
+            if e not in drop:
+                f.write(f"#{e} = {ents[e]} ;\n")
+        f.write("ENDSEC;\nEND-ISO-10303-21;\n")
+    os.replace(tmp, dst)
+    return len(gone)
+
+
+def amk_2wd_step(d=None):
+    """The 2WD kit (AMK_INV["kit"]) as a STEP in the cache, written once
+    from AMK's 4WD file: the kit's two uses in the 4WD kit dropped (so it
+    is a root of its own, in its own frame) and its boxed products
+    (AMK_INV["boxed"]) left out. Imported as it is, a body a solid with
+    AMK's colours (~90 solids, ~2 300 faces). None when AMK's file is not
+    in scratch (the inverter is then drawn)."""
+    src = AMK_INV["src"]
+    if not os.path.exists(src):
+        return None
+    step = os.path.join(CACHE, f"amk_kw26_2wd_{SPLIT_VERSION}_lean.step")
+    if not os.path.exists(step) or os.path.getmtime(step) < \
+            os.path.getmtime(src):
+        drop_usages(src, step, [(AMK_INV["assembly"], AMK_INV["kit"])]
+                    + [(AMK_INV["kit"], b) for b in AMK_INV["boxed"]])
+    return os.path.abspath(step)
