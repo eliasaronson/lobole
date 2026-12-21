@@ -187,18 +187,22 @@ strip cannot give to a sphere of R262.
   a hyperbola, or that trims the section curve to the faces' boxes before
   it.
 
-### A ball standing on a face cannot be cut by its own copy
+### A ball cannot be cut by its own copy less a cylinder
 
-- **Symptom:** a ball that touches a block at one point, less or united with
-  an exact copy of the pair, is refused; so is a ball with the same ball less
-  a cylinder beside its middle. The booleans used to be kept wrong
-  (`tests/test_boolean_volume.cpp`).
-- **Cause:** not traced further than the kernel: the two spheres' faces, with
-  an edge or a vertex on one of them away from the seam, are not found to be
-  the same surface, and the result holds both.
+- **Symptom:** a ball and the same ball less a cylinder beside its middle
+  (`tests/test_boolean_volume.cpp`, "Two balls that share their surface
+  are not kept as if apart"): the union, the intersection and the cut are
+  each refused. The booleans used to be kept wrong.
+- **Cause:** not traced further than the kernel: the two spheres' faces,
+  with an edge on one of them away from the seam, are not found to be the
+  same surface, and the result holds both or neither. A ball standing on a
+  block, cut by an exact copy of the pair, failed the same way, and that
+  came from the point of touch kept in the block's face; a body made by
+  our booleans no longer keeps it
+  (modeling/README.md#two-shells-that-touch-keep-nothing-of-each-other).
 - **Where:** OpenCASCADE's `BOPAlgo_PaveFiller` and `BOPAlgo_Builder`.
-- **Likely fix:** a kernel patch, or a sphere built with its seam through the
-  point of contact, as a revolve's cut turns its seam out of the way.
+- **Likely fix:** a kernel patch, or a sphere built with its seam through
+  the cut's edge, as a revolve's cut turns its seam out of the way.
 
 ## Interchange
 

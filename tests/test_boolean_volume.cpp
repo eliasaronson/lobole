@@ -840,6 +840,30 @@ TEST_CASE("An intersection does not lose one of its solids", "[boolean]") {
   RefusedOrRight(BooleanOp::Subtract, a, b, 0.0);
 }
 
+// The same pair made as a body is, by a union: the block's face under the
+// ball's pole kept the point of touch as an INTERNAL vertex, and with it
+// every boolean of the pair with an exact copy lost the ball or kept both
+// copies of it, and was refused. The union leaves no such point
+// (docs/modeling/README.md#two-shells-that-touch-keep-nothing-of-each-other),
+// and each is built, and right.
+TEST_CASE("A ball standing on a block is cut by its own copy", "[boolean]") {
+  const auto pair = [] {
+    const CheckedBoolean made = CheckedBooleanNamed(
+        "Pair", BooleanOp::Union, "Ball", Ball(0, 0, 0, 5), ElementMap{},
+        Box(-10, -10, -15, 20, 20, 10), ElementMap{}, 9);
+    INFO(made.refusal << made.error);
+    REQUIRE(made.shape.IsValid());
+    return made.shape;
+  };
+  const double want = 4000.0 + 4.0 / 3.0 * M_PI * 125.0;
+  const CADShape a = pair(), b = pair();
+  REQUIRE(a.SolidCount() == 2);
+  CHECK_THAT(a.Volume(), WithinRel(want, 1e-9));
+  CHECK_FALSE(RefusedOrRight(BooleanOp::Intersect, a, b, want));
+  CHECK_FALSE(RefusedOrRight(BooleanOp::Union, a, b, want));
+  CHECK_FALSE(RefusedOrRight(BooleanOp::Subtract, a, b, 0.0));
+}
+
 // A cone, two blocks and a bar that share edges and faces, less an exact
 // copy: 2668 of its 4364 mm3 stayed, one valid solid with every face ON the
 // tool, so no face of it lay inside.

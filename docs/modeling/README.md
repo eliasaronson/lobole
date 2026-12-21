@@ -3364,20 +3364,24 @@ tolerance it was closed at.
 A retry runs only after a result is found wrong, so a document that builds
 cleanly pays a read of the result's tolerances for it.
 
-### A cavity that touches the skin is a shell apart
+### Two shells that touch keep nothing of each other
 
 A box less a cylinder lying inside it against a wall is one solid with a
-void, and the boolean makes the void a shell of its own; but it leaves the
-line of touch in the wall's face as an INTERNAL edge, where the wall's
-triangles end on it as the cavity's do, so the exported mesh was one piece
-and a consumer that counts shells (a print check, the kernel cases) saw
-none apart. `topo::BooleanNamed` rebuilds every face that carries an
-internal edge or vertex bounding a face of ANOTHER shell of the same solid
-without it, before the result is named (`DropCavityTouches`,
-`ElementHistory.cpp`; its history is merged into the boolean's, so the face
-keeps its name). The volume and the B-Rep's validity are unchanged
-(`tests/test_boolean_volume.cpp`, "A cavity touching the outer skin along a
-line meshes apart from it"; `solidcore/booleans/17439-cylinder-cavity-*`).
+void, and a ball standing on a block is two solids of one body; the
+boolean gives each its own shell, but leaves the line or the point of
+touch in the face it lies on as an INTERNAL edge or vertex. Against the
+cavity, the wall's triangles ended on the line as the cavity's did, so the
+exported mesh was one piece and a consumer that counts shells (a print
+check, the kernel cases) saw no void. Under the ball's pole, every boolean
+of the pair with an exact copy of it lost the ball or kept both copies, and
+was refused. `topo::BooleanNamed` rebuilds every face that carries an
+internal edge or vertex bounding a face of ANOTHER shell without it, before
+the result is named (`DropTouchesOfOtherShells`, `ElementHistory.cpp`; its
+history is merged into the boolean's, so the face keeps its name). The
+volume and the B-Rep's validity are unchanged (`tests/test_boolean_volume.cpp`,
+"A cavity touching the outer skin along a line meshes apart from it" and
+"A ball standing on a block is cut by its own copy";
+`solidcore/booleans/17439-cylinder-cavity-*`).
 
 ## Bounding boxes are memoized on the shape
 
