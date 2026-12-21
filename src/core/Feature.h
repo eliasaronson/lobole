@@ -39,7 +39,7 @@ struct Appearance {
   std::optional<glm::vec3> color;
   std::optional<float> roughness; // 0..1
   std::optional<float> metallic;  // 0..1
-  // The finish (vNEXT, CADMaterials::Finish says what each is): brushing...
+  // The finish (v311, CADMaterials::Finish says what each is): brushing...
   std::optional<float> anisotropy; // 0..1
   std::optional<CADMaterials::BrushMode> brush;
   std::optional<glm::dvec3> brushAxis; // unit, in the body's own frame

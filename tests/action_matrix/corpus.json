@@ -1372,9 +1372,9 @@
       "source": "tests/golden/v310-material-5052-h32.json"
     },
     {
-      "design": "golden/vNEXT-appearance-finish",
+      "design": "golden/v311-appearance-finish",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-appearance-finish.json"
+      "source": "tests/golden/v311-appearance-finish.json"
     },
     {
       "design": "generator/gear",

@@ -1429,7 +1429,7 @@ Appearance AppearanceFromJson(const json& a) {
     ap.roughness = a.at("roughness").get<float>();
   if (a.contains("metallic"))
     ap.metallic = a.at("metallic").get<float>();
-  // The finish (vNEXT). Out of range is refused, as set_appearance refuses
+  // The finish (v311). Out of range is refused, as set_appearance refuses
   // it: a coat of 1.5 would give back more light than it gets.
   const auto unit = [&](const char* key) -> std::optional<float> {
     if (!a.contains(key))

@@ -1222,7 +1222,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
     for (const auto& f : doc.GetFeatures())
       CHECK(f->UnresolvedFaceLooks().empty());
   }
-  // vNEXT: brushing and a clear coat, on a body and on a face. Cosmetic too:
+  // v311: brushing and a clear coat, on a body and on a face. Cosmetic too:
   // each [body, appearance] must come back as it was written.
   if (expect.contains("appearance_finish")) {
     for (const auto& want : expect.at("appearance_finish")) {
