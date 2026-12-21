@@ -154,6 +154,28 @@ The viewport shades metallic-roughness PBR in `mesh.frag`; the path tracer
 reads the same values through `RTMaterial` (`RayTracingRenderer.h`), so the
 two agree.
 
+### The reflectance model
+
+One model, `src/shaders/brdf.glsl`, `#include`d by both `mesh.frag` and
+`closesthit.rchit`, so a surface reflects light the same way in both:
+
+- a **GGX lobe** (height-correlated Smith, Schlick's Fresnel) of width
+  roughness², whose reflectance at normal incidence is `reflectance`, going
+  to the base colour with `metallic`;
+- a **Lambert diffuse** that gets exactly what the lobe does not reflect
+  toward the viewer: 1 minus the lobe's total reflectance at this angle, read
+  from the table the split sum uses. `IBL.cpp` integrates the same lobe into
+  that table, so a white surface gives back all the light it gets. A rough
+  white metal does not (0.31 of it at roughness 1): light that would bounce
+  between the facets of one lobe is left out;
+- a [finish](#finishes) over them.
+
+The rig's lights have a size: half the source's half-angle widens the lobe a
+highlight is drawn with (`BRDF_KEY_ANGLE`, the 2° the still jitters its shadow
+ray over; `BRDF_SOFT_ANGLE` for fill and rim, about the width a polished
+surface's highlight had before the model was one). `specular` scales those
+highlights and nothing else.
+
 **An unknown slug is refused, never defaulted.** A default would render as a
 plausible metal while reporting no mass.
 
@@ -210,7 +232,8 @@ reads as twill's diagonal rather than a checkerboard), and the tow
 cross-section is `sin(pi * f)`, so the gaps fall out as `1 - h`. The figure
 is carried by **normal relief**, not tint: carbon's albedo is near black, and
 the look of a laminate is light running along each tow, which bending the
-shading normal across the tow produces from an isotropic BRDF. The weave
+shading normal across the tow produces from a round lobe. The resin's gloss is
+a [clear coat](#finishes) lying flat over the relief. The weave
 fades out on cut edges. Base colours and relief strengths are tuned against a
 render, not derived.
 
@@ -224,6 +247,7 @@ struct Appearance {                    // src/core/Feature.h
   std::optional<glm::vec3> color;      // LINEAR base colour
   std::optional<float> roughness;      // 0..1
   std::optional<float> metallic;       // 0..1
+  // and a finish: anisotropy, brush, brushAxis, clearcoat, clearcoatRoughness
 };
 ```
 
@@ -247,10 +271,11 @@ struct Appearance {                    // src/core/Feature.h
   its sRGB encode, so a value converted from a photograph (c^2.2) renders
   near the photograph — no extra darkening.
 
-`set_appearance {feature_id | body, color?, roughness?, metallic?}` sets it;
+`set_appearance {feature_id | body, color?, roughness?, metallic?,
+anisotropy?, brush?, brush_axis?, clearcoat?, clearcoat_roughness?}` sets it;
 no optional field clears it; a colour given as 0..255 is refused with a hint.
 `get_state` echoes it per body; the body context menu in the feature tree has
-an **Appearance** submenu.
+an **Appearance** submenu for the first three.
 
 ### A face of its own
 
@@ -262,8 +287,8 @@ and plaster inside, a painted end on a bare bar:
   the face's **element name** ([toponaming](../modeling/toponaming.md)). A
   face a later feature made — a cut's floor or wall — is still a face of the
   body, named in its `ElementMap`, so it is painted on the body's creating
-  feature too. Serialized as `face_appearance` [{`element`, `color`?,
-  `roughness`?, `metallic`?}]; stripped from the chain hash like
+  feature too. Serialized as `face_appearance` [{`element`, and the
+  appearance's fields}]; stripped from the chain hash like
   `appearance`.
 - **Resolved** at every regeneration by the same stamp
   (`Document::Regenerate`): each name is looked up in the `ElementMap` of
@@ -300,7 +325,7 @@ and plaster inside, a painted end on a bare bar:
 - **glTF/OBJ/PLY:** a colour and a PBR material on the face's sub-shape of
   the prototype shape, so the writer emits that face as its own primitive.
 
-`set_appearance {feature_id | body, element, color?, roughness?, metallic?}`
+`set_appearance {feature_id | body, element, ...}` with an appearance's fields
 paints one face; `element` is a face name from `list_elements` on that body
 (an edge is refused, as is a name that names no face). With no optional field
 it clears that face — even a stale one, which is how a stale override goes.
@@ -312,6 +337,59 @@ Not supported: a per-occurrence appearance override (the same part coloured
 differently in two places of an assembly), and image textures. A per-occurrence MATERIAL does exist (`set_occurrence_material`,
 v135): it replaces every body's material for mass, the BOM, rendering and
 STEP ([assemblies](../assemblies/README.md#configurations-per-placement)).
+
+## Finishes
+
+What was done to a surface over its colour and roughness
+(`CADMaterials::Finish`), on a material row or an
+[appearance](#appearance-override), a body's or one face's:
+
+| field | meaning | range |
+|---|---|---|
+| `anisotropy` | brushed: how far the highlight is drawn out ACROSS the strokes | 0..1, 0 = not |
+| `brush` | `linear` (strokes along the axis) or `circular` (round it) | refused otherwise |
+| `brush_axis` | the axis, in the body's own frame | a direction; default derived |
+| `clearcoat` | a clear coat's weight: lacquer, or the resin over a laminate | 0..1, 0 = none |
+| `clearcoat_roughness` | the coat's own roughness | 0..1 |
+
+Brushed sheet is `anisotropy` about 0.5; a spun or faced disc the same with
+`brush: circular`; car paint is a colour with `clearcoat: 1,
+clearcoat_roughness: 0.05` and `metallic: 0`.
+
+- **The brushing's direction needs no UVs.** `finish.glsl` derives it from the
+  object-space position, the axis and the body's local centre, so it stays
+  with the part. Linear strokes are the axis laid into the surface, and fade
+  out where the surface faces along it (a sheet's cut end); circular ones run
+  round the axis, and fade out in the middle of a disc. The default axis
+  (`CADMaterials::BrushAxis`) is the longest extent for linear strokes, and
+  for circular ones the extent farthest from the median of the three: a
+  shaft's length, a disc's thickness, Z for a cube.
+- **The lobe** gets a width along the strokes and one across
+  (`alpha * (1 ∓ anisotropy)`, Kulla and Conty). The environment map is
+  filtered for a round lobe, so the viewport and a still without bounces take
+  the mean of seven reads spread across the strokes (`brdf_tap`); a still that
+  follows bounces samples the lobe itself.
+- **The coat** is a smooth dielectric (reflectance 0.04, index 1.5) of its own
+  roughness along the unpatterned normal, over the base. It takes its Fresnel
+  share of the light going in and again of the light coming out, so the
+  whole never gives back more than it got.
+- **Viewport:** the mesh push constant is full, so a look with a finish takes
+  a row in a per-frame storage buffer (`MeshRenderer::UploadFinishes`, binding
+  6) whose index rides above the pattern id in `procMaterial.x` (`pattern +
+  8 * row`), and is drawn with a pipeline of its own: the same shader with
+  `FINISHED` set. Every other body's has none of the code in it. Ghosts and
+  glass have no finish.
+- **Still:** the row is the tail of `RTMaterial` (128 bytes).
+- **Section caps** have no finish: a cut face is neither brushed nor coated.
+  Neither glTF nor STEP export carries one.
+
+**Two material rows have one**, because the stock comes that way; the numbers
+are tuned against a render, not measured. `stainless_steel` is brushed 0.5
+along its length, as sheet and tube are sold. `carbon_fibre` is a laminate of
+roughness 0.45 under a full coat of 0.05, the clear resin it cures under. No
+other row has one: a grade is what a shop orders, a finish is what is done to
+the part. `anisotropy: 0` on the appearance takes the brushing off a turned
+or polished stainless part.
 
 ## Glass
 
@@ -362,9 +440,13 @@ A section cap of a transmissive body is drawn as glass too.
 
 ## Tests
 
+- `tests/render_finish_smoke.py` — a black ball's highlights turn a quarter
+  turn with its brushing, and a clear coat shines on a rough black block, in a
+  screenshot and in a still; refusals, undo, save and open.
 - `tools/ctest -L materials` (`tests/test_materials.cpp`) — the pattern partition,
   `PatternAxis` (a long board picks its length, a sheet its thickness, a
-  cube is deterministic), slug refusal, that glass and clear
+  cube is deterministic), `BrushAxis` and the finish's shader row, which rows
+  have a finish, slug refusal, that glass and clear
   polycarbonate, and nothing else, transmit with an IOR over 1, and that each building material has its
   density in its handbook range, a matte look, a modulus where one is
   sourced and the `NotCut` class.

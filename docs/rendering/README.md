@@ -721,15 +721,17 @@ outline still builds it on first use.
   `core/Conventions.h` (`conv::kKeyLight` & co., key intensity 1.8), written
   into the UBO by `MeshRenderer::Render`. They add at 0.5x on top of the IBL
   ambient: `ambient + 0.5 * (shadow * key + fill + rim)`. Only the key light
-  is shadowed.
+  is shadowed. A surface reflects them, and everything else, by one
+  [reflectance model](materials.md#the-reflectance-model), the still's too.
 - **IBL**: split-sum image-based lighting from a bundled studio HDRI,
   `assets/hdri/brown_photostudio_02_2k.hdr` (Poly Haven, CC0; the name is
   `RuntimePaths::kEnvironmentHdriFile`). `IBLPrecompute` runs on the CPU,
   multithreaded, and caches its result beside the HDR as `<hdr>.iblcache`:
   a 64x32 irradiance map, a 128x64 prefiltered specular map with 5 mips, and
-  a 128² BRDF LUT, uploaded by `IBLTextures` as `R16G16B16A16_SFLOAT` /
+  a 128² BRDF LUT (the reflectance model's own lobe, integrated), uploaded by `IBLTextures` as `R16G16B16A16_SFLOAT` /
   `R16G16_SFLOAT`. `IBLTextures::EnvironmentView()` is the full-resolution
-  environment, used only by the path tracer. The viewport background is a
+  environment, and `EnvTable()` the table directions are drawn from it by,
+  both used only by the path tracer. The viewport background is a
   solid clear colour from the theme, not the environment. The maps are
   sampled through the rig's `envRotation`, so the studio turns with the
   camera like the lights do.
@@ -1257,8 +1259,10 @@ renderer, and by looking at the pictures.
   call, then one projection; **`tests/offscreen_smoke.py`** — a `--headless`
   instance with its renderer up: GPU pass timing, the captures, a
   deterministic traced PNG.
-- `render_quick_smoke`, `render_still_reach_smoke`, `render_glass_smoke`
-  ([still-render.md](still-render.md)).
+- `render_quick_smoke`, `render_still_reach_smoke`, `render_glass_smoke`,
+  `render_furnace_smoke`, `render_bounce_smoke`
+  ([still-render.md](still-render.md#tests)); `render_finish_smoke`
+  ([materials.md](materials.md#tests)).
 - `remote_smoke` — the windowed screenshot path, the idle throttle's RPC
   wake, and the spare swapchain image.
 - **`tests/startup_failure_smoke.py`** — the device ladder through

@@ -118,6 +118,7 @@ what has regressed before or what a user waits on.
 | `step/import/<file>`, `step/export/<file>` | `import_step`; `export_step` of what came in | a body count, the same every repeat; the export reads back to as many bodies |
 | `render/first-capture/<fixture>` | in a fresh `--headless` instance with its renderer up, each repeat: open, then the first `screenshot`, which projects the scene lazily | a "… synced" line was logged |
 | `render/passes/<fixture>` | `frame_stats {renders: N}`, after an untimed `{reset}` | GPU pass times present |
+| `render/still/<fixture>` | `render_still` at 1280x720, 64 samples, `bounces` 0 and then the default, the scene's meshes already kept | the still's log line was found, which gives the trace apart from the rest |
 | `assembly/engine` | `solve_assembly`, then the no-pair `interference` sweep with no deadline | no errored mate, no clash, the sweep not truncated |
 | `motion/hinge-swing` | `run_motion_study {recompute}` of the hinge box's 0-180° swing | clean, as the saved result is |
 | `cam/chess-board` | `cam_toolpath` of every setup of the board's job | per-operation move counts equal to the fixture's |

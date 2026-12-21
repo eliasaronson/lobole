@@ -883,6 +883,31 @@ def _passes(fx):
         set=FIXTURES[fx].set, estimate_s=20, setup_s=10)
 
 
+def _still(fx):
+    def setup(ctx):
+        path = ctx.working_copy()
+        ctx.call("open_project", path=path)
+        r = ctx.call("render_still", path=os.path.join(ctx.work, "warm.png"),
+                     width=64, height=64, samples=1)
+        if not r.get("ok"):
+            raise RuntimeError(f"no path-traced still: {r.get('error')}")
+
+    def body(ctx):
+        for label, extra in (("bounces_0", {"bounces": 0}), ("default", {})):
+            mark = ctx.log_mark()
+            ctx.timed(label, "render_still",
+                      path=os.path.join(ctx.work, "still.png"), width=1280,
+                      height=720, samples=64, **extra)
+            m = re.search(r"Render: still .* trace (\d+)", ctx.log_since(mark))
+            ctx.expect(m is not None, "no \"Render: still\" line was logged")
+            ctx.note(f"{label}_trace_ms", float(m.group(1)) if m else None)
+
+    return Workload(
+        f"render/still/{fx}", f"path-traced stills of {fx}: without bounces "
+        "and at the default", "renders", body, setup, fixture=fx,
+        set=FIXTURES[fx].set, estimate_s=20, setup_s=10)
+
+
 # assembly / motion / cam / fem ---------------------------------------------
 
 def _open_copy(ctx):
@@ -1210,6 +1235,8 @@ def _all():
         rows.append(_first_capture(fx))
     for fx in RENDER_FIXTURES:
         rows.append(_passes(fx))
+    for fx in RENDER_FIXTURES:
+        rows.append(_still(fx))
     rows.append(Workload(
         "assembly/engine", "solve_assembly, then the no-pair interference "
         "sweep, on the engine", "headless", _assembly_body, _assembly_setup,

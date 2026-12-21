@@ -22,6 +22,7 @@ picture of the model at a chosen size, in one of two modes:
 | `mode` | `path` \| `quick` | `path` |
 | `fit` | frame the model for THIS picture's aspect first | false |
 | `samples` | path samples per pixel | 512 |
+| `bounces` | path only: how many times light may bounce between surfaces, 0-16 ([light between surfaces](#light-between-surfaces)) | 3 |
 | `seed` | RNG seed; (scene, samples, seed) reproduces the image | 1 |
 | `ground` | shadow-catcher ground plane | true |
 | `backdrop` | `studio` \| `environment` \| `sky` ([backdrops](#backdrops)) | `studio` |
@@ -100,7 +101,7 @@ list (3840x2160 down to 640x480, default 1920x1080), a mode choice, an
 Outlines checkbox, a progress bar and Cancel; quick adds the supersampling
 and a Line weight slider (0.25-4 px of the still, starting at the viewport's
 width, disabled with Outlines off), path a sample slider (16-1024, default
-512) and the ground and backdrop choices. The dialog keeps its choices for
+512), a Bounces slider (0-8, default 3) and the ground and backdrop choices. The dialog keeps its choices for
 the session. On a device without ray tracing it opens anyway, with "Path
 traced" disabled, its tooltip saying why, and quick forced.
 
@@ -172,19 +173,25 @@ each.
 accumulation image, 2 camera/light UBO, 3 `GeometryInfo[]` SSBO, 4
 `RTMaterial[]` SSBO, 5-7 the IBL irradiance / prefilter / BRDF maps (shared
 with the raster viewport, so the two agree on lighting), 8 the full-resolution
-environment, 9 the `rgba32ui` outline G-buffer. Closest-hit reaches each
+environment, 9 the `rgba32ui` outline G-buffer, 10 the table environment
+directions are drawn from. The payload, the uniform block and what the stages
+share are `src/shaders/still.glsl`, which all five include. Closest-hit reaches each
 body's vertex and index data through `GL_EXT_buffer_reference2` addresses in
 `GeometryInfo[gl_InstanceCustomIndexEXT]`, so there are no descriptor arrays;
 `std430` float/uint references with stride 4 match the 6-float `Vertex3D`.
-The shaders compile with `glslc --target-env=vulkan1.2`. Raygen push
+The shaders compile with `glslc --target-env=vulkan1.2`. Push
 constants: `sampleIndex`, `frameSeed`, `auxPass`, `auxRow0`, `auxHeight`.
 
-**Shading.** Raygen jitters each camera ray (free anti-aliasing) and seeds a
-PCG RNG per pixel and sample. Closest-hit shades with the body's material:
-the key light with a cone-jittered shadow ray (soft shadows), unshadowed fill
-and rim, one cosine-weighted AO ray, and split-sum IBL ambient. Near-mirror
-surfaces (roughness below 0.15) blend in the full-resolution environment for
-crisp reflections.
+**Shading.** Raygen jitters each camera ray (free anti-aliasing) and follows
+the path; closest-hit shades each surface with the
+[reflectance model](materials.md#the-reflectance-model) the viewport uses, by
+the light it is given directly, and hands raygen the next ray.
+
+**Random numbers.** A pixel's samples are spread evenly over each choice a
+path makes (where in the pixel, where on the key, which way on) instead of
+thrown at it: Sobol points, shuffled and scrambled by a hash of the pixel,
+the seed and the choice (`nextPair` in `still.glsl`, Burley 2020). The same
+seed gives the same file.
 
 **The still is lit as the viewport is.** It takes the viewport's
 [light rig](README.md#the-light-rig) for the same camera — key 40° to the
@@ -194,6 +201,82 @@ viewpoint and a still matches the screen it came from, Lock lights to model
 included. The rig began as the still's own: the viewport's old world-fixed
 key sat close to the home view direction, which flattened a traced still and
 threw its shadow behind the model.
+
+### Light between surfaces
+
+`bounces` is how many times light may pass from one opaque surface to another
+before it reaches the camera. It is what lights the inside of a box by its own
+walls, and puts a red panel's colour on its neighbour. At every opaque surface
+on a path:
+
+- **the key light**, behind a shadow ray jittered over a 2° cone;
+- **the environment**, twice: one direction drawn from the map in proportion to
+  its light (`IBLPrecompute::BuildEnvTable`, an alias table over the
+  full-resolution texels), behind a shadow ray, and the path's own next ray
+  where it finds nothing in its way. The power heuristic weighs the two, so
+  the light is counted once and each kind of surface gets the way that suits
+  it;
+- **the next ray**, drawn from the reflectance model (`brdf_sample`), for the
+  light other surfaces send.
+
+What follows from the picture this has to be:
+
+- **Fill and rim** light only the surface the camera sees, unshadowed, as in
+  the viewport. They stand for no light in the scene, and further along a path
+  they would light closed rooms from nowhere.
+- **A path that has left a surface sees the lighting environment**, never the
+  studio sweep, and the ground plane is not there for it
+  (`RTInstanceMask`): the ground only shows the camera the shadow and the
+  contact darkening.
+- **Glass** does not count as a bounce; a path crosses up to eight of its
+  surfaces besides. The light sampled at a surface reaches it straight through
+  glass, tinted, so there are no caustics.
+- **Termination**: past the last bounce the path asks only whether the
+  environment is there; from the third surface on, a path that carries little
+  light ends at random and the survivors make up for it.
+- **Two biases, for the noise.** What a surface sees by way of a wide lobe is
+  taken no sharper than that lobe, up to a roughness of 0.5; and a sample's
+  light from past the first surface is clamped at a luminance of 4, twice what
+  a white wall square to the key shows. Without them the key off a polished
+  rod is white specks on dark carbon at 512 samples. A surface seen directly
+  or in a mirror keeps its polish.
+- **Rays leave the smooth surface** the vertex normals describe, not the flat
+  triangle (Hanika's shadow-terminator offset), so a coarse cylinder does not
+  shade itself in bands.
+
+An enclosed place comes out darker than without bounces: a watch movement
+behind its window, a wheel well. Without them the environment lights it as if
+nothing stood round it.
+
+### Without bounces
+
+`bounces: 0` is the cheap traced picture: the key behind its shadow ray, fill
+and rim, split-sum IBL, and one cosine-weighted AO ray of a short reach that
+darkens it. Near-mirror surfaces (roughness below 0.15) blend in the
+full-resolution environment for crisp reflections; nothing reflects another
+part. It is a hit shader of its own, compiled from the same file without
+`STILL_PATHS`, and raygen picks one of the two by the shader binding table's
+record offset, so it pays nothing for the paths. A script that renders
+hundreds of stills passes it: it is also much less noisy at few samples.
+
+### Cost
+
+The Formula Student car (4245 bodies), 1280x720, 64 samples, RTX 4060 Laptop,
+medians of 7 stills in ms:
+
+| `bounces` | the car, three-quarter: trace / still | its front wheel: trace / still |
+|---|---|---|
+| 0 | 112 / 395 | 178 / 474 |
+| 1 | 215 / 494 | 372 / 673 |
+| 3 (default) | 229 / 511 | 405 / 690 |
+| 16 | 236 / 504 | 423 / 740 |
+
+The default costs about twice the trace of `bounces: 0`, and the trace grows
+with the samples while the rest of a still does not: at the default 512
+samples it is most of the time. More than 3 bounces hardly costs more, since
+few paths live that long, and hardly shows, except inside white enclosures.
+`render/still/<fixture>` in
+[the workloads](../performance/README.md#the-workloads) keeps the history.
 
 ### Backdrops
 
@@ -443,6 +526,18 @@ The still's radiance and G-buffer readbacks use host-cached memory
 - `tests/offscreen_smoke.py` — same seed, byte-identical traced PNG.
 - `tests/render_still_reach_smoke.py`, `tests/render_glass_smoke.py` — skip
   (77) without ray tracing.
+- `tests/render_furnace_smoke.py` — the energy. `debug_still_lighting` (only
+  under `LOBOLE_ALLOW_DEBUG_CRASH=1`) gives every direction one radiance and
+  turns the rig off: a white matte and a white glossy sphere come back at that
+  radiance within 1% at 0, 1 and 16 bounces, a white metal at what its lobe
+  alone reflects (0.914 at roughness 0.5, 0.311 at 1), and a white box's floor
+  within 3% at 16 bounces. A lone matte block in the studio is as bright with
+  a bounce as without, within 3%.
+- `tests/render_bounce_smoke.py` — a white box's floor brightens with each
+  bounce, less each time; red walls tint it; outlines and bytes hold still; a
+  sectioned cavity is lit as the same half modelled; `bounces` refused out of
+  range and in quick mode.
+- `tests/test_ibl.cpp` — the table draws each texel as often as it says.
 - `tests/render_sky_smoke.py` — a sky still of a block: the top of the frame
   is sky blue and the bottom ground, where the studio still of the same view
   is neither; the reply names the derived sun and an explicit one is used as
