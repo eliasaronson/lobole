@@ -1233,13 +1233,18 @@ void RelaxSoftVias(
 // the cubic of that length (AtLength: its taut shape's ratio, or the
 // roundest of that length when that bends under the minimum); and when even
 // that bends tighter than `rMin`, arc-straight-arc of that length on the
-// largest radius that makes it, when there is one. A span already round
-// enough keeps its cubic.
+// largest radius that makes it, when there is one; and when there is none --
+// slack a run lying along its chord cannot take in the two planes of its
+// ends -- a bow out of its straight. A span already round enough keeps its
+// cubic. `fold`: the radius under which no tube follows the run, which a run
+// stating no minimum still keeps.
 hermite::Pieces ShapeAt(const hermite::Ends& e, const hermite::Span& taut,
-                        double length, double rMin, bool* met) {
+                        double length, double rMin, double fold, bool* met) {
   const auto at = hermite::AtLength(e, length, rMin, &taut);
   *met = at.met;
-  if (at.met && (rMin <= 0.0 || hermite::MinRadius(at.span) >= rMin))
+  const double rad = at.met ? hermite::MinRadius(at.span) : 0.0;
+  const double need = std::max(rMin, fold);
+  if (at.met && rad >= need)
     return {at.span};
   if (rMin > 0.0) {
     const hermite::Csc c = hermite::ArcStraightArcOfLength(e, length, rMin);
@@ -1248,6 +1253,16 @@ hermite::Pieces ShapeAt(const hermite::Ends& e, const hermite::Span& taut,
       return c.pieces;
     }
   }
+  // One that cannot keep the minimum is still the better run where it is
+  // the rounder.
+  for (const double keep : {need, std::max(rad, fold)})
+    if (keep > rad) {
+      const hermite::Csc b = hermite::BowOfLength(e, length, keep);
+      if (b.ok) {
+        *met = true;
+        return b.pieces;
+      }
+    }
   return {at.span};
 }
 
@@ -1567,6 +1582,9 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     T[n - 1] = FreeDirection(P[n - 2], P[n - 1], T[n - 2], false);
 
   const double Rmin = in.rMin;
+  // Under it no tube can be swept along the run (below). The 5 % is the
+  // swept arcs' own tolerance against the sampled curvature.
+  const double foldR = 1.05 * in.odMm / 2.0;
   std::vector<hermite::Ends> ends(n - 1);
   std::vector<hermite::Span> spans(n - 1);
   std::vector<double> taut(n - 1), reach(n - 1);
@@ -1770,13 +1788,12 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     if (!(extra > 1e-6))
       return;
     std::vector<double> rr(n - 1, 0.0), vv(n - 1, 0.0);
-    for (const size_t i : idx) {
-      rr[i] = hermite::MinRadius(spans[i]);
-      vv[i] = cf == nullptr ? 0.0 : spanViol(i, {spans[i]}, kInfinity, nullptr);
-    }
+    // Whether a span that folds may be given a step bowed sideways: only
+    // once the steps without have left the group too tight.
+    bool bows = false;
     struct Next {
       bool known = false, met = true;
-      hermite::Span shape;
+      hermite::Pieces shape;
       double r = 0.0;
       bool vKnown = false, bound = false;
       double v = 0.0;
@@ -1787,13 +1804,20 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
       Next& x = next[i];
       if (!x.known) {
         if (L <= taut[i] + 1e-9) {
-          x.shape = spans[i];
+          x.shape = {spans[i]};
         } else {
           const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
           x.met = at.met;
-          x.shape = at.span;
+          x.shape = {at.span};
         }
         x.r = x.met ? hermite::MinRadius(x.shape) : 0.0;
+        if (bows && x.r < foldR && L > taut[i] + 1e-9)
+          if (const hermite::Csc b = hermite::BowOfLength(ends[i], L, foldR);
+              b.ok) {
+            x.met = true;
+            x.shape = b.pieces;
+            x.r = b.radiusMm;
+          }
         x.known = true;
       }
       if (cf == nullptr || !x.met) {
@@ -1803,53 +1827,100 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
       if (x.vKnown && (!x.bound || x.v > stopAbove))
         return x;
       bool stopped = false;
-      x.v = spanViol(i, {x.shape}, stopAbove, &stopped);
+      x.v = spanViol(i, x.shape, stopAbove, &stopped);
       if (stopped && !(x.v > stopAbove)) {
-        x.v = spanViol(i, {x.shape}, kInfinity, nullptr);
+        x.v = spanViol(i, x.shape, kInfinity, nullptr);
         stopped = false;
       }
       x.bound = stopped;
       x.vKnown = true;
       return x;
     };
-    // (Shared in proportion to taut length, a long near-straight span took
-    // most of it, and a cubic whose ends point along its chord can only
-    // lengthen by folding back: a cusp.)
-    constexpr int kSteps = 24;
-    const double step = extra / kSteps;
-    for (int k = 0; k < kSteps; k++) {
-      size_t best = idx[0];
-      double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
-      double bestV = kInfinity, bestVj = 0.0;
-      for (const size_t j : idx) {
-        const double stopAbove =
-            cf != nullptr && std::isfinite(bestV) ? bestV + 1e-9 : kInfinity;
-        const Next at = stepOn(j, target[j] + step, stopAbove);
-        const double rj = at.r, vj = at.v;
-        double m = rj, mv = vj;
-        for (const size_t i : idx)
-          if (i != j) {
-            m = std::min(m, rr[i]);
-            mv = std::max(mv, vv[i]);
-          }
-        const bool fewer = cf != nullptr && mv < bestV - 1e-9;
-        const bool same = cf == nullptr || mv <= bestV + 1e-9;
-        if (fewer ||
-            (same && (m > bestMin * (1.0 + 1e-9) ||
-                      (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)))) {
-          best = j;
-          bestMin = m;
-          bestOwn = rj;
-          bestR = rj;
-          bestV = mv;
-          bestVj = vj;
-        }
+    const auto allocate = [&] {
+      for (const size_t i : idx) {
+        target[i] = taut[i];
+        rr[i] = hermite::MinRadius(spans[i]);
+        vv[i] =
+            cf == nullptr ? 0.0 : spanViol(i, {spans[i]}, kInfinity, nullptr);
+        next[i] = Next{};
       }
-      target[best] += step;
-      rr[best] = bestR;
-      vv[best] = bestVj;
-      next[best] = Next{};
-    }
+      // (Shared in proportion to taut length, a long near-straight span took
+      // most of it, where another could bend more gently for it.)
+      constexpr int kSteps = 24;
+      const double step = extra / kSteps;
+      for (int k = 0; k < kSteps; k++) {
+        size_t best = idx[0];
+        double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
+        double bestV = kInfinity, bestVj = 0.0;
+        for (const size_t j : idx) {
+          const double stopAbove =
+              cf != nullptr && std::isfinite(bestV) ? bestV + 1e-9 : kInfinity;
+          const Next& at = stepOn(j, target[j] + step, stopAbove);
+          const double rj = at.r, vj = at.v;
+          double m = rj, mv = vj;
+          for (const size_t i : idx)
+            if (i != j) {
+              m = std::min(m, rr[i]);
+              mv = std::max(mv, vv[i]);
+            }
+          const bool fewer = cf != nullptr && mv < bestV - 1e-9;
+          const bool same = cf == nullptr || mv <= bestV + 1e-9;
+          if (fewer ||
+              (same && (m > bestMin * (1.0 + 1e-9) ||
+                        (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)))) {
+            best = j;
+            bestMin = m;
+            bestOwn = rj;
+            bestR = rj;
+            bestV = mv;
+            bestVj = vj;
+          }
+        }
+        target[best] += step;
+        rr[best] = bestR;
+        vv[best] = bestVj;
+        next[best] = Next{};
+      }
+    };
+    const auto least = [&](const std::vector<double>& v) {
+      double m = kInfinity;
+      for (const size_t i : idx)
+        m = std::min(m, v[i]);
+      return m;
+    };
+    allocate();
+    const double need = std::max(Rmin, foldR);
+    if (idx.size() < 2 || least(rr) >= need)
+      return;
+    // As the spans are built at those lengths (ShapeAt), is one still too
+    // tight? Then the length is shared again with every span that lies along
+    // its chord free to bow for its part, and that is taken when it bends
+    // more gently (and clears as well).
+    const auto built = [&] {
+      double m = kInfinity;
+      for (const size_t i : idx) {
+        bool met = true;
+        m = std::min(
+            m, target[i] > taut[i] + 1e-6
+                   ? hermite::MinRadius(ShapeAt(ends[i], spans[i], target[i],
+                                                Rmin, foldR, &met))
+                   : hermite::MinRadius(spans[i]));
+      }
+      return m;
+    };
+    const double before = built();
+    if (before >= need)
+      return;
+    const std::vector<double> kept = target;
+    double violation = 0.0, bowed = 0.0;
+    for (const size_t i : idx)
+      violation = std::max(violation, vv[i]);
+    bows = true;
+    allocate();
+    for (const size_t i : idx)
+      bowed = std::max(bowed, vv[i]);
+    if (bowed > violation + 1e-9 || !(built() > before))
+      target = kept;
   };
 
   // Stated spans (docs/assemblies/routing.md#flexible-routes) mapped onto
@@ -1991,7 +2062,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     if (shortened[i] || target[i] > taut[i] + 1e-6) {
       out.placed = out.placed || !shortened[i];
       bool met = false;
-      shape[i] = ShapeAt(ends[i], spans[i], target[i], Rmin, &met);
+      shape[i] = ShapeAt(ends[i], spans[i], target[i], Rmin, foldR, &met);
       if (!met) {
         if (why)
           *why = "the span from " + nodes[i].label + " to " +
@@ -2001,7 +2072,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
       }
     } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
       bool met = false;
-      shape[i] = ShapeAt(ends[i], spans[i], taut[i], Rmin, &met);
+      shape[i] = ShapeAt(ends[i], spans[i], taut[i], Rmin, foldR, &met);
     }
   }
 
@@ -2076,10 +2147,9 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
   out.minAt = minAt;
   // A run bent tighter than its own radius folds through itself: no tube
   // can be swept along it (the Pipe refuses it), so it does not build --
-  // an error, where a bend under the type's minimum is a finding. The 5 %
-  // is the swept arcs' own tolerance against the sampled curvature. A span
+  // an error, where a bend under the type's minimum is a finding. A span
   // that turns back on itself (MinRadius 0) is the same fold.
-  if (!allowFold && !std::isinf(minR) && minR < 1.05 * in.odMm / 2.0) {
+  if (!allowFold && !std::isinf(minR) && minR < foldR) {
     if (why) {
       *why = (minR <= 0.0
                   ? "the run folds back on itself at ("
@@ -2093,9 +2163,8 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                   ? std::string("move a node so the run turns more gently "
                                 "there")
                   : std::string("its length cannot be placed without a "
-                                "fold (a span whose ends point along its "
-                                "chord, as between two coaxial clips, "
-                                "lengthens only by folding back): add a via "
+                                "fold (it is more than its span can bow "
+                                "sideways to take): add a via "
                                 "point off the line, or cut it shorter"));
     }
     // which turn of a stop would take it: BuildFlexible asks (FoldAdvice)
@@ -2713,10 +2782,9 @@ Check BendCheck(const Route& r, double minR, const glm::dvec3& minAt,
             : lengthMode == "taut"
                 ? std::string(": taut, no shape between its ends bends "
                               "gently enough -- move a node")
-                : std::string(": its length cannot be placed without a "
-                              "fold (a span whose ends point along its "
-                              "chord lengthens only by folding back) -- "
-                              "add a via point off the line, or cut it "
+                : std::string(": its length is more than its span can "
+                              "take on that radius, bowed sideways -- add "
+                              "a via point off the line, or cut it "
                               "shorter"));
   return c;
 }

@@ -248,12 +248,19 @@ TEST_CASE("A span that folds back reads as a fold, not as a straight",
   REQUIRE(s);
   REQUIRE(s->segments.size() == 3);
   CHECK_THAT(s->segments[1].lengthMm, WithinAbs(35.0, 0.05));
-  // All coaxial, the only place for slack is a fold: it does not build.
-  const std::vector<route::ResolvedNode> line = {
+  // All coaxial, the slack bows a span sideways. More than a span can bow for
+  // is still a fold, and does not build.
+  std::vector<route::ResolvedNode> line = {
       Port(1, {0, 0, 0}, {1, 0, 0}), Port(2, {100, 0, 0}, {1, 0, 0}),
       Port(3, {135, 0, 0}, {1, 0, 0}), Port(4, {300, 0, 0}, {-1, 0, 0})};
+  const auto bowed = Solve(slack, HoseSection(20.0), line, &why);
+  INFO(why);
+  REQUIRE(bowed);
+  CHECK_THAT(bowed->lengthMm, WithinAbs(300.0 * 1.04, 0.01));
+  CHECK(bowed->minRadiusMm >= 20.0);
+  slack.slackPct = 80.0;
   CHECK_FALSE(Solve(slack, HoseSection(20.0), line, &why));
-  CHECK_THAT(why, ContainsSubstring("folds back"));
+  CHECK_THAT(why, ContainsSubstring("fold"));
 }
 
 // friction-routing.md (the loom): a polyline's corner pinned as a via kinks
@@ -460,8 +467,7 @@ TEST_CASE("Slack goes where it bends the run least, not into a fold",
   CHECK(s->minRadiusMm > 0.5 * taut->minRadiusMm);
 
   // A via all but on the line still turns to take its share; two facing
-  // ports with nothing between have nowhere to put length but a fold, and
-  // the check says so.
+  // ports with nothing between bow sideways.
   const std::vector<route::ResolvedNode> onLine = {
       Port(1, {0, 0, 0}, {1, 0, 0}), Point(2, {300, 1, 0}),
       Port(3, {400, 1.5, 0}, {-1, 0, 0})};
@@ -470,11 +476,89 @@ TEST_CASE("Slack goes where it bends the run least, not into a fold",
   CHECK(v->checks.front().status == "pass");
   const std::vector<route::ResolvedNode> straight = {
       Port(1, {0, 0, 0}, {1, 0, 0}), Port(3, {400, 1.5, 0}, {-1, 0, 0})};
-  // (folded tighter than its own radius, no tube can follow it: it does
-  // not build, and the error says where to put a via)
-  std::string why;
-  CHECK_FALSE(Solve(slack, HoseSection(20.0), straight, &why));
-  CHECK_THAT(why, ContainsSubstring("via point off"));
+  const auto bow = Solve(slack, HoseSection(20.0), straight);
+  REQUIRE(bow);
+  CHECK(bow->checks.front().status == "pass");
+}
+
+// The car's front motor lead (OD 11.6, 43.2 mm minimum bend) at the pose where
+// its ends point along each other: 2 % of slack folded on an 11.8 mm radius,
+// where four arcs of 150 mm take it.
+TEST_CASE("A few millimetres of slack between ends in line bow the run",
+          "[route]") {
+  route::Section lead;
+  lead.odMm = 11.6;
+  lead.minBendRadiusMm = 43.2;
+  lead.formerRadiusMm = 43.2;
+  // what a real cable's shape is held to: its length, its radius all along,
+  // no corner between its pieces, and no more turning than a bow has
+  const auto check = [&](const route::Solved& s, double length) {
+    CHECK_THAT(s.lengthMm, WithinAbs(length, 0.01));
+    CHECK(s.minRadiusMm >= 43.2);
+    CHECK(s.checks.front().name == "bend_radius");
+    CHECK(s.checks.front().status == "pass");
+    double along = 0.0, turned = 0.0;
+    const auto& pts = s.branches.front().samples;
+    for (size_t i = 1; i < pts.size(); i++)
+      along += glm::length(pts[i] - pts[i - 1]);
+    CHECK_THAT(along, WithinRel(length, 0.001)); // its chords
+    for (size_t i = 2; i < pts.size(); i++) {
+      const glm::dvec3 a = pts[i - 1] - pts[i - 2], b = pts[i] - pts[i - 1];
+      const double la = glm::length(a), lb = glm::length(b);
+      if (la < 1e-9 || lb < 1e-9)
+        continue;
+      const double turn =
+          std::acos(std::clamp(glm::dot(a, b) / (la * lb), -1.0, 1.0));
+      // the chords of an arc turn by their length over its radius
+      CHECK(turn <= 0.5 * (la + lb) / 43.2 * 1.02 + 1e-6);
+      turned += turn;
+    }
+    return turned;
+  };
+  Route r = Hose();
+  for (const double slack : {0.05, 1.0, 4.0, 12.0, 40.0}) {
+    INFO(slack << " mm of slack over 200 mm");
+    r.fixedLengthMm = 200.0 + slack;
+    std::string why;
+    const auto s = Solve(r, lead,
+                         {Port(1, {0, 0, 0}, {1, 0, 0}, 0.0),
+                          Port(2, {200, 0, 0}, {-1, 0, 0}, 0.0)},
+                         &why);
+    INFO(why);
+    REQUIRE(s);
+    CHECK(check(*s, 200.0 + slack) < 2.0 * M_PI);
+    // ends that lean nowhere: it hangs, in the plane of its axis
+    double lowest = 0.0;
+    for (const glm::dvec3& p : s->branches.front().samples) {
+      CHECK_THAT(p.y, WithinAbs(0.0, 1e-6));
+      CHECK(p.z < 1e-6);
+      lowest = std::min(lowest, p.z);
+    }
+    CHECK(lowest < -std::sqrt(slack));
+  }
+  // Ends leaning a little, any way: always a run that keeps its radius, and a
+  // small move of an end is a small move of the bow.
+  glm::dvec3 last{0.0};
+  for (int k = 0; k <= 72; k++) {
+    const double a = k * M_PI / 36.0;
+    const glm::dvec3 lean(0.0, 0.12 * std::cos(a), 0.12 * std::sin(a));
+    INFO("leaning " << k * 5 << " degrees round");
+    r.fixedLengthMm = 212.0;
+    std::string why;
+    const auto s =
+        Solve(r, lead,
+              {Port(1, {0, 0, 0}, glm::dvec3(1, 0, 0) + lean, 0.0),
+               Port(2, {200, 0, 0}, glm::dvec3(-1, 0, 0) + 0.5 * lean, 0.0)},
+              &why);
+    INFO(why);
+    REQUIRE(s);
+    check(*s, 212.0);
+    const auto& pts = s->branches.front().samples;
+    const glm::dvec3 mid = pts[pts.size() / 2];
+    if (k > 0)
+      CHECK(glm::length(mid - last) < 10.0);
+    last = mid;
+  }
 }
 
 // The span's length and bending are the taut search's inner loop, worked out

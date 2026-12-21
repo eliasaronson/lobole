@@ -379,18 +379,18 @@ TEST_CASE("A stop free to turn builds where the one held folds, and turns "
   const size_t a = b.Add({0, 0, 0}, {1, 0, 0});
   const size_t z = b.Add({220, 0, 0}, {-1, 0, 0});
   b.Solve();
-  // Two facing coaxial ports with 30 mm more than the gap: held, the only
-  // place for the length is a fold.
+  // Two facing coaxial ports with 140 mm more than the gap: held, more than the
+  // run can bow for, and a fold.
   Route held = Hose();
   held.nodes = {b.Stop(1, a), b.Stop(2, z)};
-  held.fixedLengthMm = 250.0;
+  held.fixedLengthMm = 360.0;
   std::string why;
   CHECK_FALSE(b.Build(held, &why));
   CHECK_THAT(why, ContainsSubstring("fold"));
   // the fold's error says which turn would take it
   CHECK_THAT(why, ContainsSubstring("degrees toward"));
 
-  for (const double cone : {15.0, 45.0}) {
+  for (const double cone : {30.0, 45.0}) {
     DYNAMIC_SECTION("a " << cone << " degree cone") {
       Route free = held;
       free.nodes[0].swivelDeg = cone;

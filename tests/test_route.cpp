@@ -1205,8 +1205,8 @@ TEST_CASE("directions advice raises tightest bend radius and explains folds",
   CHECK_THAT(resolved.solved->minRadiusMm,
              Catch::Matchers::WithinRel(advisedR, 0.05));
 
-  // Two facing coaxial ports given extra slack fold: fold error includes the
-  // turn advice in words.
+  // Two facing coaxial ports given more slack than a bow takes fold: the
+  // error includes the turn advice in words.
   Document* inletPart = ui::PartDocById(r.state, r.partB);
   auto* inletFrame = dynamic_cast<FrameFeature*>(inletPart->GetFeature(0));
   REQUIRE(inletFrame != nullptr);
@@ -1221,8 +1221,26 @@ TEST_CASE("directions advice raises tightest bend radius and explains folds",
   outletPart->Regenerate();
   asmDoc.FindById(r.occB)->position = {220, 0, 0};
   ui::SolveActiveAssembly(r.state);
+  // (Slack a bow does take is swept along it, as the part is written.)
+  Route bow = HoseRoute(r);
+  bow.name = "Bow";
+  bow.fixedLengthMm = 230.0;
+  const uint64_t bowId = ui::AddRoute(r.state, bow, &why);
+  INFO(why);
+  REQUIRE(bowId != 0);
+  const Route& bowed = *r.state.assembly->FindRouteById(bowId);
+  REQUIRE(bowed.solved);
+  CHECK_THAT(bowed.solved->lengthMm, WithinAbs(230.0, 0.01));
+  CHECK(bowed.solved->minRadiusMm >= 30.0);
+  Document* bowPart = ui::PartDocById(r.state, bowed.partId);
+  REQUIRE(bowPart->GetBodies().size() == 1);
+  CHECK(bowPart->GetFeature(1)->GetError().empty());
+  // the wall's section, all along the cut length
+  CHECK_THAT(bowPart->GetBodies()[0].shape.Volume(),
+             Catch::Matchers::WithinRel(M_PI * (2.5 * 2.5 - 1.5 * 1.5) * 230.0,
+                                        0.002));
   Route fold = HoseRoute(r);
-  fold.fixedLengthMm = 260.0;
+  fold.fixedLengthMm = 400.0;
   CHECK(ui::AddRoute(r.state, fold, &why) == 0);
   CHECK_THAT(why, ContainsSubstring("fold"));
   CHECK_THAT(why, ContainsSubstring("turned"));
@@ -1353,10 +1371,10 @@ TEST_CASE("Stop swivel_deg and about turn within cone and round-trip",
   r.occB = asmDoc.AddOccurrence(b);
   ui::SolveActiveAssembly(r.state);
 
-  // Coaxial facing ports with slack: fixed folds, while swivel_deg = 45 turns
-  // out of the line and builds cleanly.
+  // Coaxial facing ports with more slack than a bow takes: held they fold,
+  // while swivel_deg = 45 turns out of the line and builds.
   Route h = HoseRoute(r);
-  h.fixedLengthMm = 250.0;
+  h.fixedLengthMm = 360.0;
   h.nodes[0].swivelDeg = 45.0;
   std::string why;
   const uint64_t id = ui::AddRoute(r.state, h, &why);

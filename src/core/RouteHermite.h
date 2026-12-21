@@ -135,6 +135,8 @@ struct Csc {
   bool ok = false;
   double lengthMm = 0.0;
   double radiusMm = 0.0;
+  glm::dvec3 q0{0.0}, q1{0.0}; // the straight's ends
+  glm::dvec3 d{0.0};           // and its direction
   Pieces pieces;
 };
 Csc ArcStraightArc(const Ends& e, double radiusMm);
@@ -142,5 +144,13 @@ Csc ArcStraightArc(const Ends& e, double radiusMm);
 // `minRadiusMm`, that makes it (its length grows with its radius): `ok`
 // false when even `minRadiusMm` makes it longer, or no radius reaches it.
 Csc ArcStraightArcOfLength(const Ends& e, double lengthMm, double minRadiusMm);
+// The run of length `lengthMm` that takes its slack sideways: an
+// arc-straight-arc whose straight bows out and back in four arcs of one
+// radius, on the largest radius (at least `minRadiusMm`) all its arcs keep.
+// It is what a run whose ends point nearly along its chord has: no member of
+// the cubic family leaves the chord there, so those lengthen only by folding
+// back. It bows to the side its ends lean, and downwards (-Z) when they lean
+// nowhere. `ok` false when it cannot keep `minRadiusMm`.
+Csc BowOfLength(const Ends& e, double lengthMm, double minRadiusMm);
 
 } // namespace route::hermite

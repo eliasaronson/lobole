@@ -548,17 +548,17 @@ TEST_CASE("Leaves placed again after a move are the leaves made there",
 
 TEST_CASE("A clear run that bends too tight is opened, not kept", "[route]") {
   // An S between two offset ports with 5 % slack: blind it is clear of
-  // everything and bends on about 28 mm. Under a 36 mm minimum that run
+  // everything and bends on about 43 mm. Under a 55 mm minimum that run
   // was the answer because it was clear; a steering point at its tightest
   // place, free inside the steer reach, opens it past the minimum.
-  Scene s({0, 0, 0}, {1, 0, 0}, {200, 60, 0}, {-1, 0, 0});
+  Scene s({0, 0, 0}, {1, 0, 0}, {200, 80, 0}, {-1, 0, 0});
   s.SetBlock({-1000, 5000, -10}, {10, 10, 10}); // out of the way
   s.r.slackPct = 5.0;
-  s.r.section.minBendRadiusMm = 36.0;
+  s.r.section.minBendRadiusMm = 55.0;
   std::string why;
   s.sec = route::ResolveSection(s.r, {}, &why);
   const auto blind = s.Build(nullptr);
-  REQUIRE(blind->minRadiusMm < 36.0);
+  REQUIRE(blind->minRadiusMm < 55.0);
   CHECK(Row(*blind, "bend_radius")->status == "fail");
   s.r.clearanceMm = 5.0;
   const auto field = s.Field();
@@ -566,7 +566,7 @@ TEST_CASE("A clear run that bends too tight is opened, not kept", "[route]") {
   CHECK(Row(*kept, "clearance")->status == "pass");
   INFO(Row(*kept, "bend_radius")->note);
   CHECK(Row(*kept, "bend_radius")->status == "pass");
-  CHECK(kept->minRadiusMm >= 36.0);
+  CHECK(kept->minRadiusMm >= 55.0);
   REQUIRE(kept->steered.size() == 1);
   CHECK(kept->steered[0].body.empty()); // opened for its bend, no body
   REQUIRE(kept->nodes.size() == 2);     // still the route's own two nodes

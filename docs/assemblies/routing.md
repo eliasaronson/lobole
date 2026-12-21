@@ -190,20 +190,29 @@ that family that bends least:
   tightly at their share. The extra length is then given out in 24 equal
   steps, each to the span whose taking it leaves the route's tightest
   radius largest. Each span keeps its taut shape's ratio of magnitudes,
-  scaled (regula falsi, 32-point Gauss quadrature) to its length. Shared
-  in proportion to taut length, with the via directions held, a long
-  span running along its chord took most of the slack, and a cubic whose
-  ends point along its chord can only lengthen by folding back: a cusp of
-  1-3 mm where the hose was 32-115 mm taut. Two facing ports with nothing
-  between them still have only the fold; the `bend_radius` note then says
-  so and asks for a via point off the line. (The least integral(kappa^2
+  scaled (regula falsi, 32-point Gauss quadrature) to its length, or bows
+  where that folds (below). Shared in proportion to taut length, with the
+  via directions held, a long span running along its chord took most of the
+  slack while another could have bent more gently for it. (The least integral(kappa^2
   ds) of a given length, which the first design took per span, is not
   unique either: two mirror shapes tie, and the search jumped between
   them as an end moved.)
 - **Too tight.** When that shape bends tighter than the minimum radius,
   the span takes the shape of the same length whose tightest radius is
-  largest; when even that is too tight the run is built and its
-  `bend_radius` check fails, with the place and the radius.
+  largest, then the arc-straight-arc of that length
+  ([reach](#reach)), then a bow; when none keeps the minimum the run is
+  built and its `bend_radius` check fails, with the place and the radius.
+- **A bow.** A cubic whose ends point along its chord lies in that line, and
+  lengthens only by folding back along it: 4 mm of slack over a 246 mm
+  cable folded it on an 11.8 mm radius. A real cable bows sideways, and so
+  does the span (`hermite::BowOfLength`): the straight of its
+  arc-straight-arc goes out and back in four arcs of one radius, the end
+  arcs on the radius that leaves every arc of the run as round as it can
+  be. 4 mm over 200 mm is four arcs of 148 mm. It bows to the side its ends
+  lean, with a weight of 0.05 rad downwards (-Z), so ends that lean nowhere
+  hang, and a lean passing through nothing as an end moves turns the bow
+  over instead of leaving the side to rounding. An arc of a bow turns at
+  most a quarter: past pi/2 times its straight it would be a loop.
 - **Too short.** A fixed length is judged against the shortest run that
   keeps the minimum radius ([reach](#reach)), not against the run taut:
   shorter than that is `does_not_reach`, which `add_route` refuses, naming
@@ -241,10 +250,10 @@ that family that bends least:
   held there, so a soft via near it relaxes against the turned stub, and a
   tree is solved again so a breakout's trunk runs from where its ends
   point. The node answers `z` as turned and `turned_deg`.
-- **A fold.** A span whose direction turns back on itself -- the slack a
-  span between two coaxial clips can only take by running past the second
-  and back -- has radius 0, not "straight" (`hermite::MinRadius` reads a
-  tangent that reverses between two samples as the cusp it is). So the
+- **A fold.** A span whose direction turns back on itself -- more slack
+  between two coaxial clips than a bow can take -- has radius 0, not
+  "straight" (`hermite::MinRadius` reads a tangent that reverses between
+  two samples as the cusp it is). So the
   slack goes to a span that can bend; when none can, the run does not
   build, naming where it folds and stating how turning a stop raises its
   bend radius.
@@ -2023,9 +2032,9 @@ panel `src/ui/RoutePanel.cpp`).
 - **No sag.** The flexible shape has no gravity, so the clearance below a
   long slack hose is optimistic; its clearance row says so ("without
   sag") rather than read as a plain pass.
-- **A span is planar-ish.** A cubic between two coaxial facing ports stays
-  on their axis, so slack there has nowhere to go but back along it -- a
-  fold, which does not build: give such a run a via point off the axis.
+- **A bow chooses its side by its ends alone**: it does not look for the
+  side with room. A route with `clearance_mm` is steered off what it meets;
+  one without wants a via on the side it should take.
 - **A route inside a placed-many sub-assembly** writes one part shared by
   every placement, which is right while every stop lies inside it. A route
   reaching outside belongs to the parent.
@@ -2153,7 +2162,9 @@ small move, a too-tight hose built and failing, a rigid stub of 0.
 `tests/test_route_path.cpp` also: arc-straight-arc on a quarter turn
 (its length, its pieces, the largest radius of a given length), a cut
 length between the reach and taut that builds keeping its radius, a fold
-read as a fold and the slack kept off two coaxial clips, a soft via
+read as a fold, the slack kept off two coaxial clips and bowed between
+ends in line (its length, its radius all along, no corner, and no jump as
+the ends' lean goes round), a soft via
 rounding a corner within its ball, and where a soft via is refused.
 `tests/test_route_field.cpp` (`[route]`): `Mesh::ClosestTo` against
 `DistanceTo` on a sphere and a box, inside and out; a hose with 5 % slack

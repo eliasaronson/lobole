@@ -738,15 +738,16 @@ glm::dvec3 ArcShift(const glm::dvec3& t, const glm::dvec3& d, double r) {
 
 // The arc from `a` leaving along unit t, turning to unit d on radius r, as
 // cubic pieces of at most a quarter turn each (a Hermite tangent of
-// 4 tan(phi / 4) r reproduces the circle within 0.03 % at a quarter turn).
+// 4 tan(phi / 4) r reproduces the circle within 0.03 % at a quarter turn, and
+// 64 times closer at half that), or `turn`.
 void ArcPieces(const glm::dvec3& a, const glm::dvec3& t, const glm::dvec3& d,
-               double r, Pieces& out) {
+               double r, Pieces& out, double turn = M_PI / 2.0) {
   const double th = AngleBetween(t, d);
   if (th < 1e-9)
     return;
   const glm::dvec3 n = Square(t, d);
   const glm::dvec3 c = a + r * n;
-  const int k = std::max(1, static_cast<int>(std::ceil(th / (M_PI / 2.0))));
+  const int k = std::max(1, static_cast<int>(std::ceil(th / turn)));
   const double step = th / k;
   const double m = 4.0 * std::tan(step / 4.0) * r;
   for (int i = 0; i < k; i++) {
@@ -823,6 +824,9 @@ Csc ArcStraightArc(const Ends& e, double radiusMm) {
   out.lengthMm = best;
   const glm::dvec3 q0 = e.p0 + ArcShift(t0, bestD, r);
   const glm::dvec3 q1 = e.p1 - ArcShift(bestD, t1, r);
+  out.q0 = q0;
+  out.q1 = q1;
+  out.d = bestD;
   ArcPieces(e.p0, t0, bestD, r, out.pieces);
   if (glm::length(q1 - q0) > 1e-9) {
     Span st;
@@ -879,6 +883,96 @@ Csc ArcStraightArcOfLength(const Ends& e, double lengthMm, double minRadiusMm) {
       break;
   }
   return std::abs(hi.lengthMm - lengthMm) < 1e-3 ? hi : Csc{};
+}
+
+namespace {
+
+// The half angle x of an arc whose chord is `ratio` of its length:
+// sin(x) / x = ratio, x in 0 .. pi / 2.
+double ArcOfRatio(double ratio) {
+  double lo = 0.0, hi = M_PI / 2.0;
+  for (int i = 0; i < 50; i++) {
+    const double x = 0.5 * (lo + hi);
+    (std::sin(x) > ratio * x ? lo : hi) = x;
+  }
+  return 0.5 * (lo + hi);
+}
+
+} // namespace
+
+Csc BowOfLength(const Ends& e, double lengthMm, double minRadiusMm) {
+  // A straight S bowed to a length B in four equal arcs of angle x (out,
+  // two over the top, back in) has S = 4 R sin(x), B = 4 R x. Past
+  // a quarter turn an arc (B over pi / 2 of S) it is a loop, not a bow.
+  struct Bowed {
+    Csc c;
+    double straight = 0.0, length = 0.0, radius = 0.0;
+  };
+  const auto at = [&](double r) {
+    Bowed b;
+    b.c = ArcStraightArc(e, r);
+    if (!b.c.ok)
+      return b;
+    b.straight = glm::length(b.c.q1 - b.c.q0);
+    b.length = lengthMm - (b.c.lengthMm - b.straight);
+    if (b.straight > 1e-6 && b.length > b.straight + 1e-6 &&
+        b.length < M_PI / 2.0 * b.straight)
+      b.radius = b.length / (4.0 * ArcOfRatio(b.straight / b.length));
+    return b;
+  };
+  // (A hair over, for what a cubic arc's radius is off by.)
+  constexpr double kEighth = M_PI / 4.0;
+  double r = 1.001 * std::max(minRadiusMm, 1e-3);
+  Bowed best = at(r);
+  if (best.radius < r)
+    return {};
+  // The end arcs on a larger radius leave less straight, and that a tighter
+  // bow: where the two meet, every arc of the run is as round as it can be.
+  // (Ends along the chord have no end arcs, and nothing to share.)
+  if (best.c.lengthMm - best.straight > 1e-6) {
+    double hi = best.radius;
+    for (int i = 0; i < 12 && hi - r > 0.01 * r; i++) {
+      const double m = 0.5 * (r + hi);
+      const Bowed b = at(m);
+      if (b.radius >= m) {
+        best = b;
+        r = m;
+      } else {
+        hi = m;
+      }
+    }
+  }
+  const glm::dvec3 t0 = glm::normalize(e.t0), t1 = glm::normalize(e.t1);
+  const glm::dvec3 d = best.c.d;
+  // The side: the way the ends lean out of the straight, with a little
+  // weight down, so that a lean passing through nothing as an end moves
+  // turns the bow over instead of choosing a side from rounding.
+  constexpr double kDown = 0.05; // the lean, in radians, it weighs as
+  const glm::dvec3 lean =
+      (t0 - glm::dot(t0, d) * d) - (t1 - glm::dot(t1, d) * d);
+  const glm::dvec3 n =
+      Square(d, lean + kDown * Square(d, glm::dvec3(0.0, 0.0, -1.0)));
+  const double x = ArcOfRatio(best.straight / best.length);
+  const glm::dvec3 up = std::cos(x) * d + std::sin(x) * n;
+  const glm::dvec3 down = std::cos(x) * d - std::sin(x) * n;
+  Csc out;
+  out.ok = true;
+  out.lengthMm = lengthMm;
+  out.radiusMm = best.c.lengthMm - best.straight > 1e-6
+                     ? std::min(r, best.radius)
+                     : best.radius;
+  out.q0 = best.c.q0;
+  out.q1 = best.c.q1;
+  out.d = d;
+  ArcPieces(e.p0, t0, d, r, out.pieces, kEighth);
+  glm::dvec3 p = out.q0;
+  const glm::dvec3 turns[] = {d, up, d, down, d};
+  for (int i = 0; i < 4; i++) {
+    ArcPieces(p, turns[i], turns[i + 1], best.radius, out.pieces, kEighth);
+    p += ArcShift(turns[i], turns[i + 1], best.radius);
+  }
+  ArcPieces(out.q1, d, t1, r, out.pieces, kEighth);
+  return out;
 }
 
 } // namespace route::hermite
