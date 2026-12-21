@@ -64,6 +64,7 @@
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 
 namespace {
 
@@ -777,6 +778,36 @@ TEST_CASE("An STL export writes no fuse the kernel got wrong",
     CHECK_THAT(StlVolume(path), WithinAbs(1500.0, 1e-3)); // one skin
   }
   {
+    // A ball and the same ball less a cylinder beside its middle: the
+    // kernel's fuse keeps both or neither (docs/known-bugs.md).
+    Document doc;
+    const auto add = [&](std::unique_ptr<Feature> f) {
+      doc.AddFeature(std::move(f));
+      return doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+    };
+    add(std::make_unique<SphereFeature>("Ball", glm::dvec3(10, 0, 15), 10.0));
+    const uint64_t other = add(
+        std::make_unique<SphereFeature>("Bored", glm::dvec3(10, 0, 15), 10.0));
+    const uint64_t bore = add(std::make_unique<CylinderFeature>(
+        "Bore", glm::dvec3(10, 5, 0), glm::dvec3(0, 0, 1), 5.0, 10.0));
+    add(std::make_unique<BooleanFeature>("Bored", other, bore,
+                                         BooleanOp::Subtract));
+    REQUIRE(doc.GetBodies().size() == 2);
+    double both = 0.0;
+    for (const Body& b : doc.GetBodies())
+      both += b.shape.Volume();
+    const auto r = ui::ExportPartStl(doc, path.string(), -1, 0.01);
+    REQUIRE(r);
+    // Each body whole, and the reply says which were not fused and why.
+    CHECK_THAT(r->warning, ContainsSubstring("bodies 'Ball', 'Bored'"));
+    CHECK(r->shells.watertight);
+    CHECK_THAT(StlVolume(path), WithinRel(both, 1e-2));
+  }
+  {
+    // A ball standing on a block, and a copy of the pair: their fuse is
+    // the pair once, since a union leaves no point of touch in the block's
+    // face
+    // (docs/modeling/README.md#two-shells-that-touch-keep-nothing-of-each-other).
     Document doc;
     AddBallOnBlock(doc, "Pair");
     AddBallOnBlock(doc, "Copy");
@@ -786,10 +817,9 @@ TEST_CASE("An STL export writes no fuse the kernel got wrong",
       CHECK_THAT(b.shape.Volume(), WithinAbs(4000.0 + ball, 1e-6));
     const auto r = ui::ExportPartStl(doc, path.string(), -1, 0.01);
     REQUIRE(r);
-    // Each body whole, and the reply says which were not fused and why.
-    CHECK_THAT(r->warning, ContainsSubstring("bodies 'Pair', 'Copy'"));
+    CHECK(r->warning.empty());
     CHECK(r->shells.watertight);
-    CHECK_THAT(StlVolume(path), WithinAbs(2.0 * (4000.0 + ball), 8.0));
+    CHECK_THAT(StlVolume(path), WithinAbs(4000.0 + ball, 4.0));
   }
   std::filesystem::remove(path);
 }
