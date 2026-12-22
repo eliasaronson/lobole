@@ -446,9 +446,6 @@ Ubuntu 24.04 ships 7.6; development is against 7.9. CI builds a stock
 - **A Fillet of every edge round a modelled thread** (42 rounds on
   `v173-thread-flank`), 9 s on 7.9, had not finished after 25 minutes. Its
   test skips.
-- **The pieces a near-coincident union leaves come in another order each
-  time**, so the determinism tests leave `v305-pick-counts` out; the body is
-  the same.
 
 For full parity use Ubuntu 26.04, Nix or the Flatpak.
 

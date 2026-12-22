@@ -4,6 +4,7 @@
 #include "TestPaths.h"
 #include <catch2/catch_test_macros.hpp>
 
+#include "cad/OccPatches.h"
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -20,7 +21,6 @@
 #include "core/features/WormFeature.h"
 #include "core/io/Serialization.h"
 
-#include <Standard_Version.hxx>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -167,13 +167,14 @@ std::vector<fs::path> GoldenDocuments() {
     files.push_back(entry.path());
   }
   std::sort(files.begin(), files.end());
-#if OCC_VERSION_HEX < 0x070700
-  // OpenCASCADE 7.6's boolean leaves this one's pieces in another order each
-  // time (docs/packaging/README.md#opencascade-76); the body is the same.
-  std::erase_if(files, [](const fs::path& f) {
-    return f.filename() == "v305-pick-counts.json";
-  });
-#endif
+  // A kernel without our patch (apt's, 7.6 or 7.9) registers a Shell's faces in
+  // the order of their addresses, so this one's come in another order each time
+  // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid); the
+  // body is the same.
+  if (!occpatch::Carries("occt-offset-arc-bind-order"))
+    std::erase_if(files, [](const fs::path& f) {
+      return f.filename() == "v305-pick-counts.json";
+    });
   return files;
 }
 

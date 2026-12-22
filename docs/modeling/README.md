@@ -3119,7 +3119,10 @@ On a kernel with the cap-order patch alone (or none) a feature after a
 Shell sees the same solid with its faces in another order, which mattered
 to one check: a Draft that tilted the wall of a sealed cavity through the outer wall passed
 or failed BRepCheck by face order, and is now refused every time
-([inspect](../inspect/README.md#geometry-checks)).
+([inspect](../inspect/README.md#geometry-checks)). The determinism tests
+compare bodies face by face, so on such a kernel (apt's, on both Ubuntu
+versions) they leave out `v305-pick-counts`, whose Shell comes back in
+another order each time.
 
 Their builders can also fault outright on input they should refuse.
 `ArmOccSignalHandlers` (`src/cad/CADKernel.h`, the one caller of
