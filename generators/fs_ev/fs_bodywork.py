@@ -2265,11 +2265,12 @@ def fasteners(g, P, floor=None):
                         X_FLOOR0 - SCREW_EDGE:
                     continue
                 # nor where its nut meets the coolant shield's front seal,
-                # which runs up the side panel's inner face
+                # which runs up the side panel's inner face; the cockpit
+                # surround's nut hangs into its top end from above
                 xs_, _, z_s = pl.at(*screw)
-                if nm.startswith("Side panel") and \
+                if nm.startswith(("Side panel", "Cockpit surround")) and \
                         x_seal[0] - 6.0 < xs_ < x_seal[1] + 6.0 and \
-                        z_s < SHIELD["z_top"] + 6.0:
+                        z_s < SHIELD["z_top"] + 12.0:
                     continue
                 # the tab's far corners inside the outline (its near edge
                 # may stand under the tube, past a panel's edge)
