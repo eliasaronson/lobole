@@ -35,8 +35,8 @@
 #include <thread>
 
 #if defined(__APPLE__)
+// Not <sys/sysctl.h>: its `struct proc` collides with namespace proc.
 #include <mach/mach.h>
-#include <sys/sysctl.h>
 #elif defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -325,9 +325,14 @@ uint64_t MemoryCeilingBytes() {
 #if defined(__linux__)
   return MemoryCeilingBytesUnder("/proc", "/sys/fs/cgroup");
 #elif defined(__APPLE__)
-  uint64_t bytes = 0;
-  size_t size = sizeof(bytes);
-  return sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0 ? bytes : 0;
+  mach_port_t host = mach_host_self();
+  host_basic_info_data_t info{};
+  mach_msg_type_number_t count = HOST_BASIC_INFO_COUNT;
+  const bool ok =
+      host_info(host, HOST_BASIC_INFO, reinterpret_cast<host_info_t>(&info),
+                &count) == KERN_SUCCESS;
+  mach_port_deallocate(mach_task_self(), host);
+  return ok ? info.max_mem : 0;
 #elif defined(_WIN32)
   MEMORYSTATUSEX status{};
   status.dwLength = sizeof(status);
