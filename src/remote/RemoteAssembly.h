@@ -6,6 +6,7 @@
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
 #include "remote/RpcParams.h"
+#include "ui/DisplayPose.h"
 #include <nlohmann/json.hpp>
 
 #include <memory>
@@ -63,6 +64,17 @@ struct SolveErrorRow;
 std::vector<SolveErrorRow>
 SolveErrorRowsOf(const std::vector<assembly::SolveError>& errors);
 nlohmann::json SolveErrorsJson(const ui::AppState& state);
+
+// A pose's `occurrences`, `mates`, `spins` and `routes`, read and checked
+// (docs/assemblies/README.md#display-poses): set_display_pose's, and the
+// `pose` of a render_still sub-frame. Whether the assembly has them is
+// ui::PrepareDisplayPose's to say.
+ui::DisplayPoseRequest ReadDisplayPose(const RpcParams& p);
+// What set_display_pose answers about a pose drawn with `routes`.
+struct DisplayPoseShown;
+DisplayPoseShown DisplayPoseShownOf(
+    const ui::DisplayPoseOutcome& done,
+    const std::vector<ui::DisplayPoseOutcome::StaleRoute>& routes);
 
 // One row per RPC this module dispatches (for the describe endpoint).
 std::span<const MethodDoc> AssemblyMethodDocs();

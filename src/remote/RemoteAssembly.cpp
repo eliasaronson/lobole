@@ -2191,13 +2191,10 @@ const json& ListParam(const RpcParams& p, const char* key) {
 }
 } // namespace
 
-namespace {
-DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
-                                    const ui::DisplayPoseOutcome& done);
-}
+} // namespace
 
 // Every entry read and checked, nothing shown.
-static ui::DisplayPoseRequest ReadDisplayPose(const RpcParams& p) {
+ui::DisplayPoseRequest ReadDisplayPose(const RpcParams& p) {
   ui::DisplayPoseRequest req;
   for (const json& e : ListParam(p, "occurrences")) {
     OnlyKeys(e, {"path", "occurrence", "transform"}, "occurrences");
@@ -2292,6 +2289,8 @@ static ui::DisplayPoseRequest ReadDisplayPose(const RpcParams& p) {
   return req;
 }
 
+namespace {
+
 DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
   if (!state.assembly)
     throw std::runtime_error(
@@ -2311,19 +2310,17 @@ DisplayPoseShown SetDisplayPoseRpc(ui::AppState& state, const RpcParams& p) {
   const ui::DisplayPoseOutcome done = ui::SetDisplayPose(state, req);
   // Asked to wait for the runs, and not parked (inside a batch): here.
   if (req.routes == ui::PoseRoutes::Solved)
-    while (ui::DisplayPoseRoutesSolving(state)) {
-      (void)ui::LandDisplayPoseRoutes(state);
-      if (ui::DisplayPoseRoutesSolving(state))
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-  return DisplayPoseShownOf(state, done);
+    ui::FinishDisplayPoseRoutes(state);
+  return DisplayPoseShownOf(done, ui::DisplayPoseRouteRows(state));
 }
 
-namespace {
-// The answer: what was solved, and the routes as they are drawn NOW (a
-// solve that landed since says "solved").
-DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
-                                    const ui::DisplayPoseOutcome& done) {
+} // namespace
+
+// The answer: what was solved, and the routes as they are drawn (a solve
+// that landed since says "solved").
+DisplayPoseShown DisplayPoseShownOf(
+    const ui::DisplayPoseOutcome& done,
+    const std::vector<ui::DisplayPoseOutcome::StaleRoute>& routes) {
   DisplayPoseShown out{true, done.leaves, {}, {}, {}, done.seconds};
   for (const auto& sp : done.springs) {
     DisplayPoseSpring row{sp.path,      sp.id,    sp.name,     std::nullopt,
@@ -2345,7 +2342,7 @@ DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
       row.reused = true;
     out.solved.push_back(std::move(row));
   }
-  for (const auto& r : ui::DisplayPoseRouteRows(state)) {
+  for (const auto& r : routes) {
     DisplayPoseStaleRoute row{r.path,  r.id,      r.name,      r.movedMm,
                               r.drawn, r.solving, std::nullopt};
     if (std::isfinite(r.endGapMm))
@@ -2355,6 +2352,7 @@ DisplayPoseShown DisplayPoseShownOf(const ui::AppState& state,
   return out;
 }
 
+namespace {
 // set_display_pose {routes: "solved"}: the pose shown at once, the answer
 // once every route solve asked for it has landed -- refused when another
 // pose replaced it meanwhile (its solves are dropped).
@@ -2374,7 +2372,8 @@ public:
     (void)ui::LandDisplayPoseRoutes(state);
     if (ui::DisplayPoseRoutesSolving(state))
       return Next::Wait;
-    answer = Answer(DisplayPoseShownOf(state, m_done));
+    answer =
+        Answer(DisplayPoseShownOf(m_done, ui::DisplayPoseRouteRows(state)));
     return Next::Answer;
   }
   std::string Waiting(const ui::AppState&) const override {
@@ -2384,8 +2383,6 @@ public:
 private:
   ui::DisplayPoseOutcome m_done;
 };
-} // namespace
-
 // A mate's rotational DOF is stored, and carried across this boundary, in
 // RADIANS -- `phase` on a relation is radians for the same reason, and a
 // rack's ratio is mm per radian, so degrees here would make `dof_b = ratio *

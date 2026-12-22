@@ -272,7 +272,15 @@ public:
   //   ReadbackStill -> divide by totalSamples, tone::ToDisplay
   //                  (render/ToneCurve.h, the viewport's curve), write PNG.
   //   EndStill    -> free the per-render resources.
+  // A blurred still (docs/rendering/still-render.md#motion-blur) is one still
+  // whose scene moves between its batches: AddStillOutlines at each stand,
+  // then the next scene built (BeginScene ... BuildAccelerationStructures)
+  // and MoveStill to go on in it with the light gathered so far kept. The
+  // readback then divides by every sample taken, in scene light, and draws
+  // the mean of the outlines added.
   bool BeginStill(const RTStillDesc& desc);
+  bool MoveStill(const RTStillDesc& desc); // same size as BeginStill's
+  bool AddStillOutlines();
   bool RenderBatch(uint32_t firstSample, uint32_t samplesInBatch);
   bool ReadbackStill(uint32_t totalSamples, const std::string& pngPath,
                      std::string* error = nullptr);
@@ -316,6 +324,8 @@ private:
 
   // Still-render helpers
   void DestroyStillResources();
+  bool BindStillScene(const RTStillDesc& desc);
+  void FreeStillScene();
   void TransitionImage(VkCommandBuffer cb, VkImage image,
                        VkImageLayout oldLayout, VkImageLayout newLayout,
                        VkPipelineStageFlags srcStage,
@@ -423,6 +433,9 @@ private:
   // Traces the outline G-buffer and returns the per-output-pixel edge
   // coverage in [0,1], or an empty vector when outlines are off.
   std::vector<float> TraceOutlineCoverage();
+  // AddStillOutlines' sum, and how many it holds; 0: ReadbackStill traces.
+  std::vector<float> m_stillCoverage;
+  uint32_t m_stillOutlinesAdded = 0;
   VkBuffer m_stillUBO = VK_NULL_HANDLE; // camera + light UBO
   VkDeviceMemory m_stillUBOMemory = VK_NULL_HANDLE;
   VkBuffer m_stillGeomInfo = VK_NULL_HANDLE; // GeometryInfo[] SSBO

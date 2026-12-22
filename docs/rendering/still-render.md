@@ -31,6 +31,7 @@ picture of the model at a chosen size, in one of two modes:
 | `outlines` | edges over the image, as the viewport draws them | true |
 | `supersample` | quick only: 1-4 | 2 |
 | `line_weight` | quick only: edge width in px of the output, 0.25-4 | the viewport's (1) |
+| `sub_frames` | the picture is the mean of these moments, 1-256 of them ([motion blur](#motion-blur)) | none |
 
 In quick mode `backdrop` is `viewport` (the default: the viewport's own
 colour) or `sky`, `ground` is a matte floor (default true with `sky`, false
@@ -522,6 +523,69 @@ the lines take off the same picture drawn without them, it is within 2%
 (peak) and 5% (summed across the line) of the viewport's at 2x and 4x, on
 an RTX 4060, Intel Arc and llvmpipe.
 
+## Motion blur
+
+`sub_frames` makes one picture of a scene moving while a shutter is open:
+the mean, in linear light, of the scene at moments evenly spaced over it.
+
+```
+render_still {
+  mode: "quick", backdrop: "sky", width: 1280, height: 720, path: "f.png",
+  sub_frames: [{pose:   {occurrences, mates, spins, routes},
+                camera: {eye, target, up, direction, distance}}, ...] }
+```
+
+`pose` is what [`set_display_pose`](../assemblies/README.md#display-poses)
+takes and `camera` what `set_camera` takes, moved from the camera as it
+stands before the call. Every sub-frame gives a pose, or every one a camera,
+or every one both. The answer adds `sub_frames`, their count, and `poses`,
+what `set_display_pose` answers of each.
+
+- **Nothing moves until all of it is checked.** Every pose is solved and
+  every camera read (`ui::PrepareDisplayPose`, `CameraMoved`) before the
+  first is shown, and a refusal names the sub-frame: an empty list or more
+  than 256, an unknown key, occurrence or mate, `routes: "solving"` (it
+  draws a run when it lands, and a still is drawn once), `fit` beside
+  `sub_frames`.
+- **The document is not touched**: a sub-frame is a display pose. The pose
+  shown before the call and the camera are put back when `ui::Shutter`
+  (`src/ui/Shutter.h`) goes, also after a render that failed.
+- A sky's sun that nobody placed stands where the middle sub-frame's camera
+  puts it, the same for all of them.
+
+What is averaged differs by mode:
+
+- **path**: the scene's own light, before the tone curve. The still's
+  accumulation goes on from one stand of the scene to the next
+  (`RayTracingRenderer::MoveStill`), so `samples` is shared out over the
+  sub-frames, rounded up to a multiple of their count (the answer's
+  `samples` says how many were taken). A blurred still costs one still's
+  tracing plus a scene and an outline pass a sub-frame. Outlines are the
+  mean of each stand's coverage, mixed in after the tone curve.
+- **quick**: the light the screen shows, after the tone curve, since that is
+  what the raster shaders write (`render/LinearMean.h`: sRGB decoded, a float
+  mean, encoded once). This is what averaging finished PNGs in linear light
+  gives. A highlight brighter than white was clipped before the mean, so its
+  streak is dimmer than the traced still's.
+
+Averaging the PNGs' encoded bytes instead is neither, and darkens a smear of
+bright on dark: half white and half black is 188, not 128.
+
+A quick blur sends its sub-frames through one `render::FrameStream`
+(`CaptureShutter`, `src/app/main.cpp`): the targets are made once, and the
+GPU draws one sub-frame while the next is posed and recorded. A film keeps
+one `set_display_pose` shown over its frames: putting back no pose at all
+draws the document's own again.
+
+Measured on the Formula Student car among 71 cones (4678 bodies), 1280x720
+at 2x under the sky, RTX 4060 Laptop, five consecutive film frames of 16
+sub-frames each: 0.92 s a frame in one call, against 2.2 s for a pose, a
+camera and a still a sub-frame and 1.0 s more for the client's averaging.
+What is left is mostly the CPU recording 4678 bodies' draws, so
+`supersample` moves it little. Traced, one frame of 8 sub-frames at 64
+samples, repeated: 2.2 s against 4.3 s, of which the 8 outline passes are 1.4 s (`outlines: false`
+saves them); the client's eight stills took 8 x 64 samples for it.
+
 ## Outlines on a traced still
 
 A traced still finds its edges as discontinuities in a primary-ray G-buffer
@@ -565,6 +629,13 @@ The still's radiance and G-buffer readbacks use host-cached memory
   what the lines take off their bare twin at 2x and 4x is within 10% of the
   viewport's, `outlines: false` leaves no line, and `line_weight` 2 and 0.5
   draw heavier and lighter ones.
+- `tests/render_blur_smoke.py` — `sub_frames`, quick, under the sky and
+  traced: a scene that stands still is the plain still byte for byte; a moved
+  block smears along its way and nowhere else; a part, a mate, the camera and
+  a part with the camera blur into the mean of their stills; the document,
+  undo, the pose shown and the camera are the same after a render, a refusal
+  and a file that could not be written; each bad list is refused.
+  `tests/test_linear_mean.cpp` — the mean itself.
 - `tests/offscreen_smoke.py` — same seed, byte-identical traced PNG.
 - `tests/render_still_reach_smoke.py`, `tests/render_glass_smoke.py` — skip
   (77) without ray tracing.

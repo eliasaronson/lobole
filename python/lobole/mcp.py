@@ -2984,11 +2984,10 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
           "face (select_face first).")
 
 
-@_tool("A rendered still of the model, as an image; part AND "
-       "assembly tabs. Frame with view/fit_view first. mode='quick' (the "
-       "default) is as the viewport draws it, in a second; "
-       "mode='path' is path traced (a ray-tracing GPU; busy until "
-       "done). help('render_still') has the options.",
+@_tool("An image of the part or assembly in front. "
+       "Frame it first (view, fit_view). mode 'quick': the viewport's "
+       "look; 'path': path traced (a ray-tracing GPU). "
+       "Options: help('render_still').",
        more="mode='quick': materials, lights, shadows, ambient "
        "occlusion, outlines, without sketches, gizmos or selection, "
        "supersampled `supersample` (1-4) times; outlines=False drops the "
@@ -3002,7 +3001,10 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
        "defaults from the camera and 40; quick ground is a floor that "
        "takes the shadows, on with the sky); path only: 'studio' (its "
        "default) or 'environment' (the studio HDRI); quick only: "
-       "'viewport' (its default). Optional path keeps the PNG.")
+       "'viewport' (its default). sub_frames=[{pose, camera}, ...] is "
+       "motion blur, the mean of those moments "
+       "(docs/rendering/still-render.md#motion-blur). Optional path keeps "
+       "the PNG.")
 def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  supersample: int = 2, samples: int = 512, seed: int = 1,
                  bounces: int = 3, ground: bool | None = None,
@@ -3011,14 +3013,15 @@ def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  backdrop: str | None = None,
                  sun_azimuth_deg: float | None = None,
                  sun_elevation_deg: float | None = None,
-                 fit: bool | None = None) -> Image:
+                 fit: bool | None = None,
+                 sub_frames: list | None = None) -> Image:
     out = path or os.path.join(tempfile.gettempdir(), "lobole_mcp_still.png")
     # A backdrop or sun the caller GAVE goes to the app in either mode, so a
     # quick still asked for a sky is refused there rather than quietly drawn
     # without one (CLAUDE.md, "Refuse, don't substitute").
     given = _given(backdrop=backdrop, sun_azimuth_deg=sun_azimuth_deg,
                    sun_elevation_deg=sun_elevation_deg, fit=fit,
-                   ground=ground)
+                   ground=ground, sub_frames=sub_frames)
     if mode == "quick":
         extra = {"line_weight": line_weight} if line_weight else {}
         if bounces != 3:  # asked for: the app says it is the path tracer's

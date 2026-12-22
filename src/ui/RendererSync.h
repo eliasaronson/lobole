@@ -201,6 +201,11 @@ struct StillBackground {
 // mid-morning sun, high enough for short shadows that still model the form.
 inline constexpr double kDefaultSunElevationDeg = 40.0;
 
+// Where a sky's sun stands when nobody placed it: the bearing (degrees,
+// 0-360, counter-clockwise from +X) of the studio key for this camera, over
+// the viewer's left shoulder, so the side being looked at is lit.
+double DefaultSunAzimuthDeg(const Camera& camera, bool lightsLockedToModel);
+
 // Builds the offline-render descriptor from the current app state (camera +
 // shared IBL maps) for a `width`x`height` still with the given RNG seed.
 // `outlines` is ANDed with the viewport's own outline mode, so a still draws
@@ -233,12 +238,22 @@ std::string PathTracerRefusal(const AppState& state);
 // `warning` (optional, out): non-empty when the still is a valid picture of
 // nothing — the scene's bounds fall entirely outside the camera's frustum.
 // Saved is not the same as good, and this is the difference.
+// `shutter` (optional): the still is the mean of its sub-frames in the
+// scene's light, SharedSamples(samples, its count) samples in all
+// (docs/rendering/still-render.md#motion-blur).
 bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                          uint32_t samples, const std::string& path,
                          uint32_t seed, bool groundPlane, std::string* error,
                          std::string* warning = nullptr,
                          StillBackground* background = nullptr,
-                         bool outlines = true, int bounces = 3);
+                         bool outlines = true, int bounces = 3,
+                         Shutter* shutter = nullptr);
+// The samples a blurred still takes: `samples` shared evenly by its
+// sub-frames, rounded up so each gathers as much light as the next.
+constexpr uint32_t SharedSamples(uint32_t samples, size_t subFrames) {
+  const auto n = static_cast<uint32_t>(subFrames);
+  return n == 0 ? samples : (samples / n + (samples % n != 0 ? 1 : 0)) * n;
+}
 
 // Advances an active AppState::renderJob by one step per call: a path trace
 // by one sample batch (the non-blocking counterpart of RenderStillBlocking),

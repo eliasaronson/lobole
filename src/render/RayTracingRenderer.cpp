@@ -1032,6 +1032,55 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
     vkutil::NameObject(m_device, m_auxImage, "path tracer: outline G-buffer");
   }
 
+  if (!BindStillScene(desc)) {
+    EndStill();
+    return false;
+  }
+
+  // --- Clear the accumulation image to zero, leave it in GENERAL ---
+  VkCommandBuffer cb = vkutil::BeginSingleTimeCommands(m_device, m_commandPool);
+  TransitionImage(
+      cb, m_stillImage, VK_IMAGE_LAYOUT_UNDEFINED,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+      VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkClearColorValue clear{};
+  clear.float32[0] = clear.float32[1] = clear.float32[2] = clear.float32[3] =
+      0.0f;
+  VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  vkCmdClearColorImage(cb, m_stillImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       &clear, 1, &range);
+  TransitionImage(cb, m_stillImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+                  VK_ACCESS_TRANSFER_WRITE_BIT,
+                  VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+  // The G-buffer needs no clear (the launch writes every pixel), only the
+  // layout a storage image has to be in to be written at all.
+  TransitionImage(cb, m_auxImage, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                  VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR, 0,
+                  VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+  vkutil::EndSingleTimeCommands(m_device, m_commandPool, m_graphicsQueue, cb);
+
+  m_stillActive = true;
+  LOG_INFO("Ray Tracing: BeginStill {}x{} over {} bodies", desc.width,
+           desc.height, m_instances.size());
+  return true;
+}
+
+bool RayTracingRenderer::MoveStill(const RTStillDesc& desc) {
+  if (!m_stillActive || desc.width != m_stillWidth ||
+      desc.height != m_stillHeight || m_topLevelAS.handle == VK_NULL_HANDLE ||
+      m_instances.empty())
+    return false;
+  vkDeviceWaitIdle(m_device);
+  FreeStillScene();
+  return BindStillScene(desc);
+}
+
+// What a still reads of the scene and the camera: the uniforms, the bodies,
+// the materials, and the descriptor set over them and the still's images.
+bool RayTracingRenderer::BindStillScene(const RTStillDesc& desc) {
   // --- Camera + light UBO ---
   RTUniforms u{};
   u.viewInverse = glm::inverse(desc.view);
@@ -1138,7 +1187,6 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   if (vkCreateDescriptorPool(m_device, &poolInfo, nullptr,
                              &m_rtDescriptorPool) != VK_SUCCESS) {
     LOG_ERROR("Ray Tracing: failed to create descriptor pool");
-    EndStill();
     return false;
   }
   VkDescriptorSetAllocateInfo setAlloc{
@@ -1149,7 +1197,6 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   if (vkAllocateDescriptorSets(m_device, &setAlloc, &m_rtDescriptorSet) !=
       VK_SUCCESS) {
     LOG_ERROR("Ray Tracing: failed to allocate descriptor set");
-    EndStill();
     return false;
   }
 
@@ -1221,34 +1268,6 @@ bool RayTracingRenderer::BeginStill(const RTStillDesc& desc) {
   vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()),
                          writes.data(), 0, nullptr);
 
-  // --- Clear the accumulation image to zero, leave it in GENERAL ---
-  VkCommandBuffer cb = vkutil::BeginSingleTimeCommands(m_device, m_commandPool);
-  TransitionImage(
-      cb, m_stillImage, VK_IMAGE_LAYOUT_UNDEFINED,
-      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-      VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
-  VkClearColorValue clear{};
-  clear.float32[0] = clear.float32[1] = clear.float32[2] = clear.float32[3] =
-      0.0f;
-  VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  vkCmdClearColorImage(cb, m_stillImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                       &clear, 1, &range);
-  TransitionImage(cb, m_stillImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                  VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                  VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
-                  VK_ACCESS_TRANSFER_WRITE_BIT,
-                  VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-  // The G-buffer needs no clear (the launch writes every pixel), only the
-  // layout a storage image has to be in to be written at all.
-  TransitionImage(cb, m_auxImage, VK_IMAGE_LAYOUT_UNDEFINED,
-                  VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                  VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR, 0,
-                  VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-  vkutil::EndSingleTimeCommands(m_device, m_commandPool, m_graphicsQueue, cb);
-
-  m_stillActive = true;
-  LOG_INFO("Ray Tracing: BeginStill {}x{} over {} bodies", desc.width,
-           desc.height, m_instances.size());
   return true;
 }
 
@@ -1380,6 +1399,20 @@ std::vector<float> RayTracingRenderer::TraceOutlineCoverage() {
   return coverage;
 }
 
+bool RayTracingRenderer::AddStillOutlines() {
+  if (!m_stillOutlines)
+    return true;
+  const std::vector<float> coverage = TraceOutlineCoverage();
+  if (coverage.empty())
+    return false;
+  if (m_stillOutlinesAdded == 0)
+    m_stillCoverage.assign(coverage.size(), 0.0f);
+  for (size_t i = 0; i < coverage.size(); i++)
+    m_stillCoverage[i] += coverage[i];
+  m_stillOutlinesAdded++;
+  return true;
+}
+
 bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
                                        const std::string& pngPath,
                                        std::string* error) {
@@ -1395,7 +1428,16 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
   // the G-buffer launch must not land between them.
   using Clock = std::chrono::steady_clock;
   const Clock::time_point t0 = Clock::now();
-  const std::vector<float> outline = TraceOutlineCoverage();
+  std::vector<float> outline;
+  if (m_stillOutlinesAdded > 0) {
+    outline = std::move(m_stillCoverage);
+    const float inv = 1.0f / static_cast<float>(m_stillOutlinesAdded);
+    for (float& c : outline)
+      c *= inv;
+    m_stillOutlinesAdded = 0;
+  } else {
+    outline = TraceOutlineCoverage();
+  }
   const Clock::time_point tOutline = Clock::now();
 
   const VkDeviceSize pixelBytes = 16; // rgba32f
@@ -1459,13 +1501,11 @@ bool RayTracingRenderer::ReadbackStill(uint32_t totalSamples,
 }
 
 void RayTracingRenderer::DestroyStillResources() {
+  m_stillCoverage = {};
+  m_stillOutlinesAdded = 0;
   if (m_device == VK_NULL_HANDLE)
     return;
-  if (m_rtDescriptorPool != VK_NULL_HANDLE) {
-    vkDestroyDescriptorPool(m_device, m_rtDescriptorPool, nullptr);
-    m_rtDescriptorPool = VK_NULL_HANDLE;
-    m_rtDescriptorSet = VK_NULL_HANDLE; // freed with the pool
-  }
+  FreeStillScene();
   if (m_stillImageView != VK_NULL_HANDLE) {
     vkDestroyImageView(m_device, m_stillImageView, nullptr);
     m_stillImageView = VK_NULL_HANDLE;
@@ -1485,6 +1525,14 @@ void RayTracingRenderer::DestroyStillResources() {
     vkFreeMemory(m_device, m_auxImageMemory, nullptr);
     m_auxImage = VK_NULL_HANDLE;
     m_auxImageMemory = VK_NULL_HANDLE;
+  }
+}
+
+void RayTracingRenderer::FreeStillScene() {
+  if (m_rtDescriptorPool != VK_NULL_HANDLE) {
+    vkDestroyDescriptorPool(m_device, m_rtDescriptorPool, nullptr);
+    m_rtDescriptorPool = VK_NULL_HANDLE;
+    m_rtDescriptorSet = VK_NULL_HANDLE; // freed with the pool
   }
   auto freeBuf = [&](VkBuffer& b, VkDeviceMemory& m) {
     if (b != VK_NULL_HANDLE) {

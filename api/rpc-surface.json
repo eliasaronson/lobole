@@ -333,7 +333,7 @@
   "rename_part": ["new_name", "part"],
   "rename_variable": ["name", "new_name", "scope"],
   "render_sheet": ["focus", "path", "views"],
-  "render_still": ["backdrop", "bounces", "fit", "ground", "height", "line_weight", "mode", "outlines", "path", "samples", "seed", "sun_azimuth_deg", "sun_elevation_deg", "supersample", "width"],
+  "render_still": ["backdrop", "bounces", "fit", "ground", "height", "line_weight", "mode", "outlines", "path", "samples", "seed", "sub_frames", "sun_azimuth_deg", "sun_elevation_deg", "supersample", "width"],
   "renderer_start": [],
   "report_evidence": ["detail", "rows"],
   "reset_layout": [],

@@ -75,6 +75,14 @@ inline float SrgbEncode(float linear) {
              : kSrgbScale * std::pow(v, 1.0f / kSrgbGamma) - kSrgbOffset;
 }
 
+// SrgbEncode's inverse: a display value in [0,1] -> linear display light.
+inline float SrgbDecode(float encoded) {
+  const float v = std::clamp(encoded, 0.0f, 1.0f);
+  return v <= kSrgbCutoff * kSrgbLinearSlope
+             ? v / kSrgbLinearSlope
+             : std::pow((v + kSrgbOffset) / kSrgbScale, kSrgbGamma);
+}
+
 // Radiance -> display value in [0,1].
 inline float ToDisplay(float radiance) {
   return SrgbEncode(AcesFilm(radiance * kExposure));

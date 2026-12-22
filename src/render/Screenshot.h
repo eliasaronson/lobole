@@ -34,6 +34,10 @@ struct FrameStats {
   int x = 0, y = 0, w = 0, h = 0;
 };
 
+// Fills `stats` from a tightly packed RGB8 frame, over the rect it names.
+void MeasureFrame(const std::vector<uint8_t>& rgb, uint32_t width,
+                  uint32_t height, FrameStats* stats);
+
 // `colorFinalLayout` is what the render pass leaves the readback attachment
 // in — the barrier before the copy names it as oldLayout. The windowed pass
 // ends at PRESENT_SRC_KHR (the default); an offscreen pass has no swapchain

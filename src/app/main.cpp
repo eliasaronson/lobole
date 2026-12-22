@@ -43,6 +43,7 @@
 #include "render/GpuTimer.h"
 #include "render/IBL.h"
 #include "render/IBLTextures.h"
+#include "render/LinearMean.h"
 #include "render/MeshRenderer.h"
 #include "render/OutlineRenderer.h"
 #include "render/RayTracingRenderer.h"
@@ -75,6 +76,7 @@
 #include "ui/SceneOverlays.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/SettingsWindow.h"
+#include "ui/Shutter.h"
 #include "ui/SimulationActions.h"
 #include "ui/SketchOverlay.h" // SyncUnderlays
 #include "ui/TerminalPanel.h"
@@ -88,8 +90,10 @@
 #include <chrono>
 #include <csignal>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <format>
+#include <future>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -433,20 +437,40 @@ static void AimRenderersBack(const RasterTarget& t,
 struct OutdoorStill {
   bool sky = false;
   glm::vec3 sun{0.0f, 0.0f, 1.0f};
-  uint32_t ground = 0; // the ground's mesh instance, 0 = none
+  uint32_t ground = 0;    // the ground's mesh instance, 0 = none
+  glm::vec3 centre{0.0f}; // the ground's, and its half-size, as it was made
+  float half = 0.0f;
   bool failed = false; // the sky's maps could not be built
 };
+
+// The shadow map round what the camera looks at, half as far again on every
+// side as the camera stands from it.
+static glm::vec4 OutdoorShadowFocus() {
+  const glm::vec3 target = g_Camera->GetTarget();
+  const float reach = glm::length(g_Camera->GetPosition() - target);
+  return {target, 1.5f * std::max(reach, 1e-3f)};
+}
+
+// Where the ground goes, the path tracer's catcher as a matte floor: just
+// under the scene, ten diagonals out each way. False with nothing over it.
+static bool GroundUnderScene(glm::vec3* centre, float* half) {
+  std::vector<ShadowCaster> casters;
+  glm::vec3 lo, hi;
+  if (!g_MeshRenderer->GetShadowCasters(casters, lo, hi))
+    return false;
+  const float diag = std::max(glm::length(hi - lo), 1e-3f);
+  *half = 10.0f * diag;
+  *centre = 0.5f * (lo + hi);
+  centre->z = lo.z - 0.001f * diag;
+  return true;
+}
 
 static OutdoorStill BeginOutdoorStill(const ui::AppState::RasterStill& req,
                                       SceneView& view) {
   OutdoorStill o;
   if (!req.sky && !req.ground)
     return o;
-  // The shadow map round what the camera looks at, half as far again on
-  // every side as the camera stands from it.
-  const glm::vec3 target = g_Camera->GetTarget();
-  const float reach = glm::length(g_Camera->GetPosition() - target);
-  view.shadowFocus = glm::vec4(target, 1.5f * std::max(reach, 1e-3f));
+  view.shadowFocus = OutdoorShadowFocus();
   if (req.sky) {
     // As MakeStillDesc lights a sky still, and the sky's maps are built for
     // the elevation rounded as SkyEnvironment rounds it.
@@ -473,21 +497,16 @@ static OutdoorStill BeginOutdoorStill(const ui::AppState::RasterStill& req,
     }
   }
   if (req.ground) {
-    // The path tracer's catcher, as a matte floor: just under the scene,
-    // ten diagonals out each way, the colour of the sky's own ground.
-    std::vector<ShadowCaster> casters;
-    glm::vec3 lo, hi;
-    if (g_MeshRenderer->GetShadowCasters(casters, lo, hi)) {
-      const float diag = std::max(glm::length(hi - lo), 1e-3f);
-      const float half = 10.0f * diag;
-      const glm::vec3 c = 0.5f * (lo + hi);
-      const float z = lo.z - 0.001f * diag;
+    // The colour of the sky's own ground.
+    if (GroundUnderScene(&o.centre, &o.half)) {
+      const float half = o.half;
+      const glm::vec3 c = o.centre;
       const glm::vec3 n = conv::kWorldUpF;
       std::vector<Vertex3D> quad(4);
       const glm::vec2 xy[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
       for (int i = 0; i < 4; i++) {
         quad[i].position =
-            glm::vec3(c.x + half * xy[i].x, c.y + half * xy[i].y, z);
+            glm::vec3(c.x + half * xy[i].x, c.y + half * xy[i].y, c.z);
         quad[i].normal = n;
       }
       o.ground = g_MeshRenderer->AddMesh(quad, {0, 1, 2, 0, 2, 3});
@@ -500,6 +519,29 @@ static OutdoorStill BeginOutdoorStill(const ui::AppState::RasterStill& req,
     }
   }
   return o;
+}
+
+// The next sub-frame of a blurred still: the ground under the scene as it
+// stands now, by its matrix alone, and the shadow map round the target. The
+// light holds still.
+static void MoveOutdoorStill(const OutdoorStill& o, SceneView& view) {
+  if (!o.sky && o.ground == 0)
+    return;
+  view.shadowFocus = OutdoorShadowFocus();
+  if (o.ground == 0)
+    return;
+  glm::vec3 centre;
+  float half = 0.0f;
+  g_MeshRenderer->SetInstanceVisible(o.ground, false); // not its own caster
+  const bool under = GroundUnderScene(&centre, &half);
+  g_MeshRenderer->SetInstanceVisible(o.ground, true);
+  if (!under)
+    return;
+  const float k = half / o.half;
+  glm::mat4 m(1.0f);
+  m[0][0] = m[1][1] = m[2][2] = k;
+  m[3] = glm::vec4(centre - k * o.centre, 1.0f);
+  g_MeshRenderer->SetInstanceTransform(o.ground, m);
 }
 
 static void EndOutdoorStill(const OutdoorStill& o) {
@@ -550,6 +592,142 @@ static void CompositeSky(std::vector<uint8_t>& rgb,
       }
     }
   });
+}
+
+// A picture of one colour framed nothing.
+constexpr float kOneColour = 0.995f;
+
+// A blurred quick still (docs/rendering/still-render.md#motion-blur): the
+// shutter's sub-frames through a FrameStream, so the GPU draws one while the
+// next is posed and recorded, each averaged down as a still is and then into
+// a mean in linear light. The targets are made, and the renderers aimed, once.
+static bool CaptureShutter(const RasterTarget& t,
+                           const ui::AppState::RasterStill& req, uint32_t k,
+                           const CaptureLines& lines, ui::RasterFrame* out,
+                           bool* oneColour, std::string* error) {
+  const uint32_t W = req.width * k, H = req.height * k;
+  ui::Shutter& shutter = *req.shutter;
+  shutter.Place(0); // refused before the renderers are aimed
+  AimedCapture aimed = AimRenderersAt(W, H, k, lines);
+  const OutdoorStill outdoor = BeginOutdoorStill(req, aimed.view);
+
+  render::FrameStream::Config c;
+  c.device = g_Device;
+  c.physicalDevice = g_PhysicalDevice;
+  c.queue = g_Queue;
+  c.commandPool = g_CommandPool;
+  c.renderPass = t.pass;
+  c.format = t.format;
+  c.samples = g_MSAASamples;
+  c.colorFinalLayout = t.finalLayout;
+  c.width = W;
+  c.height = H;
+  c.clear = t.clear;
+  if (req.sky)
+    c.clear.color = {{0.0f, 0.0f, 0.0f, 0.0f}}; // coverage 0: the sky's
+
+  render::LinearMean mean;
+  std::deque<SceneView> inFlight; // each frame's own, for its sky
+  std::vector<uint8_t> landed, pixels, rgb, alpha, small;
+  *oneColour = true;
+  bool ok = true;
+  {
+    render::FrameStream stream;
+    // A frame's picture into the mean, on a worker while the next is posed
+    // and recorded: one at a time, so the buffers and the mean are its own.
+    const auto addPicture = [&](SceneView view, bool bgra) {
+      const size_t n = size_t(W) * H;
+      const int red = bgra ? 2 : 0;
+      rgb.resize(n * 3);
+      alpha.resize(req.sky ? n : 0);
+      parallel::For(H, [&](size_t y) {
+        for (size_t i = y * W; i < (y + 1) * W; i++) {
+          rgb[i * 3 + 0] = pixels[i * 4 + red];
+          rgb[i * 3 + 1] = pixels[i * 4 + 1];
+          rgb[i * 3 + 2] = pixels[i * 4 + 2 - red];
+          if (req.sky)
+            alpha[i] = pixels[i * 4 + 3];
+        }
+      });
+      FrameStats stats;
+      MeasureFrame(rgb, W, H, &stats);
+      *oneColour = *oneColour && stats.dominantFraction > kOneColour;
+      if (req.sky)
+        CompositeSky(rgb, alpha, W, H, view, outdoor.sun);
+      std::string why;
+      if (!DownsampleRgb(rgb, W, H, k, &small, &why))
+        return why.empty() ? std::string("the average down failed") : why;
+      mean.Add(small);
+      return std::string();
+    };
+    std::future<std::string> adding;
+    const auto added = [&] {
+      if (!adding.valid())
+        return true;
+      if (const std::string why = adding.get(); !why.empty()) {
+        *error = why;
+        return false;
+      }
+      return true;
+    };
+    const auto collect = [&] {
+      if (!stream.Collect(&landed, error) || !added())
+        return false;
+      std::swap(landed, pixels);
+      adding = std::async(std::launch::async, addPicture, inFlight.front(),
+                          stream.Bgra());
+      inFlight.pop_front();
+      return true;
+    };
+    ok = !outdoor.failed && stream.Init(c, error);
+    try {
+      for (size_t i = 0; ok && i < shutter.Count(); i++) {
+        SceneView view = aimed.view;
+        if (i > 0) {
+          shutter.Place(i);
+          g_MeshRenderer->ClearFaceHighlight();
+          g_MeshRenderer->ClearFaceHover();
+          view =
+              SceneViewAt(aimed.view.viewport,
+                          g_Camera->GetProjectionMatrixForAspect(
+                              static_cast<float>(W) / static_cast<float>(H)));
+          MoveOutdoorStill(outdoor, view);
+          if (g_OutlineRenderer)
+            g_OutlineRenderer->SettleSilhouettes();
+        }
+        // Two in flight: one drawing, one waiting for the GPU behind it.
+        if (stream.InFlight() == 2)
+          ok = collect();
+        inFlight.push_back(view);
+        ok = ok && stream.Submit(
+                       [&](VkCommandBuffer cb, uint32_t frame) {
+                         RecordScenePrepasses(cb, frame, view);
+                       },
+                       [&](VkCommandBuffer cb, uint32_t frame) {
+                         RecordModel(cb, frame, view);
+                       },
+                       error);
+      }
+      while (ok && stream.InFlight() > 0)
+        ok = collect();
+      ok = added() && ok;
+    } catch (const std::exception& e) {
+      *error = e.what();
+      ok = false;
+    }
+  } // the frames in flight are waited for
+  EndOutdoorStill(outdoor);
+  AimRenderersBack(t, aimed.outline);
+  if (outdoor.failed)
+    *error = "the sky's lighting maps could not be built (see the log)";
+  if (!ok)
+    return false;
+  out->rgb = mean.Take();
+  out->width = req.width;
+  out->height = req.height;
+  out->factor = 1;
+  out->lineWeight = lines.rasterWidth / float(k);
+  return true;
 }
 
 // QUICK render (docs/rendering/still-render.md#quick-mode): the model as the
@@ -614,6 +792,23 @@ static bool CaptureRasterStill(const RasterTarget& t,
       }
     }
   }
+  const auto warnOneColour = [&] {
+    if (warning == nullptr)
+      return;
+    if (!warning->empty())
+      *warning += "; ";
+    *warning += "the picture is one colour: the camera frames nothing "
+                "(fit the view first, or pass fit: true)";
+  };
+  if (req.shutter != nullptr) {
+    bool oneColour = false;
+    std::string why;
+    if (!CaptureShutter(t, req, k, lines, out, &oneColour, &why))
+      return fail(why.empty() ? "the capture failed" : why);
+    if (oneColour)
+      warnOneColour();
+    return true;
+  }
   AimedCapture aimed = AimRenderersAt(W, H, k, lines);
   // Outdoors (docs/rendering/still-render.md#outdoors): the sky's light and
   // a ground, both undone below.
@@ -652,12 +847,8 @@ static bool CaptureRasterStill(const RasterTarget& t,
   out->lineWeight = lines.rasterWidth / float(k);
   // Saved is not the same as good, as for a traced still: a picture that is
   // all one colour framed nothing.
-  if (stats.dominantFraction > 0.995f && warning) {
-    if (!warning->empty())
-      *warning += "; ";
-    *warning += "the picture is one colour: the camera frames nothing "
-                "(fit the view first, or pass fit: true)";
-  }
+  if (stats.dominantFraction > kOneColour)
+    warnOneColour();
   return true;
 }
 

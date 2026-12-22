@@ -169,6 +169,7 @@ add_executable(designer_tests
     test_assembly_cut.cpp
     test_assembly_cut_push.cpp
     test_tone_curve.cpp
+    test_linear_mean.cpp
     test_shell.cpp
     test_loft.cpp
     test_rib.cpp
@@ -2037,6 +2038,16 @@ add_test(NAME render_quick_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_quick_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_quick_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
+
+# Motion blur: one still of a shutter's worth of poses, quick and (with ray
+# tracing) traced, the document left alone, the bad ones refused
+# (docs/rendering/still-render.md#motion-blur).
+add_test(NAME render_blur_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_blur_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(render_blur_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77
                      RESOURCE_LOCK gpu)
 

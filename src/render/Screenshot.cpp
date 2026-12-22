@@ -8,6 +8,7 @@
 #include "render/VulkanCommon.h"
 
 #include "common/Logger.h"
+#include "core/Parallel.h"
 
 // The ImGui test engine's capture tool writes its PNGs through stb; its copy
 // is compiled here (CMakeLists.txt). Ours go through render/PngEncode.
@@ -18,6 +19,42 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+
+void MeasureFrame(const std::vector<uint8_t>& rgb, uint32_t width,
+                  uint32_t height, FrameStats* stats) {
+  // ~10k samples over the requested rect (the viewport): enough for a
+  // stable modal-color fraction and a hash that changes when anything
+  // visible changes.
+  int rx = stats->x, ry = stats->y, rw = stats->w, rh = stats->h;
+  if (rw <= 0 || rh <= 0) {
+    rx = ry = 0;
+    rw = static_cast<int>(width);
+    rh = static_cast<int>(height);
+  }
+  rx = std::clamp(rx, 0, static_cast<int>(width) - 1);
+  ry = std::clamp(ry, 0, static_cast<int>(height) - 1);
+  rw = std::clamp(rw, 1, static_cast<int>(width) - rx);
+  rh = std::clamp(rh, 1, static_cast<int>(height) - ry);
+  const size_t total = size_t(rw) * rh;
+  const size_t stride = std::max<size_t>(1, total / 10000);
+  std::vector<uint32_t> counts(1u << 15, 0);
+  uint32_t modal = 0;
+  uint64_t h = 1469598103934665603ull;
+  size_t sampled = 0;
+  for (size_t s = 0; s < total; s += stride, sampled++) {
+    const size_t i = (size_t(ry) + s / rw) * width + rx + s % rw;
+    const uint8_t r = rgb[i * 3 + 0], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
+    const uint32_t bucket =
+        (uint32_t(r >> 3) << 10) | (uint32_t(g >> 3) << 5) | uint32_t(b >> 3);
+    modal = std::max(modal, ++counts[bucket]);
+    for (const uint8_t c : {r, g, b}) {
+      h ^= c;
+      h *= 1099511628211ull;
+    }
+  }
+  stats->dominantFraction = sampled ? float(modal) / sampled : 0.0f;
+  stats->hash = h;
+}
 
 bool CaptureScreenshot(
     VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue,
@@ -280,40 +317,8 @@ bool CaptureScreenshot(
   }
   vkUnmapMemory(device, bufferMemory);
 
-  if (stats != nullptr) {
-    // ~10k samples over the requested rect (the viewport): enough for a
-    // stable modal-color fraction and a hash that changes when anything
-    // visible changes.
-    int rx = stats->x, ry = stats->y, rw = stats->w, rh = stats->h;
-    if (rw <= 0 || rh <= 0) {
-      rx = ry = 0;
-      rw = static_cast<int>(width);
-      rh = static_cast<int>(height);
-    }
-    rx = std::clamp(rx, 0, static_cast<int>(width) - 1);
-    ry = std::clamp(ry, 0, static_cast<int>(height) - 1);
-    rw = std::clamp(rw, 1, static_cast<int>(width) - rx);
-    rh = std::clamp(rh, 1, static_cast<int>(height) - ry);
-    const size_t total = size_t(rw) * rh;
-    const size_t stride = std::max<size_t>(1, total / 10000);
-    std::vector<uint32_t> counts(1u << 15, 0);
-    uint32_t modal = 0;
-    uint64_t h = 1469598103934665603ull;
-    size_t sampled = 0;
-    for (size_t s = 0; s < total; s += stride, sampled++) {
-      const size_t i = (size_t(ry) + s / rw) * width + rx + s % rw;
-      const uint8_t r = rgb[i * 3 + 0], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
-      const uint32_t bucket =
-          (uint32_t(r >> 3) << 10) | (uint32_t(g >> 3) << 5) | uint32_t(b >> 3);
-      modal = std::max(modal, ++counts[bucket]);
-      for (const uint8_t c : {r, g, b}) {
-        h ^= c;
-        h *= 1099511628211ull;
-      }
-    }
-    stats->dominantFraction = sampled ? float(modal) / sampled : 0.0f;
-    stats->hash = h;
-  }
+  if (stats != nullptr)
+    MeasureFrame(rgb, width, height, stats);
 
   const bool ok = outputPath.empty() ||
                   png::Write(outputPath, rgb.data(), width, height, 3);
@@ -371,22 +376,28 @@ bool DownsampleRgb(const std::vector<uint8_t>& rgb, uint32_t width,
   const uint32_t w = width / factor, h = height / factor;
   const float inv = 1.0f / float(factor * factor);
   out->assign(size_t(w) * h * 3, 0);
-  for (uint32_t y = 0; y < h; y++) {
+  // A band of rows to the cores at a time, so a cancel is seen and the
+  // progress moves between bands. Each pixel is its own, so the picture does
+  // not depend on the threads.
+  constexpr uint32_t kBand = 128;
+  for (uint32_t y0 = 0; y0 < h; y0 += kBand) {
     if (cancel != nullptr && cancel->load())
       return fail("cancelled");
     if (progress != nullptr)
-      progress->store(progressShare * float(y) / float(h));
-    for (uint32_t x = 0; x < w; x++)
-      for (int c = 0; c < 3; c++) {
-        float sum = 0.0f;
-        for (uint32_t dy = 0; dy < factor; dy++)
-          for (uint32_t dx = 0; dx < factor; dx++)
-            sum += float(
-                rgb[(size_t(y * factor + dy) * width + x * factor + dx) * 3 +
-                    c]);
-        (*out)[(size_t(y) * w + x) * 3 + c] =
-            static_cast<uint8_t>(std::lround(sum * inv));
-      }
+      progress->store(progressShare * float(y0) / float(h));
+    parallel::For(std::min(kBand, h - y0), [&](size_t row) {
+      const size_t y = y0 + row;
+      for (uint32_t x = 0; x < w; x++)
+        for (int c = 0; c < 3; c++) {
+          float sum = 0.0f;
+          for (uint32_t dy = 0; dy < factor; dy++)
+            for (uint32_t dx = 0; dx < factor; dx++)
+              sum += float(
+                  rgb[((y * factor + dy) * width + x * factor + dx) * 3 + c]);
+          (*out)[(y * w + x) * 3 + c] =
+              static_cast<uint8_t>(std::lround(sum * inv));
+        }
+    });
   }
   if (cancel != nullptr && cancel->load())
     return fail("cancelled");

@@ -1231,6 +1231,7 @@ set(app_sources
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
     src/ui/DisplayPose.cpp
+    src/ui/Shutter.cpp
     src/ui/ReactionActions.cpp
     src/ui/MotionVideo.cpp
     src/ui/SequencePlayback.cpp

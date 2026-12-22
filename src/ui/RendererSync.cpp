@@ -9,6 +9,7 @@
 #include "ui/ProjectActions.h"
 #include "ui/SceneOverlays.h"
 #include "ui/SequencePlayback.h"
+#include "ui/Shutter.h"
 #include "ui/SimRunActions.h"
 #include "ui/ViewActions.h"
 
@@ -1121,6 +1122,15 @@ bool StillFramesGeometry(const RTStillDesc& desc, const glm::vec3& min,
          outNear < 8 && outFar < 8;
 }
 
+double DefaultSunAzimuthDeg(const Camera& camera, bool lightsLockedToModel) {
+  glm::vec3 k =
+      conv::StudioRig(camera.GetViewMatrix(), lightsLockedToModel).key;
+  k.z = 0.0f; // the key's direction on the ground
+  return glm::length(k) > 1e-4f
+             ? std::fmod(glm::degrees(std::atan2(k.y, k.x)) + 360.0, 360.0)
+             : 0.0;
+}
+
 RTStillDesc MakeStillDesc(AppState& state, uint32_t width, uint32_t height,
                           uint32_t seed, StillBackground& background,
                           bool outlines) {
@@ -1194,15 +1204,11 @@ RTStillDesc MakeStillDesc(AppState& state, uint32_t width, uint32_t height,
     // the studio key stands for this camera unless the caller placed it —
     // over the viewer's left shoulder, so the side being looked at is lit,
     // which is the reason the studio key stands there.
-    if (!background.sunAzimuthDeg) {
-      glm::vec3 k = desc.rig.key;
-      k.z = 0.0f; // the key's direction on the ground
-      const float len = glm::length(k);
+    if (!background.sunAzimuthDeg)
       background.sunAzimuthDeg =
-          len > 1e-4f
-              ? std::fmod(glm::degrees(std::atan2(k.y, k.x)) + 360.0, 360.0)
+          state.camera
+              ? DefaultSunAzimuthDeg(*state.camera, state.lightsLockedToModel)
               : 0.0;
-    }
     if (!background.sunElevationDeg)
       background.sunElevationDeg = kDefaultSunElevationDeg;
     const double az = glm::radians(*background.sunAzimuthDeg);
@@ -1294,7 +1300,7 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
                          uint32_t samples, const std::string& path,
                          uint32_t seed, bool groundPlane, std::string* error,
                          std::string* warning, StillBackground* background,
-                         bool outlines, int bounces) {
+                         bool outlines, int bounces, Shutter* shutter) {
   auto fail = [&](const std::string& m) {
     if (error)
       *error = m;
@@ -1307,53 +1313,76 @@ bool RenderStillBlocking(AppState& state, uint32_t width, uint32_t height,
     return std::chrono::duration<double, std::milli>(b - a).count();
   };
   const Clock::time_point t0 = Clock::now();
-  if (!SyncRayTracingScene(state, groundPlane))
-    return fail(NoSceneReason(state));
-  const Clock::time_point tScene = Clock::now();
-  if (samples == 0)
-    samples = 1;
-
+  // One stand of the scene, or each of the shutter's.
+  const size_t stands = shutter != nullptr ? shutter->Count() : 1;
+  const uint32_t total =
+      std::max(SharedSamples(std::max(samples, 1u), stands), uint32_t{1});
+  const uint32_t each = total / static_cast<uint32_t>(stands);
   StillBackground studio;
-  RTStillDesc desc = MakeStillDesc(state, width, height, seed,
-                                   background ? *background : studio, outlines);
-  desc.bounces = bounces;
-  if (warning && state.gpu.rtSceneValid &&
-      !StillFramesGeometry(desc, state.gpu.rtSceneMin, state.gpu.rtSceneMax)) {
+  StillBackground& behind = background ? *background : studio;
+  std::optional<float> uniform; // debug_still_lighting's, for every stand
+  bool framed = false;
+  double sceneMs = 0.0, traceMs = 0.0;
+  // However it ends, a throw from a stand's pose included.
+  struct EndStill {
+    RayTracingRenderer& rt;
+    ~EndStill() {
+      if (rt.IsStillActive())
+        rt.EndStill();
+    }
+  } end{*state.rayTracer};
+  for (size_t i = 0; i < stands; i++) {
+    const Clock::time_point tStand = Clock::now();
+    if (shutter != nullptr)
+      shutter->Place(i);
+    if (!SyncRayTracingScene(state, groundPlane))
+      return fail(NoSceneReason(state));
+    RTStillDesc desc =
+        MakeStillDesc(state, width, height, seed, behind, outlines);
+    desc.bounces = bounces;
+    if (i == 0)
+      uniform = desc.uniformEnvironment;
+    desc.uniformEnvironment = uniform;
+    framed =
+        framed || !state.gpu.rtSceneValid ||
+        StillFramesGeometry(desc, state.gpu.rtSceneMin, state.gpu.rtSceneMax);
+    if (!desc.irradiance)
+      return fail(desc.backdrop == StillBackdrop::Sky
+                      ? "the sky's lighting maps could not be built"
+                      : "IBL maps unavailable");
+    if (i == 0 ? !state.rayTracer->BeginStill(desc)
+               : !state.rayTracer->MoveStill(desc))
+      return fail("BeginStill failed");
+    const Clock::time_point tScene = Clock::now();
+    sceneMs += ms(tStand, tScene);
+
+    // Trace in batches so a single command buffer never runs unbounded (TDR
+    // safety); the RPC path just loops them back to back. The samples run on
+    // from stand to stand, so a scene that stands still is the plain still.
+    const uint32_t kBatch = 32;
+    const uint32_t from = static_cast<uint32_t>(i) * each;
+    for (uint32_t s = 0; s < each; s += kBatch)
+      if (!state.rayTracer->RenderBatch(from + s, std::min(kBatch, each - s)))
+        return fail("RenderBatch failed");
+    traceMs += ms(tScene, Clock::now());
+    if (shutter != nullptr && !state.rayTracer->AddStillOutlines())
+      return fail("the outlines could not be traced");
+  }
+  if (warning && !framed)
     *warning = "the camera framed no geometry — the still is the backdrop "
                "only (fit the view, then render again)";
-  }
-  if (!desc.irradiance)
-    return fail(desc.backdrop == StillBackdrop::Sky
-                    ? "the sky's lighting maps could not be built"
-                    : "IBL maps unavailable");
-  if (!state.rayTracer->BeginStill(desc))
-    return fail("BeginStill failed");
-
-  // Trace in batches so a single command buffer never runs unbounded (TDR
-  // safety); the RPC path just loops them back to back.
-  const uint32_t kBatch = 32;
-  for (uint32_t s = 0; s < samples; s += kBatch) {
-    uint32_t n = std::min(kBatch, samples - s);
-    if (!state.rayTracer->RenderBatch(s, n)) {
-      state.rayTracer->EndStill();
-      return fail("RenderBatch failed");
-    }
-  }
-  const Clock::time_point tTrace = Clock::now();
 
   std::string rbError;
-  bool ok = state.rayTracer->ReadbackStill(samples, path, &rbError);
-  state.rayTracer->EndStill();
-  if (!ok)
+  if (!state.rayTracer->ReadbackStill(total, path, &rbError))
     return fail(rbError.empty() ? "readback failed" : rbError);
   // Where a still's time goes, for a script rendering hundreds of them.
-  const Clock::time_point tEnd = Clock::now();
-  LOG_INFO(
-      "Render: still {}x{}, {} spp, {} bounces, in {:.0f} ms: scene "
-      "{:.0f} ({} BLAS built, {} kept), trace {:.0f}, outlines and file {:.0f}",
-      width, height, samples, bounces, ms(t0, tEnd), ms(t0, tScene),
-      state.rayTracer->LastBuiltBlasCount(), state.rayTracer->KeptMeshCount(),
-      ms(tScene, tTrace), ms(tTrace, tEnd));
+  const double all = ms(t0, Clock::now());
+  LOG_INFO("Render: still {}x{}, {} spp, {} bounces, {} sub-frame(s), in "
+           "{:.0f} ms: scene {:.0f} ({} BLAS built, {} kept), trace {:.0f}, "
+           "outlines and file {:.0f}",
+           width, height, total, bounces, stands, all, sceneMs,
+           state.rayTracer->LastBuiltBlasCount(),
+           state.rayTracer->KeptMeshCount(), traceMs, all - sceneMs - traceMs);
   return true;
 }
 

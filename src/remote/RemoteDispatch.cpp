@@ -104,6 +104,7 @@
 #include "ui/RouteActions.h"
 #include "ui/SelectionPipeline.h" // ResolveFaceItem (U1b)
 #include "ui/SettingsWindow.h"    // ApplySettings / the save debounce
+#include "ui/Shutter.h"
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
 #include "ui/SpringActions.h"
@@ -165,6 +166,184 @@ using remote::Vec3ToJson;
     throw std::runtime_error("outlines is true or false; got " + v.dump());
   return v.get<bool>();
 }
+// The camera `cam` moved as set_camera's params say (target, eye, direction,
+// up, distance: in that order, each optional), or a refusal: set_camera, and
+// the `camera` of a render_still sub-frame.
+[[nodiscard]] static Camera CameraMoved(Camera cam,
+                                        const remote::RpcParams& p) {
+  // Checked before anything moves. 1e308 narrowed to float is infinity,
+  // and the camera answered a NaN position as nulls.
+  float distance = 0.0f;
+  if (p.contains("distance")) {
+    const double d = p.at("distance").get<double>();
+    if (!(d > 0.0) || d > 1e9)
+      throw std::runtime_error("distance must be positive and at most 1e9 "
+                               "mm; got " +
+                               p.at("distance").dump());
+    distance = static_cast<float>(d);
+  }
+  // The camera is float; a value past its range is refused, never
+  // narrowed to infinity (a NaN camera answered with nulls before).
+  auto vec3 = [](const json& a, const char* what) {
+    const glm::dvec3 v = remote::Vec3Param(a, what);
+    for (int i = 0; i < 3; i++)
+      if (std::abs(v[i]) > 1e9)
+        throw std::runtime_error(std::string("'") + what +
+                                 "' is out of the camera's range: " + a.dump() +
+                                 " (each within 1e9 mm)");
+    return glm::vec3(v);
+  };
+  for (const char* key : {"up", "target", "eye", "direction"})
+    if (p.contains(key))
+      (void)vec3(p[key], key);
+  // An `up` within 1 degree of the line of sight fixes no roll: the view
+  // comes back at whatever roll the cross product's rounding picks. Checked
+  // against the direction this call ends up looking along, before anything
+  // moves, so a refused call leaves the camera where it was.
+  if (p.contains("up")) {
+    const glm::vec3 up = vec3(p["up"], "up");
+    if (glm::length(up) < 1e-9f)
+      throw std::runtime_error("up must be non-zero");
+    const glm::vec3 target =
+        p.contains("target") ? vec3(p["target"], "target") : cam.GetTarget();
+    // Toward the camera, as `direction` is: the last of eye/direction wins.
+    glm::vec3 back = -cam.GetForward();
+    if (p.contains("eye"))
+      back = vec3(p["eye"], "eye") - target;
+    if (p.contains("direction"))
+      back = vec3(p["direction"], "direction");
+    if (glm::length(back) > 1e-9f) {
+      const double c = std::abs(glm::dot(glm::normalize(glm::dvec3(up)),
+                                         glm::normalize(glm::dvec3(back))));
+      const double deg = angles::ToDegrees(std::acos(std::min(1.0, c)));
+      if (deg < 1.0) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%.3g", deg);
+        throw std::runtime_error(
+            std::string("up is ") + buf +
+            " degrees from the view direction (eye to target); it must be "
+            "at least 1 degree away to set the roll. Pass an up "
+            "perpendicular to the line of sight: world Y when looking "
+            "along Z, world Z otherwise");
+      }
+    }
+  }
+  if (p.contains("target"))
+    cam.SetTarget(vec3(p["target"], "target"));
+  if (p.contains("eye")) {
+    // V5: an explicit camera position — the intuitive form. Derives the
+    // (target -> camera) direction and the distance, so it composes with
+    // an earlier `target` in the same call.
+    const glm::vec3 eye = vec3(p["eye"], "eye");
+    const glm::vec3 offset = eye - cam.GetTarget();
+    if (glm::length(offset) < 1e-6f)
+      throw std::runtime_error("eye must not equal the target");
+    const glm::vec3 up =
+        p.contains("up") ? vec3(p["up"], "up") : conv::kWorldUpF;
+    cam.SnapToView(glm::normalize(offset), up);
+    cam.SetDistance(glm::length(offset));
+  }
+  if (p.contains("direction")) {
+    const glm::vec3 dir = vec3(p["direction"], "direction");
+    if (glm::length(dir) < 1e-9f)
+      throw std::runtime_error("direction must be non-zero");
+    const glm::vec3 up =
+        p.contains("up") ? vec3(p["up"], "up") : conv::kWorldUpF;
+    cam.SnapToView(glm::normalize(dir), up);
+  }
+  // `up` on its own re-rolls the current view. It used to be read only
+  // alongside eye/direction and dropped silently otherwise.
+  if (p.contains("up") && !p.contains("eye") && !p.contains("direction"))
+    cam.SnapToView(-cam.GetForward(), vec3(p["up"], "up"));
+  if (p.contains("distance")) {
+    cam.SetMaxDistance(std::max(20.0f * distance, 1000.0f));
+    cam.SetDistance(distance);
+  }
+  return cam;
+}
+
+// render_still's `sub_frames` (docs/rendering/still-render.md#motion-blur),
+// every one read, checked and solved before any is drawn. Refusals name the
+// sub-frame.
+[[nodiscard]] static std::vector<ui::SubFrame>
+ReadSubFrames(ui::AppState& state, const json& list) {
+  const std::string takes =
+      "sub_frames is a list of 1 to " + std::to_string(ui::kMaxSubFrames) +
+      " {pose?: {occurrences, mates, spins, routes}, camera?: {target, eye, "
+      "direction, up, distance}}, evenly spaced over the shutter";
+  if (!list.is_array() || list.empty() || list.size() > ui::kMaxSubFrames)
+    throw std::runtime_error(takes + "; got " +
+                             (list.is_array()
+                                  ? std::to_string(list.size()) + " of them"
+                                  : list.dump().substr(0, 80)));
+  const auto only = [](const remote::RpcParams& p, const std::string& what,
+                       const char* accepted) {
+    if (const std::vector<std::string> unknown = p.UnknownKeys();
+        !unknown.empty())
+      throw std::runtime_error(what + " key '" + unknown.front() +
+                               "' is not one; it takes " + accepted);
+  };
+  std::vector<ui::SubFrame> frames;
+  for (size_t i = 0; i < list.size(); i++) {
+    const std::string at = "sub_frames[" + std::to_string(i) + "]";
+    const json& e = list[i];
+    if (!e.is_object())
+      throw std::runtime_error(at + " is not an object; " + takes);
+    const remote::RpcParams entry(e);
+    const bool posed = entry.contains("pose"), aimed = entry.contains("camera");
+    only(entry, at, "pose and camera");
+    if (!posed && !aimed)
+      throw std::runtime_error(at + " gives neither a pose nor a camera; " +
+                               takes);
+    if (posed != list[0].contains("pose") ||
+        aimed != list[0].contains("camera"))
+      throw std::runtime_error(
+          at + " does not give what sub_frames[0] does: every sub-frame "
+               "gives a pose, or every one a camera, or every one both");
+    ui::SubFrame f;
+    try {
+      if (posed) {
+        if (!e.at("pose").is_object())
+          throw std::runtime_error("pose is an object {occurrences, mates, "
+                                   "spins, routes}");
+        const remote::RpcParams p(e.at("pose"));
+        const ui::DisplayPoseRequest req = remote::ReadDisplayPose(p);
+        only(p, "pose", "occurrences, mates, spins and routes");
+        if (req.routes == ui::PoseRoutes::Solving)
+          throw std::runtime_error(
+              "routes 'solving' draws a run when it lands, and a still is "
+              "drawn once; give carried, solved or kept");
+        f.pose = ui::PrepareDisplayPose(
+            state, req, frames.empty() ? nullptr : frames.back().pose.get());
+      }
+      if (aimed) {
+        if (!e.at("camera").is_object() || e.at("camera").empty())
+          throw std::runtime_error("camera is an object {target, eye, "
+                                   "direction, up, distance}, at least one");
+        const remote::RpcParams p(e.at("camera"));
+        f.camera = CameraMoved(*state.camera, p);
+        only(p, "camera", "target, eye, direction, up and distance");
+      }
+    } catch (const std::exception& why) {
+      throw std::runtime_error(at + ": " + why.what());
+    }
+    frames.push_back(std::move(f));
+  }
+  return frames;
+}
+
+// What the answer says of the shutter's sub-frames.
+static void TellSubFrames(const ui::Shutter& shutter,
+                          remote::RenderStillAnswer* out) {
+  out->sub_frames = shutter.Count();
+  if (shutter.Shown().empty())
+    return;
+  out->poses.emplace();
+  for (size_t i = 0; i < shutter.Shown().size(); i++)
+    out->poses->push_back(
+        remote::DisplayPoseShownOf(shutter.Shown()[i], shutter.Routes()[i]));
+}
+
 // A quick still's line weight, px of the output image: from a hairline to a
 // heavy pen, both well inside every device's line range at 4x.
 static constexpr double kMinLineWeight = 0.25, kMaxLineWeight = 4.0;
@@ -795,12 +974,22 @@ static constexpr remote::MethodDoc kViewMethods[] = {
      "safe mode it answers ok: false with the reason, and mode: quick still "
      "works. A --headless instance starts its renderer for it; with none to "
      "be had both are refused as no_renderer, and once the graphics device "
-     "is lost as device_lost.",
+     "is lost as device_lost. `sub_frames` (1-256, either mode) is motion "
+     "blur (docs/rendering/still-render.md#motion-blur): the picture is the "
+     "mean, in linear light, of the scene at moments evenly spaced over a "
+     "shutter, each {pose?: set_display_pose's occurrences, mates, spins and "
+     "routes, camera?: set_camera's params, from the camera as it stands}, "
+     "every one giving the same of the two. The document, the pose shown and "
+     "the camera are left as they were. A traced one shares `samples` out "
+     "over them, rounded up to a multiple (the answer's `samples`); the "
+     "answer adds `sub_frames`, their count, and `poses`, what "
+     "set_display_pose answers of each. Not beside `fit`.",
      "backdrop?:string, bounces?:int, fit?:bool, ground?:bool, "
      "height?:int>=1, "
      "line_weight?:number, mode?:string, outlines?:bool, path?:string, "
-     "samples?:int>=1, seed?:int, sun_azimuth_deg?:number, "
-     "sun_elevation_deg?:number, supersample?:int>=1, width?:int>=1",
+     "samples?:int>=1, seed?:int, sub_frames?:object[], "
+     "sun_azimuth_deg?:number, sun_elevation_deg?:number, supersample?:int>=1, "
+     "width?:int>=1",
      remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<remote::RenderStillAnswer>()},
     {"rt_build", "Build ray-tracing acceleration structures.", "",
@@ -3030,6 +3219,25 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       throw std::runtime_error("unknown mode: " + mode +
                                "; modes: path (the path tracer), quick (what "
                                "the viewport draws)");
+    if (p.contains("fit") && p.contains("sub_frames"))
+      throw std::runtime_error(
+          "fit frames one picture, and sub_frames say where the camera "
+          "stands in each: fit_view with this width and height first");
+    // Read last of all in both modes, its poses solved: null for a plain
+    // still.
+    std::optional<ui::Shutter> shutter;
+    // The sun a moving camera places holds still over the shutter: as its
+    // middle sub-frame has it.
+    std::optional<double> middleSunDeg;
+    const auto openShutter = [&] {
+      if (!p.contains("sub_frames"))
+        return;
+      std::vector<ui::SubFrame> frames =
+          ReadSubFrames(state, p.at("sub_frames"));
+      if (const auto& c = frames[frames.size() / 2].camera)
+        middleSunDeg = ui::DefaultSunAzimuthDeg(*c, state.lightsLockedToModel);
+      shutter.emplace(state, std::move(frames));
+    };
     if (mode == "quick") {
       // What the viewport rasterizes, at this size
       // (docs/rendering/still-render.md#quick-mode). The path tracer's
@@ -3121,14 +3329,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         } else if (state.camera) {
           // Where the studio key stands for this camera, as a path sky
           // still's sun: over the viewer's left shoulder.
-          glm::vec3 k = conv::StudioRig(state.camera->GetViewMatrix(),
-                                        state.lightsLockedToModel)
-                            .key;
-          k.z = 0.0f;
-          req.sunAzimuthDeg =
-              glm::length(k) > 1e-4f
-                  ? std::fmod(glm::degrees(std::atan2(k.y, k.x)) + 360.0, 360.0)
-                  : 0.0;
+          req.sunAzimuthDeg = ui::DefaultSunAzimuthDeg(
+              *state.camera, state.lightsLockedToModel);
         }
       }
       const auto t0 = std::chrono::steady_clock::now();
@@ -3148,7 +3350,13 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         if (p.value("fit", false))
           ui::FitCameraToDocument(state, static_cast<float>(req.width) /
                                              static_cast<float>(req.height));
-        ui::SyncRenderersToDocument(state);
+        openShutter();
+        if (shutter)
+          req.shutter = &*shutter;
+        if (middleSunDeg && !p.contains("sun_azimuth_deg"))
+          req.sunAzimuthDeg = *middleSunDeg;
+        if (!shutter)
+          ui::SyncRenderersToDocument(state);
         // Captured on this (the main) thread, then averaged down and written
         // in line: the RPC answers with the file on disk.
         ok = state.captureRaster(req, &frame, &error, &warning) &&
@@ -3172,6 +3380,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       result.backdrop = quickBackdrop;
       if (quickSky)
         result.sun = remote::StillSun{req.sunAzimuthDeg, req.sunElevationDeg};
+      if (shutter)
+        TellSubFrames(*shutter, &result);
       if (!warning.empty())
         result.warnings = std::vector<std::string>{warning};
       return remote::Answer(result);
@@ -3274,13 +3484,21 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                                                       static_cast<float>(height)
                                                 : 0.0f);
     }
-    // As rt_build: the still is built from the raster tessellation cache when
-    // there is one, and a lazy projection has not filled it yet.
-    ui::SyncRenderersToDocument(state);
+    openShutter();
+    if (shutter) {
+      samples = ui::SharedSamples(std::max(samples, 1u), shutter->Count());
+      if (!background.sunAzimuthDeg)
+        background.sunAzimuthDeg = middleSunDeg;
+    } else {
+      // As rt_build: the still is built from the raster tessellation cache
+      // when there is one, and a lazy projection has not filled it yet. (A
+      // shutter syncs at every sub-frame.)
+      ui::SyncRenderersToDocument(state);
+    }
     std::string error, warning;
-    bool ok = ui::RenderStillBlocking(state, width, height, samples, path, seed,
-                                      ground, &error, &warning, &background,
-                                      outlines, bounces);
+    bool ok = ui::RenderStillBlocking(
+        state, width, height, samples, path, seed, ground, &error, &warning,
+        &background, outlines, bounces, shutter ? &*shutter : nullptr);
     remote::RenderStillAnswer result;
     result.ok = ok;
     result.path = path;
@@ -3296,6 +3514,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         background.sunElevationDeg)
       result.sun = remote::StillSun{*background.sunAzimuthDeg,
                                     *background.sunElevationDeg};
+    if (shutter)
+      TellSubFrames(*shutter, &result);
     // The postcondition a screenshot already carries: saying "ok" about a
     // picture of nothing is the confident wrong answer this codebase keeps
     // paying for.
@@ -3802,104 +4022,19 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // order; each field optional. Works headless (camera state only).
     if (!state.camera)
       throw std::runtime_error("no camera");
-    Camera& cam = *state.camera;
-    // Checked before anything moves. 1e308 narrowed to float is infinity,
-    // and the camera answered a NaN position as nulls.
-    float distance = 0.0f;
-    if (p.contains("distance")) {
-      const double d = p.at("distance").get<double>();
-      if (!(d > 0.0) || d > 1e9)
-        throw std::runtime_error("distance must be positive and at most 1e9 "
-                                 "mm; got " +
-                                 p.at("distance").dump());
-      distance = static_cast<float>(d);
-    }
-    // The camera is float; a value past its range is refused, never
-    // narrowed to infinity (a NaN camera answered with nulls before).
-    auto vec3 = [](const json& a, const char* what) {
-      const glm::dvec3 v = remote::Vec3Param(a, what);
-      for (int i = 0; i < 3; i++)
-        if (std::abs(v[i]) > 1e9)
-          throw std::runtime_error(std::string("'") + what +
-                                   "' is out of the camera's range: " +
-                                   a.dump() + " (each within 1e9 mm)");
-      return glm::vec3(v);
-    };
-    for (const char* key : {"up", "target", "eye", "direction"})
-      if (p.contains(key))
-        (void)vec3(p[key], key);
-    // An `up` within 1 degree of the line of sight fixes no roll: the view
-    // comes back at whatever roll the cross product's rounding picks. Checked
-    // against the direction this call ends up looking along, before anything
-    // moves, so a refused call leaves the camera where it was.
-    if (p.contains("up")) {
-      const glm::vec3 up = vec3(p["up"], "up");
-      if (glm::length(up) < 1e-9f)
-        throw std::runtime_error("up must be non-zero");
-      const glm::vec3 target =
-          p.contains("target") ? vec3(p["target"], "target") : cam.GetTarget();
-      // Toward the camera, as `direction` is: the last of eye/direction wins.
-      glm::vec3 back = -cam.GetForward();
-      if (p.contains("eye"))
-        back = vec3(p["eye"], "eye") - target;
-      if (p.contains("direction"))
-        back = vec3(p["direction"], "direction");
-      if (glm::length(back) > 1e-9f) {
-        const double c = std::abs(glm::dot(glm::normalize(glm::dvec3(up)),
-                                           glm::normalize(glm::dvec3(back))));
-        const double deg = angles::ToDegrees(std::acos(std::min(1.0, c)));
-        if (deg < 1.0) {
-          char buf[32];
-          std::snprintf(buf, sizeof buf, "%.3g", deg);
-          throw std::runtime_error(
-              std::string("up is ") + buf +
-              " degrees from the view direction (eye to target); it must be "
-              "at least 1 degree away to set the roll. Pass an up "
-              "perpendicular to the line of sight: world Y when looking "
-              "along Z, world Z otherwise");
-        }
-      }
-    }
-    // Checked; now it moves. A call that places the whole camera replaces
-    // the fit an open owes; any other moves from the fitted camera, which
-    // is made first (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
+    // Read whole before anything moves. A call that places the whole camera
+    // replaces the fit an open owes; any other moves from the fitted camera,
+    // which is made first
+    // (docs/rendering/README.md#the-camera-fit-waits-for-a-look).
+    (void)CameraMoved(*state.camera, p);
     if (p.contains("target") &&
         (p.contains("eye") ||
          (p.contains("direction") && p.contains("distance"))))
       ui::DropCameraFit(state);
     else
       ui::SettleCameraFit(state);
-    if (p.contains("target"))
-      cam.SetTarget(vec3(p["target"], "target"));
-    if (p.contains("eye")) {
-      // V5: an explicit camera position — the intuitive form. Derives the
-      // (target -> camera) direction and the distance, so it composes with
-      // an earlier `target` in the same call.
-      const glm::vec3 eye = vec3(p["eye"], "eye");
-      const glm::vec3 offset = eye - cam.GetTarget();
-      if (glm::length(offset) < 1e-6f)
-        throw std::runtime_error("eye must not equal the target");
-      const glm::vec3 up =
-          p.contains("up") ? vec3(p["up"], "up") : conv::kWorldUpF;
-      cam.SnapToView(glm::normalize(offset), up);
-      cam.SetDistance(glm::length(offset));
-    }
-    if (p.contains("direction")) {
-      const glm::vec3 dir = vec3(p["direction"], "direction");
-      if (glm::length(dir) < 1e-9f)
-        throw std::runtime_error("direction must be non-zero");
-      const glm::vec3 up =
-          p.contains("up") ? vec3(p["up"], "up") : conv::kWorldUpF;
-      cam.SnapToView(glm::normalize(dir), up);
-    }
-    // `up` on its own re-rolls the current view. It used to be read only
-    // alongside eye/direction and dropped silently otherwise.
-    if (p.contains("up") && !p.contains("eye") && !p.contains("direction"))
-      cam.SnapToView(-cam.GetForward(), vec3(p["up"], "up"));
-    if (p.contains("distance")) {
-      cam.SetMaxDistance(std::max(20.0f * distance, 1000.0f));
-      cam.SetDistance(distance);
-    }
+    Camera& cam = *state.camera;
+    cam = CameraMoved(cam, p);
     return remote::Answer(remote::SetCameraAnswer{
         remote::Xyz(cam.GetPosition()), remote::Xyz(cam.GetTarget()),
         cam.GetDistance()});

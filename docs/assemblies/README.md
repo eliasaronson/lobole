@@ -1711,7 +1711,7 @@ four arms' values and 0.014 s with only the car's placement and the
 wheels' spins. A pose that asks an assembly exactly what the pose shown
 asked of it -- the same values and placements, the same of every assembly
 inside it, and no document changed since (the key is hashed in
-`SetDisplayPose` and kept with the pose, `DisplayPose::solved`) -- takes
+`PrepareDisplayPose` and kept with the pose, `DisplayPose::solved`) -- takes
 that solve instead of solving again, and its row in `solved` says
 `reused: true`. Its routes are drawn as the pose before drew them, their
 moved tessellations and GPU assets kept, when `routes` is the same and
@@ -1721,8 +1721,10 @@ placements and spins of the assemblies above it, and the camera.
 So the sub-frames of a film frame, which move the car and turn its wheels
 but keep its suspension's values, cost a still each and almost no pose: on
 the car a reused pose takes about 0.03 s, and a frame of four sub-frames,
-each with a 960x540 quick still, 1.02 s against 0.46 s for one. A cleared
-pose, a tab switch and any edit drop the kept solves with the pose.
+each with a 960x540 quick still, 1.02 s against 0.46 s for one.
+`render_still {sub_frames}` takes a whole frame's poses in one call and
+writes their mean ([motion blur](../rendering/still-render.md#motion-blur)).
+A cleared pose, a tab switch and any edit drop the kept solves with the pose.
 `tests/test_display_pose_springs.cpp` holds a repeated value reused while
 the machine holding it moves, and a new one solved;
 `tests/test_display_pose_routes.cpp` a repeated value's route drawn with

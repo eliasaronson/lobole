@@ -105,6 +105,7 @@ struct BodyTessellationCache;
 struct TessellationJob;   // AppActionsInternal.h
 struct DisplayPose;       // ui/DisplayPose.h
 struct DisplayPoseRoutes; // ui/DisplayPose.h
+class Shutter;            // ui/Shutter.h
 
 struct GeometryChange {
   bool valid = false;
@@ -3344,6 +3345,10 @@ struct AppState {
     bool sky = false;
     double sunAzimuthDeg = 0.0, sunElevationDeg = 40.0;
     bool ground = false;
+    // Motion blur (docs/rendering/still-render.md#motion-blur): the picture
+    // is the mean of the shutter's sub-frames, already averaged down (the
+    // frame's factor is 1). Null: the scene as it stands.
+    Shutter* shutter = nullptr;
   };
   std::function<bool(const RasterStill&, RasterFrame* out, std::string* error,
                      std::string* warning)>

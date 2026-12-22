@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/AssemblyResults.h"
 #include "remote/results/CommonResults.h"
 
 // What the dispatcher's own RPCs answer (src/remote/RemoteDispatch.cpp):
@@ -1065,6 +1066,9 @@ LOBOLE_RESULT(StillSun, azimuth_deg, elevation_deg)
 // The picture written, or `error`. A quick render (what the viewport draws)
 // carries mode, supersample, outlines, seconds and the line weight it drew;
 // a traced one samples, bounces, the backdrop and the sun the sky was lit by.
+// A blurred one (docs/rendering/still-render.md#motion-blur) carries how many
+// sub-frames it is the mean of and, when they were posed, what
+// set_display_pose answers of each.
 struct RenderStillAnswer {
   bool ok;
   std::string path;
@@ -1080,11 +1084,13 @@ struct RenderStillAnswer {
   std::optional<int> bounces;
   std::optional<std::string> backdrop;
   std::optional<StillSun> sun;
+  std::optional<uint64_t> sub_frames;
+  std::optional<std::vector<DisplayPoseShown>> poses;
   std::optional<std::vector<std::string>> warnings;
 };
 LOBOLE_RESULT(RenderStillAnswer, ok, path, width, height, error, mode,
               supersample, outlines, seconds, line_weight, samples, bounces,
-              backdrop, sun, warnings)
+              backdrop, sun, sub_frames, poses, warnings)
 
 // --- the captures, answered by the frame loop (RemoteSession.cpp) ------------
 
