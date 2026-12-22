@@ -145,6 +145,20 @@ struct DisplayPose {
     DisplayPoseOutcome::Solved row;
   };
   std::map<std::vector<uint64_t>, SolvedHost> solved;
+  // What it was asked, and every assembly a value or a placement reached as
+  // the pose has it (solved, or only placed): what ShowDisplayPose draws the
+  // routes from, so a pose is shown again without a solve.
+  DisplayPoseRequest request;
+  struct PosedHost {
+    std::vector<uint64_t> path;
+    uint64_t slot = 0; // its document's slot id; 0 = the active assembly
+    uint64_t key = 0;  // as SolvedHost::key
+    std::shared_ptr<AssemblyDocument> copy;
+  };
+  std::vector<PosedHost> hosts; // by path
+  std::vector<DisplayPoseOutcome::Solved> solvedRows;
+  std::vector<DisplayPoseOutcome::DrawnSpring> springs;
+  double prepareSeconds = 0.0;
 };
 
 // A route the pose moved, as it is drawn: its last run carried by its
@@ -210,6 +224,18 @@ struct DisplayPoseRoutes {
 // its mates decide, two paths reaching one shared sub-assembly.
 DisplayPoseOutcome SetDisplayPose(AppState& state,
                                   const DisplayPoseRequest& req);
+// Its two halves. PrepareDisplayPose makes every refusal and every solve and
+// changes nothing; ShowDisplayPose draws what was prepared, replacing any
+// pose shown, and is for the documents as they were then. A film's blurred
+// frame prepares all its sub-frames before it shows the first (ui/Shutter.h).
+// `after`: the pose whose solves may be taken over; null, the one shown.
+std::shared_ptr<const DisplayPose>
+PrepareDisplayPose(AppState& state, const DisplayPoseRequest& req,
+                   const DisplayPose* after = nullptr);
+DisplayPoseOutcome ShowDisplayPose(AppState& state,
+                                   std::shared_ptr<const DisplayPose> pose);
+// Waits for the solves of a pose shown with PoseRoutes::Solved, in place.
+void FinishDisplayPoseRoutes(AppState& state);
 // Back to the document's own placements. Free when none is shown.
 void ClearDisplayPose(AppState& state);
 // Drops the pose when the active tab or any document moved on since it was

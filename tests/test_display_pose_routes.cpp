@@ -291,3 +291,32 @@ TEST_CASE("A display pose that repeats a solve keeps its routes as drawn",
   CHECK(ui::DisplayPoseRouteBody(p.state, p.Hose().occurrenceId, {}, 0, base) !=
         moved);
 }
+
+// A blurred still prepares every sub-frame's pose before it draws one
+// (docs/rendering/still-render.md#motion-blur): preparing shows nothing, and a
+// prepared pose is shown later as if it had just been asked for.
+TEST_CASE("A display pose is prepared without being shown",
+          "[route][display_pose]") {
+  Project p;
+  const uint64_t version = p.Car().Version();
+  const glm::dvec3 a{300, 160, 40}, b{260, 40, -30};
+  (void)p.Pose(a, ui::PoseRoutes::Carried);
+  const auto shown = p.state.displayPose;
+  ui::DisplayPoseRequest req;
+  req.places.push_back({{p.occB}, b, std::nullopt});
+  const auto ready = ui::PrepareDisplayPose(p.state, req);
+  CHECK(p.state.displayPose == shown);
+  EndOnStop(p, {300, 100, 0}, a);
+  // A refusal leaves the pose shown too.
+  req.places[0].path = {9999};
+  CHECK_THROWS(ui::PrepareDisplayPose(p.state, req));
+  CHECK(p.state.displayPose == shown);
+
+  (void)ui::ShowDisplayPose(p.state, ready);
+  EndOnStop(p, {300, 100, 0}, b);
+  // And the first again, the same object.
+  (void)ui::ShowDisplayPose(p.state, shown);
+  CHECK(p.state.displayPose == shown);
+  EndOnStop(p, {300, 100, 0}, a);
+  CHECK(p.Car().Version() == version);
+}

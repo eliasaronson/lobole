@@ -310,6 +310,11 @@ glm::dmat4 Spin(const glm::dmat4& about, int axis, double angle) {
   return about * glm::rotate(glm::dmat4(1.0), angle, a) * glm::inverse(about);
 }
 
+double SecondsSince(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+      .count();
+}
+
 } // namespace
 
 uint64_t DisplayPoseStamp(AppState& state) {
@@ -333,6 +338,12 @@ uint64_t DisplayPoseStamp(AppState& state) {
 
 DisplayPoseOutcome SetDisplayPose(AppState& state,
                                   const DisplayPoseRequest& req) {
+  return ShowDisplayPose(state, PrepareDisplayPose(state, req));
+}
+
+std::shared_ptr<const DisplayPose>
+PrepareDisplayPose(AppState& state, const DisplayPoseRequest& req,
+                   const DisplayPose* after) {
   const auto t0 = std::chrono::steady_clock::now();
   if (!state.assembly)
     Refuse("the active document is not an assembly: a display pose poses "
@@ -474,6 +485,8 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   // Its own values and placements, the documents' versions, and the keys of
   // the hosts inside it (it solves against them). Deepest first.
   const uint64_t stamp = DisplayPoseStamp(state);
+  if (after == nullptr)
+    after = state.displayPose.get();
   {
     std::vector<Host*> deep;
     for (auto& [p, h] : hosts)
@@ -511,10 +524,9 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
             std::equal(h->path.begin(), h->path.end(), in->path.begin()))
           k.U64(in->key);
       h->key = k.Digest();
-      if (state.displayPose &&
-          state.displayPose->assembly == state.assembly->InstanceId())
-        if (const auto was = state.displayPose->solved.find(h->path);
-            was != state.displayPose->solved.end() && was->second.key == h->key)
+      if (after != nullptr && after->assembly == state.assembly->InstanceId())
+        if (const auto was = after->solved.find(h->path);
+            was != after->solved.end() && was->second.key == h->key)
           h->reuse = &was->second;
     }
   }
@@ -558,7 +570,8 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
         return h.copy.get();
     return subs(slot);
   };
-  DisplayPoseOutcome out;
+  auto pose = std::make_shared<DisplayPose>();
+  std::vector<DisplayPoseOutcome::Solved>& rows = pose->solvedRows;
   // Deepest first, so a host solves against its posed insides.
   std::vector<Host*> order;
   for (auto& [p, h] : hosts)
@@ -572,7 +585,7 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
     if (h->reuse != nullptr) {
       DisplayPoseOutcome::Solved s = h->reuse->row;
       s.reused = true;
-      out.solved.push_back(std::move(s));
+      rows.push_back(std::move(s));
       continue;
     }
     const assembly::SolveReport rep =
@@ -597,7 +610,7 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
       if (!ir.error.empty())
         s.errors.push_back("relation '" + ir.name + "' in placement " +
                            std::to_string(ir.occurrence) + ": " + ir.error);
-    out.solved.push_back(std::move(s));
+    rows.push_back(std::move(s));
   }
 
   // ---- Every leaf where the copies put it ----------------------------------
@@ -607,7 +620,6 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   auto flat = assembly::Flatten(top, parts, posed);
   if (!flat)
     Refuse("the posed assembly cannot be walked: " + flat.error());
-  auto pose = std::make_shared<DisplayPose>();
   for (const Occurrence& o : top.GetOccurrences())
     pose->tops[o.id] = o.Rigid();
   for (const assembly::FlatInstance& inst : *flat) {
@@ -615,7 +627,7 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
     key.insert(key.end(), inst.innerIds.begin(), inst.innerIds.end());
     pose->leaves[key] = inst.world;
   }
-  StretchSprings(state, top, *flat, *pose, parts, posed, out.springs);
+  StretchSprings(state, top, *flat, *pose, parts, posed, pose->springs);
   // Which spin turned each leaf: one leaf turned twice (named twice, or
   // named and riding another that is) is refused, not composed.
   std::map<std::vector<uint64_t>, std::vector<uint64_t>> turnedBy;
@@ -665,6 +677,44 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
     }
   }
 
+  pose->assembly = state.assembly->InstanceId();
+  pose->stamp = stamp;
+  pose->request = req;
+  for (const auto& [path, h] : hosts)
+    pose->hosts.push_back({path, h.slot, h.key, h.copy});
+  for (const DisplayPoseOutcome::Solved& row : rows) {
+    const Host& h = hosts.at(row.path);
+    DisplayPose::SolvedHost& kept = pose->solved[row.path];
+    kept.key = h.key;
+    kept.copy = h.copy;
+    kept.row = row;
+    kept.row.reused = false;
+  }
+  pose->prepareSeconds = SecondsSince(t0);
+  return pose;
+}
+
+DisplayPoseOutcome ShowDisplayPose(AppState& state,
+                                   std::shared_ptr<const DisplayPose> pose) {
+  const auto t0 = std::chrono::steady_clock::now();
+  if (!state.assembly || pose->assembly != state.assembly->InstanceId() ||
+      pose->stamp != DisplayPoseStamp(state))
+    Refuse("the documents changed since the display pose was prepared");
+  const DisplayPoseRequest& req = pose->request;
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver subs = AssemblyResolverFor(state);
+  const assembly::AssemblyResolver posed =
+      [&](uint64_t slot) -> const AssemblyDocument* {
+    for (const DisplayPose::PosedHost& h : pose->hosts)
+      if (h.slot != 0 && h.slot == slot)
+        return h.copy.get();
+    return subs(slot);
+  };
+  DisplayPoseOutcome out;
+  out.solved = pose->solvedRows;
+  out.springs = pose->springs;
+  const double prepared = pose->prepareSeconds;
+
   // ---- The routes the pose moved -------------------------------------------
   // Each drawn carried by its nodes (or kept, or solved below): only drawn,
   // never written (docs/assemblies/README.md#routes-at-a-display-pose).
@@ -688,12 +738,21 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   // Routes drawn as the pose before drew them, their moved tessellations
   // and GPU assets kept (not released below).
   std::set<std::vector<uint64_t>> carriedOver;
-  for (auto& [path, h] : hosts) {
-    // A host whose solve was taken from the pose before draws its routes
+  for (const DisplayPose::PosedHost& h : pose->hosts) {
+    const std::vector<uint64_t>& path = h.path;
+    const AssemblyDocument& doc = *WalkPath(state, path, false).docs.back();
+    // A host solved as in the pose before draws its routes
     // as that pose drew them -- the same runs carried the same way -- when
     // it asked the same of them and none was still solving
     // (docs/assemblies/README.md#a-pose-that-repeats-a-solve).
-    if (h.reuse != nullptr && before && before->how == req.routes) {
+    const auto solvedAs = [&](const DisplayPose* p) {
+      if (p == nullptr || p->assembly != pose->assembly)
+        return false;
+      const auto it = p->solved.find(path);
+      return it != p->solved.end() && it->second.key == h.key;
+    };
+    if (solvedAs(state.displayPose.get()) && before &&
+        before->how == req.routes) {
       bool same = true;
       for (const auto& [leaf, d] : before->byLeaf)
         same = same && !(d.host == path && d.solving);
@@ -718,12 +777,12 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
       prev = &r;
       double moved = 0.0;
       for (const RouteNode& n : r.nodes) {
-        const Occurrence* was = h.doc->FindById(n.at.occurrenceId);
+        const Occurrence* was = doc.FindById(n.at.occurrenceId);
         const Occurrence* now = h.copy->FindById(n.at.occurrenceId);
         if (was == nullptr || now == nullptr)
           continue;
         const auto fWas =
-            assembly::ConnectorLocalFrame(n.at, *h.doc, parts, nullptr, subs);
+            assembly::ConnectorLocalFrame(n.at, doc, parts, nullptr, subs);
         const auto fNow =
             assembly::ConnectorLocalFrame(n.at, *h.copy, parts, nullptr, posed);
         if (!fWas || !fNow)
@@ -749,10 +808,10 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
       std::string noSection;
       const auto section =
           route::ResolveSection(r, state.projectRouteTypes, &noSection);
-      const Occurrence* holder = h.doc->FindById(r.occurrenceId);
+      const Occurrence* holder = doc.FindById(r.occurrenceId);
       route::Resolution was, now;
       if (section && r.solved && holder != nullptr) {
-        was = route::Resolve(*h.doc, r, *section, parts, subs);
+        was = route::Resolve(doc, r, *section, parts, subs);
         now = route::Resolve(*h.copy, r, *section, parts, posed);
       }
       if (section && r.solved && holder != nullptr && was.error.empty() &&
@@ -827,16 +886,6 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   }
 
   // ---- Shown ---------------------------------------------------------------
-  pose->assembly = state.assembly->InstanceId();
-  pose->stamp = stamp;
-  for (const DisplayPoseOutcome::Solved& row : out.solved) {
-    const Host& h = hosts.at(row.path);
-    DisplayPose::SolvedHost& kept = pose->solved[row.path];
-    kept.key = h.key;
-    kept.copy = h.copy;
-    kept.row = row;
-    kept.row.reused = false;
-  }
   out.leaves = pose->leaves.size();
   out.serial = drawn->serial;
   const bool first = state.displayPose == nullptr;
@@ -867,10 +916,16 @@ DisplayPoseOutcome SetDisplayPose(AppState& state,
   }
   if (resync)
     state.gpu.syncedDocumentVersion = UINT64_MAX; // RT, pickers follow too
-  out.seconds =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
-          .count();
+  out.seconds = prepared + SecondsSince(t0);
   return out;
+}
+
+void FinishDisplayPoseRoutes(AppState& state) {
+  while (DisplayPoseRoutesSolving(state)) {
+    (void)LandDisplayPoseRoutes(state);
+    if (DisplayPoseRoutesSolving(state))
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
 }
 
 void ClearDisplayPose(AppState& state) {
