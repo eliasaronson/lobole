@@ -24,6 +24,78 @@
   <url type="homepage">https://github.com/eliasaronson/lobole</url>
   <url type="bugtracker">https://github.com/eliasaronson/lobole/issues</url>
   <releases>
+    <release version="0.5.0" date="2026-12-22">
+      <description>
+        <p>Parts placed by their holes, openings and cuts made in the assembly, and springs that settle under load. Loads read from the mechanism, bolts checked for what they carry, and motion measured as clearances and swept volumes. Light that bounces between surfaces in the path-traced still.</p>
+        <ul>
+          <li>Hole patterns: a joint's holes are drawn once with the Hole pattern tool and copied to the part that mates with it, and the copy follows its source. A pattern mate places a part by its holes, and fit_fastener fills every hole of a pattern</li>
+          <li>Openings: a hole in a panel where a route or a part passes through it, with its clearance, that moves when what passes moves. It can cover a whole motion, take a grommet's size, and go through sheet metal</li>
+          <li>Assembly cuts: a hole or an outline cut through several parts where they stand, with the Cut tool. The parts stay as designed until the cut is pushed into them</li>
+          <li>Springs: compression springs, dampers and torsion springs that follow the motion, report their force and can stand the assembly at rest under its weight and loads</li>
+          <li>Mate reactions: the force and moment each mate carries where the assembly stands or at a sample of a motion study. Kept as named reaction cases, they are loads for a study of one of the parts and can be held by a requirement, also at the worst instant of a run</li>
+          <li>Bolts: a screw has a property class and a tightening, check_fasteners says whether it holds under a load, and a requirement can hold that. A screw's preload is a load in an assembly study</li>
+          <li>Motion: the nearest approach of parts over a run, a second mate held at a value during it, and Find range, which finds how far a mate moves before parts touch and can set that as its limits</li>
+          <li>Swept volume: the space moving parts pass through as a mesh body with a clearance, to measure against, cut with or show in a drawing</li>
+          <li>Relations: a mate driven by the sum of two others or by a table over both, a roller that rolls on its cam on its own pin, a follower driving the next one, and barrel, face and grooved cams</li>
+          <li>Attach a part to another from the assembly toolbar or its menu, where it stands or seated on two faces</li>
+          <li>Import an assembly from another project with the parts and variables it needs, from the File menu. import_parts copies single parts</li>
+          <li>Routes: Find clip sites shows where clips can hold a run and places them, routes keep clear of each other, a route can be the other hand of one already placed, each span takes its own length, and an edit is solved without holding up the window</li>
+          <li>Mass: a part's own mass from its datasheet, mass items for what is not modelled, and mass groups that always add up to the total. Requirements can hold a group's mass, its centre and its inertia</li>
+          <li>Reference parts: a whole part of frames, sketches and envelopes to design against, left out of the BOM and the mass. Frames can go through points, datums can stand on Frames, a template's Frames are published by its instances, and a selected Frame's variables can be dragged in the viewport</li>
+          <li>Extrude: a cut can go through all both ways and can be limited to the bodies picked for it</li>
+          <li>A mirror takes several features or the whole part, and keeps the original bodies, their names and their mass. A convex hull of bodies or sketches is a feature</li>
+          <li>A Draft, taper, Offset Face, Rib, Edge Flange or Jog whose size does not build names the size that does, as a fillet already did. A Fillet of convex and concave edges that fails in one go is tried in two passes</li>
+          <li>Tolerances: datum features and geometric tolerances on the part, written into STEP as semantic PMI and drawn on its drawing. Stack-ups answer RSS and Monte Carlo beside worst case</li>
+          <li>Drawings: several sheets in one drawing, and a sheet exports as DXF</li>
+          <li>Export: 3MF of a part or an assembly with its colours and structure, and an assembly as a mechanism in MuJoCo's MJCF or in URDF</li>
+          <li>Clash checks say how deep a clash goes and, on request, which way the part has to move to come free. They take mesh bodies and single bodies of a part, and near lists what stands within a distance of a part</li>
+          <li>Line of sight: whether one region is seen from another or hidden by a named part, as a check and as a requirement, also over a motion study</li>
+          <li>Requirements: motion values from a formula, results reported by a script that go stale when the design moves, and optimize, which searches variables for values that meet the requirements, assemblies included</li>
+          <li>Studies: a thermal load as a formula of position, a force at a point of a shell, a body's fill meshed inside its shell, shell studies on CalculiX including laminates and modes, and a Shell tool on the toolbar. size_members finds the tube sizes a frame needs</li>
+          <li>Standard parts and materials: DIN 3017-1 hose clamps, ASME B18.16.6 inch lock nuts, inch screws through fit_fastener, and 5052-H32 aluminium, also as sheet metal</li>
+          <li>Rendering: light bounces between surfaces in the path-traced still, the viewport and the still share one reflectance model, a surface can be brushed or clear-coated through set_appearance, and a quick still can stand outdoors under a sky and on a ground</li>
+          <li>A body or face can be painted: the colour hides the material's weave, grain and metal, where a colour alone tints them. A carbon weave seen from afar fades into an even sheen instead of shimmering</li>
+          <li>frame_stats reports the graphics memory in use and what is free for the app, and a lost graphics device is reported with the driver's own reason where it gives one</li>
+          <li>Closing the window, starting a new project or opening another asks Save, Discard or Cancel when there is unsaved work</li>
+          <li>Undo covers units, tube rules, the rollback bar, and the names and folders of tabs. The history is bounded by memory, with a setting for how much</li>
+          <li>Faster on large projects: a project variable rebuilds only the parts that read it, a project opened by a script is read without holding up the app, an idle window is not redrawn, and repeated stills keep their meshes</li>
+          <li>The AppImage carries update information, so AppImageUpdate and launchers built on it can update it in place. The headless AppImage renders on its own software driver</li>
+          <li>For agents and scripts: a batch can undo itself when it breaks a feature or misses what it expects, a blend's edges can be chosen by a query, set_display_pose draws a pose without editing the document, input_hashes says whether a kept result still fits the model, and lobole.stages runs a generator in stages and skips those that have not changed</li>
+          <li>For agents over MCP: a shorter tool list with each format on request, sheet=True on rpc and execute_script returns a picture of the result with the answer, and help('organic-shapes')</li>
+          <li>Changed: 6061-T6 sheet thicker than about 0.8 mm bends at a wider radius by default. The default follows the FAA's table, up to 4 times the thickness, where it was 1.5 times at any thickness, and a radius under the table's range is refused. A 6061-T6 part that states no radius changes shape when it rebuilds. State a radius, or name 5052-H32 if that is the sheet</li>
+          <li>Changed: a path-traced still follows three light bounces by default, so enclosed places come out darker and a still takes longer. bounces: 0 gives the unbounced picture. Stainless steel is drawn brushed and carbon fibre with a clear coat</li>
+          <li>Changed: a rotate drag turns about the surface under the cursor. Preferences, Navigation, Rotation centre has the model's centre and the old centre of the view</li>
+          <li>Changed: a feature whose picked edge or face now covers more or less than what was picked is refused and asks for a new pick</li>
+          <li>Changed: a sweep, pipe or guided loft that crosses itself is refused, and so is a blend, shell, draft or boolean whose result is not sound. A file that holds one can show an error it did not show before</li>
+          <li>Changed: clearance holes follow ISO 273, so M12, M14 and M16 differ, and sizes the standard does not list are gone. A screw through a lock nut stands two thread pitches past it, and check_fasteners reports one that is shorter</li>
+          <li>Changed: an assembly's STEP file comes in as one part per product with its bodies inside, not a part per body. A part with tolerances exports as AP242, and pmi: false writes the geometry alone. A BREP holds the part's bodies as they are, not fused</li>
+          <li>Changed: --offscreen is gone. --headless renders too, starting its renderer the first time something asks for a picture. Headless and hidden instances autosave only with --autosave</li>
+          <li>Changed: the Python client and the MCP server only read from an instance they did not start, such as a window you opened yourself. LOBOLE_DRIVE_ANY_INSTANCE=1 or drive_any_instance=True lets them change it</li>
+          <li>Changed: describe with no argument answers an index, and {all: true} the whole surface, so the lobole Python package has to be updated with the app. Answers after an edit are shorter: failing_routes names the failing checks, inner_poses is in list_occurrences, and line-of-sight points come with detail: true. MCP answers are rounded unless precise=True</li>
+          <li>Changed: a project saved by 0.5.0 does not open in 0.4.0</li>
+          <li>Fixed: a through Hole on a plane far from the part goes all the way through</li>
+          <li>Fixed: a tapped hole through several bodies is one thread</li>
+          <li>Fixed: a chamfer on a many-sided outline, or where a convex and a concave edge meet, keeps to its planes</li>
+          <li>Fixed: a Shell that opens a face level with the end of its cavity is cut open into it</li>
+          <li>Fixed: a drafted face keeps its name, so an appearance on it stays</li>
+          <li>Fixed: a length edit carries a shape that sits on the line's end instead of being refused</li>
+          <li>Fixed: every shape in an imported file comes in, not only the first 500</li>
+          <li>Fixed: a STEP's triangles-only solid comes in as a mesh body, and construction surfaces beside a solid are left out and named</li>
+          <li>Fixed: a STEP export keeps a spherical cut and a face along its seam, and an IGES box with small gaps between its faces is sewn shut</li>
+          <li>Fixed: a section through open surfaces says it has no area instead of 0</li>
+          <li>Fixed: a beam study solves a mirrored or patterned tube where it stands</li>
+          <li>Fixed: a joint or a fastener keeps its face when a later feature cuts the part</li>
+          <li>Fixed: an assembly follows a part that a project variable changed, and such an edit marks the project unsaved</li>
+          <li>Fixed: opening and undoing no longer make a project look changed when nothing was</li>
+          <li>Fixed: a body hidden in one project no longer hides one in the next new project</li>
+          <li>Fixed: recovering a project of one document replaces every open tab, and a failed save says why on screen</li>
+          <li>Fixed: a thin film no longer vanishes into the surface under it on a large model, and glass and ground are no longer speckled in a still</li>
+          <li>Fixed: on Wayland, autosave and scripts keep working while the window is not on screen</li>
+          <li>Fixed: a script that dies while the app answers it no longer ends the app, and an answer never goes to another script</li>
+          <li>Fixed: after opening a project, a script's call waits for the parts it reads to finish building</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-09">
       <description>
         <p>Tube frames with beam studies, shell studies, and hoses and cables routed between parts. Snap-fit hooks sized from what the print allows. Parts that know whether they are bought or made, and what holds each one in an assembly.</p>
