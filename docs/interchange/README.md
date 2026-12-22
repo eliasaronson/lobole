@@ -2045,5 +2045,5 @@ benchmark's `reference.py`, `negative_controls.py` and `villain.py` too
   `fit_primitive` and the datums fitted to it
   ([fitting a primitive to a mesh](../modeling/README.md#fitting-a-primitive-to-a-mesh)),
   but `SegmentAll` is not loosened to it.
-- STEP PMI / AP242 GD&T.
+- Reading PMI from a STEP file; an export writes it ([PMI](#pmi)).
 - Fusion 360 (no server-side feature API) and native SolidWorks.
