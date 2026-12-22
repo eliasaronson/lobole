@@ -104,8 +104,15 @@ void AddStemAndPieces(const std::map<int, std::string>& names,
   }
 }
 
+// "'a', 'b' and 'c'"; past a dozen, the first ten and how many more (a
+// damaged file listed one edge 226 719 times).
 std::string Quoted(const std::vector<std::string>& names) {
   std::string list;
+  if (names.size() > 12) {
+    for (size_t i = 0; i < 10; i++)
+      list += (i > 0 ? ", '" : "'") + names[i] + "'";
+    return list + " and " + std::to_string(names.size() - 10) + " more";
+  }
   for (size_t i = 0; i < names.size(); i++) {
     if (i > 0)
       list += i + 1 == names.size() ? " and " : ", ";
@@ -324,7 +331,7 @@ std::string PickCountChanged(const Body& body, std::vector<ElementRef>& refs,
     for (size_t k = 0; k < refs.size(); k++) {
       if (k == i)
         repicked.push_back(counted(one));
-      else if (std::find(same.begin(), same.end(), k) == same.end())
+      else if (at[k] != at[i])
         repicked.push_back(refs[k]);
     }
     offer(std::move(repicked), 1);

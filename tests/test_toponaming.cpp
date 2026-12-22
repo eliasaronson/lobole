@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "CostCheck.h"
 #include "TestIO.h"
 #include "TestPaths.h"
 #include "core/AxisRef.h"
@@ -37,6 +38,7 @@
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Wire.hxx>
 #include <cstdio>
+#include <ctime>
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 
@@ -994,6 +996,29 @@ TEST_CASE("One piece of two that is the whole edge again is refused",
   CHECK_THAT(BodyVolume(s), WithinAbs(40.0 * 20 * 10 - 4.0 * 4 * 20, 1e-3));
   REQUIRE(FilletOf(s).GetRepickHint().has_value());
   CHECK(FilletOf(s).GetRepickHint()->label == "Use the whole edge");
+}
+
+// A damaged file listed one edge 226 719 times (the reader fuzz's
+// part/v17-full.json:grow_array:1): the refusal looked through the copies for
+// each copy, 8 s of the open, and quoted every one of their names.
+TEST_CASE("One edge listed many times over is refused at once, in a short "
+          "message",
+          "[toponaming]") {
+  SlotBlock s = BuildSlotBlock();
+  const ElementRef one = FilletOf(s).edges.at(0);
+  FilletOf(s).edges.assign(200000, one);
+  const std::clock_t start = std::clock();
+  s.doc.Regenerate();
+  const double cpu = double(std::clock() - start) / CLOCKS_PER_SEC;
+  const std::string error = FilletOf(s).GetError();
+  CHECK(error.size() < 2000);
+  INFO(error.substr(0, 2000));
+  CHECK(error.find(" and 199990 more (200000 picked) are one edge '") !=
+        std::string::npos);
+  const auto hint = FilletOf(s).GetRepickHint();
+  REQUIRE(hint.has_value());
+  CHECK(hint->refs.size() == 1);
+  CHECK_COST(cpu < 4.0);
 }
 
 TEST_CASE("Two pieces picked that are one edge now are refused",
