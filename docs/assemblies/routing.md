@@ -1186,7 +1186,9 @@ the wall's depth, the openings it serves and its loops, whole circles or
 closed polylines, in the part's frame; `key`, the solve it came from).
 `Execute` reads only that: each cut's loops are a prism through the wall
 from half a wall outside the face, subtracted from the body. So the part
-opens, exports and draws without the assembly.
+opens, exports and draws without the assembly. The solve writes one cut a
+face and joins outlines that meet, so a file listing a cut, or an outline
+of one, twice is damaged and refused.
 
 - It goes last in the part, before a `FlatPattern` that ends it. A new one
   or one taken out shifts the indices the part's undo stack holds

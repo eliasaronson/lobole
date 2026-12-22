@@ -1107,7 +1107,9 @@ another; a list longer than the app ever writes; a feature built on a
 sketch that failed, which spun a boolean for minutes. The fixed seed's
 every-case run found three more: a list item a study names by its name
 or its occurrence, a held direction or a refined face, listed twice (a
-grown array, which the save did not keep, or kept as that many); a feature whose id was lost, given the document's
+grown array, which the save did not keep, or kept as that many), and an
+Opening feature's cut or outline (each of 49 000 copies was a boolean of
+17 ms, so the open took a quarter of an hour); a feature whose id was lost, given the document's
 next, which a later feature in the file held; and a pad on a spline whose
 pole the damage threw aside, rounded past where its edge bends (the [bend
 bound](../modeling/README.md#bounds-that-refuse)). It also found the

@@ -117,6 +117,12 @@ glm::dvec2 UvFromJson(const json& j) {
 std::vector<opening::Cut> OpeningCutsFromJson(const json& j) {
   if (!j.is_array())
     throw std::runtime_error("an Opening's `cuts` is a list");
+  // The solve writes one cut a face and joins outlines that meet
+  // (opening::Merge), so a cut or an outline listed twice is damage. Each is
+  // a boolean, or a wire of one: 17 ms a cut, so 49 000 copies of one held
+  // the open for a quarter of an hour. The openings a cut serves are left out
+  // of the comparison.
+  std::set<std::string> seenCuts;
   std::vector<opening::Cut> out;
   for (const json& cj : j) {
     readctx::RefuseUnknownKeys(cj, {"plane", "depth_mm", "openings", "loops"},
@@ -137,7 +143,10 @@ std::vector<opening::Cut> OpeningCutsFromJson(const json& j) {
     if (!(c.depthMm > 0.0))
       throw std::runtime_error("an opening cut's depth_mm must be over 0");
     c.openings = cj.at("openings").get<std::vector<uint64_t>>();
+    std::set<std::string> seenLoops;
     for (const json& lj : cj.at("loops")) {
+      if (!seenLoops.insert(lj.dump()).second)
+        throw std::runtime_error("an opening cut lists one outline twice");
       readctx::RefuseUnknownKeys(lj, {"circle", "points"}, "opening loop");
       opening::Loop l;
       if (lj.contains("circle") == lj.contains("points"))
@@ -159,6 +168,11 @@ std::vector<opening::Cut> OpeningCutsFromJson(const json& j) {
       }
       c.loops.push_back(std::move(l));
     }
+    if (!seenCuts
+             .insert(
+                 json::array({pj, cj.at("depth_mm"), cj.at("loops")}).dump())
+             .second)
+      throw std::runtime_error("an Opening's `cuts` lists one cut twice");
     out.push_back(std::move(c));
   }
   return out;

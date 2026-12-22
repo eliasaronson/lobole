@@ -1,0 +1,99 @@
+{
+  "features": [
+    {
+      "depth": 200.0,
+      "height": 400.0,
+      "id": 1,
+      "name": "Sheet",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "type": "Box",
+      "width": 3.0
+    },
+    {
+      "body_id": 1,
+      "cuts": [
+        {
+          "depth_mm": 3.0,
+          "loops": [
+            {
+              "circle": {
+                "center": [
+                  0.0,
+                  0.0
+                ],
+                "radius": 7.0
+              }
+            }
+          ],
+          "openings": [
+            6
+          ],
+          "plane": {
+            "normal": [
+              -1.0,
+              0.0,
+              0.0
+            ],
+            "origin": [
+              0.0,
+              100.0,
+              100.0
+            ],
+            "x_dir": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        },
+        {
+          "depth_mm": 3.0,
+          "loops": [
+            {
+              "circle": {
+                "center": [
+                  0.0,
+                  0.0
+                ],
+                "radius": 7.0
+              }
+            }
+          ],
+          "openings": [
+            6
+          ],
+          "plane": {
+            "normal": [
+              -1.0,
+              0.0,
+              0.0
+            ],
+            "origin": [
+              0.0,
+              100.0,
+              100.0
+            ],
+            "x_dir": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        }
+      ],
+      "id": 2,
+      "key": 2565333914561816989,
+      "name": "Openings (Car)",
+      "owner": {
+        "assembly": 4
+      },
+      "type": "Opening"
+    }
+  ],
+  "format": "designer-document",
+  "version": 283
+}

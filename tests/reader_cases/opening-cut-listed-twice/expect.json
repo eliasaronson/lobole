@@ -1,0 +1,9 @@
+{
+  "expect": "refused",
+  "family": "part",
+  "input": "v283-opening-feature.json",
+  "message": [
+    "v283-opening-feature.json",
+    "`cuts` lists one cut twice"
+  ]
+}
