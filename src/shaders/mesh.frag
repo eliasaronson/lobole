@@ -127,6 +127,9 @@ void main() {
     if (any(greaterThan(fragClipDist, vec4(0.0)))) {
         discard;
     }
+    // How far apart two neighbouring pixels are on the surface, the way they
+    // are farthest. Out here because a derivative needs its whole quad.
+    float footprint = max(length(dFdx(fragLocalPos)), length(dFdy(fragLocalPos)));
     // Normalize vectors
     vec3 normal = normalize(fragNormal);
     vec3 viewDir = normalize(fragViewPos - fragWorldPos);
@@ -154,7 +157,7 @@ void main() {
         abs(dot(normal, normalize(mat3(pc.model) * patternAxis)));
     vec3 dNormalObj;
     grain_apply(albedo, roughness, dNormalObj, proc, fragLocalPos,
-                patternFacing);
+                patternFacing, footprint);
     if (dot(dNormalObj, dNormalObj) > 0.0)
         normal = normalize(normal + mat3(pc.model) * dNormalObj);
 

@@ -237,6 +237,16 @@ a [clear coat](#finishes) lying flat over the relief. The weave
 fades out on cut edges. Base colours and relief strengths are tuned against a
 render, not derived.
 
+**Seen from afar** the tows come near the size of a pixel, and drawn they
+would beat against the pixel grid into moiré. `grain_weave` is told how far
+apart two neighbouring pixels land on the surface: `mesh.frag` reads it off
+the derivatives of the object-space position, `closesthit.rchit` works it out
+from the ray's length and angle, wider by way of a rough surface. From three
+and a half pixels to a tow down to under two, the tint and the relief fade to
+what they average to, and the slopes that went with the relief come back as
+roughness (their variance, twice, on the lobe's alpha squared), so the sheet
+keeps the breadth of its shine.
+
 ## Appearance override
 
 The look can be overridden without changing the physics — blue HDPE barrels,

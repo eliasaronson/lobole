@@ -325,6 +325,18 @@ vec3 prefilteredAlong(vec3 dir, float roughness) {
                : c;
 }
 
+// How far apart two neighbouring rays land on the surface, the way they are
+// farthest: what mesh.frag reads off its derivatives. By way of another
+// surface they are spread as wide as the lobe that sent them.
+float rayFootprint(vec3 worldPos, float NdotV) {
+    float pixel = 2.0 * abs(ubo.projInverse[1][1]) / float(gl_LaunchSizeEXT.y);
+    float apart = distance(worldPos, ubo.viewPos.xyz) * pixel;
+    if ((payload.flags & kFlagIndirect) != 0u && payload.lastPdf > 0.0)
+        apart = max(apart,
+                    gl_HitTEXT * 2.0 / sqrt(BRDF_PI * payload.lastPdf));
+    return apart / max(NdotV, 0.05);
+}
+
 void main() {
     GeometryInfo g = geoms[gl_InstanceCustomIndexEXT];
     uint prim = gl_PrimitiveID;
@@ -428,7 +440,8 @@ void main() {
     // place so both the direct and IBL terms below pick it up.
     vec3 dNormalObj;
     grain_apply(mat.baseColor, roughness, dNormalObj, mat.procParams, pos,
-                abs(dot(nrm, grain_axisUnit(int(mat.procParams.w + 0.5)))));
+                abs(dot(nrm, grain_axisUnit(int(mat.procParams.w + 0.5)))),
+                rayFootprint(worldPos, dot(N, V)));
     if (dot(dNormalObj, dNormalObj) > 0.0)
         N = normalize(N + nrmFlip * mat3(gl_ObjectToWorldEXT) * dNormalObj);
 

@@ -81,8 +81,16 @@ float grain_plyFigure(float coordAlongLayup, float scale) {
 //
 // `facing` fades it out on cut edges, where a real laminate shows a resin
 // stack rather than the weave.
-void grain_weave(vec3 lp, float scale, int axis, float facing,
-                 out float figure, out vec3 dNormalObj) {
+//
+// Where the tows come close to the size of a pixel (`footprint`, in object
+// units) they cannot be drawn, only beaten against the pixel grid into moire.
+// `figure` and the relief then fade to what they average to, and `lost` is
+// the variance of the slopes that went with the relief, which the caller
+// gives back as roughness: a sheet seen from afar shines as wide as one whose
+// tows are drawn.
+const float GRAIN_RELIEF = 0.24;
+void grain_weave(vec3 lp, float scale, int axis, float facing, float footprint,
+                 out float figure, out vec3 dNormalObj, out float lost) {
     float t; vec2 uv; grain_coords(lp, axis, t, uv);
     vec2 c = uv * scale;
     vec2 ci = floor(c), f = fract(c);
@@ -99,18 +107,22 @@ void grain_weave(vec3 lp, float scale, int axis, float facing,
     float h = sin(kPi * fCross);          // rounded tow: 0 at the gaps, 1 at the crown
     float onFace = smoothstep(0.35, 0.65, facing);
 
-    figure = (1.0 - h) * onFace;
+    // From three and a half pixels to a tow down to under two.
+    float drawn = 1.0 - smoothstep(0.28, 0.6, footprint * scale);
+    // 2 / pi is the mean of `h`.
+    figure = (1.0 - mix(2.0 / kPi, h, drawn)) * onFace;
     // d(h)/d(object distance) — chain rule through the `* scale` above.
-    const float kRelief = 0.24;
-    float slope = kPi * cos(kPi * fCross) * scale * kRelief;
-    dNormalObj = -slope * crossDir * onFace;
+    float steepest = kPi * scale * GRAIN_RELIEF * onFace;
+    dNormalObj = -steepest * cos(kPi * fCross) * drawn * crossDir;
+    // cos^2 averages to a half, and half the tows lean each way.
+    lost = 0.25 * steepest * steepest * (1.0 - drawn * drawn);
 }
 
 // Figure in [0,1] for the proc params (x = pattern, y = scale, z = contrast,
 // w = pattern-axis index). `facing` = |dot(surfaceNormal, pattern axis)|, used
 // by plywood and weave; each shader computes it in whatever frame it has
 // (object or world — equal for rigid transforms).
-float grain_figure(vec4 proc, vec3 lp, float facing) {
+float grain_figure(vec4 proc, vec3 lp, float facing, float footprint) {
     int pattern = int(proc.x + 0.5);
     float scale = proc.y;
     int axis = int(proc.w + 0.5);
@@ -123,8 +135,8 @@ float grain_figure(vec4 proc, vec3 lp, float facing) {
         return mix(edgeFig, faceFig, smoothstep(0.35, 0.65, facing));
     }
     if (pattern == GRAIN_PATTERN_WEAVE) {
-        float figure; vec3 dN;
-        grain_weave(lp, scale, axis, facing, figure, dN);
+        float figure, lost; vec3 dN;
+        grain_weave(lp, scale, axis, facing, footprint, figure, dN, lost);
         return figure;
     }
     return grain_woodFigure(lp, scale, axis);
@@ -133,24 +145,33 @@ float grain_figure(vec4 proc, vec3 lp, float facing) {
 // Darken albedo toward the figure and roughen it a touch, and hand back an
 // object-space normal perturbation (zero for every pattern but WEAVE) for the
 // caller to rotate into its own frame. No-op when pattern is FLAT — every
-// metal, plastic and ceramic, and MDF.
+// metal, plastic and ceramic, and MDF. `footprint` is how far apart two
+// neighbouring pixels land on the surface, in object units.
 void grain_apply(inout vec3 albedo, inout float roughness, out vec3 dNormalObj,
-                 vec4 proc, vec3 lp, float facing) {
+                 vec4 proc, vec3 lp, float facing, float footprint) {
     dNormalObj = vec3(0.0);
     if (proc.x < 0.5) return;
     int pattern = int(proc.x + 0.5);
     float figure;
     if (pattern == GRAIN_PATTERN_WEAVE) {
-        grain_weave(lp, proc.y, int(proc.w + 0.5), facing, figure, dNormalObj);
+        float lost;
+        grain_weave(lp, proc.y, int(proc.w + 0.5), facing, footprint, figure,
+                    dNormalObj, lost);
         // The weave's signal is the relief, not the tint. Roughen the
         // resin-rich gaps rather than smoothing the tow crowns: smoothing
         // raised the specular everywhere and the plate came out mid-grey,
         // reading as rubber matting instead of a near-black laminate.
         albedo *= (1.0 - proc.z * figure);
         roughness = clamp(roughness + 0.08 * figure, 0.03, 1.0);
+        // A lobe's alpha squared is twice its slopes' variance, and
+        // roughness is alpha's square root.
+        if (lost > 0.0) {
+            float a = roughness * roughness;
+            roughness = min(sqrt(sqrt(a * a + 2.0 * lost)), 1.0);
+        }
         return;
     }
-    figure = grain_figure(proc, lp, facing);
+    figure = grain_figure(proc, lp, facing, footprint);
     albedo *= (1.0 - proc.z * figure);
     roughness = clamp(roughness + 0.12 * figure, 0.03, 1.0);
 }
