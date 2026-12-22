@@ -1,32 +1,40 @@
 # Design review checklist
 
 Run this against a model before showing it to anyone — an agent before it
-reports done, a person before a review. Every box is one RPC call, or one
-look at a picture. The MCP `modeling-workflow` prompt (also
+reports done, a person before a review. The first box is one call that runs
+every check a computer can do; the rest need eyes, or a number only the
+design knows. The MCP `modeling-workflow` prompt (also
 `help('modeling-workflow')`) points agents here. What each RPC returns is in
 [README.md](README.md); the rules behind "looks like the real thing" are in
 [designing a real thing](../modeling/design-realism.md).
 
+## First
+
+- [ ] `check_model` on the top assembly (on the part, for a single part):
+      `ok`, and every `warning` fixed or explained. It covers feature errors
+      and warnings, geometry validity, typed numbers that are variables,
+      clashes and near misses, floating parts and what holds them, mates and
+      joints that do not close, routes, masses, requirements and the print
+      checks ([checking a whole model](README.md#checking-a-whole-model)).
+- [ ] Its `checks`: nothing `partial` or `could_not_run`, and each
+      `not_checked` row run as its `why` says (`run: ["motion"]`,
+      `["studies"]`, `["fasteners"]`) or named in the report as not checked.
+
 ## Every model
 
-- [ ] `get_state`: no feature `error`s and no `warning`s. A warning means a
-      feature built but likely did nothing — a cut that removed no material.
 - [ ] Each mutating response's `digest.delta` matched the intent: the volume
       moved the right way, `added` / `removed` name the bodies you meant, and
       no body's `solids` count silently went to two.
 - [ ] `mass_properties`: total mass and centre of mass are physically
       plausible for the object. A render cannot fake these.
-- [ ] Every driving dimension is a named variable; no literal where an
-      expression belongs. `check_literals` names each one it finds
-      ([literals](../variables/README.md#literals-that-should-be-expressions)).
+- [ ] Every driving dimension is a named variable. `check_model` names a
+      number that equals a variable; a number nobody named yet it cannot
+      know ([literals](../variables/README.md#literals-that-should-be-expressions)).
 - [ ] `render_sheet`: one call, four views and the numeric footer. Check the
       pixels against the footer numbers in the same image.
 - [ ] The orientation of any swept or revolved feature is read from the
       digest bbox, not from a render tile — small tiles mislead, the bbox
       does not.
-- [ ] Multi-body part: `contact_report` on the part tab reports ONE component.
-      Overlapping bodies join like a weld at this scope, so do not assert
-      `clashes` empty here.
 - [ ] What the design is for is stated as requirements (`add_requirement`:
       a measure, a bound, a source) and `check_requirements` leaves every
       one `pass`; a `stale`, `unresolved` or `unchecked` one is not met
@@ -34,38 +42,25 @@ look at a picture. The MCP `modeling-workflow` prompt (also
 
 ## Printed parts
 
-- [ ] `check_print`: `ok`, with every item that matters `pass` — on the bed,
-      one piece per solid (a print-in-place pair that touches is one), no
-      overhang or bridge past the process, the gap between bodies, the STL's
-      chords, every piece on the bed with no face within the minimum air
-      over another (`stacking`), the plate inside the profile's bed
-      (`bed_fit`), no piece stood on end taller than the slender limit
-      times what it stands on (`slender`: lay a shaft down on a flat).
-      A `skipped` item had no limit: declare the print
-      (`set_print_process`) or state it
+- [ ] What is printed is laid out as it prints: on z = 0, or derived into a
+      plate part. `check_model` does not judge how a part lies when it is
+      modelled where it is used.
+- [ ] A print item that was `skipped` in `check_print` had no limit: declare
+      the print (`set_print_process`) or state it
       ([checking a print](../tolerances/README.md#checking-a-print)).
 
 ## Assemblies
 
-- [ ] `contact_report`: `connected` is true. Anything in its own component
-      is floating.
-- [ ] `check_attachment`: `ok`, nothing `floating`. Touching is not
-      holding: every part reaches the ground through a joint mate
-      (`add_mate {joint}`),
-      a screw or a seat
-      ([joints and attachment](../assemblies/README.md#joints-and-attachment)).
-- [ ] `contact_report`: `clashes` and `near_misses` empty. A 0.1–1 mm gap is
-      almost always an arithmetic slip, not a design choice.
-- [ ] Its receipt's `standing` is not `unverified` — a truncated sweep is not
-      a clean one.
 - [ ] Every bolted or fastened joint asserted `"touching"` with
       `interference {a, b}`. A clash-only check passes exactly when nothing
       touches.
 - [ ] Every designed clearance asserted by number:
       `state == "clear"` and `|distance - intended| < tol`.
-- [ ] With mates: `unrealized_mates` and `unmated_contacts` empty or
-      explained.
-- [ ] `bom`: no `warnings`, total mass non-null, quantities as intended.
+- [ ] Fixed parts that make `attachment` `could_not_run`: give `ground`.
+      Touching is not holding: every part reaches the ground through a joint
+      mate (`add_mate {joint}`), a screw or a seat
+      ([joints and attachment](../assemblies/README.md#joints-and-attachment)).
+- [ ] `bom`: quantities as intended.
 - [ ] A product is a tree of sub-assemblies named for its systems, not a
       flat list of every part.
 

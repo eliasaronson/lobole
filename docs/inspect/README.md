@@ -2413,10 +2413,155 @@ either rounds, and it is not asked of a triangle seen edge on, so the faces
 and their order are those of measuring every triangle
 (`test_meshcollide.cpp` compares the two).
 
+## Checking a whole model
+
+`check_model {part?, ground?, deadline_s?, max_items?, run?}` runs the rows
+of the [review checklist](review-checklist.md) that need no eyes, on the tab
+in front or on the part or assembly `part` names, which is not brought
+forward. It answers one list, worst first. It changes nothing. The code is
+`src/remote/RemoteCheckModel.cpp`: it calls the checks this page describes,
+or the code under them, and decides only what matters most.
+
+**An assembly is checked over its whole tree**: the parts at its ends
+against each other, at every level at once; each distinct part once, however
+often it is placed; and each placed assembly's own mates, placements and
+routes. A reference part is left out. What a solve leaves (a mate's error, a
+flexible placement's poses) is not saved, so an assembly that was not in
+front since the project opened, or whose parts changed since, is solved here
+on a copy (`ui::SlotAssemblyStale`): the answer is the same whether the tab
+is in front or not. Its routes are not solved, and `routes` is then
+`partial`.
+
+**The severity says what a finding costs.**
+
+- `error`: the model is wrong as it stands. Whatever is measured, made or
+  shown from it is wrong too. `ok` is false.
+- `warning`: it built, and something is probably not what was meant, or what
+  was meant has no answer.
+- `note`: worth one look. Sound models have some.
+
+Inside a severity the findings come in the order of this table. What is
+upstream comes first, because repairing it often takes the ones below away: a
+part that did not build makes clashes and failed requirements of its own.
+Within a code the most telling comes first: the deepest clash, the mate
+furthest from closing, the smallest gap, the number typed with the most
+digits (31.7 equals a variable on purpose far more often than 8 does).
+
+| code | severity | what is wrong |
+|---|---|---|
+| `feature_failed` | error | a feature did not build; what failed only because of it is counted, not listed |
+| `feature_not_built` | error | a heavy feature still builds, or its build was cancelled |
+| `expression_failed` | error | a rule's or a tolerance's expression does not evaluate, so its last good value stands |
+| `part_missing` | error | a placement names a part that is not in the project |
+| `geometry_invalid` | error | a body is not a valid solid, or a mesh body's triangles do not make a surface |
+| `placement_failed` | error | an attachment or a flexible placement could not be resolved |
+| `mate_unsolved` | error | a mate does not close |
+| `joint_apart` | error | the faces a weld, a bond or a clip joins do not meet |
+| `route_failed` | error | a hose, pipe or loom does not solve |
+| `clash` | error | two parts are in one place, once threads, press fits, ring grips and snap hooks are taken out |
+| `motion_clash` | error | a current motion study clashes, or has a sample that does not solve |
+| `requirement_failed` | error | a requirement was measured on this model and is not met |
+| `feature_warning` | warning | a feature built and says it did little or nothing |
+| `floating_part` | warning | a piece touches nothing, is within a millimetre of nothing, and no mate reaches it |
+| `not_held` | warning | no joint, screw or seat holds a piece to the ground |
+| `hold_refused` | warning | a screw or a mate through a seat holds nothing where it is |
+| `route_problem` | warning | a route solves and fails a bend, fit or clearance check |
+| `print_problem` | warning | a printed part or plate fails an item of `check_print` |
+| `fastener_problem` | warning | a screw is too short, too long, or in no hole |
+| `requirement_unmet` | warning | a requirement is stale, unresolved or never checked |
+| `source_changed` | warning | a Derived copy or a template instance is behind its source |
+| `mass_unknown` | warning | a body has no material, so the total is not a mass |
+| `floating_body` | note | a part's own bodies do not touch each other |
+| `near_miss` | note | a piece touches nothing and stops within a millimetre of a neighbour |
+| `mated_apart` | note | a piece is placed by a mate and is near nothing |
+| `loose_tolerance` | note | a vertex or an edge has a tolerance that reaches geometry it does not bound |
+| `mass_doubtful` | note | a mass is known, and something about it is not (no printed mass, an old result) |
+| `print_position` | note | a printed part is modelled where it is used, off the bed, so how it lies was not judged |
+| `literal_dimension` | note | a typed number equals a variable in scope |
+| `world_placement` | note | a sketch or a frame is placed in the world where a face of the part lies |
+
+**Like findings are one.** A code's findings on one part, or between the same
+two parts, are one with a `count`: eight screws of a kind in one plate are
+one fault. A code with more than five such groups, and any note, is one
+finding for the whole model. `items` lists the worst `max_items` (10), `more`
+says how many were left out. An item carries what the next call needs, and
+what a click would: the part's tab id, the feature, the occurrence as an id
+or a path of ids, the pair (`a_ref`, `b_ref`), the mate, and the place and
+box in the checked tab's frame. `fix` names the next call.
+
+**Every check is in `checks`**, whether it ran or not:
+
+| status | meaning |
+|---|---|
+| `passed` | it ran and found nothing |
+| `found` | it ran, and its findings are in the list |
+| `partial` | it ran over part of the model; `why` says what is left |
+| `not_checked` | it did not run; `why` says how to run it |
+| `not_applicable` | there is nothing here for it to check; `why` says so |
+| `could_not_run` | it has no answer; `why` says what it needs. A check that neither ran nor said why reads as this, never as `passed` |
+
+`complete` is false when any is `partial`, `not_checked` or `could_not_run`,
+and the receipt is then `unverified` at best. `ok` with `complete` false is
+"no error found", not "no error".
+
+**What each check does not say:**
+
+- *Contact.* A pair whose meshes cross or touch is weighed by the exact
+  boolean, because a mesh hit alone is nearly always two seated faces. A
+  pair the meshes prove apart keeps the meshes' gap, good to both
+  deflections, and no exact distance is taken: it costs more than everything
+  else here together and changes no finding. A gap smaller than the two
+  deflections therefore reads as contact, and only `interference {a, b}`
+  tells them apart. Gaps under a millimetre between pieces that do touch
+  something are counted in `covered` and not listed, because a running
+  clearance is one.
+- *Attachment* runs when the tree declares a joint, or `ground` is given
+  ([joints and attachment](../assemblies/README.md#joints-and-attachment)).
+  Fixed parts that are several separate pieces are refused as
+  `could_not_run`: `ground` names the one that stands still.
+- *Print* judges a part with a print process as a plate carries it, when a
+  plate does (a part whose Derived copies are printed): what lies on the
+  plate is what is printed. A part off the bed and on no plate is judged for
+  its shells, gaps, chords and flexures only.
+- *Requirements* are read as they stand. `check_requirements` measures them.
+- *Studies and motion*: a result is read when it is current. Whether a stress
+  is acceptable is a requirement's bound, not this call's opinion.
+
+**The slow checks** run when `run` names them, on the tab in front:
+`fasteners` (`check_fasteners`, which holds the app while it runs), `motion`
+and `studies` (each study with no current result is run by
+`run_motion_study` or `run_study`, which keep their results). A client
+counts a call with `run` as one that changes something, and a batch refuses
+`run` with studies.
+
+**Where the time goes.** The call waits off the frame as a `check_model` job
+([long operations](../ui/long-operations.md#checking-a-model)). A part of a
+few features answers in well under a second, an assembly of some dozens of
+parts in a few seconds, one of a few hundred in about ten, and one of two
+thousand placed parts (five hundred distinct) in about three quarters of a
+minute: over half of that is contact, then attachment, then geometry,
+literals and masses at a few seconds each; features, mates, routes and
+requirements are read in well under one. The print checks go by the part,
+not the assembly: a second or two, and up to twenty for a part with a
+large curved surface to measure gaps across. `deadline_s` (120) stops the
+checks on the worker between pieces, never inside one, and what was left is
+`partial` or `not_checked`; reading the documents first is not counted (some
+fifteen seconds of the largest above).
+
+**Noise.** A sound model gives notes, not errors: `literal_dimension` above
+all, because a number can equal a variable by chance (a radius of 0.25 and a
+ratio of 0.25). It is one line however many there are.
+
+**What a button needs** is in the answer: each item's tab, feature and
+occurrence ids to select, and `at_mm` or its box to frame, in the checked
+tab's coordinates; `checks` for the list of what ran; the job's fraction and
+cancel.
+
 ## Before delivering a model
 
-[review-checklist.md](review-checklist.md) is the pre-delivery list, one RPC
-per box, with a symptom → cause → fix table. The MCP `modeling-workflow`
+[review-checklist.md](review-checklist.md) is the pre-delivery list:
+`check_model`, then the boxes that need eyes or a number only the designer
+knows, with a symptom → cause → fix table. The MCP `modeling-workflow`
 prompt points agents at it.
 
 ## Query booleans are non-destructive

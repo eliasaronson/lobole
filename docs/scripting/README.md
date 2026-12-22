@@ -166,7 +166,8 @@ it imported, the git top level of its working directory, and
 instance that is not one of them, or has no owner (the next paragraph
 says when), gets only the methods
 flagged `ReadOnly` in their MethodDoc row (`describe`'s `read_only`,
-`lobole.rpc.READ_ONLY`, held to their names by `tests/rpc_flags_gate.py`);
+`lobole.rpc.READ_ONLY`, held to their names by `tests/rpc_flags_gate.py`)
+(not `check_model` with `run`, which keeps the results of what it runs);
 anything else -- `open_project`, `new_project`, an edit, a camera move, a
 screenshot, an export -- raises `lobole.ForeignInstance` before it is
 sent, naming the owner and saying how to go on. An instance the caller

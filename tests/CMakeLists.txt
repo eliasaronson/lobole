@@ -1590,6 +1590,14 @@ add_test(NAME strict_inputs_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(strict_inputs_smoke PROPERTIES TIMEOUT 120)
 
+# check_model (docs/inspect/README.md#checking-a-whole-model): one planted
+# fault of each kind found, named and ranked, a sound model clean, nothing
+# changed by the asking, and every code in the documentation. Headless.
+add_test(NAME check_model_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/check_model_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(check_model_smoke PROPERTIES TIMEOUT 300 LABELS measure)
+
 # The honesty contract: a mutating RPC that leaves a feature broken says so in
 # ITS OWN response, rather than returning a plausible success a caller has to
 # poll behind. Headless.

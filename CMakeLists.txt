@@ -1302,6 +1302,7 @@ set(app_sources
     src/remote/RemoteAssembly.cpp
     src/remote/RemoteMotion.cpp
     src/remote/RemoteReactions.cpp
+    src/remote/RemoteCheckModel.cpp
     src/remote/RemoteSprings.cpp
     src/remote/RemoteProject.cpp
     src/remote/RemoteTemplates.cpp

@@ -55,6 +55,7 @@
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteAssemblyCuts.h"
 #include "remote/RemoteCam.h"
+#include "remote/RemoteCheckModel.h"
 #include "remote/RemoteConfigurations.h"
 #include "remote/RemoteContact.h"
 #include "remote/RemoteDrawings.h"
@@ -812,7 +813,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "what the waiting call is waiting for; cancelled, it is refused and "
      "nothing is shown), `attachment` (check_attachment, or the BOM "
      "window's Check attachment: what the waiting call is waiting for; "
-     "cancelled, it is refused and the marks stay), `join` (add_mate {joint} "
+     "cancelled, it is refused and the marks stay), `check_model` "
+     "(check_model's checks; cancelled, it is refused), `join` (add_mate "
+     "{joint} "
      "joining sets of parts: what the waiting call is waiting for; "
      "cancelled, nothing is joined), `motion_clearance` (motion_clearance, "
      "or the Motion window's Nearest approach: runs a study not current "
@@ -1359,6 +1362,7 @@ std::span<const MethodTable> AllMethodTables() {
       {"routing", remote::RoutingMethodDocs()},
       {"measure", remote::MeasureMethodDocs()},
       {"measure", remote::ContactMethodDocs()},
+      {"measure", remote::CheckModelMethodDocs()},
       {"print", remote::PrintFitMethodDocs()},
       {"catalog", remote::CatalogMethodDocs()},
       {"cam", remote::CamMethodDocs()},
@@ -1581,6 +1585,13 @@ static std::string BatchRefusalFor(const ui::AppState& state,
       return declares(row, "drawing")
                  ? otherTab("drawing", ui::DocKind::Drawing, "drawing")
                  : std::string();
+  // Studies run and kept are what no rollback takes back.
+  if (method == "check_model" && params.contains("run") &&
+      params.at("run").is_array())
+    for (const json& r : params.at("run"))
+      if (r == "motion" || r == "studies")
+        return "runs studies and keeps their results, which a batch's "
+               "rollback cannot take back";
   // A component claimed, or an update applied, switches to its part's tab.
   const bool applies = params.contains("apply") &&
                        params.at("apply").is_boolean() &&
@@ -3680,6 +3691,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (auto r = remote::HandleProjectRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleRequirementsRpc(state, m, p))
+    return *r;
+  if (auto r = remote::HandleCheckModelRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleTemplateRpc(state, m, p))
     return *r;

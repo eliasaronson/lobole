@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"import_project"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"body-measures"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"`, `"clip_route"`, `"route_edit"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"import_project"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"body-measures"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"size_members"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"check_model"`, `"join"`, `"motion_clearance"`, `"mate_range"`, `"route_report"`, `"route_clip_sites"`, `"clip_route"`, `"route_edit"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -126,6 +126,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `align` | nothing: the import stays where it stood; the waiting `align_import` is refused, and the Align tool keeps the import unmoved with Accept disabled | `scan_align_smoke.py::cancel_align`, `align/a_best_fit_runs_off_the_frame` |
 | `deviation` | nothing: a comparison changes nothing; the waiting `compare_scan` or `set_scan_deviation` is refused saying so and no map is shown, and the Compare to scan tool says it was cancelled | `scan_align_smoke.py::cancel_compare` |
 | `attachment` | nothing: a report on some of the parts would read as the report on all of them; the waiting `check_attachment` is refused saying so, and the marks the last check left stay. Answers already measured stay in the check's cache | `attachment_smoke.py::main` |
+| `check_model` | nothing: a list with some checks missing would read as the whole list; the waiting `check_model` is refused saying so. A study `run` finished before the cancel keeps its result | `check_model_smoke.py::cancel_check` |
 | `join` | nothing: no mates are added and the waiting `add_mate {joint}` is refused saying so; answers already measured stay in the attachment cache | `attachment_smoke.py::main` |
 | `motion_clearance` | nothing: a nearest approach over some of the pairs would read as the nearest over all of them; the waiting `motion_clearance` is refused saying so, and a study run it started is cancelled (keeping what a cancelled run keeps) | `motion_clearance_flexible_smoke.py::main` |
 | `mate_range` | nothing: an end found one way says nothing of the other, and a range is not written from half a search; the waiting `mate_range` is refused saying so, and its `apply` writes nothing | `mate_range_smoke.py::cancel_mate_range` |
@@ -671,6 +672,32 @@ runs it in place. The copies and every answer are kept in one cache
 between checks, keyed on the body and its placement, so a check after an
 edit copies and measures only what the edit moved. An `attached`
 requirement runs the same graph on its measure's worker.
+
+## Checking a model
+
+[`check_model`](../inspect/README.md#checking-a-whole-model) is a
+`check_model` job (`src/remote/RemoteCheckModel.cpp`). It has no thread of
+its own: `finish` steps it once a frame, as the requirements check is
+stepped.
+
+1. The studies `run` names are run first, each by its own job, owned by the
+   caller; cancelling the check cancels the one that is running.
+2. An assembly of the tree the session has not solved as it stands is solved
+   on a copy, one a task. The documents are then read in tasks, one part or
+   one requirement each, until the frame's 15 ms are spent. No pointer into a
+   document is kept from one frame to the next: a task looks its document up
+   again, and a `ProjectStamp` that moved starts the reading over.
+3. The geometry checks run on one worker over deep copies
+   (`CADShape::DetachedUnlocated`, one per distinct shape however often it
+   is placed), each check catching its own failure. The copies' collision
+   meshes are dropped at the end (`collide::Forget`).
+
+A model edited while the worker runs is answered with `changed`: the findings
+are of the model as it was read. One task can hold a frame longer than its
+slice, because it is not divided: the solve of one assembly, the literal
+check or the mass of one very large part, and preparing the attachment check
+of a very large assembly. One over 0.25 s is in the log
+(`check_model: '...' held the frame`).
 
 ## Nearest approach over a motion
 

@@ -487,6 +487,14 @@ run them on your own instance. Hidden or suppressed occurrences are outside
 the sweep. A project with a construction-only part (no bodies) fails the
 preview stage.
 
+`validate` is a gate a script passes or does not; to be told what is wrong
+with a model, and what matters most, ask
+[`check_model`](../inspect/README.md#checking-a-whole-model). `validate` keeps
+its own calls, because it promises what `check_model` does not: every part of
+the project whether placed or not, a complete sweep or a refusal (never a
+`partial` answer at a deadline), results reused by revision, and the raw
+evidence handed back.
+
 The motion tool window's Preview and Validate runs are the GUI side of the
 motion stage; they are described with motion studies in docs/assemblies/.
 

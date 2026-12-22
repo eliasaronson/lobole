@@ -15,7 +15,8 @@
 // check_attachment on its job (remote/RemoteAssembly.h), a motion_clearance
 // on its job (remote/RemoteMotion.h), a synchronous
 // requirements check or design sweep on its job
-// (remote/RemoteRequirements.h), an import_step on the import job
+// (remote/RemoteRequirements.h), a check_model on its job
+// (remote/RemoteCheckModel.h), an import_step on the import job
 // (remote/RemoteProject.h), an align_import best_fit on its align job
 // (remote/RemoteModeling.h), a compare_scan or set_scan_deviation on its
 // deviation job (remote/RemoteScanCompare.h), a set_display_pose asking

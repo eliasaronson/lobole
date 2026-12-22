@@ -86,6 +86,7 @@
   "check_insertion": ["a", "allowance_mm", "axis", "b", "entry", "lead_in_mm", "mate", "rotations", "samples"],
   "check_layout": ["job", "setup"],
   "check_literals": ["part"],
+  "check_model": ["deadline_s", "ground", "max_items", "part", "run"],
   "check_print": ["bodies", "direction", "flex", "max_bridge_mm", "max_overhang_deg", "max_slender_ratio", "min_air_mm", "min_gap_mm", "overhang_allowance_mm2", "part", "stl_deflection_mm"],
   "check_requirements": ["async", "detail", "ids", "outlive_client", "recompute"],
   "check_seal": ["a", "b"],

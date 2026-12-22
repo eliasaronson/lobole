@@ -884,8 +884,15 @@ The loop that works — follow it every time:
    Then check_attachment: every part HELD to the ground by a joint, a
    screw or a seat -- a mate places a part, touching does not hold it.
    A product is a tree of sub-assemblies named for its systems, not a flat
-   list of parts. The full pre-delivery list: help('review-checklist') (one
-   RPC per box, plus a symptom->cause->fix table for the classic traps).
+   list of parts.
+4c. BEFORE YOU SAY IT IS DONE: rpc('check_model') on the top assembly (or
+   the part). One call runs every check above and more -- feature errors,
+   geometry, clashes, floating parts, mates, masses, requirements, prints --
+   and answers one list, worst first, each finding with its fix. Fix every
+   error; fix or explain every warning. Read `checks` too: a row that is
+   partial, not checked or could not run says why and how to run it, and is
+   NOT a pass: report it as not checked if you do not. Then `to_look_at` and
+   help('review-checklist'): what needs eyes, and a symptom->cause->fix table.
 5. For 3D fillets/chamfers, select the edges IN the feature: {"type":
    "Fillet", "radius": 1, "edges": {"made_by": 7, "circular": true,
    "expected_count": 8}} -- resolved to stable names when added (the

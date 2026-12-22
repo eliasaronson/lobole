@@ -470,7 +470,9 @@ moved, the pose shown at once
 `check_requirements` with something to measure, on the check's job
 ([requirements](requirements/README.md#checking-is-a-job)), and a
 synchronous `design_sweep`, on its job
-([design sweep](requirements/README.md#design-sweep)); `import_step`,
+([design sweep](requirements/README.md#design-sweep)); a `check_model`, on
+its job ([long operations](ui/long-operations.md#checking-a-model));
+`import_step`,
 on the `import` job, in every mode ([long
 operations](ui/long-operations.md#import)); an `align_import`
 best fit, on its `align` job, which commits the placement when it lands

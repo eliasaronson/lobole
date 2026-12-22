@@ -35,6 +35,7 @@
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteBeamSizing.h"
 #include "remote/RemoteCam.h"
+#include "remote/RemoteCheckModel.h"
 #include "remote/RemoteConfigurations.h"
 #include "remote/RemoteContact.h"
 #include "remote/RemoteDrawings.h"
@@ -1826,6 +1827,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         if (!parked->wait)
           parked->wait = remote::ParkRequirementsRequest(
               state, parked->request.method, parked->request.params);
+        if (!parked->wait)
+          parked->wait = remote::ParkCheckModelRequest(
+              state, parked->request.method, *parked->params);
         if (!parked->wait)
           parked->wait = remote::ParkBeamSizingRequest(
               state, parked->request.method, parked->request.params);

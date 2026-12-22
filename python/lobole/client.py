@@ -229,11 +229,18 @@ def mark_owned(env=None):
     return env
 
 
-def _reads_only(method):
-    """Whether `method` changes nothing an instance holds (MethodFlag
+# A read that keeps something when given this parameter: check_model `run`
+# stores the results of the studies it runs.
+_WRITES_WITH = {"check_model": "run"}
+
+
+def _reads_only(method, params=None):
+    """Whether the call changes nothing an instance holds (MethodFlag
     ReadOnly, generated into lobole.rpc.READ_ONLY). A method this tree's
     table does not know counts as one that changes something."""
     from lobole.rpc import READ_ONLY
+    if isinstance(params, dict) and params.get(_WRITES_WITH.get(method)):
+        return False
     return method in READ_ONLY
 
 
@@ -321,7 +328,7 @@ class Client:
                 raise err
             return self.help((params or {}).get("method", ""))
         self._ensure_connected(method)
-        if not self.drive_any_instance and not _reads_only(method):
+        if not self.drive_any_instance and not _reads_only(method, params):
             self._check_owner(method)
         if not self._quiet:
             for hook in list(_REQUEST_HOOKS):

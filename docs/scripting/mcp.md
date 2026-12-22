@@ -344,8 +344,10 @@ each load that compresses something, with requirements on
 `factor_of_safety` and `buckling_factor`, judge a study before quoting it
 (`check_sim_geometry` before meshing, suppressing with `set_sim_geometry`
 what is smaller than its elements, `check_study`, the mesh report, whether the peak settled or sits on a
-support's edge, `stale`, and what the model leaves out), and run
-[the review checklist](../inspect/review-checklist.md) before delivery.
+support's edge, `stale`, and what the model leaves out), and before
+delivery run [`check_model`](../inspect/README.md#checking-a-whole-model),
+report what it did not check, and go through
+[the review checklist](../inspect/review-checklist.md) for what needs eyes.
 A primitive is only for a solid a sketch would make identically. Its
 manufacturing rules are scoped to the process: the FDM defaults to a
 printed part, and the delivery close names what each kind of part is made
@@ -384,6 +386,7 @@ test is taken out of the prompt rather than left in untested.
 | `help('modeling-workflow')` serves `WORKFLOW`, and the instructions send the agent there | `mcp_smoke`, `mcp_formats_gate` |
 | `help('design-guide')` serves the design guide | `mcp_smoke`, `mcp_formats_gate` |
 | an organic body comes from a mesh modeller, `help('organic-shapes')` says how | `sculta_import_smoke`, `mcp_formats_gate` |
+| `check_model` finds each kind of fault, worst first, and names what it did not check | `check_model_smoke` |
 | `check_attachment` lists every part nothing holds to the ground | `attachment_smoke` |
 | every name it uses is an announced tool or a registered RPC | `mcp_formats_gate`, `mcp_smoke` |
 
