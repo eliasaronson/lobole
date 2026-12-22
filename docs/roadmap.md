@@ -212,11 +212,11 @@ them:
   parts' inertia at a steady driver speed, a case's own
   [configuration](assemblies/README.md#a-cases-configuration) (the load
   path beside a kinematic model), a weld's joint point where the weld is
-  and a frame's load case joined from two assemblies are built; the FS car
-  still types its loads in by hand (generators/fs_ev's `corner_loads`,
-  `joint_loads`, `mount_loads` and `bolt_group` are to become reaction
-  cases on suspension assemblies that place the frame, a frame study's
-  joined load cases, `mate_reaction` requirements and `spread` loads);
+  and a frame's load case joined from two assemblies are built, and the FS
+  car's frame is loaded through them (generators/fs_ev's
+  `stage_car_loads.py`; its accumulator's 40 g, `bolt_group` and
+  `mount_loads`, is still shared among the bolts by hand, to become a
+  `spread` load);
   reactions inside a flexible placement, through a cam, the driver's own
   acceleration (starting and stopping), and a gear mesh's separating force
   on its bearings are not.

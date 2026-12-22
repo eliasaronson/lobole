@@ -4,14 +4,10 @@
 """The frame's analysis: the app's beam study (docs/simulation/README.md
 #beam-studies) of the frame's tubes, every number the app's.
 
-Three studies, because a beam study's supports hold for all its cases:
+The frame stage's two:
 
-- **Rear pickups** (the part's own 4130, yield 435 MPa): the torsion case
-  (a 1000 N.m couple through the front pickups, vertical, the rear pickups
-  pinned) and the front corners' suspension loads (braking 1.5 g,
-  cornering 1.6 g, bump 3 g; `corner_loads`).
-- **Front pickups** (4130): the rear corners' loads (traction 1.0 g,
-  cornering 1.6 g, bump 3 g).
+- **Torsion** (the part's own 4130, yield 435 MPa): a 1000 N.m couple
+  through the front pickups, vertical, the rear pickups pinned.
 - **Rule cases** (T 3.2.4's welded steel: E 200 GPa, yield 180 MPa), on
   the STRUCTURAL members only: T 3.2.5 says a tube under 1.2 mm wall or
   6695 mm^4 is ignored for every structural rule, so a model with the
@@ -23,6 +19,10 @@ Three studies, because a beam study's supports hold for all its cases:
   (6 kN across, 5 kN back, 9 kN down at the top: the SES's numbers, not
   the rules text's) and the accumulator's mounts at 40 / 40 / 20 g
   (EV 5.5.8 / T 3.3.1).
+
+The car's design cases (braking 1.5 g, cornering 1.6 g, bump 3 g,
+traction 1 g: `car_spec`) are the car's stage's (stage_car_loads.py), which
+loads them through the suspension's own mates (fs_frame_loads).
 
 Which strength where: the rules judge every rule case at T 3.2.4's WELDED
 yield, 180 MPa (the beam's peaks are at its end nodes, which are welds),
@@ -61,205 +61,13 @@ SES_MH_LOAD = (5000.0, 6000.0, -9000.0)   # x back, y across, z down (SES)
 SES_MH_MAX_MM = 25.0
 
 
-# ---------------------------------------------------------------------------
-# suspension loads: the tire's force resolved through the links
-def _u(a, b):
-    v = np.asarray(b, float) - np.asarray(a, float)
-    return v / np.linalg.norm(v)
-
-
-def corner_loads(axle, tire_force, side=1, body=None):
-    """The forces (and the rocker's moment) a corner puts on the FRAME when
-    the tire carries `tire_force` (N, car frame, on the tire at the contact
-    patch), left corner (side=1) or its mirror (side=-1).
-
-    `body` = (kg, effective gravity m/s^2, as the left corner sees it): the
-    corner's own mass at its wheel centre under the case's gravity and
-    inertia. The tire carries the corner's inertia as well as the sprung
-    car's, and the corner's share does not pass through the links: without
-    it every link and the frame carried the whole car's 280 kg on the
-    sprung 214.5 (the sprung car's balance then read 1.96 g braking, 2.09
-    g cornering and 3.91 g bump: each case 1.31 times its name).
-
-    The upright with its wheel is one rigid body (the brake caliper and the
-    motor's ring gear are on it, so their torques are internal): the UCA's
-    legs, the tie rod / toe link and the pushrod are two-force links; the
-    LCA is a rigid arm (the pushrod lands on it), its pivot axis free, so
-    the upright's equilibrium (6) and the LCA's moment about its axis (1)
-    give the 7 unknowns (UCA legs 2, the lower ball joint's force 3, the
-    tie rod 1, the pushrod 1). The LCA's pivot reactions split its axial
-    force evenly. The rocker turns on its axis: the damper's force from its
-    moment about the axis (the ARB's drop link carries nothing, so its share
-    is the damper's: the damper eye's load is an upper bound in roll), the
-    pivot taking the rest as a force and the moment square to the axis.
-    Returns [(point, force, moment)] on the frame, N and N.mm."""
-    import fs_hardpoints as H
-    pk = {k: np.asarray(v, float) for k, v in H.PICKUPS[axle]["left"].items()}
-    ob = {k: np.asarray(v, float) for k, v in H.OUTBOARD[axle]["left"].items()}
-    tie = pk.get("tie_rod_inner", pk.get("toe_link_inner"))
-    cp = ob["contact_patch"]
-    Fz = np.asarray(tire_force, float)
-    ubj, lbj, tro = ob["ubj"], ob["lbj"], ob["tie_rod_outer"]
-    pl, rp = ob["pushrod_lower"], ob["rocker_pushrod"]
-    # unknowns: t_uf, t_ur (UCA legs, tension along ubj->pivot), Lx Ly Lz
-    # (force ON the upright at lbj), t_tie, t_push (tension along the link,
-    # ON the upright / the LCA pointing to the frame end)
-    u_uf, u_ur = _u(ubj, pk["uca_front"]), _u(ubj, pk["uca_rear"])
-    u_tie = _u(tro, tie)
-    u_p = _u(pl, rp)
-    o = ob["wheel_centre"]
-    A = np.zeros((7, 7))
-    b = np.zeros(7)
-    cols = [(ubj, u_uf), (ubj, u_ur), (lbj, np.array([1.0, 0, 0])),
-            (lbj, np.array([0, 1.0, 0])), (lbj, np.array([0, 0, 1.0])),
-            (tro, u_tie)]
-    for j, (p, d) in enumerate(cols):
-        A[0:3, j] = d
-        A[3:6, j] = np.cross(p - o, d)
-    fbody = np.zeros(3) if body is None else \
-        float(body[0]) * np.asarray(body[1], float)
-    b[0:3] = -Fz - fbody
-    b[3:6] = -np.cross(cp - o, Fz)   # the body force acts at o
-    # the LCA's moment about its pivot axis: the upright pushes the LCA at
-    # lbj with -L, the pushrod pulls it at pl with -t_push u_p (the push
-    # rod's tension pulls its lower end toward the rocker: +t u_p on the
-    # LCA... sign: a tension t pulls the LCA end toward rp, force +t u_p)
-    ax = _u(pk["lca_front"], pk["lca_rear"])
-    a0 = pk["lca_front"]
-    for j, d in ((2, [1.0, 0, 0]), (3, [0, 1.0, 0]), (4, [0, 0, 1.0])):
-        A[6, j] = -np.dot(np.cross(lbj - a0, np.asarray(d)), ax)
-    A[6, 6] = np.dot(np.cross(pl - a0, u_p), ax)
-    # the pushrod does not act on the upright (it is on the LCA): column 6
-    # of the upright's rows stays zero
-    x = np.linalg.solve(A, b)
-    t_uf, t_ur, L, t_tie, t_p = x[0], x[1], x[2:5], x[5], x[6]
-    out = []
-    # a link in tension t pulls the frame's pickup toward the upright
-    out.append((pk["uca_front"], -t_uf * u_uf, None))
-    out.append((pk["uca_rear"], -t_ur * u_ur, None))
-    out.append((tie, -t_tie * u_tie, None))
-    # the LCA: forces on it are -L at lbj and +t_p u_p at pl; the pivots
-    # carry the opposite, split so the moment square to the axis balances
-    f_arm = -L + t_p * u_p
-    m_arm = np.cross(lbj - a0, -L) + np.cross(pl - a0, t_p * u_p)
-    a1 = pk["lca_rear"]
-    # R0 at a0, R1 at a1: R0 + R1 = -f_arm; (a1 - a0) x R1 = -m_arm (its
-    # part square to the axis; the axial moment is zero by construction)
-    lev = a1 - a0
-    M = np.zeros((6, 6))
-    M[0:3, 0:3] = np.eye(3)
-    M[0:3, 3:6] = np.eye(3)
-    cx = np.array([[0, -lev[2], lev[1]], [lev[2], 0, -lev[0]],
-                   [-lev[1], lev[0], 0]])
-    M[3:6, 3:6] = cx
-    rhs = np.r_[-f_arm, -m_arm]
-    # the axial split is free: add R0.ax = R1.ax
-    M = np.vstack([M, np.r_[ax, -ax]])
-    rhs = np.r_[rhs, 0.0]
-    R = np.linalg.lstsq(M, rhs, rcond=None)[0]
-    # R are forces ON the LCA from the frame; the frame gets -R
-    out.append((pk["lca_front"], -R[0:3], None))
-    out.append((pk["lca_rear"], -R[3:6], None))
-    # the rocker: the pushrod pulls it toward pl with t_p (-t_p u_p)
-    axis = np.asarray(H.AXES[axle]["rocker_axis_left"], float)
-    axis /= np.linalg.norm(axis)
-    piv = pk["rocker_pivot"]
-    rd, df = ob["rocker_damper"], pk["damper_frame"]
-    u_d = _u(rd, df)
-    f_p = -t_p * u_p
-    m_p = np.cross(rp - piv, f_p)
-    # damper tension t_d pulls the rocker toward the damper's frame eye
-    md = np.dot(np.cross(rd - piv, u_d), axis)
-    t_d = -np.dot(m_p, axis) / md
-    f_d = t_d * u_d
-    m_tot = m_p + np.cross(rd - piv, f_d)
-    out.append((df, -f_d, None))
-    m_perp = m_tot - np.dot(m_tot, axis) * axis
-    # the frame holds the rocker with -(f_p + f_d) and -m_perp: the rocker
-    # pushes back with their opposites
-    out.append((piv, f_p + f_d, m_perp))
-    if side < 0:
-        flip = np.array([1.0, -1.0, 1.0])
-        # a mirror: points and forces flip y; a moment (axial vector)
-        # flips its x and z
-        out = [(p * flip, f * flip,
-                None if m is None else m * np.array([-1.0, 1.0, -1.0]))
-               for p, f, m in out]
-    # the check: the frame's loads balance the tire's force (forces)
-    tot = sum(f for _, f, _ in out)
-    want = (np.asarray(tire_force, float) + fbody) * \
-        (np.array([1, side, 1.0]))
-    assert np.allclose(tot, want, atol=1e-6 * np.linalg.norm(want)), \
-        (tot, want)
-    return [(tuple(map(float, p)), tuple(map(float, f)),
-             None if m is None else tuple(map(float, m)))
-            for p, f, m in out]
-
-
-def car_cases():
-    """The whole car's design cases, every corner loaded at once
-    (fs_corner's tire forces; the right corners the mirror, cornering's
-    inner wheels at static less the transfer and the outer's friction
-    ratio): [(name, accel_g (x, y, z) of the sprung mass, [(point, force,
-    moment)])]. Braking 1.5 g: the front tires' forces as fs_corner gives
-    them, the rear the rest of 1.5 m g on the rear's dynamic load.
-    Cornering 1.6 g to the right (the left corners outer). Bump 3 g on all
-    four wheels (a landing)."""
-    import fs_corner as C
-    import fs_hardpoints as H
-    m, g0 = H.CAR_KG, S.G
-    h, wb = H.COG_H / 1000.0, S.WHEELBASE_MM / 1000.0
-    ff = H.FRONT_FRAC
-    fr, rr = C.load_cases_front(), C.load_cases_rear()
-    m_c = UNSPRUNG_KG / 4.0
-    flip = np.array([1.0, -1.0, 1.0])
-
-    def case(tires):
-        """tires: [(axle, the force its LEFT image carries, side)]: each
-        corner with its own mass under the whole car's effective gravity
-        (the tires' total over the car's mass, the right corners' forces
-        mirrored back)."""
-        tot = sum(np.asarray(f, float) * (flip if s < 0 else 1.0)
-                  for _, f, s in tires)
-        a = -tot / m
-        out_ = []
-        for axle, f, s in tires:
-            out_ += corner_loads(axle, f, s,
-                                 body=(m_c, a * (flip if s < 0 else 1.0)))
-        return out_
-    out = []
-    # braking
-    fb = np.asarray(fr["braking"]["F"], float)
-    fz_r = m * g0 * ((1.0 - ff) - h / wb * 1.5) / 2.0
-    fx_r = (1.5 * m * g0 - 2.0 * fb[0]) / 2.0
-    rb = np.array([fx_r, 0.0, fz_r])
-    out.append(("braking 1.5 g", case([("front", fb, 1), ("front", fb, -1),
-                                       ("rear", rb, 1), ("rear", rb, -1)])))
-    # cornering: the left corners outer, Fy toward -y
-    tires = []
-    for axle, c, fz0 in (("front", fr["cornering"], C.FZ_STATIC_F),
-                         ("rear", rr["cornering"], C.FZ_STATIC_R)):
-        fo = np.asarray(c["F"], float)
-        fz_in = max(0.0, 2.0 * fz0 - fo[2])
-        fi = np.array([0.0, fo[1] / fo[2] * fz_in, fz_in])
-        # corner_loads takes the force its LEFT mirror image would carry
-        tires += [(axle, fo, 1), (axle, fi * flip, -1)]
-    out.append(("cornering 1.6 g", case(tires)))
-    tires = []
-    for axle, c in (("front", fr["bump"]), ("rear", rr["bump"])):
-        f3 = np.asarray(c["F"], float)
-        tires += [(axle, f3, 1), (axle, f3, -1)]
-    out.append(("bump 3 g", case(tires)))
-    return out
-
-
 # The sprung masses that balance a design case (inertia relief): the
 # driver, the accumulator and the rest of the sprung car spread over the
-# frame's tubes as a body force (gravity's line load, scaled); the corners
-# and half the suspension are unsprung and their inertia is taken off the
-# tire forces in their resolution (corner_loads' `body`), so the sprung car
-# balances the case at its own g; the small rest (the hardpoints' rounding)
-# is held by three supports (3-2-1) at the lower wishbones' front pivots.
+# frame's tubes as a body force (gravity's line load, scaled). What moves
+# with the suspension carries its own weight and inertia in the reaction
+# case that loads the frame (fs_frame_loads), so the sprung car balances the
+# case at its own g; the small rest is held by three supports (3-2-1) at the
+# lower wishbones' front pivots.
 DRIVER_SHARE = {"lap": 0.6, "shoulder": 0.4}   # through the seat to the
 #                                                floor at the lap nodes, the
 #                                                torso through the belts
@@ -462,34 +270,6 @@ def _add_loads(d, sid, loads, case=None):
                    link=True, moment_nmm=_v(mom), **kw)
 
 
-def on_tabs(g, loads):
-    """Each pickup's load moved onto the tube its tab is welded to
-    (fs_frame._reach: the nearest welded member that is not a floor
-    diagonal), at the nearest point of that tube's centreline, with the
-    moment of the offset: a rigid tab, exact. A study's own `link` would
-    tie the pickup to the nearest PATH, which near a node can be a light
-    floor member the tab is not on."""
-    out = []
-    for p, f, m in loads:
-        q = np.asarray(p, float)
-        _, mem = F._reach(g, tuple(q))
-        best = None
-        pts = [np.asarray(x, float) for x in mem["points"]]
-        for a, b in zip(pts, pts[1:]):
-            ab = b - a
-            t = float(np.clip((q - a) @ ab / (ab @ ab), 0.0, 1.0))
-            c = a + t * ab
-            dd = float(np.linalg.norm(q - c))
-            if best is None or dd < best[0]:
-                best = (dd, c)
-        foot = best[1]
-        mom = np.cross(q - foot, np.asarray(f, float))
-        if m is not None:
-            mom = mom + np.asarray(m, float)
-        out.append((tuple(foot), f, tuple(mom)))
-    return out
-
-
 def three_two_one(g):
     """A statically determinate hold for a balanced case: the rear left
     LCA front pivot in x, y, z, the rear right's in x, z, the front left's
@@ -512,10 +292,6 @@ def frame_kg(g, members=None):
     return tot
 
 
-# the sprung car the design cases' inertia is spread over: the car with its
-# driver (fs_hardpoints.CAR_KG, the target 205 + 75) less the unsprung
-# corners and half the suspension (car.json: 61.5 + 4.0 kg)
-UNSPRUNG_KG = 65.5
 REST_NODES = ("bulkhead low", "bulkhead top", "FH foot", "FH SIS",
               "FH brace", "lap", "MH foot", "MH SIS", "MH harness",
               "rear low", "rear top")
@@ -534,16 +310,15 @@ def frame_centroid(g):
     return mom / tot
 
 
-def rest_masses(g, sprung_cog):
+def rest_masses(g, sprung, sprung_cog):
     """The sprung car's mass that is neither the frame's tubes, the driver
     nor the accumulator (controls, wings, bodywork, the not-modelled
     allowance) as point masses at frame nodes (REST_NODES, both sides),
-    weighted so the whole sprung car's centre of mass is `sprung_cog`: the
+    weighted so the whole sprung car's (`sprung` kg) centre of mass is
+    `sprung_cog`: the
     centre the tire forces' load transfer assumes, so a design case is in
     balance and its three supports carry next to nothing. Returns
     [(point, kg)]."""
-    import fs_hardpoints as H
-    sprung = H.CAR_KG - UNSPRUNG_KG
     m_f = frame_kg(g)
     c_f = frame_centroid(g)
     known = [(m_f, c_f)]
@@ -576,20 +351,6 @@ def rest_masses(g, sprung_cog):
     return out
 
 
-def sprung_cog():
-    """The sprung car's centre of mass: the whole car's the tire forces
-    assume (fs_hardpoints: the front share and the CoG height of the car
-    with its driver) less the four corners' (UNSPRUNG_KG, a quarter at each
-    wheel centre; corner_loads carries their inertia)."""
-    import fs_hardpoints as H
-    car = np.array([(1.0 - H.FRONT_FRAC) * S.WHEELBASE_MM, 0.0, H.COG_H])
-    wc = [np.asarray(H.OUTBOARD[a]["left"]["wheel_centre"], float)
-          for a in ("front", "rear")]
-    corners = sum(wc) / 2.0 * np.array([1.0, 0.0, 1.0])
-    sprung = H.CAR_KG - UNSPRUNG_KG
-    return (H.CAR_KG * car - UNSPRUNG_KG * corners) / sprung
-
-
 def tsac_cog():
     box = S.ACCUMULATOR_BOX
     return np.array([(box["x"][0] + box["x"][1]) / 2.0, 0.0,
@@ -597,15 +358,13 @@ def tsac_cog():
 
 
 def study_specs(g):
-    """The frame's studies as data: the torsion and the car's design cases
-    on the whole frame (its own 4130), and the rule cases on the structural
-    members (T 3.2.4's welded values). Each: {key, name, on: "full" |
+    """The frame stage's studies as data: the torsion on the whole frame
+    (its own 4130), and the rule cases on the structural members (T 3.2.4's welded values). Each: {key, name, on: "full" |
     "rules", supports [(point, None for pinned | the held axes)], gravity?,
     couple? (the twisted points), cases [{name, allowable_mpa, loads
     [(point, force, moment)]}], buckling (the factor on Euler's load),
     material?}. add_studies writes them into the app and sizing_key
     digests them: one source for both."""
-    import fs_hardpoints as H
     design = YIELD_4130 / DESIGN_FOS
     out = [{"key": "torsion", "name": "Torsion (beam, 4130)", "on": "full",
             "supports": [(q, None) for q in pickups_both(g, "rear")],
@@ -613,22 +372,6 @@ def study_specs(g):
             "cases": [{"name": "torsion 1000 N.m", "allowable_mpa": design,
                        "loads": []}],
             "buckling": BUCKLING_MIN["design"]}]
-    sprung = H.CAR_KG - UNSPRUNG_KG
-    for name, loads in car_cases():
-        tot = sum(np.asarray(f) for _, f, _ in loads)
-        # the sprung masses' effective gravity (their weight and their
-        # inertia, m/s^2): the tire forces carry both, so they balance it
-        a = -tot / sprung
-        rest = [(p, tuple(k * a), None) for p, k in rest_masses(
-            g, sprung_cog())]
-        out.append({
-            "key": "car " + name, "name": f"Car {name} (beam, 4130)",
-            "on": "full", "supports": three_two_one(g),
-            "gravity": _v(a),                        # the tubes' own mass
-            "cases": [{"name": name, "allowable_mpa": design,
-                       "loads": on_tabs(g, loads) + driver_loads(g, a) +
-                       tsac_tab_loads(g, a) + rest}],
-            "buckling": BUCKLING_MIN["design"]})
     out.append({
         "key": "rules", "name": "Rule cases (beam, T 3.2.4 welded, "
         "T 3.2.5 structural members)", "on": "rules", "material": WELDED,
@@ -639,14 +382,30 @@ def study_specs(g):
     return out
 
 
-def add_studies(d, g, part, rule_part):
-    """study_specs in the app: the design studies on `part`, the rule study
-    on `rule_part`, each case stating what its members are held to (the
+def car_spec(g, name, a, sprung, cog):
+    """A design case of the whole car but for what its suspension brings
+    (the reaction cases' mates: fs_frame_loads): the sprung car under its
+    effective gravity `a` (m/s^2), `sprung` kg at `cog` with the frame's
+    tubes, the driver, the accumulator and the rest of it."""
+    a = np.asarray(a, float)
+    rest = [(p, tuple(k * a), None) for p, k in rest_masses(g, sprung, cog)]
+    return {"key": "car " + name, "name": f"Car {name} (beam, 4130)",
+            "on": "full", "supports": three_two_one(g), "gravity": _v(a),
+            "cases": [{"name": name, "allowable_mpa": YIELD_4130 / DESIGN_FOS,
+                       "loads": driver_loads(g, a) + tsac_tab_loads(g, a)
+                       + rest}],
+            # (its case is named: the reaction cases of that name join it)
+            "joined": True, "buckling": BUCKLING_MIN["design"]}
+
+
+def add_studies(d, g, part, rule_part, specs=None):
+    """study_specs (or `specs`) in the app: the design studies on `part`,
+    the rule study on `rule_part`, each case stating what its members are held to (the
     rows' stress_ratio and buckling_ratio, the requirements and
     size_members read it). Returns ({key: study id, "rotation": the torsion
     probe, "rule_ids": {case: rule}}, {key: [case names]})."""
     out, cases = {}, {}
-    for spec in study_specs(g):
+    for spec in study_specs(g) if specs is None else specs:
         key = spec["key"]
         d.call("set_active_part", part=part if spec["on"] == "full"
                else rule_part)
@@ -656,7 +415,8 @@ def add_studies(d, g, part, rule_part):
         limits = {"buckling_safety_factor": spec["buckling"]}
         if spec.get("gravity") is not None:
             limits["gravity"] = spec["gravity"]
-        if len(spec["cases"]) > 1:
+        named = len(spec["cases"]) > 1 or spec.get("joined", False)
+        if named:
             limits["load_cases"] = [
                 {"name": c["name"], "allowable_mpa": c["allowable_mpa"]}
                 for c in spec["cases"]]
@@ -680,7 +440,7 @@ def add_studies(d, g, part, rule_part):
             out["rotation"] = {"points_mm": spec["couple"], **axis}
         for c in spec["cases"]:
             _add_loads(d, sid, c["loads"],
-                       case=c["name"] if len(spec["cases"]) > 1 else None)
+                       case=c["name"] if named else None)
         out[key] = sid
         cases[key] = [c["name"] for c in spec["cases"]]
     out["rule_ids"] = {n: rid for n, rid, _ in rule_cases(g)}
@@ -767,6 +527,10 @@ LADDERS = {
 LADDERS_OF = {
     "MH base": [(25.4, 1.2), (25.4, 1.65), (30.0, 2.0)],
 }
+# sized by the spec and not by a ladder: the app's stock table has neither
+# (the post under the hoop's top is turned from bar, the accumulator's rear
+# floor cross is 1 x 0.120 in)
+SPEC_ROLES = ("mh_post", "mount_cross")
 TORSION_TARGET = S.TARGET["torsional_stiffness_nm_per_deg"]
 
 
@@ -810,7 +574,7 @@ def size_request(g, sids, sims):
     `sids["torsion_requirement"]`)."""
     by_role = {}
     for m in g.members:
-        if m["name"] not in LADDERS_OF:
+        if m["name"] not in LADDERS_OF and m["role"] not in SPEC_ROLES:
             by_role.setdefault(m["role"], []).append(m["name"])
     ladders = [(names, LADDERS[role]) for role, names in
                sorted(by_role.items())] + \

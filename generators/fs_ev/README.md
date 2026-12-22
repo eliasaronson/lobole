@@ -247,7 +247,7 @@ What failed late in a build is checked where it costs least:
 
 ### The car's stages
 
-The car is built and judged by nine sub-stages and a merge, each a script
+The car is built and judged by ten sub-stages and a merge, each a script
 (`stage_car_*.py`) that opens the project the one before it saved, so an
 edit reruns only the sub-stages that read the edited module, and a
 sub-stage that rebuilds the same project (or the same numbers) stops the
@@ -260,6 +260,7 @@ chain:
 | `car_mount` | `fs_car_mount.mount_car`: what holds every part, and every part's source | -> `cache/car_mount.lob` | the project |
 | `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders, the mass budget's groups and requirements ([the mass budget](#the-mass-budget)); then every requirement the car's stages moved checked again (the suspension's and the corner's rows, checked where they were made, are about parts the car later gives materials, masses, sources and fittings) | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
 | `car_mass` | the app's mass, CoG and inertia of `Car` and `Car with driver`, its groups and the budget's requirements; splits, tilt, ground clearance | `car_joints`', saves nothing | its numbers, the project's input hash it read |
+| `car_loads` | the frame under the car's design cases (braking 1.5 g, cornering 1.6 g, bump 3 g, traction 1 g) on the car as `car_mass` weighed it, loaded through the suspensions' own mates ([the frame under the car's loads](#the-frame-under-the-cars-loads)) | `car_joints`' -> `cache/car_loads.lob` | the cases' wrenches on the Frame, the studies' rows |
 | `car_dynamics` | `fs_dynamics.check()` on `car_mass`'s numbers, a requirement row per achieved value (no app) | nothing | its numbers |
 | `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and the cost BOM (S 3.4.1), `check_fasteners`, the critical fasteners (T 10: `fs_critical`), `attached` and `sourced` | `car_joints`', saves nothing | its findings, the project's input hash it read |
 | `car_rules` | what `car_mass`, `car_dynamics` and `car_checks` computed, as `reported` requirements of the car ([the rules as requirements](#the-rules-as-requirements)) | `car_joints`' -> `car.lob` | the app's rows |
@@ -386,7 +387,8 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 | `fs_rules.py` | the rulebook as data: every T, EV and IN design rule the digest lists, each with its values, its kind (a check, `doc`, `test` or `n/a`) and which module checks it; the design checks no rule asks (`DESIGN`); the digest's and rules.txt's ids ([the rules as requirements](#the-rules-as-requirements)) |
 | `fs_templates.py` | Percy (T 4.3), the cockpit opening and cross-section templates, the tire keep-out zones and the aero box, as bodies |
 | `fs_frame.py` (+ `fs_frame_sizes.json`) | the frame's node graph designed from the templates, the pickups and the accumulator, each member's role and its tube; built with the tube system |
-| `fs_frame_beam.py` | the frame's analysis on the app's beam study: the torsion, the car's design cases, every rule load case, the suspension's loads resolved to the pickups, the sizing |
+| `fs_frame_beam.py` | the frame's analysis on the app's beam study: the torsion, every rule load case, the sprung car's masses in the design cases, the sizing |
+| `fs_frame_loads.py` | the car's design cases on the frame through the suspension's own mates: the tires' forces, the load path's configuration, the reaction cases (`stage_car_loads.py`) |
 | `fs_frame_fem.py` | the generator's own beam model, kept for the torsion's cross-check |
 | `fs_hardpoints.py` (+ `.json`) | the suspension hardpoints, searched against kinematic targets inside the frame's pickup envelope; the JSON read through `S.load_json`, so a stage is keyed on the values it reads of it ([what an edit reruns](#what-an-edit-reruns)) |
 | `fs_suspension.py` | the suspension's parts and assembly: wishbones with their welded housings, links with threaded inserts, the rocker's plates, the frame's tabs; its mates, motion studies and requirements |
@@ -4197,14 +4199,15 @@ here.
 
 ## The frame
 
-`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 49.21 kg with the
-accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3): 41.24 of
-tube, 7.49 of [bolted joints](#the-bolted-joints) (forks 3.42, tongues
-3.66, washers 0.41) and 0.48 of tabs; torsional stiffness 3269 N m/deg
-(the app's beam study; 3289 before the joints were parts; the
-generator's own estimate fell from 3019 to 2652); every rule case and
-every design case passes (the shoulder belts' T 4.5.3 the closest: 280
-MPa in the shoulder harness bar, a factor of 1.07, since the harness
+`stage_frame.py` (receipt `scratch/fs_ev/frame.json`). 51.01 kg with the
+accumulator's tabs (app `mass_properties`, 4130 at 7850 kg/m^3; 49.21
+before round 26's main hoop top): 43.14 of tube, 7.40 of [bolted
+joints](#the-bolted-joints) (forks 3.33, tongues 3.66, washers 0.41) and
+0.48 of tabs; torsional stiffness 3153 N m/deg (the app's beam study);
+every rule case and every design case passes (the SES main hoop case the
+closest: 174 MPa in the top's post, a factor of 1.03 on the welded 180;
+then the accumulator's 40 g at 1.05 and the shoulder belts' T 4.5.3 at
+1.08, 277 MPa in the shoulder harness bar, since the harness
 struts' nodes stand 30 mm outboard of the belts' anchors and the bar
 carries the pull to them in bending; 1.83 with the struts under the
 anchors).
@@ -4217,7 +4220,7 @@ meet) and on its structural members alone:
 | study | held | cases | judged at |
 |---|---|---|---|
 | torsion | the rear pickups, pinned (rigid tabs) | 1000 N m through the front pickups, vertical | >= 2500 N m/deg |
-| car braking 1.5 g, cornering 1.6 g, bump 3 g | three supports (3-2-1) that carry under 15 N | all four corners' tire forces resolved through the links to the pickups; the sprung car's inertia balancing them | 4130's 435 MPa over 1.5 |
+| car braking 1.5 g, cornering 1.6 g, bump 3 g, traction 1 g (`car_loads`, [below](#the-frame-under-the-cars-loads)) | three supports (3-2-1) that carry under 150 N | what each suspension mate puts on the frame; the sprung car's inertia balancing them | 4130's 435 MPa over 1.5 |
 | rule cases, structural members only | the hoops' feet, the rear bay's lower corners | T 4.5.3 shoulder 2 x 13 kN at +10 and -20 deg, T 5.5.2 2 x 7 kN at both, T 4.5.4 2 x 19.5 kN, T 5.7.3 890 N, SES main hoop 5 / 6 / -9 kN, EV 5.5.8 40 / 40 / 20 g at the accumulator's mounts | T 3.2.4 welded: 300 MPa (ultimate) for T 4.5.3 / 4.5.4, 180 (yield) for the rest; SES top <= 25 mm |
 
 - **Which strength where.** T 3.2.4 takes the lower of its own values and
@@ -4230,14 +4233,6 @@ meet) and on its structural members alone:
   tests.
 - **T 3.2.5**: a tube under 1.2 mm or 6695 mm^4 counts for no structural
   rule, so the rule cases run on a part without the free members.
-- **Suspension loads**: fs_corner's tire forces resolved through the
-  upright, the links and the rocker (`corner_loads`: UCA legs, tie rod and
-  pushrod as two-force links, the LCA a rigid arm with the pushrod on it,
-  the rocker on its axis), less the corner's own inertia (a quarter of
-  the 65.5 kg unsprung at its wheel centre, under the case's g): the tire
-  carries the corner's inertia as well as the sprung car's, and that part
-  never reaches the links. Each pickup's load put on the tube its tab is
-  welded to, with the moment of its offset.
 - **The car's inertia**: the driver (60 % at the lap anchors, 40 % at the
   shoulder anchors), the accumulator (at its mounts, a rigid bolt group
   about its centre of mass), the frame's own tubes (gravity) and the rest
@@ -4254,49 +4249,76 @@ meet) and on its structural members alone:
 
 | case | largest combined stress | where | factor |
 |---|---|---|---|
-| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 280 MPa | the shoulder harness bar | 1.07 on 300 |
-| T 5.5.2 2 x 7 kN at +10 deg | 151 MPa | the shoulder harness bar | 1.19 on 180 |
+| T 4.5.3 shoulder 2 x 13 kN at +10 deg | 277 MPa | the shoulder harness bar | 1.08 on 300 |
+| T 5.5.2 2 x 7 kN at +10 deg | 149 MPa | the shoulder harness bar | 1.21 on 180 |
 | T 4.5.4 lap + anti-sub 2 x 19.5 kN | 126 MPa | SIS diagonal | 2.38 on 300 |
-| T 5.7.3 head restraint 890 N | 78 MPa | main hoop plane V | 2.32 |
-| SES main hoop | 106 MPa; top moves 1.01 mm | rear upright | 1.70 |
-| EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 172 / 179 / 145 MPa | MH base, rear bay's floor cross 2 | 1.05 / 1.01 / 1.25 |
-| car braking 1.5 g / cornering 1.6 g / bump 3 g | 216 / 131 / 264 MPa | lower rail, rear bay's post 2, the upper bulkhead support | FoS 2.01 / 3.32 / 1.65 on 435 (>= 1.5) |
+| T 5.7.3 head restraint 890 N | 74 MPa | main hoop plane V | 2.44 |
+| SES main hoop | 174 MPa | the post under the top (MH top post) | 1.03 |
+| EV 5.5.8 40 g longitudinal / lateral / 20 g vertical | 172 / 171 / 144 MPa | MH base, rear bay's floor cross 2 | 1.05 / 1.05 / 1.25 |
+
+### The frame under the car's loads
+
+Since round 26 no load of the suspension on the frame is worked out in
+Python (`corner_loads`, which resolved each tire's force through the links
+by hand, and `on_tabs`, which moved each pickup's force onto a tube, are
+gone). `stage_car_loads.py` (`fs_frame_loads.py`) opens the car
+`car_joints` saved, and in a copy of its own:
+
+1. places the `Frame` part, fixed, in `susp_front` and `susp_rear`, welds
+   every tab to it (`add_mate {joint: weld, all}`, 57 welds) and puts
+   the rockers on Frames of it copied from the chassis stand-ins;
+2. adds the configuration `load path on the frame`: the skeleton's
+   fastenings, the wishbones' kinematic revolutes, the anti-roll bar and
+   the relations off, so the links hang on their rod ends alone;
+3. solves a **reaction case** per axle and design case: each tire's force
+   at its contact patch and the corner's own weight and inertia (the
+   bodies fastened to the upright, weighed by the app: 14.1 kg a front corner, 13.9 a rear) on the
+   upright, the dampers and the rack held;
+4. gives the frame's beam study a load case of that name and reads what
+   every mate of the `Frame` carries into it, front then rear
+   (`load_cases_from_reactions {join}`), beside the driver, the
+   accumulator and the rest of the sprung car.
+
+The rack is held at its strip's two bolts, inboard of each lower rail: as
+one hold at its middle its load went into whichever tube passes there (the
+footwell's floor diagonal, 220 MPa in cornering against 136). The anti-roll
+bar's arms turn free, so in roll its share stays on the dampers, an upper
+bound at their eyes.
+
+**The car is the one weighed**: the tires' forces come from `car_mass`'s
+mass, centre of gravity and front share with the driver, not from the
+spec's 280 kg (205 + 75). The supports' own reactions say whether the
+masses and the tires' forces are one balanced instant: over 150 N in sum
+fails the row.
+
+| case | by hand, 280 kg (round 25) | through the mates, 280 kg | through the mates, as weighed | the frame as sized now |
+|---|---|---|---|---|
+| braking 1.5 g | 239 MPa | 232 | 279 | 282 (1.55) |
+| cornering 1.6 g | 131 | 136 | 176 | 113 (3.84) |
+| bump 3 g | 269 | 284 | **354 (FoS 1.23)** | 272 (1.60) |
+| traction 1 g | not asked | 198 | 199 | 198 (2.20) |
+
+The first three columns are the frame of round 25. The mates' loads agree
+with the hand's to within a few percent of stress (they land on the tab's
+weld and not on the nearest tube); the car's real 344 kg is what moved the
+result, and it broke the bump's 1.5: the upper bulkhead supports and the
+rear upper rails went to 25.4 x 2.4 for it.
 
 Each design case is a row of the rules report (`Frame design braking 1.5
-g`, `... cornering 1.6 g`, `... bump 3 g`: FoS >= 1.5 on 4130's yield
-and Euler >= 1.5), so a frame that stops holding its suspension's loads
-shows there.
+g`, `... cornering 1.6 g`, `... bump 3 g`, `... traction 1 g`: FoS >= 1.5
+on 4130's yield and Euler >= 1.5), so a frame that stops holding its
+suspension's loads shows there.
 
-**Why they failed** (FoS on yield 1.15 / 1.25 / 0.55 before; 380 / 349 /
-786 MPa at the footwell's floor cross and the rear bay's first post):
+**The joints' own loads** come from the suspension stage's reaction cases
+(`stage_suspension.joint_reactions`, configuration `load path`): the
+corner's cases at the tire (the corner's inertia left on, an upper bound),
+a `mate_reaction` requirement a joint that its force stays under its
+bolt's double shear and its ears' bearing, each over 1.5
+(`susp_hardware.joint_allowable`).
 
-- **The load model was 1.31 times too heavy.** `corner_loads` resolved
-  each tire's whole force through the links, the corner treated as
-  massless, and the sprung car balanced the sum: the frame carried the
-  280 kg car's 1.5 / 1.6 / 3 g on the sprung 214.5 kg, so it saw 1.96 g
-  braking, 2.09 g cornering and 3.91 g bump. With each corner's inertia
-  taken off at its wheel centre (and the sprung CoG without the corners)
-  the same frame read 353 / 286 / 614 MPa (FoS 1.23 / 1.52 / 0.71).
-- **The sizes were stale.** `fs_frame_sizes.json` was last written on
-  the frame at its minimums (2026-11-29); the damper moved beside the
-  rocker the next day and the hardpoint search moved the pickups after
-  it, and the sizing was never run again. The rear damper's frame eye
-  and the rear UCA's front pivot hang on the rear bay's first post, a 16
-  x 1 "free" tube, mid-span (its eye 2.6 kN across in bump, 89 mm under
-  the post's top node): 614 MPa on the corrected loads. The front LCA's
-  front pivot's tab sat on the footwell's first floor cross 31 mm from
-  its node, 30 mm over its axis: braking's 5.5 kN across that pivot (a
-  short-based wishbone under the hub brake's torque) twisted the stub
-  between the tab and the node.
-- **The frame, sized again on the corrected loads** (`stage_frame.py
-  --size`, three rounds from the minimums): the rear bay's first posts
-  25.4 x 1.2 (they carry the damper eye and the UCA pivot), the footwell's
-  first posts 25.4 x 1.2, the upper bulkhead supports behind the kink 25.4
-  x 1.65, the MH base 25.4 x 2.4 (EV 5.5.8), and the footwell's first
-  floor cross back to 16 x 1: at 16 mm the front LCA's front pivot's tab
-  is nearer the lower rail (25.4 x 1.65, at the node's side), and the
-  tab goes there (`fs_frame._reach`, the stage that builds the tab reads
-  the same). The footwell's second posts went back to 16 x 1. -0.14 kg.
+**Still by hand**: the accumulator's 40 g shared among its four bolts
+(`fs_frame_beam.bolt_group`, `fs_accumulator.mount_loads`), a least-norm
+share the app's `spread` load computes as well.
 
 ### Sizing
 
@@ -4304,13 +4326,17 @@ Every member starts at its role's T 3.2.1 minimum (`fs_spec.TUBE`): 30 x 2
 hoops, 25.4 x 2.4 shoulder bar, 25.4 x 1.65 impact, bracing and harness
 attachment, 25.4 x 1.2 bulkhead support and the members a rule case loads
 ("structural"), 16 x 1 the free members (pickup posts, floor crosses and
-diagonals). `stage_frame.py --size` sets every member back to it and asks
-the app's `size_members`
-(docs/simulation/README.md#sizing-the-members) for the lightest sizes off
-the ladders (`fs_frame_beam.LADDERS`, `LADDERS_OF`) that hold every case,
-a left / right pair as one group, the torsion at 2500 N m/deg; then it
-writes `fs_frame_sizes.json`. 0.5 s in the app (the generator's own
-search took 10 to 12 s for the same sizes).
+diagonals). Two are the spec's and on no ladder, the app's stock table
+having neither: the post under the main hoop's top (1 in bar drilled 9.5)
+and the floor cross under the accumulator's rear bolts (25.4 x 3.05, 1 x
+0.120 in). `stage_car_loads.py --size`, on the project `car_loads` saved,
+sets every other member back to its minimum and asks the app's
+`size_members` (docs/simulation/README.md#sizing-the-members) for the
+lightest sizes off the ladders (`fs_frame_beam.LADDERS`, `LADDERS_OF`)
+that hold every case, a left / right pair as one group, the torsion at
+2500 N m/deg; then it writes `fs_frame_sizes.json`. The loads it reads are
+the frame's as last built, so a build after it reads them again on the
+frame it makes.
 
 The file carries a key of the frame it was sized on
 (`fs_frame_beam.sizing_key`: the members with their nodes, roles and
@@ -4319,11 +4345,16 @@ prints it and fails the design row `Frame sizes (design)`, whether the
 studies ran or not: before, only the studies' own rows could show a stale
 file, and those are off by default.
 
-Thirteen members are above their minimum: the MH base (30 x 2), the rear
-bay's floor cross 2, the rear floor's diagonal and knees and the rear
-lower rails (2.4 to 2.6 mm walls) for EV 5.5.8's 40 g; the upper bulkhead
-supports (25.4 x 1.65) and the rear bay's posts 2 (19.05 x 1.245) for the
-3 g bump; the footwell's posts 2 (25.4 x 1.2) for braking. The MH base's
+Nine members are above their minimum: the MH base (30 x 2) for EV 5.5.8's
+40 g; the upper bulkhead supports and the rear upper rails (25.4 x 2.4)
+and the rear bay's posts 2 (25.4 x 1.2) for the 3 g bump; the footwell's
+posts 2 (25.4 x 1.2) for braking. The accumulator's rear bolts stand 232
+mm off the centreline (236 before): at 236 their brackets' ends rose 2.3
+mm into the rear top cross's fork on the way out (EV 5.3.1). Four mm
+further from the bay's post the 40 g lateral read 181 MPa in a 2.6 mm
+floor cross against the welded 180; the 3.05 mm one reads 171, and with it
+the rear lower rails, the knees and the rear diagonal, 2.4-2.6 mm to help
+the cross, went back to their minimums: 1.0 kg less. The MH base's
 axis is 2.3 mm over the other floor tubes' (`fs_frame.MH_BASE_OD`), so
 that its underside is flush with theirs: the floor closeout and the
 undertray pass under all of them. The main hoop's legs, capped through
@@ -5487,8 +5518,8 @@ joint is; receipt `scratch/fs_ev/suspension.json` (`axles.<axle>.joints`,
   steel wire thread insert, 1.75 d, the bolt's full strength in 7075; in a
   box bracket it is tapped into the 10 mm near ear. Every bolt is an
   order of magnitude over its load: the worst frame joint is the front LCA's
-  front pivot, 5.2 kN in braking (`susp_hardware.joint_loads`, the frame's
-  own equilibrium of the corner): an M12 8.8 in double shear at 23 MPa of
+  front pivot, 5.2 kN in braking (`stage_suspension.joint_reactions`, the
+  app's mate reactions): an M12 8.8 in double shear at 23 MPa of
   256, the 4 mm ears in bearing at 54 MPa of 435. The sizes are the
   bearings' bores (the uprights' clevises were drilled for GE 12 E).
 - **Every joint holds together by a requirement**: a `contact` requirement
@@ -5645,7 +5676,7 @@ the lower corner up to the post's top, the plan's first form, the outer
 diagonal crossed the rear lower wishbone's rear pivot's bolt line at y
 235.) A rung across each outer bay, 25 mm under that pivot, is its tab's
 tube. The frame: 41.4 kg (40.8 before), torsion 3282 N m per degree; the
-beam study's sizing (`stage_frame.py --size`) put the rear lower rails and
+beam study's sizing put the rear lower rails and
 the MH base at 2.4 mm for EV 5.5.8's 40 g lateral case at the wider bay,
 and the front upper wishbone's front pivot's post at 25.4 x 1.2
 (`fs_frame_sizes.json`). (The sizes are keyed by the members' names, and

@@ -1045,18 +1045,22 @@ RULES = [
 DESIGN = [
     # the frame's own design cases: no rule asks them, a row each so a
     # frame that stops holding its suspension's loads shows in the report
-    # (stage_frame; fs_frame_beam.car_cases, judged at 4130's yield over
-    # DESIGN_FOS, stress and Euler buckling)
+    # (stage_car_loads: the car as weighed, through its suspension's mate
+    # reactions, judged at 4130's yield over DESIGN_FOS, stress and Euler
+    # buckling)
     Rule("Frame design braking 1.5 g", "the frame under the car's braking "
          "at 1.5 g (every corner's tire forces through its links, the sprung "
          "car's inertia): FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
-         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "stage_car_loads"),
     Rule("Frame design cornering 1.6 g", "the frame under the car's "
          "cornering at 1.6 g: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
-         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "stage_car_loads"),
     Rule("Frame design bump 3 g", "the frame under a 3 g bump on all four "
          "wheels: FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
-         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "fs_frame_beam"),
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "stage_car_loads"),
+    Rule("Frame design traction 1 g", "the frame under a 4WD launch at 1 g: "
+         "FoS >= 1.5 on 4130's 435 MPa, buckling >= 1.5",
+         {"fos": 1.5, "yield_mpa": 435.0}, "fem", "stage_car_loads"),
     Rule("Frame sizes (design)", "fs_frame_sizes.json was found on the frame "
          "and the loads as built, or this build's beam studies hold every "
          "member at them", {}, "calc", "stage_frame"),

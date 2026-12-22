@@ -390,19 +390,69 @@ def t251_row(receipt):
                     by="stage_suspension")
 
 
-def sizing(axle, J):
-    """Per frame-side joint: its worst force, the bolt in double shear and
-    the tab (or clevis) ears in bearing (susp_hardware)."""
+LOAD_PATH = "load path"
+
+
+def joint_reactions(d, axle, J, occ, mates, rel, hw):
+    """What each joint of the left corner carries under the corner's load
+    cases (fs_corner.load_cases: braking or traction, cornering, bump), the
+    app's: a reaction case each on this assembly, the tyre's force at the
+    contact patch on the upright (the corner's own inertia left on: the
+    links' upper bound), under a configuration without the wishbones'
+    kinematic revolutes, whose place their rod ends on the tabs take. The
+    dampers and the rack hold. Per joint its largest force, the bolt in
+    double shear and the clevis's ears in bearing (susp_hardware), and a
+    `mate_reaction` requirement that it stays under both."""
+    import fs_corner as C
     import susp_hardware as HW
-    out = {}
-    for k, ld in HW.joint_loads(axle).items():
+    d.call("set_active_part", part=f"susp_{axle}")
+    c = d.call("add_configuration", name=LOAD_PATH)["id"]
+    d.call("set_configuration", id=c, suppressed_mates=[
+        mates[f"{w}_{s}"] for w in ("lca", "uca") for s in FS.SIDES],
+        suppressed_relations=list(rel.values()))
+    ax = axle[0].upper()
+    cp = [float(v) for v in H.OUTBOARD[axle]["left"]["contact_patch"]]
+    hold = [{"mate": mates[f"damper_{s}"]} for s in FS.SIDES]
+    if "rack" in mates:
+        hold.append({"mate": mates["rack"]})
+    names, forces = {}, {}
+    for case, lc in C.load_cases(axle).items():
+        r = d.request("add_reaction_case", {
+            "name": case, "loads": [{
+                "occurrence": occ[f"upright_{ax}L"], "point_mm": cp,
+                "force_n": [float(v) for v in lc["F"]], "name": "tyre"}],
+            "hold": hold, "configuration": c}, timeout=600)
+        names[case] = r["case"]["id"]
+        forces[case] = {m["mate"]: m for m in r["pose"]["mates"]}
+    out, reqs = {}, []
+    for k in HW.LOADED_JOINTS:
         j = J[(k, "L")]
-        d = j["row"]["d_mm"]
+        mate = mates["rocker_L"] if k == "rka" else \
+            hw["joints"][f"{k} {ax}L"]["swivel"]
+        got = {n: float(np.linalg.norm(f[mate]["force_n"]))
+               for n, f in forces.items() if mate in f}
+        case = max(got, key=got.get)
+        row = forces[case][mate]
+        dia = j["row"]["d_mm"]
         t = HW.ROCKER_PLATE_T if j["a"] == "rocker" else HW.TAB_T
-        out[k] = dict(ld, bearing=j["part"], bolt_d_mm=d,
-                      bolt=HW.bolt_shear_check(ld["force_n"], d),
-                      ears=HW.tab_bearing_check(ld["force_n"], d, t))
-    return out
+        out[k] = {"force_n": round(got[case], 1), "case": case,
+                  "vector_n": [round(float(v), 1) for v in row["force_n"]],
+                  "indeterminate": bool(row.get("indeterminate")),
+                  "bearing": j["part"], "bolt_d_mm": dia,
+                  "bolt": HW.bolt_shear_check(got[case], dia),
+                  "ears": HW.tab_bearing_check(got[case], dia, t)}
+        q = d.call("add_requirement", name=f"{axle} {k}: what the joint "
+                   "carries (N)", measure={
+                       "kind": "mate_reaction", "document": occ["_assembly"],
+                       "mate": mate, "cases": list(names.values()),
+                       "quantity": "force"},
+                   bound={"kind": "at_most",
+                          "value": round(HW.joint_allowable(dia, t), 1)},
+                   source="its 8.8 bolt in double shear and its clevis's "
+                   "ears in bearing, each over 1.5 (susp_hardware)")
+        reqs.append(q.get("id"))
+    return out, reqs
+
 
 def tab_bodies_on_tubes(d, axle, asm, J):
     """Each body of each frame tab (an ear, a bracket, a web-joined pair)
@@ -622,9 +672,11 @@ def main():
                                         "ball", "outer", "bearings",
                                         "static_tilt_deg", "alpha_deg")}
                           for k, v in hw["joints"].items()},
-               "sizing": sizing(axle, J),
                "tabs": {j["tab_part"]: {"tube": j["tube"], "shape": j.get("tab_shape")}
                         for j in J.values() if j.get("tab_part")}}
+        with step(f"{axle}: what each joint carries (reaction cases)"):
+            rec["sizing"], rec["reaction_requirements"] = joint_reactions(
+                d, axle, J, occ, mates, rel, hw)
         rec["joints_thread_past_nut_mm"] = {
             k: v["thread_past_nut_mm"] for k, v in hw["joints"].items()
             if "thread_past_nut_mm" in v}

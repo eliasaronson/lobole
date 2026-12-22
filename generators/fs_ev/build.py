@@ -40,6 +40,7 @@ NAMES = [
     "accumulator",
     "controls",
     "aero",
+    "car_loads",
     "car",
     "equipment",
     "systems",
@@ -108,6 +109,12 @@ def build_pipeline(out_dir=None):
     # and save nothing: what each hands on is its receipt's data
     p.stage("car_mass", script="stage_car_mass.py",
             after=("car_joints", "frame"), cap_s=900)
+    # the frame under the car's design cases, loaded by the suspensions'
+    # own mates on the car as weighed (its own copy of the car, saved
+    # beside the others; its rows are its receipt's)
+    p.stage("car_loads", script="stage_car_loads.py",
+            after=("car_joints", "car_mass", "frame"),
+            saves="cache/car_loads.lob", cap_s=1800)
     p.stage("car_dynamics", script="stage_car_dynamics.py",
             after=("car_mass", "suspension", "aero", "controls", "corner"),
             app=False, cap_s=900)

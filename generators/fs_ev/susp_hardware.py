@@ -33,8 +33,8 @@ holds each joint together: the ball on its bolt, the bolt in its clevis,
 the outer ring in its housing (the rod end on its link), each tab on its
 tube -- a gap anywhere fails a check.
 
-Sizing (corner_loads, the frame's beam study resolves the same forces):
-see `joint_loads`. The rod ends' and spherical bearings' load ratings are
+Sizing (the app's mate reactions under the corner's load cases:
+stage_suspension.joint_reactions). The rod ends' and spherical bearings' load ratings are
 not in the app's tables (SKF's catalogue has them); the bolts are checked in
 double shear and the tabs in bearing, at the corner's worst case.
 """
@@ -326,26 +326,11 @@ def mirror_joint(jt):
 
 
 # --- the loads the joints carry ----------------------------------------------
-def joint_loads(axle):
-    """The largest force (N) each frame-side joint carries over the
-    corner's load cases (fs_corner.load_cases: braking or traction,
-    cornering, bump), from fs_frame_beam.corner_loads' equilibrium of the
-    upright, the links, the LCA and the rocker. A link is a two-force
-    member, so its outer joint carries the same: the tie rod's TRO, the
-    damper's shaft eye."""
-    import fs_corner as C
-    import fs_frame_beam as FB
-    keys = ("uca_f", "uca_r", "tri", "lca_f", "lca_r", "dmf", "rka")
-    worst = {}
-    for case, lc in C.load_cases(axle).items():
-        for k, (p, f, mom) in zip(keys, FB.corner_loads(axle, lc["F"])):
-            n = float(np.linalg.norm(f))
-            if n > worst.get(k, (0.0, ""))[0]:
-                worst[k] = (n, case, [round(float(x), 1) for x in f])
-    worst["tro"] = worst["tri"]
-    worst["rkd"] = worst["dmf"]
-    return {k: {"force_n": round(v[0], 1), "case": v[1], "vector_n": v[2]}
-            for k, v in worst.items()}
+# the joints of the load path, each read off the mate that carries it
+# (stage_suspension.joint_reactions): a bought joint's swivel (its ball),
+# the rocker's revolute
+LOADED_JOINTS = ("uca_f", "uca_r", "tri", "tro", "lca_f", "lca_r", "dmf",
+                 "rkd", "rka")
 
 
 def bolt_shear_check(force_n, d):
@@ -355,6 +340,13 @@ def bolt_shear_check(force_n, d):
     allow = 0.6 * 640.0 / 1.5
     return {"tau_mpa": round(tau, 1), "allow_mpa": round(allow, 1),
             "factor": round(allow / tau, 2) if tau else None}
+
+
+def joint_allowable(d, t):
+    """The force (N) a joint may carry: its bolt in double shear and its
+    clevis's two ears in bearing at their allowables, the lesser."""
+    return min(bolt_shear_check(1.0, d)["allow_mpa"] * 2 * math.pi * d * d / 4,
+               tab_bearing_check(1.0, d, t)["allow_mpa"] * 2 * d * t)
 
 
 def tab_bearing_check(force_n, d, t):

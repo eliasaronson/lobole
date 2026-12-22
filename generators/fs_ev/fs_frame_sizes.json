@@ -1,15 +1,14 @@
 {
- "mass_kg_centrelines": 44.53,
- "passes": 1,
- "sized_on": "8b91256eace63c4a",
+ "mass_kg_centrelines": 46.41,
+ "sized_on": "149d81636a6518d6",
  "sizes": {
   "Bulkhead support upper L": [
    25.4,
-   1.65
+   2.4
   ],
   "Bulkhead support upper R": [
    25.4,
-   1.65
+   2.4
   ],
   "Footwell post 2 L": [
    25.4,
@@ -23,39 +22,23 @@
    30.0,
    2.0
   ],
-  "Rear bay floor cross 2": [
-   25.4,
-   2.6
-  ],
   "Rear bay post 2 L": [
-   19.05,
-   1.245
+   25.4,
+   1.2
   ],
   "Rear bay post 2 R": [
-   19.05,
-   1.245
-  ],
-  "Rear floor diagonal rear": [
    25.4,
-   2.6
+   1.2
   ],
-  "Rear floor knee L": [
+  "Rear upper rail L": [
    25.4,
    2.4
   ],
-  "Rear floor knee R": [
+  "Rear upper rail R": [
    25.4,
    2.4
-  ],
-  "Rear lower rail L": [
-   25.4,
-   2.6
-  ],
-  "Rear lower rail R": [
-   25.4,
-   2.6
   ]
  },
- "torsion_nm_per_deg": 3220,
- "what": "the FS EV frame's members above their role's T 3.2.1 minimum (fs_spec.TUBE), by the app's size_members on the frame's beam studies: stage_frame.py --size writes it"
+ "torsion_nm_per_deg": 3153,
+ "what": "the FS EV frame's members above their role's T 3.2.1 minimum (fs_spec.TUBE), by the app's size_members on the car's design cases and the frame's torsion and rule cases: stage_car_loads.py --size writes it"
 }

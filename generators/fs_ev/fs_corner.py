@@ -304,10 +304,18 @@ T_F = S.TRACK_F_MM / 1000.0
 FZ_STATIC_F = M_CAR * G * H.FRONT_FRAC / 2        # ~645 N per front wheel
 
 
-def load_cases(axle="front"):
+def load_cases(axle="front", car=None):
+    """`car` = (kg with the driver, CoG height mm, the front axle's share):
+    another car than the design's (M_CAR, H_COG, FRONT_FRAC)."""
     if axle == "rear":
-        return load_cases_rear()
-    return load_cases_front()
+        return load_cases_rear(car)
+    return load_cases_front(car)
+
+
+def _car(car):
+    """(kg, CoG height m, front share), the design's unless `car` says."""
+    return (M_CAR, H_COG, H.FRONT_FRAC) if car is None else \
+        (float(car[0]), float(car[1]) / 1000.0, float(car[2]))
 
 
 FZ_STATIC_R = M_CAR * G * (1 - H.FRONT_FRAC) / 2   # ~728 N per rear wheel
@@ -315,7 +323,7 @@ T_R = S.TRACK_R_MM / 1000.0
 ACCEL_G = 1.0     # fs_hardpoints.ACCEL_G: a 4WD launch
 
 
-def load_cases_rear():
+def load_cases_rear(car=None):
     """Forces ON the tire of the LEFT REAR wheel, car frame, as
     load_cases_front:
 
@@ -329,21 +337,23 @@ def load_cases_rear():
     """
     g = choose_gears()
     a, a_c, n_b = ACCEL_G, 1.6, 3.0
-    fz_t = M_CAR * G * ((1 - H.FRONT_FRAC) + H_COG / L_WB * a) / 2
+    m, h_cog, ff = _car(car)
+    fz_s = m * G * (1 - ff) / 2
+    fz_t = m * G * ((1 - ff) + h_cog / L_WB * a) / 2
     fx_motor = g["wheel_torque_peak_nm"] / WHEEL_R_M
     fx = min(fx_motor, 1.5 * fz_t)
-    dfz = M_CAR * G * a_c * H_COG / T_R * (1 - H.FRONT_FRAC)
-    fz_c = FZ_STATIC_R + dfz
+    dfz = m * G * a_c * h_cog / T_R * (1 - ff)
+    fz_c = fz_s + dfz
     return {
         "traction": {"g": a, "F": [-fx, 0.0, fz_t],
                      "limited_by": "motor" if fx_motor < 1.5 * fz_t
                      else "grip"},
         "cornering": {"g": a_c, "F": [0.0, -a_c * fz_c, fz_c]},
-        "bump": {"g": n_b, "F": [0.0, 0.0, n_b * FZ_STATIC_R]},
+        "bump": {"g": n_b, "F": [0.0, 0.0, n_b * fz_s]},
     }
 
 
-def load_cases_front():
+def load_cases_front(car=None):
     """Forces ON the tire at the contact patch, car frame (X rearward, Y
     left, Z up), on the LEFT front wheel, for each case; no aero (no CFD,
     plan), quasi-static, the spec's mass and CoG.
@@ -358,14 +368,16 @@ def load_cases_front():
     - bump 3 g: Fz = 3 x static, nothing else.
     """
     a_b, a_c, n_b = 1.5, 1.6, 3.0
-    fz_b = M_CAR * G * (H.FRONT_FRAC + H_COG / L_WB * a_b) / 2
-    dfz = M_CAR * G * a_c * H_COG / T_F * H.FRONT_FRAC
-    fz_c = FZ_STATIC_F + dfz
+    m, h_cog, ff = _car(car)
+    fz_s = m * G * ff / 2
+    fz_b = m * G * (ff + h_cog / L_WB * a_b) / 2
+    dfz = m * G * a_c * h_cog / T_F * ff
+    fz_c = fz_s + dfz
     return {
         "braking": {"g": a_b, "F": [a_b * fz_b, 0.0, fz_b],
                     "brake_torque_nm": a_b * fz_b * WHEEL_R_M},
         "cornering": {"g": a_c, "F": [0.0, -a_c * fz_c, fz_c]},
-        "bump": {"g": n_b, "F": [0.0, 0.0, n_b * FZ_STATIC_F]},
+        "bump": {"g": n_b, "F": [0.0, 0.0, n_b * fz_s]},
     }
 
 
