@@ -23,6 +23,7 @@
 #include "core/Feature.h"
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -81,6 +82,20 @@ struct Variable {
   // Empty = never used and nothing said: compared with lengths only.
   std::set<Quantity> kinds;
 };
+
+// What a document's fields teach each name they use: the quantities it
+// drives. Read once per document, whatever the number of parts asked about.
+using Kinds = std::map<std::string, std::set<Quantity>>;
+Kinds KindsUsed(const Document& user);
+// Adds to `project` what `used` (KindsUsed of `user`) says of the names the
+// document does not shadow with a variable of its own.
+void AddProjectKinds(Kinds& project, const Document& user, const Kinds& used);
+// The variables `doc` can see, given what its own fields and the project's
+// (AddProjectKinds over every part, `doc` included) teach.
+std::vector<Variable>
+VariablesInScope(const Document& doc,
+                 const std::vector<Parameter>* projectParams, const Kinds& own,
+                 const Kinds& project);
 
 // The variables `doc` can see: its own (part scope), then the project's
 // that it does not shadow. `uses` are the documents whose fields teach each

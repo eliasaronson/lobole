@@ -381,57 +381,68 @@ std::optional<Quantity> CommentKind(const std::string& comment) {
 
 } // namespace
 
+Kinds KindsUsed(const Document& user) {
+  Kinds out;
+  const ExpressionEngine& engine = ExpressionEngine::Default();
+  for (const auto& f : user.GetFeatures())
+    for (const Field& field : Fields(*f)) {
+      if (field.expr.empty())
+        continue;
+      const auto compiled = engine.Compile(field.expr);
+      if (!compiled)
+        continue;
+      const std::set<std::string>& deps = (*compiled)->Dependencies();
+      for (const std::string& dep : deps)
+        if (IsBare(field.expr, dep) ||
+            (field.quantity == Quantity::Length &&
+             !MultipliesNames(field.expr, deps.size())))
+          out[dep].insert(field.quantity);
+    }
+  return out;
+}
+
+void AddProjectKinds(Kinds& project, const Document& user, const Kinds& used) {
+  for (const auto& [name, kinds] : used)
+    if (user.FindParameter(name) == nullptr) // else shadowed there by its own
+      project[name].insert(kinds.begin(), kinds.end());
+}
+
 std::vector<Variable>
 VariablesInScope(const Document& doc,
                  const std::vector<Parameter>* projectParams,
                  const std::vector<const Document*>& uses) {
+  Kinds project;
+  for (const Document* user : uses)
+    if (user != nullptr)
+      AddProjectKinds(project, *user, KindsUsed(*user));
+  // A document outside `uses` teaches nothing, its own names included.
+  const bool counted = std::find(uses.begin(), uses.end(), &doc) != uses.end();
+  return VariablesInScope(doc, projectParams,
+                          counted ? KindsUsed(doc) : Kinds{}, project);
+}
+
+std::vector<Variable>
+VariablesInScope(const Document& doc,
+                 const std::vector<Parameter>* projectParams, const Kinds& own,
+                 const Kinds& project) {
   std::vector<Variable> out;
-  const auto add = [&](const Parameter& p, const char* scope) {
+  // A part variable is only THIS part's: another part's same name is its own
+  // variable.
+  const auto add = [&](const Parameter& p, const char* scope,
+                       const Kinds& kinds) {
     Variable v{p.name, scope, p.value, {}};
     if (const std::optional<Quantity> q = CommentKind(p.comment))
       v.kinds.insert(*q);
+    if (const auto it = kinds.find(p.name); it != kinds.end())
+      v.kinds.insert(it->second.begin(), it->second.end());
     out.push_back(std::move(v));
   };
   for (const Parameter& p : doc.GetParameters())
-    add(p, "part");
+    add(p, "part", own);
   if (projectParams != nullptr)
     for (const Parameter& p : *projectParams)
       if (doc.FindParameter(p.name) == nullptr)
-        add(p, "project");
-
-  std::map<std::string, Variable*> byName;
-  for (Variable& v : out)
-    byName[v.name] = &v;
-  const ExpressionEngine& engine = ExpressionEngine::Default();
-  for (const Document* user : uses) {
-    if (user == nullptr)
-      continue;
-    for (const auto& f : user->GetFeatures()) {
-      for (const Field& field : Fields(*f)) {
-        if (field.expr.empty())
-          continue;
-        const auto compiled = engine.Compile(field.expr);
-        if (!compiled)
-          continue;
-        const std::set<std::string>& deps = (*compiled)->Dependencies();
-        for (const std::string& dep : deps) {
-          const auto it = byName.find(dep);
-          if (it == byName.end())
-            continue;
-          // A part variable is only THIS part's: another part's same name
-          // is its own variable.
-          if (it->second->scope == "part" && user != &doc)
-            continue;
-          if (user != &doc && user->FindParameter(dep) != nullptr)
-            continue; // shadowed there by that part's own
-          const bool bare = IsBare(field.expr, dep);
-          if (bare || (field.quantity == Quantity::Length &&
-                       !MultipliesNames(field.expr, deps.size())))
-            it->second->kinds.insert(field.quantity);
-        }
-      }
-    }
-  }
+        add(p, "project", project);
   for (Variable& v : out) {
     const std::string n = Lower(v.name);
     if (n.find("angle") != std::string::npos || EndsWith(n, "_deg") ||
