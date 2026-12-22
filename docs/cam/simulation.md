@@ -128,7 +128,8 @@ about 40 ms is meshing the part for `SampleModel`. The chess set's CAM
 `Inspect` (and `VerifyGcode`, which routes a file whose A moves to
 `InspectRotary`) compares the machined map with the designed one.
 
-- **Resolution.** `cam_verify` defaults to 0.25 mm cells (`resolution`); the
+- **Resolution.** `cam_verify` defaults to 0.25 mm cells (`resolution`,
+  0.05 to 5, refused outside that, as `cam_simulate`'s is); the
   panel verifies at 0.4 mm, on a `cam-verify` background job, and its
   tolerance is one and a half cells — a "gouge" of half a cell is
   quantisation.

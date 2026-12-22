@@ -649,7 +649,7 @@ constexpr MethodDoc kCamMethods[] = {
      remote::NoFlags, remote::Returns<CamToolpaths>()},
     {"cam_verify",
      "Simulate the POSTED G-code for a setup {setup, resolution?: the height "
-     "map's cell size in mm, echoed as resolution_mm} and compare "
+     "map's cell size, 0.05 to 5 mm, echoed as resolution_mm} and compare "
      "the result with the model: {max_gouge_mm, max_leftover_mm, "
      "fits (each toleranced round wall the program aimed at -- kind "
      "'size': class, nominal_mm, band_mm, aim_mm, cut_mm, the diameter the "
@@ -766,7 +766,8 @@ constexpr MethodDoc kCamMethods[] = {
     {"cam_simulate",
      "Play the POSTED file through a block of stock and report what has come "
      "off at a point in it {setup?, at?: 0..1 along the path or \"end\", "
-     "play?, close?, resolution?: the height map's cell size in mm, echoed as "
+     "play?, close?, resolution?: the height map's cell, 0.05 to 5 mm, echoed "
+     "as "
      "resolution_mm}. Returns {open, at, distance_mm, total_mm, "
      "cutting_minutes, removed_mm3, operation, tool, feed_mm_min, line, "
      "position, starts_from, earlier_setups_not_read?, cutter_comp (the ops "
@@ -871,6 +872,22 @@ cam::OpType TypeFrom(const std::string& s) {
     return t;
   throw std::runtime_error("unknown operation type '" + s + "'; use " +
                            cam::OpTypeNameList());
+}
+
+// The height map's cell, in mm, as cam_verify and cam_simulate take it. Outside
+// the range it is refused: under it the map was silently the finest the memory
+// budget holds, minutes on every core, and over it a map of no cells, a check
+// of nothing.
+double RequireResolution(const RpcParams& p, double otherwise) {
+  constexpr double kFinest = 0.05, kCoarsest = 5.0;
+  if (!p.contains("resolution"))
+    return otherwise;
+  const double cell = p.at("resolution").get<double>();
+  if (!(cell >= kFinest && cell <= kCoarsest))
+    throw std::runtime_error(std::format(
+        "resolution is the height map's cell in mm, {} to {}; got {}", kFinest,
+        kCoarsest, cell));
+  return cell;
 }
 
 cam::Setup& RequireSetup(cam::JobDocument& job, uint64_t id) {
@@ -1646,6 +1663,7 @@ struct VerifyRun {
 std::shared_ptr<VerifyRun>
 PrepareVerify(ui::AppState& state, cam::JobDocument& job, const RpcParams& p) {
   auto w = std::make_shared<VerifyRun>();
+  w->res = RequireResolution(p, 0.25);
   const cam::Setup& setup = RequireSetup(job, p.at("setup").get<uint64_t>());
   w->setup = setup;
   w->paths = ui::GenerateCamToolpathsNow(state, setup);
@@ -1663,7 +1681,6 @@ PrepareVerify(ui::AppState& state, cam::JobDocument& job, const RpcParams& p) {
   if (!cam::PostProcess(setup.machine.post, setup, w->paths, PostOptsOf(setup),
                         w->gcode, &error))
     throw std::runtime_error(error);
-  w->res = p.value("resolution", 0.25);
   bool before = true; // the job's order is the order they are cut in
   for (const cam::Setup& other : job.GetSetups()) {
     if (other.id == setup.id)
@@ -3575,8 +3592,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     const cam::Setup& setup =
         RequireSetup(*job, p.contains("setup") ? p.at("setup").get<uint64_t>()
                                                : state.camActiveSetup);
-    if (p.contains("resolution"))
-      state.camSimRes = std::clamp(p.at("resolution").get<double>(), 0.05, 5.0);
+    state.camSimRes = RequireResolution(p, state.camSimRes);
     // A setup change, a finer grid, or a job that was never generated all
     // mean the same thing: whatever was playing is not this. Rearm rather
     // than scrub a file that no longer exists.
@@ -3827,6 +3843,8 @@ constexpr int kMaxPassRounds = 4;
 // refusals, which ParkCamRequest turns into "dispatch it and let the
 // handler say it".
 bool PassesOwed(ui::AppState& state, const std::string& m, const RpcParams& p) {
+  if (m == "cam_verify" || m == "cam_simulate")
+    RequireResolution(p, 0.0); // refused before a pass is cut for it
   SelectJob(state, p);
   cam::JobDocument* job = ui::ActiveJob(state);
   if (job == nullptr)
@@ -3877,12 +3895,8 @@ bool SimulateStartReading(ui::AppState& state, const RpcParams& p) {
   if (state.camPlaybackOpen && state.camActiveSetup == id &&
       !p.contains("resolution"))
     return false; // a seek on the one playing
-  // The grid the handler will arm at, clamped as it clamps it.
-  const double res =
-      p.contains("resolution")
-          ? std::clamp(p.at("resolution").get<double>(), 0.05, 5.0)
-          : state.camSimRes;
-  return ui::CamPlaybackStartReading(state, id, res);
+  return ui::CamPlaybackStartReading(state, id,
+                                     RequireResolution(p, state.camSimRes));
 }
 
 class CamWait final : public CamParking {

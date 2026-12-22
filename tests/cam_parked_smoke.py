@@ -296,6 +296,19 @@ def main():
         part = [p["name"] for p in d.call("list_parts")["parts"]
                 if p.get("type") == "part"][0]
 
+        # --- A cell outside 0.05 to 5 mm is refused by both, before a pass is
+        # cut for it: 0 ran the finest map there is, 1e308 a map of no cells.
+        for method in ("cam_verify", "cam_simulate"):
+            for cell in (0, -1, 1e-308, 0.049, 5.1, 1e308):
+                try:
+                    answer = d.call(method, setup=setup, resolution=cell)
+                except RuntimeError as e:
+                    expect("0.05 to 5" in str(e), f"{method} {cell}: {e}")
+                else:
+                    expect(False, f"{method} took a cell of {cell}: {answer}")
+        expect(not d.call("background_jobs")["jobs"],
+               "a refused cell started a job")
+
         # --- A parked cam_verify, with another client answered meanwhile.
         a = Raw(app.port)
         t0 = time.time()
