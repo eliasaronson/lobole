@@ -88,6 +88,13 @@ option(ENABLE_SANITIZERS "Build with ASan + UBSan" OFF)
 if(ENABLE_SANITIZERS)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
+  # Linked at a fixed address: as a PIE the test program carried 47 million
+  # relocations for the sanitizers' records, so each of its processes took
+  # 1.5 s and 2.7 GB to start, and the table's 1.1 GB pushed it past what code
+  # can reach.
+  if(NOT APPLE)
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " -no-pie")
+  endif()
   # Note: GCC 15 in this toolchain rejects -fsanitize-ignorelist/-blacklist, so
   # the OpenCASCADE UBSan `alignment` false positives are filtered at RUNTIME via
   # tools/ubsan-suppressions.txt instead of a compile-time ignore-list.
