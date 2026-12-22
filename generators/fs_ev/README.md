@@ -2654,6 +2654,37 @@ round's: a lead that keeps its bend on a few mm of slack is the app's
 (its route solve folds a span whose ends point near its chord however
 small the slack), and the path past the pushrod is the corner's.
 
+**Round 26's search** (the app's bow in place of the fold; the lead
+unchanged in the car). With the duct's end, its direction, the elbow's turn
+and stem and the cut length free, scored first by a model of the corner's
+links over five rack positions by three travels, then by the app itself
+(`set_route` and `route_report` on the saved car over five studies of the
+heave at rack -lock .. +lock, about 6 s a try, some 400 tries):
+
+- **No elbow behind the axis clears the links at half lock.** The gland
+  sits 31.5 mm behind the motor's axis and the lock swings it from 33
+  ahead of the pushrod to 95 behind it; at half lock (+-19 mm of rack) the
+  elbow's outlet and dome pass within 0-2 mm of the pushrod or the upper
+  wishbone's front leg at every turn of the elbow (a sweep of the rigid
+  gland, 10 deg steps). Forward and up (20-40 deg) leaves 8 mm only with a
+  10 mm stem, which an M16 elbow cannot be.
+- **The motor a quarter turn round** (it bolts to the web by 4 x M4 on
+  dia 80: the gland over the axis) and the lead out of the duct behind the
+  front hoop's leg, its elbow aft and 34 deg down: the app's report passes
+  at one point (379 mm, the bend 43.2 at its limit, 3.4 mm off the pushrod
+  at the worst pose, 10.6 off the coolant tails), and 5-10 mm away in the
+  duct's end or 20 mm in the cut length it runs 3-7 mm into the pushrod.
+  The duct's last bend cannot be built there either: its axis would run
+  through the hoop's leg.
+- **A P-clip on the upper wishbone's rear leg** (the clip to the gland a
+  span the steering changes by 12 mm, against 100 for the free lead) meets
+  the front coolant hose, which crosses over that leg to the hoop.
+
+So the lead is as it was and its row fails. What would settle it: the
+front coolant tails and the lead laid together (the tail's clip on the
+hoop moved so a clip on the wishbone has room), or a straight gland in a
+motor turned a quarter round with a guide on the upright.
+
 **The rear motor leads are the car's routes too** ("Phase cables rear
 (motor lead)"). Inside the frame the lead is still a body, from the kit's
 rear studs through the enclosure's rear wall and the firewall along the
