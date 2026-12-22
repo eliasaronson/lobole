@@ -1471,7 +1471,11 @@ Appearance AppearanceFromJson(const json& a) {
       throw std::runtime_error("appearance brush_axis is a direction in the "
                                "body's own frame; got " +
                                v.dump());
-    ap.brushAxis = glm::normalize(axis);
+    // A unit axis is kept as it is: normalizing one again can move its last
+    // bit, and a file opened and saved unchanged then differed from itself.
+    ap.brushAxis = std::abs(glm::length(axis) - 1.0) <= 1e-12
+                       ? axis
+                       : glm::normalize(axis);
   }
   ap.painted = a.value("painted", false); // absent (pre-v312) = not
   if (ap.painted && !ap.color)

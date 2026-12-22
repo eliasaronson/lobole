@@ -195,6 +195,41 @@ TEST_CASE("Reader cases: a save prunes a collection emptied since the last",
   fs::remove_all(dir);
 }
 
+// A brush axis is stored as a unit vector, and normalizing one again can move
+// its last bit: a part opened and saved unchanged then had a changed feature
+// file, which the project's history shows as an edit.
+TEST_CASE("Reader cases: a brush axis saves the same after every open",
+          "[reader_fuzz][serialization]") {
+  const fs::path dir = fs::temp_directory_path() /
+                       ("lobole-brush-axis-" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  json golden;
+  std::ifstream(fs::path(TestSourceDir()) / "tests" / "golden" /
+                "v311-appearance-finish.json") >>
+      golden;
+  const auto read = [](const fs::path& p) {
+    json j;
+    std::ifstream(p) >> j;
+    return j;
+  };
+  for (const json& axis :
+       {json{-1, 1, 0}, json{1, 2, 3}, json{0.3, -0.7, 0.2}, json{0, 5, 0}}) {
+    INFO(axis.dump());
+    json j = golden;
+    j["features"][0]["appearance"]["brush_axis"] = axis;
+    std::ofstream(dir / "a.json") << j.dump(2);
+    const auto first = DocumentIO::Load((dir / "a.json").string());
+    REQUIRE(first.has_value());
+    REQUIRE(DocumentIO::Save(**first, (dir / "b.json").string()).has_value());
+    const auto second = DocumentIO::Load((dir / "b.json").string());
+    REQUIRE(second.has_value());
+    REQUIRE(DocumentIO::Save(**second, (dir / "c.json").string()).has_value());
+    CHECK(read(dir / "b.json")["features"] == read(dir / "c.json")["features"]);
+  }
+  fs::remove_all(dir);
+}
+
 // nlohmann copies and prints a value recursively: ten thousand nested
 // brackets parsed, then ran the first copy off the stack under ASan. A
 // strict parse refuses past kMaxJsonDepth, before a DOM of it exists.
