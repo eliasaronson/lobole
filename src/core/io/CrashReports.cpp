@@ -29,9 +29,11 @@ namespace crash {
 
 namespace {
 
-std::mutex g_mutex;
-std::optional<Session> g_session;
-platform::FileLock g_lock;
+// What EndSession touches is never destroyed: a forced exit calls it while
+// the main thread may be in the static destructors (app/StopSignal.cpp).
+std::mutex& g_mutex = *new std::mutex;
+std::optional<Session>& g_session = *new std::optional<Session>;
+platform::FileLock& g_lock = *new platform::FileLock;
 nlohmann::json g_marker;
 std::string g_project;
 bool g_projectNoted = false;

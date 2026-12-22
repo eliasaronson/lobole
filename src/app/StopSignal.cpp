@@ -23,8 +23,11 @@ namespace {
 std::atomic<int> g_signals{0}; // how many arrived
 std::atomic<int> g_signal{0};  // the first one
 
-std::mutex g_stepMutex;
-std::function<void()> g_step;
+// Never destroyed: a forced exit reads them while the main thread may be past
+// main(), in the static destructor that joins the very job it gave up on. A
+// destroyed mutex throws from lock() on macOS, which ended the app as a crash.
+std::mutex& g_stepMutex = *new std::mutex;
+std::function<void()>& g_step = *new std::function<void()>;
 
 void Handle(int sig) {
   int expected = 0;
