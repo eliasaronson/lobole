@@ -106,20 +106,13 @@ void MemberPaths(const std::string& at, std::set<std::string>& out) {
 
 template <class T>
 void StructPaths(const std::string& at, std::set<std::string>& out) {
-  std::apply(
-      [&](const auto&... f) {
-        (
-            [&] {
-              using M =
-                  std::decay_t<decltype(std::declval<const T&>().*(f.member))>;
-              const std::string p = at.empty() ? std::string(f.name)
-                                               : at + "." + std::string(f.name);
-              out.insert(p);
-              MemberPaths<M>(p, out);
-            }(),
-            ...);
-      },
-      LoboleResultFields(static_cast<const T*>(nullptr)));
+  using namespace remote::result;
+  EachField<T>([&]<class C, class M>(const Field<C, M>& f) {
+    const std::string p =
+        at.empty() ? std::string(f.name) : at + "." + std::string(f.name);
+    out.insert(p);
+    MemberPaths<M>(p, out);
+  });
 }
 
 template <class T> std::set<std::string> StructPaths(const std::string& at) {

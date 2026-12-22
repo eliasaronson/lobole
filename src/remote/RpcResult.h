@@ -138,11 +138,17 @@ struct IsMap<std::map<std::string, T, C, A>> : std::true_type {};
 template <class T> struct IsVariant : std::false_type {};
 template <class... T> struct IsVariant<std::variant<T...>> : std::true_type {};
 
+// Takes any field: what IsResult asks a field list with.
+struct AnyField {
+  template <class F> void operator()(const F&) const {}
+};
 // A struct with LOBOLE_RESULT: its field list is found by ADL.
 template <class T, class = void> struct IsResult : std::false_type {};
 template <class T>
-struct IsResult<T, std::void_t<decltype(LoboleResultFields(
-                       static_cast<const T*>(nullptr)))>> : std::true_type {};
+struct IsResult<
+    T, std::void_t<decltype(LoboleEachResultField(
+           static_cast<const T*>(nullptr), std::declval<const AnyField&>()))>>
+    : std::true_type {};
 
 template <class T> constexpr bool IsUnion() {
   return IsVariant<T>::value || IsNullable<T>::value;
@@ -150,35 +156,36 @@ template <class T> constexpr bool IsUnion() {
 
 template <class T> nlohmann::json Encode(const T& v);
 
-template <class B> auto BaseFields() {
-  if constexpr (std::is_void_v<B>)
-    return std::tuple<>{};
-  else
-    return LoboleResultFields(static_cast<const B*>(nullptr));
+// Calls `visit` with each Field of T, in the row's order. A visit rather than
+// a tuple of the fields: a tuple type and a call over all of it for every
+// struct cost 5 to 14 GB a file under clang, more than the macOS runner has.
+// What a visitor does with a member is a template of the member's type alone
+// for the same reason: fields of one type share it.
+template <class T, class Visit> void EachField(const Visit& visit) {
+  LoboleEachResultField(static_cast<const T*>(nullptr), visit);
+}
+template <class B, class Visit> void EachBaseField(const Visit& visit) {
+  if constexpr (!std::is_void_v<B>)
+    EachField<B>(visit);
 }
 
 template <class T> constexpr bool IsOpen() {
   return LoboleResultOpen(static_cast<const T*>(nullptr));
 }
 
+template <class M>
+void EncodeMember(nlohmann::json& j, std::string_view name, const M& m) {
+  if constexpr (IsOptional<M>::value) {
+    if (m)
+      j[std::string(name)] = Encode(*m);
+  } else {
+    j[std::string(name)] = Encode(m);
+  }
+}
+
 template <class T> void ToJson(nlohmann::json& j, const T& v) {
   j = nlohmann::json::object();
-  std::apply(
-      [&](const auto&... f) {
-        (
-            [&] {
-              const auto& m = v.*(f.member);
-              using M = std::decay_t<decltype(m)>;
-              if constexpr (IsOptional<M>::value) {
-                if (m)
-                  j[std::string(f.name)] = Encode(*m);
-              } else {
-                j[std::string(f.name)] = Encode(m);
-              }
-            }(),
-            ...);
-      },
-      LoboleResultFields(&v));
+  EachField<T>([&](const auto& f) { EncodeMember(j, f.name, v.*(f.member)); });
   if constexpr (IsOpen<T>())
     for (auto it = v.more.value.begin(); it != v.more.value.end(); ++it)
       if (!j.contains(it.key()))
@@ -271,35 +278,32 @@ template <class T> constexpr const char* OpenTail() {
 
 // The struct's `returns` text: `key:type, key?:type`, `, *` when open
 // (`, *feature` for a feature row's).
+template <class M> void AppendColumn(std::string& out, std::string_view name) {
+  if (!out.empty())
+    out += ", ";
+  out += name;
+  if constexpr (IsOptional<M>::value) {
+    static_assert(!IsOptional<typename M::value_type>::value);
+    out += "?:" + TypeText<typename M::value_type>();
+  } else {
+    out += ":" + TypeText<M>();
+  }
+}
+
 template <class T> std::string Column() {
   std::string out;
-  std::apply(
-      [&](const auto&... f) {
-        (
-            [&] {
-              using M =
-                  std::decay_t<decltype(std::declval<const T&>().*(f.member))>;
-              if (!out.empty())
-                out += ", ";
-              out += f.name;
-              if constexpr (IsOptional<M>::value) {
-                static_assert(!IsOptional<typename M::value_type>::value);
-                out += "?:" + TypeText<typename M::value_type>();
-              } else {
-                out += ":" + TypeText<M>();
-              }
-            }(),
-            ...);
-      },
-      LoboleResultFields(static_cast<const T*>(nullptr)));
+  EachField<T>([&]<class C, class M>(const Field<C, M>& f) {
+    AppendColumn<M>(out, f.name);
+  });
   if constexpr (IsOpen<T>())
     out += std::string(out.empty() ? "" : ", ") + OpenTail<T>();
   return out;
 }
 
 template <class T> bool HasField(std::string_view key) {
-  return std::apply([&](const auto&... f) { return ((f.name == key) || ...); },
-                    LoboleResultFields(static_cast<const T*>(nullptr)));
+  bool found = false;
+  EachField<T>([&](const auto& f) { found = found || f.name == key; });
+  return found;
 }
 
 // The row's text: the struct's column, or `{}` for one with no fields (an
@@ -362,6 +366,30 @@ enum class ReadMode { Strict, Partial };
 [[noreturn]] inline void ReadBackFail(const std::string& where,
                                       const std::string& why) {
   throw std::logic_error(where + ": " + why);
+}
+
+template <class T>
+void ReadBackInto(const nlohmann::json& j, T& v, ReadMode mode,
+                  const std::string& where);
+
+// One member of a struct, from the object `j` that holds it under `key`.
+template <class M>
+void ReadBackMember(const nlohmann::json& j, const std::string& key, M& m,
+                    ReadMode mode, const std::string& where) {
+  const std::string at = where + "." + key;
+  if constexpr (IsOptional<M>::value) {
+    if (j.contains(key)) {
+      typename M::value_type x{};
+      ReadBackInto(j.at(key), x, mode, at);
+      m = std::move(x);
+    } else if (mode == ReadMode::Strict) {
+      m.reset();
+    }
+  } else if (j.contains(key)) {
+    ReadBackInto(j.at(key), m, mode, at);
+  } else if (mode == ReadMode::Strict) {
+    ReadBackFail(where, "no `" + key + "`, which is required");
+  }
 }
 
 template <class T>
@@ -441,32 +469,11 @@ void ReadBackInto(const nlohmann::json& j, T& v, ReadMode mode,
   } else if constexpr (IsResult<T>::value) {
     need(j.is_object(), "an object");
     std::set<std::string> known;
-    std::apply(
-        [&](const auto&... f) {
-          (
-              [&] {
-                auto& m = v.*(f.member);
-                using M = std::decay_t<decltype(m)>;
-                const std::string key(f.name);
-                known.insert(key);
-                const std::string at = where + "." + key;
-                if constexpr (IsOptional<M>::value) {
-                  if (j.contains(key)) {
-                    typename M::value_type x{};
-                    ReadBackInto(j.at(key), x, mode, at);
-                    m = std::move(x);
-                  } else if (mode == ReadMode::Strict) {
-                    m.reset();
-                  }
-                } else if (j.contains(key)) {
-                  ReadBackInto(j.at(key), m, mode, at);
-                } else if (mode == ReadMode::Strict) {
-                  ReadBackFail(where, "no `" + key + "`, which is required");
-                }
-              }(),
-              ...);
-        },
-        LoboleResultFields(&v));
+    EachField<T>([&](const auto& f) {
+      const std::string key(f.name);
+      known.insert(key);
+      ReadBackMember(j, key, v.*(f.member), mode, where);
+    });
     if (mode == ReadMode::Strict) {
       if constexpr (IsOpen<T>()) {
         v.more.value = nlohmann::json::object();
@@ -569,17 +576,17 @@ template <class V> std::array<double, 3> Xyz(const V& v) {
 #define LOBOLE_PP_FOR_EACH_AGAIN() LOBOLE_PP_FOR_EACH_1
 
 #define LOBOLE_RESULT_FIELD_(T, m)                                             \
-  std::make_tuple(::remote::result::MakeField(#m, &T::m)),
+  visit_(::remote::result::MakeField(#m, &T::m));
 
 #define LOBOLE_RESULT_BODY_(T, BASE, OPEN, ...)                                \
   /* Templates, so a file that includes the struct and never encodes it */     \
-  /* instantiates neither its field tuple nor its encoder. */                  \
-  template <class Self_>                                                       \
+  /* instantiates neither its field list nor its encoder. */                   \
+  template <class Self_, class Visit_>                                         \
     requires std::is_same_v<Self_, T>                                          \
-  [[maybe_unused]] auto LoboleResultFields(const Self_*) {                     \
-    return std::tuple_cat(::remote::result::BaseFields<BASE>(),                \
-                          LOBOLE_PP_FOR_EACH(LOBOLE_RESULT_FIELD_, T,          \
-                                             __VA_ARGS__) std::tuple<>{});     \
+  [[maybe_unused]] void LoboleEachResultField(const Self_*,                    \
+                                              const Visit_& visit_) {          \
+    ::remote::result::EachBaseField<BASE>(visit_);                             \
+    LOBOLE_PP_FOR_EACH(LOBOLE_RESULT_FIELD_, T, __VA_ARGS__)                   \
   }                                                                            \
   [[maybe_unused]] constexpr bool LoboleResultOpen(const T*) { return OPEN; }  \
   template <class Json> [[maybe_unused]] void to_json(Json& j, const T& v) {   \

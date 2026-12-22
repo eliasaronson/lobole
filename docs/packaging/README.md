@@ -895,6 +895,14 @@ Each of these was a failure on this platform before it was a rule:
 - **The remote socket listens with `SOMAXCONN`.** macOS resets a connection the
   accept queue has no room for, where Linux lets it retry.
 
+- **`<sys/sysctl.h>` cannot meet `namespace proc`.** It declares a
+  `struct proc`, so a file that includes `common/ChildProcess.h` asks Mach for
+  the machine's memory instead.
+- **A file has to compile in about 2 GB.** The runner has 7 GB and compiles
+  three at once. libc++'s tuples took one file of typed answers to 13.7 GB, so
+  their field lists are visited, never a tuple
+  (`remote::result::EachField`, `src/remote/RpcResult.h`).
+
 Not available here: ray-traced stills (MoltenVK has no ray tracing extensions;
 `render_still` refuses and `mode: quick` works), lines wider than 1 px (MoltenVK
 reports no `wideLines`), CalculiX (not in Homebrew; its tests skip) and

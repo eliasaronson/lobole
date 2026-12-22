@@ -4712,15 +4712,10 @@ const json* StateFeatureRowSchemaOf(const std::string& type) {
     for (const std::string& t : types)
       if (const json* spec = StateFeatureSchemaOf(t)) {
         json s = *spec;
-        std::apply(
-            [&](const auto&... f) {
-              ((f.name == "type" ? (void)0
-                                 : (void)(s["properties"][std::string(f.name)] =
-                                              json::object())),
-               ...);
-            },
-            LoboleResultFields(
-                static_cast<const remote::StateFeature*>(nullptr)));
+        remote::result::EachField<remote::StateFeature>([&](const auto& f) {
+          if (f.name != "type")
+            s["properties"][std::string(f.name)] = json::object();
+        });
         out[t] = std::move(s);
       }
     return out;
